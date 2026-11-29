@@ -64,8 +64,6 @@ impl Backend for Git {
         MergeToolFile::Output
     }
 
-    /// `git difftool` passes the working-tree file itself for a side that is the working
-    /// tree, and a temporary copy for any other.
     fn user_config(&self, env: &Env) -> Result<PathBuf, InstallError> {
         install::git_config_path(env)
     }
@@ -74,6 +72,8 @@ impl Backend for Git {
         install::git(config, program)
     }
 
+    /// `git difftool` passes the working-tree file itself for a side that is the working
+    /// tree, and a temporary copy for any other.
     fn diff_tool_sides(&self) -> DiffToolSides {
         DiffToolSides::WorkingTreeOrCopies
     }

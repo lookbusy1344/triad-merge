@@ -70,7 +70,6 @@ impl Backend for Jj {
         MergeToolFile::Title
     }
 
-    /// `jj diff --tool` checks out both sides to a temporary directory.
     fn user_config(&self, env: &Env) -> Result<PathBuf, InstallError> {
         install::jj_config_path(env)
     }
@@ -79,6 +78,7 @@ impl Backend for Jj {
         install::jj(config, program)
     }
 
+    /// `jj diff --tool` checks out both sides to a temporary directory.
     fn diff_tool_sides(&self) -> DiffToolSides {
         DiffToolSides::Copies
     }
