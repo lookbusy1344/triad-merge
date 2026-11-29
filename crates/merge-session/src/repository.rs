@@ -200,11 +200,12 @@ impl RunRepository {
         self.found.as_ref()
     }
 
-    /// The jj working copy a save in this run snapshots; none outside a jj repository. git
-    /// takes the working tree in at `git add`, so a save there records nothing.
+    /// The working copy a save in this run snapshots; none outside a repository whose
+    /// backend [snapshots saves](crate::backend::Backend::snapshots_saves), such as git's,
+    /// which takes the working tree in at `git add`.
     #[must_use]
     pub fn working_copy(&self) -> Option<WorkingCopy> {
-        let repo = self.found.as_ref().filter(|repo| repo.kind == RepoKind::Jj)?;
+        let repo = self.found.as_ref().filter(|repo| backend::of(repo.kind).snapshots_saves())?;
         Some(WorkingCopy { root: repo.root.clone(), discovery: self.discovery.clone() })
     }
 

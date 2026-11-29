@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use camino::Utf8Path;
+use merge_core::merge3::Inputs;
 use vcs::{RepoKind, Repository, VcsError};
 use vcs_git::GitRepository;
 
@@ -41,5 +42,18 @@ impl Backend for Git {
 
     fn open(&self, root: &Utf8Path, _: &Discovery) -> Result<Box<dyn Repository>, VcsError> {
         Ok(Box::new(GitRepository::open(root)?))
+    }
+
+    fn only_jj_semantics(&self) -> bool {
+        false
+    }
+
+    /// git takes the working tree in at `git add`.
+    fn snapshots_saves(&self) -> bool {
+        false
+    }
+
+    fn marker_length(&self, _: &Inputs) -> Option<usize> {
+        None
     }
 }

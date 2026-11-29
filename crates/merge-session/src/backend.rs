@@ -11,6 +11,7 @@ mod jj;
 use std::path::Path;
 
 use camino::Utf8Path;
+use merge_core::merge3::Inputs;
 use vcs::{RepoKind, Repository, VcsError};
 
 use crate::repository::Discovery;
@@ -46,6 +47,20 @@ pub trait Backend: Sync {
     /// any error from opening it.
     fn open(&self, root: &Utf8Path, discovery: &Discovery)
     -> Result<Box<dyn Repository>, VcsError>;
+
+    /// Whether a merge in one of its repositories takes jj's semantics only, so a git merge
+    /// there is an error (`DESIGN.md` §B3): the VCS records conflicts that git's semantics
+    /// would merge differently.
+    fn only_jj_semantics(&self) -> bool;
+
+    /// Whether a save of a working-copy file snapshots the working copy
+    /// ([`Repository::snapshot`]), as a VCS that records the working copy as a commit needs.
+    fn snapshots_saves(&self) -> bool;
+
+    /// The marker length the VCS parses markers back at in a conflict of `inputs` it wrote
+    /// to the working copy, for a VCS that reads only markers at least as long; `None` when
+    /// it reads any length.
+    fn marker_length(&self, inputs: &Inputs) -> Option<usize>;
 }
 
 /// Every backend, in the order discovery tries them at each directory: jj before git, so a

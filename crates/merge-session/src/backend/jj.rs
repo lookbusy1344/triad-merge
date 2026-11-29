@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use camino::Utf8Path;
+use merge_core::merge3::Inputs;
 use vcs::{RepoKind, Repository, VcsError};
 use vcs_jj::JjRepository;
 
@@ -45,5 +46,20 @@ impl Backend for Jj {
         discovery: &Discovery,
     ) -> Result<Box<dyn Repository>, VcsError> {
         Ok(Box::new(JjRepository::discover(root)?.with_config(discovery.jj_config())))
+    }
+
+    fn only_jj_semantics(&self) -> bool {
+        true
+    }
+
+    /// jj's working copy is a commit, which a save changes.
+    fn snapshots_saves(&self) -> bool {
+        true
+    }
+
+    /// jj's materialiser lengthens markers past any run of marker characters in the inputs,
+    /// and parses back only markers at least as long.
+    fn marker_length(&self, inputs: &Inputs) -> Option<usize> {
+        Some(merge_core::jj::marker_length(inputs))
     }
 }

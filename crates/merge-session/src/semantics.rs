@@ -12,6 +12,7 @@ use merge_core::document::MarkerStyle;
 use merge_core::merge3::{HunkLevel, SameChange, Semantics};
 use vcs::{ConflictStyle as GitStyle, RepoKind};
 
+use crate::backend;
 use crate::native::Repo;
 #[cfg(test)]
 use crate::native::nearest_repo;
@@ -95,16 +96,17 @@ pub enum SemanticsError {
 ///
 /// # Errors
 ///
-/// [`SemanticsError`] for `git` when the caller is jj: its repository is a jj repository, or
-/// the file lies in jj's resolve directory.
+/// [`SemanticsError`] for `git` when the caller takes jj's semantics only: its repository's
+/// backend says so ([`Backend::only_jj_semantics`](crate::backend::Backend::only_jj_semantics)),
+/// or the file lies in jj's resolve directory.
 pub fn choose(choice: Choice, caller: &Caller) -> Result<Semantics, SemanticsError> {
-    let jj = caller.jj_root().is_some() || caller.jj_resolve.is_some();
+    let only_jj = caller.repo.as_ref().filter(|repo| backend::of(repo.kind).only_jj_semantics());
     match choice {
         Choice::Jj => Ok(Semantics::Jj),
-        Choice::Auto if jj => Ok(Semantics::Jj),
+        Choice::Auto if only_jj.is_some() || caller.jj_resolve.is_some() => Ok(Semantics::Jj),
         Choice::Auto => Ok(Semantics::Git),
-        Choice::Git => match (caller.jj_root(), &caller.jj_resolve) {
-            (Some(root), _) => Err(SemanticsError::GitInJjRepository(root.to_owned())),
+        Choice::Git => match (only_jj, &caller.jj_resolve) {
+            (Some(repo), _) => Err(SemanticsError::GitInJjRepository(repo.root.clone())),
             (None, Some(dir)) => Err(SemanticsError::GitInJjResolve(dir.clone())),
             (None, None) => Ok(Semantics::Git),
         },
