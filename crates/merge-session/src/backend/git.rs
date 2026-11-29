@@ -42,8 +42,12 @@ impl Backend for Git {
         true
     }
 
-    fn open(&self, root: &Utf8Path, _: &Discovery) -> Result<Box<dyn Repository>, VcsError> {
-        Ok(Box::new(GitRepository::open(root)?))
+    fn open(
+        &self,
+        root: &Utf8Path,
+        discovery: &Discovery,
+    ) -> Result<Box<dyn Repository>, VcsError> {
+        Ok(Box::new(GitRepository::open(root)?.with_limit(discovery.limit())))
     }
 
     fn only_jj_semantics(&self) -> bool {

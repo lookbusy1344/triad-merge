@@ -35,6 +35,7 @@ use gpui_kit::{
     WindowOptions, canvas, div, point, prelude::FluentBuilder as _, px,
 };
 use merge_config::settings::{Collapsing, Colours, DEFAULT_COLOURS, DiffLayout, Scrollbars};
+use merge_content::ByteLimit;
 use merge_core::diff::DiffOptions;
 use merge_core::diff2::{DiffDocument, Edited, Kind2, Marking, Region2, Side};
 use merge_core::edit::TextPatch;
@@ -251,6 +252,8 @@ pub struct DiffSettings {
     pub syntax: Syntax,
     /// The longest side, in lines, the panes colour by syntax (spec §6.4).
     pub syntax_max_lines: usize,
+    /// The most bytes a side read from disk may hold (spec §4.1).
+    pub limit: ByteLimit,
     /// The panes open with soft wrap, for sides of up to [`SOFT_WRAP_MAX_LINES`] lines.
     pub soft_wrap: bool,
     /// Whether the panes open with their whitespace shown (spec §5).
@@ -285,6 +288,7 @@ impl Default for DiffSettings {
             repo: None,
             syntax: Syntax::Highlighted,
             syntax_max_lines: merge_config::settings::DEFAULT_SYNTAX_MAX_LINES,
+            limit: ByteLimit::DEFAULT,
             soft_wrap: false,
             whitespace: Visibility::Hidden,
             collapsing: Collapsing::default(),
@@ -410,6 +414,8 @@ pub struct DiffWindow {
     panes: [Pane; 2],
     comparison: String,
     repo: Option<RepoKind>,
+    /// The most bytes a side read from disk may hold.
+    limit: ByteLimit,
     status: SharedString,
     recompute: Option<Task<()>>,
     /// The latest save. Each save waits for the one before, so writes to a file land in the
@@ -548,7 +554,6 @@ pub fn open(
     cx: &mut App,
 ) -> Result<(AnyWindowHandle, Entity<DiffWindow>), OpenError> {
     crate::apply_theme(settings.theme, cx);
-    merge_core::text::check_input_sizes([&left.text, &right.text].into_iter())?;
     let options = WindowOptions {
         window_bounds: Some(crate::window_bounds(settings.window_size, cx)),
         ..crate::menu_bar::window_options()
@@ -668,6 +673,7 @@ impl DiffWindow {
             chunked: look.chunked.is_some(),
             status: strings::diff_status(settings.repo, differences(&doc), &comparison).into(),
             repo: settings.repo,
+            limit: settings.limit,
             session: DiffSession::new(doc, sides, settings.working_copy.clone()),
             panes,
             comparison,
@@ -1761,10 +1767,11 @@ impl DiffWindow {
             return;
         };
         let before = self.session.document().snapshot(side);
+        let limit = self.limit;
         let task = cx.spawn_in(window, async move |this, cx| {
             let read = cx
                 .background_spawn(async move {
-                    let text = merge_session::read_text(&path);
+                    let text = merge_session::read_text(&path, limit);
                     let map = text
                         .as_ref()
                         .ok()

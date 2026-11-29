@@ -18,6 +18,8 @@ clap.workspace = true
 directories.workspace = true
 dunce.workspace = true
 merge-config.workspace = true
+# The byte limit on the files a run reads.
+merge-content.workspace = true
 merge-core.workspace = true
 merge-session.workspace = true
 # The language a merge's file names give.

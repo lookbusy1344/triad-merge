@@ -6,9 +6,7 @@ Where the project stands and what comes next. [SPEC.md](SPEC.md) sets the behavi
 
 As of 2026-11-29.
 
-The source review ([code-review.md](code-review.md)) is repaired. Content loads
-and rename buffers have named byte limits in `merge-content`, shared by the
-engine, session and VCS backends. Pipes remain supported.
+Every read of content, files, pipes and repository blobs, stops at `max-file-size-mib`, default 256 MiB (`DESIGN.md` §A4.2).
 
 | Milestone | State | Part |
 |---|---|---|
@@ -42,7 +40,7 @@ Build profiles (root `Cargo.toml`): `release` aborts on panic and strips symbols
 
 ## 2. Next steps
 
-In order. Each is one or more commits. Resource-limit boundary tests and pipe-input coverage run in the regular checks.
+In order. Each is one or more commits.
 
 1. **Close M3.** Skipped for now by the owner. The spoken VoiceOver steps of `docs/release-checklist.md`, with the owner at the machine: every control reachable and named, a pick toggled from VoiceOver, the result's text read. Rerun checklist step 6 on jj.
 2. **Screen-reader support** (part J). Skipped for now by the owner: live status, conflict regions, scrolling the row table, in the order of §J7.

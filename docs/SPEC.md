@@ -151,18 +151,11 @@ A Cargo workspace. Each crate depends only on the crates above it in this list.
 
 ### 4.1 Input decoding
 
-Content reads accept regular files and pipes, including shell process substitution.
-Each encoded file and each decoded UTF-8 input has a 256 MiB byte limit. A merge
-or diff admits at most 512 MiB of decoded inputs, including expansion when the
-inputs share Windows-1252 fallback. Metadata is an early check; stream reads stop
-after the limit plus one byte, so file growth and nonterminating streams cannot
-bypass the byte limit. A limit error exits with 3 and installs no document.
-A named pipe still waits for its writer; no read timeout is implied.
+An input is a regular file or a pipe, so shell process substitution works. A named pipe waits for its writer.
 
-A rename or copy similarity search holds at most 256 MiB of file bytes at once:
-the added file, the source it compares and the sources kept for later
-comparisons. A search that would hold more counts exact matches only, as past
-the pair limit (§6.1). Identity matches read no content.
+triad reads at most `max-file-size-mib` (§6.4, default 256 MiB) from each file, pipe or repository blob. A regular file past the limit fails on its length before the read. A read stops one byte past the limit, so a file that grows or a stream that never ends fails too. Decoding grows a text at most x3: a byte read as Windows-1252 becomes up to three UTF-8 bytes. A file past the limit is an error: exit code 3, and the message names the limit and the setting.
+
+A rename or copy similarity search holds at most twice the limit at once: the added file, the source it compares and the sources kept for later comparisons. A comparison of two files at the limit fits. A search that would hold more counts exact matches only, as past the pair limit (§6.1), and logs a warning. Identity matches read no content.
 
 Each input is checked in this order:
 
@@ -377,7 +370,7 @@ Two-way diff:
 - Undo and redo act on the pane with the focus. Each side has its own history.
 - Next and previous difference (⌘↓, ⌘↑) go from the region holding the focused pane's caret, and put both panes' carets at the start of the target region. While the regions lag the text, the step waits for the recompute off the UI thread, which then starts without the debounce. Steps asked for while waiting run in order once it lands; an edit or a reload drops them. A region reached this way stays current while the caret stays put, so an empty region can be left in either direction.
 - Regions are recomputed off the UI thread once edits pause for 100 ms (`DIFF_DEBOUNCE`). The status bar shows the repository (§5), the number of differences and the whitespace mode, or `line endings ignored` under `none` with `diff-ignore-line-endings` (§4.2), then `case ignored` under `ignore-case`, `patterns ignored` with any `ignore-pattern` and `blank lines ignored` under `diff-ignore-blank-lines`.
-- If a file changes on disk while it's open, the pane reloads it, unless the pane has unsaved edits. Then the pane asks whether to keep its own version (Keep Mine, the first answer) or reload, once for any number of changes while it asks; Reload reads the file as it is then. A reload clears that side's undo history and takes the file's encoding. It keeps the caret and the view on their lines: each moves through an exact line diff of the pane's text against the file's. An unchanged line keeps its place among the unchanged lines, and the caret keeps its column on it. A line a change replaced or removed goes to the first line the change put in its place, and the caret to that line's start. Lines inserted before a line go above it. Both panes take the view's top as the reload lands, and again once the recompute after it levels the panes. A file that cannot be read, or would pass the byte limits of §4.1 beside the other pane, or reads as the pane's own text in the same encoding, or as a text the window is saving there or last saved there, until the pane next reloads, changes nothing; a save counts from the moment it starts, since its write can reach the watcher before its result. The window watches each file's directory, since editors save by renaming a new file over the old one. It waits 100 ms (`DISK_SETTLE`) after a change for the events that follow it, then reads each changed file once, off the UI thread.
+- If a file changes on disk while it's open, the pane reloads it, unless the pane has unsaved edits. Then the pane asks whether to keep its own version (Keep Mine, the first answer) or reload, once for any number of changes while it asks; Reload reads the file as it is then. A reload clears that side's undo history and takes the file's encoding. It keeps the caret and the view on their lines: each moves through an exact line diff of the pane's text against the file's. An unchanged line keeps its place among the unchanged lines, and the caret keeps its column on it. A line a change replaced or removed goes to the first line the change put in its place, and the caret to that line's start. Lines inserted before a line go above it. Both panes take the view's top as the reload lands, and again once the recompute after it levels the panes. A file that cannot be read, or passes the byte limit of §4.1, or reads as the pane's own text in the same encoding, or as a text the window is saving there or last saved there, until the pane next reloads, changes nothing; a save counts from the moment it starts, since its write can reach the watcher before its result. The window watches each file's directory, since editors save by renaming a new file over the old one. It waits 100 ms (`DISK_SETTLE`) after a change for the events that follow it, then reads each changed file once, off the UI thread.
 - Exit codes: the window exits with 0. `diff --inspect` follows `diff(1)`: 0 if the inputs are equal under the comparison settings (§4.2), ignored changes included, 1 if they differ. Errors exit with 3, as in merge mode.
 - View → Unified shows one read-only pane in place of the two panes, the gutter and the ruler. Unchanged lines show once, with the right side's text. Each difference shows its left lines in the left tone, then its right lines in the right tone. The gutter holds two line-number columns, left then right, each right-aligned and at least three digits wide; a deleted line has no right number and an inserted line no left number. A left line without a final newline gets one when lines follow it. Next and Previous Difference move the caret to a difference's first line; Copy Difference as Patch takes the caret's difference. Find searches the unified text. Syntax Highlighting, Soft Wrap and Show Whitespace apply. A reload from disk shows in the pane once the regions catch up. View → Unified again, or the menu's tick, returns to the two panes, which kept their edits and carets. No default key. The `diff-layout` setting (§6.4) picks the layout the window opens in.
 - Edit → Copy as Patch puts the diff on the clipboard as `diff --inspect --unified` prints it, with 3 lines of context and without escapes, the `---` and `+++` headers the panes' titles without the unsaved marker. Copy Difference as Patch puts there the difference that holds the focused pane's caret, or the one navigation made current, alone with its context. Neither has a default key. Each acts on the regions of the text as it stands: while the regions lag an edit, it waits for the recompute, as navigation does, and an edit drops it. A patch with no change, or a caret outside any difference, leaves the clipboard as it was.
@@ -394,7 +387,7 @@ Two directories (`triad-merge diff LEFT_DIR RIGHT_DIR`):
   - Similarity is the share of the deleted file's bytes that a histogram line diff keeps, each line with its terminator, over the larger file's length. A pair needs at least half.
   - The deleted file with the highest score wins; on a tie, one with the added file's name, else the first in order. The same holds among deleted files of the same bytes.
   - A deleted file renames once. An empty added file never pairs. A binary file pairs only with one of the same bytes.
-  - When more than 1000 × 1000 pairs are left after the exact matches, only exact matches count. So too when the similarity search would hold more than 256 MiB of file bytes at once (§4.1); jj has no such bound.
+  - When more than 1000 × 1000 pairs are left after the exact matches, only exact matches count. So too when the similarity search would hold more than twice `max-file-size-mib` at once (§4.1); jj has no such bound.
   - A rename takes the kind of content of the greater of its two sides.
   - Copies search after renames, by the same rules, with the modified files' right sides in place of the deleted files. A modified file can be the source of any number of copies, so the limit counts every modified file. An unchanged or deleted file is no source. A file whose executable bit alone changed is no source either, though jj counts it as modified: the listing compares bytes alone.
   - A copy takes the kind of content of the greater of its own and its source's.
@@ -619,6 +612,7 @@ Every key is optional:
 | `collapse-unchanged` | `true`, `false`: every window opens with each unchanged region collapsed to its context lines (§5) | `false` |
 | `context-lines` | `0`–`100`: the lines a collapsed unchanged region keeps at each end that faces a change | `3` |
 | `diff-layout` | `side-by-side`, `unified`: how the diff window opens (§5) | `side-by-side` |
+| `max-file-size-mib` | a whole number from 1: the most MiB triad reads from one file, pipe or repository blob (§4.1) | `256` |
 
 Tab stops sit every `tab-width` spaces in every pane, and the Tab key types that many spaces.
 

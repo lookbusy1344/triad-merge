@@ -57,20 +57,21 @@ fn listed(case: &Value) -> Vec<Entry> {
     let (left, right) = (root.path().join("left"), root.path().join("right"));
     write(&left, &case["left"]);
     write(&right, &case["right"]);
-    let mut entries: Vec<Entry> = dir_diff::changed_files(&left, &right)
-        .expect("the directories list")
-        .iter()
-        .map(|file| {
-            let path = file.display_path();
-            match &file.change {
-                Change::Renamed { from } => entry("renamed", &dir_diff::display(from), &path),
-                Change::Copied { from } => entry("copied", &dir_diff::display(from), &path),
-                Change::Added => entry("added", &path, &path),
-                Change::Deleted => entry("removed", &path, &path),
-                Change::Modified => entry("modified", &path, &path),
-            }
-        })
-        .collect();
+    let mut entries: Vec<Entry> =
+        dir_diff::changed_files(&left, &right, merge_content::ByteLimit::DEFAULT)
+            .expect("the directories list")
+            .iter()
+            .map(|file| {
+                let path = file.display_path();
+                match &file.change {
+                    Change::Renamed { from } => entry("renamed", &dir_diff::display(from), &path),
+                    Change::Copied { from } => entry("copied", &dir_diff::display(from), &path),
+                    Change::Added => entry("added", &path, &path),
+                    Change::Deleted => entry("removed", &path, &path),
+                    Change::Modified => entry("modified", &path, &path),
+                }
+            })
+            .collect();
     entries.sort();
     entries
 }

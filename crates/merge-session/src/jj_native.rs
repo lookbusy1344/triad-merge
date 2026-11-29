@@ -113,7 +113,11 @@ pub(crate) fn jj_at(cwd: &Path, discovery: &Discovery) -> Result<Option<JjReposi
         return Ok(None);
     }
     let root = Utf8PathBuf::from_path_buf(found.root).map_err(VcsError::NotUtf8)?;
-    Ok(Some(JjRepository::discover(&root)?.with_config(discovery.jj_config())))
+    Ok(Some(
+        JjRepository::discover(&root)?
+            .with_config(discovery.jj_config())
+            .with_limit(discovery.limit()),
+    ))
 }
 
 /// The conflicted commits `revset` names in the jj repository holding `cwd`, children first

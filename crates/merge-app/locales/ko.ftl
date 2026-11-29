@@ -442,4 +442,4 @@ component-replace = 바꾸기
 component-replace-all = 모두 바꾸기
 component-clear = 지우기
 
-err-content-limit = 콘텐츠에 { $actual }바이트가 필요합니다. 한도는 { $limit }바이트입니다.
+err-content-limit = 파일이 { $actual }바이트 이상으로, max-file-size-mib에서 정한 한도 { $mib }MiB를 넘습니다.

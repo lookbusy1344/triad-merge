@@ -252,8 +252,6 @@ impl LineEnding {
 /// including any byte order mark.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DecodeError {
-    #[error(transparent)]
-    Limit(#[from] merge_content::LimitError),
     #[error("binary file: a NUL byte within the first {BINARY_SNIFF_BYTES} bytes")]
     Binary,
     #[error("invalid UTF-8 at byte {offset}")]
@@ -296,48 +294,7 @@ impl Text {
     /// Binary input; after a byte order mark, invalid UTF-8, an unpaired UTF-16 surrogate or
     /// an odd UTF-16 length.
     pub fn decode(bytes: impl Into<Vec<u8>>) -> Result<Text, DecodeError> {
-        Self::decode_with_limit(bytes.into(), merge_content::DECODED)
-    }
-
-    /// Decode within a UTF-8 byte budget, including expansion of legacy encodings.
-    ///
-    /// # Errors
-    /// As [`Self::decode`], including a decoded size limit error.
-    pub fn decode_with_limit(
-        mut bytes: Vec<u8>,
-        limit: merge_content::Limit,
-    ) -> Result<Text, DecodeError> {
-        // Every supported encoding expands to at most three UTF-8 bytes per input byte.
-        const MAX_EXPANSION: usize = 3;
-        merge_content::FILE.check(bytes.len())?;
-        if bytes.len() > limit.bytes / MAX_EXPANSION {
-            let encoding = Self::check(&bytes)?;
-            let decoded_len = match encoding {
-                Encoding::Utf8 | Encoding::Utf8AsWindows1252 => bytes.len(),
-                Encoding::Utf8Bom => bytes.len() - UTF8_BOM.len(),
-                Encoding::Windows1252 => {
-                    bytes.iter().map(|&b| windows_1252_char(b).len_utf8()).sum()
-                }
-                Encoding::Utf16Le
-                | Encoding::Utf16LeBom
-                | Encoding::Utf16Be
-                | Encoding::Utf16BeBom => {
-                    let offset = encoding.bom().len();
-                    let unit = if matches!(encoding, Encoding::Utf16Le | Encoding::Utf16LeBom) {
-                        u16::from_le_bytes
-                    } else {
-                        u16::from_be_bytes
-                    };
-                    // `check` validated every unit, including surrogate pairs.
-                    char::decode_utf16(
-                        bytes[offset..].as_chunks::<UTF16_UNIT_BYTES>().0.iter().copied().map(unit),
-                    )
-                    .try_fold(0, |total, decoded| decoded.map(|c| total + c.len_utf8()))
-                    .map_err(|_| DecodeError::InvalidUtf16 { offset })?
-                }
-            };
-            limit.check(decoded_len)?;
-        }
+        let mut bytes = bytes.into();
         let (encoding, content) = if bytes.starts_with(&UTF8_BOM) {
             bytes.drain(..UTF8_BOM.len());
             (Encoding::Utf8Bom, decode_utf8(bytes, UTF8_BOM.len())?)
@@ -549,13 +506,7 @@ fn decode_windows_1252(bytes: &[u8]) -> String {
 /// Where byte `at` of `utf8` lands in [`Text::to_windows_1252`]'s content.
 #[must_use]
 pub fn windows_1252_offset(utf8: &str, at: usize) -> usize {
-    windows_1252_len(utf8.as_bytes()[..at].iter().copied())
-}
-
-/// The UTF-8 byte length of `bytes` read one character per byte as Windows-1252.
-#[must_use]
-pub fn windows_1252_len(bytes: impl Iterator<Item = u8>) -> usize {
-    bytes.map(|byte| windows_1252_char(byte).len_utf8()).sum()
+    utf8.as_bytes()[..at].iter().map(|&byte| windows_1252_char(byte).len_utf8()).sum()
 }
 
 /// git's binary test: a NUL byte within the first [`BINARY_SNIFF_BYTES`].
@@ -672,39 +623,6 @@ pub fn share_fallback(texts: &mut [&mut Text]) {
     }
 }
 
-/// Check loaded inputs before a shared Windows-1252 fallback expands their UTF-8 bytes.
-///
-/// # Errors
-/// A decoded-file or aggregate input byte budget error.
-pub fn check_input_sizes<'a>(
-    texts: impl Iterator<Item = &'a Text> + Clone,
-) -> Result<(), merge_content::LimitError> {
-    check_sizes(texts, merge_content::DECODED, merge_content::INPUTS)
-}
-
-fn check_sizes<'a>(
-    mut texts: impl Iterator<Item = &'a Text> + Clone,
-    file: merge_content::Limit,
-    aggregate: merge_content::Limit,
-) -> Result<(), merge_content::LimitError> {
-    let fallback = texts.clone().any(|text| text.encoding().one_byte_per_char());
-    texts
-        .try_fold(0_usize, |total, text| {
-            let len = if fallback && text.encoding() == Encoding::Utf8 {
-                text.content()
-                    .as_bytes()
-                    .iter()
-                    .map(|&byte| windows_1252_char(byte).len_utf8())
-                    .sum()
-            } else {
-                text.content().len()
-            };
-            file.check(len)?;
-            aggregate.check_sum([total, len])
-        })
-        .map(drop)
-}
-
 /// The ending for newlines typed into the result: base's dominant ending, then left's, then LF.
 #[must_use]
 pub fn typed_ending(base: &Text, left: &Text) -> LineEnding {
@@ -812,53 +730,6 @@ pub fn with_endings(text: &str, to: LineEnding) -> Cow<'_, str> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn decoding_checks_expansion_against_the_utf8_byte_budget() {
-        use merge_content::{Limit, LimitError};
-        let budget = |bytes| Limit { name: "decoded file", bytes };
-        for (bytes, expected, length) in [
-            (b"ab".to_vec(), "ab", 2),
-            (vec![0x80], "€", 3),
-            (vec![0xFF, 0xFE, 0xE9, 0], "é", 2),
-            (vec![0xFF, 0xFE, 0x3D, 0xD8, 0, 0xDE], "😀", 4),
-        ] {
-            assert_eq!(
-                Text::decode_with_limit(bytes.clone(), budget(length)).unwrap().content(),
-                expected
-            );
-            assert_eq!(
-                Text::decode_with_limit(bytes, budget(length - 1)).unwrap_err(),
-                DecodeError::Limit(LimitError {
-                    name: "decoded file",
-                    actual: length,
-                    limit: length - 1
-                })
-            );
-        }
-    }
-
-    #[test]
-    fn shared_fallback_expansion_is_checked_before_converting_the_inputs() {
-        use merge_content::{Limit, LimitError};
-        let utf8 = Text::from_utf8("€".into());
-        let legacy = Text::decode(vec![0x80]).unwrap();
-        let texts = || [&utf8, &legacy].into_iter();
-        let file = |bytes| Limit { name: "decoded file", bytes };
-        let aggregate = |bytes| Limit { name: "merge inputs", bytes };
-        // E2 82 AC becomes â (2 bytes), ‚ (3 bytes), ¬ (2 bytes).
-        assert_eq!(check_sizes(texts(), file(7), aggregate(10)), Ok(()));
-        assert_eq!(
-            check_sizes(texts(), file(6), aggregate(10)),
-            Err(LimitError { name: "decoded file", actual: 7, limit: 6 })
-        );
-        assert_eq!(
-            check_sizes(texts(), file(7), aggregate(9)),
-            Err(LimitError { name: "merge inputs", actual: 10, limit: 9 })
-        );
-        assert_eq!(utf8.content(), "€");
-        assert_eq!(legacy.content(), "€");
-    }
-
     use super::*;
 
     #[test]

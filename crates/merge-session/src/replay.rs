@@ -32,7 +32,8 @@ pub enum ReplayError {
 /// [`SessionError::Read`] when the file cannot be read, [`SessionError::Commands`] for the first line
 /// that does not parse or apply. The commands before it stay applied.
 pub fn apply_file(document: &mut MergeDocument, path: &Path) -> Result<(), SessionError> {
-    let bytes = merge_content::read_file(path)
+    let bytes = merge_content::ByteLimit::DEFAULT
+        .read_file(path)
         .map_err(|source| SessionError::Read { path: path.to_owned(), source })?;
     apply(document, &bytes)
         .map_err(|source| SessionError::Commands { path: path.to_owned(), source })

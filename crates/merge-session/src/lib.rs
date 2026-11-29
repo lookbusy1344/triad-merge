@@ -30,6 +30,7 @@ use std::path::{Path, PathBuf};
 
 use crate::io::{WriteError, write_atomic, write_atomic_with};
 use camino::Utf8PathBuf;
+use merge_content::ByteLimit;
 use merge_core::boundaries::Boundaries;
 use merge_core::document::{
     LabelCountError, Labels, MarkerStyle, MergeDocument, MergeOptions, Output, OutputEnding,
@@ -101,8 +102,6 @@ pub struct WindowForm {
 /// Why a session step failed.
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
-    #[error(transparent)]
-    Limit(#[from] merge_content::LimitError),
     #[error("cannot read {}: {source}", path.display())]
     Read { path: PathBuf, source: std::io::Error },
     #[error("{}: {source}", path.display())]
@@ -221,30 +220,19 @@ pub(crate) fn align(
     options: MergeOptions,
     labels: Labels,
     names: Option<Language>,
-) -> Result<MergeDocument, SessionError> {
-    align_with_limit(inputs, options, labels, names, merge_content::INPUTS)
-}
-
-fn align_with_limit(
-    inputs: Inputs,
-    options: MergeOptions,
-    labels: Labels,
-    names: Option<Language>,
-    limit: merge_content::Limit,
-) -> Result<MergeDocument, SessionError> {
-    limit
-        .check_sum(inputs.sides().iter().chain(inputs.bases()).map(|text| text.content().len()))?;
+) -> Result<MergeDocument, LabelCountError> {
     let boundaries = language(names, &inputs).map(SyntaxBoundaries::new);
-    Ok(MergeDocument::new_bounded(
+    MergeDocument::new_bounded(
         inputs,
         options,
         labels,
         boundaries.as_ref().map(|b| b as &dyn Boundaries),
-    )?)
+    )
 }
 
-/// Read and decode the inputs, and align them, with the syntax boundaries of the language
-/// the names give, else the inputs' first lines, when the options turn them on (spec §4.3).
+/// Read and decode the inputs, each within `limit`, and align them, with the syntax
+/// boundaries of the language the names give, else the inputs' first lines, when the
+/// options turn them on (spec §4.3).
 ///
 /// # Errors
 ///
@@ -254,13 +242,12 @@ pub fn load(
     options: MergeOptions,
     labels: Labels,
     names: Option<Language>,
+    limit: ByteLimit,
 ) -> Result<MergeDocument, SessionError> {
-    let base = read_text(&files.base)?;
-    let left = read_text(&files.left)?;
-    merge_content::INPUTS.check_sum([base.content().len(), left.content().len()])?;
-    let right = read_text(&files.right)?;
-    merge_core::text::check_input_sizes([&base, &left, &right].into_iter())?;
-    align(Inputs::three_way(base, left, right), options, labels, names)
+    let base = read_text(&files.base, limit)?;
+    let left = read_text(&files.left, limit)?;
+    let right = read_text(&files.right, limit)?;
+    Ok(align(Inputs::three_way(base, left, right), options, labels, names)?)
 }
 
 /// Why a save of a conflict the VCS holds failed (spec §6.2, §7.4).
@@ -416,14 +403,15 @@ where
     Ok(())
 }
 
-/// Read and decode one input.
+/// Read and decode one input of at most `limit` bytes.
 ///
 /// # Errors
 ///
-/// [`SessionError::Read`] when the file cannot be read, [`SessionError::Decode`] when it is binary
-/// or not valid text.
-pub fn read_text(path: &Path) -> Result<Text, SessionError> {
-    let bytes = merge_content::read_file(path)
+/// [`SessionError::Read`] when the file cannot be read or passes `limit`,
+/// [`SessionError::Decode`] when it is binary or not valid text.
+pub fn read_text(path: &Path, limit: ByteLimit) -> Result<Text, SessionError> {
+    let bytes = limit
+        .read_file(path)
         .map_err(|source| SessionError::Read { path: path.to_owned(), source })?;
     Text::decode(bytes).map_err(|source| SessionError::Decode { path: path.to_owned(), source })
 }
@@ -434,27 +422,6 @@ mod tests {
 
     fn text(s: &str) -> Text {
         Text::decode(s.as_bytes().to_vec()).expect("decodes")
-    }
-
-    #[test]
-    fn alignment_checks_the_sum_of_all_input_bytes() {
-        let inputs = || Inputs::three_way(text("a\n"), text("a\n"), text("a\n"));
-        let limit = |bytes| merge_content::Limit { name: "merge inputs", bytes };
-        let doc =
-            align_with_limit(inputs(), MergeOptions::default(), Labels::none(), None, limit(6))
-                .unwrap();
-        assert_eq!(doc.text(), "a\n");
-        let error =
-            align_with_limit(inputs(), MergeOptions::default(), Labels::none(), None, limit(5))
-                .unwrap_err();
-        assert!(matches!(
-            error,
-            SessionError::Limit(merge_content::LimitError {
-                name: "merge inputs",
-                actual: 6,
-                limit: 5
-            })
-        ));
     }
 
     #[test]
@@ -493,7 +460,7 @@ mod tests {
             syntax_boundaries: true,
             ..MergeOptions::default()
         };
-        let doc = load(&files, options, Labels::none(), None).unwrap();
+        let doc = load(&files, options, Labels::none(), None, ByteLimit::DEFAULT).unwrap();
         // Unchanged, conflict, unchanged: the shared `}` stays inside the conflict. As plain
         // text it splits off between two conflicts, in five regions.
         assert_eq!(doc.regions().len(), 3);
@@ -579,7 +546,7 @@ mod tests {
 
         let mut files = files("clean-merge");
         files.right = fixture("clean-merge", "missing");
-        let error = load(&files, MergeOptions::default(), Labels::none(), None)
+        let error = load(&files, MergeOptions::default(), Labels::none(), None, ByteLimit::DEFAULT)
             .expect_err("right is missing");
         assert!(
             matches!(&error, SessionError::Read { path, source }
@@ -591,7 +558,7 @@ mod tests {
     /// The fixture `name` loaded with the default options and no labels.
     fn fixture_doc(name: &str) -> MergeDocument {
         use merge_core::document::{Labels, MergeOptions};
-        load(&files(name), MergeOptions::default(), Labels::none(), None)
+        load(&files(name), MergeOptions::default(), Labels::none(), None, ByteLimit::DEFAULT)
             .expect("the fixture loads")
     }
 
@@ -675,7 +642,8 @@ mod tests {
             left: write("left", b"a\nb\ncaf\xC3\xA9\nz\n\xFF\n"),
             right: write("right", b"A\nb\ncaf\xC3\xA9\nz\n"),
         };
-        let doc = load(&files, MergeOptions::default(), Labels::none(), None).unwrap();
+        let doc = load(&files, MergeOptions::default(), Labels::none(), None, ByteLimit::DEFAULT)
+            .unwrap();
         let encoded = EncodedOutput::new(&doc, OutputEnding::Keep).unwrap();
         assert_eq!(encoded.code(), ExitCode::Resolved);
         assert_eq!(encoded.bytes(), b"A\nb\ncaf\xC3\xA9\nz\n\xFF\n");

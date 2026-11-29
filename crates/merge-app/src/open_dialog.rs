@@ -166,8 +166,9 @@ impl Load {
         match self {
             Self::Merge { files, output, settings } => {
                 let language = Language::of_run(files.paths(), Some(&output), None);
+                let options = settings.options.clone();
                 let doc =
-                    merge_session::load(&files, settings.options.clone(), Labels::none(), language)
+                    merge_session::load(&files, options, Labels::none(), language, settings.limit)
                         .map_err(|e| crate::error_text::describe(&e))?;
                 let settings = WindowSettings {
                     repo: run::repo_kind(settings.cwd.as_deref(), &output),
@@ -192,7 +193,7 @@ impl Load {
                     repo: Handoff::new(repo),
                 };
                 let read = |path: PathBuf| {
-                    merge_session::read_text(&path)
+                    merge_session::read_text(&path, settings.limit)
                         .map(|text| DiffFile { origin: Origin::File(path), text, read_only: false })
                         .map_err(|e| crate::error_text::describe(&e))
                 };

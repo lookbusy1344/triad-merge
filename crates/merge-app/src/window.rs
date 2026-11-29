@@ -30,6 +30,7 @@ use gpui_kit::{
     WindowOptions, canvas, div, point, prelude::FluentBuilder as _, px, uniform_list,
 };
 use merge_config::settings::{Collapsing, Colours, DEFAULT_COLOURS, Scrollbars};
+use merge_content::ByteLimit;
 use merge_core::diff::DiffOptions;
 use merge_core::document::{
     Applied, Command, EditBatch, LabelCountError, MergeDocument, MergeOptions, OutputEnding,
@@ -385,6 +386,8 @@ pub struct WindowSettings {
     pub syntax: Syntax,
     /// The longest result, in lines, its editor colours by syntax (spec §6.4).
     pub syntax_max_lines: usize,
+    /// The most bytes a file the window's run reads may hold (spec §4.1).
+    pub limit: ByteLimit,
     /// Where the inputs' line origins come from; none for a merge no VCS started.
     pub origins: Option<OriginLookup>,
     /// What the open dialog aligns the merge it starts with.
@@ -456,6 +459,7 @@ impl Default for WindowSettings {
             line_ending: OutputEnding::Keep,
             syntax: Syntax::Highlighted,
             syntax_max_lines: merge_config::settings::DEFAULT_SYNTAX_MAX_LINES,
+            limit: ByteLimit::DEFAULT,
             origins: None,
             options: MergeOptions::default(),
             diff_options: merge_config::settings::Settings::default().two_way(),
@@ -472,8 +476,6 @@ impl Default for WindowSettings {
 
 #[derive(Debug, thiserror::Error)]
 pub enum OpenError {
-    #[error(transparent)]
-    Limit(#[from] merge_content::LimitError),
     #[error(transparent)]
     Panes(#[from] PaneError),
     #[error("cannot open the window: {0}")]

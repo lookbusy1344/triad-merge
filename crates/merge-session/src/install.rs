@@ -128,7 +128,7 @@ fn set_error(path: &Path, key: String, error: impl Error + Send + Sync + 'static
 
 /// The file's bytes, or none when it does not exist yet.
 fn read_or_empty(path: &Path) -> Result<Vec<u8>, InstallError> {
-    match merge_content::read_file(path) {
+    match merge_content::ByteLimit::DEFAULT.read_file(path) {
         Ok(bytes) => Ok(bytes),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(source) => Err(InstallError::Read { path: path.to_owned(), source }),

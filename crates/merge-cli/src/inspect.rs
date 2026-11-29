@@ -4,6 +4,7 @@
 use std::ops::Range;
 use std::path::Path;
 
+use merge_content::ByteLimit;
 use merge_core::diff::DiffOptions;
 use merge_core::diff2::{self, Kind2};
 use merge_core::document::{Labels, MergeOptions, OutputEnding};
@@ -128,17 +129,18 @@ struct DiffRegion {
 /// The merge's regions under `options` and the semantics of `mode`, and the exit code: 0
 /// without conflicts, 1 with. The regions are the ones a headless merge with the same
 /// options numbers its commands by: syntax boundaries included, in the language the inputs'
-/// names give.
+/// names give. Each input holds at most `limit` bytes.
 ///
 /// # Errors
 ///
-/// [`CliError`] when an input cannot be read or decoded.
+/// [`CliError`] when an input cannot be read, passes `limit` or cannot be decoded.
 pub fn inspect(
     files: &MergeFiles,
     options: MergeOptions,
     mode: Mode,
     ending: OutputEnding,
     json: bool,
+    limit: ByteLimit,
 ) -> Result<(String, ExitCode), CliError> {
     let options = MergeOptions {
         semantics: mode.semantics,
@@ -147,7 +149,7 @@ pub fn inspect(
         ..options
     };
     let language = Language::of_run(files.paths(), None, None);
-    let document = load(files, options, Labels::none(), language)?;
+    let document = load(files, options, Labels::none(), language, limit)?;
     let inputs = document.inputs();
     let (base, left, right) = (&inputs.bases()[0], &inputs.sides()[LEFT], &inputs.sides()[RIGHT]);
     let encodings = [base.encoding(), left.encoding(), right.encoding()];
@@ -225,9 +227,15 @@ pub fn inspect(
 ///
 /// # Errors
 ///
-/// [`CliError`] when a side is not a directory or an entry cannot be read.
-pub fn dirs_inspect(left: &Path, right: &Path, json: bool) -> Result<(String, ExitCode), CliError> {
-    files_report("diff-dirs", &dir_diff::changed_files(left, right)?, json)
+/// [`CliError`] when a side is not a directory, or an entry cannot be read or passes
+/// `limit`.
+pub fn dirs_inspect(
+    left: &Path,
+    right: &Path,
+    json: bool,
+    limit: ByteLimit,
+) -> Result<(String, ExitCode), CliError> {
+    files_report("diff-dirs", &dir_diff::changed_files(left, right, limit)?, json)
 }
 
 /// The report of `command` on `files`, which differ, and the exit code: 0 if there are none,
@@ -280,14 +288,15 @@ pub fn files_report(
 ///
 /// # Errors
 ///
-/// [`CliError`] when an input cannot be read or decoded.
+/// [`CliError`] when an input cannot be read, passes `limit` or cannot be decoded.
 pub fn diff_inspect(
     left: &Path,
     right: &Path,
     diff: &DiffOptions,
     json: bool,
+    limit: ByteLimit,
 ) -> Result<(String, ExitCode), CliError> {
-    let (left, right) = read_pair(left, right)?;
+    let (left, right) = read_pair(left, right, limit)?;
     let encodings = [left.encoding(), right.encoding()];
     let found = diff2::regions(&left, &right, diff);
     let moves = diff2::moves(&left, &right, &found, diff)
@@ -351,14 +360,15 @@ pub fn diff_inspect(
 ///
 /// # Errors
 ///
-/// [`CliError`] when an input cannot be read or decoded.
+/// [`CliError`] when an input cannot be read, passes `limit` or cannot be decoded.
 pub fn diff_unified(
     left: &Path,
     right: &Path,
     diff: &DiffOptions,
     context: usize,
+    limit: ByteLimit,
 ) -> Result<(Unified, ExitCode), CliError> {
-    let (left_text, right_text) = read_pair(left, right)?;
+    let (left_text, right_text) = read_pair(left, right, limit)?;
     let found = diff2::regions(&left_text, &right_text, diff);
     let titles = Titles { left: &left.to_string_lossy(), right: &right.to_string_lossy() };
     let patch = patch::unified_patch(&left_text, &right_text, &found, context, Scope::File, titles);
@@ -366,11 +376,10 @@ pub fn diff_unified(
     Ok((patch, exit_code(changes)))
 }
 
-/// Two files read for a two-way diff, with one 8-bit fallback between them.
-fn read_pair(left: &Path, right: &Path) -> Result<(Text, Text), CliError> {
-    let (mut left, mut right) = (read_text(left)?, read_text(right)?);
-    merge_core::text::check_input_sizes([&left, &right].into_iter())
-        .map_err(merge_session::SessionError::from)?;
+/// Two files of at most `limit` bytes read for a two-way diff, with one 8-bit fallback
+/// between them.
+fn read_pair(left: &Path, right: &Path, limit: ByteLimit) -> Result<(Text, Text), CliError> {
+    let (mut left, mut right) = (read_text(left, limit)?, read_text(right, limit)?);
     share_fallback(&mut [&mut left, &mut right]);
     Ok((left, right))
 }
@@ -502,23 +511,44 @@ mod tests {
     fn inspect_json_gives_the_saved_line_endings() {
         let files = three(b"a\r\nb\r\n", b"a\r\nB\n", b"a\r\nb\r\n");
         let endings = |ending| {
-            let (out, _) =
-                inspect(&files.merge(), MergeOptions::default(), GIT, ending, true).expect("ok");
+            let (out, _) = inspect(
+                &files.merge(),
+                MergeOptions::default(),
+                GIT,
+                ending,
+                true,
+                ByteLimit::DEFAULT,
+            )
+            .expect("ok");
             json_of(&out)["line_endings"].clone()
         };
         assert_eq!(endings(KEEP), "mixed");
         assert_eq!(endings(OutputEnding::Lf), "lf");
         assert_eq!(endings(OutputEnding::Base), "crlf");
         let unbroken = three(b"a", b"a", b"a");
-        let (out, _) =
-            inspect(&unbroken.merge(), MergeOptions::default(), GIT, KEEP, true).expect("ok");
+        let (out, _) = inspect(
+            &unbroken.merge(),
+            MergeOptions::default(),
+            GIT,
+            KEEP,
+            true,
+            ByteLimit::DEFAULT,
+        )
+        .expect("ok");
         assert_eq!(json_of(&out)["line_endings"], "none");
     }
 
     #[test]
     fn inspect_json_lists_regions_and_conflicts() {
-        let (out, code) =
-            inspect(&conflict().merge(), MergeOptions::default(), GIT, KEEP, true).expect("ok");
+        let (out, code) = inspect(
+            &conflict().merge(),
+            MergeOptions::default(),
+            GIT,
+            KEEP,
+            true,
+            ByteLimit::DEFAULT,
+        )
+        .expect("ok");
         assert_eq!(code, ExitCode::Conflicts);
         assert_eq!(
             json_of(&out),
@@ -548,8 +578,15 @@ mod tests {
 
     #[test]
     fn inspect_json_lists_each_sides_moves() {
-        let (out, code) =
-            inspect(&moved_twice().merge(), MergeOptions::default(), GIT, KEEP, true).expect("ok");
+        let (out, code) = inspect(
+            &moved_twice().merge(),
+            MergeOptions::default(),
+            GIT,
+            KEEP,
+            true,
+            ByteLimit::DEFAULT,
+        )
+        .expect("ok");
         assert_eq!(code, ExitCode::Resolved);
         assert_eq!(
             json_of(&out)["moves"],
@@ -562,15 +599,29 @@ mod tests {
 
     #[test]
     fn inspect_json_lists_blocks_the_merge_takes_twice() {
-        let (out, _) =
-            inspect(&moved_twice().merge(), MergeOptions::default(), GIT, KEEP, true).expect("ok");
+        let (out, _) = inspect(
+            &moved_twice().merge(),
+            MergeOptions::default(),
+            GIT,
+            KEEP,
+            true,
+            ByteLimit::DEFAULT,
+        )
+        .expect("ok");
         assert_eq!(json_of(&out)["duplicates"], json!([{ "left": [5, 7], "right": [3, 5] }]));
     }
 
     #[test]
     fn inspect_text_prints_moves_after_the_regions() {
-        let (out, _) =
-            inspect(&moved_twice().merge(), MergeOptions::default(), GIT, KEEP, false).expect("ok");
+        let (out, _) = inspect(
+            &moved_twice().merge(),
+            MergeOptions::default(),
+            GIT,
+            KEEP,
+            false,
+            ByteLimit::DEFAULT,
+        )
+        .expect("ok");
         assert_eq!(
             out,
             "both-same base 0..2 left 0..0 right 0..0\n\
@@ -589,8 +640,15 @@ mod tests {
     fn inspect_json_gives_a_word_merged_regions_text() {
         let files = three(b"a\nx = 1;\n", b"a\ny = 1;\n", b"a\nx = 2;\n");
         let by_word = Mode { hunk_level: merge_core::merge3::HunkLevel::Word, ..GIT };
-        let (out, code) =
-            inspect(&files.merge(), MergeOptions::default(), by_word, KEEP, true).expect("ok");
+        let (out, code) = inspect(
+            &files.merge(),
+            MergeOptions::default(),
+            by_word,
+            KEEP,
+            true,
+            ByteLimit::DEFAULT,
+        )
+        .expect("ok");
         assert_eq!(code, ExitCode::Resolved);
         assert_eq!(
             json_of(&out)["regions"],
@@ -601,7 +659,8 @@ mod tests {
             ])
         );
         let (line, code) =
-            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, true).expect("ok");
+            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, true, ByteLimit::DEFAULT)
+                .expect("ok");
         assert_eq!(code, ExitCode::Conflicts);
         assert_eq!(json_of(&line)["regions"][1]["kind"], "conflict");
     }
@@ -611,7 +670,8 @@ mod tests {
         let files = three(b"a\nb\n", b"a\nX\n", b"a\nX\n");
         let keep = Mode { same_change: merge_core::merge3::SameChange::Keep, ..GIT };
         let (out, code) =
-            inspect(&files.merge(), MergeOptions::default(), keep, KEEP, false).expect("ok");
+            inspect(&files.merge(), MergeOptions::default(), keep, KEEP, false, ByteLimit::DEFAULT)
+                .expect("ok");
         assert_eq!(code, ExitCode::Conflicts);
         assert_eq!(
             out,
@@ -620,14 +680,22 @@ mod tests {
              conflicts: 1\n"
         );
         let (_, code) =
-            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, false).expect("ok");
+            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, false, ByteLimit::DEFAULT)
+                .expect("ok");
         assert_eq!(code, ExitCode::Resolved, "accepted by default");
     }
 
     #[test]
     fn inspect_text_prints_one_line_per_region() {
-        let (out, code) =
-            inspect(&conflict().merge(), MergeOptions::default(), GIT, KEEP, false).expect("ok");
+        let (out, code) = inspect(
+            &conflict().merge(),
+            MergeOptions::default(),
+            GIT,
+            KEEP,
+            false,
+            ByteLimit::DEFAULT,
+        )
+        .expect("ok");
         assert_eq!(code, ExitCode::Conflicts);
         assert_eq!(
             out,
@@ -642,7 +710,8 @@ mod tests {
     fn inspect_names_every_kind_and_exits_0_without_conflicts() {
         let files = three(b"a\nb\nc\nd\ne\n", b"A\nb\nC\nd\ne\n", b"a\nb\nC\nd\nE\n");
         let (out, code) =
-            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, false).expect("ok");
+            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, false, ByteLimit::DEFAULT)
+                .expect("ok");
         assert_eq!(code, ExitCode::Resolved);
         assert_eq!(
             out,
@@ -659,7 +728,8 @@ mod tests {
     fn inspect_ranges_follow_each_input() {
         let files = three(b"a\nb\n", b"a\nX\nY\nb\n", b"a\nb\n");
         let (out, _) =
-            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, false).expect("ok");
+            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, false, ByteLimit::DEFAULT)
+                .expect("ok");
         assert_eq!(
             out,
             "unchanged base 0..1 left 0..1 right 0..1\n\
@@ -680,6 +750,7 @@ mod tests {
             GIT,
             KEEP,
             false,
+            ByteLimit::DEFAULT,
         )
         .expect("ok");
         assert_eq!(code, ExitCode::Resolved);
@@ -690,7 +761,8 @@ mod tests {
              conflicts: 0\n"
         );
         let (_, code) =
-            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, false).expect("ok");
+            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, false, ByteLimit::DEFAULT)
+                .expect("ok");
         assert_eq!(code, ExitCode::Conflicts);
     }
 
@@ -698,7 +770,8 @@ mod tests {
     fn mixed_encodings_give_a_warning() {
         let files = three(b"a\n", &utf16le("a\n"), b"\xEF\xBB\xBFa\n");
         let (out, code) =
-            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, true).expect("ok");
+            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, true, ByteLimit::DEFAULT)
+                .expect("ok");
         assert_eq!(code, ExitCode::Resolved);
         let value = json_of(&out);
         assert_eq!(
@@ -708,7 +781,8 @@ mod tests {
         assert_eq!(value["output_encoding"], json!("utf-8"));
         assert_eq!(value["warnings"], json!(["encoding-mismatch"]));
         let (text, _) =
-            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, false).expect("ok");
+            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, false, ByteLimit::DEFAULT)
+                .expect("ok");
         assert_eq!(
             text,
             "warning: encoding-mismatch\nunchanged base 0..1 left 0..1 right 0..1\nconflicts: 0\n"
@@ -721,7 +795,8 @@ mod tests {
         let be: Vec<u8> = "a\n".encode_utf16().flat_map(u16::to_be_bytes).collect();
         let files = three(&le, &be, &utf16le("a\n"));
         let (out, _) =
-            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, true).expect("ok");
+            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, true, ByteLimit::DEFAULT)
+                .expect("ok");
         let value = json_of(&out);
         assert_eq!(
             value["encodings"],
@@ -734,7 +809,8 @@ mod tests {
     fn an_empty_base_takes_lefts_output_encoding() {
         let files = three(b"", &utf16le("x\n"), b"x\n");
         let (out, _) =
-            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, true).expect("ok");
+            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, true, ByteLimit::DEFAULT)
+                .expect("ok");
         assert_eq!(json_of(&out)["output_encoding"], json!("utf-16le-bom"));
     }
 
@@ -742,7 +818,8 @@ mod tests {
     fn inspect_reports_a_bad_input() {
         let files = three(b"a\n", b"a\0\n", b"a\n");
         let error =
-            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, true).expect_err("binary");
+            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, true, ByteLimit::DEFAULT)
+                .expect_err("binary");
         assert_eq!(
             error.to_string(),
             format!(
@@ -759,9 +836,14 @@ mod tests {
     #[test]
     fn diff_json_lists_regions_and_changes() {
         let files = two(b"a\nb\nc\n", b"a\nB\nc\n");
-        let (out, code) =
-            diff_inspect(&files.path("left"), &files.path("right"), &DiffOptions::default(), true)
-                .expect("ok");
+        let (out, code) = diff_inspect(
+            &files.path("left"),
+            &files.path("right"),
+            &DiffOptions::default(),
+            true,
+            ByteLimit::DEFAULT,
+        )
+        .expect("ok");
         assert_eq!(code, ExitCode::Conflicts);
         assert_eq!(
             json_of(&out),
@@ -785,7 +867,9 @@ mod tests {
     fn diff_unified_prints_a_patch_headed_by_the_paths() {
         let files = two(b"a\nb\nc\n", b"a\nB\nc\n");
         let (left, right) = (files.path("left"), files.path("right"));
-        let (out, code) = diff_unified(&left, &right, &DiffOptions::default(), 0).expect("ok");
+        let (out, code) =
+            diff_unified(&left, &right, &DiffOptions::default(), 0, ByteLimit::DEFAULT)
+                .expect("ok");
         assert_eq!(code, ExitCode::Conflicts);
         assert_eq!(
             out.text(),
@@ -799,12 +883,14 @@ mod tests {
         let (left, right) = (files.path("left"), files.path("right"));
         let trailing = DiffOptions { whitespace: Whitespace::Trailing, ..DiffOptions::default() };
         assert_eq!(
-            diff_unified(&left, &right, &trailing, 3)
+            diff_unified(&left, &right, &trailing, 3, ByteLimit::DEFAULT)
                 .map(|(out, code)| (out.text(), code))
                 .expect("ok"),
             (String::new(), ExitCode::Resolved)
         );
-        let (out, code) = diff_unified(&left, &right, &DiffOptions::default(), 3).expect("ok");
+        let (out, code) =
+            diff_unified(&left, &right, &DiffOptions::default(), 3, ByteLimit::DEFAULT)
+                .expect("ok");
         assert_eq!(code, ExitCode::Conflicts);
         assert!(out.text().ends_with("@@ -1,2 +1,2 @@\n-a \n+a\n b\n"), "{out:?}");
     }
@@ -815,7 +901,7 @@ mod tests {
         let (left, right) = (files.path("left"), files.path("right"));
         let blank = DiffOptions { blank_lines: BlankLineRule::Ignore, ..DiffOptions::default() };
         assert_eq!(
-            diff_unified(&left, &right, &blank, 3)
+            diff_unified(&left, &right, &blank, 3, ByteLimit::DEFAULT)
                 .map(|(out, code)| (out.text(), code))
                 .expect("ok"),
             (String::new(), ExitCode::Resolved)
@@ -826,16 +912,22 @@ mod tests {
     fn diff_unified_writes_a_utf16_side_as_utf8() {
         let files = two(&utf16le("x\n"), b"y\n");
         let (left, right) = (files.path("left"), files.path("right"));
-        let (out, _) = diff_unified(&left, &right, &DiffOptions::default(), 3).expect("ok");
+        let (out, _) = diff_unified(&left, &right, &DiffOptions::default(), 3, ByteLimit::DEFAULT)
+            .expect("ok");
         assert!(out.bytes().ends_with(b"@@ -1 +1 @@\n-x\n+y\n"), "{out:?}");
     }
 
     #[test]
     fn diff_unified_reports_a_bad_input() {
         let files = two(b"a\x00\n", b"a\n");
-        let error =
-            diff_unified(&files.path("left"), &files.path("right"), &DiffOptions::default(), 3)
-                .expect_err("binary");
+        let error = diff_unified(
+            &files.path("left"),
+            &files.path("right"),
+            &DiffOptions::default(),
+            3,
+            ByteLimit::DEFAULT,
+        )
+        .expect_err("binary");
         assert_eq!(
             error.to_string(),
             format!(
@@ -853,9 +945,14 @@ mod tests {
     #[test]
     fn diff_json_names_both_ends_of_a_move() {
         let files = moved_block();
-        let (out, code) =
-            diff_inspect(&files.path("left"), &files.path("right"), &DiffOptions::default(), true)
-                .expect("ok");
+        let (out, code) = diff_inspect(
+            &files.path("left"),
+            &files.path("right"),
+            &DiffOptions::default(),
+            true,
+            ByteLimit::DEFAULT,
+        )
+        .expect("ok");
         assert_eq!(code, ExitCode::Conflicts);
         let value = json_of(&out);
         assert_eq!(value["changes"], json!(2));
@@ -868,9 +965,14 @@ mod tests {
     #[test]
     fn diff_text_lists_moves_after_the_regions() {
         let files = moved_block();
-        let (out, _) =
-            diff_inspect(&files.path("left"), &files.path("right"), &DiffOptions::default(), false)
-                .expect("ok");
+        let (out, _) = diff_inspect(
+            &files.path("left"),
+            &files.path("right"),
+            &DiffOptions::default(),
+            false,
+            ByteLimit::DEFAULT,
+        )
+        .expect("ok");
         assert_eq!(
             out,
             "changed left 0..2 right 0..0\n\
@@ -886,8 +988,14 @@ mod tests {
         let files = two(b"m1\nm2\na\nb\nc\n", b"a\nb\nc\nm 1\nm2\n");
         let all = DiffOptions { whitespace: Whitespace::All, ..DiffOptions::default() };
         let moves = |opts: &DiffOptions| {
-            let (out, _) =
-                diff_inspect(&files.path("left"), &files.path("right"), opts, true).expect("ok");
+            let (out, _) = diff_inspect(
+                &files.path("left"),
+                &files.path("right"),
+                opts,
+                true,
+                ByteLimit::DEFAULT,
+            )
+            .expect("ok");
             json_of(&out)["moves"].clone()
         };
         assert_eq!(moves(&DiffOptions::default()), json!([]));
@@ -897,9 +1005,14 @@ mod tests {
     #[test]
     fn diff_text_and_equal_files_exit_0() {
         let files = two(b"a\n", b"x\na\n");
-        let (out, code) =
-            diff_inspect(&files.path("left"), &files.path("right"), &DiffOptions::default(), false)
-                .expect("ok");
+        let (out, code) = diff_inspect(
+            &files.path("left"),
+            &files.path("right"),
+            &DiffOptions::default(),
+            false,
+            ByteLimit::DEFAULT,
+        )
+        .expect("ok");
         assert_eq!(code, ExitCode::Conflicts);
         assert_eq!(
             out,
@@ -907,8 +1020,14 @@ mod tests {
         );
         let equal = two(b"a \n", b"a\r\n");
         let trailing = DiffOptions { whitespace: Whitespace::Trailing, ..DiffOptions::default() };
-        let (out, code) =
-            diff_inspect(&equal.path("left"), &equal.path("right"), &trailing, false).expect("ok");
+        let (out, code) = diff_inspect(
+            &equal.path("left"),
+            &equal.path("right"),
+            &trailing,
+            false,
+            ByteLimit::DEFAULT,
+        )
+        .expect("ok");
         assert_eq!(code, ExitCode::Resolved);
         assert_eq!(out, "unchanged left 0..1 right 0..1\nchanges: 0\n");
     }
@@ -916,9 +1035,14 @@ mod tests {
     #[test]
     fn diff_warns_on_mixed_encodings() {
         let files = two(b"a\n", &utf16le("a\n"));
-        let (out, code) =
-            diff_inspect(&files.path("left"), &files.path("right"), &DiffOptions::default(), true)
-                .expect("ok");
+        let (out, code) = diff_inspect(
+            &files.path("left"),
+            &files.path("right"),
+            &DiffOptions::default(),
+            true,
+            ByteLimit::DEFAULT,
+        )
+        .expect("ok");
         assert_eq!(code, ExitCode::Resolved);
         let value = json_of(&out);
         assert_eq!(value["encodings"], json!({ "left": "utf-8", "right": "utf-16le-bom" }));
@@ -950,7 +1074,8 @@ mod tests {
     fn dirs_json_lists_each_changed_file() {
         let files = changed_dirs();
         let (out, code) =
-            dirs_inspect(&files.path("left"), &files.path("right"), true).expect("ok");
+            dirs_inspect(&files.path("left"), &files.path("right"), true, ByteLimit::DEFAULT)
+                .expect("ok");
         assert_eq!(code, ExitCode::Conflicts);
         assert_eq!(
             json_of(&out),
@@ -974,7 +1099,8 @@ mod tests {
             &[("a b.txt", b"2\n"), ("u", b"\xEF\xBB\xBF\xC3")],
         );
         let (out, code) =
-            dirs_inspect(&files.path("left"), &files.path("right"), false).expect("ok");
+            dirs_inspect(&files.path("left"), &files.path("right"), false, ByteLimit::DEFAULT)
+                .expect("ok");
         assert_eq!(code, ExitCode::Conflicts);
         assert_eq!(out, "modified text a b.txt\nmodified undecodable u\nfiles: 2\n");
     }
@@ -983,10 +1109,13 @@ mod tests {
     fn equal_dirs_exit_0() {
         let files = dirs(&[("x", b"1\n")], &[("x", b"1\n")]);
         let (out, code) =
-            dirs_inspect(&files.path("left"), &files.path("right"), false).expect("ok");
+            dirs_inspect(&files.path("left"), &files.path("right"), false, ByteLimit::DEFAULT)
+                .expect("ok");
         assert_eq!(code, ExitCode::Resolved);
         assert_eq!(out, "files: 0\n");
-        let (out, _) = dirs_inspect(&files.path("left"), &files.path("right"), true).expect("ok");
+        let (out, _) =
+            dirs_inspect(&files.path("left"), &files.path("right"), true, ByteLimit::DEFAULT)
+                .expect("ok");
         assert_eq!(json_of(&out)["files"], json!([]));
     }
 
@@ -995,7 +1124,9 @@ mod tests {
     fn dirs_name_a_special_file() {
         let files = dirs(&[], &[]);
         std::os::unix::fs::symlink("elsewhere", files.path("right").join("link")).expect("link");
-        let (out, _) = dirs_inspect(&files.path("left"), &files.path("right"), false).expect("ok");
+        let (out, _) =
+            dirs_inspect(&files.path("left"), &files.path("right"), false, ByteLimit::DEFAULT)
+                .expect("ok");
         assert_eq!(out, "added special link\nfiles: 1\n");
     }
 
@@ -1003,7 +1134,8 @@ mod tests {
     fn dirs_inspect_reports_a_side_that_is_not_a_directory() {
         let files = dirs(&[("f", b"x")], &[]);
         let file = files.path("left").join("f");
-        let error = dirs_inspect(&file, &files.path("right"), false).unwrap_err();
+        let error =
+            dirs_inspect(&file, &files.path("right"), false, ByteLimit::DEFAULT).unwrap_err();
         assert_eq!(error.to_string(), format!("{} is not a directory", file.display()));
     }
 }

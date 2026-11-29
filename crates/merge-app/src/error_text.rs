@@ -103,15 +103,15 @@ impl Namer {
     }
 
     fn content_limit(&self, error: &merge_content::LimitError) -> String {
+        let count = |n: u64| Arg::Count(usize::try_from(n).unwrap_or(usize::MAX));
         self.say(
             "err-content-limit",
-            &[("actual", error.actual.into()), ("limit", error.limit.into())],
+            &[("actual", count(error.actual)), ("mib", count(error.mib()))],
         )
     }
 
     fn session(&self, error: &SessionError) -> String {
         match error {
-            SessionError::Limit(error) => self.content_limit(error),
             SessionError::Read { path, source } => {
                 self.about_with("err-cannot-read", &shown(path), source)
             }
@@ -274,7 +274,6 @@ impl Namer {
 
     fn native(&self, error: &NativeError) -> String {
         match error {
-            NativeError::Limit(error) => self.content_limit(error),
             NativeError::Find { path, source } => {
                 self.about_with("err-cannot-find", &shown(path), source)
             }
@@ -300,7 +299,6 @@ impl Namer {
 
     fn resolve(&self, error: &ResolveError) -> String {
         match error {
-            ResolveError::Limit(error) => self.content_limit(error),
             ResolveError::Vcs(error) => self.vcs(error),
             ResolveError::NotConflicted(path) => self.about("err-not-conflicted", path.as_str()),
             ResolveError::NotText { path, term, source } => {
@@ -359,7 +357,6 @@ impl Namer {
 
     fn dir_diff(&self, error: &DirDiffError) -> String {
         match error {
-            DirDiffError::Limit(error) => self.content_limit(error),
             DirDiffError::NotADirectory(path) => self.about("err-not-a-directory", &shown(path)),
             DirDiffError::Mixed { dir, other } => {
                 let (dir, other) = (shown(dir), shown(other));
@@ -389,7 +386,6 @@ impl Namer {
     fn decode(&self, error: &DecodeError) -> String {
         let at = |id, offset: usize| self.say(id, &[("offset", offset.into())]);
         match error {
-            DecodeError::Limit(error) => self.content_limit(error),
             DecodeError::Binary => self.say("err-binary", &[("bytes", BINARY_SNIFF_BYTES.into())]),
             DecodeError::InvalidUtf8 { offset } => at("err-invalid-utf8", *offset),
             DecodeError::InvalidUtf16 { offset } => at("err-invalid-utf16", *offset),
@@ -477,7 +473,6 @@ impl Namer {
 
     fn open(&self, error: &OpenError) -> String {
         match error {
-            OpenError::Limit(error) => self.content_limit(error),
             OpenError::Window(source) => {
                 let detail = source.to_string();
                 self.say("err-cannot-open-window", &[("detail", Arg::Text(&detail))])

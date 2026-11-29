@@ -499,4 +499,4 @@ component-replace = Reemplazar
 component-replace-all = Reemplazar todo
 component-clear = Borrar
 
-err-content-limit = El contenido necesita { $actual } bytes; el límite es de { $limit } bytes.
+err-content-limit = El archivo tiene { $actual } bytes o más y supera el límite de { $mib } MiB que fija max-file-size-mib.

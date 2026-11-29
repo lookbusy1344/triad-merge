@@ -442,4 +442,4 @@ component-replace = 置換
 component-replace-all = すべて置換
 component-clear = クリア
 
-err-content-limit = 内容には { $actual } バイトが必要です。上限は { $limit } バイトです。
+err-content-limit = ファイルは { $actual } バイト以上あり、max-file-size-mib で設定された上限 { $mib } MiB を超えています。

@@ -1,124 +1,146 @@
-//! Content resource limits shared by the engine, session and repository backends.
+//! The byte limit on content triad reads: a file, a pipe or a repository blob. The engine,
+//! the session and the repository backends share it.
 
 use std::io::{self, Read};
 use std::path::Path;
 
-const MIB: usize = 1024 * 1024;
-const OVERFLOW_PROBE: usize = 1;
+/// The setting that sets [`ByteLimit`], in MiB.
+pub const KEY: &str = "max-file-size-mib";
 
-/// A byte budget checked before retaining content.
-#[derive(Debug, Clone, Copy)]
-pub struct Limit {
-    pub name: &'static str,
-    pub bytes: usize,
-}
+/// Bytes in one MiB.
+const MIB: u64 = 1024 * 1024;
 
-pub const FILE: Limit = Limit { name: "encoded file", bytes: 256 * MIB };
-pub const DECODED: Limit = Limit { name: "decoded file", bytes: 256 * MIB };
-pub const INPUTS: Limit = Limit { name: "merge inputs", bytes: 512 * MIB };
-pub const RENAMES: Limit = Limit { name: "rename buffers", bytes: 256 * MIB };
+/// The most bytes triad reads from one file, pipe or blob. A read stops one byte past it,
+/// so a file that grows or a stream that never ends cannot pass it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ByteLimit(u64);
 
+/// A read passed the [`ByteLimit`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("{name} needs {actual} bytes; the limit is {limit} bytes")]
+#[error("the file holds {actual} bytes or more, past the {} MiB limit ({KEY})", .limit / MIB)]
 pub struct LimitError {
-    pub name: &'static str,
-    pub actual: usize,
-    pub limit: usize,
+    /// The bytes found: the file's length, or the limit plus one for a stream.
+    pub actual: u64,
+    pub limit: u64,
 }
 
-impl Limit {
-    /// Check a byte count against this budget.
-    ///
-    /// # Errors
-    /// Returns the required and allowed sizes when the count exceeds the budget.
-    pub fn check(self, actual: usize) -> Result<(), LimitError> {
-        if actual > self.bytes {
-            Err(LimitError { name: self.name, actual, limit: self.bytes })
-        } else {
-            Ok(())
+impl LimitError {
+    /// The limit in whole MiB, as the setting gives it.
+    #[must_use]
+    pub const fn mib(&self) -> u64 {
+        self.limit / MIB
+    }
+}
+
+impl ByteLimit {
+    /// The limit in MiB without the setting.
+    pub const DEFAULT_MIB: u64 = 256;
+
+    pub const DEFAULT: Self = Self(Self::DEFAULT_MIB * MIB);
+
+    /// A limit of `mib` MiB; none for 0 or for a count whose bytes pass `u64`.
+    #[must_use]
+    pub const fn from_mib(mib: u64) -> Option<Self> {
+        match mib.checked_mul(MIB) {
+            Some(bytes) if bytes > 0 => Some(Self(bytes)),
+            _ => None,
         }
     }
 
-    /// Check a sum without allowing overflow to bypass the budget.
+    #[must_use]
+    pub const fn bytes(self) -> u64 {
+        self.0
+    }
+
+    /// The limit in whole MiB, as the setting gives it.
+    #[must_use]
+    pub const fn mib(self) -> u64 {
+        self.0 / MIB
+    }
+
+    /// The bytes a bounded reader takes: one past the limit, so a longer source shows.
+    #[must_use]
+    pub const fn probe(self) -> u64 {
+        self.0.saturating_add(1)
+    }
+
+    /// Check a length against the limit.
     ///
     /// # Errors
-    /// As [`Self::check`].
-    pub fn check_sum(self, counts: impl IntoIterator<Item = usize>) -> Result<usize, LimitError> {
-        let total = counts.into_iter().try_fold(0_usize, |total, count| {
-            total.checked_add(count).ok_or(LimitError {
-                name: self.name,
-                actual: usize::MAX,
-                limit: self.bytes,
-            })
-        })?;
-        self.check(total)?;
-        Ok(total)
+    ///
+    /// [`LimitError`] when `len` is past the limit.
+    pub fn check(self, len: u64) -> Result<(), LimitError> {
+        if len > self.0 { Err(LimitError { actual: len, limit: self.0 }) } else { Ok(()) }
+    }
+
+    /// Read a stream, a pipe included, within the limit.
+    ///
+    /// # Errors
+    ///
+    /// The read's error, or an `InvalidData` error holding a [`LimitError`].
+    pub fn read(self, reader: impl Read) -> io::Result<Vec<u8>> {
+        self.read_into(reader, Vec::new())
+    }
+
+    /// Read the file or pipe at `path` within the limit. A regular file's length is checked
+    /// before the read and sets the buffer's capacity; a pipe reports 0 and grows its buffer.
+    ///
+    /// # Errors
+    ///
+    /// Opening, metadata and read errors, or an `InvalidData` error holding a [`LimitError`].
+    pub fn read_file(self, path: &Path) -> io::Result<Vec<u8>> {
+        let file = std::fs::File::open(path)?;
+        let len = file.metadata()?.len();
+        self.check(len).map_err(invalid_data)?;
+        // `take` hides the file's length from `read_to_end`, which would grow the buffer by
+        // doubling and keep up to twice the file's bytes.
+        let capacity = usize::try_from(len).map_err(|_| invalid_data(self.overflow(len)))?;
+        self.read_into(file, Vec::with_capacity(capacity))
+    }
+
+    fn read_into(self, reader: impl Read, mut bytes: Vec<u8>) -> io::Result<Vec<u8>> {
+        reader.take(self.probe()).read_to_end(&mut bytes)?;
+        self.check(bytes.len() as u64).map_err(invalid_data)?;
+        Ok(bytes)
+    }
+
+    fn overflow(self, actual: u64) -> LimitError {
+        LimitError { actual, limit: self.0 }
     }
 }
 
-/// Read a stream, including a pipe, within `limit`.
-///
-/// # Errors
-/// The read error, or an `InvalidData` error containing [`LimitError`].
-pub fn read(reader: impl Read, limit: Limit) -> io::Result<Vec<u8>> {
-    read_into(reader, limit, Vec::new())
+impl Default for ByteLimit {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
 }
 
-/// [`read`] into `bytes`, whose capacity a caller that knows the length sets: `take` hides
-/// a file's length from `read_to_end`, which then grows the buffer by doubling.
-fn read_into(reader: impl Read, limit: Limit, mut bytes: Vec<u8>) -> io::Result<Vec<u8>> {
-    reader.take((limit.bytes.saturating_add(OVERFLOW_PROBE)) as u64).read_to_end(&mut bytes)?;
-    limit.check(bytes.len()).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    Ok(bytes)
-}
-
-/// Read a file or pipe without allocating from an unchecked metadata length.
-///
-/// # Errors
-/// Opening, metadata and read errors, or an `InvalidData` size error.
-pub fn read_file(path: &Path) -> io::Result<Vec<u8>> {
-    read_file_with_limit(path, FILE)
-}
-
-fn read_file_with_limit(path: &Path, limit: Limit) -> io::Result<Vec<u8>> {
-    let file = std::fs::File::open(path)?;
-    let size = usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX);
-    limit.check(size).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    // A pipe reports 0 and grows its buffer as it reads.
-    read_into(file, limit, Vec::with_capacity(size))
+fn invalid_data(error: LimitError) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, error)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const SMALL: Limit = Limit { name: "test content", bytes: 4 };
+    const SMALL: ByteLimit = ByteLimit(4);
+
+    fn limit_error(error: &io::Error) -> Option<&LimitError> {
+        error.get_ref()?.downcast_ref()
+    }
 
     #[test]
-    fn a_stream_is_accepted_at_the_limit_and_rejected_one_byte_past_it() {
-        assert_eq!(read(&b"abc"[..], SMALL).unwrap(), b"abc");
-        assert_eq!(read(&b"abcd"[..], SMALL).unwrap(), b"abcd");
-        let error = read(&b"abcde-more"[..], SMALL).unwrap_err();
+    fn a_stream_reads_at_the_limit_and_fails_one_byte_past_it() {
+        assert_eq!(SMALL.read(&b"abcd"[..]).unwrap(), b"abcd");
+        let error = SMALL.read(&b"abcde-more"[..]).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-        assert_eq!(
-            error.get_ref().unwrap().downcast_ref::<LimitError>(),
-            Some(&LimitError { name: "test content", actual: 5, limit: 4 })
-        );
+        assert_eq!(limit_error(&error), Some(&LimitError { actual: 5, limit: 4 }));
     }
 
     #[test]
-    fn a_nonterminating_reader_stops_at_the_overflow_probe() {
-        let error = read(io::repeat(b'x'), SMALL).unwrap_err();
-        assert_eq!(error.get_ref().unwrap().downcast_ref::<LimitError>().unwrap().actual, 5);
-    }
-
-    #[test]
-    fn an_overflowing_aggregate_is_a_limit_error() {
-        assert_eq!(SMALL.check_sum([2, 2]), Ok(4));
-        assert_eq!(
-            SMALL.check_sum([usize::MAX, 2]),
-            Err(LimitError { name: "test content", actual: usize::MAX, limit: 4 })
-        );
+    fn a_stream_that_never_ends_stops_one_byte_past_the_limit() {
+        let error = SMALL.read(io::repeat(b'x')).unwrap_err();
+        assert_eq!(limit_error(&error), Some(&LimitError { actual: 5, limit: 4 }));
     }
 
     #[test]
@@ -129,39 +151,36 @@ mod tests {
                 Err(io::ErrorKind::PermissionDenied.into())
             }
         }
-        assert_eq!(read(Fails, SMALL).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(SMALL.read(Fails).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
     }
 
     #[test]
-    fn a_file_is_checked_at_the_metadata_boundary() {
+    fn a_file_past_the_limit_fails_on_its_length_and_stays_as_it_was() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("input");
         std::fs::write(&path, b"abcd").unwrap();
-        assert_eq!(read_file_with_limit(&path, SMALL).unwrap(), b"abcd");
-        std::fs::write(&path, b"abcde").unwrap();
-        let error = read_file_with_limit(&path, SMALL).unwrap_err();
-        assert_eq!(
-            error.get_ref().unwrap().downcast_ref::<LimitError>(),
-            Some(&LimitError { name: "test content", actual: 5, limit: 4 })
-        );
-        assert_eq!(std::fs::read(path).unwrap(), b"abcde");
+        assert_eq!(SMALL.read_file(&path).unwrap(), b"abcd");
+        std::fs::write(&path, b"abcdefgh").unwrap();
+        let error = SMALL.read_file(&path).unwrap_err();
+        assert_eq!(limit_error(&error), Some(&LimitError { actual: 8, limit: 4 }));
+        assert_eq!(std::fs::read(path).unwrap(), b"abcdefgh");
     }
 
     #[test]
     fn a_file_reads_into_a_buffer_of_its_own_length() {
-        // A read that grows its buffer by doubling keeps up to twice the file's bytes, and
-        // a decoded text keeps that buffer.
+        // A buffer grown by doubling keeps up to twice the file's bytes, and a decoded text
+        // keeps that buffer.
         const LEN: usize = 100_000;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("input");
         std::fs::write(&path, vec![b'x'; LEN]).unwrap();
-        let bytes = read_file(&path).unwrap();
+        let bytes = ByteLimit::DEFAULT.read_file(&path).unwrap();
         assert_eq!((bytes.len(), bytes.capacity()), (LEN, LEN));
     }
 
     #[cfg(unix)]
     #[test]
-    fn a_named_pipe_with_a_writer_is_supported() {
+    fn a_named_pipe_with_a_writer_reads_within_the_limit() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("pipe");
         assert_eq!(
@@ -173,8 +192,25 @@ mod tests {
             .arg(&path)
             .spawn()
             .unwrap();
-        let bytes = read_file_with_limit(&path, SMALL).unwrap();
+        let bytes = SMALL.read_file(&path).unwrap();
         assert_eq!(writer.wait().unwrap().code(), Some(0));
         assert_eq!(bytes, b"a\nb\n");
+    }
+
+    #[test]
+    fn a_limit_is_a_positive_whole_number_of_mib() {
+        assert_eq!(ByteLimit::from_mib(1).map(ByteLimit::bytes), Some(1_048_576));
+        assert_eq!(ByteLimit::DEFAULT.bytes(), 268_435_456);
+        assert_eq!(ByteLimit::DEFAULT.mib(), 256);
+        assert_eq!(ByteLimit::from_mib(0), None);
+        assert_eq!(ByteLimit::from_mib(u64::MAX / 1_048_576 + 1), None);
+    }
+
+    #[test]
+    fn the_error_names_the_limit_in_mib_and_the_setting_that_raises_it() {
+        assert_eq!(
+            LimitError { actual: 1_048_577, limit: 1_048_576 }.to_string(),
+            "the file holds 1048577 bytes or more, past the 1 MiB limit (max-file-size-mib)"
+        );
     }
 }

@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use camino::{Utf8Path, Utf8PathBuf};
-use merge_core::document::{Labels, MergeDocument, MergeOptions, Output};
+use merge_content::ByteLimit;
+use merge_core::document::{LabelCountError, Labels, MergeDocument, MergeOptions, Output};
 use merge_core::markers::{self, MarkerError, Parsed};
 use merge_core::merge3::{Inputs, Semantics, ShapeError};
 use merge_core::text::{DecodeError, Text};
@@ -232,7 +233,9 @@ impl InCommit {
     /// [`VcsError`] when the repository refuses the write
     /// ([`JjRepository::write_conflict_since`]).
     pub fn write(&self, content: &[u8], dry_run: bool) -> Result<Rewrite, VcsError> {
-        let mut repo = JjRepository::discover(&self.root)?.with_config(self.discovery.jj_config());
+        let mut repo = JjRepository::discover(&self.root)?
+            .with_config(self.discovery.jj_config())
+            .with_limit(self.discovery.limit());
         // A poisoned lock still holds a whole commit ID: the lock guards one assignment.
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
         let rewrite = repo.write_conflict_since(
@@ -280,8 +283,8 @@ impl Loaded {
     ///
     /// # Errors
     ///
-    /// [`crate::SessionError`] when the labels do not fit or the inputs exceed the byte budget.
-    pub fn open(self, options: MergeOptions) -> Result<Opened, crate::SessionError> {
+    /// [`LabelCountError`] when the labels do not fit the inputs.
+    pub fn open(self, options: MergeOptions) -> Result<Opened, LabelCountError> {
         let options = MergeOptions {
             marker_length: options.marker_length.max(self.marker_length.unwrap_or_default()),
             ..options
@@ -307,8 +310,6 @@ pub struct Conflicted {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ResolveError {
-    #[error(transparent)]
-    Limit(#[from] merge_content::LimitError),
     #[error(transparent)]
     Vcs(#[from] VcsError),
     #[error("{0} is not conflicted")]
@@ -412,10 +413,11 @@ pub fn load(
 ) -> Result<Loaded, ResolveError> {
     let file = absolute(&cwd.join(path))?;
     let discovery = run.discovery().clone();
+    let limit = discovery.limit();
     let Some(repo) = run.open_mut()? else {
         let cwd = absolute(cwd)?;
         let shown = file.strip_prefix(&cwd).map_or_else(|_| file.clone(), Utf8Path::to_owned);
-        return from_markers(shown, file, None);
+        return from_markers(shown, file, None, limit);
     };
     // Discovery canonicalises, so the root shares `file`'s form.
     let relative = file
@@ -426,20 +428,19 @@ pub fn load(
         repo.snapshot()?;
     }
     let Some(conflict) = repo.read_conflict(&relative)? else {
-        return from_markers(relative, file, Some(repo.kind()));
+        return from_markers(relative, file, Some(repo.kind()), limit);
     };
     let recorded = repo.recorded(&relative)?;
     let record = Some(Record { root: repo.root().to_owned(), path: relative.clone(), discovery });
     if conflict.sides.iter().all(|side| side.content == TermContent::Absent) {
         return Err(ResolveError::DeletedEverywhere(relative));
     }
-    let working = working_text(&relative, &file, &conflict.sides)?;
+    let working = working_text(&relative, &file, &conflict.sides, limit)?;
     if working.as_ref().is_some_and(|text| !markers::has_conflict_start(text.content())) {
         return Err(ResolveError::ResolvedInWorkingTree(relative));
     }
     let (sides, side_labels) = decode(&relative, "side", conflict.sides)?;
     let (bases, base_labels) = decode(&relative, "base", conflict.bases)?;
-    merge_core::text::check_input_sizes(sides.iter().chain(&bases))?;
     let inputs = Inputs::new(sides, bases)
         .map_err(|source| ResolveError::Shape { path: relative.clone(), source })?;
     // A VCS without a record of the working-tree file, such as git, cannot say whether it
@@ -498,7 +499,6 @@ pub fn load_at_commit(
     }
     let (sides, side_labels) = decode(&relative, "side", conflict.sides)?;
     let (bases, base_labels) = decode(&relative, "base", conflict.bases)?;
-    merge_core::text::check_input_sizes(sides.iter().chain(&bases))?;
     let inputs = Inputs::new(sides, bases)
         .map_err(|source| ResolveError::Shape { path: relative.clone(), source })?;
     let marker_length = merge_core::jj::marker_length(&inputs);
@@ -540,7 +540,6 @@ pub(crate) fn parent_inputs(
 ) -> Result<Inputs, ResolveError> {
     let (sides, _) = decode(path, "side", conflict.sides)?;
     let (bases, _) = decode(path, "base", conflict.bases)?;
-    merge_core::text::check_input_sizes(sides.iter().chain(&bases))?;
     Inputs::new(sides, bases)
         .map_err(|source| ResolveError::Shape { path: path.to_owned(), source })
 }
@@ -564,19 +563,20 @@ fn decode(
 ///
 /// # Errors
 ///
-/// [`ResolveError::Read`] when the file cannot be read, and
+/// [`ResolveError::Read`] when the file cannot be read or passes `limit`, and
 /// [`ResolveError::WorkingTreeNotText`] when it is not text: it may hold a hand resolution,
 /// which a save would overwrite.
 fn working_text(
     path: &Utf8Path,
     file: &Utf8Path,
     sides: &[ConflictTerm],
+    limit: ByteLimit,
 ) -> Result<Option<Text>, ResolveError> {
     let markers_written = sides.iter().all(|side| matches!(side.content, TermContent::File { .. }));
     if !markers_written {
         return Ok(None);
     }
-    let bytes = match merge_content::read_file(file.as_std_path()) {
+    let bytes = match limit.read_file(file.as_std_path()) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(source) => return Err(ResolveError::Read { path: path.to_owned(), source }),
@@ -613,13 +613,14 @@ fn sides(parsed: &Parsed) -> impl Iterator<Item = &str> {
     parsed.inputs.sides().iter().map(Text::content)
 }
 
-/// The conflict in `file`'s markers, `path` naming it in errors.
+/// The conflict in `file`'s markers, read within `limit`, `path` naming it in errors.
 fn from_markers(
     path: Utf8PathBuf,
     file: Utf8PathBuf,
     repo: Option<RepoKind>,
+    limit: ByteLimit,
 ) -> Result<Loaded, ResolveError> {
-    let bytes = match merge_content::read_file(file.as_std_path()) {
+    let bytes = match limit.read_file(file.as_std_path()) {
         Ok(bytes) => bytes,
         Err(source) => return Err(ResolveError::Read { path, source }),
     };

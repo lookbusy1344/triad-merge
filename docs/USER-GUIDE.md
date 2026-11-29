@@ -438,20 +438,21 @@ triad-merge show-config                    # the settings in effect
 
 Bind a key with `keybind = CHORD=ACTION`, for example `keybind = cmd+j=next-conflict`.
 
-The windows follow the system's language. `ui-language = ja` holds them to Japanese; the others are `en`, `es`, `zh-CN`, `zh-TW`, `ko`, `de`, `fr`, `pt-BR`, `uk`, `pl`, `nl`, `sv` and `ru`. The command line stays in English.
+triad reads at most 256 MiB from one file, pipe or file in a repository. A larger file exits with 3 and names the limit; the output stays as it was. Raise the limit in the config file:
 
-## 8. Exit codes
+```
+max-file-size-mib = 1024
+```
 
-A file can hold up to 256 MiB encoded and 256 MiB decoded as UTF-8. A merge or
-diff accepts up to 512 MiB across its decoded inputs. Rename and copy detection
-holds up to 256 MiB of file bytes at once; past that it counts exact matches
-only. A limit error names the required and
-allowed byte counts and exits with 3; the current document and output stay intact.
-Shell process substitution remains supported, for example:
+Inputs can be pipes, so shell process substitution works:
 
 ```sh
 triad-merge diff <(jj file show -r @- src/main.rs) <(jj file show -r @ src/main.rs)
 ```
+
+The windows follow the system's language. `ui-language = ja` holds them to Japanese; the others are `en`, `es`, `zh-CN`, `zh-TW`, `ko`, `de`, `fr`, `pt-BR`, `uk`, `pl`, `nl`, `sv` and `ru`. The command line stays in English.
+
+## 8. Exit codes
 
 | Code | Merge, `resolve` | `diff --inspect` | `stack` | Other commands |
 |---|---|---|---|---|

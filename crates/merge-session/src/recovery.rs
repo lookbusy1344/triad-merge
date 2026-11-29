@@ -51,7 +51,7 @@ fn prune_entry(path: &Path, now: SystemTime) -> io::Result<()> {
 
 /// The journal at `path`, if it has this format and holds commands.
 fn read_saved(path: &Path) -> Option<Journal> {
-    let journal = match merge_content::read_file(path) {
+    let journal = match merge_content::ByteLimit::DEFAULT.read_file(path) {
         Ok(bytes) => Journal::parse(&bytes),
         Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
         Err(error) => {

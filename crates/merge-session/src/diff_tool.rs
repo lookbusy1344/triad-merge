@@ -5,6 +5,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use camino::Utf8Path;
+use merge_content::ByteLimit;
 use merge_core::diff2::Rope;
 use merge_core::text::{Encoding, Text};
 use vcs::{Repository, RevSpec, VcsError};
@@ -52,9 +53,10 @@ pub fn read_pair(
         Some(file) => (file, true),
         None => (right.clone(), readonly_left),
     };
+    let limit = repo.discovery().limit();
     Ok([
-        side(left.clone(), left_absent.clone(), readonly_left)?,
-        side(right_file, right_absent.clone(), readonly_right)?,
+        side(left.clone(), left_absent.clone(), readonly_left, limit)?,
+        side(right_file, right_absent.clone(), readonly_right, limit)?,
     ])
 }
 
@@ -62,8 +64,9 @@ pub fn read_pair(
 /// in jj's temporary directory opens `repo`.
 fn working_copy_file(repo: &mut RunRepository, right: &Path, cwd: &Path) -> Option<PathBuf> {
     jj_diff_copy(right, cwd)?;
+    let limit = repo.discovery().limit();
     let found = match repo.open() {
-        Ok(Some(open)) => jj_working_copy(open, right, cwd),
+        Ok(Some(open)) => jj_working_copy(open, right, cwd, limit),
         Ok(None) => Ok(None),
         Err(error) => Err(error.into()),
     };
@@ -74,10 +77,15 @@ fn working_copy_file(repo: &mut RunRepository, right: &Path, cwd: &Path) -> Opti
     })
 }
 
-/// The side at `path`, or an empty read-only side titled `absent`.
-fn side(path: PathBuf, absent: Option<String>, read_only: bool) -> Result<ToolSide, SessionError> {
+/// The side at `path`, of at most `limit` bytes, or an empty read-only side titled `absent`.
+fn side(
+    path: PathBuf,
+    absent: Option<String>,
+    read_only: bool,
+    limit: ByteLimit,
+) -> Result<ToolSide, SessionError> {
     match absent {
-        None => Ok(ToolSide::File { text: read_text(&path)?, path, read_only }),
+        None => Ok(ToolSide::File { text: read_text(&path, limit)?, path, read_only }),
         Some(title) => Text::decode(Vec::new())
             .map(|text| ToolSide::Absent { title, text })
             .map_err(|source| SessionError::Decode { path, source }),
@@ -130,15 +138,17 @@ pub enum DiffToolError {
 /// the right side of jj's `jj-diff-<random>` directory and the copy holds the bytes of both
 /// the regular file on disk and that file in the working-copy commit `@`. jj passes no
 /// revisions, so the bytes stand in for them. git has no working-copy commit, so `None` there
-/// and in every other case.
+/// and in every other case. Each file read holds at most `limit` bytes.
 ///
 /// # Errors
 ///
-/// [`DiffToolError`] when the repository, the copy or the file on disk cannot be read.
+/// [`DiffToolError`] when the repository, the copy or the file on disk cannot be read, or
+/// passes `limit`.
 pub fn jj_working_copy(
     repo: &dyn Repository,
     right: &Path,
     cwd: &Path,
+    limit: ByteLimit,
 ) -> Result<Option<PathBuf>, DiffToolError> {
     let Some((JJ_DIFF_RIGHT, path)) = jj_diff_side(right, cwd) else {
         return Ok(None);
@@ -147,12 +157,12 @@ pub fn jj_working_copy(
         return Ok(None);
     };
     let file = repo.root().join(path).into_std_path_buf();
-    let Some(on_disk) = regular_file(&file)? else {
+    let Some(on_disk) = regular_file(&file, limit)? else {
         return Ok(None);
     };
     let copy = cwd.join(right);
-    let copied = merge_content::read_file(&copy)
-        .map_err(|source| DiffToolError::Read { path: copy, source })?;
+    let copied =
+        limit.read_file(&copy).map_err(|source| DiffToolError::Read { path: copy, source })?;
     if copied != on_disk {
         return Ok(None);
     }
@@ -167,11 +177,12 @@ pub fn jj_working_copy(
     }
 }
 
-/// The bytes of `path` when it is a regular file; `None` when it is missing or anything else.
-fn regular_file(path: &Path) -> Result<Option<Vec<u8>>, DiffToolError> {
+/// The bytes of `path`, at most `limit`, when it is a regular file; `None` when it is missing
+/// or anything else.
+fn regular_file(path: &Path, limit: ByteLimit) -> Result<Option<Vec<u8>>, DiffToolError> {
     let read_error = |source| DiffToolError::Read { path: path.to_path_buf(), source };
     match std::fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_file() => merge_content::read_file(path).map(Some).map_err(read_error),
+        Ok(meta) if meta.is_file() => limit.read_file(path).map(Some).map_err(read_error),
         Ok(_) => Ok(None),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(read_error(error)),

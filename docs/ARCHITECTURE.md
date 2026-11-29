@@ -9,17 +9,17 @@ triad is a Cargo workspace of twelve crates in six layers. Layer 0 holds shared 
 | Layer | Crate | Role | Depends on |
 |---|---|---|---|
 | 5 | `triad-merge` | The binaries `triad-merge` and `triad-merge-gui`. | `merge-cli`, `merge-app`, `merge-session`, `merge-config` |
-| 4 | `merge-cli` | Argument parsing and every form that runs without a window. No GPUI. | `merge-session`, `merge-config`, `merge-syntax`, `merge-core`, `vcs` |
+| 4 | `merge-cli` | Argument parsing and every form that runs without a window. No GPUI. | `merge-session`, `merge-config`, `merge-syntax`, `merge-core`, `vcs`, `merge-content` |
 | 4 | `merge-app` | The GPUI shell: windows, panes, toolbar, menus, keys. | `merge-session`, `merge-view`, `merge-config`, `merge-syntax`, `merge-core`, `vcs`, `merge-content` |
 | 3 | `merge-session` | The layer under both front ends: semantics, repository discovery, loading, saving, recovery, exit codes. | `merge-config`, `merge-syntax`, `vcs-git`, `vcs-jj`, `merge-core`, `vcs`, `merge-content` |
 | 3 | `merge-view` | The view model: rows, scroll sync, navigation, status, origins. No GPUI. | `merge-syntax`, `merge-core`, `vcs` |
-| 2 | `merge-config` | The config file's format, the settings, the key bindings. | `merge-core` |
+| 2 | `merge-config` | The config file's format, the settings, the key bindings. | `merge-core`, `merge-content` |
 | 2 | `merge-syntax` | Languages, tree-sitter grammars, highlight spans, syntax boundaries for the merge. | `merge-core` |
 | 2 | `vcs-git` | `Repository` over gix. | `vcs`, `merge-content` |
 | 2 | `vcs-jj` | `Repository` over jj-lib, plus the jj-native operations. | `vcs`, `merge-content` |
-| 1 | `merge-core` | The engine: text decoding, line diff, n-way alignment, resolution, undo, output. No I/O, no VCS, no UI. | `merge-content` |
+| 1 | `merge-core` | The engine: text decoding, line diff, n-way alignment, resolution, undo, output. No I/O, no VCS, no UI. | none |
 | 1 | `vcs` | The `Repository` trait and the types both backends fill. | `merge-content` |
-| 0 | `merge-content` | Named byte budgets, `LimitError`, bounded file and stream reads. | none |
+| 0 | `merge-content` | `ByteLimit`, `LimitError`, bounded file and stream reads. | none |
 
 The diagram reads from the top down. The binaries sit at the top; the shared content limits sit below the engine and VCS contract. Each arrow points from a crate to a crate it uses. The diagram draws the main uses; the table lists every dependency.
 
@@ -65,13 +65,7 @@ Exit codes are spec §6.2's and live in `merge_session::ExitCode`: 0 resolved, 1
 
 ### 1.2 Shared content resources
 
-`merge-content` holds the fixed budgets and `LimitError`, independent of GPUI
-and repository types. The engine imports the limits for decoding and rename
-matching; the session and backends use the bounded readers at I/O boundaries.
-`read_file` checks opened-file metadata and then the stream; `read` supports
-pipes and stops at a one-byte overflow probe. Front ends keep the source error
-and show it through their normal error flow. This crate owns no configuration,
-repository or document state.
+`merge-content` holds `ByteLimit`, the most bytes triad reads from one file, pipe or blob, and `LimitError`. `merge-config` parses `max-file-size-mib` into a `ByteLimit`; the front ends put it on `Discovery`, which the backends read, and pass it to plain-file reads. `read_file` checks the opened file's length, then reads through a bound one byte past the limit; `read` does the same for a pipe or a filter's output. Front ends keep the source error and show it through their normal error flow. The rename search in `merge-core` takes a byte budget as a number; `dir_diff` sets it to twice the limit.
 
 ## 2. `merge-core`
 

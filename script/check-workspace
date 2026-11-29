@@ -3,7 +3,7 @@
 # - Every workspace crate inherits the workspace lints.
 # - The build holds one copy of gix, the one jj-lib uses.
 # - merge-config reaches no repository: of the workspace crates it depends on merge-core
-#   alone (DESIGN.md §A13.7).
+#   and merge-content alone (DESIGN.md §A13.7).
 # - The front ends reach the VCS backends only through merge-session: merge-cli and merge-app
 #   take vcs-jj and vcs-git as dev-dependencies alone.
 # - Each crate under vendor/ is the one the build uses: a version bump that leaves its
@@ -35,7 +35,7 @@ if [[ "$gix_versions" == *,* ]]; then
   status=1
 fi
 
-config_allowed='merge-core'
+config_allowed='merge-core merge-content'
 config_deps=$(jq -r --arg root "$root/crates" '.packages[] | select(.name == "merge-config")
   | .dependencies[] | select(.path != null and (.path | gsub("\\\\"; "/") | startswith($root))) | .name' <<<"$metadata" | sort -u)
 for dep in $config_deps; do

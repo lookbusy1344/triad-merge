@@ -9,6 +9,7 @@ use std::error::Error;
 
 use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
 use gix::bstr::BString;
+use merge_content::ByteLimit;
 use vcs::{
     Annotation, ChangeInfo, CommitId, Conflict, ConflictStyle, ConflictTerm, EntryKind, LineOrigin,
     MergeCandidates, Parent, Pinned, Recorded, RepoKind, Repository, RevSpec, Term, TermContent,
@@ -45,6 +46,8 @@ enum Pending {
 pub struct GitRepository {
     repo: gix::Repository,
     root: Utf8PathBuf,
+    /// The most bytes a blob or a filter's output may hold.
+    limit: ByteLimit,
 }
 
 impl GitRepository {
@@ -92,15 +95,20 @@ impl GitRepository {
             return Err(VcsError::NoWorkingCopy(git_dir.to_owned()));
         };
         let root = Utf8PathBuf::from_path_buf(workdir.to_owned()).map_err(VcsError::NotUtf8)?;
-        Ok(Self { repo, root })
+        Ok(Self { repo, root, limit: ByteLimit::DEFAULT })
+    }
+
+    /// The repository reading at most `limit` bytes of a blob or a filter's output.
+    #[must_use]
+    pub fn with_limit(self, limit: ByteLimit) -> Self {
+        Self { limit, ..self }
     }
 
     fn blob(&self, id: impl Into<gix::ObjectId>) -> Result<Vec<u8>, VcsError> {
         let id = id.into();
         let header = self.repo.find_header(id).map_err(backend("reading a blob header"))?;
-        merge_content::FILE.check(usize::try_from(header.size()).unwrap_or(usize::MAX))?;
+        self.limit.check(header.size())?;
         let object = self.repo.find_object(id).map_err(backend("reading a blob"))?;
-        merge_content::FILE.check(object.data.len())?;
         Ok(object.detach().data)
     }
 
@@ -322,7 +330,9 @@ impl GitRepository {
         } else {
             Mode::FILE
         };
-        let bytes = merge_content::read_file(file.as_std_path())
+        let bytes = self
+            .limit
+            .read_file(file.as_std_path())
             .map_err(backend("reading the resolved file"))?;
         let blob = self.clean(path, &bytes, &index)?;
         let id = self.repo.write_blob(blob).map_err(backend("writing the resolved file"))?.detach();
@@ -349,27 +359,19 @@ impl GitRepository {
         index: &gix::index::State,
     ) -> Result<Vec<u8>, VcsError> {
         use gix::filter::plumbing::pipeline::convert::ToGitOutcome;
-        use std::io::Read as _;
         let (mut pipeline, _) =
             self.repo.filter_pipeline(None).map_err(backend("loading git's filters"))?;
         let outcome = pipeline
             .convert_to_git(bytes, path.as_std_path(), index)
             .map_err(backend("running git's clean filters"))?;
-        let converted = match outcome {
+        Ok(match outcome {
             ToGitOutcome::Unchanged(_) => bytes.to_vec(),
             ToGitOutcome::Buffer(converted) => converted.to_vec(),
+            // A filter is an external process: its output is bounded as a pipe's is.
             ToGitOutcome::Process(reader) => {
-                let mut converted = Vec::new();
-                reader
-                    .take((merge_content::FILE.bytes + 1) as u64)
-                    .read_to_end(&mut converted)
-                    .map_err(backend("running git's clean filters"))?;
-                merge_content::FILE.check(converted.len())?;
-                converted
+                self.limit.read(reader).map_err(backend("running git's clean filters"))?
             }
-        };
-        merge_content::FILE.check(converted.len())?;
-        Ok(converted)
+        })
     }
 
     fn trusts_file_mode(&self) -> bool {
@@ -615,14 +617,9 @@ impl Repository for GitRepository {
             return Ok(None);
         }
         let [base, ours, theirs] = self.stopped_terms()?;
-        let mut retained = 0;
         let [base, ours, theirs] = [(base, entries[0]), (ours, entries[1]), (theirs, entries[2])]
             .map(|(term, entry)| {
-                let content = self.term_content(entry)?;
-                if let TermContent::File { bytes, .. } = &content {
-                    retained = merge_content::INPUTS.check_sum([retained, bytes.len()])?;
-                }
-                Ok::<_, VcsError>(ConflictTerm { term, content })
+                self.term_content(entry).map(|content| ConflictTerm { term, content })
             });
         Ok(Some(Conflict {
             path: path.to_owned(),

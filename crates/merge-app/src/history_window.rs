@@ -237,8 +237,8 @@ impl HistoryWindow {
             let mut repo = discovery.find([dir.as_path()]);
             let (native, commit) = merge_session::native::load_at_operation(&mut repo, &file, &op)
                 .map_err(|e| crate::error_text::describe(&e))?;
-            let (left, right) =
-                crate::run::native_sides(native).map_err(|e| crate::error_text::describe(&e))?;
+            let (left, right) = crate::run::native_sides(native, repo.discovery().limit())
+                .map_err(|e| crate::error_text::describe(&e))?;
             let commit = commit.as_str().to_owned();
             Ok::<_, String>(Loaded { left, right, file, commit, repo })
         });

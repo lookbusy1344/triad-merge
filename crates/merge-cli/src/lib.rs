@@ -13,6 +13,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use merge_config::settings::{self, Settings};
+use merge_content::ByteLimit;
 use merge_core::document::{MergeDocument, OutputEnding};
 use merge_session::dir_diff::{self, Pair};
 use merge_session::env::Env;
@@ -148,7 +149,7 @@ where
             .ok()
     };
     let env = Env::from_process();
-    let discovery = Discovery::from_env(&env);
+    let discovery = Discovery::from_env(&env).with_limit(settings.max_file_size);
     match invocation {
         Invocation::ShowConfig { defaults, docs } => {
             let shown = if defaults { &Settings::default() } else { &settings };
@@ -381,11 +382,12 @@ fn batch_form(
     stdout: &mut impl Write,
     stderr: &mut impl Write,
 ) -> Result<ExitCode, CliError> {
+    let limit = run.discovery.limit();
     match batch {
         Batch::Headless { mut merge, commands } => {
             let mut repo = run.discovery.of_merge(cwd, Some(&merge.output));
             choose_for(&mut merge, settings, cwd, &mut repo, run)?;
-            headless(&merge, commands.as_deref(), settings.line_ending)
+            headless(&merge, commands.as_deref(), settings.line_ending, limit)
         }
         Batch::Resolve(mut resolve) => {
             let cwd = cwd.ok_or(CliError::NoWorkingDirectory)?;
@@ -417,16 +419,17 @@ fn batch_form(
                 run.env,
             )?;
             let (text, code) =
-                inspect::inspect(&files, options, chosen, settings.line_ending, json)?;
+                inspect::inspect(&files, options, chosen, settings.line_ending, json, limit)?;
             show(stdout, &text, code)
         }
         Batch::DiffInspect { left, right, diff, json, unified } => {
             let (text, code) = match (dir_diff::pair(&left, &right)?, unified) {
-                (Pair::Directories, None) => inspect::dirs_inspect(&left, &right, json)?,
+                (Pair::Directories, None) => inspect::dirs_inspect(&left, &right, json, limit)?,
                 (Pair::Directories, Some(_)) => return Err(CliError::UnifiedDirectories),
-                (Pair::Files, None) => inspect::diff_inspect(&left, &right, &diff, json)?,
+                (Pair::Files, None) => inspect::diff_inspect(&left, &right, &diff, json, limit)?,
                 (Pair::Files, Some(context)) => {
-                    let (patch, code) = inspect::diff_unified(&left, &right, &diff, context)?;
+                    let (patch, code) =
+                        inspect::diff_unified(&left, &right, &diff, context, limit)?;
                     if run.reader == Reader::Terminal {
                         return show(stdout, &patch.text(), code);
                     }
@@ -566,7 +569,7 @@ fn resolve_in_commit(
     stdout: &mut impl Write,
 ) -> Result<ExitCode, CliError> {
     let loaded = resolve::load_at_commit(cwd, rev, path, discovery)?;
-    let mut opened = loaded.open(resolve.options.clone())?;
+    let mut opened = loaded.open(resolve.options.clone()).map_err(SessionError::from)?;
     if resolve.reuse {
         let taken = reuse(&mut opened)?;
         show(stdout, &reuse_line(taken, resolve.dry_run), ExitCode::Resolved)?;
@@ -613,7 +616,7 @@ fn resolve_headless(
             }
             loaded => loaded?,
         };
-        let mut opened = loaded.open(resolve.options.clone())?;
+        let mut opened = loaded.open(resolve.options.clone()).map_err(SessionError::from)?;
         if resolve.reuse {
             let taken = reuse(&mut opened)?;
             show(stdout, &reuse_line(taken, resolve.dry_run), ExitCode::Resolved)?;
@@ -750,9 +753,10 @@ pub fn headless(
     merge: &Merge,
     commands: Option<&Path>,
     ending: OutputEnding,
+    limit: ByteLimit,
 ) -> Result<ExitCode, CliError> {
     let mut document =
-        load(&merge.files, merge.options.clone(), merge.labels.clone(), merge.language())?;
+        load(&merge.files, merge.options.clone(), merge.labels.clone(), merge.language(), limit)?;
     if let Some(path) = commands {
         replay::apply_file(&mut document, path)?;
     }
@@ -981,8 +985,8 @@ mod tests {
             labels: Labels::new(vec!["l".to_owned()], vec![]),
             title: None,
         };
-        let error =
-            headless(&merge, None, OutputEnding::Keep).expect_err("one label for two sides");
+        let error = headless(&merge, None, OutputEnding::Keep, ByteLimit::DEFAULT)
+            .expect_err("one label for two sides");
         assert!(
             matches!(
                 error,
