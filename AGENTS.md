@@ -146,6 +146,7 @@ Push only on explicit request. Before `jj git push` or moving a shared bookmark,
 
 | Path | Contents |
 |---|---|
+| `crates/merge-content` | Named byte limits, `LimitError` and bounded file and stream reads, shared by the engine, session and VCS backends. |
 | `crates/merge-core` | Engine: text, diff, alignment, resolution, edits, undo, output. `testing` feature: seeded fixture generator. |
 | `crates/merge-syntax` | Languages, tree-sitter grammars, highlight spans, syntax-aware merge boundaries. No UI. |
 | `crates/merge-view` | View model. No GPUI. |
