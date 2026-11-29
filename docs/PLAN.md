@@ -52,7 +52,6 @@ In order. Each is one or more commits.
 | Work | Blocked on | Where |
 |---|---|---|
 | Release checklist: spoken VoiceOver steps | The owner | §2 |
-| A test of `resolve` in a jj repository whose working copy records no marker length: the length then comes from `Backend::marker_length`, and no test fails when it returns none | — | `merge-session/src/resolve.rs` |
 | git `resolve`: a Save that writes markers after an earlier Save staged the path resolved leaves the stage-0 entry; put the conflict stages back | — | spec §7.4 |
 | Linux: the windows on GNOME X11; the accessibility tree; the config path and file watcher; release checklist and spec §9 on the Linux reference machine | A Linux desktop with a GPU for spec §9 | §E7.1 |
 | Linux packages: triad's MIT licence file and dependency notices | The release | §E7.1 |
