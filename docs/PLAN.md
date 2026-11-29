@@ -56,6 +56,7 @@ In order. Each is one or more commits. Resource-limit boundary tests and pipe-in
 | Work | Blocked on | Where |
 |---|---|---|
 | Whitespace symbols in the editors read each space's x with a scan from the line's first glyph: a long line of spaces with whitespace shown costs O(spaces × glyphs) per layout | — | `char_marks::whitespace_symbols`, `InputLine::x_for_index` |
+| A diff-window reload that fails, unreadable or past the byte limits, changes nothing and tells the user nothing; the pane goes stale. A banner naming the cause? | Owner's choice | spec §6.1; `DiffSession::disk_text` |
 | Release checklist: spoken VoiceOver steps | The owner | §2 |
 | git `resolve`: a Save that writes markers after an earlier Save staged the path resolved leaves the stage-0 entry; put the conflict stages back | — | spec §7.4 |
 | Linux: the windows on GNOME X11; the accessibility tree; the config path and file watcher; release checklist and spec §9 on the Linux reference machine | A Linux desktop with a GPU for spec §9 | §E7.1 |

@@ -77,7 +77,7 @@ allocating an expanded string near the limit; small files skip that extra pass.
 `check_input_sizes` accounts for shared fallback before conversion. Session
 alignment checks the aggregate again. A diff reload checks both the incoming
 text and the other pane's projected fallback size before converting either; a
-refusal keeps both panes and logs its cause. The GUI translates resource errors in
+refusal keeps both panes and logs its cause, as an unreadable file does (spec §6.1). The GUI translates resource errors in
 its error catalogue and keeps the current document when a load fails.
 
 `Text` holds the decoded content as `Arc<str>` and a line index; a clone shares both. `decode` works on bytes; the caller reads files and reports I/O errors. Lines end at `\n` only; a lone `\r` is a character inside a line, as in git and the result editor. A file with a NUL in the first `BINARY_SNIFF_BYTES` (8000) bytes, git's binary rule, is UTF-16 without a BOM when `utf16_order` finds a byte order there: no `00 00` unit and more line feed units (`0A 00` LE, `00 0A` BE) in one order than in the other; the whole file must then decode in that order, or it is binary. The test works on units, never on which bytes are NUL, since text such as `一` (U+4E00, `00 4E` in LE) puts NULs at both parities. `Encoding` names each UTF with and without a BOM (`Utf16Le`, `Utf16LeBom`), so a save writes back what it read. Errors carry byte offsets from the file start, BOM included.
