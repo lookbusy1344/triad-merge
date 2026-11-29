@@ -1,6 +1,6 @@
 # Code review and repair plan
 
-Review date: 2026-11-29. Each finding below is checked against the source.
+Review date: 2026-11-29. Each finding below is checked against the source. R1 and R3–R6 are fixed; R2 waits on the owner.
 
 | ID | Verdict | Finding | Work area |
 |---|---|---|---|
@@ -8,7 +8,7 @@ Review date: 2026-11-29. Each finding below is checked against the source.
 | R2 | Owner's choice | A carriage return at a line's end hides with whitespace hidden | spec §5 |
 | R3 | Done | Badge layout scans the badge list for each glyph | vendored editor |
 | R4 | Done | Rename matching keeps every loaded source to the end of the search | `merge-core` |
-| R5 | Partial | Output stamps read the whole file to hash it | `merge-session` |
+| R5 | Done | Output stamps read the whole file to hash it | `merge-session` |
 | R6 | Done | CLI stdout errors leave a successful exit status | `merge-cli` |
 
 ## R1. Save & Exit can drop edits made during the write
@@ -73,8 +73,10 @@ and `a_source_goes_once_no_later_added_file_can_match_it_by_size`.
 
 ## R5. Output stamps read the whole file to hash it
 
-`Stamp::read` reads the whole output file to hash it. A fixed-size buffer
-hashes it in constant memory.
+`Stamp::read` read the whole output file to hash it.
+
+Fixed: it hashes the file 64 KiB at a time. Test:
+`a_file_longer_than_a_read_reads_as_the_stamp_of_all_its_bytes`.
 
 The rest of the original finding is set aside:
 

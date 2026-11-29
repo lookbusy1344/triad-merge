@@ -6,8 +6,8 @@ Where the project stands and what comes next. [SPEC.md](SPEC.md) sets the behavi
 
 As of 2026-11-29.
 
-The source review of 2026-11-29 has one open repair: output
-stamps read the whole file. [code-review.md](code-review.md) holds it as R5.
+The source review of 2026-11-29 ([code-review.md](code-review.md)) is repaired,
+apart from R2, which waits on the owner.
 
 | Milestone | State | Part |
 |---|---|---|
@@ -43,8 +43,6 @@ Build profiles (root `Cargo.toml`): `release` aborts on panic and strips symbols
 
 In order. Each is one or more commits.
 
-First, R5 of [code-review.md](code-review.md). The feature queue follows.
-
 1. **Close M3.** Skipped for now by the owner. The spoken VoiceOver steps of `docs/release-checklist.md`, with the owner at the machine: every control reachable and named, a pick toggled from VoiceOver, the result's text read. Rerun checklist step 6 on jj.
 2. **Screen-reader support** (part J). Skipped for now by the owner: live status, conflict regions, scrolling the row table, in the order of §J7.
 3. **Review and diff features** (part G): §G7 and §G12–§G14.
@@ -56,7 +54,6 @@ First, R5 of [code-review.md](code-review.md). The feature queue follows.
 
 | Work | Blocked on | Where |
 |---|---|---|
-| Source review repair: stamp hashing | — | [code-review.md](code-review.md) |
 | Whitespace symbols in the editors read each space's x with a scan from the line's first glyph: a long line of spaces with whitespace shown costs O(spaces × glyphs) per layout | — | `char_marks::whitespace_symbols`, `InputLine::x_for_index` |
 | A carriage return at a line's end without a following newline, or a second one before CRLF, hides with whitespace hidden; draw it as a badge? | Owner's choice | [code-review.md](code-review.md) R2; spec §5 |
 | Release checklist: spoken VoiceOver steps | The owner | §2 |

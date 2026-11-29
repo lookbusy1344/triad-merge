@@ -1,9 +1,14 @@
 //! What a file holds, by length and hash, so the merge window can tell when another program
 //! changes OUTPUT (spec §6.3).
 
+use std::fs::File;
 use std::hash::{DefaultHasher, Hasher as _};
-use std::io;
+use std::io::{self, Read as _};
 use std::path::Path;
+
+/// The bytes [`Stamp::read`] hashes at a time, so a file of any length hashes in this much
+/// memory.
+const READ_CHUNK: usize = 64 * 1024;
 
 /// A file's bytes by length and hash, or its absence. Two stamps differ when the bytes do;
 /// a collision of the 64-bit hash at the same length goes unseen.
@@ -21,16 +26,32 @@ impl Stamp {
         Self::Held { len: bytes.len(), hash: hasher.finish() }
     }
 
-    /// The stamp of the file at `path` now. A missing file is [`Stamp::Absent`].
+    /// The stamp of the file at `path` now, read [`READ_CHUNK`] bytes at a time. A missing
+    /// file is [`Stamp::Absent`].
     ///
     /// # Errors
     ///
     /// The read's error when the file exists and cannot be read.
     pub fn read(path: &Path) -> io::Result<Self> {
-        match std::fs::read(path) {
-            Ok(bytes) => Ok(Self::of(&bytes)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::Absent),
-            Err(error) => Err(error),
+        let mut file = match File::open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::Absent),
+            Err(error) => return Err(error),
+        };
+        let mut hasher = DefaultHasher::new();
+        let mut chunk = vec![0; READ_CHUNK];
+        let mut len = 0;
+        loop {
+            match file.read(&mut chunk) {
+                Ok(0) => return Ok(Self::Held { len, hash: hasher.finish() }),
+                // The hasher streams, so chunks hash as the whole file does in `of`.
+                Ok(n) => {
+                    hasher.write(&chunk[..n]);
+                    len += n;
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(error),
+            }
         }
     }
 }
@@ -67,6 +88,15 @@ mod tests {
         let path = dir.path().join("out");
         std::fs::write(&path, "x\n").unwrap();
         assert_eq!(Stamp::read(&path).unwrap(), Stamp::of(b"x\n"));
+    }
+
+    #[test]
+    fn a_file_longer_than_a_read_reads_as_the_stamp_of_all_its_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("out");
+        let bytes: Vec<u8> = (0..=u8::MAX).cycle().take(READ_CHUNK * 2 + 3).collect();
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(Stamp::read(&path).unwrap(), Stamp::of(&bytes));
     }
 
     #[test]
