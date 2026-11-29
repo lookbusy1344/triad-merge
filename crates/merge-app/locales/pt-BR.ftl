@@ -341,8 +341,7 @@ diff-pane-unified = Unificada: { $left } contra { $right }
 
 ## Status bar
 
-repo-git = repo git
-repo-jj = repo jj
+repo-vcs = repo { $vcs }
 repo-none = sem repo
 mode-git = mesclagem git
 mode-jj = mesclagem jj

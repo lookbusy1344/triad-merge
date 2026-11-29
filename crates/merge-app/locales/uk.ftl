@@ -355,8 +355,7 @@ diff-pane-unified = Єдиний вигляд: { $left } проти { $right }
 
 ## Status bar
 
-repo-git = репозиторій git
-repo-jj = репозиторій jj
+repo-vcs = репозиторій { $vcs }
 repo-none = без репозиторію
 mode-git = злиття git
 mode-jj = злиття jj

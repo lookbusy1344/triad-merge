@@ -340,8 +340,7 @@ diff-pane-unified = Sammanslagen: { $left } mot { $right }
 
 ## Status bar
 
-repo-git = git-förråd
-repo-jj = jj-förråd
+repo-vcs = { $vcs }-förråd
 repo-none = inget förråd
 mode-git = git-sammanslagning
 mode-jj = jj-sammanslagning

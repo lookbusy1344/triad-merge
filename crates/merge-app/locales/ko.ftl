@@ -285,8 +285,7 @@ diff-pane-unified = 통합 보기: { $left } 대 { $right }
 
 ## Status bar
 
-repo-git = git 저장소
-repo-jj = jj 저장소
+repo-vcs = { $vcs } 저장소
 repo-none = 저장소 없음
 mode-git = git 병합
 mode-jj = jj 병합

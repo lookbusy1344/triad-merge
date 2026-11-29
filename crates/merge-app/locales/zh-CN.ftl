@@ -285,8 +285,7 @@ diff-pane-unified = 统一视图：{ $left } 对比 { $right }
 
 ## Status bar
 
-repo-git = git 仓库
-repo-jj = jj 仓库
+repo-vcs = { $vcs } 仓库
 repo-none = 无仓库
 mode-git = git 合并
 mode-jj = jj 合并
