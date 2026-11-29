@@ -1,6 +1,6 @@
 //! jj, through jj-lib.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use camino::Utf8Path;
 use merge_core::merge3::Inputs;
@@ -8,6 +8,8 @@ use vcs::{RepoKind, Repository, VcsError};
 use vcs_jj::JjRepository;
 
 use super::{Backend, DiffToolSides, MergeToolFile};
+use crate::env::Env;
+use crate::install::{self, InstallError, Installed};
 use crate::repository::Discovery;
 
 /// jj's data directory at a workspace root.
@@ -69,6 +71,14 @@ impl Backend for Jj {
     }
 
     /// `jj diff --tool` checks out both sides to a temporary directory.
+    fn user_config(&self, env: &Env) -> Result<PathBuf, InstallError> {
+        install::jj_config_path(env)
+    }
+
+    fn install(&self, config: &Path, program: &Path) -> Result<Installed, InstallError> {
+        install::jj(config, program)
+    }
+
     fn diff_tool_sides(&self) -> DiffToolSides {
         DiffToolSides::Copies
     }

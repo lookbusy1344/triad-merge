@@ -1,6 +1,6 @@
 //! git, through gix.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use camino::Utf8Path;
 use merge_core::merge3::Inputs;
@@ -8,6 +8,8 @@ use vcs::{RepoKind, Repository, VcsError};
 use vcs_git::GitRepository;
 
 use super::{Backend, DiffToolSides, MergeToolFile};
+use crate::env::Env;
+use crate::install::{self, InstallError, Installed};
 use crate::repository::Discovery;
 
 /// git's data directory, or the `.git` file of a linked work tree or submodule.
@@ -64,6 +66,14 @@ impl Backend for Git {
 
     /// `git difftool` passes the working-tree file itself for a side that is the working
     /// tree, and a temporary copy for any other.
+    fn user_config(&self, env: &Env) -> Result<PathBuf, InstallError> {
+        install::git_config_path(env)
+    }
+
+    fn install(&self, config: &Path, program: &Path) -> Result<Installed, InstallError> {
+        install::git(config, program)
+    }
+
     fn diff_tool_sides(&self) -> DiffToolSides {
         DiffToolSides::WorkingTreeOrCopies
     }
