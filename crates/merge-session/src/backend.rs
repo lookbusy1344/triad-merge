@@ -61,6 +61,34 @@ pub trait Backend: Sync {
     /// to the working copy, for a VCS that reads only markers at least as long; `None` when
     /// it reads any length.
     fn marker_length(&self, inputs: &Inputs) -> Option<usize>;
+
+    /// Where the VCS's merge tool call names the conflicted file.
+    fn merge_tool_file(&self) -> MergeToolFile;
+
+    /// How the sides of the VCS's diff tool call find their commits.
+    fn diff_tool_sides(&self) -> DiffToolSides;
+}
+
+/// Where a VCS's merge tool call names the conflicted file, whose line origins a merge looks
+/// up (spec §7.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MergeToolFile {
+    /// OUTPUT is the working-tree file: `git mergetool`.
+    Output,
+    /// OUTPUT is a temporary copy, and the title names the file from the root: `jj resolve`.
+    Title,
+}
+
+/// How each side of a VCS's diff tool call finds the commit its lines come from (spec §7.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffToolSides {
+    /// Both sides are copies: each takes the first copy candidate
+    /// ([`Repository::copy_candidates`]) whose file holds its bytes. `jj diff --tool`.
+    Copies,
+    /// A side may be the working-tree file, annotated against its default parent by a line
+    /// diff. A copy takes the first copy candidate whose file holds its bytes, else, when the
+    /// index holds them, the index's base by a line diff. `git difftool`.
+    WorkingTreeOrCopies,
 }
 
 /// Every backend, in the order discovery tries them at each directory: jj before git, so a

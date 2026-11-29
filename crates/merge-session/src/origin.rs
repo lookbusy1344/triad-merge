@@ -16,8 +16,9 @@ use merge_config::settings::RevisionId;
 use merge_core::diff::{DiffOptions, diff_lines};
 use merge_core::merge3::{Inputs, Source as Input};
 use merge_core::text::{Encoding, Text};
-use vcs::{Annotation, CommitId, LineOrigin, RepoKind, Repository, RevSpec, VcsError};
+use vcs::{Annotation, CommitId, LineOrigin, Repository, RevSpec, VcsError};
 
+use crate::backend::{self, DiffToolSides, MergeToolFile};
 use crate::repository::RunRepository;
 
 /// The ID the line origins name a jj revision by, as the config file's `revision-id` sets it.
@@ -171,10 +172,9 @@ fn merge_in(
     title: Option<&str>,
     inputs: &Inputs,
 ) -> Result<Vec<Option<Source>>, VcsError> {
-    // `jj resolve` names the file in the title; `git mergetool` writes to it.
-    let path = match repo.kind() {
-        RepoKind::Jj => title.map(Utf8PathBuf::from),
-        RepoKind::Git => relative(repo, output),
+    let path = match backend::of(repo.kind()).merge_tool_file() {
+        MergeToolFile::Title => title.map(Utf8PathBuf::from),
+        MergeToolFile::Output => relative(repo, output),
     };
     let Some(path) = path else {
         return Ok(merge_inputs(inputs).map(|_| None).collect());
@@ -252,7 +252,8 @@ fn diff_in(
 ///
 /// The file is the path below a `jj-diff-<random>` side, else a side that lies in the working
 /// tree, else `title`. The repository is the run's
-/// ([`RunRepository::of_diff_tool`]), which the sources keep for annotating.
+/// ([`RunRepository::of_diff_tool`]), which the sources keep for annotating. Each side
+/// finds its commit as the backend's [`DiffToolSides`] says:
 /// - git: a side in the working tree is annotated against the default parent, by a line diff;
 ///   a copy takes `HEAD` when it holds its bytes, else, when the index does, `HEAD` by a line
 ///   diff.
@@ -295,17 +296,17 @@ fn diff_tool_in(
         return Ok([None, None]);
     };
     let [left_in_tree, right_in_tree] = in_tree.map(|found| found.as_ref() == Some(&path));
-    match repo.kind() {
-        RepoKind::Jj => {
+    match backend::of(repo.kind()).diff_tool_sides() {
+        DiffToolSides::Copies => {
             let candidates = repo.copy_candidates()?;
             Ok([
                 first_exact(repo, &path, left, &candidates)?,
                 first_exact(repo, &path, right, &candidates)?,
             ])
         }
-        RepoKind::Git => Ok([
-            git_tool_side(repo, &path, left, left_in_tree)?,
-            git_tool_side(repo, &path, right, right_in_tree)?,
+        DiffToolSides::WorkingTreeOrCopies => Ok([
+            tree_or_copy_side(repo, &path, left, left_in_tree)?,
+            tree_or_copy_side(repo, &path, right, right_in_tree)?,
         ]),
     }
 }
@@ -338,8 +339,9 @@ fn annotation(
     }
 }
 
-/// One side of `git difftool`: the working-tree file itself, or a copy.
-fn git_tool_side(
+/// One side of a [`DiffToolSides::WorkingTreeOrCopies`] diff tool, such as `git difftool`:
+/// the working-tree file itself, or a copy.
+fn tree_or_copy_side(
     repo: &dyn Repository,
     path: &Utf8Path,
     input: &Text,

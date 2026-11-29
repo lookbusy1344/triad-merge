@@ -7,7 +7,7 @@ use merge_core::merge3::Inputs;
 use vcs::{RepoKind, Repository, VcsError};
 use vcs_git::GitRepository;
 
-use super::Backend;
+use super::{Backend, DiffToolSides, MergeToolFile};
 use crate::repository::Discovery;
 
 /// git's data directory, or the `.git` file of a linked work tree or submodule.
@@ -55,5 +55,16 @@ impl Backend for Git {
 
     fn marker_length(&self, _: &Inputs) -> Option<usize> {
         None
+    }
+
+    /// `git mergetool` writes the working-tree file.
+    fn merge_tool_file(&self) -> MergeToolFile {
+        MergeToolFile::Output
+    }
+
+    /// `git difftool` passes the working-tree file itself for a side that is the working
+    /// tree, and a temporary copy for any other.
+    fn diff_tool_sides(&self) -> DiffToolSides {
+        DiffToolSides::WorkingTreeOrCopies
     }
 }

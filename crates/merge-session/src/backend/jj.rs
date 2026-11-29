@@ -7,7 +7,7 @@ use merge_core::merge3::Inputs;
 use vcs::{RepoKind, Repository, VcsError};
 use vcs_jj::JjRepository;
 
-use super::Backend;
+use super::{Backend, DiffToolSides, MergeToolFile};
 use crate::repository::Discovery;
 
 /// jj's data directory at a workspace root.
@@ -61,5 +61,15 @@ impl Backend for Jj {
     /// and parses back only markers at least as long.
     fn marker_length(&self, inputs: &Inputs) -> Option<usize> {
         Some(merge_core::jj::marker_length(inputs))
+    }
+
+    /// `jj resolve` writes a temporary copy and names the file in the title.
+    fn merge_tool_file(&self) -> MergeToolFile {
+        MergeToolFile::Title
+    }
+
+    /// `jj diff --tool` checks out both sides to a temporary directory.
+    fn diff_tool_sides(&self) -> DiffToolSides {
+        DiffToolSides::Copies
     }
 }
