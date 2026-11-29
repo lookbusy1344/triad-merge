@@ -10,6 +10,7 @@ use camino::Utf8PathBuf;
 use vcs::{RepoKind, Repository, VcsError};
 use vcs_jj::config::ConfigEnv;
 
+use crate::backend;
 use crate::env::Env;
 use crate::native::{self, Repo};
 use crate::{jj_config, resolve};
@@ -117,9 +118,10 @@ impl WorkingCopy {
 impl RunRepository {
     /// The repository `dirs` lie in, as [`native::discover`] finds each: from the directory
     /// made canonical, so a directory that does not exist, or the empty path, lies in none.
-    /// A `.git` git cannot open names no repository, so a git repository opens here, where
-    /// opening is cheap; jj's opens on the first read. What the run reads before opening, the
-    /// kind and the root, is then what opens.
+    /// A backend that [confirms by opening](crate::backend::Backend::confirms_by_opening)
+    /// opens here, and a root it cannot open names no repository: a `.git` git cannot open.
+    /// Any other opens on the first read. What the run reads before opening, the kind and
+    /// the root, is then what opens.
     #[must_use]
     pub fn find<'a>(dirs: impl IntoIterator<Item = &'a Path>) -> Self {
         let dirs: Vec<PathBuf> = dirs.into_iter().map(Path::to_path_buf).collect();
@@ -127,9 +129,11 @@ impl RunRepository {
         let found = dirs
             .iter()
             .filter_map(|dir| native::find_from(dir))
-            .find(|repo| match repo.kind {
-                RepoKind::Jj => true,
-                RepoKind::Git => match native::open(repo, &Discovery::default()) {
+            .find(|repo| {
+                if !backend::of(repo.kind).confirms_by_opening() {
+                    return true;
+                }
+                match native::open(repo, &Discovery::default()) {
                     Ok(repo) => {
                         open = Some(repo);
                         true
@@ -137,10 +141,10 @@ impl RunRepository {
                     Err(VcsError::NotARepository(_)) => false,
                     // Still the run's repository: the step that opens it reports the error.
                     Err(error) => {
-                        tracing::debug!(%error, root = %repo.root.display(), "git cannot open the repository yet");
+                        tracing::debug!(%error, root = %repo.root.display(), "the backend cannot open the repository yet");
                         true
                     }
-                },
+                }
             });
         Self { dirs, found, open, discovery: Discovery::default() }
     }

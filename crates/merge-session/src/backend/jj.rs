@@ -1,0 +1,49 @@
+//! jj, through jj-lib.
+
+use std::path::Path;
+
+use camino::Utf8Path;
+use vcs::{RepoKind, Repository, VcsError};
+use vcs_jj::JjRepository;
+
+use super::Backend;
+use crate::repository::Discovery;
+
+/// jj's data directory at a workspace root.
+const STORE_DIR: &str = ".jj";
+
+/// jj, in any layout: colocated with git or internal.
+#[derive(Debug, Clone, Copy)]
+pub struct Jj;
+
+impl Backend for Jj {
+    fn kind(&self) -> RepoKind {
+        RepoKind::Jj
+    }
+
+    fn name(&self) -> &'static str {
+        "jj"
+    }
+
+    fn store_dir(&self) -> &'static str {
+        STORE_DIR
+    }
+
+    fn is_root(&self, dir: &Path) -> bool {
+        dir.join(STORE_DIR).is_dir()
+    }
+
+    /// Opening loads the repository at its head operation: the first read opens it.
+    fn confirms_by_opening(&self) -> bool {
+        false
+    }
+
+    /// jj's snapshots read the run's jj config.
+    fn open(
+        &self,
+        root: &Utf8Path,
+        discovery: &Discovery,
+    ) -> Result<Box<dyn Repository>, VcsError> {
+        Ok(Box::new(JjRepository::discover(root)?.with_config(discovery.jj_config())))
+    }
+}

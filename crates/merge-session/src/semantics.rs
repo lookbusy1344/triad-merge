@@ -14,7 +14,7 @@ use vcs::{ConflictStyle as GitStyle, RepoKind};
 
 use crate::native::Repo;
 #[cfg(test)]
-use crate::native::{GIT_DIR, JJ_DIR, nearest_repo};
+use crate::native::nearest_repo;
 use crate::repository::{RunRepository, output_dir};
 
 /// The merge a run makes: whose semantics, and the rules jj's config also sets.
@@ -136,6 +136,10 @@ mod tests {
     use std::fs;
 
     use super::*;
+
+    /// jj's and git's data directories at a repository root (spec §6.1).
+    const JJ_DIR: &str = ".jj";
+    const GIT_DIR: &str = ".git";
 
     #[test]
     fn jj_semantics_write_diff3_whatever_the_setting_and_git_say() {

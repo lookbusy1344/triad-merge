@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use camino::{Utf8Path, Utf8PathBuf};
 use merge_core::text::{DecodeError, Text};
 use vcs::{CommitId, EntryKind, RepoKind, Repository, RevSpec, TermContent, Tree, VcsError};
-use vcs_git::GitRepository;
 use vcs_jj::{Interdiff, InterdiffSide, JjRepository};
 
+use crate::backend::{self, BACKENDS};
 use crate::dir_diff::{self, Blob, Change, ChangedFile, Content, Difference};
 use crate::repository::{Discovery, RunRepository};
 
@@ -84,14 +84,8 @@ pub(crate) fn find_from(dir: &Path) -> Option<Repo> {
 pub(crate) fn open(repo: &Repo, discovery: &Discovery) -> Result<Box<dyn Repository>, VcsError> {
     let root =
         Utf8Path::from_path(&repo.root).ok_or_else(|| VcsError::NotUtf8(repo.root.clone()))?;
-    Ok(match repo.kind {
-        RepoKind::Jj => Box::new(JjRepository::discover(root)?.with_config(discovery.jj_config())),
-        RepoKind::Git => Box::new(GitRepository::open(root)?),
-    })
+    backend::of(repo.kind).open(root, discovery)
 }
-
-pub(crate) const JJ_DIR: &str = ".jj";
-pub(crate) const GIT_DIR: &str = ".git";
 
 /// A repository found from a path.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,21 +94,17 @@ pub struct Repo {
     pub root: PathBuf,
 }
 
-/// The nearest of `dir` and its ancestors that holds `.jj` or `.git`, jj when it holds both.
-/// A `.git` file, as in a git worktree, counts. The one rule that finds a repository:
-/// [`RunRepository`](crate::repository::RunRepository) takes its candidates from it, and
-/// [`discover`] opens the repository it names.
+/// The nearest of `dir` and its ancestors that is a repository root, by the first backend in
+/// [`BACKENDS`] that takes it: jj when it holds both `.jj` and `.git`. The one rule that
+/// finds a repository: [`RunRepository`](crate::repository::RunRepository) takes its
+/// candidates from it, and [`discover`] opens the repository it names.
 #[must_use]
 pub fn nearest_repo(dir: &Path) -> Option<Repo> {
     dir.ancestors().find_map(|root| {
-        let kind = if root.join(JJ_DIR).is_dir() {
-            RepoKind::Jj
-        } else if root.join(GIT_DIR).exists() {
-            RepoKind::Git
-        } else {
-            return None;
-        };
-        Some(Repo { kind, root: root.to_owned() })
+        BACKENDS
+            .iter()
+            .find(|backend| backend.is_root(root))
+            .map(|backend| Repo { kind: backend.kind(), root: root.to_owned() })
     })
 }
 
