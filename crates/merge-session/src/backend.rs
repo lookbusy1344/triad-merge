@@ -121,3 +121,36 @@ pub fn of(kind: RepoKind) -> &'static dyn Backend {
         RepoKind::Jj => &Jj,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every kind of repository. The match fails to compile for a new variant until it is
+    /// listed here.
+    fn every_kind() -> [RepoKind; 2] {
+        let listed = |kind: RepoKind| match kind {
+            RepoKind::Git | RepoKind::Jj => kind,
+        };
+        [RepoKind::Git, RepoKind::Jj].map(listed)
+    }
+
+    #[test]
+    fn every_kind_has_one_backend_in_the_registry() {
+        for kind in every_kind() {
+            let listed: Vec<_> = BACKENDS.iter().filter(|backend| backend.kind() == kind).collect();
+            assert_eq!(listed.len(), 1, "{kind:?} is listed once");
+        }
+        assert_eq!(BACKENDS.len(), every_kind().len(), "the registry lists no other backend");
+    }
+
+    #[test]
+    fn of_gives_the_registered_backend_of_its_kind() {
+        for kind in every_kind() {
+            let backend = of(kind);
+            assert_eq!(backend.kind(), kind);
+            let registered = BACKENDS.iter().find(|listed| listed.kind() == kind).unwrap();
+            assert_eq!(backend.name(), registered.name());
+        }
+    }
+}
