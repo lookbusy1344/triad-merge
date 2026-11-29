@@ -1,11 +1,11 @@
 # Code review and repair plan
 
-Review date: 2026-11-29. Each finding below is checked against the source. R1 and R3–R6 are fixed; R2 waits on the owner.
+Review date: 2026-11-29. Each finding below is checked against the source. R1–R6 are fixed.
 
 | ID | Verdict | Finding | Work area |
 |---|---|---|---|
 | R1 | Done | Save & Exit can drop edits made during the write | `merge-session`, `merge-app` |
-| R2 | Owner's choice | A carriage return at a line's end hides with whitespace hidden | spec §5 |
+| R2 | Done | Standalone trailing CRs hide with whitespace hidden | `merge-view`, vendored editor |
 | R3 | Done | Badge layout scans the badge list for each glyph | vendored editor |
 | R4 | Done | Rename matching keeps every loaded source to the end of the search | `merge-core` |
 | R5 | Done | Output stamps read the whole file to hash it | `merge-session` |
@@ -25,17 +25,17 @@ failed write or an edit ends the request. Tests:
 `diff::save_and_exit_waits_for_a_save_asked_for_after_it` and the
 `diff_session` exit tests.
 
-## R2. A carriage return at a line's end hides with whitespace hidden
+## R2. Standalone carriage returns remain visible
 
-`tabs::split_ending` takes every `\r` at a line's end as part of the ending, and
-the editor's `marked_part` takes a final `\r`. Spec §5 says "a carriage return
-at a line's end belongs to the line ending", so the code follows the spec. With
-whitespace shown, each such `\r` draws as `␍`. With whitespace hidden, a lone
-`\r` at the end of the file draws nothing, while a `\r` inside a line draws a
-badge. The diff still marks such a line as changed.
+Only the single CR immediately before LF belongs to the line ending. A CR at
+EOF, an extra CR before CRLF and an interior CR draw as U+000D badges with
+whitespace on or off. `tabs::split_ending` removes one LF and its optional CR.
+The editor's paint and wrap paths distinguish LF-followed segments from EOF
+and continuation segments. Whitespace symbols mark only the CR in CRLF.
 
-Making a `\r` without a following `\n`, or a second `\r` before CRLF, draw as a
-badge is a change to spec §5. It waits on the owner.
+Tests: `standalone_trailing_returns_are_content_with_whitespace_hidden`,
+`standalone_trailing_returns_keep_badges_with_whitespace_shown`, and the vendor
+GPUI test `standalone_returns_draw_badges_at_eof_and_before_crlf`.
 
 ## R3. Badge layout scans the badge list for each glyph
 

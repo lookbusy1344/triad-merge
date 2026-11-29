@@ -56,8 +56,8 @@ fn badge_width(c: char, digit: Pixels) -> Pixels {
     digit * badge_label(c).len() as f32 + BADGE_PADDING * 2.
 }
 
-/// The part of `text` whose characters are marked: all of it, less a final `\r` when `text`
-/// ends its line, since that `\r` belongs to the line ending.
+/// The part of `text` whose characters are marked: all of it, less the CR of a CRLF ending.
+/// `ends_line` is true only when LF follows this segment.
 fn marked_part(text: &str, ends_line: bool) -> &str {
     if ends_line {
         text.strip_suffix('\r').unwrap_or(text)
@@ -243,7 +243,7 @@ pub(crate) fn whitespace_symbols(
     space_width: Pixels,
     return_width: Pixels,
 ) -> Vec<(Symbol, Pixels)> {
-    let body = marked_part(text, end != LineEnd::Wrapped);
+    let body = marked_part(text, end == LineEnd::Newline);
     let mut symbols: Vec<_> = body
         .char_indices()
         .filter_map(|(ix, c)| {
@@ -511,17 +511,17 @@ mod tests {
     #[test]
     fn the_no_newline_symbol_follows_the_text_and_its_carriage_return() {
         assert_eq!(symbols("ab", LineEnd::NoNewline), [(Symbol::NoNewline, 20.)]);
-        // The `\r` is 10 px at 20; its symbol ends at 24, inside it, so the mark follows the
-        // `\r` at 30.
+        // A standalone CR is content, not a CRLF whitespace symbol. The fixture's
+        // glyph occupies 20..30, so the missing-newline mark follows it.
         assert_eq!(
             symbols("ab\r", LineEnd::NoNewline),
-            [(Symbol::CarriageReturn, 20.), (Symbol::NoNewline, 30.)]
+            [(Symbol::NoNewline, 30.)]
         );
         assert!(symbols("ab", LineEnd::Newline).is_empty());
-        // A carriage return symbol wider than the `\r` pushes the mark past it.
+        // The CRLF symbol width does not move a standalone CR's final mark.
         let shaped = layout("ab\r");
         let wide = whitespace_symbols(|ix| shaped.x_for_index(ix), "ab\r", LineEnd::NoNewline, px(SYMBOL), px(15.));
-        assert_eq!(wide.last(), Some(&(Symbol::NoNewline, px(35.))));
+        assert_eq!(wide.last(), Some(&(Symbol::NoNewline, px(30.))));
     }
 
     #[test]

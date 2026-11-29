@@ -62,9 +62,9 @@ pub struct Expanded<'a> {
     body: usize,
 }
 
-/// `line` split into its text and its ending: the `\n` and `\r` at its end.
+/// `line` split into its text and its LF or CRLF ending.
 fn split_ending(line: &str) -> (&str, &str) {
-    let body = line.trim_end_matches(['\n', '\r']);
+    let body = line.strip_suffix('\n').map_or(line, |body| body.strip_suffix('\r').unwrap_or(body));
     (body, &line[body.len()..])
 }
 
@@ -394,6 +394,26 @@ mod tests {
     }
 
     #[test]
+    fn standalone_trailing_returns_are_content_with_whitespace_hidden() {
+        for line in ["x\r", "x\r\r\n"] {
+            let drawn = expand(line, PLAIN);
+            assert_eq!(drawn.text(), "xU+000D");
+            assert_eq!(drawn.marks(), [(1..7, Mark::Unusual(Unusual::Invisible))]);
+            assert_eq!(drawn.offset(1), 1);
+            assert_eq!(drawn.line_offset(7), 2);
+            assert_eq!(columns(line, PLAIN), 7);
+        }
+        assert_eq!(expand("\r", PLAIN).text(), "U+000D");
+        assert_eq!(expand("x\r\n", PLAIN).text(), "x");
+    }
+
+    #[test]
+    fn standalone_trailing_returns_keep_badges_with_whitespace_shown() {
+        assert_eq!(expand("x\r", SHOWN).text(), "xU+000D∅");
+        assert_eq!(expand("x\r\r\n", SHOWN).text(), "xU+000D␍");
+    }
+
+    #[test]
     fn line_offset_reverses_offset_with_code_points_and_tabs() {
         let line = format!("é\t{RLO}x\u{E0041}\ty\u{A0}");
         let drawn = expand(&line, PLAIN);
@@ -434,15 +454,15 @@ mod tests {
         let drawn = expand("a", SHOWN);
         assert_eq!(drawn.text(), "a∅");
         assert_eq!(drawn.marks(), [(1..4, Mark::Whitespace)]);
-        assert_eq!(expand("a\r", SHOWN).text(), "a␍∅");
+        assert_eq!(expand("a\r", SHOWN).text(), "aU+000D∅");
         assert_eq!(expand("\r\n", SHOWN).text(), "␍");
         assert_eq!(expand("\n", SHOWN).text(), "");
     }
 
     #[test]
     fn a_byte_in_the_ending_marks_maps_to_the_end_of_the_text() {
-        // a, then ␍ at 1..4 and ∅ at 4..7: every byte past a is line byte 1.
-        let drawn = expand("a\r", SHOWN);
+        // a, then the CRLF symbol ␍ at 1..4: every byte past a is line byte 1.
+        let drawn = expand("a\r\n", SHOWN);
         assert_eq!(
             (0..=9).map(|b| drawn.line_offset(b)).collect::<Vec<_>>(),
             [0, 1, 1, 1, 1, 1, 1, 1, 1, 1]
@@ -472,15 +492,15 @@ mod tests {
         assert_eq!(columns("ab", SHOWN), 3);
         assert_eq!(columns("ab\n", SHOWN), 2);
         assert_eq!(columns("\r\n", SHOWN), 1);
-        assert_eq!(columns("a\r", SHOWN), 3);
+        assert_eq!(columns("ab\r\n", SHOWN), 3);
+        assert_eq!(columns("a\r", SHOWN), 8);
         assert_eq!(widest(["ab\n", "abc"].into_iter(), SHOWN), 4);
     }
 
     #[test]
     fn line_offset_reverses_offset_with_whitespace_shown() {
-        for line in ["é \tx\u{202E} y\r\n", "a\t \t", " \r"] {
+        for (line, body) in [("é \tx\u{202E} y\r\n", 10), ("a\t \t", 4), (" \r", 2)] {
             let drawn = expand(line, SHOWN);
-            let body = line.trim_end_matches(['\n', '\r']).len();
             let boundaries = (0..=body).filter(|&b| line.is_char_boundary(b));
             assert!(
                 boundaries.into_iter().all(|b| drawn.line_offset(drawn.offset(b)) == b),

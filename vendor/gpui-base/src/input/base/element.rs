@@ -2546,15 +2546,15 @@ impl<M: InputModeKind> TextElement<M> {
         if is_single_line {
             let original = display_text.to_string();
             let text: SharedString =
-                char_marks::masked(&original, marker, true).into_owned().into();
+                char_marks::masked(&original, marker, false).into_owned().into();
             let aligned_runs = align_runs_to_char_boundaries(&text, runs);
             let line_runs = aligned_runs.as_deref().unwrap_or(runs);
             let mut shaped_line = window
                 .text_system()
                 .shape_line(text, font_size, line_runs, None);
-            char_marks::widen(&mut shaped_line, &original, marker, digit, true);
+            char_marks::widen(&mut shaped_line, &original, marker, digit, false);
             expand_tabs(&mut shaped_line, tab_stop);
-            let marks = char_marks::marks_of(&shaped_line, &original, 0, marker, true, |label| {
+            let marks = char_marks::marks_of(&shaped_line, &original, 0, marker, false, |label| {
                 shape_label(label, window)
             });
 
@@ -2626,7 +2626,8 @@ impl<M: InputModeKind> TextElement<M> {
 
                 let original = &line_text[range.clone()];
                 originals.push(original);
-                let ends_line = range.end == line_text.len();
+                let ends_line = range.end == line_text.len()
+                    && state.text.line_start_offset(buffer_line) + range.end < state.text.len();
                 let sub_line: SharedString =
                     char_marks::masked(original, marker, ends_line).into_owned().into();
                 let line_runs =
@@ -7504,6 +7505,22 @@ mod tests {
                 ]
             );
         });
+    }
+
+    #[gpui::test]
+    fn standalone_returns_draw_badges_at_eof_and_before_crlf(cx: &mut TestAppContext) {
+        for wrap in [false, true] {
+            let (editor, window) = marked_editor(cx, "a\r\r\nb\r", wrap);
+            let mut visual = VisualTestContext::from_window(window.into(), cx);
+            visual.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                let state = editor.read(cx);
+                let labels: Vec<usize> = state.last_layout.as_ref().unwrap().lines.iter()
+                    .map(|line| line.char_marks.iter().filter(|m| m.label.is_some()).count()).collect();
+                assert_eq!(labels, [1, 1]);
+                assert_eq!(state.text.to_string(), "a\r\r\nb\r");
+            });
+        }
     }
 
     #[gpui::test]

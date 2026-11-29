@@ -6,8 +6,7 @@ Where the project stands and what comes next. [SPEC.md](SPEC.md) sets the behavi
 
 As of 2026-11-29.
 
-The source review of 2026-11-29 ([code-review.md](code-review.md)) is repaired,
-apart from R2, which waits on the owner.
+The source review of 2026-11-29 ([code-review.md](code-review.md)) is repaired.
 
 | Milestone | State | Part |
 |---|---|---|
@@ -55,7 +54,6 @@ In order. Each is one or more commits.
 | Work | Blocked on | Where |
 |---|---|---|
 | Whitespace symbols in the editors read each space's x with a scan from the line's first glyph: a long line of spaces with whitespace shown costs O(spaces × glyphs) per layout | — | `char_marks::whitespace_symbols`, `InputLine::x_for_index` |
-| A carriage return at a line's end without a following newline, or a second one before CRLF, hides with whitespace hidden; draw it as a badge? | Owner's choice | [code-review.md](code-review.md) R2; spec §5 |
 | Release checklist: spoken VoiceOver steps | The owner | §2 |
 | git `resolve`: a Save that writes markers after an earlier Save staged the path resolved leaves the stage-0 entry; put the conflict stages back | — | spec §7.4 |
 | Linux: the windows on GNOME X11; the accessibility tree; the config path and file watcher; release checklist and spec §9 on the Linux reference machine | A Linux desktop with a GPU for spec §9 | §E7.1 |
