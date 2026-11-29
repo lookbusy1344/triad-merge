@@ -329,7 +329,7 @@ struct Pane {
     annotated: Option<Carried>,
 }
 
-/// Whether the window exits once a save has written every side.
+/// Whether the window asks to exit once the save has written every side.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AfterSave {
     Stay,
@@ -1616,13 +1616,17 @@ impl DiffWindow {
     /// Write each side with unsaved edits to its own path, as it stands now, off the UI
     /// thread and once the save before has landed, then snapshot the jj working copy when
     /// the run owns one. On a failure, an alert says why and the side keeps its marker; a
-    /// failed snapshot leaves the file written and a banner says why. `after` says whether
-    /// the window exits once every side is saved.
+    /// failed snapshot leaves the file written and a banner says why. With `AfterSave::Exit`
+    /// the window exits once the last save running lands with every side saved.
     fn save(&mut self, after: AfterSave, window: &mut Window, cx: &mut Context<Self>) {
         for side in SIDES {
             self.send_edits(side, window, cx);
         }
         let job = self.session.start_save();
+        if after == AfterSave::Exit {
+            // A save is running now, so the request waits for it: it never exits here.
+            self.session.request_exit();
+        }
         let before = self.saving.take();
         self.saving = Some(cx.spawn_in(window, async move |this, cx| {
             if let Some(before) = before {
@@ -1630,7 +1634,7 @@ impl DiffWindow {
             }
             let saved = cx.background_spawn(async move { job.run() }).await;
             ignore_closed_view(this.update_in(cx, |this, window, cx| {
-                this.saved(saved, after, window, cx);
+                this.saved(saved, window, cx);
             }));
         }));
     }
@@ -1650,15 +1654,10 @@ impl DiffWindow {
     }
 
     /// Take the results of a save's writes: an alert for each side that failed, which keeps
-    /// its marker, as does a side edited while its write ran.
-    fn saved(
-        &mut self,
-        saved: DiffSaved,
-        after: AfterSave,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let SaveReport { failed, snapshot } = self.session.saved(saved);
+    /// its marker, as does a side edited while its write ran. The window exits when an exit
+    /// was asked for and this save leaves nothing unsaved ([`SaveReport::exit`]).
+    fn saved(&mut self, saved: DiffSaved, window: &mut Window, cx: &mut Context<Self>) {
+        let SaveReport { failed, snapshot, exit } = self.session.saved(saved);
         self.snapshotted(snapshot);
         for side in SIDES {
             self.refresh_title(side);
@@ -1679,7 +1678,7 @@ impl DiffWindow {
             .detach();
         }
         cx.notify();
-        if failed.is_empty() && after == AfterSave::Exit {
+        if exit {
             finish(ExitCode::Resolved, cx);
         }
     }
@@ -1709,7 +1708,9 @@ impl DiffWindow {
             self.send_edits(side, window, cx);
         }
         if !self.session.any_modified() {
-            self.exit(window, cx);
+            if self.session.request_exit() {
+                finish(ExitCode::Resolved, cx);
+            }
             return;
         }
         let answer = window.prompt(

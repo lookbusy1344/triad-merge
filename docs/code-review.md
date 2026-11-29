@@ -4,7 +4,7 @@ Review date: 2026-11-29. Each finding below is checked against the source.
 
 | ID | Verdict | Finding | Work area |
 |---|---|---|---|
-| R1 | Fix | Save & Exit can drop edits made during the write | `merge-session`, `merge-app` |
+| R1 | Done | Save & Exit can drop edits made during the write | `merge-session`, `merge-app` |
 | R2 | Owner's choice | A carriage return at a line's end hides with whitespace hidden | spec §5 |
 | R3 | Fix | Badge layout scans the badge list for each glyph | vendored editor |
 | R4 | Fix | Rename matching keeps every loaded source to the end of the search | `merge-core` |
@@ -13,21 +13,17 @@ Review date: 2026-11-29. Each finding below is checked against the source.
 
 ## R1. Save & Exit can drop edits made during the write
 
-`DiffWindow::saved` finishes when no write failed and `after == AfterSave::Exit`.
-`save` sends the editors' edits to the session once, when the save starts. The
-editors stay writable while the write runs. An edit typed in that time sits in
-the editor's patch recorder when the write lands, so the session can mark the
-side clean while the editor holds newer text, and the window exits. `exit`
-waits for the running save and checks only `save_failed`, so it has the same
-gap. A Save queued after a Save & Exit never writes, since the first finishes
-the window.
+`DiffWindow::saved` finished when no write failed and the save was a Save &
+Exit. It checked neither for an edit made while the write ran nor for a later
+save still queued, so the window exited with that edit unsaved, or before the
+later save wrote.
 
-Fix: when a save lands, send the editors' edits to the session first. The
-session decides the outcome: exit only when no side is modified and no later
-save is queued. An edit after the request keeps the window open; the user can
-ask again. Test: type, Save & Exit, type again before the write lands; the file
-holds the first text, the window stays open with the second, and no exit code is
-recorded.
+Fixed: `DiffSession` counts the saves running and holds the exit request. The
+last save to land exits only when no write failed and no side is modified; a
+failed write or an edit ends the request. Tests:
+`diff::save_and_exit_stays_open_for_an_edit_made_during_the_write`,
+`diff::save_and_exit_waits_for_a_save_asked_for_after_it` and the
+`diff_session` exit tests.
 
 ## R2. A carriage return at a line's end hides with whitespace hidden
 

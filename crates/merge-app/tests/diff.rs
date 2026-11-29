@@ -572,6 +572,48 @@ fn save_and_exit_writes_without_asking_then_exits(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn save_and_exit_stays_open_for_an_edit_made_during_the_write(cx: &mut TestAppContext) {
+    let files = Files::new("a\n", "b\n");
+    let o = open(cx, &files);
+    type_at(cx, &o, Side::Left, 0, "x");
+    press(cx, &o, "secondary-q");
+    type_at(cx, &o, Side::Left, 0, "y");
+    cx.run_until_parked();
+    assert_eq!(files.read(Side::Left), "xa\n");
+    assert_eq!(texts(cx, &o.view, Side::Left), ("yxa\n".to_owned(), "yxa\n".to_owned()));
+    assert_eq!(o.finished.codes(), []);
+    let expected = files.path(Side::Left).display().to_string() + MODIFIED;
+    assert_eq!(title(cx, &o.view, Side::Left), expected);
+    press(cx, &o, "secondary-q");
+    cx.run_until_parked();
+    assert_eq!(files.read(Side::Left), "yxa\n");
+    assert_eq!(o.finished.codes(), [ExitCode::Resolved]);
+}
+
+#[gpui_kit::test]
+fn save_and_exit_waits_for_a_save_asked_for_after_it(cx: &mut TestAppContext) {
+    let files = Files::new("a\n", "b\n");
+    let o = open(cx, &files);
+    // Right's file as it is when the window finishes.
+    let on_finish = Rc::new(RefCell::new(Vec::new()));
+    let record = Rc::clone(&on_finish);
+    let right = files.path(Side::Right);
+    cx.update(|cx| {
+        cx.set_global(merge_app::Finish::new(move |code, _| {
+            let text = std::fs::read_to_string(&right).expect("right reads");
+            record.borrow_mut().push((code, text));
+        }));
+    });
+    type_at(cx, &o, Side::Left, 0, "x");
+    press(cx, &o, "secondary-q");
+    type_at(cx, &o, Side::Right, 0, "y");
+    press(cx, &o, "secondary-s");
+    cx.run_until_parked();
+    assert_eq!(files.read(Side::Left), "xa\n");
+    assert_eq!(*on_finish.borrow(), [(ExitCode::Resolved, "yb\n".to_owned())]);
+}
+
+#[gpui_kit::test]
 fn save_and_exit_that_fails_alerts_and_stays_open(cx: &mut TestAppContext) {
     let files = Files::new("a\n", "b\n");
     let o = open(cx, &files);
