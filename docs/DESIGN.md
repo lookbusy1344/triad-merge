@@ -262,7 +262,7 @@ What sets these figures:
 
 #### A6.8 Unusual characters
 
-`merge_core::unusual` holds spec §5's lists in two sorted range tables and classifies a character by binary search; `escaped` writes the classified characters of terminal output as JSON escapes, so `report` in `merge-cli` and the app's error line need no JSON-aware path.
+`merge_core::unusual` holds spec §5's lists in two sorted range tables and classifies a character by binary search; `escaped` writes the classified characters of terminal output as JSON escapes, so `report` and `show` in `merge-cli` and the app's error line need no JSON-aware path. `show` writes stdout and returns `CliError::Output` when the write or its flush fails, except a broken pipe, which keeps the command's code; `report` writes stderr best-effort, since no stream is left to report its failure.
 
 - **Top panes.** `merge_view::tabs::expand` writes each invisible character as its `CodePoint`, as it writes a tab as spaces, and keeps the map between line and drawn bytes, so wrapping, hit testing, selection and the sideways extent follow without change. `runs::cell` carries the marks as a fifth layer; the window paints them in `UnusualPaint`'s colours.
 - **Editors.** The vendored editor takes a `CharMarker` (`EditorState::char_marks`). A badge character is shaped as spaces of its byte length, so bytes and glyph indices stay aligned and no bidirectional control reaches the shaper; its glyphs then become one, as wide as its label in `0`s plus 2 px each side, the way tab stops widen tabs. The wrapper measures with the same steps. A `\r` that ends a line is left to the line ending. The fills paint with the line backgrounds and the labels after the text.

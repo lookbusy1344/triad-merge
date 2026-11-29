@@ -449,6 +449,8 @@ The windows follow the system's language. `ui-language = ja` holds them to Japan
 | 2 | Cancelled | — | — | — |
 | 3 | Error, or a jj-enabled command in git | Error | Error | Error |
 
+A report or patch that stdout cannot take, on a full disk say, exits with 3 and says why on stderr. A reader that stops early, such as `triad-merge diff --inspect --unified a b | head -1`, leaves the command's own code.
+
 ## 9. Report a problem
 
 Rerun with `TRIAD_LOG=debug`. Send the command, what you expected, `triad-merge --version`, your OS version, the day's log, and the input files if you can share them. Logs sit in `~/Library/Caches/triad/logs/` on macOS, `~/.cache/triad/logs/` on Linux and `%LOCALAPPDATA%\triad\cache\logs` on Windows. The log names files and paths and holds none of their text.

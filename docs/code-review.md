@@ -9,7 +9,7 @@ Review date: 2026-11-29. Each finding below is checked against the source.
 | R3 | Fix | Badge layout scans the badge list for each glyph | vendored editor |
 | R4 | Fix | Rename matching keeps every loaded source to the end of the search | `merge-core` |
 | R5 | Partial | Output stamps read the whole file to hash it | `merge-session` |
-| R6 | Fix | CLI stdout errors leave a successful exit status | `merge-cli` |
+| R6 | Done | CLI stdout errors leave a successful exit status | `merge-cli` |
 
 ## R1. Save & Exit can drop edits made during the write
 
@@ -84,10 +84,10 @@ computed exit code, as does the raw unified-patch branch of `diff --inspect`. A
 full disk or an I/O error on stdout exits 0 with no message, and a script takes
 the partial report as complete.
 
-Fix: a failed write of a command's result exits 3 with a message on stderr. A
-broken pipe keeps the computed exit code: the reader chose to stop. Writes to
-stderr stay best-effort. Tests inject a writer that fails with ENOSPC, with
-`BrokenPipe`, and after a prefix.
+Fixed: `show` and `deliver` write stdout and flush it; a failure exits 3 with a
+message on stderr, and a broken pipe keeps the computed code. `report` writes
+stderr best-effort. Tests in `merge-cli`'s `lib.rs` inject a writer that fails
+with ENOSPC, at once and after a prefix, and with a broken pipe.
 
 ## Order
 
