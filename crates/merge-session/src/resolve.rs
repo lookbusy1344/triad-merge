@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use camino::{Utf8Path, Utf8PathBuf};
-use merge_core::document::{LabelCountError, Labels, MergeDocument, MergeOptions, Output};
+use merge_core::document::{Labels, MergeDocument, MergeOptions, Output};
 use merge_core::markers::{self, MarkerError, Parsed};
 use merge_core::merge3::{Inputs, Semantics, ShapeError};
 use merge_core::text::{DecodeError, Text};
@@ -280,8 +280,8 @@ impl Loaded {
     ///
     /// # Errors
     ///
-    /// [`LabelCountError`] when the labels do not fit the inputs.
-    pub fn open(self, options: MergeOptions) -> Result<Opened, LabelCountError> {
+    /// [`crate::SessionError`] when the labels do not fit or the inputs exceed the byte budget.
+    pub fn open(self, options: MergeOptions) -> Result<Opened, crate::SessionError> {
         let options = MergeOptions {
             marker_length: options.marker_length.max(self.marker_length.unwrap_or_default()),
             ..options
@@ -307,6 +307,8 @@ pub struct Conflicted {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ResolveError {
+    #[error(transparent)]
+    Limit(#[from] merge_content::LimitError),
     #[error(transparent)]
     Vcs(#[from] VcsError),
     #[error("{0} is not conflicted")]
@@ -437,6 +439,7 @@ pub fn load(
     }
     let (sides, side_labels) = decode(&relative, "side", conflict.sides)?;
     let (bases, base_labels) = decode(&relative, "base", conflict.bases)?;
+    merge_core::text::check_input_sizes(sides.iter().chain(&bases))?;
     let inputs = Inputs::new(sides, bases)
         .map_err(|source| ResolveError::Shape { path: relative.clone(), source })?;
     // A VCS without a record of the working-tree file, such as git, cannot say whether it
@@ -495,6 +498,7 @@ pub fn load_at_commit(
     }
     let (sides, side_labels) = decode(&relative, "side", conflict.sides)?;
     let (bases, base_labels) = decode(&relative, "base", conflict.bases)?;
+    merge_core::text::check_input_sizes(sides.iter().chain(&bases))?;
     let inputs = Inputs::new(sides, bases)
         .map_err(|source| ResolveError::Shape { path: relative.clone(), source })?;
     let marker_length = merge_core::jj::marker_length(&inputs);
@@ -536,6 +540,7 @@ pub(crate) fn parent_inputs(
 ) -> Result<Inputs, ResolveError> {
     let (sides, _) = decode(path, "side", conflict.sides)?;
     let (bases, _) = decode(path, "base", conflict.bases)?;
+    merge_core::text::check_input_sizes(sides.iter().chain(&bases))?;
     Inputs::new(sides, bases)
         .map_err(|source| ResolveError::Shape { path: path.to_owned(), source })
 }
@@ -571,7 +576,7 @@ fn working_text(
     if !markers_written {
         return Ok(None);
     }
-    let bytes = match std::fs::read(file) {
+    let bytes = match merge_content::read_file(file.as_std_path()) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(source) => return Err(ResolveError::Read { path: path.to_owned(), source }),
@@ -614,7 +619,7 @@ fn from_markers(
     file: Utf8PathBuf,
     repo: Option<RepoKind>,
 ) -> Result<Loaded, ResolveError> {
-    let bytes = match std::fs::read(&file) {
+    let bytes = match merge_content::read_file(file.as_std_path()) {
         Ok(bytes) => bytes,
         Err(source) => return Err(ResolveError::Read { path, source }),
     };

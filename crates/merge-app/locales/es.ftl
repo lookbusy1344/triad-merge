@@ -498,3 +498,5 @@ err-io-read-only = el sistema de archivos es de solo lectura
 component-replace = Reemplazar
 component-replace-all = Reemplazar todo
 component-clear = Borrar
+
+err-content-limit = El contenido necesita { $actual } bytes; el límite es de { $limit } bytes.

@@ -465,10 +465,12 @@ impl JjRepository {
     }
 
     fn read_file(&self, path: &RepoPath, id: &FileId) -> Result<Vec<u8>, VcsError> {
-        let mut reader =
+        let reader =
             self.repo.store().read_file(path, id).block_on().map_err(backend("opening a file"))?;
+        let mut reader = reader.take((merge_content::FILE.bytes + 1) as u64);
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes).block_on().map_err(backend("reading a file"))?;
+        merge_content::FILE.check(bytes.len())?;
         Ok(bytes)
     }
 
@@ -553,12 +555,17 @@ impl JjRepository {
             return Ok(None);
         }
         let (value, labels) = native::simplified(&value, tree.labels());
-        let terms = |values: &mut dyn Iterator<Item = &Option<TreeValue>>, side: bool| {
+        let mut retained = 0;
+        let mut terms = |values: &mut dyn Iterator<Item = &Option<TreeValue>>, side: bool| {
             values
                 .enumerate()
                 .map(|(index, value)| {
                     let label = if side { labels.get_add(index) } else { labels.get_remove(index) };
-                    self.term_content(&repo_path, value.as_ref()).map(|content| ConflictTerm {
+                    let content = self.term_content(&repo_path, value.as_ref())?;
+                    if let TermContent::File { bytes, .. } = &content {
+                        retained = merge_content::INPUTS.check_sum([retained, bytes.len()])?;
+                    }
+                    Ok::<_, VcsError>(ConflictTerm {
                         term: Term { label: label.map(str::to_owned), change: None },
                         content,
                     })

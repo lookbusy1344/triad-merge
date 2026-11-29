@@ -498,3 +498,5 @@ err-io-read-only = filsystemet är skrivskyddat
 component-replace = Ersätt
 component-replace-all = Ersätt alla
 component-clear = Rensa
+
+err-content-limit = Innehållet kräver { $actual } byte; gränsen är { $limit } byte.

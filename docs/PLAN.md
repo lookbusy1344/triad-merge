@@ -6,7 +6,9 @@ Where the project stands and what comes next. [SPEC.md](SPEC.md) sets the behavi
 
 As of 2026-11-29.
 
-The source review of 2026-11-29 ([code-review.md](code-review.md)) is repaired.
+The source review ([code-review.md](code-review.md)) is repaired. Content loads
+and rename buffers have named byte limits in `merge-content`, shared by the
+engine, session and VCS backends. Pipes remain supported.
 
 | Milestone | State | Part |
 |---|---|---|
@@ -40,7 +42,7 @@ Build profiles (root `Cargo.toml`): `release` aborts on panic and strips symbols
 
 ## 2. Next steps
 
-In order. Each is one or more commits.
+In order. Each is one or more commits. Resource-limit boundary tests and pipe-input coverage run in the regular checks.
 
 1. **Close M3.** Skipped for now by the owner. The spoken VoiceOver steps of `docs/release-checklist.md`, with the owner at the machine: every control reachable and named, a pick toggled from VoiceOver, the result's text read. Rerun checklist step 6 on jj.
 2. **Screen-reader support** (part J). Skipped for now by the owner: live status, conflict regions, scrolling the row table, in the order of §J7.
@@ -88,7 +90,6 @@ In order. Each is one or more commits.
 | Ruler marks with folds: the marks keep their place in the whole file while the thumb follows display rows | A choice between the two | §G2 |
 | A key that opens the fold next to the caret | — | §G2 |
 | A `fallback-encoding` setting to turn the Windows-1252 fallback off | Someone who needs it off | §G17 |
-| Input size limits: no cap on a file's bytes or a line's length, so a hostile input of a few GB loads whole before anything refuses it | A limit chosen against spec §9's largest inputs | spec §9 |
 | A save through a symbolic link at OUTPUT writes the link's target, wherever it points. Refuse a target outside the repository root under `resolve`? | Owner's choice | `merge-session::io` |
 | Typed errors in place of `String` where `merge-app`'s background tasks hand an error to the UI thread: `dir_window`, `open_dialog`, `evolog_window`, `history_window`, `stack_window` | — | §A6 |
 | Review and diff features: blank lines in a merge (§G4), §G7, §G12–§G14 | Owner's choice on §G15's open point for §G4 | G |

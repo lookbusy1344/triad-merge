@@ -441,3 +441,5 @@ err-io-read-only = 文件系统为只读
 component-replace = 替换
 component-replace-all = 全部替换
 component-clear = 清除
+
+err-content-limit = 内容需要 { $actual } 字节；上限为 { $limit } 字节。

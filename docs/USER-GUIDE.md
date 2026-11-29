@@ -442,6 +442,16 @@ The windows follow the system's language. `ui-language = ja` holds them to Japan
 
 ## 8. Exit codes
 
+A file can hold up to 256 MiB encoded and 256 MiB decoded as UTF-8. A merge or
+diff accepts up to 512 MiB across its decoded inputs. Rename and copy comparison
+buffers have a separate 256 MiB limit. A limit error names the required and
+allowed byte counts and exits with 3; the current document and output stay intact.
+Shell process substitution remains supported, for example:
+
+```sh
+triad-merge diff <(jj file show -r @- src/main.rs) <(jj file show -r @ src/main.rs)
+```
+
 | Code | Merge, `resolve` | `diff --inspect` | `stack` | Other commands |
 |---|---|---|---|---|
 | 0 | All resolved | Equal | No conflicted commit | Done |

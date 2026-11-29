@@ -101,6 +101,8 @@ pub struct WindowForm {
 /// Why a session step failed.
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
+    #[error(transparent)]
+    Limit(#[from] merge_content::LimitError),
     #[error("cannot read {}: {source}", path.display())]
     Read { path: PathBuf, source: std::io::Error },
     #[error("{}: {source}", path.display())]
@@ -219,14 +221,26 @@ pub(crate) fn align(
     options: MergeOptions,
     labels: Labels,
     names: Option<Language>,
-) -> Result<MergeDocument, LabelCountError> {
+) -> Result<MergeDocument, SessionError> {
+    align_with_limit(inputs, options, labels, names, merge_content::INPUTS)
+}
+
+fn align_with_limit(
+    inputs: Inputs,
+    options: MergeOptions,
+    labels: Labels,
+    names: Option<Language>,
+    limit: merge_content::Limit,
+) -> Result<MergeDocument, SessionError> {
+    limit
+        .check_sum(inputs.sides().iter().chain(inputs.bases()).map(|text| text.content().len()))?;
     let boundaries = language(names, &inputs).map(SyntaxBoundaries::new);
-    MergeDocument::new_bounded(
+    Ok(MergeDocument::new_bounded(
         inputs,
         options,
         labels,
         boundaries.as_ref().map(|b| b as &dyn Boundaries),
-    )
+    )?)
 }
 
 /// Read and decode the inputs, and align them, with the syntax boundaries of the language
@@ -243,8 +257,10 @@ pub fn load(
 ) -> Result<MergeDocument, SessionError> {
     let base = read_text(&files.base)?;
     let left = read_text(&files.left)?;
+    merge_content::INPUTS.check_sum([base.content().len(), left.content().len()])?;
     let right = read_text(&files.right)?;
-    Ok(align(Inputs::three_way(base, left, right), options, labels, names)?)
+    merge_core::text::check_input_sizes([&base, &left, &right].into_iter())?;
+    align(Inputs::three_way(base, left, right), options, labels, names)
 }
 
 /// Why a save of a conflict the VCS holds failed (spec §6.2, §7.4).
@@ -407,7 +423,7 @@ where
 /// [`SessionError::Read`] when the file cannot be read, [`SessionError::Decode`] when it is binary
 /// or not valid text.
 pub fn read_text(path: &Path) -> Result<Text, SessionError> {
-    let bytes = std::fs::read(path)
+    let bytes = merge_content::read_file(path)
         .map_err(|source| SessionError::Read { path: path.to_owned(), source })?;
     Text::decode(bytes).map_err(|source| SessionError::Decode { path: path.to_owned(), source })
 }
@@ -418,6 +434,27 @@ mod tests {
 
     fn text(s: &str) -> Text {
         Text::decode(s.as_bytes().to_vec()).expect("decodes")
+    }
+
+    #[test]
+    fn alignment_checks_the_sum_of_all_input_bytes() {
+        let inputs = || Inputs::three_way(text("a\n"), text("a\n"), text("a\n"));
+        let limit = |bytes| merge_content::Limit { name: "merge inputs", bytes };
+        let doc =
+            align_with_limit(inputs(), MergeOptions::default(), Labels::none(), None, limit(6))
+                .unwrap();
+        assert_eq!(doc.text(), "a\n");
+        let error =
+            align_with_limit(inputs(), MergeOptions::default(), Labels::none(), None, limit(5))
+                .unwrap_err();
+        assert!(matches!(
+            error,
+            SessionError::Limit(merge_content::LimitError {
+                name: "merge inputs",
+                actual: 6,
+                limit: 5
+            })
+        ));
     }
 
     #[test]

@@ -441,3 +441,5 @@ err-io-read-only = 파일 시스템이 읽기 전용입니다
 component-replace = 바꾸기
 component-replace-all = 모두 바꾸기
 component-clear = 지우기
+
+err-content-limit = 콘텐츠에 { $actual }바이트가 필요합니다. 한도는 { $limit }바이트입니다.

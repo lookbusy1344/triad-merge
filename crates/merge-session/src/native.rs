@@ -41,6 +41,8 @@ pub enum Revision {
 
 #[derive(Debug, thiserror::Error)]
 pub enum NativeError {
+    #[error(transparent)]
+    Limit(#[from] merge_content::LimitError),
     #[error("cannot find {}: {source}", path.display())]
     Find { path: PathBuf, source: io::Error },
     #[error(transparent)]
@@ -281,7 +283,8 @@ pub fn changed_files(repo: &mut RunRepository, rev: Option<&str>) -> Result<List
     let files = dir_diff::with_rewrites(listed, |file| {
         let path = root.join(&file.path);
         if file.change != Change::Deleted {
-            return std::fs::read(&path).map_err(|source| NativeError::Find { path, source });
+            return merge_content::read_file(&path)
+                .map_err(|source| NativeError::Find { path, source });
         }
         let relative =
             Utf8Path::from_path(&file.path).ok_or_else(|| VcsError::NotUtf8(file.path.clone()))?;
@@ -468,7 +471,7 @@ enum Side {
 fn on_disk(path: &Path) -> Result<Side, NativeError> {
     let find = |source| NativeError::Find { path: path.to_owned(), source };
     match std::fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_file() => std::fs::read(path).map(Side::File).map_err(find),
+        Ok(meta) if meta.is_file() => merge_content::read_file(path).map(Side::File).map_err(find),
         Ok(meta) if meta.is_dir() => Ok(Side::Absent),
         Ok(_) => Ok(Side::Special),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Side::Absent),

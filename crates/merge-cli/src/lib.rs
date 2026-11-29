@@ -566,7 +566,7 @@ fn resolve_in_commit(
     stdout: &mut impl Write,
 ) -> Result<ExitCode, CliError> {
     let loaded = resolve::load_at_commit(cwd, rev, path, discovery)?;
-    let mut opened = loaded.open(resolve.options.clone()).map_err(SessionError::from)?;
+    let mut opened = loaded.open(resolve.options.clone())?;
     if resolve.reuse {
         let taken = reuse(&mut opened)?;
         show(stdout, &reuse_line(taken, resolve.dry_run), ExitCode::Resolved)?;
@@ -613,7 +613,7 @@ fn resolve_headless(
             }
             loaded => loaded?,
         };
-        let mut opened = loaded.open(resolve.options.clone()).map_err(SessionError::from)?;
+        let mut opened = loaded.open(resolve.options.clone())?;
         if resolve.reuse {
             let taken = reuse(&mut opened)?;
             show(stdout, &reuse_line(taken, resolve.dry_run), ExitCode::Resolved)?;

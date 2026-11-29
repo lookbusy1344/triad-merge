@@ -3,6 +3,16 @@
 
 use std::cmp::Ordering;
 
+use merge_content::{Limit, LimitError, RENAMES};
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum SearchError<E> {
+    #[error("{0}")]
+    Load(#[source] E),
+    #[error(transparent)]
+    Limit(#[from] LimitError),
+}
+
 /// A deleted, modified or added file. It holds no bytes: [`renames`] and [`copies`] load them
 /// only for a similarity pass, and only for files whose sizes allow a match.
 #[derive(Debug, Clone, Copy)]
@@ -62,12 +72,12 @@ pub const LIMIT: usize = 1000;
 ///
 /// # Errors
 ///
-/// The first error `load` returns.
+/// The first error `load` returns, or a byte budget error. No partial matches are returned.
 pub fn renames<K: Ord, B: AsRef<[u8]>, E>(
     deleted: &[Candidate<'_, K>],
     added: &[Candidate<'_, K>],
     load: impl FnMut(Group, usize) -> Result<B, E>,
-) -> Result<Vec<Rename>, E> {
+) -> Result<Vec<Rename>, SearchError<E>> {
     renames_within(deleted, added, LIMIT, load)
 }
 
@@ -77,7 +87,7 @@ fn renames_within<K: Ord, B: AsRef<[u8]>, E>(
     added: &[Candidate<'_, K>],
     limit: usize,
     load: impl FnMut(Group, usize) -> Result<B, E>,
-) -> Result<Vec<Rename>, E> {
+) -> Result<Vec<Rename>, SearchError<E>> {
     let found = search(deleted, added, Source::Deleted, limit, load)?;
     Ok(found.into_iter().map(|(deleted, added)| Rename { deleted, added }).collect())
 }
@@ -89,12 +99,12 @@ fn renames_within<K: Ord, B: AsRef<[u8]>, E>(
 ///
 /// # Errors
 ///
-/// The first error `load` returns.
+/// The first error `load` returns, or a byte budget error. No partial matches are returned.
 pub fn copies<K: Ord, B: AsRef<[u8]>, E>(
     modified: &[Candidate<'_, K>],
     added: &[Candidate<'_, K>],
     load: impl FnMut(Group, usize) -> Result<B, E>,
-) -> Result<Vec<Copied>, E> {
+) -> Result<Vec<Copied>, SearchError<E>> {
     copies_within(modified, added, LIMIT, load)
 }
 
@@ -104,7 +114,7 @@ fn copies_within<K: Ord, B: AsRef<[u8]>, E>(
     added: &[Candidate<'_, K>],
     limit: usize,
     load: impl FnMut(Group, usize) -> Result<B, E>,
-) -> Result<Vec<Copied>, E> {
+) -> Result<Vec<Copied>, SearchError<E>> {
     let found = search(modified, added, Source::Modified, limit, load)?;
     Ok(found.into_iter().map(|(modified, added)| Copied { modified, added }).collect())
 }
@@ -140,8 +150,19 @@ fn search<K: Ord, B: AsRef<[u8]>, E>(
     added: &[Candidate<'_, K>],
     source: Source,
     limit: usize,
+    load: impl FnMut(Group, usize) -> Result<B, E>,
+) -> Result<Vec<(usize, usize)>, SearchError<E>> {
+    search_with_budget(sources, added, source, limit, RENAMES, load)
+}
+
+fn search_with_budget<K: Ord, B: AsRef<[u8]>, E>(
+    sources: &[Candidate<'_, K>],
+    added: &[Candidate<'_, K>],
+    source: Source,
+    limit: usize,
+    budget: Limit,
     mut load: impl FnMut(Group, usize) -> Result<B, E>,
-) -> Result<Vec<(usize, usize)>, E> {
+) -> Result<Vec<(usize, usize)>, SearchError<E>> {
     let order = by_id_and_location(sources);
     let destinations = by_id_and_location(added);
     let mut taken = vec![false; sources.len()];
@@ -188,6 +209,7 @@ fn search<K: Ord, B: AsRef<[u8]>, E>(
         }
     }
     let mut loaded: Vec<Option<B>> = std::iter::repeat_with(|| None).take(sources.len()).collect();
+    let mut retained = 0;
     for (at, &dest) in destinations.iter().enumerate() {
         if !compared(dest) {
             continue;
@@ -198,15 +220,22 @@ fn search<K: Ord, B: AsRef<[u8]>, E>(
         if open.is_empty() {
             continue;
         }
-        let new = load(Group::Added, dest)?;
+        budget.check_sum([retained, file.len])?;
+        let new = load(Group::Added, dest).map_err(SearchError::Load)?;
+        budget.check_sum([retained, new.as_ref().len()])?;
         let mut best: Option<(usize, f32, bool)> = None;
         for from in open {
-            let old = match loaded[from].take() {
-                Some(bytes) => bytes,
-                None => load(source.group(), from)?,
+            let old = if let Some(bytes) = loaded[from].take() {
+                retained -= bytes.as_ref().len();
+                bytes
+            } else {
+                budget.check_sum([retained, new.as_ref().len(), sources[from].len])?;
+                load(source.group(), from).map_err(SearchError::Load)?
             };
+            budget.check_sum([retained, new.as_ref().len(), old.as_ref().len()])?;
             let score = similarity(old.as_ref(), new.as_ref());
             if last_use[from] != Some(at) {
+                retained += old.as_ref().len();
                 loaded[from] = Some(old);
             }
             if score < SIMILARITY {
@@ -227,7 +256,9 @@ fn search<K: Ord, B: AsRef<[u8]>, E>(
         if let Some((from, ..)) = best {
             if source.pairs_once() {
                 taken[from] = true;
-                loaded[from] = None;
+                if let Some(bytes) = loaded[from].take() {
+                    retained -= bytes.as_ref().len();
+                }
             }
             found.push((from, dest));
         }
@@ -495,6 +526,71 @@ mod tests {
     }
 
     #[test]
+    fn two_destinations_cannot_retain_sources_past_the_byte_budget() {
+        let sources = candidates(&[file(1, "a", "a\na\n"), file(2, "b", "b\nb\n")]);
+        let added = candidates(&[file(3, "c", "z\nz\n"), file(4, "d", "y\ny\n")]);
+        for kind in [Source::Deleted, Source::Modified] {
+            let found = search_with_budget(
+                &sources,
+                &added,
+                kind,
+                LIMIT,
+                Limit { name: "rename buffers", bytes: 8 },
+                |_, _| Ok::<_, ()>(b"q\nq\n".to_vec()),
+            );
+            assert_eq!(
+                found,
+                Err(SearchError::Limit(LimitError {
+                    name: "rename buffers",
+                    actual: 12,
+                    limit: 8,
+                }))
+            );
+        }
+    }
+
+    #[test]
+    fn actual_loaded_bytes_are_checked_even_when_the_length_is_understated() {
+        let sources = candidates(&[file(1, "a", "a\n")]);
+        let added = candidates(&[file(2, "b", "b\n")]);
+        let found = search_with_budget(
+            &sources,
+            &added,
+            Source::Deleted,
+            LIMIT,
+            Limit { name: "rename buffers", bytes: 4 },
+            |group, _| {
+                Ok::<_, ()>(if group == Group::Added { b"b\n".to_vec() } else { b"aaa\n".to_vec() })
+            },
+        );
+        assert_eq!(
+            found,
+            Err(SearchError::Limit(LimitError { name: "rename buffers", actual: 6, limit: 4 }))
+        );
+    }
+
+    #[test]
+    fn a_comparison_at_the_budget_keeps_its_exact_result() {
+        let sources = candidates(&[file(1, "a", "a\nb\n")]);
+        let added = candidates(&[file(2, "b", "a\nc\n")]);
+        let found = search_with_budget(
+            &sources,
+            &added,
+            Source::Deleted,
+            LIMIT,
+            Limit { name: "rename buffers", bytes: 8 },
+            |group, _| {
+                Ok::<_, ()>(if group == Group::Added {
+                    b"a\nc\n".to_vec()
+                } else {
+                    b"a\nb\n".to_vec()
+                })
+            },
+        );
+        assert_eq!(found, Ok(vec![(0, 0)]));
+    }
+
+    #[test]
     fn sizes_too_far_apart_load_nothing() {
         // 2 bytes against 8 can keep at most a quarter.
         assert_eq!(loads(&[file(1, "a", "a\n")], &[file(2, "b", "a\nb\nc\nd\n")]), []);
@@ -700,7 +796,7 @@ mod tests {
         let modified = candidates(&[file(1, "a", "1\n2\n3\n4\n")]);
         let added = candidates(&[file(2, "b", "1\n2\n3\n5\n")]);
         let found = copies(&modified, &added, |group, ix| Err::<Vec<u8>, _>((group, ix)));
-        assert_eq!(found, Err((Group::Added, 0)));
+        assert_eq!(found, Err(SearchError::Load((Group::Added, 0))));
     }
 
     #[test]
@@ -708,6 +804,6 @@ mod tests {
         let deleted = candidates(&[file(1, "a", "1\n2\n3\n4\n")]);
         let added = candidates(&[file(2, "b", "1\n2\n3\n5\n")]);
         let found = renames(&deleted, &added, |group, ix| Err::<Vec<u8>, _>((group, ix)));
-        assert_eq!(found, Err((Group::Added, 0)));
+        assert_eq!(found, Err(SearchError::Load((Group::Added, 0))));
     }
 }

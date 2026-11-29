@@ -498,3 +498,5 @@ err-io-read-only = het bestandssysteem is alleen-lezen
 component-replace = Vervangen
 component-replace-all = Alles vervangen
 component-clear = Wissen
+
+err-content-limit = De inhoud vereist { $actual } bytes; de limiet is { $limit } bytes.

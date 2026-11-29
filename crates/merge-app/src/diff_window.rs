@@ -548,6 +548,7 @@ pub fn open(
     cx: &mut App,
 ) -> Result<(AnyWindowHandle, Entity<DiffWindow>), OpenError> {
     crate::apply_theme(settings.theme, cx);
+    merge_core::text::check_input_sizes([&left.text, &right.text].into_iter())?;
     let options = WindowOptions {
         window_bounds: Some(crate::window_bounds(settings.window_size, cx)),
         ..crate::menu_bar::window_options()

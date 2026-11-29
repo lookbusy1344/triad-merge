@@ -151,8 +151,8 @@ pub fn jj_working_copy(
         return Ok(None);
     };
     let copy = cwd.join(right);
-    let copied =
-        std::fs::read(&copy).map_err(|source| DiffToolError::Read { path: copy, source })?;
+    let copied = merge_content::read_file(&copy)
+        .map_err(|source| DiffToolError::Read { path: copy, source })?;
     if copied != on_disk {
         return Ok(None);
     }
@@ -171,7 +171,7 @@ pub fn jj_working_copy(
 fn regular_file(path: &Path) -> Result<Option<Vec<u8>>, DiffToolError> {
     let read_error = |source| DiffToolError::Read { path: path.to_path_buf(), source };
     match std::fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_file() => std::fs::read(path).map(Some).map_err(read_error),
+        Ok(meta) if meta.is_file() => merge_content::read_file(path).map(Some).map_err(read_error),
         Ok(_) => Ok(None),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(read_error(error)),

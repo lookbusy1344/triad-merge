@@ -513,3 +513,5 @@ err-io-read-only = файлова система лише для читання
 component-replace = Замінити
 component-replace-all = Замінити все
 component-clear = Очистити
+
+err-content-limit = Для вмісту потрібно { $actual } байтів; межа — { $limit } байтів.

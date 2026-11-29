@@ -14,6 +14,8 @@ use crate::backend::{BACKENDS, Backend, Git};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DirDiffError {
+    #[error(transparent)]
+    Limit(#[from] merge_content::LimitError),
     #[error("{} is not a directory", .0.display())]
     NotADirectory(PathBuf),
     #[error("diff takes two files or two directories: {} is a directory, {} is not", .dir.display(), .other.display())]
@@ -153,7 +155,7 @@ pub fn changed_files(left: &Path, right: &Path) -> Result<Vec<ChangedFile>, DirD
     with_rewrites(listed, |file| {
         let root = if file.change == Change::Deleted { left } else { right };
         let path = root.join(&file.path);
-        fs::read(&path).map_err(read_error(&path))
+        merge_content::read_file(&path).map_err(read_error(&path))
     })
 }
 
@@ -198,7 +200,7 @@ pub(crate) type Difference = (Change, Content, Option<Blob>);
 /// # Errors
 ///
 /// The first error `load` returns.
-pub(crate) fn with_rewrites<E>(
+pub(crate) fn with_rewrites<E: From<merge_content::LimitError>>(
     listed: Vec<Listed>,
     mut load: impl FnMut(&ChangedFile) -> Result<Vec<u8>, E>,
 ) -> Result<Vec<ChangedFile>, E> {
@@ -226,7 +228,8 @@ pub(crate) fn with_rewrites<E>(
             rename::Group::Modified => modified.at[ix],
             rename::Group::Added => added.at[ix],
         })
-    })?;
+    })
+    .map_err(search_error)?;
     let mut source: Vec<Option<(usize, Rewrite)>> = vec![None; listed.len()];
     let mut gone = vec![false; listed.len()];
     let mut renamed = vec![false; added.at.len()];
@@ -248,7 +251,8 @@ pub(crate) fn with_rewrites<E>(
             rename::Group::Modified => modified.at[ix],
             rename::Group::Added => open.at[ix],
         })
-    })?;
+    })
+    .map_err(search_error)?;
     for found in found_copies {
         source[open.at[found.added]] = Some((modified.at[found.modified], Rewrite::Copy));
     }
@@ -275,6 +279,13 @@ pub(crate) fn with_rewrites<E>(
             None => file,
         })
         .collect())
+}
+
+fn search_error<E: From<merge_content::LimitError>>(error: rename::SearchError<E>) -> E {
+    match error {
+        rename::SearchError::Load(error) => error,
+        rename::SearchError::Limit(error) => E::from(error),
+    }
 }
 
 /// How an added file came from another listed file.
@@ -389,8 +400,8 @@ fn compare(
             Some((Change::Added, content, blob))
         }
         (Some(Entry::File(left)), Some(Entry::File(right))) => {
-            let left_bytes = fs::read(left).map_err(read_error(left))?;
-            let right_bytes = fs::read(right).map_err(read_error(right))?;
+            let left_bytes = merge_content::read_file(left).map_err(read_error(left))?;
+            let right_bytes = merge_content::read_file(right).map_err(read_error(right))?;
             if left_bytes == right_bytes {
                 None
             } else {
@@ -415,7 +426,7 @@ fn content_of(entry: &Entry) -> Result<(Content, Option<Blob>), DirDiffError> {
     match entry {
         Entry::Special(_) => Ok((Content::Special, None)),
         Entry::File(path) => {
-            let bytes = fs::read(path).map_err(read_error(path))?;
+            let bytes = merge_content::read_file(path).map_err(read_error(path))?;
             Ok((decoded(&bytes), Some(Blob::of(&bytes)?)))
         }
     }

@@ -254,6 +254,8 @@ pub enum ConflictStyle {
 /// Why a repository operation failed.
 #[derive(Debug, thiserror::Error)]
 pub enum VcsError {
+    #[error(transparent)]
+    Limit(#[from] merge_content::LimitError),
     #[error("{0} is not inside a git or jj repository")]
     NotARepository(Utf8PathBuf),
     #[error("{} is not a UTF-8 path", .0.display())]

@@ -51,6 +51,34 @@ const ERROR_EXIT: i32 = 3;
 /// What git or jj may leave in the output file before calling the tool. triad ignores it.
 const STALE_OUTPUT: &str = "<<<<<<< stale\n";
 
+#[test]
+fn an_oversized_input_exits_3_and_keeps_the_output_bytes() {
+    const FILE_LIMIT: u64 = 256 * 1024 * 1024;
+    let dir = tempfile::tempdir().expect("test files");
+    let base = dir.path().join("base");
+    let left = dir.path().join("left");
+    let right = dir.path().join("right");
+    let output = dir.path().join("output");
+    fs::write(&base, b"a\n").expect("base");
+    fs::File::create(&left).expect("left").set_len(FILE_LIMIT + 1).expect("sparse oversized input");
+    fs::write(&right, b"a\n").expect("right");
+    fs::write(&output, b"keep\r\n").expect("output");
+    let result = command()
+        .args([Path::new("--headless"), &base, &left, &right, &output])
+        .output()
+        .expect("headless run");
+    assert_eq!(result.status.code(), Some(ERROR_EXIT));
+    assert_eq!(result.stdout, b"");
+    assert_eq!(
+        String::from_utf8(result.stderr).expect("UTF-8 error"),
+        format!(
+            "triad-merge: cannot read {}: encoded file needs 268435457 bytes; the limit is 268435456 bytes\n",
+            left.display(),
+        )
+    );
+    assert_eq!(fs::read(output).expect("output remains readable"), b"keep\r\n");
+}
+
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/core")
 }

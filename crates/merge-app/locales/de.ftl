@@ -498,3 +498,5 @@ err-io-read-only = das Dateisystem ist schreibgeschützt
 component-replace = Ersetzen
 component-replace-all = Alle ersetzen
 component-clear = Leeren
+
+err-content-limit = Der Inhalt benötigt { $actual } Bytes; das Limit beträgt { $limit } Bytes.

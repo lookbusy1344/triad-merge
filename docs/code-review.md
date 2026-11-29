@@ -1,6 +1,6 @@
 # Code review and repair plan
 
-Review date: 2026-11-29. Each finding below is checked against the source. R1–R6 are fixed.
+Review date: 2026-11-29. Each finding below is checked against the source. R1–R6 are fixed, including the resource bounds.
 
 | ID | Verdict | Finding | Work area |
 |---|---|---|---|
@@ -8,7 +8,7 @@ Review date: 2026-11-29. Each finding below is checked against the source. R1–
 | R2 | Done | Standalone trailing CRs hide with whitespace hidden | `merge-view`, vendored editor |
 | R3 | Done | Badge layout scans the badge list for each glyph | vendored editor |
 | R4 | Done | Rename matching keeps every loaded source to the end of the search | `merge-core` |
-| R5 | Done | Output stamps read the whole file to hash it | `merge-session` |
+| R5 | Done | Content reads lack byte bounds; stamps allocate whole files | `merge-content`, session and backends |
 | R6 | Done | CLI stdout errors leave a successful exit status | `merge-cli` |
 
 ## R1. Save & Exit can drop edits made during the write
@@ -56,36 +56,39 @@ shifts across runs. `whitespace_symbols` keeps a scan per space through
 `InputLine::x_for_index`, which also serves inline fragments; `PLAN.md` §3
 holds it.
 
-## R4. Rename matching keeps every loaded source to the end of the search
+## R4. Rename matching has a byte budget
 
-`rename::search` caches each loaded source so each loads once. A source stays in
-the cache after the last destination that can use it, and the cache fills even
-when only one destination is left to compare. The `limit²` cap on sources ×
-destinations bounds the comparisons, and through them the bytes held, but the
-held bytes reach the sum of every candidate source.
+The search keeps load-once source caching and last-use release. Its 256 MiB
+budget covers retained sources, the destination and the current source. It
+checks declared lengths before loading and actual lengths on return, with
+checked aggregate arithmetic. Identity matches need no byte load. Exceeding the
+budget returns a typed `SearchError::Limit`; callers propagate it without
+publishing a partial listing. Successful searches keep jj's matches and tie
+rules.
 
-Fixed: the search finds, for each source, the last added file whose size it can
-match, and drops the source's bytes after that comparison. Results, the
-load-once rule and jj's tie-breaking stay as they are. No byte budget: one that
-ends the search with an error would make triad find different renames from jj
-and git. Tests: `with_one_added_file_each_deleted_file_goes_after_its_comparison`
-and `a_source_goes_once_no_later_added_file_can_match_it_by_size`.
+Tests cover two destinations retaining unmatched sources, rename and copy
+searches, an understated source length, and a comparison exactly at the budget.
+The existing load-once and oracle tests remain.
 
-## R5. Output stamps read the whole file to hash it
+## R5. Content reads have byte limits
 
-`Stamp::read` read the whole output file to hash it.
+`merge-content` holds encoded-file, decoded-file and aggregate input limits.
+Files are checked on their opened metadata and through a limit-plus-one reader.
+Pipes use the same bounded reader; process substitution stays supported. A
+named pipe still waits for its writer. gix blob headers are checked before the
+blob read, jj's async file reads stop at the same byte bound, and decoded UTF-8
+expansion is checked before allocation near the limit. Shared Windows-1252
+fallback is checked before conversion; session alignment checks the aggregate.
+Reloads check the projected size of both panes before conversion and keep both
+when either budget would be exceeded.
+Output stamps continue to hash through a fixed 64 KiB buffer.
 
-Fixed: it hashes the file 64 KiB at a time. Test:
-`a_file_longer_than_a_read_reads_as_the_stamp_of_all_its_bytes`.
+Tests cover exact boundaries, expansion in Windows-1252 and UTF-16, shared
+fallback expansion, aggregate overflow, read failures, a nonterminating reader,
+a named pipe with a writer, and process substitution through the binary.
 
-The rest of the original finding is set aside:
-
-- Rejecting FIFOs and other special files breaks process substitution,
-  `triad-merge diff <(jj file show -r A f) <(jj file show -r B f)`, which passes
-  pipes, as `git diff --no-index` accepts. A FIFO with no writer blocks, as
-  every reader of a FIFO does.
-- A cap on input bytes stays in `PLAN.md` §3 as an owner's choice against spec
-  §9's largest inputs.
+The limits count content bytes. They do not claim to cap total RSS: indexes,
+ropes, algorithm state, allocator capacity and dependency internals add memory.
 
 ## R6. CLI stdout errors leave a successful exit status
 
@@ -106,3 +109,13 @@ with ENOSPC, at once and after a prefix, and with a broken pipe.
 3. R3: `perf: read badge offsets in one pass and find each glyph's shift by binary search`
 4. R4: `perf(core): drop a rename source after its last comparison`
 5. R5: `perf(session): hash an output stamp through a fixed buffer`
+
+Resource-bound and CR regressions are checked by disabling their guards: ten
+workspace tests and the vendor EOF badge test fail, then pass with the guards
+restored. Disabling the reload guard also fails its own regression. The
+headless oversized-file test checks exit 3 and unchanged output.
+
+Validation: 3,919 workspace tests, 1,585 vendor tests and workspace doctests
+pass. Light and dark visual checks show standalone CR badges with whitespace
+hidden and shown, including wrapping. The 1M-line performance fixture fits the
+input budgets. Clippy, the workspace checks and dependency checks pass.

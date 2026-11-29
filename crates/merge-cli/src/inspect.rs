@@ -369,6 +369,8 @@ pub fn diff_unified(
 /// Two files read for a two-way diff, with one 8-bit fallback between them.
 fn read_pair(left: &Path, right: &Path) -> Result<(Text, Text), CliError> {
     let (mut left, mut right) = (read_text(left)?, read_text(right)?);
+    merge_core::text::check_input_sizes([&left, &right].into_iter())
+        .map_err(merge_session::SessionError::from)?;
     share_fallback(&mut [&mut left, &mut right]);
     Ok((left, right))
 }

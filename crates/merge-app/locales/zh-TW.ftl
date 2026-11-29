@@ -441,3 +441,5 @@ err-io-read-only = 檔案系統為唯讀
 component-replace = 取代
 component-replace-all = 全部取代
 component-clear = 清除
+
+err-content-limit = 內容需要 { $actual } 位元組；上限為 { $limit } 位元組。

@@ -13,6 +13,8 @@ autotests = false
 workspace = true
 
 [dependencies]
+# Typed content resource errors shown by the front end.
+merge-content.workspace = true
 anyhow.workspace = true
 async-channel.workspace = true
 fluent-bundle.workspace = true

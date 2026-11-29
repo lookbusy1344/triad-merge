@@ -441,3 +441,5 @@ err-io-read-only = ファイルシステムは読み取り専用です
 component-replace = 置換
 component-replace-all = すべて置換
 component-clear = クリア
+
+err-content-limit = 内容には { $actual } バイトが必要です。上限は { $limit } バイトです。

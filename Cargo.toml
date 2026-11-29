@@ -30,6 +30,7 @@ unreachable = "warn"
 unwrap_used = "warn"
 
 [workspace.dependencies]
+merge-content = { path = "crates/merge-content" }
 merge-core = { path = "crates/merge-core" }
 merge-config = { path = "crates/merge-config" }
 merge-view = { path = "crates/merge-view" }

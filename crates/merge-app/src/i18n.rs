@@ -525,7 +525,9 @@ mod tests {
                         .map(|name| {
                             let arg = match name.as_str() {
                                 "count" | "number" | "region" | "regions" | "line" | "last"
-                                | "kept" | "sides" | "unresolved" => Arg::Count(count),
+                                | "kept" | "sides" | "unresolved" | "actual" | "limit" => {
+                                    Arg::Count(count)
+                                }
                                 _ => Arg::Text("x"),
                             };
                             (name.as_str(), arg)

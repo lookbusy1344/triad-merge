@@ -151,6 +151,20 @@ A Cargo workspace. Each crate depends only on the crates above it in this list.
 
 ### 4.1 Input decoding
 
+Content reads accept regular files and pipes, including shell process substitution.
+Each encoded file and each decoded UTF-8 input has a 256 MiB byte limit. A merge
+or diff admits at most 512 MiB of decoded inputs, including expansion when the
+inputs share Windows-1252 fallback. Metadata is an early check; stream reads stop
+after the limit plus one byte, so file growth and nonterminating streams cannot
+bypass the byte limit. A limit error exits with 3 and installs no document.
+A named pipe still waits for its writer; no read timeout is implied.
+
+Rename and copy similarity searches have a separate 256 MiB budget for the
+retained source bytes, destination and current comparison source. Identity
+matches require no content reads. A search that exceeds the budget returns an
+error, never a partial listing presented as complete. Results within the budget
+keep jj's ordering, threshold and tie rules.
+
 Each input is checked in this order:
 
 1. BOM: a UTF-8, UTF-16 LE or UTF-16 BE BOM sets the encoding, and the output keeps the BOM.

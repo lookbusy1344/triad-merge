@@ -264,6 +264,16 @@ impl DiffSession {
     /// side read one character per byte, the text reads that way too (spec §4.1).
     #[must_use]
     pub fn disk_text(&self, side: Side, read: Result<Text, SessionError>) -> Option<Text> {
+        self.disk_text_with_limits(side, read, merge_content::DECODED, merge_content::INPUTS)
+    }
+
+    fn disk_text_with_limits(
+        &self,
+        side: Side,
+        read: Result<Text, SessionError>,
+        file: merge_content::Limit,
+        aggregate: merge_content::Limit,
+    ) -> Option<Text> {
         let text = match read {
             Ok(text) => text,
             Err(error) => {
@@ -271,7 +281,28 @@ impl DiffSession {
                 return None;
             }
         };
-        let fallback = self.sides.iter().any(|state| state.encoding.one_byte_per_char());
+        let fallback = text.encoding().one_byte_per_char()
+            || self.sides.iter().any(|state| state.encoding.one_byte_per_char());
+        let incoming_bytes = if fallback && text.encoding() == Encoding::Utf8 {
+            merge_core::text::windows_1252_len(text.content().bytes())
+        } else {
+            text.content().len()
+        };
+        let other = self.doc.text(side.other());
+        let other_bytes = if fallback && self.encoding(side.other()) == Encoding::Utf8 {
+            merge_core::text::windows_1252_len(other.bytes())
+        } else {
+            other.len_bytes()
+        };
+        let allowed = file
+            .check(incoming_bytes)
+            .and_then(|()| file.check(other_bytes))
+            .and_then(|()| aggregate.check_sum([incoming_bytes, other_bytes]));
+        if let Err(error) = allowed {
+            // Keep both panes: converting either would install an over-budget pair.
+            tracing::warn!(%error, ?side, "cannot reload content within the byte budget");
+            return None;
+        }
         let text = if fallback { text.to_windows_1252().unwrap_or(text) } else { text };
         let state = self.side(side);
         let same = text.encoding() == state.encoding && self.doc.text(side) == text.content();
@@ -541,5 +572,40 @@ mod tests {
         assert_eq!(session.document().text(Side::Right), "\u{c3}\u{a9}b\n");
         assert!(session.modified(Side::Right));
         assert!(!session.read_bytewise(Side::Right, "b\n".to_owned()), "no longer UTF-8");
+    }
+
+    #[test]
+    fn a_reload_cannot_bypass_limits_through_fallback_or_the_other_side() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = Text::decode(vec![0x80]).unwrap();
+        let session = session_at(&legacy, "b\n", dir.path().join(RIGHT));
+        let file = merge_content::Limit { name: "decoded file", bytes: 6 };
+        let aggregate = merge_content::Limit { name: "merge inputs", bytes: 9 };
+        // €'s UTF-8 bytes become seven bytes under shared fallback, before any allocation.
+        assert!(
+            session.disk_text_with_limits(Side::Right, Ok(text("€")), file, aggregate).is_none()
+        );
+        assert_eq!(session.document().text(Side::Right), "b\n");
+        // Six incoming bytes plus the other pane's three fit exactly; a smaller aggregate refuses.
+        assert_eq!(
+            session
+                .disk_text_with_limits(Side::Right, Ok(text("abcde\n")), file, aggregate)
+                .map(|text| text.content().to_owned()),
+            Some("abcde\n".to_owned()),
+        );
+        assert!(
+            session
+                .disk_text_with_limits(
+                    Side::Right,
+                    Ok(text("abcdef")),
+                    file,
+                    merge_content::Limit { name: "merge inputs", bytes: 8 }
+                )
+                .is_none()
+        );
+        let session = session_at(&text("€"), "b\n", dir.path().join(RIGHT));
+        assert!(session.disk_text_with_limits(Side::Right, Ok(legacy), file, aggregate).is_none());
+        assert_eq!(session.document().text(Side::Left), "€");
+        assert_eq!(session.document().text(Side::Right), "b\n");
     }
 }

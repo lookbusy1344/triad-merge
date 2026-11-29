@@ -473,6 +473,8 @@ impl Default for WindowSettings {
 #[derive(Debug, thiserror::Error)]
 pub enum OpenError {
     #[error(transparent)]
+    Limit(#[from] merge_content::LimitError),
+    #[error(transparent)]
     Panes(#[from] PaneError),
     #[error("cannot open the window: {0}")]
     Window(#[from] anyhow::Error),

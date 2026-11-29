@@ -96,7 +96,11 @@ impl GitRepository {
     }
 
     fn blob(&self, id: impl Into<gix::ObjectId>) -> Result<Vec<u8>, VcsError> {
+        let id = id.into();
+        let header = self.repo.find_header(id).map_err(backend("reading a blob header"))?;
+        merge_content::FILE.check(usize::try_from(header.size()).unwrap_or(usize::MAX))?;
         let object = self.repo.find_object(id).map_err(backend("reading a blob"))?;
+        merge_content::FILE.check(object.data.len())?;
         Ok(object.detach().data)
     }
 
@@ -318,7 +322,8 @@ impl GitRepository {
         } else {
             Mode::FILE
         };
-        let bytes = std::fs::read(&file).map_err(backend("reading the resolved file"))?;
+        let bytes = merge_content::read_file(file.as_std_path())
+            .map_err(backend("reading the resolved file"))?;
         let blob = self.clean(path, &bytes, &index)?;
         let id = self.repo.write_blob(blob).map_err(backend("writing the resolved file"))?.detach();
         let stat = Stat::from_fs(&metadata).map_err(backend("reading a file's times"))?;
@@ -350,17 +355,21 @@ impl GitRepository {
         let outcome = pipeline
             .convert_to_git(bytes, path.as_std_path(), index)
             .map_err(backend("running git's clean filters"))?;
-        Ok(match outcome {
+        let converted = match outcome {
             ToGitOutcome::Unchanged(_) => bytes.to_vec(),
             ToGitOutcome::Buffer(converted) => converted.to_vec(),
-            ToGitOutcome::Process(mut reader) => {
+            ToGitOutcome::Process(reader) => {
                 let mut converted = Vec::new();
                 reader
+                    .take((merge_content::FILE.bytes + 1) as u64)
                     .read_to_end(&mut converted)
                     .map_err(backend("running git's clean filters"))?;
+                merge_content::FILE.check(converted.len())?;
                 converted
             }
-        })
+        };
+        merge_content::FILE.check(converted.len())?;
+        Ok(converted)
     }
 
     fn trusts_file_mode(&self) -> bool {
@@ -606,9 +615,14 @@ impl Repository for GitRepository {
             return Ok(None);
         }
         let [base, ours, theirs] = self.stopped_terms()?;
+        let mut retained = 0;
         let [base, ours, theirs] = [(base, entries[0]), (ours, entries[1]), (theirs, entries[2])]
             .map(|(term, entry)| {
-                self.term_content(entry).map(|content| ConflictTerm { term, content })
+                let content = self.term_content(entry)?;
+                if let TermContent::File { bytes, .. } = &content {
+                    retained = merge_content::INPUTS.check_sum([retained, bytes.len()])?;
+                }
+                Ok::<_, VcsError>(ConflictTerm { term, content })
             });
         Ok(Some(Conflict {
             path: path.to_owned(),
