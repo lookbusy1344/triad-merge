@@ -43,34 +43,40 @@ impl Discovery {
         self.jj_config.as_deref().map_or_else(ConfigEnv::from_process, ConfigEnv::clone)
     }
 
-    /// As [`RunRepository::find`], reading this run's jj config.
+    /// As [`RunRepository::find`], reading this run's jj config. A backend that confirms by
+    /// opening reads it too.
     #[must_use]
     pub fn find<'a>(&self, dirs: impl IntoIterator<Item = &'a Path>) -> RunRepository {
-        RunRepository { discovery: self.clone(), ..RunRepository::find(dirs) }
+        RunRepository::found_by(self, dirs)
     }
 
     /// As [`RunRepository::of_merge`], reading this run's jj config.
     #[must_use]
     pub fn of_merge(&self, cwd: Option<&Path>, output: Option<&Path>) -> RunRepository {
-        RunRepository { discovery: self.clone(), ..RunRepository::of_merge(cwd, output) }
+        let dir = output_dir(cwd, output);
+        self.find([cwd, dir.as_deref()].into_iter().flatten())
     }
 
     /// As [`RunRepository::of_diff_tool`], reading this run's jj config.
     #[must_use]
     pub fn of_diff_tool(&self, cwd: Option<&Path>, right: &Path) -> RunRepository {
-        RunRepository { discovery: self.clone(), ..RunRepository::of_diff_tool(cwd, right) }
+        self.of_merge(cwd, Some(right))
     }
 
     /// As [`RunRepository::of_file`], reading this run's jj config.
     #[must_use]
     pub fn of_file(&self, path: &Path) -> RunRepository {
-        RunRepository { discovery: self.clone(), ..RunRepository::of_file(path) }
+        let file = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        self.find(file.parent())
     }
 
     /// As [`RunRepository::of_resolve`], reading this run's jj config.
     #[must_use]
     pub fn of_resolve(&self, cwd: &Path, path: Option<&Path>) -> RunRepository {
-        RunRepository { discovery: self.clone(), ..RunRepository::of_resolve(cwd, path) }
+        // A path that cannot be made absolute holds no repository; loading it reports why.
+        let file = path.and_then(|path| resolve::absolute(&cwd.join(path)).ok());
+        let dir = file.as_deref().map(|file| resolve::nearest_dir(file).as_std_path());
+        self.find([Some(cwd), dir].into_iter().flatten())
     }
 }
 
@@ -122,8 +128,15 @@ impl RunRepository {
     /// opens here, and a root it cannot open names no repository: a `.git` git cannot open.
     /// Any other opens on the first read. What the run reads before opening, the kind and
     /// the root, is then what opens.
+    ///
+    /// Reads the process's jj config; [`Discovery::find`] reads a run's.
     #[must_use]
     pub fn find<'a>(dirs: impl IntoIterator<Item = &'a Path>) -> Self {
+        Discovery::default().find(dirs)
+    }
+
+    /// [`RunRepository::find`] through `discovery`, which a confirming open reads too.
+    fn found_by<'a>(discovery: &Discovery, dirs: impl IntoIterator<Item = &'a Path>) -> Self {
         let dirs: Vec<PathBuf> = dirs.into_iter().map(Path::to_path_buf).collect();
         let mut open = None;
         let found = dirs
@@ -133,7 +146,7 @@ impl RunRepository {
                 if !backend::of(repo.kind).confirms_by_opening() {
                     return true;
                 }
-                match native::open(repo, &Discovery::default()) {
+                match native::open(repo, discovery) {
                     Ok(repo) => {
                         open = Some(repo);
                         true
@@ -146,7 +159,7 @@ impl RunRepository {
                     }
                 }
             });
-        Self { dirs, found, open, discovery: Discovery::default() }
+        Self { dirs, found, open, discovery: discovery.clone() }
     }
 
     /// How the run finds its repositories: the next window of the run finds its own
@@ -161,31 +174,26 @@ impl RunRepository {
     /// all take it. A relative `output` lies under `cwd`; without one, only `cwd` counts.
     #[must_use]
     pub fn of_merge(cwd: Option<&Path>, output: Option<&Path>) -> Self {
-        let dir = output_dir(cwd, output);
-        Self::find([cwd, dir.as_deref()].into_iter().flatten())
+        Discovery::default().of_merge(cwd, output)
     }
 
     /// The repository of `diff LEFT RIGHT`: the working directory's, else the right side's.
     #[must_use]
     pub fn of_diff_tool(cwd: Option<&Path>, right: &Path) -> Self {
-        Self::of_merge(cwd, Some(right))
+        Discovery::default().of_diff_tool(cwd, right)
     }
 
     /// The repository holding the existing file `path`: that of `diff PATH`.
     #[must_use]
     pub fn of_file(path: &Path) -> Self {
-        let file = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        Self::find(file.parent())
+        Discovery::default().of_file(path)
     }
 
     /// The repository of `resolve [PATH]`: the working directory's, else, given a path
     /// relative to `cwd`, the one holding that file, which may not exist.
     #[must_use]
     pub fn of_resolve(cwd: &Path, path: Option<&Path>) -> Self {
-        // A path that cannot be made absolute holds no repository; loading it reports why.
-        let file = path.and_then(|path| resolve::absolute(&cwd.join(path)).ok());
-        let dir = file.as_deref().map(|file| resolve::nearest_dir(file).as_std_path());
-        Self::find([Some(cwd), dir].into_iter().flatten())
+        Discovery::default().of_resolve(cwd, path)
     }
 
     /// No repository: a run outside every one.
