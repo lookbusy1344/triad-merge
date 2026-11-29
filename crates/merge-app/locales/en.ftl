@@ -345,8 +345,7 @@ diff-pane-unified = Unified: { $left } against { $right }
 
 ## Status bar
 
-repo-git = git repo
-repo-jj = jj repo
+repo-vcs = { $vcs } repo
 repo-none = no repo
 mode-git = git merge
 mode-jj = jj merge

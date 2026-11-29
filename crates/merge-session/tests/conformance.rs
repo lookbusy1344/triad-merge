@@ -18,115 +18,73 @@ const GIT_SHORT_ID: usize = 7;
 /// The jj fixture's commit timestamp, 2001-02-03T04:05:06+00:00, in seconds since the epoch.
 const JJ_FIXTURE_SECONDS: i64 = 981_173_106;
 
-enum Fixture {
-    // Both boxed: their sizes differ by platform, and either may be the larger.
-    Git(Box<vcs_git::testing::Fixture>),
-    Jj(Box<vcs_jj::testing::Fixture>),
-}
+/// A repository of one backend, built for the checks: what each backend builds its own way.
+/// A new backend joins the suite with one impl and one line in [`suite!`].
+trait Fixture {
+    fn root(&self) -> &Utf8Path;
 
-impl Fixture {
-    fn root(&self) -> &Utf8Path {
-        match self {
-            Self::Git(fixture) => fixture.root(),
-            Self::Jj(fixture) => fixture.root(),
-        }
-    }
+    fn write(&self, path: &str, bytes: &[u8]) -> Utf8PathBuf;
 
-    fn write(&self, path: &str, bytes: &[u8]) -> Utf8PathBuf {
-        match self {
-            Self::Git(fixture) => fixture.write(path, bytes),
-            Self::Jj(fixture) => fixture.write(path, bytes),
-        }
-    }
-
-    fn kind(&self) -> RepoKind {
-        match self {
-            Self::Git(_) => RepoKind::Git,
-            Self::Jj(_) => RepoKind::Jj,
-        }
-    }
+    fn kind(&self) -> RepoKind;
 
     /// Commit `files` as the whole tree, leaving the working copy clean on top of it. Returns
     /// the title the parent's `Term` should give: the branch for git, the change ID and
     /// summary for jj.
-    fn commit(&self, message: &str, files: &[(&str, &[u8])]) -> String {
-        match self {
-            Self::Git(fixture) => {
-                fixture.commit(message, files);
-                fixture.stage(files);
-                "main".to_owned()
-            }
-            Self::Jj(fixture) => {
-                let committed = fixture.commit(message, files);
-                format!("{} {message}", &committed.change_id[..SHORT_ID])
-            }
-        }
-    }
+    fn commit(&self, message: &str, files: &[(&str, &[u8])]) -> String;
 
     /// Commit `entries` as the whole tree, as [`Fixture::commit`] does.
-    fn commit_entries(&self, message: &str, entries: &[(&str, Entry)]) {
-        match self {
-            Self::Git(fixture) => {
-                fixture.commit_entries(message, entries);
-                fixture.stage_entries(entries);
-            }
-            Self::Jj(fixture) => {
-                fixture.commit_entries(message, entries);
-            }
-        }
-    }
+    fn commit_entries(&self, message: &str, entries: &[(&str, Entry)]);
 
+    /// The commit `back` generations before the latest, as a revision expression in the
+    /// backend's syntax.
+    fn expr(&self, back: usize) -> String;
+
+    /// Commit `files` as the whole tree, as [`Fixture::commit`] does. Returns the full commit
+    /// ID in hex, and for jj the change ID as jj shows it.
+    fn commit_ids(&self, message: &str, files: &[(&str, &[u8])]) -> (String, Option<String>);
+
+    /// Commit `base` as `one`, then `left` on it as the latest commit's first parent and
+    /// `right` on it beside, then their merge `merged` as the latest commit. Returns the full
+    /// IDs of `one`, `left` and `right`.
+    fn fork_and_merge(&self, path: &str, terms: [&[u8]; 4]) -> [String; 3];
+
+    /// A merge stopped on conflicts whose terms are `base`, `left` and `right`, the whole
+    /// trees, with `clean` the same in every term. git: `HEAD` holds the left side and the
+    /// index the stages; jj: the working copy is a merge of the left and right commits.
+    fn stop_on_terms(
+        &self,
+        clean: &[(&str, &[u8])],
+        conflicts: &[(&str, [Option<Entry>; 3])],
+        terms: [Vec<(&str, Entry)>; 3],
+    );
+
+    /// Write the working copy to disk as the VCS leaves it, so a snapshot finds it fresh:
+    /// jj's working-copy commit. git's working tree is on disk already.
+    fn check_out_to_disk(&self);
+
+    /// After a commit of `committed`, record `staged` over it where the VCS has an index:
+    /// git stages it; jj, with no index, writes its working copy to disk.
+    fn stage_over(&self, committed: &[(&str, &[u8])], staged: &[(&str, &[u8])]);
+
+    /// A criss-cross: `one`, its children `b1` and `c1`, then two merges of them, `b2` and
+    /// `c2`. Returns the full IDs of `b1`, `c1`, `b2` and `c2`.
+    fn criss_cross(&self) -> [String; 4];
+
+    /// The fixture's commit time, in seconds since the epoch.
+    fn commit_seconds(&self) -> i64;
+
+    /// The parent revision of the working copy: git's `HEAD`, jj's `@-`.
+    fn parent_expr(&self) -> &'static str;
+}
+
+impl dyn Fixture + '_ {
     /// The commit `back` generations before the latest, in the backend's syntax.
     fn rev(&self, back: usize) -> RevSpec {
         RevSpec::Expr(self.expr(back))
     }
 
-    fn expr(&self, back: usize) -> String {
-        match self {
-            Self::Git(_) => format!("HEAD~{back}"),
-            Self::Jj(_) => format!("@-{}", "-".repeat(back)),
-        }
-    }
-
-    /// Commit `files` as the whole tree, as [`Fixture::commit`] does. Returns the full commit
-    /// ID in hex, and for jj the change ID as jj shows it.
-    fn commit_ids(&self, message: &str, files: &[(&str, &[u8])]) -> (String, Option<String>) {
-        match self {
-            Self::Git(fixture) => (fixture.commit(message, files).to_string(), None),
-            Self::Jj(fixture) => {
-                let committed = fixture.commit(message, files);
-                let change = committed.change_id[..SHORT_ID].to_owned();
-                (committed.commit, Some(change))
-            }
-        }
-    }
-
-    /// Commit `base` as `one`, then `left` on it as the latest commit's first parent and
-    /// `right` on it beside, then their merge `merged` as the latest commit. Returns the full
-    /// IDs of `one`, `left` and `right`.
-    fn fork_and_merge(&self, path: &str, [base, left, right, merged]: [&[u8]; 4]) -> [String; 3] {
-        match self {
-            Self::Git(fixture) => {
-                let one = fixture.commit("one", &[(path, base)]);
-                let left = fixture.commit("left", &[(path, left)]);
-                let right = fixture.commit_on(&[one], "right", &[(path, right)]);
-                fixture.merge(&[left, right], "merge", &[(path, merged)]);
-                [one, left, right].map(|id| id.to_string())
-            }
-            Self::Jj(fixture) => {
-                let one = fixture.commit("one", &[(path, base)]);
-                let left = fixture.commit("left", &[(path, left)]);
-                let right = fixture.commit_on(&[&one], "right", &[(path, right)]);
-                let merge = fixture.commit_on(&[&left, &right], "merge", &[(path, merged)]);
-                fixture.check_out(&[&merge]);
-                [one, left, right].map(|committed| committed.commit)
-            }
-        }
-    }
-
     /// A merge stopped on `conflicts`, each a file's base, left and right (`None`: absent),
-    /// with `clean` the same in every term. git: `HEAD` holds the left side and the index
-    /// the stages; jj: the working copy is a merge of the left and right commits.
+    /// with `clean` the same in every term ([`Fixture::stop_on_terms`]).
     fn stop_on_conflicts(&self, clean: &[(&str, &[u8])], conflicts: &[(&str, [Option<Entry>; 3])]) {
         let term = |n: usize| -> Vec<(&str, Entry)> {
             Entry::files(clean)
@@ -138,62 +96,19 @@ impl Fixture {
                 )
                 .collect()
         };
-        let [base, left, right] = [0, 1, 2].map(term);
-        match self {
-            Self::Git(fixture) => {
-                fixture.commit_entries("base", &base);
-                fixture.commit_entries("left", &left);
-                fixture.stage_conflicts(clean, conflicts);
-            }
-            Self::Jj(fixture) => {
-                let base = fixture.commit_entries_on(&[], "base", &base);
-                let left = fixture.commit_entries_on(&[&base], "left", &left);
-                let right = fixture.commit_entries_on(&[&base], "right", &right);
-                fixture.check_out(&[&left, &right]);
-            }
-        }
+        self.stop_on_terms(clean, conflicts, [0, 1, 2].map(term));
     }
 
-    /// [`Fixture::stop_on_conflicts`], with jj's working copy written to disk as jj leaves
-    /// it, so a snapshot finds it fresh.
+    /// [`Fixture::stop_on_conflicts`], with the working copy written to disk as the VCS leaves
+    /// it.
     fn stop_on_disk(&self, clean: &[(&str, &[u8])], conflicts: &[(&str, [Option<Entry>; 3])]) {
         self.stop_on_conflicts(clean, conflicts);
-        if let Self::Jj(fixture) = self {
-            fixture.check_out_to_disk();
-        }
-    }
-
-    /// A criss-cross: `one`, its children `b1` and `c1`, then two merges of them, `b2` and
-    /// `c2`. Returns the full IDs of `b1`, `c1`, `b2` and `c2`.
-    fn criss_cross(&self) -> [String; 4] {
-        let file = |bytes: &'static [u8]| [("a.txt", bytes)];
-        match self {
-            Self::Git(fixture) => {
-                let one = fixture.commit("one", &file(b"a\n"));
-                let b1 = fixture.commit_on(&[one], "b1", &file(b"b\n"));
-                let c1 = fixture.commit_on(&[one], "c1", &file(b"c\n"));
-                let b2 = fixture.commit_on(&[b1, c1], "b2", &file(b"b\n"));
-                let c2 = fixture.commit_on(&[c1, b1], "c2", &file(b"c\n"));
-                [b1, c1, b2, c2].map(|id| id.to_string())
-            }
-            Self::Jj(fixture) => {
-                let one = fixture.commit_on(&[], "one", &file(b"a\n"));
-                let b1 = fixture.commit_on(&[&one], "b1", &file(b"b\n"));
-                let c1 = fixture.commit_on(&[&one], "c1", &file(b"c\n"));
-                let b2 = fixture.commit_on(&[&b1, &c1], "b2", &file(b"b\n"));
-                let c2 = fixture.commit_on(&[&c1, &b1], "c2", &file(b"c\n"));
-                [b1, c1, b2, c2].map(|committed| committed.commit)
-            }
-        }
+        self.check_out_to_disk();
     }
 
     /// The fixture's commit time.
     fn time(&self) -> Timestamp {
-        let seconds = match self {
-            Self::Git(_) => 0,
-            Self::Jj(_) => JJ_FIXTURE_SECONDS,
-        };
-        Timestamp { seconds, offset_seconds: 0 }
+        Timestamp { seconds: self.commit_seconds(), offset_seconds: 0 }
     }
 
     fn open(&self) -> Box<dyn Repository> {
@@ -204,9 +119,7 @@ impl Fixture {
     fn open_run(&self) -> RunRepository {
         Discovery::new(ConfigEnv::default()).find([self.root().as_std_path()])
     }
-}
 
-impl Fixture {
     /// Commit `committed` as the whole tree, then leave the working copy on disk holding
     /// `disk`: committed files missing from it are deleted. git stages `staged` over the
     /// commit; jj snapshots, so every file on disk is tracked.
@@ -217,18 +130,7 @@ impl Fixture {
         disk: &[(&str, &[u8])],
     ) {
         self.commit("one", committed);
-        match self {
-            Self::Git(fixture) => {
-                let index: Vec<_> = committed
-                    .iter()
-                    .filter(|(path, _)| !staged.iter().any(|(s, _)| s == path))
-                    .chain(staged)
-                    .copied()
-                    .collect();
-                fixture.stage(&index);
-            }
-            Self::Jj(fixture) => fixture.check_out_to_disk(),
-        }
+        self.stage_over(committed, staged);
         for (path, _) in committed {
             let file = self.root().join(path);
             if file.exists() {
@@ -242,15 +144,171 @@ impl Fixture {
         run.require_mut().expect("the repository opens").snapshot().expect("the snapshot");
     }
 
-    /// The parent revision of the working copy: git's `HEAD`, jj's `@-`.
+    /// The parent revision of the working copy.
     fn parent(&self) -> RevSpec {
-        RevSpec::Expr(
-            match self {
-                Self::Git(_) => "HEAD",
-                Self::Jj(_) => "@-",
-            }
-            .to_owned(),
-        )
+        RevSpec::Expr(self.parent_expr().to_owned())
+    }
+}
+
+impl Fixture for vcs_git::testing::Fixture {
+    fn root(&self) -> &Utf8Path {
+        self.root()
+    }
+
+    fn write(&self, path: &str, bytes: &[u8]) -> Utf8PathBuf {
+        self.write(path, bytes)
+    }
+
+    fn kind(&self) -> RepoKind {
+        RepoKind::Git
+    }
+
+    fn commit(&self, message: &str, files: &[(&str, &[u8])]) -> String {
+        self.commit(message, files);
+        self.stage(files);
+        "main".to_owned()
+    }
+
+    fn commit_entries(&self, message: &str, entries: &[(&str, Entry)]) {
+        self.commit_entries(message, entries);
+        self.stage_entries(entries);
+    }
+
+    fn expr(&self, back: usize) -> String {
+        format!("HEAD~{back}")
+    }
+
+    fn commit_ids(&self, message: &str, files: &[(&str, &[u8])]) -> (String, Option<String>) {
+        (self.commit(message, files).to_string(), None)
+    }
+
+    fn fork_and_merge(&self, path: &str, [base, left, right, merged]: [&[u8]; 4]) -> [String; 3] {
+        let one = self.commit("one", &[(path, base)]);
+        let left = self.commit("left", &[(path, left)]);
+        let right = self.commit_on(&[one], "right", &[(path, right)]);
+        self.merge(&[left, right], "merge", &[(path, merged)]);
+        [one, left, right].map(|id| id.to_string())
+    }
+
+    fn stop_on_terms(
+        &self,
+        clean: &[(&str, &[u8])],
+        conflicts: &[(&str, [Option<Entry>; 3])],
+        [base, left, _]: [Vec<(&str, Entry)>; 3],
+    ) {
+        self.commit_entries("base", &base);
+        self.commit_entries("left", &left);
+        self.stage_conflicts(clean, conflicts);
+    }
+
+    fn check_out_to_disk(&self) {}
+
+    fn stage_over(&self, committed: &[(&str, &[u8])], staged: &[(&str, &[u8])]) {
+        let index: Vec<_> = committed
+            .iter()
+            .filter(|(path, _)| !staged.iter().any(|(s, _)| s == path))
+            .chain(staged)
+            .copied()
+            .collect();
+        self.stage(&index);
+    }
+
+    fn criss_cross(&self) -> [String; 4] {
+        let file = |bytes: &'static [u8]| [("a.txt", bytes)];
+        let one = self.commit("one", &file(b"a\n"));
+        let b1 = self.commit_on(&[one], "b1", &file(b"b\n"));
+        let c1 = self.commit_on(&[one], "c1", &file(b"c\n"));
+        let b2 = self.commit_on(&[b1, c1], "b2", &file(b"b\n"));
+        let c2 = self.commit_on(&[c1, b1], "c2", &file(b"c\n"));
+        [b1, c1, b2, c2].map(|id| id.to_string())
+    }
+
+    fn commit_seconds(&self) -> i64 {
+        0
+    }
+
+    fn parent_expr(&self) -> &'static str {
+        "HEAD"
+    }
+}
+
+impl Fixture for vcs_jj::testing::Fixture {
+    fn root(&self) -> &Utf8Path {
+        self.root()
+    }
+
+    fn write(&self, path: &str, bytes: &[u8]) -> Utf8PathBuf {
+        self.write(path, bytes)
+    }
+
+    fn kind(&self) -> RepoKind {
+        RepoKind::Jj
+    }
+
+    fn commit(&self, message: &str, files: &[(&str, &[u8])]) -> String {
+        let committed = self.commit(message, files);
+        format!("{} {message}", &committed.change_id[..SHORT_ID])
+    }
+
+    fn commit_entries(&self, message: &str, entries: &[(&str, Entry)]) {
+        self.commit_entries(message, entries);
+    }
+
+    fn expr(&self, back: usize) -> String {
+        format!("@-{}", "-".repeat(back))
+    }
+
+    fn commit_ids(&self, message: &str, files: &[(&str, &[u8])]) -> (String, Option<String>) {
+        let committed = self.commit(message, files);
+        let change = committed.change_id[..SHORT_ID].to_owned();
+        (committed.commit, Some(change))
+    }
+
+    fn fork_and_merge(&self, path: &str, [base, left, right, merged]: [&[u8]; 4]) -> [String; 3] {
+        let one = self.commit("one", &[(path, base)]);
+        let left = self.commit("left", &[(path, left)]);
+        let right = self.commit_on(&[&one], "right", &[(path, right)]);
+        let merge = self.commit_on(&[&left, &right], "merge", &[(path, merged)]);
+        self.check_out(&[&merge]);
+        [one, left, right].map(|committed| committed.commit)
+    }
+
+    fn stop_on_terms(
+        &self,
+        _: &[(&str, &[u8])],
+        _: &[(&str, [Option<Entry>; 3])],
+        [base, left, right]: [Vec<(&str, Entry)>; 3],
+    ) {
+        let base = self.commit_entries_on(&[], "base", &base);
+        let left = self.commit_entries_on(&[&base], "left", &left);
+        let right = self.commit_entries_on(&[&base], "right", &right);
+        self.check_out(&[&left, &right]);
+    }
+
+    fn check_out_to_disk(&self) {
+        self.check_out_to_disk();
+    }
+
+    fn stage_over(&self, _: &[(&str, &[u8])], _: &[(&str, &[u8])]) {
+        self.check_out_to_disk();
+    }
+
+    fn criss_cross(&self) -> [String; 4] {
+        let file = |bytes: &'static [u8]| [("a.txt", bytes)];
+        let one = self.commit_on(&[], "one", &file(b"a\n"));
+        let b1 = self.commit_on(&[&one], "b1", &file(b"b\n"));
+        let c1 = self.commit_on(&[&one], "c1", &file(b"c\n"));
+        let b2 = self.commit_on(&[&b1, &c1], "b2", &file(b"b\n"));
+        let c2 = self.commit_on(&[&c1, &b1], "c2", &file(b"c\n"));
+        [b1, c1, b2, c2].map(|committed| committed.commit)
+    }
+
+    fn commit_seconds(&self) -> i64 {
+        JJ_FIXTURE_SECONDS
+    }
+
+    fn parent_expr(&self) -> &'static str {
+        "@-"
     }
 }
 
@@ -259,7 +317,7 @@ fn changed(repo: &dyn Repository, rev: &RevSpec) -> Vec<String> {
     paths.into_iter().map(Utf8PathBuf::into_string).collect()
 }
 
-fn the_changed_paths_are_the_files_the_working_copy_changed(fixture: &Fixture) {
+fn the_changed_paths_are_the_files_the_working_copy_changed(fixture: &dyn Fixture) {
     let committed: &[(&str, &[u8])] =
         &[("a.txt", b"1\n"), ("gone.txt", b"g\n"), ("same.txt", b"s\n"), ("sub/s.txt", b"s\n")];
     // git: the new file is staged; the edit and the delete are not.
@@ -271,14 +329,14 @@ fn the_changed_paths_are_the_files_the_working_copy_changed(fixture: &Fixture) {
     assert_eq!(changed(repo.as_ref(), &fixture.parent()), ["a.txt", "gone.txt", "new.txt"]);
 }
 
-fn a_renamed_file_lists_both_paths(fixture: &Fixture) {
+fn a_renamed_file_lists_both_paths(fixture: &dyn Fixture) {
     // git: staged, as `git mv` leaves it, which git's status pairs as a rename.
     let body: &[(&str, &[u8])] = &[("new.txt", b"body\n")];
     fixture.change_on_disk(&[("old.txt", b"body\n")], body, body);
     assert_eq!(changed(fixture.open().as_ref(), &fixture.parent()), ["new.txt", "old.txt"]);
 }
 
-fn a_staged_change_counts_as_a_change(fixture: &Fixture) {
+fn a_staged_change_counts_as_a_change(fixture: &dyn Fixture) {
     // jj has no index: the change is simply in the working copy.
     let committed: &[(&str, &[u8])] = &[("a.txt", b"1\n"), ("b.txt", b"b\n")];
     fixture.change_on_disk(
@@ -289,20 +347,20 @@ fn a_staged_change_counts_as_a_change(fixture: &Fixture) {
     assert_eq!(changed(fixture.open().as_ref(), &fixture.parent()), ["a.txt"]);
 }
 
-fn a_clean_working_copy_has_no_changed_paths(fixture: &Fixture) {
+fn a_clean_working_copy_has_no_changed_paths(fixture: &dyn Fixture) {
     let files: &[(&str, &[u8])] = &[("a.txt", b"1\n"), ("sub/b.txt", b"b\n")];
     fixture.change_on_disk(files, &[], files);
     assert_eq!(changed(fixture.open().as_ref(), &fixture.parent()), Vec::<String>::new());
 }
 
-fn changed_paths_come_in_path_order(fixture: &Fixture) {
+fn changed_paths_come_in_path_order(fixture: &dyn Fixture) {
     let committed: &[(&str, &[u8])] = &[("a-b", b"1\n"), ("a/c", b"1\n"), ("z", b"1\n")];
     let disk: &[(&str, &[u8])] = &[("a-b", b"2\n"), ("a/c", b"2\n"), ("z", b"2\n")];
     fixture.change_on_disk(committed, &[], disk);
     assert_eq!(changed(fixture.open().as_ref(), &fixture.parent()), ["a/c", "a-b", "z"]);
 }
 
-fn changed_paths_compare_with_any_revision(fixture: &Fixture) {
+fn changed_paths_compare_with_any_revision(fixture: &dyn Fixture) {
     fixture.commit("old", &[("a.txt", b"1\n")]);
     let files: &[(&str, &[u8])] = &[("a.txt", b"2\n"), ("b.txt", b"b\n")];
     fixture.change_on_disk(files, &[], files);
@@ -311,31 +369,31 @@ fn changed_paths_compare_with_any_revision(fixture: &Fixture) {
     assert_eq!(changed(repo.as_ref(), &fixture.rev(0)), Vec::<String>::new());
 }
 
-fn an_untracked_file_is_listed_only_where_the_vcs_tracks_it(fixture: &Fixture) {
+fn an_untracked_file_is_listed_only_where_the_vcs_tracks_it(fixture: &dyn Fixture) {
     let files: &[(&str, &[u8])] = &[("a.txt", b"1\n")];
     fixture.change_on_disk(files, &[], &[("a.txt", b"1\n"), ("untracked.txt", b"u\n")]);
-    let expected: &[&str] = match fixture {
+    let expected: &[&str] = match fixture.kind() {
         // git leaves an untracked file out, as `git diff` does.
-        Fixture::Git(_) => &[],
+        RepoKind::Git => &[],
         // jj's snapshot tracks every file it does not ignore.
-        Fixture::Jj(_) => &["untracked.txt"],
+        RepoKind::Jj => &["untracked.txt"],
     };
     assert_eq!(changed(fixture.open().as_ref(), &fixture.parent()), expected);
 }
 
-fn changed_paths_against_the_index_leave_out_staged_changes(fixture: &Fixture) {
+fn changed_paths_against_the_index_leave_out_staged_changes(fixture: &dyn Fixture) {
     let committed: &[(&str, &[u8])] = &[("a.txt", b"1\n"), ("b.txt", b"1\n")];
     let disk: &[(&str, &[u8])] = &[("a.txt", b"2\n"), ("b.txt", b"2\n")];
     fixture.change_on_disk(committed, &[("a.txt", b"2\n")], disk);
     let listed = fixture.open().changed_paths(&RevSpec::Index);
-    match (fixture, listed) {
-        (Fixture::Git(_), Ok(paths)) => assert_eq!(paths, [Utf8PathBuf::from("b.txt")]),
-        (Fixture::Jj(_), Err(VcsError::NoIndex("jj"))) => {}
+    match (fixture.kind(), listed) {
+        (RepoKind::Git, Ok(paths)) => assert_eq!(paths, [Utf8PathBuf::from("b.txt")]),
+        (RepoKind::Jj, Err(VcsError::NoIndex("jj"))) => {}
         (_, other) => panic!("unexpected {other:?}"),
     }
 }
 
-fn changed_paths_name_an_unknown_revision(fixture: &Fixture) {
+fn changed_paths_name_an_unknown_revision(fixture: &dyn Fixture) {
     fixture.commit("one", &[("a.txt", b"a\n")]);
     match fixture.open().changed_paths(&RevSpec::Expr("nope".to_owned())) {
         Err(VcsError::UnknownRevision(rev)) => assert_eq!(rev, "nope"),
@@ -343,7 +401,7 @@ fn changed_paths_name_an_unknown_revision(fixture: &Fixture) {
     }
 }
 
-fn an_entry_names_its_kind_at_a_revision(fixture: &Fixture) {
+fn an_entry_names_its_kind_at_a_revision(fixture: &dyn Fixture) {
     use vcs::EntryKind::{Directory, Submodule, Symlink};
     fixture.commit_entries(
         "one",
@@ -368,7 +426,7 @@ fn an_entry_names_its_kind_at_a_revision(fixture: &Fixture) {
     assert_eq!(at("dir/missing"), TermContent::Absent);
 }
 
-fn an_entry_at_an_unknown_revision_or_outside_is_refused(fixture: &Fixture) {
+fn an_entry_at_an_unknown_revision_or_outside_is_refused(fixture: &dyn Fixture) {
     fixture.commit("one", &[("a.txt", b"a\n")]);
     let repo = fixture.open();
     match repo.entry_at(Utf8Path::new("a.txt"), &RevSpec::Expr("nope".to_owned())) {
@@ -381,7 +439,7 @@ fn an_entry_at_an_unknown_revision_or_outside_is_refused(fixture: &Fixture) {
     }
 }
 
-fn a_tree_reads_its_revision_as_it_was_when_taken(fixture: &Fixture) {
+fn a_tree_reads_its_revision_as_it_was_when_taken(fixture: &dyn Fixture) {
     fixture.commit("one", &[("a.txt", b"1\n"), ("dir/b.txt", b"b\n")]);
     let repo = fixture.open();
     let tree = repo.tree(&fixture.rev(0)).expect("the tree is taken");
@@ -398,7 +456,7 @@ fn a_tree_reads_its_revision_as_it_was_when_taken(fixture: &Fixture) {
     }
 }
 
-fn a_tree_at_an_unknown_revision_is_refused(fixture: &Fixture) {
+fn a_tree_at_an_unknown_revision_is_refused(fixture: &dyn Fixture) {
     fixture.commit("one", &[("a.txt", b"a\n")]);
     match fixture.open().tree(&RevSpec::Expr("nope".to_owned())).err() {
         Some(VcsError::UnknownRevision(rev)) => assert_eq!(rev, "nope"),
@@ -406,7 +464,7 @@ fn a_tree_at_an_unknown_revision_is_refused(fixture: &Fixture) {
     }
 }
 
-fn the_empty_tree_holds_nothing_and_every_file_differs_from_it(fixture: &Fixture) {
+fn the_empty_tree_holds_nothing_and_every_file_differs_from_it(fixture: &dyn Fixture) {
     let files: &[(&str, &[u8])] = &[("a.txt", b"1\n"), ("sub/b.txt", b"b\n")];
     fixture.change_on_disk(files, &[], files);
     let repo = fixture.open();
@@ -416,7 +474,7 @@ fn the_empty_tree_holds_nothing_and_every_file_differs_from_it(fixture: &Fixture
     assert_eq!(changed(repo.as_ref(), &RevSpec::Empty), ["a.txt", "sub/b.txt"]);
 }
 
-fn a_pinned_revision_keeps_its_commit_when_the_revision_moves(fixture: &Fixture) {
+fn a_pinned_revision_keeps_its_commit_when_the_revision_moves(fixture: &dyn Fixture) {
     let (first, _) = fixture.commit_ids("one", &[("a.txt", b"1\n")]);
     let repo = fixture.open();
     let pinned = repo.pin(&fixture.expr(0)).expect("the revision resolves");
@@ -426,7 +484,7 @@ fn a_pinned_revision_keeps_its_commit_when_the_revision_moves(fixture: &Fixture)
     assert_eq!(read(fixture.open().as_ref(), "a.txt", &pinned.rev).as_deref(), Some(&b"1\n"[..]));
 }
 
-fn pinning_an_unknown_revision_names_it(fixture: &Fixture) {
+fn pinning_an_unknown_revision_names_it(fixture: &dyn Fixture) {
     fixture.commit("one", &[("a.txt", b"a\n")]);
     match fixture.open().pin("nope") {
         Err(VcsError::UnknownRevision(rev)) => assert_eq!(rev, "nope"),
@@ -434,7 +492,7 @@ fn pinning_an_unknown_revision_names_it(fixture: &Fixture) {
     }
 }
 
-fn the_default_base_is_the_working_copy_s_parent_by_its_name(fixture: &Fixture) {
+fn the_default_base_is_the_working_copy_s_parent_by_its_name(fixture: &dyn Fixture) {
     fixture.commit("one", &[("a.txt", b"1\n")]);
     let (second, _) = fixture.commit_ids("two", &[("a.txt", b"2\n")]);
     let base = fixture.open().default_base().expect("the base resolves");
@@ -443,26 +501,26 @@ fn the_default_base_is_the_working_copy_s_parent_by_its_name(fixture: &Fixture) 
     assert_eq!(base.rev, RevSpec::Commit(CommitId::new(second)));
 }
 
-fn a_new_repository_s_default_base_holds_no_file(fixture: &Fixture) {
+fn a_new_repository_s_default_base_holds_no_file(fixture: &dyn Fixture) {
     let repo = fixture.open();
     let base = repo.default_base().expect("the base resolves");
     let tree = repo.tree(&base.rev).expect("the tree is taken");
     assert_eq!(tree.entry(Utf8Path::new("a.txt")).expect("read"), TermContent::Absent);
-    if let Fixture::Git(_) = fixture {
+    if fixture.kind() == RepoKind::Git {
         // `HEAD` names no commit before the first.
         assert_eq!(base.rev, RevSpec::Empty);
     }
 }
 
-fn the_working_tree_is_the_vcs_s_own_record_of_the_working_copy(fixture: &Fixture) {
+fn the_working_tree_is_the_vcs_s_own_record_of_the_working_copy(fixture: &dyn Fixture) {
     fixture.change_on_disk(&[("a.txt", b"1\n")], &[("a.txt", b"2\n")], &[("a.txt", b"3\n")]);
     let repo = fixture.open();
     let tree = repo.working_tree().expect("the working tree is taken");
-    let expected: &[u8] = match fixture {
+    let expected: &[u8] = match fixture.kind() {
         // git's index holds the staged file.
-        Fixture::Git(_) => b"2\n",
+        RepoKind::Git => b"2\n",
         // jj's working-copy commit holds the file on disk, as the snapshot took it.
-        Fixture::Jj(_) => b"3\n",
+        RepoKind::Jj => b"3\n",
     };
     assert_eq!(tree.entry(Utf8Path::new("a.txt")).expect("read"), file(expected));
 }
@@ -471,7 +529,7 @@ fn read(repo: &dyn Repository, path: &str, rev: &RevSpec) -> Option<Vec<u8>> {
     repo.file_at(Utf8Path::new(path), rev).expect("the read succeeds")
 }
 
-fn discovery_climbs_from_a_subdirectory(fixture: &Fixture) {
+fn discovery_climbs_from_a_subdirectory(fixture: &dyn Fixture) {
     fixture.commit("one", &[("src/deep/a.txt", b"a\n")]);
     let deep = fixture.write("src/deep/a.txt", b"a\n");
     let repo =
@@ -484,7 +542,7 @@ fn discovery_climbs_from_a_subdirectory(fixture: &Fixture) {
     );
 }
 
-fn a_missing_path_or_a_directory_is_none(fixture: &Fixture) {
+fn a_missing_path_or_a_directory_is_none(fixture: &dyn Fixture) {
     fixture.commit("one", &[("src/a.txt", b"a\n")]);
     let repo = fixture.open();
     let latest = fixture.rev(0);
@@ -493,13 +551,13 @@ fn a_missing_path_or_a_directory_is_none(fixture: &Fixture) {
     assert_eq!(read(repo.as_ref(), "src", &latest), None);
 }
 
-fn binary_bytes_come_back_unchanged(fixture: &Fixture) {
+fn binary_bytes_come_back_unchanged(fixture: &dyn Fixture) {
     let bytes: &[u8] = &[0, 0xff, b'\r', b'\n', 0x80, 0];
     fixture.commit("one", &[("blob.bin", bytes)]);
     assert_eq!(read(fixture.open().as_ref(), "blob.bin", &fixture.rev(0)).as_deref(), Some(bytes));
 }
 
-fn a_renamed_file_is_found_only_under_its_name_at_each_revision(fixture: &Fixture) {
+fn a_renamed_file_is_found_only_under_its_name_at_each_revision(fixture: &dyn Fixture) {
     fixture.commit("one", &[("old.txt", b"same\n")]);
     fixture.commit("rename", &[("new.txt", b"same\n")]);
     let repo = fixture.open();
@@ -510,7 +568,7 @@ fn a_renamed_file_is_found_only_under_its_name_at_each_revision(fixture: &Fixtur
     assert_eq!(read(repo.as_ref(), "old.txt", &previous).as_deref(), Some(&b"same\n"[..]));
 }
 
-fn the_parent_holds_the_last_commit_and_is_titled_by_the_vcs(fixture: &Fixture) {
+fn the_parent_holds_the_last_commit_and_is_titled_by_the_vcs(fixture: &dyn Fixture) {
     fixture.commit("first", &[("a.txt", b"one\n")]);
     let title = fixture.commit("second", &[("a.txt", b"two\n")]);
     let repo = fixture.open();
@@ -519,7 +577,7 @@ fn the_parent_holds_the_last_commit_and_is_titled_by_the_vcs(fixture: &Fixture) 
     assert_eq!(read(repo.as_ref(), "a.txt", &parent.rev).as_deref(), Some(&b"two\n"[..]));
 }
 
-fn an_unknown_revision_is_named(fixture: &Fixture) {
+fn an_unknown_revision_is_named(fixture: &dyn Fixture) {
     fixture.commit("one", &[("a.txt", b"a\n")]);
     let nope = RevSpec::Expr("nope".to_owned());
     match fixture.open().file_at(Utf8Path::new("a.txt"), &nope) {
@@ -528,7 +586,7 @@ fn an_unknown_revision_is_named(fixture: &Fixture) {
     }
 }
 
-fn a_commit_reads_by_its_id_alone(fixture: &Fixture) {
+fn a_commit_reads_by_its_id_alone(fixture: &dyn Fixture) {
     let (first, _) = fixture.commit_ids("one", &[("a.txt", b"one\n")]);
     let (second, _) = fixture.commit_ids("two", &[("a.txt", b"two\n")]);
     let repo = fixture.open();
@@ -546,7 +604,7 @@ fn a_commit_reads_by_its_id_alone(fixture: &Fixture) {
     }
 }
 
-fn a_path_outside_the_repository_is_refused(fixture: &Fixture) {
+fn a_path_outside_the_repository_is_refused(fixture: &dyn Fixture) {
     fixture.commit("one", &[("a.txt", b"a\n")]);
     let repo = fixture.open();
     let latest = commit_at(repo.as_ref(), fixture, 0);
@@ -563,7 +621,7 @@ fn a_path_outside_the_repository_is_refused(fixture: &Fixture) {
     }
 }
 
-fn a_path_is_read_by_its_components(fixture: &Fixture) {
+fn a_path_is_read_by_its_components(fixture: &dyn Fixture) {
     fixture.commit("one", &[("src/a.txt", b"a\n")]);
     let repo = fixture.open();
     let latest = fixture.rev(0);
@@ -575,7 +633,7 @@ fn a_path_is_read_by_its_components(fixture: &Fixture) {
     }
 }
 
-fn a_new_repository_has_no_conflicts_and_an_empty_parent(fixture: &Fixture) {
+fn a_new_repository_has_no_conflicts_and_an_empty_parent(fixture: &dyn Fixture) {
     let repo = fixture.open();
     assert_eq!(repo.conflicts().expect("the conflicts"), [] as [&str; 0]);
     let parent = repo.default_parent(Utf8Path::new("a.txt")).expect("the parent");
@@ -583,14 +641,14 @@ fn a_new_repository_has_no_conflicts_and_an_empty_parent(fixture: &Fixture) {
 }
 
 /// The full ID of the commit `fixture.expr(back)` names.
-fn commit_at(repo: &dyn Repository, fixture: &Fixture, back: usize) -> CommitId {
+fn commit_at(repo: &dyn Repository, fixture: &dyn Fixture, back: usize) -> CommitId {
     let commits = repo.commits(&fixture.expr(back)).expect("the revision resolves");
     let [commit] = <[CommitId; 1]>::try_from(commits).expect("the revision names one commit");
     commit
 }
 
 /// `path` annotated at the commit `back` generations before the latest.
-fn annotate(fixture: &Fixture, path: &str, back: usize) -> Option<Annotation> {
+fn annotate(fixture: &dyn Fixture, path: &str, back: usize) -> Option<Annotation> {
     let repo = fixture.open();
     let commit = commit_at(repo.as_ref(), fixture, back);
     repo.annotate(Utf8Path::new(path), &commit).expect("the annotation succeeds")
@@ -608,7 +666,7 @@ fn runs(annotation: &Annotation) -> Vec<(std::ops::Range<usize>, &str)> {
         .collect()
 }
 
-fn each_line_names_the_last_commit_that_changed_it(fixture: &Fixture) {
+fn each_line_names_the_last_commit_that_changed_it(fixture: &dyn Fixture) {
     fixture.commit("one", &[("a.txt", b"a\nb\nc\n")]);
     fixture.commit("two", &[("a.txt", b"a\nB\nc\nd\n")]);
     fixture.commit("three", &[("a.txt", b"a\nB!\nc\nd\n")]);
@@ -617,20 +675,20 @@ fn each_line_names_the_last_commit_that_changed_it(fixture: &Fixture) {
     assert_eq!(annotation.origins.len(), 3);
 }
 
-fn an_earlier_revision_is_annotated_as_it_was(fixture: &Fixture) {
+fn an_earlier_revision_is_annotated_as_it_was(fixture: &dyn Fixture) {
     fixture.commit("one", &[("a.txt", b"a\nb\n")]);
     fixture.commit("two", &[("a.txt", b"a\nB\n")]);
     let annotation = annotate(fixture, "a.txt", 1).expect("the file exists");
     assert_eq!(runs(&annotation), [(0..2, "one")]);
 }
 
-fn a_merge_names_the_commit_on_each_parent(fixture: &Fixture) {
+fn a_merge_names_the_commit_on_each_parent(fixture: &dyn Fixture) {
     fixture.fork_and_merge("a.txt", [b"a\nb\nc\n", b"A\nb\nc\n", b"a\nb\nC\n", b"A\nb\nC\n"]);
     let annotation = annotate(fixture, "a.txt", 0).expect("the file exists");
     assert_eq!(runs(&annotation), [(0..1, "left"), (1..2, "one"), (2..3, "right")]);
 }
 
-fn an_origin_holds_the_commit_change_author_and_time(fixture: &Fixture) {
+fn an_origin_holds_the_commit_change_author_and_time(fixture: &dyn Fixture) {
     let (commit, change_id) = fixture.commit_ids("one", &[("a.txt", b"a\n")]);
     let annotation = annotate(fixture, "a.txt", 0).expect("the file exists");
     let [origin] = annotation.origins.as_slice() else {
@@ -651,7 +709,7 @@ fn an_origin_holds_the_commit_change_author_and_time(fixture: &Fixture) {
     assert_eq!(origin.time, fixture.time());
 }
 
-fn annotating_a_missing_path_or_an_unknown_revision(fixture: &Fixture) {
+fn annotating_a_missing_path_or_an_unknown_revision(fixture: &dyn Fixture) {
     fixture.commit("one", &[("src/a.txt", b"a\n")]);
     assert_eq!(annotate(fixture, "missing.txt", 0), None);
     assert_eq!(annotate(fixture, "src", 0), None);
@@ -665,7 +723,7 @@ fn annotating_a_missing_path_or_an_unknown_revision(fixture: &Fixture) {
     }
 }
 
-fn an_empty_file_has_no_runs(fixture: &Fixture) {
+fn an_empty_file_has_no_runs(fixture: &dyn Fixture) {
     fixture.commit("one", &[("empty.txt", b"")]);
     let annotation = annotate(fixture, "empty.txt", 0).expect("the file exists");
     assert_eq!(annotation, Annotation::default());
@@ -674,7 +732,7 @@ fn an_empty_file_has_no_runs(fixture: &Fixture) {
 /// A full commit ID, in hex, that no fixture holds.
 const MISSING_COMMIT: &str = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
 
-fn a_commit_is_described_by_its_change_author_and_time(fixture: &Fixture) {
+fn a_commit_is_described_by_its_change_author_and_time(fixture: &dyn Fixture) {
     let (first, first_change) = fixture.commit_ids("one", &[("a.txt", b"a\n")]);
     let (second, second_change) = fixture.commit_ids("two\n\nbody", &[("a.txt", b"b\n")]);
     let repo = fixture.open();
@@ -698,7 +756,7 @@ fn a_commit_is_described_by_its_change_author_and_time(fixture: &Fixture) {
     }
 }
 
-fn describing_a_missing_commit_names_it(fixture: &Fixture) {
+fn describing_a_missing_commit_names_it(fixture: &dyn Fixture) {
     fixture.commit("one", &[("a.txt", b"a\n")]);
     let repo = fixture.open();
     // A revision expression is no commit ID, though the VCS would resolve it.
@@ -710,7 +768,7 @@ fn describing_a_missing_commit_names_it(fixture: &Fixture) {
     }
 }
 
-fn a_revision_names_its_commits_by_full_id(fixture: &Fixture) {
+fn a_revision_names_its_commits_by_full_id(fixture: &dyn Fixture) {
     let (first, _) = fixture.commit_ids("one", &[("a.txt", b"a\n")]);
     let (second, _) = fixture.commit_ids("two", &[("a.txt", b"b\n")]);
     let repo = fixture.open();
@@ -723,7 +781,7 @@ fn a_revision_names_its_commits_by_full_id(fixture: &Fixture) {
     }
 }
 
-fn the_merge_base_is_where_two_lines_fork(fixture: &Fixture) {
+fn the_merge_base_is_where_two_lines_fork(fixture: &dyn Fixture) {
     let [one, left, right] =
         fixture.fork_and_merge("a.txt", [b"a\nb\nc\n", b"A\nb\nc\n", b"a\nb\nC\n", b"A\nb\nC\n"]);
     let repo = fixture.open();
@@ -748,7 +806,7 @@ fn the_merge_base_is_where_two_lines_fork(fixture: &Fixture) {
     }
 }
 
-fn a_criss_cross_has_no_single_merge_base(fixture: &Fixture) {
+fn a_criss_cross_has_no_single_merge_base(fixture: &dyn Fixture) {
     let [b1, c1, b2, c2] = fixture.criss_cross().map(CommitId::new);
     let repo = fixture.open();
     assert_eq!(repo.merge_base(&b2, &c2).expect("the bases are found"), None);
@@ -776,17 +834,17 @@ fn files(terms: [Option<&[u8]>; 3]) -> [Option<Entry<'_>>; 3] {
     terms.map(|bytes| bytes.map(Entry::File))
 }
 
-fn a_clean_working_copy_has_no_conflicts(fixture: &Fixture) {
+fn a_clean_working_copy_has_no_conflicts(fixture: &dyn Fixture) {
     fixture.commit("one", &[("a.txt", BASE)]);
     assert_eq!(conflicts(fixture.open().as_ref()), Vec::<String>::new());
 }
 
-fn a_conflicted_file_among_clean_ones_is_listed(fixture: &Fixture) {
+fn a_conflicted_file_among_clean_ones_is_listed(fixture: &dyn Fixture) {
     fixture.stop_on_conflicts(&[("clean.txt", b"c\n")], &[("a.txt", BOTH_CHANGED)]);
     assert_eq!(conflicts(fixture.open().as_ref()), ["a.txt"]);
 }
 
-fn conflicts_come_in_path_order(fixture: &Fixture) {
+fn conflicts_come_in_path_order(fixture: &dyn Fixture) {
     fixture.stop_on_conflicts(
         &[],
         &[
@@ -800,7 +858,7 @@ fn conflicts_come_in_path_order(fixture: &Fixture) {
     assert_eq!(conflicts(fixture.open().as_ref()), ["a/b.txt", "a.txt", "dir/sub/c.txt", "z.txt"]);
 }
 
-fn a_file_deleted_on_one_side_and_changed_on_the_other_is_listed(fixture: &Fixture) {
+fn a_file_deleted_on_one_side_and_changed_on_the_other_is_listed(fixture: &dyn Fixture) {
     fixture.stop_on_conflicts(
         &[],
         &[
@@ -811,7 +869,7 @@ fn a_file_deleted_on_one_side_and_changed_on_the_other_is_listed(fixture: &Fixtu
     assert_eq!(conflicts(fixture.open().as_ref()), ["left-changed.txt", "right-changed.txt"]);
 }
 
-fn a_file_added_on_both_sides_is_listed(fixture: &Fixture) {
+fn a_file_added_on_both_sides_is_listed(fixture: &dyn Fixture) {
     fixture.stop_on_conflicts(
         &[("clean.txt", BASE)],
         &[("new.txt", files([None, Some(LEFT), Some(RIGHT)]))],
@@ -834,7 +892,7 @@ fn file(bytes: &[u8]) -> TermContent {
     TermContent::File { bytes: bytes.to_vec(), executable: false }
 }
 
-fn a_conflict_reads_its_base_and_both_sides(fixture: &Fixture) {
+fn a_conflict_reads_its_base_and_both_sides(fixture: &dyn Fixture) {
     fixture.stop_on_conflicts(&[("clean.txt", b"c\n")], &[("a.txt", BOTH_CHANGED)]);
     assert_eq!(
         read_contents(fixture.open().as_ref(), "a.txt"),
@@ -842,7 +900,7 @@ fn a_conflict_reads_its_base_and_both_sides(fixture: &Fixture) {
     );
 }
 
-fn a_file_added_on_both_sides_has_an_absent_base(fixture: &Fixture) {
+fn a_file_added_on_both_sides_has_an_absent_base(fixture: &dyn Fixture) {
     fixture.stop_on_conflicts(&[], &[("new.txt", files([None, Some(LEFT), Some(RIGHT)]))]);
     assert_eq!(
         read_contents(fixture.open().as_ref(), "new.txt"),
@@ -850,7 +908,7 @@ fn a_file_added_on_both_sides_has_an_absent_base(fixture: &Fixture) {
     );
 }
 
-fn a_side_that_deleted_the_file_is_absent(fixture: &Fixture) {
+fn a_side_that_deleted_the_file_is_absent(fixture: &dyn Fixture) {
     fixture.stop_on_conflicts(
         &[],
         &[
@@ -873,7 +931,7 @@ fn executable(bytes: &[u8]) -> TermContent {
     TermContent::File { bytes: bytes.to_vec(), executable: true }
 }
 
-fn each_term_reads_its_own_executable_bit(fixture: &Fixture) {
+fn each_term_reads_its_own_executable_bit(fixture: &dyn Fixture) {
     fixture.stop_on_conflicts(
         &[],
         &[
@@ -902,7 +960,7 @@ fn each_term_reads_its_own_executable_bit(fixture: &Fixture) {
     );
 }
 
-fn a_symlink_or_submodule_term_is_another_kind(fixture: &Fixture) {
+fn a_symlink_or_submodule_term_is_another_kind(fixture: &dyn Fixture) {
     use vcs::EntryKind::{Submodule, Symlink};
     fixture.stop_on_conflicts(
         &[],
@@ -934,7 +992,7 @@ fn a_symlink_or_submodule_term_is_another_kind(fixture: &Fixture) {
     );
 }
 
-fn binary_terms_come_back_unchanged(fixture: &Fixture) {
+fn binary_terms_come_back_unchanged(fixture: &dyn Fixture) {
     let terms: [&[u8]; 3] = [b"\0base\xff", b"\0left\xfe", b"\0right\xfd"];
     fixture.stop_on_conflicts(&[], &[("a.bin", files(terms.map(Some)))]);
     assert_eq!(
@@ -943,7 +1001,7 @@ fn binary_terms_come_back_unchanged(fixture: &Fixture) {
     );
 }
 
-fn a_clean_or_missing_path_is_no_conflict(fixture: &Fixture) {
+fn a_clean_or_missing_path_is_no_conflict(fixture: &dyn Fixture) {
     fixture.stop_on_conflicts(&[("clean.txt", b"c\n")], &[("a.txt", BOTH_CHANGED)]);
     let repo = fixture.open();
     assert_eq!(read_contents(repo.as_ref(), "clean.txt"), None);
@@ -958,7 +1016,7 @@ fn record(run: &mut RunRepository, path: &str, resolved: bool) {
         .expect("the save is recorded");
 }
 
-fn a_resolved_save_clears_its_conflict_and_leaves_the_others(fixture: &Fixture) {
+fn a_resolved_save_clears_its_conflict_and_leaves_the_others(fixture: &dyn Fixture) {
     fixture.stop_on_disk(
         &[("clean.txt", b"c\n")],
         &[("a.txt", BOTH_CHANGED), ("b.txt", BOTH_CHANGED)],
@@ -971,13 +1029,13 @@ fn a_resolved_save_clears_its_conflict_and_leaves_the_others(fixture: &Fixture) 
     assert_eq!(read_contents(fixture.open().as_ref(), "a.txt"), None);
 }
 
-fn a_save_with_markers_leaves_its_conflict(fixture: &Fixture) {
+fn a_save_with_markers_leaves_its_conflict(fixture: &dyn Fixture) {
     fixture.stop_on_disk(&[], &[("a.txt", BOTH_CHANGED)]);
     let mut run = fixture.open_run();
     run.require_mut().expect("the repository opens").snapshot().expect("the snapshot is taken");
-    let markers: &[u8] = match fixture {
-        Fixture::Git(_) => b"<<<<<<< ours\nleft\n=======\nright\n>>>>>>> theirs\n",
-        Fixture::Jj(_) => &std::fs::read(fixture.root().join("a.txt")).expect("a.txt reads"),
+    let markers: &[u8] = match fixture.kind() {
+        RepoKind::Git => b"<<<<<<< ours\nleft\n=======\nright\n>>>>>>> theirs\n",
+        RepoKind::Jj => &std::fs::read(fixture.root().join("a.txt")).expect("a.txt reads"),
     };
     fixture.write("a.txt", markers);
     record(&mut run, "a.txt", false);
@@ -994,7 +1052,7 @@ macro_rules! conformance {
             $(
                 #[test]
                 fn $check() {
-                    super::$check(&$fixture);
+                    super::$check(&$fixture as &dyn super::Fixture);
                 }
             )*
         }
@@ -1065,16 +1123,16 @@ macro_rules! suite {
 }
 
 suite! {
-    git => super::Fixture::Git(Box::new(vcs_git::testing::Fixture::new())),
-    jj_colocated => super::Fixture::Jj(Box::new(vcs_jj::testing::Fixture::colocated())),
-    jj_internal => super::Fixture::Jj(Box::new(vcs_jj::testing::Fixture::internal())),
+    git => vcs_git::testing::Fixture::new(),
+    jj_colocated => vcs_jj::testing::Fixture::colocated(),
+    jj_internal => vcs_jj::testing::Fixture::internal(),
 }
 
 // jj's simple store is experimental and outside the layouts triad supports (spec §8.8): a few
 // checks confirm that discovery, reading, annotation, conflicts and saves reach it.
 conformance!(
     jj_simple,
-    super::Fixture::Jj(Box::new(vcs_jj::testing::Fixture::simple())),
+    vcs_jj::testing::Fixture::simple(),
     [
         discovery_climbs_from_a_subdirectory,
         the_parent_holds_the_last_commit_and_is_titled_by_the_vcs,

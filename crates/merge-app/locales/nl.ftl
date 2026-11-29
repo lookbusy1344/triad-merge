@@ -340,8 +340,7 @@ diff-pane-unified = Samengevoegd: { $left } tegen { $right }
 
 ## Status bar
 
-repo-git = git-repo
-repo-jj = jj-repo
+repo-vcs = { $vcs }-repo
 repo-none = geen repo
 mode-git = git-samenvoeging
 mode-jj = jj-samenvoeging

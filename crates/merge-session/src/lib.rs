@@ -3,6 +3,7 @@
 //! writing a merge's files. The CLI and the GUI build on it. No GUI and no argument parser.
 //! The settings and key bindings it applies live in `merge-config`.
 
+pub mod backend;
 pub mod diff_session;
 pub mod diff_tool;
 pub mod dir_diff;
@@ -37,7 +38,7 @@ use merge_core::merge3::{Inputs, Semantics};
 use merge_core::text::{DecodeError, EncodeError, Encoding, Text, output_encoding};
 use merge_syntax::boundaries::SyntaxBoundaries;
 use merge_syntax::language::Language;
-use vcs::{RepoKind, VcsError};
+use vcs::VcsError;
 
 use crate::env::Env;
 use crate::invocation::{MergeFiles, SemanticsFlags, Window};
@@ -176,9 +177,10 @@ pub fn apply_semantics(
     Ok(())
 }
 
-/// The markers of a merge under `semantics` ([`semantics::marker_style`]), with git's
-/// `merge.conflictStyle` from the run's repository when it is git's. The repository stays
-/// open for the steps after.
+/// The markers of a merge under `semantics` ([`semantics::marker_style`]), with the style
+/// the run's repository's config sets ([`vcs::Repository::conflict_style`]): git's
+/// `merge.conflictStyle`. Only git's semantics read it, and they never run in a jj
+/// repository. The repository stays open for the steps after.
 #[must_use]
 pub fn choose_marker_style(
     semantics: Semantics,
@@ -186,13 +188,11 @@ pub fn choose_marker_style(
     repo: &mut RunRepository,
 ) -> MarkerStyle {
     semantics::marker_style(semantics, settings.conflict_style, || {
-        if repo.kind() != Some(RepoKind::Git) {
-            return None;
-        }
+        repo.kind()?;
         repo.require()
             .and_then(vcs::Repository::conflict_style)
             .inspect_err(|error| {
-                tracing::warn!(%error, "git's conflict style is unread; the markers are diff3");
+                tracing::warn!(%error, "the conflict style is unread; the markers are diff3");
             })
             .ok()?
     })

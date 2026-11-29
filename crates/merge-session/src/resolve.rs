@@ -13,6 +13,7 @@ use merge_syntax::language::Language;
 use vcs::{CommitId, ConflictTerm, EntryKind, RepoKind, Repository, TermContent, VcsError};
 use vcs_jj::{JjRepository, Rewrite};
 
+use crate::backend;
 use crate::jj_native::EarlierSource;
 use crate::repository::{Discovery, RunRepository};
 use crate::{ExitCode, SaveError};
@@ -450,10 +451,9 @@ pub fn load(
             return Ok(from_parsed(relative, destination, Some(repo.kind()), parsed));
         }
     }
-    // jj parses back only markers at least as long as its materialiser writes them.
     let marker_length = recorded
         .and_then(|r| r.marker_length)
-        .or_else(|| (repo.kind() == RepoKind::Jj).then(|| merge_core::jj::marker_length(&inputs)));
+        .or_else(|| backend::of(repo.kind()).marker_length(&inputs));
     Ok(Loaded {
         path: relative,
         destination: Destination::File { path: file.into_std_path_buf(), record },

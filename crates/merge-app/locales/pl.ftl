@@ -355,8 +355,7 @@ diff-pane-unified = Ujednolicony: { $left } względem { $right }
 
 ## Status bar
 
-repo-git = repozytorium git
-repo-jj = repozytorium jj
+repo-vcs = repozytorium { $vcs }
 repo-none = brak repozytorium
 mode-git = scalanie git
 mode-jj = scalanie jj

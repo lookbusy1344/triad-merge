@@ -1,6 +1,7 @@
 //! The files that differ between two directories, for `diff LEFT_DIR RIGHT_DIR` (spec §6.1).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -8,6 +9,8 @@ use merge_core::rename::{self, Candidate};
 use merge_core::text::{DecodeError, Text};
 use vcs::VcsError;
 use vcs_git::BlobId;
+
+use crate::backend::{BACKENDS, Backend, Git};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DirDiffError {
@@ -123,10 +126,11 @@ pub fn display(path: &Path) -> String {
 /// The files that differ between `left` and `right`, ordered by path, component by
 /// component. Directories only hold files: an empty one lists nothing, and a file on one side
 /// with a directory of the same name on the other is a delete and an add. A file with the
-/// same bytes on both sides is left out. An entry named as a VCS's directory ([`VCS_DIRS`])
-/// is not walked. A symlink at `PATH` to the regular file at `TREE/PATH`, where `TREE` is a
-/// git work tree, counts as that file, since git's dir diff links each working-tree file so;
-/// any other symlink compares by its target and is [`Content::Special`].
+/// same bytes on both sides is left out. An entry named as a VCS's directory
+/// ([`Backend::store_dir`]) is not walked. A symlink at `PATH` to the regular file at
+/// `TREE/PATH`, where `TREE` is a git work tree, counts as that file, since git's dir diff
+/// links each working-tree file so; any other symlink compares by its target and is
+/// [`Content::Special`].
 ///
 /// # Errors
 ///
@@ -297,11 +301,12 @@ impl<'a> Candidates<'a> {
     }
 }
 
-/// The names of the directories git and jj keep their data in, at any depth. A git
-/// submodule or linked work tree holds a `.git` file, which is left out too.
-pub const VCS_DIRS: [&str; 2] = [GIT_DIR, JJ_DIR];
-const GIT_DIR: &str = ".git";
-const JJ_DIR: &str = ".jj";
+/// Whether `name` is the directory a VCS keeps its data in ([`Backend::store_dir`]), left out
+/// at any depth. A git submodule or linked work tree holds a `.git` file, which is left out
+/// too.
+fn is_store(name: &OsStr) -> bool {
+    BACKENDS.iter().any(|backend| name == backend.store_dir())
+}
 
 /// A non-directory entry below a root.
 enum Entry {
@@ -327,7 +332,7 @@ fn walk(root: &Path) -> Result<BTreeMap<PathBuf, Entry>, DirDiffError> {
         for item in fs::read_dir(&at).map_err(read_error(&at))? {
             let item = item.map_err(read_error(&at))?;
             let name = item.file_name();
-            if VCS_DIRS.iter().any(|vcs| name == *vcs) {
+            if is_store(&name) {
                 continue;
             }
             let relative = dir.join(name);
@@ -365,7 +370,7 @@ fn into_work_tree(target: &Path, relative: &Path) -> bool {
         && target
             .ancestors()
             .nth(relative.components().count())
-            .is_some_and(|tree| tree.join(GIT_DIR).exists())
+            .is_some_and(|tree| Git.is_root(tree))
 }
 
 /// How a path differs between its two entries, and the blob of a regular file on one side

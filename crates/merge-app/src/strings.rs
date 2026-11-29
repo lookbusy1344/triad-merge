@@ -14,6 +14,7 @@ use merge_core::index::RegionIx;
 use merge_core::merge3::{HunkLevel, Semantics, Source};
 use merge_core::text::{Encoding, LineEnding};
 use merge_session::ExitCode;
+use merge_session::backend;
 use merge_session::dir_diff::{Change, ChangedFile, Content};
 use merge_session::jj_native::{
     AbsorbHunk, Absorbed, ChangeVersion, CommitEffect, FileVersion, Goes, Rewrite, SHORT_OPERATION,
@@ -1073,11 +1074,11 @@ pub(crate) fn unified_pane_label(left: &str, right: &str) -> String {
     t!("diff-pane-unified", left = left, right = right)
 }
 
-/// The status bars' first item: the repository the files lie in (spec §5).
+/// The status bars' first item: the repository the files lie in, by its backend's name
+/// (spec §5).
 fn repo(kind: Option<RepoKind>) -> SharedString {
     match kind {
-        Some(RepoKind::Git) => t!("repo-git"),
-        Some(RepoKind::Jj) => t!("repo-jj"),
+        Some(kind) => t!("repo-vcs", vcs = backend::of(kind).name()).into(),
         None => t!("repo-none"),
     }
 }

@@ -546,6 +546,19 @@ impl Fixture {
             .expect("the working copy is checked out");
     }
 
+    /// Record the working-copy commit's tree as the working copy's afresh, without writing a
+    /// file, as jj does when it recovers a working copy whose record it lost: no path's record
+    /// holds a conflict marker length.
+    pub fn recover_working_copy(&self) {
+        let mut workspace = self.fresh_workspace();
+        let repo = workspace.load_at_head().block_on().expect("the repository loads");
+        let wc = self.working_copy(repo.as_ref());
+        let mut locked =
+            workspace.start_working_copy_mutation().block_on().expect("the working copy locks");
+        locked.locked_wc().recover(&wc).block_on().expect("the working copy recovers");
+        locked.finish(repo.op_id().clone()).block_on().expect("the working copy's state saves");
+    }
+
     /// Whether the working copy records the head operation, as a checkout or snapshot there
     /// leaves it.
     #[must_use]

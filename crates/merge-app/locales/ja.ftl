@@ -285,8 +285,7 @@ diff-pane-unified = 統合表示: { $left } と { $right }
 
 ## Status bar
 
-repo-git = git リポジトリ
-repo-jj = jj リポジトリ
+repo-vcs = { $vcs } リポジトリ
 repo-none = リポジトリなし
 mode-git = git マージ
 mode-jj = jj マージ

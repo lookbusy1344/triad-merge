@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use vcs::RepoKind;
 
 use crate::ExitCode;
+use crate::backend;
 use crate::env::Env;
 use crate::io::{WriteError, write_atomic};
 
@@ -215,26 +216,25 @@ pub fn jj(config: &Path, program: &Path) -> Result<Installed, InstallError> {
     save(config, &before, after.as_bytes())
 }
 
-/// Write the entries for `program` to `config`, or to the user's config file `env` names.
+/// Write `vcs`'s entries for `program` to `config`, or to the user's config file `env` names,
+/// through its backend ([`Backend::install`](backend::Backend::install)).
 ///
 /// # Errors
 ///
-/// As [`git`] and [`jj`], and as [`git_config_path`] and [`jj_config_path`] without `config`.
+/// As [`Backend::install`](backend::Backend::install), and as
+/// [`Backend::user_config`](backend::Backend::user_config) without `config`.
 pub fn install(
     vcs: RepoKind,
     config: Option<&Path>,
     program: &Path,
     env: &Env,
 ) -> Result<Installed, InstallError> {
-    let path = match (config, vcs) {
-        (Some(path), _) => path.to_owned(),
-        (None, RepoKind::Git) => git_config_path(env)?,
-        (None, RepoKind::Jj) => jj_config_path(env)?,
+    let backend = backend::of(vcs);
+    let path = match config {
+        Some(path) => path.to_owned(),
+        None => backend.user_config(env)?,
     };
-    match vcs {
-        RepoKind::Git => git(&path, program),
-        RepoKind::Jj => jj(&path, program),
-    }
+    backend.install(&path, program)
 }
 
 #[cfg(test)]

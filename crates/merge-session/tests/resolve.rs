@@ -1014,6 +1014,24 @@ mod jj {
     }
 
     #[test]
+    fn a_conflict_the_working_copy_holds_no_marker_length_for_takes_jjs_length() {
+        // The file on disk holds jj's markers, 11 long; the working copy's record then loses
+        // their length, as a recovered working copy's does.
+        let fixture = jj_on_disk(b"<<<<<<< left\n", RIGHT);
+        fixture.recover_working_copy();
+        let cwd = fixture.root().as_std_path();
+        let mut run =
+            Discovery::new(ConfigEnv::default()).of_resolve(cwd, Some(Path::new("a.txt")));
+        // A snapshot would read the markers back at jj's shortest length, 7, and take the
+        // side's marker-like line for a marker; the read follows one instead.
+        let loaded = resolve::load(&mut run, cwd, Path::new("a.txt"), Snapshot::Taken)
+            .expect("the conflict loads");
+        assert_eq!(texts(&loaded), (vec!["<<<<<<< left\n", "right\n"], vec!["a\n"]));
+        // A marker-like run of 7 makes jj's markers 7 + 4 (spec §4.4, §1.2).
+        assert_eq!(loaded.marker_length, Some(11));
+    }
+
+    #[test]
     fn a_marker_like_run_of_eight_in_a_term_gives_jjs_length_of_twelve() {
         let fixture = vcs_jj::testing::Fixture::new();
         fixture.three_way("a.txt", [BASE, b"|||||||| bar\n", RIGHT]);

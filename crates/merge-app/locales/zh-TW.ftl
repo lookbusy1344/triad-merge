@@ -285,8 +285,7 @@ diff-pane-unified = 統一檢視：{ $left } 對比 { $right }
 
 ## Status bar
 
-repo-git = git 儲存庫
-repo-jj = jj 儲存庫
+repo-vcs = { $vcs } 儲存庫
 repo-none = 無儲存庫
 mode-git = git 合併
 mode-jj = jj 合併

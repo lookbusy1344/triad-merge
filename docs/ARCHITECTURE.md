@@ -126,7 +126,7 @@ The types follow jj's model (spec §1.2): a `Conflict` has n `sides` and n − 1
 
 `RevSpec` names a revision as the user typed it; `CommitId` wraps a hex ID. `VcsError` covers a missing repository, a path outside it, non-UTF-8 paths, a missing working copy, and `Backend { context, source }` for anything the library returns.
 
-There is no backend registry. `merge-session` picks the backend by the nearest `.jj` or `.git` (`DESIGN.md` §A13.6).
+`merge-session` picks the backend through its registry, `backend::BACKENDS` (§8.1, `DESIGN.md` §A13.6).
 
 A jj-native feature, one git cannot have, does not join the trait. It lives in `vcs-jj`'s own API and reaches the front ends through `merge-session` (§4.2).
 
@@ -162,6 +162,21 @@ The jj-native API (`DESIGN.md` part I) sits on `JjRepository` outside the trait:
 - `absorb`: the working copy's hunks against its parents, each with the ancestor it goes into, and the moves the user chose.
 
 Every write follows jj's own order: snapshot, rewrite in one transaction, rebase descendants, check out a moved working-copy commit. `testing` (feature) builds jj repositories through jj-lib, in the default (colocated) layout unless a test names another, and turns on the vendored `jj-local-util`'s `skip-sync`, so jj-lib does not flush its writes to disk (`DESIGN.md` §A13.5). `examples/` generate the jj oracle corpora from jj-lib and from jj's CLI (`DESIGN.md` §B5.2, §I5).
+
+### 4.3 Adding a backend
+
+A backend for another VCS, such as Mercurial or Sapling over an in-process library, takes these steps:
+
+1. A crate `crates/vcs-<name>` that implements `vcs::Repository` and `vcs::Tree` over the library, with a `testing` feature that builds repositories of it. The workspace takes it from `crates/*`; add it to `[workspace.dependencies]` in the root `Cargo.toml`, as a dependency of `merge-session`, and as a dev-dependency of the crates whose tests build its repositories. Its library and that library's tree pass `cargo deny check` and `cargo audit`.
+2. A variant of `vcs::RepoKind`.
+3. A module in `merge-session/src/backend/` that implements `Backend`, an entry in `backend::BACKENDS` at its place in the discovery order, its arm in `backend::of`, and its kind in the registry test's `every_kind`, whose tests fail until the registry and `backend::of` agree.
+4. Its config, when the VCS reads its own files: the environment variables that locate them in `env::Env`, and what `Backend::open` reads in `repository::Discovery`, which holds only jj's config.
+5. `script/check-workspace`, which names `vcs-jj` and `vcs-git` and holds every crate but `merge-session` to them as dev-dependencies: name the new crate there too.
+6. An impl of the conformance suite's `Fixture` trait for the crate's testing fixture, a line in `suite!`, and an arm in each check that matches on `RepoKind`.
+7. The front ends: an `install` flag in `merge-cli`'s arguments beside `--jj` and `--git`, and the text of `VcsError::NotARepository`, which names git and jj.
+8. The docs: spec §1.2 (the VCSs triad serves) and §7.1 (`install`'s flags and the tool entries), `docs/USER-GUIDE.md`, and here the crate table of §1 and a section of §4 for the crate.
+
+The compiler names every match the new variant reaches. The status bar takes the backend's name, and `install` writes through the backend, so neither needs a change. The jj-native features stay jj's (spec §1.2).
 
 ## 5. `merge-syntax`
 
@@ -227,13 +242,15 @@ The layer under both front ends. It owns everything a merge does outside the eng
 
 `invocation::Window` lists the forms that open a window: `OpenDialog`, `Merge`, `Diff`, `DiffDirs`, `DiffChanges`, `DiffNative`, `Resolve`, `Stack`, `History`, `Absorb`. `merge-cli` fills them; `merge-app` matches on them. `WindowForm` bundles one with its settings, settings errors, working directory and repository.
 
-`repository::RunRepository` is the one repository of a run. It holds the directories the repository may lie in, in order, and opens the first match on first use; semantics, marker style, `resolve`, origins and saves all read the same open repository. `native::nearest_repo` finds the nearest `.jj` directory or `.git` entry, jj on a tie; a `.git` git cannot open is `NotARepository`, never a climb to an outer repository. A `Handoff` carries the repository to a second window, such as from the stack window to a merge window. `repository::Discovery` is how a run finds its repositories: a front end builds it once from the run's `Env` (`Discovery::from_env`), and every repository of the run, the windows' later ones included, comes from its constructors, so jj's snapshots, writes and revsets read the user's jj config. `RunRepository::discovery` hands it to the next window.
+`repository::RunRepository` is the one repository of a run. It holds the directories the repository may lie in, in order, and opens the first match on first use; semantics, marker style, `resolve`, origins and saves all read the same open repository. `native::nearest_repo` finds the nearest directory that a backend takes as a repository root, in the order of `backend::BACKENDS`: jj's `.jj` directory before git's `.git` entry. A `.git` git cannot open is `NotARepository`, never a climb to an outer repository. A `Handoff` carries the repository to a second window, such as from the stack window to a merge window. `repository::Discovery` is how a run finds its repositories: a front end builds it once from the run's `Env` (`Discovery::from_env`), and every repository of the run, the windows' later ones included, comes from its constructors, so jj's snapshots, writes and revsets read the user's jj config. `RunRepository::discovery` hands it to the next window.
+
+`backend` is the registry of backends. `Backend` is what the session asks of a VCS before and around an open repository: whether a directory is a repository root, whether finding one opens it to confirm it, how to open it, the name of its data directory, which the directory diff skips, whether a merge there takes jj's semantics only, whether a save snapshots the working copy, the marker length the VCS reads markers back at, and the tool protocols line origins follow: where a merge tool call names the file (`MergeToolFile`) and how a diff tool's sides find their commits (`DiffToolSides`); and where the VCS's user config file lies and how to write triad's tool entries to it. `Git` and `Jj` implement it, each in its own module; `backend::of(RepoKind)` is the one match on `RepoKind` that picks behaviour.
 
 `diff_tool` holds the two-way diff's file rules: `read_pair` reads the sides of `diff LEFT RIGHT` and opens the working-copy file for jj's right-side copy (spec §7.1); `save` writes a diff window's sides and snapshots the jj working copy. `diff_session::DiffSession` is one open two-way diff: the `DiffDocument`, each side's file and encoding, its unsaved edits and its own writes (`own_writes`), and the saves that write it. The diff window drives it.
 
 ### 8.2 Choosing how to merge
 
-`semantics::choose` picks `Semantics::Git` or `Semantics::Jj`. A repository with `.jj` merges with jj's semantics, and a git merge there is an error (`DESIGN.md` §B3). `jj_config` maps jj's `merge.same-change` and `merge.hunk-level` onto the engine's options. `choose_marker_style` reads the repository's conflict style. `apply_semantics` runs both and sets the result in a form's `MergeOptions`, the one step each front-end form takes. `language` names the grammar for syntax boundaries.
+`semantics::choose` picks `Semantics::Git` or `Semantics::Jj`. A repository whose backend takes jj's semantics only, jj's, merges with them, and a git merge there is an error (`DESIGN.md` §B3). `jj_config` maps jj's `merge.same-change` and `merge.hunk-level` onto the engine's options. `choose_marker_style` reads the conflict style the repository's config sets, under git's semantics. `apply_semantics` runs both and sets the result in a form's `MergeOptions`, the one step each front-end form takes. `language` names the grammar for syntax boundaries.
 
 ### 8.3 Loading
 
@@ -257,7 +274,7 @@ The layer under both front ends. It owns everything a merge does outside the eng
 
 ### 8.6 Other services
 
-`install` writes tool entries through each backend's `tool_config`. `jj_native` opens the jj repository for `stack`, `history`, `evolog` and `absorb` and refuses a git one, and reads a conflict's earlier resolutions. `stamp` fingerprints OUTPUT so the window can tell another program changed it. `env` captures the environment variables that locate git's, jj's and triad's config.
+`install` writes tool entries through the backend: `Backend::user_config` names the file and `Backend::install` writes it, through the backend crate's `tool_config`. `jj_native` opens the jj repository for `stack`, `history`, `evolog` and `absorb` and refuses a git one, and reads a conflict's earlier resolutions. `stamp` fingerprints OUTPUT so the window can tell another program changed it. `env` captures the environment variables that locate git's, jj's and triad's config.
 
 ## 9. `merge-cli`
 
