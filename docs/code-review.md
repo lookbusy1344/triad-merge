@@ -56,19 +56,22 @@ shifts across runs. `whitespace_symbols` keeps a scan per space through
 `InputLine::x_for_index`, which also serves inline fragments; `PLAN.md` §3
 holds it.
 
-## R4. Rename matching has a byte budget
+## R4. Rename matching keeps every loaded source to the end of the search
 
-The search keeps load-once source caching and last-use release. Its 256 MiB
-budget covers retained sources, the destination and the current source. It
-checks declared lengths before loading and actual lengths on return, with
-checked aggregate arithmetic. Identity matches need no byte load. Exceeding the
-budget returns a typed `SearchError::Limit`; callers propagate it without
-publishing a partial listing. Successful searches keep jj's matches and tie
-rules.
+The search keeps load-once caching and drops a source after the last added file
+whose size it can match. A similarity pass holds at most 256 MiB: the added
+file, the source it compares and the sources kept for later comparisons, by
+declared length before a load and by actual length after it. A pass that would
+hold more stops; the search drops its similar pairs and gives the exact matches
+alone, as past the pair limit. An error here would leave `diff DIR DIR` with no
+listing where jj lists the files. Results within the budget match jj's.
 
-Tests cover two destinations retaining unmatched sources, rename and copy
-searches, an understated source length, and a comparison exactly at the budget.
-The existing load-once and oracle tests remain.
+Tests: `with_one_added_file_each_deleted_file_goes_after_its_comparison`,
+`a_source_goes_once_no_later_added_file_can_match_it_by_size`,
+`a_pass_past_the_byte_budget_gives_the_exact_matches_alone`,
+`similar_pairs_found_before_the_budget_runs_out_go_too`,
+`actual_loaded_bytes_count_when_the_length_is_understated` and
+`a_comparison_at_the_budget_keeps_its_exact_result`.
 
 ## R5. Content reads have byte limits
 

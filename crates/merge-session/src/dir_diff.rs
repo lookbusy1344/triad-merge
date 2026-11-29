@@ -200,7 +200,7 @@ pub(crate) type Difference = (Change, Content, Option<Blob>);
 /// # Errors
 ///
 /// The first error `load` returns.
-pub(crate) fn with_rewrites<E: From<merge_content::LimitError>>(
+pub(crate) fn with_rewrites<E>(
     listed: Vec<Listed>,
     mut load: impl FnMut(&ChangedFile) -> Result<Vec<u8>, E>,
 ) -> Result<Vec<ChangedFile>, E> {
@@ -228,8 +228,7 @@ pub(crate) fn with_rewrites<E: From<merge_content::LimitError>>(
             rename::Group::Modified => modified.at[ix],
             rename::Group::Added => added.at[ix],
         })
-    })
-    .map_err(search_error)?;
+    })?;
     let mut source: Vec<Option<(usize, Rewrite)>> = vec![None; listed.len()];
     let mut gone = vec![false; listed.len()];
     let mut renamed = vec![false; added.at.len()];
@@ -251,8 +250,7 @@ pub(crate) fn with_rewrites<E: From<merge_content::LimitError>>(
             rename::Group::Modified => modified.at[ix],
             rename::Group::Added => open.at[ix],
         })
-    })
-    .map_err(search_error)?;
+    })?;
     for found in found_copies {
         source[open.at[found.added]] = Some((modified.at[found.modified], Rewrite::Copy));
     }
@@ -279,13 +277,6 @@ pub(crate) fn with_rewrites<E: From<merge_content::LimitError>>(
             None => file,
         })
         .collect())
-}
-
-fn search_error<E: From<merge_content::LimitError>>(error: rename::SearchError<E>) -> E {
-    match error {
-        rename::SearchError::Load(error) => error,
-        rename::SearchError::Limit(error) => E::from(error),
-    }
 }
 
 /// How an added file came from another listed file.

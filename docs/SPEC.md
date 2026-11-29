@@ -159,11 +159,10 @@ after the limit plus one byte, so file growth and nonterminating streams cannot
 bypass the byte limit. A limit error exits with 3 and installs no document.
 A named pipe still waits for its writer; no read timeout is implied.
 
-Rename and copy similarity searches have a separate 256 MiB budget for the
-retained source bytes, destination and current comparison source. Identity
-matches require no content reads. A search that exceeds the budget returns an
-error, never a partial listing presented as complete. Results within the budget
-keep jj's ordering, threshold and tie rules.
+A rename or copy similarity search holds at most 256 MiB of file bytes at once:
+the added file, the source it compares and the sources kept for later
+comparisons. A search that would hold more counts exact matches only, as past
+the pair limit (§6.1). Identity matches read no content.
 
 Each input is checked in this order:
 
@@ -395,7 +394,7 @@ Two directories (`triad-merge diff LEFT_DIR RIGHT_DIR`):
   - Similarity is the share of the deleted file's bytes that a histogram line diff keeps, each line with its terminator, over the larger file's length. A pair needs at least half.
   - The deleted file with the highest score wins; on a tie, one with the added file's name, else the first in order. The same holds among deleted files of the same bytes.
   - A deleted file renames once. An empty added file never pairs. A binary file pairs only with one of the same bytes.
-  - When more than 1000 × 1000 pairs are left after the exact matches, only exact matches count.
+  - When more than 1000 × 1000 pairs are left after the exact matches, only exact matches count. So too when the similarity search would hold more than 256 MiB of file bytes at once (§4.1); jj has no such bound.
   - A rename takes the kind of content of the greater of its two sides.
   - Copies search after renames, by the same rules, with the modified files' right sides in place of the deleted files. A modified file can be the source of any number of copies, so the limit counts every modified file. An unchanged or deleted file is no source. A file whose executable bit alone changed is no source either, though jj counts it as modified: the listing compares bytes alone.
   - A copy takes the kind of content of the greater of its own and its source's.
