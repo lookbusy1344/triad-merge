@@ -58,25 +58,25 @@ pub const LIMIT: usize = 1000;
 
 /// The renames among `deleted` and `added`. `load` reads the bytes of a file, by its group
 /// and its index there. Each file loads at most once, and a deleted file's bytes stay only
-/// until it pairs or the search ends.
+/// until it pairs or no later added file can compare with it by size.
 ///
 /// # Errors
 ///
 /// The first error `load` returns.
-pub fn renames<K: Ord, E>(
+pub fn renames<K: Ord, B: AsRef<[u8]>, E>(
     deleted: &[Candidate<'_, K>],
     added: &[Candidate<'_, K>],
-    load: impl FnMut(Group, usize) -> Result<Vec<u8>, E>,
+    load: impl FnMut(Group, usize) -> Result<B, E>,
 ) -> Result<Vec<Rename>, E> {
     renames_within(deleted, added, LIMIT, load)
 }
 
 /// [`renames`] under the limit `limit`.
-fn renames_within<K: Ord, E>(
+fn renames_within<K: Ord, B: AsRef<[u8]>, E>(
     deleted: &[Candidate<'_, K>],
     added: &[Candidate<'_, K>],
     limit: usize,
-    load: impl FnMut(Group, usize) -> Result<Vec<u8>, E>,
+    load: impl FnMut(Group, usize) -> Result<B, E>,
 ) -> Result<Vec<Rename>, E> {
     let found = search(deleted, added, Source::Deleted, limit, load)?;
     Ok(found.into_iter().map(|(deleted, added)| Rename { deleted, added }).collect())
@@ -84,25 +84,26 @@ fn renames_within<K: Ord, E>(
 
 /// The copies among `modified`, each holding its new bytes, and `added`, the added files no
 /// rename took. One modified file can be the source of many copies. `load` reads the bytes
-/// of a file, by its group and its index there. Each file loads at most once.
+/// of a file, by its group and its index there. Each file loads at most once, and its bytes
+/// stay only until no later added file can compare with it by size.
 ///
 /// # Errors
 ///
 /// The first error `load` returns.
-pub fn copies<K: Ord, E>(
+pub fn copies<K: Ord, B: AsRef<[u8]>, E>(
     modified: &[Candidate<'_, K>],
     added: &[Candidate<'_, K>],
-    load: impl FnMut(Group, usize) -> Result<Vec<u8>, E>,
+    load: impl FnMut(Group, usize) -> Result<B, E>,
 ) -> Result<Vec<Copied>, E> {
     copies_within(modified, added, LIMIT, load)
 }
 
 /// [`copies`] under the limit `limit`.
-fn copies_within<K: Ord, E>(
+fn copies_within<K: Ord, B: AsRef<[u8]>, E>(
     modified: &[Candidate<'_, K>],
     added: &[Candidate<'_, K>],
     limit: usize,
-    load: impl FnMut(Group, usize) -> Result<Vec<u8>, E>,
+    load: impl FnMut(Group, usize) -> Result<B, E>,
 ) -> Result<Vec<Copied>, E> {
     let found = search(modified, added, Source::Modified, limit, load)?;
     Ok(found.into_iter().map(|(modified, added)| Copied { modified, added }).collect())
@@ -134,12 +135,12 @@ impl Source {
 /// The pairs `(source, added)` gix's rewrite tracker finds between `sources` and `added`: an
 /// identity pass, then, within `limit`, a similarity pass. Each walks the added files in order
 /// of identity, then location.
-fn search<K: Ord, E>(
+fn search<K: Ord, B: AsRef<[u8]>, E>(
     sources: &[Candidate<'_, K>],
     added: &[Candidate<'_, K>],
     source: Source,
     limit: usize,
-    mut load: impl FnMut(Group, usize) -> Result<Vec<u8>, E>,
+    mut load: impl FnMut(Group, usize) -> Result<B, E>,
 ) -> Result<Vec<(usize, usize)>, E> {
     let order = by_id_and_location(sources);
     let destinations = by_id_and_location(added);
@@ -168,17 +169,32 @@ fn search<K: Ord, E>(
     if exceeds(open_sources, open_destinations, limit) {
         return Ok(found);
     }
-    let mut loaded: Vec<Option<Vec<u8>>> = vec![None; sources.len()];
-    for &dest in &destinations {
+    // Whether the added file `dest` takes part in the similarity pass, and whether source `s`
+    // can reach the threshold against it by size.
+    let compared = |dest: usize| {
         let file = &added[dest];
-        if matched[dest] || file.len == 0 || file.binary {
+        !matched[dest] && file.len > 0 && !file.binary
+    };
+    let fits =
+        |s: usize, dest: usize| !sources[s].binary && sizes_allow(sources[s].len, added[dest].len);
+    // The position in `destinations` of the last added file each source can compare with. A
+    // source's bytes go after that comparison, since no later one needs them.
+    let mut last_use = vec![None; sources.len()];
+    for (at, &dest) in destinations.iter().enumerate().filter(|&(_, &dest)| compared(dest)) {
+        for (s, last) in last_use.iter_mut().enumerate() {
+            if fits(s, dest) {
+                *last = Some(at);
+            }
+        }
+    }
+    let mut loaded: Vec<Option<B>> = std::iter::repeat_with(|| None).take(sources.len()).collect();
+    for (at, &dest) in destinations.iter().enumerate() {
+        if !compared(dest) {
             continue;
         }
-        let open: Vec<usize> = order
-            .iter()
-            .copied()
-            .filter(|&s| !taken[s] && !sources[s].binary && sizes_allow(sources[s].len, file.len))
-            .collect();
+        let file = &added[dest];
+        let open: Vec<usize> =
+            order.iter().copied().filter(|&s| !taken[s] && fits(s, dest)).collect();
         if open.is_empty() {
             continue;
         }
@@ -189,8 +205,10 @@ fn search<K: Ord, E>(
                 Some(bytes) => bytes,
                 None => load(source.group(), from)?,
             };
-            let score = similarity(&old, &new);
-            loaded[from] = Some(old);
+            let score = similarity(old.as_ref(), new.as_ref());
+            if last_use[from] != Some(at) {
+                loaded[from] = Some(old);
+            }
             if score < SIMILARITY {
                 continue;
             }
@@ -290,7 +308,8 @@ fn similarity(old: &[u8], new: &[u8]) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
 
     use super::*;
 
@@ -497,6 +516,72 @@ mod tests {
         );
     }
 
+    /// Bytes that count how many source files the search holds at once.
+    struct Held {
+        bytes: Vec<u8>,
+        count: Option<Rc<Count>>,
+    }
+
+    #[derive(Default)]
+    struct Count {
+        now: Cell<usize>,
+        most: Cell<usize>,
+    }
+
+    impl AsRef<[u8]> for Held {
+        fn as_ref(&self) -> &[u8] {
+            &self.bytes
+        }
+    }
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            if let Some(count) = &self.count {
+                count.now.set(count.now.get() - 1);
+            }
+        }
+    }
+
+    /// The most source files `search` held at once, and its sorted pairs.
+    fn most_held(
+        sources: &[File<'_>],
+        added: &[File<'_>],
+        source: Source,
+    ) -> (usize, Vec<(usize, usize)>) {
+        let count = Rc::new(Count::default());
+        let load = |group, ix: usize| -> Result<Held, ()> {
+            if group == Group::Added {
+                return Ok(Held { bytes: added[ix].bytes.as_bytes().to_vec(), count: None });
+            }
+            count.now.set(count.now.get() + 1);
+            count.most.set(count.most.get().max(count.now.get()));
+            Ok(Held {
+                bytes: sources[ix].bytes.as_bytes().to_vec(),
+                count: Some(Rc::clone(&count)),
+            })
+        };
+        let mut found = search(&candidates(sources), &candidates(added), source, LIMIT, load)
+            .expect("the loads succeed");
+        found.sort_unstable();
+        (count.most.get(), found)
+    }
+
+    #[test]
+    fn with_one_added_file_each_deleted_file_goes_after_its_comparison() {
+        let deleted = [file(1, "a", "1\n2\n"), file(2, "b", "3\n4\n"), file(3, "c", "5\n6\n")];
+        let added = [file(4, "d", "7\n8\n")];
+        assert_eq!(most_held(&deleted, &added, Source::Deleted), (1, vec![]));
+    }
+
+    #[test]
+    fn a_source_goes_once_no_later_added_file_can_match_it_by_size() {
+        // `big` fits only `d1`, which comes first; `small` fits only `d2`. Each source is
+        // held for its one comparison. Under copies, `small` copies to `d2`.
+        let modified = [file(1, "big", "1\n2\n3\n4\n5\n6\n"), file(2, "small", "x\ny\n")];
+        let added = [file(3, "d1", "7\n8\n9\n0\n7\n8\n"), file(4, "d2", "x\nz\n")];
+        assert_eq!(most_held(&modified, &added, Source::Modified), (1, vec![(1, 1)]));
+    }
+
     /// The copies under `limit`, as sorted `(modified, added)` pairs, and each load in order.
     fn run_copies(modified: &[File<'_>], added: &[File<'_>], limit: usize) -> Run {
         let loads = RefCell::new(Vec::new());
@@ -614,7 +699,7 @@ mod tests {
     fn a_failed_copy_load_is_returned() {
         let modified = candidates(&[file(1, "a", "1\n2\n3\n4\n")]);
         let added = candidates(&[file(2, "b", "1\n2\n3\n5\n")]);
-        let found = copies(&modified, &added, |group, ix| Err((group, ix)));
+        let found = copies(&modified, &added, |group, ix| Err::<Vec<u8>, _>((group, ix)));
         assert_eq!(found, Err((Group::Added, 0)));
     }
 
@@ -622,7 +707,7 @@ mod tests {
     fn a_failed_load_is_returned() {
         let deleted = candidates(&[file(1, "a", "1\n2\n3\n4\n")]);
         let added = candidates(&[file(2, "b", "1\n2\n3\n5\n")]);
-        let found = renames(&deleted, &added, |group, ix| Err((group, ix)));
+        let found = renames(&deleted, &added, |group, ix| Err::<Vec<u8>, _>((group, ix)));
         assert_eq!(found, Err((Group::Added, 0)));
     }
 }

@@ -7,7 +7,7 @@ Review date: 2026-11-29. Each finding below is checked against the source.
 | R1 | Done | Save & Exit can drop edits made during the write | `merge-session`, `merge-app` |
 | R2 | Owner's choice | A carriage return at a line's end hides with whitespace hidden | spec §5 |
 | R3 | Done | Badge layout scans the badge list for each glyph | vendored editor |
-| R4 | Fix | Rename matching keeps every loaded source to the end of the search | `merge-core` |
+| R4 | Done | Rename matching keeps every loaded source to the end of the search | `merge-core` |
 | R5 | Partial | Output stamps read the whole file to hash it | `merge-session` |
 | R6 | Done | CLI stdout errors leave a successful exit status | `merge-cli` |
 
@@ -64,11 +64,12 @@ when only one destination is left to compare. The `limit²` cap on sources ×
 destinations bounds the comparisons, and through them the bytes held, but the
 held bytes reach the sum of every candidate source.
 
-Fix: cache a source only while a later destination can still compare with it,
-by the same size test the search applies, and drop it after its last use. The
-search's results, its load-once rule and its jj and git tie-breaking stay as
-they are. A byte budget that ends the search with an error would make triad find
-different renames from jj and git, so this plan adds none.
+Fixed: the search finds, for each source, the last added file whose size it can
+match, and drops the source's bytes after that comparison. Results, the
+load-once rule and jj's tie-breaking stay as they are. No byte budget: one that
+ends the search with an error would make triad find different renames from jj
+and git. Tests: `with_one_added_file_each_deleted_file_goes_after_its_comparison`
+and `a_source_goes_once_no_later_added_file_can_match_it_by_size`.
 
 ## R5. Output stamps read the whole file to hash it
 
