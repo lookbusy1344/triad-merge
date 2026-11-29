@@ -167,12 +167,16 @@ Every write follows jj's own order: snapshot, rewrite in one transaction, rebase
 
 A backend for another VCS, such as Mercurial or Sapling over an in-process library, takes these steps:
 
-1. A crate `vcs-<name>` that implements `vcs::Repository` and `vcs::Tree` over the library, with a `testing` feature that builds repositories of it.
+1. A crate `crates/vcs-<name>` that implements `vcs::Repository` and `vcs::Tree` over the library, with a `testing` feature that builds repositories of it. The workspace takes it from `crates/*`; add it to `[workspace.dependencies]` in the root `Cargo.toml`, as a dependency of `merge-session`, and as a dev-dependency of the crates whose tests build its repositories. Its library and that library's tree pass `cargo deny check` and `cargo audit`.
 2. A variant of `vcs::RepoKind`.
 3. A module in `merge-session/src/backend/` that implements `Backend`, an entry in `backend::BACKENDS` at its place in the discovery order, and its arm in `backend::of`.
-4. An impl of the conformance suite's `Fixture` trait for the crate's testing fixture, a line in `suite!`, and an arm in each check that matches on `RepoKind`.
+4. Its config, when the VCS reads its own files: the environment variables that locate them in `env::Env`, and what `Backend::open` reads in `repository::Discovery`, which holds only jj's config.
+5. `script/check-workspace`, which names `vcs-jj` and `vcs-git` and holds every crate but `merge-session` to them as dev-dependencies: name the new crate there too.
+6. An impl of the conformance suite's `Fixture` trait for the crate's testing fixture, a line in `suite!`, and an arm in each check that matches on `RepoKind`.
+7. The front ends: an `install` flag in `merge-cli`'s arguments beside `--jj` and `--git`, and the text of `VcsError::NotARepository`, which names git and jj.
+8. The docs: spec §1.2 (the VCSs triad serves) and §7.1 (`install`'s flags and the tool entries), `docs/USER-GUIDE.md`, and here the crate table of §1 and a section of §4 for the crate.
 
-The compiler names every match the new variant reaches. The front ends need no change: the status bar takes the backend's name, and `install` writes through the backend. A command line that names the VCS, as `install --jj` does, needs a flag for the new one. The jj-native features stay jj's (spec §1.2).
+The compiler names every match the new variant reaches. The status bar takes the backend's name, and `install` writes through the backend, so neither needs a change. The jj-native features stay jj's (spec §1.2).
 
 ## 5. `merge-syntax`
 
