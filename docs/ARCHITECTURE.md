@@ -163,6 +163,17 @@ The jj-native API (`DESIGN.md` part I) sits on `JjRepository` outside the trait:
 
 Every write follows jj's own order: snapshot, rewrite in one transaction, rebase descendants, check out a moved working-copy commit. `testing` (feature) builds jj repositories through jj-lib, in the default (colocated) layout unless a test names another, and turns on the vendored `jj-local-util`'s `skip-sync`, so jj-lib does not flush its writes to disk (`DESIGN.md` §A13.5). `examples/` generate the jj oracle corpora from jj-lib and from jj's CLI (`DESIGN.md` §B5.2, §I5).
 
+### 4.3 Adding a backend
+
+A backend for another VCS, such as Mercurial or Sapling over an in-process library, takes these steps:
+
+1. A crate `vcs-<name>` that implements `vcs::Repository` and `vcs::Tree` over the library, with a `testing` feature that builds repositories of it.
+2. A variant of `vcs::RepoKind`.
+3. A module in `merge-session/src/backend/` that implements `Backend`, an entry in `backend::BACKENDS` at its place in the discovery order, and its arm in `backend::of`.
+4. An impl of the conformance suite's `Fixture` trait for the crate's testing fixture, a line in `suite!`, and an arm in each check that matches on `RepoKind`.
+
+The compiler names every match the new variant reaches. The front ends need no change: the status bar takes the backend's name, and `install` writes through the backend. A command line that names the VCS, as `install --jj` does, needs a flag for the new one. The jj-native features stay jj's (spec §1.2).
+
 ## 5. `merge-syntax`
 
 Languages and their tree-sitter grammars, for two consumers: syntax colours in the top panes, and syntax boundaries in the merge. tree-sitter stops here; no crate below it links a grammar, and it has no UI.

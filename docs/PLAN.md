@@ -4,7 +4,7 @@ Where the project stands and what comes next. [SPEC.md](SPEC.md) sets the behavi
 
 ## 1. Status
 
-As of 2026-11-26.
+As of 2026-11-29.
 
 | Milestone | State | Part |
 |---|---|---|
@@ -24,6 +24,7 @@ As of 2026-11-26.
 | Look after Zed | Done: chrome in the UI font, the Zed status bar, raised surfaces (Go to Line as Zed's card, the menus, the prompt), a 1 px current-region frame, a softer ruler, one style for errors and warnings, and on macOS the toolbar in the title bar | `docs/STYLE.md` |
 | Diff editor: `jj split`, `jj squash -i`; `stage` for git | Planned | H |
 | Layering: the session layer under both front ends, whole | Done | `docs/ARCHITECTURE.md` |
+| Repository backends: a registry in `merge-session`; a third VCS takes a backend crate, a `Backend` module and a conformance fixture | Done | `docs/ARCHITECTURE.md` §4.3, `DESIGN.md` §A13.6 |
 | jj-native features | Done: conflicts across a stack (`stack`, `resolve -r`), operation-log history (`history`, `diff --op`) and absorb by hunk (`absorb`); the stack window, with a preview of a save's effect on the descendants, a confirmation before a save changes them, a banner in the merge window naming the listed commit an inherited conflict arises in, untouched inherited paths muted, and inherited conflict regions in the merge window grey (`color-inherited`); the history window; the absorb window, by hunk; these windows and the directory window share one frame after Zed's panels (`docs/STYLE.md`): a header with a count and the buttons, status icons with tooltips that name each state and file-name-first paths, keys for the lists, and Escape and Cancel to close; the conflict badge names the sides a conflict keeps; absorb, `resolve -r` and the default revset aliases checked against jj's CLI (§I5); `stack`, `resolve -r`, `history`, `absorb` and a three-sided save checked through the built binary in scenario repositories (`script/test-jj-repos`) | I |
 | Evolog: versions of a change, interdiff, earlier resolutions | Spec set (§7.5.4, §7.5.5); the evolog walk (§K1), `evolog` and `diff --since` on the command line (§K2) and in the evolog, directory and diff windows (§K3), the resolution index (§K4) and `resolve --reuse --headless` (§K5) done (§I6, §I7); reuse in the merge window dropped (§K5) | K |
 
@@ -51,6 +52,7 @@ In order. Each is one or more commits.
 | Work | Blocked on | Where |
 |---|---|---|
 | Release checklist: spoken VoiceOver steps | The owner | §2 |
+| A test of `resolve` in a jj repository whose working copy records no marker length: the length then comes from `Backend::marker_length`, and no test fails when it returns none | — | `merge-session/src/resolve.rs` |
 | git `resolve`: a Save that writes markers after an earlier Save staged the path resolved leaves the stage-0 entry; put the conflict stages back | — | spec §7.4 |
 | Linux: the windows on GNOME X11; the accessibility tree; the config path and file watcher; release checklist and spec §9 on the Linux reference machine | A Linux desktop with a GPU for spec §9 | §E7.1 |
 | Linux packages: triad's MIT licence file and dependency notices | The release | §E7.1 |
