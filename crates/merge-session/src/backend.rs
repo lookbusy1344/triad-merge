@@ -1,6 +1,10 @@
 //! The version control systems triad opens, and the rules of each that the session follows
-//! around a repository: how to find and open one. A backend's crate fills the `vcs` types;
-//! its module here answers what the session asks before and around an open repository.
+//! around a repository. A backend's crate fills the `vcs` types: [`Repository`] reads and
+//! writes one repository. Its module here holds the VCS's fixed rules, the same for each of
+//! its repositories: how to find and open one, which semantics and markers a merge there
+//! takes, whether a save snapshots, how its tools call triad and where its user config lies.
+//! These need no open repository, and some name `merge-core` types, which the `vcs` crates
+//! do not depend on.
 //!
 //! [`BACKENDS`] is the registry, fixed at build time; [`of`] is the one match on
 //! [`RepoKind`] that picks behaviour.

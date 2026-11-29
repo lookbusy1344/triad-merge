@@ -169,7 +169,7 @@ A backend for another VCS, such as Mercurial or Sapling over an in-process libra
 
 1. A crate `crates/vcs-<name>` that implements `vcs::Repository` and `vcs::Tree` over the library, with a `testing` feature that builds repositories of it. The workspace takes it from `crates/*`; add it to `[workspace.dependencies]` in the root `Cargo.toml`, as a dependency of `merge-session`, and as a dev-dependency of the crates whose tests build its repositories. Its library and that library's tree pass `cargo deny check` and `cargo audit`.
 2. A variant of `vcs::RepoKind`.
-3. A module in `merge-session/src/backend/` that implements `Backend`, an entry in `backend::BACKENDS` at its place in the discovery order, and its arm in `backend::of`.
+3. A module in `merge-session/src/backend/` that implements `Backend`, an entry in `backend::BACKENDS` at its place in the discovery order, its arm in `backend::of`, and its kind in the registry test's `every_kind`, whose tests fail until the registry and `backend::of` agree.
 4. Its config, when the VCS reads its own files: the environment variables that locate them in `env::Env`, and what `Backend::open` reads in `repository::Discovery`, which holds only jj's config.
 5. `script/check-workspace`, which names `vcs-jj` and `vcs-git` and holds every crate but `merge-session` to them as dev-dependencies: name the new crate there too.
 6. An impl of the conformance suite's `Fixture` trait for the crate's testing fixture, a line in `suite!`, and an arm in each check that matches on `RepoKind`.
