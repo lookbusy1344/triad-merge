@@ -6,10 +6,9 @@ Where the project stands and what comes next. [SPEC.md](SPEC.md) sets the behavi
 
 As of 2026-11-29.
 
-The source review of 2026-11-29 has three open repairs:
-badge layout has a quadratic pass; rename matching keeps every loaded source;
+The source review of 2026-11-29 has two open repairs: rename matching keeps every loaded source;
 output stamps read the whole file. [code-review.md](code-review.md) holds them
-as R3–R5.
+as R4 and R5.
 
 | Milestone | State | Part |
 |---|---|---|
@@ -45,7 +44,7 @@ Build profiles (root `Cargo.toml`): `release` aborts on panic and strips symbols
 
 In order. Each is one or more commits.
 
-First, the repairs in [code-review.md](code-review.md), in its order: R3, R4,
+First, the repairs in [code-review.md](code-review.md), in its order: R4, then
 R5. The feature queue follows.
 
 1. **Close M3.** Skipped for now by the owner. The spoken VoiceOver steps of `docs/release-checklist.md`, with the owner at the machine: every control reachable and named, a pick toggled from VoiceOver, the result's text read. Rerun checklist step 6 on jj.
@@ -59,7 +58,8 @@ R5. The feature queue follows.
 
 | Work | Blocked on | Where |
 |---|---|---|
-| Source review repairs: badge layout, rename memory, stamp hashing | — | [code-review.md](code-review.md) |
+| Source review repairs: rename memory, stamp hashing | — | [code-review.md](code-review.md) |
+| Whitespace symbols in the editors read each space's x with a scan from the line's first glyph: a long line of spaces with whitespace shown costs O(spaces × glyphs) per layout | — | `char_marks::whitespace_symbols`, `InputLine::x_for_index` |
 | A carriage return at a line's end without a following newline, or a second one before CRLF, hides with whitespace hidden; draw it as a badge? | Owner's choice | [code-review.md](code-review.md) R2; spec §5 |
 | Release checklist: spoken VoiceOver steps | The owner | §2 |
 | git `resolve`: a Save that writes markers after an earlier Save staged the path resolved leaves the stage-0 entry; put the conflict stages back | — | spec §7.4 |

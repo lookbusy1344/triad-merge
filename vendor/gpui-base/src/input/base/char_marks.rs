@@ -89,7 +89,17 @@ pub(crate) fn masked(text: &str, marker: Option<CharMarker>, ends_line: bool) ->
     Cow::Owned(out)
 }
 
-/// Each badge character of `text`: its byte offset and the extra width its badge takes in
+/// `layout.x_for_index` for byte offsets asked for in rising order, in one pass over the
+/// glyphs: a glyph before one offset is before every later one, so the scan never restarts.
+fn x_for_rising_index(layout: &LineLayout) -> impl FnMut(usize) -> Pixels + '_ {
+    let mut glyphs = layout.runs.iter().flat_map(|run| &run.glyphs).peekable();
+    move |index| {
+        while glyphs.next_if(|glyph| glyph.index < index).is_some() {}
+        glyphs.peek().map_or(layout.width, |glyph| glyph.position.x)
+    }
+}
+
+/// Each badge character of `text`: its byte range and the extra width its badge takes in
 /// `layout`, shaped from [`masked`] text, with label characters `digit` wide.
 fn badge_shifts(
     layout: &LineLayout,
@@ -97,12 +107,13 @@ fn badge_shifts(
     marker: CharMarker,
     digit: Pixels,
 ) -> Vec<(usize, usize, Pixels)> {
+    let mut x_at = x_for_rising_index(layout);
     text.char_indices()
         .filter(|&(_, c)| marker(c) == Some(CharMark::Badge))
         .map(|(ix, c)| {
             let end = ix + c.len_utf8();
-            let shaped = layout.x_for_index(end) - layout.x_for_index(ix);
-            (ix, end, badge_width(c, digit) - shaped)
+            let start = x_at(ix);
+            (ix, end, badge_width(c, digit) - (x_at(end) - start))
         })
         .collect()
 }
@@ -115,26 +126,25 @@ fn widened_layout(
     marker: CharMarker,
     digit: Pixels,
 ) -> Option<LineLayout> {
-    let badges = badge_shifts(layout, text, marker, digit);
-    if badges.is_empty() {
-        return None;
-    }
+    // Each badge's range and the extra width of the badges up to and including it.
+    let badges: Vec<_> = badge_shifts(layout, text, marker, digit)
+        .into_iter()
+        .scan(px(0.), |through, (start, end, extra)| {
+            *through += extra;
+            Some((start, end, *through))
+        })
+        .collect();
+    let &(_, _, total) = badges.last()?;
     // The glyph at a badge's start moves by the badges before it; a glyph at or past its end
-    // also by the badge itself. Glyphs inside a badge go.
+    // also by the badge itself. Glyphs inside a badge go. Glyphs need not come in index
+    // order, so each finds its badge by binary search.
     let shift_at = |index: usize| -> Option<Pixels> {
-        let mut shift = px(0.);
-        for &(start, end, extra) in &badges {
-            if index < start || index == start {
-                break;
-            }
-            if index < end {
-                return None;
-            }
-            shift += extra;
-        }
-        Some(shift)
+        let before = badges.partition_point(|&(start, _, _)| start < index);
+        let Some(&(_, end, through)) = before.checked_sub(1).map(|last| &badges[last]) else {
+            return Some(px(0.));
+        };
+        (index >= end).then_some(through)
     };
-    let total = badges.iter().map(|&(_, _, extra)| extra).fold(px(0.), |a, b| a + b);
     let runs = layout
         .runs
         .iter()
@@ -283,12 +293,13 @@ pub(crate) fn marks_of(
     let Some(marker) = marker else {
         return Vec::new();
     };
+    let mut x_at = x_for_rising_index(line);
     marked_part(text, ends_line)
         .char_indices()
         .filter_map(|(ix, c)| {
             let mark = marker(c)?;
-            let x = line.x_for_index(ix);
-            let width = line.x_for_index(ix + c.len_utf8()) - x;
+            let x = x_at(ix);
+            let width = x_at(ix + c.len_utf8()) - x;
             let label = (mark == CharMark::Badge).then(|| shape_label(badge_label(c)));
             Some(MarkPaint { line_index, x, width, label })
         })
@@ -427,6 +438,31 @@ mod tests {
         let widened = widened_layout(&layout(&masked(&text, Some(marker), true)), &text, marker, px(ADVANCE))
             .unwrap();
         assert_eq!(glyphs(&widened), [(0, 0.), (3, 64.), (6, 128.)]);
+    }
+
+    /// `layout(text)` with its glyphs split into two runs, the second from glyph `split`.
+    fn layout_in_two_runs(text: &str, split: usize) -> LineLayout {
+        let mut layout = layout(text);
+        let second = layout.runs[0].glyphs.split_off(split);
+        layout.runs.push(ShapedRun { font_id: FontId(1), glyphs: second });
+        layout
+    }
+
+    #[test]
+    fn badges_across_runs_shift_each_glyph_by_the_badges_before_it() {
+        // Bytes: RLO 0..3, x 3, U+E0041 4..8, y 8, U+200B 9..12, z 12; one glyph per byte
+        // shaped. The badges are 64, 74 and 64 px for 30, 40 and 30 px shaped: 34 px more
+        // each. Badge 1 spans 0..64, x 64, badge 2 74..148, y 148, badge 3 158..222, z 222.
+        let text = format!("{RLO}x\u{E0041}y\u{200B}z");
+        let shaped = layout_in_two_runs(&masked(&text, Some(marker), true), 5);
+        let widened = widened_layout(&shaped, &text, marker, px(ADVANCE)).unwrap();
+        let positions: Vec<Vec<(usize, f32)>> = widened
+            .runs
+            .iter()
+            .map(|run| run.glyphs.iter().map(|g| (g.index, f32::from(g.position.x))).collect())
+            .collect();
+        assert_eq!(positions, [vec![(0, 0.), (3, 64.), (4, 74.)], vec![(8, 148.), (9, 158.), (12, 222.)]]);
+        assert_eq!(widened.width, px(232.));
     }
 
     #[test]

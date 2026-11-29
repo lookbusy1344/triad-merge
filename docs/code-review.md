@@ -6,7 +6,7 @@ Review date: 2026-11-29. Each finding below is checked against the source.
 |---|---|---|---|
 | R1 | Done | Save & Exit can drop edits made during the write | `merge-session`, `merge-app` |
 | R2 | Owner's choice | A carriage return at a line's end hides with whitespace hidden | spec §5 |
-| R3 | Fix | Badge layout scans the badge list for each glyph | vendored editor |
+| R3 | Done | Badge layout scans the badge list for each glyph | vendored editor |
 | R4 | Fix | Rename matching keeps every loaded source to the end of the search | `merge-core` |
 | R5 | Partial | Output stamps read the whole file to hash it | `merge-session` |
 | R6 | Done | CLI stdout errors leave a successful exit status | `merge-cli` |
@@ -44,10 +44,17 @@ badge is a change to spec §5. It waits on the owner.
 A line of G glyphs and B badges costs O(G × B) on each paint and wrap
 measurement. A long line of zero-width characters makes it quadratic.
 
-Fix: a prefix sum of the badge shifts, built once, and a binary search over the
-badge starts for each glyph. Glyph order within a run need not follow logical
-order, so the search makes no assumption about it. Exact layout tests cover a
-glyph before, at, inside and after a badge, and adjacent badges.
+`badge_shifts` and `marks_of` also call `LineLayout::x_for_index`, a scan from
+the first glyph, twice per badge.
+
+Fixed: `x_for_rising_index` reads offsets in rising order in one pass over the
+glyphs, as `tab_stops` does; `widened_layout` sums the shifts once and finds
+each glyph's badge by binary search. The existing layout tests cover a glyph
+before, at, inside and after a badge and adjacent badges;
+`badges_across_runs_shift_each_glyph_by_the_badges_before_it` covers cumulative
+shifts across runs. `whitespace_symbols` keeps a scan per space through
+`InputLine::x_for_index`, which also serves inline fragments; `PLAN.md` §3
+holds it.
 
 ## R4. Rename matching keeps every loaded source to the end of the search
 
@@ -93,6 +100,6 @@ with ENOSPC, at once and after a prefix, and with a broken pipe.
 
 1. R1: `fix(app): keep the diff window open for edits made during Save & Exit`
 2. R6: `fix(cli): exit 3 when a result cannot be written to stdout`
-3. R3: `perf(style): find each glyph's badge shift by binary search`
+3. R3: `perf: read badge offsets in one pass and find each glyph's shift by binary search`
 4. R4: `perf(core): drop a rename source after its last comparison`
 5. R5: `perf(session): hash an output stamp through a fixed buffer`
