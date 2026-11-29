@@ -61,7 +61,12 @@ impl Limit {
 /// # Errors
 /// The read error, or an `InvalidData` error containing [`LimitError`].
 pub fn read(reader: impl Read, limit: Limit) -> io::Result<Vec<u8>> {
-    let mut bytes = Vec::new();
+    read_into(reader, limit, Vec::new())
+}
+
+/// [`read`] into `bytes`, whose capacity a caller that knows the length sets: `take` hides
+/// a file's length from `read_to_end`, which then grows the buffer by doubling.
+fn read_into(reader: impl Read, limit: Limit, mut bytes: Vec<u8>) -> io::Result<Vec<u8>> {
     reader.take((limit.bytes.saturating_add(OVERFLOW_PROBE)) as u64).read_to_end(&mut bytes)?;
     limit.check(bytes.len()).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     Ok(bytes)
@@ -77,11 +82,10 @@ pub fn read_file(path: &Path) -> io::Result<Vec<u8>> {
 
 fn read_file_with_limit(path: &Path, limit: Limit) -> io::Result<Vec<u8>> {
     let file = std::fs::File::open(path)?;
-    let size = file.metadata()?.len();
-    limit
-        .check(usize::try_from(size).unwrap_or(usize::MAX))
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    read(file, limit)
+    let size = usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX);
+    limit.check(size).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    // A pipe reports 0 and grows its buffer as it reads.
+    read_into(file, limit, Vec::with_capacity(size))
 }
 
 #[cfg(test)]
@@ -141,6 +145,18 @@ mod tests {
             Some(&LimitError { name: "test content", actual: 5, limit: 4 })
         );
         assert_eq!(std::fs::read(path).unwrap(), b"abcde");
+    }
+
+    #[test]
+    fn a_file_reads_into_a_buffer_of_its_own_length() {
+        // A read that grows its buffer by doubling keeps up to twice the file's bytes, and
+        // a decoded text keeps that buffer.
+        const LEN: usize = 100_000;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("input");
+        std::fs::write(&path, vec![b'x'; LEN]).unwrap();
+        let bytes = read_file(&path).unwrap();
+        assert_eq!((bytes.len(), bytes.capacity()), (LEN, LEN));
     }
 
     #[cfg(unix)]

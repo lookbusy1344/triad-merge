@@ -67,7 +67,9 @@ limits. A probe with 300 one-MiB sources and two one-MiB destinations refuses
 at 269,484,032 required bytes against the 268,435,456-byte rename budget.
 
 `read_file` checks metadata on the opened handle, then reads through the same
-limit-plus-one stream reader as pipes. The metadata check never substitutes for
+limit-plus-one stream reader as pipes, into a buffer of the file's length: through
+`take`, `read_to_end` cannot see the length and would double its buffer, which a
+decoded text then keeps, up to twice the file's bytes. The metadata check never substitutes for
 the stream bound. gix headers are checked before blob reads; jj's async readers
 stop at the same bound. `Text::decode_with_limit` counts UTF-8 expansion before
 allocating an expanded string near the limit; small files skip that extra pass.
