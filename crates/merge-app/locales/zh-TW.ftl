@@ -441,3 +441,5 @@ err-io-read-only = 檔案系統為唯讀
 component-replace = 取代
 component-replace-all = 全部取代
 component-clear = 清除
+
+err-content-limit = 檔案有 { $actual } 位元組或更多，超過了 max-file-size-mib 設定的 { $mib } MiB 上限。

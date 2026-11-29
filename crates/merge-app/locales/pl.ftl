@@ -513,3 +513,5 @@ err-io-read-only = system plików jest tylko do odczytu
 component-replace = Zamień
 component-replace-all = Zamień wszystko
 component-clear = Wyczyść
+
+err-content-limit = Plik ma { $actual } bajtów lub więcej i przekracza limit { $mib } MiB ustawiony przez max-file-size-mib.

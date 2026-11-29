@@ -511,7 +511,8 @@ impl TextWrapper {
                         wrap_width,
                         wrapping_indent,
                         |text| {
-                            let ends_line = text.as_ptr().addr() + text.len() == line_end;
+                            let ends_line = text.as_ptr().addr() + text.len() == line_end
+                                && line_start + line_str.len() < changed_text.len();
                             let shaped = char_marks::masked(text, marker, ends_line);
                             let layout = text_system.layout_line(
                                 &shaped,

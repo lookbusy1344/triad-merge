@@ -13,6 +13,8 @@ autotests = false
 workspace = true
 
 [dependencies]
+# Shared byte limits and bounded content reads.
+merge-content.workspace = true
 camino.workspace = true
 directories.workspace = true
 dunce.workspace = true

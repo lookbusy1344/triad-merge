@@ -6,6 +6,8 @@ Where the project stands and what comes next. [SPEC.md](SPEC.md) sets the behavi
 
 As of 2026-11-29.
 
+Every read of content, files, pipes and repository blobs, stops at `max-file-size-mib`, default 256 MiB (`DESIGN.md` §A4.2).
+
 | Milestone | State | Part |
 |---|---|---|
 | M1 `merge-core` and headless CLI | Done | §A4 |
@@ -51,6 +53,8 @@ In order. Each is one or more commits.
 
 | Work | Blocked on | Where |
 |---|---|---|
+| Whitespace symbols in the editors read each space's x with a scan from the line's first glyph: a long line of spaces with whitespace shown costs O(spaces × glyphs) per layout | — | `char_marks::whitespace_symbols`, `InputLine::x_for_index` |
+| A diff-window reload that fails, unreadable or past the byte limits, changes nothing and tells the user nothing; the pane goes stale. A banner naming the cause? | Owner's choice | spec §6.1; `DiffSession::disk_text` |
 | Release checklist: spoken VoiceOver steps | The owner | §2 |
 | git `resolve`: a Save that writes markers after an earlier Save staged the path resolved leaves the stage-0 entry; put the conflict stages back | — | spec §7.4 |
 | Linux: the windows on GNOME X11; the accessibility tree; the config path and file watcher; release checklist and spec §9 on the Linux reference machine | A Linux desktop with a GPU for spec §9 | §E7.1 |
@@ -85,7 +89,6 @@ In order. Each is one or more commits.
 | Ruler marks with folds: the marks keep their place in the whole file while the thumb follows display rows | A choice between the two | §G2 |
 | A key that opens the fold next to the caret | — | §G2 |
 | A `fallback-encoding` setting to turn the Windows-1252 fallback off | Someone who needs it off | §G17 |
-| Input size limits: no cap on a file's bytes or a line's length, so a hostile input of a few GB loads whole before anything refuses it | A limit chosen against spec §9's largest inputs | spec §9 |
 | A save through a symbolic link at OUTPUT writes the link's target, wherever it points. Refuse a target outside the repository root under `resolve`? | Owner's choice | `merge-session::io` |
 | Typed errors in place of `String` where `merge-app`'s background tasks hand an error to the UI thread: `dir_window`, `open_dialog`, `evolog_window`, `history_window`, `stack_window` | — | §A6 |
 | Review and diff features: blank lines in a merge (§G4), §G7, §G12–§G14 | Owner's choice on §G15's open point for §G4 | G |

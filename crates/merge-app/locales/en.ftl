@@ -506,3 +506,5 @@ err-io-read-only = the file system is read-only
 component-replace = Replace
 component-replace-all = Replace All
 component-clear = Clear
+
+err-content-limit = The file holds { $actual } bytes or more, past the { $mib } MiB limit set by max-file-size-mib.

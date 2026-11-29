@@ -169,6 +169,23 @@ fn an_unknown_revision_is_named() {
     }
 }
 
+#[test]
+fn a_blob_past_the_read_limit_is_refused_before_it_loads() {
+    const MIB: usize = 1024 * 1024;
+    let fixture = Fixture::new();
+    let (at, past) = (vec![b'a'; MIB], vec![b'a'; MIB + 1]);
+    fixture.commit("one", &[("at.txt", &at), ("past.txt", &past)]);
+    let limit = merge_content::ByteLimit::from_mib(1).expect("1 MiB is a limit");
+    let repo = fixture.open().with_limit(limit);
+    assert_eq!(read(&repo, "at.txt", &head()).map(|bytes| bytes.len()), Some(MIB));
+    match repo.file_at(Utf8Path::new("past.txt"), &head()) {
+        Err(VcsError::Limit(error)) => {
+            assert_eq!(error, merge_content::LimitError { actual: 1_048_577, limit: 1_048_576 });
+        }
+        other => panic!("expected a limit error, got {other:?}"),
+    }
+}
+
 fn parent(fixture: &Fixture, path: &str) -> vcs::Parent {
     fixture.open().default_parent(Utf8Path::new(path)).expect("the parent is found")
 }

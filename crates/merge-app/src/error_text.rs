@@ -75,6 +75,7 @@ impl Namer {
             return self.cannot_save(error);
         }
         named_as!(
+            merge_content::LimitError => content_limit,
             SessionError => session,
             SaveError => save,
             WriteError => write,
@@ -99,6 +100,14 @@ impl Namer {
             io::Error => io,
         );
         error.to_string()
+    }
+
+    fn content_limit(&self, error: &merge_content::LimitError) -> String {
+        let count = |n: u64| Arg::Count(usize::try_from(n).unwrap_or(usize::MAX));
+        self.say(
+            "err-content-limit",
+            &[("actual", count(error.actual)), ("mib", count(error.mib()))],
+        )
     }
 
     fn session(&self, error: &SessionError) -> String {
@@ -163,6 +172,7 @@ impl Namer {
         let at =
             |id, path: &str, at: &str| self.say(id, &[("path", path.into()), ("rev", at.into())]);
         match error {
+            VcsError::Limit(error) => self.content_limit(error),
             VcsError::NotARepository(path) => self.about("err-not-a-repository", path.as_str()),
             VcsError::NotUtf8(path) => self.about("err-not-utf8-path", &shown(path)),
             VcsError::NoWorkingCopy(path) => self.about("err-no-working-copy", path.as_str()),
@@ -473,6 +483,7 @@ impl Namer {
 
     fn queue(&self, error: &QueueError) -> String {
         match error {
+            QueueError::Session(error) => self.session(error),
             QueueError::Resolve(error) => self.resolve(error),
             QueueError::Open(error) => self.open(error),
             QueueError::Labels(_) => error.to_string(),

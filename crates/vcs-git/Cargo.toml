@@ -17,6 +17,8 @@ workspace = true
 testing = ["dep:tempfile", "vcs/testing"]
 
 [dependencies]
+# Shared byte limits and bounded content reads.
+merge-content.workspace = true
 camino.workspace = true
 # `blame` annotates lines (spec §7.3). `attributes` runs git's clean filters on a staged
 # resolution (spec §7.4); jj-lib enables it already, so the build gains no crate.

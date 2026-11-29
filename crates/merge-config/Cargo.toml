@@ -15,6 +15,8 @@ workspace = true
 directories.workspace = true
 # Canonical include paths without Windows' verbatim prefix.
 dunce.workspace = true
+# The byte limit `max-file-size-mib` sets, and the key's name.
+merge-content.workspace = true
 merge-core.workspace = true
 serde.workspace = true
 strum.workspace = true

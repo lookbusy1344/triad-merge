@@ -4,6 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use camino::{Utf8Path, Utf8PathBuf};
+use merge_content::ByteLimit;
 use merge_core::text::{DecodeError, Text};
 use vcs::{CommitId, EntryKind, RepoKind, Repository, RevSpec, TermContent, Tree, VcsError};
 use vcs_jj::{Interdiff, InterdiffSide, JjRepository};
@@ -251,6 +252,7 @@ impl Against {
 /// [`NativeError::Vcs`] when no repository is found, the snapshot fails, or the revision or
 /// a file cannot be read; [`NativeError::Find`] when a file on disk cannot be read.
 pub fn changed_files(repo: &mut RunRepository, rev: Option<&str>) -> Result<Listing, NativeError> {
+    let limit = repo.discovery().limit();
     let repo = repo.require_mut()?;
     repo.snapshot()?;
     let repo: &dyn Repository = repo;
@@ -270,7 +272,7 @@ pub fn changed_files(repo: &mut RunRepository, rev: Option<&str>) -> Result<List
             | Err(VcsError::Conflicted { .. }) => Side::Special,
             Err(error) => return Err(error.into()),
         };
-        let now = match on_disk(&root.join(&path))? {
+        let now = match on_disk(&root.join(&path), limit)? {
             Side::Absent if holds_submodule(working.as_ref(), &path)? => Side::Special,
             side => side,
         };
@@ -278,10 +280,10 @@ pub fn changed_files(repo: &mut RunRepository, rev: Option<&str>) -> Result<List
             listed.push((ChangedFile { path: path.into_std_path_buf(), change, content }, blob));
         }
     }
-    let files = dir_diff::with_rewrites(listed, |file| {
+    let files = dir_diff::with_rewrites(listed, limit, |file| {
         let path = root.join(&file.path);
         if file.change != Change::Deleted {
-            return std::fs::read(&path).map_err(|source| NativeError::Find { path, source });
+            return limit.read_file(&path).map_err(|source| NativeError::Find { path, source });
         }
         let relative =
             Utf8Path::from_path(&file.path).ok_or_else(|| VcsError::NotUtf8(file.path.clone()))?;
@@ -336,7 +338,7 @@ pub fn interdiff(
             listed.push((ChangedFile { path: path.into_std_path_buf(), change, content }, blob));
         }
     }
-    let files = dir_diff::with_rewrites(listed, |file| {
+    let files = dir_diff::with_rewrites(listed, discovery.limit(), |file| {
         let path =
             Utf8Path::from_path(&file.path).ok_or_else(|| VcsError::NotUtf8(file.path.clone()))?;
         let [old, new] = repo.interdiff_sides(&interdiff, path)?;
@@ -464,11 +466,12 @@ enum Side {
     Special,
 }
 
-/// What `path` holds on disk. A directory holds no file at its path.
-fn on_disk(path: &Path) -> Result<Side, NativeError> {
+/// What `path` holds on disk, a file read within `limit`. A directory holds no file at its
+/// path.
+fn on_disk(path: &Path, limit: ByteLimit) -> Result<Side, NativeError> {
     let find = |source| NativeError::Find { path: path.to_owned(), source };
     match std::fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_file() => std::fs::read(path).map(Side::File).map_err(find),
+        Ok(meta) if meta.is_file() => limit.read_file(path).map(Side::File).map_err(find),
         Ok(meta) if meta.is_dir() => Ok(Side::Absent),
         Ok(_) => Ok(Side::Special),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Side::Absent),

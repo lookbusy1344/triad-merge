@@ -49,6 +49,10 @@ pub struct DiffSession {
     working_copy: Option<WorkingCopy>,
     /// The last save to land failed to write a side.
     save_failed: bool,
+    /// The saves started whose outcome has not landed.
+    running: usize,
+    /// An exit waits for the saves running to land.
+    exit_asked: bool,
 }
 
 /// A save's writes, to run off the UI thread. It holds no borrow of the session.
@@ -74,6 +78,9 @@ pub struct SaveReport {
     pub failed: Vec<(Side, SessionError)>,
     /// The snapshot of jj's working copy; none when the save took none.
     pub snapshot: Option<Result<(), VcsError>>,
+    /// The window exits now: an exit was asked for, this was the last save running, and no
+    /// side failed or holds an unsaved edit.
+    pub exit: bool,
 }
 
 impl DiffSession {
@@ -94,7 +101,7 @@ impl DiffSession {
                 writes: OwnWrites::default(),
             }
         });
-        Self { doc, sides, working_copy, save_failed: false }
+        Self { doc, sides, working_copy, save_failed: false, running: 0, exit_asked: false }
     }
 
     #[must_use]
@@ -205,6 +212,7 @@ impl DiffSession {
             // A rope clone shares its chunks.
             self.side_mut(side).writes.start(changes, save.text.clone(), save.encoding);
         }
+        self.running += 1;
         DiffSaveJob { writes, saves, working_copy: self.working_copy.clone() }
     }
 
@@ -223,7 +231,24 @@ impl DiffSession {
             }
         }
         self.save_failed = !failed.is_empty();
-        SaveReport { failed, snapshot }
+        self.running = self.running.saturating_sub(1);
+        let exit =
+            self.exit_asked && self.running == 0 && !self.save_failed && !self.any_modified();
+        if self.save_failed || self.running == 0 {
+            self.exit_asked = false;
+        }
+        SaveReport { failed, snapshot, exit }
+    }
+
+    /// Ask to exit. True when the window exits now: no save is running and no side holds an
+    /// unsaved edit. While a save runs, the last one to land decides ([`SaveReport::exit`]):
+    /// a failed write or an edit made meanwhile keeps the window open, and the request ends.
+    pub fn request_exit(&mut self) -> bool {
+        if self.running == 0 {
+            return !self.any_modified();
+        }
+        self.exit_asked = true;
+        false
     }
 
     /// Whether `side`'s file holding `text`, in the side's encoding, is the session's own
@@ -414,6 +439,55 @@ mod tests {
         assert!(!session.save_failed());
         assert!(!session.modified(Side::Right));
         assert_eq!(std::fs::read_to_string(missing.join(RIGHT)).unwrap(), "xb\n");
+    }
+
+    #[test]
+    fn an_exit_asked_for_with_no_save_running_needs_no_unsaved_edit() {
+        let (_dir, mut session) = open();
+        assert!(session.request_exit());
+        type_at(&mut session, Side::Right, 0, "x");
+        assert!(!session.request_exit());
+    }
+
+    #[test]
+    fn an_exit_waits_for_the_last_save_running() {
+        let (dir, mut session) = open();
+        type_at(&mut session, Side::Right, 0, "x");
+        let first = session.start_save();
+        assert!(!session.request_exit(), "a save is running");
+        type_at(&mut session, Side::Right, 0, "y");
+        let second = session.start_save();
+        assert!(!session.saved(first.run()).exit, "a later save is still running");
+        assert!(session.saved(second.run()).exit);
+        assert_eq!(on_disk(&dir), "yxb\n");
+    }
+
+    #[test]
+    fn an_edit_made_while_the_last_save_runs_cancels_the_exit() {
+        let (dir, mut session) = open();
+        type_at(&mut session, Side::Right, 0, "x");
+        let job = session.start_save();
+        assert!(!session.request_exit());
+        type_at(&mut session, Side::Right, 0, "y");
+        assert!(!session.saved(job.run()).exit);
+        assert_eq!(on_disk(&dir), "xb\n");
+        assert!(session.modified(Side::Right));
+        assert!(!save(&mut session).exit, "the cancelled request stays cancelled");
+    }
+
+    #[test]
+    fn a_failed_write_cancels_the_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("gone");
+        let mut session = session_at(&text("a\n"), "b\n", missing.join(RIGHT));
+        type_at(&mut session, Side::Right, 0, "x");
+        let job = session.start_save();
+        assert!(!session.request_exit());
+        let report = session.saved(job.run());
+        assert_eq!(report.failed.len(), 1);
+        assert!(!report.exit);
+        std::fs::create_dir(&missing).unwrap();
+        assert!(!save(&mut session).exit, "the cancelled request stays cancelled");
     }
 
     #[test]

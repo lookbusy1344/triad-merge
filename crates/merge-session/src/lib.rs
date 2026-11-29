@@ -30,6 +30,7 @@ use std::path::{Path, PathBuf};
 
 use crate::io::{WriteError, write_atomic, write_atomic_with};
 use camino::Utf8PathBuf;
+use merge_content::ByteLimit;
 use merge_core::boundaries::Boundaries;
 use merge_core::document::{
     LabelCountError, Labels, MarkerStyle, MergeDocument, MergeOptions, Output, OutputEnding,
@@ -229,8 +230,9 @@ pub(crate) fn align(
     )
 }
 
-/// Read and decode the inputs, and align them, with the syntax boundaries of the language
-/// the names give, else the inputs' first lines, when the options turn them on (spec §4.3).
+/// Read and decode the inputs, each within `limit`, and align them, with the syntax
+/// boundaries of the language the names give, else the inputs' first lines, when the
+/// options turn them on (spec §4.3).
 ///
 /// # Errors
 ///
@@ -240,10 +242,11 @@ pub fn load(
     options: MergeOptions,
     labels: Labels,
     names: Option<Language>,
+    limit: ByteLimit,
 ) -> Result<MergeDocument, SessionError> {
-    let base = read_text(&files.base)?;
-    let left = read_text(&files.left)?;
-    let right = read_text(&files.right)?;
+    let base = read_text(&files.base, limit)?;
+    let left = read_text(&files.left, limit)?;
+    let right = read_text(&files.right, limit)?;
     Ok(align(Inputs::three_way(base, left, right), options, labels, names)?)
 }
 
@@ -400,14 +403,15 @@ where
     Ok(())
 }
 
-/// Read and decode one input.
+/// Read and decode one input of at most `limit` bytes.
 ///
 /// # Errors
 ///
-/// [`SessionError::Read`] when the file cannot be read, [`SessionError::Decode`] when it is binary
-/// or not valid text.
-pub fn read_text(path: &Path) -> Result<Text, SessionError> {
-    let bytes = std::fs::read(path)
+/// [`SessionError::Read`] when the file cannot be read or passes `limit`,
+/// [`SessionError::Decode`] when it is binary or not valid text.
+pub fn read_text(path: &Path, limit: ByteLimit) -> Result<Text, SessionError> {
+    let bytes = limit
+        .read_file(path)
         .map_err(|source| SessionError::Read { path: path.to_owned(), source })?;
     Text::decode(bytes).map_err(|source| SessionError::Decode { path: path.to_owned(), source })
 }
@@ -456,7 +460,7 @@ mod tests {
             syntax_boundaries: true,
             ..MergeOptions::default()
         };
-        let doc = load(&files, options, Labels::none(), None).unwrap();
+        let doc = load(&files, options, Labels::none(), None, ByteLimit::DEFAULT).unwrap();
         // Unchanged, conflict, unchanged: the shared `}` stays inside the conflict. As plain
         // text it splits off between two conflicts, in five regions.
         assert_eq!(doc.regions().len(), 3);
@@ -542,7 +546,7 @@ mod tests {
 
         let mut files = files("clean-merge");
         files.right = fixture("clean-merge", "missing");
-        let error = load(&files, MergeOptions::default(), Labels::none(), None)
+        let error = load(&files, MergeOptions::default(), Labels::none(), None, ByteLimit::DEFAULT)
             .expect_err("right is missing");
         assert!(
             matches!(&error, SessionError::Read { path, source }
@@ -554,7 +558,7 @@ mod tests {
     /// The fixture `name` loaded with the default options and no labels.
     fn fixture_doc(name: &str) -> MergeDocument {
         use merge_core::document::{Labels, MergeOptions};
-        load(&files(name), MergeOptions::default(), Labels::none(), None)
+        load(&files(name), MergeOptions::default(), Labels::none(), None, ByteLimit::DEFAULT)
             .expect("the fixture loads")
     }
 
@@ -638,7 +642,8 @@ mod tests {
             left: write("left", b"a\nb\ncaf\xC3\xA9\nz\n\xFF\n"),
             right: write("right", b"A\nb\ncaf\xC3\xA9\nz\n"),
         };
-        let doc = load(&files, MergeOptions::default(), Labels::none(), None).unwrap();
+        let doc = load(&files, MergeOptions::default(), Labels::none(), None, ByteLimit::DEFAULT)
+            .unwrap();
         let encoded = EncodedOutput::new(&doc, OutputEnding::Keep).unwrap();
         assert_eq!(encoded.code(), ExitCode::Resolved);
         assert_eq!(encoded.bytes(), b"A\nb\ncaf\xC3\xA9\nz\n\xFF\n");

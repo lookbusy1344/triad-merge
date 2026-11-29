@@ -438,6 +438,18 @@ triad-merge show-config                    # the settings in effect
 
 Bind a key with `keybind = CHORD=ACTION`, for example `keybind = cmd+j=next-conflict`.
 
+triad reads at most 256 MiB from one file, pipe or file in a repository. A larger file exits with 3 and names the limit; the output stays as it was. Raise the limit in the config file:
+
+```
+max-file-size-mib = 1024
+```
+
+Inputs can be pipes, so shell process substitution works:
+
+```sh
+triad-merge diff <(jj file show -r @- src/main.rs) <(jj file show -r @ src/main.rs)
+```
+
 The windows follow the system's language. `ui-language = ja` holds them to Japanese; the others are `en`, `es`, `zh-CN`, `zh-TW`, `ko`, `de`, `fr`, `pt-BR`, `uk`, `pl`, `nl`, `sv` and `ru`. The command line stays in English.
 
 ## 8. Exit codes
@@ -448,6 +460,8 @@ The windows follow the system's language. `ui-language = ja` holds them to Japan
 | 1 | Conflicts left | Different | Conflicted commits listed or left | — |
 | 2 | Cancelled | — | — | — |
 | 3 | Error, or a jj-enabled command in git | Error | Error | Error |
+
+A report or patch that stdout cannot take, on a full disk say, exits with 3 and says why on stderr. A reader that stops early, such as `triad-merge diff --inspect --unified a b | head -1`, leaves the command's own code.
 
 ## 9. Report a problem
 

@@ -5632,6 +5632,7 @@ dependencies = [
  "fluent-syntax",
  "gpui-kit",
  "merge-config",
+ "merge-content",
  "merge-core",
  "merge-session",
  "merge-syntax",
@@ -5663,6 +5664,7 @@ dependencies = [
  "gix",
  "jj-lib",
  "merge-config",
+ "merge-content",
  "merge-core",
  "merge-session",
  "merge-syntax",
@@ -5685,9 +5687,18 @@ version = "0.3.0"
 dependencies = [
  "directories",
  "dunce",
+ "merge-content",
  "merge-core",
  "serde",
  "strum",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "merge-content"
+version = "0.3.0"
+dependencies = [
  "tempfile",
  "thiserror 2.0.21",
 ]
@@ -5721,6 +5732,7 @@ dependencies = [
  "dunce",
  "gix",
  "merge-config",
+ "merge-content",
  "merge-core",
  "merge-syntax",
  "serde_json",
@@ -9592,6 +9604,7 @@ name = "vcs"
 version = "0.3.0"
 dependencies = [
  "camino",
+ "merge-content",
  "thiserror 2.0.21",
 ]
 
@@ -9601,6 +9614,7 @@ version = "0.3.0"
 dependencies = [
  "camino",
  "gix",
+ "merge-content",
  "tempfile",
  "thiserror 2.0.21",
  "vcs",
@@ -9619,6 +9633,7 @@ dependencies = [
  "jiff",
  "jj-lib",
  "jj-local-util",
+ "merge-content",
  "pollster 1.0.3",
  "rand 0.10.4",
  "rand_chacha 0.10.0",

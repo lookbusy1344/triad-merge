@@ -15,5 +15,7 @@ workspace = true
 testing = []
 
 [dependencies]
+# Shared byte limits and bounded content reads.
+merge-content.workspace = true
 camino.workspace = true
 thiserror.workspace = true

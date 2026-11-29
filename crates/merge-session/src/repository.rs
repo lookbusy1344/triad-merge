@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use camino::Utf8PathBuf;
+use merge_content::ByteLimit;
 use vcs::{RepoKind, Repository, VcsError};
 use vcs_jj::config::ConfigEnv;
 
@@ -16,12 +17,14 @@ use crate::native::{self, Repo};
 use crate::{jj_config, resolve};
 
 /// How a run finds and opens repositories: the user's jj config that jj's snapshots, writes
-/// and revsets read. A front end builds it once from the run's [`Env`] and finds every
-/// repository of the run through it.
+/// and revsets read, and the most bytes a file read from a repository may hold. A front end
+/// builds it once from the run's [`Env`] and settings and finds every repository of the run
+/// through it.
 #[derive(Clone, Default)]
 pub struct Discovery {
     /// Shared by every copy; the process's config, read when used, when unset.
     jj_config: Option<Arc<ConfigEnv>>,
+    limit: ByteLimit,
 }
 
 impl Discovery {
@@ -35,7 +38,19 @@ impl Discovery {
     /// A discovery whose jj snapshots read `config`.
     #[must_use]
     pub fn new(config: ConfigEnv) -> Self {
-        Self { jj_config: Some(Arc::new(config)) }
+        Self { jj_config: Some(Arc::new(config)), limit: ByteLimit::DEFAULT }
+    }
+
+    /// This discovery, its repositories reading at most `limit` bytes of a file.
+    #[must_use]
+    pub fn with_limit(self, limit: ByteLimit) -> Self {
+        Self { limit, ..self }
+    }
+
+    /// The most bytes a file read in this run may hold.
+    #[must_use]
+    pub fn limit(&self) -> ByteLimit {
+        self.limit
     }
 
     /// The config jj reads in this run.
@@ -301,7 +316,10 @@ pub(crate) fn output_dir(cwd: Option<&Path>, output: Option<&Path>) -> Option<Pa
 /// The config holds the process's `JJ_*` variables; a log shows only whether it is set.
 impl fmt::Debug for Discovery {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Discovery").field("jj_config", &self.jj_config.is_some()).finish()
+        f.debug_struct("Discovery")
+            .field("jj_config", &self.jj_config.is_some())
+            .field("limit", &self.limit)
+            .finish()
     }
 }
 

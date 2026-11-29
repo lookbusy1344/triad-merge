@@ -51,6 +51,74 @@ const ERROR_EXIT: i32 = 3;
 /// What git or jj may leave in the output file before calling the tool. triad ignores it.
 const STALE_OUTPUT: &str = "<<<<<<< stale\n";
 
+const MIB: u64 = 1024 * 1024;
+
+/// A headless merge in `dir` under `config` of `a` as base and right, and the left that
+/// `write_left` writes; gives the run, left's path and the output's.
+fn merge_in(
+    dir: &Path,
+    config: Option<&str>,
+    write_left: impl FnOnce(&Path),
+) -> (Output, PathBuf, PathBuf) {
+    let [base, left, right, output] = ["base", "left", "right", "output"].map(|f| dir.join(f));
+    fs::write(&base, b"a\n").expect("base");
+    write_left(&left);
+    fs::write(&right, b"a\n").expect("right");
+    fs::write(&output, b"keep\r\n").expect("output");
+    let mut command = command();
+    if let Some(config) = config {
+        let path = dir.join("config.triad");
+        fs::write(&path, config).expect("config");
+        command.env("TRIAD_CONFIG", path);
+    }
+    let result = command
+        .args([Path::new("--headless"), &base, &left, &right, &output])
+        .output()
+        .expect("headless run");
+    (result, left, output)
+}
+
+#[test]
+fn an_input_past_256_mib_exits_3_and_keeps_the_output_bytes() {
+    let dir = tempfile::tempdir().expect("test files");
+    let sparse = |left: &Path| {
+        fs::File::create(left).expect("left").set_len(256 * MIB + 1).expect("sparse left");
+    };
+    let (result, left, output) = merge_in(dir.path(), None, sparse);
+    assert_eq!(result.status.code(), Some(ERROR_EXIT));
+    assert_eq!(result.stdout, b"");
+    assert_eq!(
+        String::from_utf8(result.stderr).expect("UTF-8 error"),
+        format!(
+            "triad-merge: cannot read {}: the file holds 268435457 bytes or more, past the 256 MiB limit (max-file-size-mib)\n",
+            left.display(),
+        )
+    );
+    assert_eq!(fs::read(output).expect("output remains readable"), b"keep\r\n");
+}
+
+#[test]
+fn max_file_size_mib_sets_the_largest_input() {
+    let dir = tempfile::tempdir().expect("test files");
+    let config = Some("max-file-size-mib = 1\n");
+    // 2^19 lines of `a\n` fill 1 MiB.
+    let lines = "a\n".repeat(1 << 19);
+    let (at, _, output) = merge_in(dir.path(), config, |left| fs::write(left, &lines).unwrap());
+    assert_eq!(at.status.code(), Some(0), "{at:?}");
+    assert_eq!(fs::read(&output).expect("output"), lines.as_bytes());
+    let past_limit = |left: &Path| fs::write(left, format!("{lines}b")).unwrap();
+    let (past, left, output) = merge_in(dir.path(), config, past_limit);
+    assert_eq!(past.status.code(), Some(ERROR_EXIT));
+    assert_eq!(
+        String::from_utf8(past.stderr).expect("UTF-8 error"),
+        format!(
+            "triad-merge: cannot read {}: the file holds 1048577 bytes or more, past the 1 MiB limit (max-file-size-mib)\n",
+            left.display(),
+        )
+    );
+    assert_eq!(fs::read(output).expect("output remains readable"), b"keep\r\n");
+}
+
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/core")
 }

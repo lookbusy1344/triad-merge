@@ -3,6 +3,27 @@
 
 use std::cmp::Ordering;
 
+/// Why a similarity pass stopped.
+enum Stop<E> {
+    Load(E),
+    /// The bytes it holds would pass its budget.
+    Budget,
+}
+
+/// What a search found: its pairs, and whether its similarity pass passed its byte budget
+/// and gave way to the exact matches alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found<T> {
+    pub pairs: Vec<T>,
+    pub past_budget: bool,
+}
+
+impl<T> Found<T> {
+    fn map<U>(self, f: impl FnMut(T) -> U) -> Found<U> {
+        Found { pairs: self.pairs.into_iter().map(f).collect(), past_budget: self.past_budget }
+    }
+}
+
 /// A deleted, modified or added file. It holds no bytes: [`renames`] and [`copies`] load them
 /// only for a similarity pass, and only for files whose sizes allow a match.
 #[derive(Debug, Clone, Copy)]
@@ -58,54 +79,62 @@ pub const LIMIT: usize = 1000;
 
 /// The renames among `deleted` and `added`. `load` reads the bytes of a file, by its group
 /// and its index there. Each file loads at most once, and a deleted file's bytes stay only
-/// until it pairs or the search ends.
+/// until it pairs or no later added file can compare with it by size. A similarity pass
+/// that would hold more than `budget` bytes gives way to the exact matches alone, as past
+/// [`LIMIT`], and says so in [`Found::past_budget`].
 ///
 /// # Errors
 ///
 /// The first error `load` returns.
-pub fn renames<K: Ord, E>(
+pub fn renames<K: Ord, B: AsRef<[u8]>, E>(
     deleted: &[Candidate<'_, K>],
     added: &[Candidate<'_, K>],
-    load: impl FnMut(Group, usize) -> Result<Vec<u8>, E>,
-) -> Result<Vec<Rename>, E> {
-    renames_within(deleted, added, LIMIT, load)
+    budget: usize,
+    load: impl FnMut(Group, usize) -> Result<B, E>,
+) -> Result<Found<Rename>, E> {
+    renames_within(deleted, added, LIMIT, budget, load)
 }
 
 /// [`renames`] under the limit `limit`.
-fn renames_within<K: Ord, E>(
+fn renames_within<K: Ord, B: AsRef<[u8]>, E>(
     deleted: &[Candidate<'_, K>],
     added: &[Candidate<'_, K>],
     limit: usize,
-    load: impl FnMut(Group, usize) -> Result<Vec<u8>, E>,
-) -> Result<Vec<Rename>, E> {
-    let found = search(deleted, added, Source::Deleted, limit, load)?;
-    Ok(found.into_iter().map(|(deleted, added)| Rename { deleted, added }).collect())
+    budget: usize,
+    load: impl FnMut(Group, usize) -> Result<B, E>,
+) -> Result<Found<Rename>, E> {
+    let found = search(deleted, added, Source::Deleted, limit, budget, load)?;
+    Ok(found.map(|(deleted, added)| Rename { deleted, added }))
 }
 
 /// The copies among `modified`, each holding its new bytes, and `added`, the added files no
 /// rename took. One modified file can be the source of many copies. `load` reads the bytes
-/// of a file, by its group and its index there. Each file loads at most once.
+/// of a file, by its group and its index there. Each file loads at most once, and its bytes
+/// stay only until no later added file can compare with it by size. `budget` bounds the
+/// similarity pass as in [`renames`].
 ///
 /// # Errors
 ///
 /// The first error `load` returns.
-pub fn copies<K: Ord, E>(
+pub fn copies<K: Ord, B: AsRef<[u8]>, E>(
     modified: &[Candidate<'_, K>],
     added: &[Candidate<'_, K>],
-    load: impl FnMut(Group, usize) -> Result<Vec<u8>, E>,
-) -> Result<Vec<Copied>, E> {
-    copies_within(modified, added, LIMIT, load)
+    budget: usize,
+    load: impl FnMut(Group, usize) -> Result<B, E>,
+) -> Result<Found<Copied>, E> {
+    copies_within(modified, added, LIMIT, budget, load)
 }
 
 /// [`copies`] under the limit `limit`.
-fn copies_within<K: Ord, E>(
+fn copies_within<K: Ord, B: AsRef<[u8]>, E>(
     modified: &[Candidate<'_, K>],
     added: &[Candidate<'_, K>],
     limit: usize,
-    load: impl FnMut(Group, usize) -> Result<Vec<u8>, E>,
-) -> Result<Vec<Copied>, E> {
-    let found = search(modified, added, Source::Modified, limit, load)?;
-    Ok(found.into_iter().map(|(modified, added)| Copied { modified, added }).collect())
+    budget: usize,
+    load: impl FnMut(Group, usize) -> Result<B, E>,
+) -> Result<Found<Copied>, E> {
+    let found = search(modified, added, Source::Modified, limit, budget, load)?;
+    Ok(found.map(|(modified, added)| Copied { modified, added }))
 }
 
 /// The files a search draws its sources from.
@@ -133,14 +162,17 @@ impl Source {
 
 /// The pairs `(source, added)` gix's rewrite tracker finds between `sources` and `added`: an
 /// identity pass, then, within `limit`, a similarity pass. Each walks the added files in order
-/// of identity, then location.
-fn search<K: Ord, E>(
+/// of identity, then location. The similarity pass holds at most `budget` bytes: the added
+/// file, the source it compares and the sources kept for later comparisons. Past that, the
+/// exact matches alone.
+fn search<K: Ord, B: AsRef<[u8]>, E>(
     sources: &[Candidate<'_, K>],
     added: &[Candidate<'_, K>],
     source: Source,
     limit: usize,
-    mut load: impl FnMut(Group, usize) -> Result<Vec<u8>, E>,
-) -> Result<Vec<(usize, usize)>, E> {
+    budget: usize,
+    mut load: impl FnMut(Group, usize) -> Result<B, E>,
+) -> Result<Found<(usize, usize)>, E> {
     let order = by_id_and_location(sources);
     let destinations = by_id_and_location(added);
     let mut taken = vec![false; sources.len()];
@@ -166,55 +198,126 @@ fn search<K: Ord, E>(
     let open_sources = taken.iter().filter(|&&t| !t).count();
     let open_destinations = matched.iter().filter(|&&m| !m).count();
     if exceeds(open_sources, open_destinations, limit) {
-        return Ok(found);
+        return Ok(Found { pairs: found, past_budget: false });
     }
-    let mut loaded: Vec<Option<Vec<u8>>> = vec![None; sources.len()];
-    for &dest in &destinations {
-        let file = &added[dest];
-        if matched[dest] || file.len == 0 || file.binary {
-            continue;
+    let exact = found.len();
+    let pass = Pass { sources, added, source, order: &order, destinations: &destinations };
+    match pass.similar(budget, &mut taken, &matched, &mut found, &mut load) {
+        Ok(()) => Ok(Found { pairs: found, past_budget: false }),
+        Err(Stop::Load(error)) => Err(error),
+        Err(Stop::Budget) => {
+            found.truncate(exact);
+            Ok(Found { pairs: found, past_budget: true })
         }
-        let open: Vec<usize> = order
-            .iter()
-            .copied()
-            .filter(|&s| !taken[s] && !sources[s].binary && sizes_allow(sources[s].len, file.len))
-            .collect();
-        if open.is_empty() {
-            continue;
+    }
+}
+
+/// What a similarity pass reads: the files and the orders it walks them in.
+struct Pass<'p, 'a, K> {
+    sources: &'p [Candidate<'a, K>],
+    added: &'p [Candidate<'a, K>],
+    source: Source,
+    order: &'p [usize],
+    destinations: &'p [usize],
+}
+
+impl<K> Pass<'_, '_, K> {
+    /// Add to `found` the similar pairs among the files `taken` and `matched` leave open.
+    fn similar<B: AsRef<[u8]>, E>(
+        &self,
+        budget: usize,
+        taken: &mut [bool],
+        matched: &[bool],
+        found: &mut Vec<(usize, usize)>,
+        load: &mut impl FnMut(Group, usize) -> Result<B, E>,
+    ) -> Result<(), Stop<E>> {
+        let Self { sources, added, source, order, destinations } = *self;
+        // Whether the added file `dest` takes part in the similarity pass, and whether source `s`
+        // can reach the threshold against it by size.
+        let compared = |dest: usize| {
+            let file = &added[dest];
+            !matched[dest] && file.len > 0 && !file.binary
+        };
+        let fits = |s: usize, dest: usize| {
+            !sources[s].binary && sizes_allow(sources[s].len, added[dest].len)
+        };
+        // The position in `destinations` of the last added file each source can compare with. A
+        // source's bytes go after that comparison, since no later one needs them.
+        let mut last_use = vec![None; sources.len()];
+        for (at, &dest) in destinations.iter().enumerate().filter(|&(_, &dest)| compared(dest)) {
+            for (s, last) in last_use.iter_mut().enumerate() {
+                if fits(s, dest) {
+                    *last = Some(at);
+                }
+            }
         }
-        let new = load(Group::Added, dest)?;
-        let mut best: Option<(usize, f32, bool)> = None;
-        for from in open {
-            let old = match loaded[from].take() {
-                Some(bytes) => bytes,
-                None => load(source.group(), from)?,
-            };
-            let score = similarity(&old, &new);
-            loaded[from] = Some(old);
-            if score < SIMILARITY {
+        let mut loaded: Vec<Option<B>> =
+            std::iter::repeat_with(|| None).take(sources.len()).collect();
+        let mut retained = 0;
+        for (at, &dest) in destinations.iter().enumerate() {
+            if !compared(dest) {
                 continue;
             }
-            let same_name = file_name(sources[from].location) == file_name(file.location);
-            let better = best.is_none_or(|(_, best_score, best_same_name)| {
-                match score.total_cmp(&best_score) {
-                    Ordering::Greater => true,
-                    Ordering::Equal => same_name && !best_same_name,
-                    Ordering::Less => false,
+            let file = &added[dest];
+            let open: Vec<usize> =
+                order.iter().copied().filter(|&s| !taken[s] && fits(s, dest)).collect();
+            if open.is_empty() {
+                continue;
+            }
+            within(budget, [retained, file.len])?;
+            let new = load(Group::Added, dest).map_err(Stop::Load)?;
+            within(budget, [retained, new.as_ref().len()])?;
+            let mut best: Option<(usize, f32, bool)> = None;
+            for from in open {
+                let old = if let Some(bytes) = loaded[from].take() {
+                    retained -= bytes.as_ref().len();
+                    bytes
+                } else {
+                    within(budget, [retained, new.as_ref().len(), sources[from].len])?;
+                    load(source.group(), from).map_err(Stop::Load)?
+                };
+                within(budget, [retained, new.as_ref().len(), old.as_ref().len()])?;
+                let score = similarity(old.as_ref(), new.as_ref());
+                if last_use[from] != Some(at) {
+                    retained += old.as_ref().len();
+                    loaded[from] = Some(old);
                 }
-            });
-            if better {
-                best = Some((from, score, same_name));
+                if score < SIMILARITY {
+                    continue;
+                }
+                let same_name = file_name(sources[from].location) == file_name(file.location);
+                let better = best.is_none_or(|(_, best_score, best_same_name)| {
+                    match score.total_cmp(&best_score) {
+                        Ordering::Greater => true,
+                        Ordering::Equal => same_name && !best_same_name,
+                        Ordering::Less => false,
+                    }
+                });
+                if better {
+                    best = Some((from, score, same_name));
+                }
+            }
+            if let Some((from, ..)) = best {
+                if source.pairs_once() {
+                    taken[from] = true;
+                    if let Some(bytes) = loaded[from].take() {
+                        retained -= bytes.as_ref().len();
+                    }
+                }
+                found.push((from, dest));
             }
         }
-        if let Some((from, ..)) = best {
-            if source.pairs_once() {
-                taken[from] = true;
-                loaded[from] = None;
-            }
-            found.push((from, dest));
-        }
+        Ok(())
     }
-    Ok(found)
+}
+
+/// Whether `held` bytes in all fit in `budget`; [`Stop::Budget`] when they do not.
+fn within<E, const N: usize>(budget: usize, held: [usize; N]) -> Result<(), Stop<E>> {
+    held.into_iter()
+        .try_fold(0_usize, usize::checked_add)
+        .filter(|&total| total <= budget)
+        .map(drop)
+        .ok_or(Stop::Budget)
 }
 
 /// The indices of `files` ordered by identity, then by location.
@@ -290,9 +393,13 @@ fn similarity(old: &[u8], new: &[u8]) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
 
     use super::*;
+
+    /// A budget no test reaches.
+    const NO_BUDGET: usize = usize::MAX;
 
     /// A test file: its ID, path and bytes.
     #[derive(Clone, Copy)]
@@ -328,9 +435,10 @@ mod tests {
             };
             Ok(files[ix].bytes.as_bytes().to_vec())
         };
-        let found = renames_within(&candidates(deleted), &candidates(added), limit, load)
-            .expect("the loads succeed");
-        let mut pairs: Vec<_> = found.into_iter().map(|r| (r.deleted, r.added)).collect();
+        let found =
+            renames_within(&candidates(deleted), &candidates(added), limit, NO_BUDGET, load)
+                .expect("the loads succeed");
+        let mut pairs: Vec<_> = found.pairs.into_iter().map(|r| (r.deleted, r.added)).collect();
         pairs.sort_unstable();
         (pairs, loads.into_inner())
     }
@@ -475,6 +583,64 @@ mod tests {
         assert_eq!(loads(&[file(1, "a", "x\n")], &[file(1, "b", "x\n")]), []);
     }
 
+    /// The pairs a search under `budget` finds, and whether it passed the budget.
+    fn within_budget(
+        sources: &[File<'_>],
+        added: &[File<'_>],
+        source: Source,
+        budget: usize,
+    ) -> (Vec<(usize, usize)>, bool) {
+        let load = |group, ix: usize| {
+            let files = if group == Group::Added { added } else { sources };
+            Ok::<_, ()>(files[ix].bytes.as_bytes().to_vec())
+        };
+        let found = search(&candidates(sources), &candidates(added), source, LIMIT, budget, load)
+            .expect("the loads succeed");
+        (found.pairs, found.past_budget)
+    }
+
+    #[test]
+    fn a_pass_past_the_byte_budget_gives_the_exact_matches_alone() {
+        // `x` matches `x2` exactly and is too long to compare with the others. `a` keeps half
+        // of `c`'s bytes and stays held for `d`, so comparing `b` with `c` holds 12 bytes.
+        let sources = [file(1, "a", "a\nz\n"), file(2, "b", "b\nb\n"), file(5, "x", "xxxxxxxxx\n")];
+        let added = [file(3, "c", "a\nq\n"), file(4, "d", "y\ny\n"), file(5, "x2", "xxxxxxxxx\n")];
+        for kind in [Source::Deleted, Source::Modified] {
+            assert_eq!(within_budget(&sources, &added, kind, 11), (vec![(2, 2)], true));
+            assert_eq!(within_budget(&sources, &added, kind, 12), (vec![(2, 2), (0, 0)], false));
+        }
+    }
+
+    #[test]
+    fn similar_pairs_found_before_the_budget_runs_out_go_too() {
+        // `s1` renames to `d1` within 8 bytes; `d2` and `s2` hold 28 bytes together.
+        let sources = [file(1, "s1", "1\n2\n"), file(2, "s2", "pppppp\nrrrrrr\n")];
+        let added = [file(3, "d1", "1\n3\n"), file(4, "d2", "pppppp\nqqqqqq\n")];
+        assert_eq!(within_budget(&sources, &added, Source::Deleted, 27), (vec![], true));
+        assert_eq!(
+            within_budget(&sources, &added, Source::Deleted, 28),
+            (vec![(0, 0), (1, 1)], false)
+        );
+    }
+
+    #[test]
+    fn actual_loaded_bytes_count_when_the_length_is_understated() {
+        // The source's candidate says 2 bytes; it loads 4, and 6 pass a budget of 4.
+        let sources = candidates(&[file(1, "a", "a\n")]);
+        let added = candidates(&[file(2, "b", "a\n")]);
+        let found = search(&sources, &added, Source::Deleted, LIMIT, 4, |group, _| {
+            Ok::<_, ()>(if group == Group::Added { b"a\n".to_vec() } else { b"aaa\n".to_vec() })
+        });
+        assert_eq!(found, Ok(Found { pairs: vec![], past_budget: true }));
+    }
+
+    #[test]
+    fn a_comparison_at_the_budget_keeps_its_exact_result() {
+        let sources = [file(1, "a", "a\nb\n")];
+        let added = [file(2, "b", "a\nc\n")];
+        assert_eq!(within_budget(&sources, &added, Source::Deleted, 8), (vec![(0, 0)], false));
+    }
+
     #[test]
     fn sizes_too_far_apart_load_nothing() {
         // 2 bytes against 8 can keep at most a quarter.
@@ -497,6 +663,74 @@ mod tests {
         );
     }
 
+    /// Bytes that count how many source files the search holds at once.
+    struct Held {
+        bytes: Vec<u8>,
+        count: Option<Rc<Count>>,
+    }
+
+    #[derive(Default)]
+    struct Count {
+        now: Cell<usize>,
+        most: Cell<usize>,
+    }
+
+    impl AsRef<[u8]> for Held {
+        fn as_ref(&self) -> &[u8] {
+            &self.bytes
+        }
+    }
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            if let Some(count) = &self.count {
+                count.now.set(count.now.get() - 1);
+            }
+        }
+    }
+
+    /// The most source files `search` held at once, and its sorted pairs.
+    fn most_held(
+        sources: &[File<'_>],
+        added: &[File<'_>],
+        source: Source,
+    ) -> (usize, Vec<(usize, usize)>) {
+        let count = Rc::new(Count::default());
+        let load = |group, ix: usize| -> Result<Held, ()> {
+            if group == Group::Added {
+                return Ok(Held { bytes: added[ix].bytes.as_bytes().to_vec(), count: None });
+            }
+            count.now.set(count.now.get() + 1);
+            count.most.set(count.most.get().max(count.now.get()));
+            Ok(Held {
+                bytes: sources[ix].bytes.as_bytes().to_vec(),
+                count: Some(Rc::clone(&count)),
+            })
+        };
+        let mut found =
+            search(&candidates(sources), &candidates(added), source, LIMIT, NO_BUDGET, load)
+                .expect("the loads succeed")
+                .pairs;
+        found.sort_unstable();
+        (count.most.get(), found)
+    }
+
+    #[test]
+    fn with_one_added_file_each_deleted_file_goes_after_its_comparison() {
+        let deleted = [file(1, "a", "1\n2\n"), file(2, "b", "3\n4\n"), file(3, "c", "5\n6\n")];
+        let added = [file(4, "d", "7\n8\n")];
+        assert_eq!(most_held(&deleted, &added, Source::Deleted), (1, vec![]));
+    }
+
+    #[test]
+    fn a_source_goes_once_no_later_added_file_can_match_it_by_size() {
+        // `big` fits only `d1`, which comes first; `small` fits only `d2`. Each source is
+        // held for its one comparison. Under copies, `small` copies to `d2`.
+        let modified = [file(1, "big", "1\n2\n3\n4\n5\n6\n"), file(2, "small", "x\ny\n")];
+        let added = [file(3, "d1", "7\n8\n9\n0\n7\n8\n"), file(4, "d2", "x\nz\n")];
+        assert_eq!(most_held(&modified, &added, Source::Modified), (1, vec![(1, 1)]));
+    }
+
     /// The copies under `limit`, as sorted `(modified, added)` pairs, and each load in order.
     fn run_copies(modified: &[File<'_>], added: &[File<'_>], limit: usize) -> Run {
         let loads = RefCell::new(Vec::new());
@@ -509,9 +743,10 @@ mod tests {
             };
             Ok(files[ix].bytes.as_bytes().to_vec())
         };
-        let found = copies_within(&candidates(modified), &candidates(added), limit, load)
-            .expect("the loads succeed");
-        let mut pairs: Vec<_> = found.into_iter().map(|c| (c.modified, c.added)).collect();
+        let found =
+            copies_within(&candidates(modified), &candidates(added), limit, NO_BUDGET, load)
+                .expect("the loads succeed");
+        let mut pairs: Vec<_> = found.pairs.into_iter().map(|c| (c.modified, c.added)).collect();
         pairs.sort_unstable();
         (pairs, loads.into_inner())
     }
@@ -614,7 +849,8 @@ mod tests {
     fn a_failed_copy_load_is_returned() {
         let modified = candidates(&[file(1, "a", "1\n2\n3\n4\n")]);
         let added = candidates(&[file(2, "b", "1\n2\n3\n5\n")]);
-        let found = copies(&modified, &added, |group, ix| Err((group, ix)));
+        let found =
+            copies(&modified, &added, NO_BUDGET, |group, ix| Err::<Vec<u8>, _>((group, ix)));
         assert_eq!(found, Err((Group::Added, 0)));
     }
 
@@ -622,7 +858,8 @@ mod tests {
     fn a_failed_load_is_returned() {
         let deleted = candidates(&[file(1, "a", "1\n2\n3\n4\n")]);
         let added = candidates(&[file(2, "b", "1\n2\n3\n5\n")]);
-        let found = renames(&deleted, &added, |group, ix| Err((group, ix)));
+        let found =
+            renames(&deleted, &added, NO_BUDGET, |group, ix| Err::<Vec<u8>, _>((group, ix)));
         assert_eq!(found, Err((Group::Added, 0)));
     }
 }

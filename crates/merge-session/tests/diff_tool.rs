@@ -123,7 +123,13 @@ fn git_has_no_jj_working_copy() {
     fixture.write(PATH, WORKING);
     let (_dir, [_, right]) = jj_diff_copies(PATH, [PARENT, WORKING]);
     let repo = fixture.open();
-    let found = jj_working_copy(&repo, &right, fixture.root().as_std_path()).expect("read");
+    let found = jj_working_copy(
+        &repo,
+        &right,
+        fixture.root().as_std_path(),
+        merge_content::ByteLimit::DEFAULT,
+    )
+    .expect("read");
     assert_eq!(found, None);
 }
 
@@ -146,7 +152,8 @@ mod jj {
     fn found(fixture: &Fixture, right: &Path, cwd: &Path) -> Option<PathBuf> {
         let repo = fixture.open();
         assert_eq!(repo.kind(), vcs::RepoKind::Jj);
-        jj_working_copy(&repo, right, cwd).expect("the repository reads")
+        jj_working_copy(&repo, right, cwd, merge_content::ByteLimit::DEFAULT)
+            .expect("the repository reads")
     }
 
     #[test]
@@ -175,7 +182,8 @@ mod jj {
         let repo = fixture.open();
         // The tool runs in jj's directory: the repository came from elsewhere.
         assert_eq!(
-            jj_working_copy(&repo, &relative, dir.path()).expect("read"),
+            jj_working_copy(&repo, &relative, dir.path(), merge_content::ByteLimit::DEFAULT)
+                .expect("read"),
             Some(root.join(PATH))
         );
     }

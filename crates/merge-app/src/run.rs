@@ -7,6 +7,7 @@ use std::time::Instant;
 use gpui_kit::{App, px};
 use merge_config::keybind::KeyBindings;
 use merge_config::settings::Settings as Stored;
+use merge_content::ByteLimit;
 use merge_core::diff::DiffOptions;
 use merge_core::document::{MergeDocument, MergeOptions};
 use merge_session::WindowForm;
@@ -57,8 +58,14 @@ pub fn run(form: WindowForm) -> ExitCode {
                 None
             });
             let language = merge.language();
-            let doc = match merge_session::load(&merge.files, merge.options, merge.labels, language)
-            {
+            let loaded = merge_session::load(
+                &merge.files,
+                merge.options,
+                merge.labels,
+                language,
+                base.limit,
+            );
+            let doc = match loaded {
                 Ok(doc) => doc,
                 Err(error) => return report(&error.to_string()),
             };
@@ -358,7 +365,7 @@ fn run_native_diff(
     };
     let origins =
         DiffLookup::Native { path: working_dir(dir).join(&path), rev, repo: Handoff::new(repo) };
-    let (left, right) = match native_sides(native) {
+    let (left, right) = match native_sides(native, base.limit) {
         Ok(sides) => sides,
         Err(error) => return report(&error.to_string()),
     };
@@ -374,8 +381,9 @@ fn run_native_diff(
 /// When the working-tree file cannot be read.
 pub(crate) fn native_sides(
     native: merge_session::native::NativeDiff,
+    limit: ByteLimit,
 ) -> Result<(DiffFile, DiffFile), merge_session::SessionError> {
-    let text = merge_session::read_text(&native.right)?;
+    let text = merge_session::read_text(&native.right, limit)?;
     let right = DiffFile { origin: Origin::File(native.right), text, read_only: false };
     let title = strings::revision_title(&native.left_at);
     Ok((DiffFile::revision(native.left, title), right))
@@ -470,6 +478,7 @@ pub(crate) fn diff_settings(
         repo,
         syntax: base.syntax,
         syntax_max_lines: base.syntax_max_lines,
+        limit: base.limit,
         soft_wrap: base.soft_wrap,
         whitespace: base.whitespace,
         collapsing: base.collapsing,
@@ -525,6 +534,7 @@ fn window_settings(stored: &Stored) -> WindowSettings {
         line_ending: stored.line_ending,
         syntax: stored.syntax.into(),
         syntax_max_lines: stored.syntax_max_lines,
+        limit: stored.max_file_size,
         soft_wrap: stored.soft_wrap,
         whitespace: stored.show_whitespace.into(),
         collapsing: stored.collapsing(),
@@ -646,6 +656,7 @@ mod tests {
             diff_layout: merge_config::settings::DiffLayout::Unified,
             scrollbars: merge_config::settings::Scrollbars::WhenScrolling,
             window_size: gpui_kit::size(px(1024.), px(768.)),
+            limit: ByteLimit::from_mib(3).expect("3 MiB is a limit"),
             ..WindowSettings::default()
         };
         let colours = base.colours;
@@ -655,6 +666,7 @@ mod tests {
             repo: Handoff::new(RunRepository::none()),
         };
         let diff = diff_settings(None, DiffOptions::default(), base, Some(lookup), None);
+        assert_eq!(diff.limit.bytes(), 3 * 1024 * 1024);
         assert_eq!(diff.colours, colours);
         assert_eq!(diff.theme, merge_config::settings::Theme::Dark);
         assert_eq!(diff.syntax, crate::window::Syntax::Plain);
@@ -715,9 +727,11 @@ mod tests {
             collapse_unchanged: true,
             context_lines: 9,
             diff_layout: merge_config::settings::DiffLayout::Unified,
+            max_file_size: ByteLimit::from_mib(5).expect("5 MiB is a limit"),
             key_bindings: merge_config::keybind::KeyBindings::default(),
         };
         let settings = window_settings(&stored);
+        assert_eq!(settings.limit.bytes(), 5 * 1024 * 1024);
         assert_eq!(
             settings.typography,
             Typography {

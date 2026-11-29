@@ -507,3 +507,5 @@ err-io-read-only = le système de fichiers est en lecture seule
 component-replace = Remplacer
 component-replace-all = Tout remplacer
 component-clear = Effacer
+
+err-content-limit = Le fichier contient { $actual } octets ou plus, au-delà de la limite de { $mib } Mio fixée par max-file-size-mib.

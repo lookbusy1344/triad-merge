@@ -13,6 +13,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use merge_config::settings::{self, Settings};
+use merge_content::ByteLimit;
 use merge_core::document::{MergeDocument, OutputEnding};
 use merge_session::dir_diff::{self, Pair};
 use merge_session::env::Env;
@@ -74,6 +75,8 @@ pub enum CliError {
     Rewrite { path: camino::Utf8PathBuf, source: vcs::VcsError },
     #[error("cannot reuse the earlier resolutions: {0}")]
     Reuse(#[source] merge_core::document::CommandError),
+    #[error("cannot write to stdout: {0}")]
+    Output(#[source] io::Error),
 }
 
 /// [`apply_semantics`] for `merge`, reading the run's repository `repo`.
@@ -125,7 +128,10 @@ where
     let invocation = match parse_with(args, &settings) {
         Ok(invocation) => invocation,
         Err(ParseError::Clap(e)) if !e.use_stderr() => {
-            return Outcome::Exit(report(stdout, &e.render().to_string(), ExitCode::Resolved));
+            return Outcome::Exit(or_report(
+                show(stdout, &e.render().to_string(), ExitCode::Resolved),
+                stderr,
+            ));
         }
         Err(ParseError::Clap(e)) => {
             return Outcome::Exit(report(stderr, &e.render().to_string(), ExitCode::Error));
@@ -143,13 +149,13 @@ where
             .ok()
     };
     let env = Env::from_process();
-    let discovery = Discovery::from_env(&env);
+    let discovery = Discovery::from_env(&env).with_limit(settings.max_file_size);
     match invocation {
         Invocation::ShowConfig { defaults, docs } => {
             let shown = if defaults { &Settings::default() } else { &settings };
             let code =
                 if settings_errors.is_empty() { ExitCode::Resolved } else { ExitCode::Error };
-            Outcome::Exit(report(stdout, &settings::render(shown, docs), code))
+            Outcome::Exit(or_report(show(stdout, &settings::render(shown, docs), code), stderr))
         }
         Invocation::Window(window) => {
             let run = Run { env: &env, discovery: &discovery, reader };
@@ -158,11 +164,7 @@ where
         Invocation::Batch(batch) => {
             let run = Run { env: &env, discovery: &discovery, reader };
             let result = batch_form(batch, &settings, cwd().as_deref(), run, stdout, stderr);
-            Outcome::Exit(
-                result.unwrap_or_else(|e| {
-                    report(stderr, &format!("{PROGRAM}: {e}\n"), ExitCode::Error)
-                }),
-            )
+            Outcome::Exit(or_report(result, stderr))
         }
     }
 }
@@ -380,11 +382,12 @@ fn batch_form(
     stdout: &mut impl Write,
     stderr: &mut impl Write,
 ) -> Result<ExitCode, CliError> {
+    let limit = run.discovery.limit();
     match batch {
         Batch::Headless { mut merge, commands } => {
             let mut repo = run.discovery.of_merge(cwd, Some(&merge.output));
             choose_for(&mut merge, settings, cwd, &mut repo, run)?;
-            headless(&merge, commands.as_deref(), settings.line_ending)
+            headless(&merge, commands.as_deref(), settings.line_ending, limit)
         }
         Batch::Resolve(mut resolve) => {
             let cwd = cwd.ok_or(CliError::NoWorkingDirectory)?;
@@ -416,36 +419,35 @@ fn batch_form(
                 run.env,
             )?;
             let (text, code) =
-                inspect::inspect(&files, options, chosen, settings.line_ending, json)?;
-            Ok(report(stdout, &text, code))
+                inspect::inspect(&files, options, chosen, settings.line_ending, json, limit)?;
+            show(stdout, &text, code)
         }
         Batch::DiffInspect { left, right, diff, json, unified } => {
             let (text, code) = match (dir_diff::pair(&left, &right)?, unified) {
-                (Pair::Directories, None) => inspect::dirs_inspect(&left, &right, json)?,
+                (Pair::Directories, None) => inspect::dirs_inspect(&left, &right, json, limit)?,
                 (Pair::Directories, Some(_)) => return Err(CliError::UnifiedDirectories),
-                (Pair::Files, None) => inspect::diff_inspect(&left, &right, &diff, json)?,
+                (Pair::Files, None) => inspect::diff_inspect(&left, &right, &diff, json, limit)?,
                 (Pair::Files, Some(context)) => {
-                    let (patch, code) = inspect::diff_unified(&left, &right, &diff, context)?;
+                    let (patch, code) =
+                        inspect::diff_unified(&left, &right, &diff, context, limit)?;
                     if run.reader == Reader::Terminal {
-                        return Ok(report(stdout, &patch.text(), code));
+                        return show(stdout, &patch.text(), code);
                     }
-                    // Nothing is left to tell the user if stdout is closed.
-                    let _ = stdout.write_all(&patch.bytes());
-                    return Ok(code);
+                    return deliver(stdout, &patch.bytes(), code);
                 }
             };
-            Ok(report(stdout, &text, code))
+            show(stdout, &text, code)
         }
         Batch::ChangesInspect { rev, json } => {
             let cwd = cwd.ok_or(CliError::NoWorkingDirectory)?;
             let mut repo = changes_repository(cwd, run.discovery)?;
             let listing = merge_session::native::changed_files(&mut repo, rev.as_deref())?;
             let (text, code) = inspect::files_report("diff-changes", &listing.files, json)?;
-            Ok(report(stdout, &text, code))
+            show(stdout, &text, code)
         }
         Batch::Install { vcs, config } => {
             let message = install::run(vcs, config.as_deref())?;
-            Ok(report(stdout, &message, ExitCode::Resolved))
+            show(stdout, &message, ExitCode::Resolved)
         }
         Batch::Jj(jj) => {
             let cwd = cwd.ok_or(CliError::NoWorkingDirectory)?;
@@ -469,22 +471,22 @@ fn jj_native_batch(
         JjBatch::Stack { revset, json } => {
             let commits = merge_session::jj_native::stack(cwd, revset.as_deref(), discovery)?;
             let (text, code) = jj_native::stack_report(&commits, json)?;
-            Ok(report(stdout, &text, code))
+            show(stdout, &text, code)
         }
         JjBatch::History { path, limit, json } => {
             let (path, versions) = merge_session::jj_native::history(cwd, &path, limit, discovery)?;
             let text = jj_native::history_report(&path, &versions, json)?;
-            Ok(report(stdout, &text, ExitCode::Resolved))
+            show(stdout, &text, ExitCode::Resolved)
         }
         JjBatch::Evolog { rev, limit, json } => {
             let evolog = merge_session::jj_native::evolog(cwd, rev.as_deref(), limit, discovery)?;
             let text = jj_native::evolog_report(&evolog, json)?;
-            Ok(report(stdout, &text, ExitCode::Resolved))
+            show(stdout, &text, ExitCode::Resolved)
         }
         JjBatch::Interdiff { since, rev, json } => {
             let listing = merge_session::native::interdiff(cwd, &since, rev.as_deref(), discovery)?;
             let (text, code) = inspect::files_report("diff-changes", &listing.files, json)?;
-            Ok(report(stdout, &text, code))
+            show(stdout, &text, code)
         }
         JjBatch::Absorb { paths, into, choices, apply, listed_at, json } => {
             let absorbed = merge_session::jj_native::absorb(
@@ -497,7 +499,7 @@ fn jj_native_batch(
                 discovery,
             )?;
             let text = jj_native::absorb_report(&absorbed, apply, json)?;
-            Ok(report(stdout, &text, ExitCode::Resolved))
+            show(stdout, &text, ExitCode::Resolved)
         }
     }
 }
@@ -570,7 +572,7 @@ fn resolve_in_commit(
     let mut opened = loaded.open(resolve.options.clone()).map_err(SessionError::from)?;
     if resolve.reuse {
         let taken = reuse(&mut opened)?;
-        report(stdout, &reuse_line(taken, resolve.dry_run), ExitCode::Resolved);
+        show(stdout, &reuse_line(taken, resolve.dry_run), ExitCode::Resolved)?;
     }
     if let Some(commands) = &resolve.commands {
         replay::apply_file(&mut opened.doc, commands)?;
@@ -584,8 +586,7 @@ fn resolve_in_commit(
         .write(output.bytes(), resolve.dry_run)
         .map_err(|source| CliError::Rewrite { path: opened.path.clone(), source })?;
     let code = output.code();
-    report(stdout, &jj_native::rewrite_report(&opened.path, &rewrite, resolve.dry_run), code);
-    Ok(code)
+    show(stdout, &jj_native::rewrite_report(&opened.path, &rewrite, resolve.dry_run), code)
 }
 
 /// Write each target's automatic merge, with `resolve`'s commands applied, to its
@@ -618,7 +619,7 @@ fn resolve_headless(
         let mut opened = loaded.open(resolve.options.clone()).map_err(SessionError::from)?;
         if resolve.reuse {
             let taken = reuse(&mut opened)?;
-            report(stdout, &reuse_line(taken, resolve.dry_run), ExitCode::Resolved);
+            show(stdout, &reuse_line(taken, resolve.dry_run), ExitCode::Resolved)?;
         }
         if let Some(path) = &resolve.commands {
             replay::apply_file(&mut opened.doc, path)?;
@@ -682,10 +683,10 @@ pub fn resolve_targets(
     }
     let listed = resolve::conflicted(repo)?;
     if listed.paths.is_empty() {
-        report(stdout, NO_CONFLICTS, ExitCode::Resolved);
+        show(stdout, NO_CONFLICTS, ExitCode::Resolved)?;
     }
     for path in &listed.paths {
-        report(stdout, &format!("{path}\n"), ExitCode::Resolved);
+        show(stdout, &format!("{path}\n"), ExitCode::Resolved)?;
     }
     Ok(listed.paths.iter().map(|path| listed.root.join(path).into_std_path_buf()).collect())
 }
@@ -704,13 +705,40 @@ fn read_settings(path: &Path, stderr: &mut impl Write) -> (Settings, Vec<String>
     (loaded.settings, errors)
 }
 
-/// Write `message` and give `code`. A stream that cannot be written leaves only the code.
-/// Write `message` to `stream` with its unusual characters escaped, so text from a file or a
-/// repository shows as text and runs no terminal escape sequence (spec §6.1).
-fn report(stream: &mut impl Write, message: &str, code: ExitCode) -> ExitCode {
-    // Nothing is left to tell the user if stdout or stderr is closed.
-    let _ = stream.write_all(merge_core::unusual::escaped(message).as_bytes());
+/// Write `message` to `stderr` with its unusual characters escaped, so text from a file or a
+/// repository shows as text and runs no terminal escape sequence (spec §6.1), and give
+/// `code`. A stderr that cannot be written leaves only the code: no stream is left to say so.
+fn report(stderr: &mut impl Write, message: &str, code: ExitCode) -> ExitCode {
+    let _ = stderr.write_all(merge_core::unusual::escaped(message).as_bytes());
     code
+}
+
+/// Write `message` to `stdout` escaped as [`report`] escapes it, and give `code`.
+///
+/// # Errors
+///
+/// As [`deliver`].
+fn show(stdout: &mut impl Write, message: &str, code: ExitCode) -> Result<ExitCode, CliError> {
+    deliver(stdout, merge_core::unusual::escaped(message).as_bytes(), code)
+}
+
+/// Write `bytes` to `stdout` and flush it, and give `code`. A reader that closed the pipe
+/// stopped reading by choice, so `code` stands (spec §6.2).
+///
+/// # Errors
+///
+/// [`CliError::Output`] when stdout takes the bytes only in part, or none.
+fn deliver(stdout: &mut impl Write, bytes: &[u8], code: ExitCode) -> Result<ExitCode, CliError> {
+    match stdout.write_all(bytes).and_then(|()| stdout.flush()) {
+        Ok(()) => Ok(code),
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(code),
+        Err(error) => Err(CliError::Output(error)),
+    }
+}
+
+/// The code of `result`, or its error reported on `stderr` and [`ExitCode::Error`].
+fn or_report(result: Result<ExitCode, CliError>, stderr: &mut impl Write) -> ExitCode {
+    result.unwrap_or_else(|e| report(stderr, &format!("{PROGRAM}: {e}\n"), ExitCode::Error))
 }
 
 /// Write the automatic merge, with the commands in the file at `commands` applied, and
@@ -725,9 +753,10 @@ pub fn headless(
     merge: &Merge,
     commands: Option<&Path>,
     ending: OutputEnding,
+    limit: ByteLimit,
 ) -> Result<ExitCode, CliError> {
     let mut document =
-        load(&merge.files, merge.options.clone(), merge.labels.clone(), merge.language())?;
+        load(&merge.files, merge.options.clone(), merge.labels.clone(), merge.language(), limit)?;
     if let Some(path) = commands {
         replay::apply_file(&mut document, path)?;
     }
@@ -751,6 +780,8 @@ fn encoded(
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
+
     use super::*;
 
     fn run_args(args: &[&str]) -> (Outcome, String, String) {
@@ -764,6 +795,111 @@ mod tests {
         );
         let text = |b: Vec<u8>| String::from_utf8(b).expect("utf-8");
         (outcome, text(out), text(err))
+    }
+
+    /// A stdout that takes `room` bytes, then fails each write with `kind`.
+    struct Failing {
+        taken: Vec<u8>,
+        room: usize,
+        kind: io::ErrorKind,
+    }
+
+    impl Failing {
+        fn new(room: usize, kind: io::ErrorKind) -> Self {
+            Self { taken: Vec::new(), room, kind }
+        }
+    }
+
+    impl Write for Failing {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            let n = buf.len().min(self.room - self.taken.len());
+            if n == 0 {
+                return Err(self.kind.into());
+            }
+            self.taken.extend_from_slice(&buf[..n]);
+            Ok(n)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Run `args` with stdout `out`, read as `reader`; gives the outcome and stderr.
+    fn run_into(args: &[&OsStr], out: &mut Failing, reader: Reader) -> (Outcome, String) {
+        let mut err = Vec::new();
+        let program = OsStr::new(PROGRAM);
+        let outcome =
+            run(std::iter::once(program).chain(args.iter().copied()), None, out, reader, &mut err);
+        (outcome, String::from_utf8(err).unwrap())
+    }
+
+    /// Two files that differ in their one line.
+    fn differing() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let (left, right) = (dir.path().join("l"), dir.path().join("r"));
+        std::fs::write(&left, "a\n").unwrap();
+        std::fs::write(&right, "b\n").unwrap();
+        (dir, left, right)
+    }
+
+    fn no_room_message() -> String {
+        format!(
+            "triad-merge: cannot write to stdout: {}\n",
+            io::Error::from(io::ErrorKind::StorageFull)
+        )
+    }
+
+    #[test]
+    fn a_report_stdout_cannot_take_exits_3_and_says_why() {
+        let (_dir, left, right) = differing();
+        let mut out = Failing::new(0, io::ErrorKind::StorageFull);
+        let args =
+            [OsStr::new("diff"), OsStr::new("--inspect"), left.as_os_str(), right.as_os_str()];
+        let (outcome, err) = run_into(&args, &mut out, Reader::Program);
+        assert_eq!(outcome.exit_code(), Some(ExitCode::Error));
+        assert_eq!(err, no_room_message());
+    }
+
+    #[test]
+    fn a_patch_cut_short_by_a_full_disk_exits_3_after_the_bytes_written() {
+        let (_dir, left, right) = differing();
+        let mut out = Failing::new(3, io::ErrorKind::StorageFull);
+        let args = [
+            OsStr::new("diff"),
+            OsStr::new("--inspect"),
+            OsStr::new("--unified"),
+            left.as_os_str(),
+            right.as_os_str(),
+        ];
+        let (outcome, err) = run_into(&args, &mut out, Reader::Program);
+        assert_eq!(outcome.exit_code(), Some(ExitCode::Error));
+        assert_eq!(out.taken, b"---");
+        assert_eq!(err, no_room_message());
+    }
+
+    #[test]
+    fn a_patch_whose_reader_stops_keeps_the_diffs_code() {
+        let (_dir, left, right) = differing();
+        let mut out = Failing::new(3, io::ErrorKind::BrokenPipe);
+        let args = [
+            OsStr::new("diff"),
+            OsStr::new("--inspect"),
+            OsStr::new("--unified"),
+            left.as_os_str(),
+            right.as_os_str(),
+        ];
+        let (outcome, err) = run_into(&args, &mut out, Reader::Program);
+        assert_eq!(outcome.exit_code(), Some(ExitCode::Conflicts));
+        assert_eq!(err, "");
+    }
+
+    #[test]
+    fn help_stdout_cannot_take_exits_3() {
+        let mut out = Failing::new(0, io::ErrorKind::StorageFull);
+        let (outcome, err) = run_into(&[OsStr::new("--help")], &mut out, Reader::Program);
+        assert_eq!(outcome.exit_code(), Some(ExitCode::Error));
+        assert_eq!(err, no_room_message());
     }
 
     #[test]
@@ -849,8 +985,8 @@ mod tests {
             labels: Labels::new(vec!["l".to_owned()], vec![]),
             title: None,
         };
-        let error =
-            headless(&merge, None, OutputEnding::Keep).expect_err("one label for two sides");
+        let error = headless(&merge, None, OutputEnding::Keep, ByteLimit::DEFAULT)
+            .expect_err("one label for two sides");
         assert!(
             matches!(
                 error,

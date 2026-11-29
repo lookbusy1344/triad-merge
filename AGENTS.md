@@ -146,6 +146,7 @@ Push only on explicit request. Before `jj git push` or moving a shared bookmark,
 
 | Path | Contents |
 |---|---|
+| `crates/merge-content` | `ByteLimit`, the most bytes triad reads from one file, pipe or blob (`max-file-size-mib`), its `LimitError` and the bounded readers, shared by the session, config and VCS backends. |
 | `crates/merge-core` | Engine: text, diff, alignment, resolution, edits, undo, output. `testing` feature: seeded fixture generator. |
 | `crates/merge-syntax` | Languages, tree-sitter grammars, highlight spans, syntax-aware merge boundaries. No UI. |
 | `crates/merge-view` | View model. No GPUI. |

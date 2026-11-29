@@ -12,6 +12,7 @@ use serde::Deserialize;
 use strum::{EnumMessage, IntoStaticStr, VariantArray};
 
 use crate::named::Named;
+use merge_content::ByteLimit;
 use merge_core::diff::{self, BlankLineRule, CaseRule, DiffOptions, LineEndingRule, Similarity};
 use merge_core::document::{MarkerStyle, OutputEnding};
 use merge_core::merge3::{HunkLevel, Refine, SameChange};
@@ -165,6 +166,8 @@ pub struct Settings {
     pub context_lines: usize,
     /// How the diff window lays out the two sides (spec §5).
     pub diff_layout: DiffLayout,
+    /// The most bytes triad reads from one file, pipe or blob (spec §4.1).
+    pub max_file_size: ByteLimit,
     /// The keys and the commands they run (`docs/DESIGN.md` §E9).
     pub key_bindings: KeyBindings,
 }
@@ -450,6 +453,7 @@ impl Default for Settings {
             collapse_unchanged: false,
             context_lines: DEFAULT_CONTEXT_LINES,
             diff_layout: DiffLayout::SideBySide,
+            max_file_size: ByteLimit::DEFAULT,
             key_bindings: KeyBindings::default(),
         }
     }
@@ -1164,6 +1168,13 @@ const KEYS: &[Key] = &[
          unified (one read-only pane, each change's deleted lines above its inserted lines).",
         diff_layout = DiffLayout::default()
     ),
+    key!(
+        merge_content::KEY,
+        "The largest file triad reads, in MiB: an input, a pipe or a file in a repository. A larger one is an error.",
+        max_file_size = ByteLimit::DEFAULT,
+        max_file_size,
+        |s| s.max_file_size.mib().to_string()
+    ),
 ];
 
 /// `settings` in the file's form, one `key = value` line per key in the order of spec §6.4.
@@ -1300,6 +1311,14 @@ fn refine(value: &str) -> Result<Refine, Problem> {
         "deep" => Ok(Refine::Deep),
         _ => Err(invalid("refine-conflicts", value, "true, false or deep")),
     }
+}
+
+fn max_file_size(value: &str) -> Result<ByteLimit, Problem> {
+    value
+        .parse()
+        .ok()
+        .and_then(ByteLimit::from_mib)
+        .ok_or_else(|| invalid(merge_content::KEY, value, "a whole number of MiB from 1"))
 }
 
 fn context_lines(value: &str) -> Result<usize, Problem> {
@@ -1503,6 +1522,7 @@ mod tests {
                 collapse_unchanged: false,
                 context_lines: 3,
                 diff_layout: DiffLayout::SideBySide,
+                max_file_size: ByteLimit::DEFAULT,
                 key_bindings: KeyBindings::default(),
             }
         );
@@ -1557,6 +1577,7 @@ mod tests {
             collapse-unchanged = true
             context-lines = 12
             diff-layout = unified
+            max-file-size-mib = 32
         ";
 
     #[test]
@@ -1617,6 +1638,7 @@ mod tests {
                 collapse_unchanged: true,
                 context_lines: 12,
                 diff_layout: DiffLayout::Unified,
+                max_file_size: ByteLimit::from_mib(32).unwrap(),
                 key_bindings: KeyBindings::default(),
             }
         );
@@ -2052,6 +2074,27 @@ mod tests {
             problem("diff-layout = split"),
             (1, invalid("diff-layout", "split", "side-by-side or unified"))
         );
+    }
+
+    #[test]
+    fn max_file_size_is_a_positive_whole_number_of_mib_and_defaults_to_256() {
+        const MIB: u64 = 1024 * 1024;
+        assert_eq!(Settings::default().max_file_size.bytes(), 256 * MIB);
+        assert_eq!(settings("max-file-size-mib = 1").max_file_size.bytes(), MIB);
+        assert_eq!(settings("max-file-size-mib = 65536").max_file_size.bytes(), 65_536 * MIB);
+        assert_eq!(
+            settings("max-file-size-mib = 8\nmax-file-size-mib =").max_file_size.bytes(),
+            256 * MIB
+        );
+        // 2^44 MiB is 2^64 bytes, one past `u64`.
+        for bad in ["0", "-1", "1.5", "lots", "17592186044416"] {
+            assert_eq!(
+                problem(&format!("max-file-size-mib = {bad}")),
+                (1, invalid("max-file-size-mib", bad, "a whole number of MiB from 1")),
+                "{bad}"
+            );
+        }
+        assert_eq!(read("max-file-size-mib = 0").settings.max_file_size.bytes(), 256 * MIB);
     }
 
     #[test]
@@ -2615,6 +2658,7 @@ show-whitespace = false
 collapse-unchanged = false
 context-lines = 3
 diff-layout = side-by-side
+max-file-size-mib = 256
 ";
 
     /// [`DEFAULTS`] on this platform: its chords are macOS's.
@@ -2689,6 +2733,7 @@ diff-layout = side-by-side
             collapse_unchanged: true,
             context_lines: 0,
             diff_layout: DiffLayout::Unified,
+            max_file_size: ByteLimit::from_mib(4096).unwrap(),
             key_bindings: added_binding(),
         }
     }
@@ -2761,6 +2806,7 @@ show-whitespace = true
 collapse-unchanged = true
 context-lines = 0
 diff-layout = unified
+max-file-size-mib = 4096
 "
             .replace("DEFAULT_KEYBINDS\n", &default_keybinds)
         );
@@ -2857,6 +2903,9 @@ context-lines = 3
 
 # How the diff window lays out the two sides: side-by-side (two editable panes) or unified (one read-only pane, each change's deleted lines above its inserted lines).
 diff-layout = side-by-side
+
+# The largest file triad reads, in MiB: an input, a pipe or a file in a repository. A larger one is an error.
+max-file-size-mib = 256
 "
             ),
             "{text}"
@@ -2988,7 +3037,7 @@ diff-layout = side-by-side
             ),
             "{text}"
         );
-        assert!(text.ends_with("# diff-layout = side-by-side\n"), "{text}");
+        assert!(text.ends_with("# max-file-size-mib = 256\n"), "{text}");
         for line in defaults().lines() {
             assert!(text.contains(&format!("\n# {line}\n")), "{line}");
         }

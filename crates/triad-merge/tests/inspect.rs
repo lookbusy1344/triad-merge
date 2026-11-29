@@ -19,6 +19,23 @@ fn command() -> Command {
 }
 const ERROR_EXIT: i32 = 3;
 
+#[cfg(unix)]
+#[test]
+fn process_substitution_inputs_keep_their_exact_diff_output() {
+    let dir = tempfile::tempdir().expect("test files");
+    let result = Command::new("bash")
+        .args(["-c", "\"$1\" diff --inspect <(printf 'a\\n') <(printf 'b\\n')", "triad-test"])
+        .arg(BINARY)
+        .env("TRIAD_LOG_DIR", dir.path())
+        .env("TRIAD_CONFIG", dir.path().join("no-config"))
+        .env_remove("TRIAD_LOG")
+        .output()
+        .expect("process substitution runs");
+    assert_eq!(result.status.code(), Some(1));
+    assert_eq!(result.stdout, b"changed left 0..1 right 0..1\nchanges: 1\n");
+    assert_eq!(result.stderr, b"");
+}
+
 fn fixture(case: &str, file: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/core").join(case).join(file)
 }

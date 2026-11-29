@@ -47,6 +47,23 @@ fn read_err(repo: &JjRepository, path: &str, spec: &RevSpec) -> VcsError {
     }
 }
 
+#[test]
+fn a_store_file_past_the_read_limit_is_refused() {
+    const MIB: usize = 1024 * 1024;
+    let fixture = Fixture::new();
+    let (at, past) = (vec![b'a'; MIB], vec![b'a'; MIB + 1]);
+    fixture.commit("one", &[("at.txt", &at), ("past.txt", &past)]);
+    let limit = merge_content::ByteLimit::from_mib(1).expect("1 MiB is a limit");
+    let repo = fixture.open().with_limit(limit);
+    assert_eq!(read(&repo, "at.txt", "@-").map(|bytes| bytes.len()), Some(MIB));
+    match read_err(&repo, "past.txt", &rev("@-")) {
+        VcsError::Limit(error) => {
+            assert_eq!(error, merge_content::LimitError { actual: 1_048_577, limit: 1_048_576 });
+        }
+        other => panic!("expected a limit error, got {other:?}"),
+    }
+}
+
 fn parent(fixture: &Fixture) -> Parent {
     fixture.open().default_parent(Utf8Path::new("a.txt")).expect("the parent is found")
 }

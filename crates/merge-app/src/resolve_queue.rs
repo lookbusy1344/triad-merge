@@ -35,6 +35,8 @@ pub struct Queue {
 #[derive(Debug, thiserror::Error)]
 pub enum QueueError {
     #[error(transparent)]
+    Session(#[from] merge_session::SessionError),
+    #[error(transparent)]
     Resolve(#[from] merge_session::resolve::ResolveError),
     #[error(transparent)]
     Labels(#[from] merge_core::document::LabelCountError),

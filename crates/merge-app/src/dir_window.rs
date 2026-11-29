@@ -198,9 +198,9 @@ type Listed = Result<(Vec<ChangedFile>, Option<Compared>), String>;
 /// List `source`'s files from the working directory `cwd`.
 fn list(source: &Source, cwd: &Path, discovery: &Discovery) -> Listed {
     match source {
-        Source::Dirs { left, right, .. } => {
-            dir_diff::changed_files(left, right).map(|files| (files, None)).map_err(to_string)
-        }
+        Source::Dirs { left, right, .. } => dir_diff::changed_files(left, right, discovery.limit())
+            .map(|files| (files, None))
+            .map_err(to_string),
         Source::Changes { rev } => {
             let mut repo = discovery.find([cwd]);
             let Listing { against, files } =
@@ -287,7 +287,7 @@ fn load_changed(
             (left, DiffFile::revision(empty, strings::no_file(&shown)))
         }
         Change::Added | Change::Modified | Change::Renamed { .. } | Change::Copied { .. } => {
-            crate::run::native_sides(loaded).map_err(to_string)?
+            crate::run::native_sides(loaded, repo.discovery().limit()).map_err(to_string)?
         }
     };
     let kind = repo.kind();

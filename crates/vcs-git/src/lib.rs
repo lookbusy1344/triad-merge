@@ -9,6 +9,7 @@ use std::error::Error;
 
 use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
 use gix::bstr::BString;
+use merge_content::ByteLimit;
 use vcs::{
     Annotation, ChangeInfo, CommitId, Conflict, ConflictStyle, ConflictTerm, EntryKind, LineOrigin,
     MergeCandidates, Parent, Pinned, Recorded, RepoKind, Repository, RevSpec, Term, TermContent,
@@ -45,6 +46,8 @@ enum Pending {
 pub struct GitRepository {
     repo: gix::Repository,
     root: Utf8PathBuf,
+    /// The most bytes a blob or a filter's output may hold.
+    limit: ByteLimit,
 }
 
 impl GitRepository {
@@ -92,10 +95,19 @@ impl GitRepository {
             return Err(VcsError::NoWorkingCopy(git_dir.to_owned()));
         };
         let root = Utf8PathBuf::from_path_buf(workdir.to_owned()).map_err(VcsError::NotUtf8)?;
-        Ok(Self { repo, root })
+        Ok(Self { repo, root, limit: ByteLimit::DEFAULT })
+    }
+
+    /// The repository reading at most `limit` bytes of a blob or a filter's output.
+    #[must_use]
+    pub fn with_limit(self, limit: ByteLimit) -> Self {
+        Self { limit, ..self }
     }
 
     fn blob(&self, id: impl Into<gix::ObjectId>) -> Result<Vec<u8>, VcsError> {
+        let id = id.into();
+        let header = self.repo.find_header(id).map_err(backend("reading a blob header"))?;
+        self.limit.check(header.size())?;
         let object = self.repo.find_object(id).map_err(backend("reading a blob"))?;
         Ok(object.detach().data)
     }
@@ -318,7 +330,10 @@ impl GitRepository {
         } else {
             Mode::FILE
         };
-        let bytes = std::fs::read(&file).map_err(backend("reading the resolved file"))?;
+        let bytes = self
+            .limit
+            .read_file(file.as_std_path())
+            .map_err(backend("reading the resolved file"))?;
         let blob = self.clean(path, &bytes, &index)?;
         let id = self.repo.write_blob(blob).map_err(backend("writing the resolved file"))?.detach();
         let stat = Stat::from_fs(&metadata).map_err(backend("reading a file's times"))?;
@@ -344,7 +359,6 @@ impl GitRepository {
         index: &gix::index::State,
     ) -> Result<Vec<u8>, VcsError> {
         use gix::filter::plumbing::pipeline::convert::ToGitOutcome;
-        use std::io::Read as _;
         let (mut pipeline, _) =
             self.repo.filter_pipeline(None).map_err(backend("loading git's filters"))?;
         let outcome = pipeline
@@ -353,12 +367,9 @@ impl GitRepository {
         Ok(match outcome {
             ToGitOutcome::Unchanged(_) => bytes.to_vec(),
             ToGitOutcome::Buffer(converted) => converted.to_vec(),
-            ToGitOutcome::Process(mut reader) => {
-                let mut converted = Vec::new();
-                reader
-                    .read_to_end(&mut converted)
-                    .map_err(backend("running git's clean filters"))?;
-                converted
+            // A filter is an external process: its output is bounded as a pipe's is.
+            ToGitOutcome::Process(reader) => {
+                self.limit.read(reader).map_err(backend("running git's clean filters"))?
             }
         })
     }

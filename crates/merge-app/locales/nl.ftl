@@ -498,3 +498,5 @@ err-io-read-only = het bestandssysteem is alleen-lezen
 component-replace = Vervangen
 component-replace-all = Alles vervangen
 component-clear = Wissen
+
+err-content-limit = Het bestand bevat { $actual } bytes of meer, boven de limiet van { $mib } MiB die max-file-size-mib instelt.

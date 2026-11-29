@@ -5,6 +5,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use merge_content::ByteLimit;
 use merge_core::rename::{self, Candidate};
 use merge_core::text::{DecodeError, Text};
 use vcs::VcsError;
@@ -134,14 +135,19 @@ pub fn display(path: &Path) -> String {
 ///
 /// # Errors
 ///
-/// [`DirDiffError`] when either is not a directory, or an entry cannot be read.
-pub fn changed_files(left: &Path, right: &Path) -> Result<Vec<ChangedFile>, DirDiffError> {
+/// [`DirDiffError`] when either is not a directory, or an entry cannot be read or passes
+/// `limit`.
+pub fn changed_files(
+    left: &Path,
+    right: &Path,
+    limit: ByteLimit,
+) -> Result<Vec<ChangedFile>, DirDiffError> {
     let (left_entries, right_entries) = (walk(left)?, walk(right)?);
     let paths: BTreeSet<&PathBuf> = left_entries.keys().chain(right_entries.keys()).collect();
     let listed = paths
         .into_iter()
         .filter_map(|path| {
-            compare(left_entries.get(path), right_entries.get(path))
+            compare(left_entries.get(path), right_entries.get(path), limit)
                 .map(|found| {
                     found.map(|(change, content, blob)| {
                         (ChangedFile { path: path.clone(), change, content }, blob)
@@ -150,10 +156,10 @@ pub fn changed_files(left: &Path, right: &Path) -> Result<Vec<ChangedFile>, DirD
                 .transpose()
         })
         .collect::<Result<Vec<_>, _>>()?;
-    with_rewrites(listed, |file| {
+    with_rewrites(listed, limit, |file| {
         let root = if file.change == Change::Deleted { left } else { right };
         let path = root.join(&file.path);
-        fs::read(&path).map_err(read_error(&path))
+        limit.read_file(&path).map_err(read_error(&path))
     })
 }
 
@@ -200,8 +206,10 @@ pub(crate) type Difference = (Change, Content, Option<Blob>);
 /// The first error `load` returns.
 pub(crate) fn with_rewrites<E>(
     listed: Vec<Listed>,
+    limit: ByteLimit,
     mut load: impl FnMut(&ChangedFile) -> Result<Vec<u8>, E>,
 ) -> Result<Vec<ChangedFile>, E> {
+    let budget = rename_budget(limit);
     let locations: Vec<String> = listed.iter().map(|(file, _)| file.display_path()).collect();
     // Each kind's candidates, and the index in `listed` of each.
     let (mut deleted, mut modified, mut added) =
@@ -220,17 +228,19 @@ pub(crate) fn with_rewrites<E>(
         group.push(candidate, ix);
     }
     let mut load_at = |ix: usize| load(&listed[ix].0);
-    let found_renames = rename::renames(&deleted.candidates, &added.candidates, |group, ix| {
-        load_at(match group {
-            rename::Group::Deleted => deleted.at[ix],
-            rename::Group::Modified => modified.at[ix],
-            rename::Group::Added => added.at[ix],
-        })
-    })?;
+    let found_renames =
+        rename::renames(&deleted.candidates, &added.candidates, budget, |group, ix| {
+            load_at(match group {
+                rename::Group::Deleted => deleted.at[ix],
+                rename::Group::Modified => modified.at[ix],
+                rename::Group::Added => added.at[ix],
+            })
+        })?;
+    note_budget("rename", &found_renames, budget);
     let mut source: Vec<Option<(usize, Rewrite)>> = vec![None; listed.len()];
     let mut gone = vec![false; listed.len()];
     let mut renamed = vec![false; added.at.len()];
-    for found in found_renames {
+    for found in found_renames.pairs {
         let (from, to) = (deleted.at[found.deleted], added.at[found.added]);
         source[to] = Some((from, Rewrite::Rename));
         gone[from] = true;
@@ -242,14 +252,16 @@ pub(crate) fn with_rewrites<E>(
             open.push(*candidate, at);
         }
     }
-    let found_copies = rename::copies(&modified.candidates, &open.candidates, |group, ix| {
-        load_at(match group {
-            rename::Group::Deleted => deleted.at[ix],
-            rename::Group::Modified => modified.at[ix],
-            rename::Group::Added => open.at[ix],
-        })
-    })?;
-    for found in found_copies {
+    let found_copies =
+        rename::copies(&modified.candidates, &open.candidates, budget, |group, ix| {
+            load_at(match group {
+                rename::Group::Deleted => deleted.at[ix],
+                rename::Group::Modified => modified.at[ix],
+                rename::Group::Added => open.at[ix],
+            })
+        })?;
+    note_budget("copy", &found_copies, budget);
+    for found in found_copies.pairs {
         source[open.at[found.added]] = Some((modified.at[found.modified], Rewrite::Copy));
     }
     let from: Vec<Option<(PathBuf, Content, Rewrite)>> = source
@@ -275,6 +287,27 @@ pub(crate) fn with_rewrites<E>(
             None => file,
         })
         .collect())
+}
+
+/// Files at the read limit a rename search's similarity pass holds at once: an added file
+/// and the source it compares, so a comparison of two files at the limit fits.
+const RENAME_BUDGET_FILES: u64 = 2;
+
+/// The bytes a similarity pass may hold under the read limit `limit`.
+fn rename_budget(limit: ByteLimit) -> usize {
+    usize::try_from(limit.bytes().saturating_mul(RENAME_BUDGET_FILES)).unwrap_or(usize::MAX)
+}
+
+/// Log a `search` that passed its byte budget: its listing keeps the exact matches alone, so
+/// it can name fewer renames or copies than jj does.
+fn note_budget<T>(search: &str, found: &rename::Found<T>, budget: usize) {
+    if found.past_budget {
+        tracing::warn!(
+            search,
+            budget,
+            "the similarity pass passed its byte budget; only exact matches are listed"
+        );
+    }
 }
 
 /// How an added file came from another listed file.
@@ -378,19 +411,20 @@ fn into_work_tree(target: &Path, relative: &Path) -> bool {
 fn compare(
     left: Option<&Entry>,
     right: Option<&Entry>,
+    limit: ByteLimit,
 ) -> Result<Option<Difference>, DirDiffError> {
     Ok(match (left, right) {
         (Some(entry), None) => {
-            let (content, blob) = content_of(entry)?;
+            let (content, blob) = content_of(entry, limit)?;
             Some((Change::Deleted, content, blob))
         }
         (None, Some(entry)) => {
-            let (content, blob) = content_of(entry)?;
+            let (content, blob) = content_of(entry, limit)?;
             Some((Change::Added, content, blob))
         }
         (Some(Entry::File(left)), Some(Entry::File(right))) => {
-            let left_bytes = fs::read(left).map_err(read_error(left))?;
-            let right_bytes = fs::read(right).map_err(read_error(right))?;
+            let left_bytes = limit.read_file(left).map_err(read_error(left))?;
+            let right_bytes = limit.read_file(right).map_err(read_error(right))?;
             if left_bytes == right_bytes {
                 None
             } else {
@@ -402,7 +436,7 @@ fn compare(
             None
         }
         (Some(Entry::Special(_)), Some(right @ Entry::File(_))) => {
-            let (_, blob) = content_of(right)?;
+            let (_, blob) = content_of(right, limit)?;
             Some((Change::Modified, Content::Special, blob))
         }
         (Some(_), Some(_)) => Some((Change::Modified, Content::Special, None)),
@@ -410,12 +444,12 @@ fn compare(
     })
 }
 
-/// What `entry` holds, and a regular file's blob.
-fn content_of(entry: &Entry) -> Result<(Content, Option<Blob>), DirDiffError> {
+/// What `entry` holds, and a regular file's blob, read within `limit`.
+fn content_of(entry: &Entry, limit: ByteLimit) -> Result<(Content, Option<Blob>), DirDiffError> {
     match entry {
         Entry::Special(_) => Ok((Content::Special, None)),
         Entry::File(path) => {
-            let bytes = fs::read(path).map_err(read_error(path))?;
+            let bytes = limit.read_file(path).map_err(read_error(path))?;
             Ok((decoded(&bytes), Some(Blob::of(&bytes)?)))
         }
     }
@@ -458,7 +492,7 @@ mod tests {
         }
 
         fn changed(&self) -> Vec<(String, Change, Content)> {
-            changed_files(&self.left, &self.right)
+            changed_files(&self.left, &self.right, ByteLimit::DEFAULT)
                 .unwrap()
                 .into_iter()
                 .map(|file| (file.display_path(), file.change.clone(), file.content))
@@ -745,9 +779,9 @@ mod tests {
     fn a_side_that_is_a_file_is_refused() {
         let dirs = Dirs::new(&[("f", b"x")], &[]);
         let file = dirs.left.join("f");
-        let error = changed_files(&file, &dirs.right).unwrap_err();
+        let error = changed_files(&file, &dirs.right, ByteLimit::DEFAULT).unwrap_err();
         assert!(matches!(&error, DirDiffError::NotADirectory(path) if *path == file), "{error:?}");
-        let error = changed_files(&dirs.right, &file).unwrap_err();
+        let error = changed_files(&dirs.right, &file, ByteLimit::DEFAULT).unwrap_err();
         assert!(matches!(&error, DirDiffError::NotADirectory(path) if *path == file), "{error:?}");
     }
 
@@ -755,7 +789,7 @@ mod tests {
     fn a_missing_side_is_a_read_error_naming_it() {
         let dirs = Dirs::new(&[], &[]);
         let missing = dirs.left.join("missing");
-        let error = changed_files(&missing, &dirs.right).unwrap_err();
+        let error = changed_files(&missing, &dirs.right, ByteLimit::DEFAULT).unwrap_err();
         assert!(
             matches!(&error, DirDiffError::Read { path, source }
                 if *path == missing && source.kind() == ErrorKind::NotFound),

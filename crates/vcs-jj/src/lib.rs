@@ -50,6 +50,7 @@ use jj_lib::settings::UserSettings;
 use jj_lib::ui_path::RepoPathUiConverter;
 use jj_lib::working_copy::{WorkingCopy as _, WorkingCopyFreshness};
 use jj_lib::workspace::{DefaultWorkspaceLoaderFactory, Workspace, WorkspaceLoaderFactory as _};
+use merge_content::ByteLimit;
 use pollster::FutureExt as _;
 use vcs::{
     Annotation, ChangeInfo, Conflict, ConflictStyle, ConflictTerm, EntryKind, LineOrigin, Parent,
@@ -129,6 +130,8 @@ pub struct JjRepository {
     root: Utf8PathBuf,
     /// Where the user's jj config lives, for the snapshots; the process's when unset.
     config: Option<config::ConfigEnv>,
+    /// The most bytes a file read from the store may hold.
+    limit: ByteLimit,
 }
 
 fn backend<E: Error + Send + Sync + 'static>(context: &'static str) -> impl FnOnce(E) -> VcsError {
@@ -193,13 +196,19 @@ impl JjRepository {
         if repo.view().get_wc_commit_id(&workspace).is_none() {
             return Err(VcsError::NoWorkingCopy(root));
         }
-        Ok(Self { repo, workspace, root, config: None })
+        Ok(Self { repo, workspace, root, config: None, limit: ByteLimit::DEFAULT })
     }
 
     /// The repository, taking the user's jj config for its snapshots from `config`.
     #[must_use]
     pub fn with_config(self, config: config::ConfigEnv) -> Self {
         Self { config: Some(config), ..self }
+    }
+
+    /// The repository reading at most `limit` bytes of a file from the store.
+    #[must_use]
+    pub fn with_limit(self, limit: ByteLimit) -> Self {
+        Self { limit, ..self }
     }
 
     /// Snapshot the working copy as jj does before a command, with the user's jj config.
@@ -465,10 +474,15 @@ impl JjRepository {
     }
 
     fn read_file(&self, path: &RepoPath, id: &FileId) -> Result<Vec<u8>, VcsError> {
-        let mut reader =
+        let reader =
             self.repo.store().read_file(path, id).block_on().map_err(backend("opening a file"))?;
         let mut bytes = Vec::new();
-        reader.read_to_end(&mut bytes).block_on().map_err(backend("reading a file"))?;
+        reader
+            .take(self.limit.probe())
+            .read_to_end(&mut bytes)
+            .block_on()
+            .map_err(backend("reading a file"))?;
+        self.limit.check(bytes.len() as u64)?;
         Ok(bytes)
     }
 

@@ -17,6 +17,8 @@ workspace = true
 testing = ["dep:tempfile", "dep:jj-local-util", "jj-local-util/skip-sync", "vcs/testing"]
 
 [dependencies]
+# Shared byte limits and bounded content reads.
+merge-content.workspace = true
 camino.workspace = true
 jiff.workspace = true
 dunce.workspace = true

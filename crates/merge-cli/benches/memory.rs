@@ -95,8 +95,14 @@ fn measure(lines: usize, (semantics, mode): (Semantics, &'static str)) -> [Peak;
     let live = ALLOCATOR.allocated();
     let before = ALLOCATOR.max_allocated();
     let options = MergeOptions { semantics, ..MergeOptions::default() };
-    let doc =
-        merge_session::load(&files, options, Labels::none(), None).expect("generated inputs load");
+    let doc = merge_session::load(
+        &files,
+        options,
+        Labels::none(),
+        None,
+        merge_content::ByteLimit::DEFAULT,
+    )
+    .expect("generated inputs load");
     let load = peak_since(live, before, "load");
     merge_session::EncodedOutput::new(&doc, OutputEnding::Keep)
         .expect("UTF-8 holds every character")
