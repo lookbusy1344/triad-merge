@@ -200,31 +200,39 @@ impl MergeWindow {
         if self.save_task.is_some() {
             return;
         }
-        let Some(job) = self.session.preview() else {
-            return self.write(after, window, cx);
+        self.journal.cancel();
+        let job = match self.session.start_save(after) {
+            Ok(job) => job,
+            Err(CannotSave::NoOutput) => return Self::fail(&prompt::no_output(), window, cx),
+            Err(CannotSave::Saving) => return,
         };
         self.set_saving(true, cx);
         self.save_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let previewed = cx.background_spawn(async move { job.run() }).await;
+            let (job, previewed) = cx
+                .background_spawn(async move {
+                    let previewed = job.preview();
+                    (job, previewed)
+                })
+                .await;
             ignore_closed_view(this.update_in(cx, |this, window, cx| {
                 this.save_task = None;
-                this.set_saving(false, cx);
                 let changed: Vec<CommitEffect> = match previewed {
-                    Ok(rewrite) => rewrite
+                    Some(Ok(rewrite)) => rewrite
                         .rewritten
                         .into_iter()
                         .filter(|effect| effect.before != effect.after)
                         .collect(),
-                    Err(error) => {
+                    Some(Err(error)) => {
                         // The save meets the same refusal, or an encoding's, and reports it.
                         tracing::warn!(%error, "cannot preview the save into the commit");
                         Vec::new()
                     }
+                    None => Vec::new(),
                 };
                 if changed.is_empty() {
-                    this.write(after, window, cx);
+                    this.save_in_background(job, window, cx);
                 } else {
-                    Self::confirm_descendants(&changed, after, window, cx);
+                    Self::confirm_descendants(&changed, job, window, cx);
                 }
             }));
         }));
@@ -233,7 +241,7 @@ impl MergeWindow {
     /// Ask before a save that changes the conflicts of the descendants in `changed`.
     pub(super) fn confirm_descendants(
         changed: &[CommitEffect],
-        after: After,
+        job: SaveJob,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -248,22 +256,15 @@ impl MergeWindow {
             let save = answer.await == Ok(GO_AHEAD);
             ignore_closed_view(this.update_in(cx, |this, window, cx| {
                 if save {
-                    this.write(after, window, cx);
+                    this.save_in_background(job, window, cx);
+                } else {
+                    this.session.cancel_save(job);
+                    this.set_saving(false, cx);
+                    this.schedule_journal(cx);
                 }
             }));
         })
         .detach();
-    }
-
-    /// Write the output and record the save off the UI thread, then go on as `after` says.
-    pub(super) fn write(&mut self, after: After, window: &mut Window, cx: &mut Context<Self>) {
-        // The save writes the journal first; its tasks stop.
-        self.journal.cancel();
-        match self.session.start_save(after) {
-            Ok(job) => self.save_in_background(job, window, cx),
-            Err(CannotSave::NoOutput) => Self::fail(&prompt::no_output(), window, cx),
-            Err(CannotSave::Saving) => {}
-        }
     }
 
     /// Record again, off the UI thread, a save whose output is written with `code`, without

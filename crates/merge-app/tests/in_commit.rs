@@ -36,7 +36,7 @@ mod jj {
         cx: &mut TestAppContext,
         fixture: &Fixture,
         commit: &Committed,
-    ) -> (AnyWindowHandle, common::Finished) {
+    ) -> (AnyWindowHandle, gpui_kit::Entity<merge_app::MergeWindow>, common::Finished) {
         let opened = merge_session::resolve::load_at_commit(
             fixture.root().as_std_path(),
             &commit.commit,
@@ -51,8 +51,7 @@ mod jj {
             repo: opened.repo,
             ..WindowSettings::default()
         };
-        let (window, _, finished) = common::open_with(cx, opened.doc, &settings);
-        (window, finished)
+        common::open_with(cx, opened.doc, &settings)
     }
 
     /// The merge window on `a.txt` in `commit`, with its settings as `resolve -r` and the
@@ -102,7 +101,7 @@ mod jj {
     fn a_save_that_changes_descendants_asks_and_names_them(cx: &mut TestAppContext) {
         let (fixture, merge, child) = stacked();
         let wc = fixture.working_copy_commit();
-        let (window, finished) = open_in(cx, &fixture, &merge);
+        let (window, _view, finished) = open_in(cx, &fixture, &merge);
         pick_left(cx, window);
         press(cx, window, "secondary-q");
         let (message, detail) = cx.pending_prompt().expect("the descendants' question");
@@ -126,10 +125,80 @@ mod jj {
     }
 
     #[gpui_kit::test]
+    fn commands_during_a_save_preview_cannot_change_the_saved_result(cx: &mut TestAppContext) {
+        let (fixture, merge, _) = stacked();
+        let (window, view, finished) = open_in(cx, &fixture, &merge);
+        pick_left(cx, window);
+        act(cx, window, |window, cx| {
+            window.press("secondary-q", cx);
+            window.press("secondary-2", cx);
+        });
+        assert_eq!(common::texts(cx, &view), ("left\n".to_owned(), "left\n".to_owned()));
+        cx.run_until_parked();
+        assert_eq!(cx.pending_prompt().expect("descendant confirmation").0, TWO_CHANGED);
+        cx.simulate_prompt_answer(SAVE);
+        cx.run_until_parked();
+        assert_eq!(finished.codes(), [ExitCode::Resolved]);
+        assert_eq!(
+            fixture.held_in(&fixture.latest(&merge), "a.txt"),
+            Held::File(b"left\n".to_vec())
+        );
+    }
+
+    #[gpui_kit::test]
+    fn undo_and_typing_after_a_render_during_preview_leave_the_result_locked(
+        cx: &mut TestAppContext,
+    ) {
+        let (fixture, merge, _) = stacked();
+        let (window, view, finished) = open_in(cx, &fixture, &merge);
+        pick_left(cx, window);
+        act(cx, window, |window, cx| {
+            window.click(merge_app::window::RESULT_ID, cx);
+            window.press("secondary-q", cx);
+            window.press("secondary-z", cx);
+            window.render_frame(cx);
+            window.input("x", cx);
+        });
+        assert_eq!(common::texts(cx, &view), ("left\n".to_owned(), "left\n".to_owned()));
+        cx.run_until_parked();
+        assert_eq!(cx.pending_prompt().expect("descendant confirmation").0, TWO_CHANGED);
+        cx.simulate_prompt_answer(SAVE);
+        cx.run_until_parked();
+        assert_eq!(finished.codes(), [ExitCode::Resolved]);
+        assert_eq!(
+            fixture.held_in(&fixture.latest(&merge), "a.txt"),
+            Held::File(b"left\n".to_vec())
+        );
+    }
+
+    #[gpui_kit::test]
+    fn closing_during_a_save_preview_waits_for_the_save(cx: &mut TestAppContext) {
+        let (fixture, merge, _) = stacked();
+        let (window, _view, finished) = open_in(cx, &fixture, &merge);
+        pick_left(cx, window);
+        act(cx, window, |window, cx| {
+            window.press("secondary-q", cx);
+            window.press("secondary-w", cx);
+        });
+        assert!(!cx.has_pending_prompt(), "close waits for the preview");
+        cx.run_until_parked();
+        assert_eq!(cx.pending_prompt().expect("descendant confirmation").0, TWO_CHANGED);
+        cx.simulate_prompt_answer(KEEP_EDITING);
+        cx.run_until_parked();
+        assert_eq!(finished.codes(), []);
+        press(cx, window, "secondary-z");
+        pick_left(cx, window);
+        press(cx, window, "secondary-q");
+        cx.simulate_prompt_answer(SAVE);
+        cx.run_until_parked();
+        assert_eq!(finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
     fn keep_editing_writes_nothing_and_keeps_the_window(cx: &mut TestAppContext) {
         let (fixture, merge, _) = stacked();
         let operations = fixture.operation_count();
-        let (window, finished) = open_in(cx, &fixture, &merge);
+        let (window, _view, finished) = open_in(cx, &fixture, &merge);
         pick_left(cx, window);
         press(cx, window, "secondary-q");
         cx.simulate_prompt_answer(KEEP_EDITING);
@@ -159,7 +228,7 @@ mod jj {
         let child = fixture.commit_merged(&[&merge, &other], "child", &[]);
         fixture.check_out(&[&child]);
         fixture.check_out_to_disk();
-        let (window, finished) = open_in(cx, &fixture, &merge);
+        let (window, _view, finished) = open_in(cx, &fixture, &merge);
         pick_left(cx, window);
         press(cx, window, "secondary-q");
         assert!(!cx.has_pending_prompt());
@@ -170,7 +239,7 @@ mod jj {
     #[gpui_kit::test]
     fn a_save_that_changes_no_descendant_writes_without_asking(cx: &mut TestAppContext) {
         let (fixture, merge, _) = stacked();
-        let (window, finished) = open_in(cx, &fixture, &merge);
+        let (window, _view, finished) = open_in(cx, &fixture, &merge);
         press(cx, window, "secondary-q");
         // The markers read back as the conflict the commit holds: nothing rebases.
         let (message, _) = cx.pending_prompt().expect("the unresolved question");

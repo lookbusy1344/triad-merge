@@ -144,6 +144,17 @@ impl Saved {
 }
 
 impl SaveJob {
+    /// Preview this save's snapshot when its destination is a jj commit. A file save or
+    /// record retry has no preview. Run off the UI thread.
+    #[must_use]
+    pub fn preview(&self) -> Option<Result<Rewrite, PreviewError>> {
+        let SaveWork::Write { pending, destination: Destination::Commit(commit) } = &self.work
+        else {
+            return None;
+        };
+        Some(preview_output(pending, commit))
+    }
+
     /// Write the journal, then write and record, or record again.
     #[must_use]
     pub fn run(self) -> Saved {
@@ -179,10 +190,14 @@ impl PreviewJob {
     /// [`PreviewError::Encode`] when the output encoding cannot hold the result, and
     /// [`PreviewError::Vcs`] when the repository refuses the write.
     pub fn run(self) -> Result<Rewrite, PreviewError> {
-        const DRY_RUN: bool = true;
-        let encoded = self.pending.encode()?;
-        Ok(self.commit.write(encoded.bytes(), DRY_RUN)?)
+        preview_output(&self.pending, &self.commit)
     }
+}
+
+fn preview_output(pending: &PendingOutput, commit: &InCommit) -> Result<Rewrite, PreviewError> {
+    const DRY_RUN: bool = true;
+    let encoded = pending.encode()?;
+    Ok(commit.write(encoded.bytes(), DRY_RUN)?)
 }
 
 impl Session {
@@ -355,6 +370,14 @@ impl Session {
         });
         let work = SaveWork::Write { pending, destination };
         Ok(SaveJob { work, after, journal })
+    }
+
+    /// Cancel a save before its write starts, returning its journal and unlocking commands.
+    pub fn cancel_save(&mut self, job: SaveJob) {
+        if let Some(journal) = job.journal {
+            self.recovery = Some(journal.recovery);
+        }
+        self.saving = false;
     }
 
     /// Start recording again a save whose output is written with `code`, which goes on as
@@ -603,6 +626,24 @@ mod tests {
         session.apply(Command::Undo).expect("applies after the failure");
         let (write, upto) = session.recovery().and_then(Recovery::next_write).expect("a write");
         assert_eq!((write.mode, upto), (WriteMode::Append, 2), "the journal the save wrote");
+    }
+
+    #[test]
+    fn cancelling_a_save_returns_the_journal_and_accepts_later_commands() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut session = journalled(dir.path());
+        session.apply(pick_left()).expect("pick");
+        let job = session.start_save(After::Exit).expect("starts");
+        session.cancel_save(job);
+        session.apply(Command::Undo).expect("undo after cancellation");
+        session.flush_journal();
+        assert_eq!(journal_commands(&session), 2);
+        assert_eq!(session.document().output(), conflict().output());
+        assert!(!dir.path().join("out").exists());
+        assert_eq!(
+            session.close_requested(),
+            Next::Finish { code: ExitCode::Cancelled, journal: Journal::Remove }
+        );
     }
 
     #[test]
