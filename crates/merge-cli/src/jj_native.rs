@@ -94,10 +94,15 @@ pub fn rewrite_report(path: &Utf8Path, rewrite: &Rewrite, dry_run: bool) -> Stri
     text
 }
 
-/// What a stale working copy after a written rewrite needs; nothing when it is fresh.
+/// What a stale working copy after a written rewrite needs.
+pub(crate) const STALE_WORKING_COPY: &str =
+    "the working copy is stale; run jj workspace update-stale";
+
+/// [`STALE_WORKING_COPY`] after a rewrite that left the working copy stale; nothing when it
+/// is fresh.
 fn stale_line(text: &mut String, rewrite: &Rewrite) {
     if rewrite.stale {
-        line(text, format_args!("the working copy is stale; run jj workspace update-stale"));
+        line(text, format_args!("{STALE_WORKING_COPY}"));
     }
 }
 

@@ -134,7 +134,7 @@ absorb-empty = 吸収するものはありません。
 absorb-apply = 適用
 absorb-keep = 作業コピー
 absorb-note = { $hunks } を { $commits } に吸収しました。
-absorb-stale = 作業コピーが古くなっています: jj workspace update-stale を実行してください。
+working-copy-stale = 作業コピーが古くなっています: jj workspace update-stale を実行してください。
 absorb-skipped = { $path } をスキップ: { $reason }
 
 ## Open dialog

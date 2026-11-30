@@ -134,7 +134,7 @@ absorb-empty = 흡수할 것이 없습니다.
 absorb-apply = 적용
 absorb-keep = 작업 사본
 absorb-note = { $hunks }을(를) { $commits }에 흡수했습니다.
-absorb-stale = 작업 사본이 오래되었습니다: jj workspace update-stale을 실행하세요.
+working-copy-stale = 작업 사본이 오래되었습니다: jj workspace update-stale을 실행하세요.
 absorb-skipped = { $path } 건너뜀: { $reason }
 
 ## Open dialog

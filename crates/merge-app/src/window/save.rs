@@ -60,6 +60,11 @@ impl MergeWindow {
                 self.save_note = Some(strings::saved(unresolved).into());
                 cx.notify();
             }
+            Next::SavedStale(_) => {
+                let unresolved = self.session.document().unresolved();
+                self.save_note = Some(strings::saved_stale(unresolved).into());
+                cx.notify();
+            }
             Next::SavedUnrecorded { error, .. } => {
                 let error = error.error();
                 tracing::warn!(%error, "the repository did not record the save");

@@ -12,7 +12,7 @@ use merge_core::text::EncodeError;
 use crate::ending::{self, After, Closing, Journal, Next, UnresolvedSave};
 use crate::recovery::Recovery;
 use crate::resolve::{Destination, InCommit, Record};
-use crate::{EncodedOutput, ExitCode, SaveError};
+use crate::{EncodedOutput, ExitCode, SaveError, Written};
 use vcs::VcsError;
 use vcs_jj::Rewrite;
 
@@ -131,14 +131,14 @@ struct JournalFlush {
 
 /// A save's outcome, and the journal it carried.
 pub struct Saved {
-    outcome: Result<ExitCode, SaveError>,
+    outcome: Result<Written, SaveError>,
     after: After,
     recovery: Option<Recovery>,
 }
 
 impl Saved {
     #[must_use]
-    pub fn outcome(&self) -> &Result<ExitCode, SaveError> {
+    pub fn outcome(&self) -> &Result<Written, SaveError> {
         &self.outcome
     }
 }
@@ -167,9 +167,10 @@ impl SaveJob {
                 .encode()
                 .map_err(SaveError::from)
                 .and_then(|encoded| encoded.save(&destination, None)),
-            SaveWork::Record { record, code } => {
-                record.as_ref().map_or(Ok(code), |record| record.resave(code))
-            }
+            SaveWork::Record { record, code } => record
+                .as_ref()
+                .map_or(Ok(code), |record| record.resave(code))
+                .map(|code| Written { code, stale: false }),
         };
         Saved { outcome, after: self.after, recovery }
     }
@@ -407,7 +408,9 @@ impl Session {
         }
         // A save whose record failed still wrote the output. The session took no command
         // while the save ran.
-        if let Ok(&code) | Err(&SaveError::Record { code, .. }) = saved.outcome.as_ref() {
+        if let Ok(&Written { code, .. }) | Err(&SaveError::Record { code, .. }) =
+            saved.outcome.as_ref()
+        {
             self.last_saved = Some(LastSaved { code, changes: self.changes });
         }
         ending::saved(saved.outcome, saved.after)
@@ -528,7 +531,10 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut session = journalled(dir.path());
         let job = session.start_save(After::Exit).expect("starts");
-        assert_eq!(*job.run().outcome().as_ref().expect("writes"), ExitCode::Conflicts);
+        assert_eq!(
+            *job.run().outcome().as_ref().expect("writes"),
+            Written { code: ExitCode::Conflicts, stale: false }
+        );
         assert_eq!(std::fs::read_to_string(dir.path().join("out")).expect("written"), MARKERS);
     }
 
@@ -558,7 +564,10 @@ mod tests {
         session.apply(pick_left()).expect("applies");
         let job = session.start_save(After::Exit).expect("starts");
         let saved = job.run();
-        assert_eq!(*saved.outcome().as_ref().expect("writes"), ExitCode::Resolved);
+        assert_eq!(
+            *saved.outcome().as_ref().expect("writes"),
+            Written { code: ExitCode::Resolved, stale: false }
+        );
         session.saved(saved);
         assert_eq!(journal_commands(&session), 1);
     }
@@ -587,7 +596,10 @@ mod tests {
         let job = session.start_record(ExitCode::Resolved, After::Exit).expect("starts");
         assert_eq!(session.recovery().and_then(Recovery::next_write).map(|(_, n)| n), Some(1));
         let saved = job.run();
-        assert_eq!(*saved.outcome().as_ref().expect("nothing to record"), ExitCode::Resolved);
+        assert_eq!(
+            *saved.outcome().as_ref().expect("nothing to record"),
+            Written { code: ExitCode::Resolved, stale: false }
+        );
     }
 
     /// A journal of `conflict` holding `pick_left`, and the document it replays to.

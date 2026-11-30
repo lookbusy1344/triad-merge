@@ -177,7 +177,7 @@ absorb-empty = Nichts zu absorbieren.
 absorb-apply = Anwenden
 absorb-keep = Arbeitskopie
 absorb-note = { $hunks } in { $commits } absorbiert.
-absorb-stale = Die Arbeitskopie ist veraltet: jj workspace update-stale ausführen.
+working-copy-stale = Die Arbeitskopie ist veraltet: jj workspace update-stale ausführen.
 absorb-skipped = { $path } übersprungen: { $reason }
 
 ## Open dialog

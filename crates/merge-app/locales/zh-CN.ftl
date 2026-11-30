@@ -134,7 +134,7 @@ absorb-empty = 没有可吸收的内容。
 absorb-apply = 应用
 absorb-keep = 工作副本
 absorb-note = 已将 { $hunks } 吸收到 { $commits } 中。
-absorb-stale = 工作副本已过时：请运行 jj workspace update-stale。
+working-copy-stale = 工作副本已过时：请运行 jj workspace update-stale。
 absorb-skipped = 已跳过 { $path }：{ $reason }
 
 ## Open dialog

@@ -189,7 +189,7 @@ absorb-empty = Нечего поглощать.
 absorb-apply = Применить
 absorb-keep = Рабочая копия
 absorb-note = Поглощено: { $hunks } в { $commits }.
-absorb-stale = Рабочая копия устарела: выполните jj workspace update-stale.
+working-copy-stale = Рабочая копия устарела: выполните jj workspace update-stale.
 absorb-skipped = Пропущен { $path }: { $reason }
 
 ## Open dialog

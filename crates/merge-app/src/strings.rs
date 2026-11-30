@@ -569,7 +569,7 @@ pub(crate) fn absorb_note(absorbed: &Absorbed) -> String {
     } else {
         format!("{summary}\n{}", descendant_effects(changed))
     };
-    if absorbed.rewrite.stale { format!("{note}\n{}", t!("absorb-stale")) } else { note }
+    if absorbed.rewrite.stale { format!("{note}\n{}", t!("working-copy-stale")) } else { note }
 }
 
 /// A path absorb cannot split, and why.
@@ -1134,6 +1134,11 @@ pub(crate) fn copy_saved(unresolved: usize) -> String {
 /// The status bar's note after Save: how many conflicts the output holds.
 pub(crate) fn saved(unresolved: usize) -> String {
     t!("saved", count = unresolved)
+}
+
+/// The note after a save into a jj commit that left the working copy stale.
+pub(crate) fn saved_stale(unresolved: usize) -> String {
+    format!("{}\n{}", saved(unresolved), t!("working-copy-stale"))
 }
 
 /// The diff window's banner after a save jj did not snapshot, and why.

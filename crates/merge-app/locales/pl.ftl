@@ -189,7 +189,7 @@ absorb-empty = Nie ma czego wchłonąć.
 absorb-apply = Zastosuj
 absorb-keep = Kopia robocza
 absorb-note = Wchłonięto { $hunks } do { $commits }.
-absorb-stale = Kopia robocza jest nieaktualna: uruchom jj workspace update-stale.
+working-copy-stale = Kopia robocza jest nieaktualna: uruchom jj workspace update-stale.
 absorb-skipped = Pominięto { $path }: { $reason }
 
 ## Open dialog

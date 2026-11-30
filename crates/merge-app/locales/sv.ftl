@@ -177,7 +177,7 @@ absorb-empty = Inget att absorbera.
 absorb-apply = Verkställ
 absorb-keep = Arbetskopia
 absorb-note = { $hunks } absorberade i { $commits }.
-absorb-stale = Arbetskopian är inaktuell: kör jj workspace update-stale.
+working-copy-stale = Arbetskopian är inaktuell: kör jj workspace update-stale.
 absorb-skipped = { $path } hoppades över: { $reason }
 
 ## Open dialog

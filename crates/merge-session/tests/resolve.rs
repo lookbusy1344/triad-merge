@@ -693,7 +693,7 @@ fn a_resolved_save_writes_the_file_then_stages_it() {
         .unwrap()
         .save(&opened.destination, None)
         .expect("the save is written and recorded");
-    assert_eq!(code, ExitCode::Resolved);
+    assert_eq!(code, merge_session::Written { code: ExitCode::Resolved, stale: false });
     assert_eq!(std::fs::read(opened.destination.file().expect("a file")).expect("written"), LEFT);
     assert_eq!(git_stages(&fixture, "a.txt"), [Stage::Unconflicted]);
 }
@@ -799,7 +799,7 @@ fn a_save_through_the_runs_repository_stages_it_there_and_refuses_another() {
     assert_eq!(git_stages(&fixture, "a.txt"), [Stage::Base, Stage::Ours, Stage::Theirs]);
     let mut run = RunRepository::find([fixture.root().as_std_path()]);
     let code = encoded.save(&opened.destination, Some(&mut run)).expect("written and recorded");
-    assert_eq!(code, ExitCode::Resolved);
+    assert_eq!(code, merge_session::Written { code: ExitCode::Resolved, stale: false });
     assert_eq!(git_stages(&fixture, "a.txt"), [Stage::Unconflicted]);
     assert_eq!(git_stages(&other, "a.txt"), [Stage::Base, Stage::Ours, Stage::Theirs]);
 }
@@ -1350,12 +1350,62 @@ mod jj {
             .unwrap()
             .save(&opened.destination, None)
             .expect("written into the commit");
-        assert_eq!(code, ExitCode::Resolved);
+        assert_eq!(code, merge_session::Written { code: ExitCode::Resolved, stale: false });
         assert_eq!(
             fixture.held_in(&fixture.latest(&merge), "a.txt"),
             vcs_jj::testing::Held::File(LEFT.to_vec())
         );
         assert_eq!(opened.destination.file(), None);
+    }
+
+    /// The automatic merge of `a.txt` in `merge` with every conflict taken from the left.
+    fn left_picked(
+        fixture: &vcs_jj::testing::Fixture,
+        merge: &vcs_jj::testing::Committed,
+    ) -> resolve::Opened {
+        use merge_core::document::{Command, PickScope};
+        use merge_core::merge3::Source;
+        let mut opened = at_commit(fixture, &merge.commit)
+            .open(merge_core::document::MergeOptions::default())
+            .expect("labels fit");
+        opened
+            .doc
+            .apply(Command::PickAll {
+                scope: PickScope::Unresolved,
+                sources: vec![Source::Side(0)],
+            })
+            .expect("left is an input");
+        opened
+    }
+
+    /// A checkout that fails after the write leaves the commit rewritten and the working copy
+    /// stale; the save says so. Unix only: a read-only directory blocks the checkout.
+    #[cfg(unix)]
+    #[test]
+    fn a_save_into_a_commit_whose_checkout_fails_reports_the_stale_working_copy() {
+        use merge_core::document::OutputEnding;
+        use std::os::unix::fs::PermissionsExt as _;
+        const READ_ONLY_DIR: u32 = 0o555;
+        const WRITABLE_DIR: u32 = 0o755;
+        let (fixture, merge) = stacked();
+        let opened = left_picked(&fixture, &merge);
+        let root = fixture.root().as_std_path().to_owned();
+        let set_mode = |mode| {
+            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(mode)).expect("chmod");
+        };
+        set_mode(READ_ONLY_DIR);
+        let saved = EncodedOutput::new(&opened.doc, OutputEnding::Keep)
+            .unwrap()
+            .save(&opened.destination, None);
+        set_mode(WRITABLE_DIR);
+        assert_eq!(
+            saved.expect("written into the commit"),
+            merge_session::Written { code: ExitCode::Resolved, stale: true }
+        );
+        assert_eq!(
+            fixture.held_in(&fixture.latest(&merge), "a.txt"),
+            vcs_jj::testing::Held::File(LEFT.to_vec())
+        );
     }
 
     #[test]
