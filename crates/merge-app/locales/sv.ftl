@@ -442,6 +442,7 @@ err-no-working-copy-at = arbetsytan har ingen arbetskopia vid operation { $op }
 err-no-hunk = inget stycke { $hunk }; det finns { $count }
 err-not-a-destination = { $rev } är ingen föränderlig förfader till arbetskopian i --into
 err-repository-moved = förrådet har ändrats sedan operation { $op }; lista styckena igen
+err-changed-since-preview = förrådet har ändrats sedan förhandsvisningen vid operation { $op }; inget skrevs. Spara igen för en ny förhandsvisning
 err-same-file = kan inte spara { $path }: båda sidorna är den här filen, med olika ändringar
 err-conflict-changed = { $path } i { $change } har ändrats sedan triad läste den; inget skrivs
 err-sides-changed = { $path }: jj läste tillbaka en konflikt med { $after } sidor i stället för en med { $before }

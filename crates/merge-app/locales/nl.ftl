@@ -442,6 +442,7 @@ err-no-working-copy-at = de workspace heeft geen werkkopie bij bewerking { $op }
 err-no-hunk = geen blok { $hunk }; er zijn er { $count }
 err-not-a-destination = { $rev } is geen wijzigbare voorouder van de werkkopie in --into
 err-repository-moved = de repository is gewijzigd sinds bewerking { $op }; toon de blokken opnieuw
+err-changed-since-preview = de repository is gewijzigd sinds de voorvertoning bij bewerking { $op }; er is niets geschreven. Sla opnieuw op voor een nieuwe voorvertoning
 err-same-file = kan { $path } niet opslaan: beide kanten zijn dit bestand, met verschillende wijzigingen
 err-conflict-changed = { $path } in { $change } is gewijzigd sinds triad het las; er wordt niets geschreven
 err-sides-changed = { $path }: jj las een conflict van { $after } kanten terug in plaats van een van { $before }

@@ -449,6 +449,7 @@ err-no-working-copy-at = the workspace has no working copy at operation { $op }
 err-no-hunk = no hunk { $hunk }; there are { $count }
 err-not-a-destination = { $rev } is not a mutable ancestor of the working copy in --into
 err-repository-moved = the repository changed since operation { $op }; list the hunks again
+err-changed-since-preview = the repository changed since the preview at operation { $op }; nothing is written. Save again to preview it afresh
 err-same-file = cannot save { $path }: both sides are this file, with different edits
 err-conflict-changed = { $path } in { $change } changed since triad read it; nothing is written
 err-sides-changed = { $path }: jj read back a conflict of { $after } sides for one of { $before }

@@ -223,6 +223,9 @@ impl Namer {
                 self.say("err-not-a-destination", &[("rev", rev.into())])
             }
             JjError::RepositoryMoved(op) => self.say("err-repository-moved", &[("op", op.into())]),
+            JjError::ChangedSincePreview(op) => {
+                self.say("err-changed-since-preview", &[("op", op.into())])
+            }
             JjError::ConflictChanged { path, change } => self.say(
                 "err-conflict-changed",
                 &[("path", path.as_str().into()), ("change", change.into())],

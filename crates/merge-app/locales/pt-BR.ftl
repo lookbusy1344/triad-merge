@@ -451,6 +451,7 @@ err-no-working-copy-at = o workspace não tem cópia de trabalho na operação {
 err-no-hunk = nenhum bloco { $hunk }; há { $count }
 err-not-a-destination = { $rev } não é um ancestral mutável da cópia de trabalho em --into
 err-repository-moved = o repositório mudou desde a operação { $op }; liste os blocos novamente
+err-changed-since-preview = o repositório mudou desde a prévia na operação { $op }; nada foi gravado. Salve de novo para ver uma nova prévia
 err-same-file = não é possível salvar { $path }: os dois lados são este arquivo, com edições diferentes
 err-conflict-changed = { $path } em { $change } mudou desde que o triad o leu; nada foi gravado
 err-sides-changed = { $path }: o jj releu um conflito de { $after } lados em vez de um de { $before }

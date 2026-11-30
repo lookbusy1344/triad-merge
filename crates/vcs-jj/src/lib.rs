@@ -107,6 +107,10 @@ pub enum JjError {
     /// name other hunks now.
     #[error("the repository changed since operation {0}; list the hunks again")]
     RepositoryMoved(String),
+    /// A save bound to its preview, at an operation the repository has moved past: the
+    /// write could change commits the preview did not name.
+    #[error("the repository changed since the preview at operation {0}; nothing is written")]
+    ChangedSincePreview(String),
     /// A save into a commit whose conflict at the path differs from the one triad read: the
     /// commit was rewritten while the window was open.
     #[error("{path} in {change} changed since triad read it; nothing is written")]

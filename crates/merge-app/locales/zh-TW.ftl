@@ -385,6 +385,7 @@ err-no-working-copy-at = 工作區在操作 { $op } 時沒有工作副本
 err-no-hunk = 沒有差異區塊 { $hunk }；共有 { $count } 個
 err-not-a-destination = --into 中的 { $rev } 不是工作副本的可變祖先
 err-repository-moved = 自操作 { $op } 以來儲存庫已變更；請重新列出差異區塊
+err-changed-since-preview = 自操作 { $op } 的預覽以來儲存庫已變更；未寫入任何內容。請再次儲存以重新預覽
 err-same-file = 無法儲存 { $path }：兩側是同一個檔案，且編輯不同
 err-conflict-changed = { $change } 中的 { $path } 在 triad 讀取後已變更；未寫入任何內容
 err-sides-changed = { $path }：jj 把一個 { $before } 方的衝突讀回為 { $after } 方

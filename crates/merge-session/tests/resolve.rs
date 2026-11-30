@@ -1408,6 +1408,65 @@ mod jj {
         );
     }
 
+    /// A save previews, the user confirms, and a descendant lands before the write: the
+    /// write is refused, so it never touches a commit the preview did not name.
+    #[test]
+    fn a_save_after_its_preview_is_refused_once_the_repository_moves() {
+        use merge_session::SaveError;
+        use merge_session::ending::After;
+        use merge_session::session::{SaveTarget, Session};
+        let (fixture, merge) = stacked();
+        let opened = left_picked(&fixture, &merge);
+        let target = SaveTarget { destination: Some(opened.destination), ..SaveTarget::default() };
+        let mut session = Session::new(opened.doc, target, None);
+        let mut job = session.start_save(After::Stay).expect("a save starts");
+        let preview = job.preview().expect("a commit's save previews").expect("previewed");
+        assert_eq!(effects(&preview), [(vec!["a.txt"], vec![]), (vec!["a.txt"], vec![])]);
+        fixture.commit_merged(&[&merge], "late", &[("c.txt", b"c\n")]);
+        let operations = fixture.operation_count();
+        let saved = job.run();
+        let Err(SaveError::Commit { path, source: VcsError::Backend { source, .. } }) =
+            saved.outcome()
+        else {
+            panic!("expected a refusal of the commit, got {:?}", saved.outcome());
+        };
+        assert_eq!(path, "a.txt");
+        assert!(
+            matches!(
+                source.downcast_ref::<vcs_jj::JjError>(),
+                Some(vcs_jj::JjError::ChangedSincePreview(op))
+                    if preview.operation.starts_with(op.as_str())
+            ),
+            "{source:?}"
+        );
+        assert_eq!(fixture.operation_count(), operations);
+        assert_eq!(
+            fixture.held_in(&fixture.latest(&merge), "a.txt"),
+            vcs_jj::testing::Held::Conflict
+        );
+    }
+
+    #[test]
+    fn a_save_after_its_preview_is_written_while_the_repository_stays() {
+        use merge_session::ending::After;
+        use merge_session::session::{SaveTarget, Session};
+        let (fixture, merge) = stacked();
+        let opened = left_picked(&fixture, &merge);
+        let target = SaveTarget { destination: Some(opened.destination), ..SaveTarget::default() };
+        let mut session = Session::new(opened.doc, target, None);
+        let mut job = session.start_save(After::Stay).expect("a save starts");
+        job.preview().expect("a commit's save previews").expect("previewed");
+        let saved = job.run();
+        assert_eq!(
+            saved.outcome().as_ref().expect("written"),
+            &merge_session::Written { code: ExitCode::Resolved, stale: false }
+        );
+        assert_eq!(
+            fixture.held_in(&fixture.latest(&merge), "a.txt"),
+            vcs_jj::testing::Held::File(LEFT.to_vec())
+        );
+    }
+
     #[test]
     fn a_save_the_commit_refuses_is_a_failed_write() {
         use merge_core::document::OutputEnding;

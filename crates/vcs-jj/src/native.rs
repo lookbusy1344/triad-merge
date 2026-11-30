@@ -158,6 +158,19 @@ pub struct Rewrite {
     /// The operation is written but the working copy could not be checked out to it:
     /// `jj workspace update-stale` updates it.
     pub stale: bool,
+    /// The full ID of the operation the rewrite read the repository at, after its snapshot.
+    /// A write bound to a preview's report ([`JjRepository::write_conflict_at`]) goes in
+    /// only while the repository is still there.
+    pub operation: String,
+}
+
+/// How a conflict write goes: a dry run, a write, or a write bound to the operation a
+/// preview read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode<'a> {
+    DryRun,
+    Write,
+    WriteAt(&'a str),
 }
 
 /// One rewritten commit's conflicted paths before and after a rewrite.
@@ -366,13 +379,54 @@ impl JjRepository {
         marker_length: usize,
         dry_run: bool,
     ) -> Result<Rewrite, VcsError> {
+        let mode = if dry_run { Mode::DryRun } else { Mode::Write };
+        self.write_conflict_in(read, held, path, content, marker_length, mode)
+    }
+
+    /// Write `content` as [`JjRepository::write_conflict_since`] does, bound to a preview:
+    /// only while the repository is still at `previewed`, the [`Rewrite::operation`] of that
+    /// dry run, so the write changes the commits the preview named.
+    ///
+    /// # Errors
+    ///
+    /// As for [`JjRepository::write_conflict_since`], with [`JjError::ChangedSincePreview`]
+    /// when the repository has moved past `previewed`, and [`JjError::UnknownOperation`]
+    /// when jj cannot resolve it, both before any write.
+    pub fn write_conflict_at(
+        &mut self,
+        read: &vcs::CommitId,
+        held: &vcs::CommitId,
+        path: &Utf8Path,
+        content: &[u8],
+        marker_length: usize,
+        previewed: &str,
+    ) -> Result<Rewrite, VcsError> {
+        self.write_conflict_in(read, held, path, content, marker_length, Mode::WriteAt(previewed))
+    }
+
+    fn write_conflict_in(
+        &mut self,
+        read: &vcs::CommitId,
+        held: &vcs::CommitId,
+        path: &Utf8Path,
+        content: &[u8],
+        marker_length: usize,
+        mode: Mode<'_>,
+    ) -> Result<Rewrite, VcsError> {
         let repo_path = RepoPathBuf::from_relative_path(path)
             .map_err(|_| VcsError::OutsideRepository(path.to_owned()))?;
         let named = self.commit_by_id(read)?;
         let held = self.commit_by_id(held)?;
         let revsets = self.revsets()?;
         self.check_mutable(std::slice::from_ref(&held), &revsets)?;
-        self.rewrite(&revsets, dry_run, |this, repo| {
+        self.rewrite(&revsets, mode == Mode::DryRun, |this, repo| {
+            if let Mode::WriteAt(previewed) = mode {
+                this.check_at_operation(
+                    previewed,
+                    "checking the preview's operation",
+                    JjError::ChangedSincePreview,
+                )?;
+            }
             let commit = current(repo, &held)?;
             let value = this.held_conflict(&named, &held, &commit, &repo_path, path)?;
             let new_value = parse_back(repo, &repo_path, &value, content, marker_length)?;
@@ -517,6 +571,7 @@ impl JjRepository {
         // One store for the whole rewrite: the checkout compares trees by their store.
         self.repo = crate::head_repo(&workspace)?;
         let repo = std::sync::Arc::clone(&self.repo);
+        let operation = repo.op_id().hex();
         let old_wc = self.working_copy_commit()?;
         let mut tx = repo.start_transaction();
         tx.set_workspace_name(&self.workspace);
@@ -587,17 +642,17 @@ impl JjRepository {
             None => (true, None),
         };
         let target = self.change_info(&target)?;
-        let rewritten = before
-            .into_iter()
-            .map(|(commit, before)| {
-                let after = successor(&after, &commit)?
-                    .map(|now| conflicted_paths(&now))
-                    .transpose()?
-                    .unwrap_or_default();
-                Ok(CommitEffect { change: self.change_info(&commit)?, before, after })
-            })
-            .collect::<Result<Vec<_>, VcsError>>()?;
-        let report = |stale| Rewrite { target, resolved, sides, rewritten, written, latest, stale };
+        let rewritten = self.effects(before, &after)?;
+        let report = |stale| Rewrite {
+            target,
+            resolved,
+            sides,
+            rewritten,
+            written,
+            latest,
+            stale,
+            operation,
+        };
         if !written {
             return Ok(report(false));
         }
@@ -614,6 +669,27 @@ impl JjRepository {
         });
         self.repo = after;
         Ok(report(stale))
+    }
+}
+
+impl JjRepository {
+    /// Each commit of `before`, with its conflicted paths then, beside its successor's in
+    /// `after`; none for a commit the rewrite abandoned.
+    fn effects(
+        &self,
+        before: Vec<(Commit, Vec<Utf8PathBuf>)>,
+        after: &ReadonlyRepo,
+    ) -> Result<Vec<CommitEffect>, VcsError> {
+        before
+            .into_iter()
+            .map(|(commit, before)| {
+                let after = successor(after, &commit)?
+                    .map(|now| conflicted_paths(&now))
+                    .transpose()?
+                    .unwrap_or_default();
+                Ok(CommitEffect { change: self.change_info(&commit)?, before, after })
+            })
+            .collect()
     }
 }
 

@@ -144,15 +144,20 @@ impl Saved {
 }
 
 impl SaveJob {
-    /// Preview this save's snapshot when its destination is a jj commit. A file save or
-    /// record retry has no preview. Run off the UI thread.
+    /// Preview this save's snapshot when its destination is a jj commit, and bind the save
+    /// to it: the write then goes in only while the repository is where the preview read
+    /// it. A file save or record retry has no preview. Run off the UI thread.
     #[must_use]
-    pub fn preview(&self) -> Option<Result<Rewrite, PreviewError>> {
-        let SaveWork::Write { pending, destination: Destination::Commit(commit) } = &self.work
+    pub fn preview(&mut self) -> Option<Result<Rewrite, PreviewError>> {
+        let SaveWork::Write { pending, destination: Destination::Commit(commit) } = &mut self.work
         else {
             return None;
         };
-        Some(preview_output(pending, commit))
+        let previewed = preview_output(pending, commit);
+        if let Ok(rewrite) = &previewed {
+            commit.bind_to(rewrite);
+        }
+        Some(previewed)
     }
 
     /// Write the journal, then write and record, or record again.

@@ -215,6 +215,7 @@ impl MergeWindow {
         self.save_task = Some(cx.spawn_in(window, async move |this, cx| {
             let (job, previewed) = cx
                 .background_spawn(async move {
+                    let mut job = job;
                     let previewed = job.preview();
                     (job, previewed)
                 })

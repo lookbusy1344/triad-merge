@@ -189,7 +189,11 @@ impl JjRepository {
         let mut found = None;
         let rewrite = self.rewrite(&revsets, !apply, |this, repo| {
             if let Some(op) = listed_at {
-                this.check_at_operation(op)?;
+                this.check_at_operation(
+                    op,
+                    "checking the listing's operation",
+                    JjError::RepositoryMoved,
+                )?;
             }
             let operation = this.repo.op_id().hex();
             let source = this.working_copy_in(repo)?;

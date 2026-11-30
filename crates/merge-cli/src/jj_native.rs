@@ -428,6 +428,7 @@ mod tests {
             written,
             latest: None,
             stale: false,
+            operation: String::new(),
         }
     }
 

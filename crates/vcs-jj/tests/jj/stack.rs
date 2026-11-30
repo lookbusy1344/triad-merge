@@ -740,3 +740,66 @@ fn a_write_that_checks_out_reports_a_fresh_working_copy() {
         .expect("the resolution is written");
     assert!(rewrite.written && !rewrite.stale, "{rewrite:?}");
 }
+
+/// The refusal of a write bound to a preview the repository has moved past, as its text.
+fn moved_refusal(result: Result<vcs_jj::Rewrite, VcsError>) -> String {
+    match result {
+        Err(VcsError::Backend { source, .. }) => match source.downcast_ref::<vcs_jj::JjError>() {
+            Some(error @ vcs_jj::JjError::ChangedSincePreview(_)) => error.to_string(),
+            _ => panic!("expected ChangedSincePreview, got {source}"),
+        },
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_write_bound_to_its_preview_is_refused_once_the_repository_moves() {
+    let Stack { fixture, merge, .. } = stack(Fixture::new());
+    let preview = open(&fixture)
+        .write_conflict(&id(&merge), a_txt(), MERGED, MARKER_LENGTH, true)
+        .expect("previewed");
+    // The child and the working copy on it.
+    assert_eq!(preview.rewritten.len(), 2, "{preview:?}");
+    // A third descendant lands after the preview the user confirmed.
+    fixture.commit_merged(&[&merge], "late", &[("c.txt", b"c\n")]);
+    let operations = fixture.operation_count();
+    let refusal = moved_refusal(open(&fixture).write_conflict_at(
+        &id(&merge),
+        &id(&merge),
+        a_txt(),
+        MERGED,
+        MARKER_LENGTH,
+        &preview.operation,
+    ));
+    let short = &preview.operation[..vcs_jj::SHORT_OPERATION];
+    assert_eq!(
+        refusal,
+        format!(
+            "the repository changed since the preview at operation {short}; nothing is written"
+        )
+    );
+    assert_eq!(fixture.operation_count(), operations);
+    assert_eq!(fixture.held_in(&fixture.latest(&merge), "a.txt"), Held::Conflict);
+}
+
+#[test]
+fn a_write_bound_to_its_preview_goes_in_while_the_repository_stays() {
+    let Stack { fixture, merge, child, .. } = stack(Fixture::new());
+    let preview = open(&fixture)
+        .write_conflict(&id(&merge), a_txt(), MERGED, MARKER_LENGTH, true)
+        .expect("previewed");
+    let rewrite = open(&fixture)
+        .write_conflict_at(
+            &id(&merge),
+            &id(&merge),
+            a_txt(),
+            MERGED,
+            MARKER_LENGTH,
+            &preview.operation,
+        )
+        .expect("written");
+    assert!(rewrite.written && rewrite.resolved, "{rewrite:?}");
+    assert_eq!(effects(&rewrite.rewritten), effects(&preview.rewritten));
+    assert!(short(&child.change_id, &effects(&rewrite.rewritten)[0].0));
+    assert_eq!(fixture.held_in(&fixture.latest(&merge), "a.txt"), Held::File(MERGED.to_vec()));
+}

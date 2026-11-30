@@ -1414,6 +1414,7 @@ mod tests {
                 rewritten: Vec::new(),
                 latest: None,
                 stale: false,
+                operation: String::new(),
             },
         };
         let note = |hunks| absorb_note(&absorbed(hunks));
@@ -1465,6 +1466,7 @@ mod tests {
                 ],
                 latest: None,
                 stale: false,
+                operation: String::new(),
             },
         };
         assert_eq!(absorb_note(&absorbed), "Absorbed 1 hunk into 1 commit.\nkkkk: none -> a.txt");
@@ -1485,6 +1487,7 @@ mod tests {
                 rewritten: Vec::new(),
                 latest: None,
                 stale: true,
+                operation: String::new(),
             },
         };
         assert_eq!(
@@ -1885,6 +1888,7 @@ mod tests {
             written: false,
             latest: None,
             stale: false,
+            operation: String::new(),
         }
     }
 
