@@ -65,7 +65,7 @@ Exit codes are spec §6.2's and live in `merge_session::ExitCode`: 0 resolved, 1
 
 ### 1.2 Shared content resources
 
-`merge-content` holds `ByteLimit`, the most bytes triad reads from one file, pipe or blob, and `LimitError`. `merge-config` parses `max-file-size-mib` into a `ByteLimit`; the front ends put it on `Discovery`, which the backends read, and pass it to plain-file reads. `read_file` checks the opened file's length, then reads through a bound one byte past the limit; `read` does the same for a pipe or a filter's output. Front ends keep the source error and show it through their normal error flow. The rename search in `merge-core` takes a byte budget as a number; `dir_diff` sets it to twice the limit.
+`merge-content` holds `ByteLimit`, the most bytes triad reads from one file, pipe or blob, and `LimitError`. `merge-config` parses `max-file-size-mib` into a `ByteLimit`; the front ends put it on `Discovery`, which the backends read, and pass it to plain-file reads. `read_file` checks the opened file's length, then reads through a bound one byte past the limit; `read` does the same for a pipe or a filter's output. Front ends keep the source error and show it through their normal error flow. The rename search in `merge-core` takes the size of its source cache as a number; `dir_diff` sets it to the limit.
 
 ## 2. `merge-core`
 

@@ -155,7 +155,7 @@ An input is a regular file or a pipe, so shell process substitution works. A nam
 
 triad reads at most `max-file-size-mib` (§6.4, default 256 MiB) from each file, pipe or repository blob. A regular file past the limit fails on its length before the read. A read stops one byte past the limit, so a file that grows or a stream that never ends fails too. Decoding grows a text at most x3: a byte read as Windows-1252 becomes up to three UTF-8 bytes. A file past the limit is an error: exit code 3, and the message names the limit and the setting.
 
-A rename or copy similarity search holds at most twice the limit at once: the added file, the source it compares and the sources kept for later comparisons. A comparison of two files at the limit fits. A search that would hold more counts exact matches only, as past the pair limit (§6.1), and logs a warning. Identity matches read no content.
+A rename or copy similarity search keeps at most the limit in sources for later comparisons; a source past that reads again when a later comparison needs it. With the added file and the source it compares, a search holds at most three times the limit. The bound changes how often a file is read, never the pairs found (§6.1). Identity matches read no content.
 
 Each input is checked in this order:
 
@@ -387,7 +387,7 @@ Two directories (`triad-merge diff LEFT_DIR RIGHT_DIR`):
   - Similarity is the share of the deleted file's bytes that a histogram line diff keeps, each line with its terminator, over the larger file's length. A pair needs at least half.
   - The deleted file with the highest score wins; on a tie, one with the added file's name, else the first in order. The same holds among deleted files of the same bytes.
   - A deleted file renames once. An empty added file never pairs. A binary file pairs only with one of the same bytes.
-  - When more than 1000 × 1000 pairs are left after the exact matches, only exact matches count. So too when the similarity search would hold more than twice `max-file-size-mib` at once (§4.1); jj has no such bound.
+  - When more than 1000 × 1000 pairs are left after the exact matches, only exact matches count.
   - A rename takes the kind of content of the greater of its two sides.
   - Copies search after renames, by the same rules, with the modified files' right sides in place of the deleted files. A modified file can be the source of any number of copies, so the limit counts every modified file. An unchanged or deleted file is no source. A file whose executable bit alone changed is no source either, though jj counts it as modified: the listing compares bytes alone.
   - A copy takes the kind of content of the greater of its own and its source's.

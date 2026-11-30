@@ -209,7 +209,7 @@ pub(crate) fn with_rewrites<E>(
     limit: ByteLimit,
     mut load: impl FnMut(&ChangedFile) -> Result<Vec<u8>, E>,
 ) -> Result<Vec<ChangedFile>, E> {
-    let budget = rename_budget(limit);
+    let cache = rename_cache(limit);
     let locations: Vec<String> = listed.iter().map(|(file, _)| file.display_path()).collect();
     // Each kind's candidates, and the index in `listed` of each.
     let (mut deleted, mut modified, mut added) =
@@ -229,18 +229,17 @@ pub(crate) fn with_rewrites<E>(
     }
     let mut load_at = |ix: usize| load(&listed[ix].0);
     let found_renames =
-        rename::renames(&deleted.candidates, &added.candidates, budget, |group, ix| {
+        rename::renames(&deleted.candidates, &added.candidates, cache, |group, ix| {
             load_at(match group {
                 rename::Group::Deleted => deleted.at[ix],
                 rename::Group::Modified => modified.at[ix],
                 rename::Group::Added => added.at[ix],
             })
         })?;
-    note_budget("rename", &found_renames, budget);
     let mut source: Vec<Option<(usize, Rewrite)>> = vec![None; listed.len()];
     let mut gone = vec![false; listed.len()];
     let mut renamed = vec![false; added.at.len()];
-    for found in found_renames.pairs {
+    for found in found_renames {
         let (from, to) = (deleted.at[found.deleted], added.at[found.added]);
         source[to] = Some((from, Rewrite::Rename));
         gone[from] = true;
@@ -253,15 +252,14 @@ pub(crate) fn with_rewrites<E>(
         }
     }
     let found_copies =
-        rename::copies(&modified.candidates, &open.candidates, budget, |group, ix| {
+        rename::copies(&modified.candidates, &open.candidates, cache, |group, ix| {
             load_at(match group {
                 rename::Group::Deleted => deleted.at[ix],
                 rename::Group::Modified => modified.at[ix],
                 rename::Group::Added => open.at[ix],
             })
         })?;
-    note_budget("copy", &found_copies, budget);
-    for found in found_copies.pairs {
+    for found in found_copies {
         source[open.at[found.added]] = Some((modified.at[found.modified], Rewrite::Copy));
     }
     let from: Vec<Option<(PathBuf, Content, Rewrite)>> = source
@@ -289,25 +287,11 @@ pub(crate) fn with_rewrites<E>(
         .collect())
 }
 
-/// Files at the read limit a rename search's similarity pass holds at once: an added file
-/// and the source it compares, so a comparison of two files at the limit fits.
-const RENAME_BUDGET_FILES: u64 = 2;
-
-/// The bytes a similarity pass may hold under the read limit `limit`.
-fn rename_budget(limit: ByteLimit) -> usize {
-    usize::try_from(limit.bytes().saturating_mul(RENAME_BUDGET_FILES)).unwrap_or(usize::MAX)
-}
-
-/// Log a `search` that passed its byte budget: its listing keeps the exact matches alone, so
-/// it can name fewer renames or copies than jj does.
-fn note_budget<T>(search: &str, found: &rename::Found<T>, budget: usize) {
-    if found.past_budget {
-        tracing::warn!(
-            search,
-            budget,
-            "the similarity pass passed its byte budget; only exact matches are listed"
-        );
-    }
+/// The source bytes a similarity pass keeps for later comparisons under the read limit
+/// `limit`: one file at the limit. With the added file and the source it compares, a pass
+/// holds at most three times the limit.
+fn rename_cache(limit: ByteLimit) -> usize {
+    usize::try_from(limit.bytes()).unwrap_or(usize::MAX)
 }
 
 /// How an added file came from another listed file.
