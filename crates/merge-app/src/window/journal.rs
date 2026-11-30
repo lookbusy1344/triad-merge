@@ -30,7 +30,7 @@ impl MergeWindow {
         settings.journal_dir.clone().map(|dir| {
             let name =
                 settings.journal_name.clone().or_else(|| settings.output().map(Path::to_path_buf));
-            let recovery = Recovery::new(dir, name);
+            let recovery = Recovery::new(dir, name).with_limit(settings.limit.for_own_files());
             Self::hash_inputs(doc, recovery.locator(), window, cx);
             recovery
         })

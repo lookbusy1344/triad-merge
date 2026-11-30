@@ -13,6 +13,7 @@ use vcs::RepoKind;
 use merge_config::named::Named;
 use merge_config::settings::{Algorithm, Settings, Whitespace};
 use merge_config::settings::{Choice, HunkLevelArg, SameChangeArg};
+use merge_content::ByteLimit;
 use merge_session::invocation::{
     Absorb, Diff, DiffFlags, DiffSince, Evolog as EvologForm, History, Merge, MergeFiles, Resolve,
     SemanticsFlags, Stack, Window,
@@ -141,7 +142,28 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    Cli::try_parse_from(args)?.invocation(settings).map_err(ParseError::Usage)
+    // A copy of a few hundred bytes, for callers that keep their settings.
+    parse_over(args, settings.clone()).map(|(invocation, _)| invocation)
+}
+
+/// [`parse_with`], and `settings` with the read limit flag applied, which every form takes.
+///
+/// # Errors
+///
+/// As [`parse_with`].
+pub(crate) fn parse_over<I, T>(
+    args: I,
+    settings: Settings,
+) -> Result<(Invocation, Settings), ParseError>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    let cli = Cli::try_parse_from(args)?;
+    let settings =
+        Settings { max_file_size: cli.max_file_size.unwrap_or(settings.max_file_size), ..settings };
+    let invocation = cli.invocation(&settings).map_err(ParseError::Usage)?;
+    Ok((invocation, settings))
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -168,6 +190,15 @@ fn hunk_move(value: &str) -> Result<(usize, String), String> {
     }
     let hunk = hunk.parse::<usize>().map_err(|error| error.to_string())?;
     Ok((hunk, rev.to_owned()))
+}
+
+/// `--max-file-size-mib`: a whole number of MiB from 1.
+fn file_size_mib(value: &str) -> Result<ByteLimit, String> {
+    value
+        .parse()
+        .ok()
+        .and_then(ByteLimit::from_mib)
+        .ok_or_else(|| "expected a whole number of MiB from 1".to_owned())
 }
 
 fn marker_length(value: &str) -> Result<usize, String> {
@@ -237,6 +268,14 @@ struct Cli {
     label_right: Option<String>,
     #[arg(long, value_name = "B")]
     label_base: Option<String>,
+    /// The most MiB read from one file, pipe or repository blob.
+    #[arg(
+        long = "max-file-size-mib",
+        global = true,
+        value_name = "MIB",
+        value_parser = file_size_mib
+    )]
+    max_file_size: Option<ByteLimit>,
 }
 
 #[derive(Debug, Subcommand)]

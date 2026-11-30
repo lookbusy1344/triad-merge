@@ -60,6 +60,16 @@ fn merge_in(
     config: Option<&str>,
     write_left: impl FnOnce(&Path),
 ) -> (Output, PathBuf, PathBuf) {
+    merge_with(dir, config, &[], write_left)
+}
+
+/// [`merge_in`] with `args` before the files.
+fn merge_with(
+    dir: &Path,
+    config: Option<&str>,
+    args: &[&str],
+    write_left: impl FnOnce(&Path),
+) -> (Output, PathBuf, PathBuf) {
     let [base, left, right, output] = ["base", "left", "right", "output"].map(|f| dir.join(f));
     fs::write(&base, b"a\n").expect("base");
     write_left(&left);
@@ -72,6 +82,7 @@ fn merge_in(
         command.env("TRIAD_CONFIG", path);
     }
     let result = command
+        .args(args)
         .args([Path::new("--headless"), &base, &left, &right, &output])
         .output()
         .expect("headless run");
@@ -117,6 +128,45 @@ fn max_file_size_mib_sets_the_largest_input() {
         )
     );
     assert_eq!(fs::read(output).expect("output remains readable"), b"keep\r\n");
+}
+
+#[test]
+fn the_flag_sets_the_largest_input_over_the_config() {
+    let dir = tempfile::tempdir().expect("test files");
+    // 2^19 lines of `a\n` fill 1 MiB; one byte more passes a 1 MiB limit.
+    let past_one_mib = format!("{}b", "a\n".repeat(1 << 19));
+    let write = |left: &Path| fs::write(left, &past_one_mib).unwrap();
+    let config = Some("max-file-size-mib = 1\n");
+    let (over, _, output) = merge_with(dir.path(), config, &["--max-file-size-mib=2"], write);
+    assert_eq!(over.status.code(), Some(0), "{over:?}");
+    assert_eq!(fs::read(&output).expect("output"), past_one_mib.as_bytes());
+    let (past, left, output) = merge_with(dir.path(), None, &["--max-file-size-mib=1"], write);
+    assert_eq!(past.status.code(), Some(ERROR_EXIT));
+    assert_eq!(
+        String::from_utf8(past.stderr).expect("UTF-8 error"),
+        format!(
+            "triad-merge: cannot read {}: the file holds 1048577 bytes or more, past the 1 MiB limit (max-file-size-mib)\n",
+            left.display(),
+        )
+    );
+    assert_eq!(fs::read(output).expect("output remains readable"), b"keep\r\n");
+}
+
+#[test]
+fn a_commands_file_reads_under_the_default_below_it() {
+    let dir = tempfile::tempdir().expect("test files");
+    // 2 MiB of blank lines, which apply as no command, then a pick of the right side, `a`,
+    // where the automatic merge takes left's `l`.
+    let blank = " ".repeat(1023) + "\n";
+    let commands = dir.path().join("commands.jsonl");
+    let take = r#"{"Pick":{"region":0,"sources":[{"Side":1}]}}"#;
+    fs::write(&commands, blank.repeat(2048) + take + "\n").expect("commands");
+    let flags = ["--max-file-size-mib=1", "--commands", commands.to_str().expect("UTF-8 path")];
+    let (run, _, output) = merge_with(dir.path(), None, &flags, |left| {
+        fs::write(left, b"l\n").unwrap();
+    });
+    assert_eq!(run.status.code(), Some(0), "{run:?}");
+    assert_eq!(fs::read(output).expect("output"), b"a\n");
 }
 
 fn fixtures() -> PathBuf {

@@ -58,6 +58,14 @@ impl ByteLimit {
         self.0 / MIB
     }
 
+    /// The limit on a file in triad's own formats, the recovery journal or a commands file:
+    /// this limit, never less than [`Self::DEFAULT`]. Such a file grows with the edits made
+    /// to inputs under this limit, and can pass it.
+    #[must_use]
+    pub const fn for_own_files(self) -> Self {
+        if self.0 < Self::DEFAULT.0 { Self::DEFAULT } else { self }
+    }
+
     /// The bytes a bounded reader takes: one past the limit, so a longer source shows.
     #[must_use]
     pub const fn probe(self) -> u64 {
@@ -127,6 +135,14 @@ mod tests {
 
     fn limit_error(error: &io::Error) -> Option<&LimitError> {
         error.get_ref()?.downcast_ref()
+    }
+
+    #[test]
+    fn triads_own_files_read_under_the_limit_or_the_default_whichever_is_larger() {
+        let mib = |n| ByteLimit::from_mib(n).unwrap();
+        assert_eq!(mib(1).for_own_files(), ByteLimit::DEFAULT);
+        assert_eq!(mib(256).for_own_files(), ByteLimit::DEFAULT);
+        assert_eq!(mib(257).for_own_files(), mib(257));
     }
 
     #[test]

@@ -429,7 +429,7 @@ Everything triad prints, reports and errors alike, writes each unusual character
 
 ## 7. Settings
 
-The config file is `~/.config/triad/config.triad` (`$XDG_CONFIG_HOME` if set, or `TRIAD_CONFIG`), one `key = value` per line. Settings… (⌘,) opens it. Five keys are also flags that override the file for one run: `--diff-algorithm`, `--ignore-whitespace`, `--merge-semantics`, `--same-change` and `--hunk-level`. The diff window takes the first two.
+The config file is `~/.config/triad/config.triad` (`$XDG_CONFIG_HOME` if set, or `TRIAD_CONFIG`), one `key = value` per line. Settings… (⌘,) opens it. Six keys are also flags that override the file for one run: `--diff-algorithm`, `--ignore-whitespace`, `--merge-semantics`, `--same-change`, `--hunk-level` and `--max-file-size-mib`. The diff window takes the first two; every command takes the last.
 
 ```sh
 triad-merge show-config --default --docs   # every key, its default and what it does
@@ -442,6 +442,12 @@ triad reads at most 256 MiB from one file, pipe or file in a repository. A large
 
 ```
 max-file-size-mib = 1024
+```
+
+or for one run:
+
+```sh
+triad-merge diff --max-file-size-mib=1024 left.log right.log
 ```
 
 Inputs can be pipes, so shell process substitution works:

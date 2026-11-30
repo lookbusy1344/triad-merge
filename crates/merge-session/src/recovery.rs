@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use crate::io::write_private;
+use merge_content::ByteLimit;
 use merge_core::document::{Command, Start};
 use merge_core::journal::{InputHashes, JOURNAL_EXTENSION, Journal, input_hashes};
 use merge_core::merge3::Inputs;
@@ -49,9 +50,9 @@ fn prune_entry(path: &Path, now: SystemTime) -> io::Result<()> {
     Ok(())
 }
 
-/// The journal at `path`, if it has this format and holds commands.
-fn read_saved(path: &Path) -> Option<Journal> {
-    let journal = match merge_content::ByteLimit::DEFAULT.read_file(path) {
+/// The journal at `path`, read under `limit`, if it has this format and holds commands.
+fn read_saved(path: &Path, limit: ByteLimit) -> Option<Journal> {
+    let journal = match limit.read_file(path) {
         Ok(bytes) => Journal::parse(&bytes),
         Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
         Err(error) => {
@@ -77,6 +78,7 @@ fn read_saved(path: &Path) -> Option<Journal> {
 pub struct Locator {
     dir: PathBuf,
     name: Option<PathBuf>,
+    limit: ByteLimit,
 }
 
 /// The inputs' hashes, and the journal a crashed session left for them.
@@ -93,7 +95,7 @@ impl Locator {
     pub fn find(&self, inputs: &Inputs, start: &Start) -> FoundJournal {
         let hashes = input_hashes(inputs);
         let path = self.path(&hashes, start);
-        FoundJournal { hashes, saved: read_saved(&path) }
+        FoundJournal { hashes, saved: read_saved(&path, self.limit) }
     }
 
     /// The directory the journals live in.
@@ -241,6 +243,8 @@ pub struct Recovery {
     dir: PathBuf,
     /// The path that names the journal: the output, or what stands in for it (spec §6.2).
     name: Option<PathBuf>,
+    /// The most bytes a read of a saved journal takes.
+    limit: ByteLimit,
     log: Log,
     on_disk: OnDisk,
     gate: Gate,
@@ -259,16 +263,24 @@ enum Log {
 }
 
 impl Recovery {
-    /// A journal in `dir`, named for `name`, whose inputs are still hashing.
+    /// A journal in `dir`, named for `name`, whose inputs are still hashing. A saved journal
+    /// reads under [`ByteLimit::DEFAULT`].
     #[must_use]
     pub fn new(dir: PathBuf, name: Option<PathBuf>) -> Self {
         Self {
             dir,
             name,
+            limit: ByteLimit::DEFAULT,
             log: Log::Hashing { commands: Vec::new() },
             on_disk: OnDisk::Unknown,
             gate: Gate::new(),
         }
+    }
+
+    /// The journal, reading a saved journal under `limit`.
+    #[must_use]
+    pub fn with_limit(self, limit: ByteLimit) -> Self {
+        Self { limit, ..self }
     }
 
     /// The journal's file, once the inputs are hashed.
@@ -417,14 +429,14 @@ impl Recovery {
     /// Where this session's journal goes once the inputs hash, for a thread of its own.
     #[must_use]
     pub fn locator(&self) -> Locator {
-        Locator { dir: self.dir.clone(), name: self.name.clone() }
+        Locator { dir: self.dir.clone(), name: self.name.clone(), limit: self.limit }
     }
 
     /// The journal a crashed session left for these inputs, if it has this format and holds
     /// commands.
     #[must_use]
     pub fn saved(&self) -> Option<Journal> {
-        read_saved(self.path()?)
+        read_saved(self.path()?, self.limit)
     }
 
     /// Offer `saved`, the journal a crashed session left, for a restore. Writes wait for the
@@ -458,6 +470,7 @@ impl Recovery {
 mod tests {
     use super::*;
     use merge_core::document::{Labels, MergeDocument, MergeOptions};
+    use merge_core::edit::{EditBatch, TextPatch};
     use merge_core::index::RegionIx;
     use merge_core::journal::{JOURNAL_VERSION, input_hashes};
     use merge_core::merge3::Inputs;
@@ -920,6 +933,25 @@ mod tests {
         std::fs::write(&path, bytes).expect("written");
         let saved = ready(dir.path(), 0).saved().expect("a journal");
         assert_eq!(saved.commands(), [clear(RegionIx::new(0)), clear(RegionIx::new(1))]);
+    }
+
+    #[test]
+    fn saved_reads_the_journal_under_the_recoverys_limit() {
+        const MIB: usize = 1024 * 1024;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut crashed = ready(dir.path(), 0);
+        let paste =
+            Command::Edit(EditBatch(vec![TextPatch { range: 0..0, text: "x".repeat(MIB) }]));
+        crashed.record(paste.clone());
+        assert!(write_next(&mut crashed));
+        let reader = |mib| {
+            let mut recovery = Recovery::new(dir.path().to_owned(), None)
+                .with_limit(ByteLimit::from_mib(mib).expect("a limit"));
+            recovery.hashed(hashes(), start());
+            recovery.saved()
+        };
+        assert!(reader(1).is_none(), "the journal holds more than 1 MiB");
+        assert_eq!(reader(2).expect("a journal").commands(), [paste]);
     }
 
     #[test]

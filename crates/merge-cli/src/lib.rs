@@ -28,7 +28,7 @@ use merge_session::{
 
 pub use merge_session::{ExitCode, WindowForm};
 
-use crate::args::{Batch, Invocation, JjBatch, ParseError, parse_with};
+use crate::args::{Batch, Invocation, JjBatch, ParseError, parse_over};
 
 /// What the binary does next.
 #[derive(Debug)]
@@ -125,8 +125,8 @@ where
 {
     let (settings, settings_errors) = settings
         .map_or_else(|| (Settings::default(), Vec::new()), |path| read_settings(path, stderr));
-    let invocation = match parse_with(args, &settings) {
-        Ok(invocation) => invocation,
+    let (invocation, settings) = match parse_over(args, settings) {
+        Ok(parsed) => parsed,
         Err(ParseError::Clap(e)) if !e.use_stderr() => {
             return Outcome::Exit(or_report(
                 show(stdout, &e.render().to_string(), ExitCode::Resolved),
@@ -407,7 +407,15 @@ fn batch_form(
                 );
             }
             let streams = (stdout, stderr);
-            resolve_headless(&resolve, settings.line_ending, cwd, &targets, &mut repo, streams)
+            resolve_headless(
+                &resolve,
+                settings.line_ending,
+                limit,
+                cwd,
+                &targets,
+                &mut repo,
+                streams,
+            )
         }
         Batch::Inspect { files, options, semantics, json } => {
             let chosen = choose_semantics(
@@ -575,7 +583,7 @@ fn resolve_in_commit(
         show(stdout, &reuse_line(taken, resolve.dry_run), ExitCode::Resolved)?;
     }
     if let Some(commands) = &resolve.commands {
-        replay::apply_file(&mut opened.doc, commands)?;
+        replay::apply_file(&mut opened.doc, commands, discovery.limit().for_own_files())?;
     }
     let output = encoded(&opened.doc, ending, opened.path.as_std_path())?;
     let commit = match &opened.destination {
@@ -591,7 +599,8 @@ fn resolve_in_commit(
 
 /// Write each target's automatic merge, with `resolve`'s commands applied, to its
 /// working-tree file: 0 when every one resolved, else 1. Without a path, a target `resolve`
-/// refuses is skipped, its reason on `stderr`, and counts as unresolved.
+/// refuses is skipped, its reason on `stderr`, and counts as unresolved. The commands file
+/// reads under `limit`.
 ///
 /// # Errors
 ///
@@ -600,6 +609,7 @@ fn resolve_in_commit(
 fn resolve_headless(
     resolve: &Resolve,
     ending: OutputEnding,
+    limit: ByteLimit,
     cwd: &Path,
     targets: &[PathBuf],
     repo: &mut RunRepository,
@@ -622,7 +632,7 @@ fn resolve_headless(
             show(stdout, &reuse_line(taken, resolve.dry_run), ExitCode::Resolved)?;
         }
         if let Some(path) = &resolve.commands {
-            replay::apply_file(&mut opened.doc, path)?;
+            replay::apply_file(&mut opened.doc, path, limit.for_own_files())?;
         }
         let output = encoded(&opened.doc, ending, opened.destination.name())?;
         let written = if resolve.dry_run {
@@ -758,7 +768,7 @@ pub fn headless(
     let mut document =
         load(&merge.files, merge.options.clone(), merge.labels.clone(), merge.language(), limit)?;
     if let Some(path) = commands {
-        replay::apply_file(&mut document, path)?;
+        replay::apply_file(&mut document, path, limit.for_own_files())?;
     }
     let output = encoded(&document, ending, &merge.output)?;
     Ok(output.write(&merge.output).map_err(SessionError::from)?)
@@ -1189,12 +1199,18 @@ mod tests {
         assert_eq!(form.settings_errors, Vec::<String>::new());
     }
 
-    /// The five merge options of spec §6.4: the only settings the command line takes.
-    const MERGE_OPTIONS: [&str; 5] =
-        ["merge-semantics", "same-change", "hunk-level", "diff-algorithm", "ignore-whitespace"];
+    /// The settings the command line takes (spec §6.4): five merge options and the read limit.
+    const FLAGS: [&str; 6] = [
+        "merge-semantics",
+        "same-change",
+        "hunk-level",
+        "diff-algorithm",
+        "ignore-whitespace",
+        "max-file-size-mib",
+    ];
 
     #[test]
-    fn only_the_merge_options_are_flags() {
+    fn only_the_merge_options_and_the_read_limit_are_flags() {
         let changed = Settings {
             semantics: merge_config::settings::Choice::Git,
             same_change: Some(merge_core::merge3::SameChange::Keep),
@@ -1205,8 +1221,8 @@ mod tests {
             let (key, value) = line.split_once(" =").expect("a key = value line");
             let flag = format!("--{key}={}", value.trim_start());
             let parsed =
-                parse_with(os(&[PROGRAM, &flag, "b", "l", "r", "o"]), &Settings::default());
-            if MERGE_OPTIONS.contains(&key) {
+                args::parse_with(os(&[PROGRAM, &flag, "b", "l", "r", "o"]), &Settings::default());
+            if FLAGS.contains(&key) {
                 assert!(
                     matches!(parsed, Ok(Invocation::Window(Window::Merge(_)))),
                     "{flag}: {parsed:?}"
@@ -1217,6 +1233,34 @@ mod tests {
                 };
                 assert_eq!(error.kind(), clap::error::ErrorKind::UnknownArgument, "{flag}");
             }
+        }
+    }
+
+    #[test]
+    fn the_read_limit_flag_sets_the_windows_limit_in_every_form() {
+        let three_mib = ByteLimit::from_mib(3).expect("a limit");
+        for args in [
+            &["--max-file-size-mib=3", "b", "l", "r", "o"][..],
+            &["diff", "--max-file-size-mib", "3", "l", "r"],
+        ] {
+            let (outcome, _, err) = run_args(args);
+            let Outcome::Window(form) = outcome else {
+                panic!("{args:?}: {outcome:?} {err}");
+            };
+            assert_eq!(form.settings.max_file_size, three_mib, "{args:?}");
+        }
+    }
+
+    #[test]
+    fn a_read_limit_flag_under_1_mib_exits_3() {
+        for value in ["0", "-1", "1.5", "x"] {
+            let flag = format!("--max-file-size-mib={value}");
+            let (outcome, out, err) = run_args(&[&flag, "b", "l", "r", "o"]);
+            assert_eq!((outcome.exit_code(), out.as_str()), (Some(ExitCode::Error), ""), "{value}");
+            assert!(
+                err.contains(&format!("invalid value '{value}' for '--max-file-size-mib <MIB>'")),
+                "{err}"
+            );
         }
     }
 

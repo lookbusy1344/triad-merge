@@ -25,14 +25,18 @@ pub enum ReplayError {
     },
 }
 
-/// Apply the commands in the file at `path` to `document`, in order.
+/// Apply the commands in the file at `path`, read under `limit`, to `document`, in order.
 ///
 /// # Errors
 ///
 /// [`SessionError::Read`] when the file cannot be read, [`SessionError::Commands`] for the first line
 /// that does not parse or apply. The commands before it stay applied.
-pub fn apply_file(document: &mut MergeDocument, path: &Path) -> Result<(), SessionError> {
-    let bytes = merge_content::ByteLimit::DEFAULT
+pub fn apply_file(
+    document: &mut MergeDocument,
+    path: &Path,
+    limit: merge_content::ByteLimit,
+) -> Result<(), SessionError> {
+    let bytes = limit
         .read_file(path)
         .map_err(|source| SessionError::Read { path: path.to_owned(), source })?;
     apply(document, &bytes)

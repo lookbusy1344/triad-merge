@@ -54,7 +54,7 @@ Rejected (owner, 2026-10-27):
 
 #### A4.2 Text loading (`merge_core::text`)
 
-`merge_content::ByteLimit` bounds every read of content: an input file, a pipe, a git blob, a jj store file, a filter's output. The setting `max-file-size-mib` sets it, default 256 MiB; `Discovery` carries it to the backends, and plain-file reads take it as an argument. triad's own files, the recovery journal, replay commands and the config `install` writes, read under the default. The default is x4 the spec §9 1M-line fixture: `testing::generate` with seed `0x5EED` gives 61,777,780 / 61,488,188 / 61,650,811 bytes for base / left / right. A merge's peak RSS is about x4.7 its input bytes (869 MB for that fixture's 185 MB), so three inputs at the default stay within 4 GB.
+`merge_content::ByteLimit` bounds every read of content: an input file, a pipe, a git blob, a jj store file, a filter's output. The setting `max-file-size-mib` sets it, default 256 MiB; `Discovery` carries it to the backends, and plain-file reads take it as an argument. The recovery journal and a commands file read under `ByteLimit::for_own_files`, the larger of the setting and the default: edits to inputs under a raised limit can grow them past the default. The config `install` writes reads under the default. The default is x4 the spec §9 1M-line fixture: `testing::generate` with seed `0x5EED` gives 61,777,780 / 61,488,188 / 61,650,811 bytes for base / left / right. A merge's peak RSS is about x4.7 its input bytes (869 MB for that fixture's 185 MB), so three inputs at the default stay within 4 GB.
 
 One limit covers encoded bytes alone. Decoding grows a text at most x3, a Windows-1252 byte to a three-byte UTF-8 character, so the decoded text is bounded too and needs no limit of its own.
 
@@ -726,7 +726,7 @@ Each bad line is reported as `PATH:LINE: message`, and its key keeps the value b
 #### E3.5 Commands
 
 - Settings… opens the file with `open -t` on macOS, `xdg-open` on Linux, Notepad on Windows; Launch Services has no handler for `.triad`, so `open_with_system` cannot. A missing file is first written with every key commented out at its default. If no editor opens, stderr names the file and the file manager reveals it.
-- The command line takes only the five merge options; every other setting is in the file only, so `--help` stays short and a caller cannot change how the window looks. Tests set `TRIAD_CONFIG`.
+- The command line takes only the five merge options and `--max-file-size-mib`, a global flag for a one-off large file; every other setting is in the file only, so `--help` stays short and a caller cannot change how the window looks. `args::parse_over` applies the flag to the settings, so the windows and `Discovery` read one limit. Tests set `TRIAD_CONFIG`.
 - One table in `merge_config::settings` holds each key's description and drives `show-config --docs`, the file Settings… writes, and spec §6.4's table.
 
 #### E3.6 Languages

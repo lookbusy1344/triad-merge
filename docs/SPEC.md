@@ -153,7 +153,7 @@ A Cargo workspace. Each crate depends only on the crates above it in this list.
 
 An input is a regular file or a pipe, so shell process substitution works. A named pipe waits for its writer.
 
-triad reads at most `max-file-size-mib` (§6.4, default 256 MiB) from each file, pipe or repository blob. A regular file past the limit fails on its length before the read. A read stops one byte past the limit, so a file that grows or a stream that never ends fails too. Decoding grows a text at most x3: a byte read as Windows-1252 becomes up to three UTF-8 bytes. A file past the limit is an error: exit code 3, and the message names the limit and the setting.
+triad reads at most `max-file-size-mib` (§6.4, default 256 MiB) from each file, pipe or repository blob. A regular file past the limit fails on its length before the read. A read stops one byte past the limit, so a file that grows or a stream that never ends fails too. Decoding grows a text at most x3: a byte read as Windows-1252 becomes up to three UTF-8 bytes. A file past the limit is an error: exit code 3, and the message names the limit and the setting. The recovery journal and a `--commands` file read under the larger of the limit and 256 MiB: they grow with the edits made to inputs under the limit.
 
 A rename or copy similarity search keeps at most the limit in sources for later comparisons; a source past that reads again when a later comparison needs it. With the added file and the source it compares, a search holds at most three times the limit. The bound changes how often a file is read, never the pairs found (§6.1). Identity matches read no content.
 
@@ -526,7 +526,7 @@ On macOS the toolbars of the merge and diff windows sit in the title bar, beside
 
 ### 6.4 Settings
 
-Merge semantics, same-change rule, hunk level, diff algorithm, whitespace mode, line-ending rules, conflict refinement, syntax boundaries, tab width, font and size, scroll sync, scrollbars, base pane default, origin column default, theme, line height, tone colours and band opacity, conflict style, the unresolved-save confirmation. Every setting is in the config file. Five of them, the merge options, are also command-line options that hold over the file for one run.
+Merge semantics, same-change rule, hunk level, diff algorithm, whitespace mode, line-ending rules, conflict refinement, syntax boundaries, tab width, font and size, scroll sync, scrollbars, base pane default, origin column default, theme, line height, tone colours and band opacity, conflict style, the unresolved-save confirmation. Every setting is in the config file. Six of them, the five merge options and `max-file-size-mib`, are also command-line options that hold over the file for one run. `--max-file-size-mib` applies to every command.
 
 The default text size is 10 pt, with lines 1.5 times the text size (`line-height`). The rows of the side panes are as tall as the editor lines.
 
