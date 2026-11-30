@@ -135,19 +135,25 @@ impl JjRepository {
         resolve_op_with_repo(&self.repo, op).block_on().map_err(unknown)
     }
 
-    /// Refuse when the repository's head is not the operation `op` names.
+    /// Refuse when the repository's head is not the operation `op` names, `doing` saying
+    /// what the check is for.
     ///
     /// # Errors
     ///
     /// [`VcsError::Backend`] holding [`JjError::UnknownOperation`] for an operation jj
-    /// cannot resolve and [`JjError::RepositoryMoved`] for one behind or beside the head.
-    pub(crate) fn check_at_operation(&self, op: &str) -> Result<(), VcsError> {
+    /// cannot resolve, and `moved` of `op`'s short ID for one behind or beside the head.
+    pub(crate) fn check_at_operation(
+        &self,
+        op: &str,
+        doing: &'static str,
+        moved: fn(String) -> JjError,
+    ) -> Result<(), VcsError> {
         let operation = self.operation(op)?;
         if operation.id() == self.repo.op_id() {
             return Ok(());
         }
         let short: String = operation.id().hex().chars().take(SHORT_OPERATION).collect();
-        Err(backend("checking the listing's operation")(JjError::RepositoryMoved(short)))
+        Err(backend(doing)(moved(short)))
     }
 }
 

@@ -45,6 +45,11 @@ prompt-changed-detail = Läs in den igen och förlora dina redigeringar, eller b
 prompt-reload = Läs in igen
 prompt-output-changed-detail = Ett annat program har ändrat den sedan sammanslagningen öppnades. Spara och avsluta ersätter de ändringarna med sammanslagningen.
 prompt-keep-mine = Behåll min
+prompt-working-copy-stale = Sparat, men arbetskopian är inaktuell
+prompt-working-copy-stale-detail = jj kunde inte uppdatera filerna på disken efter sparandet. Åtgärda orsaken, till exempel en skrivskyddad mapp, och uppdatera sedan arbetskopian.
+prompt-cannot-update-working-copy = Kan inte uppdatera arbetskopian
+prompt-update-working-copy = Uppdatera arbetskopian
+prompt-not-now = Inte nu
 prompt-changed-on-disk = { $name } har ändrats på disken.
 prompt-descendants-changed =
     { $count ->
@@ -177,7 +182,7 @@ absorb-empty = Inget att absorbera.
 absorb-apply = Verkställ
 absorb-keep = Arbetskopia
 absorb-note = { $hunks } absorberade i { $commits }.
-absorb-stale = Arbetskopian är inaktuell: kör jj workspace update-stale.
+working-copy-stale = Arbetskopian är inaktuell: kör jj workspace update-stale.
 absorb-skipped = { $path } hoppades över: { $reason }
 
 ## Open dialog
@@ -442,6 +447,9 @@ err-no-working-copy-at = arbetsytan har ingen arbetskopia vid operation { $op }
 err-no-hunk = inget stycke { $hunk }; det finns { $count }
 err-not-a-destination = { $rev } är ingen föränderlig förfader till arbetskopian i --into
 err-repository-moved = förrådet har ändrats sedan operation { $op }; lista styckena igen
+err-changed-since-preview = förrådet har ändrats sedan förhandsvisningen vid operation { $op }; inget skrevs. Spara igen för en ny förhandsvisning
+err-same-file = kan inte spara { $path }: båda sidorna är den här filen, med olika ändringar
+err-edited-while-stale = arbetskopian har ändringar gjorda medan den var inaktuell; kör jj workspace update-stale för att registrera dem
 err-conflict-changed = { $path } i { $change } har ändrats sedan triad läste den; inget skrivs
 err-sides-changed = { $path }: jj läste tillbaka en konflikt med { $after } sidor i stället för en med { $before }
 err-jj-config-load = kan inte läsa jj:s konfiguration { $path }: { $detail }

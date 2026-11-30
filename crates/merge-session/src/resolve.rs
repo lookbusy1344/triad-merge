@@ -12,7 +12,7 @@ use merge_core::merge3::{Inputs, Semantics, ShapeError};
 use merge_core::text::{DecodeError, Text};
 use merge_syntax::language::Language;
 use vcs::{CommitId, ConflictTerm, EntryKind, RepoKind, Repository, TermContent, VcsError};
-use vcs_jj::{JjRepository, Rewrite};
+use vcs_jj::{Freshness, JjRepository, Rewrite};
 
 use crate::backend;
 use crate::jj_native::EarlierSource;
@@ -147,6 +147,9 @@ pub struct InCommit {
     held: Arc<Mutex<CommitId>>,
     /// The shortest markers jj parses back as this conflict.
     marker_length: usize,
+    /// The operation the preview of this copy's save read, once the save is bound to it
+    /// ([`InCommit::bind_to`]); none before.
+    previewed: Option<String>,
 }
 
 impl Record {
@@ -229,27 +232,58 @@ impl InCommit {
         &self.path
     }
 
+    /// Update the stale working copy a save into the commit left, once the user fixed what
+    /// blocked its checkout ([`JjRepository::update_stale_working_copy`]).
+    ///
+    /// # Errors
+    ///
+    /// [`VcsError`] when the repository refuses the update or cannot be read or written.
+    pub fn update_working_copy(&self) -> Result<Freshness, VcsError> {
+        JjRepository::discover(&self.root)?
+            .with_config(self.discovery.jj_config())
+            .with_limit(self.discovery.limit())
+            .update_stale_working_copy()
+    }
+
+    /// Bind this copy's writes to `preview`, a dry run's report: a write goes in only while
+    /// the repository stays at the operation the preview read, so it changes the commits the
+    /// preview named (spec §7.5.1).
+    pub fn bind_to(&mut self, preview: &Rewrite) {
+        self.previewed = Some(preview.operation.clone());
+    }
+
     /// Write `content`, the encoded result, into the commit; on a `dry_run`, only report
     /// what the write would do: the stack window's preview (spec §7.5.1).
     ///
     /// # Errors
     ///
     /// [`VcsError`] when the repository refuses the write
-    /// ([`JjRepository::write_conflict_since`]).
+    /// ([`JjRepository::write_conflict_since`]), or has moved past the preview the copy is
+    /// bound to ([`JjRepository::write_conflict_at`]).
     pub fn write(&self, content: &[u8], dry_run: bool) -> Result<Rewrite, VcsError> {
         let mut repo = JjRepository::discover(&self.root)?
             .with_config(self.discovery.jj_config())
             .with_limit(self.discovery.limit());
         // A poisoned lock still holds a whole commit ID: the lock guards one assignment.
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-        let rewrite = repo.write_conflict_since(
-            &self.id,
-            &held,
-            &self.path,
-            content,
-            self.marker_length,
-            dry_run,
-        )?;
+        let rewrite = match self.previewed.as_deref().filter(|_| !dry_run) {
+            Some(previewed) => repo.write_conflict_at(
+                &self.id,
+                &held,
+                &self.path,
+                content,
+                self.marker_length,
+                previewed,
+            ),
+            None => repo.write_conflict_since(
+                &self.id,
+                &held,
+                &self.path,
+                content,
+                self.marker_length,
+                dry_run,
+            ),
+        }?;
         tracing::info!(path = %self.path, commit = %self.id, held = %*held, ?rewrite, "wrote the result into the commit");
         if let Some(latest) = &rewrite.latest {
             held.clone_from(latest);
@@ -527,6 +561,7 @@ pub fn load_at_commit(
         held: Arc::new(Mutex::new(id.clone())),
         id,
         marker_length,
+        previewed: None,
     };
     Ok(Loaded {
         path: relative,

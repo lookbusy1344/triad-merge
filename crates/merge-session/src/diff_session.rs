@@ -542,4 +542,107 @@ mod tests {
         assert!(session.modified(Side::Right));
         assert!(!session.read_bytewise(Side::Right, "b\n".to_owned()), "no longer UTF-8");
     }
+
+    /// A diff of the file `left` against the file `right`, both holding "a\n" and both
+    /// writable.
+    fn both_files(left: PathBuf, right: PathBuf) -> DiffSession {
+        let doc = DiffDocument::new(&text("a\n"), &text("a\n"), DiffOptions::default());
+        let side = |path| DiffSide { path: Some(path), encoding: Encoding::Utf8, read_only: false };
+        DiffSession::new(doc, [side(left), side(right)], None)
+    }
+
+    /// Both sides edited apart, then saved: each write would replace the other's.
+    fn assert_neither_saved(session: &mut DiffSession, file: &Path, paths: [&Path; 2]) {
+        type_at(session, Side::Left, 0, "L");
+        type_at(session, Side::Right, 0, "R");
+        let report = save(session);
+        let failed: Vec<_> = report
+            .failed
+            .iter()
+            .map(|(side, error)| match error {
+                SessionError::SameFile { path } => (*side, path.as_path()),
+                other => panic!("expected SameFile, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(failed, [(Side::Left, paths[0]), (Side::Right, paths[1])]);
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "a\n");
+        assert!(session.modified(Side::Left) && session.modified(Side::Right));
+        assert!(session.save_failed());
+    }
+
+    #[test]
+    fn sides_with_different_edits_to_one_path_save_neither() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(RIGHT);
+        std::fs::write(&file, "a\n").unwrap();
+        let mut session = both_files(file.clone(), file.clone());
+        assert_neither_saved(&mut session, &file, [&file, &file]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sides_with_different_edits_to_one_file_through_a_link_save_neither() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(RIGHT);
+        let link = dir.path().join("link.txt");
+        std::fs::write(&file, "a\n").unwrap();
+        std::os::unix::fs::symlink(RIGHT, &link).unwrap();
+        let mut session = both_files(link.clone(), file.clone());
+        assert_neither_saved(&mut session, &file, [&link, &file]);
+    }
+
+    /// The file goes after the diff opens: the link dangles, and a write through it would
+    /// create the file the other side writes.
+    #[cfg(unix)]
+    #[test]
+    fn sides_with_different_edits_through_a_dangling_link_save_neither() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(RIGHT);
+        let link = dir.path().join("link.txt");
+        std::fs::write(&file, "a\n").unwrap();
+        std::os::unix::fs::symlink(RIGHT, &link).unwrap();
+        let mut session = both_files(link.clone(), file.clone());
+        std::fs::remove_file(&file).unwrap();
+        type_at(&mut session, Side::Left, 0, "L");
+        type_at(&mut session, Side::Right, 0, "R");
+        let report = save(&mut session);
+        let failed: Vec<_> = report
+            .failed
+            .iter()
+            .map(|(side, error)| match error {
+                SessionError::SameFile { path } => (*side, path.as_path()),
+                other => panic!("expected SameFile, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(failed, [(Side::Left, link.as_path()), (Side::Right, file.as_path())]);
+        assert!(!file.exists(), "nothing is written");
+        assert!(session.modified(Side::Left) && session.modified(Side::Right));
+    }
+
+    #[test]
+    fn sides_with_one_edit_to_one_path_save_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(RIGHT);
+        std::fs::write(&file, "a\n").unwrap();
+        let mut session = both_files(file.clone(), file.clone());
+        type_at(&mut session, Side::Left, 0, "x");
+        type_at(&mut session, Side::Right, 0, "x");
+        let report = save(&mut session);
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "xa\n");
+        assert!(!session.any_modified());
+    }
+
+    #[test]
+    fn a_save_of_one_side_of_a_path_both_name_writes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(RIGHT);
+        std::fs::write(&file, "a\n").unwrap();
+        let mut session = both_files(file.clone(), file.clone());
+        type_at(&mut session, Side::Right, 0, "R");
+        let report = save(&mut session);
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "Ra\n");
+        assert!(!session.any_modified());
+    }
 }

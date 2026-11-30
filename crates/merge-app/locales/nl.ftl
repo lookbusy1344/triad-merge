@@ -45,6 +45,11 @@ prompt-changed-detail = Laad het opnieuw en verlies je bewerkingen, of houd je e
 prompt-reload = Opnieuw laden
 prompt-output-changed-detail = Een ander programma heeft het gewijzigd sinds de samenvoeging openging. Opslaan en stoppen vervangt die wijzigingen door de samenvoeging.
 prompt-keep-mine = Mijn versie houden
+prompt-working-copy-stale = Opgeslagen, maar de werkkopie is verouderd
+prompt-working-copy-stale-detail = jj kon de bestanden op schijf na het opslaan niet bijwerken. Herstel de oorzaak, zoals een alleen-lezen map, en werk dan de werkkopie bij.
+prompt-cannot-update-working-copy = Kan de werkkopie niet bijwerken
+prompt-update-working-copy = Werkkopie bijwerken
+prompt-not-now = Niet nu
 prompt-changed-on-disk = { $name } is op schijf gewijzigd.
 prompt-descendants-changed =
     { $count ->
@@ -177,7 +182,7 @@ absorb-empty = Niets te absorberen.
 absorb-apply = Toepassen
 absorb-keep = Werkkopie
 absorb-note = { $hunks } geabsorbeerd in { $commits }.
-absorb-stale = De werkkopie is verouderd: voer jj workspace update-stale uit.
+working-copy-stale = De werkkopie is verouderd: voer jj workspace update-stale uit.
 absorb-skipped = { $path } overgeslagen: { $reason }
 
 ## Open dialog
@@ -442,6 +447,9 @@ err-no-working-copy-at = de workspace heeft geen werkkopie bij bewerking { $op }
 err-no-hunk = geen blok { $hunk }; er zijn er { $count }
 err-not-a-destination = { $rev } is geen wijzigbare voorouder van de werkkopie in --into
 err-repository-moved = de repository is gewijzigd sinds bewerking { $op }; toon de blokken opnieuw
+err-changed-since-preview = de repository is gewijzigd sinds de voorvertoning bij bewerking { $op }; er is niets geschreven. Sla opnieuw op voor een nieuwe voorvertoning
+err-same-file = kan { $path } niet opslaan: beide kanten zijn dit bestand, met verschillende wijzigingen
+err-edited-while-stale = de werkkopie bevat wijzigingen die zijn gemaakt terwijl ze verouderd was; voer jj workspace update-stale uit om ze vast te leggen
 err-conflict-changed = { $path } in { $change } is gewijzigd sinds triad het las; er wordt niets geschreven
 err-sides-changed = { $path }: jj las een conflict van { $after } kanten terug in plaats van een van { $before }
 err-jj-config-load = kan de jj-configuratie { $path } niet lezen: { $detail }

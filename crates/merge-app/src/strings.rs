@@ -168,6 +168,11 @@ pub(crate) mod prompt {
         reload = "prompt-reload";
         keep_mine = "prompt-keep-mine";
         output_changed_detail = "prompt-output-changed-detail";
+        working_copy_stale = "prompt-working-copy-stale";
+        working_copy_stale_detail = "prompt-working-copy-stale-detail";
+        cannot_update_working_copy = "prompt-cannot-update-working-copy";
+        update_working_copy = "prompt-update-working-copy";
+        not_now = "prompt-not-now";
     }
 
     /// The button that closes an alert. It takes the platform's role of OK.
@@ -569,7 +574,7 @@ pub(crate) fn absorb_note(absorbed: &Absorbed) -> String {
     } else {
         format!("{summary}\n{}", descendant_effects(changed))
     };
-    if absorbed.rewrite.stale { format!("{note}\n{}", t!("absorb-stale")) } else { note }
+    if absorbed.rewrite.stale { format!("{note}\n{}", t!("working-copy-stale")) } else { note }
 }
 
 /// A path absorb cannot split, and why.
@@ -1136,6 +1141,11 @@ pub(crate) fn saved(unresolved: usize) -> String {
     t!("saved", count = unresolved)
 }
 
+/// The note after a save into a jj commit that left the working copy stale.
+pub(crate) fn saved_stale(unresolved: usize) -> String {
+    format!("{}\n{}", saved(unresolved), t!("working-copy-stale"))
+}
+
 /// The diff window's banner after a save jj did not snapshot, and why.
 pub(crate) fn snapshot_failed(error: &str) -> SharedString {
     t!("snapshot-failed-banner", error = error).into()
@@ -1409,6 +1419,7 @@ mod tests {
                 rewritten: Vec::new(),
                 latest: None,
                 stale: false,
+                operation: String::new(),
             },
         };
         let note = |hunks| absorb_note(&absorbed(hunks));
@@ -1460,6 +1471,7 @@ mod tests {
                 ],
                 latest: None,
                 stale: false,
+                operation: String::new(),
             },
         };
         assert_eq!(absorb_note(&absorbed), "Absorbed 1 hunk into 1 commit.\nkkkk: none -> a.txt");
@@ -1480,6 +1492,7 @@ mod tests {
                 rewritten: Vec::new(),
                 latest: None,
                 stale: true,
+                operation: String::new(),
             },
         };
         assert_eq!(
@@ -1880,6 +1893,7 @@ mod tests {
             written: false,
             latest: None,
             stale: false,
+            operation: String::new(),
         }
     }
 

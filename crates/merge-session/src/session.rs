@@ -12,7 +12,7 @@ use merge_core::text::EncodeError;
 use crate::ending::{self, After, Closing, Journal, Next, UnresolvedSave};
 use crate::recovery::Recovery;
 use crate::resolve::{Destination, InCommit, Record};
-use crate::{EncodedOutput, ExitCode, SaveError};
+use crate::{EncodedOutput, ExitCode, SaveError, Written};
 use vcs::VcsError;
 use vcs_jj::Rewrite;
 
@@ -131,28 +131,33 @@ struct JournalFlush {
 
 /// A save's outcome, and the journal it carried.
 pub struct Saved {
-    outcome: Result<ExitCode, SaveError>,
+    outcome: Result<Written, SaveError>,
     after: After,
     recovery: Option<Recovery>,
 }
 
 impl Saved {
     #[must_use]
-    pub fn outcome(&self) -> &Result<ExitCode, SaveError> {
+    pub fn outcome(&self) -> &Result<Written, SaveError> {
         &self.outcome
     }
 }
 
 impl SaveJob {
-    /// Preview this save's snapshot when its destination is a jj commit. A file save or
-    /// record retry has no preview. Run off the UI thread.
+    /// Preview this save's snapshot when its destination is a jj commit, and bind the save
+    /// to it: the write then goes in only while the repository is where the preview read
+    /// it. A file save or record retry has no preview. Run off the UI thread.
     #[must_use]
-    pub fn preview(&self) -> Option<Result<Rewrite, PreviewError>> {
-        let SaveWork::Write { pending, destination: Destination::Commit(commit) } = &self.work
+    pub fn preview(&mut self) -> Option<Result<Rewrite, PreviewError>> {
+        let SaveWork::Write { pending, destination: Destination::Commit(commit) } = &mut self.work
         else {
             return None;
         };
-        Some(preview_output(pending, commit))
+        let previewed = preview_output(pending, commit);
+        if let Ok(rewrite) = &previewed {
+            commit.bind_to(rewrite);
+        }
+        Some(previewed)
     }
 
     /// Write the journal, then write and record, or record again.
@@ -167,9 +172,10 @@ impl SaveJob {
                 .encode()
                 .map_err(SaveError::from)
                 .and_then(|encoded| encoded.save(&destination, None)),
-            SaveWork::Record { record, code } => {
-                record.as_ref().map_or(Ok(code), |record| record.resave(code))
-            }
+            SaveWork::Record { record, code } => record
+                .as_ref()
+                .map_or(Ok(code), |record| record.resave(code))
+                .map(|code| Written { code, stale: false }),
         };
         Saved { outcome, after: self.after, recovery }
     }
@@ -399,18 +405,28 @@ impl Session {
     }
 
     /// End a save, take back its journal, unlock the session, and give the next step. A
-    /// Save that wrote and recorded the output is the one Close and Discard end with.
+    /// Save that wrote and recorded the output is the one Close and Discard end with. A save
+    /// that left jj's working copy stale keeps the session locked until
+    /// [`Session::end_update`], so no command lands between the save and its exit.
     pub fn saved(&mut self, saved: Saved) -> Next {
-        self.saving = false;
+        self.saving = matches!(saved.outcome, Ok(Written { stale: true, .. }));
         if let Some(recovery) = saved.recovery {
             self.recovery = Some(recovery);
         }
         // A save whose record failed still wrote the output. The session took no command
         // while the save ran.
-        if let Ok(&code) | Err(&SaveError::Record { code, .. }) = saved.outcome.as_ref() {
+        if let Ok(&Written { code, .. }) | Err(&SaveError::Record { code, .. }) =
+            saved.outcome.as_ref()
+        {
             self.last_saved = Some(LastSaved { code, changes: self.changes });
         }
         ending::saved(saved.outcome, saved.after)
+    }
+
+    /// End the update of a stale working copy after a save, updated or not, and unlock the
+    /// session.
+    pub fn end_update(&mut self) {
+        self.saving = false;
     }
 
     /// What a save would write into the jj commit `resolve -r` opened, to run on a thread of
@@ -426,6 +442,12 @@ impl Session {
     #[must_use]
     pub fn copy(&self) -> (PendingOutput, usize) {
         (self.pending_output(), self.doc.unresolved())
+    }
+
+    /// The jj commit's conflict a save writes into; none for a file.
+    #[must_use]
+    pub fn in_commit(&self) -> Option<&InCommit> {
+        self.target.destination.as_ref().and_then(Destination::in_commit)
     }
 
     /// The VCS conflict a save to the file is recorded in.
@@ -479,6 +501,24 @@ mod tests {
     }
 
     #[test]
+    fn a_save_that_left_the_working_copy_stale_keeps_the_session_locked_until_the_update_ends() {
+        let mut session = Session::new(conflict(), target(None, UnresolvedSave::Write), None);
+        let stale = Saved {
+            outcome: Ok(Written { code: ExitCode::Resolved, stale: true }),
+            after: After::Exit,
+            recovery: None,
+        };
+        assert_eq!(
+            session.saved(stale),
+            Next::SavedStale { code: ExitCode::Resolved, after: After::Exit }
+        );
+        assert!(matches!(session.apply(pick_left()), Err(Refused::Saving)));
+        session.end_update();
+        assert!(!session.saving());
+        session.apply(pick_left()).expect("the session takes commands again");
+    }
+
+    #[test]
     fn a_merge_saved_to_no_commit_has_no_preview() {
         let session = Session::new(conflict(), SaveTarget::default(), None);
         assert!(session.preview().is_none());
@@ -528,7 +568,10 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut session = journalled(dir.path());
         let job = session.start_save(After::Exit).expect("starts");
-        assert_eq!(*job.run().outcome().as_ref().expect("writes"), ExitCode::Conflicts);
+        assert_eq!(
+            *job.run().outcome().as_ref().expect("writes"),
+            Written { code: ExitCode::Conflicts, stale: false }
+        );
         assert_eq!(std::fs::read_to_string(dir.path().join("out")).expect("written"), MARKERS);
     }
 
@@ -558,7 +601,10 @@ mod tests {
         session.apply(pick_left()).expect("applies");
         let job = session.start_save(After::Exit).expect("starts");
         let saved = job.run();
-        assert_eq!(*saved.outcome().as_ref().expect("writes"), ExitCode::Resolved);
+        assert_eq!(
+            *saved.outcome().as_ref().expect("writes"),
+            Written { code: ExitCode::Resolved, stale: false }
+        );
         session.saved(saved);
         assert_eq!(journal_commands(&session), 1);
     }
@@ -587,7 +633,10 @@ mod tests {
         let job = session.start_record(ExitCode::Resolved, After::Exit).expect("starts");
         assert_eq!(session.recovery().and_then(Recovery::next_write).map(|(_, n)| n), Some(1));
         let saved = job.run();
-        assert_eq!(*saved.outcome().as_ref().expect("nothing to record"), ExitCode::Resolved);
+        assert_eq!(
+            *saved.outcome().as_ref().expect("nothing to record"),
+            Written { code: ExitCode::Resolved, stale: false }
+        );
     }
 
     /// A journal of `conflict` holding `pick_left`, and the document it replays to.

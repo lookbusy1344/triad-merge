@@ -47,6 +47,11 @@ prompt-changed-detail = Перезагрузите файл и потеряйт�
 prompt-reload = Перезагрузить
 prompt-output-changed-detail = Другая программа изменила его после открытия слияния. «Сохранить и выйти» заменит эти изменения результатом слияния.
 prompt-keep-mine = Оставить мою
+prompt-working-copy-stale = Сохранено, но рабочая копия устарела
+prompt-working-copy-stale-detail = После сохранения jj не смог обновить файлы на диске. Устраните причину, например папку только для чтения, затем обновите рабочую копию.
+prompt-cannot-update-working-copy = Не удаётся обновить рабочую копию
+prompt-update-working-copy = Обновить рабочую копию
+prompt-not-now = Не сейчас
 prompt-changed-on-disk = Файл { $name } изменился на диске.
 prompt-descendants-changed =
     { $count ->
@@ -189,7 +194,7 @@ absorb-empty = Нечего поглощать.
 absorb-apply = Применить
 absorb-keep = Рабочая копия
 absorb-note = Поглощено: { $hunks } в { $commits }.
-absorb-stale = Рабочая копия устарела: выполните jj workspace update-stale.
+working-copy-stale = Рабочая копия устарела: выполните jj workspace update-stale.
 absorb-skipped = Пропущен { $path }: { $reason }
 
 ## Open dialog
@@ -457,6 +462,9 @@ err-no-working-copy-at = у рабочей области нет рабочей 
 err-no-hunk = нет фрагмента { $hunk }; всего фрагментов: { $count }
 err-not-a-destination = { $rev } — не изменяемый предок рабочей копии в --into
 err-repository-moved = репозиторий изменился после операции { $op }; получите список фрагментов заново
+err-changed-since-preview = репозиторий изменился после предпросмотра на операции { $op }; ничего не записано. Сохраните снова, чтобы получить новый предпросмотр
+err-same-file = не удаётся сохранить { $path }: обе стороны — этот файл, с разными правками
+err-edited-while-stale = в рабочей копии есть правки, сделанные, пока она была устаревшей; выполните jj workspace update-stale, чтобы записать их
 err-conflict-changed = { $path } в { $change } изменился после чтения triad; ничего не записано
 err-sides-changed = { $path }: jj прочитал конфликт с числом сторон { $after } вместо { $before }
 err-jj-config-load = не удаётся прочитать конфигурацию jj { $path }: { $detail }

@@ -45,6 +45,11 @@ prompt-changed-detail = Neu laden und die Bearbeitungen verlieren, oder die eige
 prompt-reload = Neu laden
 prompt-output-changed-detail = Ein anderes Programm hat sie geändert, seit die Zusammenführung geöffnet wurde. Speichern und beenden ersetzt diese Änderungen durch die Zusammenführung.
 prompt-keep-mine = Meine behalten
+prompt-working-copy-stale = Gespeichert, aber die Arbeitskopie ist veraltet
+prompt-working-copy-stale-detail = jj konnte die Dateien auf der Festplatte nach dem Speichern nicht aktualisieren. Beheben Sie die Ursache, etwa einen schreibgeschützten Ordner, und aktualisieren Sie dann die Arbeitskopie.
+prompt-cannot-update-working-copy = Die Arbeitskopie kann nicht aktualisiert werden
+prompt-update-working-copy = Arbeitskopie aktualisieren
+prompt-not-now = Nicht jetzt
 prompt-changed-on-disk = { $name } wurde auf der Festplatte geändert.
 prompt-descendants-changed =
     { $count ->
@@ -177,7 +182,7 @@ absorb-empty = Nichts zu absorbieren.
 absorb-apply = Anwenden
 absorb-keep = Arbeitskopie
 absorb-note = { $hunks } in { $commits } absorbiert.
-absorb-stale = Die Arbeitskopie ist veraltet: jj workspace update-stale ausführen.
+working-copy-stale = Die Arbeitskopie ist veraltet: jj workspace update-stale ausführen.
 absorb-skipped = { $path } übersprungen: { $reason }
 
 ## Open dialog
@@ -442,6 +447,9 @@ err-no-working-copy-at = der Workspace hat bei Operation { $op } keine Arbeitsko
 err-no-hunk = kein Abschnitt { $hunk }; es gibt { $count }
 err-not-a-destination = { $rev } ist in --into kein veränderlicher Vorfahre der Arbeitskopie
 err-repository-moved = das Repository hat sich seit Operation { $op } geändert; Abschnitte erneut auflisten
+err-changed-since-preview = das Repository hat sich seit der Vorschau bei Operation { $op } geändert; nichts wurde geschrieben. Erneut speichern, um eine neue Vorschau zu erhalten
+err-same-file = { $path } kann nicht gespeichert werden: beide Seiten sind diese Datei, mit unterschiedlichen Änderungen
+err-edited-while-stale = die Arbeitskopie enthält Änderungen, die gemacht wurden, während sie veraltet war; führen Sie jj workspace update-stale aus, um sie zu erfassen
 err-conflict-changed = { $path } in { $change } hat sich geändert, seit triad es gelesen hat; nichts wird geschrieben
 err-sides-changed = { $path }: jj las einen Konflikt mit { $after } Seiten statt einem mit { $before } zurück
 err-jj-config-load = jj-Konfiguration { $path } kann nicht gelesen werden: { $detail }

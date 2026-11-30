@@ -118,6 +118,9 @@ pub enum SessionError {
     JjConfig(#[from] vcs_jj::config::ConfigError),
     #[error("{}: {source}", path.display())]
     Commands { path: PathBuf, source: replay::ReplayError },
+    /// Both sides of a diff save to one file and hold different text: neither is written.
+    #[error("cannot save {}: both sides are this file, with different edits", path.display())]
+    SameFile { path: PathBuf },
 }
 
 /// The semantics, same-change rule and hunk level of a merge in the run's repository `repo`,
@@ -280,6 +283,15 @@ pub enum SaveError {
     },
 }
 
+/// What a save wrote: the merge's exit code, and whether the working copy is stale because
+/// jj could not check it out after the save went into a commit. `jj workspace update-stale`
+/// updates it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Written {
+    pub code: ExitCode,
+    pub stale: bool,
+}
+
 /// The result in the output encoding, with conflict markers for unresolved regions and line
 /// endings made as asked, and the exit code that goes with it. It holds no borrow of its
 /// document, so a thread of its own can write it.
@@ -351,28 +363,28 @@ impl EncodedOutput {
         &self,
         destination: &Destination,
         run: Option<&mut RunRepository>,
-    ) -> Result<ExitCode, SaveError> {
+    ) -> Result<Written, SaveError> {
         let (path, record) = match destination {
             Destination::File { path, record } => (path, record),
             Destination::Commit(commit) => {
                 const WRITE: bool = false;
-                commit.write(&self.bytes, WRITE).map_err(|source| SaveError::Commit {
-                    path: commit.path().to_owned(),
-                    source,
+                let rewrite = commit.write(&self.bytes, WRITE).map_err(|source| {
+                    SaveError::Commit { path: commit.path().to_owned(), source }
                 })?;
-                return Ok(self.code);
+                return Ok(Written { code: self.code, stale: rewrite.stale });
             }
         };
         let code = self.write(path)?;
+        let written = Written { code, stale: false };
         let Some(record) = record else {
-            return Ok(code);
+            return Ok(written);
         };
         match run {
             Some(run) => record.saved_in(run, code),
             None => record.saved(code),
         }
         .map_err(|source| record.unrecorded(code, source))?;
-        Ok(code)
+        Ok(written)
     }
 }
 

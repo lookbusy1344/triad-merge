@@ -290,4 +290,124 @@ mod jj {
             Held::File(b"left\n".to_vec())
         );
     }
+
+    const STALE: &str = "Saved, but the working copy is stale";
+    const CANNOT_UPDATE: &str = "Cannot update the working copy";
+    const UPDATE: &str = "Update Working Copy";
+    const NOT_NOW: &str = "Not Now";
+
+    /// Make `fixture`'s root read-only, so a checkout fails, or writable again.
+    #[cfg(unix)]
+    fn read_only(fixture: &Fixture, read_only: bool) {
+        use std::os::unix::fs::PermissionsExt as _;
+        const READ_ONLY_DIR: u32 = 0o555;
+        const WRITABLE_DIR: u32 = 0o755;
+        let mode = if read_only { READ_ONLY_DIR } else { WRITABLE_DIR };
+        std::fs::set_permissions(fixture.root(), std::fs::Permissions::from_mode(mode))
+            .expect("chmod");
+    }
+
+    /// Pick left and Save & Exit with the root read-only: the save goes into the commit, and
+    /// the checkout after it fails.
+    #[cfg(unix)]
+    fn save_and_exit_stale(cx: &mut TestAppContext, fixture: &Fixture, window: AnyWindowHandle) {
+        pick_left(cx, window);
+        read_only(fixture, true);
+        press(cx, window, "secondary-q");
+        cx.simulate_prompt_answer(SAVE);
+        cx.run_until_parked();
+        read_only(fixture, false);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn a_stale_working_copy_after_save_and_exit_updates_then_exits(cx: &mut TestAppContext) {
+        let (fixture, merge, _) = stacked();
+        let (window, _view, finished) = open_in(cx, &fixture, &merge);
+        save_and_exit_stale(cx, &fixture, window);
+        let (message, detail) = cx.pending_prompt().expect("the stale working copy's alert");
+        assert_eq!(message, STALE);
+        assert_eq!(
+            detail,
+            "jj could not update the files on disk after the save. Fix the cause, such as a \
+             read-only folder, then update the working copy."
+        );
+        assert_eq!(finished.codes(), [], "the window waits for the answer");
+        assert_eq!(
+            fixture.held_in(&fixture.latest(&merge), "a.txt"),
+            Held::File(b"left\n".to_vec())
+        );
+        cx.simulate_prompt_answer(UPDATE);
+        cx.run_until_parked();
+        assert!(!cx.has_pending_prompt());
+        assert_eq!(finished.codes(), [ExitCode::Resolved]);
+        // The working copy sits on a descendant, which inherits the resolution.
+        assert_eq!(std::fs::read(fixture.root().join("a.txt")).expect("a.txt"), b"left\n");
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn the_result_stays_locked_until_the_update_ends(cx: &mut TestAppContext) {
+        let (fixture, merge, _) = stacked();
+        let (window, view, finished) = open_in(cx, &fixture, &merge);
+        save_and_exit_stale(cx, &fixture, window);
+        let try_to_edit = |cx: &mut TestAppContext| {
+            act(cx, window, |window, cx| {
+                window.click(merge_app::window::RESULT_ID, cx);
+                window.press("secondary-2", cx);
+                window.render_frame(cx);
+                window.input("x", cx);
+            });
+        };
+        try_to_edit(cx);
+        assert_eq!(common::texts(cx, &view), ("left\n".to_owned(), "left\n".to_owned()));
+        cx.simulate_prompt_answer(UPDATE);
+        try_to_edit(cx);
+        assert_eq!(common::texts(cx, &view), ("left\n".to_owned(), "left\n".to_owned()));
+        cx.run_until_parked();
+        assert_eq!(finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn an_update_that_fails_again_says_why_and_offers_another(cx: &mut TestAppContext) {
+        let (fixture, merge, _) = stacked();
+        let (window, _view, finished) = open_in(cx, &fixture, &merge);
+        save_and_exit_stale(cx, &fixture, window);
+        read_only(&fixture, true);
+        cx.simulate_prompt_answer(UPDATE);
+        cx.run_until_parked();
+        read_only(&fixture, false);
+        let (message, _) = cx.pending_prompt().expect("the failed update's alert");
+        assert_eq!(message, CANNOT_UPDATE);
+        assert_eq!(finished.codes(), []);
+        cx.simulate_prompt_answer(UPDATE);
+        cx.run_until_parked();
+        assert_eq!(finished.codes(), [ExitCode::Resolved]);
+        assert_eq!(std::fs::read(fixture.root().join("a.txt")).expect("a.txt"), b"left\n");
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn not_now_keeps_the_window_open_and_the_working_copy_stale(cx: &mut TestAppContext) {
+        let (fixture, merge, _) = stacked();
+        let (window, view, finished) = open_in(cx, &fixture, &merge);
+        save_and_exit_stale(cx, &fixture, window);
+        cx.simulate_prompt_answer(NOT_NOW);
+        cx.run_until_parked();
+        assert!(!cx.has_pending_prompt());
+        assert_eq!(finished.codes(), []);
+        let error =
+            vcs::Repository::snapshot(&mut fixture.open().with_config(ConfigEnv::default()))
+                .expect_err("still stale");
+        assert!(matches!(error, vcs::VcsError::StaleWorkspace(_)), "{error:?}");
+        // The merge takes commands again.
+        press(cx, window, "secondary-2");
+        assert_eq!(common::texts(cx, &view).1, "left\na\n");
+        // Discard ends with the save's code: the commit holds the resolution.
+        press(cx, window, "secondary-w");
+        cx.simulate_prompt_answer("Discard");
+        cx.run_until_parked();
+        assert_eq!(finished.codes(), [ExitCode::Resolved]);
+    }
 }

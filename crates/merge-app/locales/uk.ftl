@@ -47,6 +47,11 @@ prompt-changed-detail = Перезавантажте файл і втратьт�
 prompt-reload = Перезавантажити
 prompt-output-changed-detail = Інша програма змінила його після відкриття злиття. «Зберегти і вийти» замінить ці зміни результатом злиття.
 prompt-keep-mine = Залишити мою
+prompt-working-copy-stale = Збережено, але робоча копія застаріла
+prompt-working-copy-stale-detail = Після збереження jj не зміг оновити файли на диску. Усуньте причину, наприклад теку лише для читання, потім оновіть робочу копію.
+prompt-cannot-update-working-copy = Не вдається оновити робочу копію
+prompt-update-working-copy = Оновити робочу копію
+prompt-not-now = Не зараз
 prompt-changed-on-disk = Файл { $name } змінився на диску.
 prompt-descendants-changed =
     { $count ->
@@ -189,7 +194,7 @@ absorb-empty = Нічого поглинати.
 absorb-apply = Застосувати
 absorb-keep = Робоча копія
 absorb-note = Поглинуто: { $hunks } у { $commits }.
-absorb-stale = Робоча копія застаріла: виконайте jj workspace update-stale.
+working-copy-stale = Робоча копія застаріла: виконайте jj workspace update-stale.
 absorb-skipped = Пропущено { $path }: { $reason }
 
 ## Open dialog
@@ -457,6 +462,9 @@ err-no-working-copy-at = робоча область не має робочої 
 err-no-hunk = немає фрагмента { $hunk }; усього фрагментів: { $count }
 err-not-a-destination = { $rev } — не змінний предок робочої копії в --into
 err-repository-moved = репозиторій змінився після операції { $op }; отримайте список фрагментів знову
+err-changed-since-preview = репозиторій змінився після попереднього перегляду на операції { $op }; нічого не записано. Збережіть знову, щоб переглянути заново
+err-same-file = не вдається зберегти { $path }: обидві сторони — цей файл, з різними правками
+err-edited-while-stale = робоча копія містить правки, зроблені, поки вона була застарілою; виконайте jj workspace update-stale, щоб записати їх
 err-conflict-changed = { $path } у { $change } змінився після читання triad; нічого не записано
 err-sides-changed = { $path }: jj прочитав конфлікт із кількістю сторін { $after } замість { $before }
 err-jj-config-load = не вдається прочитати конфігурацію jj { $path }: { $detail }

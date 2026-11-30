@@ -50,6 +50,11 @@ prompt-changed-detail = Reload it and lose your edits, or keep your version and 
 prompt-reload = Reload
 prompt-output-changed-detail = Another program changed it since the merge opened. Save & Exit replaces its changes with the merge.
 prompt-keep-mine = Keep Mine
+prompt-working-copy-stale = Saved, but the working copy is stale
+prompt-working-copy-stale-detail = jj could not update the files on disk after the save. Fix the cause, such as a read-only folder, then update the working copy.
+prompt-cannot-update-working-copy = Cannot update the working copy
+prompt-update-working-copy = Update Working Copy
+prompt-not-now = Not Now
 prompt-changed-on-disk = { $name } changed on disk.
 prompt-descendants-changed =
     { $count ->
@@ -182,7 +187,7 @@ absorb-empty = Nothing to absorb.
 absorb-apply = Apply
 absorb-keep = Working copy
 absorb-note = Absorbed { $hunks } into { $commits }.
-absorb-stale = The working copy is stale: run jj workspace update-stale.
+working-copy-stale = The working copy is stale: run jj workspace update-stale.
 absorb-skipped = Skipped { $path }: { $reason }
 
 ## Open dialog
@@ -449,6 +454,9 @@ err-no-working-copy-at = the workspace has no working copy at operation { $op }
 err-no-hunk = no hunk { $hunk }; there are { $count }
 err-not-a-destination = { $rev } is not a mutable ancestor of the working copy in --into
 err-repository-moved = the repository changed since operation { $op }; list the hunks again
+err-changed-since-preview = the repository changed since the preview at operation { $op }; nothing is written. Save again to preview it afresh
+err-same-file = cannot save { $path }: both sides are this file, with different edits
+err-edited-while-stale = the working copy holds edits made while it was stale; run jj workspace update-stale to record them
 err-conflict-changed = { $path } in { $change } changed since triad read it; nothing is written
 err-sides-changed = { $path }: jj read back a conflict of { $after } sides for one of { $before }
 err-jj-config-load = cannot read jj's config { $path }: { $detail }

@@ -119,7 +119,7 @@ cfg_select! {
 }
 
 /// The file `path` names: `path`, or the end of its chain of links. That file may not exist.
-fn link_target(path: &Path) -> io::Result<Cow<'_, Path>> {
+pub(crate) fn link_target(path: &Path) -> io::Result<Cow<'_, Path>> {
     let mut at = Cow::Borrowed(path);
     for _ in 0..MAX_LINKS {
         match fs::symlink_metadata(&at) {

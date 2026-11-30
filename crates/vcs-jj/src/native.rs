@@ -24,6 +24,7 @@ use pollster::FutureExt as _;
 use vcs::{ChangeInfo, VcsError};
 
 use crate::{JjError, JjRepository, Revsets, backend, colocated_git, config, sync_git};
+use jj_lib::working_copy::WorkingCopyFreshness;
 
 /// jj's default revset aliases, as jj's own config sets them, less `builtin_log()`, which
 /// only `jj log` reads. The user's `revset-aliases` replace any of them.
@@ -158,6 +159,132 @@ pub struct Rewrite {
     /// The operation is written but the working copy could not be checked out to it:
     /// `jj workspace update-stale` updates it.
     pub stale: bool,
+    /// The full ID of the operation the rewrite read the repository at, after its snapshot.
+    /// A write bound to a preview's report ([`JjRepository::write_conflict_at`]) goes in
+    /// only while the repository is still there.
+    pub operation: String,
+}
+
+/// Whether a working copy needed an update ([`JjRepository::update_stale_working_copy`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Freshness {
+    /// It was up to date: nothing changed.
+    Fresh,
+    /// It was stale, and now holds the head operation's working-copy commit.
+    Updated,
+}
+
+impl JjRepository {
+    /// Update a stale working copy, as `jj workspace update-stale` does (jj-cli 0.47
+    /// `recover_stale_working_copy`), when it holds no edit made since it went stale: in a
+    /// colocated workspace move git's HEAD to the new working-copy commit's parents, then
+    /// check that commit out at the head operation. The repository reads at that operation
+    /// afterwards.
+    ///
+    /// # Errors
+    ///
+    /// [`VcsError::Backend`] holding [`JjError::EditedWhileStale`] when the files on disk
+    /// differ from the stale working-copy commit, [`VcsError::StaleWorkspace`] when the
+    /// working copy is at an operation beside the head or another process changed it, both
+    /// before any write; [`VcsError::Backend`] when the repository or the working copy
+    /// cannot be read or written.
+    pub fn update_stale_working_copy(&mut self) -> Result<Freshness, VcsError> {
+        let env = self.config.clone().unwrap_or_else(config::ConfigEnv::from_process);
+        let config::JjConfig { mut workspace, snapshot, .. } =
+            config::load(&env, self.root.as_std_path()).map_err(backend("reading jj's config"))?;
+        let name = workspace.workspace_name().to_owned();
+        let workspace_root = workspace.workspace_root().to_owned();
+        let colocated = colocated_git(workspace.repo_loader().store(), &workspace_root).is_some();
+        let _git_lock = colocated.then(|| crate::lock_git_import_export(&workspace)).transpose()?;
+        let mut repo = crate::head_repo(&workspace)?;
+        let wc_commit = |repo: &ReadonlyRepo| {
+            let id = repo
+                .view()
+                .get_wc_commit_id(&name)
+                .cloned()
+                .ok_or_else(|| VcsError::NoWorkingCopy(self.root.clone()))?;
+            repo.store().get_commit(&id).map_err(backend("reading the working-copy commit"))
+        };
+        let desired = wc_commit(&repo)?;
+        let mut locked = workspace
+            .start_working_copy_mutation()
+            .block_on()
+            .map_err(backend("locking the working copy"))?;
+        match WorkingCopyFreshness::check_stale(locked.locked_wc(), &desired, &repo)
+            .block_on()
+            .map_err(backend("reading the working copy's operation"))?
+        {
+            WorkingCopyFreshness::Fresh | WorkingCopyFreshness::Updated(_) => {
+                return Ok(Freshness::Fresh);
+            }
+            WorkingCopyFreshness::SiblingOperation => {
+                return Err(VcsError::StaleWorkspace(self.root.clone()));
+            }
+            WorkingCopyFreshness::WorkingCopyStale => {}
+        }
+        let loader = repo.loader();
+        let stale_op = loader
+            .load_operation(locked.locked_wc().old_operation_id())
+            .block_on()
+            .map_err(backend("loading the working copy's operation"))?;
+        let stale_repo =
+            loader.load_at(&stale_op).block_on().map_err(backend("loading the repository"))?;
+        let stale = wc_commit(&stale_repo)?;
+        let stale_tree = stale.tree();
+        // As jj: the stale commit must be the tree the working copy last recorded.
+        if locked.locked_wc().old_tree().tree_ids_and_labels() != stale_tree.tree_ids_and_labels() {
+            return Err(VcsError::StaleWorkspace(self.root.clone()));
+        }
+        let (on_disk, _) = locked
+            .locked_wc()
+            .snapshot(&snapshot.options())
+            .block_on()
+            .map_err(backend("snapshotting the working copy"))?;
+        if on_disk.tree_ids_and_labels() != stale_tree.tree_ids_and_labels() {
+            return Err(backend("updating the working copy")(JjError::EditedWhileStale));
+        }
+        if colocated {
+            let mut tx = repo.start_transaction();
+            tx.set_workspace_name(&name);
+            jj_lib::git::reset_head(
+                tx.repo_mut(),
+                &name,
+                &workspace_root,
+                (Some(&stale), &desired),
+            )
+            .block_on()
+            .map_err(backend("moving git's HEAD"))?;
+            if tx.repo().has_changes() {
+                repo = tx
+                    .write("reset git head")
+                    .block_on()
+                    .map_err(backend("writing the operation"))?
+                    .publish()
+                    .block_on()
+                    .map_err(backend("writing the operation"))?;
+            }
+        }
+        locked
+            .locked_wc()
+            .check_out(&desired)
+            .block_on()
+            .map_err(backend("checking out the working copy"))?;
+        locked
+            .finish(repo.op_id().clone())
+            .block_on()
+            .map_err(backend("saving the working copy's state"))?;
+        self.repo = repo;
+        Ok(Freshness::Updated)
+    }
+}
+
+/// How a conflict write goes: a dry run, a write, or a write bound to the operation a
+/// preview read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode<'a> {
+    DryRun,
+    Write,
+    WriteAt(&'a str),
 }
 
 /// One rewritten commit's conflicted paths before and after a rewrite.
@@ -366,13 +493,54 @@ impl JjRepository {
         marker_length: usize,
         dry_run: bool,
     ) -> Result<Rewrite, VcsError> {
+        let mode = if dry_run { Mode::DryRun } else { Mode::Write };
+        self.write_conflict_in(read, held, path, content, marker_length, mode)
+    }
+
+    /// Write `content` as [`JjRepository::write_conflict_since`] does, bound to a preview:
+    /// only while the repository is still at `previewed`, the [`Rewrite::operation`] of that
+    /// dry run, so the write changes the commits the preview named.
+    ///
+    /// # Errors
+    ///
+    /// As for [`JjRepository::write_conflict_since`], with [`JjError::ChangedSincePreview`]
+    /// when the repository has moved past `previewed`, and [`JjError::UnknownOperation`]
+    /// when jj cannot resolve it, both before any write.
+    pub fn write_conflict_at(
+        &mut self,
+        read: &vcs::CommitId,
+        held: &vcs::CommitId,
+        path: &Utf8Path,
+        content: &[u8],
+        marker_length: usize,
+        previewed: &str,
+    ) -> Result<Rewrite, VcsError> {
+        self.write_conflict_in(read, held, path, content, marker_length, Mode::WriteAt(previewed))
+    }
+
+    fn write_conflict_in(
+        &mut self,
+        read: &vcs::CommitId,
+        held: &vcs::CommitId,
+        path: &Utf8Path,
+        content: &[u8],
+        marker_length: usize,
+        mode: Mode<'_>,
+    ) -> Result<Rewrite, VcsError> {
         let repo_path = RepoPathBuf::from_relative_path(path)
             .map_err(|_| VcsError::OutsideRepository(path.to_owned()))?;
         let named = self.commit_by_id(read)?;
         let held = self.commit_by_id(held)?;
         let revsets = self.revsets()?;
         self.check_mutable(std::slice::from_ref(&held), &revsets)?;
-        self.rewrite(&revsets, dry_run, |this, repo| {
+        self.rewrite(&revsets, mode == Mode::DryRun, |this, repo| {
+            if let Mode::WriteAt(previewed) = mode {
+                this.check_at_operation(
+                    previewed,
+                    "checking the preview's operation",
+                    JjError::ChangedSincePreview,
+                )?;
+            }
             let commit = current(repo, &held)?;
             let value = this.held_conflict(&named, &held, &commit, &repo_path, path)?;
             let new_value = parse_back(repo, &repo_path, &value, content, marker_length)?;
@@ -517,6 +685,7 @@ impl JjRepository {
         // One store for the whole rewrite: the checkout compares trees by their store.
         self.repo = crate::head_repo(&workspace)?;
         let repo = std::sync::Arc::clone(&self.repo);
+        let operation = repo.op_id().hex();
         let old_wc = self.working_copy_commit()?;
         let mut tx = repo.start_transaction();
         tx.set_workspace_name(&self.workspace);
@@ -587,17 +756,17 @@ impl JjRepository {
             None => (true, None),
         };
         let target = self.change_info(&target)?;
-        let rewritten = before
-            .into_iter()
-            .map(|(commit, before)| {
-                let after = successor(&after, &commit)?
-                    .map(|now| conflicted_paths(&now))
-                    .transpose()?
-                    .unwrap_or_default();
-                Ok(CommitEffect { change: self.change_info(&commit)?, before, after })
-            })
-            .collect::<Result<Vec<_>, VcsError>>()?;
-        let report = |stale| Rewrite { target, resolved, sides, rewritten, written, latest, stale };
+        let rewritten = self.effects(before, &after)?;
+        let report = |stale| Rewrite {
+            target,
+            resolved,
+            sides,
+            rewritten,
+            written,
+            latest,
+            stale,
+            operation,
+        };
         if !written {
             return Ok(report(false));
         }
@@ -614,6 +783,27 @@ impl JjRepository {
         });
         self.repo = after;
         Ok(report(stale))
+    }
+}
+
+impl JjRepository {
+    /// Each commit of `before`, with its conflicted paths then, beside its successor's in
+    /// `after`; none for a commit the rewrite abandoned.
+    fn effects(
+        &self,
+        before: Vec<(Commit, Vec<Utf8PathBuf>)>,
+        after: &ReadonlyRepo,
+    ) -> Result<Vec<CommitEffect>, VcsError> {
+        before
+            .into_iter()
+            .map(|(commit, before)| {
+                let after = successor(after, &commit)?
+                    .map(|now| conflicted_paths(&now))
+                    .transpose()?
+                    .unwrap_or_default();
+                Ok(CommitEffect { change: self.change_info(&commit)?, before, after })
+            })
+            .collect()
     }
 }
 

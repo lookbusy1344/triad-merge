@@ -46,6 +46,11 @@ prompt-changed-detail = Recarregue e perca suas edições, ou mantenha sua vers�
 prompt-reload = Recarregar
 prompt-output-changed-detail = Outro programa o alterou desde que a mesclagem foi aberta. Salvar e sair substitui essas alterações pela mesclagem.
 prompt-keep-mine = Manter a minha
+prompt-working-copy-stale = Salvo, mas a cópia de trabalho está desatualizada
+prompt-working-copy-stale-detail = O jj não conseguiu atualizar os arquivos no disco depois de salvar. Corrija a causa, como uma pasta somente leitura, e depois atualize a cópia de trabalho.
+prompt-cannot-update-working-copy = Não é possível atualizar a cópia de trabalho
+prompt-update-working-copy = Atualizar cópia de trabalho
+prompt-not-now = Agora não
 prompt-changed-on-disk = { $name } mudou no disco.
 prompt-descendants-changed =
     { $count ->
@@ -178,7 +183,7 @@ absorb-empty = Nada para absorver.
 absorb-apply = Aplicar
 absorb-keep = Cópia de trabalho
 absorb-note = Absorção de { $hunks } em { $commits }.
-absorb-stale = A cópia de trabalho está desatualizada: execute jj workspace update-stale.
+working-copy-stale = A cópia de trabalho está desatualizada: execute jj workspace update-stale.
 absorb-skipped = { $path } ignorado: { $reason }
 
 ## Open dialog
@@ -451,6 +456,9 @@ err-no-working-copy-at = o workspace não tem cópia de trabalho na operação {
 err-no-hunk = nenhum bloco { $hunk }; há { $count }
 err-not-a-destination = { $rev } não é um ancestral mutável da cópia de trabalho em --into
 err-repository-moved = o repositório mudou desde a operação { $op }; liste os blocos novamente
+err-changed-since-preview = o repositório mudou desde a prévia na operação { $op }; nada foi gravado. Salve de novo para ver uma nova prévia
+err-same-file = não é possível salvar { $path }: os dois lados são este arquivo, com edições diferentes
+err-edited-while-stale = a cópia de trabalho tem edições feitas enquanto estava desatualizada; execute jj workspace update-stale para registrá-las
 err-conflict-changed = { $path } em { $change } mudou desde que o triad o leu; nada foi gravado
 err-sides-changed = { $path }: o jj releu um conflito de { $after } lados em vez de um de { $before }
 err-jj-config-load = não é possível ler a configuração do jj { $path }: { $detail }

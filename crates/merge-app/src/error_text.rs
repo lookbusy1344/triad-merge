@@ -124,6 +124,7 @@ impl Namer {
             SessionError::Write(error) => self.write(error),
             SessionError::Semantics(error) => self.semantics(error),
             SessionError::JjConfig(error) => self.jj_config(error),
+            SessionError::SameFile { path } => self.about("err-same-file", &shown(path)),
             // Label counts and command files come from the command line.
             SessionError::Labels(_) | SessionError::Commands { .. } => error.to_string(),
         }
@@ -222,6 +223,10 @@ impl Namer {
                 self.say("err-not-a-destination", &[("rev", rev.into())])
             }
             JjError::RepositoryMoved(op) => self.say("err-repository-moved", &[("op", op.into())]),
+            JjError::EditedWhileStale => self.say("err-edited-while-stale", &[]),
+            JjError::ChangedSincePreview(op) => {
+                self.say("err-changed-since-preview", &[("op", op.into())])
+            }
             JjError::ConflictChanged { path, change } => self.say(
                 "err-conflict-changed",
                 &[("path", path.as_str().into()), ("change", change.into())],

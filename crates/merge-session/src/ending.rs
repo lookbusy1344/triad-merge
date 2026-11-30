@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use merge_core::text::EncodeError;
 
-use crate::{ExitCode, SaveError};
+use crate::{ExitCode, SaveError, Written};
 
 /// What Save & Exit does while conflicts are unresolved (spec §6.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -127,6 +127,10 @@ pub enum Next {
     Refused { error: EncodeError },
     /// Save wrote and recorded the output with the code, and the merge goes on.
     Saved(ExitCode),
+    /// Save wrote the output into its jj commit with the code, but jj could not check out
+    /// the working copy after it: the working copy is stale. Offer to update it; once
+    /// updated, the save goes on as `after` says ([`working_copy_updated`]).
+    SavedStale { code: ExitCode, after: After },
     /// Save wrote the output with `code`, but the repository did not record it, as `error`
     /// says. The merge goes on; the next save or jj command records it.
     SavedUnrecorded { code: ExitCode, error: SaveFault },
@@ -218,14 +222,15 @@ impl PartialEq for SaveFault {
 
 impl Eq for SaveFault {}
 
-/// The outcome of a save, which `after` follows. Save & Exit ends the session as
-/// [`finished`] says; Save goes on with the journal, and a record the repository refused only
+/// The outcome of a save, which `after` follows. A save that left jj's working copy stale
+/// keeps the merge going and says so. Save & Exit ends the session as [`finished`] says; Save goes on with the journal, and a record the repository refused only
 /// says so. A failure keeps the latest work in the journal and leaves the window open.
 #[must_use]
-pub fn saved(outcome: Result<ExitCode, SaveError>, after: After) -> Next {
+pub fn saved(outcome: Result<Written, SaveError>, after: After) -> Next {
     match (outcome, after) {
-        (Ok(code), After::Exit) => finished(code),
-        (Ok(code), After::Stay) => Next::Saved(code),
+        (Ok(Written { code, stale: true }), after) => Next::SavedStale { code, after },
+        (Ok(Written { code, .. }), After::Exit) => finished(code),
+        (Ok(Written { code, .. }), After::Stay) => Next::Saved(code),
         (Err(error @ SaveError::Record { code, .. }), After::Stay) => {
             Next::SavedUnrecorded { code, error: SaveFault(Arc::new(error)) }
         }
@@ -234,6 +239,13 @@ pub fn saved(outcome: Result<ExitCode, SaveError>, after: After) -> Next {
             Next::Failed { undone: Undone::of(&error), error: SaveFault(Arc::new(error)), after }
         }
     }
+}
+
+/// After a save written with `code` that left the working copy stale, which is now updated:
+/// go on as `after` says, as a save that checked out would.
+#[must_use]
+pub fn working_copy_updated(code: ExitCode, after: After) -> Next {
+    saved(Ok(Written { code, stale: false }), after)
 }
 
 /// The answer to the alert after a save that left `undone` undone and was to go on as
@@ -311,8 +323,14 @@ mod tests {
 
     #[test]
     fn a_save_that_stays_reports_its_code_and_keeps_the_journal_going() {
-        assert_eq!(saved(Ok(ExitCode::Resolved), After::Stay), Next::Saved(ExitCode::Resolved));
-        assert_eq!(saved(Ok(ExitCode::Conflicts), After::Stay), Next::Saved(ExitCode::Conflicts));
+        assert_eq!(
+            saved(Ok(fresh(ExitCode::Resolved)), After::Stay),
+            Next::Saved(ExitCode::Resolved)
+        );
+        assert_eq!(
+            saved(Ok(fresh(ExitCode::Conflicts)), After::Stay),
+            Next::Saved(ExitCode::Conflicts)
+        );
     }
 
     #[test]
@@ -389,14 +407,49 @@ mod tests {
         assert_eq!(close_answered(None, None), Next::Stay, "an alert gone with its window");
     }
 
+    fn fresh(code: ExitCode) -> Written {
+        Written { code, stale: false }
+    }
+
     #[test]
-    fn a_resolved_save_removes_the_journal_and_a_conflicted_one_keeps_it() {
+    fn a_save_that_leaves_the_working_copy_stale_says_so_and_keeps_the_window_open() {
+        let stale = |code| Written { code, stale: true };
+        for after in [After::Stay, After::Exit] {
+            assert_eq!(
+                saved(Ok(stale(ExitCode::Resolved)), after),
+                Next::SavedStale { code: ExitCode::Resolved, after }
+            );
+            assert_eq!(
+                saved(Ok(stale(ExitCode::Conflicts)), after),
+                Next::SavedStale { code: ExitCode::Conflicts, after }
+            );
+        }
+    }
+
+    #[test]
+    fn an_updated_working_copy_goes_on_as_the_save_was_to() {
         assert_eq!(
-            saved(Ok(ExitCode::Resolved), After::Exit),
+            working_copy_updated(ExitCode::Resolved, After::Exit),
             Next::Finish { code: ExitCode::Resolved, journal: Journal::Remove }
         );
         assert_eq!(
-            saved(Ok(ExitCode::Conflicts), After::Exit),
+            working_copy_updated(ExitCode::Conflicts, After::Exit),
+            Next::Finish { code: ExitCode::Conflicts, journal: Journal::Flush }
+        );
+        assert_eq!(
+            working_copy_updated(ExitCode::Conflicts, After::Stay),
+            Next::Saved(ExitCode::Conflicts)
+        );
+    }
+
+    #[test]
+    fn a_resolved_save_removes_the_journal_and_a_conflicted_one_keeps_it() {
+        assert_eq!(
+            saved(Ok(fresh(ExitCode::Resolved)), After::Exit),
+            Next::Finish { code: ExitCode::Resolved, journal: Journal::Remove }
+        );
+        assert_eq!(
+            saved(Ok(fresh(ExitCode::Conflicts)), After::Exit),
             Next::Finish { code: ExitCode::Conflicts, journal: Journal::Flush }
         );
     }

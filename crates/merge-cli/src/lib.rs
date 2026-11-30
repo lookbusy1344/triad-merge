@@ -6,6 +6,7 @@ pub mod forward;
 pub mod inspect;
 pub mod install;
 pub mod jj_native;
+use jj_native::STALE_WORKING_COPY;
 pub mod logging;
 
 use std::ffi::OsString;
@@ -588,7 +589,7 @@ fn resolve_in_commit(
     let output = encoded(&opened.doc, ending, opened.path.as_std_path())?;
     let commit = match &opened.destination {
         Destination::Commit(commit) => commit,
-        file @ Destination::File { .. } => return Ok(output.save(file, None)?),
+        file @ Destination::File { .. } => return Ok(output.save(file, None)?.code),
     };
     let rewrite = commit
         .write(output.bytes(), resolve.dry_run)
@@ -638,7 +639,11 @@ fn resolve_headless(
         let written = if resolve.dry_run {
             output.code()
         } else {
-            output.save(&opened.destination, Some(repo))?
+            let written = output.save(&opened.destination, Some(repo))?;
+            if written.stale {
+                report(stderr, &format!("{PROGRAM}: {STALE_WORKING_COPY}\n"), written.code);
+            }
+            written.code
         };
         Ok(if written == ExitCode::Resolved { code } else { written })
     })

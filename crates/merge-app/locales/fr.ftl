@@ -46,6 +46,11 @@ prompt-changed-detail = Rechargez-le et perdez vos modifications, ou gardez votr
 prompt-reload = Recharger
 prompt-output-changed-detail = Un autre programme l’a modifié depuis l’ouverture de la fusion. Enregistrer et quitter remplace ces modifications par la fusion.
 prompt-keep-mine = Garder la mienne
+prompt-working-copy-stale = Enregistré, mais la copie de travail est périmée
+prompt-working-copy-stale-detail = jj n’a pas pu mettre à jour les fichiers sur le disque après l’enregistrement. Corrigez la cause, par exemple un dossier en lecture seule, puis mettez à jour la copie de travail.
+prompt-cannot-update-working-copy = Impossible de mettre à jour la copie de travail
+prompt-update-working-copy = Mettre à jour la copie de travail
+prompt-not-now = Pas maintenant
 prompt-changed-on-disk = { $name } a changé sur le disque.
 prompt-descendants-changed =
     { $count ->
@@ -178,7 +183,7 @@ absorb-empty = Rien à absorber.
 absorb-apply = Appliquer
 absorb-keep = Copie de travail
 absorb-note = Absorption de { $hunks } dans { $commits }.
-absorb-stale = La copie de travail est périmée : lancez jj workspace update-stale.
+working-copy-stale = La copie de travail est périmée : lancez jj workspace update-stale.
 absorb-skipped = { $path } ignoré : { $reason }
 
 ## Open dialog
@@ -451,6 +456,9 @@ err-no-working-copy-at = l’espace de travail n’a pas de copie de travail à 
 err-no-hunk = aucun bloc { $hunk } ; il y en a { $count }
 err-not-a-destination = { $rev } n’est pas un ancêtre modifiable de la copie de travail dans --into
 err-repository-moved = le dépôt a changé depuis l’opération { $op } ; listez de nouveau les blocs
+err-changed-since-preview = le dépôt a changé depuis l’aperçu à l’opération { $op } ; rien n’est écrit. Enregistrez de nouveau pour un nouvel aperçu
+err-same-file = impossible d’enregistrer { $path } : les deux côtés sont ce fichier, avec des modifications différentes
+err-edited-while-stale = la copie de travail contient des modifications faites pendant qu’elle était périmée ; lancez jj workspace update-stale pour les enregistrer
 err-conflict-changed = { $path } dans { $change } a changé depuis que triad l’a lu ; rien n’est écrit
 err-sides-changed = { $path } : jj a relu un conflit de { $after } côtés au lieu d’un de { $before }
 err-jj-config-load = impossible de lire la configuration jj { $path } : { $detail }
