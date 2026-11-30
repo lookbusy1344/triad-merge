@@ -8,7 +8,7 @@ As of 2026-11-30.
 
 Every read of content, files, pipes and repository blobs, stops at `max-file-size-mib`, default 256 MiB (`DESIGN.md` §A4.2).
 
-Each git save stages the current resolution or restores the original conflict stages. A jj save holds one snapshot and locks the session through preview, confirmation and write. File watches follow each file's symlink chain, retain watches on its links and update subscriptions when a link changes.
+Each git save stages the current resolution or restores the original conflict stages, while the index and the stopped operation are still triad's. A jj save holds one snapshot and locks the session through preview, confirmation and write. File watches follow each file's symlink chain, retain watches on its links and update subscriptions when a link changes.
 
 | Milestone | State | Part |
 |---|---|---|

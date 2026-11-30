@@ -301,3 +301,44 @@ fn saves_after_git_removes_the_path_leave_the_index() {
     save.save(false).expect("a save with markers");
     assert_eq!(index_bytes(&fixture), before);
 }
+
+#[test]
+fn a_save_with_markers_after_git_merge_abort_leaves_head_s_bytes_staged() {
+    let fixture = Fixture::new();
+    let one = fixture.commit("one", &[("a.txt", BASE)]);
+    fixture.commit("left", &[("a.txt", OURS)]);
+    let right = fixture.commit_on(&[one], "right", &[("a.txt", THEIRS)]);
+    fixture.stage_conflicts(&[], &[("a.txt", both_changed())]);
+    fixture.write_pseudo_ref("MERGE_HEAD", right);
+    let save = fixture.open().conflict_save(Utf8Path::new("a.txt")).unwrap().expect("a conflict");
+    // The user picks ours, so the staged blob is HEAD's.
+    fixture.write("a.txt", OURS);
+    save.save(true).expect("resolved");
+    // `git merge --abort`: MERGE_HEAD goes and the index holds HEAD's entry, the same blob.
+    std::fs::remove_file(fixture.root().join(".git/MERGE_HEAD")).expect("MERGE_HEAD removed");
+    fixture.stage_conflicts(&[("a.txt", OURS)], &[]);
+    let before = index_bytes(&fixture);
+    fixture.write("a.txt", b"<<<<<<< ours\nleft\n=======\nright\n>>>>>>> theirs\n");
+    save.save(false).expect("a save with markers");
+    assert_eq!(index_bytes(&fixture), before);
+    fixture.write("a.txt", MERGED);
+    save.save(true).expect("a resolved save");
+    assert_eq!(index_bytes(&fixture), before);
+}
+
+#[test]
+fn a_save_with_markers_after_the_resolution_is_committed_leaves_the_index() {
+    let fixture = Fixture::new();
+    fixture.commit("one", &[("a.txt", BASE)]);
+    // A conflict `git stash pop` leaves: stages and no pseudo-ref.
+    fixture.stage_conflicts(&[], &[("a.txt", both_changed())]);
+    let save = fixture.open().conflict_save(Utf8Path::new("a.txt")).unwrap().expect("a conflict");
+    fixture.write("a.txt", MERGED);
+    save.save(true).expect("resolved");
+    // `git commit`: HEAD moves on, the index keeps the staged blob.
+    fixture.commit("resolved", &[("a.txt", MERGED)]);
+    let before = index_bytes(&fixture);
+    fixture.write("a.txt", b"<<<<<<< ours\nleft\n=======\nright\n>>>>>>> theirs\n");
+    save.save(false).expect("a save with markers");
+    assert_eq!(index_bytes(&fixture), before);
+}

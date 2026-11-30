@@ -51,15 +51,25 @@ pub struct GitRepository {
     limit: ByteLimit,
 }
 
-/// The original index stages, without their blob contents, for all saves of one merge, and
-/// the stage-0 blob the last resolved save wrote. A save touches the index only while it
-/// holds the conflict's stages or that blob.
+/// The git operation a conflict belongs to: `HEAD`'s commit and the target of each of
+/// [`PENDING`]. `git merge --abort`, `git commit` and each step of a rebase change it.
+#[derive(Debug, PartialEq, Eq)]
+struct Operation {
+    head: Option<gix::ObjectId>,
+    pending: [Option<gix::ObjectId>; PENDING.len()],
+}
+
+/// The original index stages, without their blob contents, for all saves of one merge, the
+/// operation that left them, and the stage-0 blob the last resolved save wrote. A save
+/// touches the index only while it holds the conflict's stages, or that blob within the
+/// same operation.
 #[derive(Debug)]
 struct ConflictSave {
     root: Utf8PathBuf,
     path: Utf8PathBuf,
     limit: ByteLimit,
     entries: Vec<gix::index::Entry>,
+    operation: Operation,
     staged: Mutex<Option<gix::ObjectId>>,
 }
 
@@ -71,7 +81,7 @@ impl vcs::ConflictSave for ConflictSave {
             &self.path,
             resolved,
             &self.entries,
-            *staged,
+            staged.map(|id| (id, &self.operation)),
         )?;
         Ok(())
     }
@@ -251,6 +261,17 @@ impl GitRepository {
         Ok([None, ours, None])
     }
 
+    /// The operation the index's conflicts belong to.
+    fn operation(&self) -> Result<Operation, VcsError> {
+        let target = |name| match self.commit(name) {
+            Ok(commit) => Ok(Some(commit)),
+            Err(VcsError::UnknownRevision(_)) => Ok(None),
+            Err(error) => Err(error),
+        };
+        let [merge, pick, revert, rebase] = PENDING.map(|(name, _)| target(name));
+        Ok(Operation { head: self.head_id()?, pending: [merge?, pick?, revert?, rebase?] })
+    }
+
     /// `HEAD`'s commit ID, or none before the first commit.
     fn head_id(&self) -> Result<Option<gix::ObjectId>, VcsError> {
         Ok(self.head_commit()?.map(|commit| commit.id))
@@ -324,10 +345,11 @@ impl GitRepository {
     /// Replace `path`'s conflict stages with one stage-0 entry for its working-tree file, as
     /// `git add` does: the bytes through git's clean filters, the executable bit from the file
     /// under `core.fileMode`, else from ours, then theirs, and the file's stat. While the
-    /// index holds `staged`, the blob an earlier save staged, a resolved save stages again and
-    /// a save with markers puts back the `original` stages. An index that holds neither the
-    /// conflict's stages nor `staged` left the conflict outside triad, through `git add`,
-    /// `git merge --abort` or `git rm`, and is left alone. The index lock guards the read and
+    /// index holds the blob of `staged`, an earlier save's, and the repository is still in
+    /// its operation, a resolved save stages again and a save with markers puts back the
+    /// `original` stages. Any other index without the conflict's stages left the conflict
+    /// outside triad, through `git add`, `git merge --abort`, `git commit` or `git rm`, and
+    /// is left alone. The index lock guards the read and
     /// write; the tree cache goes, since it may name the conflict. Returns the blob the index
     /// now holds at stage 0 from this save.
     fn stage_save(
@@ -335,7 +357,7 @@ impl GitRepository {
         path: &Utf8Path,
         resolved: bool,
         original: &[gix::index::Entry],
-        staged: Option<gix::ObjectId>,
+        staged: Option<(gix::ObjectId, &Operation)>,
     ) -> Result<Option<gix::ObjectId>, VcsError> {
         use gix::index::entry::{Flags, Stage};
         use gix::lock::acquire::Fail;
@@ -355,11 +377,15 @@ impl GitRepository {
         let conflicted = CONFLICT_STAGES
             .into_iter()
             .any(|stage| index.entry_by_path_and_stage(git_path.as_ref(), stage).is_some());
-        let ours = staged.is_some_and(|id| {
-            index
-                .entry_by_path_and_stage(git_path.as_ref(), Stage::Unconflicted)
-                .is_some_and(|entry| entry.id == id)
-        });
+        let ours = match staged {
+            Some((id, operation)) => {
+                index
+                    .entry_by_path_and_stage(git_path.as_ref(), Stage::Unconflicted)
+                    .is_some_and(|entry| entry.id == id)
+                    && self.operation()? == *operation
+            }
+            None => false,
+        };
         if !conflicted && !ours {
             return Ok(None);
         }
@@ -802,15 +828,18 @@ impl Repository for GitRepository {
             .into_iter()
             .filter_map(|stage| index.entry_by_path_and_stage(git_path.as_ref(), stage).cloned())
             .collect();
-        Ok((!entries.is_empty()).then(|| {
-            Arc::new(ConflictSave {
-                root: self.root.clone(),
-                path: path.to_owned(),
-                limit: self.limit,
-                entries,
-                staged: Mutex::new(None),
-            }) as Arc<dyn vcs::ConflictSave>
-        }))
+        if entries.is_empty() {
+            return Ok(None);
+        }
+        let operation = self.operation()?;
+        Ok(Some(Arc::new(ConflictSave {
+            root: self.root.clone(),
+            path: path.to_owned(),
+            limit: self.limit,
+            entries,
+            operation,
+            staged: Mutex::new(None),
+        })))
     }
 
     fn record_save(&mut self, path: &Utf8Path, resolved: bool) -> Result<(), VcsError> {
