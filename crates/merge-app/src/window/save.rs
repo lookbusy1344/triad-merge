@@ -272,6 +272,9 @@ impl MergeWindow {
                 if update {
                     this.update_working_copy(code, after, window, cx);
                 } else {
+                    this.session.end_update();
+                    this.lock_result(cx);
+                    this.schedule_journal(cx);
                     let unresolved = this.session.document().unresolved();
                     this.save_note = Some(strings::saved_stale(unresolved).into());
                     cx.notify();
@@ -293,6 +296,8 @@ impl MergeWindow {
         let Some(commit) = self.session.in_commit().cloned() else {
             // Only a save into a commit leaves the working copy stale.
             tracing::warn!("no commit to update the working copy of");
+            self.session.end_update();
+            self.lock_result(cx);
             return;
         };
         cx.spawn_in(window, async move |this, cx| {
@@ -300,6 +305,8 @@ impl MergeWindow {
             ignore_closed_view(this.update_in(cx, |this, window, cx| match updated {
                 Ok(freshness) => {
                     tracing::info!(?freshness, "updated the working copy");
+                    this.session.end_update();
+                    this.lock_result(cx);
                     this.step(ending::working_copy_updated(code, after), window, cx);
                 }
                 Err(error) => {
@@ -371,8 +378,8 @@ impl MergeWindow {
             let saved = cx.background_spawn(async move { job.run() }).await;
             ignore_closed_view(this.update_in(cx, |this, window, cx| {
                 this.save_task = None;
-                this.set_saving(false, cx);
                 let next = this.session.saved(saved);
+                this.lock_result(cx);
                 // The session goes on: OUTPUT may hold the save's write now.
                 if !matches!(next, Next::Finish { .. }) {
                     this.stamp_output(window, cx);

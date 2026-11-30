@@ -405,9 +405,11 @@ impl Session {
     }
 
     /// End a save, take back its journal, unlock the session, and give the next step. A
-    /// Save that wrote and recorded the output is the one Close and Discard end with.
+    /// Save that wrote and recorded the output is the one Close and Discard end with. A save
+    /// that left jj's working copy stale keeps the session locked until
+    /// [`Session::end_update`], so no command lands between the save and its exit.
     pub fn saved(&mut self, saved: Saved) -> Next {
-        self.saving = false;
+        self.saving = matches!(saved.outcome, Ok(Written { stale: true, .. }));
         if let Some(recovery) = saved.recovery {
             self.recovery = Some(recovery);
         }
@@ -419,6 +421,12 @@ impl Session {
             self.last_saved = Some(LastSaved { code, changes: self.changes });
         }
         ending::saved(saved.outcome, saved.after)
+    }
+
+    /// End the update of a stale working copy after a save, updated or not, and unlock the
+    /// session.
+    pub fn end_update(&mut self) {
+        self.saving = false;
     }
 
     /// What a save would write into the jj commit `resolve -r` opened, to run on a thread of
@@ -490,6 +498,24 @@ mod tests {
         let doc = conflict();
         recovery.hashed(input_hashes(doc.inputs()), doc.start());
         Session::new(doc, target(Some(dir.join("out")), UnresolvedSave::Write), Some(recovery))
+    }
+
+    #[test]
+    fn a_save_that_left_the_working_copy_stale_keeps_the_session_locked_until_the_update_ends() {
+        let mut session = Session::new(conflict(), target(None, UnresolvedSave::Write), None);
+        let stale = Saved {
+            outcome: Ok(Written { code: ExitCode::Resolved, stale: true }),
+            after: After::Exit,
+            recovery: None,
+        };
+        assert_eq!(
+            session.saved(stale),
+            Next::SavedStale { code: ExitCode::Resolved, after: After::Exit }
+        );
+        assert!(matches!(session.apply(pick_left()), Err(Refused::Saving)));
+        session.end_update();
+        assert!(!session.saving());
+        session.apply(pick_left()).expect("the session takes commands again");
     }
 
     #[test]

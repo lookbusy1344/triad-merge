@@ -347,6 +347,29 @@ mod jj {
 
     #[cfg(unix)]
     #[gpui_kit::test]
+    fn the_result_stays_locked_until_the_update_ends(cx: &mut TestAppContext) {
+        let (fixture, merge, _) = stacked();
+        let (window, view, finished) = open_in(cx, &fixture, &merge);
+        save_and_exit_stale(cx, &fixture, window);
+        let try_to_edit = |cx: &mut TestAppContext| {
+            act(cx, window, |window, cx| {
+                window.click(merge_app::window::RESULT_ID, cx);
+                window.press("secondary-2", cx);
+                window.render_frame(cx);
+                window.input("x", cx);
+            });
+        };
+        try_to_edit(cx);
+        assert_eq!(common::texts(cx, &view), ("left\n".to_owned(), "left\n".to_owned()));
+        cx.simulate_prompt_answer(UPDATE);
+        try_to_edit(cx);
+        assert_eq!(common::texts(cx, &view), ("left\n".to_owned(), "left\n".to_owned()));
+        cx.run_until_parked();
+        assert_eq!(finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
     fn an_update_that_fails_again_says_why_and_offers_another(cx: &mut TestAppContext) {
         let (fixture, merge, _) = stacked();
         let (window, _view, finished) = open_in(cx, &fixture, &merge);
@@ -368,7 +391,7 @@ mod jj {
     #[gpui_kit::test]
     fn not_now_keeps_the_window_open_and_the_working_copy_stale(cx: &mut TestAppContext) {
         let (fixture, merge, _) = stacked();
-        let (window, _view, finished) = open_in(cx, &fixture, &merge);
+        let (window, view, finished) = open_in(cx, &fixture, &merge);
         save_and_exit_stale(cx, &fixture, window);
         cx.simulate_prompt_answer(NOT_NOW);
         cx.run_until_parked();
@@ -378,8 +401,13 @@ mod jj {
             vcs::Repository::snapshot(&mut fixture.open().with_config(ConfigEnv::default()))
                 .expect_err("still stale");
         assert!(matches!(error, vcs::VcsError::StaleWorkspace(_)), "{error:?}");
-        // Close ends with the save's code: the commit holds the resolution.
+        // The merge takes commands again.
+        press(cx, window, "secondary-2");
+        assert_eq!(common::texts(cx, &view).1, "left\na\n");
+        // Discard ends with the save's code: the commit holds the resolution.
         press(cx, window, "secondary-w");
+        cx.simulate_prompt_answer("Discard");
+        cx.run_until_parked();
         assert_eq!(finished.codes(), [ExitCode::Resolved]);
     }
 }
