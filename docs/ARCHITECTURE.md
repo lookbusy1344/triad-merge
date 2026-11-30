@@ -334,7 +334,7 @@ The top panes are rows, not editors: `pane_scroll`, `row_wrap` and `sideways` sc
 - Chrome: `toolbar`, `menu_button`, `button`, `tooltip`, `status_bar`, `alert`, `settings_banner`, `elevation`, `corners`, after Zed's components and `docs/STYLE.md`.
 - Panes: `ruler`, `scrollbars`, `wrap`, `origin_column`, `move_pill`, `blink`, `go_to_line`, `tones` (region colours from the settings).
 - Syntax: `syntax` and `editor_syntax` colour the top panes and editors, parsing off the UI thread; `syntax_colours` adjusts the light theme for contrast.
-- Files: `file_watch` and `output_watch` notice changes another program makes; `merge_session::diff_session` tells the diff window's own writes apart.
+- Files: `file_watch` owns the OS watcher on a background worker and follows file symlinks, watching each link and target directory and updating subscriptions after a link changes. `output_watch` stamps merge output to notice changes another program makes; `merge_session::diff_session` tells the diff window's own writes apart.
 - Text: `strings` holds every string a window shows, each a Fluent message from `locales/` formatted by `i18n`; `error_text` names each error in the run's language.
 - `keys` turns `merge-config`'s `KeyBindings` into GPUI's.
 - `choice`: the ways to fill a region from the two sides, for the result pane's right-click menu.
