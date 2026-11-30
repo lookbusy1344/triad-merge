@@ -2,6 +2,22 @@
 
 What changed for users in each release, newest first. [docs/release.md](docs/release.md) says how to write a section.
 
+## 0.4.0 — 2026-11-30
+
+- `max-file-size-mib` sets the most triad reads from one file, pipe or repository blob, default 256 MiB; `--max-file-size-mib` sets it for one run. A larger input exits with 3 and names the limit.
+- Rename and copy detection in the directory diff holds less memory, and finds the pairs jj finds however large the files.
+
+Fixes:
+
+- Edits made in the diff window during Save & Exit are kept: the window stays open.
+- A command that cannot write its result to stdout exits with 3.
+- A unified patch written to a pipe or a file keeps its bytes unescaped.
+- Text that is not UTF-8 in one input reads the same way in every input of a merge and both sides of a diff.
+- Hidden characters show as escapes in window titles, rows, tooltips and messages.
+- A lone carriage return draws as a badge; U+2800 braille pattern blank counts as invisible.
+- A conflict label ends at its first line break, and the marker parser reads at most 16 sides and 8 marker lengths.
+- Windows fit their frame on Linux desktops that draw it in the window.
+
 ## 0.3.0 — 2026-11-24
 
 - Builds for Linux ARM64 and Windows ARM64.
