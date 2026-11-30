@@ -457,6 +457,7 @@ err-no-working-copy-at = obszar roboczy nie ma kopii roboczej w operacji { $op }
 err-no-hunk = brak fragmentu { $hunk }; liczba fragmentów: { $count }
 err-not-a-destination = { $rev } nie jest zmiennym przodkiem kopii roboczej w --into
 err-repository-moved = repozytorium zmieniło się od operacji { $op }; wyświetl fragmenty ponownie
+err-same-file = nie można zapisać { $path }: obie strony to ten plik, z różnymi zmianami
 err-conflict-changed = { $path } w { $change } zmienił się od odczytu przez triad; nic nie zostało zapisane
 err-sides-changed = { $path }: jj odczytał konflikt o liczbie stron { $after } zamiast { $before }
 err-jj-config-load = nie można odczytać konfiguracji jj { $path }: { $detail }

@@ -385,6 +385,7 @@ err-no-working-copy-at = 작업 { $op } 시점에 작업 공간에 작업 사본
 err-no-hunk = 헝크 { $hunk }이(가) 없습니다. 헝크는 { $count }개입니다
 err-not-a-destination = --into의 { $rev }은(는) 작업 사본의 변경 가능한 조상이 아닙니다
 err-repository-moved = 작업 { $op } 이후 저장소가 바뀌었습니다. 헝크를 다시 나열하세요
+err-same-file = { $path }을(를) 저장할 수 없습니다: 양쪽이 이 파일이며 편집 내용이 다릅니다
 err-conflict-changed = { $change }의 { $path }이(가) triad가 읽은 뒤 바뀌었습니다. 아무것도 쓰지 않습니다
 err-sides-changed = { $path }: jj가 { $before }면 충돌을 { $after }면 충돌로 다시 읽었습니다
 err-jj-config-load = jj 설정 { $path }을(를) 읽을 수 없습니다: { $detail }

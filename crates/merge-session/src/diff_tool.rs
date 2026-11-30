@@ -109,14 +109,47 @@ pub struct Saved {
 }
 
 /// Write each of `sides` to its path, then snapshot `working_copy` when a write succeeded,
-/// as a jj command would (spec §6.1). A failed write leaves the other sides written.
+/// as a jj command would (spec §6.1). A failed write leaves the other sides written. Sides
+/// that resolve to one file, by path or through symbolic links, and hold different text are
+/// not written: either write would replace the other's edits.
 #[must_use]
 pub fn save(sides: &[SideSave], working_copy: Option<&WorkingCopy>) -> Saved {
-    let written: Vec<_> =
-        sides.iter().map(|side| save_text(&side.path, side.encoding, side.text.chunks())).collect();
+    let files: Vec<PathBuf> = sides.iter().map(|side| file_of(&side.path)).collect();
+    let clashes = |at: usize| {
+        sides.iter().zip(&files).enumerate().any(|(other, (side, file))| {
+            other != at && *file == files[at] && !same_text(side, &sides[at])
+        })
+    };
+    let written: Vec<_> = sides
+        .iter()
+        .enumerate()
+        .map(|(at, side)| {
+            if clashes(at) {
+                return Err(SessionError::SameFile { path: side.path.clone() });
+            }
+            save_text(&side.path, side.encoding, side.text.chunks())
+        })
+        .collect();
     let snapshot =
         working_copy.filter(|_| written.iter().any(Result::is_ok)).map(WorkingCopy::snapshot);
     Saved { written, snapshot }
+}
+
+/// The file `path` writes to: its canonical path, through every symbolic link; for a
+/// missing file, its canonical directory joined with its name; else `path` itself.
+fn file_of(path: &Path) -> PathBuf {
+    dunce::canonicalize(path)
+        .ok()
+        .or_else(|| {
+            let directory = dunce::canonicalize(path.parent()?).ok()?;
+            Some(directory.join(path.file_name()?))
+        })
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
+/// Whether two sides write the same bytes.
+fn same_text(a: &SideSave, b: &SideSave) -> bool {
+    a.encoding == b.encoding && a.text == b.text
 }
 
 #[derive(Debug, thiserror::Error)]

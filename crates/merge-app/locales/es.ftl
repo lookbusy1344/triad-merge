@@ -442,6 +442,7 @@ err-no-working-copy-at = el espacio de trabajo no tiene copia de trabajo en la o
 err-no-hunk = no existe el bloque { $hunk }; hay { $count }
 err-not-a-destination = { $rev } no es un ancestro mutable de la copia de trabajo en --into
 err-repository-moved = el repositorio cambió desde la operación { $op }; vuelva a listar los bloques
+err-same-file = no se puede guardar { $path }: ambos lados son este archivo, con cambios distintos
 err-conflict-changed = { $path } en { $change } cambió desde que triad lo leyó; no se escribe nada
 err-sides-changed = { $path }: jj releyó un conflicto de { $after } lados en lugar de uno de { $before }
 err-jj-config-load = no se puede leer la configuración de jj { $path }: { $detail }

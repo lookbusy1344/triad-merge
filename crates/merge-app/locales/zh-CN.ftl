@@ -385,6 +385,7 @@ err-no-working-copy-at = 工作区在操作 { $op } 时没有工作副本
 err-no-hunk = 没有差异块 { $hunk }；共有 { $count } 个
 err-not-a-destination = --into 中的 { $rev } 不是工作副本的可变祖先
 err-repository-moved = 自操作 { $op } 以来仓库已变更；请重新列出差异块
+err-same-file = 无法保存 { $path }：两侧是同一个文件，且编辑不同
 err-conflict-changed = { $change } 中的 { $path } 在 triad 读取后已变更；未写入任何内容
 err-sides-changed = { $path }：jj 把一个 { $before } 方的冲突读回为 { $after } 方
 err-jj-config-load = 无法读取 jj 配置 { $path }：{ $detail }

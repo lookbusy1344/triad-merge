@@ -457,6 +457,7 @@ err-no-working-copy-at = робоча область не має робочої 
 err-no-hunk = немає фрагмента { $hunk }; усього фрагментів: { $count }
 err-not-a-destination = { $rev } — не змінний предок робочої копії в --into
 err-repository-moved = репозиторій змінився після операції { $op }; отримайте список фрагментів знову
+err-same-file = не вдається зберегти { $path }: обидві сторони — цей файл, з різними правками
 err-conflict-changed = { $path } у { $change } змінився після читання triad; нічого не записано
 err-sides-changed = { $path }: jj прочитав конфлікт із кількістю сторін { $after } замість { $before }
 err-jj-config-load = не вдається прочитати конфігурацію jj { $path }: { $detail }

@@ -124,6 +124,7 @@ impl Namer {
             SessionError::Write(error) => self.write(error),
             SessionError::Semantics(error) => self.semantics(error),
             SessionError::JjConfig(error) => self.jj_config(error),
+            SessionError::SameFile { path } => self.about("err-same-file", &shown(path)),
             // Label counts and command files come from the command line.
             SessionError::Labels(_) | SessionError::Commands { .. } => error.to_string(),
         }

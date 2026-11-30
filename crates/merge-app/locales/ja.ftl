@@ -385,6 +385,7 @@ err-no-working-copy-at = 操作 { $op } の時点でワークスペースに作�
 err-no-hunk = ハンク { $hunk } はありません。ハンクは { $count } 件です
 err-not-a-destination = --into の { $rev } は作業コピーの変更可能な祖先ではありません
 err-repository-moved = 操作 { $op } 以降にリポジトリが変更されました。ハンクを一覧し直してください
+err-same-file = { $path } を保存できません: 両側がこのファイルで、編集内容が異なります
 err-conflict-changed = { $change } の { $path } は triad が読み込んだ後に変更されました。何も書き込みません
 err-sides-changed = { $path }: jj は { $before } 面の競合を { $after } 面の競合として読み戻しました
 err-jj-config-load = jj の設定 { $path } を読み込めません: { $detail }

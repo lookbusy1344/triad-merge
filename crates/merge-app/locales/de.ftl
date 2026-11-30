@@ -442,6 +442,7 @@ err-no-working-copy-at = der Workspace hat bei Operation { $op } keine Arbeitsko
 err-no-hunk = kein Abschnitt { $hunk }; es gibt { $count }
 err-not-a-destination = { $rev } ist in --into kein veränderlicher Vorfahre der Arbeitskopie
 err-repository-moved = das Repository hat sich seit Operation { $op } geändert; Abschnitte erneut auflisten
+err-same-file = { $path } kann nicht gespeichert werden: beide Seiten sind diese Datei, mit unterschiedlichen Änderungen
 err-conflict-changed = { $path } in { $change } hat sich geändert, seit triad es gelesen hat; nichts wird geschrieben
 err-sides-changed = { $path }: jj las einen Konflikt mit { $after } Seiten statt einem mit { $before } zurück
 err-jj-config-load = jj-Konfiguration { $path } kann nicht gelesen werden: { $detail }

@@ -118,6 +118,9 @@ pub enum SessionError {
     JjConfig(#[from] vcs_jj::config::ConfigError),
     #[error("{}: {source}", path.display())]
     Commands { path: PathBuf, source: replay::ReplayError },
+    /// Both sides of a diff save to one file and hold different text: neither is written.
+    #[error("cannot save {}: both sides are this file, with different edits", path.display())]
+    SameFile { path: PathBuf },
 }
 
 /// The semantics, same-change rule and hunk level of a merge in the run's repository `repo`,
