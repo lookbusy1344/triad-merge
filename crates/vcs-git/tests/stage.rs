@@ -342,3 +342,48 @@ fn a_save_with_markers_after_the_resolution_is_committed_leaves_the_index() {
     save.save(false).expect("a save with markers");
     assert_eq!(index_bytes(&fixture), before);
 }
+
+#[test]
+fn saves_after_a_new_merge_conflicts_at_the_path_leave_its_stages() {
+    let fixture = Fixture::new();
+    let one = fixture.commit("one", &[("a.txt", BASE)]);
+    fixture.commit("left", &[("a.txt", OURS)]);
+    let right = fixture.commit_on(&[one], "right", &[("a.txt", THEIRS)]);
+    fixture.stage_conflicts(&[], &[("a.txt", both_changed())]);
+    fixture.write_pseudo_ref("MERGE_HEAD", right);
+    let save = fixture.open().conflict_save(Utf8Path::new("a.txt")).unwrap().expect("a conflict");
+    fixture.write("a.txt", MERGED);
+    save.save(true).expect("resolved");
+    // `git merge --abort`, then `git merge other`, which conflicts at the same path.
+    let other = fixture.commit_on(&[one], "other", &[("a.txt", b"other\n")]);
+    fixture.stage_conflicts(
+        &[],
+        &[("a.txt", [BASE, OURS, b"other\n"].map(|bytes| Some(Entry::File(bytes))))],
+    );
+    fixture.write_pseudo_ref("MERGE_HEAD", other);
+    let before = index_bytes(&fixture);
+    fixture.write("a.txt", b"stale\n");
+    save.save(true).expect("a resolved save");
+    assert_eq!(index_bytes(&fixture), before);
+    fixture.write("a.txt", b"<<<<<<< ours\nleft\n=======\nright\n>>>>>>> theirs\n");
+    save.save(false).expect("a save with markers");
+    assert_eq!(index_bytes(&fixture), before);
+}
+
+#[test]
+fn a_resolved_save_leaves_other_stages_of_the_same_operation() {
+    let fixture = Fixture::new();
+    fixture.commit("one", &[("a.txt", BASE)]);
+    // A conflict `git stash pop` leaves: stages and no pseudo-ref.
+    fixture.stage_conflicts(&[], &[("a.txt", both_changed())]);
+    let save = fixture.open().conflict_save(Utf8Path::new("a.txt")).unwrap().expect("a conflict");
+    // `git reset --hard`, then `git stash pop` of another stash: HEAD stays, the stages change.
+    fixture.stage_conflicts(
+        &[],
+        &[("a.txt", [BASE, b"other\n", THEIRS].map(|bytes| Some(Entry::File(bytes))))],
+    );
+    let before = index_bytes(&fixture);
+    fixture.write("a.txt", MERGED);
+    save.save(true).expect("a resolved save");
+    assert_eq!(index_bytes(&fixture), before);
+}
