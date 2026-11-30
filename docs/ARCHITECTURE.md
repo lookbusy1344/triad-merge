@@ -127,7 +127,7 @@ The types follow jj's model (spec §1.2): a `Conflict` has n `sides` and n − 1
 - **Reading trees:** `file_at(path, &RevSpec)`, `entry_at`, `tree(rev) -> Box<dyn Tree>`, `working_tree()`, `changed_paths(rev)`, `default_parent(path)`, and `pin(rev)` and `default_base()`, which resolve a revision once to a `Pinned` name and `RevSpec`.
 - **Conflicts:** `conflicts()` lists conflicted paths; `read_conflict(path)` gives the terms; `recorded(path)`; `conflict_style()` reads the user's marker style.
 - **Line origins** (spec §7.3): `annotate(path, commit) -> Annotation`, `describe(commit) -> LineOrigin`, `merge_candidates()`, `copy_candidates()`, `working_copy_id()`, `index_base()`, `commits(revset)`, `merge_base`. Each backend says which commits an input may come from; `merge-session` matches them by content.
-- **Writing:** `snapshot()` takes the working copy in; `record_save(path, resolved)` records a save.
+- **Writing:** `snapshot()` takes the working copy in; `record_save(path, resolved)` records a save. `conflict_save(path)` returns an optional shared `ConflictSave` for metadata a backend needs across saves.
 
 `RevSpec` names a revision as the user typed it; `CommitId` wraps a hex ID. `VcsError` covers a missing repository, a path outside it, non-UTF-8 paths, a missing working copy, and `Backend { context, source }` for anything the library returns.
 
@@ -145,7 +145,7 @@ Both reach their VCS only through its library, never its executable. gix is exac
 
 - **Conflicts** come from the index: `read_conflict` reads stages 1–3 of a path, and labels them from the operation git stopped in (merge, rebase, cherry-pick, revert), which `merge_candidates` also reports.
 - **Origins** use gix's `blame`.
-- **Saving:** `snapshot` does nothing, since git takes the working tree in only at `git add`. `record_save` stages a resolved file through git's clean filters, as `git add` would.
+- **Saving:** `snapshot` does nothing, since git takes the working tree in only at `git add`. `record_save` stages a resolved file through git's clean filters, as `git add` would. `conflict_save` retains the original index entries without their blob contents; the session shares that record across saves. Its resolved saves update stage 0, and its saves with markers restore the original stages, through a fresh repository and the index lock.
 - `tool_config` writes the `mergetool` and `difftool` entries of spec §7.1 into a git config file.
 - `testing` (feature) builds repositories in temporary directories through gix, conflicted ones through `gix-merge`; the product never merges trees.
 

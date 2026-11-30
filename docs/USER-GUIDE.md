@@ -343,7 +343,7 @@ triad-merge resolve src/lib.rs
 triad-merge resolve --headless src/lib.rs
 ```
 
-A resolved save is staged, as `git add` does. A save with conflicts left writes markers to the file and keeps the index stages, so the next `resolve` opens what is left.
+Each resolved save stages the current file, as `git add` does. A save with conflicts left writes markers to the file and restores the original index stages, including after a resolved save, so the next `resolve` opens what is left.
 
 triad reads git's `merge.conflictStyle` for the markers it writes.
 

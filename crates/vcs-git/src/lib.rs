@@ -6,6 +6,7 @@ pub mod tool_config;
 
 use std::collections::BTreeSet;
 use std::error::Error;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
 use gix::bstr::BString;
@@ -48,6 +49,32 @@ pub struct GitRepository {
     root: Utf8PathBuf,
     /// The most bytes a blob or a filter's output may hold.
     limit: ByteLimit,
+}
+
+/// The original index stages, without their blob contents, for all saves of one merge, and
+/// the stage-0 blob the last resolved save wrote. A save touches the index only while it
+/// holds the conflict's stages or that blob.
+#[derive(Debug)]
+struct ConflictSave {
+    root: Utf8PathBuf,
+    path: Utf8PathBuf,
+    limit: ByteLimit,
+    entries: Vec<gix::index::Entry>,
+    staged: Mutex<Option<gix::ObjectId>>,
+}
+
+impl vcs::ConflictSave for ConflictSave {
+    fn save(&self, resolved: bool) -> Result<(), VcsError> {
+        // A panic in another save leaves the last value written, which is still accurate.
+        let mut staged = self.staged.lock().unwrap_or_else(PoisonError::into_inner);
+        *staged = GitRepository::open(&self.root)?.with_limit(self.limit).stage_save(
+            &self.path,
+            resolved,
+            &self.entries,
+            *staged,
+        )?;
+        Ok(())
+    }
 }
 
 impl GitRepository {
@@ -296,14 +323,26 @@ impl GitRepository {
 
     /// Replace `path`'s conflict stages with one stage-0 entry for its working-tree file, as
     /// `git add` does: the bytes through git's clean filters, the executable bit from the file
-    /// under `core.fileMode`, else from ours, then theirs, and the file's stat. A path
-    /// without stages is left alone. The tree cache goes, since it may name the conflict.
-    /// The index is read and written under its lock, so no other writer's change is lost.
-    fn stage_resolution(&self, path: &Utf8Path) -> Result<(), VcsError> {
-        use gix::index::entry::{Flags, Mode, Stage, Stat};
+    /// under `core.fileMode`, else from ours, then theirs, and the file's stat. While the
+    /// index holds `staged`, the blob an earlier save staged, a resolved save stages again and
+    /// a save with markers puts back the `original` stages. An index that holds neither the
+    /// conflict's stages nor `staged` left the conflict outside triad, through `git add`,
+    /// `git merge --abort` or `git rm`, and is left alone. The index lock guards the read and
+    /// write; the tree cache goes, since it may name the conflict. Returns the blob the index
+    /// now holds at stage 0 from this save.
+    fn stage_save(
+        &self,
+        path: &Utf8Path,
+        resolved: bool,
+        original: &[gix::index::Entry],
+        staged: Option<gix::ObjectId>,
+    ) -> Result<Option<gix::ObjectId>, VcsError> {
+        use gix::index::entry::{Flags, Stage};
         use gix::lock::acquire::Fail;
         /// The mode bits `core.sharedRepository` would add; gix's own index write adds none.
         const NO_SHARED_PERMISSIONS: i32 = 0;
+        /// The stages a conflict's mode comes from, in the order `git add` takes it.
+        const CONFLICT_STAGES: [Stage; 3] = [Stage::Ours, Stage::Theirs, Stage::Base];
         let git_path = git_path(path);
         let lock = gix::lock::File::acquire_to_update_resource(
             self.repo.index_path(),
@@ -313,13 +352,65 @@ impl GitRepository {
         )
         .map_err(backend("writing the index"))?;
         let mut index = self.repo.open_index().map_err(backend("reading the index"))?;
-        let staged_mode =
-            |stage| index.entry_by_path_and_stage(git_path.as_ref(), stage).map(|entry| entry.mode);
-        let Some(conflict_mode) =
-            [Stage::Ours, Stage::Theirs, Stage::Base].into_iter().find_map(staged_mode)
-        else {
-            return Ok(());
+        let conflicted = CONFLICT_STAGES
+            .into_iter()
+            .any(|stage| index.entry_by_path_and_stage(git_path.as_ref(), stage).is_some());
+        let ours = staged.is_some_and(|id| {
+            index
+                .entry_by_path_and_stage(git_path.as_ref(), Stage::Unconflicted)
+                .is_some_and(|entry| entry.id == id)
+        });
+        if !conflicted && !ours {
+            return Ok(None);
+        }
+        let staged_mode = |stage| {
+            index
+                .entry_by_path_and_stage(git_path.as_ref(), stage)
+                .or_else(|| original.iter().find(|entry| entry.stage() == stage))
+                .map(|entry| entry.mode)
         };
+        let Some(conflict_mode) = CONFLICT_STAGES.into_iter().find_map(staged_mode) else {
+            return Ok(None);
+        };
+        let now_staged = if resolved {
+            let (stat, id, mode) = self.resolved_entry(path, conflict_mode, &index)?;
+            index.remove_entries(|_, entry_path, _| entry_path == git_path);
+            index.dangerously_push_entry(stat, id, Flags::empty(), mode, git_path.as_ref());
+            Some(id)
+        } else {
+            if !ours {
+                return Ok(None);
+            }
+            index.remove_entries(|_, entry_path, _| entry_path == git_path);
+            for entry in original {
+                index.dangerously_push_entry(
+                    entry.stat,
+                    entry.id,
+                    entry.flags,
+                    entry.mode,
+                    git_path.as_ref(),
+                );
+            }
+            None
+        };
+        index.sort_entries();
+        index.remove_tree();
+        let mut out = std::io::BufWriter::new(lock);
+        index
+            .write_to(&mut out, gix::index::write::Options::default())
+            .map_err(backend("writing the index"))?;
+        let lock = out.into_inner().map_err(|e| backend("writing the index")(e.into_error()))?;
+        lock.commit().map_err(|e| backend("writing the index")(e.error))?;
+        Ok(now_staged)
+    }
+
+    fn resolved_entry(
+        &self,
+        path: &Utf8Path,
+        conflict_mode: gix::index::entry::Mode,
+        index: &gix::index::State,
+    ) -> Result<(gix::index::entry::Stat, gix::ObjectId, gix::index::entry::Mode), VcsError> {
+        use gix::index::entry::{Mode, Stat};
         let file = self.root.join(path);
         let metadata = gix::index::fs::Metadata::from_path_no_follow(file.as_std_path())
             .map_err(backend("reading a file's metadata"))?;
@@ -334,20 +425,10 @@ impl GitRepository {
             .limit
             .read_file(file.as_std_path())
             .map_err(backend("reading the resolved file"))?;
-        let blob = self.clean(path, &bytes, &index)?;
+        let blob = self.clean(path, &bytes, index)?;
         let id = self.repo.write_blob(blob).map_err(backend("writing the resolved file"))?.detach();
         let stat = Stat::from_fs(&metadata).map_err(backend("reading a file's times"))?;
-        index.remove_entries(|_, entry_path, _| entry_path == git_path);
-        index.dangerously_push_entry(stat, id, Flags::empty(), mode, git_path.as_ref());
-        index.sort_entries();
-        index.remove_tree();
-        let mut out = std::io::BufWriter::new(lock);
-        index
-            .write_to(&mut out, gix::index::write::Options::default())
-            .map_err(backend("writing the index"))?;
-        let lock = out.into_inner().map_err(|e| backend("writing the index")(e.into_error()))?;
-        lock.commit().map_err(|e| backend("writing the index")(e.error))?;
-        Ok(())
+        Ok((stat, id, mode))
     }
 
     /// `bytes`, the working-tree file at `path`, as `git add` stores them: through the
@@ -709,10 +790,33 @@ impl Repository for GitRepository {
         Ok(())
     }
 
+    fn conflict_save(
+        &self,
+        path: &Utf8Path,
+    ) -> Result<Option<Arc<dyn vcs::ConflictSave>>, VcsError> {
+        use gix::index::entry::Stage;
+        check_inside(path)?;
+        let index = self.repo.open_index().map_err(backend("reading the index"))?;
+        let git_path = git_path(path);
+        let entries: Vec<_> = [Stage::Base, Stage::Ours, Stage::Theirs]
+            .into_iter()
+            .filter_map(|stage| index.entry_by_path_and_stage(git_path.as_ref(), stage).cloned())
+            .collect();
+        Ok((!entries.is_empty()).then(|| {
+            Arc::new(ConflictSave {
+                root: self.root.clone(),
+                path: path.to_owned(),
+                limit: self.limit,
+                entries,
+                staged: Mutex::new(None),
+            }) as Arc<dyn vcs::ConflictSave>
+        }))
+    }
+
     fn record_save(&mut self, path: &Utf8Path, resolved: bool) -> Result<(), VcsError> {
         check_inside(path)?;
         if resolved {
-            self.stage_resolution(path)?;
+            self.stage_save(path, true, &[], None)?;
         }
         Ok(())
     }

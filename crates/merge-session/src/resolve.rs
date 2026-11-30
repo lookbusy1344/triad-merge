@@ -127,6 +127,7 @@ pub struct Record {
     /// The conflicted path, relative to the root.
     path: Utf8PathBuf,
     discovery: Discovery,
+    save: Option<Arc<dyn vcs::ConflictSave>>,
 }
 
 /// A jj commit's conflict that `resolve -r` opened: each save writes the result into the
@@ -205,7 +206,10 @@ impl Record {
     }
 
     fn record(&self, repo: &mut dyn Repository, resolved: bool) -> Result<(), VcsError> {
-        repo.record_save(&self.path, resolved)?;
+        match &self.save {
+            Some(save) => save.save(resolved)?,
+            None => repo.record_save(&self.path, resolved)?,
+        }
         tracing::info!(path = %self.path, resolved, "recorded the save in the repository");
         Ok(())
     }
@@ -431,7 +435,9 @@ pub fn load(
         return from_markers(relative, file, Some(repo.kind()), limit);
     };
     let recorded = repo.recorded(&relative)?;
-    let record = Some(Record { root: repo.root().to_owned(), path: relative.clone(), discovery });
+    let save = repo.conflict_save(&relative)?;
+    let record =
+        Some(Record { root: repo.root().to_owned(), path: relative.clone(), discovery, save });
     if conflict.sides.iter().all(|side| side.content == TermContent::Absent) {
         return Err(ResolveError::DeletedEverywhere(relative));
     }

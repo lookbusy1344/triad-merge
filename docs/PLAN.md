@@ -8,6 +8,8 @@ As of 2026-11-30.
 
 Every read of content, files, pipes and repository blobs, stops at `max-file-size-mib`, default 256 MiB (`DESIGN.md` §A4.2).
 
+Each git save stages the current resolution or restores the original conflict stages. A jj save preview accepts merge commands, and file watches miss changes through a symlink (§3).
+
 | Milestone | State | Part |
 |---|---|---|
 | M1 `merge-core` and headless CLI | Done | §A4 |
@@ -42,6 +44,8 @@ Build profiles (root `Cargo.toml`): `release` aborts on panic and strips symbols
 
 In order. Each is one or more commits.
 
+Before the feature work below, fix the save and file-watch defects in §3, with regression tests for commands during a pending preview and changes to a symlink's target.
+
 1. **Close M3.** Skipped for now by the owner. The spoken VoiceOver steps of `docs/release-checklist.md`, with the owner at the machine: every control reachable and named, a pick toggled from VoiceOver, the result's text read. Rerun checklist step 6 on jj.
 2. **Screen-reader support** (part J). Skipped for now by the owner: live status, conflict regions, scrolling the row table, in the order of §J7.
 3. **Review and diff features** (part G): §G7 and §G12–§G14.
@@ -56,7 +60,8 @@ In order. Each is one or more commits.
 | Whitespace symbols in the editors read each space's x with a scan from the line's first glyph: a long line of spaces with whitespace shown costs O(spaces × glyphs) per layout | — | `char_marks::whitespace_symbols`, `InputLine::x_for_index` |
 | A diff-window reload that fails, unreadable or past the byte limits, changes nothing and tells the user nothing; the pane goes stale. A banner naming the cause? | Owner's choice | spec §6.1; `DiffSession::disk_text` |
 | Release checklist: spoken VoiceOver steps | The owner | §2 |
-| git `resolve`: a Save that writes markers after an earlier Save staged the path resolved leaves the stage-0 entry; put the conflict stages back | — | spec §7.4 |
+| `resolve -r`: a save preview sets the editor read-only but leaves `Session::saving` false; picks, undo and suggested edits still apply, and rendering can unlock the editor. The save then takes a fresh snapshot that may differ from the preview. Hold one session lock and snapshot through preview, confirmation and write | — | spec §7.5.1; `MergeWindow::check_descendants`, `MergeWindow::render_result` |
+| File watches canonicalise only the parent directory. A diff opened through a file symlink, including git's directory-diff links, misses external writes to the target and can overwrite them from a stale pane. Watch the target's directory and handle replacement of the link | — | spec §6.1; `file_watch::watch_target` |
 | Linux: the windows on GNOME X11; the accessibility tree; the config path and file watcher; release checklist and spec §9 on the Linux reference machine | A Linux desktop with a GPU for spec §9 | §E7.1 |
 | Linux packages: triad's MIT licence file and dependency notices | The release | §E7.1 |
 | Windows: MSI through `cargo-wix`, Authenticode signing, winget manifest; `images/triad.ico` in both binaries as icon resource 1, which GPUI's window class loads, through a build script with a resource crate; IME and file watching on x64 and ARM64; rendering and tool runs on ARM64; release checklist and spec §9 | An ARM64 machine, a certificate, permission to install `cargo-wix` | §E7.2 |

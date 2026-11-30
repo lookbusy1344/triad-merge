@@ -10,6 +10,7 @@ use std::borrow::Cow;
 use std::error::Error;
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
 
@@ -315,6 +316,17 @@ pub trait Tree {
     fn entry(&self, path: &Utf8Path) -> Result<TermContent, VcsError>;
 }
 
+/// A loaded conflict's save record, shared by every save of that merge. A backend can
+/// retain the metadata that resolving the conflict removes from the repository.
+pub trait ConflictSave: fmt::Debug + Send + Sync {
+    /// Record the working-tree file, reopening the repository at its current state.
+    ///
+    /// # Errors
+    ///
+    /// [`VcsError`] when the file or repository cannot be read or written.
+    fn save(&self, resolved: bool) -> Result<(), VcsError>;
+}
+
 /// A git or jj repository, read through gix or jj-lib. `Send`, so a run hands its open
 /// repository to the thread that looks up line origins.
 pub trait Repository: Send {
@@ -526,6 +538,16 @@ pub trait Repository: Send {
     /// repository's operation, before any write, and [`VcsError::Backend`] when the config,
     /// the working copy or the operation cannot be read or written.
     fn snapshot(&mut self) -> Result<(), VcsError>;
+
+    /// Retain a loaded conflict's save metadata when the backend needs it across saves.
+    /// None when [`Repository::record_save`] needs no retained metadata, as for jj.
+    ///
+    /// # Errors
+    ///
+    /// [`VcsError`] when the path or its repository record cannot be read.
+    fn conflict_save(&self, _path: &Utf8Path) -> Result<Option<Arc<dyn ConflictSave>>, VcsError> {
+        Ok(None)
+    }
 
     /// Record a save of the conflicted `path`'s working-tree file; `resolved` when the save
     /// left no conflict. git: a resolved file replaces the conflict's stages with one stage-0

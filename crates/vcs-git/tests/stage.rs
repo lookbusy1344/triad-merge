@@ -227,3 +227,77 @@ fn a_path_outside_the_repository_is_refused() {
     let error = record(&fixture, "../a.txt", true).expect_err("outside");
     assert!(matches!(&error, VcsError::OutsideRepository(path) if path == "../a.txt"), "{error:?}");
 }
+
+#[test]
+fn retained_conflict_stages_keep_absence_and_modes_after_a_failed_restore() {
+    let fixture = Fixture::new();
+    fixture.commit("one", &[("x", b"x\n")]);
+    fixture.stage_conflicts(
+        &[],
+        &[("a.txt", [None, Some(Entry::Executable(OURS)), Some(Entry::File(THEIRS))])],
+    );
+    fixture.append_config("[core]\n\tfileMode = false\n");
+    let save = fixture.open().conflict_save(Utf8Path::new("a.txt")).unwrap().expect("a conflict");
+    fixture.write("a.txt", MERGED);
+    save.save(true).expect("resolved");
+    fixture.write("a.txt", b"second\n");
+    save.save(true).expect("resolved again");
+    let first_index = index(&fixture);
+    let staged =
+        first_index.entry_by_path_and_stage("a.txt".into(), Stage::Unconflicted).expect("staged");
+    assert_eq!(staged.mode, Mode::FILE_EXECUTABLE);
+    assert_eq!(entries(&fixture), [entry("a.txt", STAGE_0, b"second\n")]);
+    let before = index_bytes(&fixture);
+    let lock = fixture.write(".git/index.lock", b"");
+    let error = save.save(false).expect_err("the index is locked");
+    assert!(matches!(error, VcsError::Backend { context: "writing the index", .. }));
+    assert_eq!(index_bytes(&fixture), before);
+    std::fs::remove_file(lock).expect("unlock");
+    save.save(false).expect("restore after failure");
+    assert_eq!(entries(&fixture), [entry("a.txt", STAGE_2, OURS), entry("a.txt", STAGE_3, THEIRS)]);
+    let index = index(&fixture);
+    assert_eq!(
+        index.entry_by_path_and_stage("a.txt".into(), Stage::Ours).expect("ours").mode,
+        Mode::FILE_EXECUTABLE
+    );
+    assert_eq!(
+        index.entry_by_path_and_stage("a.txt".into(), Stage::Theirs).expect("theirs").mode,
+        Mode::FILE
+    );
+}
+
+#[test]
+fn saves_after_git_resets_the_path_leave_the_index() {
+    let fixture = Fixture::new();
+    fixture.commit("one", &[("a.txt", BASE)]);
+    fixture.stage_conflicts(&[], &[("a.txt", both_changed())]);
+    let save = fixture.open().conflict_save(Utf8Path::new("a.txt")).unwrap().expect("a conflict");
+    fixture.write("a.txt", MERGED);
+    save.save(true).expect("resolved");
+    // `git merge --abort`: the index holds HEAD's entry, no merge is in progress.
+    fixture.stage_conflicts(&[("a.txt", BASE)], &[]);
+    let before = index_bytes(&fixture);
+    fixture.write("a.txt", b"<<<<<<< ours\nleft\n=======\nright\n>>>>>>> theirs\n");
+    save.save(false).expect("a save with markers");
+    assert_eq!(index_bytes(&fixture), before);
+    fixture.write("a.txt", b"later\n");
+    save.save(true).expect("a resolved save");
+    assert_eq!(index_bytes(&fixture), before);
+}
+
+#[test]
+fn saves_after_git_removes_the_path_leave_the_index() {
+    let fixture = Fixture::new();
+    fixture.commit("one", &[("clean.txt", b"c\n")]);
+    fixture.stage_conflicts(&[("clean.txt", b"c\n")], &[("a.txt", both_changed())]);
+    let save = fixture.open().conflict_save(Utf8Path::new("a.txt")).unwrap().expect("a conflict");
+    // `git rm --cached a.txt` while the window is open.
+    fixture.stage_conflicts(&[("clean.txt", b"c\n")], &[]);
+    let before = index_bytes(&fixture);
+    fixture.write("a.txt", MERGED);
+    save.save(true).expect("a resolved save");
+    assert_eq!(index_bytes(&fixture), before);
+    fixture.write("a.txt", b"<<<<<<< ours\nleft\n=======\nright\n>>>>>>> theirs\n");
+    save.save(false).expect("a save with markers");
+    assert_eq!(index_bytes(&fixture), before);
+}

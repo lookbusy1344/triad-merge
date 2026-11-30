@@ -620,7 +620,7 @@ Each pane heading names its input's commit after the title (spec §5). `Found::d
 
 ### D2 Writing to the repository
 
-- **git:** a resolved save stages the path as `git add` does: the file through `convert_to_git`, a blob, a stat from the file, the mode from the file or, without `core.fileMode`, from ours, theirs, then base. The stages go, the entry goes in, the tree extension is dropped, and the index is written under its lock. A save with markers leaves the stages.
+- **git:** a resolved save stages the path as `git add` does: the file through `convert_to_git`, a blob, a stat from the file, the mode from the file or, without `core.fileMode`, from ours, theirs, then base. The stages go, the entry goes in, the tree extension is dropped, and the index is written under its lock. The session holds a shared `ConflictSave` from the backend: the original index entries, with object IDs and modes, without copying the blobs. Each resolved save updates stage 0; a save with markers restores the original stages. The record keeps the blob ID its last resolved save staged, and a save acts only while the index holds the conflict's stages or that blob. Any other state means git moved the path on, by `git add`, `git merge --abort` or `git rm --cached`, and the save leaves the index alone. The record opens the repository afresh and reads the index under its lock for each save.
 - **jj:** two snapshots, as `jj resolve` makes (§D5.5).
 
 ### D3 What can be resolved

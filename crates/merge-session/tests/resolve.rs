@@ -614,6 +614,46 @@ fn a_resolved_git_save_is_staged_as_git_add_stages_it() {
 }
 
 #[test]
+fn repeated_resolved_git_saves_stage_the_latest_bytes() {
+    use vcs::{Repository, RevSpec};
+    let (fixture, _) = git_stopped(&[], &[("a.txt", files(BOTH_CHANGED))]);
+    let loaded = load(fixture.root().as_std_path(), Path::new("a.txt")).expect("it loads");
+    let record = loaded.destination.record().cloned().expect("a conflict record");
+    for bytes in [LEFT, RIGHT, b"final\n".as_slice()] {
+        fixture.write("a.txt", bytes);
+        record.clone().saved(ExitCode::Resolved).expect("recorded");
+        assert_eq!(
+            fixture.open().file_at(Utf8Path::new("a.txt"), &RevSpec::Index).unwrap(),
+            Some(bytes.to_vec())
+        );
+    }
+}
+
+#[test]
+fn git_markers_after_a_resolved_save_restore_the_original_conflict() {
+    use vcs::Repository;
+    let (fixture, _) = git_stopped(&[("clean.txt", b"kept\n")], &[("a.txt", files(BOTH_CHANGED))]);
+    let loaded = load(fixture.root().as_std_path(), Path::new("a.txt")).expect("it loads");
+    let original = fixture.open().read_conflict(Utf8Path::new("a.txt")).unwrap();
+    let record = loaded.destination.record().cloned().expect("a conflict record");
+    fixture.write("a.txt", LEFT);
+    record.saved(ExitCode::Resolved).expect("resolved");
+    fixture.write("a.txt", GIT_MARKERS);
+    record.saved(ExitCode::Conflicts).expect("conflicted");
+    assert_eq!(fixture.open().read_conflict(Utf8Path::new("a.txt")).unwrap(), original);
+    assert_eq!(
+        fixture.open().file_at(Utf8Path::new("clean.txt"), &vcs::RevSpec::Index).unwrap(),
+        Some(b"kept\n".to_vec())
+    );
+    fixture.write("a.txt", RIGHT);
+    record.saved(ExitCode::Resolved).expect("resolved again");
+    assert_eq!(
+        fixture.open().file_at(Utf8Path::new("a.txt"), &vcs::RevSpec::Index).unwrap(),
+        Some(RIGHT.to_vec())
+    );
+}
+
+#[test]
 fn a_git_save_with_markers_or_without_a_write_leaves_the_stages() {
     use gix::index::entry::Stage;
     let (fixture, _) = git_stopped(&[], &[("a.txt", files(BOTH_CHANGED))]);
