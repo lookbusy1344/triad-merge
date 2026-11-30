@@ -135,16 +135,19 @@ pub fn save(sides: &[SideSave], working_copy: Option<&WorkingCopy>) -> Saved {
     Saved { written, snapshot }
 }
 
-/// The file `path` writes to: its canonical path, through every symbolic link; for a
-/// missing file, its canonical directory joined with its name; else `path` itself.
+/// The file a save of `path` writes, as the atomic write finds it: the end of its chain of
+/// links, which may not exist, with its directory made canonical; else `path` itself.
+/// Comparing these finds two sides that write one file, even through a dangling link.
 fn file_of(path: &Path) -> PathBuf {
-    dunce::canonicalize(path)
+    let Ok(target) = crate::io::link_target(path) else {
+        return path.to_path_buf();
+    };
+    // A bare name lies in the working directory, as the write's temporary file does.
+    let parent = target.parent().filter(|parent| !parent.as_os_str().is_empty());
+    dunce::canonicalize(parent.unwrap_or(Path::new(".")))
         .ok()
-        .or_else(|| {
-            let directory = dunce::canonicalize(path.parent()?).ok()?;
-            Some(directory.join(path.file_name()?))
-        })
-        .unwrap_or_else(|| path.to_path_buf())
+        .zip(target.file_name())
+        .map_or_else(|| target.to_path_buf(), |(directory, name)| directory.join(name))
 }
 
 /// Whether two sides write the same bytes.

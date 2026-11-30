@@ -591,6 +591,34 @@ mod tests {
         assert_neither_saved(&mut session, &file, [&link, &file]);
     }
 
+    /// The file goes after the diff opens: the link dangles, and a write through it would
+    /// create the file the other side writes.
+    #[cfg(unix)]
+    #[test]
+    fn sides_with_different_edits_through_a_dangling_link_save_neither() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(RIGHT);
+        let link = dir.path().join("link.txt");
+        std::fs::write(&file, "a\n").unwrap();
+        std::os::unix::fs::symlink(RIGHT, &link).unwrap();
+        let mut session = both_files(link.clone(), file.clone());
+        std::fs::remove_file(&file).unwrap();
+        type_at(&mut session, Side::Left, 0, "L");
+        type_at(&mut session, Side::Right, 0, "R");
+        let report = save(&mut session);
+        let failed: Vec<_> = report
+            .failed
+            .iter()
+            .map(|(side, error)| match error {
+                SessionError::SameFile { path } => (*side, path.as_path()),
+                other => panic!("expected SameFile, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(failed, [(Side::Left, link.as_path()), (Side::Right, file.as_path())]);
+        assert!(!file.exists(), "nothing is written");
+        assert!(session.modified(Side::Left) && session.modified(Side::Right));
+    }
+
     #[test]
     fn sides_with_one_edit_to_one_path_save_it() {
         let dir = tempfile::tempdir().unwrap();
