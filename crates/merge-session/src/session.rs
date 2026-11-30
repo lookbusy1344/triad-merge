@@ -436,6 +436,12 @@ impl Session {
         (self.pending_output(), self.doc.unresolved())
     }
 
+    /// The jj commit's conflict a save writes into; none for a file.
+    #[must_use]
+    pub fn in_commit(&self) -> Option<&InCommit> {
+        self.target.destination.as_ref().and_then(Destination::in_commit)
+    }
+
     /// The VCS conflict a save to the file is recorded in.
     fn record(&self) -> Option<&Record> {
         self.target.destination.as_ref().and_then(Destination::record)

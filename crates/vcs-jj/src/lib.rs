@@ -16,7 +16,9 @@ pub use absorb::{AbsorbHunk, Absorbed, DEFAULT_INTO, Destination, Goes, HunkChoi
 pub use evolog::{ChangeVersion, Evolog, ResolvedPair, VersionOperation};
 pub use history::{FileVersion, SHORT_OPERATION, VersionState};
 pub use interdiff::{Interdiff, InterdiffSide};
-pub use native::{CommitEffect, DEFAULT_ALIASES, Origin, Rewrite, StackCommit, StackPath};
+pub use native::{
+    CommitEffect, DEFAULT_ALIASES, Freshness, Origin, Rewrite, StackCommit, StackPath,
+};
 
 use std::collections::HashMap;
 use std::error::Error;
@@ -111,6 +113,13 @@ pub enum JjError {
     /// write could change commits the preview did not name.
     #[error("the repository changed since the preview at operation {0}; nothing is written")]
     ChangedSincePreview(String),
+    /// An update of a stale working copy that holds edits made since it went stale: jj's
+    /// `jj workspace update-stale` records them first.
+    #[error(
+        "the working copy holds edits made while it was stale; \
+         run jj workspace update-stale to record them"
+    )]
+    EditedWhileStale,
     /// A save into a commit whose conflict at the path differs from the one triad read: the
     /// commit was rewritten while the window was open.
     #[error("{path} in {change} changed since triad read it; nothing is written")]

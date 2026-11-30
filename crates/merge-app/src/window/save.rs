@@ -60,10 +60,8 @@ impl MergeWindow {
                 self.save_note = Some(strings::saved(unresolved).into());
                 cx.notify();
             }
-            Next::SavedStale(_) => {
-                let unresolved = self.session.document().unresolved();
-                self.save_note = Some(strings::saved_stale(unresolved).into());
-                cx.notify();
+            Next::SavedStale { code, after } => {
+                Self::offer_update(code, after, None, window, cx);
             }
             Next::SavedUnrecorded { error, .. } => {
                 let error = error.error();
@@ -242,6 +240,76 @@ impl MergeWindow {
                 }
             }));
         }));
+    }
+
+    /// Offer to update the working copy a save written with `code` left stale, then go on as
+    /// `after` says (spec §7.5.1). `failed` is why the last update failed; none before any.
+    /// Not Now keeps the window open with a note.
+    fn offer_update(
+        code: ExitCode,
+        after: After,
+        failed: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (title, detail) = match failed {
+            Some(error) => (prompt::cannot_update_working_copy(), error),
+            None => (prompt::working_copy_stale(), prompt::working_copy_stale_detail().to_string()),
+        };
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &title,
+            Some(&detail),
+            &[
+                PromptButton::new(prompt::update_working_copy()),
+                PromptButton::new(prompt::not_now()),
+            ],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let update = answer.await == Ok(GO_AHEAD);
+            ignore_closed_view(this.update_in(cx, |this, window, cx| {
+                if update {
+                    this.update_working_copy(code, after, window, cx);
+                } else {
+                    let unresolved = this.session.document().unresolved();
+                    this.save_note = Some(strings::saved_stale(unresolved).into());
+                    cx.notify();
+                }
+            }));
+        })
+        .detach();
+    }
+
+    /// Update the stale working copy off the UI thread, then go on as a save written with
+    /// `code` that checked out would, or offer the update again with why it failed.
+    fn update_working_copy(
+        &mut self,
+        code: ExitCode,
+        after: After,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(commit) = self.session.in_commit().cloned() else {
+            // Only a save into a commit leaves the working copy stale.
+            tracing::warn!("no commit to update the working copy of");
+            return;
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let updated = cx.background_spawn(async move { commit.update_working_copy() }).await;
+            ignore_closed_view(this.update_in(cx, |this, window, cx| match updated {
+                Ok(freshness) => {
+                    tracing::info!(?freshness, "updated the working copy");
+                    this.step(ending::working_copy_updated(code, after), window, cx);
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "cannot update the working copy");
+                    let detail = crate::error_text::describe(&error);
+                    Self::offer_update(code, after, Some(detail), window, cx);
+                }
+            }));
+        })
+        .detach();
     }
 
     /// Ask before a save that changes the conflicts of the descendants in `changed`.

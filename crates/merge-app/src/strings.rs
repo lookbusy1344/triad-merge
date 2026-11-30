@@ -168,6 +168,11 @@ pub(crate) mod prompt {
         reload = "prompt-reload";
         keep_mine = "prompt-keep-mine";
         output_changed_detail = "prompt-output-changed-detail";
+        working_copy_stale = "prompt-working-copy-stale";
+        working_copy_stale_detail = "prompt-working-copy-stale-detail";
+        cannot_update_working_copy = "prompt-cannot-update-working-copy";
+        update_working_copy = "prompt-update-working-copy";
+        not_now = "prompt-not-now";
     }
 
     /// The button that closes an alert. It takes the platform's role of OK.

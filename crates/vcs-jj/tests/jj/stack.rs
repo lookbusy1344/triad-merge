@@ -803,3 +803,75 @@ fn a_write_bound_to_its_preview_goes_in_while_the_repository_stays() {
     assert!(short(&child.change_id, &effects(&rewrite.rewritten)[0].0));
     assert_eq!(fixture.held_in(&fixture.latest(&merge), "a.txt"), Held::File(MERGED.to_vec()));
 }
+
+/// A stack whose working copy went stale: a resolving write's checkout failed on a
+/// read-only root, which is writable again. Unix only, as above.
+#[cfg(unix)]
+fn stale_stack() -> Stack {
+    use std::os::unix::fs::PermissionsExt as _;
+    const READ_ONLY_DIR: u32 = 0o555;
+    const WRITABLE_DIR: u32 = 0o755;
+    let stack = stack(Fixture::new());
+    let root = stack.fixture.root().as_std_path().to_owned();
+    let set_mode = |mode| {
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(mode)).expect("chmod");
+    };
+    set_mode(READ_ONLY_DIR);
+    let result = open(&stack.fixture).write_conflict(
+        &id(&stack.merge),
+        a_txt(),
+        MERGED,
+        MARKER_LENGTH,
+        false,
+    );
+    set_mode(WRITABLE_DIR);
+    assert!(result.expect("the write is reported").stale);
+    stack
+}
+
+#[cfg(unix)]
+#[test]
+fn updating_a_stale_working_copy_checks_out_the_head_s_commit() {
+    let Stack { fixture, .. } = stale_stack();
+    let before = std::fs::read(fixture.root().join("a.txt")).expect("a.txt");
+    assert_ne!(before, MERGED, "the checkout failed");
+    let freshness = open(&fixture).update_stale_working_copy().expect("updated");
+    assert_eq!(freshness, vcs_jj::Freshness::Updated);
+    assert_eq!(std::fs::read(fixture.root().join("a.txt")).expect("a.txt"), MERGED);
+    vcs::Repository::snapshot(&mut open(&fixture)).expect("the working copy is fresh");
+    let again = open(&fixture).update_stale_working_copy().expect("nothing to do");
+    assert_eq!(again, vcs_jj::Freshness::Fresh);
+}
+
+#[test]
+fn updating_a_fresh_working_copy_changes_nothing() {
+    let Stack { fixture, .. } = stack(Fixture::new());
+    let operations = fixture.operation_count();
+    let freshness = open(&fixture).update_stale_working_copy().expect("nothing to do");
+    assert_eq!(freshness, vcs_jj::Freshness::Fresh);
+    assert_eq!(fixture.operation_count(), operations);
+}
+
+/// An edit made while the working copy was stale stays on disk: jj's own
+/// `jj workspace update-stale` records it, which triad leaves to jj.
+#[cfg(unix)]
+#[test]
+fn a_stale_working_copy_with_edits_on_disk_is_left_to_jj() {
+    let Stack { fixture, .. } = stale_stack();
+    let edited = fixture.root().join("b.txt");
+    std::fs::write(&edited, b"edited while stale\n").expect("write");
+    let error = open(&fixture).update_stale_working_copy().expect_err("edits on disk");
+    let VcsError::Backend { source, .. } = &error else {
+        panic!("expected a refusal, got {error:?}");
+    };
+    assert_eq!(
+        source.downcast_ref::<vcs_jj::JjError>().map(ToString::to_string).as_deref(),
+        Some(
+            "the working copy holds edits made while it was stale; \
+             run jj workspace update-stale to record them"
+        )
+    );
+    assert_eq!(std::fs::read(&edited).expect("b.txt"), b"edited while stale\n");
+    let error = vcs::Repository::snapshot(&mut open(&fixture)).expect_err("still stale");
+    assert!(matches!(&error, VcsError::StaleWorkspace(_)), "{error:?}");
+}

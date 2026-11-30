@@ -24,6 +24,7 @@ use pollster::FutureExt as _;
 use vcs::{ChangeInfo, VcsError};
 
 use crate::{JjError, JjRepository, Revsets, backend, colocated_git, config, sync_git};
+use jj_lib::working_copy::WorkingCopyFreshness;
 
 /// jj's default revset aliases, as jj's own config sets them, less `builtin_log()`, which
 /// only `jj log` reads. The user's `revset-aliases` replace any of them.
@@ -162,6 +163,119 @@ pub struct Rewrite {
     /// A write bound to a preview's report ([`JjRepository::write_conflict_at`]) goes in
     /// only while the repository is still there.
     pub operation: String,
+}
+
+/// Whether a working copy needed an update ([`JjRepository::update_stale_working_copy`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Freshness {
+    /// It was up to date: nothing changed.
+    Fresh,
+    /// It was stale, and now holds the head operation's working-copy commit.
+    Updated,
+}
+
+impl JjRepository {
+    /// Update a stale working copy, as `jj workspace update-stale` does (jj-cli 0.47
+    /// `recover_stale_working_copy`), when it holds no edit made since it went stale: in a
+    /// colocated workspace move git's HEAD to the new working-copy commit's parents, then
+    /// check that commit out at the head operation. The repository reads at that operation
+    /// afterwards.
+    ///
+    /// # Errors
+    ///
+    /// [`VcsError::Backend`] holding [`JjError::EditedWhileStale`] when the files on disk
+    /// differ from the stale working-copy commit, [`VcsError::StaleWorkspace`] when the
+    /// working copy is at an operation beside the head or another process changed it, both
+    /// before any write; [`VcsError::Backend`] when the repository or the working copy
+    /// cannot be read or written.
+    pub fn update_stale_working_copy(&mut self) -> Result<Freshness, VcsError> {
+        let env = self.config.clone().unwrap_or_else(config::ConfigEnv::from_process);
+        let config::JjConfig { mut workspace, snapshot, .. } =
+            config::load(&env, self.root.as_std_path()).map_err(backend("reading jj's config"))?;
+        let name = workspace.workspace_name().to_owned();
+        let workspace_root = workspace.workspace_root().to_owned();
+        let colocated = colocated_git(workspace.repo_loader().store(), &workspace_root).is_some();
+        let _git_lock = colocated.then(|| crate::lock_git_import_export(&workspace)).transpose()?;
+        let mut repo = crate::head_repo(&workspace)?;
+        let wc_commit = |repo: &ReadonlyRepo| {
+            let id = repo
+                .view()
+                .get_wc_commit_id(&name)
+                .cloned()
+                .ok_or_else(|| VcsError::NoWorkingCopy(self.root.clone()))?;
+            repo.store().get_commit(&id).map_err(backend("reading the working-copy commit"))
+        };
+        let desired = wc_commit(&repo)?;
+        let mut locked = workspace
+            .start_working_copy_mutation()
+            .block_on()
+            .map_err(backend("locking the working copy"))?;
+        match WorkingCopyFreshness::check_stale(locked.locked_wc(), &desired, &repo)
+            .block_on()
+            .map_err(backend("reading the working copy's operation"))?
+        {
+            WorkingCopyFreshness::Fresh | WorkingCopyFreshness::Updated(_) => {
+                return Ok(Freshness::Fresh);
+            }
+            WorkingCopyFreshness::SiblingOperation => {
+                return Err(VcsError::StaleWorkspace(self.root.clone()));
+            }
+            WorkingCopyFreshness::WorkingCopyStale => {}
+        }
+        let loader = repo.loader();
+        let stale_op = loader
+            .load_operation(locked.locked_wc().old_operation_id())
+            .block_on()
+            .map_err(backend("loading the working copy's operation"))?;
+        let stale_repo =
+            loader.load_at(&stale_op).block_on().map_err(backend("loading the repository"))?;
+        let stale = wc_commit(&stale_repo)?;
+        let stale_tree = stale.tree();
+        // As jj: the stale commit must be the tree the working copy last recorded.
+        if locked.locked_wc().old_tree().tree_ids_and_labels() != stale_tree.tree_ids_and_labels() {
+            return Err(VcsError::StaleWorkspace(self.root.clone()));
+        }
+        let (on_disk, _) = locked
+            .locked_wc()
+            .snapshot(&snapshot.options())
+            .block_on()
+            .map_err(backend("snapshotting the working copy"))?;
+        if on_disk.tree_ids_and_labels() != stale_tree.tree_ids_and_labels() {
+            return Err(backend("updating the working copy")(JjError::EditedWhileStale));
+        }
+        if colocated {
+            let mut tx = repo.start_transaction();
+            tx.set_workspace_name(&name);
+            jj_lib::git::reset_head(
+                tx.repo_mut(),
+                &name,
+                &workspace_root,
+                (Some(&stale), &desired),
+            )
+            .block_on()
+            .map_err(backend("moving git's HEAD"))?;
+            if tx.repo().has_changes() {
+                repo = tx
+                    .write("reset git head")
+                    .block_on()
+                    .map_err(backend("writing the operation"))?
+                    .publish()
+                    .block_on()
+                    .map_err(backend("writing the operation"))?;
+            }
+        }
+        locked
+            .locked_wc()
+            .check_out(&desired)
+            .block_on()
+            .map_err(backend("checking out the working copy"))?;
+        locked
+            .finish(repo.op_id().clone())
+            .block_on()
+            .map_err(backend("saving the working copy's state"))?;
+        self.repo = repo;
+        Ok(Freshness::Updated)
+    }
 }
 
 /// How a conflict write goes: a dry run, a write, or a write bound to the operation a

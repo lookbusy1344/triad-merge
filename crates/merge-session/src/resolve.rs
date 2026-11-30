@@ -12,7 +12,7 @@ use merge_core::merge3::{Inputs, Semantics, ShapeError};
 use merge_core::text::{DecodeError, Text};
 use merge_syntax::language::Language;
 use vcs::{CommitId, ConflictTerm, EntryKind, RepoKind, Repository, TermContent, VcsError};
-use vcs_jj::{JjRepository, Rewrite};
+use vcs_jj::{Freshness, JjRepository, Rewrite};
 
 use crate::backend;
 use crate::jj_native::EarlierSource;
@@ -230,6 +230,19 @@ impl InCommit {
     #[must_use]
     pub fn path(&self) -> &Utf8Path {
         &self.path
+    }
+
+    /// Update the stale working copy a save into the commit left, once the user fixed what
+    /// blocked its checkout ([`JjRepository::update_stale_working_copy`]).
+    ///
+    /// # Errors
+    ///
+    /// [`VcsError`] when the repository refuses the update or cannot be read or written.
+    pub fn update_working_copy(&self) -> Result<Freshness, VcsError> {
+        JjRepository::discover(&self.root)?
+            .with_config(self.discovery.jj_config())
+            .with_limit(self.discovery.limit())
+            .update_stale_working_copy()
     }
 
     /// Bind this copy's writes to `preview`, a dry run's report: a write goes in only while

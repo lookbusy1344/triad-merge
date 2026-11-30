@@ -71,6 +71,7 @@ No oracle covers these. Read jj's source at the new release tag against each, an
 | `vcs-jj/src/testing.rs` (`ToolOutcome`), `merge-session/src/semantics.rs`, `merge-session/src/origin.rs` | `cli/src/merge_tools/external.rs` | How `jj resolve` reads a merge tool's exit code and output, `$name` interpolation, the diff tool's temporary directory layout. |
 | `vcs-jj/src/tool_config.rs`, `merge-cli`'s `install` | `cli/src/config/merge_tools.toml`, jj's config docs | The `merge-tools.*` keys and their values. |
 | `vcs-jj/src/native.rs` (`JjRepository::rewrite`) | `cli/src/cli_util.rs` (the end of a transaction) | Snapshot, rebase of descendants, git `HEAD` and ref export, working-copy checkout, abandon of an emptied working copy. The resolve and absorb oracles cover the result. Read it anyway for steps they do not reach. |
+| `vcs-jj/src/native.rs` (`JjRepository::update_stale_working_copy`) | `cli/src/cli_util.rs` (`recover_stale_working_copy`, `update_stale_working_copy`) | The stale check, the check that the stale commit is the recorded tree, the reset of git's `HEAD`, the checkout and the operation the working copy finishes at. |
 | `vcs-jj/src/absorb.rs` | jj-lib's `absorb.rs` and `annotate.rs`, `cli/src/commands/absorb.rs` | The hunk split and the annotation rule (`DESIGN.md` §I4). |
 | `merge-core` (`jj` mode, `DESIGN.md` §B2–§B5) | jj-core's `merge.rs`, `files.rs`, `diff.rs` and `conflicts.rs` | Conflict marker styles and lengths, the parse of markers back into a conflict, `merge.same-change`, `merge.hunk-level`. |
 
