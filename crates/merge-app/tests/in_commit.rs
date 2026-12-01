@@ -291,9 +291,13 @@ mod jj {
         );
     }
 
+    #[cfg(unix)]
     const STALE: &str = "Saved, but the working copy is stale";
+    #[cfg(unix)]
     const CANNOT_UPDATE: &str = "Cannot update the working copy";
+    #[cfg(unix)]
     const UPDATE: &str = "Update Working Copy";
+    #[cfg(unix)]
     const NOT_NOW: &str = "Not Now";
 
     /// Make `fixture`'s root read-only, so a checkout fails, or writable again.
