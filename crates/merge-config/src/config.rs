@@ -231,10 +231,7 @@ mod tests {
     use super::*;
 
     /// The directory the main file sits in: absolute on every platform.
-    #[cfg(unix)]
-    const ROOT: &str = "/c";
-    #[cfg(windows)]
-    const ROOT: &str = r"C:\c";
+    const ROOT: &str = if cfg!(windows) { r"C:\c" } else { "/c" };
     const MAIN: &str = "config.triad";
 
     /// `rel` under [`ROOT`].

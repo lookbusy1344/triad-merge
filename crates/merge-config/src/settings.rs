@@ -1442,10 +1442,7 @@ mod tests {
 
     use super::*;
 
-    #[cfg(unix)]
-    const MAIN: &str = "/c/config.triad";
-    #[cfg(windows)]
-    const MAIN: &str = r"C:\c\config.triad";
+    const MAIN: &str = if cfg!(windows) { r"C:\c\config.triad" } else { "/c/config.triad" };
 
     /// The settings and errors of a config file holding `text`, with no includes.
     fn read(text: &str) -> Loaded {
