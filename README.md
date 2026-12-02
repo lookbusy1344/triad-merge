@@ -20,8 +20,8 @@ triad is a **fast** native 3-way merge and 2-way diff tool, written in Rust and 
 
 ## Why triad
 
-- **Jujutsu first.** In a Jujutsu (jj) repository triad merges with jj's rules. It also resolves conflicts in any commit, walks a file through the operation log and absorbs edits into the commits that wrote the lines (§ Jujutsu-enabled features).
-- **Fast.** A 1M-line merge opens in 1.3 s, against 13–24 s in VS Code, in under half the memory, with highlighting on and smooth scrolling (§ Performance).
+- **Jujutsu first.** In a Jujutsu (jj) repository triad merges with jj's rules. It also resolves conflicts in any commit, walks a file through the operation log, compares a change with its earlier versions, reuses earlier resolutions and absorbs edits into the commits that wrote the lines (§ Jujutsu-enabled features).
+- **Fast.** A 1M-line merge opens in 1.3 s, against 13–17 s in VS Code, in under half the memory, with highlighting on and smooth scrolling (§ Performance).
 - **Git parity.** In a git repository triad merges as `git merge-file` does, byte for byte. Every feature git can support works in both.
 - **Checked semantics.** Two oracle corpora pin the engine: about 1,970 merges from jj-lib and 1,950 triples from `git merge-file`.
 - **No jj or git binaries.** triad reads and writes repositories in-process through jj-lib and gix.
@@ -64,6 +64,8 @@ These rely on jj features missing from git; in a git repository each exits 3. [`
 
 - **Conflicts in any commit.** `triad-merge stack` lists the conflicted mutable commits in a window; open any conflicted path from there. `resolve PATH -r REV` resolves in that commit without `jj edit`. A save rewrites the commit and rebases its descendants, and triad asks first when that changes a descendant's conflicts.
 - **File history from the operation log.** `triad-merge history PATH` lists each version of a file across jj's snapshots. Open one against the working copy and copy back what you overwrote.
+- **Earlier versions of a change.** `triad-merge evolog` lists each version of a change from jj's evolog. Open one to see what the change edited since, with any rebase taken out, as `jj interdiff` does; `diff --since OLD` does the same from the command line.
+- **Reuse an earlier resolution.** When a change returns to a conflict it held before, `resolve PATH --reuse --headless` takes the resolution the evolog kept.
 - **Absorb.** `triad-merge absorb` sends each working-copy hunk to the commit that last changed its lines. A window shows where each hunk goes and lets you send it elsewhere or keep it. A hunk that would conflict in its target stays, with the reason.
 
 Each has a form for scripts: `--list`, `--json` or `--headless`.
@@ -168,15 +170,15 @@ Exit codes: 0 all conflicts resolved, 1 conflicts left, 2 cancelled, 3 error.
 
 ## Code size
 
-About 99,000 lines of Rust in `crates/`, blank lines and comments excluded, as `script/code-size` counts them. Tests make up more than half.
+About 101,000 lines of Rust in `crates/`, blank lines and comments excluded, as `script/code-size` counts them. Tests make up more than half.
 
 | Part | Lines |
 |---|---|
-| Product code | 39,000 |
-| Tests: `tests/`, `#[cfg(test)]` modules and test-support modules | 58,000 |
+| Product code | 40,000 |
+| Tests: `tests/`, `#[cfg(test)]` modules and test-support modules | 59,000 |
 | Benchmarks and examples | 2,000 |
 
-The GPUI shell, `merge-app`, holds 16,000 lines of product code; `merge-core` holds 6,000. `vendor/` is left out.
+The GPUI shell, `merge-app`, holds 17,000 lines of product code; `merge-core` holds 6,000. `vendor/` is left out.
 
 ## Documents
 
@@ -193,7 +195,7 @@ The GPUI shell, `merge-app`, holds 16,000 lines of product code; `merge-core` ho
 | [`docs/DESIGN.md`](docs/DESIGN.md) | Design: reasons, decisions, measurements |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | The crates, their main types, and how a run moves through them |
 | [`docs/STYLE.md`](docs/STYLE.md) | UI style |
-| [`docs/mark-colours.md`](docs/mark-colours.md) | The mark's colour schemes and geometry |
+| [`docs/mark-colours.md`](docs/mark-colours.md) | The mark's colours and geometry |
 | [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) | How to build and test triad |
 | [`AGENTS.md`](AGENTS.md) | Rules for changes, the commit gate and commands |
 | [`docs/test-repos.md`](docs/test-repos.md) | Scripts that build test repositories, and what they check |

@@ -41,7 +41,7 @@ To keep only some of a side's lines, click their line numbers in the top panes. 
 
 | Action | Key |
 |---|---|
-| Next / previous conflict | ⌘] / ⌘[ |
+| Next / previous conflict | ⌘] / ⌘[, or ⌥⌘↓ / ⌥⌘↑ |
 | Next / previous difference | ⌘↓ / ⌘↑ |
 | Go to the other end of a moved block | ⇧⌘M |
 | Toggle left / base / right in the current region | ⌘1 / ⌘2 / ⌘3 |
@@ -51,9 +51,11 @@ To keep only some of a side's lines, click their line numbers in the top panes. 
 | Undo / redo (picks and edits share one history) | ⌘Z / ⇧⌘Z |
 | Show the base pane / the line origins | ⌘B / ⌘I |
 | Collapse unchanged regions | ⌘U |
+| Syntax colours / soft wrap / visible whitespace / scroll sync, on or off | ⌘Y / ⌘R / ⌘E / ⌘K |
 | Find / go to line | ⌘F / ⌘L |
 | Save, leaving the merge open / save and exit / cancel | ⌘S / ⌘Q / ⌘W |
 | Save a copy elsewhere, leaving the merge open | ⇧⌘S |
+| Open the settings file | ⌘, |
 
 ⌘S saves as you go, conflicts left as markers, and asks nothing. Under `triad-merge resolve` in a jj repository each save is a jj operation, `save PATH in triad`, so the operation log keeps your progress; in git a fully resolved save stages the file. If the repository cannot record a save, the status bar says so and the file stays written. ⌘Q saves and exits; ⌘W closes, asking first when anything changed since the last save.
 
@@ -413,6 +415,8 @@ triad-merge diff --inspect --unified LEFT RIGHT                    # the diff as
 triad-merge diff --inspect --json LEFT_DIR RIGHT_DIR               # the files that differ between two directories
 triad-merge diff --inspect --json [--rev REV]                      # the working copy's changed files
 triad-merge resolve PATH -r REV --headless --commands FILE --dry-run   # jj: picks applied in a commit, reported, not written
+triad-merge resolve PATH --reuse --headless --dry-run               # jj: how many earlier resolutions the evolog holds, not written
+triad-merge diff --since OLD --inspect --json                      # jj: the files the change edited since version OLD
 triad-merge stack --list
 triad-merge stack --json
 triad-merge history PATH --list
@@ -429,7 +433,7 @@ Everything triad prints, reports and errors alike, writes each unusual character
 
 ## 7. Settings
 
-The config file is `~/.config/triad/config.triad` (`$XDG_CONFIG_HOME` if set, or `TRIAD_CONFIG`), one `key = value` per line. Settings… (⌘,) opens it. Six keys are also flags that override the file for one run: `--diff-algorithm`, `--ignore-whitespace`, `--merge-semantics`, `--same-change`, `--hunk-level` and `--max-file-size-mib`. The diff window takes the first two; every command takes the last.
+The config file is `~/.config/triad/config.triad` on macOS and Linux (under `$XDG_CONFIG_HOME` if set) and `%APPDATA%\triad\config.triad` on Windows; `TRIAD_CONFIG` names another. One `key = value` per line. Settings… (⌘,) opens it. Six keys are also flags that override the file for one run: `--diff-algorithm`, `--ignore-whitespace`, `--merge-semantics`, `--same-change`, `--hunk-level` and `--max-file-size-mib`. The diff window takes the first two; every command takes the last.
 
 ```sh
 triad-merge show-config --default --docs   # every key, its default and what it does

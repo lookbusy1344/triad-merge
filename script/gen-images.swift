@@ -1,7 +1,7 @@
 // Writes every file of images/ from the geometry below, on macOS: swift script/gen-images.swift
 //
 // The mark is a T in three pieces on a 256-unit grid: the left arm, the right arm and the stem,
-// in graphite, light grey and green; docs/mark-colours.md lists the other colour schemes. The
+// in graphite, light grey and green; docs/mark-colours.md holds the colours and geometry. The
 // wordmark is "triad" in Schibsted Grotesk SemiBold (SIL OFL 1.1), kerned and outlined at 284
 // units, so no file needs the font.
 

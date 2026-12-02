@@ -1,44 +1,19 @@
-# Mark colours and shapes
+# The mark: colours and geometry
 
-The mark is a T in three pieces: the left arm, the right arm and the stem. The two arms are the inputs to a merge, and the stem is its result. Each colour scheme has one set of colours for light backgrounds and one for dark backgrounds. The icon's plate is `#F7F7F9`. The wordmark is `#1F2430` on light and `#F2F3F5` on dark.
+The mark is a T in three pieces: the left arm, the right arm and the stem. The two arms are the inputs to a merge, and the stem is its result. The mark has one set of colours for light backgrounds and one for dark backgrounds. The icon's plate is `#F7F7F9`. The wordmark is `#1F2430` on light and `#F2F3F5` on dark.
 
-`script/gen-images.swift` holds the scheme in use, as `onLight` and `onDark`. To switch schemes, copy a row's values there and run `swift script/gen-images.swift`.
+`script/gen-images.swift` holds these colours, as `onLight` and `onDark`, and writes every image from them: `swift script/gen-images.swift`.
 
-## In use
+## Colours
 
-G6 · Graphite and signal: a near-black arm and a light grey arm, with a saturated green stem. The large difference in lightness keeps the two arms apart at 16 px.
+Graphite and signal: a near-black arm and a light grey arm, with a saturated green stem. The large difference in lightness keeps the two arms apart at 16 px.
 
 | Theme | Left arm | Right arm | Stem |
 |---|---|---|---|
 | Light | `#2A2F3A` | `#A9B0BC` | `#00B140` |
 | Dark | `#E4E7EC` | `#5A6170` | `#3EE07A` |
 
-## Other options
-
-| Option | Theme | Left arm | Right arm | Stem | Notes |
-|---|---|---|---|---|---|
-| F · Overprint | Light | `#E3A008` | `#0891B2` | `#15803D` | Yellow and cyan arms, with the green they overprint to. |
-| | Dark | `#FFC83D` | `#35C4E8` | `#5BD68A` | |
-| G · Resolved | Light | `#434957` | `#747A86` | `#6BAA35` | The greys are 13% apart in lightness and merge below 32 px. |
-| | Dark | `#8E939D` | `#C3C6CD` | `#B6E05A` | |
-| G1 · Ink and silver | Light | `#1F2430` | `#A3ABB9` | `#16A34A` | The left arm is the wordmark's ink. |
-| | Dark | `#F2F3F5` | `#6B7588` | `#4ADE80` | |
-| G2 · Steel and lime | Light | `#334155` | `#94A3B8` | `#65A30D` | Blue-tinted greys with a yellow-green stem. |
-| | Dark | `#CBD5E1` | `#64748B` | `#A3E635` | |
-| G3 · Slate and stone | Light | `#3B4A63` | `#AFA59A` | `#059669` | A cool grey and a warm grey. |
-| | Dark | `#9DB0CC` | `#D9CBBE` | `#34D399` | |
-| G4 · Dusk | Light | `#3D6A99` | `#9C5C82` | `#1E9E55` | Greys tinted towards the app's left (210°) and right (330°) hues, with its resolved green (140°). |
-| | Dark | `#7FAEDC` | `#D58FB8` | `#4FD68A` | |
-| G5 · Navy and mist | Light | `#1E3A5F` | `#8EA9C8` | `#10B981` | One blue at two depths. |
-| | Dark | `#C3D6EC` | `#4F6F94` | `#34D399` | |
-| G7 · Solid and outline | Light | `#1F2430` | `#1F2430` | `#16A34A` | The right arm is drawn as an outline at stroke 18. `gen-images.swift` draws filled shapes only, so this option needs a change to its geometry. The outline closes up at 16 px. |
-| | Dark | `#F2F3F5` | `#F2F3F5` | `#4ADE80` | |
-| H · Tide | Light | `#0F9488` | `#E8603C` | `#1F2430` | Teal and coral arms with an ink stem. |
-| | Dark | `#2DD4BF` | `#FF8A65` | `#F2F3F5` | |
-| I · Primary triad | Light | `#1D4ED8` | `#E8481C` | `#E3A008` | Blue, red-orange and yellow. |
-| | Dark | `#5B8DEF` | `#FF6B3D` | `#FFC83D` | |
-
-## Geometry in use
+## Geometry
 
 The mark sits on a 256-unit grid. Each piece is filled and stroked in its own colour, stroke width 10, round joins, which rounds the corners.
 
@@ -57,52 +32,3 @@ The name is always lowercase `triad`, in the wordmark and wherever the logo show
 ```
 
 In the logo the wordmark sits 38 units right of the mark's ink, scaled 0.83, its baseline on the ink's bottom edge (y 219). The logo's viewBox is `27 37 734.68 186`: the ink plus the wordmark, with 4 units below for the overshoot of the round letters.
-
-## Other shapes
-
-Four other shapes were drawn on the same 256-unit grid. Each has a left input, a right input and a result. They share one palette:
-
-| Theme | Left | Right | Result |
-|---|---|---|---|
-| Light | `#2273C3` | `#C32273` | `#8022C3` |
-| Dark | `#67A6E4` | `#E467A6` | `#B067E4` |
-
-The monogram, the shape in use, was first drawn in this palette.
-
-**A · Panes.** Three panes: two squares above one wide bar, gutter 12, inner corners radius 12, outer corners radius 52.
-
-```svg
-<path fill="LEFT" d="M68 16H110A12 12 0 0 1 122 28V110A12 12 0 0 1 110 122H28A12 12 0 0 1 16 110V68A52 52 0 0 1 68 16Z"/>
-<path fill="RIGHT" d="M146 16H188A52 52 0 0 1 240 68V110A12 12 0 0 1 228 122H146A12 12 0 0 1 134 110V28A12 12 0 0 1 146 16Z"/>
-<path fill="RESULT" d="M28 134H228A12 12 0 0 1 240 146V188A52 52 0 0 1 188 240H68A52 52 0 0 1 16 188V146A12 12 0 0 1 28 134Z"/>
-```
-
-**B · Confluence.** Two bands curve in from the top corners, cross, and join a stem at the bottom.
-
-```svg
-<path fill="LEFT" d="M24 16H80V56C80 120 156 112 156 176H100C100 112 24 120 24 56Z"/>
-<path fill="RIGHT" d="M232 16H176V56C176 120 100 112 100 176H156C156 112 232 120 232 56Z"/>
-<path fill="RESULT" d="M128 123.6C143.2 135.6 156 149.7 156 176V240H100V176C100 149.7 112.8 135.6 128 123.6Z"/>
-```
-
-**D · Lines.** Three rounded bars: left-aligned, right-aligned, then full width.
-
-```svg
-<rect fill="LEFT" x="24" y="30" width="140" height="52" rx="16"/>
-<rect fill="RIGHT" x="92" y="102" width="140" height="52" rx="16"/>
-<rect fill="RESULT" x="24" y="174" width="208" height="52" rx="16"/>
-```
-
-**E · Overlap.** Two tall rounded rectangles overlap; the result fills the overlap.
-
-```svg
-<rect fill="LEFT" x="24" y="40" width="140" height="176" rx="36"/>
-<rect fill="RIGHT" x="92" y="40" width="140" height="176" rx="36"/>
-<rect fill="RESULT" x="92" y="40" width="72" height="176" rx="36"/>
-```
-
-Each wraps in `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">`.
-
-## Presentation boards
-
-The boards that compared these designs show each mark at 240, 64, 32 and 16 px, and beside the wordmark at 72 px mark to 80 px text. Light boards use background `#EEEEF1`, text `#1F2430` and a `#FFFFFF` plate. Dark boards use background `#0F1115`, text `#F2F3F5` and a `#1F2430` plate. A plate's corner radius is 22.5% of its side. On the shape boards the mark fills 74% of the plate; on the colour boards, 80%, as in the icon. Shape A has no plate. The colour boards show each option at 128, 32 and 16 px, and beside a 56 px wordmark.

@@ -20,9 +20,11 @@ Keys are macOS keys. On Linux and Windows, ⌘ is Ctrl and ⌥ is Alt.
 9. [Diff the jj working copy](#9-diff-the-jj-working-copy)
 10. [A three-sided conflict](#10-a-three-sided-conflict)
 11. [File history from the operation log](#11-file-history-from-the-operation-log)
-12. [Conflicts across a stack](#12-conflicts-across-a-stack)
-13. [Absorb](#13-absorb)
-14. [Clean up](#14-clean-up)
+12. [Compare a change with an earlier version](#12-compare-a-change-with-an-earlier-version)
+13. [Reuse an earlier resolution](#13-reuse-an-earlier-resolution)
+14. [Conflicts across a stack](#14-conflicts-across-a-stack)
+15. [Absorb](#15-absorb)
+16. [Clean up](#16-clean-up)
 
 ## 0. Set up
 
@@ -600,7 +602,7 @@ jj op log -n 1 --no-graph -T 'description ++ "\n"'
 0
 Working copy changes:
 M src/inventory.rs
-Working copy  (@) : vruxwmqv 0e6e9ae0 (conflict) merge left and right
+Working copy  (@) : vruxwmqv … (conflict) merge left and right
 Parent commit (@-): qpvuntsm b6b63e96 left | left: INI sections, zero-count check, sorted SKUs
 Parent commit (@-): mzvwutvl eddb9f83 right | right: quoted values, duplicate-line report, SKU charset, field rename
 Warning: There are unresolved conflicts at these paths:
@@ -839,7 +841,7 @@ s.txt    3-sided conflict
 `s.txt` is `s1` to `s9`. All three sides change `s2`. `one` and `two` change `s7`; `three` keeps it, so jj cancels that side there:
 
 ```sh
-sed -n '15,25p' s.txt
+sed -n '18,28p' s.txt
 ```
 
 ```
@@ -991,7 +993,88 @@ triad-merge diff notes.txt --op "$OP"
 
 - [ ] The diff window shows `v2` on the left against the working copy.
 
-## 12. Conflicts across a stack
+## 12. Compare a change with an earlier version
+
+jj's evolog keeps each version of a change: every snapshot, describe, rebase and squash. Build the conflict repository of §7 again, resolve `src/inventory.rs` with §7.4's picks and describe the change:
+
+```sh
+cd "$("$TRIAD_ROOT/script/gen-conflict-repo" "$TEST/evolog")"
+triad-merge resolve --headless --commands "$TEST/inv-left.jsonl" src/inventory.rs; echo $?
+jj describe --quiet -m 'merge left and right, inventory resolved'
+triad-merge evolog --list; echo $?
+```
+
+```
+0
+<commit>     <op>         <time> describe commit <commit ID> (conflict)
+<commit>     <op>         <time> save src/inventory.rs in triad (conflict)
+4580eab10197 <op>         <time> new empty commit (conflict)
+0
+```
+
+Each line gives the version's commit, the operation that wrote it, that operation's time and description. `<commit>` and `<time>` differ per run for the two rewritten versions; `4580eab10197` is the commit the script built. Every version is `(conflict)`: `src/config.rs` stays conflicted throughout.
+
+```sh
+triad-merge diff --since 4580eab1 --inspect; echo $?
+triad-merge evolog --limit 2 --list | wc -l
+```
+
+```
+modified text src/inventory.rs
+files: 1
+1
+       2
+```
+
+```sh
+triad-merge evolog
+```
+
+- [ ] A window lists the three versions, newest first, each marked `(conflict)`.
+- [ ] Select the oldest, `4580eab10197`, and press Enter: a directory window lists one file, `src/inventory.rs`.
+- [ ] Open it: the earlier version, with jj's conflict markers, on the left; the resolved file on the right. Both sides are read-only.
+- [ ] Select the newest version and press Enter: the window says `No difference from the current version.` and opens nothing.
+- [ ] Escape closes the window; the shell prints `0`.
+
+## 13. Reuse an earlier resolution
+
+In the same repository, put back the conflict the first version held. The evolog still holds the resolution of §12.
+
+```sh
+jj restore --quiet --from 4580eab1 src/inventory.rs
+jj resolve --list
+triad-merge resolve src/inventory.rs --reuse --headless --dry-run; echo $?
+triad-merge resolve src/inventory.rs --reuse --headless; echo $?
+jj resolve --list
+jj op log -n 1 --no-graph -T 'description ++ "\n"'
+```
+
+```
+src/config.rs       2-sided conflict
+src/inventory.rs    2-sided conflict
+would reuse 4 earlier resolutions
+0
+reused 4 earlier resolutions
+0
+src/config.rs    2-sided conflict
+save src/inventory.rs in triad
+```
+
+- [ ] `diff <(jj file show -r left src/inventory.rs) src/inventory.rs` prints the five differences of §7.4: the reuse took left in each conflict, as the earlier save did.
+
+In a git repository the jj-enabled commands refuse:
+
+```sh
+mkdir "$TEST/git" && cd "$TEST/git" && git init -q
+triad-merge evolog --list; echo $?
+```
+
+```
+triad-merge: evolog needs a jj repository
+3
+```
+
+## 14. Conflicts across a stack
 
 jj stores conflicts in commits, so a rebase never stops halfway. The `stack` scenario writes three commits on `base` and rebases them onto `left`, which changed the same lines.
 
@@ -1001,16 +1084,16 @@ jj log
 ```
 
 ```
-@  znkkpsqq fixture@example.invalid 2026-01-01 12:00:00 8f8bb208 (conflict)
+@  znkkpsqq fixture@example.invalid 2026-01-01 12:00:00 6ee6492a (conflict)
 │  (empty) (no description set)
-×  vruxwmqv fixture@example.invalid 2026-01-01 12:00:00 stack-3 49e1d442 (conflict)
+×  vruxwmqv fixture@example.invalid 2026-01-01 12:00:00 stack-3 89650120 (conflict)
 │  stack 3: change b5
-×  royxmykx fixture@example.invalid 2026-01-01 12:00:00 stack-2 5b8855de (conflict)
-│  stack 2: change c2
-×  mzvwutvl fixture@example.invalid 2026-01-01 12:00:00 stack-1 2b5549b5 (conflict)
+×  royxmykx fixture@example.invalid 2026-01-01 12:00:00 stack-2 68398786 (conflict)
+│  stack 2: change c2 and a7
+×  mzvwutvl fixture@example.invalid 2026-01-01 12:00:00 stack-1 1196b4fb (conflict)
 │  stack 1: change a3
-○  qpvuntsm fixture@example.invalid 2026-01-01 12:00:00 left 3206d1de
-│  left: change a3 and b5
+○  qpvuntsm fixture@example.invalid 2026-01-01 12:00:00 left bcee393c
+│  left: change a3, a7 and b5
 ○  oxmtprsl fixture@example.invalid 2026-01-01 12:00:00 base 3dfa7d65
 │  base: three files
 ◆  zzzzzzzz root() 00000000
@@ -1030,7 +1113,7 @@ a1
 a2
 <<<<<<< conflict 1 of 1
 %%%%%%% diff from: oxmtprsl 3dfa7d65 "base: three files" (parents of rebased revision)
-\\\\\\\        to: qpvuntsm 3206d1de "left: change a3 and b5" (rebase destination)
+\\\\\\\        to: qpvuntsm bcee393c "left: change a3, a7 and b5" (rebase destination)
 -a3
 +a3 left
 +++++++ mzvwutvl e7a082bf "stack 1: change a3" (rebased revision)
@@ -1039,37 +1122,37 @@ a3 stack
 a4
 a5
 a6
-a7
+a7 left
 a8
 ```
 
-`stack-2` and `stack-3` inherit `a.txt`'s conflict from `stack-1`. `stack-3` adds its own in `b.txt`. In plain jj, fixing `stack-1` takes `jj new stack-1`, `jj resolve`, `jj squash`. triad resolves it in place.
+`stack-2` and `stack-3` inherit `a.txt`'s a3 conflict from `stack-1`. `stack-2` adds a conflict of its own at a7 in the same file, and `stack-3` one in `b.txt`. In plain jj, fixing `stack-1` takes `jj new stack-1`, `jj resolve`, `jj squash`. triad resolves it in place.
 
-### 12.1 The list
+### 14.1 The list
 
 ```sh
 triad-merge stack --list; echo $?
 ```
 
 ```
-znkkpsqq 8f8bb208
+znkkpsqq 6ee6492a
   a.txt (inherited)
   b.txt (inherited)
-vruxwmqv 49e1d442 stack 3: change b5
+vruxwmqv 89650120 stack 3: change b5
   a.txt (inherited)
   b.txt
-royxmykx 5b8855de stack 2: change c2
+royxmykx 68398786 stack 2: change c2 and a7
   a.txt (inherited)
-mzvwutvl 2b5549b5 stack 1: change a3
+mzvwutvl 1196b4fb stack 1: change a3
   a.txt
 1
 ```
 
 `(inherited)` marks a path whose parent holds the conflict too. Resolve the oldest first.
 
-### 12.2 A dry run
+### 14.2 A dry run
 
-Region 1 of `a.txt` is the `a3` conflict. Pick left there:
+Region 1 of `a.txt` in `stack-1` is the a3 conflict. Pick left there:
 
 ```sh
 echo '{"Toggle":{"region":1,"source":{"Side":0}}}' > "$TEST/pick-left.jsonl"
@@ -1082,16 +1165,16 @@ jj resolve --list -r stack-1
 would save with conflicts a.txt in mzvwutvl
 1
 would resolve a.txt in mzvwutvl
-  royxmykx: a.txt -> none
-  vruxwmqv: a.txt, b.txt -> b.txt
-  znkkpsqq: a.txt, b.txt -> b.txt
+  royxmykx: a.txt -> a.txt
+  vruxwmqv: a.txt, b.txt -> a.txt, b.txt
+  znkkpsqq: a.txt, b.txt -> a.txt, b.txt
 0
 a.txt    2-sided conflict
 ```
 
-Each descendant line gives its conflicted paths before and after. The dry run writes nothing: `stack-1` still conflicts.
+Each descendant line gives its conflicted paths before and after. `a.txt` stays conflicted in each descendant: `stack-2`'s own a7 conflict remains. The dry run writes nothing: `stack-1` still conflicts.
 
-### 12.3 The write
+### 14.3 The write
 
 ```sh
 triad-merge resolve a.txt -r stack-1 --headless --commands "$TEST/pick-left.jsonl"; echo $?
@@ -1099,9 +1182,9 @@ triad-merge resolve a.txt -r stack-1 --headless --commands "$TEST/pick-left.json
 
 ```
 resolved a.txt in mzvwutvl
-  royxmykx: a.txt -> none
-  vruxwmqv: a.txt, b.txt -> b.txt
-  znkkpsqq: a.txt, b.txt -> b.txt
+  royxmykx: a.txt -> a.txt
+  vruxwmqv: a.txt, b.txt -> a.txt, b.txt
+  znkkpsqq: a.txt, b.txt -> a.txt, b.txt
 0
 ```
 
@@ -1117,29 +1200,68 @@ triad-merge stack --list; echo $?
 │  (empty) (no description set)
 ×  vruxwmqv fixture@example.invalid … stack-3 … (conflict)
 │  stack 3: change b5
-○  royxmykx fixture@example.invalid … stack-2 …
-│  stack 2: change c2
+×  royxmykx fixture@example.invalid … stack-2 … (conflict)
+│  stack 2: change c2 and a7
 ○  mzvwutvl fixture@example.invalid … stack-1 …
 │  (empty) stack 1: change a3
-○  qpvuntsm fixture@example.invalid 2026-01-01 12:00:00 left 3206d1de
-│  left: change a3 and b5
+○  qpvuntsm fixture@example.invalid 2026-01-01 12:00:00 left bcee393c
+│  left: change a3, a7 and b5
 ○  oxmtprsl fixture@example.invalid 2026-01-01 12:00:00 base 3dfa7d65
 │  base: three files
 ◆  zzzzzzzz root() 00000000
 resolve a.txt in mzvwutvl in triad
-a1 a2 a3 left a4 a5 a6 a7 a8
+a1 a2 a3 left a4 a5 a6 a7 left a8
+znkkpsqq …
+  a.txt (inherited)
+  b.txt (inherited)
+vruxwmqv … stack 3: change b5
+  a.txt (inherited)
+  b.txt
+royxmykx … stack 2: change c2 and a7
+  a.txt
+1
+```
+
+- [ ] `stack-1` is now `(empty)`: taking left undid its only change.
+- [ ] `royxmykx`'s `a.txt` is no longer inherited: the a7 conflict is its own.
+- [ ] `@` keeps its change ID `znkkpsqq`; `jj log -r 'heads(all())'` shows one head.
+- [ ] `jj undo` names `resolve a.txt in mzvwutvl in triad`, and `jj log -r 'conflicts()'` lists all four commits again. Run §14.3's write again before going on.
+
+### 14.4 The rest of the stack
+
+Region 3 of `a.txt` in `stack-2` is the a7 conflict; keep `stack-2`'s side there. Then keep `stack-3`'s side of `b.txt`:
+
+```sh
+echo '{"Toggle":{"region":3,"source":{"Side":1}}}' > "$TEST/a7-right.jsonl"
+echo '{"Toggle":{"region":1,"source":{"Side":1}}}' > "$TEST/pick-right.jsonl"
+triad-merge resolve a.txt -r stack-2 --headless --commands "$TEST/a7-right.jsonl"; echo $?
+jj file show -r stack-2 a.txt | paste -sd' ' -
+triad-merge stack --list; echo $?
+triad-merge resolve b.txt -r stack-3 --headless --commands "$TEST/pick-right.jsonl"; echo $?
+triad-merge stack --list; echo $?
+```
+
+```
+resolved a.txt in royxmykx
+  vruxwmqv: a.txt, b.txt -> b.txt
+  znkkpsqq: a.txt, b.txt -> b.txt
+0
+a1 a2 a3 left a4 a5 a6 a7 stack a8
 znkkpsqq …
   b.txt (inherited)
 vruxwmqv … stack 3: change b5
   b.txt
 1
+resolved b.txt in vruxwmqv
+  znkkpsqq: b.txt -> none
+0
+no conflicted commits
+0
 ```
 
-- [ ] `stack-1` is now `(empty)`: taking left undid its only change.
-- [ ] `@` keeps its change ID `znkkpsqq`; `jj log -r 'heads(all())'` shows one head.
-- [ ] `jj undo` names `resolve a.txt in mzvwutvl in triad`, and `jj log -r 'conflicts()'` lists all four commits again.
+- [ ] `jj log -r 'conflicts()'` prints nothing. `jj file show -r @ b.txt` shows `b5 stack` on line 5.
 
-### 12.4 Refusals
+### 14.5 Refusals
 
 ```sh
 triad-merge resolve a.txt -r base --headless; echo $?
@@ -1153,7 +1275,7 @@ triad-merge: revision stack-1|stack-2 is ambiguous
 3
 ```
 
-### 12.5 The stack window
+### 14.6 The stack window
 
 Start from a fresh copy:
 
@@ -1162,24 +1284,20 @@ cd "$("$TRIAD_ROOT/script/gen-jj-repo" stack "$TEST/stack-window")"
 triad-merge stack
 ```
 
-- [ ] The window lists the four commits of §12.1, newest first. `znkkpsqq` carries `@` on lime. Each path shows `(inherited)` as in the list.
+- [ ] The window lists the four commits of §14.1, newest first. `znkkpsqq` carries `@` on lime. Each path shows `(inherited)` as in the list.
 - [ ] Hover `mzvwutvl`: a tooltip shows the full change and commit IDs, the date and the description.
-- [ ] Select `a.txt` under `stack 1: change a3` and press Enter: the merge window opens on its conflict, left `a3 left`, right `a3 stack`.
-- [ ] Pick left, then Preview Save. It shows `royxmykx: a.txt -> none`, `vruxwmqv: a.txt, b.txt -> b.txt` and `znkkpsqq: a.txt, b.txt -> b.txt`, and writes nothing.
-- [ ] Save & Exit. A prompt lists the same three descendants, with Save and Keep Editing. Keep Editing writes nothing; Save writes.
+- [ ] Open `a.txt` under `stack 2: change c2 and a7`. A banner names `mzvwutvl` as the commit where a conflict arises. The a3 conflict shows greyed side colours and an `inherited` pill; the a7 conflict shows the side colours. Close it with ⌘W.
+- [ ] Open `a.txt` under `stack 1: change a3`: left `a3 left`, right `a3 stack`. Pick left, then Preview Save. It shows the three descendants of §14.2 and writes nothing.
+- [ ] Save & Exit. No descendant's conflicted paths change, so it saves without asking. The list reloads: `royxmykx`'s `a.txt` is no longer inherited.
+- [ ] Open `a.txt` under `stack 2: change c2 and a7`, pick right at the a7 conflict, Save & Exit. Saving changes `vruxwmqv`'s and `znkkpsqq`'s conflicts, so a prompt lists `vruxwmqv: a.txt, b.txt -> b.txt` and `znkkpsqq: a.txt, b.txt -> b.txt`, with Save and Keep Editing. Keep Editing writes nothing; then Save & Exit again and choose Save.
 - [ ] The list reloads with two commits, `znkkpsqq` and `vruxwmqv`, each holding `b.txt`.
-- [ ] Open `b.txt` under `stack 3: change b5`, pick right (`b5 stack`), Save & Exit. Saving changes `@`'s conflicts, so the prompt lists `znkkpsqq: b.txt -> none`; choose Save. `triad-merge resolve b.txt -r stack-3 --headless --dry-run` with that pick prints the same:
-
-```
-would resolve b.txt in vruxwmqv
-  znkkpsqq: b.txt -> none
-```
+- [ ] Open `b.txt` under `stack 3: change b5`, pick right (`b5 stack`), Save & Exit. The prompt lists `znkkpsqq: b.txt -> none`; choose Save.
 - [ ] The window says no conflicted commit is left. Close it: the shell prints `0`.
 - [ ] `jj log -r 'conflicts()'` prints nothing. `jj file show -r @ b.txt` shows `b5 stack` on line 5.
 
 `stack` takes any revset. On a fresh copy, `triad-merge stack 'stack-2::' --list` lists `znkkpsqq`, `vruxwmqv` and `royxmykx`, leaving out `stack-1`.
 
-## 13. Absorb
+## 15. Absorb
 
 Fix lines across a stack in the working copy, then send each hunk to the commit that last wrote the lines it replaces.
 
@@ -1247,7 +1365,7 @@ oxmtprsl f14
 
 The working copy also adds `new.txt`.
 
-### 13.1 The list
+### 15.1 The list
 
 ```sh
 triad-merge absorb --list; echo $?
@@ -1279,7 +1397,7 @@ triad-merge absorb --list --keep 3
 
 Hunk 3 now reads `3 f.txt left 5..6 right 5..6 stays: kept`.
 
-### 13.2 Apply
+### 15.2 Apply
 
 ```sh
 triad-merge absorb --apply; echo $?
@@ -1316,7 +1434,7 @@ f1 f2 f3 A fixed f4 f5 f6 A fixed f7 f8 f9 f10 f11 f12 A f13 f14
 
 `A` holds f3 and f6 fixed, `B` f9, and the working copy keeps f1, f12 and `new.txt`. No commit conflicts. `jj undo` reverts the whole absorb.
 
-### 13.3 Force a hunk, and a stale listing
+### 15.3 Force a hunk, and a stale listing
 
 Start from a fresh copy:
 
@@ -1383,14 +1501,14 @@ New conflicts appeared in 2 commits:
 …
 ```
 
-### 13.4 The absorb window
+### 15.4 The absorb window
 
 ```sh
 cd "$("$TRIAD_ROOT/script/gen-jj-repo" absorb "$TEST/absorb-window")"
 triad-merge absorb
 ```
 
-- [ ] The left list holds hunks 1–5 with their lines and targets, as in §13.1. The right list holds `A`, `B`, `C` and Working copy, each with a count of hunks going there: `A` 2, `B` 1.
+- [ ] The left list holds hunks 1–5 with their lines and targets, as in §15.1. The right list holds `A`, `B`, `C` and Working copy, each with a count of hunks going there: `A` 2, `B` 1.
 - [ ] Select hunk 5 with ↓, press Enter, pick `A` with ↑ or ↓ and press Enter. `A`'s count becomes 3.
 - [ ] Select hunk 3, Enter, pick Working copy, Enter: `A` drops to 2.
 - [ ] Apply. The window says 3 hunks went into 2 commits and names `A` and `B`, whose conflicts changed. The CLI form, on a fresh copy, gives the same report:
@@ -1412,7 +1530,7 @@ absorbed 3 hunks into 2 commits
 - [ ] Run `triad-merge absorb` again, then in another terminal `touch new.txt; jj st`. Apply refuses: Refresh and choose again.
 - [ ] Escape in the hunk list closes the window; the shell prints `0`.
 
-## 14. Clean up
+## 16. Clean up
 
 ```sh
 cd "$TRIAD_ROOT"

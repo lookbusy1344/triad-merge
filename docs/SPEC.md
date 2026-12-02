@@ -65,7 +65,7 @@ Later:
 
 macOS is outside the App Store. The App Store sandbox blocks access to the arbitrary paths a merge tool receives.
 
-`images/` holds the mark, the logo and the app icon: a T in three pieces, the left arm graphite, the right arm light grey, the stem green. The arms are the inputs and the stem is the result. These are brand colours, separate from the tones of §5. `script/gen-images.swift` writes every file. `docs/mark-colours.md` lists the scheme in use and the alternatives. The Linux packages carry `triad-icon.svg`, and every window names the desktop entry `triad-merge` as its app ID. `triad.app` carries `triad.icns`. `triad.ico` is for the Windows package.
+`images/` holds the mark, the logo and the app icon: a T in three pieces, the left arm graphite, the right arm light grey, the stem green. The arms are the inputs and the stem is the result. These are brand colours, separate from the tones of §5. `script/gen-images.swift` writes every file. `docs/mark-colours.md` holds its colours and geometry. The Linux packages carry `triad-icon.svg`, and every window names the desktop entry `triad-merge` as its app ID. `triad.app` carries `triad.icns`. `triad.ico` is for the Windows package.
 
 ### 2.2 Cross-platform rules
 
