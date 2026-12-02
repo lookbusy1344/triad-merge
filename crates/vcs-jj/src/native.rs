@@ -715,7 +715,13 @@ impl JjRepository {
                 .transpose()
                 .map_err(backend("reading the working-copy commit"))?;
             if colocated {
-                sync_git(tx.repo_mut(), &workspace, Some(&old_wc), new_wc.as_ref())?;
+                sync_git(
+                    tx.repo_mut(),
+                    workspace.workspace_name(),
+                    workspace.workspace_root(),
+                    Some(&old_wc),
+                    new_wc.as_ref(),
+                )?;
             }
             new_wc
         } else {

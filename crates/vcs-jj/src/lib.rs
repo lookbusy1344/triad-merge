@@ -274,7 +274,8 @@ impl JjRepository {
 
     /// Snapshot the working copy as jj does before a command, with the user's jj config.
     /// When the snapshot changed the working-copy commit's tree, it is written in an
-    /// operation described by `description`, marked as a snapshot when `as_snapshot`. In a
+    /// operation described by `description`, marked as a snapshot when `as_snapshot`: into
+    /// the working-copy commit, or into a new commit on it when that one is immutable. In a
     /// colocated workspace, as in jj, git's HEAD is imported before and git's refs after,
     /// under jj's git import and export lock, taken before the head operation loads. The
     /// repository reads at the resulting operation afterwards. With `restore`, a file whose
@@ -317,17 +318,21 @@ impl JjRepository {
         };
         let restoring = restored.is_some();
         let new_tree = restored.unwrap_or(new_tree);
+        let revsets = native::revsets_from(&settings)?;
         if new_tree.tree_ids_and_labels() != old_tree.tree_ids_and_labels() {
             let mut tx = repo.start_transaction();
             tx.set_is_snapshot(as_snapshot);
             tx.set_workspace_name(&name);
-            let commit = tx
-                .repo_mut()
-                .rewrite_commit(&wc_commit)
-                .set_tree(new_tree.clone())
-                .write()
-                .block_on()
-                .map_err(backend("writing the working-copy commit"))?;
+            // As jj: an immutable working-copy commit stays as it is, and the snapshot goes
+            // into a new commit on it.
+            let commit = if self.is_immutable(tx.repo(), &wc_commit, &revsets)? {
+                tx.repo_mut().new_commit(vec![wc_commit.id().clone()], new_tree.clone())
+            } else {
+                tx.repo_mut().rewrite_commit(&wc_commit).set_tree(new_tree.clone())
+            }
+            .write()
+            .block_on()
+            .map_err(backend("writing the working-copy commit"))?;
             tx.repo_mut()
                 .set_wc_commit(name.clone(), commit.id().clone())
                 .map_err(backend("moving the working copy"))?;
@@ -336,17 +341,13 @@ impl JjRepository {
                 .block_on()
                 .map_err(backend("rebasing the working copy's descendants"))?;
             if colocated {
-                // As jj does in a colocated workspace: new files show in git's index as
-                // intended to be added.
-                jj_lib::git::update_intent_to_add(
+                sync_git(
                     tx.repo_mut(),
+                    &name,
                     self.root.as_std_path(),
-                    &old_tree,
-                    &new_tree,
-                )
-                .block_on()
-                .map_err(backend("updating git's index"))?;
-                export_refs(tx.repo_mut())?;
+                    Some(&wc_commit),
+                    Some(&commit),
+                )?;
             }
             repo = tx
                 .commit(description)
@@ -368,7 +369,6 @@ impl JjRepository {
             .block_on()
             .map_err(backend("saving the working copy's state"))?;
         if colocated {
-            let revsets = native::revsets_from(&settings)?;
             repo = self.import_export_git_refs(&mut workspace, repo, &settings, &revsets)?;
         }
         self.repo = repo;
@@ -443,7 +443,13 @@ impl JjRepository {
             new_wc = Some(fresh);
         }
         let moved = new_wc.filter(|new| old_wc.as_ref().is_none_or(|old| old.id() != new.id()));
-        sync_git(tx.repo_mut(), workspace, old_wc.as_ref(), moved.as_ref())?;
+        sync_git(
+            tx.repo_mut(),
+            workspace.workspace_name(),
+            workspace.workspace_root(),
+            old_wc.as_ref(),
+            moved.as_ref(),
+        )?;
         let repo = tx
             .commit(IMPORT_REFS_DESCRIPTION)
             .block_on()
@@ -1108,23 +1114,20 @@ fn import_git_head(
     Ok(repo)
 }
 
-/// As jj does before it commits in a colocated workspace: move git's HEAD to the parents of
-/// `new`, a working-copy commit that replaced `old`, then export jj's refs.
+/// As jj does before it commits in workspace `name` at `root`, colocated with git: move
+/// git's HEAD to the first parent of `new`, a working-copy commit that replaced `old`, and
+/// update git's index to match, then export jj's refs.
 fn sync_git(
     repo: &mut jj_lib::repo::MutableRepo,
-    workspace: &Workspace,
+    name: &jj_lib::ref_name::WorkspaceName,
+    root: &std::path::Path,
     old: Option<&Commit>,
     new: Option<&Commit>,
 ) -> Result<(), VcsError> {
     if let Some(new) = new {
-        jj_lib::git::reset_head(
-            repo,
-            workspace.workspace_name(),
-            workspace.workspace_root(),
-            (old, new),
-        )
-        .block_on()
-        .map_err(backend("moving git's HEAD"))?;
+        jj_lib::git::reset_head(repo, name, root, (old, new))
+            .block_on()
+            .map_err(backend("moving git's HEAD"))?;
     }
     export_refs(repo)
 }
