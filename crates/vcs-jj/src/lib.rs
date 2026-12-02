@@ -22,14 +22,15 @@ pub use native::{
 
 use std::collections::HashMap;
 use std::error::Error;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use futures::{AsyncReadExt as _, StreamExt as _, TryStreamExt as _};
 use jj_lib::annotate::FileAnnotator;
-use jj_lib::backend::{FileId, TreeValue};
+use jj_lib::backend::{ChangeId, FileId, MergedTreeValue, TreeValue};
 use jj_lib::commit::Commit;
 use jj_lib::config::StackedConfig;
+use jj_lib::conflicts::MIN_CONFLICT_MARKER_LEN;
 use jj_lib::default_backend_factories::{
     default_backend_factories, default_working_copy_factories,
 };
@@ -38,6 +39,7 @@ use jj_lib::git::{GitImportOptions, REMOTE_NAME_FOR_LOCAL_GIT_REPO};
 use jj_lib::local_working_copy::LocalWorkingCopy;
 use jj_lib::matchers::EverythingMatcher;
 use jj_lib::merged_tree::MergedTree;
+use jj_lib::merged_tree_builder::MergedTreeBuilder;
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::ref_name::WorkspaceNameBuf;
 use jj_lib::repo::{ReadonlyRepo, Repo as _};
@@ -212,6 +214,52 @@ impl JjRepository {
         Ok(Self { repo, workspace, root, config: None, limit: ByteLimit::DEFAULT })
     }
 
+    /// `tree`, a snapshot of `wc_commit`, with `restore`'s conflict back at its path, when
+    /// the snapshot stored that path's markers as text over the resolution an earlier save
+    /// of the merge left there in the same change. None when the commit holds anything else
+    /// at the path, or the markers parse back to no conflict: jj's snapshot stands.
+    ///
+    /// # Errors
+    ///
+    /// [`VcsError::Backend`] when the trees or the file cannot be read or written, holding
+    /// [`JjError::SidesChanged`] when the markers parse back with another number of sides.
+    fn restored(
+        &self,
+        wc_commit: &Commit,
+        tree: &MergedTree,
+        restore: &Restore<'_>,
+    ) -> Result<Option<MergedTree>, VcsError> {
+        let save = restore.save;
+        let value_in = |tree: &MergedTree| {
+            tree.path_value(&save.repo_path).block_on().map_err(backend("finding a path in a tree"))
+        };
+        if *wc_commit.change_id() != save.change
+            || value_in(&wc_commit.tree())? != *restore.resolution
+        {
+            return Ok(None);
+        }
+        let Ok(Some(TreeValue::File { id, .. })) = value_in(tree)?.into_resolved() else {
+            return Ok(None);
+        };
+        let store = tree.store();
+        let content = read_blob(store, &save.repo_path, &id, self.limit)?;
+        let value = native::parse_back(
+            store,
+            &save.repo_path,
+            &save.conflict,
+            &content,
+            save.marker_length,
+        )?;
+        if value.is_resolved() {
+            return Ok(None);
+        }
+        let mut builder = MergedTreeBuilder::new(native::widened(tree.clone(), &save.read, &value));
+        builder
+            .set_or_remove_merge(save.repo_path.clone(), value)
+            .map_err(backend("writing the restored conflict"))?;
+        builder.write_tree().block_on().map(Some).map_err(backend("writing a tree"))
+    }
+
     /// The repository, taking the user's jj config for its snapshots from `config`.
     #[must_use]
     pub fn with_config(self, config: config::ConfigEnv) -> Self {
@@ -229,8 +277,14 @@ impl JjRepository {
     /// operation described by `description`, marked as a snapshot when `as_snapshot`. In a
     /// colocated workspace, as in jj, git's HEAD is imported before and git's refs after,
     /// under jj's git import and export lock, taken before the head operation loads. The
-    /// repository reads at the resulting operation afterwards.
-    fn take_snapshot(&mut self, description: &str, as_snapshot: bool) -> Result<(), VcsError> {
+    /// repository reads at the resulting operation afterwards. With `restore`, a file whose
+    /// markers jj stored as text gets the retained conflict back ([`JjRepository::restored`]).
+    fn take_snapshot(
+        &mut self,
+        description: &str,
+        as_snapshot: bool,
+        restore: Option<&Restore<'_>>,
+    ) -> Result<(), VcsError> {
         let env = self.config.clone().unwrap_or_else(config::ConfigEnv::from_process);
         let config::JjConfig { mut workspace, snapshot, settings } =
             config::load(&env, self.root.as_std_path()).map_err(backend("reading jj's config"))?;
@@ -242,46 +296,23 @@ impl JjRepository {
         if colocated {
             repo = import_git_head(&mut workspace, repo, &name)?;
         }
-        let wc_id = |repo: &ReadonlyRepo| {
-            repo.view()
-                .get_wc_commit_id(&name)
-                .cloned()
-                .ok_or_else(|| VcsError::NoWorkingCopy(self.root.clone()))
-        };
-        let mut wc_commit = repo
-            .store()
-            .get_commit(&wc_id(&repo)?)
-            .map_err(backend("reading the working-copy commit"))?;
         let mut locked = workspace
             .start_working_copy_mutation()
             .block_on()
             .map_err(backend("locking the working copy"))?;
-        match WorkingCopyFreshness::check_stale(locked.locked_wc(), &wc_commit, &repo)
-            .block_on()
-            .map_err(backend("reading the working copy's operation"))?
-        {
-            WorkingCopyFreshness::Fresh => {}
-            WorkingCopyFreshness::Updated(operation) => {
-                repo = repo
-                    .loader()
-                    .load_at(&operation)
-                    .block_on()
-                    .map_err(backend("loading the working copy's operation"))?;
-                wc_commit = repo
-                    .store()
-                    .get_commit(&wc_id(&repo)?)
-                    .map_err(backend("reading the working-copy commit"))?;
-            }
-            WorkingCopyFreshness::WorkingCopyStale | WorkingCopyFreshness::SiblingOperation => {
-                return Err(VcsError::StaleWorkspace(self.root.clone()));
-            }
-        }
+        let (mut repo, wc_commit) = fresh_working_copy(repo, &mut locked, &name, &self.root)?;
         let old_tree = wc_commit.tree();
         let (new_tree, _) = locked
             .locked_wc()
             .snapshot(&snapshot.options())
             .block_on()
             .map_err(backend("snapshotting the working copy"))?;
+        let restored = match restore {
+            Some(restore) => self.restored(&wc_commit, &new_tree, restore)?,
+            None => None,
+        };
+        let restoring = restored.is_some();
+        let new_tree = restored.unwrap_or(new_tree);
         if new_tree.tree_ids_and_labels() != old_tree.tree_ids_and_labels() {
             let mut tx = repo.start_transaction();
             tx.set_is_snapshot(as_snapshot);
@@ -317,6 +348,16 @@ impl JjRepository {
                 .commit(description)
                 .block_on()
                 .map_err(backend("writing the snapshot's operation"))?;
+            if restoring {
+                // As after `jj undo`: jj writes the conflict out and records the marker
+                // length it wrote, which its next snapshot parses the file with. A record
+                // without it parses at the least length and misreads marker-like lines.
+                locked
+                    .locked_wc()
+                    .check_out(&commit)
+                    .block_on()
+                    .map_err(backend("checking out the restored conflict"))?;
+            }
         }
         locked
             .finish(repo.op_id().clone())
@@ -487,16 +528,7 @@ impl JjRepository {
     }
 
     fn read_file(&self, path: &RepoPath, id: &FileId) -> Result<Vec<u8>, VcsError> {
-        let reader =
-            self.repo.store().read_file(path, id).block_on().map_err(backend("opening a file"))?;
-        let mut bytes = Vec::new();
-        reader
-            .take(self.limit.probe())
-            .read_to_end(&mut bytes)
-            .block_on()
-            .map_err(backend("reading a file"))?;
-        self.limit.check(bytes.len() as u64)?;
-        Ok(bytes)
+        read_blob(self.repo.store(), path, id, self.limit)
     }
 
     fn working_copy_commit(&self) -> Result<Commit, VcsError> {
@@ -872,14 +904,150 @@ impl Repository for JjRepository {
     }
 
     fn snapshot(&mut self) -> Result<(), VcsError> {
-        self.take_snapshot(SNAPSHOT_DESCRIPTION, true)
+        self.take_snapshot(SNAPSHOT_DESCRIPTION, true, None)
+    }
+
+    fn conflict_save(
+        &self,
+        path: &Utf8Path,
+    ) -> Result<Option<Arc<dyn vcs::ConflictSave>>, VcsError> {
+        let repo_path = RepoPathBuf::from_relative_path(path)
+            .map_err(|_| VcsError::OutsideRepository(path.to_owned()))?;
+        let wc = self.working_copy_commit()?;
+        let read = wc.tree();
+        let conflict =
+            read.path_value(&repo_path).block_on().map_err(backend("finding a path in a tree"))?;
+        if conflict.is_resolved() {
+            return Ok(None);
+        }
+        // jj parses markers with the length it wrote them with, else its least.
+        let marker_length = self
+            .recorded(path)?
+            .and_then(|recorded| recorded.marker_length)
+            .unwrap_or(MIN_CONFLICT_MARKER_LEN);
+        Ok(Some(Arc::new(ConflictSave {
+            root: self.root.clone(),
+            config: self.config.clone(),
+            limit: self.limit,
+            path: path.to_owned(),
+            repo_path,
+            change: wc.change_id().clone(),
+            read,
+            conflict,
+            marker_length,
+            resolution: Mutex::new(None),
+        })))
+    }
+
+    fn refresh(&mut self) -> Result<(), VcsError> {
+        self.repo = head_repo(&self.workspace()?)?;
+        Ok(())
     }
 
     /// Not marked as a snapshot, so `jj undo` reverts it as any other operation.
     fn record_save(&mut self, path: &Utf8Path, _resolved: bool) -> Result<(), VcsError> {
         RepoPathBuf::from_relative_path(path)
             .map_err(|_| VcsError::OutsideRepository(path.to_owned()))?;
-        self.take_snapshot(&format!("save {path} in triad"), false)
+        self.take_snapshot(&save_description(path), false, None)
+    }
+}
+
+/// The description of the operation that records a save of `path`.
+fn save_description(path: &Utf8Path) -> String {
+    format!("save {path} in triad")
+}
+
+/// A conflict in the working-copy commit, retained across the saves of one merge.
+#[derive(Debug)]
+struct ConflictSave {
+    root: Utf8PathBuf,
+    config: Option<config::ConfigEnv>,
+    limit: ByteLimit,
+    path: Utf8PathBuf,
+    repo_path: RepoPathBuf,
+    /// The change whose working-copy commit held the conflict.
+    change: ChangeId,
+    /// That commit's tree, whose labels a restored conflict takes.
+    read: MergedTree,
+    conflict: MergedTreeValue,
+    /// The marker length jj parses the file's markers with.
+    marker_length: usize,
+    /// The value the last resolved save left at the path in the change; none before one and
+    /// after any other save.
+    resolution: Mutex<Option<MergedTreeValue>>,
+}
+
+/// What a save with markers needs to put a [`ConflictSave`]'s conflict back.
+struct Restore<'a> {
+    save: &'a ConflictSave,
+    /// The value the last resolved save left at the path.
+    resolution: &'a MergedTreeValue,
+}
+
+impl vcs::ConflictSave for ConflictSave {
+    fn save(&self, resolved: bool) -> Result<(), VcsError> {
+        // A panic in another save leaves the last value written, which is still accurate.
+        let mut resolution = self.resolution.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut repo = JjRepository::discover(&self.root)?.with_limit(self.limit);
+        repo.config.clone_from(&self.config);
+        let restore = resolution
+            .as_ref()
+            .filter(|_| !resolved)
+            .map(|resolution| Restore { save: self, resolution });
+        repo.take_snapshot(&save_description(&self.path), false, restore.as_ref())?;
+        let wc = repo.working_copy_commit()?;
+        *resolution = if resolved && *wc.change_id() == self.change {
+            let value = wc
+                .tree()
+                .path_value(&self.repo_path)
+                .block_on()
+                .map_err(backend("finding a path in a tree"))?;
+            value.is_resolved().then_some(value)
+        } else {
+            None
+        };
+        Ok(())
+    }
+}
+
+/// `repo` and its working-copy commit for the workspace `name`, at the operation the locked
+/// working copy last recorded when that operation is newer: jj's check before a snapshot.
+///
+/// # Errors
+///
+/// [`VcsError::StaleWorkspace`] when the working copy is behind or beside the repository's
+/// operation, and [`VcsError::Backend`] when an operation or commit cannot be read.
+fn fresh_working_copy(
+    repo: Arc<ReadonlyRepo>,
+    locked: &mut jj_lib::workspace::LockedWorkspace<'_>,
+    name: &jj_lib::ref_name::WorkspaceName,
+    root: &Utf8Path,
+) -> Result<(Arc<ReadonlyRepo>, Commit), VcsError> {
+    let wc_commit = |repo: &ReadonlyRepo| {
+        let id = repo
+            .view()
+            .get_wc_commit_id(name)
+            .ok_or_else(|| VcsError::NoWorkingCopy(root.to_owned()))?;
+        repo.store().get_commit(id).map_err(backend("reading the working-copy commit"))
+    };
+    let commit = wc_commit(&repo)?;
+    match WorkingCopyFreshness::check_stale(locked.locked_wc(), &commit, &repo)
+        .block_on()
+        .map_err(backend("reading the working copy's operation"))?
+    {
+        WorkingCopyFreshness::Fresh => Ok((repo, commit)),
+        WorkingCopyFreshness::Updated(operation) => {
+            let repo = repo
+                .loader()
+                .load_at(&operation)
+                .block_on()
+                .map_err(backend("loading the working copy's operation"))?;
+            let commit = wc_commit(&repo)?;
+            Ok((repo, commit))
+        }
+        WorkingCopyFreshness::WorkingCopyStale | WorkingCopyFreshness::SiblingOperation => {
+            Err(VcsError::StaleWorkspace(root.to_owned()))
+        }
     }
 }
 
@@ -972,6 +1140,24 @@ fn export_refs(repo: &mut jj_lib::repo::MutableRepo) -> Result<(), VcsError> {
 /// finds it; none for an internal git store.
 fn colocated_git(store: &jj_lib::store::Store, root: &std::path::Path) -> Option<gix::Repository> {
     jj_lib::git::get_git_backend(store).ok()?.open_git_repo_at_workdir(root).ok()
+}
+
+/// The bytes of the file `id` at `path` in `store`, at most `limit` of them.
+fn read_blob(
+    store: &jj_lib::store::Store,
+    path: &RepoPath,
+    id: &FileId,
+    limit: ByteLimit,
+) -> Result<Vec<u8>, VcsError> {
+    let reader = store.read_file(path, id).block_on().map_err(backend("opening a file"))?;
+    let mut bytes = Vec::new();
+    reader
+        .take(limit.probe())
+        .read_to_end(&mut bytes)
+        .block_on()
+        .map_err(backend("reading a file"))?;
+    limit.check(bytes.len() as u64)?;
+    Ok(bytes)
 }
 
 /// jj's git import and export lock, held until the guard drops; another jj process waits

@@ -543,7 +543,7 @@ impl JjRepository {
             }
             let commit = current(repo, &held)?;
             let value = this.held_conflict(&named, &held, &commit, &repo_path, path)?;
-            let new_value = parse_back(repo, &repo_path, &value, content, marker_length)?;
+            let new_value = parse_back(repo.store(), &repo_path, &value, content, marker_length)?;
             let mut builder =
                 MergedTreeBuilder::new(widened(commit.tree(), &named.tree(), &new_value));
             builder
@@ -857,7 +857,7 @@ pub(crate) fn current(repo: &dyn Repo, named: &Commit) -> Result<Commit, VcsErro
 /// `tree`, with as many sides as `value` when `tree` is resolved and `value` a conflict:
 /// each side and base the same tree, labelled as `read`, the tree the conflict came from.
 /// A save that brings back the conflict an earlier save resolved writes into it.
-fn widened(tree: MergedTree, read: &MergedTree, value: &MergedTreeValue) -> MergedTree {
+pub(crate) fn widened(tree: MergedTree, read: &MergedTree, value: &MergedTreeValue) -> MergedTree {
     match tree.tree_ids().as_resolved() {
         Some(id) if !value.is_resolved() => MergedTree::new(
             std::sync::Arc::clone(tree.store()),
@@ -904,8 +904,8 @@ fn successor(repo: &ReadonlyRepo, old: &Commit) -> Result<Option<Commit>, VcsErr
 /// reads with the conflict's sides, simplified, keep their hunks conflicted, and content
 /// without them resolves the path. Each term keeps its executable bit; a resolved file takes
 /// the bit the terms agree on.
-fn parse_back(
-    repo: &MutableRepo,
+pub(crate) fn parse_back(
+    store: &jj_lib::store::Store,
     path: &jj_lib::repo_path::RepoPath,
     value: &MergedTreeValue,
     content: &[u8],
@@ -918,7 +918,7 @@ fn parse_back(
     };
     let file_ids = value.to_file_merge().ok_or_else(not_a_file)?;
     let executable = value.to_executable_merge().ok_or_else(not_a_file)?;
-    let new_ids = update_from_content(&file_ids, repo.store(), path, content, marker_length)
+    let new_ids = update_from_content(&file_ids, store, path, content, marker_length)
         .block_on()
         .map_err(backend("parsing the conflict back"))?;
     match new_ids.into_resolved() {

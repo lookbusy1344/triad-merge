@@ -621,7 +621,7 @@ Each pane heading names its input's commit after the title (spec §5). `Found::d
 ### D2 Writing to the repository
 
 - **git:** a resolved save stages the path as `git add` does: the file through `convert_to_git`, a blob, a stat from the file, the mode from the file or, without `core.fileMode`, from ours, theirs, then base. The stages go, the entry goes in, the tree extension is dropped, and the index is written under its lock. The session holds a shared `ConflictSave` from the backend: the original index entries, with object IDs and modes, without copying the blobs. Each resolved save updates stage 0; a save with markers restores the original stages. The record keeps the operation the conflict belongs to, `HEAD`'s commit and the targets of `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD` and `REBASE_HEAD`, and the blob ID its last resolved save staged. A save acts only while the repository is in the same operation and the index holds either the original stages, with the same IDs and modes, or that blob. A blob ID alone cannot prove the entry is triad's: after a resolution that takes ours, `git merge --abort` puts back the same blob. Any other state means git moved the path on, by `git add`, `git merge --abort`, `git commit`, `git rm --cached` or a new merge that conflicts at the path, and the save leaves the index alone. A conflict with no pseudo-ref, as `git stash pop` leaves, has `HEAD` alone for its operation: a `git reset` that puts back the staged blob is taken for triad's. The record opens the repository afresh and reads the index under its lock for each save.
-- **jj:** two snapshots, as `jj resolve` makes (§D5.5).
+- **jj:** two snapshots, as `jj resolve` makes (§D5.5). jj's snapshot parses markers only where the working-copy commit holds a conflict, so after a resolved save it stores markers as text. The session holds a `ConflictSave` from the backend: the change, its tree and the conflict at the path, the marker length jj recorded, and the value the last resolved save left. A save with markers parses the snapshotted file back into the conflict (`parse_back`, into a tree `widened` to the conflict's sides) while `@` is the same change and holds that value, and checks the path out, as `jj undo` would. Only a checkout records the marker length jj's next snapshot parses with; `reset` records none, and a parse at the least length reads marker-like lines in the content as conflict markers. The checkout rewrites OUTPUT during the save, so the merge window's OUTPUT watch drops the change and stamps the file afterwards. The record opens the repository afresh for each save; `Repository::refresh` then moves the run's repository to the save's operation.
 
 ### D3 What can be resolved
 
@@ -662,14 +662,14 @@ The repository is the working directory's, else PATH's. Inputs are the terms, si
 - In a colocated workspace, `take_snapshot` takes jj's `git_import_export.lock` in the repository directory before it loads the head operation, and `rewrite` takes it before `reset_head`, the export, the commit and the checkout, as jj-cli does. jj-cli waits for the same lock before it loads, so a jj command and triad do not both build on one head and leave two. An internal workspace has no such lock in jj either: a jj command that commits between triad's load and triad's commit leaves two heads, which jj merges on its next command and triad refuses until then.
 - Snapshot options come from the user's jj config: `snapshot.auto-track` with the layers' `[fileset-aliases]`, `snapshot.max-new-file-size` (0 is no limit), and git's ignore files. `fsmonitor` is always `none`: triad's jj-lib has no watchman.
 
-`cargo bench -p merge-cli --bench resolve`, 2026-11-18:
+`cargo bench -p merge-cli --bench resolve`, 2026-12-02:
 
 | | 10k files | 100k files |
 |---|---|---|
-| jj: load a conflict | 12 ms | 101 ms |
-| jj: list conflicts | 11 ms | 96 ms |
-| jj: record a save | 53 ms | 168 ms |
-| git: load / stage | 1.0 / 3.5 ms | 6 / 33 ms |
+| jj: load a conflict | 14 ms | 110 ms |
+| jj: list conflicts | 12 ms | 98 ms |
+| jj: record a save | 19 ms | 132 ms |
+| git: load / stage | 1.7 / 3.9 ms | 12 / 34 ms |
 
 `jj util snapshot` on the same shape takes 108 ms unchanged and 176 ms after one edit: the cost is jj's scan, which `jj resolve` pays too. Saves, lists and loads run off the UI thread. `resolve::load` takes `Snapshot::Taken` to read at a snapshot the caller just took, so the queue makes two scans per file.
 
