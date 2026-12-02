@@ -895,6 +895,48 @@ mod jj {
     }
 
     #[test]
+    fn a_save_of_markers_jj_holds_as_text_is_snapshotted() {
+        // jj holds no conflict at the path: its markers are text. A save writes the working
+        // copy all the same, so jj's `@` takes it in, resolved or not.
+        use merge_core::document::{Command, OutputEnding, PickScope};
+        use merge_core::merge3::Source;
+        for resolve in [false, true] {
+            let fixture = vcs_jj::testing::Fixture::new();
+            fixture.commit("clean", &[("clean.txt", b"c\n")]);
+            fixture.check_out_to_disk();
+            let markers = GIT_MARKERS;
+            fixture.write("clean.txt", markers);
+            let loaded =
+                load(fixture.root().as_std_path(), Path::new("clean.txt")).expect("it loads");
+            assert_eq!(fixture.held_at(0, "clean.txt"), Held::File(markers.to_vec()));
+            let mut opened = loaded.open(merge_core::document::MergeOptions::default()).unwrap();
+            if resolve {
+                let sources = vec![Source::Side(0)];
+                opened
+                    .doc
+                    .apply(Command::PickAll { scope: PickScope::Unresolved, sources })
+                    .unwrap();
+            }
+            let before = fixture.operations().len();
+            let written = EncodedOutput::new(&opened.doc, OutputEnding::Keep)
+                .unwrap()
+                .save(&opened.destination, None)
+                .expect("the save is written and recorded");
+            let code = if resolve { ExitCode::Resolved } else { ExitCode::Conflicts };
+            assert_eq!(written, merge_session::Written { code, stale: false });
+            let on_disk = std::fs::read(fixture.root().join("clean.txt")).expect("written");
+            assert_ne!(on_disk, markers, "resolved: {resolve}");
+            assert_eq!(fixture.operations().len(), before + 1, "resolved: {resolve}");
+            assert_eq!(
+                fixture.operations()[0],
+                Op { description: "save clean.txt in triad".to_owned(), is_snapshot: false },
+                "resolved: {resolve}"
+            );
+            assert_eq!(fixture.held_at(0, "clean.txt"), Held::File(on_disk), "resolved: {resolve}");
+        }
+    }
+
+    #[test]
     fn a_cancelled_jj_run_records_nothing() {
         let fixture = jj_on_disk(LEFT, RIGHT);
         let loaded = load(fixture.root().as_std_path(), Path::new("a.txt")).expect("it loads");

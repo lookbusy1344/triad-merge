@@ -43,8 +43,8 @@ pub struct Loaded {
 /// Where a merge's result goes.
 #[derive(Debug, Clone)]
 pub enum Destination {
-    /// A file, absolute for a conflict `resolve` loaded. Each save is recorded in the VCS's
-    /// conflict at its path when `record` is given: none for a file the VCS holds no
+    /// A file, absolute for a conflict `resolve` loaded. Each save is recorded in the VCS
+    /// when `record` is given: none outside a repository, and none for a file git holds no
     /// conflict for.
     File { path: PathBuf, record: Option<Record> },
     /// A jj commit's conflict (`resolve -r`): each save writes the result into the commit.
@@ -118,8 +118,9 @@ impl Destination {
     }
 }
 
-/// The VCS's conflict at one path, which records each save of its working-tree file
-/// (spec §7.4): git stages a resolved file, jj snapshots the working copy.
+/// The VCS's record of one working-tree file, which takes in each save of it (spec §7.4):
+/// git stages a resolved file of its conflict, jj snapshots the working copy, whether or
+/// not it holds a conflict at the path.
 #[derive(Debug, Clone)]
 pub struct Record {
     /// The repository's root.
@@ -458,7 +459,7 @@ pub fn load(
     let Some(repo) = run.open_mut()? else {
         let cwd = absolute(cwd)?;
         let shown = file.strip_prefix(&cwd).map_or_else(|_| file.clone(), Utf8Path::to_owned);
-        return from_markers(shown, file, None, limit);
+        return from_markers(shown, file, None, None, limit);
     };
     // Discovery canonicalises, so the root shares `file`'s form.
     let relative = file
@@ -469,7 +470,14 @@ pub fn load(
         repo.snapshot()?;
     }
     let Some(conflict) = repo.read_conflict(&relative)? else {
-        return from_markers(relative, file, Some(repo.kind()), limit);
+        // A VCS that snapshots its working copy takes in a save of any file there.
+        let record = backend::of(repo.kind()).snapshots_saves().then(|| Record {
+            root: repo.root().to_owned(),
+            path: relative.clone(),
+            discovery,
+            save: None,
+        });
+        return from_markers(relative, file, Some(repo.kind()), record, limit);
     };
     let recorded = repo.recorded(&relative)?;
     let save = repo.conflict_save(&relative)?;
@@ -662,6 +670,7 @@ fn from_markers(
     path: Utf8PathBuf,
     file: Utf8PathBuf,
     repo: Option<RepoKind>,
+    record: Option<Record>,
     limit: ByteLimit,
 ) -> Result<Loaded, ResolveError> {
     let bytes = match limit.read_file(file.as_std_path()) {
@@ -673,7 +682,7 @@ fn from_markers(
         Err(source) => return Err(ResolveError::Decode { path, source }),
     };
     let parsed = parse_markers(&path, &text)?;
-    let destination = Destination::File { path: file.into_std_path_buf(), record: None };
+    let destination = Destination::File { path: file.into_std_path_buf(), record };
     Ok(from_parsed(path, destination, repo, parsed))
 }
 
