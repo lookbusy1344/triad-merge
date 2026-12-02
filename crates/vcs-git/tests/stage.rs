@@ -387,3 +387,25 @@ fn a_resolved_save_leaves_other_stages_of_the_same_operation() {
     save.save(true).expect("a resolved save");
     assert_eq!(index_bytes(&fixture), before);
 }
+
+#[test]
+fn saves_after_git_changes_the_staged_mode_leave_the_index() {
+    let fixture = Fixture::new();
+    fixture.commit("one", &[("a.txt", BASE)]);
+    fixture.stage_conflicts(&[], &[("a.txt", both_changed())]);
+    let save = fixture.open().conflict_save(Utf8Path::new("a.txt")).unwrap().expect("a conflict");
+    fixture.write("a.txt", MERGED);
+    save.save(true).expect("resolved");
+    // `git update-index --chmod=+x a.txt`: the blob triad staged, now executable.
+    let mut index = index(&fixture);
+    index.entry_mut_by_path_and_stage("a.txt".into(), Stage::Unconflicted).expect("staged").mode =
+        Mode::FILE_EXECUTABLE;
+    index.write(gix::index::write::Options::default()).expect("the index is written");
+    let before = index_bytes(&fixture);
+    fixture.write("a.txt", b"<<<<<<< ours\nleft\n=======\nright\n>>>>>>> theirs\n");
+    save.save(false).expect("a save with markers");
+    assert_eq!(index_bytes(&fixture), before);
+    fixture.write("a.txt", MERGED);
+    save.save(true).expect("a resolved save");
+    assert_eq!(index_bytes(&fixture), before);
+}

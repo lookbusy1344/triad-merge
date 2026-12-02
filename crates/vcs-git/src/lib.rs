@@ -70,7 +70,7 @@ struct ConflictSave {
     limit: ByteLimit,
     entries: Vec<gix::index::Entry>,
     operation: Operation,
-    staged: Mutex<Option<gix::ObjectId>>,
+    staged: Mutex<Option<Staged>>,
 }
 
 impl vcs::ConflictSave for ConflictSave {
@@ -86,13 +86,16 @@ impl vcs::ConflictSave for ConflictSave {
     }
 }
 
-/// What a [`ConflictSave`] holds for one save: the conflict it loaded and the blob its last
+/// The stage-0 entry a resolved save wrote: its blob and its mode.
+type Staged = (gix::ObjectId, gix::index::entry::Mode);
+
+/// What a [`ConflictSave`] holds for one save: the conflict it loaded and the entry its last
 /// resolved save staged.
 #[derive(Debug, Clone, Copy)]
 struct Owner<'a> {
     original: &'a [gix::index::Entry],
     operation: &'a Operation,
-    staged: Option<gix::ObjectId>,
+    staged: Option<Staged>,
 }
 
 impl GitRepository {
@@ -355,18 +358,19 @@ impl GitRepository {
     /// under `core.fileMode`, else from ours, then theirs, and the file's stat. Without an
     /// `owner` the save stages any conflict stages it finds, as `git add` does. With one, the
     /// save acts only while the repository is in the owner's operation and the index holds
-    /// either the owner's original stages, IDs and modes alike, or the blob its last resolved
-    /// save staged; then a resolved save stages again and a save with markers puts back the
+    /// either the owner's original stages, IDs and modes alike, or the entry its last resolved
+    /// save staged, ID and mode; then a resolved save stages again and a save with markers puts back the
     /// original stages. Any other index left the conflict outside triad, through `git add`,
-    /// `git merge --abort`, `git commit`, `git rm` or a new conflict at the path, and is left
+    /// `git merge --abort`, `git commit`, `git rm`, `git update-index --chmod` or a new
+    /// conflict at the path, and is left
     /// alone. The index lock guards the read and write; the tree cache goes, since it may
-    /// name the conflict. Returns the blob the index now holds at stage 0 from this save.
+    /// name the conflict. Returns the entry the index now holds at stage 0 from this save.
     fn stage_save(
         &self,
         path: &Utf8Path,
         resolved: bool,
         owner: Option<Owner<'_>>,
-    ) -> Result<Option<gix::ObjectId>, VcsError> {
+    ) -> Result<Option<Staged>, VcsError> {
         use gix::index::entry::{Flags, Stage};
         use gix::lock::acquire::Fail;
         /// The mode bits `core.sharedRepository` would add; gix's own index write adds none.
@@ -397,10 +401,10 @@ impl GitRepository {
                 let holds_ours = if conflicted {
                     held == terms(|stage| original.iter().find(|entry| entry.stage() == stage))
                 } else {
-                    owner.staged.is_some_and(|id| {
+                    owner.staged.is_some_and(|staged| {
                         index
                             .entry_by_path_and_stage(git_path.as_ref(), Stage::Unconflicted)
-                            .is_some_and(|entry| entry.id == id)
+                            .is_some_and(|entry| (entry.id, entry.mode) == staged)
                     })
                 };
                 holds_ours && self.operation()? == *owner.operation
@@ -422,7 +426,7 @@ impl GitRepository {
             let (stat, id, mode) = self.resolved_entry(path, conflict_mode, &index)?;
             index.remove_entries(|_, entry_path, _| entry_path == git_path);
             index.dangerously_push_entry(stat, id, Flags::empty(), mode, git_path.as_ref());
-            Some(id)
+            Some((id, mode))
         } else {
             if conflicted {
                 return Ok(None);
