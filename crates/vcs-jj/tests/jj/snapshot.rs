@@ -367,6 +367,34 @@ fn a_working_copy_the_import_makes_immutable_gets_a_new_commit_on_it() {
 }
 
 #[test]
+fn a_snapshot_of_an_immutable_working_copy_puts_a_new_commit_on_it() {
+    // As jj: the snapshot leaves the immutable commit as it is and writes the edits into a
+    // new change on it.
+    let toml = "[revset-aliases]\n'immutable_heads()' = 'bookmarks(exact:\"pinned\")'\n";
+    for (fixture, store) in both_stores() {
+        fixture.set_bookmark_on_working_copy("pinned");
+        let wc = fixture.working_copy_commit();
+        fixture.write("other.txt", EDITED);
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        open_with_config(&fixture, &dir, toml).snapshot().expect("the snapshot is taken");
+        assert_eq!(
+            fixture.operations()[0],
+            Op { description: SNAPSHOT.to_owned(), is_snapshot: true },
+            "{store}"
+        );
+        assert_eq!(fixture.latest(&wc).commit, wc.commit, "{store}: the commit is unchanged");
+        let new = fixture.working_copy_commit();
+        assert_ne!(new.change_id, wc.change_id, "{store}");
+        assert_eq!(fixture.parent_ids(0), std::slice::from_ref(&wc.commit), "{store}");
+        assert_eq!(fixture.held_at(0, "other.txt"), held(EDITED), "{store}");
+        assert_eq!(fixture.held_in(&wc, "other.txt"), held(b"o\n"), "{store}");
+        if store == "colocated" {
+            assert_eq!(fixture.git_head(), Some(wc.commit.clone()), "{store}");
+        }
+    }
+}
+
+#[test]
 fn a_save_outside_the_repository_is_refused() {
     let fixture = conflict_on_disk(Fixture::new());
     let error = open(&fixture).record_save(Utf8Path::new("../a.txt"), true).expect_err("outside");
