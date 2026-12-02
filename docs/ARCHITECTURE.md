@@ -127,7 +127,7 @@ The types follow jj's model (spec §1.2): a `Conflict` has n `sides` and n − 1
 - **Reading trees:** `file_at(path, &RevSpec)`, `entry_at`, `tree(rev) -> Box<dyn Tree>`, `working_tree()`, `changed_paths(rev)`, `default_parent(path)`, and `pin(rev)` and `default_base()`, which resolve a revision once to a `Pinned` name and `RevSpec`.
 - **Conflicts:** `conflicts()` lists conflicted paths; `read_conflict(path)` gives the terms; `recorded(path)`; `conflict_style()` reads the user's marker style.
 - **Line origins** (spec §7.3): `annotate(path, commit) -> Annotation`, `describe(commit) -> LineOrigin`, `merge_candidates()`, `copy_candidates()`, `working_copy_id()`, `index_base()`, `commits(revset)`, `merge_base`. Each backend says which commits an input may come from; `merge-session` matches them by content.
-- **Writing:** `snapshot()` takes the working copy in; `record_save(path, resolved)` records a save. `conflict_save(path)` returns an optional shared `ConflictSave` for metadata a backend needs across saves.
+- **Writing:** `snapshot()` takes the working copy in; `record_save(path, resolved)` records a save. `conflict_save(path)` returns an optional shared `ConflictSave` that retains the conflict a resolved save removes; `refresh()` reads at the newest state after it saves.
 
 `RevSpec` names a revision as the user typed it; `CommitId` wraps a hex ID. `VcsError` covers a missing repository, a path outside it, non-UTF-8 paths, a missing working copy, and `Backend { context, source }` for anything the library returns.
 
@@ -154,7 +154,7 @@ Both reach their VCS only through its library, never its executable. gix is exac
 `JjRepository` holds a jj-lib `ReadonlyRepo` at the workspace's single head operation, the workspace name and root, and the jj config its snapshots read. More than one head operation is an error: triad refuses concurrent operations and never reconciles them.
 
 - **Conflicts** are the working-copy commit's merged tree value: its adds are the sides and its removes the bases, in jj's order, so an n-sided conflict reaches the core whole.
-- **Saving:** `snapshot` and `record_save` take a working-copy snapshot as jj-cli does, first importing a moved git `HEAD` in a colocated workspace. `record_save` is an ordinary operation that `jj undo` reverts.
+- **Saving:** `snapshot` and `record_save` take a working-copy snapshot as jj-cli does, first importing a moved git `HEAD` in a colocated workspace. `record_save` is an ordinary operation that `jj undo` reverts. `conflict_save` retains the working-copy commit's conflict, so a save with markers after a resolved save of the same merge puts it back; `refresh` reads the head operation after such a save.
 - `config` layers jj's config as jj-cli 0.47 does (defaults, system, user or `JJ_CONFIG`, repository and workspace secure config, `JJ_*` overrides) and resolves `--when` scopes. Snapshots honour the user's ignore and track rules; `merge_settings` reads `merge.same-change` and `merge.hunk-level` (`DESIGN.md` §A13.6, §B3).
 - `tool_config` writes the merge and diff tool entries through jj-lib's config layer.
 

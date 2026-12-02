@@ -319,7 +319,11 @@ pub trait Tree {
 /// A loaded conflict's save record, shared by every save of that merge. A backend can
 /// retain the metadata that resolving the conflict removes from the repository.
 pub trait ConflictSave: fmt::Debug + Send + Sync {
-    /// Record the working-tree file, reopening the repository at its current state.
+    /// Record the working-tree file as [`Repository::record_save`] does, reopening the
+    /// repository at its current state. A save with markers after a resolved save puts the
+    /// retained conflict back while the repository still holds that save's resolution: git's
+    /// staged entry, jj's value at the path in the same change. Any other state left the
+    /// conflict outside triad, and the save records the file as the VCS would.
     ///
     /// # Errors
     ///
@@ -539,8 +543,9 @@ pub trait Repository: Send {
     /// the working copy or the operation cannot be read or written.
     fn snapshot(&mut self) -> Result<(), VcsError>;
 
-    /// Retain a loaded conflict's save metadata when the backend needs it across saves.
-    /// None when [`Repository::record_save`] needs no retained metadata, as for jj.
+    /// Retain the conflict at `path`, which a resolved save removes from the repository, so
+    /// a later save with markers of the same merge puts it back. git retains the conflict's
+    /// stages, jj the working-copy commit's conflict. None when `path` holds no conflict.
     ///
     /// # Errors
     ///
@@ -549,11 +554,23 @@ pub trait Repository: Send {
         Ok(None)
     }
 
+    /// Read at the repository's newest state, after a [`ConflictSave`] wrote it through a
+    /// repository of its own. git reads afresh on every call.
+    ///
+    /// # Errors
+    ///
+    /// [`VcsError::Backend`] when the repository cannot be loaded.
+    fn refresh(&mut self) -> Result<(), VcsError> {
+        Ok(())
+    }
+
     /// Record a save of the conflicted `path`'s working-tree file; `resolved` when the save
     /// left no conflict. git: a resolved file replaces the conflict's stages with one stage-0
     /// entry, as `git add` does, and a file with markers leaves them. jj: the working copy is
     /// snapshotted again, as [`Repository::snapshot`] does, in an operation of its own, so
-    /// jj reads markers back as the conflict and `jj undo` reverts the save alone.
+    /// `jj undo` reverts the save alone; jj reads markers back as the conflict while the
+    /// working-copy commit holds one at `path`. A [`ConflictSave`] also puts back a conflict
+    /// an earlier save of the same merge resolved.
     ///
     /// # Errors
     ///

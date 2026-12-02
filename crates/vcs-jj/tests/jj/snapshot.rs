@@ -372,3 +372,107 @@ fn a_save_outside_the_repository_is_refused() {
     let error = open(&fixture).record_save(Utf8Path::new("../a.txt"), true).expect_err("outside");
     assert!(matches!(&error, VcsError::OutsideRepository(path) if path == "../a.txt"), "{error:?}");
 }
+
+/// `a.txt` as jj wrote it, with the left side's line changed to `LEFT` inside the markers.
+fn edited_markers(fixture: &Fixture) -> Vec<u8> {
+    edit_inside_markers(fixture);
+    std::fs::read(fixture.root().join("a.txt")).expect("a.txt reads")
+}
+
+fn conflict_save(fixture: &Fixture) -> std::sync::Arc<dyn vcs::ConflictSave> {
+    open(fixture)
+        .conflict_save(Utf8Path::new("a.txt"))
+        .expect("the conflict reads")
+        .expect("jj retains the conflict")
+}
+
+#[test]
+fn a_save_with_markers_after_a_resolved_save_restores_the_conflict() {
+    for (fixture, store) in both_stores() {
+        let markers = edited_markers(&fixture);
+        let save = conflict_save(&fixture);
+        for round in 0..2 {
+            fixture.write("a.txt", MERGED);
+            save.save(true).expect("the resolution is recorded");
+            assert_eq!(fixture.held_at(0, "a.txt"), held(MERGED), "{store} {round}");
+            fixture.write("a.txt", &markers);
+            save.save(false).expect("the markers are recorded");
+            assert_eq!(
+                fixture.operations()[0],
+                Op { description: "save a.txt in triad".to_owned(), is_snapshot: false },
+                "{store} {round}"
+            );
+            assert_eq!(fixture.held_at(0, "a.txt"), Held::Conflict, "{store} {round}");
+            // `jj undo` restores the resolution alone.
+            assert_eq!(fixture.held_at(1, "a.txt"), held(MERGED), "{store} {round}");
+        }
+        // jj's next snapshot reads the markers back as the conflict, with the edit.
+        let mut repo = open(&fixture);
+        repo.snapshot().expect("the snapshot is taken");
+        assert_eq!(fixture.held_at(0, "a.txt"), Held::Conflict, "{store}");
+        assert_eq!(first_side(&repo), file(b"LEFT\n"), "{store}");
+    }
+}
+
+#[test]
+fn a_save_with_markers_after_jj_records_another_resolution_keeps_the_markers_as_text() {
+    // As jj: the resolution is no longer the one triad saved, so the markers are text.
+    for (fixture, store) in both_stores() {
+        let markers = edited_markers(&fixture);
+        let save = conflict_save(&fixture);
+        fixture.write("a.txt", MERGED);
+        save.save(true).expect("the resolution is recorded");
+        fixture.write("a.txt", EDITED);
+        open(&fixture).snapshot().expect("jj takes in the edit");
+        fixture.write("a.txt", &markers);
+        save.save(false).expect("the markers are recorded");
+        assert_eq!(fixture.held_at(0, "a.txt"), held(&markers), "{store}");
+    }
+}
+
+#[test]
+fn a_save_with_markers_in_a_new_change_keeps_the_markers_as_text() {
+    // `jj new` after the resolved save: the conflict belongs to the parent, which keeps it
+    // resolved.
+    for (fixture, store) in both_stores() {
+        let markers = edited_markers(&fixture);
+        let save = conflict_save(&fixture);
+        fixture.write("a.txt", MERGED);
+        save.save(true).expect("the resolution is recorded");
+        fixture.check_out(&[&fixture.working_copy_commit()]);
+        fixture.check_out_to_disk();
+        fixture.write("a.txt", &markers);
+        save.save(false).expect("the markers are recorded");
+        assert_eq!(fixture.held_at(0, "a.txt"), held(&markers), "{store}");
+        assert_eq!(fixture.held_at(1, "a.txt"), held(MERGED), "{store}");
+    }
+}
+
+#[test]
+fn a_restored_conflict_keeps_its_marker_length_for_jjs_next_snapshot() {
+    // Each term holds a line jj would read as a seven-character marker, so jj writes the
+    // conflict with longer markers and must parse it back at their length.
+    const LITERAL: &str = "<<<<<<<\nx\n|||||||\nb\n=======\ny\n>>>>>>>\n";
+    for (fixture, store) in [(Fixture::colocated(), "colocated"), (Fixture::internal(), "internal")]
+    {
+        let [base, left, right] =
+            [BASE, LEFT, RIGHT].map(|bytes| [LITERAL.as_bytes(), bytes].concat());
+        let base = fixture.commit_on(&[], "base", &[("a.txt", &base)]);
+        let left = fixture.commit_on(&[&base], "left", &[("a.txt", &left)]);
+        let right = fixture.commit_on(&[&base], "right", &[("a.txt", &right)]);
+        fixture.check_out(&[&left, &right]);
+        fixture.check_out_to_disk();
+        let markers = std::fs::read(fixture.root().join("a.txt")).expect("a.txt reads");
+        let path = Utf8Path::new("a.txt");
+        let loaded = open(&fixture).read_conflict(path).expect("the conflict reads");
+        let save = conflict_save(&fixture);
+        fixture.write("a.txt", MERGED);
+        save.save(true).expect("the resolution is recorded");
+        fixture.write("a.txt", &markers);
+        save.save(false).expect("the markers are recorded");
+        assert_eq!(fixture.held_at(0, "a.txt"), Held::Conflict, "{store}");
+        let mut repo = open(&fixture);
+        repo.snapshot().expect("the snapshot is taken");
+        assert_eq!(repo.read_conflict(path).expect("the conflict reads"), loaded, "{store}");
+    }
+}

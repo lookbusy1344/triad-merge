@@ -210,7 +210,10 @@ impl Record {
 
     fn record(&self, repo: &mut dyn Repository, resolved: bool) -> Result<(), VcsError> {
         match &self.save {
-            Some(save) => save.save(resolved)?,
+            Some(save) => {
+                save.save(resolved)?;
+                repo.refresh()?;
+            }
             None => repo.record_save(&self.path, resolved)?,
         }
         tracing::info!(path = %self.path, resolved, "recorded the save in the repository");
