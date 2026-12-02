@@ -671,17 +671,23 @@ impl JjRepository {
     /// Snapshot the working copy, rewrite through `mutate` in one transaction, rebase the
     /// descendants, and unless `dry_run` commit the operation and check out a moved working
     /// copy. `mutate` sees the repository after the snapshot and names the commits it
-    /// rewrote, which must be mutable under `revsets`.
+    /// rewrote, which must be mutable under `revsets`. In a colocated workspace jj's git
+    /// import and export lock is held from before the snapshot loads the head operation
+    /// until the checkout, as jj-cli holds it, so no jj command commits between the load and
+    /// the write.
     pub(crate) fn rewrite(
         &mut self,
         revsets: &Revsets,
         dry_run: bool,
         mutate: impl FnOnce(&Self, &mut MutableRepo) -> Result<Mutated, VcsError>,
     ) -> Result<Rewrite, VcsError> {
-        vcs::Repository::snapshot(self)?;
         let env = self.config.clone().unwrap_or_else(config::ConfigEnv::from_process);
         let config::JjConfig { mut workspace, .. } =
             config::load(&env, self.root.as_std_path()).map_err(backend("reading jj's config"))?;
+        let colocated =
+            colocated_git(workspace.repo_loader().store(), workspace.workspace_root()).is_some();
+        let git_lock = colocated.then(|| crate::lock_git_import_export(&workspace)).transpose()?;
+        self.take_snapshot(crate::SNAPSHOT_DESCRIPTION, true, None, git_lock.as_ref())?;
         // One store for the whole rewrite: the checkout compares trees by their store.
         self.repo = crate::head_repo(&workspace)?;
         let repo = std::sync::Arc::clone(&self.repo);
@@ -697,12 +703,6 @@ impl JjRepository {
             .block_on()
             .map_err(backend("rebasing the descendants"))?;
         let written = !dry_run && tx.repo().has_changes();
-        let colocated = colocated_git(repo.store(), workspace.workspace_root()).is_some();
-        // As jj: git's HEAD and refs export, the commit and the checkout under jj's git
-        // import and export lock.
-        let _git_lock = (written && colocated)
-            .then(|| crate::lock_git_import_export(&workspace))
-            .transpose()?;
         let new_wc = if written {
             let new_wc_id = tx
                 .repo()
@@ -1101,5 +1101,46 @@ mod tests {
         ];
         link_origins(&mut commits, &parents(&[&["right", "left"], &["base"], &["base"]]));
         assert_eq!(origins(&commits)[0], [Origin::Listed(id("right"))]);
+    }
+
+    /// Tests that build jj repositories.
+    mod jj {
+        use super::*;
+        use crate::testing::Fixture;
+
+        #[test]
+        fn a_jj_command_cannot_commit_between_a_rewrites_load_and_its_write() {
+            // jj-cli takes the git import and export lock before it loads the head operation
+            // and holds it until it commits. A command that finds the lock free while the
+            // rewrite builds its transaction commits on the head the rewrite loaded.
+            let fixture = Fixture::colocated();
+            let base = fixture.commit("base", &[("a.txt", b"a\n")]);
+            fixture.check_out(&[&base]);
+            fixture.check_out_to_disk();
+            let mut repo = fixture.open().with_config(config::ConfigEnv::default());
+            let revsets = repo.revsets().expect("the revsets read");
+            let lock = fixture.root().join(".jj/repo").join(crate::GIT_IMPORT_EXPORT_LOCK);
+            repo.rewrite(&revsets, false, |this, tx| {
+                if let Some(_held) =
+                    jj_lib::lock::FileLock::try_lock(lock.into_std_path_buf()).expect("the lock")
+                {
+                    fixture.commit("concurrent", &[("b.txt", b"b\n")]);
+                }
+                let wc = this.working_copy_commit()?;
+                tx.rewrite_commit(&wc)
+                    .set_description("rewritten")
+                    .write()
+                    .block_on()
+                    .map_err(backend("rewriting the commit"))?;
+                Ok(Mutated {
+                    target: wc.clone(),
+                    path: None,
+                    roots: vec![wc],
+                    description: "rewrite".to_owned(),
+                })
+            })
+            .expect("the rewrite is written");
+            assert_eq!(fixture.op_heads(), 1);
+        }
     }
 }

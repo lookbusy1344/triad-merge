@@ -279,11 +279,13 @@ impl JjRepository {
     /// under jj's git import and export lock, taken before the head operation loads. The
     /// repository reads at the resulting operation afterwards. With `restore`, a file whose
     /// markers jj stored as text gets the retained conflict back ([`JjRepository::restored`]).
+    /// `git_lock` is the git import and export lock when the caller already holds it.
     fn take_snapshot(
         &mut self,
         description: &str,
         as_snapshot: bool,
         restore: Option<&Restore<'_>>,
+        git_lock: Option<&jj_lib::lock::FileLock>,
     ) -> Result<(), VcsError> {
         let env = self.config.clone().unwrap_or_else(config::ConfigEnv::from_process);
         let config::JjConfig { mut workspace, snapshot, settings } =
@@ -291,7 +293,9 @@ impl JjRepository {
         let name = workspace.workspace_name().to_owned();
         let colocated =
             colocated_git(workspace.repo_loader().store(), workspace.workspace_root()).is_some();
-        let _git_lock = colocated.then(|| lock_git_import_export(&workspace)).transpose()?;
+        let _git_lock = (colocated && git_lock.is_none())
+            .then(|| lock_git_import_export(&workspace))
+            .transpose()?;
         let mut repo = head_repo(&workspace)?;
         if colocated {
             repo = import_git_head(&mut workspace, repo, &name)?;
@@ -904,7 +908,7 @@ impl Repository for JjRepository {
     }
 
     fn snapshot(&mut self) -> Result<(), VcsError> {
-        self.take_snapshot(SNAPSHOT_DESCRIPTION, true, None)
+        self.take_snapshot(SNAPSHOT_DESCRIPTION, true, None, None)
     }
 
     fn conflict_save(
@@ -948,7 +952,7 @@ impl Repository for JjRepository {
     fn record_save(&mut self, path: &Utf8Path, _resolved: bool) -> Result<(), VcsError> {
         RepoPathBuf::from_relative_path(path)
             .map_err(|_| VcsError::OutsideRepository(path.to_owned()))?;
-        self.take_snapshot(&save_description(path), false, None)
+        self.take_snapshot(&save_description(path), false, None, None)
     }
 }
 
@@ -994,7 +998,7 @@ impl vcs::ConflictSave for ConflictSave {
             .as_ref()
             .filter(|_| !resolved)
             .map(|resolution| Restore { save: self, resolution });
-        repo.take_snapshot(&save_description(&self.path), false, restore.as_ref())?;
+        repo.take_snapshot(&save_description(&self.path), false, restore.as_ref(), None)?;
         let wc = repo.working_copy_commit()?;
         *resolution = if resolved && *wc.change_id() == self.change {
             let value = wc
