@@ -13,6 +13,8 @@ mod evolog;
 mod history;
 #[path = "jj/interdiff.rs"]
 mod interdiff;
+#[path = "jj/interdiff_oracle.rs"]
+mod interdiff_oracle;
 #[path = "jj/oracle.rs"]
 mod oracle;
 #[path = "jj/snapshot.rs"]

@@ -28,8 +28,7 @@ Build profiles and their sizes are in `DESIGN.md` §A13.8. CI tests Linux, macOS
 
 ## 2. Next steps
 
-1. **Add the interdiff oracle.** Check `diff --since` against the pinned `jj interdiff --git`, including rebased parents, renames and conflicted trees (`DESIGN.md` §I6).
-2. **Close release gaps.** Bundle Linux licence notices, check ARM64 workflow results and rerun jj diff-save integration. Batch the manual checks in §3.2 when the machines and reviewers are available.
+1. **Close release gaps.** Bundle Linux licence notices, check ARM64 workflow results and rerun jj diff-save integration. Batch the manual checks in §3.2 when the machines and reviewers are available.
 
 Investigate the measured diff slow paths in §3.1 after these fixes. New features in §3.3 need a concrete use case before entering this queue. VoiceOver and part J remain deferred at the owner's request.
 
@@ -39,7 +38,6 @@ Investigate the measured diff slow paths in §3.1 after these fixes. New feature
 
 | Work | Evidence or completion check | Where |
 |---|---|---|
-| Add the `diff --since` CLI oracle | Generate with pinned jj and compare interdiff output, with each known semantic difference stated | `script/gen-jj-cli-oracle`; `DESIGN.md` §I6 |
 | Remeasure Windows jj tests with the flush patch | Recorded `vcs-jj` test time is 292 s against Linux's 7 s. If still slow, check fixtures on D: through `TMP`/`TEMP`, then lock contention | `DESIGN.md` §A13.5; `triad.yml` |
 | Fix histogram diff's repeated-line slow path | `diff-load-braced`: 2.1 s at 100k lines, Myers 29 ms; deep triple: 1.5 s, jj 70 ms. Keep the oracle's hunk choices | `DESIGN.md` §A4.7, §B6 |
 | Investigate single-core deep refinement cost | `load-deep-rust` at 1M lines: 517 ms; comparison on the same toolchain: 491 ms. Parallel cost: 458 ms. Bisect before changing code | `DESIGN.md` §B6 |
@@ -197,7 +195,7 @@ J1, J2, J3, J4, J6; J5 when a test of J2–J4 needs the real tree.
 
 ## K. Evolog features
 
-Built: spec §7.5.4–§7.5.5, `DESIGN.md` §I6–§I7. The remaining validation is the interdiff oracle (§3.1).
+Built: spec §7.5.4–§7.5.5, `DESIGN.md` §I6–§I7. `jj interdiff --git` checks the interdiff (§I5).
 
 ### K1 The evolog walk
 
@@ -205,7 +203,7 @@ Built: `DESIGN.md` §I6.
 
 ### K2 Interdiff on the command line
 
-Built: `DESIGN.md` §I6. The pinned `jj interdiff --git` oracle remains open.
+Built: `DESIGN.md` §I6; checked against `jj interdiff --git` (§I5).
 
 ### K3 Interdiff in the windows
 

@@ -1,5 +1,5 @@
-//! Writes `fixtures/oracle/jj-cli-aliases.json`, `jj-cli-absorb.json`, `jj-cli-resolve.json`
-//! and `jj-cli-renames.json` from jj's own CLI (`DESIGN.md` §I5). Dev-time only; `script/gen-jj-cli-oracle` runs
+//! Writes `fixtures/oracle/jj-cli-aliases.json`, `jj-cli-absorb.json`, `jj-cli-resolve.json`,
+//! `jj-cli-renames.json` and `jj-cli-interdiff.json` from jj's own CLI (`DESIGN.md` §I5). Dev-time only; `script/gen-jj-cli-oracle` runs
 //! it. The `jj` on `PATH` must be the release whose jj-lib `Cargo.lock` pins.
 //!
 //! The aliases are jj's defaults for `revset-aliases`. Each absorb case is a seeded random
@@ -7,7 +7,8 @@
 //! each commit's tree after `jj absorb`, and the commits it left conflicted. Three kinds of
 //! case come from three seeded streams: linear stacks with jj's default `--into`, histories
 //! that merge two branches, in a commit or in the working copy, and linear stacks with a
-//! narrower `--into`. The resolve cases are in `resolve.rs`, the rename cases in `renames.rs`.
+//! narrower `--into`. The resolve cases are in `resolve.rs`, the rename cases in `renames.rs`,
+//! the interdiff cases in `interdiff.rs`.
 #![expect(
     clippy::expect_used,
     clippy::panic,
@@ -24,6 +25,7 @@ use rand_chacha::ChaCha20Rng;
 use serde::Serialize;
 use vcs_jj::testing::locked_jj_lib_version;
 
+mod interdiff;
 mod renames;
 mod resolve;
 
@@ -509,5 +511,8 @@ fn main() {
     let renamed = renames::corpus(scratch.path(), &config, &version);
     println!("rename corpus: {:?}", renames::summary(&renamed));
     fs::write(oracle.join("jj-cli-renames.json"), renamed).expect("the rename corpus is written");
+    let interdiffs = interdiff::corpus(scratch.path(), &config, &version);
+    fs::write(oracle.join("jj-cli-interdiff.json"), interdiffs)
+        .expect("the interdiff corpus is written");
     println!("{} absorb cases", kept.len());
 }

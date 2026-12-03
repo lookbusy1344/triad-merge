@@ -48,17 +48,17 @@ Both generators write under `fixtures/oracle/`. A changed corpus is a change in 
 | Corpus | Command | Needs | Caught when stale |
 |---|---|---|---|
 | `jj-corpus.jsonl`: jj-core's file merges under each `same_change` × `hunk_level` (`DESIGN.md` §B5.2) | `script/gen-jj-oracle` | nothing | Yes. Its first line names the jj-core release; `merge-core`'s `jj_oracle` tests compare it with `Cargo.lock`. |
-| `jj-cli-aliases.json`, `jj-cli-absorb.json`, `jj-cli-resolve.json`, `jj-cli-renames.json`: jj's default revset aliases, `jj absorb`, `jj resolve -r` and the renames and copies `jj diff` names (`DESIGN.md` §I5) | `script/gen-jj-cli-oracle` | the release's `jj` and git on `PATH` | Yes. `vcs-jj`'s `oracle` tests and `merge-session`'s `rename_oracle` test compare each file's version with `Cargo.lock`. |
+| `jj-cli-aliases.json`, `jj-cli-absorb.json`, `jj-cli-resolve.json`, `jj-cli-renames.json`, `jj-cli-interdiff.json`: jj's default revset aliases, `jj absorb`, `jj resolve -r`, the renames and copies `jj diff` names, and `jj interdiff --git` (`DESIGN.md` §I5) | `script/gen-jj-cli-oracle` | the release's `jj` and git on `PATH` | Yes. `vcs-jj`'s `oracle` and `interdiff_oracle` tests and `merge-session`'s `rename_oracle` test compare each file's version with `Cargo.lock`. |
 
 Then run the oracle tests:
 
 ```sh
 cargo nextest run --workspace --no-run
 cargo nextest run --workspace -E 'package(merge-core) & test(jj_oracle)'
-cargo nextest run --workspace -E 'package(vcs-jj) & test(/^oracle::/)'
+cargo nextest run --workspace -E 'package(vcs-jj) & test(/^(oracle|interdiff_oracle)::/)'
 ```
 
-A failure in the aliases test means jj's default `revset-aliases` changed: copy jj's set into `vcs_jj::native::DEFAULT_ALIASES`. A failure in the absorb or resolve tests means triad's rewrite departs from jj's: fix triad, never the corpus. The departures triad keeps on purpose are listed in `DESIGN.md` §I5 and applied by the tests.
+A failure in the aliases test means jj's default `revset-aliases` changed: copy jj's set into `vcs_jj::native::DEFAULT_ALIASES`. A failure in the absorb, resolve or interdiff tests means triad departs from jj: fix triad, never the corpus. The departures triad keeps on purpose are listed in `DESIGN.md` §I5 and applied by the tests.
 
 ## 5. Check the jj-cli behaviour triad copies
 

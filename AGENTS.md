@@ -159,7 +159,7 @@ Push only on explicit request. Before `jj git push` or moving a shared bookmark,
 | `crates/vcs`, `vcs-jj`, `vcs-git` | Repository trait and its jj-lib and gix backends. |
 | `fixtures/core` | Hand-written triples with expected outputs, named for the case they cover. |
 | `fixtures/syntax` | One sample file per highlighted language, for the highlighting tests. |
-| `fixtures/oracle` | Generated oracles: jj-lib merges (`script/gen-jj-oracle`), `git merge-file` triples (`script/gen-oracle`) and their `git diff --no-index` hunks (`script/gen-patch-oracle`), and jj-cli results for revset aliases, absorb, `resolve -r` and renames (`script/gen-jj-cli-oracle`). `docs/jj-upgrade.md` §4 lists the jj files. |
+| `fixtures/oracle` | Generated oracles: jj-lib merges (`script/gen-jj-oracle`), `git merge-file` triples (`script/gen-oracle`) and their `git diff --no-index` hunks (`script/gen-patch-oracle`), and jj-cli results for revset aliases, absorb, `resolve -r`, renames and interdiff (`script/gen-jj-cli-oracle`). `docs/jj-upgrade.md` §4 lists the jj files. |
 | `fixtures/conflict-repo` | Sources of a disposable jj repository with two conflicted Rust files, for `script/gen-conflict-repo`. |
 | `fixtures/demo` | Inputs to try by hand: a 980-line Rust merge with 20 conflicts, one of unusual characters, one of moved and duplicated blocks, and two directories for the directory diff (`fixtures/demo/README.md`). |
 | `images` | Mark, logo and app icon as SVG, PNG, ICNS and ICO, from `script/gen-images.swift`. |
