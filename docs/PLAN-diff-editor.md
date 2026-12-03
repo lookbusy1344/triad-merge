@@ -2,16 +2,16 @@
 
 Inputs: [SPEC.md](SPEC.md), [PLAN.md](PLAN.md), [DESIGN.md](DESIGN.md). Rules for changes: `AGENTS.md`.
 
-This file is part H of the plan, kept apart while the work is open. Cite it by part and section: §H4 is section 4 here; §A–§F are in DESIGN.md. [PLAN.md](PLAN.md) §1–§3 carry its status and next steps. Each section is one or more commits, lands with its spec change, and follows the ground rules of §A1.
+This file is part H, a deferred proposal. It has no delivery date; PLAN.md §2 holds the active queue. Cite it by part and section: §H4 is section 4 here; §A–§F are in DESIGN.md. [PLAN.md](PLAN.md) §1–§3 carry its status and next steps. Each section is one or more commits, lands with its spec change, and follows the ground rules of §A1.
 
 ## H1 Goal
 
 triad becomes jj's diff editor: the tool `jj split`, `jj squash -i`, `jj commit -i`, `jj restore -i` and `jj diffedit` run to choose which changes go where. git gets the same feature as native commands that write the index (§H9).
 
-| Command | Today | After this plan |
+| Command | Support | Proposed scope |
 |---|---|---|
 | `jj resolve`, `git mergetool` | Done | — |
-| `jj diff --tool`, `jj interdiff --tool`, `git difftool` | Done, one file per run | Optional directory view (§H10) |
+| `jj diff --tool`, `jj interdiff --tool`, `git difftool` | File diff and directory listing built | File list beside the panes (§H10) |
 | `jj split`, `jj squash -i`, `jj commit -i`, `jj restore -i`, `jj diffedit` | Not supported | §H4–§H8 |
 | `git add -p`, `git reset -p`, `git restore -p` | No hook in git | `triad-merge stage`, `unstage`, `discard` (§H9) |
 
