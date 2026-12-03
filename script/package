@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Builds the packages of one target (spec §2.1) into /out/dist. Linux runs in the Linux test
-# machine, whose glibc is the oldest triad supports:
+# machine, whose glibc is the oldest triad supports. The packages ship LICENSE and the
+# dependencies' notices, which script/notices writes on the host first, into target/linux,
+# the machine's /out:
 #
+#   script/notices target/linux/THIRD-PARTY-NOTICES.txt
 #   script/linux/run script/package x86_64-unknown-linux-gnu
 #   TRIAD_LINUX_ARCH=aarch64 script/linux/run script/package aarch64-unknown-linux-gnu
 set -euo pipefail
@@ -13,6 +16,7 @@ readonly dist=/out/dist
 # Not on every desktop. libxcb stays out: the system's must match its graphics drivers.
 readonly bundled=(libxkbcommon.so.0 libxkbcommon-x11.so.0 libxcb-xkb.so.1)
 readonly lib_dir=/lib/$arch-linux-gnu
+readonly notices=/out/THIRD-PARTY-NOTICES.txt
 
 case $target in
     x86_64-unknown-linux-gnu | aarch64-unknown-linux-gnu) ;;
@@ -21,6 +25,11 @@ esac
 # The build is native: the machine's architecture is the target's.
 [[ $(uname -m) == "$arch" ]] || {
     echo "script/package: $target needs an $arch machine, not $(uname -m)" >&2
+    exit 2
+}
+
+[[ -f $notices ]] || {
+    echo "script/package: no $notices; run script/notices target/linux/THIRD-PARTY-NOTICES.txt on the host" >&2
     exit 2
 }
 
@@ -49,6 +58,7 @@ bundle() {
     patchelf --set-rpath '$ORIGIN' "$root/$libs/"*.so*
     cp packaging/linux/"$bin".desktop "$root/"
     cp images/triad-icon.svg "$root/$bin.svg"
+    cp LICENSE "$notices" "$root/"
     cp vendor/gpui-base/LICENSE-APACHE "$root/LICENSE-gpui-base"
     cp vendor/jj-local-util/LICENSE "$root/LICENSE-jj-local-util"
 }

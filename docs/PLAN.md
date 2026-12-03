@@ -28,7 +28,7 @@ Build profiles and their sizes are in `DESIGN.md` §A13.8. CI tests Linux, macOS
 
 ## 2. Next steps
 
-1. **Close release gaps.** Bundle Linux licence notices, check ARM64 workflow results and rerun jj diff-save integration. Batch the manual checks in §3.2 when the machines and reviewers are available.
+1. **Close release gaps.** Rerun jj diff-save integration. Batch the manual checks in §3.2 when the machines and reviewers are available.
 
 Investigate the measured diff slow paths in §3.1 after these fixes. New features in §3.3 need a concrete use case before entering this queue. VoiceOver and part J remain deferred at the owner's request.
 
@@ -55,10 +55,9 @@ Each check is open until run. Use `release-checklist.md` and `test-repos.md`; re
 | Whitespace symbols and unusual characters, including masked bidirectional controls | Platform shapers on screen; check chrome and editor panes | `DESIGN.md` §A6.8, §A6.10 |
 | Translations, non-English macOS dialogs and menus, CJK font fallback on Linux and Windows | Native speakers and platform machines | `DESIGN.md` §E3.6 |
 | Spoken VoiceOver baseline and follow-up support | Owner; deferred | Part J; `release-checklist.md` |
-| Linux licence file and dependency notices in packages | Package contents check | `script/package`; `DESIGN.md` §E7.1 |
 | Linux X11, accessibility tree, config path, file watching, release checklist and spec §9 | Linux desktop; GPU reference hardware for timings | `DESIGN.md` §E7.1 |
 | Windows icon resources in both binaries, IME and file watching on x64/ARM64, ARM64 rendering and tool integration, release checklist and spec §9 | Windows machines; ARM64 hardware | `DESIGN.md` §E7.2 |
-| Confirm ARM64 release workflow jobs pass; add Windows ARM64 to per-push CI before 1.0 | Existing run results or `workflow_dispatch` | `release.yml`, `triad.yml` |
+| Add Windows ARM64 to per-push CI before 1.0; the v0.4.0 release run passed its ARM64 jobs | — | `triad.yml` |
 | Windows MSI, signing and winget distribution | Certificate and permission to install `cargo-wix`; separate from the existing zip release | `DESIGN.md` §E7.2 |
 
 ### 3.3 Deferred work

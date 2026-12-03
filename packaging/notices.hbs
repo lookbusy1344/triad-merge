@@ -1,0 +1,14 @@
+Third-party software in triad-merge
+
+triad-merge includes the crates below. Each licence lists the crates it covers. triad's own
+licence is in LICENSE.
+{{#each licenses}}
+
+================================================================================
+{{{name}}} ({{{id}}})
+Used by:
+{{#each used_by}}  {{{crate.name}}} {{{crate.version}}}
+{{/each}}
+--------------------------------------------------------------------------------
+{{{text}}}
+{{/each}}

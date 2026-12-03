@@ -326,6 +326,10 @@ jj makes markers four longer than the longest marker-like line, counting `+ - % 
 
 Release 1 is for local use: no Developer ID signing, notarisation or Homebrew cask (owner, 2026-10-27). `script/macos-app` builds `triad.app` and signs it ad hoc; only the bundle gives the Dock its icon, since `setApplicationIconImage` is unsafe in `objc2-app-kit`. README § Install gives the commands.
 
+#### A7.5 Licence notices
+
+Every package ships triad's `LICENSE` and `THIRD-PARTY-NOTICES.txt`: the Linux tarball and AppImage at their root, the Windows zips beside the binaries, and `triad.app` from `script/macos-app dist` in `Contents/Resources`. `script/notices` writes the notices with cargo-about, offline and from `Cargo.lock` (`--frozen`), through `about.toml` and `packaging/notices.hbs`: each licence's text, once, with the crates it covers. One file covers every release target, so all packages ship the same notices. `about.toml` accepts deny.toml's allowed licences and leaves out dev-dependencies and triad's own crates; a crate under any other licence fails the run. The vendored `gpui-base` and `jj-local-util` appear there and keep their own licence files beside it. The Linux machine has no cargo-about: the host or the CI job writes the notices into `target/linux`, the machine's `/out`, and `script/package` refuses without them. The local `release` build of `triad.app` carries none. The notices hold 186 licence texts, 0.9 MB.
+
 ### A11 Decisions
 
 1. Two-way alignment uses spacer rows through a `SpacerMap` patch (§A6.5) (owner, 2026-10-25).

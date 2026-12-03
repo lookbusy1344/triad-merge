@@ -130,6 +130,11 @@ jobs:
         run: >
           script/linux/run cargo nextest run --locked --cargo-profile release -p triad-merge
           -E 'test(/^(headless|tool_integration)::/)'
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
+      - name: Licence notices
+        run: cargo fetch --locked && script/notices target/linux/THIRD-PARTY-NOTICES.txt
       - run: script/linux/run script/package x86_64-unknown-linux-gnu
       - name: Name the AppImage as script/package does
         run: |

@@ -65,6 +65,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: false
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
       - run: script/macos-app dist
       - name: Archive the app bundle
         run: |
@@ -95,11 +98,15 @@ jobs:
       - run: |
           eval "$(script/build-id)"
           cargo build --profile dist --locked -p triad-merge
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
       - name: Archive both binaries
         run: |
           stage=stage/$NAME
           mkdir -p "$stage" dist
-          cp target/dist/triad-merge.exe target/dist/triad-merge-gui.exe README.md "$stage/"
+          cp target/dist/triad-merge.exe target/dist/triad-merge-gui.exe README.md LICENSE "$stage/"
+          script/notices "$stage/THIRD-PARTY-NOTICES.txt"
           cp vendor/gpui-base/LICENSE-APACHE "$stage/LICENSE-gpui-base"
           cp vendor/jj-local-util/LICENSE "$stage/LICENSE-jj-local-util"
           (cd stage && 7z a -tzip "../dist/$NAME.zip" "$NAME")
@@ -124,6 +131,11 @@ jobs:
       - uses: actions/checkout@v5
       - name: Let the Linux test machine write its results
         run: mkdir -p target/linux && chmod a+w target/linux
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
+      - name: Licence notices
+        run: cargo fetch --locked && script/notices target/linux/THIRD-PARTY-NOTICES.txt
       - run: script/linux/run image
       - run: script/linux/run script/package ${{ matrix.arch }}-unknown-linux-gnu
       - name: Smoke test the AppImage on Wayland

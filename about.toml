@@ -1,0 +1,27 @@
+# cargo-about's settings for THIRD-PARTY-NOTICES.txt, which every package ships (script/notices).
+# `accepted` is deny.toml's [licenses] allow list: a licence allowed there and missing here
+# fails script/notices.
+accepted = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Zlib",
+]
+# Every release target, so one file serves every package.
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+]
+ignore-dev-dependencies = true
+# triad's own crates, which LICENSE covers.
+private = { ignore = true }

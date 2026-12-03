@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Writes the licence of every crate triad-merge builds from, for any release target, to the
+# file named: THIRD-PARTY-NOTICES.txt in each package, beside LICENSE. Takes about.toml and
+# packaging/notices.hbs; needs cargo-about and the crates' sources (cargo fetch --locked).
+#
+#   script/notices target/linux/THIRD-PARTY-NOTICES.txt    before script/package
+set -euo pipefail
+
+out=${1:?usage: script/notices <output file>}
+mkdir -p "$(dirname "$out")"
+out=$(cd "$(dirname "$out")" && pwd)/$(basename "$out")
+cd "$(dirname "$0")/.."
+
+command -v cargo-about >/dev/null || {
+    echo "script/notices: needs cargo-about on PATH" >&2
+    exit 2
+}
+cargo about generate --frozen --fail --workspace -m Cargo.toml -c about.toml \
+    -o "$out" packaging/notices.hbs
