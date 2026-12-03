@@ -32,7 +32,7 @@ const DRAGGED_THUMB_OPACITY: f32 = 0.3;
 const RESOLVED_SHARE: f32 = 0.5;
 /// How much of its tone a change's mark takes, so conflicts, at full strength, stand out.
 const SOFT_MARK: f32 = 0.6;
-/// The conflict-tone outline round a duplicate's mark, on each side (`PLAN.md` §G16).
+/// The conflict-tone outline round a duplicate's mark, on each side (spec §5).
 const DUPLICATE_OUTLINE: Pixels = px(2.);
 
 /// What a click on the strip asks for.

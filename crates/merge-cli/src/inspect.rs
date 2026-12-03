@@ -48,7 +48,7 @@ struct MergeDuplicate {
     right: [usize; 2],
 }
 
-/// A block of base lines that `side` deletes and inserts at `lines` (`PLAN.md` §G16).
+/// A block of base lines that `side` deletes and inserts at `lines` (spec §4.3).
 #[derive(Serialize)]
 struct MergeMove {
     side: &'static str,

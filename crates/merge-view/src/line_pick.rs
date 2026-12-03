@@ -1,4 +1,4 @@
-//! The lines a press or a selection in a top pane picks (spec §4.4, `PLAN.md` §G8): an input
+//! The lines a press or a selection in a top pane picks (spec §4.4): an input
 //! line's region and its place there.
 
 use std::ops::Range;

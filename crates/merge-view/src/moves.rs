@@ -1,4 +1,4 @@
-//! The ends of each side's moved blocks in the merge window's top panes (`PLAN.md` §G16).
+//! The ends of each side's moved blocks in the merge window's top panes (spec §5).
 
 use std::ops::Range;
 

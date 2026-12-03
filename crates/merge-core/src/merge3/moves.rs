@@ -1,4 +1,4 @@
-//! Blocks a side moved from base, in a three-way merge (`PLAN.md` §G16).
+//! Blocks a side moved from base, in a three-way merge (spec §4.3).
 
 use std::ops::Range;
 

@@ -1,4 +1,4 @@
-//! Lines picked one by one inside a region (spec §4.4, `PLAN.md` §G8). Expected texts are
+//! Lines picked one by one inside a region (spec §4.4). Expected texts are
 //! written by hand from the inputs.
 
 use std::ops::Range;

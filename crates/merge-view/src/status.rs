@@ -24,7 +24,7 @@ pub struct Status {
     pub word_merged: usize,
     /// Conflicts still showing their markers.
     pub unresolved: usize,
-    /// Blocks the result holds twice without a conflict (`PLAN.md` §G16).
+    /// Blocks the result holds twice without a conflict (spec §4.3).
     pub duplicated: usize,
     /// The encoding the result is written in (spec §4.1).
     pub encoding: Encoding,

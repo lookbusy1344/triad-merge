@@ -26,7 +26,7 @@ pub enum Style {
     /// A resolved conflict: half the width in the conflict tone, half in the resolution's.
     Resolved(Tone),
     /// One copy of a block the result holds twice: the copy's tone, outlined in the conflict
-    /// tone (`PLAN.md` §G16).
+    /// tone (spec §5).
     Duplicate(Tone),
 }
 

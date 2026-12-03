@@ -1,4 +1,4 @@
-//! Moved blocks in the merge window's top panes (`PLAN.md` §G16).
+//! Moved blocks in the merge window's top panes (spec §5).
 
 use crate::common;
 

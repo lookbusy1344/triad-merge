@@ -1,4 +1,4 @@
-//! Lines picked one by one inside a region (spec §4.4, `PLAN.md` §G8).
+//! Lines picked one by one inside a region (spec §4.4).
 //!
 //! A selection is a list of [`PickedLines`] in the order they were picked, which is the
 //! order the result takes them in. In normal form each range is non-empty, no line is picked

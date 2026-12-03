@@ -248,7 +248,7 @@ pub fn inherited_pill_id(region: RegionIx) -> ElementId {
 }
 
 /// The pill on `row` of `pane` over one end of a moved block, naming a line of `other`
-/// (`PLAN.md` §G16). A base row may hold one end of each side's move, so `other` tells them
+/// (spec §5). A base row may hold one end of each side's move, so `other` tells them
 /// apart.
 #[must_use]
 pub fn move_pill_id(pane: usize, row: RowIx, other: Source) -> ElementId {

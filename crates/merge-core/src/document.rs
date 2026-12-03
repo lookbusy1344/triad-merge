@@ -480,13 +480,13 @@ impl MergeDocument {
         &self.regions
     }
 
-    /// The blocks each side moved from base, by input lines (`PLAN.md` §G16). Edits leave them.
+    /// The blocks each side moved from base, by input lines (spec §4.3). Edits leave them.
     #[must_use]
     pub fn moves(&self) -> &[SideMove] {
         &self.moves
     }
 
-    /// The blocks both sides insert at different places, by input lines (`PLAN.md` §G16).
+    /// The blocks both sides insert at different places, by input lines (spec §4.3).
     #[must_use]
     pub fn duplicates(&self) -> &[Duplicate] {
         &self.duplicates

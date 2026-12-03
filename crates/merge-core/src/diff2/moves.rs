@@ -1,4 +1,4 @@
-//! Moved blocks in the two-way diff (spec §4.6, `PLAN.md` §G5).
+//! Moved blocks in the two-way diff (spec §4.6).
 
 use std::borrow::Cow;
 use std::collections::HashMap;
