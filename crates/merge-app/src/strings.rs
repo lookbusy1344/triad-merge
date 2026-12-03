@@ -1146,6 +1146,12 @@ pub(crate) fn saved_stale(unresolved: usize) -> String {
     format!("{}\n{}", saved(unresolved), t!("working-copy-stale"))
 }
 
+/// The diff window's banner after the file `name` changed on disk and could not be read,
+/// and why.
+pub(crate) fn read_failed(name: &str, error: &str) -> SharedString {
+    t!("read-failed-banner", name = name, error = error).into()
+}
+
 /// The diff window's banner after a save jj did not snapshot, and why.
 pub(crate) fn snapshot_failed(error: &str) -> SharedString {
     t!("snapshot-failed-banner", error = error).into()

@@ -345,6 +345,7 @@ go-to-line-current = Bieżący wiersz { $line } z { $last }
 go-to-line-target = Przejdź do wiersza { $line }
 jj-diff-banner = To tymczasowe kopie z jj diff --tool. Edycje tutaj przepadną po zamknięciu okna.
 snapshot-failed-banner = Zapisano, ale jj nie zarejestrował zapisu: { $error }
+read-failed-banner = Nie udało się ponownie wczytać { $name }, więc panel zachowuje swój tekst: { $error }
 output-changed-banner = { $name } zmienił się na dysku od otwarcia scalania. Zapisz i zakończ go zastąpi.
 copy-to-right = Skopiuj tę różnicę na prawo
 copy-to-left = Skopiuj tę różnicę na lewo

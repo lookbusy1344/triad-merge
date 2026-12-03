@@ -331,6 +331,7 @@ go-to-line-current = Ligne actuelle { $line } sur { $last }
 go-to-line-target = Aller à la ligne { $line }
 jj-diff-banner = Ce sont des copies temporaires de jj diff --tool. Les modifications faites ici sont perdues à la fermeture de la fenêtre.
 snapshot-failed-banner = Enregistré, mais jj n’a pas consigné l’enregistrement : { $error }
+read-failed-banner = Impossible de recharger { $name }, son panneau garde son texte : { $error }
 output-changed-banner = { $name } a changé sur le disque depuis l’ouverture de la fusion. Enregistrer et quitter le remplace.
 copy-to-right = Copier cette différence à droite
 copy-to-left = Copier cette différence à gauche

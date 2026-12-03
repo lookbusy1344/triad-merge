@@ -275,6 +275,7 @@ go-to-line-current = 当前第 { $line } 行，共 { $last } 行
 go-to-line-target = 前往第 { $line } 行
 jj-diff-banner = 这些是来自 jj diff --tool 的临时副本。窗口关闭后，此处的编辑将丢失。
 snapshot-failed-banner = 已保存，但 jj 未记录此次保存：{ $error }
+read-failed-banner = 无法重新加载 { $name }，窗格保留其文本：{ $error }
 output-changed-banner = { $name } 在合并打开后于磁盘上被修改。保存并退出会替换它。
 copy-to-right = 将此差异复制到右侧
 copy-to-left = 将此差异复制到左侧

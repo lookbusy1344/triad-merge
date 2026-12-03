@@ -275,6 +275,7 @@ go-to-line-current = 現在の行 { $line }/{ $last }
 go-to-line-target = { $line } 行目へ移動
 jj-diff-banner = これらは jj diff --tool による一時コピーです。ウィンドウを閉じるとここでの編集は失われます。
 snapshot-failed-banner = 保存しましたが、jj は保存を記録しませんでした: { $error }
+read-failed-banner = { $name } を再読み込みできなかったため、ペインは現在のテキストを保持します: { $error }
 output-changed-banner = { $name } はマージを開いた後にディスク上で変更されました。保存して終了すると置き換えられます。
 copy-to-right = この差分を右へコピー
 copy-to-left = この差分を左へコピー

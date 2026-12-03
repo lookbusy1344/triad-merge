@@ -335,6 +335,7 @@ go-to-line-current = Current line { $line } of { $last }
 go-to-line-target = Go to line { $line }
 jj-diff-banner = These are temporary copies from jj diff --tool. Edits here are lost when the window closes.
 snapshot-failed-banner = Saved, but jj did not record the save: { $error }
+read-failed-banner = { $name } could not be reloaded, so its pane keeps its text: { $error }
 output-changed-banner = { $name } changed on disk since the merge opened. Save & Exit replaces it.
 copy-to-right = Copy this difference to the right
 copy-to-left = Copy this difference to the left

@@ -126,6 +126,15 @@ pub fn pane_id(side: Side) -> ElementId {
     ElementId::Name(format!("pane-{side:?}").into())
 }
 
+/// The element id of the banner that says `side`'s file could not be reloaded.
+#[must_use]
+pub const fn read_failed_banner_id(side: Side) -> &'static str {
+    match side {
+        Side::Left => "read-failed-banner-left",
+        Side::Right => "read-failed-banner-right",
+    }
+}
+
 /// The button on changed region `region` that copies it into side `to`.
 #[must_use]
 pub fn copy_id(region: RegionIx, to: Side) -> ElementId {
@@ -326,6 +335,8 @@ struct Pane {
     read_only: bool,
     /// A prompt about a change on disk is open.
     asking: bool,
+    /// The banner text after the last read of a change on disk failed, until a read succeeds.
+    read_failed: Option<SharedString>,
     /// The read of the file running after a change on disk, and what follows it.
     reading: Option<(OnRead, Task<()>)>,
     title: SharedString,
@@ -1745,8 +1756,9 @@ impl DiffWindow {
     }
 
     /// `side`'s file changed on disk (spec §6.1). A pane without edits reloads it; a pane
-    /// with edits asks first. A file that cannot be read, or reads as the pane's own text,
-    /// changes nothing. The file is read off the UI thread.
+    /// with edits asks first. A file that reads as the pane's own text changes nothing; one
+    /// that cannot be read keeps the pane and shows a banner until a read succeeds. The file
+    /// is read off the UI thread.
     pub fn disk_changed(&mut self, side: Side, window: &mut Window, cx: &mut Context<Self>) {
         let pane = self.pane(side);
         if pane.asking {
@@ -1796,7 +1808,27 @@ impl DiffWindow {
         cx: &mut Context<Self>,
     ) {
         self.pane_mut(side).reading = None;
-        let Some(text) = self.session.disk_text(side, read.text) else {
+        let text = match self.session.disk_text(side, read.text) {
+            Ok(news) => {
+                self.pane_mut(side).read_failed = None;
+                cx.notify();
+                news
+            }
+            Err(error) => {
+                tracing::warn!(%error, "cannot read a changed file; the pane keeps its text");
+                let detail = crate::error_text::describe(&error);
+                let origin = &self.pane(side).origin;
+                let name = origin
+                    .path()
+                    .and_then(Path::file_name)
+                    .map_or_else(|| origin.name(), |name| name.to_string_lossy());
+                let banner = strings::read_failed(&name, &detail);
+                self.pane_mut(side).read_failed = Some(banner);
+                cx.notify();
+                return;
+            }
+        };
+        let Some(text) = text else {
             return;
         };
         let pane = self.pane(side);
@@ -2419,6 +2451,7 @@ fn new_pane(
         steps: SearchSteps::default(),
         read_only: file.read_only,
         asking: false,
+        read_failed: None,
         reading: None,
         annotated: None,
     }
@@ -2604,6 +2637,10 @@ impl Render for DiffWindow {
                     .clone()
                     .map(|text| alert::warning_banner(SNAPSHOT_BANNER_ID, text, cx)),
             )
+            .children(SIDES.into_iter().filter_map(|side| {
+                let text = self.pane(side).read_failed.clone()?;
+                Some(alert::warning_banner(read_failed_banner_id(side), text, cx))
+            }))
             .child(match &self.unified {
                 Some(pane) => self.render_unified(pane, cx).into_any_element(),
                 None => self.render_panes(window, cx).into_any_element(),

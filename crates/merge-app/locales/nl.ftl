@@ -330,6 +330,7 @@ go-to-line-current = Huidige regel { $line } van { $last }
 go-to-line-target = Ga naar regel { $line }
 jj-diff-banner = Dit zijn tijdelijke kopieën van jj diff --tool. Bewerkingen hier gaan verloren als het venster sluit.
 snapshot-failed-banner = Opgeslagen, maar jj heeft de opslag niet vastgelegd: { $error }
+read-failed-banner = { $name } kon niet opnieuw worden geladen, dus het paneel houdt zijn tekst: { $error }
 output-changed-banner = { $name } is op de schijf gewijzigd sinds de samenvoeging openging. Opslaan en stoppen vervangt het.
 copy-to-right = Dit verschil naar rechts kopiëren
 copy-to-left = Dit verschil naar links kopiëren

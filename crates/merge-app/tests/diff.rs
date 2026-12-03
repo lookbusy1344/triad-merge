@@ -21,12 +21,13 @@ use gpui_kit::{
 use merge_app::ExitCode;
 use merge_app::diff_window::{
     DIFF_DEBOUNCE, DIFF_RULER_ID, DiffFile, DiffSettings, DiffWindow, Origin, copy_id,
-    move_pill_id, pane_id,
+    move_pill_id, pane_id, read_failed_banner_id,
 };
 use merge_app::toolbar::Tool;
 use merge_app::window::TOOLBAR_ID;
 use merge_config::keybind::{KeyBindings, Keybind, Platform};
 use merge_config::settings::Collapsing;
+use merge_content::ByteLimit;
 use merge_core::diff2::{Kind2, Region2, Side};
 use merge_core::text::Text;
 use tempfile::TempDir;
@@ -765,6 +766,78 @@ fn a_file_gone_from_disk_is_left_as_it_is(cx: &mut TestAppContext) {
     disk_changed(cx, &o, Side::Left);
     assert!(!cx.has_pending_prompt());
     assert_eq!(texts(cx, &o.view, Side::Left).0, "a\n");
+}
+
+/// The label of `side`'s banner for a failed reload, if it shows.
+fn read_banner(cx: &mut TestAppContext, o: &Opened, side: Side) -> Option<String> {
+    let mut found = None;
+    act(cx, o.window, |window, cx| {
+        window.render_frame(cx);
+        found = window.try_find(read_failed_banner_id(side)).map(|banner| {
+            assert_eq!(banner.role(), Some(Role::Alert));
+            banner.label().map_or_else(String::new, str::to_owned)
+        });
+    });
+    found
+}
+
+/// One byte past a one-MiB limit.
+const PAST_ONE_MIB: usize = 1_048_577;
+
+#[gpui_kit::test]
+fn a_reload_past_the_byte_limit_shows_a_banner_and_keeps_the_edits(cx: &mut TestAppContext) {
+    let files = Files::new("a\n", "b\n");
+    let settings =
+        DiffSettings { limit: ByteLimit::from_mib(1).expect("one MiB"), ..DiffSettings::default() };
+    let o = open_files_with(
+        cx,
+        files.file(Side::Left, false),
+        files.file(Side::Right, false),
+        &settings,
+    );
+    type_at(cx, &o, Side::Left, 0, "x");
+    std::fs::write(files.path(Side::Left), "z".repeat(PAST_ONE_MIB)).expect("left");
+    disk_changed(cx, &o, Side::Left);
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(texts(cx, &o.view, Side::Left), ("xa\n".to_owned(), "xa\n".to_owned()));
+    let path = files.path(Side::Left).display().to_string();
+    assert_eq!(title(cx, &o.view, Side::Left), path.clone() + MODIFIED);
+    let expected = format!(
+        "left.txt could not be reloaded, so its pane keeps its text: cannot read {path}: \
+         The file holds 1048577 bytes or more, past the 1 MiB limit set by max-file-size-mib."
+    );
+    assert_eq!(read_banner(cx, &o, Side::Left), Some(expected));
+    assert_eq!(read_banner(cx, &o, Side::Right), None, "the other side read nothing");
+}
+
+#[gpui_kit::test]
+fn a_later_reload_clears_the_banner(cx: &mut TestAppContext) {
+    let files = Files::new("a\n", "b\n");
+    let o = open(cx, &files);
+    std::fs::remove_file(files.path(Side::Right)).expect("removed");
+    std::fs::create_dir(files.path(Side::Right)).expect("a directory in its place");
+    disk_changed(cx, &o, Side::Right);
+    assert!(read_banner(cx, &o, Side::Right).is_some_and(|text| text.starts_with("right.txt ")));
+    assert_eq!(texts(cx, &o.view, Side::Right).0, "b\n");
+    std::fs::remove_dir(files.path(Side::Right)).expect("directory removed");
+    std::fs::write(files.path(Side::Right), "c\n").expect("right");
+    disk_changed(cx, &o, Side::Right);
+    assert_eq!(texts(cx, &o.view, Side::Right).0, "c\n");
+    assert_eq!(read_banner(cx, &o, Side::Right), None);
+}
+
+#[gpui_kit::test]
+fn a_later_read_of_the_panes_own_text_clears_the_banner(cx: &mut TestAppContext) {
+    let files = Files::new("a\n", "b\n");
+    let o = open(cx, &files);
+    type_at(cx, &o, Side::Left, 0, "x");
+    std::fs::remove_file(files.path(Side::Left)).expect("removed");
+    disk_changed(cx, &o, Side::Left);
+    assert!(read_banner(cx, &o, Side::Left).is_some());
+    std::fs::write(files.path(Side::Left), "xa\n").expect("left");
+    disk_changed(cx, &o, Side::Left);
+    assert!(!cx.has_pending_prompt(), "the file holds the pane's text");
+    assert_eq!(read_banner(cx, &o, Side::Left), None);
 }
 
 #[gpui_kit::test]

@@ -345,6 +345,7 @@ go-to-line-current = Поточний рядок { $line } з { $last }
 go-to-line-target = Перейти до рядка { $line }
 jj-diff-banner = Це тимчасові копії від jj diff --tool. Правки тут зникнуть, коли вікно закриється.
 snapshot-failed-banner = Збережено, але jj не записав збереження: { $error }
+read-failed-banner = Не вдалося перезавантажити { $name }, тож панель зберігає свій текст: { $error }
 output-changed-banner = { $name } змінено на диску після відкриття злиття. «Зберегти і вийти» замінить його.
 copy-to-right = Скопіювати цю відмінність праворуч
 copy-to-left = Скопіювати цю відмінність ліворуч

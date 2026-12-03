@@ -260,23 +260,24 @@ impl DiffSession {
     }
 
     /// The text `read` from `side`'s file after a change on disk, when it is news: none when
-    /// the read failed, the text matches the side, or it is the session's own save. Beside a
-    /// side read one character per byte, the text reads that way too (spec §4.1).
-    #[must_use]
-    pub fn disk_text(&self, side: Side, read: Result<Text, SessionError>) -> Option<Text> {
-        let text = match read {
-            Ok(text) => text,
-            Err(error) => {
-                tracing::info!(%error, "cannot read a changed file; the side keeps its text");
-                return None;
-            }
-        };
+    /// the text matches the side or it is the session's own save. Beside a side read one
+    /// character per byte, the text reads that way too (spec §4.1).
+    ///
+    /// # Errors
+    ///
+    /// The read's own error. The side keeps its text and edits (spec §6.1).
+    pub fn disk_text(
+        &self,
+        side: Side,
+        read: Result<Text, SessionError>,
+    ) -> Result<Option<Text>, SessionError> {
+        let text = read?;
         let fallback = self.sides.iter().any(|state| state.encoding.one_byte_per_char());
         let text = if fallback { text.to_windows_1252().unwrap_or(text) } else { text };
         let state = self.side(side);
         let same = text.encoding() == state.encoding && self.doc.text(side) == text.content();
         let own = state.writes.holds(text.content(), text.encoding());
-        (!same && !own).then_some(text)
+        Ok((!same && !own).then_some(text))
     }
 
     /// Replace `side` with `text`, read from its file: it holds no unsaved edits now, and the
@@ -492,20 +493,36 @@ mod tests {
 
     #[test]
     fn a_disk_read_is_news_unless_it_is_the_side_or_an_own_write() {
-        let (dir, mut session) = open();
-        assert!(session.disk_text(Side::Right, Ok(text("b\n"))).is_none(), "the side's text");
-        let news = session.disk_text(Side::Right, Ok(text("c\n"))).expect("news");
+        let (_dir, mut session) = open();
+        let unchanged = session.disk_text(Side::Right, Ok(text("b\n"))).expect("read");
+        assert!(unchanged.is_none(), "the side's text");
+        let news = session.disk_text(Side::Right, Ok(text("c\n"))).expect("read").expect("news");
         assert_eq!(news.content(), "c\n");
-        let failed = SessionError::Read {
-            path: dir.path().join(RIGHT),
-            source: std::io::ErrorKind::PermissionDenied.into(),
-        };
-        assert!(session.disk_text(Side::Right, Err(failed)).is_none());
         type_at(&mut session, Side::Right, 0, "x");
         save(&mut session);
         assert!(session.is_own_write(Side::Right, "xb\n"));
         type_at(&mut session, Side::Right, 0, "y");
-        assert!(session.disk_text(Side::Right, Ok(text("xb\n"))).is_none(), "the own write");
+        let own = session.disk_text(Side::Right, Ok(text("xb\n"))).expect("read");
+        assert!(own.is_none(), "the own write");
+    }
+
+    #[test]
+    fn a_failed_disk_read_returns_its_error_and_keeps_the_side() {
+        let (dir, mut session) = open();
+        type_at(&mut session, Side::Right, 0, "x");
+        let path = dir.path().join(RIGHT);
+        let failed = SessionError::Read {
+            path: path.clone(),
+            source: std::io::ErrorKind::PermissionDenied.into(),
+        };
+        let error = session.disk_text(Side::Right, Err(failed)).expect_err("the read failed");
+        assert!(
+            matches!(&error, SessionError::Read { path: p, source }
+                if *p == path && source.kind() == std::io::ErrorKind::PermissionDenied),
+            "{error:?}"
+        );
+        assert_eq!(session.document().text(Side::Right), "xb\n");
+        assert!(session.modified(Side::Right));
     }
 
     #[test]
@@ -518,7 +535,7 @@ mod tests {
         assert!(!session.modified(Side::Right));
         assert_eq!(session.document().text(Side::Right), "z\n");
         assert!(!session.is_own_write(Side::Right, "xb\n"));
-        assert!(session.disk_text(Side::Right, Ok(text("xb\n"))).is_some());
+        assert!(session.disk_text(Side::Right, Ok(text("xb\n"))).expect("read").is_some());
     }
 
     #[test]
@@ -526,7 +543,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let left = text("\u{e9}\n").to_windows_1252().unwrap();
         let session = session_at(&left, "b\n", dir.path().join(RIGHT));
-        let read = session.disk_text(Side::Right, Ok(text("\u{e9}\n"))).expect("news");
+        let read =
+            session.disk_text(Side::Right, Ok(text("\u{e9}\n"))).expect("read").expect("news");
         // U+00E9 is C3 A9 in UTF-8: Windows-1252's Ã and ©. The bytes save back unchanged.
         assert_eq!(read.encoding(), Encoding::Utf8AsWindows1252);
         assert_eq!(read.content(), "\u{c3}\u{a9}\n");

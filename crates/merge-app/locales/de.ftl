@@ -330,6 +330,7 @@ go-to-line-current = Aktuelle Zeile { $line } von { $last }
 go-to-line-target = Gehe zu Zeile { $line }
 jj-diff-banner = Dies sind temporäre Kopien von jj diff --tool. Bearbeitungen hier gehen verloren, wenn das Fenster schließt.
 snapshot-failed-banner = Gespeichert, aber jj hat das Speichern nicht erfasst: { $error }
+read-failed-banner = { $name } konnte nicht neu geladen werden, der Bereich behält seinen Text: { $error }
 output-changed-banner = { $name } wurde auf der Festplatte geändert, seit die Zusammenführung geöffnet wurde. Speichern und beenden ersetzt die Datei.
 copy-to-right = Diesen Unterschied nach rechts kopieren
 copy-to-left = Diesen Unterschied nach links kopieren

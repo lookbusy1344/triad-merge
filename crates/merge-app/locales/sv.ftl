@@ -330,6 +330,7 @@ go-to-line-current = Aktuell rad { $line } av { $last }
 go-to-line-target = Gå till rad { $line }
 jj-diff-banner = Det här är tillfälliga kopior från jj diff --tool. Redigeringar här går förlorade när fönstret stängs.
 snapshot-failed-banner = Sparad, men jj registrerade inte sparningen: { $error }
+read-failed-banner = { $name } kunde inte läsas in igen, så panelen behåller sin text: { $error }
 output-changed-banner = { $name } har ändrats på disken sedan sammanslagningen öppnades. Spara och avsluta ersätter den.
 copy-to-right = Kopiera den här skillnaden till höger
 copy-to-left = Kopiera den här skillnaden till vänster
