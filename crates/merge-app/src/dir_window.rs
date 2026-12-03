@@ -257,7 +257,14 @@ pub(crate) fn interdiff_diff(
     let left =
         side(old, strings::interdiff_side(change, &interdiff.old_info.commit, interdiff.rebased));
     let right = side(new, strings::interdiff_side(change, &interdiff.new_info.commit, false));
-    ToolDiff { left, right, origins: None, kind: Some(vcs::RepoKind::Jj), title: Some(shown) }
+    ToolDiff {
+        left,
+        right,
+        origins: None,
+        kind: Some(vcs::RepoKind::Jj),
+        title: Some(shown),
+        temporary: None,
+    }
 }
 
 fn to_string(error: impl std::error::Error + 'static) -> String {
@@ -293,7 +300,7 @@ fn load_changed(
     let kind = repo.kind();
     let rev = against.pinned().map(str::to_owned);
     let origins = DiffLookup::Native { path, rev, repo: Handoff::new(repo) };
-    Ok(ToolDiff { left, right, origins: Some(origins), kind, title: Some(shown) })
+    Ok(ToolDiff { left, right, origins: Some(origins), kind, title: Some(shown), temporary: None })
 }
 
 /// The diff window's sides for `file`, below `start`'s directories. A side without the file
@@ -444,7 +451,7 @@ impl DirWindow {
             }
             return;
         }
-        let ToolDiff { left, right, origins, kind, title } = match loaded {
+        let ToolDiff { left, right, origins, kind, title, temporary } = match loaded {
             Ok(loaded) => loaded,
             Err(error) => {
                 self.note = Some(Note::Error(error.into()));
@@ -454,6 +461,7 @@ impl DirWindow {
         let base = self.start.settings.clone();
         let settings = DiffSettings {
             watch: self.start.watch,
+            temporary,
             ..crate::run::diff_settings(title, self.start.diff.clone(), base, origins, kind)
         };
         match diff_window::open(left, right, &settings, cx) {

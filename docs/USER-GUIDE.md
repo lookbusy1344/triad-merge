@@ -110,7 +110,7 @@ jj diff --tool triad --from main --to xyz src/lib.rs   # any two revisions
 
 Under `jj resolve`, a save with conflicts left exits 1. jj reads the saved markers back and keeps the rest of the conflict in the commit. Cancel (exit 2) leaves the conflict as it was.
 
-`install --jj` sets `diff-invocation-mode = "dir"`, so jj passes two directories holding the changed files and triad lists them (§2). `jj diff --tool` passes temporary copies. When a right-side file is the working copy, triad opens the working-copy file instead, so edits there persist; every other side's edits are lost, and a banner says so. This needs `diff-do-chdir = false`, which `install --jj` writes.
+`install --jj` sets `diff-invocation-mode = "dir"`, so jj passes two directories holding the changed files and triad lists them (§2). `jj diff --tool` passes temporary copies. When a right-side file is the working copy, triad opens the working-copy file instead, so edits there persist. Every other copy opens read-only under a banner, since jj deletes it after the diff: to edit a file, run `triad-merge diff PATH`. This needs `diff-do-chdir = false`, which `install --jj` writes.
 
 `jj split -i`, `jj squash -i` and `jj diffedit` use jj's own diff editor (`docs/PLAN-diff-editor.md`).
 
@@ -333,7 +333,7 @@ git difftool -d HEAD~1              # against a revision
 
 Under `git mergetool`, a resolved save exits 0 and git stages the file. A save with conflicts left exits 1; git counts the file unresolved and restores its own copy, and triad offers to restore the session on the next run. Cancel exits 2.
 
-`git difftool` passes the real working-tree file on the right, so edits there persist. The left side is a temporary copy and read-only. When neither side is the working tree, as with `--staged` or two revisions, the right side is a temporary copy too: edits to it are lost, and no banner says so. `git difftool -R` puts the working-tree file on the read-only left. `git difftool -d` links each working-tree file into its right directory, so edits there persist too.
+`git difftool` passes the real working-tree file on the right, so edits there persist. The left side is a temporary copy and read-only. When neither side is the working tree, as with `--staged` or two revisions, the right side is a temporary copy too, which git deletes after the diff: it opens read-only under a banner. `git difftool -R` puts the working-tree file on the read-only left. `git difftool -d` links each working-tree file into its right directory, or copies it and copies it back with `--no-symlinks`, so edits there persist too; a file of another revision opens read-only.
 
 In a jj repository use jj's commands: `git mergetool` there exits 3, since triad merges with jj's rules only.
 

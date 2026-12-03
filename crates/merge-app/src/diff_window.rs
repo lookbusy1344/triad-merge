@@ -276,6 +276,9 @@ pub struct DiffSettings {
     /// The run's working directory, which relative paths resolve against; none when the
     /// process has none.
     pub cwd: Option<PathBuf>,
+    /// A side is a copy this tool deletes after the run, opened read-only: a banner says so
+    /// (spec §7.1).
+    pub temporary: Option<merge_session::diff_tool::Tool>,
     /// The jj working copy each save snapshots: in triad's own runs in a jj repository
     /// (spec §6.1). None when jj or git ran triad as its tool, since the run is theirs.
     pub working_copy: Option<WorkingCopy>,
@@ -304,6 +307,7 @@ impl Default for DiffSettings {
             layout: DiffLayout::SideBySide,
             scrollbars: Scrollbars::Always,
             cwd: None,
+            temporary: None,
             working_copy: None,
         }
     }
@@ -672,8 +676,7 @@ impl DiffWindow {
         let comparison = strings::diff_comparison(&settings.options);
         // Without a working directory, a relative path stays relative.
         let cwd = settings.cwd.as_deref().unwrap_or(Path::new(""));
-        let editable = panes.iter().filter(|p| !p.read_only);
-        let banner = jj_banner(editable.filter_map(|p| p.origin.path()), cwd);
+        let banner = settings.temporary.map(strings::temporary_banner);
         let watch = settings
             .watch
             .then(|| watch(&panes.each_ref().map(|p| p.origin.path()), cwd, window, cx));
@@ -2341,18 +2344,6 @@ fn watch(
     crate::file_watch::watch(paths, cwd, changed, window, cx)
 }
 
-/// The banner for editable files `jj diff --tool` copied, whose edits it throws away
-/// (spec §7.1).
-fn jj_banner<'a>(paths: impl IntoIterator<Item = &'a Path>, cwd: &Path) -> Option<SharedString> {
-    paths.into_iter().any(|path| in_jj_diff_copy(path, cwd)).then(strings::jj_diff_banner)
-}
-
-/// Whether `path`, taken from `cwd` when relative, lies in a side of the temporary directory
-/// `jj diff --tool` makes: `jj-diff-<random>/left`, `/right` or `/output` (spec §7.1).
-fn in_jj_diff_copy(path: &Path, cwd: &Path) -> bool {
-    merge_session::origin::jj_diff_copy(path, cwd).is_some()
-}
-
 fn index(side: Side) -> usize {
     match side {
         Side::Left => 0,
@@ -2654,36 +2645,5 @@ mod tests {
     #[test]
     fn a_change_on_disk_offers_keep_mine_first() {
         assert_eq!(super::on_disk_change(), ["Keep Mine", "Reload"]);
-    }
-
-    use super::*;
-
-    fn copy(path: &str, cwd: &str) -> bool {
-        in_jj_diff_copy(Path::new(path), Path::new(cwd))
-    }
-
-    #[test]
-    fn each_side_of_jjs_directory_is_a_copy() {
-        assert!(copy("/tmp/jj-diff-a1b2/left/src/a.rs", "/"));
-        assert!(copy("/tmp/jj-diff-a1b2/right/a.rs", "/"));
-        assert!(copy("/tmp/jj-diff-a1b2/output/a.rs", "/"));
-    }
-
-    #[test]
-    fn other_paths_are_not() {
-        assert!(!copy("/tmp/jj-diff-a1b2/left_state/a.rs", "/"), "jj's state");
-        assert!(!copy("/tmp/jj-diff-a1b2/a.rs", "/"), "no side");
-        assert!(!copy("/home/u/project/left/a.rs", "/"), "no jj directory");
-        assert!(!copy("/tmp/jj-diff-/left/a.rs", "/"), "no random part");
-        assert!(!copy("/tmp/my-jj-diff-a1/left/a.rs", "/"), "a prefix elsewhere");
-    }
-
-    #[test]
-    fn relative_paths_start_from_the_working_directory() {
-        assert!(copy("left/a.rs", "/tmp/jj-diff-a1b2"));
-        assert!(copy("../jj-diff-a1b2/right/a.rs", "/tmp/elsewhere"));
-        assert!(!copy("a.rs", "/tmp/jj-diff-a1b2"));
-        // `..` leaves jj's directory before the side.
-        assert!(!copy("/tmp/jj-diff-a1b2/../left/a.rs", "/"));
     }
 }

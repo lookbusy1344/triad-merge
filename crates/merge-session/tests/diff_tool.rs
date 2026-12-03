@@ -1,11 +1,15 @@
-//! The working-copy file the right side of `jj diff --tool` stands for (spec §7.1).
+//! The sides `diff LEFT RIGHT` opens from `git difftool` and `jj diff --tool`: the working-copy
+//! file the right side of `jj diff --tool` stands for, and the temporary copies that open
+//! read-only (spec §7.1).
 
 use std::path::{Path, PathBuf};
 
 use merge_core::diff2::Rope;
 use merge_core::text::Encoding;
 use merge_session::SessionError;
-use merge_session::diff_tool::{SideSave, ToolPair, ToolSide, jj_working_copy, read_pair, save};
+use merge_session::diff_tool::{
+    Access, SideSave, Tool, ToolPair, ToolSide, jj_working_copy, read_pair, save,
+};
 use merge_session::repository::RunRepository;
 use vcs::Repository;
 
@@ -30,13 +34,24 @@ fn canonical(path: &Path) -> PathBuf {
     dunce::canonicalize(path).expect("the path exists")
 }
 
-const NOT_READ_ONLY: [bool; 2] = [false, false];
+/// A file in `dir`, `git difftool`'s temporary directory of one side or both: `git-blob-<random>/`
+/// in single-file mode, `git-difftool.<random>/` holding `left/` and `right/` in directory mode.
+fn git_copy(dir: &Path, below: &str, bytes: &[u8]) -> PathBuf {
+    let path = dir.join(below);
+    std::fs::create_dir_all(path.parent().expect("a directory")).expect("directories");
+    std::fs::write(&path, bytes).expect("the copy is written");
+    path
+}
 
-/// The text a [`ToolSide::File`] holds, its path and whether it is read-only; none for an
-/// absent side.
-fn file(side: &ToolSide) -> Option<(&str, &Path, bool)> {
+const NOT_READ_ONLY: [bool; 2] = [false, false];
+const READ_ONLY_LEFT: [bool; 2] = [true, false];
+const JJ_COPY: Access = Access::Temporary(Tool::Jj);
+const GIT_COPY: Access = Access::Temporary(Tool::Git);
+
+/// The text a [`ToolSide::File`] holds, its path and its access; none for an absent side.
+fn file(side: &ToolSide) -> Option<(&str, &Path, Access)> {
     match side {
-        ToolSide::File { path, text, read_only } => Some((text.content(), path, *read_only)),
+        ToolSide::File { path, text, access } => Some((text.content(), path, *access)),
         ToolSide::Absent { .. } => None,
     }
 }
@@ -50,7 +65,25 @@ fn side_save(path: PathBuf, text: &str) -> SideSave {
 }
 
 #[test]
-fn a_git_pair_opens_both_copies_as_given() {
+fn a_pair_outside_every_temporary_directory_opens_as_given() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let [left, right] = [("left.txt", PARENT), ("right.txt", WORKING)].map(|(name, bytes)| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).expect("written");
+        path
+    });
+    let mut repo = RunRepository::none();
+    let [l, r] =
+        read_pair(&pair([left.clone(), right.clone()], [true, false]), &mut repo, dir.path())
+            .expect("both sides read");
+    assert_eq!(file(&l), Some(("a\nb\n", left.as_path(), Access::ReadOnly)));
+    assert_eq!(file(&r), Some(("a\nB\n", right.as_path(), Access::Editable)));
+}
+
+/// jj's copies in a git repository: no working-copy file stands in for the right copy, so
+/// both open read-only.
+#[test]
+fn jj_copies_in_a_git_repository_open_read_only() {
     let fixture = vcs_git::testing::Fixture::new();
     fixture.commit("one", &[(PATH, WORKING)]);
     fixture.write(PATH, WORKING);
@@ -59,8 +92,139 @@ fn a_git_pair_opens_both_copies_as_given() {
     let mut repo = RunRepository::find([root]);
     let [l, r] = read_pair(&pair([left.clone(), right.clone()], NOT_READ_ONLY), &mut repo, root)
         .expect("both sides read");
-    assert_eq!(file(&l), Some(("a\nb\n", left.as_path(), false)));
-    assert_eq!(file(&r), Some(("a\nB\n", right.as_path(), false)));
+    assert_eq!(file(&l), Some(("a\nb\n", left.as_path(), JJ_COPY)));
+    assert_eq!(file(&r), Some(("a\nB\n", right.as_path(), JJ_COPY)));
+}
+
+/// jj's default `diff-do-chdir` runs the tool in its temporary directory, with paths
+/// relative to it.
+#[test]
+fn a_relative_jj_copy_opens_read_only() {
+    let (dir, [left, _]) = jj_diff_copies(PATH, [PARENT, WORKING]);
+    let cwd = left.parent().expect("jj's left directory").to_owned();
+    // nextest runs each test in a process of its own.
+    std::env::set_current_dir(&cwd).expect("the directory is entered");
+    let paths = [PathBuf::from(PATH), PathBuf::from("../right").join(PATH)];
+    let [l, r] = read_pair(&pair(paths, NOT_READ_ONLY), &mut RunRepository::none(), &cwd)
+        .expect("both sides read");
+    assert_eq!(file(&l).map(|(text, _, access)| (text, access)), Some(("a\nb\n", JJ_COPY)));
+    assert_eq!(file(&r).map(|(text, _, access)| (text, access)), Some(("a\nB\n", JJ_COPY)));
+    drop(dir);
+}
+
+/// `git difftool A B`, and `-R`: git passes a `git-blob-<random>` copy for each side that is
+/// not the working-tree file, and deletes it after the run.
+#[test]
+fn a_git_blob_copy_on_the_right_opens_read_only() {
+    let fixture = vcs_git::testing::Fixture::new();
+    fixture.commit("one", &[(PATH, PARENT)]);
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let left = git_copy(tmp.path(), "git-blob-qCaFyX/a.txt", PARENT);
+    let right = git_copy(tmp.path(), "git-blob-kqiyva/a.txt", WORKING);
+    let root = fixture.root().as_std_path();
+    let mut repo = RunRepository::find([root]);
+    let [l, r] = read_pair(&pair([left.clone(), right.clone()], READ_ONLY_LEFT), &mut repo, root)
+        .expect("both sides read");
+    assert_eq!(file(&l), Some(("a\nb\n", left.as_path(), Access::ReadOnly)), "--readonly-left");
+    assert_eq!(file(&r), Some(("a\nB\n", right.as_path(), GIT_COPY)));
+}
+
+#[test]
+fn a_copy_the_caller_made_read_only_is_read_only_not_temporary() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let left = git_copy(tmp.path(), "git-blob-qCaFyX/a.txt", PARENT);
+    let right = git_copy(tmp.path(), "git-blob-kqiyva/a.txt", WORKING);
+    let [l, r] =
+        read_pair(&pair([left, right], [true, true]), &mut RunRepository::none(), tmp.path())
+            .expect("both sides read");
+    assert_eq!(file(&l).map(|(_, _, access)| access), Some(Access::ReadOnly));
+    assert_eq!(file(&r).map(|(_, _, access)| access), Some(Access::ReadOnly));
+}
+
+#[test]
+fn names_like_gits_temporary_directories_are_not_copies() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    for below in [
+        "git-blob-/a.txt",
+        "my-git-blob-qCaFyX/a.txt",
+        "git-difftool./right/a.txt",
+        "git-difftool.SnjGzp/a.txt",
+        "git-difftool.SnjGzp/right_state/a.txt",
+    ] {
+        let path = git_copy(tmp.path(), below, WORKING);
+        let [_, r] = read_pair(
+            &pair([path.clone(), path], READ_ONLY_LEFT),
+            &mut RunRepository::none(),
+            tmp.path(),
+        )
+        .expect("both sides read");
+        assert_eq!(file(&r).map(|(_, _, access)| access), Some(Access::Editable), "{below}");
+    }
+}
+
+/// `git difftool -d A B`: a right file that differs from the working tree is a copy git
+/// deletes.
+#[test]
+fn a_git_dir_copy_of_another_commit_opens_read_only() {
+    let fixture = vcs_git::testing::Fixture::new();
+    fixture.commit("one", &[(NESTED, PARENT)]);
+    fixture.write(NESTED, PARENT);
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let left = git_copy(tmp.path(), "git-difftool.SnjGzp/left/src/a.txt", PARENT);
+    let right = git_copy(tmp.path(), "git-difftool.SnjGzp/right/src/a.txt", WORKING);
+    let root = fixture.root().as_std_path();
+    let mut repo = RunRepository::find([root]);
+    let [_, r] = read_pair(&pair([left, right.clone()], READ_ONLY_LEFT), &mut repo, root)
+        .expect("both sides read");
+    assert_eq!(file(&r), Some(("a\nB\n", right.as_path(), GIT_COPY)));
+}
+
+/// `git difftool -d --no-symlinks` copies a right file that matches the working tree, and
+/// copies it back after the run, so saved edits persist.
+#[test]
+fn a_git_dir_copy_matching_the_working_tree_stays_editable() {
+    let fixture = vcs_git::testing::Fixture::new();
+    fixture.commit("one", &[(NESTED, PARENT)]);
+    fixture.write(NESTED, WORKING);
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let left = git_copy(tmp.path(), "git-difftool.SnjGzp/left/src/a.txt", PARENT);
+    let right = git_copy(tmp.path(), "git-difftool.SnjGzp/right/src/a.txt", WORKING);
+    let root = fixture.root().as_std_path();
+    let mut repo = RunRepository::find([root]);
+    let [_, r] = read_pair(&pair([left, right.clone()], READ_ONLY_LEFT), &mut repo, root)
+        .expect("both sides read");
+    assert_eq!(file(&r), Some(("a\nB\n", right.as_path(), Access::Editable)));
+}
+
+/// `git difftool -d` links a right file that matches the working tree to it.
+#[cfg(unix)]
+#[test]
+fn a_git_dir_link_to_the_working_tree_stays_editable() {
+    let fixture = vcs_git::testing::Fixture::new();
+    fixture.commit("one", &[(PATH, PARENT)]);
+    let target = fixture.write(PATH, WORKING);
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let left = git_copy(tmp.path(), "git-difftool.SnjGzp/left/a.txt", PARENT);
+    let right = tmp.path().join("git-difftool.SnjGzp/right/a.txt");
+    std::fs::create_dir_all(right.parent().expect("a directory")).expect("directories");
+    std::os::unix::fs::symlink(target.as_std_path(), &right).expect("the link is made");
+    let root = fixture.root().as_std_path();
+    let mut repo = RunRepository::find([root]);
+    let [_, r] = read_pair(&pair([left, right.clone()], READ_ONLY_LEFT), &mut repo, root)
+        .expect("both sides read");
+    assert_eq!(file(&r), Some(("a\nB\n", right.as_path(), Access::Editable)));
+}
+
+/// Outside a repository nothing shows that git keeps the copy.
+#[test]
+fn a_git_dir_copy_outside_a_repository_opens_read_only() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let left = git_copy(tmp.path(), "git-difftool.SnjGzp/left/a.txt", PARENT);
+    let right = git_copy(tmp.path(), "git-difftool.SnjGzp/right/a.txt", WORKING);
+    let [_, r] =
+        read_pair(&pair([left, right], READ_ONLY_LEFT), &mut RunRepository::none(), tmp.path())
+            .expect("both sides read");
+    assert_eq!(file(&r).map(|(_, _, access)| access), Some(GIT_COPY));
 }
 
 #[test]
@@ -82,7 +246,7 @@ fn an_absent_side_opens_empty_and_titled() {
         }
         ToolSide::File { path, .. } => panic!("the absent side, got {}", path.display()),
     }
-    assert_eq!(file(&r), Some(("a\nB\n", right.as_path(), false)));
+    assert_eq!(file(&r), Some(("a\nB\n", right.as_path(), Access::Editable)));
 }
 
 #[test]
@@ -253,8 +417,12 @@ mod jj {
         let mut repo = RunRepository::find([root.as_path()]);
         let [l, r] = read_pair(&pair([left.clone(), right], NOT_READ_ONLY), &mut repo, &root)
             .expect("both sides read");
-        assert_eq!(file(&l), Some(("a\nb\n", left.as_path(), true)), "jj drops edits to its copy");
-        assert_eq!(file(&r), Some(("a\nB\n", root.join(PATH).as_path(), false)));
+        assert_eq!(
+            file(&l),
+            Some(("a\nb\n", left.as_path(), Access::ReadOnly)),
+            "jj drops edits to its copy"
+        );
+        assert_eq!(file(&r), Some(("a\nB\n", root.join(PATH).as_path(), Access::Editable)));
     }
 
     #[test]
@@ -266,8 +434,22 @@ mod jj {
         let [l, r] =
             read_pair(&pair([left.clone(), right.clone()], [false, true]), &mut repo, &root)
                 .expect("both sides read");
-        assert_eq!(file(&l), Some(("a\nb\n", left.as_path(), false)));
-        assert_eq!(file(&r), Some(("a\nB\n", right.as_path(), true)));
+        assert_eq!(file(&l), Some(("a\nb\n", left.as_path(), JJ_COPY)));
+        assert_eq!(file(&r), Some(("a\nB\n", right.as_path(), Access::ReadOnly)));
+    }
+
+    /// `jj diff --tool -r @-`: neither copy is the working copy, and jj deletes both.
+    #[test]
+    fn copies_of_another_revision_open_read_only() {
+        let fixture = working(PATH);
+        let (_dir, [left, right]) = jj_diff_copies(PATH, [b"a\n", PARENT]);
+        let root = canonical(fixture.root().as_std_path());
+        let mut repo = RunRepository::find([root.as_path()]);
+        let [l, r] =
+            read_pair(&pair([left.clone(), right.clone()], NOT_READ_ONLY), &mut repo, &root)
+                .expect("both sides read");
+        assert_eq!(file(&l), Some(("a\n", left.as_path(), JJ_COPY)));
+        assert_eq!(file(&r), Some(("a\nb\n", right.as_path(), JJ_COPY)));
     }
 
     #[test]

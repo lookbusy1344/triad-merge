@@ -813,7 +813,7 @@ jj diff --tool triad --from 'root()' --to base
 
 - [ ] The first opens the same directory window, 12 files. Edits to a right-side file save to the working copy.
 - [ ] The second lists only `invoice/totals.py`.
-- [ ] The third lists every file of `base` as added, and a banner says edits are lost: neither side is the working copy.
+- [ ] The third lists every file of `base` as added. Each opens read-only under a banner naming `jj diff --tool`: neither side is the working copy.
 
 ## 10. A three-sided conflict
 

@@ -171,7 +171,7 @@ Run the spoken VoiceOver steps of `docs/release-checklist.md` before any accessi
 
 ### J2 Status announcements
 
-The status bars and the conflict badge take `Live::Polite`; the jj banner and the open dialog's error take `Live::Assertive`. AccessKit's macOS adapter (`accesskit_macos` 0.26.3, `src/event.rs`) announces a live node when it is added with a value or when its value changes; a change of label alone is silent. These nodes therefore carry their text as value as well as label. Tests: the node's `live` and `value` after a pick, a save and an error. Check by ear on macOS; check AT-SPI and UIA on the platform machines in §3.2.
+The status bars and the conflict badge take `Live::Polite`; the temporary-copy banner and the open dialog's error take `Live::Assertive`. AccessKit's macOS adapter (`accesskit_macos` 0.26.3, `src/event.rs`) announces a live node when it is added with a value or when its value changes; a change of label alone is silent. These nodes therefore carry their text as value as well as label. Tests: the node's `live` and `value` after a pick, a save and an error. Check by ear on macOS; check AT-SPI and UIA on the platform machines in §3.2.
 
 ### J3 Conflict regions in the result
 

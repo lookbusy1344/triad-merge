@@ -10,7 +10,9 @@ use merge_core::diff2::Rope;
 use merge_core::text::{Encoding, Text};
 use vcs::{Repository, RevSpec, VcsError};
 
-use crate::origin::{JJ_DIFF_RIGHT, jj_diff_copy, jj_diff_side};
+use crate::origin::{
+    GIT_DIFFTOOL_RIGHT, GitCopy, JJ_DIFF_RIGHT, git_diff_copy, jj_diff_copy, jj_diff_side,
+};
 use crate::repository::{RunRepository, WorkingCopy};
 use crate::{SessionError, read_text, save_text};
 
@@ -23,18 +25,46 @@ pub struct ToolPair {
     pub readonly: [bool; 2],
 }
 
+/// The tool whose temporary directory holds a side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tool {
+    /// `jj diff --tool`.
+    Jj,
+    /// `git difftool`.
+    Git,
+}
+
+/// Whether a save writes a side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    Editable,
+    /// The caller made it read-only, such as `--readonly-left`.
+    ReadOnly,
+    /// A copy the tool deletes after the run, with no file that keeps its edits: read-only,
+    /// though the caller left it editable (spec §7.1).
+    Temporary(Tool),
+}
+
+impl Access {
+    #[must_use]
+    pub const fn read_only(self) -> bool {
+        !matches!(self, Self::Editable)
+    }
+}
+
 /// One side of a tool diff, read.
 #[derive(Debug, Clone)]
 pub enum ToolSide {
-    /// The file at `path`, which a save writes unless it is read-only.
-    File { path: PathBuf, text: Text, read_only: bool },
+    /// The file at `path`, which a save writes when it is editable.
+    File { path: PathBuf, text: Text, access: Access },
     /// No file: an empty, read-only side titled `title`.
     Absent { title: String, text: Text },
 }
 
 /// Read `pair`'s sides from the working directory `cwd`, in the run's repository `repo`. A
 /// right side that copies jj's working copy reads the working-copy file, and the left
-/// turns read-only, since jj drops edits to its copies (spec §7.1).
+/// turns read-only, since jj drops edits to its copies. Any other copy the tool deletes
+/// after the run opens read-only too (spec §7.1).
 ///
 /// # Errors
 ///
@@ -54,10 +84,50 @@ pub fn read_pair(
         None => (right.clone(), readonly_left),
     };
     let limit = repo.discovery().limit();
+    let left_access = access(repo, left, readonly_left, cwd);
+    let right_access = access(repo, &right_file, readonly_right, cwd);
     Ok([
-        side(left.clone(), left_absent.clone(), readonly_left, limit)?,
-        side(right_file, right_absent.clone(), readonly_right, limit)?,
+        side(left.clone(), left_absent.clone(), left_access, limit)?,
+        side(right_file, right_absent.clone(), right_access, limit)?,
     ])
+}
+
+/// How the side at `path` opens: read-only when the caller says so or when it is a copy the
+/// tool deletes.
+fn access(repo: &mut RunRepository, path: &Path, read_only: bool, cwd: &Path) -> Access {
+    if read_only {
+        Access::ReadOnly
+    } else if jj_diff_copy(path, cwd).is_some() {
+        Access::Temporary(Tool::Jj)
+    } else {
+        match git_diff_copy(path, cwd) {
+            None => Access::Editable,
+            Some(GitCopy::Dir { side: GIT_DIFFTOOL_RIGHT, path: below }) => {
+                let keeps = git_keeps(repo, &cwd.join(path), &below).unwrap_or_else(|error| {
+                    // Read-only loses no edit.
+                    tracing::warn!(%error, "cannot tell whether git keeps the right side");
+                    false
+                });
+                if keeps { Access::Editable } else { Access::Temporary(Tool::Git) }
+            }
+            Some(GitCopy::Blob | GitCopy::Dir { .. }) => Access::Temporary(Tool::Git),
+        }
+    }
+}
+
+/// Whether `git difftool -d` keeps edits to the right file `copy`, at `path` in the
+/// repository: the file matches the working tree, so git linked it there, or with
+/// `--no-symlinks` copied it and copies it back after the run.
+fn git_keeps(repo: &mut RunRepository, copy: &Path, path: &Path) -> Result<bool, DiffToolError> {
+    let read_error = |source| DiffToolError::Read { path: copy.to_path_buf(), source };
+    let limit = repo.discovery().limit();
+    let Some(open) = repo.open()? else {
+        return Ok(false);
+    };
+    let Some(on_disk) = regular_file(&open.root().as_std_path().join(path), limit)? else {
+        return Ok(false);
+    };
+    Ok(limit.read_file(copy).map_err(read_error)? == on_disk)
 }
 
 /// The working-copy file that `right` copies, when it is jj's right-side copy. Only a path
@@ -81,11 +151,11 @@ fn working_copy_file(repo: &mut RunRepository, right: &Path, cwd: &Path) -> Opti
 fn side(
     path: PathBuf,
     absent: Option<String>,
-    read_only: bool,
+    access: Access,
     limit: ByteLimit,
 ) -> Result<ToolSide, SessionError> {
     match absent {
-        None => Ok(ToolSide::File { text: read_text(&path, limit)?, path, read_only }),
+        None => Ok(ToolSide::File { text: read_text(&path, limit)?, path, access }),
         Some(title) => Text::decode(Vec::new())
             .map(|text| ToolSide::Absent { title, text })
             .map_err(|source| SessionError::Decode { path, source }),

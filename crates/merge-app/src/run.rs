@@ -11,7 +11,7 @@ use merge_content::ByteLimit;
 use merge_core::diff::DiffOptions;
 use merge_core::document::{MergeDocument, MergeOptions};
 use merge_session::WindowForm;
-use merge_session::diff_tool::{self, ToolPair, ToolSide};
+use merge_session::diff_tool::{self, Access, Tool, ToolPair, ToolSide};
 use merge_session::invocation::{Absorb, DiffSince, Evolog, History, Resolve, Stack, Window};
 use merge_session::jj_native::Listing;
 use merge_session::native::InterdiffFile;
@@ -99,12 +99,13 @@ pub fn run(form: WindowForm) -> ExitCode {
                 absent: [None, None],
                 readonly: [diff.readonly_left, diff.readonly_right],
             };
-            let ToolDiff { left, right, origins, kind, title } =
+            let ToolDiff { left, right, origins, kind, title, temporary } =
                 match tool_diff(pair, diff.title, repo, working_dir(dir)) {
                     Ok(loaded) => loaded,
                     Err(error) => return report(&error.to_string()),
                 };
-            let settings = diff_settings(title, diff.diff, base, origins, kind);
+            let settings =
+                DiffSettings { temporary, ..diff_settings(title, diff.diff, base, origins, kind) };
             launch_diff(left, right, settings, errors, bindings)
         }
         Window::DiffDirs(diff) => {
@@ -153,7 +154,7 @@ fn run_diff_since(
         else {
             return report("diff --since has no file to open");
         };
-        let ToolDiff { left, right, origins, kind, title: shown } =
+        let ToolDiff { left, right, origins, kind, title: shown, temporary: _ } =
             dir_window::interdiff_diff(&interdiff, texts, path.into_string());
         let settings = diff_settings(title.or(shown), diff, base, origins, kind);
         return launch_diff(left, right, settings, errors, bindings);
@@ -301,6 +302,8 @@ pub(crate) struct ToolDiff {
     pub origins: Option<DiffLookup>,
     pub kind: Option<RepoKind>,
     pub title: Option<String>,
+    /// The tool whose temporary copy a side is, opened read-only (spec §7.1).
+    pub temporary: Option<Tool>,
 }
 
 /// Load `pair` from the working directory `cwd`, in the run's repository `repo`, as
@@ -316,18 +319,23 @@ pub(crate) fn tool_diff(
     mut repo: RunRepository,
     cwd: PathBuf,
 ) -> Result<ToolDiff, merge_session::SessionError> {
-    let [left, right] = diff_tool::read_pair(&pair, &mut repo, &cwd)?.map(diff_file);
+    let sides = diff_tool::read_pair(&pair, &mut repo, &cwd)?;
+    let temporary = sides.iter().find_map(|side| match side {
+        ToolSide::File { access: Access::Temporary(tool), .. } => Some(*tool),
+        ToolSide::File { .. } | ToolSide::Absent { .. } => None,
+    });
+    let [left, right] = sides.map(diff_file);
     let kind = repo.kind();
     let origins =
         DiffLookup::Tool { paths: pair.paths, title: title.clone(), cwd, repo: Handoff::new(repo) };
-    Ok(ToolDiff { left, right, origins: Some(origins), kind, title })
+    Ok(ToolDiff { left, right, origins: Some(origins), kind, title, temporary })
 }
 
 /// The pane a tool diff's side opens.
 fn diff_file(side: ToolSide) -> DiffFile {
     match side {
-        ToolSide::File { path, text, read_only } => {
-            DiffFile { origin: Origin::File(path), text, read_only }
+        ToolSide::File { path, text, access } => {
+            DiffFile { origin: Origin::File(path), text, read_only: access.read_only() }
         }
         ToolSide::Absent { title, text } => DiffFile::revision(text, title),
     }
@@ -485,6 +493,7 @@ pub(crate) fn diff_settings(
         layout: base.diff_layout,
         scrollbars: base.scrollbars,
         cwd: base.cwd,
+        temporary: None,
     }
 }
 

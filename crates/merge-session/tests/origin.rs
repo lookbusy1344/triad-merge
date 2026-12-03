@@ -457,6 +457,16 @@ fn a_jj_diff_copy_names_the_repository_path_after_its_side() {
     assert_eq!(copy("/tmp/jj-diff-a1b2/left_state/a.rs"), None);
     assert_eq!(copy("/tmp/jj-diff-/left/a.rs"), None);
     assert_eq!(copy("/home/u/project/left/a.rs"), None);
+    assert_eq!(copy("/tmp/jj-diff-a1b2/a.rs"), None, "no side");
+    assert_eq!(copy("/tmp/my-jj-diff-a1/left/a.rs"), None, "the prefix inside a name");
+    assert_eq!(copy("/tmp/jj-diff-a1b2/../left/a.rs"), None, "`..` leaves jj's directory first");
+    let from = |path: &str, cwd: &str| origin::jj_diff_copy(Path::new(path), Path::new(cwd));
+    assert_eq!(from("left/a.rs", "/tmp/jj-diff-a1b2").as_deref(), Some(Path::new("a.rs")));
+    assert_eq!(
+        from("../jj-diff-a1b2/right/a.rs", "/tmp/elsewhere").as_deref(),
+        Some(Path::new("a.rs"))
+    );
+    assert_eq!(from("a.rs", "/tmp/jj-diff-a1b2"), None, "no side");
 }
 
 /// Each run's lines and its commit's summary.

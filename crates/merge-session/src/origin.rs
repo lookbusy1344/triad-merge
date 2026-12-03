@@ -59,6 +59,15 @@ pub const JJ_DIFF_PREFIX: &str = "jj-diff-";
 /// The side `jj diff --tool` copies the revision it shows changes in to.
 pub(crate) const JJ_DIFF_RIGHT: &str = "right";
 const JJ_DIFF_SIDES: [&str; 3] = ["left", JJ_DIFF_RIGHT, "output"];
+/// `git difftool` copies a side in single-file mode into a directory whose name starts with
+/// this, the file directly below it (git's `diff.c`, `prep_temp_blob`).
+const GIT_BLOB_PREFIX: &str = "git-blob-";
+/// `git difftool -d` copies the sides below a directory whose name starts with this, in a
+/// subdirectory named for the side (git's `builtin/difftool.c`).
+const GIT_DIFFTOOL_PREFIX: &str = "git-difftool.";
+/// The side `git difftool -d` links or copies the working tree to.
+pub(crate) const GIT_DIFFTOOL_RIGHT: &str = "right";
+const GIT_DIFFTOOL_SIDES: [&str; 2] = ["left", GIT_DIFFTOOL_RIGHT];
 /// A two-way diff's inputs: left and right.
 const SIDES: usize = 2;
 
@@ -384,25 +393,65 @@ pub fn jj_diff_copy(path: &Path, cwd: &Path) -> Option<PathBuf> {
 /// The side, `left`, `right` or `output`, and the repository path of a file in the temporary
 /// directory `jj diff --tool` makes, as [`jj_diff_copy`] reads it.
 pub(crate) fn jj_diff_side(path: &Path, cwd: &Path) -> Option<(&'static str, PathBuf)> {
-    // Lexical: `..` drops the name before it, as the path names it, not as links resolve.
-    let full = cwd.join(path);
-    let mut names: Vec<&OsStr> = Vec::new();
-    for component in full.components() {
+    sided(&names(path, cwd), JJ_DIFF_PREFIX, &JJ_DIFF_SIDES)
+}
+
+/// A file in one of the temporary directories `git difftool` makes (spec §7.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum GitCopy {
+    /// Single-file mode: `git-blob-<random>/<name>`.
+    Blob,
+    /// Directory mode: the side, `left` or `right`, and the repository path below it.
+    Dir { side: &'static str, path: PathBuf },
+}
+
+/// The `git difftool` copy `path` is, taken from `cwd` when relative; `None` for any other
+/// path.
+pub(crate) fn git_diff_copy(path: &Path, cwd: &Path) -> Option<GitCopy> {
+    let names = names(path, cwd);
+    if let [.., dir, _] = names.as_slice()
+        && random_after(dir, GIT_BLOB_PREFIX)
+    {
+        return Some(GitCopy::Blob);
+    }
+    sided(&names, GIT_DIFFTOOL_PREFIX, &GIT_DIFFTOOL_SIDES)
+        .filter(|(_, path)| !path.as_os_str().is_empty())
+        .map(|(side, path)| GitCopy::Dir { side, path })
+}
+
+/// The names of `path`'s directories and file, taken from `cwd` when relative. Lexical: `..`
+/// drops the name before it, as the path names it, not as links resolve.
+fn names(path: &Path, cwd: &Path) -> Vec<std::ffi::OsString> {
+    let mut names = Vec::new();
+    for component in cwd.join(path).components() {
         match component {
-            Component::Normal(name) => names.push(name),
+            Component::Normal(name) => names.push(name.to_owned()),
             Component::ParentDir => {
                 names.pop();
             }
             Component::RootDir | Component::Prefix(_) | Component::CurDir => {}
         }
     }
+    names
+}
+
+/// Whether `name` is `prefix` followed by at least one character, as a temporary directory's
+/// random part.
+fn random_after(name: &OsStr, prefix: &str) -> bool {
+    name.to_str().and_then(|name| name.strip_prefix(prefix)).is_some_and(|rest| !rest.is_empty())
+}
+
+/// The side and the path below it, for the first directory in `names` named `prefix` and a
+/// random part, followed by one of `sides`.
+fn sided(
+    names: &[std::ffi::OsString],
+    prefix: &str,
+    sides: &[&'static str],
+) -> Option<(&'static str, PathBuf)> {
     names.windows(2).enumerate().find_map(|(at, pair)| {
         let [dir, side] = pair else { return None };
-        let random = dir
-            .to_str()
-            .and_then(|d| d.strip_prefix(JJ_DIFF_PREFIX))
-            .is_some_and(|rest| !rest.is_empty());
-        let side = JJ_DIFF_SIDES.into_iter().find(|s| side == s).filter(|_| random)?;
+        let side =
+            sides.iter().copied().find(|s| side == s).filter(|_| random_after(dir, prefix))?;
         Some((side, names[at + 2..].iter().collect()))
     })
 }

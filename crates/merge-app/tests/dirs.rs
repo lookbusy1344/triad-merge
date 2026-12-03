@@ -29,7 +29,13 @@ struct Dirs {
 
 impl Dirs {
     fn new(left: &[(&str, &[u8])], right: &[(&str, &[u8])]) -> Self {
-        let root = tempfile::tempdir().expect("tempdir");
+        Self::below("", left, right)
+    }
+
+    /// The directories below one whose name starts with `prefix`, as a tool's temporary
+    /// directory is named.
+    fn below(prefix: &str, left: &[(&str, &[u8])], right: &[(&str, &[u8])]) -> Self {
+        let root = tempfile::Builder::new().prefix(prefix).tempdir().expect("tempdir");
         for (side, files) in [("left", left), ("right", right)] {
             let dir = root.path().join(side);
             std::fs::create_dir(&dir).expect("dir");
@@ -263,6 +269,38 @@ fn the_readonly_flags_hold_for_every_file(cx: &mut TestAppContext) {
     let [(_, view)] = &diff_windows(cx)[..] else { panic!("one diff window") };
     assert!(side(cx, view, Side::Left).2);
     assert!(!side(cx, view, Side::Right).2);
+}
+
+/// The banner over a diff window, if it shows.
+fn banner(cx: &mut TestAppContext, view: &Entity<DiffWindow>) -> Option<String> {
+    cx.read(|cx| view.read(cx).banner().map(ToString::to_string))
+}
+
+/// `git difftool -d A B`: git deletes its copy of `B` after the run, so its edits would be
+/// lost (spec §7.1).
+#[gpui_kit::test]
+fn a_git_copy_of_a_commit_opens_read_only_under_a_banner(cx: &mut TestAppContext) {
+    let dirs = Dirs::below("git-difftool.", &[("a.txt", b"1\n")], &[("a.txt", b"2\n")]);
+    let started = open(cx, dirs.start_with(dirs.side("left"), [true, false]));
+    click(cx, started.window, file_id(0));
+    let [(_, view)] = &diff_windows(cx)[..] else { panic!("one diff window") };
+    assert!(side(cx, view, Side::Right).2, "the right copy is read-only");
+    assert_eq!(banner(cx, view).as_deref(), Some(crate::diff::GIT_BANNER));
+}
+
+/// `jj diff --tool -r REV` outside the working copy: jj deletes both copies after the run.
+#[gpui_kit::test]
+fn jj_copies_of_a_revision_open_read_only_under_a_banner(cx: &mut TestAppContext) {
+    let dirs = Dirs::below("jj-diff-", &[("a.txt", b"1\n")], &[("a.txt", b"2\n")]);
+    let started = open(cx, dirs.start());
+    click(cx, started.window, file_id(0));
+    let [(_, view)] = &diff_windows(cx)[..] else { panic!("one diff window") };
+    assert_eq!(
+        [Side::Left, Side::Right].map(|s| side(cx, view, s).2),
+        [true, true],
+        "both copies are read-only"
+    );
+    assert_eq!(banner(cx, view).as_deref(), Some(crate::diff::JJ_BANNER));
 }
 
 #[gpui_kit::test]
@@ -680,6 +718,7 @@ mod jj {
         let working = dunce::canonicalize(fixture.root()).expect("the root").join("a.txt");
         assert!(side(cx, view, Side::Left).2, "the left copy turns read-only");
         assert_eq!(side(cx, view, Side::Right).1, path_text(&working));
+        assert_eq!(banner(cx, view), None, "no edit is lost");
         click(cx, *diff, copy_id(RegionIx::new(0), Side::Right));
         let operations = fixture.operation_count();
         press(cx, *diff, "secondary-s");

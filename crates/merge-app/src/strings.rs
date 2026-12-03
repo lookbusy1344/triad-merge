@@ -15,6 +15,7 @@ use merge_core::merge3::{HunkLevel, Semantics, Source};
 use merge_core::text::{Encoding, LineEnding};
 use merge_session::ExitCode;
 use merge_session::backend;
+use merge_session::diff_tool;
 use merge_session::dir_diff::{Change, ChangedFile, Content};
 use merge_session::jj_native::{
     AbsorbHunk, Absorbed, ChangeVersion, CommitEffect, FileVersion, Goes, Rewrite, SHORT_OPERATION,
@@ -1006,8 +1007,6 @@ pub(crate) fn diff_comparison(options: &DiffOptions) -> String {
 }
 
 texts! {
-    /// The diff window's banner over copies from `jj diff --tool`.
-    jj_diff_banner = "jj-diff-banner";
     /// The copy buttons' accessible labels.
     copy_to_right_label = "copy-to-right";
     copy_to_left_label = "copy-to-left";
@@ -1150,6 +1149,16 @@ pub(crate) fn saved_stale(unresolved: usize) -> String {
 /// and why.
 pub(crate) fn read_failed(name: &str, error: &str) -> SharedString {
     t!("read-failed-banner", name = name, error = error).into()
+}
+
+/// The diff window's banner over copies `tool` deletes after the run, which open read-only
+/// (spec §7.1).
+pub(crate) fn temporary_banner(tool: diff_tool::Tool) -> SharedString {
+    let tool = match tool {
+        diff_tool::Tool::Jj => "jj diff --tool",
+        diff_tool::Tool::Git => "git difftool",
+    };
+    t!("temporary-copy-banner", tool = tool).into()
 }
 
 /// The diff window's banner after a save jj did not snapshot, and why.

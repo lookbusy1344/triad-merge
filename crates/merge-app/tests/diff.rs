@@ -9,7 +9,7 @@ use merge_core::index::RegionIx;
 
 use std::cell::RefCell;
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -30,6 +30,7 @@ use merge_config::settings::Collapsing;
 use merge_content::ByteLimit;
 use merge_core::diff2::{Kind2, Region2, Side};
 use merge_core::text::Text;
+use merge_session::diff_tool::Tool as DiffTool;
 use tempfile::TempDir;
 use vcs::RepoKind;
 
@@ -1280,71 +1281,44 @@ fn an_edit_drops_a_navigation_waiting_for_the_recompute(cx: &mut TestAppContext)
     assert_eq!(left, 1, "the caret stays after the typed y");
 }
 
-const JJ_BANNER: &str =
-    "These are temporary copies from jj diff --tool. Edits here are lost when the window closes.";
+pub(crate) const JJ_BANNER: &str = "These are temporary copies from jj diff --tool, deleted after the diff, \
+    so they are read-only. To edit the working copy, run triad-merge diff PATH.";
+pub(crate) const GIT_BANNER: &str = "These are temporary copies from git difftool, deleted after the diff, \
+    so they are read-only. To edit the working copy, run triad-merge diff PATH.";
 
 fn banner(cx: &mut TestAppContext, view: &Entity<DiffWindow>) -> Option<String> {
     cx.read(|cx| view.read(cx).banner().map(ToString::to_string))
 }
 
-#[gpui_kit::test]
-fn files_from_jj_diff_tool_show_a_banner(cx: &mut TestAppContext) {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let jj = dir.path().join("jj-diff-x7Yq");
-    let [left, right] = ["left", "right"].map(|side| {
-        let path = jj.join(side).join("a.txt");
-        std::fs::create_dir_all(path.parent().expect("a parent")).expect("dirs");
-        std::fs::write(&path, side).expect("written");
+/// Two files in a temporary directory holding `texts`, editable unless `read_only` says.
+fn files_in(dir: &Path, texts: [&str; 2], read_only: [bool; 2]) -> [DiffFile; 2] {
+    let mut sides = [("left.txt", texts[0], read_only[0]), ("right.txt", texts[1], read_only[1])];
+    sides.each_mut().map(|(name, text, read_only)| {
+        let path = dir.join(*name);
+        std::fs::write(&path, *text).expect("written");
         DiffFile {
             origin: Origin::File(path),
-            text: Text::decode(side.as_bytes()).expect("decodes"),
-            read_only: false,
+            text: Text::decode(text.as_bytes()).expect("decodes"),
+            read_only: *read_only,
         }
-    });
-    let view = open_files(cx, left, right).view;
-    assert_eq!(banner(cx, &view).as_deref(), Some(JJ_BANNER));
+    })
 }
 
-/// A relative path resolves against the run's working directory, which the window is given,
-/// not the process's.
 #[gpui_kit::test]
-fn a_relative_jj_copy_resolves_against_the_runs_directory(cx: &mut TestAppContext) {
-    // jj runs the tool from its temporary directory's left side: only the working directory
-    // makes `a.txt` a jj copy.
-    let dir = tempfile::tempdir().expect("tempdir");
-    let jj = dir.path().join("jj-diff-x7Yq");
-    let [left, right] = [("left", "a.txt"), ("right", "../right/a.txt")].map(|(side, relative)| {
-        let path = jj.join(side).join("a.txt");
-        std::fs::create_dir_all(path.parent().expect("a parent")).expect("dirs");
-        std::fs::write(&path, side).expect("written");
-        DiffFile {
-            origin: Origin::File(PathBuf::from(relative)),
-            text: Text::decode(side.as_bytes()).expect("decodes"),
-            read_only: false,
-        }
-    });
-    let settings =
-        DiffSettings { cwd: Some(jj.join("left")), watch: false, ..DiffSettings::default() };
-    let view = open_files_with(cx, left, right, &settings).view;
-    assert_eq!(banner(cx, &view).as_deref(), Some(JJ_BANNER));
+fn a_temporary_copy_shows_a_banner_naming_its_tool(cx: &mut TestAppContext) {
+    for (tool, expected) in [(DiffTool::Jj, JJ_BANNER), (DiffTool::Git, GIT_BANNER)] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let [left, right] = files_in(dir.path(), ["a\n", "b\n"], [true, true]);
+        let settings = DiffSettings { temporary: Some(tool), ..DiffSettings::default() };
+        let view = open_files_with(cx, left, right, &settings).view;
+        assert_eq!(banner(cx, &view).as_deref(), Some(expected), "{tool:?}");
+    }
 }
 
-/// `jj diff --tool` showing the working copy: the right side opens the working-copy file, and
-/// the left copy is read-only, so no edit is lost (spec §7.1).
 #[gpui_kit::test]
-fn a_read_only_jj_copy_beside_the_working_copy_shows_no_banner(cx: &mut TestAppContext) {
+fn files_the_caller_opened_show_no_banner(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().expect("tempdir");
-    let copy = dir.path().join("jj-diff-x7Yq").join("left").join("a.txt");
-    let working = dir.path().join("repo").join("a.txt");
-    let [left, right] = [(copy, true), (working, false)].map(|(path, read_only)| {
-        std::fs::create_dir_all(path.parent().expect("a parent")).expect("dirs");
-        std::fs::write(&path, "a\n").expect("written");
-        DiffFile {
-            origin: Origin::File(path),
-            text: Text::decode(b"a\n".to_vec()).expect("decodes"),
-            read_only,
-        }
-    });
+    let [left, right] = files_in(dir.path(), ["a\n", "b\n"], [true, false]);
     let view = open_files(cx, left, right).view;
     assert_eq!(banner(cx, &view), None);
 }
@@ -1632,20 +1606,11 @@ fn copy_buttons_off_screen_are_not_built(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn copy_buttons_sit_on_their_rows_below_a_banner(cx: &mut TestAppContext) {
-    // jj's temporary directory brings the banner, which pushes the panes down.
+    // The banner pushes the panes down.
     let dir = tempfile::tempdir().expect("tempdir");
-    let jj = dir.path().join("jj-diff-x7Yq");
-    let [left, right] = ["left", "right"].map(|side| {
-        let path = jj.join(side).join("a.txt");
-        std::fs::create_dir_all(path.parent().expect("a parent")).expect("dirs");
-        std::fs::write(&path, format!("same\n{side}\n")).expect("written");
-        DiffFile {
-            origin: Origin::File(path),
-            text: Text::decode(format!("same\n{side}\n").as_bytes()).expect("decodes"),
-            read_only: false,
-        }
-    });
-    let o = open_files(cx, left, right);
+    let [left, right] = files_in(dir.path(), ["same\nleft\n", "same\nright\n"], [false, false]);
+    let settings = DiffSettings { temporary: Some(DiffTool::Jj), ..DiffSettings::default() };
+    let o = open_files_with(cx, left, right, &settings);
     assert_eq!(banner(cx, &o.view).as_deref(), Some(JJ_BANNER));
     act(cx, o.window, TestWindowExt::render_frame);
     let first = rows_top(cx, &o.view, Side::Left);
@@ -1919,20 +1884,11 @@ fn the_panes_copy_buttons_and_status_are_named(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_jj_banner_is_an_alert(cx: &mut TestAppContext) {
+fn the_temporary_copy_banner_is_an_alert(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().expect("tempdir");
-    let jj = dir.path().join("jj-diff-x7Yq");
-    let [left, right] = ["left", "right"].map(|side| {
-        let path = jj.join(side).join("a.txt");
-        std::fs::create_dir_all(path.parent().expect("a parent")).expect("dirs");
-        std::fs::write(&path, side).expect("written");
-        DiffFile {
-            origin: Origin::File(path),
-            text: Text::decode(side.as_bytes()).expect("decodes"),
-            read_only: false,
-        }
-    });
-    let o = open_files(cx, left, right);
+    let [left, right] = files_in(dir.path(), ["left", "right"], [true, true]);
+    let settings = DiffSettings { temporary: Some(DiffTool::Jj), ..DiffSettings::default() };
+    let o = open_files_with(cx, left, right, &settings);
     assert_eq!(
         named(cx, &o, merge_app::diff_window::BANNER_ID),
         (Some(gpui_kit::Role::Alert), Some(JJ_BANNER.to_owned()))
