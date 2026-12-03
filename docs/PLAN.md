@@ -28,9 +28,11 @@ Build profiles and their sizes are in `DESIGN.md` §A13.8. CI tests Linux, macOS
 
 ## 2. Next steps
 
-1. **Close release gaps.** Rerun jj diff-save integration. Batch the manual checks in §3.2 when the machines and reviewers are available.
+1. **Fix histogram diff's repeated-line slow path** (§3.1), keeping the oracle's hunk choices.
+2. **Bisect single-core deep refinement cost** (§3.1) before changing code.
+3. **Remeasure Windows jj tests** (§3.1) once CI passes again: `cargo deny` rejects the yanked `pin-project-lite` 0.2.18 until 0.2.19 clears the 3-day publish age on 2026-12-05.
 
-Investigate the measured diff slow paths in §3.1 after these fixes. New features in §3.3 need a concrete use case before entering this queue. VoiceOver and part J remain deferred at the owner's request.
+Batch the manual checks in §3.2 when the machines and reviewers are available. New features in §3.3 need a concrete use case before entering this queue. VoiceOver and part J remain deferred at the owner's request.
 
 ## 3. Outstanding work
 
@@ -50,7 +52,6 @@ Each check is open until run. Use `release-checklist.md` and `test-repos.md`; re
 
 | Work | Needs | Where |
 |---|---|---|
-| macOS jj diff-save integration, checklist step 6 | Owner at the machine | `release-checklist.md` |
 | Screen checks of directory, stack, history, absorb and evolog windows: layout, keys, focus and accessibility tree | Scenario repositories; owner at the machine. Linux directory rendering is checked; the full interaction audit remains | `test-repos.md`; `DESIGN.md` §A6.9, part I |
 | Whitespace symbols and unusual characters, including masked bidirectional controls | Platform shapers on screen; check chrome and editor panes | `DESIGN.md` §A6.8, §A6.10 |
 | Translations, non-English macOS dialogs and menus, CJK font fallback on Linux and Windows | Native speakers and platform machines | `DESIGN.md` §E3.6 |
