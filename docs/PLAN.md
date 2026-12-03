@@ -28,9 +28,8 @@ Build profiles and their sizes are in `DESIGN.md` §A13.8. CI tests Linux, macOS
 
 ## 2. Next steps
 
-1. **Bound whitespace layout cost.** Reproduce the long-line slow path, remove repeated glyph scans and measure with whitespace shown.
-2. **Add the interdiff oracle.** Check `diff --since` against the pinned `jj interdiff --git`, including rebased parents, renames and conflicted trees (`DESIGN.md` §I6).
-3. **Close release gaps.** Bundle Linux licence notices, check ARM64 workflow results and rerun jj diff-save integration. Batch the manual checks in §3.2 when the machines and reviewers are available.
+1. **Add the interdiff oracle.** Check `diff --since` against the pinned `jj interdiff --git`, including rebased parents, renames and conflicted trees (`DESIGN.md` §I6).
+2. **Close release gaps.** Bundle Linux licence notices, check ARM64 workflow results and rerun jj diff-save integration. Batch the manual checks in §3.2 when the machines and reviewers are available.
 
 Investigate the measured diff slow paths in §3.1 after these fixes. New features in §3.3 need a concrete use case before entering this queue. VoiceOver and part J remain deferred at the owner's request.
 
@@ -40,7 +39,6 @@ Investigate the measured diff slow paths in §3.1 after these fixes. New feature
 
 | Work | Evidence or completion check | Where |
 |---|---|---|
-| Remove repeated scans while drawing whitespace | A line of spaces costs O(spaces × glyphs) per layout; compare long-line layout with whitespace shown and hidden | `vendor/gpui-base`: `char_marks::whitespace_symbols`, `InputLine::x_for_index` |
 | Add the `diff --since` CLI oracle | Generate with pinned jj and compare interdiff output, with each known semantic difference stated | `script/gen-jj-cli-oracle`; `DESIGN.md` §I6 |
 | Remeasure Windows jj tests with the flush patch | Recorded `vcs-jj` test time is 292 s against Linux's 7 s. If still slow, check fixtures on D: through `TMP`/`TEMP`, then lock contention | `DESIGN.md` §A13.5; `triad.yml` |
 | Fix histogram diff's repeated-line slow path | `diff-load-braced`: 2.1 s at 100k lines, Myers 29 ms; deep triple: 1.5 s, jj 70 ms. Keep the oracle's hunk choices | `DESIGN.md` §A4.7, §B6 |
@@ -133,7 +131,7 @@ Built: spec §5, `DESIGN.md` §A6.11.
 
 ### G10 Visible whitespace
 
-Built: spec §5, `DESIGN.md` §A6.10. Layout cost is tracked in §3.1; screen checks in §3.2.
+Built: spec §5, `DESIGN.md` §A6.10. Screen checks are in §3.2.
 
 ### G11 Patch export
 

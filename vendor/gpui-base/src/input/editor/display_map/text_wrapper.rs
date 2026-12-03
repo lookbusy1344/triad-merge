@@ -979,7 +979,7 @@ impl LineLayout {
                 (true, true) => LineEnd::NoNewline,
             };
             let symbols = char_marks::whitespace_symbols(
-                |ix| wrapped_line.x_for_index(ix),
+                wrapped_line.x_for_rising_index(),
                 text,
                 end,
                 indicators.space.width,

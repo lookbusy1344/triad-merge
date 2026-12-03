@@ -91,7 +91,7 @@ pub(crate) fn masked(text: &str, marker: Option<CharMarker>, ends_line: bool) ->
 
 /// `layout.x_for_index` for byte offsets asked for in rising order, in one pass over the
 /// glyphs: a glyph before one offset is before every later one, so the scan never restarts.
-fn x_for_rising_index(layout: &LineLayout) -> impl FnMut(usize) -> Pixels + '_ {
+pub(crate) fn x_for_rising_index(layout: &LineLayout) -> impl FnMut(usize) -> Pixels + '_ {
     let mut glyphs = layout.runs.iter().flat_map(|run| &run.glyphs).peekable();
     move |index| {
         while glyphs.next_if(|glyph| glyph.index < index).is_some() {}
@@ -232,12 +232,13 @@ pub(crate) enum LineEnd {
 }
 
 /// The whitespace symbols of `text`, laid out from its [`masked`] text with `x_for_index`
-/// giving the x of each byte: each symbol and the x of its left edge. A space's symbol, `space_width` wide, sits in the
+/// giving the x of each byte, asked in rising order so it can scan the glyphs once: each
+/// symbol and the x of its left edge. A space's symbol, `space_width` wide, sits in the
 /// middle of the space; a tab's and a carriage return's at their start. The no-newline
 /// symbol follows the text, and the carriage return's symbol, `return_width` wide, when one
 /// ends it. A carriage return inside the line is a badge, not whitespace.
 pub(crate) fn whitespace_symbols(
-    x_for_index: impl Fn(usize) -> Pixels,
+    mut x_for_index: impl FnMut(usize) -> Pixels,
     text: &str,
     end: LineEnd,
     space_width: Pixels,
@@ -258,9 +259,9 @@ pub(crate) fn whitespace_symbols(
             }
         })
         .collect();
+    let carriage_return = (body.len() < text.len()).then(|| x_for_index(body.len()));
     let mut after = x_for_index(text.len());
-    if body.len() < text.len() {
-        let x = x_for_index(body.len());
+    if let Some(x) = carriage_return {
         symbols.push((Symbol::CarriageReturn, x));
         after = after.max(x + return_width);
     }
@@ -482,7 +483,7 @@ mod tests {
 
     fn symbols(text: &str, end: LineEnd) -> Vec<(Symbol, f32)> {
         let shaped = layout(&masked(text, Some(marker), end != LineEnd::Wrapped));
-        whitespace_symbols(|ix| shaped.x_for_index(ix), text, end, px(SYMBOL), px(SYMBOL))
+        whitespace_symbols(x_for_rising_index(&shaped), text, end, px(SYMBOL), px(SYMBOL))
             .into_iter()
             .map(|(symbol, x)| (symbol, f32::from(x)))
             .collect()
@@ -520,7 +521,7 @@ mod tests {
         assert!(symbols("ab", LineEnd::Newline).is_empty());
         // The CRLF symbol width does not move a standalone CR's final mark.
         let shaped = layout("ab\r");
-        let wide = whitespace_symbols(|ix| shaped.x_for_index(ix), "ab\r", LineEnd::NoNewline, px(SYMBOL), px(15.));
+        let wide = whitespace_symbols(x_for_rising_index(&shaped), "ab\r", LineEnd::NoNewline, px(SYMBOL), px(15.));
         assert_eq!(wide.last(), Some(&(Symbol::NoNewline, px(30.))));
     }
 
