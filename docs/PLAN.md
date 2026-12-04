@@ -30,7 +30,7 @@ Build profiles and their sizes are in `DESIGN.md` §A13.8. CI tests Linux, macOS
 
 1. **Fix histogram diff's repeated-line slow path** (§3.1), keeping the oracle's hunk choices.
 2. **Bisect single-core deep refinement cost** (§3.1) before changing code.
-3. **Remeasure Windows jj tests** (§3.1) once CI passes again: `cargo deny` rejects the yanked `pin-project-lite` 0.2.18 until 0.2.19 clears the 3-day publish age on 2026-12-05.
+3. **Remeasure Windows jj tests** (§3.1) in the next CI run.
 
 Batch the manual checks in §3.2 when the machines and reviewers are available. New features in §3.3 need a concrete use case before entering this queue. VoiceOver and part J remain deferred at the owner's request.
 
