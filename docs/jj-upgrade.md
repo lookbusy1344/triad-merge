@@ -34,12 +34,12 @@ script/upgrade-jj X.Y.Z
 It reads the release's workspace `Cargo.toml` from GitHub and:
 
 - stops when the release's `rust-version` is newer than the toolchain; raising the toolchain needs the owner;
-- sets the exact pins in the root `Cargo.toml`: `jj-lib`, `jj-core` and `jj-local-util` to the release, `gix` to the version jj names, so the build holds one gix (`DESIGN.md` §A3);
 - replaces `vendor/jj-local-util` through `script/vendor-jj-local-util`: it fetches the crate, checks its checksum against the crates.io index, applies `vendor/jj-local-util/triad.patch` and sets the version and upstream commit in `PATCHES.md`;
+- sets the exact pins in the root `Cargo.toml`: `jj-lib`, `jj-core` and `jj-local-util` to the release, `gix` to the version jj names, so the build holds one gix (`DESIGN.md` §A3);
 - runs `cargo update` on the four crates;
 - names each crate the build now holds twice. A second copy of a crate whose types cross jj-lib's API breaks the build: move triad's own requirement in the root `Cargo.toml` to jj's. jj 0.48 moved to jiff 1, whose `ZonedDateTime` jj-lib's revset context takes.
 
-When the patch no longer applies, `script/vendor-jj-local-util` keeps the vendored copy as it was and prints its work directory: the release as published and a patched copy with the rejected hunks in `*.rej`. Apply each rejected hunk by hand in the patched copy, then run the two commands it prints: `--write-patch` writes `triad.patch` from the two trees, and a second run vendors the release with it. jj 0.48 rewrote `persist_temp_file`, and one of the four hunks needed this. Then `script/upgrade-jj` again, or the `cargo update` it runs. Then run `cargo deny check` and `cargo audit`, and check Dependabot (`gh api -X GET repos/{owner}/{repo}/dependabot/alerts -f state=open`), as for any dependency change.
+When the patch no longer applies, `script/vendor-jj-local-util` keeps the vendored copy as it was and prints its work directory: the release as published and a patched copy with the rejected hunks in `*.rej`. Apply each rejected hunk by hand in the patched copy, then run the two commands it prints: `--write-patch` writes `triad.patch` from the two trees, and a second run vendors the release with it. jj 0.48 rewrote `persist_temp_file`, and one of the four hunks needed this. Then run `script/upgrade-jj` again. It vendors before it moves the pins, so a failed download or patch leaves `Cargo.toml` as it was. When an earlier run stopped after moving the pins, it warns that it cannot read the current build and lists every crate held twice in place of the new ones. Then run `cargo deny check` and `cargo audit`, and check Dependabot (`gh api -X GET repos/{owner}/{repo}/dependabot/alerts -f state=open`), as for any dependency change.
 
 ## 3. Build and fix the API
 

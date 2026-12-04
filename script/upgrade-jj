@@ -42,8 +42,21 @@ if [[ $(printf '%s\n%s\n' "${msrv}" "${rustc_version}" | sort -V | head -1) != "
     exit 1
 fi
 
-duplicates() { cargo tree --workspace -d -e normal --depth 0 2>/dev/null | sed -nE 's/^([a-z0-9_-]+) v.*/\1/p' | sort -u; }
-duplicates >"${work}/before"
+# The crates the locked build holds more than once. Fails when Cargo.toml and Cargo.lock
+# disagree, as after an earlier run that stopped part way.
+duplicates() {
+    cargo tree --locked --workspace -d -e normal --depth 0 2>"${work}/tree.err" |
+        sed -nE 's/^([a-z0-9_-]+) v.*/\1/p' | sort -u
+}
+if ! duplicates >"${work}/before"; then
+    echo "warning: cannot read the current build's crates, so every crate held twice is listed below:" >&2
+    sed 's/^/  /' "${work}/tree.err" >&2
+    : >"${work}/before"
+fi
+
+# Vendor first: it touches only vendor/, so a failed download or patch leaves the pins and
+# the vendored copy in step, and the script runs again from the start.
+script/vendor-jj-local-util "${version}"
 
 for crate in "${jj_crates[@]}"; do
     sed -E -i.bak "s/^(${crate} = (\{ version = )?\")=[0-9]+\.[0-9]+\.[0-9]+\"/\1=${version}\"/" Cargo.toml
@@ -60,10 +73,12 @@ for crate in "${jj_crates[@]}"; do
     fi
 done
 
-script/vendor-jj-local-util "${version}"
 cargo update -p jj-lib -p jj-core -p jj-local-util -p gix
 
-duplicates >"${work}/after"
+if ! duplicates >"${work}/after"; then
+    cat "${work}/tree.err" >&2
+    exit 1
+fi
 new_duplicates=$(comm -13 "${work}/before" "${work}/after")
 
 echo
