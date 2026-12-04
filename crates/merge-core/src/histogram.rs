@@ -6,6 +6,11 @@
 //! the histogram design from `JGit`, which git's `xhistogram.c` also follows: no prefix or suffix
 //! stripping; scan `after` in order, skip past each matched run, and keep a new run only when
 //! it is longer or its rarest line is rarer than the best so far.
+//!
+//! git's scan costs each region its whole length. Where every split takes one run off the
+//! front of a region, the cost grows with the square of the file. Two shortcuts keep git's
+//! anchors and drop that cost: the larger part of each split narrows the occurrence table in
+//! place, and a scan stops once no run left in it could replace the best (`RunBound`).
 
 use std::ops::Range;
 
@@ -22,29 +27,42 @@ const MAX_CHAIN_LENGTH: usize = 64;
 pub(crate) fn diff(before: &[Token], after: &[Token], num_tokens: u32) -> Vec<Hunk> {
     let mut removed = vec![false; before.len()];
     let mut added = vec![false; after.len()];
-    let mut regions = vec![(0..before.len(), 0..after.len())];
+    let bound = RunBound::new(before, after, num_tokens);
     let mut table = Occurrences::new(num_tokens, before.len());
-    while let Some((a, b)) = regions.pop() {
-        if a.is_empty() || b.is_empty() {
-            removed[a].fill(true);
-            added[b].fill(true);
-            continue;
-        }
-        match anchor(&mut table, before, after, &a, &b) {
-            Anchor::Run { a: run_a, b: run_b } => {
-                regions.push((a.start..run_a.start, b.start..run_b.start));
-                regions.push((run_a.end..a.end, run_b.end..b.end));
-            }
-            Anchor::None => {
+    // Each region marks only its own lines, so the order regions run in changes nothing.
+    // A region from this stack fills the table afresh; the larger part of each split then
+    // runs next on the same table, narrowed by the lines the split drops.
+    let mut pending = vec![(0..before.len(), 0..after.len())];
+    while let Some(first) = pending.pop() {
+        table.fill(before, &first.0);
+        let mut next = Some(first);
+        while let Some((a, b)) = next.take() {
+            if a.is_empty() || b.is_empty() {
                 removed[a].fill(true);
                 added[b].fill(true);
+                continue;
             }
-            Anchor::TooCommon => {
-                myers(
-                    (&mut removed[a.clone()], &before[a]),
-                    (&mut added[b.clone()], &after[b]),
-                    num_tokens,
-                );
+            match anchor(&table, &bound, before, after, &a, &b) {
+                Anchor::Run { a: run_a, b: run_b } => {
+                    let head = (a.start..run_a.start, b.start..run_b.start);
+                    let tail = (run_a.end..a.end, run_b.end..b.end);
+                    let (larger, smaller) =
+                        if head.0.len() > tail.0.len() { (head, tail) } else { (tail, head) };
+                    table.narrow(before, &larger.0);
+                    pending.push(smaller);
+                    next = Some(larger);
+                }
+                Anchor::None => {
+                    removed[a].fill(true);
+                    added[b].fill(true);
+                }
+                Anchor::TooCommon => {
+                    myers(
+                        (&mut removed[a.clone()], &before[a]),
+                        (&mut added[b.clone()], &after[b]),
+                        num_tokens,
+                    );
+                }
             }
         }
     }
@@ -71,8 +89,10 @@ struct Occurrences {
     /// Where each token's positions start in `positions`.
     offset: Vec<u32>,
     positions: Vec<usize>,
-    /// The tokens with a non-zero count.
+    /// The tokens filled since the last clear; a narrowed token may have a count of zero.
     tokens: Vec<Token>,
+    /// The lines of `before` the table holds.
+    region: Range<usize>,
 }
 
 impl Occurrences {
@@ -83,6 +103,7 @@ impl Occurrences {
             offset: vec![0; tokens],
             positions: Vec::with_capacity(lines),
             tokens: Vec::new(),
+            region: 0..0,
         }
     }
 
@@ -113,6 +134,21 @@ impl Occurrences {
         for &t in &self.tokens {
             self.offset[index(t)] -= self.count[index(t)];
         }
+        self.region = region.clone();
+    }
+
+    /// Hold only `to`, a part of the current region, at the cost of the lines dropped. Each
+    /// token's positions are in order, so the lines dropped from the front are the first of
+    /// their token's positions, and those dropped from the back the last.
+    fn narrow(&mut self, lines: &[Token], to: &Range<usize>) {
+        for &t in &lines[self.region.start..to.start] {
+            self.count[index(t)] -= 1;
+            self.offset[index(t)] += 1;
+        }
+        for &t in &lines[to.end..self.region.end] {
+            self.count[index(t)] -= 1;
+        }
+        self.region = to.clone();
     }
 
     /// The positions of `token` in the region, in order; empty if it does not occur.
@@ -133,15 +169,110 @@ fn index_u32(n: u32) -> usize {
     widen_one(n)
 }
 
+/// The longest run of equal lines that can end on each line of `after`: one more than the
+/// number of adjacent pairs of lines up to it that also stand side by side somewhere in
+/// `before`. A run in any region is a run of the whole files, so this bounds them all.
+struct RunBound {
+    /// A max tree over the bounds: node `n` has children `2n` and `2n + 1`, and leaf `i`
+    /// sits at `leaves + i`.
+    tree: Vec<usize>,
+    leaves: usize,
+}
+
+impl RunBound {
+    fn new(before: &[Token], after: &[Token], num_tokens: u32) -> Self {
+        let pairs = Pairs::new(before, num_tokens);
+        let leaves = after.len().next_power_of_two();
+        let mut tree = vec![0; 2 * leaves];
+        let mut run = 0;
+        for (i, (&line, previous)) in
+            after.iter().zip(std::iter::once(None).chain(after.iter().map(Some))).enumerate()
+        {
+            run = match previous {
+                Some(&previous) if pairs.contains(previous, line) => run + 1,
+                _ => 1,
+            };
+            tree[leaves + i] = run;
+        }
+        for node in (1..leaves).rev() {
+            tree[node] = tree[2 * node].max(tree[2 * node + 1]);
+        }
+        Self { tree, leaves }
+    }
+
+    /// The last line of `after` in `range` on which a run longer than `len` could end.
+    fn last_longer(&self, range: &Range<usize>, len: usize) -> Option<usize> {
+        self.descend(1, 0..self.leaves, range, len)
+    }
+
+    fn descend(
+        &self,
+        node: usize,
+        span: Range<usize>,
+        range: &Range<usize>,
+        len: usize,
+    ) -> Option<usize> {
+        if span.end <= range.start || range.end <= span.start || self.tree[node] <= len {
+            return None;
+        }
+        if span.len() == 1 {
+            return Some(span.start);
+        }
+        let middle = span.start + span.len() / 2;
+        self.descend(2 * node + 1, middle..span.end, range, len)
+            .or_else(|| self.descend(2 * node, span.start..middle, range, len))
+    }
+}
+
+/// The pairs of adjacent lines in `before`: for each token, the sorted tokens that follow it.
+struct Pairs {
+    /// Where each token's followers start in `followers`; one more entry than tokens.
+    start: Vec<usize>,
+    followers: Vec<Token>,
+}
+
+impl Pairs {
+    fn new(lines: &[Token], num_tokens: u32) -> Self {
+        // A counting sort: `start` counts each token's followers, then holds where each
+        // token's slots start, then serves as the fill cursor and ends one token on.
+        let mut start = vec![0; widen_one(num_tokens) + 1];
+        for pair in lines.windows(2) {
+            start[index(pair[0])] += 1;
+        }
+        let mut sum = 0;
+        for slot in &mut start {
+            (*slot, sum) = (sum, sum + *slot);
+        }
+        let mut followers = vec![Token(0); lines.len().saturating_sub(1)];
+        for pair in lines.windows(2) {
+            let at = &mut start[index(pair[0])];
+            followers[*at] = pair[1];
+            *at += 1;
+        }
+        start.rotate_right(1);
+        start[0] = 0;
+        for t in 0..start.len() - 1 {
+            followers[start[t]..start[t + 1]].sort_unstable_by_key(|f| f.0);
+        }
+        Self { start, followers }
+    }
+
+    fn contains(&self, first: Token, second: Token) -> bool {
+        let t = index(first);
+        self.followers[self.start[t]..self.start[t + 1]]
+            .binary_search_by_key(&second.0, |f| f.0)
+            .is_ok()
+    }
+}
+
 fn anchor(
-    table: &mut Occurrences,
+    table: &Occurrences,
+    bound: &RunBound,
     before: &[Token],
     after: &[Token],
     a: &Range<usize>,
     b: &Range<usize>,
 ) -> Anchor {
-    table.fill(before, a);
-    let table = &*table;
     let count = |i: usize| table.of(before[i]).len();
 
     let mut best: Option<(Range<usize>, Range<usize>)> = None;
@@ -149,8 +280,24 @@ fn anchor(
     let mut best_len = 1;
     let mut best_count = MAX_CHAIN_LENGTH + 1;
     let mut shared = false;
+    // Once the best run holds a line unique in the region, only a longer run replaces it:
+    // the scan ends past the last line where one could end. Held with the length it is for.
+    let mut last_longer: Option<(usize, Option<usize>)> = None;
     let mut b_at = b.start;
     while b_at < b.end {
+        if best_count == 1 {
+            let end = match last_longer {
+                Some((len, end)) if len == best_len => end,
+                _ => {
+                    let end = bound.last_longer(&(b_at..b.end), best_len);
+                    last_longer = Some((best_len, end));
+                    end
+                }
+            };
+            if end.is_none_or(|end| end < b_at) {
+                break;
+            }
+        }
         let mut b_next = b_at + 1;
         let positions = table.of(after[b_at]);
         if !positions.is_empty() {
@@ -499,6 +646,117 @@ mod tests {
         assert_eq!(lines(&before, &after), [hunk(32..32, 32..33), hunk(33..34, 34..34)]);
     }
 
+    #[test]
+    fn a_later_run_one_line_longer_than_a_unique_anchor_replaces_it() {
+        // `A B` anchors first with lines unique in before; `C D E`, one line longer, ends on
+        // the last line of after and must still be found.
+        assert_eq!(
+            lines("C\nD\nE\nx\nA\nB\n", "A\nB\ny\nC\nD\nE\n"),
+            [hunk(0..0, 0..3), hunk(3..6, 6..6)]
+        );
+    }
+
+    #[test]
+    fn a_region_after_an_anchor_counts_only_its_own_lines() {
+        // After the `k` anchor, `b` occurs once in the region after it, though twice in the
+        // file: it anchors there, and the rarer-looking `c` does not replace it.
+        assert_eq!(
+            lines("b\nk1\nk2\nk3\nc\nb\n", "x\nk1\nk2\nk3\nb\nc\n"),
+            [hunk(0..1, 0..1), hunk(4..5, 4..4), hunk(6..6, 5..6)]
+        );
+    }
+
+    /// git's histogram as `xhistogram.c` runs it: each region fills its own table and scans
+    /// all of `after`'s region. The fast path must pick the same anchor in every region.
+    fn reference(before: &str, after: &str) -> Vec<Hunk> {
+        let mut input = InternedInput::default();
+        input.update_before(before.split_inclusive('\n'));
+        input.update_after(after.split_inclusive('\n'));
+        let (before, after, num_tokens) =
+            (&input.before[..], &input.after[..], input.interner.num_tokens());
+        let mut removed = vec![false; before.len()];
+        let mut added = vec![false; after.len()];
+        let mut regions = vec![(0..before.len(), 0..after.len())];
+        let mut table = Occurrences::new(num_tokens, before.len());
+        while let Some((a, b)) = regions.pop() {
+            if a.is_empty() || b.is_empty() {
+                removed[a].fill(true);
+                added[b].fill(true);
+                continue;
+            }
+            table.fill(before, &a);
+            match reference_anchor(&table, before, after, &a, &b) {
+                Anchor::Run { a: run_a, b: run_b } => {
+                    regions.push((a.start..run_a.start, b.start..run_b.start));
+                    regions.push((run_a.end..a.end, run_b.end..b.end));
+                }
+                Anchor::None => {
+                    removed[a].fill(true);
+                    added[b].fill(true);
+                }
+                Anchor::TooCommon => myers(
+                    (&mut removed[a.clone()], &before[a]),
+                    (&mut added[b.clone()], &after[b]),
+                    num_tokens,
+                ),
+            }
+        }
+        compact((&mut removed, before), (&mut added, after), num_tokens);
+        compact((&mut added, after), (&mut removed, before), num_tokens);
+        hunks(&removed, &added)
+    }
+
+    fn reference_anchor(
+        table: &Occurrences,
+        before: &[Token],
+        after: &[Token],
+        a: &Range<usize>,
+        b: &Range<usize>,
+    ) -> Anchor {
+        let count = |i: usize| table.of(before[i]).len();
+        let mut best = None;
+        let (mut best_len, mut best_count, mut shared) = (1, MAX_CHAIN_LENGTH + 1, false);
+        let mut b_at = b.start;
+        while b_at < b.end {
+            let mut b_next = b_at + 1;
+            let positions = table.of(after[b_at]);
+            shared |= !positions.is_empty();
+            if !positions.is_empty() && positions.len() <= best_count {
+                let mut k = 0;
+                while let Some(&start) = positions.get(k) {
+                    let mut rarest = positions.len();
+                    let (mut a_start, mut b_start) = (start, b_at);
+                    while a_start > a.start
+                        && b_start > b.start
+                        && before[a_start - 1] == after[b_start - 1]
+                    {
+                        a_start -= 1;
+                        b_start -= 1;
+                        rarest = if rarest > 1 { rarest.min(count(a_start)) } else { rarest };
+                    }
+                    let (mut a_end, mut b_end) = (start + 1, b_at + 1);
+                    while a_end < a.end && b_end < b.end && before[a_end] == after[b_end] {
+                        rarest = if rarest > 1 { rarest.min(count(a_end)) } else { rarest };
+                        a_end += 1;
+                        b_end += 1;
+                    }
+                    b_next = b_next.max(b_end);
+                    if best_len < a_end - a_start || rarest < best_count {
+                        best = Some((a_start..a_end, b_start..b_end));
+                        (best_len, best_count) = (a_end - a_start, rarest);
+                    }
+                    k += positions[k..].iter().take_while(|&&p| p < a_end).count();
+                }
+            }
+            b_at = b_next;
+        }
+        match best {
+            _ if shared && best_count > MAX_CHAIN_LENGTH => Anchor::TooCommon,
+            Some((a, b)) => Anchor::Run { a, b },
+            None => Anchor::None,
+        }
+    }
+
     // Properties
 
     const PROPTEST_SEED: u64 = 0x4157_0000;
@@ -538,5 +796,51 @@ mod tests {
             out.extend(b[at_b..].iter().copied());
             prop_assert_eq!(out, after);
         }
+
+        #[test]
+        fn hunks_match_the_reference_scan(edits in edited_strategy()) {
+            let (before, after) = edits;
+            prop_assert_eq!(lines(&before, &after), reference(&before, &after));
+        }
     }
+
+    /// A file and an edited copy: long shared runs between scattered edits, built from
+    /// common lines and lines that are rare or unique.
+    fn edited_strategy() -> impl Strategy<Value = (String, String)> {
+        #[derive(Clone, Copy, Debug)]
+        enum Edit {
+            Keep,
+            Remove,
+            Replace,
+            Insert,
+        }
+        let line = prop_oneof![
+            prop::sample::select(vec!["a\n", "b\n", "}\n", "\n"]).prop_map(str::to_owned),
+            (0..EDITED_RARE_LINES).prop_map(|n| format!("u{n}\n")),
+        ];
+        let edit = prop_oneof![
+            EDITED_KEEP_WEIGHT => Just(Edit::Keep),
+            1 => Just(Edit::Remove),
+            1 => Just(Edit::Replace),
+            1 => Just(Edit::Insert),
+        ];
+        prop::collection::vec((line.clone(), line, edit), 0..EDITED_MAX_LINES).prop_map(|steps| {
+            let (mut before, mut after) = (String::new(), String::new());
+            for (line, other, edit) in steps {
+                match edit {
+                    Edit::Keep => (before.push_str(&line), after.push_str(&line)),
+                    Edit::Remove => (before.push_str(&line), ()),
+                    Edit::Replace => (before.push_str(&line), after.push_str(&other)),
+                    Edit::Insert => ((), after.push_str(&line)),
+                };
+            }
+            (before, after)
+        })
+    }
+
+    /// Lines `u0` to `u39`: unique in a short file, repeated a few times in a long one.
+    const EDITED_RARE_LINES: u8 = 40;
+    const EDITED_MAX_LINES: usize = 120;
+    /// Kept lines against each kind of edit, for runs several lines long.
+    const EDITED_KEEP_WEIGHT: u32 = 6;
 }

@@ -23,6 +23,8 @@ targets=(
   "load/1000000 1000"
   "load-jj/100000 100"
   "load-jj/1000000 1000"
+  "load-braced/100000 100"
+  "load-braced/1000000 1000"
   "load-word-small/100000 100"
   "load-word-small/1000000 1000"
   "load-word-large/100000 2000"

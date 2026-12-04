@@ -137,6 +137,7 @@ Proptest suites for spec §8.2, with a fixed seed and checked-in regressions: al
 
 - `decode`, `align`, `output`: no target; they show where `load` spends its time.
 - `load`: decode three inputs and build the `MergeDocument`. Spec §9 load. `load-jj` and `align-jj` are jj mode (§B6).
+- `load-braced`: `load` on the braced pair as base and left, under git semantics, held to spec §9 load. Every split of git's histogram there takes one run off the front of its region (§B6).
 - `load-word-small`, `load-word-large`: jj mode at the word level (§B6).
 - `toggle`, `keystroke`: spec §9 take left/right and keystroke.
 - `diff-load`, `diff-load-braced`: build a `DiffDocument`, regions and moves, held to spec §9 load. `-moves` alone is the move search (§A4.7).
@@ -245,11 +246,12 @@ A change to the alignment options re-aligns the open merge while every region ke
 | Pick work, max | 1.0 ms | 6.7 ms |
 | Peak RSS | 211 MB | 873 MB |
 
-`script/check-bench`, 2026-11-24:
+`script/check-bench`, 2026-11-24; `load` and `load-braced` 2026-12-04:
 
 | Benchmark | 100k lines | 1M lines |
 |---|--:|--:|
-| `load` | 26 ms | 456 ms |
+| `load` | 21 ms | 397 ms |
+| `load-braced`, git's histogram on `}` repeated in every other unit | 21 ms | 233 ms |
 | `load-jj` | 45 ms | 535 ms |
 | `load-word-small`, a one-line conflict every 20 lines | 56 ms | 668 ms |
 | `load-word-large`, one conflict over the whole file | 1.59 s | 16.0 s |
@@ -561,7 +563,7 @@ A region's text, less surrounding whitespace, is its core; a cut is a byte offse
 
 - `load-word-large` is one call to jj-core's `ContentDiff::by_word`, about 16 µs per line, as jj's own word merge makes. Spec §9 exempts it (§B7, decision 5); `script/check-bench` holds it below 2 s at 100k and 20 s at 1M.
 - `cargo bench -p merge-syntax --bench boundaries` writes valid Rust: four-line functions with a conflict in every fifth. The deep case parses each conflict's window in both sides, about 9 µs a conflict on one core.
-- **git's histogram on regular input.** The headless merge of the 100k-line `deep` triple takes 1.5 s under git semantics and 70 ms under jj's. Its unchanged runs are all about one length, each region's anchor is the first, so each split takes one function off the front and the recursion goes about 5 000 levels deep. git's `xhistogram.c` does the same: `git merge-file` takes 1.27 s. The hunks must match git's (spec §4.2).
+- **git's histogram on regular input.** In the `deep` triple and the braced pair, the unchanged runs are all about one length and each region's anchor is its first run, so each split takes one run off the front and the recursion goes thousands of levels deep. git's `xhistogram.c` fills a table and scans the whole region at every level: `git merge-file` takes 1.27 s on the 100k-line `deep` triple. `histogram.rs` picks the same anchors at the cost of the lines each split drops. The larger part of a split runs next on the same occurrence table, narrowed by the lines it drops; the smaller part fills a table of its own. A scan stops once the best run holds a line unique in its region and no line left in the region can end a longer run. `RunBound` bounds a run ending on each line of `after` by the adjacent pairs of lines before it that also stand side by side in `before`, and a max tree finds the last line whose bound exceeds the best length. The headless merge of the 100k-line `deep` triple under git semantics takes 20 ms, 224 ms at 1M. `load` on the generated triple takes 14% less than with git's full scan: 397 ms at 1M lines, against 462 ms. A property test checks every anchor against git's full scan, kept in the tests as the reference; the oracle corpora check the hunks against git.
 
 ### B7 Decisions
 

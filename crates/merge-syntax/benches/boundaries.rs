@@ -86,8 +86,7 @@ fn benches(c: &mut Criterion) {
         hunk_level: HunkLevel::Word,
         ..MergeOptions::default()
     };
-    // jj's semantics: git's histogram costs 1.5 s on these 100k lines whatever the refinement
-    // (`docs/DESIGN.md` §B6), which would hide the boundaries' cost.
+    // jj's semantics, as `by_word`, so the figures compare with `load-word-small-rust`.
     let deep =
         MergeOptions { semantics: Semantics::Jj, refine: Refine::Deep, ..MergeOptions::default() };
     let cases: [(&str, Conflict, MergeOptions); 2] =

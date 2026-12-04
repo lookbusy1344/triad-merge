@@ -59,6 +59,14 @@ fn benches(c: &mut Criterion) {
         group.bench_with_input(BenchmarkId::new("load-jj", lines), &triple, |b, t| {
             b.iter(|| load(black_box(t), jj()));
         });
+        // git's histogram on the braced pair: `}` on every other unit, and each region's
+        // anchor at its front (`DESIGN.md` §B6).
+        let (braced_base, braced_left) = generate_braced_changes(lines);
+        // Right keeps base: the bench needs only the one diff, and right's is empty.
+        let braced = Triple { right: braced_base.clone(), base: braced_base, left: braced_left };
+        group.bench_with_input(BenchmarkId::new("load-braced", lines), &braced, |b, t| {
+            b.iter(|| load(black_box(t), MergeOptions::default()));
+        });
         for (size, spacing) in WORD_SPACINGS {
             let triple = generate_word_conflicts(lines, spacing);
             let id = BenchmarkId::new(format!("load-word-{size}"), lines);

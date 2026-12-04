@@ -28,7 +28,7 @@ Build profiles and their sizes are in `DESIGN.md` §A13.8. CI tests Linux, macOS
 
 ## 2. Next steps
 
-1. **Fix histogram diff's repeated-line slow path** (§3.1), keeping the oracle's hunk choices.
+1. **Fix the two-way diff's histogram slow path** (§3.1), keeping the patch oracle's hunk choices.
 2. **Bisect single-core deep refinement cost** (§3.1) before changing code.
 3. **Remeasure Windows jj tests** (§3.1) in the next CI run.
 
@@ -41,7 +41,7 @@ Batch the manual checks in §3.2 when the machines and reviewers are available. 
 | Work | Evidence or completion check | Where |
 |---|---|---|
 | Remeasure Windows jj tests with the flush patch | Recorded `vcs-jj` test time is 292 s against Linux's 7 s. If still slow, check fixtures on D: through `TMP`/`TEMP`, then lock contention | `DESIGN.md` §A13.5; `triad.yml` |
-| Fix histogram diff's repeated-line slow path | `diff-load-braced`: 2.1 s at 100k lines, Myers 29 ms; deep triple: 1.5 s, jj 70 ms. Keep the oracle's hunk choices | `DESIGN.md` §A4.7, §B6 |
+| Fix the two-way diff's histogram slow path | imara's histogram takes 2.1 s on the braced pair at 100k lines, Myers 29 ms. The merge's `histogram.rs` takes 5 ms on it. Running it in the two-way diff needs a port of git's indent heuristic, since imara's `Diff` takes no outside marks; it changes hunks on some of the 58 pairs where the two-way diff differs from git's (spec §4.4) | `DESIGN.md` §A4.7, §B6 |
 | Investigate single-core deep refinement cost | `load-deep-rust` at 1M lines: 517 ms; comparison on the same toolchain: 491 ms. Parallel cost: 458 ms. Bisect before changing code | `DESIGN.md` §B6 |
 | Refresh the jj annotate benchmark | Building its 10k-commit history takes over 25 minutes; check git export per fixture commit. The recorded jj row dates from 2026-10-29 | `DESIGN.md` §C5.5 |
 | Extend VCS boundary coverage | Absorb oracle: renames, executable bits, symlinks, conflicts and immutable commits. Audit jj-cli defaults triad relies on. Check concurrent internal-jj commits that leave two operation heads | `DESIGN.md` §I5, §D5.5 |

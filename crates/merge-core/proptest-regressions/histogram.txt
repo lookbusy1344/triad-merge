@@ -6,3 +6,6 @@
 # everyone who runs the test benefits from these saved cases.
 cc 90b42e053c49deef2747604c7c1bbdd6f40751685f9b2d88af5b1550fe8b638e # shrinks to before = "a\n", after = "a\n"
 cc 172a672ea1ffdfec1aa9823bd891a2e3da76878afc70c9aa6a3d2aea92a0b715 # shrinks to before = "c\nb\n", after = "c\nc\n"
+cc 8a25aec75f50e20feba3764cd856235b5bddd61a27a186aae53f897c0191bd7a # shrinks to edits = ("a\na\nb\n\nu0\na\na\na\nu1\n", "a\n\nb\n\na\na\na\nu1\n")
+cc dbe1869e542bcefe69b5bbde2e33f63594ac1d6b09c2d63378fb453387bcf2a9 # shrinks to edits = ("a\nu1\nb\nb\n}\na\nu0\n\n", "a\n\nb\nb\n}\nu0\n")
+cc b5f595273d7461970e72408ba1e3a47cdbb4b1fbe32f246b90cb074e8b80be43 # shrinks to before = "a\na\na\nb\nc\n", after = "b\nb\nc\n"
