@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# upgrade-jj — step 2 of docs/jj-upgrade.md: move triad's jj pins to release X.Y.Z. Dev-time
+# only. Needs curl, jq, patch and network access.
+#
+# - Compares the release's MSRV with the toolchain and its gix with triad's pin.
+# - Sets the exact pins on jj-lib, jj-core and jj-local-util, and gix to the release's.
+# - Replaces vendor/jj-local-util through script/vendor-jj-local-util.
+# - Updates Cargo.lock, then lists each crate the build now holds twice that it held once.
+#   A second copy of a crate whose types cross jj-lib's API (gix, jiff) breaks the build or
+#   bloats it: move triad's own requirement to jj's.
+#
+# Cargo's 3-day publish age (.cargo/config.toml) holds back a younger release. To take one on
+# the owner's word: CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE="0 days" script/upgrade-jj X.Y.Z
+# Usage: script/upgrade-jj X.Y.Z
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+readonly manifest_url=https://raw.githubusercontent.com/jj-vcs/jj
+readonly jj_crates=(jj-lib jj-core jj-local-util)
+
+version=${1:?usage: script/upgrade-jj X.Y.Z}
+if [[ ! ${version} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "error: ${version} is not a release number X.Y.Z" >&2
+    exit 1
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "${work}"' EXIT
+
+# The release's workspace manifest names its MSRV and its gix.
+curl -sSfL -o "${work}/Cargo.toml" "${manifest_url}/v${version}/Cargo.toml"
+field() { sed -nE "s/^$1 = (\{ version = )?\"([^\"]+)\".*/\2/p" "${work}/Cargo.toml" | head -1; }
+msrv=$(field rust-version)
+gix=$(field gix)
+if [[ -z ${msrv} || -z ${gix} ]]; then
+    echo "error: cannot read rust-version or gix from jj ${version}'s Cargo.toml" >&2
+    exit 1
+fi
+rustc_version=$(rustc --version | cut -d' ' -f2)
+if [[ $(printf '%s\n%s\n' "${msrv}" "${rustc_version}" | sort -V | head -1) != "${msrv}" ]]; then
+    echo "error: jj ${version} needs Rust ${msrv}; the toolchain is ${rustc_version}. Ask the owner." >&2
+    exit 1
+fi
+
+duplicates() { cargo tree --workspace -d -e normal --depth 0 2>/dev/null | sed -nE 's/^([a-z0-9_-]+) v.*/\1/p' | sort -u; }
+duplicates >"${work}/before"
+
+for crate in "${jj_crates[@]}"; do
+    sed -E -i.bak "s/^(${crate} = (\{ version = )?\")=[0-9]+\.[0-9]+\.[0-9]+\"/\1=${version}\"/" Cargo.toml
+done
+sed -E -i.bak \
+    -e "s/^(gix = \{ version = \")=[0-9]+\.[0-9]+\.[0-9]+\"/\1=${gix}\"/" \
+    -e "s/^# jj-local-util [0-9]+\.[0-9]+\.[0-9]+ with/# jj-local-util ${version} with/" \
+    Cargo.toml
+rm Cargo.toml.bak
+for crate in "${jj_crates[@]}"; do
+    if ! grep -qE "^${crate} = (\{ version = )?\"=${version}\"" Cargo.toml; then
+        echo "error: no exact pin on ${crate} in Cargo.toml to move" >&2
+        exit 1
+    fi
+done
+
+script/vendor-jj-local-util "${version}"
+cargo update -p jj-lib -p jj-core -p jj-local-util -p gix
+
+duplicates >"${work}/after"
+new_duplicates=$(comm -13 "${work}/before" "${work}/after")
+
+echo
+echo "jj ${version}: MSRV ${msrv}, gix ${gix}"
+if [[ -n ${new_duplicates} ]]; then
+    echo "Crates the build now holds twice; align triad's requirement with jj's where the type crosses jj-lib's API:"
+    for crate in ${new_duplicates}; do echo "  ${crate}"; done
+fi
+installed=$(jj --version 2>/dev/null | cut -d' ' -f2 || true)
+if [[ ${installed} != "${version}" ]]; then
+    echo "The jj on PATH is ${installed:-missing}; step 4's script/gen-jj-cli-oracle needs ${version}."
+fi
+echo "Next: docs/jj-upgrade.md step 3, cargo build --workspace --all-targets."

@@ -130,7 +130,7 @@ Push only on explicit request. Before `jj git push` or moving a shared bookmark,
 | Format | `cargo fmt --all` |
 | Try a merge by hand | `cargo build --workspace`, then the inputs in `fixtures/demo/README.md` |
 | Disposable jj repositories, and the check of triad's jj commands in them; needs the pinned `jj` on `PATH` | `script/gen-conflict-repo`, `script/gen-jj-repo SCENARIO`, `script/test-jj-repos` (`docs/test-repos.md`) |
-| Upgrade jj: pins, oracles, the jj-cli behaviour triad copies, docs and checks | `docs/jj-upgrade.md` |
+| Upgrade jj: pins, oracles, the jj-cli behaviour triad copies, docs and checks | `docs/jj-upgrade.md`: `script/upgrade-jj X.Y.Z`, then `script/jj-compare OLD X.Y.Z` |
 | Benchmarks against spec §9 | `cargo bench -p merge-core --bench merge`, `cargo bench -p merge-syntax --bench boundaries`, `cargo bench -p merge-cli --bench memory`, then `script/check-bench` |
 | Lines of Rust, product code and tests apart, for README § Code size | `script/code-size` |
 | Costs spec §9 sets no target for: `resolve`'s repository steps on 10k and 100k files (`DESIGN.md` §D5.5), `annotate` against history length (§C5.5) | `cargo bench -p merge-cli --bench resolve`, `--bench annotate` |

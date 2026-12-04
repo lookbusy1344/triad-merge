@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# jj-compare — step 5 of docs/jj-upgrade.md: fetch jj's source at two release tags and list
+# which of the files triad copies or follows changed between them. Dev-time only. Needs curl
+# and tar.
+#
+# The sources land in target/jj-src/vX.Y.Z, kept for reading and `diff -u`; a tag already
+# there is not fetched again. The changelog entries for the new release go to
+# target/jj-src/CHANGELOG-vNEW.md.
+# Usage: script/jj-compare OLD NEW     e.g. script/jj-compare 0.47.1 0.48.0
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+readonly tarball_url=https://codeload.github.com/jj-vcs/jj/tar.gz/refs/tags
+readonly dest=target/jj-src
+# The files docs/jj-upgrade.md §5 names, each with what triad takes from it.
+readonly watched=(
+    "cli/src/config.rs|config layers, paths, JJ_* overrides, --when scopes (vcs-jj config.rs)"
+    "cli/src/config/misc.toml|snapshot and git defaults (vcs-jj config.rs)"
+    "cli/src/config/revsets.toml|default revset-aliases (vcs-jj native.rs DEFAULT_ALIASES)"
+    "cli/src/config/merge_tools.toml|merge-tools.* keys (vcs-jj tool_config.rs, install)"
+    "cli/src/merge_tools/external.rs|merge tool exit codes, \$name interpolation, diff dirs (merge-session)"
+    "cli/src/cli_util.rs|stale recovery, transaction end (vcs-jj native.rs, lib.rs)"
+    "frontend/src/runner.rs|snapshot, git HEAD and refs import/export, transaction end (vcs-jj lib.rs)"
+    "frontend/src/workspace_env.rs|git import/export lock (vcs-jj lib.rs)"
+    "cli/src/git_util.rs|load_git_import_options (vcs-jj lib.rs)"
+    "cli/src/commands/absorb.rs|absorb (vcs-jj absorb.rs)"
+    "lib/src/absorb.rs|absorb hunk split (vcs-jj absorb.rs)"
+    "lib/src/annotate.rs|annotation rule (vcs-jj absorb.rs)"
+    "cli/src/commands/resolve.rs|jj resolve (vcs-jj native.rs)"
+    "cli/src/commands/interdiff.rs|interdiff (vcs-jj interdiff.rs)"
+    "lib/src/workspace.rs|WorkingCopyFreshness (vcs-jj lib.rs, native.rs)"
+    "core/src/merge.rs|merge, same-change, hunk-level (merge-core jj mode)"
+    "core/src/files.rs|file merge (merge-core jj mode)"
+    "core/src/diff.rs|line and word diff (merge-core jj mode)"
+    "core/src/conflicts.rs|marker styles, lengths, parsing (merge-core jj mode)"
+)
+
+old=${1:?usage: script/jj-compare OLD NEW}
+new=${2:?usage: script/jj-compare OLD NEW}
+
+fetch() {
+    local tag=v$1
+    if [[ ! -d ${dest}/${tag} ]]; then
+        mkdir -p "${dest}/${tag}.partial"
+        curl -sSfL "${tarball_url}/${tag}" | tar -xz -C "${dest}/${tag}.partial" --strip-components=1
+        mv "${dest}/${tag}.partial" "${dest}/${tag}"
+    fi
+}
+fetch "${old}"
+fetch "${new}"
+
+a=${dest}/v${old}
+b=${dest}/v${new}
+printf '%-36s %-9s %s\n' FILE CHANGE "WHAT TRIAD TAKES FROM IT"
+for entry in "${watched[@]}"; do
+    file=${entry%%|*}
+    what=${entry#*|}
+    if [[ ! -f ${b}/${file} ]]; then
+        change="gone"
+    elif [[ ! -f ${a}/${file} ]]; then
+        change="new"
+    else
+        change=$(diff "${a}/${file}" "${b}/${file}" | grep -c '^[<>]' || true)
+        [[ ${change} == 0 ]] && change="same"
+    fi
+    printf '%-36s %-9s %s\n' "${file}" "${change}" "${what}"
+done
+
+echo
+field() { sed -nE "s/^$1 = (\{ version = )?\"([^\"]+)\".*/\2/p" "$2/Cargo.toml" | head -1; }
+echo "gix:  $(field gix "${a}") -> $(field gix "${b}")"
+echo "MSRV: $(field rust-version "${a}") -> $(field rust-version "${b}")"
+echo "Top-level entries new in jj's tree: $(comm -13 <(ls "${a}") <(ls "${b}") | tr '\n' ' ')"
+
+changelog=${dest}/CHANGELOG-v${new}.md
+awk -v head="## [${new}]" 'index($0, head) == 1 { p = 1; print; next } p && /^## \[/ { exit } p' \
+    "${b}/CHANGELOG.md" >"${changelog}"
+echo "Changelog for ${new}: ${changelog}"
+echo "Diff one file: diff -u ${a}/FILE ${b}/FILE"

@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# vendor-jj-local-util — replace vendor/jj-local-util with a release from crates.io and apply
+# triad's patch (vendor/jj-local-util/triad.patch) to it. Dev-time only; step 2 of
+# docs/jj-upgrade.md. Needs curl, jq and patch.
+#
+# The crate's checksum must match the one crates.io's index records. The patch must apply
+# cleanly. On a conflict the script stops, leaves the vendored copy as it was and keeps its
+# work directory: the release as published and a patched copy with the rejected hunks, and
+# prints the commands that finish the job once the hunks are applied by hand.
+#
+# --write-patch RELEASE PATCHED writes triad.patch from a release's tree and a patched copy.
+# Usage: script/vendor-jj-local-util X.Y.Z
+#        script/vendor-jj-local-util --write-patch RELEASE PATCHED
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+readonly crate=jj-local-util
+readonly dest=vendor/${crate}
+readonly index_url=https://index.crates.io/jj/-l/${crate}
+readonly download_url=https://static.crates.io/crates/${crate}
+# The files a release ships that triad keeps; PATCHES.md and triad.patch are triad's own.
+readonly upstream_files=(src Cargo.toml Cargo.toml.orig LICENSE README.md)
+# Lines of context in triad.patch: enough to place each hunk, few enough to survive upstream
+# edits nearby.
+readonly patch_context=2
+
+if [[ ${1:-} == --write-patch ]]; then
+    release=${2:?usage: script/vendor-jj-local-util --write-patch RELEASE PATCHED}
+    patched=${3:?usage: script/vendor-jj-local-util --write-patch RELEASE PATCHED}
+    # Compare only the files triad keeps, as trees a/ and b/, so each file reads as patch -p1
+    # expects.
+    trees=$(mktemp -d)
+    trap 'rm -rf "${trees}"' EXIT
+    mkdir "${trees}/a" "${trees}/b"
+    for f in "${upstream_files[@]}"; do
+        cp -R "${release}/${f}" "${trees}/a/"
+        cp -R "${patched}/${f}" "${trees}/b/"
+    done
+    find "${trees}" \( -name '*.rej' -o -name '*.orig' \) ! -name Cargo.toml.orig -delete
+    (cd "${trees}" && diff -ru -U"${patch_context}" a b || true) |
+        sed -E -e '/^diff /d' -e 's/^((---|\+\+\+) [^[:space:]]+).*/\1/' >"${dest}/triad.patch"
+    if [[ ! -s ${dest}/triad.patch ]]; then
+        echo "error: ${patched} does not differ from ${release}" >&2
+        exit 1
+    fi
+    echo "wrote ${dest}/triad.patch"
+    exit 0
+fi
+
+version=${1:?usage: script/vendor-jj-local-util X.Y.Z}
+
+work=$(mktemp -d)
+trap 'rm -rf "${work}"' EXIT
+
+sha256() {
+    if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
+}
+
+expected=$(curl -sSfL "${index_url}" | jq -r --arg v "${version}" 'select(.vers == $v) | .cksum')
+if [[ -z ${expected} ]]; then
+    echo "error: crates.io has no ${crate} ${version}" >&2
+    exit 1
+fi
+
+curl -sSfL -o "${work}/crate.tar.gz" "${download_url}/${crate}-${version}.crate"
+actual=$(sha256 "${work}/crate.tar.gz")
+if [[ ${actual} != "${expected}" ]]; then
+    echo "error: checksum of ${crate} ${version} is ${actual}; the index records ${expected}" >&2
+    exit 1
+fi
+tar -xzf "${work}/crate.tar.gz" -C "${work}"
+src=${work}/${crate}-${version}
+
+# Patch a copy first, so a conflict leaves the vendored copy untouched.
+staged=${work}/staged
+mkdir "${staged}"
+for f in "${upstream_files[@]}"; do cp -R "${src}/${f}" "${staged}/"; done
+if ! patch -s -p1 -N -d "${staged}" <"${dest}/triad.patch"; then
+    trap - EXIT
+    echo "error: triad.patch does not apply to ${crate} ${version}" >&2
+    echo "  release:      ${src}" >&2
+    echo "  patched copy: ${staged} (rejected hunks in *.rej)" >&2
+    echo "Apply each rejected hunk by hand in the patched copy, then run:" >&2
+    echo "  script/vendor-jj-local-util --write-patch '${src}' '${staged}'" >&2
+    echo "  script/vendor-jj-local-util ${version}" >&2
+    exit 1
+fi
+# patch keeps a backup of a file it applied with fuzz.
+find "${staged}" -name '*.orig' ! -path "${staged}/Cargo.toml.orig" -delete
+
+for f in "${upstream_files[@]}"; do rm -rf "${dest:?}/${f}"; done
+for f in "${upstream_files[@]}"; do cp -R "${staged}/${f}" "${dest}/"; done
+
+commit=$(jq -r .git.sha1 "${src}/.cargo_vcs_info.json")
+sed -E -i.bak \
+    -e "s/\`${crate}\` [0-9]+\.[0-9]+\.[0-9]+ from crates.io/\`${crate}\` ${version} from crates.io/" \
+    -e "s/commit \`[0-9a-f]{40}\`/commit \`${commit}\`/" \
+    "${dest}/PATCHES.md"
+rm "${dest}/PATCHES.md.bak"
+
+echo "${crate} ${version} (upstream ${commit}) vendored with triad.patch"
