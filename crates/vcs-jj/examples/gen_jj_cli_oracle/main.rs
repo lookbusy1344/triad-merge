@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
 
 use rand::{RngExt as _, SeedableRng as _};
 use rand_chacha::ChaCha20Rng;
@@ -282,13 +283,29 @@ struct Jj<'a> {
     config: &'a Path,
 }
 
+/// The jj commands run so far in each case's directory.
+static COMMANDS: Mutex<BTreeMap<PathBuf, u64>> = Mutex::new(BTreeMap::new());
+/// The time jj gives every commit and operation, so commit IDs repeat from run to run.
+const TIMESTAMP: &str = "2001-02-03T04:05:06+00:00";
+
 impl Jj<'_> {
-    /// Run jj; its output whether it succeeds or not.
+    /// Run jj; its output whether it succeeds or not. Each command in a directory seeds jj's
+    /// randomness with its count there, so change IDs, and the conflict labels that name them,
+    /// repeat from run to run whatever order the cases run in.
     fn output(&self, args: &[&str]) -> std::process::Output {
+        let seed = {
+            let mut commands = COMMANDS.lock().expect("no thread panicked holding the counts");
+            let count = commands.entry(self.dir.to_owned()).or_default();
+            *count += 1;
+            *count
+        };
         Command::new("jj")
             .args(args)
             .current_dir(self.dir)
             .env("JJ_CONFIG", self.config)
+            .env("JJ_RANDOMNESS_SEED", seed.to_string())
+            .env("JJ_TIMESTAMP", TIMESTAMP)
+            .env("JJ_OP_TIMESTAMP", TIMESTAMP)
             .output()
             .expect("jj runs")
     }
