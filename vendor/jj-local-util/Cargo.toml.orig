@@ -32,6 +32,7 @@ tracing = { workspace = true }
 rustix = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
+dunce = { workspace = true }
 same-file = { workspace = true }
 windows-sys = { workspace = true }
 winreg = { workspace = true }

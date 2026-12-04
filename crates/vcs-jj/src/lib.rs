@@ -52,7 +52,8 @@ use jj_lib::revset::{
 use jj_lib::rewrite::RebaseOptions;
 use jj_lib::settings::UserSettings;
 use jj_lib::ui_path::RepoPathUiConverter;
-use jj_lib::working_copy::{WorkingCopy as _, WorkingCopyFreshness};
+use jj_lib::working_copy::WorkingCopy as _;
+use jj_lib::workspace::WorkingCopyFreshness;
 use jj_lib::workspace::{DefaultWorkspaceLoaderFactory, Workspace, WorkspaceLoaderFactory as _};
 use merge_content::ByteLimit;
 use pollster::FutureExt as _;
@@ -72,7 +73,7 @@ const IMPORT_HEAD_DESCRIPTION: &str = "import git head";
 const IMPORT_REFS_DESCRIPTION: &str = "import git refs";
 const EXPORT_REFS_DESCRIPTION: &str = "export git refs";
 /// The file under the repository directory that jj locks around git's HEAD and refs import
-/// and export in a colocated workspace (jj-cli 0.47 `lock_git_import_export`).
+/// and export in a colocated workspace (jj-frontend 0.48 `lock_git_import_export`).
 const GIT_IMPORT_EXPORT_LOCK: &str = "git_import_export.lock";
 /// The commits jj will not rewrite, as jj-cli builds the set from `immutable_heads()`.
 const IMMUTABLE: &str = "::(immutable_heads() | root())";
@@ -328,7 +329,7 @@ impl JjRepository {
             let commit = if self.is_immutable(tx.repo(), &wc_commit, &revsets)? {
                 tx.repo_mut().new_commit(vec![wc_commit.id().clone()], new_tree.clone())
             } else {
-                tx.repo_mut().rewrite_commit(&wc_commit).set_tree(new_tree.clone())
+                tx.repo_mut().rewrite_commit(&wc_commit).block_on().set_tree(new_tree.clone())
             }
             .write()
             .block_on()
@@ -519,7 +520,7 @@ impl JjRepository {
             aliases_map: &revsets.aliases,
             local_variables: HashMap::new(),
             user_email: &revsets.user_email,
-            current_time: jiff::Zoned::now(),
+            current_time: jiff::ZonedDateTime::now(),
             default_ignored_remote: Some(REMOTE_NAME_FOR_LOCAL_GIT_REPO),
             fileset_aliases_map: &fileset_aliases,
             extensions: &extensions,
@@ -534,6 +535,7 @@ impl JjRepository {
         let resolver = SymbolResolver::new(repo, &no_extensions);
         expression
             .resolve_user_expression(repo, &resolver)
+            .block_on()
             .map_err(|error| resolution_error(expr, error))
     }
 
@@ -1174,7 +1176,7 @@ fn lock_git_import_export(workspace: &Workspace) -> Result<jj_lib::lock::FileLoc
         .map_err(backend("locking git's import and export"))
 }
 
-/// The options jj imports git's refs with (jj-cli 0.47 `load_git_import_options`): the
+/// The options jj imports git's refs with (jj-cli 0.48 `load_git_import_options`): the
 /// `git.*` settings, and each remote's `auto-track-bookmarks` as a string pattern.
 fn git_import_options(settings: &UserSettings) -> Result<GitImportOptions, VcsError> {
     let git = jj_lib::git::GitSettings::from_settings(settings)

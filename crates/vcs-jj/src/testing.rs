@@ -318,6 +318,7 @@ impl Fixture {
         let amended = tx
             .repo_mut()
             .rewrite_commit(&original)
+            .block_on()
             .set_tree(tree)
             .write()
             .block_on()
@@ -341,6 +342,7 @@ impl Fixture {
         let restored = tx
             .repo_mut()
             .rewrite_commit(&original)
+            .block_on()
             .set_tree(tree)
             .write()
             .block_on()
@@ -938,7 +940,7 @@ pub struct MergeTool {
     pub conflict_exit_codes: Vec<i32>,
 }
 
-/// What `jj resolve` makes of a merge tool's run, by the rules of jj-cli 0.47
+/// What `jj resolve` makes of a merge tool's run, by the rules of jj-cli 0.48
 /// (`cli/src/merge_tools/external.rs`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToolOutcome {

@@ -27,6 +27,7 @@ use std::io::Write;
 use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use futures::AsyncRead;
 use futures::AsyncReadExt as _;
@@ -39,6 +40,7 @@ pub use self::platform::check_executable_bit_support;
 pub use self::platform::check_symlink_support;
 pub use self::platform::symlink_dir;
 pub use self::platform::symlink_file;
+use crate::backoff::BackoffIterator;
 
 /// An error which can occur when accessing paths.
 #[derive(Debug, Error)]
@@ -176,6 +178,18 @@ fn strip_common_path_prefix<'a, 'b>(
     suffix_paths
 }
 
+/// Returns an absolute, normalized path.
+///
+/// On platforms other than WASI, resolves symlinks and requires the path to
+/// exist. On Windows, uses `dunce` to avoid verbatim paths where possible.
+///
+/// On WASI, only accepts paths that are already absolute and contain no
+/// redundant components or separators. Returns these paths unchanged, without
+/// resolving symlinks or checking whether they exist.
+pub fn canonicalize(path: impl AsRef<Path>) -> io::Result<PathBuf> {
+    platform::canonicalize(path.as_ref())
+}
+
 /// Consumes as much `..` and `.` as possible without considering symlinks.
 pub fn normalize_path(path: &Path) -> PathBuf {
     let mut result = PathBuf::new();
@@ -252,7 +266,7 @@ pub fn new_temp_file_for_replacement(
 ) -> io::Result<(NamedTempFile, PathBuf)> {
     let path = path.as_ref();
     let (old_metadata, new_path) = match path.symlink_metadata() {
-        Ok(m) if m.is_symlink() => match path.canonicalize() {
+        Ok(m) if m.is_symlink() => match canonicalize(path) {
             Ok(new_path) => (Some(new_path.symlink_metadata()?), new_path),
             Err(err) if err.kind() == io::ErrorKind::NotFound => (None, path.to_owned()),
             Err(err) => return Err(err),
@@ -291,15 +305,44 @@ fn sync_content(temp_file: &NamedTempFile) -> io::Result<()> {
 /// lost. It's up to caller to synchronize the directory entries.
 ///
 /// See also <https://lwn.net/Articles/457667/> for the behavior on Linux.
+///
+/// On Windows, replacing the target fails while another process has it open,
+/// even if it was opened with `FILE_SHARE_DELETE` (as `std::fs` does), because
+/// the rename doesn't use POSIX semantics. Since readers typically hold the
+/// file open only briefly, the rename is retried with backoff for up to about
+/// 2 seconds in that case.
 pub fn persist_temp_file<P: AsRef<Path>>(
-    temp_file: NamedTempFile,
+    mut temp_file: NamedTempFile,
     new_path: P,
 ) -> io::Result<File> {
     // Ensure persisted file content is flushed to disk.
     sync_content(&temp_file)?;
-    temp_file
-        .persist(new_path)
-        .map_err(|PersistError { error, file: _ }| error)
+    let new_path = new_path.as_ref();
+    let mut retry_delays = BackoffIterator::with_max_elapsed(Duration::from_secs(2));
+    loop {
+        match temp_file.persist(new_path) {
+            Ok(file) => return Ok(file),
+            Err(PersistError { error, file }) => {
+                if is_transient_file_error(&error)
+                    && let Some(delay) = retry_delays.next()
+                {
+                    std::thread::sleep(delay);
+                    temp_file = file;
+                } else {
+                    return Err(error);
+                }
+            }
+        }
+    }
+}
+
+/// Returns true if a file error may go away once other processes close a file.
+pub(crate) fn is_transient_file_error(error: &io::Error) -> bool {
+    // ERROR_SHARING_VIOLATION isn't mapped to any `ErrorKind`.
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    cfg!(windows)
+        && (error.kind() == ErrorKind::PermissionDenied
+            || error.raw_os_error() == Some(ERROR_SHARING_VIOLATION))
 }
 
 /// Like [`persist_temp_file()`], but doesn't try to overwrite the existing
@@ -393,6 +436,7 @@ mod platform {
     use std::ffi::OsStr;
     use std::fs;
     use std::fs::File;
+    pub use std::fs::canonicalize;
     use std::io;
     use std::os::unix::ffi::OsStrExt as _;
     use std::os::unix::fs::MetadataExt as _;
@@ -484,6 +528,7 @@ mod platform {
     pub use std::os::windows::fs::symlink_file;
     use std::path::Path;
 
+    pub use dunce::canonicalize;
     use winreg::RegKey;
     use winreg::enums::HKEY_LOCAL_MACHINE;
 
@@ -526,6 +571,80 @@ mod platform {
 
     pub fn file_identity_from_file(file: File) -> io::Result<FileIdentity> {
         same_file::Handle::from_file(file)
+    }
+}
+
+#[cfg(target_os = "wasi")]
+mod platform {
+    use std::fs::File;
+    use std::io;
+    use std::path::Component;
+    use std::path::Path;
+    use std::path::PathBuf;
+
+    // TODO: Use `std::os::wasi::ffi::OsStrExt` when it becomes stable.
+    //
+    // https://github.com/rust-lang/rust/issues/130323
+    // https://github.com/jj-vcs/jj/pull/9849#discussion_r4501151696
+    pub use super::fallback::BadOsStrEncoding;
+    pub use super::fallback::os_str_from_bytes;
+    pub use super::fallback::os_str_to_bytes;
+
+    pub fn canonicalize(path: &Path) -> io::Result<PathBuf> {
+        if !path.is_absolute()
+            || path
+                .components()
+                .any(|c| matches!(c, Component::CurDir | Component::ParentDir))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "path must be absolute and contain no redundant components or separators",
+            ));
+        }
+
+        Ok(path.components().collect())
+    }
+
+    /// Whether symlinks are supported. WASI preview 2 can expose symlinks, but
+    /// creating them requires the unstable `wasi_ext` std feature, so we report
+    /// them as unsupported on stable Rust.
+    pub fn check_symlink_support() -> io::Result<bool> {
+        Ok(false)
+    }
+
+    /// Creates a new symlink `link` pointing to the `original` path.
+    pub fn symlink_dir<P: AsRef<Path>, Q: AsRef<Path>>(_original: P, _link: Q) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "symlinks are not supported on WASI",
+        ))
+    }
+
+    /// Creates a new symlink `link` pointing to the `original` path.
+    pub fn symlink_file<P: AsRef<Path>, Q: AsRef<Path>>(_original: P, _link: Q) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "symlinks are not supported on WASI",
+        ))
+    }
+
+    /// File identity is unavailable on WASI with stable Rust, because its
+    /// `MetadataExt` requires the unstable `wasi_ext` feature.
+    #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+    pub enum FileIdentity {}
+
+    pub fn file_identity_from_symlink_path(_path: &Path) -> io::Result<FileIdentity> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "file identity is not supported on WASI",
+        ))
+    }
+
+    pub fn file_identity_from_file(_file: File) -> io::Result<FileIdentity> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "file identity is not supported on WASI",
+        ))
     }
 }
 
@@ -782,7 +901,7 @@ mod tests {
         symlink_file(&link_target, &link_path)?;
 
         let (temp_file, new_path) = new_temp_file_for_replacement(&link_path)?;
-        assert_eq!(new_path, target_path.canonicalize()?);
+        assert_eq!(new_path, canonicalize(&target_path)?);
         assert_eq!(temp_file.path().parent(), new_path.parent());
         if cfg!(unix) {
             assert_eq!(
@@ -827,6 +946,26 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn test_persist_temp_file_target_open_briefly() -> TestResult {
+        let temp_dir = new_temp_dir();
+        let target = temp_dir.path().join("file");
+        fs::write(&target, b"old")?;
+        let mut temp_file = NamedTempFile::new_in(&temp_dir)?;
+        temp_file.write_all(b"new")?;
+
+        // On Windows, an open file can't be replaced until it's closed.
+        let reader = File::open(&target)?;
+        let reader_thread = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(reader);
+        });
+        persist_temp_file(temp_file, &target)?;
+        reader_thread.join().unwrap();
+        assert_eq!(fs::read(&target)?, b"new");
+        Ok(())
+    }
+
     #[test_case(false ; "existing file open")]
     #[test_case(true ; "existing file closed")]
     fn test_persist_target_exists(existing_file_closed: bool) -> TestResult {
@@ -845,6 +984,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(not(target_os = "wasi"))]
     #[test]
     fn test_file_identity_hard_link() -> TestResult {
         let temp_dir = new_temp_dir();
@@ -958,6 +1098,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(not(target_os = "wasi"))]
     #[test]
     fn test_file_identity_directory() -> TestResult {
         let temp_dir = new_temp_dir();
@@ -1049,5 +1190,24 @@ mod tests {
         assert!(!is_binary(&contents));
         contents[7999] = b'\0';
         assert!(is_binary(&contents));
+    }
+
+    #[cfg(target_os = "wasi")]
+    #[test]
+    fn test_file_identity_unsupported() -> TestResult {
+        let temp_dir = new_temp_dir();
+        let file_path = temp_dir.path().join("file");
+        let file = File::create(&file_path)?;
+        assert_eq!(
+            FileIdentity::from_symlink_path(&file_path)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::Unsupported
+        );
+        assert_eq!(
+            FileIdentity::from_file(file).unwrap_err().kind(),
+            io::ErrorKind::Unsupported
+        );
+        Ok(())
     }
 }

@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.97.1"
 name = "jj-local-util"
-version = "0.47.1"
+version = "0.48.0"
 build = false
 include = [
     "/LICENSE",
@@ -57,7 +57,7 @@ version = "0.3.32"
 version = "0.15.0"
 
 [dependencies.jj-core]
-version = "0.47.1"
+version = "0.48.0"
 
 [dependencies.rand]
 version = "0.10.1"
@@ -86,6 +86,9 @@ version = "3.3.1"
 [target."cfg(unix)".dependencies.rustix]
 version = "1.1.4"
 features = ["fs"]
+
+[target."cfg(windows)".dependencies.dunce]
+version = "1.0.5"
 
 [target."cfg(windows)".dependencies.same-file]
 version = "1.0.6"

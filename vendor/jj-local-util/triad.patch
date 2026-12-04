@@ -1,0 +1,53 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -40,4 +40,8 @@
+ repository = "https://github.com/jj-vcs/jj"
+ 
++[features]
++# triad: leave out the flush to disk when a file is persisted. Test builds only; see PATCHES.md.
++skip-sync = []
++
+ [lib]
+ name = "jj_local_util"
+--- a/src/file_util.rs
++++ b/src/file_util.rs
+@@ -12,4 +12,7 @@
+ // See the License for the specific language governing permissions and
+ // limitations under the License.
++//
++// Modified by triad: the `skip-sync` feature leaves out the flush in `persist_temp_file` and
++// `persist_content_addressed_temp_file`. See vendor/jj-local-util/PATCHES.md.
+ 
+ //! Contains file utilities which work in a cross-platform way.
+@@ -283,4 +286,17 @@
+ }
+ 
++/// Flushes the temporary file's content to disk.
++///
++/// triad: with the `skip-sync` feature, which only triad's test builds turn on, this does
++/// nothing. On macOS each flush is an `F_FULLFSYNC`, which serialises on the disk and dominates
++/// the time of tests that build repositories.
++fn sync_content(temp_file: &NamedTempFile) -> io::Result<()> {
++    if cfg!(feature = "skip-sync") {
++        Ok(())
++    } else {
++        temp_file.as_file().sync_data()
++    }
++}
++
+ /// Persists the temporary file after synchronizing the content.
+ ///
+@@ -301,5 +317,5 @@
+ ) -> io::Result<File> {
+     // Ensure persisted file content is flushed to disk.
+-    temp_file.as_file().sync_data()?;
++    sync_content(&temp_file)?;
+     let new_path = new_path.as_ref();
+     let mut retry_delays = BackoffIterator::with_max_elapsed(Duration::from_secs(2));
+@@ -338,5 +354,5 @@
+     // Ensure new file content is flushed to disk, so the old file content
+     // wouldn't be lost if existed at the same location.
+-    temp_file.as_file().sync_data()?;
++    sync_content(&temp_file)?;
+     if cfg!(windows) {
+         // On Windows, overwriting file can fail if the file is opened without

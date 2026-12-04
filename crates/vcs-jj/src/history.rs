@@ -167,7 +167,7 @@ pub(crate) fn time(op: &Operation) -> String {
     let seconds = end.tz_offset * SECONDS_PER_MINUTE;
     match jiff::tz::Offset::from_seconds(seconds) {
         Ok(offset) => instant
-            .to_zoned(jiff::tz::TimeZone::fixed(offset))
+            .to_zoned_datetime(jiff::tz::TimeZone::fixed(offset))
             .strftime("%Y-%m-%dT%H:%M:%S%:z")
             .to_string(),
         Err(_) => instant.to_string(),

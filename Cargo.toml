@@ -66,7 +66,7 @@ fluent-syntax = "0.12"
 rust-i18n = "4.2"
 # Already in the tree through jj-lib; streams and readers from its async APIs.
 futures = { version = "0.3", default-features = false, features = ["std"] }
-# jj-cli 0.47's choice of the user's config and home directories, so triad reads jj's config where jj does.
+# jj-cli 0.48's choice of the user's config and home directories, so triad reads jj's config where jj does.
 etcetera = "0.11"
 # Canonical paths without Windows' verbatim `\\?\` prefix, which repository roots lack.
 dunce = "1.0.5"
@@ -76,14 +76,14 @@ gpui-kit = "=0.8.1"
 imara-diff = "0.2"
 # Already in the tree through jj-lib; the current time for jj revset date patterns, and the
 # local time of a line origin.
-jiff = "0.2"
+jiff = "1.1"
 # Exact pin, bumped with gix (DESIGN.md §A3). The git backend only: no watchman.
-jj-lib = { version = "=0.47.1", default-features = false, features = ["git"] }
+jj-lib = { version = "=0.48.0", default-features = false, features = ["git"] }
 # Exact pin with jj-lib. jj's line and word diff for jj-mode merges (DESIGN.md §B5.1).
-jj-core = "=0.47.1"
+jj-core = "=0.48.0"
 # Exact pin with jj-lib, patched below. vcs-jj's `testing` feature turns on its `skip-sync`
 # (DESIGN.md §A13.5).
-jj-local-util = "=0.47.1"
+jj-local-util = "=0.48.0"
 # Already in the tree through gpui-component; the diff window watches its files with it.
 notify = "8"
 # Already in the tree through jj-lib; runs its async APIs to completion.
@@ -144,12 +144,12 @@ toml = "1"
 tracing = "0.1"
 tracing-appender = "0.2"
 # No `ansi`: stderr goes to git and jj, which show it raw.
-# jj-cli 0.47's source of the host and user names jj's operations record.
+# jj-cli 0.48's source of the host and user names jj's operations record.
 whoami = "2.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "std"] }
 
 # gpui-base 0.8.1 with triad's editor patch (DESIGN.md §A6.1, vendor/gpui-base/PATCHES.md).
-# jj-local-util 0.47.1 with a test-only feature that skips the flush to disk
+# jj-local-util 0.48.0 with a test-only feature that skips the flush to disk
 # (DESIGN.md §A13.5, vendor/jj-local-util/PATCHES.md).
 [patch.crates-io]
 gpui-base = { path = "vendor/gpui-base" }

@@ -23,15 +23,16 @@ use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::Path;
 use std::path::PathBuf;
 use std::thread;
+use std::time::Duration;
 
 use tracing::instrument;
 
 use super::FileLockError;
-use super::backoff::BackoffIterator;
+use crate::backoff::BackoffIterator;
+use crate::file_util::is_transient_file_error;
 
 const FILE_SHARE_READ: u32 = 1;
 const FILE_SHARE_WRITE: u32 = 2;
-const ERROR_SHARING_VIOLATION: u32 = 32;
 
 pub struct FileLock {
     path: PathBuf,
@@ -107,7 +108,7 @@ impl Drop for FileLock {
 }
 
 fn try_create_file(path: &Path) -> io::Result<File> {
-    let mut backoff_iterator = BackoffIterator::new();
+    let mut backoff_iterator = BackoffIterator::with_max_elapsed(Duration::from_secs(10));
     let mut options = OpenOptions::new();
     options
         .create(true)
@@ -121,10 +122,7 @@ fn try_create_file(path: &Path) -> io::Result<File> {
         match options.open(path) {
             Ok(file) => return Ok(file),
             // The file may be open for deletion in Drop.
-            Err(err)
-                if err.kind() == io::ErrorKind::PermissionDenied
-                    || err.raw_os_error() == Some(ERROR_SHARING_VIOLATION as _) =>
-            {
+            Err(err) if is_transient_file_error(&err) => {
                 let Some(duration) = backoff_iterator.next() else {
                     return Err(err);
                 };

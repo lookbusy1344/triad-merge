@@ -28,11 +28,11 @@ Keys are macOS keys. On Linux and Windows, ⌘ is Ctrl and ⌥ is Alt.
 
 ## 0. Set up
 
-Needs `jj` 0.47.1, the release jj-lib is pinned to, on `PATH`. Run every command in this page in one shell; the variables carry from step to step.
+Needs `jj` 0.48.0, the release jj-lib is pinned to, on `PATH`. Run every command in this page in one shell; the variables carry from step to step.
 
 ```sh
 cd path/to/triad-merge          # the repository root
-jj --version                    # jj 0.47.1
+jj --version                    # jj 0.48.0
 cargo build --workspace
 
 export TRIAD_ROOT=$PWD

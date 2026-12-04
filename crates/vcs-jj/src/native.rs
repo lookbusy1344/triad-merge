@@ -24,7 +24,7 @@ use pollster::FutureExt as _;
 use vcs::{ChangeInfo, VcsError};
 
 use crate::{JjError, JjRepository, Revsets, backend, colocated_git, config, sync_git};
-use jj_lib::working_copy::WorkingCopyFreshness;
+use jj_lib::workspace::WorkingCopyFreshness;
 
 /// jj's default revset aliases, as jj's own config sets them, less `builtin_log()`, which
 /// only `jj log` reads. The user's `revset-aliases` replace any of them.
@@ -175,7 +175,7 @@ pub enum Freshness {
 }
 
 impl JjRepository {
-    /// Update a stale working copy, as `jj workspace update-stale` does (jj-cli 0.47
+    /// Update a stale working copy, as `jj workspace update-stale` does (jj-cli 0.48
     /// `recover_stale_working_copy`), when it holds no edit made since it went stale: in a
     /// colocated workspace move git's HEAD to the new working-copy commit's parents, then
     /// check that commit out at the head operation. The repository reads at that operation
@@ -563,6 +563,7 @@ impl JjRepository {
                 });
             }
             repo.rewrite_commit(&commit)
+                .block_on()
                 .set_tree(tree)
                 .write()
                 .block_on()
@@ -922,7 +923,7 @@ pub(crate) fn parse_back(
             path.as_internal_file_string().into(),
         ))
     };
-    let file_ids = value.to_file_merge().ok_or_else(not_a_file)?;
+    let file_ids = value.to_file_id_merge().ok_or_else(not_a_file)?;
     let executable = value.to_executable_merge().ok_or_else(not_a_file)?;
     let new_ids = update_from_content(&file_ids, store, path, content, marker_length)
         .block_on()
@@ -1134,6 +1135,7 @@ mod tests {
                 }
                 let wc = this.working_copy_commit()?;
                 tx.rewrite_commit(&wc)
+                    .block_on()
                     .set_description("rewritten")
                     .write()
                     .block_on()

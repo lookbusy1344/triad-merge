@@ -320,7 +320,7 @@ pub fn local_time(time: Timestamp) -> String {
     offset.zip(instant).map_or_else(
         || format!("{} s", time.seconds),
         |(offset, instant)| {
-            instant.to_zoned(offset.to_time_zone()).strftime(HOVER_TIME).to_string()
+            instant.to_zoned_datetime(offset.to_time_zone()).strftime(HOVER_TIME).to_string()
         },
     )
 }

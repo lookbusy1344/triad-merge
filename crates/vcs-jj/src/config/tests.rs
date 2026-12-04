@@ -204,6 +204,23 @@ fn a_scope_applies_only_on_its_host() {
     assert_eq!(home.max_size(&fixture), MEBIBYTE);
 }
 
+/// jj 0.48's `--when.commit-backends` matches the name in `.jj/repo/store/type`: `git` for a
+/// repository on jj's git backend.
+#[test]
+fn a_scope_applies_only_to_its_commit_backend() {
+    let fixture = Fixture::new();
+    let home = Home::new();
+    let scoped = |backend: &str, size: u64| {
+        format!(
+            "[[--scope]]\n--when.commit-backends = [\"{backend}\"]\n[--scope.snapshot]\nmax-new-file-size = {size}\n"
+        )
+    };
+    home.write(".config/jj/config.toml", &scoped("git", 15));
+    assert_eq!(home.max_size(&fixture), 15);
+    home.write(".config/jj/config.toml", &scoped("simple", 16));
+    assert_eq!(home.max_size(&fixture), MEBIBYTE);
+}
+
 #[test]
 fn auto_track_none_tracks_no_new_file() {
     let fixture = Fixture::new();

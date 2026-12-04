@@ -1,6 +1,6 @@
 # Vendored jj-local-util
 
-This directory holds `jj-local-util` 0.47.1 from crates.io, licensed under Apache-2.0 (`LICENSE`). Upstream: <https://github.com/jj-vcs/jj>, path `local-util`, commit `d16ee1fc88a72c54142241b079a34bbf3b033bc0`. Triad's root `Cargo.toml` points at it with `[patch.crates-io]` and excludes it from the workspace, so it keeps its own lints and formatting.
+This directory holds `jj-local-util` 0.48.0 from crates.io, licensed under Apache-2.0 (`LICENSE`). Upstream: <https://github.com/jj-vcs/jj>, path `local-util`, commit `7c41378fabc3603d72c4b77fc3ab77cc0aab1412`. Triad's root `Cargo.toml` points at it with `[patch.crates-io]` and excludes it from the workspace, so it keeps its own lints and formatting.
 
 ## Changes
 

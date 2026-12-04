@@ -4,7 +4,7 @@
 
 ## 1. Status
 
-As of 2026-12-03.
+As of 2026-12-04.
 
 The merge and diff tool is built. v0.4.0, the workspace version, is the latest release. The focus is reliability, release checks and packaging.
 
@@ -22,7 +22,7 @@ The merge and diff tool is built. v0.4.0, the workspace version, is the latest r
 
 The conformance suite covers git, jj and internal jj repositories, with six checks on jj's experimental simple store. Recorded measurements meet spec §9 on the macOS reference machine (`DESIGN.md` §A6.7); Linux and Windows reference-machine measurements remain.
 
-Toolchain: stable Rust 1.100, `rust-version` 1.100. Dependencies: jj-lib and jj-core 0.47.1, gix 0.90, gpui-kit 0.8.1. The vendored `gpui-base` editor patch and test-only `jj-local-util` flush patch are documented in their `PATCHES.md` files. Dependency issues live in `gpui-kit-issues.md` and `gix-issues.md`.
+Toolchain: stable Rust 1.100, `rust-version` 1.100. Dependencies: jj-lib and jj-core 0.48.0, gix 0.90, gpui-kit 0.8.1. The vendored `gpui-base` editor patch and test-only `jj-local-util` flush patch are documented in their `PATCHES.md` files. Dependency issues live in `gpui-kit-issues.md` and `gix-issues.md`.
 
 Build profiles and their sizes are in `DESIGN.md` §A13.8. CI tests Linux, macOS and Windows. Release checks include Linux and Windows ARM64. Weekly workflows run benchmarks and security audits. The recorded full suite takes 17 s on macOS (`DESIGN.md` §A13.5); the Windows jj-test slowdown needs a fresh measurement with the flush patch (§3.1). CI results and release history belong in GitHub and jj.
 
@@ -30,7 +30,8 @@ Build profiles and their sizes are in `DESIGN.md` §A13.8. CI tests Linux, macOS
 
 1. **Fix histogram diff's repeated-line slow path** (§3.1), keeping the oracle's hunk choices.
 2. **Bisect single-core deep refinement cost** (§3.1) before changing code.
-3. **Remeasure Windows jj tests** (§3.1) in the next CI run.
+3. **Follow jj 0.48's git HEAD export after a snapshot**: when importing git's refs changes nothing, jj 0.48 moves git's HEAD to the working-copy commit's parent before it exports the refs, since an operation run with `--ignore-working-copy` or `--at-op` exports neither. `vcs-jj`'s `import_export_git_refs` exports the refs alone.
+4. **Remeasure Windows jj tests** (§3.1) in the next CI run.
 
 Batch the manual checks in §3.2 when the machines and reviewers are available. New features in §3.3 need a concrete use case before entering this queue. VoiceOver and part J remain deferred at the owner's request.
 
@@ -79,6 +80,8 @@ Unordered. An item moves to §2 when a user need, a reproducing bug or a measure
 | Typed errors across app background-task boundaries | Work in the affected error paths | `dir_window`, `open_dialog`, `evolog_window`, `history_window`, `stack_window` |
 | gpui-kit upgrade, editor search styling, fork of the editor patch | A needed fix and upgrade measurements; moving the patch needs an owner decision | `gpui-kit-issues.md`; `vendor/gpui-base/PATCHES.md` |
 | Offer the editor patch's generic fixes upstream: tab stops, the search anchor, the double line-tree build, the idle cursor, the README test. The patch would then hold only triad's features: spacers, gutter marks, line labels, hidden lines, char marks | The owner; triad's rules forbid agent reports upstream | `vendor/gpui-base/PATCHES.md` |
+| Reach jj's snapshot, transaction end and stale recovery through `jj-frontend`'s `WorkspaceOperationRunner` in place of the copies of jj-cli in `vcs-jj` | jj 0.48 publishes the runner as `jj-frontend`; adopting it needs an owner decision and a check that its event handler fits triad's reporting | `jj-upgrade.md` §5; `DESIGN.md` part I |
+| `diff --since` with several revisions on each side, as `jj interdiff` 0.48 takes them | A workflow that compares a rewritten stack | spec §7.5.4; `DESIGN.md` §I6 |
 | git resolve-undo records | A gix writer that preserves and writes `REUC` | `gix-issues.md` |
 
 ## 4. Risks

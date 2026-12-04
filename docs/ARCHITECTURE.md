@@ -155,7 +155,7 @@ Both reach their VCS only through its library, never its executable. gix is exac
 
 - **Conflicts** are the working-copy commit's merged tree value: its adds are the sides and its removes the bases, in jj's order, so an n-sided conflict reaches the core whole.
 - **Saving:** `snapshot` and `record_save` take a working-copy snapshot as jj-cli does, first importing a moved git `HEAD` in a colocated workspace. `record_save` is an ordinary operation that `jj undo` reverts. `conflict_save` retains the working-copy commit's conflict, so a save with markers after a resolved save of the same merge puts it back; `refresh` reads the head operation after such a save.
-- `config` layers jj's config as jj-cli 0.47 does (defaults, system, user or `JJ_CONFIG`, repository and workspace secure config, `JJ_*` overrides) and resolves `--when` scopes. Snapshots honour the user's ignore and track rules; `merge_settings` reads `merge.same-change` and `merge.hunk-level` (`DESIGN.md` §A13.6, §B3).
+- `config` layers jj's config as jj-cli 0.48 does (defaults, system, user or `JJ_CONFIG`, repository and workspace secure config, `JJ_*` overrides) and resolves `--when` scopes. Snapshots honour the user's ignore and track rules; `merge_settings` reads `merge.same-change` and `merge.hunk-level` (`DESIGN.md` §A13.6, §B3).
 - `tool_config` writes the merge and diff tool entries through jj-lib's config layer.
 
 The jj-native API (`DESIGN.md` part I) sits on `JjRepository` outside the trait:
