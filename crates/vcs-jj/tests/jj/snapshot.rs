@@ -288,6 +288,25 @@ fn an_unmoved_git_head_imports_nothing() {
 }
 
 #[test]
+fn a_git_head_an_operation_left_behind_moves_to_the_working_copy_s_parent() {
+    // As jj 0.48: `jj --ignore-working-copy describe @-` leaves git's HEAD on the old
+    // parent, and the next command moves it to `@-` in an operation of its own.
+    let fixture = Fixture::colocated();
+    let base = fixture.commit_on(&[], "base", &[("a.txt", BASE)]);
+    fixture.check_out(&[&base]);
+    fixture.check_out_to_disk();
+    let described = fixture.describe_without_git_export(&base, "described");
+    assert_eq!(fixture.git_head(), Some(base.commit.clone()), "the describe leaves HEAD");
+    open(&fixture).snapshot().expect("the snapshot is taken");
+    assert_eq!(fixture.parent_ids(0), std::slice::from_ref(&described.commit));
+    assert_eq!(fixture.git_head(), Some(described.commit));
+    assert_eq!(
+        fixture.operations()[0],
+        Op { description: "export git refs".to_owned(), is_snapshot: false }
+    );
+}
+
+#[test]
 fn in_a_colocated_workspace_a_bookmark_the_snapshot_moves_is_exported_to_git() {
     // As jj exports after each command: git's branch follows the rewritten `@`.
     let fixture = conflict_on_disk(Fixture::colocated());

@@ -295,6 +295,27 @@ impl Fixture {
         self.write_commit(&repo, parents, message, entries)
     }
 
+    /// Set `commit`'s description and rebase its descendants, as
+    /// `jj --ignore-working-copy describe` does: git's HEAD and refs stay where they were.
+    /// Returns the new commit.
+    #[must_use]
+    pub fn describe_without_git_export(&self, commit: &Committed, message: &str) -> Committed {
+        let repo = self.repo();
+        let original = repo.store().get_commit(&commit.id).expect("the commit");
+        let mut tx = repo.start_transaction();
+        let described = tx
+            .repo_mut()
+            .rewrite_commit(&original)
+            .block_on()
+            .set_description(message)
+            .write()
+            .block_on()
+            .expect("the described commit");
+        tx.repo_mut().rebase_descendants().block_on().expect("the descendants rebase");
+        tx.commit("describe").block_on().expect("the operation");
+        Committed::of(&described)
+    }
+
     /// Rewrite `commit` to hold `files` as its whole tree, as `jj squash` into it does; its
     /// descendants rebase. Returns the new commit.
     #[expect(

@@ -30,8 +30,7 @@ Build profiles and their sizes are in `DESIGN.md` §A13.8. CI tests Linux, macOS
 
 1. **Fix histogram diff's repeated-line slow path** (§3.1), keeping the oracle's hunk choices.
 2. **Bisect single-core deep refinement cost** (§3.1) before changing code.
-3. **Follow jj 0.48's git HEAD export after a snapshot**: when importing git's refs changes nothing, jj 0.48 moves git's HEAD to the working-copy commit's parent before it exports the refs, since an operation run with `--ignore-working-copy` or `--at-op` exports neither. `vcs-jj`'s `import_export_git_refs` exports the refs alone.
-4. **Remeasure Windows jj tests** (§3.1) in the next CI run.
+3. **Remeasure Windows jj tests** (§3.1) in the next CI run.
 
 Batch the manual checks in §3.2 when the machines and reviewers are available. New features in §3.3 need a concrete use case before entering this queue. VoiceOver and part J remain deferred at the owner's request.
 

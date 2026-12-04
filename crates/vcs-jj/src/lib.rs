@@ -376,10 +376,11 @@ impl JjRepository {
         Ok(())
     }
 
-    /// As jj does after its snapshot in a colocated workspace (jj-cli 0.47
+    /// As jj does after its snapshot in a colocated workspace (jj-cli 0.48
     /// `import_export_git_refs`): import git's refs with the user's import settings. When
-    /// that changes nothing, export jj's refs, in an operation only when that changes
-    /// something. Otherwise rebase the mutable descendants of what git rewrote, give a
+    /// that changes nothing, move git's HEAD to the working-copy commit's parent and export
+    /// jj's refs, in an operation only when that changes something: an operation run with
+    /// `--ignore-working-copy` or `--at-op` exports neither. Otherwise rebase the mutable descendants of what git rewrote, give a
     /// working-copy commit that became immutable a new one on it, move git's HEAD and export
     /// jj's refs, commit, and check out a moved working-copy commit. The repository at the
     /// new operation; `repo` when nothing changed.
@@ -400,7 +401,20 @@ impl JjRepository {
             tracing::warn!(%name, "cannot import a ref from git");
         }
         if !tx.repo().has_changes() {
-            export_refs(tx.repo_mut())?;
+            let wc = tx
+                .repo()
+                .view()
+                .get_wc_commit_id(&self.workspace)
+                .map(|id| tx.repo().store().get_commit(id))
+                .transpose()
+                .map_err(backend("reading the working-copy commit"))?;
+            sync_git(
+                tx.repo_mut(),
+                workspace.workspace_name(),
+                workspace.workspace_root(),
+                wc.as_ref(),
+                wc.as_ref(),
+            )?;
             if !tx.repo().has_changes() {
                 return Ok(repo);
             }
