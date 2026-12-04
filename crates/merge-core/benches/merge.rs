@@ -11,7 +11,7 @@ use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use merge_core::diff::{Algorithm, DiffOptions};
+use merge_core::diff::DiffOptions;
 use merge_core::diff2::{DiffDocument, moves, regions};
 use merge_core::document::{Command, EditBatch, Labels, MergeDocument, MergeOptions, TextPatch};
 use merge_core::merge3::{HunkLevel, Inputs, LEFT, RIGHT, Semantics, Source, align};
@@ -121,11 +121,10 @@ fn benches(c: &mut Criterion) {
 }
 
 /// The two-way diff's load, regions and moves, on a generated pair and on blocks that all
-/// start with `}` (spec §4.6, §9). The braced pair diffs by Myers: histogram takes 2 s on it
-/// at 100k lines, since `}` repeats on every other unit (`DESIGN.md` §A4.7).
+/// start with `}` (spec §4.6, §9). `}` repeats on every other unit of the braced pair, which
+/// git's histogram anchors on one run at a time (`DESIGN.md` §B6).
 fn diff_benches(c: &mut Criterion) {
     let text = |s: &str| Text::decode(s.as_bytes()).expect("generated text decodes");
-    let myers = DiffOptions { algorithm: Algorithm::Myers, ..DiffOptions::default() };
     let mut group = c.benchmark_group("merge");
     group.sample_size(SAMPLES);
     for lines in SIZES {
@@ -133,7 +132,7 @@ fn diff_benches(c: &mut Criterion) {
         let (braced_left, braced_right) = generate_braced_changes(lines);
         let pairs = [
             ("diff-load", text(&triple.base), text(&triple.right), DiffOptions::default()),
-            ("diff-load-braced", text(&braced_left), text(&braced_right), myers.clone()),
+            ("diff-load-braced", text(&braced_left), text(&braced_right), DiffOptions::default()),
         ];
         for (name, left, right, opts) in &pairs {
             group.bench_with_input(BenchmarkId::new(*name, lines), &(left, right), |b, (l, r)| {

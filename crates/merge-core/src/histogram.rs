@@ -1,4 +1,5 @@
-//! git's histogram line diff with git's slider compaction, for the merge (spec §4.2).
+//! git's histogram line diff with git's slider compaction, for the merge (spec §4.2) and,
+//! with git's indent heuristic, the two-way diff (spec §4.6).
 //!
 //! The merge must place hunks as git `merge-file` does, or conflicts form in other places.
 //! imara-diff's histogram strips the common prefix and suffix first and picks anchors in
@@ -12,7 +13,8 @@
 //! anchors and drop that cost: the larger part of each split narrows the occurrence table in
 //! place, and a scan stops once no run left in it could replace the best (`RunBound`).
 
-use std::ops::Range;
+use std::cmp::Ordering;
+use std::ops::{Add, Range};
 
 use imara_diff::{Algorithm, Diff, Token};
 
@@ -22,9 +24,24 @@ use crate::diff::{Hunk, widen_one};
 /// When every line the two regions share is that common, the region falls back to Myers.
 const MAX_CHAIN_LENGTH: usize = 64;
 
-/// The hunks that turn `before` into `after`, as git's histogram diff places them without
-/// the indent heuristic.
-pub(crate) fn diff(before: &[Token], after: &[Token], num_tokens: u32) -> Vec<Hunk> {
+/// Where compaction leaves a group of changed lines that can slide and meets no change in
+/// the other file.
+#[derive(Clone, Copy)]
+pub(crate) enum Placement<'a> {
+    /// As low as it goes, as git `merge-file` places it.
+    Lowest,
+    /// Where git's indent heuristic scores it best, as git `diff` places it, from the
+    /// [`indent`] of each line of `before` and `after`.
+    Indent { before: &'a [Option<u8>], after: &'a [Option<u8>] },
+}
+
+/// The hunks that turn `before` into `after`, as git's histogram diff places them.
+pub(crate) fn diff(
+    before: &[Token],
+    after: &[Token],
+    num_tokens: u32,
+    placement: Placement<'_>,
+) -> Vec<Hunk> {
     let mut removed = vec![false; before.len()];
     let mut added = vec![false; after.len()];
     let bound = RunBound::new(before, after, num_tokens);
@@ -66,8 +83,12 @@ pub(crate) fn diff(before: &[Token], after: &[Token], num_tokens: u32) -> Vec<Hu
             }
         }
     }
-    compact((&mut removed, before), (&mut added, after), num_tokens);
-    compact((&mut added, after), (&mut removed, before), num_tokens);
+    let (before_indents, after_indents) = match placement {
+        Placement::Lowest => (None, None),
+        Placement::Indent { before, after } => (Some(before), Some(after)),
+    };
+    compact((&mut removed, before), (&mut added, after), before_indents, num_tokens);
+    compact((&mut added, after), (&mut removed, before), after_indents, num_tokens);
     hunks(&removed, &added)
 }
 
@@ -446,12 +467,13 @@ fn myers(before: Marked<'_>, after: Marked<'_>, num_tokens: u32) {
     }
 }
 
-/// git's `xdl_change_compact` without the indent heuristic, for a histogram diff. Each group of
-/// changed lines slides up and down as far as it goes, merging with groups it meets, and ends
-/// as low as possible, or at the lowest place where it lines up with a change in the other
-/// file. A group that moved, facing a changed group in the other file, is diffed again with
+/// git's `xdl_change_compact`, for a histogram diff. Each group of changed lines slides up and
+/// down as far as it goes, merging with groups it meets, and ends at the lowest place where it
+/// lines up with a change in the other file. A group that meets no change ends as low as
+/// possible, or, given the `indents` of this file's lines, where git's indent heuristic places
+/// it. A group that moved, facing a changed group in the other file, is diffed again with
 /// Myers, which can find lines the two now share (git 2.54 and later).
-fn compact(this: Marked<'_>, other: Marked<'_>, num_tokens: u32) {
+fn compact(this: Marked<'_>, other: Marked<'_>, indents: Option<&[Option<u8>]>, num_tokens: u32) {
     // The asserts below check git's invariant: both files have the same number of
     // unchanged lines, so the groups between them pair up one to one, and a group that
     // slides moves its partner in the other file with it.
@@ -479,13 +501,21 @@ fn compact(this: Marked<'_>, other: Marked<'_>, num_tokens: u32) {
                     break;
                 }
             }
-            if g.end != top_end && meets_other {
-                while go.is_empty() {
-                    assert!(
-                        g.slide_up(changed, lines),
-                        "a group that met a change can reach it again"
-                    );
-                    assert!(go.previous(other_changed), "{IN_STEP}");
+            if g.end != top_end {
+                if meets_other {
+                    while go.is_empty() {
+                        assert!(
+                            g.slide_up(changed, lines),
+                            "a group that met a change can reach it again"
+                        );
+                        assert!(go.previous(other_changed), "{IN_STEP}");
+                    }
+                } else if let Some(indents) = indents {
+                    let end = indent_end(indents, &g, top_end);
+                    while g.end > end {
+                        assert!(g.slide_up(changed, lines), "a group slides back up to its top");
+                        assert!(go.previous(other_changed), "{IN_STEP}");
+                    }
                 }
             }
             if !go.is_empty() && g.range() != original {
@@ -500,6 +530,173 @@ fn compact(this: Marked<'_>, other: Marked<'_>, num_tokens: u32) {
             break;
         }
         assert!(go.next(other_changed), "{IN_STEP}");
+    }
+}
+
+/// git's `get_indent`: the columns of whitespace before a line's first other character, tabs to
+/// the next multiple of [`TAB_WIDTH`] and capped at [`MAX_INDENT`]; `None` for a blank line.
+/// Whitespace is git's: space, tab, `\r` and `\n`; the last two take no column.
+pub(crate) fn indent(line: &str) -> Option<u8> {
+    let mut columns = 0;
+    for byte in line.bytes() {
+        match byte {
+            b' ' => columns += 1,
+            b'\t' => columns += TAB_WIDTH - columns % TAB_WIDTH,
+            b'\n' | b'\r' => {}
+            _ => return Some(columns),
+        }
+        if columns >= MAX_INDENT {
+            return Some(MAX_INDENT);
+        }
+    }
+    None
+}
+
+const TAB_WIDTH: u8 = 8;
+const MAX_INDENT: u8 = 200;
+
+/// The indent heuristic slides a group over at most this many lines.
+const MAX_SLIDING: usize = 100;
+/// Blank lines counted on each side of a split; past this many, the indent there counts as 0.
+const MAX_BLANKS: i32 = 20;
+/// The indent of a blank line, or of a line past either end of the file.
+const BLANK: i32 = -1;
+
+// git's weights for a split's score, tuned on a corpus of real diffs.
+const START_OF_FILE_PENALTY: i32 = 1;
+const END_OF_FILE_PENALTY: i32 = 21;
+const TOTAL_BLANK_WEIGHT: i32 = -30;
+const POST_BLANK_WEIGHT: i32 = 6;
+const RELATIVE_INDENT_PENALTY: i32 = -4;
+const RELATIVE_INDENT_WITH_BLANK_PENALTY: i32 = 10;
+const RELATIVE_OUTDENT_PENALTY: i32 = 24;
+const RELATIVE_OUTDENT_WITH_BLANK_PENALTY: i32 = 17;
+const RELATIVE_DEDENT_PENALTY: i32 = 23;
+const RELATIVE_DEDENT_WITH_BLANK_PENALTY: i32 = 17;
+const INDENT_WEIGHT: i32 = 60;
+
+/// git's indent heuristic: of the ends from `earliest_end` to the group's end, the one whose
+/// two edges score lowest; the lowest such end on a tie.
+fn indent_end(indents: &[Option<u8>], g: &Group, earliest_end: usize) -> usize {
+    let size = g.end - g.start;
+    let first = earliest_end.max(g.start.saturating_sub(1)).max(g.end.saturating_sub(MAX_SLIDING));
+    let mut best: Option<(usize, Score)> = None;
+    for end in first..=g.end {
+        let score = Split::at(indents, end).score() + Split::at(indents, end - size).score();
+        if best.is_none_or(|(_, best)| score.against(best) <= 0) {
+            best = Some((end, score));
+        }
+    }
+    best.map_or(g.end, |(end, _)| end)
+}
+
+/// What surrounds a split between lines: git's `split_measurement`.
+struct Split {
+    /// The split falls after the last line.
+    end_of_file: bool,
+    /// The indent of the line after the split.
+    indent: i32,
+    /// Blank lines just above the split, up to [`MAX_BLANKS`].
+    pre_blank: i32,
+    /// The indent of the nearest line above the split that is not blank.
+    pre_indent: i32,
+    /// Blank lines after the line after the split, up to [`MAX_BLANKS`].
+    post_blank: i32,
+    /// The indent of the nearest line that is not blank after the line after the split.
+    post_indent: i32,
+}
+
+impl Split {
+    /// The split before line `at`.
+    fn at(indents: &[Option<u8>], at: usize) -> Self {
+        let level = |line: usize| indents[line].map_or(BLANK, i32::from);
+        let nearest = |lines: &mut dyn Iterator<Item = usize>| {
+            let mut blank = 0;
+            for line in lines {
+                let indent = level(line);
+                if indent != BLANK {
+                    return (blank, indent);
+                }
+                blank += 1;
+                if blank == MAX_BLANKS {
+                    return (blank, 0);
+                }
+            }
+            (blank, BLANK)
+        };
+        let end_of_file = at >= indents.len();
+        let (pre_blank, pre_indent) = nearest(&mut (0..at).rev());
+        let (post_blank, post_indent) = nearest(&mut (at + 1..indents.len()));
+        Self {
+            end_of_file,
+            indent: if end_of_file { BLANK } else { level(at) },
+            pre_blank,
+            pre_indent,
+            post_blank,
+            post_indent,
+        }
+    }
+
+    /// git's `score_add_split`.
+    fn score(&self) -> Score {
+        let mut penalty = 0;
+        if self.pre_indent == BLANK && self.pre_blank == 0 {
+            penalty += START_OF_FILE_PENALTY;
+        }
+        if self.end_of_file {
+            penalty += END_OF_FILE_PENALTY;
+        }
+        let post_blank = if self.indent == BLANK { 1 + self.post_blank } else { 0 };
+        let total_blank = self.pre_blank + post_blank;
+        penalty += TOTAL_BLANK_WEIGHT * total_blank + POST_BLANK_WEIGHT * post_blank;
+        let indent = if self.indent == BLANK { self.post_indent } else { self.indent };
+        let blanks = total_blank != 0;
+        let weight = |with_blank, without| if blanks { with_blank } else { without };
+        if indent != BLANK && self.pre_indent != BLANK {
+            penalty += match indent.cmp(&self.pre_indent) {
+                Ordering::Equal => 0,
+                Ordering::Greater => {
+                    weight(RELATIVE_INDENT_WITH_BLANK_PENALTY, RELATIVE_INDENT_PENALTY)
+                }
+                // A line indented less than the one above, before one indented more, likely
+                // starts a block; otherwise it likely ends one.
+                Ordering::Less if self.post_indent != BLANK && self.post_indent > indent => {
+                    weight(RELATIVE_OUTDENT_WITH_BLANK_PENALTY, RELATIVE_OUTDENT_PENALTY)
+                }
+                Ordering::Less => {
+                    weight(RELATIVE_DEDENT_WITH_BLANK_PENALTY, RELATIVE_DEDENT_PENALTY)
+                }
+            };
+        }
+        Score { indent, penalty }
+    }
+}
+
+/// git's `split_score`: lower is better.
+#[derive(Clone, Copy)]
+struct Score {
+    /// The sum of the splits' indents, a blank one counting -1.
+    indent: i32,
+    penalty: i32,
+}
+
+impl Score {
+    /// git's `score_cmp`: below 0 when `self` is better than `other`.
+    fn against(self, other: Self) -> i32 {
+        let indent = match self.indent.cmp(&other.indent) {
+            Ordering::Less => -1,
+            Ordering::Equal => 0,
+            Ordering::Greater => 1,
+        };
+        INDENT_WEIGHT * indent + self.penalty - other.penalty
+    }
+}
+
+impl Add for Score {
+    type Output = Self;
+
+    fn add(self, other: Self) -> Self {
+        Self { indent: self.indent + other.indent, penalty: self.penalty + other.penalty }
     }
 }
 
@@ -536,7 +733,7 @@ mod tests {
         let mut input = InternedInput::default();
         input.update_before(before.split_inclusive('\n'));
         input.update_after(after.split_inclusive('\n'));
-        diff(&input.before, &input.after, input.interner.num_tokens())
+        diff(&input.before, &input.after, input.interner.num_tokens(), Placement::Lowest)
     }
 
     fn hunk(before: Range<usize>, after: Range<usize>) -> Hunk {
@@ -701,8 +898,8 @@ mod tests {
                 ),
             }
         }
-        compact((&mut removed, before), (&mut added, after), num_tokens);
-        compact((&mut added, after), (&mut removed, before), num_tokens);
+        compact((&mut removed, before), (&mut added, after), None, num_tokens);
+        compact((&mut added, after), (&mut removed, before), None, num_tokens);
         hunks(&removed, &added)
     }
 

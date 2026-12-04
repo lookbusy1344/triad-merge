@@ -77,7 +77,7 @@ The engine. It turns decoded texts into aligned regions, holds each region's res
 
 ### 2.2 Diff
 
-`diff::diff_lines` diffs two `Text`s into `Hunk`s under a `DiffOptions`: the algorithm, whitespace, line-ending, blank-line and case rules, and `ignore-pattern` regexes (`pattern`). The options change only the key a line is interned under, never its bytes. `histogram` is a port of git's histogram diff with git's slider compaction, so conflicts form where `git merge-file` puts them; imara-diff serves `Myers` and `MyersMinimal`. `jj` wraps `jj_core::diff::ContentDiff` and `trivial_merge` for jj's semantics (`DESIGN.md` §B2).
+`diff::diff_lines` diffs two `Text`s into `Hunk`s under a `DiffOptions`: the algorithm, whitespace, line-ending, blank-line and case rules, and `ignore-pattern` regexes (`pattern`). The options change only the key a line is interned under, never its bytes. `histogram` is a port of git's histogram diff with git's slider compaction, so conflicts form where `git merge-file` puts them; with git's indent heuristic it serves the two-way diff, whose hunks are then `git diff --histogram`'s. imara-diff serves `Myers` and `MyersMinimal`. `jj` wraps `jj_core::diff::ContentDiff` and `trivial_merge` for jj's semantics (`DESIGN.md` §B2).
 
 ### 2.3 Alignment
 

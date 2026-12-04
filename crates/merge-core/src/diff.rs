@@ -11,7 +11,7 @@ use std::ops::Range;
 use imara_diff::{Diff, InternedInput};
 use serde::{Deserialize, Serialize};
 
-use crate::histogram;
+use crate::histogram::{self, Placement};
 use crate::pattern::{self, Patterns};
 use crate::text::Text;
 
@@ -203,7 +203,8 @@ pub struct Hunk {
 }
 
 /// The changes that turn `before` into `after`, in order, as line ranges. Ambiguous hunks
-/// are placed by the indent heuristic, as in git `diff`.
+/// are placed by the indent heuristic, as in git `diff`. Histogram is git's own, so the
+/// hunks are `git diff --histogram`'s.
 #[must_use]
 pub fn diff_lines(before: &Text, after: &Text, opts: &DiffOptions) -> Vec<Hunk> {
     diff_lines_by(before, after, opts, Sliders::IndentHeuristic)
@@ -212,15 +213,7 @@ pub fn diff_lines(before: &Text, after: &Text, opts: &DiffOptions) -> Vec<Hunk> 
 /// As [`diff_lines`], placing hunks as git `merge-file` does: no indent heuristic, and
 /// git's own histogram algorithm.
 pub(crate) fn diff_lines_for_merge(before: &Text, after: &Text, opts: &DiffOptions) -> Vec<Hunk> {
-    match opts.algorithm {
-        Algorithm::Histogram => {
-            let input = interned(before, after, opts.comparison());
-            histogram::diff(&input.before, &input.after, input.interner.num_tokens())
-        }
-        Algorithm::Myers | Algorithm::MyersMinimal => {
-            diff_lines_by(before, after, opts, Sliders::Down)
-        }
-    }
+    diff_lines_by(before, after, opts, Sliders::Down)
 }
 
 /// The changes that turn lines `before_lines` of `before` into lines `after_lines` of
@@ -235,7 +228,7 @@ pub(crate) fn diff_line_ranges(
     let mut input = InternedInput::default();
     input.update_before(before_lines.map(|n| Key(line_key(before.line(n), mode))));
     input.update_after(after_lines.map(|n| Key(line_key(after.line(n), mode))));
-    histogram::diff(&input.before, &input.after, input.interner.num_tokens())
+    histogram::diff(&input.before, &input.after, input.interner.num_tokens(), Placement::Lowest)
 }
 
 /// Where a hunk goes when it could slide over a run of equal lines.
@@ -247,10 +240,32 @@ enum Sliders {
 
 fn diff_lines_by(before: &Text, after: &Text, opts: &DiffOptions, sliders: Sliders) -> Vec<Hunk> {
     let input = interned(before, after, opts.comparison());
-    let mut diff = Diff::compute(opts.algorithm.into(), &input);
+    let tokens = input.interner.num_tokens();
+    match (opts.algorithm, sliders) {
+        (Algorithm::Histogram, Sliders::Down) => {
+            histogram::diff(&input.before, &input.after, tokens, Placement::Lowest)
+        }
+        (Algorithm::Histogram, Sliders::IndentHeuristic) => {
+            // git measures indents on the lines as they are, whatever the comparison.
+            let indents = |text: &Text| text.lines().map(histogram::indent).collect::<Vec<_>>();
+            let placement = Placement::Indent { before: &indents(before), after: &indents(after) };
+            histogram::diff(&input.before, &input.after, tokens, placement)
+        }
+        (Algorithm::Myers, _) => imara(&input, imara_diff::Algorithm::Myers, sliders),
+        (Algorithm::MyersMinimal, _) => imara(&input, imara_diff::Algorithm::MyersMinimal, sliders),
+    }
+}
+
+/// imara-diff's port of git's Myers diff, with its slider compaction.
+fn imara(
+    input: &InternedInput<Key<'_>>,
+    algorithm: imara_diff::Algorithm,
+    sliders: Sliders,
+) -> Vec<Hunk> {
+    let mut diff = Diff::compute(algorithm, input);
     match sliders {
-        Sliders::IndentHeuristic => diff.postprocess_lines(&input),
-        Sliders::Down => diff.postprocess_no_heuristic(&input),
+        Sliders::IndentHeuristic => diff.postprocess_lines(input),
+        Sliders::Down => diff.postprocess_no_heuristic(input),
     }
     diff.hunks().map(|h| Hunk { before: widen(h.before), after: widen(h.after) }).collect()
 }
@@ -396,16 +411,6 @@ struct Key<'a>(Cow<'a, str>);
 impl AsRef<[u8]> for Key<'_> {
     fn as_ref(&self) -> &[u8] {
         self.0.as_bytes()
-    }
-}
-
-impl From<Algorithm> for imara_diff::Algorithm {
-    fn from(algorithm: Algorithm) -> Self {
-        match algorithm {
-            Algorithm::Histogram => imara_diff::Algorithm::Histogram,
-            Algorithm::Myers => imara_diff::Algorithm::Myers,
-            Algorithm::MyersMinimal => imara_diff::Algorithm::MyersMinimal,
-        }
     }
 }
 
@@ -564,6 +569,103 @@ mod tests {
             ),
             [hunk(0..0, 0..3)]
         );
+    }
+
+    // Expected hunks from `git diff --no-index --histogram --indent-heuristic -U0`, git 2.56.
+    // imara-diff's histogram with its heuristic places each of these elsewhere.
+
+    #[test]
+    fn two_way_histogram_places_insertions_as_git_diff_does() {
+        assert_eq!(
+            lines_with(
+                "fn a() {\n    if p {\n \n",
+                "fn a() {\n    }\nfn a() {\n    if p {\n}\n\t\tw();\n    }\n    if p {\n \n",
+                Algorithm::Histogram,
+                Whitespace::None
+            ),
+            [hunk(0..0, 0..2), hunk(2..2, 4..8)]
+        );
+    }
+
+    #[test]
+    fn two_way_histogram_places_deletions_as_git_diff_does() {
+        assert_eq!(
+            lines_with(
+                "    }\n\n    x();\n}\n\t\tw();\n\n\n}\n        z();\n    y();\n    y();\n\n}\n",
+                "\n\n}\n",
+                Algorithm::Histogram,
+                Whitespace::None
+            ),
+            [hunk(0..5, 0..0), hunk(7..12, 2..2)]
+        );
+    }
+
+    #[test]
+    fn the_indent_heuristic_reads_indents_from_the_lines_not_the_comparison() {
+        // Under `-w` the three closing braces compare equal; their indents still place the
+        // deletion. Without the heuristic git gives `@@ -3 +2,0 @@`.
+        assert_eq!(
+            lines_with(
+                "}\n}\n\t}\n    x();\n",
+                "}\n\t}\n    x();\n",
+                Algorithm::Histogram,
+                Whitespace::All
+            ),
+            [hunk(0..1, 0..0)]
+        );
+    }
+
+    fn histogram(before: &str, after: &str) -> Vec<Hunk> {
+        lines_with(before, after, Algorithm::Histogram, Whitespace::None)
+    }
+
+    #[test]
+    fn a_line_after_the_split_that_ends_the_file_counts_as_a_block_end() {
+        // The two places tie when the closing `}` before the end of the file scores as the
+        // end of a block; the lower one wins the tie. Scored as the start of a block, the
+        // upper place wins by one point.
+        assert_eq!(histogram("x\n  b\n}\n", "x\n  b\n    a\n  b\n}\n"), [hunk(2..2, 2..4)]);
+    }
+
+    #[test]
+    fn a_tab_indents_to_the_next_multiple_of_eight() {
+        assert_eq!(
+            histogram(
+                "\t\tx();\n\n \tx();\n        a\n",
+                "\t\tx();\n\n \tx();\n \tx();\n        a\n"
+            ),
+            [hunk(2..2, 2..3)]
+        );
+    }
+
+    #[test]
+    fn vertical_tab_and_form_feed_are_not_indentation() {
+        // git's `isspace` holds for space, tab, `\n` and `\r` only.
+        assert_eq!(
+            histogram(
+                "\n \ta\n  }\n\x0cb\nx();\n\x0b  b\n        }\n",
+                "\n \ta\n  }\n\x0cb\nx();\nx();\n\x0b  b\n        }\n"
+            ),
+            [hunk(5..5, 5..6)]
+        );
+    }
+
+    #[test]
+    fn blank_lines_count_up_to_twenty_around_a_split() {
+        assert_eq!(histogram(&"\n".repeat(19), &"\n".repeat(22)), [hunk(17..17, 17..20)]);
+    }
+
+    #[test]
+    fn the_indent_heuristic_moves_a_group_at_most_one_hundred_lines() {
+        // The 150 inserted lines would rather sit under the blank line, which a group 100
+        // lines down reaches and one 101 lines down does not.
+        let pair = |run: usize| {
+            let before = format!("x\n\n{}y\n", "a\n".repeat(run));
+            let after = format!("x\n\n{}y\n", "a\n".repeat(run + 150));
+            histogram(&before, &after)
+        };
+        assert_eq!(pair(100), [hunk(2..2, 2..152)]);
+        assert_eq!(pair(101), [hunk(103..103, 103..253)]);
     }
 
     #[test]

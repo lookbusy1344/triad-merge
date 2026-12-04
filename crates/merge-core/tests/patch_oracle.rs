@@ -105,15 +105,10 @@ fn git_ranges(hunks: &str) -> Vec<[Range<usize>; 2]> {
         .collect()
 }
 
-/// Pairs on which triad's two-way diff, imara-diff's histogram with the indent heuristic
-/// (spec §4.4), picks other hunks than git's histogram. A measured count, held so a change
-/// to either diff shows; the patch of such a pair cannot match git's.
-const DIFF_DIVERGENCES: usize = 58;
-
-/// Where triad's diff gives git's hunks, `unified` gives git's patch byte for byte at every
-/// context size, function names included.
+/// The two-way diff gives git's hunks on every pair, and `unified` gives git's patch byte for
+/// byte at every context size, function names included.
 #[test]
-fn unified_gives_gits_patch_wherever_the_diffs_agree() {
+fn unified_gives_gits_patch_for_every_pair() {
     let triples = triples();
     let opts = DiffOptions::default();
     let patches = patches();
@@ -122,7 +117,6 @@ fn unified_gives_gits_patch_wherever_the_diffs_agree() {
         .filter(|p| p.context == 0)
         .map(|p| ((p.id.as_str(), p.before.as_str()), git_ranges(&p.hunks)))
         .collect();
-    let mut divergent = HashSet::new();
     let mut failures = Vec::new();
     for case in &patches {
         let triple = &triples[&case.id];
@@ -136,7 +130,10 @@ fn unified_gives_gits_patch_wherever_the_diffs_agree() {
         assert_eq!(ours.is_empty(), case.exit != DIFFERENT, "{} exit", case.id);
         let pair = (case.id.as_str(), case.before.as_str());
         if ours != hunks_at_0[&pair] {
-            divergent.insert(pair);
+            failures.push(format!(
+                "{} {}→{} hunks:\n--- git\n{:?}\n--- triad\n{ours:?}",
+                case.id, case.before, case.after, hunks_at_0[&pair]
+            ));
             continue;
         }
         let patch = unified(&before, &after, &found, case.context, Scope::File, TITLES);
@@ -150,5 +147,4 @@ fn unified_gives_gits_patch_wherever_the_diffs_agree() {
         }
     }
     assert!(failures.is_empty(), "{} cases differ:\n{}", failures.len(), failures.join("\n"));
-    assert_eq!(divergent.len(), DIFF_DIVERGENCES, "pairs whose diffs differ from git's");
 }
