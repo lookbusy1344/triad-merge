@@ -24,11 +24,12 @@ The conformance suite covers git, jj and internal jj repositories, with six chec
 
 Toolchain: stable Rust 1.100, `rust-version` 1.100. Dependencies: jj-lib and jj-core 0.48.0, gix 0.90, gpui-kit 0.8.1. The vendored `gpui-base` editor patch and test-only `jj-local-util` flush patch are documented in their `PATCHES.md` files. Dependency issues live in `gpui-kit-issues.md` and `gix-issues.md`.
 
-Build profiles and their sizes are in `DESIGN.md` §A13.8. CI tests Linux, macOS and Windows. Release checks include Linux and Windows ARM64. Weekly workflows run benchmarks and security audits. The recorded full suite takes 17 s on macOS (`DESIGN.md` §A13.5); the Windows jj-test slowdown needs a fresh measurement with the flush patch (§3.1). CI results and release history belong in GitHub and jj.
+Build profiles and their sizes are in `DESIGN.md` §A13.8. CI tests Linux, macOS and Windows. Release checks include Linux and Windows ARM64. Weekly workflows run benchmarks and security audits. The recorded full suite takes 17 s on macOS and 91 s on CI's Windows runner (`DESIGN.md` §A13.5). CI results and release history belong in GitHub and jj.
 
 ## 2. Next steps
 
-1. **Remeasure Windows jj tests** (§3.1) in the next CI run.
+1. **Extend VCS boundary coverage** (§3.1), starting with the absorb oracle cases.
+2. **Refresh the jj annotate benchmark** (§3.1).
 
 Batch the manual checks in §3.2 when the machines and reviewers are available. New features in §3.3 need a concrete use case before entering this queue. VoiceOver and part J remain deferred at the owner's request.
 
@@ -38,7 +39,6 @@ Batch the manual checks in §3.2 when the machines and reviewers are available. 
 
 | Work | Evidence or completion check | Where |
 |---|---|---|
-| Remeasure Windows jj tests with the flush patch | Recorded `vcs-jj` test time is 292 s against Linux's 7 s. If still slow, check fixtures on D: through `TMP`/`TEMP`, then lock contention | `DESIGN.md` §A13.5; `triad.yml` |
 | Refresh the jj annotate benchmark | Building its 10k-commit history takes over 25 minutes; check git export per fixture commit. The recorded jj row dates from 2026-10-29 | `DESIGN.md` §C5.5 |
 | Extend VCS boundary coverage | Absorb oracle: renames, executable bits, symlinks, conflicts and immutable commits. Audit jj-cli defaults triad relies on. Check concurrent internal-jj commits that leave two operation heads | `DESIGN.md` §I5, §D5.5 |
 
