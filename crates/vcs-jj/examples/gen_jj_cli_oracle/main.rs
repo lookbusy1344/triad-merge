@@ -1,5 +1,5 @@
-//! Writes `fixtures/oracle/jj-cli-aliases.json`, `jj-cli-absorb.json`, `jj-cli-resolve.json`,
-//! `jj-cli-renames.json` and `jj-cli-interdiff.json` from jj's own CLI (`DESIGN.md` §I5). Dev-time only; `script/gen-jj-cli-oracle` runs
+//! Writes `fixtures/oracle/jj-cli-aliases.json`, `jj-cli-absorb.json`, `jj-cli-absorb-edges.json`,
+//! `jj-cli-resolve.json`, `jj-cli-renames.json` and `jj-cli-interdiff.json` from jj's own CLI (`DESIGN.md` §I5). Dev-time only; `script/gen-jj-cli-oracle` runs
 //! it. The `jj` on `PATH` must be the release whose jj-lib `Cargo.lock` pins.
 //!
 //! The aliases are jj's defaults for `revset-aliases`. Each absorb case is a seeded random
@@ -7,7 +7,7 @@
 //! each commit's tree after `jj absorb`, and the commits it left conflicted. Three kinds of
 //! case come from three seeded streams: linear stacks with jj's default `--into`, histories
 //! that merge two branches, in a commit or in the working copy, and linear stacks with a
-//! narrower `--into`. The resolve cases are in `resolve.rs`, the rename cases in `renames.rs`,
+//! narrower `--into`. The hand-written absorb cases are in `absorb_edges.rs`, the resolve cases in `resolve.rs`, the rename cases in `renames.rs`,
 //! the interdiff cases in `interdiff.rs`.
 #![expect(
     clippy::expect_used,
@@ -25,6 +25,7 @@ use rand_chacha::ChaCha20Rng;
 use serde::Serialize;
 use vcs_jj::testing::locked_jj_lib_version;
 
+mod absorb_edges;
 mod interdiff;
 mod renames;
 mod resolve;
@@ -506,6 +507,9 @@ fn main() {
         lines.join(",\n")
     );
     fs::write(oracle.join("jj-cli-absorb.json"), body).expect("the absorb corpus is written");
+    let edges = absorb_edges::corpus(scratch.path(), &config, &version);
+    fs::write(oracle.join("jj-cli-absorb-edges.json"), edges)
+        .expect("the absorb edge corpus is written");
     let resolved = resolve::corpus(scratch.path(), &config, &version);
     fs::write(oracle.join("jj-cli-resolve.json"), resolved).expect("the resolve corpus is written");
     let renamed = renames::corpus(scratch.path(), &config, &version);

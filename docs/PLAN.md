@@ -28,7 +28,7 @@ Build profiles and their sizes are in `DESIGN.md` §A13.8. CI tests Linux, macOS
 
 ## 2. Next steps
 
-1. **Extend VCS boundary coverage** (§3.1), starting with the absorb oracle cases.
+1. **Extend VCS boundary coverage** (§3.1): the jj-cli defaults triad relies on, then concurrent internal-jj commits.
 2. **Refresh the jj annotate benchmark** (§3.1).
 
 Batch the manual checks in §3.2 when the machines and reviewers are available. New features in §3.3 need a concrete use case before entering this queue. VoiceOver and part J remain deferred at the owner's request.
@@ -40,7 +40,7 @@ Batch the manual checks in §3.2 when the machines and reviewers are available. 
 | Work | Evidence or completion check | Where |
 |---|---|---|
 | Refresh the jj annotate benchmark | Building its 10k-commit history takes over 25 minutes; check git export per fixture commit. The recorded jj row dates from 2026-10-29 | `DESIGN.md` §C5.5 |
-| Extend VCS boundary coverage | Absorb oracle: renames, executable bits, symlinks, conflicts and immutable commits. Audit jj-cli defaults triad relies on. Check concurrent internal-jj commits that leave two operation heads | `DESIGN.md` §I5, §D5.5 |
+| Extend VCS boundary coverage | Audit jj-cli defaults triad relies on. Check concurrent internal-jj commits that leave two operation heads | `DESIGN.md` §I5, §D5.5 |
 
 ### 3.2 Release checks and packaging
 

@@ -7,6 +7,8 @@
 
 #[path = "jj/absorb.rs"]
 mod absorb;
+#[path = "jj/absorb_edges.rs"]
+mod absorb_edges;
 #[path = "jj/evolog.rs"]
 mod evolog;
 #[path = "jj/history.rs"]

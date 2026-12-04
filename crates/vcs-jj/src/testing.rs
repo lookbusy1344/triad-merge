@@ -98,6 +98,17 @@ pub enum Held {
     Other,
 }
 
+/// What a commit's tree holds at a path, as [`Fixture::tree_entries`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stored {
+    File(String),
+    Executable(String),
+    /// A symlink, with its target.
+    Symlink(String),
+    /// A file conflict, materialised in jj's `snapshot` marker style.
+    Conflict(String),
+}
+
 /// One operation: its description and whether jj marks it as a snapshot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Op {
@@ -408,25 +419,30 @@ fn tree_of(repo: &ReadonlyRepo, entries: &[(&str, Entry)]) -> jj_lib::merged_tre
     let mut builder = MergedTreeBuilder::new(store.empty_merged_tree());
     for &(path, entry) in entries {
         let path = RepoPathBuf::from_internal_string(path).expect("a repository path");
-        let file = |mut bytes: &[u8], executable| TreeValue::File {
-            id: store.write_file(&path, &mut bytes).block_on().expect("a file"),
-            executable,
-            copy_id: CopyId::placeholder(),
-        };
-        let value = match entry {
-            Entry::File(bytes) => file(bytes, false),
-            Entry::Executable(bytes) => file(bytes, true),
-            Entry::Symlink(target) => TreeValue::Symlink(
-                store.write_symlink(&path, target).block_on().expect("a symlink"),
-            ),
-            Entry::Submodule | Entry::SubmoduleMoved => {
-                let hex = entry.submodule_commit().expect("a submodule");
-                TreeValue::GitSubmodule(CommitId::try_from_hex(hex).expect("a commit ID in hex"))
-            }
-        };
+        let value = tree_value(store, &path, entry);
         builder.set_or_remove(path, Some(value));
     }
     builder.write_tree().block_on().expect("a tree")
+}
+
+/// `entry` written to `store` at `path`.
+fn tree_value(store: &Arc<jj_lib::store::Store>, path: &RepoPathBuf, entry: Entry) -> TreeValue {
+    let file = |mut bytes: &[u8], executable| TreeValue::File {
+        id: store.write_file(path, &mut bytes).block_on().expect("a file"),
+        executable,
+        copy_id: CopyId::placeholder(),
+    };
+    match entry {
+        Entry::File(bytes) => file(bytes, false),
+        Entry::Executable(bytes) => file(bytes, true),
+        Entry::Symlink(target) => {
+            TreeValue::Symlink(store.write_symlink(path, target).block_on().expect("a symlink"))
+        }
+        Entry::Submodule | Entry::SubmoduleMoved => {
+            let hex = entry.submodule_commit().expect("a submodule");
+            TreeValue::GitSubmodule(CommitId::try_from_hex(hex).expect("a commit ID in hex"))
+        }
+    }
 }
 
 impl Fixture {
@@ -443,7 +459,25 @@ impl Fixture {
         message: &str,
         files: &[(&str, &[u8])],
     ) -> Committed {
-        self.merged_commit(parents, message, files, None)
+        let changes: Vec<(&str, Option<Entry>)> =
+            files.iter().map(|&(path, bytes)| (path, Some(Entry::File(bytes)))).collect();
+        self.merged_commit(parents, message, &changes, None)
+    }
+
+    /// Commit on `parents` the merge of their trees, or on the root commit without any, with
+    /// each of `changes` written over it: an entry, or none to remove the path, as `jj new`
+    /// followed by edits does. The working copy stays where it is.
+    #[expect(
+        clippy::must_use_candidate,
+        reason = "called for its effect on the repository; tests often ignore the result"
+    )]
+    pub fn commit_over(
+        &self,
+        parents: &[&Committed],
+        message: &str,
+        changes: &[(&str, Option<Entry>)],
+    ) -> Committed {
+        self.merged_commit(parents, message, changes, None)
     }
 
     /// A second visible commit of `commit`'s change, on `parents` with their merged trees,
@@ -468,32 +502,30 @@ impl Fixture {
         &self,
         parents: &[&Committed],
         message: &str,
-        files: &[(&str, &[u8])],
+        changes: &[(&str, Option<Entry>)],
         change_id: Option<jj_lib::backend::ChangeId>,
     ) -> Committed {
         let repo = self.repo();
         let store = repo.store();
-        let parent_commits: Vec<Commit> = parents
-            .iter()
-            .map(|parent| store.get_commit(&parent.id).expect("the parent"))
-            .collect();
+        let parent_commits: Vec<Commit> = if parents.is_empty() {
+            vec![store.root_commit().block_on()]
+        } else {
+            parents.iter().map(|parent| store.get_commit(&parent.id).expect("the parent")).collect()
+        };
         let merged = jj_lib::rewrite::merge_commit_trees(repo.as_ref(), &parent_commits)
             .block_on()
             .expect("the parents' trees merge");
         let mut builder = MergedTreeBuilder::new(merged);
-        for &(path, mut bytes) in files {
+        for &(path, entry) in changes {
             let path = RepoPathBuf::from_internal_string(path).expect("a repository path");
-            let id = store.write_file(&path, &mut bytes).block_on().expect("a file");
-            builder.set_or_remove(
-                path,
-                Some(TreeValue::File { id, executable: false, copy_id: CopyId::placeholder() }),
-            );
+            let value = entry.map(|entry| tree_value(store, &path, entry));
+            builder.set_or_remove(path, value);
         }
         let tree = builder.write_tree().block_on().expect("a tree");
         let mut tx = repo.start_transaction();
         let builder = tx
             .repo_mut()
-            .new_commit(parents.iter().map(|parent| parent.id.clone()).collect(), tree)
+            .new_commit(parent_commits.iter().map(|parent| parent.id().clone()).collect(), tree)
             .set_description(message);
         let builder = match change_id {
             Some(change_id) => builder.set_change_id(change_id),
@@ -651,6 +683,19 @@ impl Fixture {
     /// materialised in jj's `snapshot` marker style.
     #[must_use]
     pub fn tree_text(&self, commit: &Committed) -> std::collections::BTreeMap<String, String> {
+        self.tree_entries(commit)
+            .into_iter()
+            .map(|(path, entry)| match entry {
+                Stored::File(text) | Stored::Conflict(text) => (path, text),
+                other => panic!("a file at {path:?}, got {other:?}"),
+            })
+            .collect()
+    }
+
+    /// Each path of `commit`'s tree and what it holds: a file's text, a symlink's target, or a
+    /// conflict materialised in jj's `snapshot` marker style.
+    #[must_use]
+    pub fn tree_entries(&self, commit: &Committed) -> std::collections::BTreeMap<String, Stored> {
         let repo = self.repo();
         let store = repo.store();
         let tree = store.get_commit(&commit.id).expect("the commit").tree();
@@ -659,19 +704,27 @@ impl Fixture {
             marker_len: None,
             merge: store.merge_options().clone(),
         };
+        let text = |bytes: Vec<u8>| String::from_utf8(bytes).expect("UTF-8 text");
         let entries: Vec<_> = tree.entries().collect().block_on();
         entries
             .into_iter()
             .map(|(path, value)| {
                 let value = value.expect("the tree reads");
-                let bytes = match value.as_resolved() {
-                    Some(Some(TreeValue::File { id, .. })) => {
+                let stored = match value.as_resolved() {
+                    Some(Some(TreeValue::File { id, executable, .. })) => {
                         let mut reader = store.read_file(&path, id).block_on().expect("a file");
                         let mut bytes = Vec::new();
                         reader.read_to_end(&mut bytes).block_on().expect("the file reads");
-                        bytes
+                        if *executable {
+                            Stored::Executable(text(bytes))
+                        } else {
+                            Stored::File(text(bytes))
+                        }
                     }
-                    Some(other) => panic!("a file at {path:?}, got {other:?}"),
+                    Some(Some(TreeValue::Symlink(id))) => Stored::Symlink(
+                        store.read_symlink(&path, id).block_on().expect("the symlink reads"),
+                    ),
+                    Some(other) => panic!("a file or symlink at {path:?}, got {other:?}"),
                     None => {
                         let file = conflicts::try_materialize_file_conflict_value(
                             store,
@@ -682,23 +735,21 @@ impl Fixture {
                         .block_on()
                         .expect("the conflict reads")
                         .expect("a file conflict");
-                        conflicts::materialize_merge_result_to_bytes(
-                            &file.contents,
-                            &file.labels,
-                            &options,
-                        )
-                        .to_vec()
+                        Stored::Conflict(text(
+                            conflicts::materialize_merge_result_to_bytes(
+                                &file.contents,
+                                &file.labels,
+                                &options,
+                            )
+                            .to_vec(),
+                        ))
                     }
                 };
-                (
-                    path.as_internal_file_string().to_owned(),
-                    String::from_utf8(bytes).expect("UTF-8 text"),
-                )
+                (path.as_internal_file_string().to_owned(), stored)
             })
             .collect()
     }
 
-    /// The commit git's `HEAD` names, in a colocated workspace; none in an internal one.
     #[must_use]
     pub fn git_head(&self) -> Option<String> {
         (self.store == Store::Colocated).then(|| {
