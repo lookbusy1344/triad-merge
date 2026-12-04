@@ -886,14 +886,16 @@ After release 1. The proptest suites of §8.2 cover the merge engine and the edi
 
 Measured with a release build. The reference machines are an M4 Pro MacBook Pro, an x64 Linux machine with 8 cores and a Windows ARM64 laptop (Snapdragon X). Every target must meet the targets on its reference machine.
 
-| Operation | 100k lines per file | 1M lines per file |
-|---|---|---|
-| Load and merge | < 100 ms | < 1 s |
-| Command to window shown with content | < 300 ms | < 1.5 s |
-| Scrolling | display refresh rate, no dropped frames | same |
-| Take left/right on one region | < 16 ms | < 16 ms |
-| Keystroke in result pane | < 8 ms | < 8 ms |
-| Memory | < 300 MB | < 2 GB |
+Line counts are per file. Scrolling holds the display's refresh rate with no dropped frames. The measured columns come from `script/measure-app 120` (DESIGN.md §A6.7) on 2026-11-24, on an M4 Pro at 120 Hz, plain text.
+
+| Operation | Target, 100k lines | Measured | Target, 1M lines | Measured |
+|---|--:|--:|--:|--:|
+| Load and merge | < 100 ms | 48–52 ms | < 1 s | 537–547 ms |
+| Command to window shown with content | < 300 ms | 196–257 ms | < 1.5 s | 743–763 ms |
+| Scrolling, frame interval p95 | one refresh | 8.4 ms | one refresh | 8.4 ms |
+| Take left/right on one region, max | < 16 ms | 1.0 ms | < 16 ms | 6.7 ms |
+| Keystroke in result pane, max | < 8 ms | 1.1 ms | < 8 ms | 5.5 ms |
+| Peak resident memory | < 300 MB | 211 MB | < 2 GB | 873 MB |
 
 Panes render only visible rows. Character-level diffs and the rows' layout run on demand.
 
@@ -901,18 +903,7 @@ A word-level merge (`hunk-level = word`, §4.3) of a conflict that spans much of
 
 `resolve`'s repository steps have no target. jj's snapshot scans the working copy and costs what jj's own does: on an M4 Pro with 100k files, `jj util snapshot` takes 108 ms unchanged and 176 ms after one edit; `resolve` takes 110 ms to load a conflict and 132 ms to record a save. git stages a save in 34 ms with 100k index entries (`cargo bench -p merge-cli --bench resolve`).
 
-Measured (DESIGN.md §A6.7) on 2026-11-08 on an M4 Pro, 120 Hz, with `TRIAD_MEASURE`, `/usr/bin/time -l` and the benchmarks:
-
-| Operation | 100k lines | 1M lines |
-|---|---|---|
-| Load and merge | 46–50 ms | 521–548 ms |
-| Command to first frame | 210–223 ms | 727–754 ms |
-| Scrolling, frame interval p95 | 8.4 ms | 8.4 ms |
-| Pick, mean / max | 0.4 / 0.6 ms | 4.4 / 6.3 ms |
-| Keystroke, mean / max | 0.3 / 0.5 ms | 1.9 / 5.2 ms |
-| Peak resident memory | 221 MB | 869 MB |
-
-These figures are for plain text. With Rust highlighting (`syntax-highlighting = true`, §6.4), 100k lines peak at 223–228 MB with a first frame of 225–273 ms; the other figures hold. The top panes, and the result and diff editors past `syntax-whole-file-max-lines`, parse the chunks on screen as they show: the rows on screen take their colours under 200 ms after the first frame, and 1M lines peak at 911–934 MB with every pane coloured ([DESIGN.md](DESIGN.md) §F4, §F4.1, §F6.3).
+The measured figures are for plain text. With Rust highlighting (`syntax-highlighting = true`, §6.4), 100k lines peak at 223–228 MB with a first frame of 225–273 ms; the other figures hold. The top panes, and the result and diff editors past `syntax-whole-file-max-lines`, parse the chunks on screen as they show: the rows on screen take their colours under 200 ms after the first frame, and 1M lines peak at 911–934 MB with every pane coloured ([DESIGN.md](DESIGN.md) §F4, §F4.1, §F6.3).
 
 An idle window draws nothing. The caret blinks for 10 s after the last key, click or focus, then stays shown; a window that is not frontmost shows no caret. While a window draws, the macOS Metal driver holds about 115 MB, which it reclaims once drawing stops. The diff of `fixtures/demo/code_a.py` and `code_b.py` in a 1400 × 887 pt window takes 212 MB while the caret blinks and 98 MB at rest ([DESIGN.md](DESIGN.md) §A6.7).
 

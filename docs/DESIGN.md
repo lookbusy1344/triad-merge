@@ -233,23 +233,32 @@ A change to the alignment options re-aligns the open merge while every region ke
 
 `script/measure-app 120`, 2026-11-24:
 
-| Lines | Load and merge | First frame | Scroll p95, rows / result | Keystroke work, mean / max | Pick work, mean / max | Peak RSS |
-|---|---|---|---|---|---|---|
-| 100k | 48–52 ms | 196–257 ms | 8.4 / 8.4 ms | 0.3 / 1.1 ms | 0.5 / 1.0 ms | 211 MB |
-| 1M | 537–547 ms | 743–763 ms | 8.4 / 8.4 ms | 2.3 / 5.5 ms | 4.9 / 6.7 ms | 873 MB |
+| Measure | 100k lines | 1M lines |
+|---|--:|--:|
+| Load and merge | 48–52 ms | 537–547 ms |
+| First frame | 196–257 ms | 743–763 ms |
+| Scroll the top panes, frame p95 | 8.4 ms | 8.4 ms |
+| Scroll the result, frame p95 | 8.4 ms | 8.4 ms |
+| Keystroke work, mean | 0.3 ms | 2.3 ms |
+| Keystroke work, max | 1.1 ms | 5.5 ms |
+| Pick work, mean | 0.5 ms | 4.9 ms |
+| Pick work, max | 1.0 ms | 6.7 ms |
+| Peak RSS | 211 MB | 873 MB |
 
 `script/check-bench`, 2026-11-24:
 
-| Benchmark | 100k | 1M |
-|---|---|---|
+| Benchmark | 100k lines | 1M lines |
+|---|--:|--:|
 | `load` | 26 ms | 456 ms |
 | `load-jj` | 45 ms | 535 ms |
-| `load-word-small` | 56 ms | 668 ms |
-| `load-word-large` | 1.59 s | 16.0 s |
+| `load-word-small`, a one-line conflict every 20 lines | 56 ms | 668 ms |
+| `load-word-large`, one conflict over the whole file | 1.59 s | 16.0 s |
 | `load-word-small-rust-bounded` | 50 ms | 542 ms |
 | `load-deep-rust-bounded` | 48 ms | 503 ms |
-| `toggle`, `keystroke` | 0.8 / 0.8 µs | 0.9 / 0.9 µs |
-| Session heap, git / jj | 32 / 56 MB | 363 / 607 MB |
+| `toggle` | 0.8 µs | 0.9 µs |
+| `keystroke` | 0.8 µs | 0.9 µs |
+| Session heap, git | 32 MB | 363 MB |
+| Session heap, jj | 56 MB | 607 MB |
 
 `cargo bench -p merge-cli --bench memory` measures the session's peak heap through a counting allocator (`cap`); `script/check-bench` holds it below spec §9's memory row in git and jj mode. Saving is the peak: `MergeDocument::output` copies the rope into a `String`.
 
@@ -540,15 +549,15 @@ A region's text, less surrounding whitespace, is its core; a cut is a byte offse
 
 ### B6 Benchmarks
 
+`load-jj`, the word-level loads and the session heap are in §A6.7.
+
 | Measure | 100k lines | 1M lines |
-|---|---|---|
-| `load-jj` | 42 ms | 505 ms |
+|---|--:|--:|
 | `align-jj` | 34 ms | 426 ms |
-| Session peak heap, jj / git | 56 / 32 MB | 607 / 363 MB |
-| `load-word-small` (a one-line conflict every 20 lines) | 57 ms | 657 ms |
-| `load-word-large` (one conflict over the whole file) | 1.61 s | 16.1 s |
-| `load-word-small-rust`, off / bounded | 45 / 50 ms | 498 / 541 ms |
-| `load-deep-rust`, off / bounded | 43 / 49 ms | 458 / 510 ms |
+| `load-word-small-rust`, boundaries off | 45 ms | 498 ms |
+| `load-word-small-rust`, bounded | 50 ms | 541 ms |
+| `load-deep-rust`, boundaries off | 43 ms | 458 ms |
+| `load-deep-rust`, bounded | 49 ms | 510 ms |
 
 - `load-word-large` is one call to jj-core's `ContentDiff::by_word`, about 16 µs per line, as jj's own word merge makes. Spec §9 exempts it (§B7, decision 5); `script/check-bench` holds it below 2 s at 100k and 20 s at 1M.
 - `cargo bench -p merge-syntax --bench boundaries` writes valid Rust: four-line functions with a conflict in every fifth. The deep case parses each conflict's window in both sides, about 9 µs a conflict on one core.
@@ -682,11 +691,12 @@ The repository is the working directory's, else PATH's. Inputs are the terms, si
 `cargo bench -p merge-cli --bench resolve`, 2026-12-02:
 
 | | 10k files | 100k files |
-|---|---|---|
+|---|--:|--:|
 | jj: load a conflict | 14 ms | 110 ms |
 | jj: list conflicts | 12 ms | 98 ms |
 | jj: record a save | 19 ms | 132 ms |
-| git: load / stage | 1.7 / 3.9 ms | 12 / 34 ms |
+| git: load a conflict | 1.7 ms | 12 ms |
+| git: stage a save | 3.9 ms | 34 ms |
 
 `jj util snapshot` on the same shape takes 108 ms unchanged and 176 ms after one edit: the cost is jj's scan, which `jj resolve` pays too. Saves, lists and loads run off the UI thread. `resolve::load` takes `Snapshot::Taken` to read at a snapshot the caller just took, so the queue makes two scans per file.
 
@@ -864,11 +874,12 @@ A full parse costs about 90 bytes per byte of text: one 3.2 MB file of real Rust
 
 `script/measure-app 120 rs`, 2026-11-04. The `rs` run names the output `out.rs`, so all four texts parse as Rust; the generated lines parse with error nodes.
 
-| | 100k lines | 1M lines |
-|---|---|---|
+| Measure | 100k lines | 1M lines |
+|---|--:|--:|
 | First frame | 217–257 ms | 762–780 ms |
 | Scrolling the result, frame p95 | 8.4 ms | 8.5 ms |
-| Keystroke / pick, max | 0.6 / 0.5 ms | 5.3 / 5.2 ms |
+| Keystroke, max | 0.6 ms | 5.3 ms |
+| Pick, max | 0.5 ms | 5.2 ms |
 | Peak resident memory | 208–263 MB | 911–934 MB |
 
 The editors parse inline Markdown as one text from the first range with markup to the last, so a block line between two, such as a link reference definition, takes inline colours from text a chunk of the top panes may not hold. There the two can differ; whole, they match.

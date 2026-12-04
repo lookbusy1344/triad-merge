@@ -78,14 +78,14 @@ The stack window lists each conflicted commit and its conflicted files; an inher
 
 Release build on a Mac M4 Pro, 120 Hz display, plain text. [Spec](docs/SPEC.md) §9 holds the targets; `script/measure-app` and the benchmarks check them.
 
-| Operation | 100k lines | 1M lines | Target, 100k / 1M |
-|---|---|---|---|
-| Load and merge | 48–52 ms | 537–547 ms | 100 ms / 1 s |
-| Command to first frame | 196–257 ms | 743–763 ms | 300 ms / 1.5 s |
-| Scrolling, frame interval p95 | 8.4 ms | 8.4 ms | refresh rate |
-| Pick a side, max | 1.0 ms | 6.7 ms | 16 ms |
-| Keystroke, max | 1.1 ms | 5.5 ms | 8 ms |
-| Peak resident memory | 211 MB | 873 MB | 300 MB / 2 GB |
+| Operation | 100k lines | Target | 1M lines | Target |
+|---|--:|--:|--:|--:|
+| Load and merge | 48–52 ms | 100 ms | 537–547 ms | 1 s |
+| Command to first frame | 196–257 ms | 300 ms | 743–763 ms | 1.5 s |
+| Scrolling, frame interval p95 | 8.4 ms | one refresh | 8.4 ms | one refresh |
+| Pick a side, max | 1.0 ms | 16 ms | 6.7 ms | 16 ms |
+| Keystroke, max | 1.1 ms | 8 ms | 5.5 ms | 8 ms |
+| Peak resident memory | 211 MB | 300 MB | 873 MB | 2 GB |
 
 An idle window draws nothing.
 
@@ -93,12 +93,12 @@ An idle window draws nothing.
 
 The same merges in VS Code 1.147's merge editor, with extensions off, on the same machine. Open time runs from launch until the app goes idle. Memory covers all of each app's processes.
 
-| | 100k lines, 261 conflicts | 1M lines, 2537 conflicts |
-|---|---|---|
-| triad, open | 0.4 s | 1.3 s |
-| VS Code, open | 4.2–8.1 s | 13–17 s |
-| triad, memory | 303–315 MB | 889–891 MB |
-| VS Code, memory | 1.2 GB | 2.2–2.3 GB |
+| | triad | VS Code |
+|---|--:|--:|
+| Open 100k lines, 261 conflicts | 0.4 s | 4.2–8.1 s |
+| Open 1M lines, 2537 conflicts | 1.3 s | 13–17 s |
+| Memory, 100k lines | 303–315 MB | 1.2 GB |
+| Memory, 1M lines | 889–891 MB | 2.2–2.3 GB |
 
 At 1M lines VS Code turns off syntax highlighting to cope; triad keeps it on.
 
