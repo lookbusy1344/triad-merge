@@ -12,9 +12,8 @@ use gpui_kit::{
     TestSupportExt as _, Window, div, px,
 };
 use merge_core::merge3::Source;
-use merge_view::rows::RowIx;
 use merge_view::runs::Matched;
-use merge_view::search::{self, Case, Hit, Stop};
+use merge_view::search::{self, Case, Matches, Stop};
 
 use crate::strings;
 
@@ -46,26 +45,18 @@ pub(crate) enum Step {
     Previous,
 }
 
-/// Where a match starts: its input, line and first byte. It names a pane's current match
-/// across a search, whose hits renumber.
+/// Where a match starts: its input and its first byte there. It names a pane's current match
+/// across a search, whose matches renumber.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Start {
     source: Source,
-    line: usize,
     byte: usize,
 }
 
-impl Start {
-    fn of(hit: &Hit) -> Self {
-        Self { source: hit.source, line: hit.line, byte: hit.bytes.start }
-    }
-}
-
-/// One pane's matches, in row and byte order, and its current one.
+/// One pane's matches, in byte order, which is row order, and its current one.
 #[derive(Debug)]
 struct PaneHits {
-    source: Source,
-    hits: Vec<Hit>,
+    matches: Matches,
     current: Option<usize>,
 }
 
@@ -133,62 +124,65 @@ impl Found {
         std::mem::take(&mut self.running).stop();
     }
 
-    /// Take the hits of search `search` for the panes showing `sources`, unless a later search
-    /// started. Each pane keeps its current match when `keep` names one still found;
-    /// otherwise its first hit on or below `from` is current. Returns whether the hits were
-    /// taken.
+    /// Take the matches of search `search`, one entry per visible input pane in pane order,
+    /// unless a later search started. Each pane keeps its current match when `keep` names one
+    /// still found; otherwise its first match from byte `from(source)` of its input is
+    /// current. Returns whether the matches were taken.
     pub(crate) fn land(
         &mut self,
         search: u64,
-        hits: Vec<Hit>,
-        sources: &[Source],
+        matches: Vec<Matches>,
         keep: &[Start],
-        from: RowIx,
+        from: impl Fn(Source) -> usize,
     ) -> bool {
         if search != self.searches {
             return false;
         }
-        let mut panes: Vec<PaneHits> = sources
-            .iter()
-            .map(|&source| PaneHits { source, hits: Vec::new(), current: None })
+        self.panes = matches
+            .into_iter()
+            .map(|matches| {
+                let current = keep
+                    .iter()
+                    .filter(|at| at.source == matches.source)
+                    .find_map(|at| matches.starting_at(at.byte))
+                    .or_else(|| matches.first_from(from(matches.source)));
+                PaneHits { matches, current }
+            })
             .collect();
-        for hit in hits {
-            if let Some(pane) = panes.iter_mut().find(|p| p.source == hit.source) {
-                pane.hits.push(hit);
-            }
-        }
-        for pane in &mut panes {
-            pane.current = keep
-                .iter()
-                .filter(|at| at.source == pane.source)
-                .find_map(|at| search::position_of(&pane.hits, at.source, at.line, at.byte))
-                .or_else(|| search::first_from(&pane.hits, from));
-        }
-        self.panes = panes;
         true
     }
 
     /// Where each pane's current match starts.
     pub(crate) fn starts(&self) -> Vec<Start> {
-        (0..self.panes.len()).filter_map(|pane| self.current(pane).map(Start::of)).collect()
+        self.panes
+            .iter()
+            .filter_map(|pane| {
+                let byte = pane.matches.bytes(pane.current?)?.start;
+                Some(Start { source: pane.matches.source, byte })
+            })
+            .collect()
     }
 
-    /// Pane `pane`'s current match.
-    pub(crate) fn current(&self, pane: usize) -> Option<&Hit> {
+    /// Pane `pane`'s matches and the index of its current one.
+    pub(crate) fn current(&self, pane: usize) -> Option<(&Matches, usize)> {
         let pane = self.panes.get(pane)?;
-        pane.current.and_then(|i| pane.hits.get(i))
+        Some((&pane.matches, pane.current?))
     }
 
-    /// Move pane `pane` to its next or previous match, wrapping; the match moved to.
-    pub(crate) fn step(&mut self, pane: usize, step: Step) -> Option<&Hit> {
-        let hits = self.panes.get_mut(pane)?;
-        let current = hits.current?;
-        let len = hits.hits.len();
+    /// Move pane `pane` to its next or previous match, wrapping. Returns whether it moved.
+    pub(crate) fn step(&mut self, pane: usize, step: Step) -> bool {
+        let Some(hits) = self.panes.get_mut(pane) else {
+            return false;
+        };
+        let Some(current) = hits.current else {
+            return false;
+        };
+        let len = hits.matches.count();
         hits.current = Some(match step {
             Step::Next => search::next(len, current),
             Step::Previous => search::previous(len, current),
         });
-        self.current(pane)
+        true
     }
 
     /// Pane `pane`'s count: `n of m` or `No matches`; `None` before a search lands.
@@ -196,28 +190,30 @@ impl Found {
         let hits = self.panes.get(pane)?;
         Some(hits.current.map_or_else(
             || strings::no_matches().to_string(),
-            |current| strings::match_count(current + 1, hits.hits.len()),
+            |current| strings::match_count(current + 1, hits.matches.count()),
         ))
     }
 
-    /// The matches top pane `pane` shows on `row`, in bytes of the line, each marked as the
-    /// pane's current match or not.
-    pub(crate) fn in_cell(
+    /// The matches top pane `pane` shows in the line at `line` bytes of its input, in bytes
+    /// of the line, each marked as the pane's current match or not.
+    pub(crate) fn in_line(
         &self,
-        row: RowIx,
         pane: usize,
+        line: Range<usize>,
     ) -> impl Iterator<Item = (Range<usize>, Matched)> + '_ {
-        let current = self.current(pane);
-        let hits = self.panes.get(pane).map_or(&[][..], |p| p.hits.as_slice());
-        search::in_row(hits, row).iter().map(move |hit| {
-            let kind = if current == Some(hit) { Matched::Current } else { Matched::Other };
-            (hit.bytes.clone(), kind)
+        self.panes.get(pane).into_iter().flat_map(move |hits| {
+            hits.matches.starting_in(&line).filter_map(move |index| {
+                let kind =
+                    if hits.current == Some(index) { Matched::Current } else { Matched::Other };
+                let bytes = hits.matches.bytes(index)?;
+                Some((bytes.start - line.start..bytes.end - line.start, kind))
+            })
         })
     }
 
     /// Whether `pane` has a match to step to.
     fn has_hits(&self, pane: usize) -> bool {
-        self.panes.get(pane).is_some_and(|p| !p.hits.is_empty())
+        self.panes.get(pane).is_some_and(|p| !p.matches.is_empty())
     }
 }
 
@@ -289,32 +285,34 @@ fn step_button(
 
 #[cfg(test)]
 mod tests {
+    use merge_core::testing::text;
+
     use super::*;
 
+    const SOURCES: [Source; 2] = [LEFT, RIGHT];
     const LEFT: Source = Source::Side(0);
     const RIGHT: Source = Source::Side(1);
-    const SOURCES: [Source; 2] = [LEFT, RIGHT];
 
-    fn hit(row: usize, source: Source, line: usize, start: usize) -> Hit {
-        Hit {
-            row: RowIx::new(row),
-            pane: usize::from(source == RIGHT),
-            source,
-            line,
-            bytes: start..start + 1,
-        }
-    }
-
-    /// Left hits on rows 2 and 9, right on row 5, in row order.
-    fn hits() -> Vec<Hit> {
-        vec![hit(2, LEFT, 2, 0), hit(5, RIGHT, 4, 0), hit(9, LEFT, 9, 0)]
+    /// Left's `b`s start at bytes 0 and 3, right's at 2 and 3.
+    fn matches(sources: &[Source]) -> Vec<Matches> {
+        let (left, right) = (text("b\nxb\n"), text("xxbb\n"));
+        let texts =
+            sources.iter().map(|&source| (source, if source == LEFT { &left } else { &right }));
+        search::matches(texts, "b", Case::Sensitive, &Stop::default())
+            .expect("a short query builds")
+            .expect("not stopped")
     }
 
     fn landed(from: usize) -> Found {
         let mut found = Found::default();
         let (search, _) = found.begin();
-        assert!(found.land(search, hits(), &SOURCES, &[], RowIx::new(from)));
+        assert!(found.land(search, matches(&SOURCES), &[], |_| from));
         found
+    }
+
+    /// Pane `pane`'s current match, in bytes of its input.
+    fn at(found: &Found, pane: usize) -> Option<Range<usize>> {
+        found.current(pane).and_then(|(matches, index)| matches.bytes(index))
     }
 
     fn query(text: &str) -> (String, Case) {
@@ -339,25 +337,35 @@ mod tests {
         let (running, _) = found.begin();
         assert_eq!(found.follow(None), Follow::Cleared);
         assert_eq!((found.query(), found.count(0)), (None, None));
-        assert!(!found.land(running, hits(), &SOURCES, &[], RowIx::new(0)), "dropped");
+        assert!(!found.land(running, matches(&SOURCES), &[], |_| 0), "dropped");
     }
 
     #[test]
-    fn each_pane_takes_its_own_hits_and_its_first_from_the_row() {
-        let found = landed(3);
-        assert_eq!(found.current(0), Some(&hit(9, LEFT, 9, 0)));
+    fn each_pane_takes_its_own_matches_and_its_first_from_the_byte() {
+        let found = landed(1);
+        assert_eq!(at(&found, 0), Some(3..4));
         assert_eq!(found.count(0).as_deref(), Some("2 of 2"));
-        assert_eq!(found.current(1), Some(&hit(5, RIGHT, 4, 0)));
-        assert_eq!(found.count(1).as_deref(), Some("1 of 1"));
+        assert_eq!(at(&found, 1), Some(2..3));
+        assert_eq!(found.count(1).as_deref(), Some("1 of 2"));
     }
 
     #[test]
-    fn a_pane_without_hits_says_so() {
+    fn a_pane_without_matches_says_so() {
         let mut found = Found::default();
         let (search, _) = found.begin();
-        found.land(search, vec![hit(2, LEFT, 2, 0)], &SOURCES, &[], RowIx::new(0));
+        let (left, right) = (text("b\n"), text("x\n"));
+        let none = search::matches(
+            [(LEFT, &left), (RIGHT, &right)],
+            "b",
+            Case::Sensitive,
+            &Stop::default(),
+        )
+        .expect("a short query builds")
+        .expect("not stopped");
+        found.land(search, none, &[], |_| 0);
         assert_eq!(found.count(1).as_deref(), Some("No matches"));
-        assert_eq!(found.step(1, Step::Next), None);
+        assert!(!found.step(1, Step::Next));
+        assert_eq!(at(&found, 1), None);
         assert_eq!(found.count(2), None, "no third pane");
     }
 
@@ -365,7 +373,7 @@ mod tests {
     fn nothing_counts_before_a_search_lands() {
         let found = Found::default();
         assert_eq!(found.count(0), None);
-        assert_eq!(found.current(0), None);
+        assert_eq!(at(&found, 0), None);
     }
 
     #[test]
@@ -373,9 +381,9 @@ mod tests {
         let mut found = Found::default();
         let (older, _) = found.begin();
         let (newer, _) = found.begin();
-        assert!(!found.land(older, hits(), &SOURCES, &[], RowIx::new(0)));
+        assert!(!found.land(older, matches(&SOURCES), &[], |_| 0));
         assert_eq!(found.count(0), None);
-        assert!(found.land(newer, hits(), &SOURCES, &[], RowIx::new(0)));
+        assert!(found.land(newer, matches(&SOURCES), &[], |_| 0));
         assert_eq!(found.count(0).as_deref(), Some("1 of 2"));
     }
 
@@ -402,45 +410,45 @@ mod tests {
         let mut found = Found::default();
         let (search, _) = found.begin();
         found.clear();
-        assert!(!found.land(search, hits(), &SOURCES, &[], RowIx::new(0)));
+        assert!(!found.land(search, matches(&SOURCES), &[], |_| 0));
         assert_eq!(found.count(0), None);
     }
 
     #[test]
     fn steps_move_one_pane_and_wrap() {
         let mut found = landed(0);
-        assert_eq!(found.step(0, Step::Next), Some(&hit(9, LEFT, 9, 0)));
-        assert_eq!(found.current(1), Some(&hit(5, RIGHT, 4, 0)), "right stays");
-        assert_eq!(found.step(0, Step::Next), Some(&hit(2, LEFT, 2, 0)));
-        assert_eq!(found.step(0, Step::Previous), Some(&hit(9, LEFT, 9, 0)));
+        assert!(found.step(0, Step::Next));
+        assert_eq!(at(&found, 0), Some(3..4));
+        assert_eq!(at(&found, 1), Some(2..3), "right stays");
+        assert!(found.step(0, Step::Next));
+        assert_eq!(at(&found, 0), Some(0..1));
+        assert!(found.step(0, Step::Previous));
+        assert_eq!(at(&found, 0), Some(3..4));
     }
 
     #[test]
     fn each_panes_current_match_stays_when_found_again() {
-        let mut found = landed(9);
+        let mut found = landed(1);
         let keep = found.starts();
         let (search, _) = found.begin();
-        // Rows moved: left's current match is now on row 12, behind a new first hit, and the
-        // panes are now right then left.
-        let moved =
-            vec![hit(1, LEFT, 0, 0), hit(2, LEFT, 2, 0), hit(7, RIGHT, 4, 0), hit(12, LEFT, 9, 0)];
-        found.land(search, moved, &[RIGHT, LEFT], &keep, RowIx::new(0));
-        assert_eq!(found.current(0), Some(&hit(7, RIGHT, 4, 0)));
-        assert_eq!(found.current(1), Some(&hit(12, LEFT, 9, 0)));
-        assert_eq!(found.count(1).as_deref(), Some("3 of 3"));
+        // The panes are now right then left, and each starts its search from byte 0. Right
+        // also matches at left's kept byte 3, which is no match of its own to keep.
+        found.land(search, matches(&[RIGHT, LEFT]), &keep, |_| 0);
+        assert_eq!(at(&found, 0), Some(2..3));
+        assert_eq!(at(&found, 1), Some(3..4));
+        assert_eq!(found.count(1).as_deref(), Some("2 of 2"));
     }
 
     #[test]
-    fn a_cell_marks_only_its_panes_current_match() {
-        let mut found = Found::default();
-        let (search, _) = found.begin();
-        let row = vec![hit(2, LEFT, 2, 0), hit(2, LEFT, 2, 3), hit(2, RIGHT, 2, 1)];
-        found.land(search, row, &SOURCES, &[], RowIx::new(0));
-        let cell = |found: &Found, pane| found.in_cell(RowIx::new(2), pane).collect::<Vec<_>>();
-        assert_eq!(cell(&found, 0), [(0..1, Matched::Current), (3..4, Matched::Other)]);
-        assert_eq!(cell(&found, 1), [(1..2, Matched::Current)]);
+    fn a_line_marks_only_its_panes_current_match() {
+        let mut found = landed(0);
+        let line = |found: &Found, pane, bytes| found.in_line(pane, bytes).collect::<Vec<_>>();
+        assert_eq!(line(&found, 0, 0..2), [(0..1, Matched::Current)]);
+        assert_eq!(line(&found, 0, 2..5), [(1..2, Matched::Other)]);
+        assert_eq!(line(&found, 1, 0..5), [(2..3, Matched::Current), (3..4, Matched::Other)]);
         found.step(0, Step::Next);
-        assert_eq!(cell(&found, 0), [(0..1, Matched::Other), (3..4, Matched::Current)]);
-        assert_eq!(found.in_cell(RowIx::new(3), 0).count(), 0);
+        assert_eq!(line(&found, 0, 0..2), [(0..1, Matched::Other)]);
+        assert_eq!(line(&found, 0, 2..5), [(1..2, Matched::Current)]);
+        assert_eq!(line(&found, 2, 0..5), [], "no third pane");
     }
 }

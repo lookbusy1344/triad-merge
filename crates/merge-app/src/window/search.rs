@@ -88,21 +88,17 @@ impl MergeWindow {
         // `Text` clones share their buffer.
         let texts: Vec<(Source, Text)> =
             sources.iter().map(|&source| (source, inputs.text(source).clone())).collect();
-        // A copy of the line ranges, one per region, so the rows can be found off the UI
-        // thread.
-        let regions = self.session.document().regions().to_vec();
-        let rows = self.rows.clone();
         let from = self.top_row();
         cx.spawn(async move |this, cx| {
             let found = cx
                 .background_spawn(async move {
                     let texts = texts.iter().map(|(s, t)| (*s, t));
-                    search::hits(texts, &query, case, &regions, &rows, &stop)
+                    search::matches(texts, &query, case, &stop)
                 })
                 .await;
             ignore_closed_view(this.update(cx, |this, cx| {
-                let hits = match found {
-                    Ok(Some(hits)) => hits,
+                let matches = match found {
+                    Ok(Some(matches)) => matches,
                     // A later search, or closing the search, stopped this one.
                     Ok(None) => return,
                     Err(error) => {
@@ -110,7 +106,9 @@ impl MergeWindow {
                         Vec::new()
                     }
                 };
-                this.input_find.land(search, hits, &sources, &keep, from);
+                let doc = this.session.document();
+                let start = |source| search::start_of_row(doc, &this.rows, from, source);
+                this.input_find.land(search, matches, &keep, start);
                 cx.notify();
             }));
         })
@@ -119,7 +117,9 @@ impl MergeWindow {
 
     /// Step pane `pane` to its next or previous match and scroll that row to the middle.
     pub(super) fn step_input_match(&mut self, pane: usize, step: Step, cx: &mut Context<Self>) {
-        if let Some(row) = self.input_find.step(pane, step).map(|hit| hit.row) {
+        if self.input_find.step(pane, step)
+            && let Some(row) = self.input_match_current(pane).map(|hit| hit.row)
+        {
             if let Some(fold) = merge_fold::fold_at_row(&self.collapse.folds, row.get()).cloned() {
                 self.open_fold(&fold, cx);
             }
@@ -158,9 +158,11 @@ impl MergeWindow {
         self.input_find.count(pane)
     }
 
-    /// Input pane `pane`'s current match.
+    /// Input pane `pane`'s current match, where the top panes show it.
     #[must_use]
-    pub fn input_match_current(&self, pane: usize) -> Option<&Hit> {
-        self.input_find.current(pane)
+    pub fn input_match_current(&self, pane: usize) -> Option<Hit> {
+        let (matches, index) = self.input_find.current(pane)?;
+        let doc = self.session.document();
+        matches.locate(index, doc.inputs().text(matches.source), doc.regions(), &self.rows)
     }
 }

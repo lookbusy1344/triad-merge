@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use aho_corasick::AhoCorasick;
+use merge_core::document::MergeDocument;
 use merge_core::merge3::{Region, Source};
 use merge_core::text::Text;
 
@@ -19,12 +20,10 @@ pub enum Case {
     Insensitive,
 }
 
-/// A match where the top panes show it.
+/// A match where the top panes show it: its row, input, line, and bytes in that line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hit {
     pub row: RowIx,
-    /// The pane's position among the visible panes.
-    pub pane: usize,
     pub source: Source,
     pub line: usize,
     pub bytes: Range<usize>,
@@ -51,59 +50,146 @@ impl Stop {
     }
 }
 
-/// Every match of `query` in `texts`, each with the input it is, in pane order, on the row the
-/// top panes show it on among `regions`: ordered by row, then pane, then byte. An empty query,
-/// or one holding a newline, matches nothing: a row shows one line. `None` once `stop` is set:
-/// the search checks it at each line and each match.
+/// One input's matches of a query: where each starts in the input, in byte order. A literal
+/// query folds ASCII letters alone, so every match is as long as the query. Rows come from
+/// [`Matches::locate`] for the matches in use, so a match costs one offset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Matches {
+    pub source: Source,
+    starts: Vec<usize>,
+    len: usize,
+}
+
+impl Matches {
+    #[must_use]
+    pub fn count(&self) -> usize {
+        self.starts.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.starts.is_empty()
+    }
+
+    /// Match `index`'s bytes in the input.
+    #[must_use]
+    pub fn bytes(&self, index: usize) -> Option<Range<usize>> {
+        self.starts.get(index).map(|&start| start..start + self.len)
+    }
+
+    /// The matches that start in `bytes` of the input, by index.
+    #[must_use]
+    pub fn starting_in(&self, bytes: &Range<usize>) -> Range<usize> {
+        let first = self.starts.partition_point(|&start| start < bytes.start);
+        first..first + self.starts[first..].partition_point(|&start| start < bytes.end)
+    }
+
+    /// The first match starting at or after byte `at`, else the first; `None` without
+    /// matches.
+    #[must_use]
+    pub fn first_from(&self, at: usize) -> Option<usize> {
+        if self.starts.is_empty() {
+            return None;
+        }
+        let first = self.starts.partition_point(|&start| start < at);
+        Some(if first == self.starts.len() { 0 } else { first })
+    }
+
+    /// The match that starts at byte `at`.
+    #[must_use]
+    pub fn starting_at(&self, at: usize) -> Option<usize> {
+        self.starts.binary_search(&at).ok()
+    }
+
+    /// Match `index` where the top panes show it. `text` is the input searched; `regions`
+    /// and `rows`, the document's and the panes'.
+    #[must_use]
+    pub fn locate(
+        &self,
+        index: usize,
+        text: &Text,
+        regions: &[Region],
+        rows: &RowMap,
+    ) -> Option<Hit> {
+        let bytes = self.bytes(index)?;
+        let line = text.line_of_byte(bytes.start);
+        let row = rows.row_of_input_line(regions, self.source, line)?;
+        let start = line_bytes(text, line).start;
+        Some(Hit { row, source: self.source, line, bytes: bytes.start - start..bytes.end - start })
+    }
+}
+
+/// Line `line`'s bytes in `text`, its terminator included.
+///
+/// # Panics
+///
+/// If `line` is not below [`Text::line_count`].
+#[must_use]
+pub fn line_bytes(text: &Text, line: usize) -> Range<usize> {
+    let start = text.span(0..line).len();
+    start..start + text.line(line).len()
+}
+
+/// The first byte of `source` on or below row `row`: the start of the line the row shows, or
+/// of the line after a filler row; the end of the input past its last line or past the rows.
+#[must_use]
+pub fn start_of_row(doc: &MergeDocument, rows: &RowMap, row: RowIx, source: Source) -> usize {
+    let text = doc.inputs().text(source);
+    let line = if row.get() < rows.row_count() {
+        rows.line_at_row(doc, row, source).unwrap_or_else(|after| after)
+    } else {
+        text.line_count()
+    };
+    if line < text.line_count() { line_bytes(text, line).start } else { text.content().len() }
+}
+
+/// Every match of `query` in each of `texts`, one [`Matches`] per text, in the order given. An
+/// empty query, or one holding a newline, matches nothing: a row shows one line. `None` once
+/// `stop` is set: the search checks it at each line and each match.
 ///
 /// # Errors
 ///
 /// [`SearchError`] when the query is too large for the matcher.
-pub fn hits<'a>(
+pub fn matches<'a>(
     texts: impl IntoIterator<Item = (Source, &'a Text)>,
     query: &str,
     case: Case,
-    regions: &[Region],
-    rows: &RowMap,
     stop: &Stop,
-) -> Result<Option<Vec<Hit>>, SearchError> {
+) -> Result<Option<Vec<Matches>>, SearchError> {
+    let sources = texts.into_iter();
     if query.is_empty() || query.contains('\n') {
-        return Ok(Some(Vec::new()));
+        let none = |(source, _)| Matches { source, starts: Vec::new(), len: query.len() };
+        return Ok(Some(sources.map(none).collect()));
     }
     let searcher =
         AhoCorasick::builder().ascii_case_insensitive(case == Case::Insensitive).build([query])?;
-    let mut hits = Vec::new();
-    for (pane, (source, text)) in texts.into_iter().enumerate() {
-        for (line, content) in text.lines().enumerate() {
-            if stop.stopped() {
-                return Ok(None);
-            }
-            // The line's row, found at its first match.
-            let mut row = None;
-            for found in searcher.find_iter(content) {
-                if stop.stopped() {
-                    return Ok(None);
-                }
-                let Some(row) =
-                    *row.get_or_insert_with(|| rows.row_of_input_line(regions, source, line))
-                else {
-                    break;
-                };
-                hits.push(Hit { row, pane, source, line, bytes: found.range() });
-            }
-        }
-    }
-    // Each pane's hits are in row and byte order; the sort interleaves the panes in place.
-    hits.sort_unstable_by_key(|hit| (hit.row, hit.pane, hit.bytes.start));
-    Ok(Some(hits))
+    Ok(sources
+        .map(|(source, text)| {
+            let starts = starts(&searcher, text, stop)?;
+            Some(Matches { source, starts, len: query.len() })
+        })
+        .collect())
 }
 
-/// The hits on `row`, in pane and byte order.
-#[must_use]
-pub fn in_row(hits: &[Hit], row: RowIx) -> &[Hit] {
-    let start = hits.partition_point(|hit| hit.row < row);
-    let end = start + hits[start..].partition_point(|hit| hit.row == row);
-    &hits[start..end]
+/// Where each of `searcher`'s matches in `text` starts; `None` once `stop` is set.
+fn starts(searcher: &AhoCorasick, text: &Text, stop: &Stop) -> Option<Vec<usize>> {
+    let mut starts = Vec::new();
+    let mut at = 0;
+    for content in text.lines() {
+        if stop.stopped() {
+            return None;
+        }
+        for hit in searcher.find_iter(content) {
+            if stop.stopped() {
+                return None;
+            }
+            starts.push(at + hit.start());
+        }
+        at += content.len();
+    }
+    // The list outlives the search; its growth leaves up to twice the room it needs.
+    starts.shrink_to_fit();
+    Some(starts)
 }
 
 /// The hit after `current` of `len`, wrapping to the first.
@@ -118,28 +204,11 @@ pub fn previous(len: usize, current: usize) -> usize {
     (current + len - 1) % len
 }
 
-/// The first hit on or below `row`, else the first; `None` without hits.
-#[must_use]
-pub fn first_from(hits: &[Hit], row: RowIx) -> Option<usize> {
-    if hits.is_empty() {
-        return None;
-    }
-    let at = hits.partition_point(|hit| hit.row < row);
-    Some(if at == hits.len() { 0 } else { at })
-}
-
-/// The hit in `source`'s line `line` that starts at byte `start`.
-#[must_use]
-pub fn position_of(hits: &[Hit], source: Source, line: usize, start: usize) -> Option<usize> {
-    hits.iter().position(|hit| hit.source == source && hit.line == line && hit.bytes.start == start)
-}
-
 #[cfg(test)]
 mod tests {
     use merge_core::testing::doc;
 
     use crate::rows::PaneSet;
-    use merge_core::document::MergeDocument;
 
     use super::*;
 
@@ -153,14 +222,25 @@ mod tests {
         query: &str,
         case: Case,
         stop: &Stop,
-    ) -> Option<Vec<Hit>> {
-        let rows = RowMap::new(doc, panes).expect("panes fit");
+    ) -> Option<Vec<Matches>> {
         let texts = panes.sources().into_iter().map(|source| (source, doc.inputs().text(source)));
-        hits(texts, query, case, doc.regions(), &rows, stop).expect("a short query builds")
+        matches(texts, query, case, stop).expect("a short query builds")
     }
 
-    fn found(doc: &MergeDocument, panes: PaneSet, query: &str, case: Case) -> Vec<Hit> {
+    fn found(doc: &MergeDocument, panes: PaneSet, query: &str, case: Case) -> Vec<Matches> {
         searched(doc, panes, query, case, &Stop::default()).expect("not stopped")
+    }
+
+    /// Every match where the top panes show it, pane by pane, each pane's in byte order.
+    fn located(doc: &MergeDocument, panes: PaneSet, query: &str, case: Case) -> Vec<Hit> {
+        let rows = RowMap::new(doc, panes).expect("panes fit");
+        found(doc, panes, query, case)
+            .iter()
+            .flat_map(|m| {
+                let text = doc.inputs().text(m.source);
+                (0..m.count()).map(|i| m.locate(i, text, doc.regions(), &rows).expect("shown"))
+            })
+            .collect()
     }
 
     /// `source`'s hits as line and bytes, in line and byte order.
@@ -183,7 +263,7 @@ mod tests {
 
     #[test]
     fn a_case_sensitive_search_matches_exact_bytes() {
-        let m = found(&cases(), PaneSet::LeftBaseRight, "ab", Case::Sensitive);
+        let m = located(&cases(), PaneSet::LeftBaseRight, "ab", Case::Sensitive);
         assert_eq!(in_source(&m, LEFT), [(1, 3..5)]);
         assert_eq!(in_source(&m, BASE), [(1, 0..2)]);
         assert_eq!(in_source(&m, RIGHT), [(1, 0..2), (3, 0..2)]);
@@ -192,10 +272,10 @@ mod tests {
 
     #[test]
     fn a_case_insensitive_search_folds_ascii_letters() {
-        let m = found(&cases(), PaneSet::LeftBaseRight, "ab", Case::Insensitive);
+        let m = located(&cases(), PaneSet::LeftBaseRight, "ab", Case::Insensitive);
         assert_eq!(in_source(&m, LEFT), [(1, 0..2), (1, 3..5)]);
         assert_eq!(m.len(), 5);
-        let upper = found(&cases(), PaneSet::LeftBaseRight, "AB", Case::Sensitive);
+        let upper = located(&cases(), PaneSet::LeftBaseRight, "AB", Case::Sensitive);
         assert_eq!(in_source(&upper, LEFT), [(1, 0..2)]);
         assert_eq!(upper.len(), 1);
     }
@@ -203,47 +283,60 @@ mod tests {
     #[test]
     fn case_folding_leaves_letters_outside_ascii() {
         let doc = doc("x\n", "é\n", "x\n");
-        let folded = found(&doc, PaneSet::LeftRight, "É", Case::Insensitive);
+        let folded = located(&doc, PaneSet::LeftRight, "É", Case::Insensitive);
         assert_eq!(folded, []);
-        let exact = found(&doc, PaneSet::LeftRight, "é", Case::Insensitive);
+        let exact = located(&doc, PaneSet::LeftRight, "é", Case::Insensitive);
         assert_eq!(in_source(&exact, LEFT), [(0, 0..2)]);
     }
 
     #[test]
     fn a_hidden_base_is_not_searched() {
         let m = found(&cases(), PaneSet::LeftRight, "ab", Case::Sensitive);
-        assert_eq!(in_source(&m, BASE), []);
-        assert_eq!(m.len(), 3);
+        assert_eq!(
+            m.iter().map(|m| (m.source, m.count())).collect::<Vec<_>>(),
+            [(LEFT, 1), (RIGHT, 2)]
+        );
     }
 
     #[test]
     fn matches_do_not_overlap() {
         let doc = doc("x\n", "aaa\n", "x\n");
-        let m = found(&doc, PaneSet::LeftRight, "aa", Case::Sensitive);
+        let m = located(&doc, PaneSet::LeftRight, "aa", Case::Sensitive);
         assert_eq!(in_source(&m, LEFT), [(0, 0..2)]);
     }
 
     #[test]
     fn matches_sit_at_line_starts_and_ends_whatever_the_ending() {
         let doc = doc("x\n", "ba\r\nab", "x\n");
-        let m = found(&doc, PaneSet::LeftRight, "b", Case::Sensitive);
+        let m = located(&doc, PaneSet::LeftRight, "b", Case::Sensitive);
         assert_eq!(in_source(&m, LEFT), [(0, 0..1), (1, 1..2)]);
     }
 
     #[test]
     fn a_query_with_a_newline_or_none_finds_nothing() {
         let doc = doc("a\nb\n", "a\nb\n", "a\nb\n");
-        assert_eq!(found(&doc, PaneSet::LeftRight, "a\nb", Case::Sensitive), []);
-        assert_eq!(found(&doc, PaneSet::LeftRight, "", Case::Sensitive), []);
+        let counts = |query| -> Vec<usize> {
+            found(&doc, PaneSet::LeftRight, query, Case::Sensitive)
+                .iter()
+                .map(Matches::count)
+                .collect()
+        };
+        assert_eq!(counts("a\nb"), [0, 0]);
+        assert_eq!(counts(""), [0, 0]);
     }
 
     /// Rows, base hidden: 0 `a|a`, 1 `bXb|-`, 2 `Y|-`, 3 `b|b`. With the base, 3 is `b|b|b`.
+    /// Left's `b`s start at bytes 2, 4 and 8.
     fn inserted() -> MergeDocument {
         doc("a\nb\n", "a\nbXb\nY\nb\n", "a\nb\n")
     }
 
-    fn hit(row: usize, pane: usize, source: Source, line: usize, bytes: Range<usize>) -> Hit {
-        Hit { row: RowIx::new(row), pane, source, line, bytes }
+    fn hit(row: usize, source: Source, line: usize, bytes: Range<usize>) -> Hit {
+        Hit { row: RowIx::new(row), source, line, bytes }
+    }
+
+    fn left_bs() -> Matches {
+        found(&inserted(), PaneSet::LeftBaseRight, "b", Case::Sensitive).swap_remove(0)
     }
 
     #[test]
@@ -261,52 +354,54 @@ mod tests {
     }
 
     #[test]
-    fn hits_go_by_row_then_pane_then_byte() {
-        let doc = inserted();
-        let m = found(&doc, PaneSet::LeftBaseRight, "b", Case::Sensitive);
+    fn each_match_lies_on_the_row_that_shows_its_line() {
+        let m = located(&inserted(), PaneSet::LeftBaseRight, "b", Case::Sensitive);
         assert_eq!(
             m,
             [
-                hit(1, 0, LEFT, 1, 0..1),
-                hit(1, 0, LEFT, 1, 2..3),
-                hit(3, 0, LEFT, 3, 0..1),
-                hit(3, 1, BASE, 1, 0..1),
-                hit(3, 2, RIGHT, 1, 0..1),
+                hit(1, LEFT, 1, 0..1),
+                hit(1, LEFT, 1, 2..3),
+                hit(3, LEFT, 3, 0..1),
+                hit(3, BASE, 1, 0..1),
+                hit(3, RIGHT, 1, 0..1),
             ]
         );
     }
 
     #[test]
-    fn a_later_panes_hit_on_an_earlier_row_comes_first() {
+    fn a_later_panes_match_may_lie_on_an_earlier_row() {
         // Right changes line 0 and left line 1: rows 0 and 1 show one line of each pane.
         let doc = doc("a\nb\n", "a\nm\n", "m\nb\n");
-        let hits = found(&doc, PaneSet::LeftRight, "m", Case::Sensitive);
-        assert_eq!(hits, [hit(0, 1, RIGHT, 0, 0..1), hit(1, 0, LEFT, 1, 0..1)]);
+        let m = located(&doc, PaneSet::LeftRight, "m", Case::Sensitive);
+        assert_eq!(m, [hit(1, LEFT, 1, 0..1), hit(0, RIGHT, 0, 0..1)]);
     }
 
     #[test]
-    fn a_left_pane_hit_comes_first_even_further_along_its_line() {
-        let doc = doc("a\n", "xb\n", "b\n");
-        let m = found(&doc, PaneSet::LeftRight, "b", Case::Sensitive);
-        assert_eq!(m, [hit(0, 0, LEFT, 0, 1..2), hit(0, 1, RIGHT, 0, 0..1)]);
+    fn a_lines_matches_are_those_starting_in_it() {
+        let (m, text) = (left_bs(), inserted().inputs().text(LEFT).clone());
+        assert_eq!(m.starting_in(&line_bytes(&text, 1)), 0..2);
+        assert_eq!(m.starting_in(&line_bytes(&text, 2)), 2..2);
+        assert_eq!(m.starting_in(&line_bytes(&text, 3)), 2..3);
+        assert_eq!(m.starting_in(&(10..10)), 3..3, "past the end");
     }
 
     #[test]
-    fn hits_without_the_base_number_the_panes_anew() {
+    fn a_row_starts_at_its_lines_first_byte() {
         let doc = inserted();
-        let hits = found(&doc, PaneSet::LeftRight, "b", Case::Sensitive);
-        assert_eq!(hits.len(), 4);
-        assert_eq!(hits[3], hit(3, 1, RIGHT, 1, 0..1));
+        let rows = RowMap::new(&doc, PaneSet::LeftRight).expect("panes fit");
+        let start = |row, source| start_of_row(&doc, &rows, RowIx::new(row), source);
+        assert_eq!(start(1, LEFT), 2);
+        assert_eq!(start(3, LEFT), 8);
+        assert_eq!(start(2, RIGHT), 2, "a filler row: the line after it");
+        assert_eq!(start(4, LEFT), 10, "past the rows: the end");
+        assert_eq!(start(4, RIGHT), 4, "past the rows: the end");
     }
 
     #[test]
-    fn a_rows_hits_are_those_on_it() {
-        let doc = inserted();
-        let hits = found(&doc, PaneSet::LeftBaseRight, "b", Case::Sensitive);
-        assert_eq!(in_row(&hits, RowIx::new(1)), &hits[0..2]);
-        assert_eq!(in_row(&hits, RowIx::new(2)), []);
-        assert_eq!(in_row(&hits, RowIx::new(3)), &hits[2..5]);
-        assert_eq!(in_row(&hits, RowIx::new(9)), []);
+    fn a_match_has_its_bytes_in_the_input() {
+        let m = left_bs();
+        assert_eq!(m.bytes(1), Some(4..5));
+        assert_eq!(m.bytes(3), None);
     }
 
     #[test]
@@ -320,22 +415,20 @@ mod tests {
     }
 
     #[test]
-    fn the_first_hit_from_a_row_wraps_past_the_last() {
-        let doc = inserted();
-        let hits = found(&doc, PaneSet::LeftBaseRight, "b", Case::Sensitive);
-        assert_eq!(first_from(&hits, RowIx::new(0)), Some(0));
-        assert_eq!(first_from(&hits, RowIx::new(2)), Some(2));
-        assert_eq!(first_from(&hits, RowIx::new(3)), Some(2));
-        assert_eq!(first_from(&hits, RowIx::new(4)), Some(0));
-        assert_eq!(first_from(&[], RowIx::new(0)), None);
+    fn the_first_match_from_a_byte_wraps_past_the_last() {
+        let m = left_bs();
+        assert_eq!(m.first_from(0), Some(0));
+        assert_eq!(m.first_from(3), Some(1));
+        assert_eq!(m.first_from(8), Some(2));
+        assert_eq!(m.first_from(9), Some(0));
+        let none = found(&inserted(), PaneSet::LeftRight, "q", Case::Sensitive).swap_remove(0);
+        assert_eq!(none.first_from(0), None);
     }
 
     #[test]
-    fn a_hit_is_found_again_by_where_it_starts() {
-        let doc = inserted();
-        let hits = found(&doc, PaneSet::LeftBaseRight, "b", Case::Sensitive);
-        assert_eq!(position_of(&hits, LEFT, 1, 2), Some(1));
-        assert_eq!(position_of(&hits, BASE, 1, 0), Some(3));
-        assert_eq!(position_of(&hits, LEFT, 1, 1), None);
+    fn a_match_is_found_again_by_where_it_starts() {
+        let m = left_bs();
+        assert_eq!(m.starting_at(4), Some(1));
+        assert_eq!(m.starting_at(3), None);
     }
 }

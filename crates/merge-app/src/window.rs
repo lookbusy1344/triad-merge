@@ -63,6 +63,7 @@ use merge_view::rows::{self, PaneError, PaneSet, RowIx, RowMap};
 use merge_view::ruler::RulerMark;
 use merge_view::runs::{self, Matched};
 use merge_view::scroll::ResultRows;
+use merge_view::search::line_bytes;
 use merge_view::status::{FileNames, Status};
 use merge_view::tabs::{Drawing, Mark};
 use merge_view::{scroll, status};
@@ -1008,7 +1009,7 @@ impl MergeWindow {
         let changed = changed_colour(self.tones(cx), kind, source);
         let text = self.session.document().inputs().text(source);
         let syntax = self.colouring.line(&self.syntax, source, line, &cx.theme().highlight_theme);
-        let matched: Vec<_> = self.input_find.in_cell(row, pane).collect();
+        let matched: Vec<_> = self.input_find.in_line(pane, line_bytes(text, line)).collect();
         let fills = self.match_fills(pane, cx);
         let drawing = self.drawing();
         let spans = self.highlights.row(self.session.document(), &self.rows, row).get(pane)?;
@@ -1913,9 +1914,21 @@ impl MergeWindow {
         cx.notify();
     }
 
-    /// The search matches each of `panes` top panes shows on `row`.
-    fn row_matches(&self, row: RowIx, panes: usize) -> Vec<Vec<(Range<usize>, Matched)>> {
-        (0..panes).map(|pane| self.input_find.in_cell(row, pane).collect()).collect()
+    /// The search matches each top pane shows in its line of a row, `cells`.
+    fn row_matches(&self, cells: &[Option<usize>]) -> Vec<Vec<(Range<usize>, Matched)>> {
+        let sources = self.panes.sources();
+        let inputs = self.session.document().inputs();
+        cells
+            .iter()
+            .zip(sources)
+            .enumerate()
+            .map(|(pane, (line, source))| {
+                line.map_or_else(Vec::new, |line| {
+                    let bytes = line_bytes(inputs.text(source), line);
+                    self.input_find.in_line(pane, bytes).collect()
+                })
+            })
+            .collect()
     }
 
     /// How each of `panes` top panes' cells paint, before a cell's own change mark.
@@ -2132,7 +2145,7 @@ impl MergeWindow {
         // Before the spans, which borrow the highlight cache.
         let mut origins = self.row_origins(&row.cells);
         let mut pills = self.row_pills(index, head, row.cells.len(), cx).into_iter();
-        let matches = self.row_matches(index, row.cells.len());
+        let matches = self.row_matches(&row.cells);
         let paints = self.cell_paints(row.cells.len(), cx);
         let spans = self.highlights.row(self.session.document(), &self.rows, index);
         let theme = cx.theme();
