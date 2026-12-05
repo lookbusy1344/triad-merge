@@ -145,7 +145,9 @@ pub fn start_of_row(doc: &MergeDocument, rows: &RowMap, row: RowIx, source: Sour
 
 /// Every match of `query` in each of `texts`, one [`Matches`] per text, in the order given. An
 /// empty query, or one holding a newline, matches nothing: a row shows one line. `None` once
-/// `stop` is set: the search checks it before each `SCAN_SPAN` bytes it scans.
+/// `stop` is set: the search checks it before each span of `SCAN_SPAN` bytes, or of the
+/// query's length less one if that is longer, and scans each span and up to the query's
+/// length less one past it.
 ///
 /// # Errors
 ///
@@ -184,7 +186,8 @@ fn starts(searcher: &AhoCorasick, text: &Text, stop: &Stop) -> Option<Vec<usize>
 /// Where each of `searcher`'s matches in `haystack` starts, scanned `span` bytes at a time;
 /// `None` once `stopped` holds, which is asked before each span. Each scan reaches past its
 /// span by the query's length less one, so it finds every match that starts inside the span,
-/// and the next span starts after the last match taken, so matches never overlap.
+/// and the next span starts after the last match taken, so matches never overlap. A span is
+/// at least as long as that reach, so no byte is scanned more than twice.
 fn scan(
     searcher: &AhoCorasick,
     haystack: &str,
@@ -192,6 +195,7 @@ fn scan(
     mut stopped: impl FnMut() -> bool,
 ) -> Option<Vec<usize>> {
     let reach = searcher.max_pattern_len().saturating_sub(1);
+    let span = span.max(reach);
     let mut starts = Vec::new();
     let mut at = 0;
     while at < haystack.len() {
@@ -322,6 +326,20 @@ mod tests {
             checks >= stop_at
         });
         (checks, found)
+    }
+
+    #[test]
+    fn a_query_longer_than_the_span_widens_each_span_to_its_reach() {
+        // A 10-byte query reaches 9 bytes past a span. Spans of 4 would scan those 9 again
+        // in every span: ten spans of 13 bytes over 40. Spans of 9 scan 18 bytes each at
+        // most: five spans.
+        let searcher = AhoCorasick::new(["yyyyyyyyyy"]).expect("a short query");
+        let mut checks = 0;
+        let found = scan(&searcher, &"x".repeat(40), 4, || {
+            checks += 1;
+            false
+        });
+        assert_eq!((checks, found), (5, Some(vec![])));
     }
 
     #[test]
