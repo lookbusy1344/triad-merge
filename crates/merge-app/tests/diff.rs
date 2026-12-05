@@ -20,8 +20,8 @@ use gpui_kit::{
 };
 use merge_app::ExitCode;
 use merge_app::diff_window::{
-    DIFF_DEBOUNCE, DIFF_RULER_ID, DiffFile, DiffSettings, DiffWindow, Origin, copy_id,
-    move_pill_id, pane_id, read_failed_banner_id,
+    DIFF_DEBOUNCE, DIFF_GUTTER_ID, DIFF_RULER_ID, DiffFile, DiffSettings, DiffWindow, Origin,
+    copy_id, move_pill_id, pane_id, read_failed_banner_id,
 };
 use merge_app::toolbar::Tool;
 use merge_app::window::TOOLBAR_ID;
@@ -1602,6 +1602,40 @@ fn copy_buttons_off_screen_are_not_built(cx: &mut TestAppContext) {
     assert!(!has_copy(cx, &o, RegionIx::new(1), Side::Left));
     wheel(cx, &o, Side::Left, LINE * FAR_LINES);
     assert!(has_copy(cx, &o, RegionIx::new(1), Side::Left));
+}
+
+#[gpui_kit::test]
+fn copy_buttons_are_built_for_each_change_in_view_and_no_other(cx: &mut TestAppContext) {
+    // Every even line differs: region 2k is the change on line 2k, region 2k + 1 the line after.
+    const TOP: usize = 10;
+    let right: String = (0..SCROLL_LINES)
+        .map(|n| if n % 2 == 0 { format!("x{n}\n") } else { format!("l{n}\n") })
+        .collect();
+    let files = Files::new(&numbered(0), &right);
+    let o = open(cx, &files);
+    let (mut gutter, mut viewport) = (gpui_kit::Bounds::default(), Pixels::ZERO);
+    act(cx, o.window, |window, _| {
+        gutter = window.find(DIFF_GUTTER_ID).bounds();
+        viewport = window.viewport_size().height;
+    });
+    // Scroll region TOP's row half above the gutter's top.
+    let first = copy_top(cx, &o, RegionIx::new(0), Side::Left);
+    let rows = |n: usize| LINE * f32::from(u16::try_from(n).expect("a few hundred rows"));
+    wheel(cx, &o, Side::Left, first + rows(TOP) - gutter.top() + LINE / 2.);
+    let built: Vec<usize> = (0..SCROLL_LINES)
+        .filter(|&region| has_copy(cx, &o, RegionIx::new(region), Side::Left))
+        .collect();
+    let top = copy_top(cx, &o, RegionIx::new(TOP), Side::Left);
+    let scrolled = |region: usize| top + rows(region - TOP);
+    // The gutter clips its buttons; it builds those whose row starts within a window's
+    // height of its top.
+    let last = (TOP..SCROLL_LINES)
+        .step_by(2)
+        .take_while(|&region| scrolled(region) - gutter.top() < viewport)
+        .last()
+        .expect("changes in view");
+    assert_eq!(built, (TOP..=last).step_by(2).collect::<Vec<_>>());
+    assert!(last + 2 < SCROLL_LINES, "a change lies below the window: {built:?}");
 }
 
 #[gpui_kit::test]

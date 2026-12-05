@@ -119,6 +119,8 @@ pub const STATUS_ID: &str = "diff-status";
 pub const STATUS_TEXT_ID: &str = "diff-status-text";
 /// The overview ruler beside the right pane.
 pub const DIFF_RULER_ID: &str = "diff-ruler";
+/// The column of copy buttons between the panes.
+pub const DIFF_GUTTER_ID: &str = "diff-gutter";
 
 /// The element id of `side`'s pane, also used by tests.
 #[must_use]
@@ -2105,16 +2107,17 @@ impl DiffWindow {
         let height = window.viewport_size().height;
         let writable = SIDES.map(|side| !self.pane(side).read_only);
         let rows: Vec<_> = if self.session.document().regions_current() {
-            self.session
-                .document()
-                .regions()
+            // Regions start on rising rows: find the first in view, then stop below it.
+            let regions = self.session.document().regions();
+            let top = |r: &Region2| first_row + line_height * self.region_row(r, cx);
+            let first = regions.partition_point(|r| top(r) + line_height <= Pixels::ZERO);
+            regions[first..]
                 .iter()
-                .enumerate()
-                .filter(|(_, r)| r.kind == Kind2::Changed)
-                .map(|(region, r)| {
-                    (RegionIx::new(region), first_row + line_height * self.region_row(r, cx))
-                })
-                .filter(|&(_, top)| top + line_height > Pixels::ZERO && top < height)
+                .zip(first..)
+                .map(|(r, region)| (r, RegionIx::new(region), top(r)))
+                .take_while(|&(_, _, top)| top < height)
+                .filter(|(r, _, _)| r.kind == Kind2::Changed)
+                .map(|(_, region, top)| (region, top))
                 .collect()
         } else {
             Vec::new()
@@ -2158,6 +2161,8 @@ impl DiffWindow {
             .collect();
         let this = cx.entity().downgrade();
         div()
+            .id(DIFF_GUTTER_ID)
+            .test_support()
             .relative()
             .w(GUTTER_WIDTH)
             .h_full()
