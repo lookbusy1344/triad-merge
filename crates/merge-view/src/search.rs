@@ -2,6 +2,8 @@
 //! editors' search matches, with ASCII case folding when the search ignores case.
 
 use std::ops::Range;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use aho_corasick::AhoCorasick;
 use merge_core::document::MergeDocument;
@@ -42,6 +44,22 @@ pub struct Hit {
 #[error("cannot search for this query")]
 pub struct SearchError(#[from] aho_corasick::BuildError);
 
+/// Stops a search once a later one replaces it. Clones share the flag: the window keeps one
+/// and the search thread checks another.
+#[derive(Debug, Clone, Default)]
+pub struct Stop(Arc<AtomicBool>);
+
+impl Stop {
+    pub fn stop(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    #[must_use]
+    pub fn stopped(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
 /// Every match of a query in the visible inputs, per input, in line and byte order.
 #[derive(Debug, Clone, Default)]
 pub struct InputMatches {
@@ -53,7 +71,8 @@ const PANES: usize = 3;
 
 impl InputMatches {
     /// Every match of `query` in the inputs `panes` shows. An empty query, or one holding a
-    /// newline, matches nothing: a row shows one line.
+    /// newline, matches nothing: a row shows one line. `None` once `stop` is set: the search
+    /// checks it at each line.
     ///
     /// # Errors
     ///
@@ -63,9 +82,10 @@ impl InputMatches {
         panes: PaneSet,
         query: &str,
         case: Case,
-    ) -> Result<Self, SearchError> {
+        stop: &Stop,
+    ) -> Result<Option<Self>, SearchError> {
         let texts = panes.sources().into_iter().map(|source| (source, doc.inputs().text(source)));
-        Self::find_in(texts, query, case)
+        Self::find_in(texts, query, case, stop)
     }
 
     /// [`Self::find`] over `texts`, each with the input it is, in pane order.
@@ -77,29 +97,27 @@ impl InputMatches {
         texts: impl IntoIterator<Item = (Source, &'a Text)>,
         query: &str,
         case: Case,
-    ) -> Result<Self, SearchError> {
+        stop: &Stop,
+    ) -> Result<Option<Self>, SearchError> {
         if query.is_empty() || query.contains('\n') {
-            return Ok(Self::default());
+            return Ok(Some(Self::default()));
         }
         let searcher = AhoCorasick::builder()
             .ascii_case_insensitive(case == Case::Insensitive)
             .build([query])?;
-        let sources = texts
-            .into_iter()
-            .map(|(source, text)| {
-                let matches = text
-                    .lines()
-                    .enumerate()
-                    .flat_map(|(line, content)| {
-                        searcher
-                            .find_iter(content)
-                            .map(move |m| LineMatch { line, bytes: m.range() })
-                    })
-                    .collect();
-                (source, matches)
-            })
-            .collect();
-        Ok(Self { sources })
+        let mut sources = SmallVec::new();
+        for (source, text) in texts {
+            let mut matches = Vec::new();
+            for (line, content) in text.lines().enumerate() {
+                if stop.stopped() {
+                    return Ok(None);
+                }
+                let found = searcher.find_iter(content);
+                matches.extend(found.map(|m| LineMatch { line, bytes: m.range() }));
+            }
+            sources.push((source, matches));
+        }
+        Ok(Some(Self { sources }))
     }
 
     #[must_use]
@@ -130,27 +148,23 @@ impl InputMatches {
         &matches[start..end]
     }
 
-    /// Every match with its row, ordered by row, then pane, then byte.
+    /// Every match with its row, ordered by row, then pane, then byte. Consumes the matches
+    /// as it builds the hits. `None` once `stop` is set: it checks at each match.
     #[must_use]
-    pub fn ordered(&self, regions: &[Region], rows: &RowMap) -> Vec<Hit> {
-        let mut hits: Vec<Hit> = self
-            .sources
-            .iter()
-            .enumerate()
-            .flat_map(|(pane, (source, matches))| {
-                matches.iter().filter_map(move |m| {
-                    Some(Hit {
-                        row: rows.row_of_input_line(regions, *source, m.line)?,
-                        pane,
-                        source: *source,
-                        line: m.line,
-                        bytes: m.bytes.clone(),
-                    })
-                })
-            })
-            .collect();
+    pub fn ordered(self, regions: &[Region], rows: &RowMap, stop: &Stop) -> Option<Vec<Hit>> {
+        let mut hits = Vec::with_capacity(self.len());
+        for (pane, (source, matches)) in self.sources.into_iter().enumerate() {
+            for LineMatch { line, bytes } in matches {
+                if stop.stopped() {
+                    return None;
+                }
+                if let Some(row) = rows.row_of_input_line(regions, source, line) {
+                    hits.push(Hit { row, pane, source, line, bytes });
+                }
+            }
+        }
         hits.sort_unstable_by_key(|hit| (hit.row, hit.pane, hit.bytes.start));
-        hits
+        Some(hits)
     }
 }
 
@@ -205,7 +219,32 @@ mod tests {
     }
 
     fn found(doc: &MergeDocument, panes: PaneSet, query: &str, case: Case) -> InputMatches {
-        InputMatches::find(doc, panes, query, case).expect("a short query builds")
+        InputMatches::find(doc, panes, query, case, &Stop::default())
+            .expect("a short query builds")
+            .expect("not stopped")
+    }
+
+    fn ordered(m: InputMatches, doc: &MergeDocument, rows: &RowMap) -> Vec<Hit> {
+        m.ordered(doc.regions(), rows, &Stop::default()).expect("not stopped")
+    }
+
+    #[test]
+    fn a_stopped_search_finds_nothing() {
+        let doc = inserted();
+        let stop = Stop::default();
+        stop.stop();
+        let m = InputMatches::find(&doc, PaneSet::LeftBaseRight, "b", Case::Sensitive, &stop);
+        assert!(matches!(m, Ok(None)), "{m:?}");
+    }
+
+    #[test]
+    fn a_search_stopped_before_ordering_orders_nothing() {
+        let doc = inserted();
+        let rows = RowMap::new(&doc, PaneSet::LeftBaseRight).expect("panes fit");
+        let m = found(&doc, PaneSet::LeftBaseRight, "b", Case::Sensitive);
+        let stop = Stop::default();
+        stop.stop();
+        assert_eq!(m.ordered(doc.regions(), &rows, &stop), None);
     }
 
     /// Left `AB ab` holds `ab` at 3 and, ignoring case, at 0 too.
@@ -300,7 +339,7 @@ mod tests {
         let rows = RowMap::new(&doc, PaneSet::LeftBaseRight).expect("panes fit");
         let m = found(&doc, PaneSet::LeftBaseRight, "b", Case::Sensitive);
         assert_eq!(
-            m.ordered(doc.regions(), &rows),
+            ordered(m, &doc, &rows),
             [
                 hit(1, 0, LEFT, 1, 0..1),
                 hit(1, 0, LEFT, 1, 2..3),
@@ -316,10 +355,7 @@ mod tests {
         let doc = doc("a\n", "xb\n", "b\n");
         let rows = RowMap::new(&doc, PaneSet::LeftRight).expect("panes fit");
         let m = found(&doc, PaneSet::LeftRight, "b", Case::Sensitive);
-        assert_eq!(
-            m.ordered(doc.regions(), &rows),
-            [hit(0, 0, LEFT, 0, 1..2), hit(0, 1, RIGHT, 0, 0..1)]
-        );
+        assert_eq!(ordered(m, &doc, &rows), [hit(0, 0, LEFT, 0, 1..2), hit(0, 1, RIGHT, 0, 0..1)]);
     }
 
     #[test]
@@ -327,7 +363,7 @@ mod tests {
         let doc = inserted();
         let rows = RowMap::new(&doc, PaneSet::LeftRight).expect("panes fit");
         let m = found(&doc, PaneSet::LeftRight, "b", Case::Sensitive);
-        let hits = m.ordered(doc.regions(), &rows);
+        let hits = ordered(m, &doc, &rows);
         assert_eq!(hits.len(), 4);
         assert_eq!(hits[3], hit(3, 1, RIGHT, 1, 0..1));
     }
@@ -336,8 +372,7 @@ mod tests {
     fn a_rows_hits_are_those_on_it() {
         let doc = inserted();
         let rows = RowMap::new(&doc, PaneSet::LeftBaseRight).expect("panes fit");
-        let hits =
-            found(&doc, PaneSet::LeftBaseRight, "b", Case::Sensitive).ordered(doc.regions(), &rows);
+        let hits = ordered(found(&doc, PaneSet::LeftBaseRight, "b", Case::Sensitive), &doc, &rows);
         assert_eq!(in_row(&hits, RowIx::new(1)), &hits[0..2]);
         assert_eq!(in_row(&hits, RowIx::new(2)), []);
         assert_eq!(in_row(&hits, RowIx::new(3)), &hits[2..5]);
@@ -358,8 +393,7 @@ mod tests {
     fn the_first_hit_from_a_row_wraps_past_the_last() {
         let doc = inserted();
         let rows = RowMap::new(&doc, PaneSet::LeftBaseRight).expect("panes fit");
-        let hits =
-            found(&doc, PaneSet::LeftBaseRight, "b", Case::Sensitive).ordered(doc.regions(), &rows);
+        let hits = ordered(found(&doc, PaneSet::LeftBaseRight, "b", Case::Sensitive), &doc, &rows);
         assert_eq!(first_from(&hits, RowIx::new(0)), Some(0));
         assert_eq!(first_from(&hits, RowIx::new(2)), Some(2));
         assert_eq!(first_from(&hits, RowIx::new(3)), Some(2));
@@ -371,8 +405,7 @@ mod tests {
     fn a_hit_is_found_again_by_where_it_starts() {
         let doc = inserted();
         let rows = RowMap::new(&doc, PaneSet::LeftBaseRight).expect("panes fit");
-        let hits =
-            found(&doc, PaneSet::LeftBaseRight, "b", Case::Sensitive).ordered(doc.regions(), &rows);
+        let hits = ordered(found(&doc, PaneSet::LeftBaseRight, "b", Case::Sensitive), &doc, &rows);
         assert_eq!(position_of(&hits, LEFT, 1, 2), Some(1));
         assert_eq!(position_of(&hits, BASE, 1, 0), Some(3));
         assert_eq!(position_of(&hits, LEFT, 1, 1), None);

@@ -14,7 +14,7 @@ use gpui_kit::{
 use merge_core::merge3::Source;
 use merge_view::rows::RowIx;
 use merge_view::runs::Matched;
-use merge_view::search::{self, Case, Hit};
+use merge_view::search::{self, Case, Hit, Stop};
 
 use crate::strings;
 
@@ -90,6 +90,8 @@ pub(crate) struct Found {
     panes: Vec<PaneHits>,
     /// Counts the searches started; a result from an older one is dropped.
     searches: u64,
+    /// Stops the search running, once a later one starts or the search closes.
+    running: Stop,
 }
 
 impl Found {
@@ -113,16 +115,22 @@ impl Found {
         self.query.as_ref()
     }
 
-    /// Start a search; its result lands with the number returned.
-    pub(crate) fn begin(&mut self) -> u64 {
-        self.searches += 1;
-        self.searches
+    /// Start a search and stop the one running. The search's result lands with the number
+    /// returned; the search checks the [`Stop`] returned.
+    pub(crate) fn begin(&mut self) -> (u64, Stop) {
+        self.drop_running();
+        (self.searches, self.running.clone())
     }
 
-    /// Drop the matches, and the result of any search still running.
+    /// Drop the matches, and stop any search still running.
     fn clear(&mut self) {
         self.panes = Vec::new();
+        self.drop_running();
+    }
+
+    fn drop_running(&mut self) {
         self.searches += 1;
+        std::mem::take(&mut self.running).stop();
     }
 
     /// Take the hits of search `search` for the panes showing `sources`, unless a later search
@@ -304,7 +312,7 @@ mod tests {
 
     fn landed(from: usize) -> Found {
         let mut found = Found::default();
-        let search = found.begin();
+        let (search, _) = found.begin();
         assert!(found.land(search, hits(), &SOURCES, &[], RowIx::new(from)));
         found
     }
@@ -328,7 +336,7 @@ mod tests {
     fn closing_the_search_drops_the_matches_and_any_search_running() {
         let mut found = landed(0);
         assert_eq!(found.follow(Some(query("a"))), Follow::Search);
-        let running = found.begin();
+        let (running, _) = found.begin();
         assert_eq!(found.follow(None), Follow::Cleared);
         assert_eq!((found.query(), found.count(0)), (None, None));
         assert!(!found.land(running, hits(), &SOURCES, &[], RowIx::new(0)), "dropped");
@@ -346,7 +354,7 @@ mod tests {
     #[test]
     fn a_pane_without_hits_says_so() {
         let mut found = Found::default();
-        let search = found.begin();
+        let (search, _) = found.begin();
         found.land(search, vec![hit(2, LEFT, 2, 0)], &SOURCES, &[], RowIx::new(0));
         assert_eq!(found.count(1).as_deref(), Some("No matches"));
         assert_eq!(found.step(1, Step::Next), None);
@@ -363,8 +371,8 @@ mod tests {
     #[test]
     fn an_older_search_is_dropped() {
         let mut found = Found::default();
-        let older = found.begin();
-        let newer = found.begin();
+        let (older, _) = found.begin();
+        let (newer, _) = found.begin();
         assert!(!found.land(older, hits(), &SOURCES, &[], RowIx::new(0)));
         assert_eq!(found.count(0), None);
         assert!(found.land(newer, hits(), &SOURCES, &[], RowIx::new(0)));
@@ -372,9 +380,27 @@ mod tests {
     }
 
     #[test]
+    fn a_new_search_stops_the_one_running() {
+        let mut found = Found::default();
+        let (_, older) = found.begin();
+        let (_, newer) = found.begin();
+        assert!(older.stopped());
+        assert!(!newer.stopped());
+    }
+
+    #[test]
+    fn closing_the_search_stops_the_one_running() {
+        let mut found = Found::default();
+        found.follow(Some(query("a")));
+        let (_, running) = found.begin();
+        assert_eq!(found.follow(None), Follow::Cleared);
+        assert!(running.stopped());
+    }
+
+    #[test]
     fn a_search_running_when_cleared_is_dropped() {
         let mut found = Found::default();
-        let search = found.begin();
+        let (search, _) = found.begin();
         found.clear();
         assert!(!found.land(search, hits(), &SOURCES, &[], RowIx::new(0)));
         assert_eq!(found.count(0), None);
@@ -393,7 +419,7 @@ mod tests {
     fn each_panes_current_match_stays_when_found_again() {
         let mut found = landed(9);
         let keep = found.starts();
-        let search = found.begin();
+        let (search, _) = found.begin();
         // Rows moved: left's current match is now on row 12, behind a new first hit, and the
         // panes are now right then left.
         let moved =
@@ -407,7 +433,7 @@ mod tests {
     #[test]
     fn a_cell_marks_only_its_panes_current_match() {
         let mut found = Found::default();
-        let search = found.begin();
+        let (search, _) = found.begin();
         let row = vec![hit(2, LEFT, 2, 0), hit(2, LEFT, 2, 3), hit(2, RIGHT, 2, 1)];
         found.land(search, row, &SOURCES, &[], RowIx::new(0));
         let cell = |found: &Found, pane| found.in_cell(RowIx::new(2), pane).collect::<Vec<_>>();

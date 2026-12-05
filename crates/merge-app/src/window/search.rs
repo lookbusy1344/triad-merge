@@ -78,7 +78,7 @@ impl MergeWindow {
         let Some((query, case)) = self.input_find.query().cloned() else {
             return;
         };
-        let search = self.input_find.begin();
+        let (search, stop) = self.input_find.begin();
         let keep = match keep {
             Keep::Yes => self.input_find.starts(),
             Keep::No => Vec::new(),
@@ -96,14 +96,22 @@ impl MergeWindow {
         cx.spawn(async move |this, cx| {
             let found = cx
                 .background_spawn(async move {
-                    InputMatches::find_in(texts.iter().map(|(s, t)| (*s, t)), &query, case)
-                        .map(|matches| matches.ordered(&regions, &rows))
+                    let texts = texts.iter().map(|(s, t)| (*s, t));
+                    InputMatches::find_in(texts, &query, case, &stop).map(|matches| {
+                        matches.and_then(|matches| matches.ordered(&regions, &rows, &stop))
+                    })
                 })
                 .await;
             ignore_closed_view(this.update(cx, |this, cx| {
-                let hits = found
-                    .inspect_err(|error| tracing::warn!(%error, "the input search found nothing"))
-                    .unwrap_or_default();
+                let hits = match found {
+                    Ok(Some(hits)) => hits,
+                    // A later search, or closing the search, stopped this one.
+                    Ok(None) => return,
+                    Err(error) => {
+                        tracing::warn!(%error, "the input search found nothing");
+                        Vec::new()
+                    }
+                };
                 this.input_find.land(search, hits, &sources, &keep, from);
                 cx.notify();
             }));
