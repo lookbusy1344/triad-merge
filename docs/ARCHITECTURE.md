@@ -267,7 +267,7 @@ The layer under both front ends. It owns everything a merge does outside the eng
 
 ### 8.4 Saving and ending
 
-`session::Session` holds one merge window's state below the UI: the `MergeDocument`, its `Recovery`, the `SaveTarget`, whether a save runs, and the last save's outcome. A save becomes a `SaveJob` with no borrow of the session, which the window runs on a background thread; `Session::saved` takes back the result. A commit save previews that job while the session stays locked through confirmation and write. `Session::cancel_save` returns its journal and unlocks the session when the user keeps editing.
+`session::Session` holds one merge window's state below the UI: the `MergeDocument`, its `Recovery`, the `SaveTarget`, whether a save runs, and the last save's outcome. A save becomes a `SaveJob` with no borrow of the session, which the window runs on a background thread; `Session::saved` takes back the result. A commit save previews that job while the session stays locked through confirmation and write. `Session::cancel_save` returns its journal and unlocks the session when the user keeps editing. `Session::finish_journal` hands the journal's last write or removal to a `JournalEnd`, which the window runs on a background thread before it exits.
 
 `ending` decides each step of Save, Save & Exit and Close as pure functions: they take what the window knows and return a `Next` that says what to ask, write or finish. The window does the asking. This keeps the decision table under unit tests and the GPUI code thin.
 

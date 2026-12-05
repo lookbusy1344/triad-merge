@@ -77,9 +77,21 @@ impl MergeWindow {
                 alert(&prompt::cannot_write(), &detail, window, cx);
             }
             Next::Finish { code, journal } => {
+                // Close answers already queued each end in a Finish: only the first ends.
+                if std::mem::replace(&mut self.finishing, true) {
+                    return;
+                }
                 self.journal.cancel();
-                self.session.finish_journal(journal);
-                self.exit(code, window, cx);
+                let Some(end) = self.session.finish_journal(journal) else {
+                    return self.exit(code, window, cx);
+                };
+                cx.spawn_in(window, async move |this, cx| {
+                    cx.background_spawn(async move { end.run() }).await;
+                    ignore_closed_view(
+                        this.update_in(cx, |this, window, cx| this.exit(code, window, cx)),
+                    );
+                })
+                .detach();
             }
         }
     }

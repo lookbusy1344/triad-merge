@@ -129,6 +129,35 @@ struct JournalFlush {
     start: Start,
 }
 
+/// The journal's last step as a session ends, for a background thread: it writes or removes
+/// the file, then frees the journal for the next session on this merge.
+#[must_use]
+pub struct JournalEnd {
+    flush: JournalFlush,
+    journal: Journal,
+}
+
+impl JournalEnd {
+    /// Do what the end of the session asks of the journal, after any write running.
+    pub fn run(self) {
+        let JournalEnd { flush: JournalFlush { mut recovery, inputs, start }, journal } = self;
+        match journal {
+            Journal::Remove => {
+                if let Some(removal) = recovery.discard()
+                    && let Err(error) = removal.run()
+                {
+                    // The next session for these inputs offers it, and the owner can start
+                    // over.
+                    let path = removal.path.display();
+                    tracing::warn!(%error, %path, "cannot remove the journal");
+                }
+            }
+            Journal::Flush => recovery.flush(|| input_hashes(&inputs), start),
+            Journal::Keep => {}
+        }
+    }
+}
+
 /// A save's outcome, and the journal it carried.
 pub struct Saved {
     outcome: Result<Written, SaveError>,
@@ -301,24 +330,20 @@ impl Session {
     /// Remove the journal, on this thread, after any write running, and keep none from here
     /// on. The front end cancels its journal tasks first.
     pub fn end_journal(&mut self) {
-        let removal = self.recovery.take().and_then(|mut recovery| recovery.discard());
-        if let Some(removal) = removal
-            && let Err(error) = removal.run()
-        {
-            // The next session for these inputs offers it, and the owner can start over.
-            tracing::warn!(%error, path = %removal.path.display(), "cannot remove the journal");
+        if let Some(end) = self.finish_journal(Journal::Remove) {
+            end.run();
         }
     }
 
-    /// Do what the end of a session asks of the journal, then keep none from here on, which
-    /// frees the journal for the next session on this merge.
-    pub fn finish_journal(&mut self, journal: Journal) {
-        match journal {
-            Journal::Remove => self.end_journal(),
-            Journal::Flush => self.flush_journal(),
-            Journal::Keep => {}
-        }
-        self.recovery = None;
+    /// Keep no journal from here on, and return the job that does what the end of the session
+    /// asks of it; none without a journal. The job runs off the UI thread, since it waits for
+    /// a running write and its sync. The front end cancels its journal tasks first.
+    pub fn finish_journal(&mut self, journal: Journal) -> Option<JournalEnd> {
+        let recovery = self.recovery.take()?;
+        // Texts share their content, so the copy is O(1).
+        let flush =
+            JournalFlush { recovery, inputs: self.doc.inputs().clone(), start: self.doc.start() };
+        Some(JournalEnd { flush, journal })
     }
 
     /// What Save & Exit does now (spec §6.2).
@@ -789,13 +814,41 @@ mod tests {
     }
 
     #[test]
+    fn finishing_leaves_the_journal_to_its_job() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut session = journalled(dir.path());
+        session.apply(pick_left()).expect("applies");
+        session.flush_journal();
+        let path = session.recovery().and_then(Recovery::path).expect("named").to_owned();
+        let end = session.finish_journal(Journal::Remove).expect("a journal to end");
+        assert!(session.recovery().is_none());
+        assert!(path.exists(), "the job removes it, on its own thread");
+        std::thread::spawn(move || end.run()).join().expect("ends");
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_flush_at_the_end_writes_on_the_jobs_thread_and_frees_the_journal() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut session = journalled(dir.path());
+        let path = session.recovery().and_then(Recovery::path).expect("named").to_owned();
+        session.apply(pick_left()).expect("applies");
+        let end = session.finish_journal(Journal::Flush).expect("a journal to end");
+        assert!(!path.exists(), "nothing written on the calling thread");
+        std::thread::spawn(move || end.run()).join().expect("ends");
+        let journal = JournalFile::parse(&std::fs::read(&path).expect("written")).expect("parses");
+        assert_eq!(journal.commands(), [pick_left()]);
+        assert!(journalled(dir.path()).recovery().and_then(Recovery::off).is_none(), "freed");
+    }
+
+    #[test]
     fn ending_the_journal_removes_its_file_and_journals_nothing_after() {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut session = journalled(dir.path());
         session.apply(pick_left()).expect("applies");
         session.flush_journal();
         let path = session.recovery().and_then(Recovery::path).expect("named").to_owned();
-        session.finish_journal(Journal::Remove);
+        session.end_journal();
         assert!(!path.exists());
         assert!(session.recovery().is_none());
         session.apply(Command::Undo).expect("applies");

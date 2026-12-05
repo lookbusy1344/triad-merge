@@ -607,3 +607,20 @@ fn a_second_window_on_the_same_merge_leaves_the_first_windows_journal(cx: &mut T
     wait(cx, JOURNAL_DEBOUNCE);
     assert_eq!(session.journal().expect("written").commands().len(), 3);
 }
+
+/// Closing removes the journal off the UI thread and exits once it is gone. A second close
+/// asked for meanwhile ends nothing twice.
+#[gpui_kit::test]
+fn a_second_close_while_the_journal_ends_exits_once(cx: &mut TestAppContext) {
+    let session = Session::new();
+    let (window, view, finished) = session.open(cx, conflict(MergeOptions::default()));
+    work(cx, window, &view);
+    wait(cx, JOURNAL_DEBOUNCE);
+    press(cx, window, "secondary-w");
+    cx.simulate_prompt_answer(DISCARD);
+    press(cx, window, "secondary-w");
+    cx.simulate_prompt_answer(DISCARD);
+    cx.run_until_parked();
+    assert_eq!(finished.codes(), [ExitCode::Cancelled]);
+    assert_eq!(session.journal(), None);
+}
