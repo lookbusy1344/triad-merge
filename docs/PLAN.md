@@ -24,7 +24,7 @@ The conformance suite covers git, jj and internal jj repositories, with six chec
 
 Toolchain: stable Rust 1.100, `rust-version` 1.100. Dependencies: jj-lib and jj-core 0.48.0, gix 0.90, gpui-kit 0.8.1. The vendored `gpui-base` editor patch and test-only `jj-local-util` flush patch are documented in their `PATCHES.md` files. Dependency issues live in `gpui-kit-issues.md` and `gix-issues.md`.
 
-Build profiles and their sizes are in `DESIGN.md` §A13.8. CI tests Linux, macOS and Windows. Release checks include Linux and Windows ARM64. Weekly workflows run benchmarks and security audits. The recorded full suite takes 19 s on macOS and 91 s on CI's Windows runner (`DESIGN.md` §A13.5). CI results and release history belong in GitHub and jj.
+Build profiles and their sizes are in `DESIGN.md` §A13.8. CI tests Linux, macOS and Windows. Release checks include Linux and Windows ARM64. Weekly workflows run benchmarks and security audits. The recorded full suite takes 19 s on macOS and 89 s on CI's Windows runner (`DESIGN.md` §A13.5). CI results and release history belong in GitHub and jj.
 
 ## 2. Next steps
 
