@@ -360,6 +360,7 @@ inputs-differ = { $encoding } (indata skiljer sig)
 word-merged = { $count } sammanslagna per ord
 unresolved = { $count } olösta
 mixed-endings = blandade radslut
+journal-off-shared = ingen journal: den här sammanslagningen är öppen i ett annat fönster
 compare-whitespace = blanktecken räknas
 compare-line-endings = radslut ignoreras
 compare-trailing = blanktecken i radslut ignoreras

@@ -2,6 +2,7 @@
 //! [`Recovery`] builds each write's bytes; the front end runs the write and its sync on a
 //! background thread, since a sync can take tens of milliseconds, and holds the tasks.
 
+use std::fs::{File, TryLockError};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,14 +14,21 @@ use merge_content::ByteLimit;
 use merge_core::document::{Command, Start};
 use merge_core::journal::{InputHashes, JOURNAL_EXTENSION, Journal, input_hashes};
 use merge_core::merge3::Inputs;
+use same_file::Handle;
 
 const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 const JOURNAL_MAX_AGE_DAYS: u64 = 30;
 /// A journal not written for this long is deleted.
 const JOURNAL_MAX_AGE: Duration = Duration::from_secs(JOURNAL_MAX_AGE_DAYS * SECONDS_PER_DAY);
+/// The extension of the file beside a journal that the session owning the journal locks.
+pub const LOCK_EXTENSION: &str = "lock";
+/// How many times a claim opens the lock file again when its owner deleted it between the
+/// open and the lock.
+const CLAIM_TRIES: usize = 3;
 
-/// Delete the journals in `dir` older than [`JOURNAL_MAX_AGE`] at `now`. A journal that cannot
-/// be deleted is logged and stays, since it costs only disk space.
+/// Delete the journals in `dir` older than [`JOURNAL_MAX_AGE`] at `now`, and the lock files a
+/// crash left that old. A file that cannot be deleted is logged and stays, since it costs only
+/// disk space.
 pub fn prune(dir: &Path, now: SystemTime) {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -38,16 +46,131 @@ pub fn prune(dir: &Path, now: SystemTime) {
 }
 
 fn prune_entry(path: &Path, now: SystemTime) -> io::Result<()> {
-    if path.extension().is_none_or(|extension| extension != JOURNAL_EXTENSION) {
+    let Some(extension) = path.extension() else {
+        return Ok(());
+    };
+    let journal = extension == JOURNAL_EXTENSION;
+    if !journal && extension != LOCK_EXTENSION {
         return Ok(());
     }
     let metadata = std::fs::symlink_metadata(path)?;
     // A file written in the future has no age, and `duration_since` fails.
     let expired = now.duration_since(metadata.modified()?).is_ok_and(|age| age > JOURNAL_MAX_AGE);
-    if expired {
-        std::fs::remove_file(path)?;
+    if !expired {
+        return Ok(());
     }
-    Ok(())
+    if journal {
+        return std::fs::remove_file(path);
+    }
+    if !metadata.is_file() {
+        return Ok(());
+    }
+    // A live session holds its lock: only a crash leaves one free.
+    let file = File::options().write(true).open(path)?;
+    match file.try_lock() {
+        Ok(()) => std::fs::remove_file(path),
+        Err(TryLockError::WouldBlock) => Ok(()),
+        Err(TryLockError::Error(error)) => Err(error),
+    }
+}
+
+/// Why a session keeps no journal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Off {
+    /// Another session on the same inputs and output holds the journal.
+    Shared,
+}
+
+/// A session's exclusive lock on the file beside its journal. Dropping it deletes the file,
+/// then unlocks it.
+#[derive(Debug)]
+struct JournalLock {
+    path: PathBuf,
+    /// Holds the lock until the field drops, after [`JournalLock::drop`] deletes the file.
+    _file: Handle,
+}
+
+impl Drop for JournalLock {
+    fn drop(&mut self) {
+        // A session that opened the file before the deletion finds it gone from the path once
+        // it holds the lock, and claims the next one.
+        match std::fs::remove_file(&self.path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            // Pruning deletes it once it is old, and a later session claims it meanwhile.
+            Err(error) => {
+                let path = self.path.display();
+                tracing::warn!(%error, %path, "cannot delete the journal's lock");
+            }
+        }
+    }
+}
+
+/// A session's claim on its journal.
+#[derive(Debug)]
+enum Claim {
+    /// The session owns the journal until the lock drops. Without a lock, where the file
+    /// system offers none, it goes on as the only session.
+    Owned { _lock: Option<JournalLock> },
+    /// Another session holds it.
+    Held,
+}
+
+impl Claim {
+    /// Claim the journal at `journal` by locking the file beside it.
+    fn take(journal: &Path) -> Self {
+        let path = journal.with_extension(LOCK_EXTENSION);
+        match lock(&path) {
+            Ok(Some(file)) => Self::Owned { _lock: Some(JournalLock { path, _file: file }) },
+            Ok(None) => {
+                tracing::info!(path = %journal.display(), "another session holds the journal");
+                Self::Held
+            }
+            Err(error) => {
+                // Writes go on unlocked: only a second session on this merge shares the file.
+                tracing::warn!(%error, path = %path.display(), "cannot lock the journal");
+                Self::Owned { _lock: None }
+            }
+        }
+    }
+
+    fn owned(&self) -> bool {
+        matches!(self, Self::Owned { .. })
+    }
+}
+
+/// The lock on the file at `path`, or none when another session holds it.
+fn lock(path: &Path) -> io::Result<Option<Handle>> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    for _ in 0..CLAIM_TRIES {
+        let file = File::options().write(true).create(true).truncate(false).open(path)?;
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Ok(None),
+            Err(TryLockError::Error(error)) => return Err(error),
+        }
+        let file = Handle::from_file(file)?;
+        match Handle::from_path(path) {
+            Ok(current) if current == file => return Ok(Some(file)),
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::other("the lock file changed at every try"))
+}
+
+/// The claim of one session, shared with the thread that hashes its inputs: whichever names
+/// the journal first claims it.
+type ClaimSlot = Arc<Mutex<Option<Claim>>>;
+
+/// Whether the session owns the journal at `path`, claiming it if no one has yet.
+fn claim_in(slot: &ClaimSlot, path: &Path) -> bool {
+    // A claim is stored whole, so a panic holding the lock leaves it intact.
+    let mut claim = slot.lock().unwrap_or_else(PoisonError::into_inner);
+    claim.get_or_insert_with(|| Claim::take(path)).owned()
 }
 
 /// The journal at `path`, read under `limit`, if it has this format and holds commands.
@@ -79,6 +202,7 @@ pub struct Locator {
     dir: PathBuf,
     name: Option<PathBuf>,
     limit: ByteLimit,
+    claim: ClaimSlot,
 }
 
 /// The inputs' hashes, and the journal a crashed session left for them.
@@ -89,13 +213,15 @@ pub struct FoundJournal {
 }
 
 impl Locator {
-    /// Hash `inputs`, which start from `start`, and read the journal they name. Slow: the
-    /// hashes take 100 ms per input at 1M lines.
+    /// Hash `inputs`, which start from `start`, claim the journal they name and read it.
+    /// A journal another session holds is not read. Slow: the hashes take 100 ms per input
+    /// at 1M lines.
     #[must_use]
     pub fn find(&self, inputs: &Inputs, start: &Start) -> FoundJournal {
         let hashes = input_hashes(inputs);
         let path = self.path(&hashes, start);
-        FoundJournal { hashes, saved: read_saved(&path, self.limit) }
+        let saved = claim_in(&self.claim, &path).then(|| read_saved(&path, self.limit)).flatten();
+        FoundJournal { hashes, saved }
     }
 
     /// The directory the journals live in.
@@ -248,6 +374,9 @@ pub struct Recovery {
     log: Log,
     on_disk: OnDisk,
     gate: Gate,
+    claim: ClaimSlot,
+    /// Why the session keeps no journal, once it knows.
+    off: Option<Off>,
 }
 
 /// The journal, once the inputs' hashes have named its file.
@@ -274,6 +403,8 @@ impl Recovery {
             log: Log::Hashing { commands: Vec::new() },
             on_disk: OnDisk::Unknown,
             gate: Gate::new(),
+            claim: ClaimSlot::default(),
+            off: None,
         }
     }
 
@@ -292,7 +423,16 @@ impl Recovery {
         }
     }
 
+    /// Why the session keeps no journal: none while it keeps one.
+    #[must_use]
+    pub fn off(&self) -> Option<Off> {
+        self.off
+    }
+
     pub fn record(&mut self, command: Command) {
+        if self.off.is_some() {
+            return;
+        }
         match &mut self.log {
             Log::Hashing { commands } => commands.push(command),
             Log::Ready { journal, .. } => journal.record(command),
@@ -300,7 +440,8 @@ impl Recovery {
     }
 
     /// Name the file from `hashes` and move the waiting commands into the journal, for a
-    /// document that started from `start`. Returns whether the inputs were still hashing.
+    /// document that started from `start`; claim the file unless the hash did. Returns
+    /// whether the inputs were still hashing.
     pub fn hashed(&mut self, hashes: InputHashes, start: Start) -> bool {
         let Log::Hashing { commands } = &mut self.log else {
             return false;
@@ -310,6 +451,9 @@ impl Recovery {
             journal.record(command);
         }
         let path = self.dir.join(journal.file_name(self.name.as_deref()));
+        if !claim_in(&self.claim, &path) {
+            self.off = Some(Off::Shared);
+        }
         self.log = Log::Ready { path, journal };
         true
     }
@@ -333,7 +477,7 @@ impl Recovery {
         let Log::Ready { path, journal } = &self.log else {
             return None;
         };
-        if !self.behind() {
+        if self.off.is_some() || !self.behind() {
             return None;
         }
         let upto = journal.commands().len();
@@ -403,10 +547,14 @@ impl Recovery {
     }
 
     /// End the writes so far and return the removal of the file, which runs after any write
-    /// running; none before the inputs are hashed, when this session has written no file. No
-    /// write starts until [`Recovery::removed`] takes the removal's result.
+    /// running; none before the inputs are hashed, when this session has written no file, and
+    /// none when it keeps no journal. No write starts until [`Recovery::removed`] takes the
+    /// removal's result.
     pub fn discard(&mut self) -> Option<Removal> {
         self.retire();
+        if self.off.is_some() {
+            return None;
+        }
         let path = self.path()?.to_owned();
         self.on_disk = OnDisk::Removing;
         Some(Removal { path, gate: self.gate.clone() })
@@ -429,13 +577,21 @@ impl Recovery {
     /// Where this session's journal goes once the inputs hash, for a thread of its own.
     #[must_use]
     pub fn locator(&self) -> Locator {
-        Locator { dir: self.dir.clone(), name: self.name.clone(), limit: self.limit }
+        Locator {
+            dir: self.dir.clone(),
+            name: self.name.clone(),
+            limit: self.limit,
+            claim: Arc::clone(&self.claim),
+        }
     }
 
     /// The journal a crashed session left for these inputs, if it has this format and holds
     /// commands.
     #[must_use]
     pub fn saved(&self) -> Option<Journal> {
+        if self.off.is_some() {
+            return None;
+        }
         read_saved(self.path()?, self.limit)
     }
 
@@ -845,7 +1001,8 @@ mod tests {
         assert!(recovery.removed(removal.run()), "the file lacks the command it held");
         let (write, upto) = recovery.next_write().expect("a write");
         assert_eq!((write.mode, upto), (WriteMode::Whole, 1));
-        let mut empty = ready(dir.path(), 0);
+        let other = tempfile::tempdir().expect("tempdir");
+        let mut empty = ready(other.path(), 0);
         let removal = empty.discard().expect("a named journal");
         assert!(!empty.removed(removal.run()), "no commands to write");
         assert!(empty.next_write().is_none());
@@ -928,6 +1085,8 @@ mod tests {
         let mut crashed = ready(dir.path(), 2);
         assert!(write_next(&mut crashed));
         let path = crashed.path().expect("hashed").to_owned();
+        // The crash ends the session, which frees its claim.
+        drop(crashed);
         let mut bytes = std::fs::read(&path).expect("readable");
         bytes.extend_from_slice(b"{\"Clear\":");
         std::fs::write(&path, bytes).expect("written");
@@ -944,6 +1103,7 @@ mod tests {
             Command::Edit(EditBatch(vec![TextPatch { range: 0..0, text: "x".repeat(MIB) }]));
         crashed.record(paste.clone());
         assert!(write_next(&mut crashed));
+        drop(crashed);
         let reader = |mib| {
             let mut recovery = Recovery::new(dir.path().to_owned(), None)
                 .with_limit(ByteLimit::from_mib(mib).expect("a limit"));
@@ -1010,6 +1170,104 @@ mod tests {
         crashed(dir.path(), 1);
         let recovery = Recovery::new(dir.path().to_owned(), Some(PathBuf::from("/repo/a.txt")));
         assert!(recovery.locator().find(&inputs(), &start()).saved.is_none(), "another name");
+    }
+
+    /// A second session on [`ready`]'s inputs and output, named through its locator as the
+    /// window does.
+    fn second(dir: &Path) -> (Recovery, Option<Journal>) {
+        let mut recovery = Recovery::new(dir.to_owned(), None);
+        let found = recovery.locator().find(&inputs(), &start());
+        assert!(recovery.hashed(found.hashes, start()));
+        (recovery, found.saved)
+    }
+
+    #[test]
+    fn a_second_session_on_a_journal_in_use_neither_offers_nor_writes_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut first = ready(dir.path(), 1);
+        assert!(write_next(&mut first));
+        let (mut second, saved) = second(dir.path());
+        assert!(saved.is_none(), "the first session's journal is no crash");
+        assert_eq!(second.off(), Some(Off::Shared));
+        assert_eq!(first.off(), None);
+        second.record(clear(RegionIx::new(7)));
+        assert!(second.next_write().is_none());
+        assert!(second.discard().is_none(), "the first session's journal stays");
+        second.flush(hashes, start());
+        assert_eq!(file_commands(&first), [clear(RegionIx::new(0))]);
+        first.record(clear(RegionIx::new(1)));
+        assert!(write_next(&mut first));
+        assert_eq!(file_commands(&first), [clear(RegionIx::new(0)), clear(RegionIx::new(1))]);
+    }
+
+    #[test]
+    fn a_second_session_ending_while_hashing_leaves_the_journal_in_use() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut first = ready(dir.path(), 1);
+        assert!(write_next(&mut first));
+        let mut second = Recovery::new(dir.path().to_owned(), None);
+        second.record(clear(RegionIx::new(7)));
+        second.flush(hashes, start());
+        assert_eq!(second.off(), Some(Off::Shared));
+        assert_eq!(file_commands(&first), [clear(RegionIx::new(0))]);
+    }
+
+    #[test]
+    fn a_journal_is_offered_once_the_session_holding_it_ends() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut first = ready(dir.path(), 1);
+        assert!(write_next(&mut first));
+        drop(first);
+        let (second, saved) = second(dir.path());
+        assert_eq!(second.off(), None);
+        assert_eq!(saved.expect("offered").commands(), [clear(RegionIx::new(0))]);
+    }
+
+    #[test]
+    fn an_ended_session_leaves_only_its_journal() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut first = ready(dir.path(), 1);
+        assert!(write_next(&mut first));
+        let journal = first.path().expect("hashed").to_owned();
+        drop(first);
+        let left: Vec<_> = std::fs::read_dir(dir.path())
+            .expect("listed")
+            .map(|entry| entry.expect("an entry").path())
+            .collect();
+        assert_eq!(left, [journal]);
+    }
+
+    #[test]
+    fn a_session_ending_before_its_hash_lands_keeps_the_claim_the_hash_took() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut recovery = Recovery::new(dir.path().to_owned(), None);
+        recovery.record(clear(RegionIx::new(0)));
+        // The background hash claims the journal, and the session ends before it lands.
+        let found = recovery.locator().find(&inputs(), &start());
+        recovery.flush(hashes, start());
+        assert_eq!(recovery.off(), None);
+        assert_eq!(file_commands(&recovery), [clear(RegionIx::new(0))]);
+        assert!(!recovery.hashed(found.hashes, start()));
+    }
+
+    #[test]
+    fn prune_deletes_an_old_lock_no_session_holds_and_keeps_a_held_one() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let held = ready(dir.path(), 0);
+        let held_lock = held.path().expect("hashed").with_extension(LOCK_EXTENSION);
+        let old = now() - 31 * DAY;
+        std::fs::File::options()
+            .write(true)
+            .open(&held_lock)
+            .expect("claimed")
+            .set_modified(old)
+            .expect("set");
+        let stale = dir.path().join(format!("crashed.{LOCK_EXTENSION}"));
+        file_written_at(&stale, old);
+        prune(dir.path(), now());
+        assert!(!stale.exists());
+        assert!(held_lock.exists());
+        assert_eq!(held.off(), None);
     }
 
     #[test]

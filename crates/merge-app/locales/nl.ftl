@@ -360,6 +360,7 @@ inputs-differ = { $encoding } (invoer verschilt)
 word-merged = { $count } per woord samengevoegd
 unresolved = { $count } onopgelost
 mixed-endings = gemengde regeleinden
+journal-off-shared = geen journaal: deze samenvoeging is in een ander venster open
 compare-whitespace = witruimte telt
 compare-line-endings = regeleinden genegeerd
 compare-trailing = witruimte aan regeleinde genegeerd

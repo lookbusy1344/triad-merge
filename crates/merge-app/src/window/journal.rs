@@ -142,6 +142,8 @@ impl MergeWindow {
         if !recovery.hashed(found.hashes, start) {
             return;
         }
+        // The status bar says when another session holds the journal.
+        cx.notify();
         if !self.offer_restore(found.saved, window, cx) {
             self.write_journal(cx);
         }

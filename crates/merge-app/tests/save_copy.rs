@@ -12,6 +12,7 @@ use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use merge_app::window::SAVE_NOTE_ID;
 use merge_app::{ExitCode, MergeWindow, WindowSettings};
 use merge_core::document::{MergeDocument, OutputEnding};
+use merge_core::journal::JOURNAL_EXTENSION;
 use tempfile::TempDir;
 
 /// Past every journal delay, so each write has run.
@@ -84,8 +85,9 @@ impl Session {
             return Vec::new();
         };
         let mut files: Vec<_> = entries
-            .map(|e| {
-                let path = e.expect("entry").path();
+            .map(|e| e.expect("entry").path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == JOURNAL_EXTENSION))
+            .map(|path| {
                 let bytes = std::fs::read(&path).expect("journal file");
                 (path, bytes)
             })
@@ -213,12 +215,14 @@ fn a_cancelled_dialog_writes_nothing(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(s.note(cx), None);
     assert_eq!(s.finished.codes(), []);
-    // Without a change the journal writes nothing, so nothing is in the directory.
+    // Without a change the journal writes nothing, so the directory holds only the
+    // journal's directory, where the session holds its lock.
     let names: Vec<_> = std::fs::read_dir(s.dir.path())
         .expect("dir")
         .map(|e| e.expect("entry").file_name())
         .collect();
-    assert_eq!(names, Vec::<std::ffi::OsString>::new());
+    assert_eq!(names, [std::ffi::OsString::from("journal")]);
+    assert_eq!(s.journal(cx), []);
 }
 
 #[gpui_kit::test]

@@ -305,6 +305,7 @@ inputs-differ = { $encoding }（入力が異なる）
 word-merged = { $count } 件を単語単位でマージ
 unresolved = { $count } 件未解決
 mixed-endings = 改行コード混在
+journal-off-shared = ジャーナルなし: このマージは別のウィンドウで開いています
 compare-whitespace = 空白を区別
 compare-line-endings = 改行コードを無視
 compare-trailing = 行末の空白を無視

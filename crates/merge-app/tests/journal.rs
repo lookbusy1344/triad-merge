@@ -6,10 +6,10 @@ use merge_core::index::RegionIx;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use common::{Finished, act, open_with, set_caret};
+use common::{Finished, act, crash, open_with, set_caret};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
-use merge_app::window::JOURNAL_DEBOUNCE;
+use merge_app::window::{JOURNAL_DEBOUNCE, JOURNAL_OFF_ID};
 use merge_app::{ExitCode, MergeWindow, WindowSettings};
 use merge_core::diff::{DiffOptions, Whitespace};
 use merge_core::document::{Command, Labels, MergeDocument, MergeOptions, Resolution};
@@ -137,6 +137,7 @@ fn a_session_restores_after_a_crash(cx: &mut TestAppContext) {
     wait(cx, JOURNAL_DEBOUNCE);
     let expected = output(cx, &view);
     assert_eq!(expected.0, "xa\nR\nc\n");
+    crash(cx, window, view);
     // The first window never finishes: a crash. The same inputs open again.
     let (again, after, _) = session.open(cx, conflict(MergeOptions::default()));
     assert!(cx.has_pending_prompt(), "a restore is offered");
@@ -159,6 +160,7 @@ fn the_restore_is_offered_once_the_inputs_are_hashed(cx: &mut TestAppContext) {
     let (window, view, _) = session.open(cx, conflict(MergeOptions::default()));
     work(cx, window, &view);
     wait(cx, JOURNAL_DEBOUNCE);
+    crash(cx, window, view);
     // The inputs hash off the UI thread, so the window shows before the offer.
     let _ = open_with(cx, conflict(MergeOptions::default()), &session.settings());
     assert!(!cx.has_pending_prompt(), "not before the inputs are hashed");
@@ -200,6 +202,7 @@ fn start_over_discards_the_journal(cx: &mut TestAppContext) {
     let (window, view, _) = session.open(cx, conflict(MergeOptions::default()));
     work(cx, window, &view);
     wait(cx, JOURNAL_DEBOUNCE);
+    crash(cx, window, view);
     let (_, after, _) = session.open(cx, conflict(MergeOptions::default()));
     cx.simulate_prompt_answer(START_OVER);
     cx.run_until_parked();
@@ -215,6 +218,7 @@ fn commands_while_the_offer_is_open_keep_the_crashed_journal(cx: &mut TestAppCon
     let (window, view, _) = session.open(cx, conflict(MergeOptions::default()));
     work(cx, window, &view);
     wait(cx, JOURNAL_DEBOUNCE);
+    crash(cx, window, view);
     let (again, after, _) = session.open(cx, conflict(MergeOptions::default()));
     assert!(cx.has_pending_prompt(), "a restore is offered");
     set_caret(cx, &after, 0);
@@ -231,6 +235,7 @@ fn start_over_journals_the_commands_made_while_the_offer_was_open(cx: &mut TestA
     work(cx, window, &view);
     wait(cx, JOURNAL_DEBOUNCE);
     assert_eq!(session.journal().expect("written").commands().len(), 2);
+    crash(cx, window, view);
     let (again, after, _) = session.open(cx, conflict(MergeOptions::default()));
     assert!(cx.has_pending_prompt(), "a restore is offered");
     set_caret(cx, &after, 0);
@@ -248,6 +253,7 @@ fn restore_uses_the_journals_options_over_the_current_ones(cx: &mut TestAppConte
     let (window, view, _) = session.open(cx, conflict(MergeOptions::default()));
     work(cx, window, &view);
     wait(cx, JOURNAL_DEBOUNCE);
+    crash(cx, window, view);
     let all = MergeOptions {
         diff: DiffOptions { whitespace: Whitespace::All, ..DiffOptions::default() },
         ..MergeOptions::default()
@@ -311,6 +317,7 @@ fn a_restored_session_puts_the_caret_on_its_first_conflict(cx: &mut TestAppConte
     set_caret(cx, &view, 0);
     act(cx, window, |window, cx| window.input("x", cx));
     wait(cx, JOURNAL_DEBOUNCE);
+    crash(cx, window, view);
     let (again, after, _) = session.open(cx, conflict(MergeOptions::default()));
     cx.simulate_prompt_answer(RESTORE);
     cx.run_until_parked();
@@ -412,6 +419,7 @@ fn a_restored_journal_with_a_torn_line_is_written_whole(cx: &mut TestAppContext)
     let (window, view, _) = session.open(cx, conflict(MergeOptions::default()));
     work(cx, window, &view);
     wait(cx, JOURNAL_DEBOUNCE);
+    crash(cx, window, view);
     // The crash cut the last write short.
     let mut torn = std::fs::read(session.journal_path()).expect("written");
     torn.extend_from_slice(b"{\"Clear\":{\"reg");
@@ -535,6 +543,7 @@ fn a_journal_name_survives_a_new_temporary_output(cx: &mut TestAppContext) {
     work(cx, window, &view);
     wait(cx, JOURNAL_DEBOUNCE);
     let expected = output(cx, &view);
+    crash(cx, window, view);
     let (_, after, _) = open_with(cx, conflict(MergeOptions::default()), &named("jj-resolve-B"));
     cx.run_until_parked();
     assert!(cx.has_pending_prompt(), "a restore is offered");
@@ -564,4 +573,37 @@ fn a_journal_that_does_not_replay_leaves_the_session_as_opened(cx: &mut TestAppC
         cx.read(|cx| view.read(cx).document().resolutions()[1].clone()),
         Resolution::Unresolved
     );
+}
+
+fn shows_journal_off(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
+    let mut shown = false;
+    act(cx, window, |window, _| {
+        shown = window.try_find(JOURNAL_OFF_ID).is_some();
+    });
+    shown
+}
+
+/// Two windows on one merge: the second keeps no journal, so neither replaces nor deletes
+/// the first's.
+#[gpui_kit::test]
+fn a_second_window_on_the_same_merge_leaves_the_first_windows_journal(cx: &mut TestAppContext) {
+    let session = Session::new();
+    let (first, first_view, _) = session.open(cx, conflict(MergeOptions::default()));
+    work(cx, first, &first_view);
+    wait(cx, JOURNAL_DEBOUNCE);
+    let (second, _view, finished) = session.open(cx, conflict(MergeOptions::default()));
+    assert!(!cx.has_pending_prompt(), "the first window's journal is no crash");
+    assert!(shows_journal_off(cx, second));
+    assert!(!shows_journal_off(cx, first));
+    press(cx, second, "secondary-alt-down");
+    press(cx, second, "secondary-1");
+    wait(cx, JOURNAL_DEBOUNCE);
+    press(cx, second, "secondary-w");
+    cx.simulate_prompt_answer(DISCARD);
+    cx.run_until_parked();
+    assert_eq!(finished.codes(), [ExitCode::Cancelled]);
+    assert_eq!(session.journal().expect("kept").commands().len(), 2);
+    press(cx, first, "secondary-1");
+    wait(cx, JOURNAL_DEBOUNCE);
+    assert_eq!(session.journal().expect("written").commands().len(), 3);
 }

@@ -275,7 +275,7 @@ The layer under both front ends. It owns everything a merge does outside the eng
 
 ### 8.5 Recovery
 
-`recovery::Recovery` builds the journal's writes; the front end runs each write and its sync on a background thread, since a sync on macOS costs about 4 ms. `Locator` finds an earlier journal for the same inputs; a private `Gate` orders writes and removals across journal generations with one lock (`DESIGN.md` §A13.4). `replay` applies a file of commands for `--headless --commands`, in the journal's encoding.
+`recovery::Recovery` builds the journal's writes; the front end runs each write and its sync on a background thread, since a sync on macOS costs about 4 ms. `Locator` claims the journal for the session, through a lock file beside it, and finds an earlier journal for the same inputs; a session that cannot claim it keeps none (`Off`); a private `Gate` orders writes and removals across journal generations with one lock (`DESIGN.md` §A13.4). `replay` applies a file of commands for `--headless --commands`, in the journal's encoding.
 
 ### 8.6 Other services
 

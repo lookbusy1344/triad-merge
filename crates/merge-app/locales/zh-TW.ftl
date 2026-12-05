@@ -305,6 +305,7 @@ inputs-differ = { $encoding }（輸入不同）
 word-merged = { $count } 處逐詞合併
 unresolved = { $count } 個未解決
 mixed-endings = 換行字元混用
+journal-off-shared = 無日誌：此合併已在另一個視窗中開啟
 compare-whitespace = 空白有意義
 compare-line-endings = 忽略換行字元
 compare-trailing = 忽略行尾空白

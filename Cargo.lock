@@ -5882,6 +5882,7 @@ dependencies = [
  "merge-content",
  "merge-core",
  "merge-syntax",
+ "same-file",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",

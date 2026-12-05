@@ -26,6 +26,13 @@ pub fn act(
     cx.update_window(window, |_, window, cx| f(window, cx)).expect("window open");
 }
 
+/// End `window` as a crash does: the window and its session go, and nothing finishes.
+pub fn crash(cx: &mut TestAppContext, window: AnyWindowHandle, view: Entity<MergeWindow>) {
+    act(cx, window, |window, _| window.remove_window());
+    drop(view);
+    cx.run_until_parked();
+}
+
 /// The editor's text and the core's output.
 pub fn texts(cx: &mut TestAppContext, view: &Entity<MergeWindow>) -> (String, String) {
     cx.read(|cx| {

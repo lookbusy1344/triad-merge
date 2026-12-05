@@ -45,6 +45,7 @@ use merge_core::text::Text;
 use merge_core::unusual::{Unusual, escaped};
 use merge_session::ending::{Closing, SaveFailed, Undone, UnresolvedSave};
 use merge_session::origin::{self, find_merge};
+use merge_session::recovery::Recovery;
 use merge_session::repository::Handoff;
 use merge_session::resolve::Destination;
 use merge_syntax::language::Language;
@@ -215,6 +216,8 @@ pub const TOOLBAR_ID: &str = "toolbar";
 pub const CONFLICT_BADGE_ID: &str = "conflict-badge";
 /// The status bar's warning that the saved output mixes line endings.
 pub const MIXED_ENDINGS_ID: &str = "mixed-endings";
+/// The status bar's warning that the session keeps no recovery journal.
+pub const JOURNAL_OFF_ID: &str = "journal-off";
 /// The status bar's note after Save or Save Copy As.
 pub const SAVE_NOTE_ID: &str = "save-note";
 
@@ -3062,8 +3065,9 @@ fn region_decorations(bands: &[Band], tones: &Tones) -> Vec<RangeDecoration> {
 }
 
 impl MergeWindow {
-    /// The status bar: the counts, the save note and the mixed-endings warning.
-    fn render_status(&self, mixed_tone: Hsla, theme: &Theme) -> impl IntoElement + use<> {
+    /// The status bar: the counts, the save note, the mixed-endings warning and the warning
+    /// that the session keeps no journal.
+    fn render_status(&self, warning_tone: Hsla, theme: &Theme) -> impl IntoElement + use<> {
         status_bar::bar(STATUS_ID, self.status.clone(), theme)
             .child(status_bar::item(STATUS_TEXT_ID, self.status.clone()))
             .children(self.save_note.clone().map(|note| {
@@ -3081,10 +3085,20 @@ impl MergeWindow {
                         .test_support()
                         .role(Role::Status)
                         .aria_label(strings::mixed_endings())
-                        .text_color(mixed_tone)
+                        .text_color(warning_tone)
                         .child(strings::mixed_endings()),
                 )
             })
+            .children(self.session.recovery().and_then(Recovery::off).map(|off| {
+                let note = strings::journal_off(off);
+                div()
+                    .id(JOURNAL_OFF_ID)
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(note.clone())
+                    .text_color(warning_tone)
+                    .child(note)
+            }))
     }
 
     /// Whether the window draws its own menu bar (spec §2.2).
@@ -3099,11 +3113,11 @@ impl Render for MergeWindow {
         let ticks = self.view_ticks();
         self.menu_bar.show(ticks, window, cx);
         self.drive_measure(window, cx);
-        let mixed_tone = self.tones(cx).mark(Tone::Conflict);
+        let warning_tone = self.tones(cx).mark(Tone::Conflict);
         let controls = self.input_controls(cx);
         let theme = cx.theme();
         let (ui_font, border) = (theme.font_family.clone(), theme.border);
-        let status = self.render_status(mixed_tone, theme);
+        let status = self.render_status(warning_tone, theme);
         let (input_headings, result_heading) = self.render_headings(theme, controls);
         Self::on_merge_actions(v_flex(), cx)
             .size_full()

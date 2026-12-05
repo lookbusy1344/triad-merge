@@ -22,6 +22,7 @@ use merge_session::jj_native::{
     StackCommit, StackPath, Stay, VersionState, stays,
 };
 use merge_session::native::{LeftAt, Revision};
+use merge_session::recovery::Off;
 use merge_view::nav::Sides;
 use merge_view::status::{Divergence, Role, Status};
 use vcs::{ChangeInfo, IdKind, RepoKind};
@@ -1128,6 +1129,13 @@ texts! {
     /// The status bar's warning, in the conflict tone, that the saved output mixes line
     /// endings.
     mixed_endings = "mixed-endings";
+}
+
+/// The status bar's warning that the session keeps no recovery journal, and why.
+pub(crate) fn journal_off(off: Off) -> SharedString {
+    match off {
+        Off::Shared => t!("journal-off-shared"),
+    }
 }
 
 /// The status bar's note after Save Copy As: how many conflicts the copy holds.

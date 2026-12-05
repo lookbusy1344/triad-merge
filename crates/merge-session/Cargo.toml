@@ -22,6 +22,8 @@ merge-config.workspace = true
 merge-core.workspace = true
 # Syntax-aware merging: languages and their boundaries.
 merge-syntax.workspace = true
+# Whether a journal's lock file is still the one at its path.
+same-file.workspace = true
 serde_json.workspace = true
 # Atomic writes: a temporary file beside the target, renamed over it.
 tempfile.workspace = true

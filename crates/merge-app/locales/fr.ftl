@@ -369,6 +369,7 @@ unresolved =
        *[other] { $count } non résolus
     }
 mixed-endings = fins de ligne mixtes
+journal-off-shared = pas de journal : cette fusion est ouverte dans une autre fenêtre
 compare-whitespace = espaces significatifs
 compare-line-endings = fins de ligne ignorées
 compare-trailing = espaces de fin ignorés

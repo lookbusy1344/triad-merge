@@ -310,13 +310,15 @@ impl Session {
         }
     }
 
-    /// Do what the end of a session asks of the journal.
+    /// Do what the end of a session asks of the journal, then keep none from here on, which
+    /// frees the journal for the next session on this merge.
     pub fn finish_journal(&mut self, journal: Journal) {
         match journal {
             Journal::Remove => self.end_journal(),
             Journal::Flush => self.flush_journal(),
             Journal::Keep => {}
         }
+        self.recovery = None;
     }
 
     /// What Save & Exit does now (spec §6.2).

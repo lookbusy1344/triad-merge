@@ -305,6 +305,7 @@ inputs-differ = { $encoding }(입력이 다름)
 word-merged = { $count }개 단어 단위로 병합
 unresolved = { $count }개 해결되지 않음
 mixed-endings = 줄 끝 혼용
+journal-off-shared = 저널 없음: 이 병합은 다른 창에서 열려 있습니다
 compare-whitespace = 공백 구분
 compare-line-endings = 줄 끝 무시
 compare-trailing = 줄 끝 공백 무시

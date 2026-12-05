@@ -261,6 +261,7 @@ mod jj {
         let picked = cx.read(|cx| view.read(cx).document().text());
         assert_eq!(picked, "left\n");
         // The first window never finishes: a crash. The run after it loads the same conflict.
+        crate::common::crash(cx, window, view);
         let (_, after) = open_journalled(cx, &fixture, &merge, journal.path());
         assert!(cx.has_pending_prompt(), "a restore is offered");
         cx.simulate_prompt_answer("Restore");

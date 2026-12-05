@@ -360,6 +360,7 @@ inputs-differ = { $encoding } (Eingaben unterscheiden sich)
 word-merged = { $count } nach Wörtern gemergt
 unresolved = { $count } ungelöst
 mixed-endings = gemischte Zeilenenden
+journal-off-shared = kein Journal: diese Zusammenführung ist in einem anderen Fenster offen
 compare-whitespace = Leerraum zählt
 compare-line-endings = Zeilenenden ignoriert
 compare-trailing = Leerraum am Zeilenende ignoriert

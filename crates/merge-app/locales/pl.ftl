@@ -375,6 +375,7 @@ inputs-differ = { $encoding } (wejścia się różnią)
 word-merged = Scalone po słowach: { $count }
 unresolved = Nierozwiązane: { $count }
 mixed-endings = mieszane końce wierszy
+journal-off-shared = brak dziennika: to scalanie jest otwarte w innym oknie
 compare-whitespace = białe znaki mają znaczenie
 compare-line-endings = końce wierszy pomijane
 compare-trailing = białe znaki na końcu wierszy pomijane

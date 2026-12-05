@@ -375,6 +375,7 @@ inputs-differ = { $encoding } (входы различаются)
 word-merged = Слито по словам: { $count }
 unresolved = Не разрешено: { $count }
 mixed-endings = смешанные концы строк
+journal-off-shared = без журнала: это слияние открыто в другом окне
 compare-whitespace = пробелы значимы
 compare-line-endings = концы строк игнорируются
 compare-trailing = пробелы в конце строк игнорируются
