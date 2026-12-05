@@ -253,6 +253,8 @@ fn a_pick_keeps_each_panes_current_match(cx: &mut TestAppContext) {
     act(cx, window, |window, cx| window.click(RESULT_ID, cx));
     press(cx, window, "secondary-1");
     assert_eq!(counts(cx, &view), [some("2 of 2"), some("1 of 1")]);
+    assert_eq!(current(cx, &view, LEFT_PANE), Some((1, Source::Side(0), 1, 1..2)));
+    assert_eq!(current(cx, &view, RIGHT_PANE), Some((1, Source::Side(1), 1, 0..1)));
 }
 
 /// The backgrounds of the runs top pane `pane` draws on row `row`.

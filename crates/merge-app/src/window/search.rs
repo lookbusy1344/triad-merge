@@ -62,7 +62,7 @@ impl MergeWindow {
         }
     }
 
-    /// Search the input panes again for the same query after the rows or panes changed,
+    /// Search the input panes again for the same query after the panes or the inputs changed,
     /// keeping each pane's current match.
     pub(super) fn search_inputs_again(&mut self, cx: &mut Context<Self>) {
         if self.input_find.query().is_some() {

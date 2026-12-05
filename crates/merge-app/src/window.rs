@@ -1247,7 +1247,7 @@ impl MergeWindow {
         match self.apply(Command::Edit(batch), cx) {
             Ok(applied) => {
                 self.apply_patches(&applied.patches, Caret::Follow, window, cx);
-                self.follow(&applied, cx);
+                self.follow(&applied);
                 self.refresh(cx);
             }
             Err(error) => {
@@ -1267,7 +1267,7 @@ impl MergeWindow {
         match self.apply(command, cx) {
             Ok(applied) => {
                 self.apply_patches(&applied.patches, Caret::AtChange, window, cx);
-                self.follow(&applied, cx);
+                self.follow(&applied);
                 self.refresh(cx);
             }
             Err(error) => log_refused(&error, "a command"),
@@ -1316,13 +1316,12 @@ impl MergeWindow {
         self.settings_errors.as_ref()
     }
 
-    fn follow(&mut self, applied: &Applied, cx: &mut Context<Self>) {
+    fn follow(&mut self, applied: &Applied) {
         self.rows.update(self.session.document(), applied);
         self.highlights.update(applied);
         if applied.regions_changed {
             self.move_ends = moves::move_ends(self.session.document(), &self.rows);
             self.scroll.rows_changed(self.rows.row_count());
-            self.search_inputs_again(cx);
         }
     }
     fn reload_result(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1507,7 +1506,7 @@ impl MergeWindow {
         match self.apply(Command::Edit(batch), cx) {
             Ok(applied) => {
                 self.apply_patches(&applied.patches, Caret::Follow, window, cx);
-                self.follow(&applied, cx);
+                self.follow(&applied);
                 self.refresh(cx);
             }
             Err(error) => {
