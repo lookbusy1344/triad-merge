@@ -95,7 +95,7 @@ Region offsets live in a Fenwick tree of region byte lengths, and a second one o
 
 #### A4.6 Edit model (`merge_core::document`)
 
-`Command::Edit(EditBatch)` carries one user action. The rules are spec §4.5's. One rule needs its reason: a zero-width insertion after a byte other than `\n` joins the region holding that byte, and one at a line start goes to an empty region at that offset if there is one; without the first clause, typing `ab` into an empty region would put `b` in the next region. A typed newline takes `typed_ending`; since the editor has already made the edit, `apply` returns only the corrections, which the view applies inside its reentrancy guard.
+`Command::Edit(EditBatch)` carries one user action. The rules are spec §4.5's. One rule needs its reason: a zero-width insertion after a byte other than `\n` joins the region holding that byte, and one at a line start goes to an empty region at that offset if there is one; without the first clause, typing `ab` into an empty region would put `b` in the next region. A typed newline takes `typed_ending`; since the editor has already made the edit, `apply` returns only the corrections, which the view applies inside its reentrancy guard. Each user patch gets at most one correction, from its first line break that needs a fix to its last, so a pasted file of a million lines costs the editor one replacement, not a million.
 
 #### A4.7 Two-way diff (`merge_core::diff2`)
 

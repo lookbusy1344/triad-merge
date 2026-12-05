@@ -229,6 +229,22 @@ fn the_editors_own_undo_does_not_run(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_multi_line_paste_into_a_crlf_file_gets_crlf_and_leaves_the_caret_after_it(
+    cx: &mut TestAppContext,
+) {
+    let crlf = "one\r\ntwo\r\n";
+    let (window, view) = open(cx, doc(crlf, crlf, crlf));
+    act(cx, window, |window, cx| window.click(RESULT_ID, cx));
+    // After "one\r\n".
+    set_caret(cx, &view, 5);
+    act(cx, window, |window, cx| window.input("x\ny\nz\n", cx));
+    let (editor, core) = texts(cx, &view);
+    assert_eq!(core, "one\r\nx\r\ny\r\nz\r\ntwo\r\n");
+    assert_eq!(editor, core);
+    assert_eq!(caret(cx, &view), "one\r\nx\r\ny\r\nz\r\n".len());
+}
+
+#[gpui_kit::test]
 fn edits_that_arrive_together_keep_the_editor_and_core_equal(cx: &mut TestAppContext) {
     let crlf = "one\r\ntwo\r\n";
     let (window, view) = open(cx, doc(crlf, crlf, crlf));

@@ -2936,10 +2936,7 @@ mod tests {
     #[test]
     fn a_paste_into_a_crlf_file_gets_crlf_endings() {
         let mut d = crlf_picked();
-        assert_eq!(
-            d.apply(insert(3, "x\ny\n")),
-            applied(vec![patch(4..4, "\r"), patch(6..6, "\r")])
-        );
+        assert_eq!(d.apply(insert(3, "x\ny\n")), applied(vec![patch(4..6, "\r\ny\r")]));
         assert_eq!(text_of(&d), "a\r\nx\r\ny\r\nL\r\n");
         assert_eq!(d.apply(insert(3, "u\r\n")), applied(vec![]));
         assert_eq!(text_of(&d), "a\r\nu\r\nx\r\ny\r\nL\r\n");
