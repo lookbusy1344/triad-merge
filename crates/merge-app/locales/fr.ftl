@@ -370,6 +370,7 @@ unresolved =
     }
 mixed-endings = fins de ligne mixtes
 journal-off-shared = pas de journal : cette fusion est ouverte dans une autre fenêtre
+journal-off-unlocked = pas de journal : il ne peut pas être verrouillé
 journal-off-full = pas de journal : il a dépassé { $mib } Mio
 compare-whitespace = espaces significatifs
 compare-line-endings = fins de ligne ignorées
@@ -433,6 +434,7 @@ err-not-recorded = { $path } est écrit, mais le dépôt n’a pas enregistré l
 err-save-writing = une sauvegarde écrit la fusion
 err-no-output = la fusion n’a pas de sortie à écrire
 err-save-running = une sauvegarde est en cours
+err-session-ended = la fusion est terminée
 err-encode = { $encoding } ne peut pas contenir { $character } (U+{ $code }) à la ligne { $line }
 err-binary = fichier binaire : un octet NUL dans les { $bytes } premiers octets
 err-invalid-utf8 = UTF-8 non valide à l’octet { $offset }

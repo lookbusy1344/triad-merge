@@ -154,6 +154,7 @@ impl Namer {
     fn refused(&self, error: &Refused) -> String {
         match error {
             Refused::Saving => self.say("err-save-writing", &[]),
+            Refused::Ended => self.say("err-session-ended", &[]),
             Refused::Core(_) => error.to_string(),
         }
     }
@@ -162,6 +163,7 @@ impl Namer {
         match error {
             CannotSave::NoOutput => self.say("err-no-output", &[]),
             CannotSave::Saving => self.say("err-save-running", &[]),
+            CannotSave::Ended => self.say("err-session-ended", &[]),
         }
     }
 
@@ -552,6 +554,8 @@ mod tests {
             Box::new(SemanticsError::GitInJjRepository(PathBuf::from("repo"))),
             Box::new(CannotSave::NoOutput),
             Box::new(Refused::Saving),
+            Box::new(Refused::Ended),
+            Box::new(CannotSave::Ended),
             Box::new(RestoreError::Version { found: JOURNAL_VERSION + 1 }),
             Box::new(RestoreError::Inputs),
             Box::new(SessionError::Read {

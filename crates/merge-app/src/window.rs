@@ -511,6 +511,7 @@ impl RebuildError {
 fn log_refused(refused: &Refused, what: &str) {
     match refused {
         Refused::Saving => tracing::debug!(what, "refused while a save runs"),
+        Refused::Ended => tracing::debug!(what, "refused after the session ended"),
         Refused::Core(error) => tracing::error!(%error, what, "the core refused"),
     }
 }
@@ -602,8 +603,6 @@ pub struct MergeWindow {
     inherited: Inherited,
     /// What the last Save or Save Copy As wrote, until the merge next changes.
     save_note: Option<SharedString>,
-    /// The session has finished; its journal ends before the window exits.
-    finishing: bool,
     /// The latest copy being written. Each copy waits for the one before, and the window
     /// exits only once the last has landed.
     copying: Option<Task<()>>,
@@ -868,7 +867,6 @@ impl MergeWindow {
             notice: settings.notice.clone(),
             inherited,
             save_note: None,
-            finishing: false,
             copying: None,
             save_task: None,
             go_to_line,

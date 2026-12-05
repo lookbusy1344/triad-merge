@@ -65,12 +65,23 @@ fn prune_entry(path: &Path, now: SystemTime) -> io::Result<()> {
     if !metadata.is_file() {
         return Ok(());
     }
-    // A live session holds its lock: only a crash leaves one free.
-    let file = File::options().write(true).open(path)?;
+    remove_free_lock(path, File::options().write(true).open(path)?)
+}
+
+/// Delete the lock file at `path`, opened as `file`, when no session holds it: a live session
+/// holds its lock, so only a crash leaves one free. A file no longer at the path, deleted and
+/// claimed again since the open, stays.
+fn remove_free_lock(path: &Path, file: File) -> io::Result<()> {
     match file.try_lock() {
-        Ok(()) => std::fs::remove_file(path),
-        Err(TryLockError::WouldBlock) => Ok(()),
-        Err(TryLockError::Error(error)) => Err(error),
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => return Ok(()),
+        Err(TryLockError::Error(error)) => return Err(error),
+    }
+    let file = Handle::from_file(file)?;
+    match Handle::from_path(path) {
+        Ok(current) if current == file => std::fs::remove_file(path),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
     }
 }
 
@@ -79,6 +90,8 @@ fn prune_entry(path: &Path, now: SystemTime) -> io::Result<()> {
 pub enum Off {
     /// Another session on the same inputs and output holds the journal.
     Shared,
+    /// The journal cannot be locked, so another session could share it.
+    Unlocked,
     /// The journal grew past `mib` MiB, the most a restore reads.
     Full { mib: u64 },
 }
@@ -111,11 +124,10 @@ impl Drop for JournalLock {
 /// A session's claim on its journal.
 #[derive(Debug)]
 enum Claim {
-    /// The session owns the journal until the lock drops. Without a lock, where the file
-    /// system offers none, it goes on as the only session.
-    Owned { _lock: Option<JournalLock> },
-    /// Another session holds it.
-    Held,
+    /// The session owns the journal until the lock drops.
+    Owned { _lock: JournalLock },
+    /// Another session holds it, or it cannot be locked.
+    Refused(Off),
 }
 
 impl Claim {
@@ -123,21 +135,26 @@ impl Claim {
     fn take(journal: &Path) -> Self {
         let path = journal.with_extension(LOCK_EXTENSION);
         match lock(&path) {
-            Ok(Some(file)) => Self::Owned { _lock: Some(JournalLock { path, _file: file }) },
+            Ok(Some(file)) => Self::Owned { _lock: JournalLock { path, _file: file } },
             Ok(None) => {
                 tracing::info!(path = %journal.display(), "another session holds the journal");
-                Self::Held
+                Self::Refused(Off::Shared)
             }
             Err(error) => {
-                // Writes go on unlocked: only a second session on this merge shares the file.
+                // Unlocked writes could replace another session's journal; the merge goes on
+                // without one.
                 tracing::warn!(%error, path = %path.display(), "cannot lock the journal");
-                Self::Owned { _lock: None }
+                Self::Refused(Off::Unlocked)
             }
         }
     }
 
-    fn owned(&self) -> bool {
-        matches!(self, Self::Owned { .. })
+    /// Why the session keeps no journal: none when it owns it.
+    fn off(&self) -> Option<Off> {
+        match self {
+            Self::Owned { .. } => None,
+            Self::Refused(off) => Some(*off),
+        }
     }
 }
 
@@ -168,11 +185,12 @@ fn lock(path: &Path) -> io::Result<Option<Handle>> {
 /// the journal first claims it.
 type ClaimSlot = Arc<Mutex<Option<Claim>>>;
 
-/// Whether the session owns the journal at `path`, claiming it if no one has yet.
-fn claim_in(slot: &ClaimSlot, path: &Path) -> bool {
+/// Why the session cannot own the journal at `path`, claiming it if no one has yet; none
+/// when it owns it.
+fn claim_in(slot: &ClaimSlot, path: &Path) -> Option<Off> {
     // A claim is stored whole, so a panic holding the lock leaves it intact.
     let mut claim = slot.lock().unwrap_or_else(PoisonError::into_inner);
-    claim.get_or_insert_with(|| Claim::take(path)).owned()
+    claim.get_or_insert_with(|| Claim::take(path)).off()
 }
 
 /// The journal at `path`, read under `limit`, if it has this format and holds commands.
@@ -216,13 +234,14 @@ pub struct FoundJournal {
 
 impl Locator {
     /// Hash `inputs`, which start from `start`, claim the journal they name and read it.
-    /// A journal another session holds is not read. Slow: the hashes take 100 ms per input
+    /// A journal this session cannot claim is not read. Slow: the hashes take 100 ms per input
     /// at 1M lines.
     #[must_use]
     pub fn find(&self, inputs: &Inputs, start: &Start) -> FoundJournal {
         let hashes = input_hashes(inputs);
         let path = self.path(&hashes, start);
-        let saved = claim_in(&self.claim, &path).then(|| read_saved(&path, self.limit)).flatten();
+        let owned = claim_in(&self.claim, &path).is_none();
+        let saved = owned.then(|| read_saved(&path, self.limit)).flatten();
         FoundJournal { hashes, saved }
     }
 
@@ -471,9 +490,7 @@ impl Recovery {
             journal.record(command);
         }
         let path = self.dir.join(journal.file_name(self.name.as_deref()));
-        if !claim_in(&self.claim, &path) {
-            self.off = Some(Off::Shared);
-        }
+        self.off = claim_in(&self.claim, &path);
         self.log = Log::Ready { path, journal };
         true
     }
@@ -1193,6 +1210,43 @@ mod tests {
         assert_eq!(limited(dir.path()).saved().expect("offered").commands(), [fill]);
     }
 
+    /// The bytes [`Command::Undo`] adds to a journal.
+    fn undo_line() -> usize {
+        let mut journal = Journal::with_hashes(hashes(), start());
+        journal.record(Command::Undo);
+        journal.lines_from(0).expect("serialises").len()
+    }
+
+    #[test]
+    fn an_append_to_exactly_the_limit_is_written() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut recovery = limited(dir.path());
+        let header = Journal::with_hashes(hashes(), start()).to_lines().expect("serialises").len();
+        recovery.record(paste(paste_to(MIB - undo_line(), header)));
+        assert!(write_next(&mut recovery));
+        recovery.record(Command::Undo);
+        let (write, upto) = recovery.next_write().expect("a write");
+        assert_eq!(write.mode, WriteMode::Append);
+        let result = write.run();
+        assert_eq!(result.as_ref().expect("no error"), &Written::Done);
+        recovery.written(write.mode, upto, result);
+        let path = recovery.path().expect("hashed").to_owned();
+        assert_eq!(std::fs::metadata(&path).expect("written").len(), MIB as u64);
+        assert_eq!(recovery.off(), None);
+    }
+
+    #[test]
+    fn an_append_one_byte_past_the_limit_ends_the_journal() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut recovery = limited(dir.path());
+        let header = Journal::with_hashes(hashes(), start()).to_lines().expect("serialises").len();
+        recovery.record(paste(paste_to(MIB + 1 - undo_line(), header)));
+        assert!(write_next(&mut recovery));
+        recovery.record(Command::Undo);
+        let (write, _) = recovery.next_write().expect("a write");
+        assert_eq!(write.run().expect("no error"), Written::Full);
+    }
+
     #[test]
     fn an_append_past_the_limit_deletes_the_journal_and_ends_it() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1378,6 +1432,36 @@ mod tests {
         assert_eq!(recovery.off(), None);
         assert_eq!(file_commands(&recovery), [clear(RegionIx::new(0))]);
         assert!(!recovery.hashed(found.hashes, start()));
+    }
+
+    #[test]
+    fn a_session_that_cannot_lock_its_journal_keeps_none() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        // A file where the journal directory goes: no lock file can be made.
+        let blocked = dir.path().join("journal");
+        std::fs::write(&blocked, b"").expect("written");
+        let mut recovery = Recovery::new(blocked.clone(), None);
+        let found = recovery.locator().find(&inputs(), &start());
+        assert!(found.saved.is_none());
+        assert!(recovery.hashed(found.hashes, start()));
+        assert_eq!(recovery.off(), Some(Off::Unlocked));
+        recovery.record(clear(RegionIx::new(0)));
+        assert!(recovery.next_write().is_none());
+        assert!(recovery.discard().is_none());
+    }
+
+    #[test]
+    fn prune_leaves_a_lock_claimed_again_after_it_opened_the_old_one() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join(format!("j.{LOCK_EXTENSION}"));
+        std::fs::write(&path, b"").expect("written");
+        // Prune opens the old lock; its owner then deletes it, and a new session claims one.
+        let stale = File::options().write(true).open(&path).expect("opened");
+        std::fs::remove_file(&path).expect("deleted");
+        let claimed = lock(&path).expect("locks").expect("free");
+        remove_free_lock(&path, stale).expect("no error");
+        assert!(path.exists(), "the new session's lock stays");
+        drop(claimed);
     }
 
     #[test]

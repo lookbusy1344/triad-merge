@@ -23,6 +23,9 @@ pub enum Refused {
     /// lost when the save ends the session, or missing from the journal it carries.
     #[error("a save is writing the merge")]
     Saving,
+    /// The session has ended.
+    #[error("the merge has ended")]
+    Ended,
     #[error(transparent)]
     Core(#[from] CommandError),
 }
@@ -34,6 +37,8 @@ pub enum CannotSave {
     NoOutput,
     #[error("a save is running")]
     Saving,
+    #[error("the merge has ended")]
+    Ended,
 }
 
 /// Why a preview of a save into a jj commit gave no report.
@@ -91,6 +96,8 @@ pub struct Session {
     recovery: Option<Recovery>,
     target: SaveTarget,
     saving: bool,
+    /// The session has ended: it takes no command and starts no save.
+    ended: bool,
     /// Commands applied and restores, which mark a change since the last Save.
     changes: u64,
     /// The last Save that wrote and recorded the output; none before any.
@@ -239,7 +246,7 @@ impl Session {
     /// A session on `doc` that saves to `target`, journalled in `recovery` when given.
     #[must_use]
     pub fn new(doc: MergeDocument, target: SaveTarget, recovery: Option<Recovery>) -> Self {
-        Self { doc, recovery, target, saving: false, changes: 0, last_saved: None }
+        Self { doc, recovery, target, saving: false, ended: false, changes: 0, last_saved: None }
     }
 
     #[must_use]
@@ -271,15 +278,32 @@ impl Session {
     ///
     /// [`Refused::Saving`] while a save runs.
     pub fn accepts(&self) -> Result<(), Refused> {
-        if self.saving { Err(Refused::Saving) } else { Ok(()) }
+        if self.ended {
+            Err(Refused::Ended)
+        } else if self.saving {
+            Err(Refused::Saving)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Whether the session has ended: it takes no command and starts no save.
+    #[must_use]
+    pub fn ended(&self) -> bool {
+        self.ended
+    }
+
+    /// Whether a save or the session's end keeps a new step from starting.
+    fn busy(&self) -> bool {
+        self.saving || self.ended
     }
 
     /// Apply `command` to the document, and record it in the journal when it applies.
     ///
     /// # Errors
     ///
-    /// [`Refused::Saving`] while a save runs, and [`Refused::Core`] for a command the
-    /// document refuses. The document and the journal are then unchanged.
+    /// [`Refused::Saving`] while a save runs, [`Refused::Ended`] once the session has ended,
+    /// and [`Refused::Core`] for a command the document refuses. The document and the journal are then unchanged.
     pub fn apply(&mut self, command: Command) -> Result<Applied, Refused> {
         self.accepts()?;
         // The journal keeps its own copy. An edit's batch is usually one keystroke.
@@ -330,15 +354,22 @@ impl Session {
     /// Remove the journal, on this thread, after any write running, and keep none from here
     /// on. The front end cancels its journal tasks first.
     pub fn end_journal(&mut self) {
-        if let Some(end) = self.finish_journal(Journal::Remove) {
+        if let Some(end) = self.journal_end(Journal::Remove) {
             end.run();
         }
     }
 
-    /// Keep no journal from here on, and return the job that does what the end of the session
-    /// asks of it; none without a journal. The job runs off the UI thread, since it waits for
-    /// a running write and its sync. The front end cancels its journal tasks first.
-    pub fn finish_journal(&mut self, journal: Journal) -> Option<JournalEnd> {
+    /// End the session: from here on it takes no command and starts no save. Returns the job
+    /// that does what the end asks of the journal; none without a journal, or once ended. The
+    /// job runs off the UI thread, since it waits for a running write and its sync. The front
+    /// end cancels its journal tasks first.
+    pub fn finish(&mut self, journal: Journal) -> Option<JournalEnd> {
+        self.ended = true;
+        self.journal_end(journal)
+    }
+
+    /// Keep no journal from here on, and return the job that does what `journal` asks of it.
+    fn journal_end(&mut self, journal: Journal) -> Option<JournalEnd> {
         let recovery = self.recovery.take()?;
         // Texts share their content, so the copy is O(1).
         let flush =
@@ -349,13 +380,13 @@ impl Session {
     /// What Save & Exit does now (spec §6.2).
     #[must_use]
     pub fn save_requested(&self) -> Next {
-        ending::save_requested(self.saving, self.doc.unresolved(), self.target.unresolved_save)
+        ending::save_requested(self.busy(), self.doc.unresolved(), self.target.unresolved_save)
     }
 
     /// What Save does now (spec §6.2).
     #[must_use]
     pub fn save_in_place_requested(&self) -> Next {
-        ending::save_in_place_requested(self.saving, self.target.destination.is_some())
+        ending::save_in_place_requested(self.busy(), self.target.destination.is_some())
     }
 
     /// What Close does now (spec §6.2): before any Save, whether the merge changed from its
@@ -366,12 +397,16 @@ impl Session {
             Some(last) => last.changes != self.changes,
             None => self.doc.changed(),
         };
-        ending::close_requested(self.saving, changed, self.last_saved_code())
+        ending::close_requested(self.busy(), changed, self.last_saved_code())
     }
 
     /// What the answer to the close question does now (spec §6.2).
     #[must_use]
     pub fn close_answered(&self, answer: Option<Closing>) -> Next {
+        // An answer already queued when the session ended comes too late.
+        if self.ended {
+            return Next::Stay;
+        }
         ending::close_answered(answer, self.last_saved_code())
     }
 
@@ -389,9 +424,7 @@ impl Session {
     /// runs. The session is then unchanged. An output the encoding cannot hold fails in the
     /// job, with [`SaveError::Encode`].
     pub fn start_save(&mut self, after: After) -> Result<SaveJob, CannotSave> {
-        if self.saving {
-            return Err(CannotSave::Saving);
-        }
+        self.can_save()?;
         let destination = self.target.destination.clone().ok_or(CannotSave::NoOutput)?;
         let pending = self.pending_output();
         self.saving = true;
@@ -403,6 +436,16 @@ impl Session {
         });
         let work = SaveWork::Write { pending, destination };
         Ok(SaveJob { work, after, journal })
+    }
+
+    fn can_save(&self) -> Result<(), CannotSave> {
+        if self.ended {
+            Err(CannotSave::Ended)
+        } else if self.saving {
+            Err(CannotSave::Saving)
+        } else {
+            Ok(())
+        }
     }
 
     /// Cancel a save before its write starts, returning its journal and unlocking commands.
@@ -420,9 +463,7 @@ impl Session {
     ///
     /// [`CannotSave::Saving`] while a save runs.
     pub fn start_record(&mut self, code: ExitCode, after: After) -> Result<SaveJob, CannotSave> {
-        if self.saving {
-            return Err(CannotSave::Saving);
-        }
+        self.can_save()?;
         self.saving = true;
         Ok(SaveJob {
             work: SaveWork::Record { record: self.record().cloned(), code },
@@ -814,13 +855,35 @@ mod tests {
     }
 
     #[test]
+    fn a_finished_session_takes_no_command_and_starts_no_save() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut session = journalled(dir.path());
+        session.apply(pick_left()).expect("applies");
+        let end = session.finish(Journal::Remove);
+        assert!(matches!(session.apply(Command::Undo), Err(Refused::Ended)));
+        assert!(matches!(session.start_save(After::Exit), Err(CannotSave::Ended)));
+        assert!(matches!(
+            session.start_record(ExitCode::Resolved, After::Exit),
+            Err(CannotSave::Ended)
+        ));
+        assert_eq!(session.save_requested(), Next::Stay);
+        assert_eq!(session.save_in_place_requested(), Next::Stay);
+        assert_eq!(session.close_requested(), Next::Stay);
+        assert_eq!(session.close_answered(Some(Closing::Discard)), Next::Stay);
+        assert_eq!(session.close_answered(Some(Closing::SaveAndExit)), Next::Stay);
+        assert!(session.finish(Journal::Remove).is_none(), "it ends once");
+        end.expect("a journal to end").run();
+        assert!(!dir.path().join("out").exists());
+    }
+
+    #[test]
     fn finishing_leaves_the_journal_to_its_job() {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut session = journalled(dir.path());
         session.apply(pick_left()).expect("applies");
         session.flush_journal();
         let path = session.recovery().and_then(Recovery::path).expect("named").to_owned();
-        let end = session.finish_journal(Journal::Remove).expect("a journal to end");
+        let end = session.finish(Journal::Remove).expect("a journal to end");
         assert!(session.recovery().is_none());
         assert!(path.exists(), "the job removes it, on its own thread");
         std::thread::spawn(move || end.run()).join().expect("ends");
@@ -833,7 +896,7 @@ mod tests {
         let mut session = journalled(dir.path());
         let path = session.recovery().and_then(Recovery::path).expect("named").to_owned();
         session.apply(pick_left()).expect("applies");
-        let end = session.finish_journal(Journal::Flush).expect("a journal to end");
+        let end = session.finish(Journal::Flush).expect("a journal to end");
         assert!(!path.exists(), "nothing written on the calling thread");
         std::thread::spawn(move || end.run()).join().expect("ends");
         let journal = JournalFile::parse(&std::fs::read(&path).expect("written")).expect("parses");

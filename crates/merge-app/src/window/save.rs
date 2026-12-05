@@ -77,12 +77,12 @@ impl MergeWindow {
                 alert(&prompt::cannot_write(), &detail, window, cx);
             }
             Next::Finish { code, journal } => {
-                // Close answers already queued each end in a Finish: only the first ends.
-                if std::mem::replace(&mut self.finishing, true) {
+                // Answers already queued can each end in a Finish: only the first ends.
+                if self.session.ended() {
                     return;
                 }
                 self.journal.cancel();
-                let Some(end) = self.session.finish_journal(journal) else {
+                let Some(end) = self.session.finish(journal) else {
                     return self.exit(code, window, cx);
                 };
                 cx.spawn_in(window, async move |this, cx| {
@@ -219,7 +219,7 @@ impl MergeWindow {
         let job = match self.session.start_save(after) {
             Ok(job) => job,
             Err(CannotSave::NoOutput) => return Self::fail(&prompt::no_output(), window, cx),
-            Err(CannotSave::Saving) => return,
+            Err(CannotSave::Saving | CannotSave::Ended) => return,
         };
         self.set_saving(true, cx);
         self.save_task = Some(cx.spawn_in(window, async move |this, cx| {

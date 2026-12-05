@@ -1135,6 +1135,7 @@ texts! {
 pub(crate) fn journal_off(off: Off) -> SharedString {
     match off {
         Off::Shared => t!("journal-off-shared"),
+        Off::Unlocked => t!("journal-off-unlocked"),
         Off::Full { mib } => {
             // Saturates as the content-limit message does.
             let mib = usize::try_from(mib).unwrap_or(usize::MAX);

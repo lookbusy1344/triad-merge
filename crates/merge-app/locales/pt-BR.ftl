@@ -370,6 +370,7 @@ unresolved =
     }
 mixed-endings = finais de linha mistos
 journal-off-shared = sem diário: esta mesclagem está aberta em outra janela
+journal-off-unlocked = sem diário: não é possível bloqueá-lo
 journal-off-full = sem diário: passou de { $mib } MiB
 compare-whitespace = espaços significativos
 compare-line-endings = finais de linha ignorados
@@ -433,6 +434,7 @@ err-not-recorded = { $path } foi gravado, mas o repositório não registrou o sa
 err-save-writing = um salvamento está gravando a mesclagem
 err-no-output = a mesclagem não tem saída para gravar
 err-save-running = há um salvamento em andamento
+err-session-ended = a mesclagem terminou
 err-encode = { $encoding } não comporta { $character } (U+{ $code }) na linha { $line }
 err-binary = arquivo binário: um byte NUL nos primeiros { $bytes } bytes
 err-invalid-utf8 = UTF-8 inválido no byte { $offset }

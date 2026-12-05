@@ -21,6 +21,7 @@ use tempfile::TempDir;
 const RESTORE: &str = "Restore";
 const START_OVER: &str = "Start Over";
 const DISCARD: &str = "Discard";
+const SAVE_AND_EXIT: &str = "Save & Exit";
 const OK: &str = "OK";
 const SAVE_WITH_CONFLICTS: &str = "Save with Conflicts";
 const JUST_BEFORE: Duration = Duration::from_millis(499);
@@ -622,5 +623,22 @@ fn a_second_close_while_the_journal_ends_exits_once(cx: &mut TestAppContext) {
     cx.simulate_prompt_answer(DISCARD);
     cx.run_until_parked();
     assert_eq!(finished.codes(), [ExitCode::Cancelled]);
+    assert_eq!(session.journal(), None);
+}
+
+/// A Save & Exit answered after Discard comes too late: the session has ended, so OUTPUT
+/// stays as it was.
+#[gpui_kit::test]
+fn a_save_answered_after_discard_writes_nothing(cx: &mut TestAppContext) {
+    let session = Session::new();
+    let (window, view, finished) = session.open(cx, conflict(MergeOptions::default()));
+    work(cx, window, &view);
+    press(cx, window, "secondary-w");
+    cx.simulate_prompt_answer(DISCARD);
+    press(cx, window, "secondary-w");
+    cx.simulate_prompt_answer(SAVE_AND_EXIT);
+    cx.run_until_parked();
+    assert_eq!(finished.codes(), [ExitCode::Cancelled]);
+    assert!(!session.output().exists(), "the save never starts");
     assert_eq!(session.journal(), None);
 }
