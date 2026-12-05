@@ -2,6 +2,7 @@
 
 use std::iter::Peekable;
 use std::ops::Range;
+use std::sync::{Arc, OnceLock};
 
 /// The rope that holds each side, which [`DiffDocument::text`] and [`DiffDocument::snapshot`]
 /// return. Front ends name it here, so the core alone picks the rope crate.
@@ -233,10 +234,28 @@ pub struct Edited {
     pub patches: Vec<TextPatch>,
 }
 
+/// A side's text as a job off the UI thread reads it: the rope, and the [`Text`] the diff
+/// takes. The `Text` is built on first use and shared with the buffer while the buffer holds
+/// that rope, so a later job on the same text reuses it. Cloning is O(1).
+#[derive(Debug, Clone)]
+struct Flat {
+    rope: Rope,
+    text: Arc<OnceLock<Text>>,
+}
+
+impl Flat {
+    fn text(&self) -> &Text {
+        // The encoding plays no part in diffing.
+        self.text.get_or_init(|| Text::new(Encoding::Utf8, self.rope.to_string()))
+    }
+}
+
 /// One side's text and its undo history.
 #[derive(Debug, Clone)]
 struct Buffer {
     text: Rope,
+    /// `text` as one string with its line index, once a job builds it; replaced on each change.
+    flat: Arc<OnceLock<Text>>,
     typed_ending: LineEnding,
     read_only: bool,
     /// Each entry undoes or redoes one step.
@@ -250,6 +269,7 @@ impl Buffer {
     fn new(text: &Text) -> Self {
         Self {
             text: Rope::from_str(text.content()),
+            flat: Arc::default(),
             typed_ending: text.dominant_ending().unwrap_or(LineEnding::Lf),
             read_only: false,
             undo: Vec::new(),
@@ -260,7 +280,7 @@ impl Buffer {
 
     fn commit(&mut self, patches: &[TextPatch], typing: bool) {
         let undo = inverse(patches, &self.text);
-        apply(&mut self.text, patches);
+        self.apply(patches);
         self.redo.clear();
         match self.undo.last_mut() {
             Some(top)
@@ -281,13 +301,22 @@ impl Buffer {
             return Vec::new();
         };
         let back = inverse(&step, &self.text);
-        apply(&mut self.text, &step);
+        self.apply(&step);
         if undo {
             self.redo.push(back);
         } else {
             self.undo.push(back);
         }
         step
+    }
+
+    fn apply(&mut self, patches: &[TextPatch]) {
+        apply(&mut self.text, patches);
+        self.flat = Arc::default();
+    }
+
+    fn flat(&self) -> Flat {
+        Flat { rope: self.text.clone(), text: Arc::clone(&self.flat) }
     }
 
     fn line_bytes(&self, lines: Range<usize>) -> Range<usize> {
@@ -319,22 +348,21 @@ pub struct Diffed {
     pub marks: Marks,
 }
 
-/// A snapshot of both texts to diff off the UI thread. Cloning a rope is O(1).
+/// A snapshot of both texts to diff off the UI thread. Taking one is O(1).
 #[derive(Debug, Clone)]
 pub struct Recompute {
     version: u64,
-    left: Rope,
-    right: Rope,
+    left: Flat,
+    right: Flat,
     options: DiffOptions,
 }
 
 /// A snapshot of both texts and their regions, to compute their marks off the UI thread.
-/// Cloning a rope is O(1).
 #[derive(Debug, Clone)]
 pub struct Marking {
     version: u64,
-    left: Rope,
-    right: Rope,
+    left: Flat,
+    right: Flat,
     regions: Vec<Region2>,
     moves: Vec<Move>,
     floor: Similarity,
@@ -344,18 +372,16 @@ impl Marking {
     /// The marks, and the version they belong to.
     #[must_use]
     pub fn run(self) -> (u64, Marks) {
-        let text = |rope: Rope| Text::new(Encoding::Utf8, rope.to_string());
-        let (left, right) = (text(self.left), text(self.right));
-        (self.version, marks(&left, &right, &self.regions, &self.moves, self.floor))
+        let (left, right) = (self.left.text(), self.right.text());
+        (self.version, marks(left, right, &self.regions, &self.moves, self.floor))
     }
 }
 
-/// A snapshot of both texts and their regions, to write a patch off the UI thread. Cloning a
-/// rope is O(1).
+/// A snapshot of both texts and their regions, to write a patch off the UI thread.
 #[derive(Debug, Clone)]
 pub struct Patching {
-    left: Rope,
-    right: Rope,
+    left: Flat,
+    right: Flat,
     regions: Vec<Region2>,
     scope: Scope,
 }
@@ -364,9 +390,8 @@ impl Patching {
     /// The unified diff of the snapshot's `scope`, with `context` lines around each change.
     #[must_use]
     pub fn run(self, context: usize, titles: Titles<'_>) -> String {
-        let text = |rope: Rope| Text::new(Encoding::Utf8, rope.to_string());
-        let (left, right) = (text(self.left), text(self.right));
-        patch::unified(&left, &right, &self.regions, context, self.scope, titles)
+        let (left, right) = (self.left.text(), self.right.text());
+        patch::unified(left, right, &self.regions, context, self.scope, titles)
     }
 }
 
@@ -381,13 +406,11 @@ impl Recompute {
     /// result belongs to the same version.
     #[must_use]
     pub fn run_with<T>(self, also: impl FnOnce([&Text; 2]) -> T) -> (Diffed, T) {
-        // The encoding plays no part in diffing.
-        let text = |rope: Rope| Text::new(Encoding::Utf8, rope.to_string());
-        let (left, right) = (text(self.left), text(self.right));
-        let regions = regions(&left, &right, &self.options);
-        let moves = moves(&left, &right, &regions, &self.options);
-        let marks = marks(&left, &right, &regions, &moves, self.options.intraline);
-        (Diffed { version: self.version, regions, moves, marks }, also([&left, &right]))
+        let (left, right) = (self.left.text(), self.right.text());
+        let regions = regions(left, right, &self.options);
+        let moves = moves(left, right, &regions, &self.options);
+        let marks = marks(left, right, &regions, &moves, self.options.intraline);
+        (Diffed { version: self.version, regions, moves, marks }, also([left, right]))
     }
 }
 
@@ -444,8 +467,8 @@ impl DiffDocument {
     pub fn marking(&self) -> Option<Marking> {
         self.regions_current().then(|| Marking {
             version: self.version,
-            left: self.left.text.clone(),
-            right: self.right.text.clone(),
+            left: self.left.flat(),
+            right: self.right.flat(),
             regions: self.regions.clone(),
             moves: self.moves.clone(),
             floor: self.options.intraline,
@@ -457,8 +480,8 @@ impl DiffDocument {
     #[must_use]
     pub fn patching(&self, scope: Scope) -> Option<Patching> {
         self.regions_current().then(|| Patching {
-            left: self.left.text.clone(),
-            right: self.right.text.clone(),
+            left: self.left.flat(),
+            right: self.right.flat(),
             regions: self.regions.clone(),
             scope,
         })
@@ -554,8 +577,8 @@ impl DiffDocument {
     pub fn recompute(&self) -> Recompute {
         Recompute {
             version: self.version,
-            left: self.left.text.clone(),
-            right: self.right.text.clone(),
+            left: self.left.flat(),
+            right: self.right.flat(),
             options: self.options.clone(),
         }
     }
@@ -649,6 +672,37 @@ mod tests {
             |n| d.patching(Scope::Region(RegionIx::new(n))).expect("current").run(1, TITLES);
         assert_eq!(region(2), "--- l\n+++ r\n@@ -3,2 +3,2 @@ b\n c\n-d\n+D\n");
         assert_eq!(region(1), "");
+    }
+
+    /// Both texts as a recompute of `d` reads them, with that recompute installed.
+    fn recomputed(d: &mut DiffDocument) -> (String, String) {
+        let (diffed, texts) = d
+            .recompute()
+            .run_with(|[left, right]| (left.content().to_owned(), right.content().to_owned()));
+        assert!(d.install(diffed));
+        texts
+    }
+
+    #[test]
+    fn every_change_reaches_the_next_recompute() {
+        let pair = |left: &str, right: &str| (left.to_owned(), right.to_owned());
+        let mut d = doc("a\n", "a\n");
+        assert_eq!(recomputed(&mut d), pair("a\n", "a\n"));
+        let stale = d.recompute();
+        d.edit(Side::Left, insert(0, "x")).expect("edits");
+        let (_, before) = stale.run_with(|[left, _]| left.content().to_owned());
+        assert_eq!(before, "a\n", "a snapshot keeps its text");
+        assert_eq!(recomputed(&mut d), pair("xa\n", "a\n"));
+        d.undo(Side::Left);
+        assert_eq!(recomputed(&mut d), pair("a\n", "a\n"));
+        d.redo(Side::Left);
+        assert_eq!(recomputed(&mut d), pair("xa\n", "a\n"));
+        d.copy_region(RegionIx::new(0), Side::Right).expect("copies");
+        assert_eq!(recomputed(&mut d), pair("xa\n", "xa\n"));
+        d.reload(Side::Left, &text("new\n"));
+        assert_eq!(recomputed(&mut d), pair("new\n", "xa\n"));
+        let patch = d.patching(Scope::File).expect("current").run(0, TITLES);
+        assert_eq!(patch, "--- l\n+++ r\n@@ -1 +1 @@\n-new\n+xa\n");
     }
 
     #[test]
