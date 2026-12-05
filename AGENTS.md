@@ -166,4 +166,4 @@ Push only on explicit request. Before `jj git push` or moving a shared bookmark,
 | `packaging/linux` | Desktop entry of the Linux packages. |
 | `docs` | The documents README § Documents lists. |
 | `vendor/gpui-base` | `gpui-base` 0.8.1 with triad's editor patch, through `[patch.crates-io]`. Outside the workspace: no workspace lints, `cargo fmt` or `jj fix`. See its `PATCHES.md`. |
-| `vendor/jj-local-util` | `jj-local-util` 0.47.1 with a test-only `skip-sync` feature, which leaves out jj's flush to disk, through `[patch.crates-io]`. Outside the workspace, as `vendor/gpui-base`. Each jj upgrade replaces it. See its `PATCHES.md`. |
+| `vendor/jj-local-util` | `jj-local-util` 0.48.0 with a test-only `skip-sync` feature, which leaves out jj's flush to disk, through `[patch.crates-io]`. Outside the workspace, as `vendor/gpui-base`. Each jj upgrade replaces it. See its `PATCHES.md`. |

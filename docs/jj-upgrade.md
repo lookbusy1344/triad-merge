@@ -107,23 +107,27 @@ Before writing the test for a behaviour change, run the new jj in a scratch repo
 The comments that copy jj name the release and crate they follow (`jj-cli 0.48`, `jj-frontend 0.48`). After checking one, set it to the new release. Leave a comment whose behaviour changed at the old release until the commit that follows the change: a name older than the pinned release marks a place not yet checked. To list the places:
 
 ```sh
-rg -n 'jj-(cli|frontend) [0-9]+\.[0-9]+' --glob '!target' --glob '!vendor/**'
+rg -n 'jj-(cli|frontend) [0-9]+\.[0-9]+' --glob '!target' --glob '!vendor/**' .
 ```
 
 ## 6. Update the docs
 
-Set each mention of the old version to the new one, and update the text where step 4 or 5 found a change:
+Set each mention of the old version to the new one, and update the text where step 4 or 5 found a change. Search for the old version itself, across the whole tree, since prose names it in many forms (`` `jj absorb` 0.47.1 ``, `jj-local-util 0.47.1`, `jj-cli 0.47`):
 
 ```sh
-rg -n '(jj-lib|jj-core|jj-cli|jj-frontend|jj absorb|jj) [0-9]+\.[0-9]+' docs crates/*/README.md README.md Cargo.toml
+rg -n '\bOLD_MAJOR\.OLD_MINOR\b' --glob '!target' --glob '!Cargo.lock' --glob '!fixtures/oracle/**' --glob '!vendor/**' .
 ```
+
+With `OLD` 0.47.1 the pattern is `'\b0\.47\b'`. Each hit is a pin, a statement about jj's current behaviour, or a record of past work. Set a pin to the new release. Before moving a statement about behaviour, check it against the new jj in a scratch repository (step 5); a statement no longer true is a change to follow. Leave a record of past work as it is (see the last bullet). The search must cover `AGENTS.md` and every README, not only `docs/`.
 
 - `docs/PLAN.md` §1: the date and the dependencies line. §2 or §3: each behaviour change still to follow, and each new jj feature triad could take up.
 - `docs/DESIGN.md`: §A3 (the gix pin), §A7.1 (`vcs-jj`), §B2 (the heading), §I4 (`jj absorb`'s behaviour), and every section whose design changed.
 - `docs/SPEC.md` when jj's behaviour, and so triad's, changed.
 - `docs/USER-GUIDE.md` when a command's output or behaviour changed.
 - `docs/ARCHITECTURE.md` (`config`), `docs/human-testing.md` (the jj version), `crates/vcs-jj/README.md` and `crates/vcs-git/README.md`.
-- Plans and records of past work, such as `PLAN-diff-editor.md`, keep the version they were written against.
+- `AGENTS.md` (§ Layout, `vendor/jj-local-util`).
+- The agent's jj skill, which lives outside the repository: each command or flag the release changed that the skill describes. Check each change in a scratch repository with the new jj before writing it.
+- Plans and records of past work, such as `PLAN-diff-editor.md`, keep the version they were written against. So do usage examples in `script/` that name a past pair of releases, and the example build string in `script/test-jj-repos`.
 
 ## 7. Test
 
