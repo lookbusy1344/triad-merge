@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use aho_corasick::AhoCorasick;
+use aho_corasick::{AhoCorasick, Input};
 use merge_core::document::MergeDocument;
 use merge_core::merge3::{Region, Source};
 use merge_core::text::Text;
@@ -145,7 +145,7 @@ pub fn start_of_row(doc: &MergeDocument, rows: &RowMap, row: RowIx, source: Sour
 
 /// Every match of `query` in each of `texts`, one [`Matches`] per text, in the order given. An
 /// empty query, or one holding a newline, matches nothing: a row shows one line. `None` once
-/// `stop` is set: the search checks it at each line and each match.
+/// `stop` is set: the search checks it before each `SCAN_SPAN` bytes it scans.
 ///
 /// # Errors
 ///
@@ -171,21 +171,41 @@ pub fn matches<'a>(
         .collect())
 }
 
+/// Bytes a search scans between checks of its [`Stop`]. The slowest scan measured, ignoring
+/// case over a line of near misses of the query, takes 1.3 ms a MiB on an M4 Pro (`DESIGN.md`
+/// §A14).
+const SCAN_SPAN: usize = 1 << 20;
+
 /// Where each of `searcher`'s matches in `text` starts; `None` once `stop` is set.
 fn starts(searcher: &AhoCorasick, text: &Text, stop: &Stop) -> Option<Vec<usize>> {
+    scan(searcher, text.content(), SCAN_SPAN, || stop.stopped())
+}
+
+/// Where each of `searcher`'s matches in `haystack` starts, scanned `span` bytes at a time;
+/// `None` once `stopped` holds, which is asked before each span. Each scan reaches past its
+/// span by the query's length less one, so it finds every match that starts inside the span,
+/// and the next span starts after the last match taken, so matches never overlap.
+fn scan(
+    searcher: &AhoCorasick,
+    haystack: &str,
+    span: usize,
+    mut stopped: impl FnMut() -> bool,
+) -> Option<Vec<usize>> {
+    let reach = searcher.max_pattern_len().saturating_sub(1);
     let mut starts = Vec::new();
     let mut at = 0;
-    for content in text.lines() {
-        if stop.stopped() {
+    while at < haystack.len() {
+        if stopped() {
             return None;
         }
-        for hit in searcher.find_iter(content) {
-            if stop.stopped() {
-                return None;
-            }
-            starts.push(at + hit.start());
+        let cut = (at + span).min(haystack.len());
+        let input = Input::new(haystack).span(at..(cut + reach).min(haystack.len()));
+        let mut next = cut;
+        for hit in searcher.find_iter(input).take_while(|hit| hit.start() < cut) {
+            starts.push(hit.start());
+            next = next.max(hit.end());
         }
-        at += content.len();
+        at = next;
     }
     // The list outlives the search; its growth leaves up to twice the room it needs.
     starts.shrink_to_fit();
@@ -246,6 +266,75 @@ mod tests {
     /// `source`'s hits as line and bytes, in line and byte order.
     fn in_source(hits: &[Hit], source: Source) -> Vec<(usize, Range<usize>)> {
         hits.iter().filter(|h| h.source == source).map(|h| (h.line, h.bytes.clone())).collect()
+    }
+
+    /// Every start of `query` in `haystack`, scanned `span` bytes at a time.
+    fn scanned(haystack: &str, query: &str, case: Case, span: usize) -> Vec<usize> {
+        let searcher = AhoCorasick::builder()
+            .ascii_case_insensitive(case == Case::Insensitive)
+            .build([query])
+            .expect("a short query");
+        scan(&searcher, haystack, span, || false).expect("never stopped")
+    }
+
+    /// `expected` at every span from one byte to the whole haystack.
+    fn assert_scans(haystack: &str, query: &str, case: Case, expected: &[usize]) {
+        for span in 1..=haystack.len() {
+            assert_eq!(scanned(haystack, query, case, span), expected, "span {span}");
+        }
+    }
+
+    #[test]
+    fn a_match_across_a_span_boundary_is_found_once() {
+        assert_scans("abcdefgh", "def", Case::Sensitive, &[3]);
+    }
+
+    #[test]
+    fn a_query_longer_than_a_span_is_found() {
+        assert_scans("xxabcdefghxx", "abcdefgh", Case::Sensitive, &[2]);
+    }
+
+    #[test]
+    fn spans_that_cut_a_character_keep_its_matches() {
+        // `é` is two bytes: at 1..3 and 4..6.
+        assert_scans("aébé", "é", Case::Sensitive, &[1, 4]);
+    }
+
+    #[test]
+    fn spans_keep_ascii_case_folding() {
+        assert_scans("AbAB ab", "ab", Case::Insensitive, &[0, 2, 5]);
+    }
+
+    #[test]
+    fn spans_keep_matches_from_overlapping() {
+        // `aa` in `aaaaa`: 0..2 and 2..4; the candidates at 1 and 3 overlap them.
+        assert_scans("aaaaa", "aa", Case::Sensitive, &[0, 2]);
+    }
+
+    /// How many stop checks a scan of `haystack` for `y`, four bytes at a time, makes before it
+    /// ends, with the stop set at check `stop_at`; and what it returns.
+    fn stopped_at(haystack: &str, stop_at: usize) -> (usize, Option<Vec<usize>>) {
+        const SPAN: usize = 4;
+        let searcher = AhoCorasick::new(["y"]).expect("a short query");
+        let mut checks = 0;
+        let found = scan(&searcher, haystack, SPAN, || {
+            checks += 1;
+            checks >= stop_at
+        });
+        (checks, found)
+    }
+
+    #[test]
+    fn a_stop_ends_a_scan_of_one_line_without_a_match_within_a_span() {
+        // One line of 40 bytes: ten spans. The stop set at the third check ends it there.
+        assert_eq!(stopped_at(&"x".repeat(40), 3), (3, None));
+    }
+
+    #[test]
+    fn a_stop_ends_a_scan_of_one_line_with_a_late_match_within_a_span() {
+        let line = format!("{}y", "x".repeat(39));
+        assert_eq!(stopped_at(&line, 3), (3, None));
+        assert_eq!(stopped_at(&line, usize::MAX), (10, Some(vec![39])), "unstopped");
     }
 
     #[test]
