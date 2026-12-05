@@ -10,6 +10,8 @@
 #   [patch.crates-io] entry unused fails here.
 # - jj-local-util's `skip-sync` stays out of the product: no crate turns it on outside
 #   dev-dependencies, so release builds flush jj's writes to disk (DESIGN.md §A13.5).
+# - A crate with integration tests links exactly one binary for them, tests/main.rs, so a test
+#   run links one binary per crate and no test file is left out of the build (DESIGN.md §A13.5).
 # - Every file under script/ with a #! line is executable. Windows has no executable bit, so
 #   a script added there needs `jj file chmod x`; macOS and Linux check it.
 set -euo pipefail
@@ -34,6 +36,18 @@ if [[ "$gix_versions" == *,* ]]; then
   echo "error: more than one gix version: $gix_versions" >&2
   status=1
 fi
+
+while IFS=$'\t' read -r name dir tests; do
+  want=
+  [[ -n $(find "$dir/tests" -maxdepth 1 -name '*.rs' 2>/dev/null) ]] && want=tests/main.rs
+  if [[ "$tests" != "$want" ]]; then
+    echo "error: $name's integration-test binaries are '${tests:-none}'; want '${want:-none}': set autotests = false and a [[test]] at tests/main.rs" >&2
+    status=1
+  fi
+done < <(jq -r '.workspace_members as $m | .packages[] | select(.id as $id | $m | index($id))
+  | (.manifest_path | gsub("\\\\"; "/") | rtrimstr("Cargo.toml")) as $dir
+  | [.name, $dir, ([.targets[] | select(.kind | index("test")) | .src_path | gsub("\\\\"; "/") | ltrimstr($dir)] | sort | join(" "))]
+  | @tsv' <<<"$metadata")
 
 config_allowed='merge-core merge-content'
 config_deps=$(jq -r --arg root "$root/crates" '.packages[] | select(.name == "merge-config")

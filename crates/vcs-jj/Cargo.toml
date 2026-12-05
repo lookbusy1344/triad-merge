@@ -6,6 +6,7 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
+autotests = false
 
 [lints]
 workspace = true
@@ -46,3 +47,7 @@ serde_json.workspace = true
 tempfile.workspace = true
 vcs-git = { workspace = true, features = ["testing"] }
 vcs-jj = { path = ".", features = ["testing"] }
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"

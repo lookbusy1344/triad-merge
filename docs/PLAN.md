@@ -36,7 +36,7 @@ Dependency upgrades follow `jj-upgrade.md` and the dependency issue files. Optio
 
 ### 3.1 Reliability and validation
 
-None open. Discovery refuses two operation heads and leaves them unchanged in jj and internal jj repositories (`vcs-jj/tests/jj.rs`, `DESIGN.md` §A7.1).
+None open. Discovery refuses two operation heads and leaves them unchanged in jj and internal jj repositories (`vcs-jj/tests/main.rs`, `DESIGN.md` §A7.1).
 
 ### 3.2 Release checks and packaging
 
