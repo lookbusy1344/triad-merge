@@ -138,7 +138,7 @@ cargo nextest run --workspace
 cargo test --doc --workspace
 ```
 
-`script/checks` runs both with the other checks. The full suite takes 18 s on macOS.
+`script/checks` runs both with the other checks. `DESIGN.md` §A13.5 holds the full suite's time.
 
 - Linux: `act workflow_dispatch -W .github/workflows/triad.yml …` (`AGENTS.md` § Commands), or CI.
 - Windows: CI. Compare the run time with the recorded timings in `DESIGN.md` §A13.5 and the last green run.
