@@ -257,6 +257,113 @@ fn a_pick_keeps_each_panes_current_match(cx: &mut TestAppContext) {
     assert_eq!(current(cx, &view, RIGHT_PANE), Some((1, Source::Side(1), 1, 0..1)));
 }
 
+/// Lines on each side of the conflicts `joinable` joins, and after its match.
+const JOINABLE_LINES: usize = 100;
+const JOINABLE_TAIL: usize = 200;
+/// `q`'s row while the regions stand apart: 100 rows of the first conflict, `m`, 100 rows of
+/// the second, then `k`.
+const Q_ROW_APART: usize = JOINABLE_LINES + 1 + JOINABLE_LINES + 1;
+/// `q`'s row once one edit joins the conflicts and `m`: 102 rows, each side holding 102
+/// lines, then `k`.
+const Q_ROW_JOINED: usize = JOINABLE_LINES + 2 + 1;
+/// `q`'s line in each side: 100 lines, `m`, one line, `k`.
+const Q_LINE: usize = JOINABLE_LINES + 3;
+
+/// Two conflicts around `m`: left turns `a` into `a1`..`a100` and `c` into `y`; right turns
+/// `a` into `z` and `c` into `b1`..`b100`. Then `k`, `q` and 200 lines `t1`..`t200`. Only `q`
+/// holds a `q`. Also the result's offsets of the joining edit: from `z` to the end of `y`.
+fn joinable() -> (MergeDocument, std::ops::Range<usize>) {
+    let numbered = |prefix: &str, count: usize| {
+        (1..=count).fold(String::new(), |mut text, n| {
+            writeln!(text, "{prefix}{n}").expect("a String takes any write");
+            text
+        })
+    };
+    let tail = format!("k\nq\n{}", numbered("t", JOINABLE_TAIL));
+    let a = numbered("a", JOINABLE_LINES);
+    let left = format!("{a}m\ny\n{tail}");
+    let right = format!("z\nm\n{}{tail}", numbered("b", JOINABLE_LINES));
+    // The unresolved result shows left then right in each conflict.
+    let z = a.len();
+    let y_end = z + "z\nm\ny".len();
+    (doc(&format!("a\nm\nc\n{tail}"), &left, &right), z..y_end)
+}
+
+/// Replace `bytes` of the result with `x`: an edit across region boundaries, which joins the
+/// regions it touches (spec §4.5).
+fn join(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    view: &Entity<MergeWindow>,
+    bytes: std::ops::Range<usize>,
+) {
+    // The search field holds the focus; the edit goes to the result.
+    act(cx, window, |window, cx| window.click(RESULT_ID, cx));
+    view.update(cx, |view, cx| {
+        view.result_editor().update(cx, |state, cx| state.set_selected_range(bytes, cx));
+    });
+    act(cx, window, |window, cx| window.input("x", cx));
+}
+
+/// Pane `pane`'s current match sits at `q`, line `Q_LINE` of its side, on row `row`: the step
+/// counts it, its fill shows on that row, and a step scrolls that row into view, far from
+/// the rows the other alignment gives it.
+fn assert_q_at(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    view: &Entity<MergeWindow>,
+    row: usize,
+) {
+    let (current_fill, _) = fills(cx);
+    for (pane, side) in [(LEFT_PANE, 0), (RIGHT_PANE, 1)] {
+        assert_eq!(current(cx, view, pane), Some((row, Source::Side(side), Q_LINE, 0..1)));
+        assert_eq!(backgrounds(cx, view, pane, row), [(0..1, Some(current_fill))], "pane {pane}");
+    }
+    click(cx, window, input_match_next_id(LEFT_PANE));
+    // Let the step's blink end, so the next check sees the plain fill.
+    wait(cx, BLINK * BLINK_SAMPLES.try_into().expect("a handful of samples"));
+    act(cx, window, |window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(cell_id(LEFT_PANE, RowIx::new(row))).is_some(), "row {row} shows");
+        for other in [Q_ROW_APART, Q_ROW_JOINED].into_iter().filter(|&other| other != row) {
+            assert!(
+                window.try_find(cell_id(LEFT_PANE, RowIx::new(other))).is_none(),
+                "row {other} is out of view"
+            );
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn an_edit_that_joins_regions_moves_each_match_to_its_new_row(cx: &mut TestAppContext) {
+    let (document, bytes) = joinable();
+    let (window, view) = searching(cx, document);
+    set_query(cx, &view, "q", true);
+    assert_q_at(cx, window, &view, Q_ROW_APART);
+    join(cx, window, &view, bytes);
+    cx.run_until_parked();
+    assert_q_at(cx, window, &view, Q_ROW_JOINED);
+    press(cx, window, "secondary-z");
+    assert_q_at(cx, window, &view, Q_ROW_APART);
+    press(cx, window, "secondary-shift-z");
+    assert_q_at(cx, window, &view, Q_ROW_JOINED);
+    assert_eq!(counts(cx, &view), [some("1 of 1"), some("1 of 1")]);
+}
+
+#[gpui_kit::test]
+fn a_search_that_lands_after_the_rows_change_takes_the_new_rows(cx: &mut TestAppContext) {
+    let (document, bytes) = joinable();
+    let (window, view) = searching(cx, document);
+    // Start the search and join the regions before the search's background task runs.
+    view.update(cx, |view, cx| {
+        view.result_editor().update(cx, |state, cx| state.set_search_query("q", true, cx));
+    });
+    assert_eq!(counts(cx, &view), [None, None], "the search has not landed");
+    join(cx, window, &view, bytes);
+    cx.run_until_parked();
+    assert_q_at(cx, window, &view, Q_ROW_JOINED);
+}
+
 /// The backgrounds of the runs top pane `pane` draws on row `row`.
 fn backgrounds(
     cx: &mut TestAppContext,
