@@ -10,9 +10,9 @@ use merge_core::index::RegionIx;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+use criterion::{BatchSize, BenchmarkId, Criterion, criterion_group, criterion_main};
 use merge_core::diff::DiffOptions;
-use merge_core::diff2::{DiffDocument, moves, regions};
+use merge_core::diff2::{DiffDocument, Side, moves, regions};
 use merge_core::document::{Command, EditBatch, Labels, MergeDocument, MergeOptions, TextPatch};
 use merge_core::merge3::{HunkLevel, Inputs, LEFT, RIGHT, Semantics, Source, align};
 use merge_core::testing::{Triple, generate, generate_braced_changes, generate_word_conflicts};
@@ -148,5 +148,53 @@ fn diff_benches(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(merge, benches, diff_benches);
+/// A recompute after one keystroke on the left, as a diff window runs it (`DESIGN.md` §A4.7).
+/// `diff-recompute`: the window was idle, so no job holds either side's flattened text and
+/// both flatten again. `diff-recompute-held`: an earlier job still holds both, so only the
+/// edited left flattens, as it would if the buffer kept its text.
+fn recompute_benches(c: &mut Criterion) {
+    let text = |s: &str| Text::decode(s.as_bytes()).expect("generated text decodes");
+    let keystroke = || EditBatch(vec![TextPatch { range: 0..0, text: "x".to_owned() }]);
+    let mut group = c.benchmark_group("merge");
+    group.sample_size(SAMPLES);
+    for lines in SIZES {
+        let triple = generate(lines, SEED);
+        let (left, right) = (text(&triple.base), text(&triple.right));
+        // Each run takes a fresh document: a clone would share the opened texts, which the
+        // first job takes.
+        let opened = || {
+            let doc = DiffDocument::new(&left, &right, DiffOptions::default());
+            let first = doc.recompute();
+            (doc, first)
+        };
+        group.bench_function(BenchmarkId::new("diff-recompute", lines), |b| {
+            b.iter_batched(
+                || {
+                    let (mut doc, first) = opened();
+                    drop(first.run());
+                    doc.edit(Side::Left, keystroke()).expect("keystroke fits");
+                    doc
+                },
+                |doc| doc.recompute().run(),
+                BatchSize::PerIteration,
+            );
+        });
+        group.bench_function(BenchmarkId::new("diff-recompute-held", lines), |b| {
+            b.iter_batched(
+                || {
+                    let (mut doc, first) = opened();
+                    // One clone runs and fills the texts the other holds.
+                    drop(first.clone().run());
+                    doc.edit(Side::Left, keystroke()).expect("keystroke fits");
+                    (doc, first)
+                },
+                |(doc, held)| (doc.recompute().run(), held),
+                BatchSize::PerIteration,
+            );
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(merge, benches, diff_benches, recompute_benches);
 criterion_main!(merge);
