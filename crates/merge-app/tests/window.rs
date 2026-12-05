@@ -7,9 +7,9 @@ use common::{act, caret, doc, open, open_with, set_caret, texts};
 use gpui_kit::Action as _;
 use gpui_kit::base::input::AddCursorBelow;
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{Pixels, Size, TestAppContext, px, size};
-use merge_app::WindowSettings;
+use gpui_kit::{Entity, Pixels, Size, TestAppContext, px, size};
 use merge_app::window::RESULT_ID;
+use merge_app::{MergeWindow, WindowSettings};
 use merge_core::document::Labels;
 use merge_view::status::FileNames;
 use std::path::Path;
@@ -242,6 +242,76 @@ fn a_multi_line_paste_into_a_crlf_file_gets_crlf_and_leaves_the_caret_after_it(
     assert_eq!(core, "one\r\nx\r\ny\r\nz\r\ntwo\r\n");
     assert_eq!(editor, core);
     assert_eq!(caret(cx, &view), "one\r\nx\r\ny\r\nz\r\n".len());
+}
+
+/// The editor's text and the core's output are both `expected`, and the caret sits at `at`.
+fn assert_result(cx: &mut TestAppContext, view: &Entity<MergeWindow>, expected: &str, at: usize) {
+    let (editor, core) = texts(cx, view);
+    assert_eq!(core, expected);
+    assert_eq!(editor, expected);
+    assert_eq!(caret(cx, view), at);
+}
+
+#[gpui_kit::test]
+fn a_paste_of_mixed_endings_gets_the_files_ending_through_undo_and_redo(cx: &mut TestAppContext) {
+    let crlf = "one\r\ntwo\r\n";
+    let (window, view) = open(cx, doc(crlf, crlf, crlf));
+    act(cx, window, |window, cx| window.click(RESULT_ID, cx));
+    // After "one\r\n". The paste's first and last breaks need a `\r`; the middle one has it.
+    set_caret(cx, &view, 5);
+    act(cx, window, |window, cx| window.input("x\ny\r\nz\n", cx));
+    let pasted = "one\r\nx\r\ny\r\nz\r\ntwo\r\n";
+    assert_result(cx, &view, pasted, "one\r\nx\r\ny\r\nz\r\n".len());
+    act(cx, window, |window, cx| window.press("secondary-z", cx));
+    assert_result(cx, &view, crlf, 5);
+    act(cx, window, |window, cx| window.press("secondary-shift-z", cx));
+    assert_result(cx, &view, pasted, "one\r\nx\r\ny\r\nz\r\n".len());
+}
+
+#[gpui_kit::test]
+fn a_paste_of_crlf_into_an_lf_file_loses_carriage_returns_through_undo_and_redo(
+    cx: &mut TestAppContext,
+) {
+    let lf = "one\ntwo\n";
+    let (window, view) = open(cx, doc(lf, lf, lf));
+    act(cx, window, |window, cx| window.click(RESULT_ID, cx));
+    set_caret(cx, &view, 4);
+    // A lone `\r` is no line break and stays.
+    act(cx, window, |window, cx| window.input("\rx\r\ny\nz\r\n", cx));
+    let pasted = "one\n\rx\ny\nz\ntwo\n";
+    assert_result(cx, &view, pasted, "one\n\rx\ny\nz\n".len());
+    act(cx, window, |window, cx| window.press("secondary-z", cx));
+    assert_result(cx, &view, lf, 4);
+    act(cx, window, |window, cx| window.press("secondary-shift-z", cx));
+    assert_result(cx, &view, pasted, "one\n\rx\ny\nz\n".len());
+}
+
+#[gpui_kit::test]
+fn a_paste_at_three_carets_corrects_each_and_undoes_in_one_step(cx: &mut TestAppContext) {
+    let crlf = "a\r\nb\r\nc\r\nd\r\n";
+    let (window, view) = open(cx, doc(crlf, crlf, crlf));
+    act(cx, window, |window, cx| window.click(RESULT_ID, cx));
+    set_caret(cx, &view, 0);
+    for _ in 0..2 {
+        act(cx, window, |window, cx| {
+            window.dispatch_action(AddCursorBelow.boxed_clone(), cx);
+        });
+    }
+    // One batch of three patches, each with a bare `\n` before and after a `\r\n`.
+    act(cx, window, |window, cx| window.input("p\nq\r\nr\n", cx));
+    let each = "p\r\nq\r\nr\r\n";
+    let pasted = format!("{each}a\r\n{each}b\r\n{each}c\r\nd\r\n");
+    let (editor, core) = texts(cx, &view);
+    assert_eq!(core, pasted);
+    assert_eq!(editor, pasted);
+    act(cx, window, |window, cx| window.press("secondary-z", cx));
+    let (editor, core) = texts(cx, &view);
+    assert_eq!(core, crlf, "one undo removes all three");
+    assert_eq!(editor, crlf);
+    act(cx, window, |window, cx| window.press("secondary-shift-z", cx));
+    let (editor, core) = texts(cx, &view);
+    assert_eq!(core, pasted);
+    assert_eq!(editor, pasted);
 }
 
 #[gpui_kit::test]

@@ -35,7 +35,10 @@ pub(crate) fn end_of_last(patches: &[TextPatch]) -> Option<usize> {
 /// copied: the core's rope, the editor's rope, and `str`.
 pub(crate) trait ByteText {
     fn byte_len(&self) -> usize;
-    fn is_char_boundary(&self, at: usize) -> bool;
+    /// Whether a patch may start or end at `at`: a character boundary outside a `\r\n`. A
+    /// patch that cut a `\r\n` would leave a line break outside the text it inserts, where
+    /// the core's line-ending correction (spec §4.5) never sees it.
+    fn may_cut(&self, at: usize) -> bool;
     /// The bytes from `at` to the end.
     fn bytes_from(&self, at: usize) -> impl Iterator<Item = u8>;
     /// The bytes before `at`, nearest first.
@@ -49,8 +52,10 @@ impl ByteText for str {
         self.len()
     }
 
-    fn is_char_boundary(&self, at: usize) -> bool {
-        str::is_char_boundary(self, at)
+    fn may_cut(&self, at: usize) -> bool {
+        let bytes = self.as_bytes();
+        self.is_char_boundary(at)
+            && !inside_crlf(at.checked_sub(1).map(|i| bytes[i]), bytes.get(at).copied())
     }
 
     fn bytes_from(&self, at: usize) -> impl Iterator<Item = u8> {
@@ -71,8 +76,9 @@ impl ByteText for ropey::RopeSlice<'_> {
         self.len_bytes()
     }
 
-    fn is_char_boundary(&self, at: usize) -> bool {
-        at == self.len_bytes() || starts_char(self.byte(at))
+    fn may_cut(&self, at: usize) -> bool {
+        let next = (at < self.len_bytes()).then(|| self.byte(at));
+        next.is_none_or(starts_char) && !inside_crlf(at.checked_sub(1).map(|i| self.byte(i)), next)
     }
 
     fn bytes_from(&self, at: usize) -> impl Iterator<Item = u8> {
@@ -93,8 +99,9 @@ impl ByteText for Rope {
         self.len()
     }
 
-    fn is_char_boundary(&self, at: usize) -> bool {
-        Rope::is_char_boundary(self, at)
+    fn may_cut(&self, at: usize) -> bool {
+        self.is_char_boundary(at)
+            && !inside_crlf(self.bytes_at(at).reversed().next(), self.bytes_at(at).next())
     }
 
     fn bytes_from(&self, at: usize) -> impl Iterator<Item = u8> {
@@ -112,6 +119,11 @@ impl ByteText for Rope {
 
 /// UTF-8 continuation bytes, `10xxxxxx`: every byte of a character but its first.
 const CONTINUATION: Range<u8> = 0x80..0xC0;
+
+/// Whether a place between bytes `before` and `after` splits a `\r\n`.
+fn inside_crlf(before: Option<u8>, after: Option<u8>) -> bool {
+    before == Some(b'\r') && after == Some(b'\n')
+}
 
 /// Whether `byte` starts a character in UTF-8.
 fn starts_char(byte: u8) -> bool {
@@ -158,7 +170,7 @@ pub(crate) fn batched_difference(
 }
 
 /// The one patch that turns `before` into `after`: everything between their common prefix
-/// and common suffix, whole characters only. The common prefix runs at least to `known.head`
+/// and common suffix, whole characters and whole `\r\n` line breaks only. The common prefix runs at least to `known.head`
 /// and the suffix at least `known.tail` bytes, so the comparison starts there. `None` when
 /// the texts are equal.
 fn difference_between(
@@ -170,16 +182,14 @@ fn difference_between(
     let shortest = before_len.min(after_len);
     let head = known.head.min(shortest);
     let mut prefix = head + common(before.bytes_from(head), after.bytes_from(head));
-    while !before.is_char_boundary(prefix) {
+    while !before.may_cut(prefix) || !after.may_cut(prefix) {
         prefix -= 1;
     }
     let room = shortest - prefix;
     let tail = known.tail.min(room);
     let rest = before.bytes_before(before_len - tail).take(room - tail);
     let mut suffix = tail + common(rest, after.bytes_before(after_len - tail));
-    while !before.is_char_boundary(before_len - suffix)
-        || !after.is_char_boundary(after_len - suffix)
-    {
+    while !before.may_cut(before_len - suffix) || !after.may_cut(after_len - suffix) {
         suffix -= 1;
     }
     let range = prefix..before_len - suffix;
@@ -216,6 +226,23 @@ mod tests {
 
     fn patch(range: Range<usize>, text: &str) -> TextPatch {
         TextPatch { range, text: text.to_owned() }
+    }
+
+    #[test]
+    fn a_difference_never_ends_between_a_carriage_return_and_its_line_feed() {
+        // "p" typed at 0 and "r\n" at 6, before "c". The common tail "\nc" would leave the
+        // core's "\r" of "b\r\n" in the patch and its "\n" outside.
+        assert_eq!(
+            difference("a\r\nb\r\nc", "pa\r\nb\r\nr\nc"),
+            Some(patch(0..6, "pa\r\nb\r\nr\n"))
+        );
+    }
+
+    #[test]
+    fn a_difference_never_starts_between_a_carriage_return_and_its_line_feed() {
+        // "z" put between the "\r" and "\n" of the core's line break.
+        assert_eq!(difference("a\r\nb", "a\rz\nb"), Some(patch(1..3, "\rz\n")));
+        assert_eq!(difference("a\r\nb", "a\rz\r\nb"), Some(patch(1..1, "\rz")));
     }
 
     #[test]
@@ -317,8 +344,8 @@ mod tests {
             self.text.byte_len()
         }
 
-        fn is_char_boundary(&self, at: usize) -> bool {
-            self.text.is_char_boundary(at)
+        fn may_cut(&self, at: usize) -> bool {
+            self.text.may_cut(at)
         }
 
         fn bytes_from(&self, at: usize) -> impl Iterator<Item = u8> {
