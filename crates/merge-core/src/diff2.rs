@@ -245,7 +245,7 @@ struct Flat {
 
 impl Flat {
     fn text(&self) -> &Text {
-        // The encoding plays no part in diffing.
+        // The encoding plays no part in the jobs that read it.
         self.text.get_or_init(|| Text::new(Encoding::Utf8, self.rope.to_string()))
     }
 }
@@ -269,7 +269,9 @@ impl Buffer {
     fn new(text: &Text) -> Self {
         Self {
             text: Rope::from_str(text.content()),
-            flat: Arc::default(),
+            // A clone shares the content and its line index. The encoding plays no part in
+            // the jobs that read it.
+            flat: Arc::new(OnceLock::from(text.clone())),
             typed_ending: text.dominant_ending().unwrap_or(LineEnding::Lf),
             read_only: false,
             undo: Vec::new(),
