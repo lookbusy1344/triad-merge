@@ -81,6 +81,8 @@ A failure in the aliases test means jj's default `revset-aliases` changed: copy 
 
 No oracle covers these. `script/jj-compare OLD NEW` fetches jj's source at both tags into `target/jj-src/` and prints, for each file below, the number of changed lines, `same`, `new` or `gone`. Read each changed file against triad's copy and change triad where jj changed: `diff -u target/jj-src/vOLD/FILE target/jj-src/vNEW/FILE`.
 
+Audit the jj-cli defaults triad relies on as part of this check: config layers, snapshot options, revset aliases, immutability and git import/export settings. Add a regression test for each changed default that affects triad's behaviour. The version-pinned oracles cover the defaults listed in `DESIGN.md` §I5.
+
 | triad | jj | What to compare |
 |---|---|---|
 | `vcs-jj/src/config.rs` | `cli/src/config.rs`, `cli/src/config/*.toml` | Config layers and their order, the user and system paths, `JJ_CONFIG`, the `JJ_*` overrides, `--when` scopes and the context they match, the snapshot defaults. |
@@ -94,7 +96,7 @@ No oracle covers these. `script/jj-compare OLD NEW` fetches jj's source at both 
 | `vcs-jj/src/interdiff.rs` | `cli/src/commands/interdiff.rs` | The rebase of the old version onto the new parents and the labels of the conflict it leaves. |
 | `merge-core` (`jj` mode, `DESIGN.md` §B2–§B5) | jj-core's `merge.rs`, `files.rs`, `diff.rs` and `conflicts.rs` | Conflict marker styles and lengths, the parse of markers back into a conflict, `merge.same-change`, `merge.hunk-level`. |
 
-Each upgrade, check whether `WorkspaceOperationRunner` has become public in `frontend/src/runner.rs` (`jj-frontend`); `PLAN.md` §3.3 holds the plan to adopt it then. Most churn is refactoring: functions moved between crates, made `async`, or reporting through an event handler. Compare a large diff function by function, and look for a changed condition or a new call. To find the commit behind a change and its reason:
+Each upgrade, check whether `WorkspaceOperationRunner` has become public in `frontend/src/runner.rs` (`jj-frontend`); In jj 0.48 it is private to jj-cli (`cli/src/cli_util.rs`); `jj-frontend` holds only its events, errors, options and `WorkspaceEnvironment`, too little to replace triad's copies. Once it is public, `PLAN.md` §3.3 adopts it: an adapter from its async `RunnerEventHandler` to `tracing`, then API fixes with each upgrade. Most churn is refactoring: functions moved between crates, made `async`, or reporting through an event handler. Compare a large diff function by function, and look for a changed condition or a new call. To find the commit behind a change and its reason:
 
 ```sh
 gh api "repos/jj-vcs/jj/commits?path=FILE&sha=vNEW&since=OLD-RELEASE-DATE" --jq '.[] | "\(.sha[0:10]) \(.commit.message | split("\n")[0])"'
@@ -135,7 +137,7 @@ cargo test --doc --workspace
 `script/checks` runs both with the other checks. The full suite takes 18 s on macOS.
 
 - Linux: `act workflow_dispatch -W .github/workflows/triad.yml …` (`AGENTS.md` § Commands), or CI.
-- Windows: CI. The jj repository tests are slow there (`PLAN.md` §3); compare the run time with the last green run.
+- Windows: CI. Compare the run time with the recorded timings in `DESIGN.md` §A13.5 and the last green run.
 
 ## 8. Check by hand with the real jj
 

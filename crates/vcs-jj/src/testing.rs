@@ -29,7 +29,7 @@ use jj_lib::default_backend_factories::{
 use jj_lib::git;
 use jj_lib::local_working_copy::LocalWorkingCopy;
 use jj_lib::merged_tree_builder::MergedTreeBuilder;
-use jj_lib::object_id::ObjectId as _;
+use jj_lib::object_id::ObjectId;
 use jj_lib::op_store::RefTarget;
 use jj_lib::ref_name::{RefName, WorkspaceName};
 use jj_lib::repo::{ReadonlyRepo, Repo};
@@ -963,16 +963,21 @@ impl Fixture {
         held(&repo, &commit, path)
     }
 
-    /// The number of operation heads.
+    /// The IDs of the operation heads, in hex, sorted.
     #[must_use]
-    pub fn op_heads(&self) -> usize {
-        self.workspace
+    pub fn op_heads(&self) -> Vec<String> {
+        let mut heads: Vec<String> = self
+            .workspace
             .repo_loader()
             .op_heads_store()
             .get_op_heads()
             .block_on()
             .expect("the operation heads")
-            .len()
+            .iter()
+            .map(ObjectId::hex)
+            .collect();
+        heads.sort_unstable();
+        heads
     }
 
     #[must_use]

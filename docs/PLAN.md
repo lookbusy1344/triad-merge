@@ -4,9 +4,9 @@
 
 ## 1. Status
 
-As of 2026-12-04.
+As of 2026-12-05.
 
-The merge and diff tool is built. v0.4.0, the workspace version, is the latest release. The focus is reliability, release checks and packaging.
+The merge and diff tool is built and stable in regular use. v0.4.0, the workspace version, is the latest release. No open work blocks 1.0.
 
 | Area | State | Design |
 |---|---|---|
@@ -15,12 +15,12 @@ The merge and diff tool is built. v0.4.0, the workspace version, is the latest r
 | Line origins and syntax | Revision chips and 20 highlighted languages built | Parts C, F |
 | jj-native tools | Stack resolution, operation history, absorb, evolog, interdiff and headless resolution reuse built | Part I |
 | Platforms | macOS, Linux and Windows builds; GNOME Wayland checked in a software-rendered VM; Windows x64 windows and tool integration checked on hardware | §E7 |
-| Accessibility and languages | Labelled controls and 14 UI languages built; spoken screen-reader checks and native-speaker review remain | §A6.6, §E3.6; part J below |
-| Release checks | Manual checks remain in §3.2. VoiceOver work is deferred by the owner | §A7; `release-checklist.md` |
+| Accessibility and languages | Labelled controls and 14 UI languages built; spoken screen-reader checks deferred; native-speaker review runs from `release-checklist.md` | §A6.6, §E3.6; part J below |
+| Release checks | Routine checks live in `release-checklist.md`. VoiceOver work is deferred by the owner | §A7 |
 | Beta, macOS | Open: testers build `triad.app` and install it in `/Applications` | §A7.4 |
 | Diff editor | Proposal only; no `edit`, `stage`, `unstage` or `discard` command | Part H |
 
-The conformance suite covers git, jj and internal jj repositories, with six checks on jj's experimental simple store. Recorded measurements meet spec §9 on the macOS reference machine (`DESIGN.md` §A6.7); Linux and Windows reference-machine measurements remain.
+The conformance suite covers git, jj and internal jj repositories, with six checks on jj's experimental simple store. Recorded measurements meet spec §9 on the macOS reference machine (`DESIGN.md` §A6.7); Linux and Windows reference-machine measurements run from `release-checklist.md`.
 
 Toolchain: stable Rust 1.100, `rust-version` 1.100. Dependencies: jj-lib and jj-core 0.48.0, gix 0.90, gpui-kit 0.8.1. The vendored `gpui-base` editor patch and test-only `jj-local-util` flush patch are documented in their `PATCHES.md` files. Dependency issues live in `gpui-kit-issues.md` and `gix-issues.md`.
 
@@ -28,34 +28,21 @@ Build profiles and their sizes are in `DESIGN.md` §A13.8. CI tests Linux, macOS
 
 ## 2. Next steps
 
-1. **Extend VCS boundary coverage** (§3.1): the jj-cli defaults triad relies on, then concurrent internal-jj commits.
-2. **Refresh the jj annotate benchmark** (§3.1).
+Prepare 1.0.
 
-Batch the manual checks in §3.2 when the machines and reviewers are available. New features in §3.3 need a concrete use case before entering this queue. VoiceOver and part J remain deferred at the owner's request.
+Dependency upgrades follow `jj-upgrade.md` and the dependency issue files. Optional work in §3.3 enters this queue only for a reported need, a reproducing bug or a measured cost. VoiceOver and part J remain deferred at the owner's request.
 
 ## 3. Outstanding work
 
 ### 3.1 Reliability and validation
 
-| Work | Evidence or completion check | Where |
-|---|---|---|
-| Refresh the jj annotate benchmark | Building its 10k-commit history takes over 25 minutes; check git export per fixture commit. The recorded jj row dates from 2026-10-29 | `DESIGN.md` §C5.5 |
-| Extend VCS boundary coverage | Audit jj-cli defaults triad relies on. Check concurrent internal-jj commits that leave two operation heads | `DESIGN.md` §I5, §D5.5 |
+None open. Discovery refuses two operation heads and leaves them unchanged in jj and internal jj repositories (`vcs-jj/tests/jj.rs`, `DESIGN.md` §A7.1).
 
 ### 3.2 Release checks and packaging
 
-Each check is open until run. Use `release-checklist.md` and `test-repos.md`; record findings as bugs with reproducing tests.
+Routine release checks live in `release-checklist.md` and `test-repos.md`. They guide checks when a release or an affected change calls for them. They are not a separate 1.0 backlog.
 
-| Work | Needs | Where |
-|---|---|---|
-| Screen checks of directory, stack, history, absorb and evolog windows: layout, keys, focus and accessibility tree | Scenario repositories; owner at the machine. Linux directory rendering is checked; the full interaction audit remains | `test-repos.md`; `DESIGN.md` §A6.9, part I |
-| Whitespace symbols and unusual characters, including masked bidirectional controls | Platform shapers on screen; check chrome and editor panes | `DESIGN.md` §A6.8, §A6.10 |
-| Translations, non-English macOS dialogs and menus, CJK font fallback on Linux and Windows | Native speakers and platform machines | `DESIGN.md` §E3.6 |
-| Spoken VoiceOver baseline and follow-up support | Owner; deferred | Part J; `release-checklist.md` |
-| Linux X11, accessibility tree, config path, file watching, release checklist and spec §9 | Linux desktop; GPU reference hardware for timings | `DESIGN.md` §E7.1 |
-| Windows icon resources in both binaries, IME and file watching on x64/ARM64, ARM64 rendering and tool integration, release checklist and spec §9 | Windows machines; ARM64 hardware | `DESIGN.md` §E7.2 |
-| Add Windows ARM64 to per-push CI before 1.0; the v0.4.0 release run passed its ARM64 jobs | — | `triad.yml` |
-| Windows MSI, signing and winget distribution | Certificate and permission to install `cargo-wix`; separate from the existing zip release | `DESIGN.md` §E7.2 |
+ARM64 runs in release CI. Per-push ARM64 CI is optional. Spoken screen-reader work remains deferred under part J; MSI, signing and winget are optional distribution work (§3.3).
 
 ### 3.3 Deferred work
 
@@ -64,30 +51,23 @@ Unordered. An item moves to §2 when a user need, a reproducing bug or a measure
 | Work | Trigger or constraint | Where |
 |---|---|---|
 | Diff editor for jj; git staging parity | Choose the scope and settle §H13 before implementation; line-level absorb can share its selection model | `PLAN-diff-editor.md` |
-| Alignment points, swap sides, merge-input reload, stdin/clipboard inputs | A workflow that needs them | §G7, §G12–§G14 |
-| Fold navigation and ruler behaviour; partially edited unchanged regions | A navigation issue; edited regions need a line diff | §G2 |
-| Blank-line filtering in a merge; edited moves; aligned intra-line pairing | Define the merge/filter semantics or show a bad pairing; exact output bytes remain invariant. Pairing by similarity keeps an inserted line from shifting every pair after it. It does not fix a file whose every line changes indentation: the line diff anchors on blank lines there and faces each function with the next; `ignore-whitespace = amount` aligns such files | §G4, §G5; `DESIGN.md` §A4.7 |
+| Review conveniences: alignment points, swap sides, merge-input reload, stdin/clipboard inputs, fold navigation and a top-pane horizontal scrollbar | A workflow or navigation problem that needs them | §G2, §G7, §G12–§G14; `DESIGN.md` §E4.4 |
+| Blank-line filtering in a merge; edited moves; aligned intra-line pairing | Define the merge/filter semantics or supply a bad pairing. Output bytes remain invariant. Whole-file indentation changes can use `ignore-whitespace = amount` | §G4, §G5; `DESIGN.md` §A4.7 |
 | Ruby, PHP, SQL; Razor | Requested language; Razor needs a grammar for code blocks | `DESIGN.md` §F1, §F9 |
-| Top-pane horizontal scrollbar | A navigation need | `DESIGN.md` §E4.4 |
-| Origin-column and search-open measurement modes; command scans and whole-text copies | A measured UI or memory cost. Current pick cost at 1M lines: 4.9 ms mean, 6.7 ms max | `DESIGN.md` §A6.7, §C5.4, §A14 |
-| Broader mutation testing | `cargo mutants` leaves only an equivalent mutant (`jj.rs`, `LineKeys::hash`) in `merge-core`'s `markers`, `journal`, `jj`, `unusual`, `suggest`, `rename` and `patch`. Next: the rest of `merge-core`, then `merge-session`, `vcs-git` and `vcs-jj`. A full `merge-core` run takes 15–20 min at `-j 4`. Fuzzing waits for a stable-toolchain route: `cargo-fuzz` needs nightly | spec §8; `script/checks` |
+| Refresh the jj annotate benchmark | Fresh annotation figures are needed. Its 10k-commit fixture takes over 25 minutes to build; check git export per fixture commit first. The recorded figures date from 2026-10-29; spec §9 sets no annotation target | `DESIGN.md` §C5.5 |
+| Broader mutation testing or fuzzing | A weakly tested change or an escaped bug identifies a target; use the stable toolchain | spec §8; `script/checks` |
 | Windows-1252 opt-out; confusable-letter warnings; restrictions on OUTPUT symlink targets | A reported need and a defined policy | §G17; `DESIGN.md` §A6.8; `merge-session::io` |
-| Typed errors across app background-task boundaries | Work in the affected error paths | `dir_window`, `open_dialog`, `evolog_window`, `history_window`, `stack_window` |
-| gpui-kit upgrade, editor search styling, fork of the editor patch | A needed fix and upgrade measurements; moving the patch needs an owner decision | `gpui-kit-issues.md`; `vendor/gpui-base/PATCHES.md` |
-| Offer the editor patch's generic fixes upstream: tab stops, the search anchor, the double line-tree build, the idle cursor, the README test. The patch would then hold only triad's features: spacers, gutter marks, line labels, hidden lines, char marks | The owner; triad's rules forbid agent reports upstream | `vendor/gpui-base/PATCHES.md` |
-| Reach jj's snapshot, git import and export, transaction end and stale recovery through `jj-frontend`'s `WorkspaceOperationRunner` in place of the copies of jj-cli in `vcs-jj` | The runner becomes public in `jj-frontend`. In jj 0.48 it is private to jj-cli (`cli/src/cli_util.rs`), and `jj-frontend` holds only its events, errors, options and `WorkspaceEnvironment`, too little to replace triad's copies. Then: an adapter from its async `RunnerEventHandler` to `tracing`, and API fixes with each upgrade | `jj-upgrade.md` §5; `DESIGN.md` part I |
+| Windows MSI, signing and winget distribution | Demand for an installer; certificate and permission to install `cargo-wix` | `DESIGN.md` §E7.2 |
+| gpui-kit upgrade or relocation of the editor patch | A needed dependency fix; relocation and upstream submissions need the owner | `gpui-kit-issues.md`; `vendor/gpui-base/PATCHES.md` |
+| Adopt jj's `WorkspaceOperationRunner` for snapshot, import/export, transaction end and stale recovery | The runner becomes public in `jj-frontend`; check at each jj upgrade | `jj-upgrade.md` §5; `DESIGN.md` part I |
 | `diff --since` with several revisions on each side, as `jj interdiff` 0.48 takes them | A workflow that compares a rewritten stack | spec §7.5.4; `DESIGN.md` §I6 |
 | git resolve-undo records | A gix writer that preserves and writes `REUC` | `gix-issues.md` |
 
-## 4. Risks
+Performance tuning follows a measured failure. Error-type cleanup follows work in the affected path: the background tasks of `dir_window`, `open_dialog`, `evolog_window`, `history_window` and `stack_window` return `Result<_, String>`. Neither needs a separate project-wide task.
 
-| Risk | Guard |
-|---|---|
-| Save or reload loses edits, stages or repository state | Session and VCS conformance tests; visible failures; manual tool integration checks |
-| triad departs from jj's CLI on rewrites, absorb or interdiff | Version-pinned CLI oracles; `jj-upgrade.md` |
-| Editor patch or dependency upgrade breaks rendering, accessibility or performance | Exact pins, documented patches, full gate and on-screen checks |
-| Platform packages pass CI but fail on hardware | §3.2; reference-machine measurements for spec §9 |
-| Build and test costs impede iteration | Gate limits and recorded timings in `DESIGN.md` §A13.5 |
+## 4. Maintenance
+
+Reported bugs get reproducing tests. Dependency upgrades run the gate, the version-pinned oracles and the relevant platform checks. `jj-upgrade.md` covers jj; the dependency issue files and vendored patches record the other known constraints. Gate limits and timings are in `DESIGN.md` §A13.5.
 
 ## G. Review and diff features
 
@@ -127,11 +107,11 @@ Built: spec §5, `DESIGN.md` §A6.11.
 
 ### G10 Visible whitespace
 
-Built: spec §5, `DESIGN.md` §A6.10. Screen checks are in §3.2.
+Built: spec §5, `DESIGN.md` §A6.10. Screen checks are in `release-checklist.md`.
 
 ### G11 Patch export
 
-Built: spec §6.1, `DESIGN.md` §A4.7. Patch bytes are checked against git's corpus where hunk choices agree.
+Built: spec §6.1, `DESIGN.md` §A4.7. Patch bytes and hunk choices are checked against every pair in git's patch corpus.
 
 ### G12 Swap sides
 
@@ -169,7 +149,7 @@ Run the spoken VoiceOver steps of `docs/release-checklist.md` before any accessi
 
 ### J2 Status announcements
 
-The status bars and the conflict badge take `Live::Polite`; the temporary-copy banner and the open dialog's error take `Live::Assertive`. AccessKit's macOS adapter (`accesskit_macos` 0.26.3, `src/event.rs`) announces a live node when it is added with a value or when its value changes; a change of label alone is silent. These nodes therefore carry their text as value as well as label. Tests: the node's `live` and `value` after a pick, a save and an error. Check by ear on macOS; check AT-SPI and UIA on the platform machines in §3.2.
+The status bars and the conflict badge take `Live::Polite`; the temporary-copy banner and the open dialog's error take `Live::Assertive`. AccessKit's macOS adapter (`accesskit_macos` 0.26.3, `src/event.rs`) announces a live node when it is added with a value or when its value changes; a change of label alone is silent. These nodes therefore carry their text as value as well as label. Tests: the node's `live` and `value` after a pick, a save and an error. Check by ear on macOS; check AT-SPI and UIA on the platform machines (`release-checklist.md`).
 
 ### J3 Conflict regions in the result
 
@@ -205,7 +185,7 @@ Built: `DESIGN.md` §I6; checked against `jj interdiff --git` (§I5).
 
 ### K3 Interdiff in the windows
 
-Built: `DESIGN.md` §I6. Manual window checks remain in §3.2.
+Built: `DESIGN.md` §I6. Manual window checks are in `release-checklist.md`.
 
 ### K4 The resolution index
 

@@ -1148,7 +1148,7 @@ mod tests {
                 })
             })
             .expect("the rewrite is written");
-            assert_eq!(fixture.op_heads(), 1);
+            assert_eq!(fixture.op_heads().len(), 1);
         }
     }
 }

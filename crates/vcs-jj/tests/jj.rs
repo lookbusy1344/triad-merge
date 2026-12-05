@@ -389,21 +389,27 @@ fn a_forgotten_workspace_has_no_working_copy() {
 #[test]
 fn concurrent_operations_are_refused_and_left_alone() {
     const HEADS: usize = 2;
-    let fixture = Fixture::new();
-    fixture.commit("one", &[("a.txt", b"a\n")]);
-    fixture.diverge_operations();
-    match JjRepository::discover(fixture.root()) {
-        Err(VcsError::Backend { context, source }) => {
-            assert_eq!(context, "loading the head operation");
-            match source.downcast_ref::<JjError>() {
-                Some(JjError::ConcurrentOperations(heads)) => assert_eq!(*heads, HEADS),
-                other => panic!("expected ConcurrentOperations, got {other:?}"),
+    for (fixture, store) in [(Fixture::colocated(), "colocated"), (Fixture::internal(), "internal")]
+    {
+        fixture.commit("one", &[("a.txt", b"a\n")]);
+        fixture.diverge_operations();
+        let before = fixture.op_heads();
+        assert_eq!(before.len(), HEADS, "{store}: the fixture diverged");
+        match JjRepository::discover(fixture.root()) {
+            Err(VcsError::Backend { context, source }) => {
+                assert_eq!(context, "loading the head operation", "{store}");
+                match source.downcast_ref::<JjError>() {
+                    Some(JjError::ConcurrentOperations(heads)) => {
+                        assert_eq!(*heads, HEADS, "{store}");
+                    }
+                    other => panic!("{store}: expected ConcurrentOperations, got {other:?}"),
+                }
             }
+            Err(other) => panic!("{store}: expected ConcurrentOperations, got {other}"),
+            Ok(_) => panic!("{store}: expected ConcurrentOperations, the repository opened"),
         }
-        Err(other) => panic!("expected ConcurrentOperations, got {other}"),
-        Ok(_) => panic!("expected ConcurrentOperations, the repository opened"),
+        assert_eq!(fixture.op_heads(), before, "{store}: discovery wrote no operation");
     }
-    assert_eq!(fixture.op_heads(), HEADS, "discovery reconciled nothing");
 }
 
 /// A working copy that merges two parents whose `a.txt` conflict.

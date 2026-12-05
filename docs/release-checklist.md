@@ -1,6 +1,25 @@
 # Release checklist
 
-Manual checks before a release. A run that changes a measured figure replaces it in the DESIGN.md section named; PLAN.md §1 states what still needs a run.
+Manual checks for releases and changes that affect the behaviour below. Select the checks that cover the change. A run that changes a measured figure replaces it in the DESIGN.md section named.
+
+## Window and language checks
+
+Use the scenario repositories in `test-repos.md`. Check the directory, stack, history, absorb and evolog windows for layout, keys, focus and the accessibility tree.
+
+Check whitespace symbols and unusual characters, including masked bidirectional controls, in chrome and editor panes (`DESIGN.md` §A6.8, §A6.10). Have native speakers review translations, non-English macOS dialogs and menus; check CJK font fallback on Linux and Windows (§E3.6).
+
+Spoken VoiceOver checks and follow-up work remain deferred by the owner (`PLAN.md` part J).
+
+## Platform checks
+
+CI and software-rendered VMs cover only part of these (`DESIGN.md` §E7).
+
+| Platform | Check |
+|---|---|
+| Linux | X11 desktop interaction, accessibility tree, config path, file watching, tool integration and the checks below. Measure spec §9 on GPU reference hardware. |
+| Windows x64 and ARM64 | Icon resources in both binaries, IME, file watching and the checks below. On ARM64, check rendering and tool integration on hardware. Measure spec §9 on reference hardware. |
+
+Record findings as bugs with reproducing tests.
 
 ## Performance on the reference machine (DESIGN.md §A6.7, spec §9)
 
