@@ -1638,6 +1638,156 @@ fn copy_buttons_are_built_for_each_change_in_view_and_no_other(cx: &mut TestAppC
     assert!(last + 2 < SCROLL_LINES, "a change lies below the window: {built:?}");
 }
 
+/// Scroll both panes to `top` pixels from the start; the panes' scroll top after it.
+fn scroll_to(cx: &mut TestAppContext, o: &Opened, top: Pixels) -> Pixels {
+    let (now, _, _) = scroll_tops(cx, &o.view);
+    wheel(cx, o, Side::Left, top - now);
+    scroll_tops(cx, &o.view).0
+}
+
+/// Each region of `regions` with a copy button built, and its top below the gutter's top.
+fn built_buttons(cx: &mut TestAppContext, o: &Opened, regions: usize) -> Vec<(usize, Pixels)> {
+    let mut built = Vec::new();
+    act(cx, o.window, |window, _| {
+        let gutter = window.find(DIFF_GUTTER_ID).bounds().top();
+        built = (0..regions)
+            .filter_map(|region| {
+                let button = window.try_find(copy_id(RegionIx::new(region), Side::Left))?;
+                Some((region, button.bounds().top() - gutter))
+            })
+            .collect();
+    });
+    built
+}
+
+fn gutter_top(cx: &mut TestAppContext, o: &Opened) -> Pixels {
+    let mut top = Pixels::ZERO;
+    act(cx, o.window, |window, _| top = window.find(DIFF_GUTTER_ID).bounds().top());
+    top
+}
+
+fn viewport_height(cx: &mut TestAppContext, o: &Opened) -> Pixels {
+    let mut height = Pixels::ZERO;
+    act(cx, o.window, |window, _| height = window.viewport_size().height);
+    height
+}
+
+fn row_height(n: usize) -> Pixels {
+    LINE * f32::from(u16::try_from(n).expect("a few thousand rows"))
+}
+
+/// The buttons the gutter builds with the panes scrolled to `scrolled`, for changes on
+/// `change_rows`, given as (region, display row): those whose row shows any part below the
+/// gutter's top and starts above a window's height below it, each on its row.
+fn expected_buttons(
+    change_rows: &[(usize, usize)],
+    first_row: Pixels,
+    scrolled: Pixels,
+    viewport: Pixels,
+) -> Vec<(usize, Pixels)> {
+    change_rows
+        .iter()
+        .map(|&(region, row)| (region, first_row + row_height(row) - scrolled))
+        .filter(|&(_, top)| top + LINE > Pixels::ZERO && top < viewport)
+        .collect()
+}
+
+/// Line `CHANGE_OFFSET` of every block of `CHANGE_EVERY` changes; with three lines of context
+/// each change shows as a fold row, three lines, the change and three lines.
+const CHANGE_EVERY: usize = 100;
+const CHANGE_OFFSET: usize = 50;
+const FOLDED_CHANGES: usize = 20;
+const FOLD_CONTEXT: usize = 3;
+/// A fold row and the context on each side of a change: one block of display rows.
+const FOLDED_BLOCK: usize = 1 + FOLD_CONTEXT + 1 + FOLD_CONTEXT;
+
+#[gpui_kit::test]
+fn copy_buttons_past_folds_are_built_from_the_first_row_in_view(cx: &mut TestAppContext) {
+    let left = numbered_lines(CHANGE_EVERY * FOLDED_CHANGES);
+    let mut right = left.clone();
+    for k in 0..FOLDED_CHANGES {
+        "changed\n".clone_into(&mut right[CHANGE_EVERY * k + CHANGE_OFFSET]);
+    }
+    let o = open_collapsed(cx, &Files::new(&left.concat(), &right.concat()), FOLD_CONTEXT);
+    // Regions alternate: unchanged, then change k as region 2k + 1 on row 4 + 8k.
+    let change_rows: Vec<(usize, usize)> =
+        (0..FOLDED_CHANGES).map(|k| (2 * k + 1, 1 + FOLD_CONTEXT + FOLDED_BLOCK * k)).collect();
+    let regions = 2 * FOLDED_CHANGES + 1;
+    let first_row = rows_top(cx, &o.view, Side::Left) - gutter_top(cx, &o);
+    let viewport = viewport_height(cx, &o);
+    let fifth = change_rows[5].1;
+    // The first change that starts below the window unscrolled.
+    let (_, low) = *change_rows
+        .iter()
+        .find(|&&(_, row)| first_row + row_height(row) > viewport)
+        .expect("changes below the window");
+    // Half of change 5's row above the gutter's top; then all of it, ending at the top; then
+    // that low change starting a window's height below the top, and a pixel above that.
+    for wanted in [
+        first_row + row_height(fifth) + LINE / 2.,
+        first_row + row_height(fifth + 1),
+        first_row + row_height(low) - viewport,
+        first_row + row_height(low) - viewport + px(1.),
+    ] {
+        let scrolled = scroll_to(cx, &o, wanted);
+        assert_eq!(scrolled, wanted, "the panes scroll that far");
+        assert_eq!(
+            built_buttons(cx, &o, regions),
+            expected_buttons(&change_rows, first_row, scrolled, viewport),
+            "scrolled to {scrolled:?}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn copy_buttons_sit_on_their_rows_past_uneven_changes_and_at_the_end(cx: &mut TestAppContext) {
+    // Left: l00..l199. The right turns line 20 into three lines, drops lines 40..43 and
+    // adds five lines at the end.
+    let left = numbered_lines(SCROLL_LINES);
+    let mut right = left.clone();
+    right.splice(40..43, []);
+    right.splice(20..21, ["x\n".to_owned(), "y\n".to_owned(), "z\n".to_owned()]);
+    right.extend((0..5).map(|n| format!("e{n}\n")));
+    let o = open(cx, &Files::new(&left.concat(), &right.concat()));
+    // Rows: 0..20 lines 0..20; region 1 rows 20..23, two of them fillers on the left; left
+    // lines 21..40 rows 23..42; region 3, the deletion, rows 42..45; left lines 43..200 rows
+    // 45..202; region 5, the insertion at the end, rows 202..207.
+    let change_rows = [(1, 20), (3, 42), (5, 202)];
+    let first_row = rows_top(cx, &o.view, Side::Left) - gutter_top(cx, &o);
+    let viewport = viewport_height(cx, &o);
+    for wanted in [
+        Pixels::ZERO,
+        first_row + row_height(42) + LINE / 2.,
+        first_row + row_height(43),
+        first_row + row_height(202) - viewport,
+        first_row + row_height(202) - viewport + px(1.),
+    ] {
+        let scrolled = scroll_to(cx, &o, wanted);
+        assert_eq!(scrolled, wanted, "the panes scroll that far");
+        assert_eq!(
+            built_buttons(cx, &o, change_rows.len() * 2),
+            expected_buttons(&change_rows, first_row, scrolled, viewport),
+            "scrolled to {scrolled:?}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_deletion_at_the_end_gets_a_copy_button_on_its_first_row(cx: &mut TestAppContext) {
+    // The right lacks the left's last three lines: region 1, rows 197..200.
+    let left = numbered_lines(SCROLL_LINES);
+    let right = &left[..SCROLL_LINES - 3];
+    let o = open(cx, &Files::new(&left.concat(), &right.concat()));
+    let first_row = rows_top(cx, &o.view, Side::Left) - gutter_top(cx, &o);
+    let viewport = viewport_height(cx, &o);
+    let scrolled = scroll_to(cx, &o, first_row + row_height(SCROLL_LINES) - viewport / 2.);
+    assert_eq!(
+        built_buttons(cx, &o, 2),
+        expected_buttons(&[(1, SCROLL_LINES - 3)], first_row, scrolled, viewport)
+    );
+    assert!(has_copy(cx, &o, RegionIx::new(1), Side::Left), "the deletion's button is built");
+}
+
 #[gpui_kit::test]
 fn copy_buttons_sit_on_their_rows_below_a_banner(cx: &mut TestAppContext) {
     // The banner pushes the panes down.
