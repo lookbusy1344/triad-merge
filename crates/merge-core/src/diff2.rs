@@ -2,7 +2,7 @@
 
 use std::iter::Peekable;
 use std::ops::Range;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 /// The rope that holds each side, which [`DiffDocument::text`] and [`DiffDocument::snapshot`]
 /// return. Front ends name it here, so the core alone picks the rope crate.
@@ -235,12 +235,60 @@ pub struct Edited {
 }
 
 /// A side's text as a job off the UI thread reads it: the rope, and the [`Text`] the diff
-/// takes. The `Text` is built on first use and shared with the buffer while the buffer holds
-/// that rope, so a later job on the same text reuses it. Cloning is O(1).
+/// takes. The `Text` is built on first use and shared with every job alive on the same rope.
+/// Cloning is O(1).
 #[derive(Debug, Clone)]
 struct Flat {
     rope: Rope,
     text: Arc<OnceLock<Text>>,
+}
+
+/// A buffer's hold on its side's flattened [`Text`]: the opened file's until the first job
+/// takes it, then a weak one, so the text lives only while a job holds it and an idle window
+/// keeps one copy of each side, its rope.
+#[derive(Debug, Clone)]
+enum Share {
+    Seed(Arc<OnceLock<Text>>),
+    Lent(Weak<OnceLock<Text>>),
+}
+
+#[derive(Debug)]
+struct Flattened(Mutex<Share>);
+
+impl Flattened {
+    fn seeded(text: &Text) -> Self {
+        // A clone shares the content and its line index. The encoding plays no part in the
+        // jobs that read it.
+        Self(Mutex::new(Share::Seed(Arc::new(OnceLock::from(text.clone())))))
+    }
+
+    /// The text a new job reads: the one a live job holds, else an empty cell it fills.
+    fn lend(&self) -> Arc<OnceLock<Text>> {
+        // The lock guards only reference counts, which cannot panic and leave it half-written.
+        let mut share = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let cell = match &*share {
+            Share::Seed(cell) => Arc::clone(cell),
+            Share::Lent(weak) => weak.upgrade().unwrap_or_default(),
+        };
+        *share = Share::Lent(Arc::downgrade(&cell));
+        cell
+    }
+
+    fn share(&self) -> Share {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+}
+
+impl Default for Flattened {
+    fn default() -> Self {
+        Self(Mutex::new(Share::Lent(Weak::new())))
+    }
+}
+
+impl Clone for Flattened {
+    fn clone(&self) -> Self {
+        Self(Mutex::new(self.share()))
+    }
 }
 
 impl Flat {
@@ -254,8 +302,8 @@ impl Flat {
 #[derive(Debug, Clone)]
 struct Buffer {
     text: Rope,
-    /// `text` as one string with its line index, once a job builds it; replaced on each change.
-    flat: Arc<OnceLock<Text>>,
+    /// `text` as one string with its line index, while a job holds it; replaced on each change.
+    flat: Flattened,
     typed_ending: LineEnding,
     read_only: bool,
     /// Each entry undoes or redoes one step.
@@ -269,9 +317,7 @@ impl Buffer {
     fn new(text: &Text) -> Self {
         Self {
             text: Rope::from_str(text.content()),
-            // A clone shares the content and its line index. The encoding plays no part in
-            // the jobs that read it.
-            flat: Arc::new(OnceLock::from(text.clone())),
+            flat: Flattened::seeded(text),
             typed_ending: text.dominant_ending().unwrap_or(LineEnding::Lf),
             read_only: false,
             undo: Vec::new(),
@@ -314,11 +360,11 @@ impl Buffer {
 
     fn apply(&mut self, patches: &[TextPatch]) {
         apply(&mut self.text, patches);
-        self.flat = Arc::default();
+        self.flat = Flattened::default();
     }
 
     fn flat(&self) -> Flat {
-        Flat { rope: self.text.clone(), text: Arc::clone(&self.flat) }
+        Flat { rope: self.text.clone(), text: self.flat.lend() }
     }
 
     fn line_bytes(&self, lines: Range<usize>) -> Range<usize> {
@@ -651,6 +697,57 @@ mod tests {
     }
 
     const TITLES: Titles<'static> = Titles { left: "l", right: "r" };
+
+    /// Where each side's flattened text lies, left then right. Two jobs whose texts are both
+    /// alive share them when the addresses match.
+    fn places(texts: [&Text; 2]) -> [*const u8; 2] {
+        texts.map(|text| text.content().as_ptr())
+    }
+
+    fn run_places(job: Recompute) -> [*const u8; 2] {
+        job.run_with(places).1
+    }
+
+    #[test]
+    fn the_first_job_reads_the_opened_texts() {
+        let (left, right) = (text("a\n"), text("b\n"));
+        let d = DiffDocument::new(&left, &right, DiffOptions::default());
+        assert_eq!(run_places(d.recompute()), places([&left, &right]));
+    }
+
+    #[test]
+    fn a_document_between_jobs_holds_no_flattened_text() {
+        // The opened texts stay alive here, so a new text cannot take their place in memory.
+        let (left, right) = (text("a\n"), text("b\n"));
+        let d = DiffDocument::new(&left, &right, DiffOptions::default());
+        drop(d.recompute());
+        let [new_left, new_right] = run_places(d.recompute());
+        let [opened_left, opened_right] = places([&left, &right]);
+        assert_ne!(new_left, opened_left, "the left side flattens again");
+        assert_ne!(new_right, opened_right, "the right side flattens again");
+    }
+
+    #[test]
+    fn jobs_alive_together_share_each_side() {
+        let d = doc("a\n", "b\n");
+        let ([outer_left, outer_right], [inner_left, inner_right]) =
+            d.recompute().run_with(|texts| (places(texts), run_places(d.recompute()))).1;
+        assert_eq!(inner_left, outer_left, "left");
+        assert_eq!(inner_right, outer_right, "right");
+    }
+
+    #[test]
+    fn a_job_after_an_edit_reads_the_edited_side() {
+        let mut d = doc("a\n", "b\n");
+        let held = d.recompute();
+        d.edit(Side::Right, insert(0, "z\n")).expect("edits");
+        let contents = held
+            .run_with(|_| {
+                d.recompute().run_with(|[l, r]| [l.content().to_owned(), r.content().to_owned()]).1
+            })
+            .1;
+        assert_eq!(contents, ["a\n".to_owned(), "z\nb\n".to_owned()]);
+    }
 
     #[test]
     fn patching_writes_the_current_texts_and_waits_for_current_regions() {

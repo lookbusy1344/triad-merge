@@ -101,7 +101,7 @@ Typed edits that cross region boundaries merge regions; `Edited` marks text that
 
 ### 2.5 Two-way diff
 
-`diff2` is the two-way counterpart: `regions(left, right)` gives `Region2`s of `Kind2`, and `DiffDocument` holds two editable buffers with their regions and undo. `Recompute`, `Marking` and `Patching` are snapshots of both texts (O(1) rope clones, with each side's flattened `Text` shared until that side changes) that compute regions, intra-line marks and a patch off the UI thread; each result carries the version it belongs to. `diff2::moves` finds moved blocks; `patch` prints regions as a `git diff`-style unified patch.
+`diff2` is the two-way counterpart: `regions(left, right)` gives `Region2`s of `Kind2`, and `DiffDocument` holds two editable buffers with their regions and undo. `Recompute`, `Marking` and `Patching` are snapshots of both texts (O(1) rope clones, with each side's flattened `Text` shared among the jobs alive on it) that compute regions, intra-line marks and a patch off the UI thread; each result carries the version it belongs to. `diff2::moves` finds moved blocks; `patch` prints regions as a `git diff`-style unified patch.
 
 ### 2.6 Around the edges
 
