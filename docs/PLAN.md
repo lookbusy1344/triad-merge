@@ -63,7 +63,7 @@ Unordered. An item moves to §2 when a user need, a reproducing bug or a measure
 | `diff --since` with several revisions on each side, as `jj interdiff` 0.48 takes them | A workflow that compares a rewritten stack | spec §7.5.4; `DESIGN.md` §I6 |
 | git resolve-undo records | A gix writer that preserves and writes `REUC` | `gix-issues.md` |
 
-Performance tuning follows a measured failure. Error-type cleanup follows work in the affected path: the background tasks of `dir_window`, `open_dialog`, `evolog_window`, `history_window` and `stack_window` return `Result<_, String>`. Neither needs a separate project-wide task.
+Performance tuning follows a measured failure. Error-type cleanup follows work in the affected path. Neither needs a separate project-wide task.
 
 ## 4. Maintenance
 

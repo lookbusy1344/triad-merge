@@ -25,6 +25,7 @@ use merge_view::status::FileNames;
 
 use crate::decorations::{self, Fit};
 use crate::diff_window::{self, DiffFile, DiffLookup, Origin};
+use crate::load_error::LoadError;
 use crate::window::{OpenError, WindowSettings};
 use crate::{ExitCode, alert, finish, ignore_closed_view, run, strings, toolbar};
 
@@ -158,18 +159,17 @@ enum Load {
 }
 
 /// Opens the window of the inputs a [`Load`] loaded.
-type Opener = Box<dyn FnOnce(&mut App) -> Result<(), String> + Send>;
+type Opener = Box<dyn FnOnce(&mut App) -> Result<(), LoadError> + Send>;
 
 impl Load {
     /// Read the inputs, find their repository and merge them.
-    fn run(self) -> Result<Opener, String> {
+    fn run(self) -> Result<Opener, LoadError> {
         match self {
             Self::Merge { files, output, settings } => {
                 let language = Language::of_run(files.paths(), Some(&output), None);
                 let options = settings.options.clone();
                 let doc =
-                    merge_session::load(&files, options, Labels::none(), language, settings.limit)
-                        .map_err(|e| crate::error_text::describe(&e))?;
+                    merge_session::load(&files, options, Labels::none(), language, settings.limit)?;
                 let settings = WindowSettings {
                     repo: run::repo_kind(settings.cwd.as_deref(), &output),
                     destination: Some(merge_session::resolve::Destination::file_at(output)),
@@ -177,9 +177,7 @@ impl Load {
                     ..settings
                 };
                 Ok(Box::new(move |cx| {
-                    crate::window::open(doc, &settings, cx)
-                        .map(drop)
-                        .map_err(|e| crate::error_text::describe(&e))
+                    crate::window::open(doc, &settings, cx).map(drop).map_err(LoadError::from)
                 }))
             }
             Self::Diff { left, right, settings, discovery, watch } => {
@@ -193,9 +191,11 @@ impl Load {
                     repo: Handoff::new(repo),
                 };
                 let read = |path: PathBuf| {
-                    merge_session::read_text(&path, settings.limit)
-                        .map(|text| DiffFile { origin: Origin::File(path), text, read_only: false })
-                        .map_err(|e| crate::error_text::describe(&e))
+                    merge_session::read_text(&path, settings.limit).map(|text| DiffFile {
+                        origin: Origin::File(path),
+                        text,
+                        read_only: false,
+                    })
                 };
                 let left = read(left)?;
                 let right = read(right)?;
@@ -205,9 +205,7 @@ impl Load {
                     ..run::diff_settings(None, diff_options, settings, Some(origins), kind)
                 };
                 Ok(Box::new(move |cx| {
-                    diff_window::open(left, right, &settings, cx)
-                        .map(drop)
-                        .map_err(|e| crate::error_text::describe(&e))
+                    diff_window::open(left, right, &settings, cx).map(drop).map_err(LoadError::from)
                 }))
             }
         }
@@ -312,8 +310,8 @@ impl OpenDialog {
         }
         let load = match self.load(cx) {
             Ok(load) => load,
-            Err(error) => {
-                self.error = Some(error.into());
+            Err(slot) => {
+                self.error = Some(strings::missing_slot(slot).into());
                 cx.notify();
                 return;
             }
@@ -328,13 +326,14 @@ impl OpenDialog {
         cx.notify();
     }
 
-    /// What Start loads: the slots' paths, once each the mode needs is filled.
-    fn load(&self, cx: &App) -> Result<Load, String> {
+    /// What Start loads: the slots' paths, once each the mode needs is filled. Otherwise the
+    /// first empty slot the mode needs.
+    fn load(&self, cx: &App) -> Result<Load, Slot> {
         let paths = self.paths(cx);
         if let Some(&slot) =
             self.mode.slots().iter().find(|slot| paths[slot.index()].trim().is_empty())
         {
-            return Err(strings::missing_slot(slot));
+            return Err(slot);
         }
         let [base, left, right, output] = paths.map(PathBuf::from);
         let settings = self.settings.clone();
@@ -355,14 +354,14 @@ impl OpenDialog {
     /// Open the window of the inputs `loaded`, or say why not.
     fn loaded(
         &mut self,
-        loaded: Result<Opener, String>,
+        loaded: Result<Opener, LoadError>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.loading = None;
         match loaded.and_then(|open| open(cx)) {
             Ok(()) => window.remove_window(),
-            Err(error) => self.error = Some(error.into()),
+            Err(error) => self.error = Some(crate::error_text::describe(&error).into()),
         }
         cx.notify();
     }

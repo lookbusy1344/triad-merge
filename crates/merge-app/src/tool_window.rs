@@ -121,6 +121,11 @@ pub(crate) enum Note {
 }
 
 impl Note {
+    /// The note for `error`, in the run's language.
+    pub(crate) fn failed(error: &(dyn std::error::Error + 'static)) -> Self {
+        Self::Error(crate::error_text::describe(error).into())
+    }
+
     pub(crate) fn text(&self) -> &str {
         match self {
             Self::Outcome(text) | Self::Error(text) => text,

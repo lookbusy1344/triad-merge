@@ -15,14 +15,15 @@ use gpui_kit::{
 };
 use merge_core::diff::DiffOptions;
 use merge_session::jj_native::Evolog;
-use merge_session::native::InterdiffListing;
+use merge_session::native::{InterdiffListing, NativeError};
 use merge_session::repository::Discovery;
+use merge_session::resolve::ResolveError;
 
 use crate::decorations::Fit;
 use crate::dir_window::{self, DirStart, Source};
 use crate::pick_list::{self, Activate, SelectNext, SelectPrevious, State};
 use crate::tool_window::{self, Note};
-use crate::window::WindowSettings;
+use crate::window::{OpenError, WindowSettings};
 use crate::{ExitCode, ignore_closed_view, strings};
 use gpui_kit::SharedString;
 
@@ -91,7 +92,7 @@ pub fn start(
     start: EvologStart,
     exit: impl Fn(ExitCode, &mut App) + 'static,
     cx: &mut App,
-) -> anyhow::Result<(AnyWindowHandle, Entity<EvologWindow>)> {
+) -> Result<(AnyWindowHandle, Entity<EvologWindow>), OpenError> {
     crate::apply_theme(start.settings.theme, cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(gpui_kit::Bounds::centered(
@@ -160,7 +161,6 @@ impl EvologWindow {
         let (cwd, rev, limit, discovery) = (cwd.clone(), rev.clone(), *limit, discovery.clone());
         let listed = cx.background_spawn(async move {
             merge_session::jj_native::evolog(&cwd, rev.as_deref(), limit, &discovery)
-                .map_err(|error| crate::error_text::describe(&error))
         });
         cx.spawn(async move |this, cx| {
             let listed = listed.await;
@@ -170,7 +170,7 @@ impl EvologWindow {
         cx.notify();
     }
 
-    fn listed(&mut self, listed: Result<Evolog, String>, cx: &mut Context<Self>) {
+    fn listed(&mut self, listed: Result<Evolog, ResolveError>, cx: &mut Context<Self>) {
         self.listing = false;
         if self.end_if_closing(cx) {
             if let Err(error) = &listed {
@@ -184,7 +184,7 @@ impl EvologWindow {
                 self.selected = self.selected.filter(|&ix| ix < len);
                 self.evolog = Some(evolog);
             }
-            Err(error) => self.note = Some(Note::Error(error.into())),
+            Err(error) => self.note = Some(Note::failed(&error)),
         }
         cx.notify();
     }
@@ -210,7 +210,6 @@ impl EvologWindow {
         let loaded = cx.background_spawn(async move {
             merge_session::native::interdiff(&cwd, &since, rev.as_deref(), &discovery)
                 .map(|listing| (since, listing))
-                .map_err(|error| crate::error_text::describe(&error))
         });
         cx.spawn(async move |this, cx| {
             let loaded = loaded.await;
@@ -222,7 +221,7 @@ impl EvologWindow {
 
     fn arrived(
         &mut self,
-        loaded: Result<(String, InterdiffListing), String>,
+        loaded: Result<(String, InterdiffListing), NativeError>,
         cx: &mut Context<Self>,
     ) {
         self.loading = false;
@@ -235,7 +234,7 @@ impl EvologWindow {
         let (since, listing) = match loaded {
             Ok(loaded) => loaded,
             Err(error) => {
-                self.note = Some(Note::Error(error.into()));
+                self.note = Some(Note::failed(&error));
                 return cx.notify();
             }
         };
@@ -263,7 +262,7 @@ impl EvologWindow {
                 self.open = Some(window);
                 self.note = None;
             }
-            Err(error) => self.note = Some(Note::Error(format!("{error:#}").into())),
+            Err(error) => self.note = Some(Note::failed(&error)),
         }
         cx.notify();
     }

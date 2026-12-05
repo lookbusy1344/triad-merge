@@ -23,9 +23,10 @@ use merge_session::resolve::{Opened, ResolveError};
 use vcs::IdKind;
 
 use crate::decorations::Fit;
+use crate::load_error::LoadError;
 use crate::pick_list::{self, Activate, SelectNext, SelectPrevious, State};
 use crate::tool_window::{self, Note};
-use crate::window::{MergeWindow, WindowSettings};
+use crate::window::{MergeWindow, OpenError, WindowSettings};
 use crate::{ExitCode, Finish, ignore_closed_view, strings};
 
 /// The element ids tests look up.
@@ -121,7 +122,7 @@ pub fn start(
     start: StackStart,
     exit: impl Fn(ExitCode, &mut App) + 'static,
     cx: &mut App,
-) -> anyhow::Result<(AnyWindowHandle, Entity<StackWindow>)> {
+) -> Result<(AnyWindowHandle, Entity<StackWindow>), OpenError> {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(gpui_kit::Bounds::centered(
             None,
@@ -226,7 +227,7 @@ impl StackWindow {
                 let len = self.path_count();
                 self.selected = self.selected.filter(|&ix| ix < len);
             }
-            Err(error) => self.note = Some(Note::Error(crate::error_text::describe(&error).into())),
+            Err(error) => self.note = Some(Note::failed(&error)),
         }
         if self.end_if_closing(cx) {
             if let Some(note) = self.note.as_ref().map(Note::text) {
@@ -265,11 +266,10 @@ impl StackWindow {
         let load_path = PathBuf::from(&path);
         let loaded = cx.background_spawn(async move {
             let loaded =
-                merge_session::resolve::load_at_commit(&root, &rev, &load_path, &discovery)
-                    .map_err(|e| crate::error_text::describe(&e))?;
-            let opened = loaded.open(options).map_err(|e| crate::error_text::describe(&e))?;
+                merge_session::resolve::load_at_commit(&root, &rev, &load_path, &discovery)?;
+            let opened = loaded.open(options)?;
             let repo = discovery.find([root.as_path()]);
-            Ok::<_, String>((opened, repo, root))
+            Ok::<_, LoadError>((opened, repo, root))
         });
         cx.spawn(async move |this, cx| {
             let loaded = loaded.await;
@@ -284,7 +284,7 @@ impl StackWindow {
 
     fn arrived(
         &mut self,
-        loaded: Result<(Opened, RunRepository, PathBuf), String>,
+        loaded: Result<(Opened, RunRepository, PathBuf), LoadError>,
         change: String,
         path: String,
         notice: Option<String>,
@@ -300,7 +300,7 @@ impl StackWindow {
         let (opened, repo, root) = match loaded {
             Ok(loaded) => loaded,
             Err(error) => {
-                self.note = Some(Note::Error(error.into()));
+                self.note = Some(Note::failed(&error));
                 return cx.notify();
             }
         };
@@ -312,7 +312,7 @@ impl StackWindow {
                 self.open = Some(OpenMerge { window, view: view.downgrade(), change, path });
                 self.note = None;
             }
-            Err(error) => self.note = Some(Note::Error(crate::error_text::describe(&error).into())),
+            Err(error) => self.note = Some(Note::failed(&error)),
         }
         cx.notify();
     }

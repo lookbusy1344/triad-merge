@@ -26,10 +26,11 @@ use merge_session::repository::{Discovery, Handoff};
 
 use crate::decorations::Fit;
 use crate::diff_window::{self, DiffFile, DiffLookup, DiffSettings};
+use crate::load_error::LoadError;
 use crate::pick_list::{self, Activate, SelectNext, SelectPrevious, State};
 use crate::run::ToolDiff;
 use crate::tool_window::{self, Note};
-use crate::window::WindowSettings;
+use crate::window::{OpenError, WindowSettings};
 use crate::{ExitCode, Finish, ignore_closed_view, strings};
 use gpui_kit::SharedString;
 use merge_session::diff_tool::ToolPair;
@@ -128,7 +129,7 @@ pub fn start(
     start: DirStart,
     exit: impl Fn(ExitCode, &mut App) + 'static,
     cx: &mut App,
-) -> anyhow::Result<(AnyWindowHandle, Entity<DirWindow>)> {
+) -> Result<(AnyWindowHandle, Entity<DirWindow>), OpenError> {
     crate::apply_theme(start.settings.theme, cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(gpui_kit::Bounds::centered(
@@ -193,23 +194,22 @@ enum ListJob {
 }
 
 /// A listing: its files, and for a repository's listing what it compared.
-type Listed = Result<(Vec<ChangedFile>, Option<Compared>), String>;
+type Listed = Result<(Vec<ChangedFile>, Option<Compared>), LoadError>;
 
 /// List `source`'s files from the working directory `cwd`.
 fn list(source: &Source, cwd: &Path, discovery: &Discovery) -> Listed {
     match source {
         Source::Dirs { left, right, .. } => dir_diff::changed_files(left, right, discovery.limit())
             .map(|files| (files, None))
-            .map_err(to_string),
+            .map_err(LoadError::from),
         Source::Changes { rev } => {
             let mut repo = discovery.find([cwd]);
-            let Listing { against, files } =
-                native::changed_files(&mut repo, rev.as_deref()).map_err(to_string)?;
+            let Listing { against, files } = native::changed_files(&mut repo, rev.as_deref())?;
             Ok((files, Some(Compared::Changes(against))))
         }
         Source::Interdiff { since, rev } => {
             let InterdiffListing { root, interdiff, files } =
-                native::interdiff(cwd, since, rev.as_deref(), discovery).map_err(to_string)?;
+                native::interdiff(cwd, since, rev.as_deref(), discovery)?;
             Ok((files, Some(Compared::Interdiff { root, interdiff })))
         }
     }
@@ -221,13 +221,12 @@ fn load_interdiff(
     root: &Path,
     interdiff: &Interdiff,
     discovery: &Discovery,
-) -> Result<ToolDiff, String> {
+) -> Result<ToolDiff, LoadError> {
     let from = match &file.change {
         Change::Renamed { from } | Change::Copied { from } => from,
         Change::Added | Change::Deleted | Change::Modified => &file.path,
     };
-    let texts =
-        native::load_interdiff(root, interdiff, from, &file.path, discovery).map_err(to_string)?;
+    let texts = native::load_interdiff(root, interdiff, from, &file.path, discovery)?;
     Ok(interdiff_diff(interdiff, texts, file.display_path()))
 }
 
@@ -267,10 +266,6 @@ pub(crate) fn interdiff_diff(
     }
 }
 
-fn to_string(error: impl std::error::Error + 'static) -> String {
-    crate::error_text::describe(&error)
-}
-
 /// The diff window's sides for `file` of a [`Source::Changes`] listing: the file at the
 /// listing's revision on the left, read-only, and the working-copy file on the right. A file
 /// deleted on disk opens an empty, read-only right side.
@@ -278,14 +273,14 @@ fn load_changed(
     file: &ChangedFile,
     against: &Against,
     discovery: &Discovery,
-) -> Result<ToolDiff, String> {
+) -> Result<ToolDiff, LoadError> {
     let shown = file.display_path();
     let mut repo = discovery.find([against.root.as_path()]);
     let from = match &file.change {
         Change::Renamed { from } | Change::Copied { from } => from,
         Change::Added | Change::Deleted | Change::Modified => &file.path,
     };
-    let loaded = native::load_listed(&mut repo, against, from, &file.path).map_err(to_string)?;
+    let loaded = native::load_listed(&mut repo, against, from, &file.path)?;
     let path = loaded.right.clone();
     let (left, right) = match file.change {
         Change::Deleted => {
@@ -294,7 +289,7 @@ fn load_changed(
             (left, DiffFile::revision(empty, strings::no_file(&shown)))
         }
         Change::Added | Change::Modified | Change::Renamed { .. } | Change::Copied { .. } => {
-            crate::run::native_sides(loaded, repo.discovery().limit()).map_err(to_string)?
+            crate::run::native_sides(loaded, repo.discovery().limit())?
         }
     };
     let kind = repo.kind();
@@ -311,7 +306,7 @@ fn load_file(
     readonly: [bool; 2],
     cwd: PathBuf,
     discovery: &Discovery,
-) -> Result<ToolDiff, String> {
+) -> Result<ToolDiff, LoadError> {
     let shown = file.display_path();
     let absent = || Some(strings::no_file(&shown));
     let (absent, from) = match &file.change {
@@ -323,8 +318,7 @@ fn load_file(
     let paths = [left.join(from), right.join(&file.path)];
     let repo = discovery.of_diff_tool(Some(&cwd), &paths[1]);
     let pair = ToolPair { paths, absent, readonly };
-    crate::run::tool_diff(pair, Some(shown), repo, cwd)
-        .map_err(|error| crate::error_text::describe(&error))
+    Ok(crate::run::tool_diff(pair, Some(shown), repo, cwd)?)
 }
 
 impl DirWindow {
@@ -398,7 +392,7 @@ impl DirWindow {
                 self.compared = compared;
                 self.note = None;
             }
-            Err(error) => self.note = Some(Note::Error(error.into())),
+            Err(error) => self.note = Some(Note::failed(&error)),
         }
         cx.notify();
     }
@@ -443,7 +437,7 @@ impl DirWindow {
         cx.notify();
     }
 
-    fn arrived_file(&mut self, loaded: Result<ToolDiff, String>, cx: &mut Context<Self>) {
+    fn arrived_file(&mut self, loaded: Result<ToolDiff, LoadError>, cx: &mut Context<Self>) {
         self.loading = false;
         if self.end_if_closing(cx) {
             if let Err(error) = &loaded {
@@ -454,7 +448,7 @@ impl DirWindow {
         let ToolDiff { left, right, origins, kind, title, temporary } = match loaded {
             Ok(loaded) => loaded,
             Err(error) => {
-                self.note = Some(Note::Error(error.into()));
+                self.note = Some(Note::failed(&error));
                 return cx.notify();
             }
         };
@@ -469,7 +463,7 @@ impl DirWindow {
                 self.open = Some(window);
                 self.note = None;
             }
-            Err(error) => self.note = Some(Note::Error(crate::error_text::describe(&error).into())),
+            Err(error) => self.note = Some(Note::failed(&error)),
         }
         cx.notify();
     }

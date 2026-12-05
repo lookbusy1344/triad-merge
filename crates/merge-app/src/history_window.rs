@@ -22,9 +22,10 @@ use vcs::RepoKind;
 
 use crate::decorations::Fit;
 use crate::diff_window::{self, DiffFile, DiffLookup, DiffSettings};
+use crate::load_error::LoadError;
 use crate::pick_list::{self, Activate, SelectNext, SelectPrevious, State};
 use crate::tool_window::{self, Note};
-use crate::window::WindowSettings;
+use crate::window::{OpenError, WindowSettings};
 use crate::{ExitCode, Finish, ignore_closed_view, strings};
 use gpui_kit::SharedString;
 
@@ -107,7 +108,7 @@ pub fn start(
     start: HistoryStart,
     exit: impl Fn(ExitCode, &mut App) + 'static,
     cx: &mut App,
-) -> anyhow::Result<(AnyWindowHandle, Entity<HistoryWindow>)> {
+) -> Result<(AnyWindowHandle, Entity<HistoryWindow>), OpenError> {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(gpui_kit::Bounds::centered(
             None,
@@ -210,7 +211,7 @@ impl HistoryWindow {
                 let len = self.versions.len();
                 self.selected = self.selected.filter(|&ix| ix < len);
             }
-            Err(error) => self.note = Some(Note::Error(crate::error_text::describe(&error).into())),
+            Err(error) => self.note = Some(Note::failed(&error)),
         }
         cx.notify();
     }
@@ -235,12 +236,10 @@ impl HistoryWindow {
         let dir = self.start.cwd.clone();
         let loaded = cx.background_spawn(async move {
             let mut repo = discovery.find([dir.as_path()]);
-            let (native, commit) = merge_session::native::load_at_operation(&mut repo, &file, &op)
-                .map_err(|e| crate::error_text::describe(&e))?;
-            let (left, right) = crate::run::native_sides(native, repo.discovery().limit())
-                .map_err(|e| crate::error_text::describe(&e))?;
+            let (native, commit) = merge_session::native::load_at_operation(&mut repo, &file, &op)?;
+            let (left, right) = crate::run::native_sides(native, repo.discovery().limit())?;
             let commit = commit.as_str().to_owned();
-            Ok::<_, String>(Loaded { left, right, file, commit, repo })
+            Ok::<_, LoadError>(Loaded { left, right, file, commit, repo })
         });
         cx.spawn(async move |this, cx| {
             let loaded = loaded.await;
@@ -250,7 +249,7 @@ impl HistoryWindow {
         cx.notify();
     }
 
-    fn arrived(&mut self, loaded: Result<Loaded, String>, cx: &mut Context<Self>) {
+    fn arrived(&mut self, loaded: Result<Loaded, LoadError>, cx: &mut Context<Self>) {
         self.loading = false;
         if self.end_if_closing(cx) {
             if let Err(error) = &loaded {
@@ -261,7 +260,7 @@ impl HistoryWindow {
         let Loaded { left, right, file, commit, repo } = match loaded {
             Ok(loaded) => loaded,
             Err(error) => {
-                self.note = Some(Note::Error(error.into()));
+                self.note = Some(Note::failed(&error));
                 return cx.notify();
             }
         };
@@ -278,7 +277,7 @@ impl HistoryWindow {
                 self.open = Some(window);
                 self.note = None;
             }
-            Err(error) => self.note = Some(Note::Error(crate::error_text::describe(&error).into())),
+            Err(error) => self.note = Some(Note::failed(&error)),
         }
         cx.notify();
     }

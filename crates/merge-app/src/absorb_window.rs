@@ -24,7 +24,7 @@ use crate::decorations::Fit;
 use crate::pick_list::{self, Activate, Leave, SelectNext, SelectPrevious, State};
 use crate::tones::Palette;
 use crate::tool_window::{self, Note};
-use crate::window::WindowSettings;
+use crate::window::{OpenError, WindowSettings};
 use crate::{ExitCode, Typography, ignore_closed_view, strings};
 
 /// The element ids tests look up.
@@ -118,7 +118,7 @@ pub fn start(
     start: AbsorbStart,
     exit: impl Fn(ExitCode, &mut App) + 'static,
     cx: &mut App,
-) -> anyhow::Result<(AnyWindowHandle, Entity<AbsorbWindow>)> {
+) -> Result<(AnyWindowHandle, Entity<AbsorbWindow>), OpenError> {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(gpui_kit::Bounds::centered(
             None,
@@ -292,7 +292,7 @@ impl AbsorbWindow {
                 self.highlighted = None;
                 self.listed = Some(listed);
             }
-            Err(error) => self.note = Some(Note::Error(crate::error_text::describe(&error).into())),
+            Err(error) => self.note = Some(Note::failed(&error)),
         }
         cx.notify();
     }

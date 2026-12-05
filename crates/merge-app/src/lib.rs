@@ -23,6 +23,7 @@ mod i18n;
 mod input_find;
 mod input_select;
 mod keys;
+mod load_error;
 mod logo;
 pub mod measure;
 mod menu_bar;

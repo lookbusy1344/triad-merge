@@ -25,6 +25,7 @@ use merge_session::{SaveError, SessionError};
 use vcs::{EntryKind, VcsError};
 
 use crate::i18n::{self, Arg, Locale};
+use crate::load_error::LoadError;
 use crate::resolve_queue::QueueError;
 use crate::window::OpenError;
 
@@ -73,6 +74,9 @@ impl Namer {
         }
         if let Some(&error) = error.downcast_ref::<CannotSave>() {
             return self.cannot_save(error);
+        }
+        if let Some(error) = error.downcast_ref::<LoadError>() {
+            return self.name(error.cause());
         }
         named_as!(
             merge_content::LimitError => content_limit,
@@ -645,6 +649,17 @@ mod tests {
             describe_in(Locale::Es, &VcsError::UnknownRevision("abc".to_owned())),
             "revisión desconocida abc"
         );
+    }
+
+    #[test]
+    fn a_background_load_names_its_cause_in_the_runs_language() {
+        let session = LoadError::from(SessionError::SameFile { path: PathBuf::from("a.txt") });
+        assert_eq!(
+            describe_in(Locale::Es, &session),
+            "no se puede guardar a.txt: ambos lados son este archivo, con cambios distintos"
+        );
+        let native = LoadError::from(NativeError::Vcs(VcsError::UnknownRevision("abc".to_owned())));
+        assert_eq!(describe_in(Locale::Es, &native), "revisión desconocida abc");
     }
 
     #[test]
