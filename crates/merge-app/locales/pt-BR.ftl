@@ -370,6 +370,7 @@ unresolved =
     }
 mixed-endings = finais de linha mistos
 journal-off-shared = sem diário: esta mesclagem está aberta em outra janela
+journal-off-full = sem diário: passou de { $mib } MiB
 compare-whitespace = espaços significativos
 compare-line-endings = finais de linha ignorados
 compare-trailing = espaços finais ignorados

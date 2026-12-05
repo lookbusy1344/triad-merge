@@ -370,6 +370,7 @@ unresolved =
     }
 mixed-endings = fins de ligne mixtes
 journal-off-shared = pas de journal : cette fusion est ouverte dans une autre fenêtre
+journal-off-full = pas de journal : il a dépassé { $mib } Mio
 compare-whitespace = espaces significatifs
 compare-line-endings = fins de ligne ignorées
 compare-trailing = espaces de fin ignorés

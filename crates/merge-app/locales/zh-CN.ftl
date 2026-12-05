@@ -306,6 +306,7 @@ word-merged = { $count } 处按词合并
 unresolved = { $count } 个未解决
 mixed-endings = 换行符混用
 journal-off-shared = 无日志：此合并已在另一个窗口中打开
+journal-off-full = 无日志：日志超过了 { $mib } MiB
 compare-whitespace = 空白有意义
 compare-line-endings = 忽略换行符
 compare-trailing = 忽略行尾空白

@@ -376,6 +376,7 @@ word-merged = Слито по словам: { $count }
 unresolved = Не разрешено: { $count }
 mixed-endings = смешанные концы строк
 journal-off-shared = без журнала: это слияние открыто в другом окне
+journal-off-full = без журнала: он превысил { $mib } МиБ
 compare-whitespace = пробелы значимы
 compare-line-endings = концы строк игнорируются
 compare-trailing = пробелы в конце строк игнорируются

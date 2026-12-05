@@ -361,6 +361,7 @@ word-merged = { $count } per woord samengevoegd
 unresolved = { $count } onopgelost
 mixed-endings = gemengde regeleinden
 journal-off-shared = geen journaal: deze samenvoeging is in een ander venster open
+journal-off-full = geen journaal: het groeide voorbij { $mib } MiB
 compare-whitespace = witruimte telt
 compare-line-endings = regeleinden genegeerd
 compare-trailing = witruimte aan regeleinde genegeerd

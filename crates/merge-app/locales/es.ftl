@@ -361,6 +361,7 @@ word-merged = { $count } fusionados por palabra
 unresolved = { $count } sin resolver
 mixed-endings = finales mixtos
 journal-off-shared = sin diario: esta fusión está abierta en otra ventana
+journal-off-full = sin diario: superó { $mib } MiB
 compare-whitespace = espacios significativos
 compare-line-endings = finales de línea ignorados
 compare-trailing = espacios finales ignorados

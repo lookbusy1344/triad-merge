@@ -366,6 +366,7 @@ word-merged = { $count } word-merged
 unresolved = { $count } unresolved
 mixed-endings = mixed endings
 journal-off-shared = no journal: this merge is open in another window
+journal-off-full = no journal: it grew past { $mib } MiB
 compare-whitespace = whitespace significant
 compare-line-endings = line endings ignored
 compare-trailing = trailing whitespace ignored

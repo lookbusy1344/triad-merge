@@ -79,6 +79,8 @@ fn prune_entry(path: &Path, now: SystemTime) -> io::Result<()> {
 pub enum Off {
     /// Another session on the same inputs and output holds the journal.
     Shared,
+    /// The journal grew past `mib` MiB, the most a restore reads.
+    Full { mib: u64 },
 }
 
 /// A session's exclusive lock on the file beside its journal. Dropping it deletes the file,
@@ -283,6 +285,8 @@ pub enum Written {
     Done,
     /// The gate closed before the write could start.
     Skipped,
+    /// The file would pass the limit a restore reads under, so the write deleted it.
+    Full,
 }
 
 /// One write of the journal file.
@@ -291,11 +295,14 @@ pub struct Write {
     pub path: PathBuf,
     pub bytes: Vec<u8>,
     pub mode: WriteMode,
+    /// The most bytes the file may hold: what a restore reads.
+    limit: ByteLimit,
     gate: Gate,
 }
 
 impl Write {
-    /// Write and sync the bytes, unless the gate has closed.
+    /// Write and sync the bytes, unless the gate has closed. A file that would pass the
+    /// limit is deleted instead.
     ///
     /// # Errors
     ///
@@ -306,8 +313,12 @@ impl Write {
         if !open {
             return Ok(Written::Skipped);
         }
+        let added = self.bytes.len() as u64;
         match self.mode {
             WriteMode::Whole => {
+                if self.limit.check(added).is_err() {
+                    return remove(&self.path).map(|()| Written::Full);
+                }
                 if let Some(dir) = self.path.parent() {
                     std::fs::create_dir_all(dir)?;
                 }
@@ -315,6 +326,11 @@ impl Write {
             }
             WriteMode::Append => {
                 let mut file = std::fs::OpenOptions::new().append(true).open(&self.path)?;
+                let size = file.metadata()?.len().saturating_add(added);
+                if self.limit.check(size).is_err() {
+                    drop(file);
+                    return remove(&self.path).map(|()| Written::Full);
+                }
                 file.write_all(&self.bytes)?;
                 file.sync_data()?;
             }
@@ -341,11 +357,15 @@ impl Removal {
         if !open {
             return Ok(Written::Skipped);
         }
-        match std::fs::remove_file(&self.path) {
-            Ok(()) => Ok(Written::Done),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Written::Done),
-            Err(error) => Err(error),
-        }
+        remove(&self.path).map(|()| Written::Done)
+    }
+}
+
+/// Remove the file at `path`; a missing file counts as removed.
+fn remove(path: &Path) -> io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
     }
 }
 
@@ -487,9 +507,16 @@ impl Recovery {
             OnDisk::Removing | OnDisk::Offered => return None,
         };
         match bytes {
-            Ok(bytes) => {
-                Some((Write { path: path.clone(), bytes, mode, gate: self.gate.clone() }, upto))
-            }
+            Ok(bytes) => Some((
+                Write {
+                    path: path.clone(),
+                    bytes,
+                    mode,
+                    limit: self.limit,
+                    gate: self.gate.clone(),
+                },
+                upto,
+            )),
             Err(error) => {
                 tracing::warn!(%error, "cannot serialise the journal");
                 None
@@ -506,6 +533,10 @@ impl Recovery {
                 true
             }
             Ok(Written::Skipped) => false,
+            Ok(Written::Full) => {
+                self.stop_full();
+                false
+            }
             Err(error) => {
                 self.on_disk = OnDisk::Unknown;
                 let path = self.path().map(|path| path.display().to_string());
@@ -540,6 +571,7 @@ impl Recovery {
         match write.run() {
             Ok(Written::Done) => self.on_disk = OnDisk::Commands(upto),
             Ok(Written::Skipped) => {}
+            Ok(Written::Full) => self.stop_full(),
             Err(error) => {
                 tracing::warn!(%error, path = %write.path.display(), "cannot write the journal");
             }
@@ -611,6 +643,14 @@ impl Recovery {
         if let Log::Ready { journal: current, .. } = &mut self.log {
             *current = journal;
         }
+    }
+
+    /// Keep no journal from here on: it would pass the limit a restore reads under, and the
+    /// write that found it so deleted the file.
+    fn stop_full(&mut self) {
+        let mib = self.limit.mib();
+        tracing::warn!(mib, path = ?self.path(), "the journal passes its limit; keeping none");
+        self.off = Some(Off::Full { mib });
     }
 
     /// End the writes so far without waiting: one running ends before any later one starts,
@@ -725,7 +765,7 @@ mod tests {
     }
 
     fn write(path: PathBuf, bytes: &[u8], mode: WriteMode, gate: &Gate) -> Write {
-        Write { path, bytes: bytes.to_vec(), mode, gate: gate.clone() }
+        Write { path, bytes: bytes.to_vec(), mode, limit: ByteLimit::DEFAULT, gate: gate.clone() }
     }
 
     #[test]
@@ -1096,7 +1136,6 @@ mod tests {
 
     #[test]
     fn saved_reads_the_journal_under_the_recoverys_limit() {
-        const MIB: usize = 1024 * 1024;
         let dir = tempfile::tempdir().expect("tempdir");
         let mut crashed = ready(dir.path(), 0);
         let paste =
@@ -1112,6 +1151,97 @@ mod tests {
         };
         assert!(reader(1).is_none(), "the journal holds more than 1 MiB");
         assert_eq!(reader(2).expect("a journal").commands(), [paste]);
+    }
+
+    const MIB: usize = 1024 * 1024;
+
+    /// An edit that inserts `len` bytes at the start.
+    fn paste(len: usize) -> Command {
+        Command::Edit(EditBatch(vec![TextPatch { range: 0..0, text: "x".repeat(len) }]))
+    }
+
+    /// A journal in `dir` that reads and writes under 1 MiB, its inputs hashed.
+    fn limited(dir: &Path) -> Recovery {
+        let limit = ByteLimit::from_mib(1).expect("a limit");
+        let mut recovery = Recovery::new(dir.to_owned(), None).with_limit(limit);
+        recovery.hashed(hashes(), start());
+        recovery
+    }
+
+    /// The length of a paste that brings a journal of [`paste`]s to `total` bytes, given
+    /// that it holds `before` bytes.
+    fn paste_to(total: usize, before: usize) -> usize {
+        let empty = paste(0);
+        let mut journal = Journal::with_hashes(hashes(), start());
+        journal.record(empty);
+        let line = journal.lines_from(0).expect("serialises").len();
+        total - before - line
+    }
+
+    #[test]
+    fn a_journal_of_exactly_its_limit_is_written_and_read_back() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut recovery = limited(dir.path());
+        let header = Journal::with_hashes(hashes(), start()).to_lines().expect("serialises").len();
+        let fill = paste(paste_to(MIB, header));
+        recovery.record(fill.clone());
+        assert!(write_next(&mut recovery));
+        let path = recovery.path().expect("hashed").to_owned();
+        assert_eq!(std::fs::metadata(&path).expect("written").len(), MIB as u64);
+        assert_eq!(recovery.off(), None);
+        drop(recovery);
+        assert_eq!(limited(dir.path()).saved().expect("offered").commands(), [fill]);
+    }
+
+    #[test]
+    fn an_append_past_the_limit_deletes_the_journal_and_ends_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut recovery = limited(dir.path());
+        let header = Journal::with_hashes(hashes(), start()).to_lines().expect("serialises").len();
+        recovery.record(paste(paste_to(MIB - 1, header)));
+        assert!(write_next(&mut recovery));
+        let path = recovery.path().expect("hashed").to_owned();
+        recovery.record(Command::Undo);
+        let (write, upto) = recovery.next_write().expect("a write");
+        assert_eq!(write.mode, WriteMode::Append);
+        let result = write.run();
+        assert_eq!(result.as_ref().expect("no error"), &Written::Full);
+        assert!(!recovery.written(write.mode, upto, result));
+        assert!(!path.exists(), "a journal that cannot be read back is no recovery");
+        assert_eq!(recovery.off(), Some(Off::Full { mib: 1 }));
+        recovery.record(clear(RegionIx::new(0)));
+        assert!(recovery.next_write().is_none());
+        assert!(recovery.discard().is_none());
+    }
+
+    #[test]
+    fn a_whole_write_past_the_limit_deletes_the_journal_it_replaces() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut recovery = limited(dir.path());
+        let path = recovery.path().expect("hashed").to_owned();
+        std::fs::write(&path, b"an older journal\n").expect("written");
+        let header = Journal::with_hashes(hashes(), start()).to_lines().expect("serialises").len();
+        recovery.record(paste(paste_to(MIB + 1, header)));
+        let (write, upto) = recovery.next_write().expect("a write");
+        assert_eq!(write.mode, WriteMode::Whole);
+        let result = write.run();
+        assert_eq!(result.as_ref().expect("no error"), &Written::Full);
+        assert!(!recovery.written(write.mode, upto, result));
+        assert!(!path.exists());
+        assert_eq!(recovery.off(), Some(Off::Full { mib: 1 }));
+    }
+
+    #[test]
+    fn a_flush_past_the_limit_deletes_the_journal_and_ends_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut recovery = limited(dir.path());
+        recovery.record(clear(RegionIx::new(0)));
+        assert!(write_next(&mut recovery));
+        let path = recovery.path().expect("hashed").to_owned();
+        recovery.record(paste(MIB));
+        recovery.flush(hashes, start());
+        assert!(!path.exists());
+        assert_eq!(recovery.off(), Some(Off::Full { mib: 1 }));
     }
 
     #[test]

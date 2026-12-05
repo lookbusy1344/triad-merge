@@ -73,10 +73,15 @@ impl MergeWindow {
         result: io::Result<Written>,
         cx: &mut Context<Self>,
     ) {
+        let full = matches!(result, Ok(Written::Full));
         if let Some(recovery) = self.session.recovery_mut()
             && self.journal.written(recovery, mode, upto, result)
         {
             self.write_journal(cx);
+        }
+        // The status bar says the journal ended.
+        if full {
+            cx.notify();
         }
     }
 
