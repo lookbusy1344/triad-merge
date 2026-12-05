@@ -6,7 +6,7 @@ use merge_core::merge3::Source;
 use merge_core::text::Text;
 use merge_view::merge_fold;
 use merge_view::rows::RowIx;
-use merge_view::search::{Case, Hit, InputMatches};
+use merge_view::search::{self, Case, Hit};
 
 use crate::input_find::{self, Step};
 use crate::{Find, ignore_closed_view};
@@ -97,9 +97,7 @@ impl MergeWindow {
             let found = cx
                 .background_spawn(async move {
                     let texts = texts.iter().map(|(s, t)| (*s, t));
-                    InputMatches::find_in(texts, &query, case, &stop).map(|matches| {
-                        matches.and_then(|matches| matches.ordered(&regions, &rows, &stop))
-                    })
+                    search::hits(texts, &query, case, &regions, &rows, &stop)
                 })
                 .await;
             ignore_closed_view(this.update(cx, |this, cx| {
