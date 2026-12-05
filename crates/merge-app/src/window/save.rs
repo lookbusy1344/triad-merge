@@ -130,6 +130,9 @@ impl MergeWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.session.ended() {
+            return;
+        }
         self.send_edits(window, cx);
         let start = self
             .session
@@ -154,7 +157,10 @@ impl MergeWindow {
     /// OUTPUT, the exit code and the journal are unchanged. A failure shows an alert.
     pub fn save_copy(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         self.send_edits(window, cx);
-        let (pending, unresolved) = self.session.copy();
+        // A path picked as the session ended comes too late.
+        let Ok((pending, unresolved)) = self.session.copy() else {
+            return;
+        };
         let path = path.to_owned();
         let before = self.copying.take();
         self.copying = Some(cx.spawn_in(window, async move |this, cx| {

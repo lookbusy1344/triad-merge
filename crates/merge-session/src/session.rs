@@ -403,8 +403,9 @@ impl Session {
     /// What the answer to the close question does now (spec §6.2).
     #[must_use]
     pub fn close_answered(&self, answer: Option<Closing>) -> Next {
-        // An answer already queued when the session ended comes too late.
-        if self.ended {
+        // An answer already queued when a save started or the session ended comes too late:
+        // the save ends the session, or it has ended.
+        if self.busy() {
             return Next::Stay;
         }
         ending::close_answered(answer, self.last_saved_code())
@@ -507,9 +508,16 @@ impl Session {
     }
 
     /// The output as Save Copy As writes it, and the conflicts it holds as markers.
-    #[must_use]
-    pub fn copy(&self) -> (PendingOutput, usize) {
-        (self.pending_output(), self.doc.unresolved())
+    ///
+    /// # Errors
+    ///
+    /// [`CannotSave::Ended`] once the session has ended: its exit waits only for the copies
+    /// already being written.
+    pub fn copy(&self) -> Result<(PendingOutput, usize), CannotSave> {
+        if self.ended {
+            return Err(CannotSave::Ended);
+        }
+        Ok((self.pending_output(), self.doc.unresolved()))
     }
 
     /// The jj commit's conflict a save writes into; none for a file.
@@ -871,9 +879,24 @@ mod tests {
         assert_eq!(session.close_requested(), Next::Stay);
         assert_eq!(session.close_answered(Some(Closing::Discard)), Next::Stay);
         assert_eq!(session.close_answered(Some(Closing::SaveAndExit)), Next::Stay);
+        assert!(matches!(session.copy(), Err(CannotSave::Ended)));
         assert!(session.finish(Journal::Remove).is_none(), "it ends once");
         end.expect("a journal to end").run();
         assert!(!dir.path().join("out").exists());
+    }
+
+    #[test]
+    fn a_close_answer_while_a_save_runs_does_nothing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut session = journalled(dir.path());
+        session.apply(pick_left()).expect("applies");
+        let job = session.start_save(After::Exit).expect("starts");
+        assert_eq!(session.close_answered(Some(Closing::Discard)), Next::Stay);
+        assert_eq!(session.close_answered(Some(Closing::SaveAndExit)), Next::Stay);
+        let saved = job.run();
+        session.saved(saved);
+        let resolved = Next::Finish { code: ExitCode::Resolved, journal: Journal::Remove };
+        assert_eq!(session.close_answered(Some(Closing::Discard)), resolved);
     }
 
     #[test]
@@ -922,11 +945,11 @@ mod tests {
     fn a_copy_holds_the_current_merge_and_counts_its_conflicts() {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut session = journalled(dir.path());
-        let (copy, unresolved) = session.copy();
+        let (copy, unresolved) = session.copy().expect("a copy");
         assert_eq!(unresolved, 1);
         assert_eq!(copy.encode().expect("encodes").code(), ExitCode::Conflicts);
         session.apply(pick_left()).expect("applies");
-        let (copy, unresolved) = session.copy();
+        let (copy, unresolved) = session.copy().expect("a copy");
         assert_eq!(unresolved, 0);
         let path = dir.path().join("copy");
         assert_eq!(copy.write(&path).expect("writes"), ExitCode::Resolved);
@@ -937,7 +960,7 @@ mod tests {
     fn a_copy_writes_the_merge_as_it_stood_when_taken() {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut session = journalled(dir.path());
-        let (copy, _) = session.copy();
+        let (copy, _) = session.copy().expect("a copy");
         session.apply(pick_left()).expect("applies");
         let path = dir.path().join("copy");
         assert_eq!(copy.write(&path).expect("writes"), ExitCode::Conflicts);
@@ -988,7 +1011,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let session = Session::new(unencodable(), SaveTarget::default(), None);
         let path = dir.path().join("copy");
-        let (copy, _) = session.copy();
+        let (copy, _) = session.copy().expect("a copy");
         let written = copy.write(&path);
         assert!(
             matches!(written, Err(SaveError::Encode(error)) if error == UNENCODABLE),

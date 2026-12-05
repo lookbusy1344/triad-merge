@@ -642,3 +642,35 @@ fn a_save_answered_after_discard_writes_nothing(cx: &mut TestAppContext) {
     assert!(!session.output().exists(), "the save never starts");
     assert_eq!(session.journal(), None);
 }
+
+/// A Discard answered while a Save & Exit writes comes too late: the save ends the session.
+#[gpui_kit::test]
+fn a_discard_answered_while_a_save_runs_does_nothing(cx: &mut TestAppContext) {
+    let session = Session::new();
+    let (window, view, finished) = session.open(cx, conflict(MergeOptions::default()));
+    work(cx, window, &view);
+    press(cx, window, "secondary-w");
+    press(cx, window, "secondary-q");
+    cx.simulate_prompt_answer(DISCARD);
+    cx.run_until_parked();
+    assert_eq!(finished.codes(), [ExitCode::Resolved]);
+    assert_eq!(std::fs::read(session.output()).expect("written"), b"xa\nR\nc\n");
+}
+
+/// Save Copy As after the session ends neither asks for a path nor writes one it was given.
+#[gpui_kit::test]
+fn a_copy_asked_for_after_the_session_ends_writes_nothing(cx: &mut TestAppContext) {
+    let session = Session::new();
+    let (window, view, finished) = session.open(cx, conflict(MergeOptions::default()));
+    work(cx, window, &view);
+    press(cx, window, "secondary-w");
+    cx.simulate_prompt_answer(DISCARD);
+    cx.run_until_parked();
+    assert_eq!(finished.codes(), [ExitCode::Cancelled]);
+    press(cx, window, "secondary-shift-s");
+    assert!(!cx.did_prompt_for_new_path());
+    let copy = session.dir.path().join("copy");
+    act(cx, window, |window, cx| view.update(cx, |view, cx| view.save_copy(&copy, window, cx)));
+    cx.run_until_parked();
+    assert!(!copy.exists());
+}
