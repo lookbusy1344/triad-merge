@@ -120,6 +120,10 @@ The merge and diff windows end in `status_bar::bar`, after Zed's `StatusBar`: 24
 | Toolbar groups | 16 px | `gap_4()` |
 | A toolbar's ends and the window edge | 8 px | `px_2()` |
 
+## Top panes
+
+A top-pane row's gutter follows the result's, from the left: the pick target, 18 px after a 3 px inset; the line numbers; the origin column while it shows; the conflict mark, a 12 px label centred, then a 3 px strip in its colour down every row the line wraps to; a 6 px gap, the editors' gutter margin; the text. The pick target stands where the result has its gutter padding. The line number column fits the digits of the longest input's last line, three at least, each as wide as the widest digit in the regular or the picked bold weight of the panes' font, so a picked number fits in a proportional font too. The numbers sit right-aligned in it. Every input counts, a hidden base included: every top pane takes one width, and showing or hiding the base moves no text. Constants: `PICK_WIDTH`, `PICKED_WEIGHT`, `INPUT_MARK_WIDTH`, `INPUT_MARK_STRIP_WIDTH` and `LINE_NUMBER_GAP` in `window.rs`; the digits come from `merge_view::rows::number_digits`.
+
 ## Colour
 
 Take every colour from the theme: `foreground`, `muted_foreground`, `background`, `muted`, `border`, and the status colours `success`, `warning`, `info` and `danger`. Merge colours come from `tones.rs` and the settings, syntax colours from `syntax_colours.rs`. Removed and added lines shown outside an editor, as in the absorb window, take the editor font and size and the left and right tones' bands, as the diff window's do. A new colour literal in a view is a named constant with a comment giving the reason.

@@ -122,12 +122,19 @@ pub const ROW_HEIGHT: Pixels = LINE_HEIGHT;
 const INHERITED_PILL_FILL: f32 = 0.85;
 /// The space between two pills on one row, as on a base row holding both sides' moves of one block.
 const MOVE_PILL_GAP: Pixels = px(4.);
-const LINE_NUMBER_WIDTH: Pixels = px(52.);
+/// The space between a top pane's conflict mark strip and its text: the editors' gutter
+/// margin (`LINE_NUMBER_RIGHT_MARGIN` in `vendor/gpui-base`).
+const LINE_NUMBER_GAP: Pixels = px(6.);
+/// The weight of a picked line's number in the top panes; others take the regular weight.
+const PICKED_WEIGHT: FontWeight = FontWeight::BOLD;
 const PICK_WIDTH: Pixels = px(18.);
 /// Space between a pane's left edge and its pick target.
 const PICK_INSET: Pixels = px(3.);
-/// The conflict mark beside each input pane's line numbers.
+/// The conflict mark after each input pane's line numbers: a label, then a strip in its
+/// colour, as the result's gutter marks (`GUTTER_MARK_LABEL_WIDTH` and
+/// `GUTTER_MARK_STRIP_WIDTH` in `vendor/gpui-base`).
 const INPUT_MARK_WIDTH: Pixels = px(12.);
+const INPUT_MARK_STRIP_WIDTH: Pixels = px(3.);
 /// The line number slot of a filler row whose side deleted base lines there.
 const DELETED_ROW_MARK: &str = "−";
 /// What a pick target shows when its source is in the region's pick, when an unresolved
@@ -136,7 +143,7 @@ const PICKED: &str = "●";
 const SHOWN: &str = "◐";
 const UNPICKED: &str = "○";
 const PANE_DIVIDER: Pixels = px(1.);
-/// The space before a fold row's text, past the pick and mark columns: 4 px grid.
+/// The space before a fold row's text, past the pick target and the line numbers: 4 px grid.
 const FOLD_ROW_INDENT: Pixels = px(48.);
 /// Pane headings, relative to the text size.
 const HEADING_TEXT_SCALE: f32 = 0.9;
@@ -1970,8 +1977,9 @@ impl MergeWindow {
                 let mut list = uniform_list(
                     ROWS_ID,
                     self.scroll.heights().rows(),
-                    cx.processor(|this, range: Range<usize>, _window, cx| {
+                    cx.processor(|this, range: Range<usize>, window, cx| {
                         this.want_syntax(range.clone());
+                        let numbers = this.number_width(window, cx);
                         // The first text row on screen measures the panes' text widths.
                         let mut probe = true;
                         let shown = range
@@ -1985,7 +1993,10 @@ impl MergeWindow {
                                 }
                                 let display = DisplayRow { ix, row: RowIx::new(row), sub };
                                 let probed = std::mem::take(&mut probe);
-                                Some(this.render_row(display, probed, cx).into_any_element())
+                                Some(
+                                    this.render_row(display, probed, numbers, cx)
+                                        .into_any_element(),
+                                )
                             })
                             .collect::<Vec<_>>();
                         this.start_parses(cx);
@@ -2135,6 +2146,7 @@ impl MergeWindow {
         &mut self,
         display: DisplayRow,
         probed: bool,
+        numbers: Pixels,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let DisplayRow { ix, row: index, sub } = display;
@@ -2157,9 +2169,9 @@ impl MergeWindow {
         let kind = self.session.document().region(region).kind;
         let inherited = self.inherited.contains(region);
         let conflict_tone = if inherited { Tone::Inherited } else { Tone::Conflict };
+        // The strip runs down every display row of a marked row; the label shows on its first.
         let input_mark = marks::input_mark(kind, inherited)
-            .filter(|_| head)
-            .map(|mark| (mark.label, tones.mark(mark.tone)));
+            .map(|mark| (head.then_some(mark.label), tones.mark(mark.tone)));
         let (filler, muted, border) = (theme.muted, theme.muted_foreground, theme.border);
         let doc = self.session.document();
         let inputs = doc.inputs();
@@ -2282,16 +2294,17 @@ impl MergeWindow {
                     .when(cell.is_none() && deleted.is_none(), |d| d.bg(filler))
                     .relative()
                     .child(pick_slot(target, current.then_some(strip)))
-                    .child(input_mark_cell(input_mark))
-                    .when_some(origin, |d, origin| {
-                        d.child(display.origin_slot(pane, origin, muted))
-                    })
                     .child(line_number_cell(
+                        numbers,
                         line.filter(|_| head),
                         deleted_colour,
                         muted,
                         line_pick,
                     ))
+                    .when_some(origin, |d, origin| {
+                        d.child(display.origin_slot(pane, origin, muted))
+                    })
+                    .child(input_mark_cell(input_mark))
                     .child(cell_text(
                         text_id,
                         text,
@@ -2392,6 +2405,29 @@ impl MergeWindow {
             this.go_to_move_end(other, to, window, cx);
         }));
         pill.into_any_element()
+    }
+
+    /// The width of the top panes' line number column: the digits of the longest input's
+    /// last line in the panes' font ([`number_column_width`]). Every input counts, the
+    /// hidden base included, so every pane takes one width and a pane's toggle moves no text.
+    fn number_width(&self, window: &Window, cx: &App) -> Pixels {
+        let inputs = self.session.document().inputs();
+        let longest =
+            inputs.sides().iter().chain(inputs.bases()).map(Text::line_count).max().unwrap_or(0);
+        let font = gpui_kit::font(self.typography.editor_font(cx.theme()));
+        let advance = |digit: char, weight| {
+            let text = SharedString::from(digit.to_string());
+            let run = gpui_kit::TextRun {
+                len: text.len(),
+                font: gpui_kit::Font { weight, ..font.clone() },
+                color: cx.theme().muted_foreground,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            window.text_system().shape_line(text, self.typography.size, &[run], None).width
+        };
+        number_column_width(rows::number_digits(longest), advance)
     }
 
     /// The row that stands in for `fold`'s hidden rows in every top pane: the count of
@@ -2505,18 +2541,33 @@ fn line_press(target: LineTarget, cx: &mut Context<MergeWindow>) -> LinePress {
     }))
 }
 
-/// A top pane's line number slot: the line's number, [`DELETED_ROW_MARK`] in `deleted`'s colour
-/// on a filler row of a side that deleted base lines, or nothing on another filler row. With
-/// `pick`, the number is a toggle that picks its line.
+/// The width of a column of `digits`-digit line numbers, given each digit's `advance` in a
+/// weight: `digits` times the widest digit in the regular weight or [`PICKED_WEIGHT`], so
+/// any number fits whether picked or not, in a proportional font too. Whole pixels.
+fn number_column_width(digits: usize, advance: impl Fn(char, FontWeight) -> Pixels) -> Pixels {
+    let widest = ('0'..='9')
+        .flat_map(|digit| [FontWeight::NORMAL, PICKED_WEIGHT].map(|weight| advance(digit, weight)))
+        .fold(Pixels::ZERO, Pixels::max);
+    #[expect(clippy::cast_precision_loss, reason = "a line number has at most 20 digits")]
+    let digits = digits as f32;
+    (widest * digits).ceil()
+}
+
+/// A top pane's line number slot, `width` wide: the line's number, [`DELETED_ROW_MARK`] in
+/// `deleted`'s colour on a filler row of a side that deleted base lines, or nothing on another
+/// filler row, right-aligned. With `pick`, the number is a toggle that picks its line.
 fn line_number_cell(
+    width: Pixels,
     line: Option<usize>,
     deleted: Option<gpui_kit::Hsla>,
     muted: gpui_kit::Hsla,
     pick: Option<LinePick>,
 ) -> AnyElement {
     let cell = div()
-        .w(LINE_NUMBER_WIDTH)
+        .w(width)
         .flex_none()
+        .flex()
+        .justify_end()
         .text_color(muted)
         .when_some(line, |d, n| d.child(SharedString::from((n + 1).to_string())))
         .when_some(deleted, |d, colour| d.text_color(colour).child(DELETED_ROW_MARK));
@@ -2529,7 +2580,7 @@ fn line_number_cell(
         .aria_toggled(if picked.is_some() { Toggled::True } else { Toggled::False })
         .aria_label(label)
         .cursor_pointer()
-        .when_some(picked, |d, colour| d.text_color(colour).font_weight(FontWeight::BOLD))
+        .when_some(picked, |d, colour| d.text_color(colour).font_weight(PICKED_WEIGHT))
         // A press here picks a line; it starts no selection in the cell's text.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |event, window, cx| {
@@ -2539,11 +2590,25 @@ fn line_number_cell(
         .into_any_element()
 }
 
-/// A top pane's conflict mark slot: the mark's letter in its colour, or nothing.
-fn input_mark_cell(mark: Option<(&'static str, gpui_kit::Hsla)>) -> impl IntoElement {
-    div().w(INPUT_MARK_WIDTH).flex_none().when_some(mark, |d, (label, colour)| {
-        d.text_color(colour).child(SharedString::new_static(label))
-    })
+/// A top pane's conflict mark slot, laid out as the result's gutter mark: the mark's letter
+/// centred in its colour, then a strip in that colour, then [`LINE_NUMBER_GAP`] before the
+/// text. Without a letter, on a row a marked row wraps to, the strip alone.
+fn input_mark_cell(mark: Option<(Option<&'static str>, gpui_kit::Hsla)>) -> impl IntoElement {
+    let colour = mark.map(|(_, colour)| colour);
+    let label = mark.and_then(|(label, _)| label);
+    h_flex()
+        .h_full()
+        .flex_none()
+        .pr(LINE_NUMBER_GAP)
+        .child(
+            div()
+                .w(INPUT_MARK_WIDTH)
+                .flex()
+                .justify_center()
+                .when_some(colour, gpui_kit::Styled::text_color)
+                .when_some(label, |d, label| d.child(SharedString::new_static(label))),
+        )
+        .child(div().w(INPUT_MARK_STRIP_WIDTH).h_full().when_some(colour, gpui_kit::Styled::bg))
 }
 
 /// The note on the first filler row of a side that deleted base lines.
@@ -3226,6 +3291,33 @@ fn alert(title: &str, detail: &str, window: &mut Window, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A proportional font's digits, after Georgia's: `8` widest, wider still in bold.
+    fn proportional(digit: char, weight: FontWeight) -> Pixels {
+        match (digit, weight == PICKED_WEIGHT) {
+            ('8', true) => px(12.5),
+            ('8', false) => px(11.),
+            ('1', _) => px(7.),
+            (_, true) => px(11.5),
+            (_, false) => px(10.),
+        }
+    }
+
+    #[test]
+    fn line_numbers_fit_the_widest_digit_in_the_picked_weight() {
+        // Three bold eights: 3 × 12.5 = 37.5, rounded up to whole pixels.
+        assert_eq!(number_column_width(3, proportional), px(38.));
+        // Four digits: 4 × 12.5.
+        assert_eq!(number_column_width(4, proportional), px(50.));
+    }
+
+    #[test]
+    fn line_numbers_fit_a_regular_digit_wider_than_any_bold_one() {
+        let regular_wide = |digit: char, weight: FontWeight| {
+            if digit == '4' && weight != PICKED_WEIGHT { px(9.) } else { px(6.) }
+        };
+        assert_eq!(number_column_width(3, regular_wide), px(27.));
+    }
 
     #[test]
     fn only_an_unresolved_blocks_mark_shows_a_pointing_hand() {

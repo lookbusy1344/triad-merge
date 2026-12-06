@@ -8,9 +8,11 @@ use gpui_kit::Action as _;
 use gpui_kit::base::input::AddCursorBelow;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, Pixels, Size, TestAppContext, px, size};
-use merge_app::window::RESULT_ID;
+use merge_app::window::{RESULT_ID, cell_id, cell_text_id, line_pick_id};
 use merge_app::{MergeWindow, WindowSettings};
+use merge_config::settings::DEFAULT_FONT_SIZE;
 use merge_core::document::Labels;
+use merge_view::rows::RowIx;
 use merge_view::status::FileNames;
 use std::path::Path;
 use std::time::Duration;
@@ -603,4 +605,104 @@ fn a_window_size_the_user_picks_stays(cx: &mut TestAppContext) {
     act(cx, window, TestWindowExt::render_frame);
     cx.run_until_parked();
     act(cx, window, |window, _| assert_eq!(window.window_bounds().get_bounds().size, picked));
+}
+
+/// The headless text system advances every character 0.6 em.
+const CHAR_EMS: f32 = 0.6;
+/// The pick target's inset and width, before a top pane's line numbers (`docs/STYLE.md`
+/// § Top panes).
+const PICK_SLOT: f32 = 3. + 18.;
+/// After the line numbers, as in the result's gutter: the mark's label and strip, then the
+/// editors' gutter margin before the text.
+const AFTER_NUMBERS: f32 = 12. + 3. + 6.;
+/// The divider on the left edge of each top pane after the first.
+const DIVIDER: f32 = 1.;
+
+/// `lines` numbered lines, each terminated.
+fn numbered(lines: usize) -> String {
+    (0..lines).map(|n| n.to_string() + "\n").collect()
+}
+
+/// The distance from the left edge of each of `panes` top panes to its text on the first row.
+fn text_offsets(
+    cx: &mut TestAppContext,
+    window: gpui_kit::AnyWindowHandle,
+    panes: usize,
+) -> Vec<f32> {
+    let mut offsets = Vec::new();
+    act(cx, window, |window, cx| {
+        window.render_frame(cx);
+        let row = RowIx::new(0);
+        offsets = (0..panes)
+            .map(|pane| {
+                let cell = window.find(cell_id(pane, row)).bounds();
+                let text = window.find(cell_text_id(pane, row)).bounds();
+                f32::from(text.origin.x - cell.origin.x)
+            })
+            .collect();
+    });
+    offsets
+}
+
+/// Each of `panes` panes' text offset when the line numbers take `digits` digits.
+fn expected_offsets(digits: usize, panes: usize) -> Vec<f32> {
+    #[expect(clippy::cast_precision_loss, reason = "a handful of digits")]
+    let numbers = digits as f32 * DEFAULT_FONT_SIZE * CHAR_EMS;
+    let offset = PICK_SLOT + numbers + AFTER_NUMBERS;
+    (0..panes).map(|pane| if pane == 0 { offset } else { offset + DIVIDER }).collect()
+}
+
+#[gpui_kit::test]
+fn short_inputs_number_their_lines_in_three_digits_beside_the_text(cx: &mut TestAppContext) {
+    // 999 lines: the last number still takes three digits (spec §5 Gutters).
+    let short = numbered(999);
+    let (window, _) = open(cx, doc(&short, &short, "x\n"));
+    assert_eq!(text_offsets(cx, window, 2), expected_offsets(3, 2));
+}
+
+#[gpui_kit::test]
+fn the_longest_input_sets_one_number_width_for_every_top_pane(cx: &mut TestAppContext) {
+    // Right holds 1,000 lines; left one. Both panes take four digits, so their text lines up.
+    let (window, _) = open(cx, doc("x\n", "x\n", &numbered(1000)));
+    assert_eq!(text_offsets(cx, window, 2), expected_offsets(4, 2));
+    act(cx, window, |window, cx| {
+        window.dispatch_action(merge_app::ToggleBasePane.boxed_clone(), cx);
+    });
+    assert_eq!(text_offsets(cx, window, 3), expected_offsets(4, 3));
+}
+
+#[gpui_kit::test]
+fn a_long_base_widens_the_numbers_while_its_pane_is_hidden(cx: &mut TestAppContext) {
+    // The width holds across the base pane's toggle, so the sides' text never shifts.
+    let (window, _) = open(cx, doc(&numbered(10_000), "x\n", "y\n"));
+    assert_eq!(text_offsets(cx, window, 2), expected_offsets(5, 2));
+}
+
+#[gpui_kit::test]
+fn line_numbers_follow_the_pick_target_and_precede_the_conflict_mark(cx: &mut TestAppContext) {
+    // Row 1 is the conflict, whose line numbers pick their lines. The result's order: the
+    // number, then the mark, then the text.
+    let (window, _) = open(cx, doc("a\nb\nc\n", "a\nL\nc\n", "a\nR\nc\n"));
+    let row = RowIx::new(1);
+    let mut found = Vec::new();
+    act(cx, window, |window, cx| {
+        window.render_frame(cx);
+        found = (0..2)
+            .map(|pane| {
+                let cell = window.find(cell_id(pane, row)).bounds();
+                let number = window.find(line_pick_id(pane, row)).bounds();
+                let text = window.find(cell_text_id(pane, row)).bounds();
+                (
+                    f32::from(number.origin.x - cell.origin.x),
+                    f32::from(number.size.width),
+                    f32::from(text.origin.x - number.right()),
+                )
+            })
+            .collect();
+    });
+    let digits = 3. * DEFAULT_FONT_SIZE * CHAR_EMS;
+    assert_eq!(
+        found,
+        [(PICK_SLOT, digits, AFTER_NUMBERS), (PICK_SLOT + DIVIDER, digits, AFTER_NUMBERS)]
+    );
 }

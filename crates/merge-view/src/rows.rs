@@ -34,6 +34,15 @@ impl PaneSet {
 /// Panes held inline in a [`Row`]; more spill to the heap.
 const PANES: usize = 3;
 
+/// The fewest digits a column of line numbers holds, as the editors' own line numbers.
+pub const MIN_NUMBER_DIGITS: usize = 3;
+
+/// The digits a column of line numbers up to `last` takes: at least [`MIN_NUMBER_DIGITS`].
+#[must_use]
+pub fn number_digits(last: usize) -> usize {
+    (last.max(1).ilog10() as usize + 1).max(MIN_NUMBER_DIGITS)
+}
+
 /// One row of the top panes: per pane, the input line it shows, or `None` for a filler row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
@@ -293,6 +302,13 @@ mod tests {
                 (row.region.get(), row.cells.to_vec())
             })
             .collect()
+    }
+
+    #[test]
+    fn line_numbers_take_three_digits_at_least_then_one_per_power_of_ten() {
+        let digits: Vec<usize> =
+            [0, 1, 999, 1000, 9999, 10_000, 999_999, 1_000_000].map(number_digits).to_vec();
+        assert_eq!(digits, [3, 3, 3, 4, 4, 5, 6, 7]);
     }
 
     #[test]

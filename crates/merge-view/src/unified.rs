@@ -10,8 +10,7 @@ use std::ops::Range;
 use merge_core::diff2::{Kind2, Region2, RopeSlice, Side};
 use merge_core::index::RegionIx;
 
-/// The fewest digits a line number column holds, as the editors' own line numbers.
-const MIN_NUMBER_DIGITS: usize = 3;
+use crate::rows::number_digits;
 
 /// What a unified line shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,7 +87,7 @@ impl Unified {
             }
         }
         let longest = left.len_lines().max(right.len_lines());
-        let digits = (longest.max(1).ilog10() as usize + 1).max(MIN_NUMBER_DIGITS);
+        let digits = number_digits(longest);
         (Self { runs, lines, bytes: text.len(), digits }, text)
     }
 
