@@ -201,6 +201,37 @@ fn an_unreadable_input_is_named_and_the_slots_are_kept(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn an_output_in_a_missing_directory_is_named_and_starts_nothing(cx: &mut TestAppContext) {
+    let dir = inputs();
+    let missing = dir.path().join("missing");
+    let output = missing.join("out.txt");
+    let (window, view) = opened(cx);
+    for (slot, name) in
+        [(Slot::Base, "base.txt"), (Slot::Left, "left.txt"), (Slot::Right, "right.txt")]
+    {
+        fill(cx, window, slot, &dir.path().join(name));
+    }
+    fill(cx, window, Slot::Output, &output);
+    act(cx, window, |window, cx| window.click(START_ID, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        error(cx, &view),
+        Some(format!(
+            "cannot write {}: {}: no such file or directory",
+            output.display(),
+            missing.display()
+        ))
+    );
+    assert_eq!(merges(cx), []);
+    assert!(dialog_open(cx));
+    // Once the directory is there, the same slots start the merge.
+    std::fs::create_dir(&missing).expect("the directory is made");
+    act(cx, window, |window, cx| window.click(START_ID, cx));
+    cx.run_until_parked();
+    assert_eq!(merges(cx), [("A\nb\nC\n".to_owned(), Some(output))]);
+}
+
+#[gpui_kit::test]
 fn a_long_error_leaves_start_in_view(cx: &mut TestAppContext) {
     // Windows' temporary paths and error texts are long enough to wrap over several lines.
     const DEPTH: usize = 6;

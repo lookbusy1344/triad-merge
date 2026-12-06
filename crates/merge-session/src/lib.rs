@@ -121,6 +121,9 @@ pub enum SessionError {
     /// Both sides of a diff save to one file and hold different text: neither is written.
     #[error("cannot save {}: both sides are this file, with different edits", path.display())]
     SameFile { path: PathBuf },
+    /// OUTPUT's directory is missing or not a directory, so no save could write it.
+    #[error("cannot write {}: {}: {source}", path.display(), dir.display())]
+    OutputDir { path: PathBuf, dir: PathBuf, source: std::io::Error },
 }
 
 /// The semantics, same-change rule and hunk level of a merge in the run's repository `repo`,
@@ -428,6 +431,21 @@ pub fn read_text(path: &Path, limit: ByteLimit) -> Result<Text, SessionError> {
     Text::decode(bytes).map_err(|source| SessionError::Decode { path: path.to_owned(), source })
 }
 
+/// Check that `output`'s directory exists, so a merge refuses an output no save could write
+/// before it opens (spec §6.2). A bare file name lies in the working directory.
+///
+/// # Errors
+///
+/// [`SessionError::OutputDir`] when the directory is missing, cannot be read, or is not a
+/// directory.
+pub fn check_output_dir(output: &Path) -> Result<(), SessionError> {
+    let dir = output.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let error =
+        |source| SessionError::OutputDir { path: output.to_owned(), dir: dir.to_owned(), source };
+    let metadata = std::fs::metadata(dir).map_err(error)?;
+    if metadata.is_dir() { Ok(()) } else { Err(error(std::io::ErrorKind::NotADirectory.into())) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -550,6 +568,45 @@ mod tests {
     fn load_gives_the_automatic_merge() {
         let doc = fixture_doc("clean-merge");
         assert_eq!(doc.output(), Output::Resolved("A\nb\nC\n".to_owned()));
+    }
+
+    /// The directory error `check_output_dir` gives for `output`.
+    fn output_dir_error(output: &Path) -> (PathBuf, std::io::ErrorKind) {
+        match check_output_dir(output).expect_err("the directory cannot hold the output") {
+            SessionError::OutputDir { path, dir, source } => {
+                assert_eq!(path, output);
+                (dir, source.kind())
+            }
+            other => panic!("an output directory error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_output_in_a_missing_directory_is_rejected() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let missing = tmp.path().join("missing");
+        let output = missing.join("out.txt");
+        assert_eq!(output_dir_error(&output), (missing, std::io::ErrorKind::NotFound));
+    }
+
+    #[test]
+    fn an_output_under_a_file_is_rejected() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let file = tmp.path().join("file");
+        std::fs::write(&file, "x").expect("write");
+        let output = file.join("out.txt");
+        assert_eq!(output_dir_error(&output), (file, std::io::ErrorKind::NotADirectory));
+    }
+
+    #[test]
+    fn a_new_output_in_an_existing_directory_is_accepted() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        check_output_dir(&tmp.path().join("new.txt")).expect("the directory exists");
+    }
+
+    #[test]
+    fn a_bare_output_name_lies_in_the_working_directory() {
+        check_output_dir(Path::new("new.txt")).expect("the working directory exists");
     }
 
     #[test]

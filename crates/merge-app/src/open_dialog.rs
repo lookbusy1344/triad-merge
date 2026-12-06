@@ -166,6 +166,7 @@ impl Load {
     fn run(self) -> Result<Opener, LoadError> {
         match self {
             Self::Merge { files, output, settings } => {
+                merge_session::check_output_dir(&output)?;
                 let language = Language::of_run(files.paths(), Some(&output), None);
                 let options = settings.options.clone();
                 let doc =

@@ -129,6 +129,13 @@ impl Namer {
             SessionError::Semantics(error) => self.semantics(error),
             SessionError::JjConfig(error) => self.jj_config(error),
             SessionError::SameFile { path } => self.about("err-same-file", &shown(path)),
+            SessionError::OutputDir { path, dir, source } => {
+                let detail = self.about_with("err-in", &shown(dir), source);
+                self.say(
+                    "err-cannot-write",
+                    &[("path", shown(path).as_str().into()), ("detail", Arg::Text(&detail))],
+                )
+            }
             // Label counts and command files come from the command line.
             SessionError::Labels(_) | SessionError::Commands { .. } => error.to_string(),
         }
@@ -611,6 +618,19 @@ mod tests {
         assert_eq!(
             describe_in(Locale::Es, &error),
             "no se puede escribir out.c: operation interrupted"
+        );
+    }
+
+    #[test]
+    fn an_output_in_a_missing_directory_names_the_directory() {
+        let error = SessionError::OutputDir {
+            path: PathBuf::from("target/out.c"),
+            dir: PathBuf::from("target"),
+            source: io::Error::from(io::ErrorKind::NotFound),
+        };
+        assert_eq!(
+            describe_in(Locale::Es, &error),
+            "no se puede escribir target/out.c: target: no existe el archivo o directorio"
         );
     }
 

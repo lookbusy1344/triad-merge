@@ -222,6 +222,23 @@ fn window_form(
     }
 }
 
+/// A merge window's repository and semantics, once its output's directory proves to exist.
+///
+/// # Errors
+///
+/// [`CliError`] when the output's directory is missing, or the semantics cannot be chosen.
+fn merge_form(
+    mut merge: Merge,
+    settings: &Settings,
+    cwd: Option<&Path>,
+    run: Run<'_>,
+) -> Result<Prepared, CliError> {
+    merge_session::check_output_dir(&merge.output)?;
+    let mut repo = run.discovery.of_merge(cwd, Some(&merge.output));
+    choose_for(&mut merge, settings, cwd, &mut repo, run)?;
+    Ok(Prepared::new(Window::Merge(merge), repo))
+}
+
 /// The window `window` opens, settled; none when there is nothing to open.
 ///
 /// # Errors
@@ -236,11 +253,7 @@ fn prepare_window(
 ) -> Result<Option<Prepared>, CliError> {
     let need_cwd = || cwd.ok_or(CliError::NoWorkingDirectory);
     Ok(Some(match window {
-        Window::Merge(mut merge) => {
-            let mut repo = run.discovery.of_merge(cwd, Some(&merge.output));
-            choose_for(&mut merge, settings, cwd, &mut repo, run)?;
-            Prepared::new(Window::Merge(merge), repo)
-        }
+        Window::Merge(merge) => merge_form(merge, settings, cwd, run)?,
         Window::Resolve(mut resolve) => {
             let (targets, repo) =
                 resolve_prepare(&mut resolve, settings, need_cwd()?, run, stdout)?;
@@ -761,8 +774,9 @@ fn or_report(result: Result<ExitCode, CliError>, stderr: &mut impl Write) -> Exi
 ///
 /// # Errors
 ///
-/// [`CliError`] when an input or the command file cannot be read, an input cannot be decoded,
-/// the labels do not fit, a command does not parse or apply, or the output cannot be written.
+/// [`CliError`] when the output's directory is missing, an input or the command file cannot be
+/// read, an input cannot be decoded, the labels do not fit, a command does not parse or apply,
+/// or the output cannot be written.
 /// Only the last leaves the output changed, and then only by the atomic write's rules.
 pub fn headless(
     merge: &Merge,
@@ -770,6 +784,7 @@ pub fn headless(
     ending: OutputEnding,
     limit: ByteLimit,
 ) -> Result<ExitCode, CliError> {
+    merge_session::check_output_dir(&merge.output)?;
     let mut document =
         load(&merge.files, merge.options.clone(), merge.labels.clone(), merge.language(), limit)?;
     if let Some(path) = commands {
@@ -1059,6 +1074,46 @@ mod tests {
         assert_eq!(cwd, std::env::current_dir().ok());
         assert_eq!(repo.found(), RunRepository::none().found());
         assert!(listing.is_none(), "the open dialog lists nothing");
+    }
+
+    /// The stderr line for an output whose directory `dir` is missing.
+    fn missing_dir_message(output: &Path, dir: &Path) -> String {
+        let source = std::fs::metadata(dir).expect_err("the directory is missing");
+        format!("triad-merge: cannot write {}: {}: {source}\n", output.display(), dir.display())
+    }
+
+    #[test]
+    fn a_merge_window_with_an_output_in_a_missing_directory_exits_3() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let missing = tmp.path().join("missing");
+        let output = missing.join("out.txt");
+        let fixture =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/core/clean-merge");
+        let [base, left, right] = ["base", "left", "right"].map(|f| fixture.join(f));
+        let args = [&base, &left, &right, &output].map(|p| p.to_str().expect("utf-8 path"));
+        let (outcome, out, err) = run_args(&args);
+        assert_eq!(outcome.exit_code(), Some(ExitCode::Error));
+        assert_eq!(out, "");
+        assert_eq!(err, missing_dir_message(&output, &missing));
+    }
+
+    #[test]
+    fn headless_with_an_output_in_a_missing_directory_exits_3() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let missing = tmp.path().join("missing");
+        let output = missing.join("out.txt");
+        let fixture =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/core/clean-merge");
+        let [base, left, right] = ["base", "left", "right"].map(|f| fixture.join(f));
+        let args = ["--headless", "-o"]
+            .into_iter()
+            .chain([&output, &base, &left, &right].map(|p| p.to_str().expect("utf-8 path")))
+            .collect::<Vec<_>>();
+        let (outcome, out, err) = run_args(&args);
+        assert_eq!(outcome.exit_code(), Some(ExitCode::Error));
+        assert_eq!(out, "");
+        assert_eq!(err, missing_dir_message(&output, &missing));
+        assert!(!missing.exists());
     }
 
     #[test]
