@@ -170,12 +170,12 @@ Exit codes: 0 all conflicts resolved, 1 conflicts left, 2 cancelled, 3 error.
 
 ## Code size
 
-About 103,000 lines of Rust in `crates/`, blank lines and comments excluded, as `script/code-size` counts them. Tests make up more than half.
+About 104,000 lines of Rust in `crates/`, blank lines and comments excluded, as `script/code-size` counts them. Tests make up more than half.
 
 | Part | Lines |
 |---|---|
-| Product code | 40,000 |
-| Tests: `tests/`, `#[cfg(test)]` modules and test-support modules | 60,000 |
+| Product code | 41,000 |
+| Tests: `tests/`, `#[cfg(test)]` modules and test-support modules | 61,000 |
 | Benchmarks and examples | 2,000 |
 
 The GPUI shell, `merge-app`, holds 17,000 lines of product code; `merge-core` holds 6,000. `vendor/` is left out.

@@ -2,6 +2,31 @@
 
 What changed for users in each release, newest first. [docs/release.md](docs/release.md) says how to write a section.
 
+## 0.5.0 — 2026-12-06
+
+- Built on jj-lib 0.48.0: triad reads and writes repositories as jj 0.48 does.
+- Every package ships the licence and the third-party notices.
+- After a save into a jj commit leaves the working copy stale, triad offers to update it; the merge stays locked until the update ends.
+- A diff pane that cannot reload its file keeps its text and edits and shows a banner naming the file and the reason.
+- The two-way diff runs git's histogram diff with its indent heuristic: unified patches match git's hunks.
+- An input search stops once a later one replaces it, and a long query scans each byte at most twice.
+
+Fixes:
+
+- Temporary copies from `jj diff --tool` and `git difftool` open read-only under a banner; edits to them were lost.
+- A save into a jj commit is bound to the preview the user confirmed, and holds jj's git lock from snapshot to checkout.
+- A save with markers after a resolved save puts the conflict back, in jj and in git.
+- Each jj save of a file jj holds as text is snapshotted; a snapshot of an immutable working copy goes into a new commit on it.
+- git's HEAD moves to `@-` when a snapshot imports no git refs, as jj does.
+- A git save restores or stages only the conflict it loaded, from the same operation, and compares the staged mode as well as the blob.
+- A diff save refuses two sides that write one file with different text, links included.
+- File watches follow symlink targets and retargeted links.
+- One session at a time owns a recovery journal; a journal ends before it outgrows its read limit, and ends off the UI thread as a merge closes.
+- A close answer during a save is ignored, and Save Copy As does nothing once the session has ended.
+- A paste at several carets keeps CRLF line breaks whole.
+- The top panes' line number gutter is laid out as the result's.
+- Corrected terms, plurals and labels in the UI translations.
+
 ## 0.4.0 — 2026-11-30
 
 - `max-file-size-mib` sets the most triad reads from one file, pipe or repository blob, default 256 MiB; `--max-file-size-mib` sets it for one run. A larger input exits with 3 and names the limit.
