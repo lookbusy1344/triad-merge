@@ -15,7 +15,7 @@ The merge and diff tool is built and stable in regular use. v0.4.0, the workspac
 | Line origins and syntax | Revision chips and 20 highlighted languages built | Parts C, F |
 | jj-native tools | Stack resolution, operation history, absorb, evolog, interdiff and headless resolution reuse built | Part I |
 | Platforms | macOS, Linux and Windows builds; GNOME Wayland checked in a software-rendered VM; Windows x64 windows and tool integration checked on hardware | §E7 |
-| Accessibility and languages | Labelled controls and 14 UI languages built; spoken screen-reader checks deferred; native-speaker review runs from `release-checklist.md` | §A6.6, §E3.6; part J below |
+| Accessibility and languages | Labelled controls and 14 UI languages. Catalogues share the English message IDs and arguments. The release checklist calls for native-speaker review. Spoken screen-reader checks are deferred. | §A6.6, §E3.6, part J below |
 | Release checks | Routine checks live in `release-checklist.md`. VoiceOver work is deferred by the owner | §A7 |
 | Beta, macOS | Open: testers build `triad.app` and install it in `/Applications` | §A7.4 |
 | Diff editor | Proposal only; no `edit`, `stage`, `unstage` or `discard` command | Part H |

@@ -131,7 +131,7 @@ stack-error = La fusión de { $path } en { $change } terminó con un error.
 stack-inherited = { $path } en { $change } hereda su conflicto de { $origin }. Resolverlo primero en { $origin } lo elimina aquí; una resolución guardada aquí primero probablemente volverá a entrar en conflicto.
 preview-resolves = Guardar resuelve la ruta en { $change }.
 preview-keeps = Guardar mantiene conflictos en { $change }.
-preview-no-rebase = No se rebasa ningún descendiente.
+preview-no-rebase = No se aplica rebase a ningún commit descendiente.
 
 ## Status icons
 
@@ -169,7 +169,7 @@ version-conflict = (conflicto)
 evolog-title = Versiones de { $change }
 interdiff-title = { $change } desde { $short }
 dirs-since = { $files } desde { $short }
-interdiff-rebased = { $change } en { $short }, rebasado
+interdiff-rebased = { $change } en { $short } (tras el rebase)
 interdiff-version = { $change } en { $short }
 evolog-no-difference = Sin diferencias con la versión actual.
 version-absent = (ausente)
@@ -368,12 +368,12 @@ compare-line-endings = finales de línea ignorados
 compare-trailing = espacios finales ignorados
 compare-amount = cantidad de espacios ignorada
 compare-all = todos los espacios ignorados
-case-ignored = mayúsculas ignoradas
+case-ignored = sin distinguir mayúsculas
 patterns-ignored = patrones ignorados
 blank-lines-ignored = líneas vacías ignoradas
-diverge-whitespace-jj = espacios comparados distinto que jj
-diverge-case-git = mayúsculas ignoradas, a diferencia de git
-diverge-case-jj = mayúsculas ignoradas, a diferencia de jj
+diverge-whitespace-jj = comparación de espacios distinta de jj
+diverge-case-git = sin distinguir mayúsculas, a diferencia de git
+diverge-case-jj = sin distinguir mayúsculas, a diferencia de jj
 diverge-patterns-git = patrones ignorados, a diferencia de git
 diverge-patterns-jj = patrones ignorados, a diferencia de jj
 diverge-same-change-git = cambios iguales conservados, a diferencia de git

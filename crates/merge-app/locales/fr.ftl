@@ -247,7 +247,7 @@ menu-base-pane = Panneau de base
 menu-blame = Origine des lignes
 menu-syntax = Coloration syntaxique
 menu-soft-wrap = Retour à la ligne
-menu-whitespace = Afficher les espaces
+menu-whitespace = Afficher les caractères blancs
 menu-collapse-unchanged = Replier l’inchangé
 menu-unified = Unifiée
 menu-scroll-sync = Synchroniser le défilement du résultat
@@ -281,7 +281,7 @@ tool-find = Rechercher
 tool-go-to-line = Aller à une ligne du résultat
 tool-syntax = Activer ou désactiver les couleurs syntaxiques
 tool-soft-wrap = Activer ou désactiver le retour à la ligne
-tool-whitespace = Afficher ou masquer les espaces
+tool-whitespace = Afficher ou masquer les caractères blancs
 
 ## Conflict badge and pick targets
 
@@ -291,7 +291,11 @@ pick-label-inherited = { $title } dans la région { $region } sur { $regions }, 
 inherited-pill = hérité
 line-pick-label = Ligne { $line } de { $title }
 badge-conflict = Conflit { $number } sur { $count }
-badge-sides = { $kept } côtés sur { $sides }
+badge-sides =
+    { $kept ->
+        [one] { $kept } côté sur { $sides }
+       *[other] { $kept } côtés sur { $sides }
+    }
 badge-all-resolved = tous résolus
 badge-resolved-one = Conflit résolu
 badge-resolved-all = Les { $count } résolus
@@ -372,15 +376,15 @@ mixed-endings = fins de ligne mixtes
 journal-off-shared = pas de journal : cette fusion est ouverte dans une autre fenêtre
 journal-off-unlocked = pas de journal : il ne peut pas être verrouillé
 journal-off-full = pas de journal : il a dépassé { $mib } Mio
-compare-whitespace = espaces significatifs
+compare-whitespace = caractères blancs significatifs
 compare-line-endings = fins de ligne ignorées
-compare-trailing = espaces de fin ignorés
-compare-amount = quantité d’espaces ignorée
-compare-all = tous les espaces ignorés
+compare-trailing = caractères blancs finaux ignorés
+compare-amount = quantité de caractères blancs ignorée
+compare-all = tous les caractères blancs ignorés
 case-ignored = casse ignorée
 patterns-ignored = motifs ignorés
 blank-lines-ignored = lignes vides ignorées
-diverge-whitespace-jj = espaces comparés autrement que jj
+diverge-whitespace-jj = comparaison des caractères blancs différente de jj
 diverge-case-git = casse ignorée, contrairement à git
 diverge-case-jj = casse ignorée, contrairement à jj
 diverge-patterns-git = motifs ignorés, contrairement à git
