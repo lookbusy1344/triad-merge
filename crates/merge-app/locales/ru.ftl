@@ -258,7 +258,7 @@ menu-base-pane = Панель базы
 menu-blame = Авторство
 menu-syntax = Подсветка синтаксиса
 menu-soft-wrap = Перенос строк
-menu-whitespace = Показывать пробельные символы
+menu-whitespace = Пробельные символы
 menu-collapse-unchanged = Свернуть неизменённое
 menu-unified = Единый вид
 menu-scroll-sync = Синхронная прокрутка результата
@@ -362,7 +362,7 @@ diff-pane-unified = Единый вид: { $left } против { $right }
 ## Status bar
 
 repo-vcs = репозиторий { $vcs }
-repo-none = без репозитория
+repo-none = без репо
 mode-git = слияние git
 mode-jj = слияние jj
 mode-git-word = слияние git по словам

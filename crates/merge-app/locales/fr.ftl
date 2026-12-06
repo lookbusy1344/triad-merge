@@ -24,14 +24,14 @@ settings-errors = Le fichier de configuration contient des erreurs : { $errors }
 ## Save, cancel and restore questions
 
 prompt-save-unresolved = Enregistrer avec des conflits non résolus ?
-prompt-save-with-conflicts = Enregistrer avec les conflits
+prompt-save-with-conflicts = Enregistrer avec conflits
 prompt-keep-editing = Continuer l’édition
-prompt-discard-detail = Abandonner n’écrit rien, et la fusion reste non résolue dans git ou jj.
+prompt-discard-detail = Rien n’est écrit. La fusion reste non résolue dans git ou jj.
 prompt-discard = Abandonner
 prompt-cannot-write = Impossible d’écrire la sortie
 prompt-cannot-write-copy = Impossible d’écrire la copie
 prompt-cannot-record = Le dépôt n’a pas enregistré la sauvegarde
-prompt-no-output = Cette fenêtre n’a pas de fichier de sortie.
+prompt-no-output = Aucun fichier de sortie.
 prompt-quit = Quitter
 prompt-try-again = Réessayer
 prompt-restore-session = Restaurer la session précédente ?
@@ -49,7 +49,7 @@ prompt-keep-mine = Garder la mienne
 prompt-working-copy-stale = Enregistré, mais la copie de travail est périmée
 prompt-working-copy-stale-detail = jj n’a pas pu mettre à jour les fichiers sur le disque après l’enregistrement. Corrigez la cause, par exemple un dossier en lecture seule, puis mettez à jour la copie de travail.
 prompt-cannot-update-working-copy = Impossible de mettre à jour la copie de travail
-prompt-update-working-copy = Mettre à jour la copie de travail
+prompt-update-working-copy = Actualiser la copie de travail
 prompt-not-now = Pas maintenant
 prompt-changed-on-disk = { $name } a changé sur le disque.
 prompt-descendants-changed =
@@ -232,11 +232,11 @@ menu-take-right = Prendre droite
 menu-take-left-then-right = Prendre gauche puis droite
 menu-take-right-then-left = Prendre droite puis gauche
 menu-take-sorted-union = Prendre l’union triée
-menu-take-left-all-unresolved = Prendre gauche pour tous les non résolus
-menu-take-right-all-unresolved = Prendre droite pour tous les non résolus
+menu-take-left-all-unresolved = Prendre gauche pour les non résolus
+menu-take-right-all-unresolved = Prendre droite pour les non résolus
 menu-take-whole-left = Prendre tout le fichier de gauche
 menu-take-whole-right = Prendre tout le fichier de droite
-menu-carry-moved-edit = Reporter la modification sur le bloc déplacé
+menu-carry-moved-edit = Reporter la modification au bloc déplacé
 menu-drop-duplicate = Supprimer le doublon
 menu-next-difference = Différence suivante
 menu-previous-difference = Différence précédente
@@ -247,10 +247,10 @@ menu-base-pane = Panneau de base
 menu-blame = Origine des lignes
 menu-syntax = Coloration syntaxique
 menu-soft-wrap = Retour à la ligne
-menu-whitespace = Afficher les caractères blancs
+menu-whitespace = Caractères blancs
 menu-collapse-unchanged = Replier l’inchangé
 menu-unified = Unifiée
-menu-scroll-sync = Synchroniser le défilement du résultat
+menu-scroll-sync = Défilement synchronisé du résultat
 
 ## Toolbar
 

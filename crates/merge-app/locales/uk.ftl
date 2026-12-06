@@ -26,7 +26,7 @@ settings-errors = У файлі налаштувань є помилки: { $err
 
 prompt-save-unresolved = Зберегти з нерозв’язаними конфліктами?
 prompt-save-with-conflicts = Зберегти з конфліктами
-prompt-keep-editing = Продовжити редагування
+prompt-keep-editing = Редагувати далі
 prompt-discard-detail = «Відкинути» нічого не записує, і злиття лишається нерозв’язаним у git або jj.
 prompt-discard = Відкинути
 prompt-cannot-write = Не вдається записати результат
@@ -258,7 +258,7 @@ menu-base-pane = Панель бази
 menu-blame = Походження
 menu-syntax = Підсвічування синтаксису
 menu-soft-wrap = Перенесення рядків
-menu-whitespace = Показувати пробільні символи
+menu-whitespace = Пробільні символи
 menu-collapse-unchanged = Згорнути незмінене
 menu-unified = Єдиний вигляд
 menu-scroll-sync = Синхронне прокручування результату
@@ -362,7 +362,7 @@ diff-pane-unified = Єдиний вигляд: { $left } проти { $right }
 ## Status bar
 
 repo-vcs = репозиторій { $vcs }
-repo-none = без репозиторію
+repo-none = без репо
 mode-git = злиття git
 mode-jj = злиття jj
 mode-git-word = злиття git за словами

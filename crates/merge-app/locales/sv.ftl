@@ -235,7 +235,7 @@ menu-take-left-all-unresolved = Ta vänster för alla olösta
 menu-take-right-all-unresolved = Ta höger för alla olösta
 menu-take-whole-left = Ta hela vänstra filen
 menu-take-whole-right = Ta hela högra filen
-menu-carry-moved-edit = För redigeringen till det flyttade blocket
+menu-carry-moved-edit = För ändringen till flyttat block
 menu-drop-duplicate = Ta bort dubblett
 menu-next-difference = Nästa skillnad
 menu-previous-difference = Föregående skillnad
@@ -249,7 +249,7 @@ menu-soft-wrap = Radbrytning
 menu-whitespace = Visa blanktecken
 menu-collapse-unchanged = Fäll ihop oförändrat
 menu-unified = Sammanslagen
-menu-scroll-sync = Synkronisera resultatets rullning
+menu-scroll-sync = Rulla resultatet synkront
 
 ## Toolbar
 
