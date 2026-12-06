@@ -134,7 +134,7 @@ jobs:
         with:
           tool: cargo-about
       - name: Licence notices
-        run: cargo fetch --locked && script/notices target/linux/THIRD-PARTY-NOTICES.txt
+        run: script/notices target/linux/THIRD-PARTY-NOTICES.txt
       - run: script/linux/run script/package x86_64-unknown-linux-gnu
       - name: Name the AppImage as script/package does
         run: |

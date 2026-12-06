@@ -135,7 +135,7 @@ jobs:
         with:
           tool: cargo-about
       - name: Licence notices
-        run: cargo fetch --locked && script/notices target/linux/THIRD-PARTY-NOTICES.txt
+        run: script/notices target/linux/THIRD-PARTY-NOTICES.txt
       - run: script/linux/run image
       - run: script/linux/run script/package ${{ matrix.arch }}-unknown-linux-gnu
       - name: Smoke test the AppImage on Wayland
