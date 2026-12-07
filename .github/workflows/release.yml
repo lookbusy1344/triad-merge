@@ -31,7 +31,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - id: version
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
@@ -60,7 +60,7 @@ jobs:
     env:
       NAME: triad-merge-${{ needs.version.outputs.version }}-aarch64-apple-darwin
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - run: rustup update --no-self-update stable && rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
@@ -73,7 +73,7 @@ jobs:
         run: |
           mkdir -p dist
           ditto -c -k --keepParent target/dist/triad.app "dist/$NAME.zip"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: triad-macos
           path: dist/
@@ -90,7 +90,7 @@ jobs:
     env:
       NAME: triad-merge-${{ needs.version.outputs.version }}-${{ matrix.arch }}-pc-windows-msvc
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - run: rustup update --no-self-update stable && rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
@@ -110,7 +110,7 @@ jobs:
           cp vendor/gpui-base/LICENSE-APACHE "$stage/LICENSE-gpui-base"
           cp vendor/jj-local-util/LICENSE "$stage/LICENSE-jj-local-util"
           (cd stage && 7z a -tzip "../dist/$NAME.zip" "$NAME")
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: triad-windows-${{ matrix.arch }}
           path: dist/
@@ -128,7 +128,7 @@ jobs:
       TRIAD_LINUX_ARCH: ${{ matrix.arch }}
       APPIMAGE: /out/dist/triad-merge-${{ needs.version.outputs.version }}-${{ matrix.arch }}-unknown-linux-gnu.AppImage
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Let the Linux test machine write its results
         run: mkdir -p target/linux && chmod a+w target/linux
       - uses: taiki-e/install-action@v2
@@ -142,7 +142,7 @@ jobs:
         run: script/linux/run env APPIMAGE_EXTRACT_AND_RUN=1 "TRIAD_APP=$APPIMAGE" script/linux/smoke wayland
       - name: Smoke test the AppImage on X11
         run: script/linux/run env APPIMAGE_EXTRACT_AND_RUN=1 "TRIAD_APP=$APPIMAGE" script/linux/smoke x11
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: triad-linux-${{ matrix.arch }}
           path: target/linux/dist/
@@ -155,7 +155,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
