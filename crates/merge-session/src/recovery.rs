@@ -1,6 +1,7 @@
 //! The recovery journal of a session (spec §6.2): its commands, its file and its writes.
-//! [`Recovery`] builds each write's bytes; the front end runs the write and its sync on a
-//! background thread, since a sync can take tens of milliseconds, and holds the tasks.
+//! [`Recovery`] builds each write, which shares its commands; the front end runs the write,
+//! its encoding and its sync on a background thread, since a sync can take tens of
+//! milliseconds, and holds the tasks.
 
 use std::fs::{File, TryLockError};
 use std::io::{self, Write as _};
@@ -12,7 +13,7 @@ use std::time::{Duration, SystemTime};
 use crate::io::write_private;
 use merge_content::ByteLimit;
 use merge_core::document::{Command, Start};
-use merge_core::journal::{InputHashes, JOURNAL_EXTENSION, Journal, input_hashes};
+use merge_core::journal::{InputHashes, JOURNAL_EXTENSION, Journal, input_hashes, write_command};
 use merge_core::merge3::Inputs;
 use same_file::Handle;
 
@@ -324,53 +325,95 @@ pub enum Written {
     Full,
 }
 
-/// One write of the journal file.
+/// One write of the journal file. It shares the journal's commands and encodes them as it
+/// runs, off the UI thread.
 #[derive(Debug)]
 pub struct Write {
     pub path: PathBuf,
-    pub bytes: Vec<u8>,
     pub mode: WriteMode,
+    /// The journal's header, which a whole write puts first.
+    header: Arc<Journal>,
+    /// The commands the write adds: all of them for a whole write.
+    commands: Vec<Arc<Command>>,
     /// The most bytes the file may hold: what a restore reads.
     limit: ByteLimit,
     gate: Gate,
 }
 
 impl Write {
-    /// Write and sync the bytes, unless the gate has closed. A file that would pass the
-    /// limit is deleted instead.
+    /// Encode, write and sync the lines, unless the gate has closed. A file that would pass
+    /// the limit is deleted instead.
     ///
     /// # Errors
     ///
-    /// The I/O error of a write that fails. An append to a missing file fails with
-    /// [`io::ErrorKind::NotFound`].
+    /// The I/O error of a write that fails, or of a line that does not encode. An append to
+    /// a missing file fails with [`io::ErrorKind::NotFound`].
     pub fn run(&self) -> io::Result<Written> {
         let (_running, open) = self.gate.enter();
         if !open {
             return Ok(Written::Skipped);
         }
-        let added = self.bytes.len() as u64;
         match self.mode {
             WriteMode::Whole => {
-                if self.limit.check(added).is_err() {
+                let Some(bytes) = self.encode(self.limit.bytes())? else {
                     return remove(&self.path).map(|()| Written::Full);
-                }
+                };
                 if let Some(dir) = self.path.parent() {
                     std::fs::create_dir_all(dir)?;
                 }
-                write_private(&self.path, &self.bytes).map_err(|e| e.source)?;
+                write_private(&self.path, &bytes).map_err(|e| e.source)?;
             }
             WriteMode::Append => {
                 let mut file = std::fs::OpenOptions::new().append(true).open(&self.path)?;
-                let size = file.metadata()?.len().saturating_add(added);
-                if self.limit.check(size).is_err() {
+                let room = self.limit.bytes().saturating_sub(file.metadata()?.len());
+                let Some(bytes) = self.encode(room)? else {
                     drop(file);
                     return remove(&self.path).map(|()| Written::Full);
-                }
-                file.write_all(&self.bytes)?;
+                };
+                file.write_all(&bytes)?;
                 file.sync_data()?;
             }
         }
         Ok(Written::Done)
+    }
+
+    /// The write's lines, or none once they pass `room` bytes.
+    fn encode(&self, room: u64) -> io::Result<Option<Vec<u8>>> {
+        let mut out = Bounded { bytes: Vec::new(), room, passed: false };
+        let encoded = match self.mode {
+            WriteMode::Whole => self.header.write_header(&mut out),
+            WriteMode::Append => Ok(()),
+        }
+        .and_then(|()| self.commands.iter().try_for_each(|c| write_command(&mut out, c)));
+        match encoded {
+            Ok(()) => Ok(Some(out.bytes)),
+            Err(_) if out.passed => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+}
+
+/// A buffer that refuses to grow past `room` bytes.
+struct Bounded {
+    bytes: Vec<u8>,
+    room: u64,
+    /// A write would have passed `room`.
+    passed: bool,
+}
+
+impl io::Write for Bounded {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let len = self.bytes.len().saturating_add(buf.len());
+        if u64::try_from(len).map_or(true, |len| len > self.room) {
+            self.passed = true;
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        self.bytes.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 
@@ -437,12 +480,13 @@ pub struct Recovery {
 /// The journal, once the inputs' hashes have named its file.
 enum Log {
     /// The inputs hash off the UI thread. Commands wait here until they finish.
-    Hashing {
-        commands: Vec<Command>,
-    },
+    Hashing { commands: Vec<Arc<Command>> },
+    /// The writes share the header and the commands, and encode them off the UI thread.
     Ready {
         path: PathBuf,
-        journal: Journal,
+        /// The journal's header: a journal without commands.
+        header: Arc<Journal>,
+        commands: Vec<Arc<Command>>,
     },
 }
 
@@ -489,8 +533,9 @@ impl Recovery {
             return;
         }
         match &mut self.log {
-            Log::Hashing { commands } => commands.push(command),
-            Log::Ready { journal, .. } => journal.record(command),
+            Log::Hashing { commands } | Log::Ready { commands, .. } => {
+                commands.push(Arc::new(command));
+            }
         }
     }
 
@@ -501,20 +546,20 @@ impl Recovery {
         let Log::Hashing { commands } = &mut self.log else {
             return false;
         };
-        let mut journal = Journal::with_hashes(hashes, start);
-        for command in std::mem::take(commands) {
-            journal.record(command);
-        }
-        let path = self.dir.join(journal.file_name(self.name.as_deref()));
+        let commands = std::mem::take(commands);
+        let header = Journal::with_hashes(hashes, start);
+        let path = self.dir.join(header.file_name(self.name.as_deref()));
         self.off = claim_in(&self.claim, &path);
-        self.log = Log::Ready { path, journal };
+        self.log = Log::Ready { path, header: Arc::new(header), commands };
+        if self.off.is_some() {
+            self.drop_commands();
+        }
         true
     }
 
     fn len(&self) -> usize {
         match &self.log {
-            Log::Hashing { commands } => commands.len(),
-            Log::Ready { journal, .. } => journal.commands().len(),
+            Log::Hashing { commands } | Log::Ready { commands, .. } => commands.len(),
         }
     }
 
@@ -526,35 +571,28 @@ impl Recovery {
 
     /// The next write and the number of commands the file holds after it: none while the
     /// inputs hash or when the file is up to date.
+    #[must_use]
     pub fn next_write(&self) -> Option<(Write, usize)> {
-        let Log::Ready { path, journal } = &self.log else {
+        let Log::Ready { path, header, commands } = &self.log else {
             return None;
         };
         if self.off.is_some() || !self.behind() {
             return None;
         }
-        let upto = journal.commands().len();
-        let (mode, bytes) = match self.on_disk {
-            OnDisk::Commands(from) => (WriteMode::Append, journal.lines_from(from)),
-            OnDisk::Unknown => (WriteMode::Whole, journal.to_lines()),
+        let (mode, from) = match self.on_disk {
+            OnDisk::Commands(from) => (WriteMode::Append, from),
+            OnDisk::Unknown => (WriteMode::Whole, 0),
             OnDisk::Removing | OnDisk::Offered => return None,
         };
-        match bytes {
-            Ok(bytes) => Some((
-                Write {
-                    path: path.clone(),
-                    bytes,
-                    mode,
-                    limit: self.limit,
-                    gate: self.gate.clone(),
-                },
-                upto,
-            )),
-            Err(error) => {
-                tracing::warn!(%error, "cannot serialise the journal");
-                None
-            }
-        }
+        let write = Write {
+            path: path.clone(),
+            mode,
+            header: Arc::clone(header),
+            commands: commands[from..].to_vec(),
+            limit: self.limit,
+            gate: self.gate.clone(),
+        };
+        Some((write, commands.len()))
     }
 
     /// Take the result of a write in `mode` that leaves the file with `upto` commands.
@@ -673,8 +711,10 @@ impl Recovery {
         // The file may end in a line the crash cut short, so the next write replaces it.
         self.retire();
         // A restore is offered only once the inputs are hashed.
-        if let Log::Ready { journal: current, .. } = &mut self.log {
-            *current = journal;
+        if let Log::Ready { header, commands, .. } = &mut self.log {
+            let mut journal = journal;
+            *commands = journal.take_commands().into_iter().map(Arc::new).collect();
+            *header = Arc::new(journal);
         }
     }
 
@@ -684,6 +724,14 @@ impl Recovery {
         let mib = self.limit.mib();
         tracing::warn!(mib, path = ?self.path(), "the journal passes its limit; keeping none");
         self.off = Some(Off::Full { mib });
+        self.drop_commands();
+    }
+
+    /// Free the commands of a session that keeps no journal.
+    fn drop_commands(&mut self) {
+        match &mut self.log {
+            Log::Hashing { commands } | Log::Ready { commands, .. } => *commands = Vec::new(),
+        }
     }
 
     /// End the writes so far without waiting: one running ends before any later one starts,
@@ -792,39 +840,59 @@ mod tests {
         let path = dir.path().join("j.jsonl");
         std::fs::write(&path, b"h\n").expect("written");
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("set");
-        write(path.clone(), b"h\nc\n", WriteMode::Whole, &Gate::new()).run().expect("written");
+        write(path.clone(), 0..1, WriteMode::Whole, &Gate::new()).run().expect("written");
         let mode = std::fs::metadata(&path).expect("exists").permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
     }
 
-    fn write(path: PathBuf, bytes: &[u8], mode: WriteMode, gate: &Gate) -> Write {
-        Write { path, bytes: bytes.to_vec(), mode, limit: ByteLimit::DEFAULT, gate: gate.clone() }
+    /// A write of `regions` [`clear`] commands, after the header for a whole write.
+    fn write(
+        path: PathBuf,
+        regions: std::ops::Range<usize>,
+        mode: WriteMode,
+        gate: &Gate,
+    ) -> Write {
+        Write {
+            path,
+            mode,
+            header: Arc::new(Journal::with_hashes(hashes(), start())),
+            commands: regions.map(|region| Arc::new(clear(RegionIx::new(region)))).collect(),
+            limit: ByteLimit::DEFAULT,
+            gate: gate.clone(),
+        }
+    }
+
+    /// The header line, then a line for each of `regions` [`clear`] commands.
+    fn lines(regions: std::ops::Range<usize>) -> Vec<u8> {
+        let mut journal = Journal::with_hashes(hashes(), start());
+        regions.for_each(|region| journal.record(clear(RegionIx::new(region))));
+        journal.to_lines().expect("serialises")
     }
 
     #[test]
     fn a_whole_write_makes_the_directory_and_the_file() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("journal").join("j.jsonl");
-        let done = write(path.clone(), b"h\nc\n", WriteMode::Whole, &Gate::new()).run();
+        let done = write(path.clone(), 0..2, WriteMode::Whole, &Gate::new()).run();
         assert_eq!(done.expect("written"), Written::Done);
-        assert_eq!(std::fs::read(&path).expect("readable"), b"h\nc\n");
+        assert_eq!(std::fs::read(&path).expect("readable"), lines(0..2));
     }
 
     #[test]
     fn an_append_adds_to_the_end() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("j.jsonl");
-        std::fs::write(&path, b"h\n").expect("written");
-        let done = write(path.clone(), b"c\n", WriteMode::Append, &Gate::new()).run();
+        std::fs::write(&path, lines(0..1)).expect("written");
+        let done = write(path.clone(), 1..3, WriteMode::Append, &Gate::new()).run();
         assert_eq!(done.expect("appended"), Written::Done);
-        assert_eq!(std::fs::read(&path).expect("readable"), b"h\nc\n");
+        assert_eq!(std::fs::read(&path).expect("readable"), lines(0..3));
     }
 
     #[test]
     fn an_append_to_a_missing_file_fails_and_makes_none() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("j.jsonl");
-        let error = write(path.clone(), b"c\n", WriteMode::Append, &Gate::new())
+        let error = write(path.clone(), 0..1, WriteMode::Append, &Gate::new())
             .run()
             .expect_err("no file to append to");
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
@@ -837,8 +905,8 @@ mod tests {
         let path = dir.path().join("j.jsonl");
         std::fs::write(&path, b"h\n").expect("written");
         let gate = Gate::new();
-        let whole = write(path.clone(), b"other\n", WriteMode::Whole, &gate);
-        let append = write(path.clone(), b"c\n", WriteMode::Append, &gate);
+        let whole = write(path.clone(), 0..1, WriteMode::Whole, &gate);
+        let append = write(path.clone(), 0..1, WriteMode::Append, &gate);
         gate.close();
         assert_eq!(whole.run().expect("no error"), Written::Skipped);
         assert_eq!(append.run().expect("no error"), Written::Skipped);
@@ -850,7 +918,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("j.jsonl");
         Gate::new().close();
-        let done = write(path.clone(), b"h\n", WriteMode::Whole, &Gate::new()).run();
+        let done = write(path.clone(), 0..1, WriteMode::Whole, &Gate::new()).run();
         assert_eq!(done.expect("written"), Written::Done);
     }
 
@@ -952,14 +1020,9 @@ mod tests {
         recovery.record(clear(RegionIx::new(2)));
         let (write, upto) = recovery.next_write().expect("a write");
         assert_eq!((write.mode, upto), (WriteMode::Append, 3));
-        let line = write.bytes.strip_suffix(b"\n").expect("a whole line");
-        let appended: Command = serde_json::from_slice(line).expect("one command");
-        assert_eq!(appended, clear(RegionIx::new(2)));
+        let path = recovery.path().expect("hashed").to_owned();
         recovery.written(write.mode, upto, write.run());
-        assert_eq!(
-            file_commands(&recovery),
-            [clear(RegionIx::new(0)), clear(RegionIx::new(1)), clear(RegionIx::new(2))]
-        );
+        assert_eq!(std::fs::read(&path).expect("readable"), lines(0..3));
     }
 
     #[test]

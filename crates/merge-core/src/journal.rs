@@ -6,6 +6,7 @@
 //! new commands append to it. A last line without its `\n` is a write cut short; parsing
 //! drops it.
 
+use std::io;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -130,7 +131,7 @@ impl Journal {
     /// [`serde_json::Error`] when a value does not serialise.
     pub fn to_lines(&self) -> Result<Vec<u8>, serde_json::Error> {
         let mut out = Vec::new();
-        push_line(&mut out, &self.header)?;
+        self.write_header(&mut out)?;
         self.push_commands(&mut out, 0)?;
         Ok(out)
     }
@@ -148,7 +149,21 @@ impl Journal {
     }
 
     fn push_commands(&self, out: &mut Vec<u8>, from: usize) -> Result<(), serde_json::Error> {
-        self.commands[from..].iter().try_for_each(|command| push_line(out, command))
+        self.commands[from..].iter().try_for_each(|command| write_line(&mut *out, command))
+    }
+
+    /// Write the header line, `\n` included, to `out`.
+    ///
+    /// # Errors
+    ///
+    /// [`serde_json::Error`] when the header does not serialise or `out` fails.
+    pub fn write_header(&self, out: impl io::Write) -> Result<(), serde_json::Error> {
+        write_line(out, &self.header)
+    }
+
+    /// Take the commands out, leaving the header.
+    pub fn take_commands(&mut self) -> Vec<Command> {
+        std::mem::take(&mut self.commands)
     }
 
     /// Add a command the document has applied.
@@ -292,10 +307,18 @@ pub(crate) fn alignment_hash(
     hex(&hasher.finalize())
 }
 
-fn push_line(out: &mut Vec<u8>, value: &impl Serialize) -> Result<(), serde_json::Error> {
-    serde_json::to_writer(&mut *out, value)?;
-    out.push(LINE_END);
-    Ok(())
+/// Write `command`'s line, `\n` included, to `out`.
+///
+/// # Errors
+///
+/// [`serde_json::Error`] when the command does not serialise or `out` fails.
+pub fn write_command(out: impl io::Write, command: &Command) -> Result<(), serde_json::Error> {
+    write_line(out, command)
+}
+
+fn write_line(mut out: impl io::Write, value: &impl Serialize) -> Result<(), serde_json::Error> {
+    serde_json::to_writer(&mut out, value)?;
+    out.write_all(&[LINE_END]).map_err(serde_json::Error::io)
 }
 
 fn hex(bytes: &[u8]) -> String {
