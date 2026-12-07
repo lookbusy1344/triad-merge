@@ -1,0 +1,39 @@
+# Weekly version updates for Cargo and the workflows' actions.
+#
+# The crates below move in lockstep and are ignored here:
+# - jj-lib, jj-core, jj-local-util and gix: bumped together by script/upgrade-jj, which also
+#   re-vendors jj-local-util (docs/jj-upgrade.md).
+# - gpui-kit and the crates under it: gpui-base is vendored with triad's patch
+#   (vendor/gpui-base/PATCHES.md).
+# - tree-sitter and its grammars: pinned to the versions gpui-component builds.
+# The cooldown matches registry.global-min-publish-age in .cargo/config.toml.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      cargo:
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "jj-*"
+      - dependency-name: "gix"
+      - dependency-name: "gix-*"
+      - dependency-name: "gpui*"
+      - dependency-name: "tree-sitter*"
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]
