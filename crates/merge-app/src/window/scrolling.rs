@@ -279,9 +279,13 @@ impl MergeWindow {
     pub(super) fn show_folds(&mut self, cx: &mut Context<Self>) {
         let doc = self.session.document();
         let folds = self.collapse.folds(doc, &self.rows);
-        let tones = *self.tones(cx);
-        let ResultSpacers { spacers, notes, placeholders } =
-            result_spacers(doc, &self.inherited, &tones, &folds, cx.theme().muted_foreground);
+        let ResultSpacers { spacers, notes, placeholders } = result_spacers(
+            doc,
+            &self.inherited,
+            self.tones(cx),
+            &folds,
+            cx.theme().muted_foreground,
+        );
         self.placeholders = placeholders;
         self.result_notes = notes;
         let notes = self.marked_result_notes(cx);

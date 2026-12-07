@@ -411,7 +411,7 @@ impl AbsorbWindow {
     fn render_hunks(&self, cx: &mut Context<Self>) -> impl Iterator<Item = impl IntoElement> {
         let theme = cx.theme();
         let font = self.typography.font.clone().unwrap_or_else(|| theme.mono_font_family.clone());
-        let tones = *self.palette.tones(theme.is_dark());
+        let tones = self.palette.tones(theme.is_dark());
         let (size, line_height) = (self.typography.size, self.typography.line_height());
         let destinations = self.destinations();
         self.hunks().iter().zip(&self.chosen).enumerate().map(move |(h, (hunk, chosen))| {

@@ -255,18 +255,19 @@ mod tests {
 
     #[test]
     fn a_change_paints_soft_and_a_conflict_at_full_strength() {
-        let tones = *Palette::default().tones(false);
+        let palette = Palette::default();
+        let tones = palette.tones(false);
         let soft = |tone| tones.mark(tone).opacity(0.6);
         let conflict = tones.mark(Tone::Conflict);
-        assert_eq!(colours(Style::Plain(Tone::Left), &tones), (soft(Tone::Left), None));
-        assert_eq!(colours(Style::Unresolved, &tones), (conflict, None));
-        assert_eq!(colours(Style::Inherited, &tones), (tones.mark(Tone::Inherited), None));
+        assert_eq!(colours(Style::Plain(Tone::Left), tones), (soft(Tone::Left), None));
+        assert_eq!(colours(Style::Unresolved, tones), (conflict, None));
+        assert_eq!(colours(Style::Inherited, tones), (tones.mark(Tone::Inherited), None));
         assert_eq!(
-            colours(Style::Resolved(Tone::Right), &tones),
+            colours(Style::Resolved(Tone::Right), tones),
             (conflict, Some(soft(Tone::Right)))
         );
         assert_eq!(
-            colours(Style::Duplicate(Tone::Left), &tones),
+            colours(Style::Duplicate(Tone::Left), tones),
             (conflict, Some(soft(Tone::Left)))
         );
     }

@@ -659,7 +659,7 @@ impl DiffWindow {
             Self::load_origins(lookup, [left.text.clone(), right.text.clone()], window, cx);
         }
         let palette = Palette::new(&settings.colours);
-        let tones = *palette.tones(cx.theme().is_dark());
+        let tones = palette.tones(cx.theme().is_dark());
         let names = [left.origin.path(), right.origin.path()].into_iter().flatten();
         let language = Language::of_run(names, None, settings.title.as_deref())
             .or_else(|| Language::of_scripts([left, right].map(|file| file.text.content())));
@@ -674,7 +674,7 @@ impl DiffWindow {
             scrollbars: scrollbars::mode(settings.scrollbars),
             ruler_feed: &ruler_feed,
             typography: &settings.typography,
-            tones: &tones,
+            tones,
             language: colouring.editor_language(),
             chunked: colouring.chunked_factory(left.text.line_count().max(right.text.line_count())),
         };
@@ -1193,9 +1193,9 @@ impl DiffWindow {
             self.start_recompute(None, window, cx);
             return;
         }
-        let tones = *self.palette.tones(cx.theme().is_dark());
+        let tones = self.palette.tones(cx.theme().is_dark());
         if let Some(pane) = &mut self.unified {
-            pane.update(self.session.document(), &tones, window, cx);
+            pane.update(self.session.document(), tones, window, cx);
             return;
         }
         let look = UnifiedLook {
@@ -1203,7 +1203,7 @@ impl DiffWindow {
             whitespace: self.whitespace.shown(),
             scrollbars: self.scrollbar_mode,
             typography: &self.typography,
-            tones: &tones,
+            tones,
             language: self.colouring.editor_language(),
         };
         let pane = UnifiedPane::new(self.session.document(), &look, Self::mark_current, window, cx);
@@ -2296,7 +2296,8 @@ impl DiffWindow {
             DIFF_RULER_ID,
             shown,
             self.ruler_drag.clone(),
-            *self.palette.tones(cx.theme().is_dark()),
+            // The strip's paint closure outlives this borrow of the window.
+            self.palette.tones(cx.theme().is_dark()).clone(),
             cx.theme().foreground,
             move |click, window, cx| {
                 ignore_closed_view(this.update(cx, |this, cx| this.ruler_click(click, window, cx)));

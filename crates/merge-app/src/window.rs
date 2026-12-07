@@ -588,9 +588,9 @@ pub struct MergeWindow {
     journal: JournalTasks,
     result: Entity<EditorState>,
     regions: RangeDecorationCollection,
-    /// The bands `regions` was last given, and in which tones; the editor moves them with
-    /// each edit.
-    shown_bands: (Vec<Band>, Tones),
+    /// The bands `regions` was last given, and whether in the dark theme's tones; the editor
+    /// moves them with each edit.
+    shown_bands: (Vec<Band>, bool),
     /// The bar at the result's left edge beside the highlighted region.
     edge: EdgeBar,
     /// The frame a jump blinks around the highlighted region in the result.
@@ -825,7 +825,8 @@ impl MergeWindow {
         let recorded = Recorded::default();
         let wrap = input_wrap(&doc, settings.soft_wrap);
         let palette = Palette::new(&settings.colours);
-        let tones = palette.tones(cx.theme().is_dark());
+        let dark = cx.theme().is_dark();
+        let tones = palette.tones(dark);
         let inherited = Inherited::find(&doc, &settings.parents);
         let bands = marks::bands(&doc, &inherited);
         let decorations = region_decorations(&bands, tones);
@@ -886,7 +887,7 @@ impl MergeWindow {
             rows,
             result,
             regions,
-            shown_bands: (bands, *tones),
+            shown_bands: (bands, dark),
             edge: EdgeBar::new(edge),
             frame,
             highlighted: None,
@@ -1056,13 +1057,12 @@ impl MergeWindow {
         let spans = self.highlights.row(self.session.document(), &self.rows, row).get(pane)?;
         let selected = self.input_select.in_line(self.session.document(), source, line);
         let paint = CellPaint {
-            changed,
             fills,
             selected: cx.theme().selection,
             unusual: UnusualPaint::of(cx),
             drawing,
         };
-        Some(line_highlights(text.line(line), spans, &syntax, &matched, selected, paint))
+        Some(line_highlights(text.line(line), spans, &syntax, &matched, selected, changed, &paint))
     }
 
     /// The panes' titles, in pane order.
@@ -1424,15 +1424,16 @@ impl MergeWindow {
     /// Redraw the region bands, marks and status from the core.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.save_note = None;
-        let tones = *self.tones(cx);
+        let dark = cx.theme().is_dark();
         let bands = marks::bands(self.session.document(), &self.inherited);
-        let (shown, shown_tones) = &self.shown_bands;
-        let moved = tones == *shown_tones
+        let (shown, shown_dark) = &self.shown_bands;
+        let moved = dark == *shown_dark
             && marks::bands_unchanged(shown, &self.regions.get_ranges(cx), &bands);
         if !moved {
-            self.regions.set(region_decorations(&bands, &tones), cx);
+            let decorations = region_decorations(&bands, self.palette.tones(dark));
+            self.regions.set(decorations, cx);
         }
-        self.shown_bands = (bands, tones);
+        self.shown_bands = (bands, dark);
         self.show_folds(cx);
         self.refresh_result_labels(Some(ORIGIN_DEBOUNCE), cx);
         self.counts = status::status(self.session.document(), self.session.line_ending());
@@ -1842,7 +1843,8 @@ impl MergeWindow {
             RULER_ID,
             shown,
             self.ruler_drag.clone(),
-            *self.tones(cx),
+            // The strip's paint closure outlives this borrow of the window.
+            self.tones(cx).clone(),
             cx.theme().foreground,
             move |click, window, cx| {
                 ignore_closed_view(this.update(cx, |this, cx| this.ruler_click(click, window, cx)));
@@ -2019,7 +2021,6 @@ impl MergeWindow {
     fn cell_paints(&self, panes: usize, cx: &App) -> Vec<CellPaint> {
         (0..panes)
             .map(|pane| CellPaint {
-                changed: None,
                 fills: self.match_fills(pane, cx),
                 selected: cx.theme().selection,
                 unusual: UnusualPaint::of(cx),
@@ -2325,10 +2326,16 @@ impl MergeWindow {
                 let note = deleted.filter(|_| head && first).map(strings::deleted_label);
                 let origin = origins.as_mut().map(|o| o.next().flatten());
                 let text = cell.and_then(|(n, text)| {
-                    let paint = paints[pane].with_changed(changed);
                     let selected = self.input_select.in_line(doc, source, n);
-                    let (text, highlights) =
-                        line_highlights(text, spans, &syntax, &matches[pane], selected, paint);
+                    let (text, highlights) = line_highlights(
+                        text,
+                        spans,
+                        &syntax,
+                        &matches[pane],
+                        selected,
+                        changed,
+                        &paints[pane],
+                    );
                     let segment = self.scroll.row_wrap().segment(index.get(), pane, sub, &text)?;
                     Some((segment.start, segment_text(text, highlights, segment)))
                 });
@@ -2849,10 +2856,7 @@ fn pick_target(
 }
 
 /// How a cell paints its marks and matches, and how it draws its line.
-#[derive(Clone, Copy)]
 struct CellPaint {
-    /// The background of the characters that differ.
-    changed: Option<Hsla>,
     fills: MatchFills,
     /// The background of the selected characters.
     selected: Hsla,
@@ -2883,13 +2887,6 @@ pub(crate) fn char_mark(c: char) -> Option<CharMark> {
         Unusual::Invisible => CharMark::Badge,
         Unusual::Space => CharMark::Shade,
     })
-}
-
-impl CellPaint {
-    /// This paint with `changed` behind the characters that differ.
-    const fn with_changed(self, changed: Option<Hsla>) -> Self {
-        Self { changed, ..self }
-    }
 }
 
 /// The editors' search paints the other matches in the selection colour at this saturation.
@@ -2959,14 +2956,15 @@ fn segment_text(
     (SharedString::from(text[segment].to_owned()), clipped)
 }
 
-/// The text a cell draws and its highlights.
+/// The text a cell draws and its highlights, with `changed` behind the characters that differ.
 fn line_highlights(
     line: &str,
     spans: &CellSpans,
     syntax: &[(Range<usize>, HighlightStyle)],
     matched: &[(Range<usize>, Matched)],
     selected: Option<Range<usize>>,
-    paint: CellPaint,
+    changed: Option<Hsla>,
+    paint: &CellPaint,
 ) -> (SharedString, CellHighlights) {
     let (text, runs) = runs::cell(line, spans, syntax, matched, selected, paint.drawing);
     (
@@ -2974,11 +2972,7 @@ fn line_highlights(
         runs.into_iter()
             .map(|run| {
                 let style = match_style(
-                    mark_style(
-                        run_style(run.style, run.changed, paint.changed),
-                        run.mark,
-                        paint.unusual,
-                    ),
+                    mark_style(run_style(run.style, run.changed, changed), run.mark, paint.unusual),
                     run.matched,
                     paint.fills,
                 );

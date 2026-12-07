@@ -13,7 +13,7 @@ pub enum AtRest {
 }
 
 /// A blink of a target `T`, such as the region it frames, and its step.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Blink<T> {
     running: Option<(T, u32)>,
 }

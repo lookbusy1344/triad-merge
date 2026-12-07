@@ -32,7 +32,7 @@ enum Follower {
 }
 
 /// The scroll tops of the rows and the result after the last sync.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ScrollSync {
     rows: f32,
     result: f32,

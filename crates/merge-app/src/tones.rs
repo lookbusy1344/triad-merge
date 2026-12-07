@@ -20,7 +20,7 @@ const CLEARED_LIGHTNESS: f32 = 0.45;
 const CLEARED_LIGHTNESS_DARK: f32 = 0.65;
 
 /// The colours of one theme.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Tones {
     left: Hsla,
     right: Hsla,
@@ -115,7 +115,7 @@ impl Tones {
 }
 
 /// The colours of both themes.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Palette {
     light: Tones,
     dark: Tones,
@@ -189,7 +189,8 @@ mod tests {
 
     #[test]
     fn the_default_light_left_mark_is_2273c3_and_its_band_that_at_0_18() {
-        let light = *Palette::default().tones(false);
+        let palette = Palette::default();
+        let light = palette.tones(false);
         let left = Hsla::from(rgb(0x22_73_c3));
         assert_eq!(light.mark(Tone::Left), left);
         assert_eq!(light.band(Tone::Left), Hsla { a: 0.18, ..left });
@@ -262,7 +263,8 @@ mod tests {
             inherited: Themed::both(Colour::rgb(0x0b_00_00)),
             band_opacity: Themed::both(0.5),
         };
-        let tones = *Palette::new(&colours).tones(false);
+        let palette = Palette::new(&colours);
+        let tones = palette.tones(false);
         let red = |n: u32| Hsla::from(rgb(n << 16));
         let got = [
             tones.mark(Tone::Left),
@@ -284,7 +286,8 @@ mod tests {
     #[test]
     fn a_move_takes_the_both_colour_with_a_band_half_as_strong() {
         for dark in THEMES {
-            let tones = *Palette::default().tones(dark);
+            let palette = Palette::default();
+            let tones = palette.tones(dark);
             let both = tones.band(Tone::Both);
             assert_eq!(tones.mark(Tone::Moved), tones.mark(Tone::Both), "dark {dark}");
             assert_eq!(tones.band(Tone::Moved), Hsla { a: both.a / 2., ..both }, "dark {dark}");
