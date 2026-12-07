@@ -85,7 +85,7 @@ jj-core = "=0.48.0"
 # (DESIGN.md §A13.5).
 jj-local-util = "=0.48.0"
 # Already in the tree through gpui-component; the diff window watches its files with it.
-notify = "8"
+notify = "9"
 # Already in the tree through jj-lib; runs its async APIs to completion.
 pollster = "1"
 proptest = "1"
