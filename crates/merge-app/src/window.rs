@@ -1990,6 +1990,7 @@ impl MergeWindow {
         };
         self.panes = panes;
         self.input_select.keep_shown(&panes.sources());
+        self.input_find.show(&panes.sources());
         self.rows = rows;
         self.move_ends = moves::move_ends(self.session.document(), &self.rows);
         self.scroll.rows_changed(self.rows.row_count());

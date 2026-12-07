@@ -77,8 +77,9 @@ pub(crate) struct Found {
     /// The query and case the panes are searched for; none while the result's search is
     /// closed or empty.
     query: Option<(String, Case)>,
-    /// One entry per visible input pane, in pane order, once a search has landed.
-    panes: Vec<PaneHits>,
+    /// One entry per visible input pane, in pane order, once a search has landed; none for a
+    /// pane whose input that search did not cover.
+    panes: Vec<Option<PaneHits>>,
     /// Counts the searches started; a result from an older one is dropped.
     searches: u64,
     /// Stops the search running, once a later one starts or the search closes.
@@ -146,16 +147,38 @@ impl Found {
                     .filter(|at| at.source == matches.source)
                     .find_map(|at| matches.starting_at(at.byte))
                     .or_else(|| matches.first_from(from(matches.source)));
-                PaneHits { matches, current }
+                Some(PaneHits { matches, current })
             })
             .collect();
         true
+    }
+
+    /// Lay the matches out for the panes now showing `sources`, in pane order: each pane keeps
+    /// its input's matches, and a pane newly shown has none until the next search lands.
+    pub(crate) fn show(&mut self, sources: &[Source]) {
+        if self.panes.is_empty() {
+            return;
+        }
+        let mut old = std::mem::take(&mut self.panes);
+        self.panes = sources
+            .iter()
+            .map(|&source| {
+                old.iter_mut()
+                    .find(|pane| pane.as_ref().is_some_and(|hits| hits.matches.source == source))
+                    .and_then(Option::take)
+            })
+            .collect();
+    }
+
+    fn pane(&self, pane: usize) -> Option<&PaneHits> {
+        self.panes.get(pane)?.as_ref()
     }
 
     /// Where each pane's current match starts.
     pub(crate) fn starts(&self) -> Vec<Start> {
         self.panes
             .iter()
+            .flatten()
             .filter_map(|pane| {
                 let byte = pane.matches.bytes(pane.current?)?.start;
                 Some(Start { source: pane.matches.source, byte })
@@ -165,13 +188,13 @@ impl Found {
 
     /// Pane `pane`'s matches and the index of its current one.
     pub(crate) fn current(&self, pane: usize) -> Option<(&Matches, usize)> {
-        let pane = self.panes.get(pane)?;
+        let pane = self.pane(pane)?;
         Some((&pane.matches, pane.current?))
     }
 
     /// Move pane `pane` to its next or previous match, wrapping. Returns whether it moved.
     pub(crate) fn step(&mut self, pane: usize, step: Step) -> bool {
-        let Some(hits) = self.panes.get_mut(pane) else {
+        let Some(hits) = self.panes.get_mut(pane).and_then(Option::as_mut) else {
             return false;
         };
         let Some(current) = hits.current else {
@@ -187,7 +210,7 @@ impl Found {
 
     /// Pane `pane`'s count: `n of m` or `No matches`; `None` before a search lands.
     pub(crate) fn count(&self, pane: usize) -> Option<String> {
-        let hits = self.panes.get(pane)?;
+        let hits = self.pane(pane)?;
         Some(hits.current.map_or_else(
             || strings::no_matches().to_string(),
             |current| strings::match_count(current + 1, hits.matches.count()),
@@ -201,7 +224,7 @@ impl Found {
         pane: usize,
         line: Range<usize>,
     ) -> impl Iterator<Item = (Range<usize>, Matched)> + '_ {
-        self.panes.get(pane).into_iter().flat_map(move |hits| {
+        self.pane(pane).into_iter().flat_map(move |hits| {
             hits.matches.starting_in(&line).filter_map(move |index| {
                 let kind =
                     if hits.current == Some(index) { Matched::Current } else { Matched::Other };
@@ -213,7 +236,7 @@ impl Found {
 
     /// Whether `pane` has a match to step to.
     fn has_hits(&self, pane: usize) -> bool {
-        self.panes.get(pane).is_some_and(|p| !p.matches.is_empty())
+        self.pane(pane).is_some_and(|p| !p.matches.is_empty())
     }
 }
 

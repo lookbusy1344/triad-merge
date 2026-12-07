@@ -245,6 +245,29 @@ fn the_base_pane_is_searched_while_it_shows(cx: &mut TestAppContext) {
     assert_eq!(counts(cx, &view), [some("1 of 2"), some(NO_MATCHES)]);
 }
 
+/// Until the search of the new panes lands, each pane shows only matches of its own input.
+#[gpui_kit::test]
+fn a_pane_shows_no_other_inputs_matches_while_its_search_runs(cx: &mut TestAppContext) {
+    let (window, view) = searching(cx, uneven());
+    press(cx, window, "secondary-b");
+    let plain = backgrounds(cx, &view, 1, 1);
+    press(cx, window, "secondary-b");
+    set_query(cx, &view, "b", true);
+    // Show the base pane without running the search it starts. Panes: left, base, right.
+    act(cx, window, |window, cx| window.press("secondary-b", cx));
+    assert_eq!(count(cx, &view, 1), None, "the base pane's search has not landed");
+    assert_eq!(current(cx, &view, 1), None);
+    assert_eq!(backgrounds(cx, &view, 1, 1), plain, "the change mark alone");
+    assert_eq!(count(cx, &view, 2), some("1 of 1"));
+    assert_eq!(current(cx, &view, 2), Some((1, Source::Side(1), 1, 0..1)));
+    cx.run_until_parked();
+    assert_eq!(current(cx, &view, 1), Some((1, Source::Base(0), 1, 0..1)));
+    // Hide it again before that search lands: the right pane's matches move back.
+    act(cx, window, |window, cx| window.press("secondary-b", cx));
+    assert_eq!(count(cx, &view, RIGHT_PANE), some("1 of 1"));
+    assert_eq!(current(cx, &view, RIGHT_PANE), Some((1, Source::Side(1), 1, 0..1)));
+}
+
 #[gpui_kit::test]
 fn a_pick_keeps_each_panes_current_match(cx: &mut TestAppContext) {
     let (window, view) = searching(cx, uneven());
