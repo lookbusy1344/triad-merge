@@ -26,9 +26,9 @@ pub const LOCK_EXTENSION: &str = "lock";
 /// open and the lock.
 const CLAIM_TRIES: usize = 3;
 
-/// Delete the journals in `dir` older than [`JOURNAL_MAX_AGE`] at `now`, and the lock files a
-/// crash left that old. A file that cannot be deleted is logged and stays, since it costs only
-/// disk space.
+/// Delete the journals in `dir` older than [`JOURNAL_MAX_AGE`] at `now` that no session holds,
+/// and the lock files a crash left that old. A file that cannot be deleted is logged and stays,
+/// since it costs only disk space.
 pub fn prune(dir: &Path, now: SystemTime) {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -60,12 +60,28 @@ fn prune_entry(path: &Path, now: SystemTime) -> io::Result<()> {
         return Ok(());
     }
     if journal {
-        return std::fs::remove_file(path);
+        return remove_free_journal(path);
     }
     if !metadata.is_file() {
         return Ok(());
     }
     remove_free_lock(path, File::options().write(true).open(path)?)
+}
+
+/// Delete the journal at `path` when no session holds the lock beside it. Holding that lock
+/// through the delete keeps a session from claiming the journal meanwhile; only a session
+/// holding it writes the journal, so its age stands.
+fn remove_free_journal(path: &Path) -> io::Result<()> {
+    let _lock = match File::options().write(true).open(path.with_extension(LOCK_EXTENSION)) {
+        Ok(file) => match file.try_lock() {
+            Ok(()) => Some(file),
+            Err(TryLockError::WouldBlock) => return Ok(()),
+            Err(TryLockError::Error(error)) => return Err(error),
+        },
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    std::fs::remove_file(path)
 }
 
 /// Delete the lock file at `path`, opened as `file`, when no session holds it: a live session
@@ -1482,6 +1498,27 @@ mod tests {
         assert!(!stale.exists());
         assert!(held_lock.exists());
         assert_eq!(held.off(), None);
+    }
+
+    #[test]
+    fn prune_keeps_an_old_journal_its_session_holds() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut held = ready(dir.path(), 1);
+        assert!(write_next(&mut held));
+        let journal = held.path().expect("hashed").to_owned();
+        let old = now() - 31 * DAY;
+        File::options()
+            .write(true)
+            .open(&journal)
+            .expect("written")
+            .set_modified(old)
+            .expect("set");
+        let crashed = dir.path().join(format!("crashed.{JOURNAL_EXTENSION}"));
+        file_written_at(&crashed, old);
+        file_written_at(&crashed.with_extension(LOCK_EXTENSION), now());
+        prune(dir.path(), now());
+        assert_eq!(file_commands(&held), [clear(RegionIx::new(0))]);
+        assert!(!crashed.exists(), "a free lock leaves its journal to the prune");
     }
 
     #[test]
