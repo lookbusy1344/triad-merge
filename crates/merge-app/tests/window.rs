@@ -9,7 +9,7 @@ use gpui_kit::base::input::AddCursorBelow;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, Pixels, Size, TestAppContext, px, size};
 use merge_app::window::{
-    RESULT_ID, cell_frame_id, cell_id, cell_text_id, line_pick_id, pick_glyph_id,
+    RESULT_ID, cell_frame_id, cell_id, cell_text_id, edge_bar_id, line_pick_id, pick_glyph_id,
 };
 use merge_app::{MergeWindow, WindowSettings};
 use merge_config::settings::DEFAULT_FONT_SIZE;
@@ -666,9 +666,9 @@ fn a_window_size_the_user_picks_stays(cx: &mut TestAppContext) {
 
 /// The headless text system advances every character 0.6 em.
 const CHAR_EMS: f32 = 0.6;
-/// The pick target's inset and width, before a top pane's line numbers (`docs/STYLE.md`
-/// § Top panes).
-const PICK_SLOT: f32 = 3. + 18.;
+/// The bar's inset and width, then the pick target's width, before a top pane's line
+/// numbers (`docs/STYLE.md` § Top panes).
+const PICK_SLOT: f32 = 6. + 3. + 18.;
 /// After the line numbers, as in the result's gutter: the mark's label and strip, then the
 /// editors' gutter margin before the text.
 const AFTER_NUMBERS: f32 = 12. + 3. + 6.;
@@ -709,9 +709,34 @@ fn expected_offsets(digits: usize, panes: usize) -> Vec<f32> {
     (0..panes).map(|pane| if pane == 0 { offset } else { offset + DIVIDER }).collect()
 }
 
-/// The space between the current region's bar and a pick target's glyph (`docs/STYLE.md`
-/// § Top panes): the bar's 3 px, then 2 px.
-const PICK_GLYPH_LEFT: f32 = 3. + 2.;
+/// The space between a pane's left edge and a pick target's glyph (`docs/STYLE.md`
+/// § Top panes): the 6 px inset, the bar's 3 px, then 2 px.
+const PICK_GLYPH_LEFT: f32 = 6. + 3. + 2.;
+
+#[gpui_kit::test]
+fn the_top_panes_bar_stands_as_far_in_as_the_results(cx: &mut TestAppContext) {
+    // Row 1 is the conflict, the current region. The result's editor draws its bar at the
+    // left of its content, inset from the pane.
+    let (window, view) = open(cx, doc("a\nb\nc\n", "a\nL\nc\n", "a\nR\nc\n"));
+    let mut seen = (0., Vec::new());
+    act(cx, window, |window, cx| {
+        window.render_frame(cx);
+        let result = window.find(RESULT_ID).bounds();
+        let content = view.read(cx).result_editor().read(cx).input_bounds();
+        let row = RowIx::new(1);
+        let bars = (0..2)
+            .map(|pane| {
+                let cell = window.find(cell_id(pane, row)).bounds();
+                let bar = window.find(edge_bar_id(pane, row, 0)).bounds();
+                (f32::from(bar.origin.x - cell.origin.x), f32::from(bar.size.width))
+            })
+            .collect();
+        seen = (f32::from(content.origin.x - result.origin.x), bars);
+    });
+    let (inset, bars) = seen;
+    assert_eq!(inset, 6., "the result's bar inset (`docs/STYLE.md`)");
+    assert_eq!(bars, [(inset, 3.), (inset + DIVIDER, 3.)]);
+}
 
 #[gpui_kit::test]
 fn a_pick_targets_glyph_stands_clear_of_the_current_regions_bar(cx: &mut TestAppContext) {

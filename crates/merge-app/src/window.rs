@@ -127,8 +127,12 @@ const LINE_NUMBER_GAP: Pixels = px(6.);
 /// The weight of a picked line's number in the top panes; others take the regular weight.
 const PICKED_WEIGHT: FontWeight = FontWeight::BOLD;
 const PICK_WIDTH: Pixels = px(18.);
-/// Space between a pane's left edge and its pick target.
+/// The width of the current region's bar before a top pane's pick target, as wide as the
+/// result's (`EDGE_STRIP_WIDTH` in `vendor/gpui-base`).
 const PICK_INSET: Pixels = px(3.);
+/// Space between a top pane's left edge and the current region's bar, as the result's editor
+/// insets its content, and so its bar, from its pane.
+const BAR_INSET: Pixels = px(6.);
 /// Space inside a pick target before its glyph, so the glyph stands clear of the current
 /// region's bar (`docs/STYLE.md` § Top panes).
 const PICK_GLYPH_GAP: Pixels = px(2.);
@@ -234,6 +238,12 @@ pub const SAVE_NOTE_ID: &str = "save-note";
 #[must_use]
 pub fn pick_id(pane: usize, row: RowIx) -> ElementId {
     ElementId::Name(format!("pick-{pane}-{row}").into())
+}
+
+/// The current region's bar at the left of `pane`'s cell on `row`, display row `sub` of it.
+#[must_use]
+pub fn edge_bar_id(pane: usize, row: RowIx, sub: usize) -> ElementId {
+    ElementId::Name(format!("edge-bar-{pane}-{row}-{sub}").into())
 }
 
 /// The glyph of the pick target of `pane` on `row`.
@@ -2371,7 +2381,11 @@ impl MergeWindow {
                     .when_some(band, gpui_kit::Styled::bg)
                     .when(cell.is_none() && deleted.is_none(), |d| d.bg(filler))
                     .relative()
-                    .child(pick_slot(target, current.then_some(strip)))
+                    .child(pick_slot(
+                        target,
+                        edge_bar_id(pane, index, sub),
+                        current.then_some(strip),
+                    ))
                     .child(line_number_cell(
                         numbers,
                         line.filter(|_| head),
@@ -2734,14 +2748,26 @@ struct PickTarget {
     source: Source,
 }
 
-/// The fixed-width slot at a pane's left edge: a strip, coloured on the highlighted
-/// region's rows, then the pick target, if any.
-fn pick_slot(target: Option<impl IntoElement>, strip: Option<gpui_kit::Hsla>) -> impl IntoElement {
+/// The fixed-width slot at a pane's left edge: a gap, a strip `bar` coloured on the
+/// highlighted region's rows, then the pick target, if any.
+fn pick_slot(
+    target: Option<impl IntoElement>,
+    bar: ElementId,
+    strip: Option<gpui_kit::Hsla>,
+) -> impl IntoElement {
     h_flex()
-        .w(PICK_INSET + PICK_WIDTH)
+        .w(BAR_INSET + PICK_INSET + PICK_WIDTH)
+        .pl(BAR_INSET)
         .h_full()
         .flex_none()
-        .child(div().w(PICK_INSET).h_full().when_some(strip, gpui_kit::Styled::bg))
+        .child(
+            div()
+                .id(bar)
+                .test_support()
+                .w(PICK_INSET)
+                .h_full()
+                .when_some(strip, gpui_kit::Styled::bg),
+        )
         .children(target)
 }
 
