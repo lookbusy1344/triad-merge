@@ -129,6 +129,9 @@ const PICKED_WEIGHT: FontWeight = FontWeight::BOLD;
 const PICK_WIDTH: Pixels = px(18.);
 /// Space between a pane's left edge and its pick target.
 const PICK_INSET: Pixels = px(3.);
+/// Space inside a pick target before its glyph, so the glyph stands clear of the current
+/// region's bar (`docs/STYLE.md` § Top panes).
+const PICK_GLYPH_GAP: Pixels = px(2.);
 /// The conflict mark after each input pane's line numbers: a label, then a strip in its
 /// colour, as the result's gutter marks (`GUTTER_MARK_LABEL_WIDTH` and
 /// `GUTTER_MARK_STRIP_WIDTH` in `vendor/gpui-base`).
@@ -231,6 +234,12 @@ pub const SAVE_NOTE_ID: &str = "save-note";
 #[must_use]
 pub fn pick_id(pane: usize, row: RowIx) -> ElementId {
     ElementId::Name(format!("pick-{pane}-{row}").into())
+}
+
+/// The glyph of the pick target of `pane` on `row`.
+#[must_use]
+pub fn pick_glyph_id(pane: usize, row: RowIx) -> ElementId {
+    ElementId::Name(format!("pick-glyph-{pane}-{row}").into())
 }
 
 /// The line target of `pane` on `row`: its line number, in a region that differs.
@@ -2799,14 +2808,15 @@ fn pick_target(
         })
         .aria_label(label)
         .w(PICK_WIDTH)
+        .pl(PICK_GLYPH_GAP)
         .flex_none()
         .cursor_pointer()
         .when(state == PickState::Shown, |d| d.text_color(shown))
-        .child(match state {
+        .child(div().id(pick_glyph_id(pane, row)).test_support().child(match state {
             PickState::On => PICKED,
             PickState::Off => UNPICKED,
             PickState::Shown => SHOWN,
-        })
+        }))
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.pick(region, Some(source), window, cx);
         }))

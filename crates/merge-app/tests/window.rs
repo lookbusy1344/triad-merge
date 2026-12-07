@@ -8,7 +8,9 @@ use gpui_kit::Action as _;
 use gpui_kit::base::input::AddCursorBelow;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, Pixels, Size, TestAppContext, px, size};
-use merge_app::window::{RESULT_ID, cell_frame_id, cell_id, cell_text_id, line_pick_id};
+use merge_app::window::{
+    RESULT_ID, cell_frame_id, cell_id, cell_text_id, line_pick_id, pick_glyph_id,
+};
 use merge_app::{MergeWindow, WindowSettings};
 use merge_config::settings::DEFAULT_FONT_SIZE;
 use merge_core::document::Labels;
@@ -705,6 +707,29 @@ fn expected_offsets(digits: usize, panes: usize) -> Vec<f32> {
     let numbers = digits as f32 * DEFAULT_FONT_SIZE * CHAR_EMS;
     let offset = PICK_SLOT + numbers + AFTER_NUMBERS;
     (0..panes).map(|pane| if pane == 0 { offset } else { offset + DIVIDER }).collect()
+}
+
+/// The space between the current region's bar and a pick target's glyph (`docs/STYLE.md`
+/// § Top panes): the bar's 3 px, then 2 px.
+const PICK_GLYPH_LEFT: f32 = 3. + 2.;
+
+#[gpui_kit::test]
+fn a_pick_targets_glyph_stands_clear_of_the_current_regions_bar(cx: &mut TestAppContext) {
+    // Row 1 is the conflict, the current region, so the bar shows beside its pick targets.
+    let (window, _) = open(cx, doc("a\nb\nc\n", "a\nL\nc\n", "a\nR\nc\n"));
+    let mut offsets = Vec::new();
+    act(cx, window, |window, cx| {
+        window.render_frame(cx);
+        let row = RowIx::new(1);
+        offsets = (0..2)
+            .map(|pane| {
+                let cell = window.find(cell_id(pane, row)).bounds();
+                let glyph = window.find(pick_glyph_id(pane, row)).bounds();
+                f32::from(glyph.origin.x - cell.origin.x)
+            })
+            .collect();
+    });
+    assert_eq!(offsets, [PICK_GLYPH_LEFT, PICK_GLYPH_LEFT + DIVIDER]);
 }
 
 #[gpui_kit::test]
