@@ -8,8 +8,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::base::input::SearchSession;
-use gpui_kit::component::input::{RangeDecoration, RangeDecorationStyle};
-use gpui_kit::{Context, Hsla, Pixels, Task, px, transparent_black};
+use gpui_kit::component::input::{
+    RangeDecoration, RangeDecorationCollection, RangeDecorationStyle,
+};
+use gpui_kit::{App, Context, Hsla, Pixels, Task, px, transparent_black};
 use merge_view::blink::{AtRest, Blink, STEPS};
 
 use crate::ignore_closed_view;
@@ -93,6 +95,42 @@ pub(crate) fn result_region_mark(bytes: Range<usize>, colour: Hsla) -> RangeDeco
     region_frame(bytes, colour).with_edge(colour)
 }
 
+/// A bar at an editor's left edge beside `bytes`' lines, with no fill or frame.
+pub(crate) fn edge_bar(bytes: Range<usize>, colour: Hsla) -> RangeDecoration {
+    RangeDecoration::new(bytes)
+        .with_style(RangeDecorationStyle::FullLine)
+        .with_color(transparent_black())
+        .with_edge(colour)
+}
+
+/// An editor's edge bar beside one range, the current region's. It sets the editor's
+/// decorations only when the range or its colour changes, since it follows every redraw.
+pub(crate) struct EdgeBar {
+    collection: RangeDecorationCollection,
+    shown: Option<(Range<usize>, Hsla)>,
+}
+
+impl EdgeBar {
+    pub(crate) fn new(collection: RangeDecorationCollection) -> Self {
+        Self { collection, shown: None }
+    }
+
+    /// Show the bar beside `bytes` in `colour`, or none. An empty range shows none.
+    pub(crate) fn show(&mut self, bytes: Option<Range<usize>>, colour: Hsla, cx: &mut App) {
+        let wanted = bytes.filter(|bytes| !bytes.is_empty()).map(|bytes| (bytes, colour));
+        if wanted != self.shown {
+            let bars = wanted.iter().map(|(bytes, colour)| edge_bar(bytes.clone(), *colour));
+            self.collection.set(bars.collect(), cx);
+            self.shown = wanted;
+        }
+    }
+
+    /// The byte ranges beside which the editor draws the bar.
+    pub(crate) fn ranges(&self, cx: &App) -> Vec<Range<usize>> {
+        self.collection.get_ranges(cx)
+    }
+}
+
 /// The fill a search step blinks over the match it reached in an editor, as an input pane
 /// fills its current match in that colour. The editor paints it under its translucent
 /// search fill, so it shows through.
@@ -153,6 +191,16 @@ mod tests {
         let frame = region_frame(2..5, lime);
         assert_eq!(frame.style(), RangeDecorationStyle::FullLine);
         assert_eq!(frame.border_width(), px(1.));
+    }
+
+    #[test]
+    fn an_edge_bar_draws_neither_fill_nor_frame() {
+        let lime = hsla(0.25, 0.85, 0.4, 1.);
+        let bar = edge_bar(2..5, lime);
+        assert_eq!(bar.range(), &(2..5));
+        assert_eq!(bar.edge(), Some(lime));
+        assert_eq!(bar.color(), Some(transparent_black()));
+        assert_eq!(bar.border(), None);
     }
 
     #[test]

@@ -2702,6 +2702,66 @@ fn a_ruler_mark_blinks_its_region(cx: &mut TestAppContext) {
     assert_eq!(frames(cx, &o.view), [Some(2390..2395), Some(2390..2392)]);
 }
 
+// The current difference's edge bar (spec §5, Two-way mode): a bar at each pane's left
+// edge beside the lines of the difference holding the focused pane's caret.
+
+/// The byte ranges beside which the left and right panes draw the edge bar. A pane holds
+/// one at most.
+fn edge_bars(cx: &mut TestAppContext, view: &Entity<DiffWindow>) -> [Option<Range<usize>>; 2] {
+    cx.read(|cx| {
+        SIDES_OF_TEST.map(|side| {
+            let bars = view.read(cx).edge_bars(side, cx);
+            assert!(bars.len() <= 1, "{side:?} has bars {bars:?}");
+            bars.into_iter().next()
+        })
+    })
+}
+
+#[gpui_kit::test]
+fn the_current_difference_takes_an_edge_bar_in_both_panes(cx: &mut TestAppContext) {
+    let files = Files::new(FIVE_LEFT, FIVE_RIGHT);
+    // The window opens with both carets on the first difference: b\n and B\n at 2..4.
+    let o = open(cx, &files);
+    assert_eq!(edge_bars(cx, &o.view), [Some(2..4), Some(2..4)]);
+    // Left byte 0 is in a, unchanged: no bar.
+    focus_at(cx, &o, Side::Left, 0);
+    settle(cx, &o);
+    assert_eq!(edge_bars(cx, &o.view), NO_FRAMES);
+    // Left byte 6 is in d, which the right deletes: the right pane has no lines for it.
+    focus_at(cx, &o, Side::Left, 6);
+    settle(cx, &o);
+    assert_eq!(edge_bars(cx, &o.view), [Some(6..8), None]);
+}
+
+#[gpui_kit::test]
+fn the_edge_bar_follows_the_focused_panes_caret(cx: &mut TestAppContext) {
+    let files = Files::new(FIVE_LEFT, FIVE_RIGHT);
+    let o = open(cx, &files);
+    focus_at(cx, &o, Side::Left, 6);
+    settle(cx, &o);
+    assert_eq!(edge_bars(cx, &o.view), [Some(6..8), None]);
+    // Right byte 2 starts B, the first difference; the left caret stays in d.
+    focus_at(cx, &o, Side::Right, 2);
+    settle(cx, &o);
+    assert_eq!(edge_bars(cx, &o.view), [Some(2..4), Some(2..4)]);
+}
+
+#[gpui_kit::test]
+fn the_edge_bar_blinks_with_the_frame_and_stays_after(cx: &mut TestAppContext) {
+    let files = Files::new(FIVE_LEFT, FIVE_RIGHT);
+    let o = open(cx, &files);
+    focus_at(cx, &o, Side::Left, 0);
+    press(cx, &o, "secondary-down");
+    let on = [Some(2..4), Some(2..4)];
+    let mut seen = vec![edge_bars(cx, &o.view)];
+    for _ in 1..BLINK_SAMPLES {
+        wait(cx, BLINK);
+        seen.push(edge_bars(cx, &o.view));
+    }
+    // Shown while the frame shows, then at rest once the frame has gone.
+    assert_eq!(seen, [on.clone(), NO_FRAMES, on.clone(), NO_FRAMES, on.clone(), on]);
+}
+
 // Search and replace (spec §5, Two-way mode): search in both panes, replace in the right.
 
 const SEARCH_LEFT: &str = "a\nb\nb\n";
@@ -3633,6 +3693,28 @@ fn view_unified_shows_each_change_deleted_above_inserted_with_both_numbers(
     assert_eq!(ticked, Some(("Unified".to_owned(), true)));
     toggle_unified(cx, &o);
     assert_eq!(unified_text(cx, &o), None);
+}
+
+#[gpui_kit::test]
+fn the_unified_panes_current_difference_takes_an_edge_bar(cx: &mut TestAppContext) {
+    // Unified: 1, 2 → two, 3 4 5 6, 7 → seven; changes start at unified lines 1 and 7.
+    let files = Files::new("1\n2\n3\n4\n5\n6\n7\n", "1\ntwo\n3\n4\n5\n6\nseven\n");
+    let o = open(cx, &files);
+    toggle_unified(cx, &o);
+    let bars = |cx: &mut TestAppContext| cx.read(|cx| o.view.read(cx).unified_edge_bars(cx));
+    press(cx, &o, "secondary-down");
+    cx.run_until_parked();
+    // 2\n then two\n: bytes 2..8.
+    assert_eq!(bars(cx), [2..8]);
+    press(cx, &o, "secondary-down");
+    cx.run_until_parked();
+    // 7\n then seven\n: from byte 16 to the end, 24.
+    assert_eq!(bars(cx), [16..24]);
+    // Unified line 3, unchanged: no bar.
+    let editor = cx.read(|cx| o.view.read(cx).unified_editor().expect("shown").clone());
+    editor.update(cx, |state, cx| state.set_selected_range(8..8, cx));
+    cx.run_until_parked();
+    assert_eq!(bars(cx), Vec::<Range<usize>>::new());
 }
 
 #[gpui_kit::test]

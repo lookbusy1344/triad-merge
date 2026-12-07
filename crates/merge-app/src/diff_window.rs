@@ -57,7 +57,7 @@ use merge_view::fold::{self, Fold, FoldRow, Opened};
 use merge_view::scroll::{Follow, ScrollSync, TopAnchor};
 use vcs::{Annotation, IdKind, RepoKind, VcsError};
 
-use crate::blink::{self, Flash, SearchSteps};
+use crate::blink::{self, EdgeBar, Flash, SearchSteps};
 use crate::editor_sync::{self, Caret};
 use crate::file_watch::Watch;
 use crate::move_pill::{MOVE_PILL_INSET, move_pill};
@@ -336,6 +336,8 @@ struct Pane {
     flash: RangeDecorationCollection,
     /// The fill a search step blinks over the match it reached.
     found: RangeDecorationCollection,
+    /// The bar beside the current difference.
+    edge: EdgeBar,
     /// The steps the pane's search takes.
     steps: SearchSteps,
     read_only: bool,
@@ -453,6 +455,8 @@ pub struct DiffWindow {
     /// it left there. While that caret stays put, the region is current: an empty region
     /// holds no line, so the caret alone cannot name it.
     pinned: Option<Pin>,
+    /// The pane that last took the focus: its caret names the current difference.
+    active: Side,
     /// The blink of the region a jump reached.
     flash: Flash<RegionIx>,
     /// The blink of the match a search step reached: its pane and bytes.
@@ -616,10 +620,20 @@ impl DiffWindow {
                     InputEvent::GutterMarkClick { line } => {
                         this.go_to_other_end(side, *line, window, cx);
                     }
-                    InputEvent::PressEnter { .. } | InputEvent::Focus | InputEvent::Blur => {}
+                    InputEvent::Focus => {
+                        this.active = side;
+                        this.mark_current(cx);
+                    }
+                    InputEvent::PressEnter { .. } | InputEvent::Blur => {}
                 }
             }),
-            cx.observe(editor, move |this, _, cx| this.follow_search_step(side, cx)),
+            cx.observe_in(editor, window, move |this, _, window, cx| {
+                this.follow_search_step(side, cx);
+                if this.focused(window, cx) == Some(side) {
+                    this.active = side;
+                }
+                this.mark_current(cx);
+            }),
         ]
     }
 
@@ -701,6 +715,7 @@ impl DiffWindow {
             unified: None,
             scrollbar_mode: look.scrollbars,
             pinned: None,
+            active: Side::Left,
             flash: Flash::default(),
             found: Flash::default(),
             banner,
@@ -1159,6 +1174,7 @@ impl DiffWindow {
                 self.layout = DiffLayout::SideBySide;
                 self.unified = None;
                 self.editor(Side::Left).update(cx, |state, cx| state.focus(window, cx));
+                self.mark_current(cx);
             }
         }
         cx.notify();
@@ -1184,9 +1200,10 @@ impl DiffWindow {
             tones: &tones,
             language: self.colouring.editor_language(),
         };
-        let pane = UnifiedPane::new(self.session.document(), &look, window, cx);
+        let pane = UnifiedPane::new(self.session.document(), &look, Self::mark_current, window, cx);
         pane.editor().update(cx, |state, cx| state.focus(window, cx));
         self.unified = Some(pane);
+        self.mark_current(cx);
         cx.notify();
     }
 
@@ -1222,6 +1239,7 @@ impl DiffWindow {
         self.status =
             strings::diff_status(self.repo, differences(self.session.document()), &self.comparison)
                 .into();
+        self.mark_current(cx);
         cx.notify();
     }
 
@@ -1571,7 +1589,31 @@ impl DiffWindow {
             });
             self.pane(side).flash.set(frame.into_iter().collect(), cx);
         }
+        self.mark_current(cx);
         cx.notify();
+    }
+
+    /// Put the edge bar beside the current difference: in the unified pane while it shows,
+    /// else in each pane where the difference has lines. The bar shows at rest and blinks
+    /// with a jump's frame. While the regions lag the text the bar stays where it is, as the
+    /// bands do, until the recompute lands.
+    fn mark_current(&mut self, cx: &mut Context<Self>) {
+        if !self.session.document().regions_current() {
+            return;
+        }
+        let colour = self.palette.tones(cx.theme().is_dark()).current();
+        if let Some(pane) = &mut self.unified {
+            pane.mark_current(self.session.document(), colour, cx);
+            return;
+        }
+        let region = self.current(self.active, cx);
+        let doc = self.session.document();
+        let changed = doc.regions().get(region.get()).is_some_and(|r| r.kind == Kind2::Changed);
+        let shown = changed && (!self.flash.running() || self.flash.lit().is_some());
+        let bytes = SIDES.map(|side| shown.then(|| region_bytes(doc, side, region)));
+        for (side, bytes) in SIDES.into_iter().zip(bytes) {
+            self.panes[index(side)].edge.show(bytes, colour, cx);
+        }
     }
 
     /// Blink the match `side`'s search stepped to, if it stepped.
@@ -1615,6 +1657,19 @@ impl DiffWindow {
     #[must_use]
     pub fn find_flashes(&self, side: Side, cx: &App) -> Vec<Range<usize>> {
         self.pane(side).found.get_ranges(cx)
+    }
+
+    /// The byte ranges beside which `side`'s pane draws the edge bar.
+    #[must_use]
+    pub fn edge_bars(&self, side: Side, cx: &App) -> Vec<Range<usize>> {
+        self.pane(side).edge.ranges(cx)
+    }
+
+    /// The byte ranges beside which the unified pane draws the edge bar; none while it is
+    /// hidden.
+    #[must_use]
+    pub fn unified_edge_bars(&self, cx: &App) -> Vec<Range<usize>> {
+        self.unified.as_ref().map_or_default(|pane| pane.edge_ranges(cx))
     }
 
     /// Whether a frame is blinking after a jump.
@@ -2407,6 +2462,7 @@ fn new_pane(
             .language(look.language)
             .line_number(true)
             .gutter_marks(true)
+            .edge_strips(true)
             .char_marks(crate::window::char_mark)
             .folding(false)
             .indent_guides(false)
@@ -2427,9 +2483,10 @@ fn new_pane(
         state
     });
     // Collections paint in the order they are made: a search fill lies over the marks.
-    let (bands, marks, flash, found) = editor.update(cx, |state, cx| {
+    let (bands, marks, flash, found, edge) = editor.update(cx, |state, cx| {
         (
             state.create_range_decorations_collection(decorations, cx),
+            state.create_range_decorations_collection(Vec::new(), cx),
             state.create_range_decorations_collection(Vec::new(), cx),
             state.create_range_decorations_collection(Vec::new(), cx),
             state.create_range_decorations_collection(Vec::new(), cx),
@@ -2444,6 +2501,7 @@ fn new_pane(
         marks,
         flash,
         found,
+        edge: EdgeBar::new(edge),
         steps: SearchSteps::default(),
         read_only: file.read_only,
         asking: false,

@@ -160,6 +160,16 @@ impl Unified {
         self.run(line).map(|run| run.region)
     }
 
+    /// The bytes of `region`'s unified lines, from its first run to the next region's; none
+    /// for a region without lines.
+    #[must_use]
+    pub fn region_bytes(&self, region: RegionIx) -> Option<Range<usize>> {
+        let first = self.runs.iter().position(|run| run.region == region)?;
+        let after = self.runs[first..].iter().position(|run| run.region != region);
+        let end = after.map_or(self.bytes, |n| self.runs[first + n].byte);
+        Some(self.runs[first].byte..end)
+    }
+
     /// The first unified line of `region`; none for a region without lines.
     #[must_use]
     pub fn first_line(&self, region: RegionIx) -> Option<usize> {
@@ -272,6 +282,18 @@ mod tests {
         assert_eq!(view.first_line(RegionIx::new(3)), Some(5));
         assert_eq!(view.first_line(RegionIx::new(4)), None);
         assert_eq!(view.region_at(7), None);
+    }
+
+    #[test]
+    fn a_regions_bytes_run_from_its_first_line_to_its_last() {
+        // Text: 1 0..2, 2 2..4, B 4..6, 3 6..8, 4 8..10, 5 10..12, E 12..14.
+        let (view, _) = unified("1\n2\n3\n4\n5\n", "1\nB\n3\n4\nE\n");
+        let bytes = |region| view.region_bytes(RegionIx::new(region));
+        assert_eq!(bytes(0), Some(0..2));
+        assert_eq!(bytes(1), Some(2..6), "the deleted line and the inserted one");
+        assert_eq!(bytes(2), Some(6..10));
+        assert_eq!(bytes(3), Some(10..14), "the last region runs to the end");
+        assert_eq!(bytes(4), None, "past the regions");
     }
 
     #[test]

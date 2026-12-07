@@ -10,11 +10,12 @@ use gpui_kit::base::input::LineNumbers;
 use gpui_kit::component::input::{
     EditorState, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, RopeExt as _,
 };
-use gpui_kit::{App, AppContext as _, Context, Entity, Window};
-use merge_core::diff2::{DiffDocument, Side};
+use gpui_kit::{App, AppContext as _, Context, Entity, Hsla, Subscription, Window};
+use merge_core::diff2::{DiffDocument, Kind2, Side};
 use merge_view::diff::tone;
 use merge_view::unified::{LineKind, Unified};
 
+use crate::blink::EdgeBar;
 use crate::tones::Tones;
 use crate::{Typography, scrollbars};
 
@@ -32,16 +33,22 @@ pub(crate) struct UnifiedLook<'a> {
 pub(crate) struct UnifiedPane {
     editor: Entity<EditorState>,
     bands: RangeDecorationCollection,
+    /// The bar beside the current difference (spec §5).
+    edge: EdgeBar,
     view: Rc<Unified>,
     /// The document version the pane shows.
     version: u64,
+    /// Calls the owner back on each redraw of the editor, its caret's moves among them.
+    _observed: Subscription,
 }
 
 impl UnifiedPane {
-    /// A pane over `doc`'s current regions, which must be current.
+    /// A pane over `doc`'s current regions, which must be current. `observe` runs on each
+    /// redraw of the pane's editor.
     pub(crate) fn new<V: 'static>(
         doc: &DiffDocument,
         look: &UnifiedLook<'_>,
+        observe: fn(&mut V, &mut Context<V>),
         window: &mut Window,
         cx: &mut Context<V>,
     ) -> Self {
@@ -50,6 +57,7 @@ impl UnifiedPane {
             let mut state = EditorState::new(window, cx)
                 .language(look.language)
                 .line_number(true)
+                .edge_strips(true)
                 .folding(false)
                 .indent_guides(false)
                 .soft_wrap(look.soft_wrap)
@@ -61,13 +69,22 @@ impl UnifiedPane {
             scrollbars::install(&mut state, look.scrollbars, None);
             state
         });
-        let bands = editor.update(cx, |state, cx| {
+        let (bands, edge) = editor.update(cx, |state, cx| {
             let bands =
                 state.create_range_decorations_collection(decorations(&view, look.tones), cx);
+            let edge = state.create_range_decorations_collection(Vec::new(), cx);
             state.set_line_numbers(Some(numbers(&view)), cx);
-            bands
+            (bands, edge)
         });
-        Self { editor, bands, view, version: doc.version() }
+        let observed = cx.observe(&editor, move |this, _, cx| observe(this, cx));
+        Self {
+            editor,
+            bands,
+            edge: EdgeBar::new(edge),
+            view,
+            version: doc.version(),
+            _observed: observed,
+        }
     }
 
     /// Show `doc`'s current text and regions, unless the pane shows them already. The caret
@@ -106,6 +123,24 @@ impl UnifiedPane {
     /// The bands as the editor holds them.
     pub(crate) fn band_ranges(&self, cx: &App) -> Vec<Range<usize>> {
         self.bands.get_ranges(cx)
+    }
+
+    /// Put the edge bar beside the difference holding the caret, in `colour`; none while the
+    /// pane lags `doc` or the caret sits outside every difference.
+    pub(crate) fn mark_current(&mut self, doc: &DiffDocument, colour: Hsla, cx: &mut App) {
+        let bytes = (doc.version() == self.version)
+            .then(|| self.view.region_at(self.caret_line(cx)))
+            .flatten()
+            .filter(|region| {
+                doc.regions().get(region.get()).is_some_and(|r| r.kind == Kind2::Changed)
+            })
+            .and_then(|region| self.view.region_bytes(region));
+        self.edge.show(bytes, colour, cx);
+    }
+
+    /// The byte ranges beside which the pane draws the edge bar.
+    pub(crate) fn edge_ranges(&self, cx: &App) -> Vec<Range<usize>> {
+        self.edge.ranges(cx)
     }
 
     /// The unified line holding the caret.
