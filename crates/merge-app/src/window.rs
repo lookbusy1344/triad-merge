@@ -760,6 +760,7 @@ fn result_editor(
             .indent_guides(false)
             .soft_wrap(wrap.wraps())
             .gutter_marks(true)
+            .edge_strips(true)
             .char_marks(char_mark)
             .show_whitespaces(settings.whitespace.shown())
             .searchable(true)
@@ -1194,14 +1195,14 @@ impl MergeWindow {
         }
     }
 
-    /// Frame the highlighted region in the result, unless the blink hides it.
+    /// Frame the highlighted region in the result and mark its left edge, unless the blink
+    /// hides it.
     fn paint_highlight(&mut self, cx: &mut Context<Self>) {
-        let frame = self
-            .highlighted
-            .as_ref()
-            .filter(|_| self.highlight_shown())
-            .map(|(_, bytes)| blink::region_frame(bytes.clone(), self.tones(cx).current()));
-        self.highlight.set(frame.into_iter().collect(), cx);
+        let mark =
+            self.highlighted.as_ref().filter(|_| self.highlight_shown()).map(|(_, bytes)| {
+                blink::result_region_mark(bytes.clone(), self.tones(cx).current())
+            });
+        self.highlight.set(mark.into_iter().collect(), cx);
         cx.notify();
     }
 

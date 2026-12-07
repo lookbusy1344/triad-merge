@@ -1,5 +1,5 @@
 // Modified for Triad: adds `RangeDecorationStyle::FullLine`, gutter marks,
-// full-line borders with their widths, line labels, spacer notes,
+// full-line borders with their widths, edge strips, line labels, spacer notes,
 // clickable gutter marks and line numbers by a function.
 // See PATCHES.md.
 use crate::input::EditorMode;
@@ -289,6 +289,7 @@ pub struct RangeDecoration {
     gutter_mark: Option<GutterMark>,
     border: Option<Hsla>,
     border_width: Pixels,
+    edge: Option<Hsla>,
 }
 
 /// The width of a full-line border unless [`RangeDecoration::with_border_width`] sets one.
@@ -304,6 +305,7 @@ impl RangeDecoration {
             gutter_mark: None,
             border: None,
             border_width: DEFAULT_BORDER_WIDTH,
+            edge: None,
         }
     }
 
@@ -366,6 +368,19 @@ impl RangeDecoration {
     /// Set the border's width.
     pub fn with_border_width(mut self, width: Pixels) -> Self {
         self.border_width = width;
+        self
+    }
+
+    /// Triad: the color of the strip at the gutter's left edge beside the range, if any.
+    pub fn edge(&self) -> Option<Hsla> {
+        self.edge
+    }
+
+    /// Triad: draw a strip at the gutter's left edge beside the rows the range touches,
+    /// in any style. The editor reserves room for it with `edge_strips(true)`; without
+    /// that the strip does not show.
+    pub fn with_edge(mut self, color: Hsla) -> Self {
+        self.edge = Some(color);
         self
     }
 }

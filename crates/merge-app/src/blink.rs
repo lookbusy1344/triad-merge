@@ -87,6 +87,12 @@ pub(crate) fn region_frame(bytes: Range<usize>, colour: Hsla) -> RangeDecoration
         .with_border_width(BORDER)
 }
 
+/// The result's mark on the current region: the frame, and a strip at the editor's left
+/// edge, as the top panes mark the region's rows.
+pub(crate) fn result_region_mark(bytes: Range<usize>, colour: Hsla) -> RangeDecoration {
+    region_frame(bytes, colour).with_edge(colour)
+}
+
 /// The fill a search step blinks over the match it reached in an editor, as an input pane
 /// fills its current match in that colour. The editor paints it under its translucent
 /// search fill, so it shows through.
@@ -147,5 +153,18 @@ mod tests {
         let frame = region_frame(2..5, lime);
         assert_eq!(frame.style(), RangeDecorationStyle::FullLine);
         assert_eq!(frame.border_width(), px(1.));
+    }
+
+    #[test]
+    fn the_results_current_region_takes_the_top_panes_edge_strip_beside_its_frame() {
+        // Spec §5: the result marks the current region as the top panes do, with a strip at
+        // its left edge, and keeps the frame around the region's lines.
+        let lime = hsla(0.25, 0.85, 0.4, 1.);
+        let mark = result_region_mark(2..5, lime);
+        assert_eq!(mark.range(), &(2..5));
+        assert_eq!(mark.edge(), Some(lime));
+        assert_eq!(mark.style(), RangeDecorationStyle::FullLine);
+        assert_eq!(mark.border(), Some(lime));
+        assert_eq!(mark.border_width(), px(1.));
     }
 }

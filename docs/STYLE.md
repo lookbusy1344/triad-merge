@@ -83,7 +83,7 @@ The result's search panel is gpui-component's, laid out as Zed's buffer search b
 
 ## Current region and ruler
 
-The current region's frame in an editor is 1 px (`blink::BORDER`), so it reads as an outline beside the blocks' own borders. The overview ruler paints a change's mark at 60 % of its tone (`ruler::SOFT_MARK`) and the conflict tone at full strength, as Zed's scrollbar markers stay faint beside the thumb.
+The current region's frame in an editor is 1 px (`blink::BORDER`), so it reads as an outline beside the blocks' own borders. The result also takes the top panes' 3 px bar at its left edge (`PICK_INSET`; the editor's `EDGE_STRIP_WIDTH`), then a 6 px gap before the line numbers, so the current region reads the same in all three panes. The overview ruler paints a change's mark at 60 % of its tone (`ruler::SOFT_MARK`) and the conflict tone at full strength, as Zed's scrollbar markers stay faint beside the thumb.
 
 ## Title bar
 

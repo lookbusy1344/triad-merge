@@ -1,4 +1,4 @@
-// Modified for Triad: adds the `gutter_marks` switch and the gutter mark click, spacer rows, the spacer click, hidden
+// Modified for Triad: adds the `gutter_marks` and `edge_strips` switches and the gutter mark click, spacer rows, the spacer click, hidden
 // lines, line labels, line numbers by a function, the char marker, the edit observer and a read of the whitespace setting, with a test that rounding does not stretch the
 // scroll edge. See PATCHES.md.
 //! A text input field that allows the user to enter text.
@@ -460,6 +460,8 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) soft_wrap: bool,
     /// Reserve a gutter column for range decoration marks.
     pub(super) gutter_marks: bool,
+    /// Triad: reserve the gutter's left edge for range decorations' edge strips.
+    pub(super) edge_strips: bool,
     /// Triad: the gutter's line label column, if shown.
     pub(super) line_labels: Option<crate::input::LineLabels>,
     /// Triad: the line numbers' text, in place of each line's index from 1.
@@ -989,6 +991,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             replaceable: true,
             soft_wrap: true,
             gutter_marks: false,
+            edge_strips: false,
             line_labels: None,
             line_numbers: None,
             spacer_notes: Vec::new(),
@@ -12883,6 +12886,13 @@ impl InputBaseState<crate::input::EditorMode> {
     /// See [`GutterMark`](crate::input::GutterMark).
     pub fn gutter_marks(mut self, gutter_marks: bool) -> Self {
         self.gutter_marks = gutter_marks;
+        self
+    }
+
+    /// Triad: reserve the gutter's left edge for the edge strips of range decorations,
+    /// default is false. See [`RangeDecoration::with_edge`](crate::input::RangeDecoration::with_edge).
+    pub fn edge_strips(mut self, edge_strips: bool) -> Self {
+        self.edge_strips = edge_strips;
         self
     }
 

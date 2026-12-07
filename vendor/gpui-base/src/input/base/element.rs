@@ -1,4 +1,4 @@
-// Modified for Triad: full-line fills and gutter marks for range decorations,
+// Modified for Triad: full-line fills, gutter marks and edge strips for range decorations,
 // spacer rows and their notes, line labels, tests of hidden lines, the spacer
 // click and the gutter mark click, tests of the editor's tab stops, and
 // characters drawn as badges and shades, and whitespace symbols drawn from the
@@ -75,6 +75,10 @@ const SPACER_NOTE_BORDER_WIDTH: Pixels = px(1.);
 const GUTTER_MARK_LABEL_WIDTH: Pixels = px(12.);
 const GUTTER_MARK_STRIP_WIDTH: Pixels = px(3.);
 pub(super) const GUTTER_MARK_WIDTH: Pixels = px(15.);
+/// Triad: an edge strip at the gutter's left, then a gap as wide as the line numbers'
+/// right margin before them.
+const EDGE_STRIP_WIDTH: Pixels = px(3.);
+const EDGE_STRIP_RESERVE: Pixels = px(9.);
 const MIN_LINE_NUMBER_DIGITS: usize = 3;
 const MAX_LINE_NUMBER_DIGITS: usize = 7;
 const MAX_DISPLAYED_LINE_NUMBER: usize = 9_999_999;
@@ -950,6 +954,7 @@ impl<M: InputModeKind> TextElement<M> {
             input_bounds.left()
                 + gutter_mark_column_left(last_layout.line_number_width, state.mode.is_folding())
         });
+        let edge_left = edge_strips_shown(state).then(|| input_bounds.left());
         let text_style = window.text_style();
         let text_size = text_style.font_size.to_pixels(window.rem_size());
         let mut layout = LineDecorationLayout {
@@ -1004,7 +1009,8 @@ impl<M: InputModeKind> TextElement<M> {
         {
             let full_line = decoration.style() == RangeDecorationStyle::FullLine;
             let mark = decoration.gutter_mark().zip(mark_column_left);
-            if !full_line && mark.is_none() {
+            let edge = decoration.edge().zip(edge_left);
+            if !full_line && mark.is_none() && edge.is_none() {
                 continue;
             }
             // The touched rows are adjacent on screen, folds included.
@@ -1015,6 +1021,12 @@ impl<M: InputModeKind> TextElement<M> {
             };
             let top = bounds.top() + first.top_left.y;
             let height = last.bottom_left.y - first.top_left.y;
+            if let Some((color, left)) = edge {
+                layout.edges.push((
+                    Bounds::new(point(left, top), size(EDGE_STRIP_WIDTH, height)),
+                    color,
+                ));
+            }
             if full_line {
                 let color = decoration
                     .color()
@@ -1579,6 +1591,10 @@ impl<M: InputModeKind> TextElement<M> {
 
         if state.gutter_marks && state.is_code_editor() {
             line_number_width += GUTTER_MARK_WIDTH;
+        }
+
+        if edge_strips_shown(state) {
+            line_number_width += EDGE_STRIP_RESERVE;
         }
 
         if let Some(labels) = state.line_labels.as_ref()
@@ -2888,6 +2904,11 @@ fn gutter_cursors(
 
 /// The left edge of the gutter mark column, relative to the gutter. The column
 /// sits between the line numbers and the fold icons.
+/// Triad: whether the gutter reserves its left edge for edge strips.
+fn edge_strips_shown<M: InputModeKind>(state: &InputBaseState<M>) -> bool {
+    state.edge_strips && state.is_code_editor() && state.mode.line_number()
+}
+
 pub(super) fn gutter_mark_column_left(line_number_width: Pixels, folding: bool) -> Pixels {
     let fold_width = if folding {
         FOLD_ICON_HITBOX_WIDTH
@@ -2930,6 +2951,8 @@ struct LineDecorationLayout {
     /// Triad: the notes on visible spacer rows.
     spacer_notes: Vec<SpacerNoteLayout>,
     gutter_marks: Vec<GutterMarkLayout>,
+    /// Triad: the edge strips at the gutter's left.
+    edges: Vec<(Bounds<Pixels>, Hsla)>,
     /// Triad: the line labels with visible lines.
     line_labels: Vec<LineLabelLayout>,
 }
@@ -3797,6 +3820,12 @@ impl<M: InputModeKind> Element for TextElement<M> {
                 state.editor_paddings,
             )
         };
+        // Triad: the line numbers start after the edge strips' reserve.
+        let number_inset = if edge_strips_shown(self.state.read(cx)) {
+            EDGE_STRIP_RESERVE
+        } else {
+            px(0.)
+        };
         let focused = focus_handle.is_focused(window);
         let bounds = prepaint.bounds;
         let text_align = prepaint.last_layout.text_align;
@@ -4085,7 +4114,7 @@ impl<M: InputModeKind> Element for TextElement<M> {
                 .enumerate()
             {
                 offset_y += prepaint.last_layout.spacer_above(vi);
-                let p = point(input_bounds.origin.x, origin.y + offset_y);
+                let p = point(input_bounds.origin.x + number_inset, origin.y + offset_y);
                 let is_active = prepaint.current_row == Some(buffer_line);
 
                 let height = line_height * lines.len() as f32;
@@ -4119,7 +4148,10 @@ impl<M: InputModeKind> Element for TextElement<M> {
             window.set_cursor_style(*style, hitbox);
         }
 
-        // Gutter marks sit above the gutter background.
+        // Gutter marks and edge strips sit above the gutter background.
+        for (strip, color) in &prepaint.line_decorations.edges {
+            window.paint_quad(fill(*strip, *color));
+        }
         for mark in &prepaint.line_decorations.gutter_marks {
             window.paint_quad(fill(mark.strip, mark.color));
             _ = mark.label.paint(
@@ -6688,6 +6720,129 @@ mod tests {
                 .layout_line_decorations(layout, &bounds, &bounds, window, cx);
             assert!(lines.gutter_marks.is_empty());
             assert!(lines.fills.is_empty());
+        });
+    }
+
+    // Triad: edge strips.
+
+    fn edge_strip_editor(
+        cx: &mut TestAppContext,
+        text: &str,
+        edge_strips: bool,
+    ) -> (Entity<EditorState>, gpui::WindowHandle<DecorationHarness>) {
+        cx.update(crate::init);
+        let mut editor = None;
+        let window = cx.open_window(size(px(240.), px(140.)), |window, cx| {
+            let state = cx.new(|cx| {
+                EditorState::new(window, cx)
+                    .soft_wrap(false)
+                    .gutter_marks(true)
+                    .edge_strips(edge_strips)
+                    .default_value(text)
+            });
+            editor = Some(state.clone());
+            DecorationHarness(state)
+        });
+        (editor.unwrap(), window)
+    }
+
+    #[gpui::test]
+    fn edge_strips_widen_the_gutter_only_when_enabled(cx: &mut TestAppContext) {
+        let width = |cx: &mut TestAppContext, edge_strips: bool| {
+            let (editor, window) = edge_strip_editor(cx, "one\ntwo", edge_strips);
+            let mut cx = VisualTestContext::from_window(window.into(), cx);
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                editor
+                    .read(cx)
+                    .last_layout
+                    .as_ref()
+                    .unwrap()
+                    .line_number_width
+            })
+        };
+        let without = width(cx, false);
+        let with = width(cx, true);
+        // A 3 px strip, then a 6 px gap before the line numbers.
+        assert_eq!(with, without + px(9.));
+    }
+
+    #[gpui::test]
+    fn edge_strips_run_down_their_rows_at_the_gutters_left(cx: &mut TestAppContext) {
+        // Lines: "a" 0..2, "" 2..3, "longer line" 3..15, "last" 15..19.
+        let text = "a\n\nlonger line\nlast".to_string() + &"y".repeat(400);
+        let orange = gpui::rgb(0xff8800).into();
+        let blue = gpui::blue();
+        let (editor, window) = edge_strip_editor(cx, &text, true);
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.update(|window, cx| {
+            editor.update(cx, |state, cx| {
+                state.create_range_decorations_collection(
+                    vec![
+                        // Starts mid-line on "longer line", ends inside "last".
+                        RangeDecoration::new(5..16)
+                            .with_style(RangeDecorationStyle::FullLine)
+                            .with_edge(orange),
+                        // A frame takes a strip too.
+                        RangeDecoration::new(0..2).with_edge(blue),
+                        // No strip without one asked for.
+                        RangeDecoration::new(2..3).with_style(RangeDecorationStyle::FullLine),
+                    ],
+                    cx,
+                );
+            });
+            window.draw(cx).clear(cx);
+            let state = editor.read(cx);
+            let layout = state.last_layout.as_ref().unwrap();
+            let input_bounds = state.input_bounds;
+            // The text scrolled 50 px right: the strips stay at the gutter's left.
+            let mut scrolled = input_bounds;
+            scrolled.origin.x -= px(50.);
+            let lines = TextElement::new(editor.clone()).layout_line_decorations(
+                layout,
+                &scrolled,
+                &input_bounds,
+                window,
+                cx,
+            );
+            let strip = |first_row: usize, rows: usize| {
+                Bounds::new(
+                    point(
+                        input_bounds.left(),
+                        input_bounds.top()
+                            + layout.visible_top
+                            + layout.line_height * first_row as f32,
+                    ),
+                    size(px(3.), layout.line_height * rows as f32),
+                )
+            };
+            assert_same_fills(&lines.edges, &[(strip(2, 2), orange), (strip(0, 1), blue)]);
+        });
+    }
+
+    #[gpui::test]
+    fn edge_strips_are_hidden_without_their_column(cx: &mut TestAppContext) {
+        let text = "one\ntwo";
+        let (editor, window) = edge_strip_editor(cx, text, false);
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.update(|window, cx| {
+            editor.update(cx, |state, cx| {
+                state.create_range_decorations_collection(
+                    vec![
+                        RangeDecoration::new(0..text.len())
+                            .with_style(RangeDecorationStyle::FullLine)
+                            .with_edge(gpui::red()),
+                    ],
+                    cx,
+                );
+            });
+            window.draw(cx).clear(cx);
+            let state = editor.read(cx);
+            let layout = state.last_layout.as_ref().unwrap();
+            let bounds = state.input_bounds;
+            let lines = TextElement::new(editor.clone())
+                .layout_line_decorations(layout, &bounds, &bounds, window, cx);
+            assert!(lines.edges.is_empty());
         });
     }
 
