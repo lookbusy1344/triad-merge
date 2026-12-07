@@ -55,13 +55,11 @@ fn prune_entry(path: &Path, now: SystemTime) -> io::Result<()> {
         return Ok(());
     }
     let metadata = std::fs::symlink_metadata(path)?;
-    // A file written in the future has no age, and `duration_since` fails.
-    let expired = now.duration_since(metadata.modified()?).is_ok_and(|age| age > JOURNAL_MAX_AGE);
-    if !expired {
+    if !expired(&metadata, now)? {
         return Ok(());
     }
     if journal {
-        return remove_free_journal(path);
+        return remove_free_journal(path, now);
     }
     if !metadata.is_file() {
         return Ok(());
@@ -69,20 +67,27 @@ fn prune_entry(path: &Path, now: SystemTime) -> io::Result<()> {
     remove_free_lock(path, File::options().write(true).open(path)?)
 }
 
-/// Delete the journal at `path` when no session holds the lock beside it. Holding that lock
-/// through the delete keeps a session from claiming the journal meanwhile; only a session
-/// holding it writes the journal, so its age stands.
-fn remove_free_journal(path: &Path) -> io::Result<()> {
-    let _lock = match File::options().write(true).open(path.with_extension(LOCK_EXTENSION)) {
-        Ok(file) => match file.try_lock() {
-            Ok(()) => Some(file),
-            Err(TryLockError::WouldBlock) => return Ok(()),
-            Err(TryLockError::Error(error)) => return Err(error),
-        },
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error),
+/// Whether a file with `metadata` was last written more than [`JOURNAL_MAX_AGE`] before `now`.
+fn expired(metadata: &std::fs::Metadata, now: SystemTime) -> io::Result<bool> {
+    // A file written in the future has no age, and `duration_since` fails.
+    Ok(now.duration_since(metadata.modified()?).is_ok_and(|age| age > JOURNAL_MAX_AGE))
+}
+
+/// Delete the journal at `path` when no session holds it and it is still past
+/// [`JOURNAL_MAX_AGE`] at `now`. Prune claims the journal as a session does and checks its age
+/// again under the claim, since its owner may have written it and ended since the first check.
+/// The claim lasts through the delete, so no session claims the journal meanwhile.
+fn remove_free_journal(path: &Path, now: SystemTime) -> io::Result<()> {
+    let lock_path = path.with_extension(LOCK_EXTENSION);
+    let Some(file) = lock(&lock_path)? else {
+        return Ok(());
     };
-    std::fs::remove_file(path)
+    let _claim = JournalLock { path: lock_path, _file: file };
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if expired(&metadata, now)? => std::fs::remove_file(path),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }
 
 /// Delete the lock file at `path`, opened as `file`, when no session holds it: a live session
@@ -1561,6 +1566,31 @@ mod tests {
         assert!(!stale.exists());
         assert!(held_lock.exists());
         assert_eq!(held.off(), None);
+    }
+
+    #[test]
+    fn prune_keeps_a_journal_written_between_its_age_check_and_its_lock() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let journal = dir.path().join(format!("j.{JOURNAL_EXTENSION}"));
+        // Prune found the journal old; its owner then wrote it and ended, freeing the lock.
+        file_written_at(&journal, now());
+        remove_free_journal(&journal, now()).expect("no error");
+        assert!(journal.exists());
+    }
+
+    #[test]
+    fn prune_deletes_an_old_journal_without_a_lock_and_leaves_it_free_to_claim() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let recovery = ready(dir.path(), 0);
+        let journal = recovery.path().expect("hashed").to_owned();
+        drop(recovery);
+        let lock = journal.with_extension(LOCK_EXTENSION);
+        assert!(!lock.exists(), "an ended session leaves no lock file");
+        file_written_at(&journal, now() - 31 * DAY);
+        prune(dir.path(), now());
+        assert!(!journal.exists());
+        assert!(!lock.exists(), "prune leaves no lock file behind");
+        assert_eq!(ready(dir.path(), 0).off(), None, "the next session claims the journal");
     }
 
     #[test]
