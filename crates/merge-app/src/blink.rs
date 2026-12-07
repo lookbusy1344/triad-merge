@@ -67,12 +67,6 @@ impl<T: Copy + 'static> Flash<T> {
         self.blink.running()
     }
 
-    /// Whether the target shows now, for a target that shows `at_rest`.
-    #[must_use]
-    pub(crate) fn shows(&self, at_rest: AtRest) -> bool {
-        self.blink.shows(at_rest)
-    }
-
     /// The target of the running blink while it shows, for a target hidden at rest.
     #[must_use]
     pub(crate) fn lit(&self) -> Option<T> {
@@ -87,12 +81,6 @@ pub(crate) fn region_frame(bytes: Range<usize>, colour: Hsla) -> RangeDecoration
         .with_color(transparent_black())
         .with_border(colour)
         .with_border_width(BORDER)
-}
-
-/// The result's mark on the current region: the frame, and a strip at the editor's left
-/// edge, as the top panes mark the region's rows.
-pub(crate) fn result_region_mark(bytes: Range<usize>, colour: Hsla) -> RangeDecoration {
-    region_frame(bytes, colour).with_edge(colour)
 }
 
 /// A bar at an editor's left edge beside `bytes`' lines, with no fill or frame.
@@ -201,18 +189,5 @@ mod tests {
         assert_eq!(bar.edge(), Some(lime));
         assert_eq!(bar.color(), Some(transparent_black()));
         assert_eq!(bar.border(), None);
-    }
-
-    #[test]
-    fn the_results_current_region_takes_the_top_panes_edge_strip_beside_its_frame() {
-        // Spec §5: the result marks the current region as the top panes do, with a strip at
-        // its left edge, and keeps the frame around the region's lines.
-        let lime = hsla(0.25, 0.85, 0.4, 1.);
-        let mark = result_region_mark(2..5, lime);
-        assert_eq!(mark.range(), &(2..5));
-        assert_eq!(mark.edge(), Some(lime));
-        assert_eq!(mark.style(), RangeDecorationStyle::FullLine);
-        assert_eq!(mark.border(), Some(lime));
-        assert_eq!(mark.border_width(), px(1.));
     }
 }

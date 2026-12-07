@@ -1,7 +1,6 @@
 //! The blink after a jump to a region (spec §5). For [`STEPS`] steps the target is hidden and
 //! shown in turn, starting opposite to how it shows at rest; then it shows as at rest again.
-//! The merge window's frame shows at rest, so its blink starts hidden; the diff window's
-//! frame does not, so its blink starts shown. The window runs the timers.
+//! A jump's frame is hidden at rest, so its blink starts shown. The window runs the timers.
 
 /// The steps of a blink.
 pub const STEPS: u32 = 5;

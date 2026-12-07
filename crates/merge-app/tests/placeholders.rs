@@ -172,12 +172,16 @@ fn the_current_regions_placeholder_takes_the_edge_bar(cx: &mut TestAppContext) {
     act(cx, window, |window, cx| {
         window.dispatch_action(Box::new(TakeLeft), cx);
     });
-    // Left's deletion leaves the region no lines: the placeholder stands in for them and
-    // takes the frame too.
+    // Left's deletion leaves the region no lines: the placeholder takes the bar, and no
+    // frame at rest.
     assert_eq!(texts(cx, &view).0, "a\nz\n");
-    assert_eq!(current_marks(cx, &view), [(Some(green), Some(green))]);
+    assert_eq!(current_marks(cx, &view), [(Some(green), None)]);
     // The caret in unchanged a: a picked placeholder with no bar and no frame.
     set_caret(cx, &view, 0);
     cx.run_until_parked();
     assert_eq!(current_marks(cx, &view), [(None, None)]);
+    // Next Difference jumps back: the placeholder stands in for the region's lines and takes
+    // the frame while the blink shows it.
+    act(cx, window, |window, cx| window.press("secondary-down", cx));
+    assert_eq!(current_marks(cx, &view), [(Some(green), Some(green))]);
 }

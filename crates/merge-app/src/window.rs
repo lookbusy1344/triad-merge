@@ -49,7 +49,6 @@ use merge_session::recovery::Recovery;
 use merge_session::repository::Handoff;
 use merge_session::resolve::Destination;
 use merge_syntax::language::Language;
-use merge_view::blink::AtRest;
 use merge_view::chunks::Limits;
 use merge_view::diff::MOVE_TONE;
 use merge_view::heights::Heights;
@@ -71,7 +70,7 @@ use merge_view::{scroll, status};
 use vcs::{IdKind, RepoKind, VcsError};
 
 use crate::alert;
-use crate::blink::{self, Flash, SearchSteps};
+use crate::blink::{self, EdgeBar, Flash, SearchSteps};
 use crate::choice::{self, Choice, MenuChoice};
 use crate::editor_sync::{self, Caret};
 use crate::input_find::{self};
@@ -280,6 +279,12 @@ pub fn fold_row_id(row: RowIx) -> ElementId {
 #[must_use]
 pub fn cell_text_id(pane: usize, row: RowIx) -> ElementId {
     ElementId::Name(format!("cell-text-{pane}-{row}").into())
+}
+
+/// The current region's frame over `pane`'s cell on `row`, display row `sub` of it.
+#[must_use]
+pub fn cell_frame_id(pane: usize, row: RowIx, sub: usize) -> ElementId {
+    ElementId::Name(format!("cell-frame-{pane}-{row}-{sub}").into())
 }
 
 /// Display row `sub` of `pane`'s cell on `row` while it wraps, after its first.
@@ -567,8 +572,10 @@ pub struct MergeWindow {
     /// The bands `regions` was last given, and in which tones; the editor moves them with
     /// each edit.
     shown_bands: (Vec<Band>, Tones),
-    /// The frame around the highlighted region in the result.
-    highlight: RangeDecorationCollection,
+    /// The bar at the result's left edge beside the highlighted region.
+    edge: EdgeBar,
+    /// The frame a jump blinks around the highlighted region in the result.
+    frame: RangeDecorationCollection,
     /// The current region and its bytes in the result, unless it is unchanged.
     highlighted: Option<(RegionIx, Range<usize>)>,
     /// The highlight's blink after a jump.
@@ -808,12 +815,11 @@ impl MergeWindow {
         let (result, result_highlighter) =
             result_editor(&doc, settings, wrap, colouring, &recorded, window, cx);
         // `show_folds` sets the spacers once the window stands.
-        let (regions, highlight, found_flash) = result.update(cx, |state, cx| {
-            (
-                state.create_range_decorations_collection(decorations, cx),
-                state.create_range_decorations_collection(Vec::new(), cx),
-                state.create_range_decorations_collection(Vec::new(), cx),
-            )
+        let (regions, [edge, frame, found_flash]) = result.update(cx, |state, cx| {
+            let regions = state.create_range_decorations_collection(decorations, cx);
+            let empty =
+                std::array::from_fn(|_| state.create_range_decorations_collection(vec![], cx));
+            (regions, empty)
         });
         let go_to_line = go_to_line::Field::new(window, cx);
         let input_focus = cx.focus_handle();
@@ -862,7 +868,8 @@ impl MergeWindow {
             result,
             regions,
             shown_bands: (bands, *tones),
-            highlight,
+            edge: EdgeBar::new(edge),
+            frame,
             highlighted: None,
             flash: Flash::default(),
             found_flash,
@@ -1147,10 +1154,29 @@ impl MergeWindow {
         self.flash.running()
     }
 
-    /// Whether the highlight shows now: there is one, and the blink has not hidden it.
+    /// Whether the current region's bars show now: there is a highlighted region, and no
+    /// blink hides them.
     #[must_use]
-    pub fn highlight_shown(&self) -> bool {
-        self.highlighted.is_some() && self.flash.shows(AtRest::Shown)
+    pub fn bar_shown(&self) -> bool {
+        self.highlighted.is_some() && (!self.flash.running() || self.frame_shown())
+    }
+
+    /// Whether the current region's frame shows now: on a jump's blink's shown steps.
+    #[must_use]
+    pub fn frame_shown(&self) -> bool {
+        self.highlighted.is_some() && self.flash.lit().is_some()
+    }
+
+    /// The byte ranges beside which the result draws the current region's bar.
+    #[must_use]
+    pub fn result_edge_bars(&self, cx: &App) -> Vec<Range<usize>> {
+        self.edge.ranges(cx)
+    }
+
+    /// The byte ranges the result frames now.
+    #[must_use]
+    pub fn result_frames(&self, cx: &App) -> Vec<Range<usize>> {
+        self.frame.get_ranges(cx)
     }
 
     /// The highlighted region and its bytes in the result: the current region, unless it
@@ -1198,38 +1224,43 @@ impl MergeWindow {
         }
     }
 
-    /// Frame the highlighted region in the result and mark its left edge, unless the blink
-    /// hides it.
+    /// Mark the highlighted region's left edge in the result unless the blink hides it, and
+    /// frame it on the blink's shown steps.
     fn paint_highlight(&mut self, cx: &mut Context<Self>) {
-        let mark =
-            self.highlighted.as_ref().filter(|_| self.highlight_shown()).map(|(_, bytes)| {
-                blink::result_region_mark(bytes.clone(), self.tones(cx).current())
-            });
-        self.highlight.set(mark.into_iter().collect(), cx);
+        let colour = self.tones(cx).current();
+        let bytes = |shown: bool| {
+            self.highlighted.as_ref().filter(|_| shown).map(|(_, bytes)| bytes.clone())
+        };
+        let (bar, frame) = (bytes(self.bar_shown()), bytes(self.frame_shown()));
+        self.edge.show(bar, colour, cx);
+        let frame = frame.map(|bytes| blink::region_frame(bytes, colour));
+        self.frame.set(frame.into_iter().collect(), cx);
         let notes = self.marked_result_notes(cx);
         self.result.update(cx, |state, cx| state.set_spacer_notes(notes, cx));
         cx.notify();
     }
 
-    /// The result's spacer notes with the current region's placeholders marked while the
-    /// highlight shows: the edge bar beside each, and the frame round it when the region has
-    /// no lines, since the placeholder then stands in for them.
+    /// The result's spacer notes with the current region's placeholders marked: the edge bar
+    /// beside each while the bars show, and the frame round it while the frame shows when the
+    /// region has no lines, since the placeholder then stands in for them.
     fn marked_result_notes(&self, cx: &App) -> Vec<SpacerNote> {
-        let current = self.highlighted.as_ref().filter(|_| self.highlight_shown());
+        let current = self.highlighted.as_ref().filter(|_| self.bar_shown());
+        let framed = self.frame_shown();
         let colour = self.tones(cx).current();
         self.result_notes
             .iter()
             .map(|(region, note)| match current {
                 Some((at, bytes)) if at == region => {
                     let note = note.clone().with_edge(colour);
-                    if bytes.is_empty() { note.with_border(colour) } else { note }
+                    if framed && bytes.is_empty() { note.with_border(colour) } else { note }
                 }
                 _ => note.clone(),
             })
             .collect()
     }
 
-    /// Blink the highlight: hidden and shown in turn, starting hidden and ending shown.
+    /// Blink the frame and bars: shown and hidden in turn, starting shown, then the bars
+    /// alone.
     fn start_flash(&mut self, cx: &mut Context<Self>) {
         Flash::start(self, (), |this| &mut this.flash, Self::paint_highlight, cx);
     }
@@ -2159,6 +2190,18 @@ impl MergeWindow {
         }
     }
 
+    /// Which edges of the current region's frame display row `display` of `region` draws:
+    /// the sides on every row, the top on the region's first, the bottom on its last.
+    fn frame_edges(&self, display: DisplayRow, region: RegionIx) -> FrameEdges {
+        let doc = self.session.document();
+        let next = self.scroll.heights().at(display.ix + 1);
+        FrameEdges {
+            top: display.sub == 0 && self.rows.first_row(region) == display.row,
+            bottom: next
+                .is_none_or(|(row, _)| self.rows.row(doc, RowIx::new(row)).region != region),
+        }
+    }
+
     /// Display row `display`: an aligned row, or one of the rows it wraps to. The first row on
     /// screen, `probed`, measures each pane's text width.
     #[expect(
@@ -2177,7 +2220,9 @@ impl MergeWindow {
         let head = sub == 0;
         let row = self.rows.row(self.session.document(), index);
         let region = row.region;
-        let current = self.is_highlighted(region) && self.highlight_shown();
+        let current = self.is_highlighted(region) && self.bar_shown();
+        let frame = (self.is_highlighted(region) && self.frame_shown())
+            .then(|| self.frame_edges(display, region));
         let first = self.rows.first_row(region) == index;
         let pickable =
             head && first && self.session.document().region(region).kind != Kind::Unchanged;
@@ -2335,6 +2380,8 @@ impl MergeWindow {
                         deleted_colour.zip(note).map(|(colour, note)| deletion_note(colour, note)),
                         left,
                         probed.then(|| self.scroll.sideways().probe(pane)),
+                        frame
+                            .map(|edges| cell_frame(cell_frame_id(pane, index, sub), edges, strip)),
                     ))
                     .children(pill)
             })
@@ -2689,6 +2736,28 @@ fn pick_slot(target: Option<impl IntoElement>, strip: Option<gpui_kit::Hsla>) ->
         .children(target)
 }
 
+/// The edges of the current region's frame one display row draws.
+#[derive(Clone, Copy)]
+struct FrameEdges {
+    top: bool,
+    bottom: bool,
+}
+
+/// The part of the current region's frame over one cell's text, as the result's frame goes
+/// round its lines' text: [`blink::BORDER`] wide in `colour`.
+fn cell_frame(id: ElementId, edges: FrameEdges, colour: Hsla) -> impl IntoElement {
+    div()
+        .id(id)
+        .test_support()
+        .absolute()
+        .inset_0()
+        .border_color(colour)
+        .border_l(blink::BORDER)
+        .border_r(blink::BORDER)
+        .when(edges.top, |d| d.border_t(blink::BORDER))
+        .when(edges.bottom, |d| d.border_b(blink::BORDER))
+}
+
 /// Give the result editor the scrollbars `setting` asks for, fed by the ruler: their mode
 /// and the feed the ruler's marks go through.
 fn install_scrollbars(
@@ -2814,6 +2883,7 @@ fn cell_text(
     note: Option<impl IntoElement>,
     left: Pixels,
     probe: Option<impl IntoElement>,
+    frame: Option<impl IntoElement>,
 ) -> impl IntoElement {
     div()
         .id(id)
@@ -2829,6 +2899,7 @@ fn cell_text(
         })
         .children(note)
         .children(probe)
+        .children(frame)
 }
 
 /// The part `segment` of a cell's `text`, with the parts of `highlights` that fall in it, in

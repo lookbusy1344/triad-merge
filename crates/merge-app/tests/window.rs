@@ -8,12 +8,13 @@ use gpui_kit::Action as _;
 use gpui_kit::base::input::AddCursorBelow;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, Pixels, Size, TestAppContext, px, size};
-use merge_app::window::{RESULT_ID, cell_id, cell_text_id, line_pick_id};
+use merge_app::window::{RESULT_ID, cell_frame_id, cell_id, cell_text_id, line_pick_id};
 use merge_app::{MergeWindow, WindowSettings};
 use merge_config::settings::DEFAULT_FONT_SIZE;
 use merge_core::document::Labels;
 use merge_view::rows::RowIx;
 use merge_view::status::FileNames;
+use std::ops::Range;
 use std::path::Path;
 use std::time::Duration;
 use vcs::RepoKind;
@@ -411,57 +412,111 @@ fn the_region_holding_the_caret_is_highlighted_unless_unchanged(cx: &mut TestApp
     assert_eq!(highlighted(cx), None, "unchanged `c`");
 }
 
-/// After a jump the highlight blinks for 500 ms (spec §6): hidden and shown in turn, each
-/// for `BLINK`, starting hidden and ending shown.
+/// After a jump the current region's frame and bars blink for 500 ms (spec §5): shown and
+/// hidden in turn, each for `BLINK`, starting shown and ending hidden. The bars stay after.
 const BLINK: Duration = Duration::from_millis(100);
 
+/// The result's edge bar and frame: `(flashing, bar, frame)`. The result holds one of each
+/// at most.
+type ResultMarks = (bool, Option<Range<usize>>, Option<Range<usize>>);
+
+fn result_marks(cx: &mut TestAppContext, view: &Entity<MergeWindow>) -> ResultMarks {
+    let one = |ranges: Vec<Range<usize>>| {
+        assert!(ranges.len() <= 1, "more than one mark: {ranges:?}");
+        ranges.into_iter().next()
+    };
+    cx.read(|cx| {
+        let view = view.read(cx);
+        (view.flashing(), one(view.result_edge_bars(cx)), one(view.result_frames(cx)))
+    })
+}
+
+fn wait_blink(cx: &mut TestAppContext) {
+    cx.executor().advance_clock(BLINK);
+    cx.run_until_parked();
+}
+
 #[gpui_kit::test]
-fn a_jump_blinks_the_highlight_for_half_a_second(cx: &mut TestAppContext) {
+fn a_jump_blinks_the_frame_and_bar_then_leaves_the_bar(cx: &mut TestAppContext) {
     // Regions: 0 a, 1 conflict, 2 c, 3 conflict, 4 e.
+    // Result bytes: a\n 0..2, L\nR\n 2..6, c\n 6..8, M\nN\n 8..12, e\n 12..14.
     let (window, view) = open(cx, doc("a\nb\nc\nd\ne\n", "a\nL\nc\nM\ne\n", "a\nR\nc\nN\ne\n"));
-    // The window opens on the first conflict; start in unchanged `a`.
+    // The window opens on the first conflict: the bar at rest, no frame.
+    assert_eq!(result_marks(cx, &view), (false, Some(2..6), None));
     set_caret(cx, &view, 0);
-    // (flashing, frame shown)
-    let state = |cx: &mut TestAppContext| {
-        cx.read(|cx| {
-            let view = view.read(cx);
-            (view.flashing(), view.highlight_shown())
-        })
-    };
-    let wait = |cx: &mut TestAppContext| {
-        cx.executor().advance_clock(BLINK);
-        cx.run_until_parked();
-    };
+    assert_eq!(result_marks(cx, &view), (false, None, None), "unchanged `a`");
     let press = |cx: &mut TestAppContext, key: &str| {
         act(cx, window, |window, cx| window.press(key, cx));
     };
-    assert_eq!(state(cx), (false, false), "no region highlighted yet");
     press(cx, "secondary-alt-down");
-    let mut seen = vec![state(cx)];
+    let mut seen = vec![result_marks(cx, &view)];
     for _ in 0..5 {
-        wait(cx);
-        seen.push(state(cx));
+        wait_blink(cx);
+        seen.push(result_marks(cx, &view));
     }
+    let lit = (true, Some(2..6), Some(2..6));
+    let dark = (true, None, None);
     assert_eq!(
         seen,
-        [(true, false), (true, true), (true, false), (true, true), (true, false), (false, true),]
+        [lit.clone(), dark.clone(), lit.clone(), dark.clone(), lit, (false, Some(2..6), None)]
     );
     // A jump to conflict 2, then back to conflict 1 mid-blink, starts the half second
     // again: four blinks later the first would be over.
     press(cx, "secondary-alt-down");
-    wait(cx);
-    wait(cx);
+    wait_blink(cx);
+    wait_blink(cx);
     press(cx, "secondary-alt-up");
-    assert_eq!(state(cx), (true, false));
+    assert_eq!(result_marks(cx, &view), (true, Some(2..6), Some(2..6)));
     for _ in 0..4 {
-        wait(cx);
+        wait_blink(cx);
     }
-    assert_eq!(state(cx), (true, false), "the jump back restarted the blink");
-    wait(cx);
-    assert_eq!(state(cx), (false, true));
+    assert_eq!(result_marks(cx, &view), (true, Some(2..6), Some(2..6)), "restarted");
+    wait_blink(cx);
+    assert_eq!(result_marks(cx, &view), (false, Some(2..6), None));
     // No earlier conflict: the caret stays and nothing blinks.
     press(cx, "secondary-alt-up");
-    assert_eq!(state(cx), (false, true));
+    assert_eq!(result_marks(cx, &view), (false, Some(2..6), None));
+}
+
+/// The top panes' rows framed now, as `(pane, row)`, over `panes` panes and `rows` rows.
+fn framed_cells(
+    cx: &mut TestAppContext,
+    window: gpui_kit::AnyWindowHandle,
+    panes: usize,
+    rows: usize,
+) -> Vec<(usize, usize)> {
+    let mut framed = Vec::new();
+    act(cx, window, |window, cx| {
+        window.render_frame(cx);
+        framed = (0..panes)
+            .flat_map(|pane| (0..rows).map(move |row| (pane, row)))
+            .filter(|&(pane, row)| {
+                window.try_find(cell_frame_id(pane, RowIx::new(row), 0)).is_some()
+            })
+            .collect();
+    });
+    framed
+}
+
+#[gpui_kit::test]
+fn a_jump_frames_the_regions_rows_in_each_top_pane_while_it_blinks(cx: &mut TestAppContext) {
+    // Rows: 0 a, 1–2 the conflict, 3 c. The base pane hides: panes 0 left, 1 right.
+    const PANES: usize = 2;
+    const ROWS: usize = 4;
+    let (window, view) = open(cx, doc("a\nb\nb2\nc\n", "a\nL\nL2\nc\n", "a\nR\nR2\nc\n"));
+    assert_eq!(framed_cells(cx, window, PANES, ROWS), [], "no frame at rest");
+    set_caret(cx, &view, 0);
+    act(cx, window, |window, cx| window.press("secondary-alt-down", cx));
+    let framed = [(0, 1), (0, 2), (1, 1), (1, 2)];
+    assert_eq!(framed_cells(cx, window, PANES, ROWS), framed, "shown at the jump");
+    wait_blink(cx);
+    assert_eq!(framed_cells(cx, window, PANES, ROWS), [], "hidden on the next step");
+    wait_blink(cx);
+    assert_eq!(framed_cells(cx, window, PANES, ROWS), framed);
+    for _ in 0..3 {
+        wait_blink(cx);
+    }
+    assert_eq!(framed_cells(cx, window, PANES, ROWS), [], "gone after the blink");
 }
 
 const BAD_LINES: [&str; 2] = [
