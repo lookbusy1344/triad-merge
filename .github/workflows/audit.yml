@@ -23,7 +23,7 @@ jobs:
     name: security advisories
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Install toolchain from rust-toolchain.toml
         # GitHub's runners carry rustup; act's images do not, so it is installed there first.
         run: |
