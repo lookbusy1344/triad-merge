@@ -39,23 +39,23 @@ Resolve a conflict by picking sources, or type in the result. Each region's firs
 
 To keep only some of a side's lines, click their line numbers in the top panes. A picked line's number shows bold in its pane's colour. Shift-click picks the run from the line clicked last; a second click turns a line off. Lines go into the result in the order you click them, so left and right lines can interleave. A line clicked right after the one above it in the same side joins it. A region's pick target replaces the lines with that whole side. Merge → Pick Selected Lines (⇧⌘L) picks the lines a selection in a top pane touches. In the result pane, each block of an unresolved conflict carries an orange `!` in the gutter; click it to keep that block's side alone.
 
-| Action | Key |
-|---|---|
-| Next / previous conflict | ⌘] / ⌘[, or ⌥⌘↓ / ⌥⌘↑ |
-| Next / previous difference | ⌘↓ / ⌘↑ |
-| Go to the other end of a moved block | ⇧⌘M |
-| Toggle left / base / right in the current region | ⌘1 / ⌘2 / ⌘3 |
-| Take left then right / right then left | ⌘4 / ⌘5 |
-| Clear the pick | ⌘0 |
-| Pick the lines selected in a top pane | ⇧⌘L |
-| Undo / redo (picks and edits share one history) | ⌘Z / ⇧⌘Z |
-| Show the base pane / the line origins | ⌘B / ⌘I |
-| Collapse unchanged regions | ⌘U |
-| Syntax colours / soft wrap / visible whitespace / scroll sync, on or off | ⌘Y / ⌘R / ⌘E / ⌘K |
-| Find / go to line | ⌘F / ⌘L |
-| Save, leaving the merge open / save and exit / cancel | ⌘S / ⌘Q / ⌘W |
-| Save a copy elsewhere, leaving the merge open | ⇧⌘S |
-| Open the settings file | ⌘, |
+| Action | Mac | Linux / Windows |
+|---|---|---|
+| Next / previous conflict | ⌘] / ⌘[, or ⌥⌘↓ / ⌥⌘↑ | Ctrl+] / Ctrl+[, or Ctrl+Alt+↓ / Ctrl+Alt+↑ |
+| Next / previous difference | ⌘↓ / ⌘↑ | Ctrl+↓ / Ctrl+↑ |
+| Go to the other end of a moved block | ⇧⌘M | Ctrl+Shift+M |
+| Toggle left / base / right in the current region | ⌘1 / ⌘2 / ⌘3 | Ctrl+1 / Ctrl+2 / Ctrl+3 |
+| Take left then right / right then left | ⌘4 / ⌘5 | Ctrl+4 / Ctrl+5 |
+| Clear the pick | ⌘0 | Ctrl+0 |
+| Pick the lines selected in a top pane | ⇧⌘L | Ctrl+Shift+L |
+| Undo / redo (picks and edits share one history) | ⌘Z / ⇧⌘Z | Ctrl+Z / Ctrl+Shift+Z |
+| Show the base pane / the line origins | ⌘B / ⌘I | Ctrl+B / Ctrl+I |
+| Collapse unchanged regions | ⌘U | Ctrl+U |
+| Syntax colours / soft wrap / visible whitespace / scroll sync, on or off | ⌘Y / ⌘R / ⌘E / ⌘K | Ctrl+Y / Ctrl+R / Ctrl+E / Ctrl+K |
+| Find / go to line | ⌘F / ⌘L | Ctrl+F / Ctrl+L |
+| Save, leaving the merge open / save and exit / cancel | ⌘S / ⌘Q / ⌘W | Ctrl+S / Ctrl+Q / Ctrl+W |
+| Save a copy elsewhere, leaving the merge open | ⇧⌘S | Ctrl+Shift+S |
+| Open the settings file | ⌘, | Ctrl+, |
 
 ⌘S saves as you go, conflicts left as markers, and asks nothing. Under `triad-merge resolve` in a jj repository each save is a jj operation, `save PATH in triad`, so the operation log keeps your progress; in git a fully resolved save stages the file. If the repository cannot record a save, the status bar says so and the file stays written. ⌘Q saves and exits; ⌘W closes, asking first when anything changed since the last save.
 
