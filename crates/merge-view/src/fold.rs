@@ -10,6 +10,7 @@ use std::ops::Range;
 
 use merge_core::diff2::{DiffDocument, Kind2, Region2, Side};
 use merge_core::edit::TextPatch;
+use merge_core::index::RegionIx;
 
 /// The fewest lines a fold hides: one hidden line takes no less room than its fold row.
 pub const MIN_FOLDED_LINES: usize = 2;
@@ -261,6 +262,62 @@ pub fn fold_spacers(
         .collect();
     moved.extend(folds.iter().map(|fold| (fold.lines(side).end, 1)));
     (moved, rows)
+}
+
+/// What a run of spacer rows above a line shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FillerNote {
+    /// Nothing: it holds the rows of a region that is not current.
+    Blank,
+    /// The current region's filler rows, which take its edge bar.
+    Current,
+    /// A fold row naming how many lines the fold hides.
+    Fold { hidden: usize },
+}
+
+/// A run of spacer rows above `line`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FillerRun {
+    pub line: usize,
+    pub rows: usize,
+    pub note: FillerNote,
+}
+
+/// The spacer runs an editor needs notes for, in the order it stacks them above each line:
+/// the lines holding a fold row or the filler rows of `current`, each with every run above
+/// it. `fillers` are each region's spacer rows as `fold_spacers` placed them, `(region,
+/// line, rows)` in region order; a line's fold row sits under its fillers.
+#[must_use]
+pub fn filler_runs(
+    fillers: &[(RegionIx, usize, usize)],
+    fold_rows: &[FoldRow],
+    current: Option<RegionIx>,
+) -> Vec<FillerRun> {
+    let mut lines: Vec<usize> = fold_rows
+        .iter()
+        .map(|row| row.line)
+        .chain(fillers.iter().filter(|f| Some(f.0) == current).map(|f| f.1))
+        .collect();
+    lines.sort_unstable();
+    lines.dedup();
+    lines
+        .into_iter()
+        .flat_map(|line| {
+            let regions =
+                fillers.iter().filter(move |f| f.1 == line).map(move |&(region, _, rows)| {
+                    let note = if Some(region) == current {
+                        FillerNote::Current
+                    } else {
+                        FillerNote::Blank
+                    };
+                    FillerRun { line, rows, note }
+                });
+            let folds = fold_rows.iter().filter(move |row| row.line == line).map(move |row| {
+                FillerRun { line, rows: 1, note: FillerNote::Fold { hidden: row.hidden } }
+            });
+            regions.chain(folds)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -568,6 +625,47 @@ mod tests {
         let (moved, rows) = fold_spacers(crate::diff::spacers(&d, Side::Left), &folds, Side::Left);
         assert_eq!(moved, [(10, 1)]);
         assert_eq!(rows, [FoldRow { line: 10, before: 0, hidden: 8 }]);
+    }
+
+    fn run(line: usize, rows: usize, note: FillerNote) -> FillerRun {
+        FillerRun { line, rows, note }
+    }
+
+    #[test]
+    fn the_current_regions_fillers_come_with_the_runs_above_them_on_their_line() {
+        let r = RegionIx::new;
+        // Regions 1 and 3 both level above line 5; region 7 above line 9.
+        let fillers = [(r(1), 5, 2), (r(3), 5, 1), (r(7), 9, 4)];
+        assert_eq!(
+            filler_runs(&fillers, &[], Some(r(3))),
+            [run(5, 2, FillerNote::Blank), run(5, 1, FillerNote::Current)]
+        );
+        assert_eq!(filler_runs(&fillers, &[], Some(r(7))), [run(9, 4, FillerNote::Current)]);
+        assert_eq!(filler_runs(&fillers, &[], Some(r(2))), [], "no fillers, no notes");
+        assert_eq!(filler_runs(&fillers, &[], None), []);
+    }
+
+    #[test]
+    fn a_fold_row_sits_under_the_fillers_on_its_line() {
+        let r = RegionIx::new;
+        let fillers = [(r(1), 5, 2), (r(4), 12, 1)];
+        let folds = [FoldRow { line: 5, before: 2, hidden: 6 }];
+        assert_eq!(
+            filler_runs(&fillers, &folds, None),
+            [run(5, 2, FillerNote::Blank), run(5, 1, FillerNote::Fold { hidden: 6 })]
+        );
+        assert_eq!(
+            filler_runs(&fillers, &folds, Some(r(4))),
+            [
+                run(5, 2, FillerNote::Blank),
+                run(5, 1, FillerNote::Fold { hidden: 6 }),
+                run(12, 1, FillerNote::Current),
+            ]
+        );
+        assert_eq!(
+            filler_runs(&fillers, &folds, Some(r(1))),
+            [run(5, 2, FillerNote::Current), run(5, 1, FillerNote::Fold { hidden: 6 })]
+        );
     }
 
     #[test]

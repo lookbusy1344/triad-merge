@@ -986,6 +986,15 @@ impl<M: InputModeKind> TextElement<M> {
             if let Some(color) = note.border() {
                 layout.borders.push((band, color, SPACER_NOTE_BORDER_WIDTH));
             }
+            if let Some((color, left)) = note.edge().zip(edge_left) {
+                layout.edges.push((
+                    Bounds::new(
+                        point(left, band.top()),
+                        size(EDGE_STRIP_WIDTH, band.size.height),
+                    ),
+                    color,
+                ));
+            }
             if let Some((mark, column_left)) = note.gutter_mark().zip(mark_column_left) {
                 let label = shape_gutter_mark_label(mark, &text_style, text_size, window);
                 layout.gutter_marks.push(GutterMarkLayout {
@@ -1178,7 +1187,15 @@ impl<M: InputModeKind> TextElement<M> {
                 .iter()
                 .enumerate()
                 .filter(|(_, note)| holds(note.line()));
-            for (row, (index, note)) in held.take(rows).enumerate() {
+            let mut row = 0;
+            for (index, note) in held {
+                if row >= rows {
+                    break;
+                }
+                let span = note.rows().min(rows - row);
+                if span == 0 {
+                    continue;
+                }
                 let text = note.text().clone();
                 let label = window.text_system().shape_line(
                     text.clone(),
@@ -1198,11 +1215,12 @@ impl<M: InputModeKind> TextElement<M> {
                     index,
                     band: Bounds::new(
                         point(text_area.left(), top),
-                        size(text_area.size.width, line_height),
+                        size(text_area.size.width, line_height * span as f32),
                     ),
                     label,
                     origin: point(text_area.left() + SPACER_NOTE_INSET, top),
                 });
+                row += span;
             }
         };
         let mut y = last_layout.visible_top;
@@ -6821,12 +6839,66 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_spacer_note_spans_its_rows_with_one_frame_and_one_edge_strip(cx: &mut TestAppContext) {
+        let orange = gpui::rgb(0xff8800).into();
+        let blue = gpui::blue();
+        let (editor, window) = edge_strip_editor(cx, "a\nb\nc", true);
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.update(|window, cx| {
+            editor.update(cx, |state, cx| {
+                // a, four spacer rows, b, c.
+                state.set_spacers(vec![(1, 4)], cx);
+                state.set_spacer_notes(
+                    vec![
+                        SpacerNote::new(1, "", gpui::red()),
+                        SpacerNote::new(1, "", gpui::red())
+                            .with_rows(2)
+                            .with_border(blue)
+                            .with_edge(orange),
+                        // One row left of the two it asks for.
+                        SpacerNote::new(1, "", gpui::red())
+                            .with_rows(2)
+                            .with_edge(blue),
+                        SpacerNote::new(1, "no row left", gpui::red()).with_edge(blue),
+                    ],
+                    cx,
+                );
+            });
+            window.draw(cx).clear(cx);
+            let state = editor.read(cx);
+            let layout = state.last_layout.as_ref().unwrap();
+            let bounds = state.input_bounds;
+            let lines = TextElement::new(editor.clone())
+                .layout_line_decorations(layout, &bounds, &bounds, window, cx);
+            assert_eq!(
+                lines.borders,
+                [(text_width_band(&bounds, &bounds, layout, 2, 2), blue, px(1.))]
+            );
+            let strip = |first_row: usize, rows: usize| {
+                Bounds::new(
+                    point(
+                        bounds.left(),
+                        bounds.top() + layout.visible_top + layout.line_height * first_row as f32,
+                    ),
+                    size(px(3.), layout.line_height * rows as f32),
+                )
+            };
+            assert_same_fills(&lines.edges, &[(strip(2, 2), orange), (strip(4, 1), blue)]);
+        });
+    }
+
+    #[gpui::test]
     fn edge_strips_are_hidden_without_their_column(cx: &mut TestAppContext) {
         let text = "one\ntwo";
         let (editor, window) = edge_strip_editor(cx, text, false);
         let mut cx = VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| {
             editor.update(cx, |state, cx| {
+                state.set_spacers(vec![(1, 1)], cx);
+                state.set_spacer_notes(
+                    vec![SpacerNote::new(1, "", gpui::red()).with_edge(gpui::red())],
+                    cx,
+                );
                 state.create_range_decorations_collection(
                     vec![
                         RangeDecoration::new(0..text.len())

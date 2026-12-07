@@ -94,7 +94,10 @@ fn a_placeholder_looks_like_the_block_it_stands_for(cx: &mut TestAppContext) {
     act(cx, window, |window, cx| {
         window.dispatch_action(Box::new(TakeLeft), cx);
     });
-    // Picked: left's band and mark, no frame.
+    // Picked: left's band and mark, no frame of its own. The caret leaves the region first:
+    // the current region's placeholder takes the current-region frame.
+    set_caret(cx, &view, 0);
+    cx.run_until_parked();
     assert_eq!(looks(cx, &view), [(Some("L".to_owned()), true, false)]);
 }
 
@@ -132,4 +135,49 @@ fn a_placeholder_takes_its_colours_from_the_settings(cx: &mut TestAppContext) {
             Some(red),
         )
     );
+}
+
+/// Each placeholder's edge bar and border colours.
+fn current_marks(
+    cx: &mut TestAppContext,
+    view: &Entity<MergeWindow>,
+) -> Vec<(Option<gpui_kit::Hsla>, Option<gpui_kit::Hsla>)> {
+    cx.read(|cx| {
+        let notes = view.read(cx).result_editor().read(cx).spacer_notes();
+        notes.iter().map(|note| (note.edge(), note.border())).collect()
+    })
+}
+
+#[gpui_kit::test]
+fn the_current_regions_placeholder_takes_the_edge_bar(cx: &mut TestAppContext) {
+    use gpui_kit::hsla;
+    use merge_config::settings::{Colour, Colours, DEFAULT_COLOURS, Theme, Themed};
+    const DEGREES: f32 = 360.;
+    let settings = merge_app::WindowSettings {
+        theme: Theme::Light,
+        colours: Colours {
+            conflict: Themed::both(Colour::rgb(0xff_00_00)),
+            current: Themed::both(Colour::rgb(0x00_ff_00)),
+            ..DEFAULT_COLOURS
+        },
+        ..merge_app::WindowSettings::default()
+    };
+    let (red, green) = (hsla(0., 1., 0.5, 1.), hsla(120. / DEGREES, 1., 0.5, 1.));
+    // Left deletes b, c; right changes them. The window opens on the conflict.
+    let (window, view, _) =
+        common::open_with(cx, doc("a\nb\nc\nz\n", "a\nz\n", "a\nB\nC\nz\n"), &settings);
+    // The conflict has lines, B C, which the frame goes round: its placeholder takes the
+    // bar and keeps its own border.
+    assert_eq!(current_marks(cx, &view), [(Some(green), Some(red))]);
+    act(cx, window, |window, cx| {
+        window.dispatch_action(Box::new(TakeLeft), cx);
+    });
+    // Left's deletion leaves the region no lines: the placeholder stands in for them and
+    // takes the frame too.
+    assert_eq!(texts(cx, &view).0, "a\nz\n");
+    assert_eq!(current_marks(cx, &view), [(Some(green), Some(green))]);
+    // The caret in unchanged a: a picked placeholder with no bar and no frame.
+    set_caret(cx, &view, 0);
+    cx.run_until_parked();
+    assert_eq!(current_marks(cx, &view), [(None, None)]);
 }

@@ -252,11 +252,20 @@ pub fn spacers_by<'a>(
     side: Side,
     rows: impl Fn(Side, Range<usize>) -> usize + 'a,
 ) -> impl Iterator<Item = (usize, usize)> + 'a {
-    doc.regions().iter().filter_map(move |region| {
+    region_spacers_by(doc, side, rows).map(|(_, spacer)| spacer)
+}
+
+/// [`spacers_by`], each with the region whose rows it levels.
+pub fn region_spacers_by<'a>(
+    doc: &'a DiffDocument,
+    side: Side,
+    rows: impl Fn(Side, Range<usize>) -> usize + 'a,
+) -> impl Iterator<Item = (RegionIx, (usize, usize))> + 'a {
+    doc.regions().iter().enumerate().filter_map(move |(index, region)| {
         let here = region.lines(side);
         let short =
             rows(side.other(), region.lines(side.other())).checked_sub(rows(side, here.clone()))?;
-        (short > 0).then_some((here.end, short))
+        (short > 0).then_some((RegionIx::new(index), (here.end, short)))
     })
 }
 

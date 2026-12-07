@@ -15,7 +15,7 @@ use crate::row_wrap::Fit;
 use crate::wrap::Wrap;
 use crate::{ToggleCollapseUnchanged, ToggleScrollSync, ToggleSoftWrap, ToggleWhitespace};
 
-use super::{MergeWindow, SOFT_WRAP_MAX_LINES, result_heights, result_spacers};
+use super::{MergeWindow, ResultSpacers, SOFT_WRAP_MAX_LINES, result_heights, result_spacers};
 
 impl MergeWindow {
     /// How far the rows are scrolled down.
@@ -280,9 +280,11 @@ impl MergeWindow {
         let doc = self.session.document();
         let folds = self.collapse.folds(doc, &self.rows);
         let tones = *self.tones(cx);
-        let (spacers, notes, placeholders) =
+        let ResultSpacers { spacers, notes, placeholders } =
             result_spacers(doc, &self.inherited, &tones, &folds, cx.theme().muted_foreground);
         self.placeholders = placeholders;
+        self.result_notes = notes;
+        let notes = self.marked_result_notes(cx);
         let hidden: Vec<_> = folds.iter().map(|fold| fold.result.clone()).collect();
         let changed = folds != self.collapse.folds;
         self.result.update(cx, |state, cx| {

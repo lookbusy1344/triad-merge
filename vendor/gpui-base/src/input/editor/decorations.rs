@@ -29,10 +29,12 @@ pub enum RangeDecorationStyle {
 
 /// Triad: a line of italic text on a spacer row, set with
 /// `EditorState::set_spacer_notes`. The notes for one buffer line fill the
-/// spacer rows above it in order, one per row; a line at or past the end means
-/// the rows after the last line. A note without a row of its own does not show.
-/// A note may also fill its row, frame it and mark it in the gutter, as a
-/// full-line range decoration does for a line.
+/// spacer rows above it in order, one row each unless `with_rows` says more;
+/// a line at or past the end means the rows after the last line. A note without
+/// a row of its own does not show, and one with fewer rows left than it asks for
+/// takes those. A note may also fill its rows, frame them, mark them in the
+/// gutter and draw an edge strip beside them, as a full-line range decoration
+/// does for lines; its text sits on its first row.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpacerNote {
     line: usize,
@@ -41,6 +43,8 @@ pub struct SpacerNote {
     fill: Option<Hsla>,
     border: Option<Hsla>,
     gutter_mark: Option<GutterMark>,
+    rows: usize,
+    edge: Option<Hsla>,
 }
 
 impl SpacerNote {
@@ -52,7 +56,31 @@ impl SpacerNote {
             fill: None,
             border: None,
             gutter_mark: None,
+            rows: 1,
+            edge: None,
         }
+    }
+
+    /// Take `rows` spacer rows, framed, filled and marked as one.
+    pub fn with_rows(mut self, rows: usize) -> Self {
+        self.rows = rows;
+        self
+    }
+
+    /// Draw an edge strip at the gutter's left beside the note's rows, as
+    /// [`RangeDecoration::with_edge`] does beside lines.
+    pub fn with_edge(mut self, color: Hsla) -> Self {
+        self.edge = Some(color);
+        self
+    }
+
+    /// The spacer rows the note asks for.
+    pub fn rows(&self) -> usize {
+        self.rows
+    }
+
+    pub fn edge(&self) -> Option<Hsla> {
+        self.edge
     }
 
     /// Fill the note's row across the text width, below the hatching's

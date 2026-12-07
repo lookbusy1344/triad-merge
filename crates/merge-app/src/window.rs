@@ -599,6 +599,8 @@ pub struct MergeWindow {
     scroll: PaneScroll,
     /// The region of each result placeholder, in order, for scroll sync's result rows.
     placeholders: Vec<RegionIx>,
+    /// The result's spacer notes, each with its region, before the current region's marks.
+    result_notes: Vec<(RegionIx, SpacerNote)>,
     typography: Typography,
     /// Whether every pane shows its whitespace (spec §5).
     whitespace: Visibility,
@@ -868,6 +870,7 @@ impl MergeWindow {
             found: Flash::default(),
             recorded,
             placeholders: Vec::new(),
+            result_notes: Vec::new(),
             typography: settings.typography.clone(),
             whitespace: settings.whitespace,
             palette,
@@ -1203,7 +1206,27 @@ impl MergeWindow {
                 blink::result_region_mark(bytes.clone(), self.tones(cx).current())
             });
         self.highlight.set(mark.into_iter().collect(), cx);
+        let notes = self.marked_result_notes(cx);
+        self.result.update(cx, |state, cx| state.set_spacer_notes(notes, cx));
         cx.notify();
+    }
+
+    /// The result's spacer notes with the current region's placeholders marked while the
+    /// highlight shows: the edge bar beside each, and the frame round it when the region has
+    /// no lines, since the placeholder then stands in for them.
+    fn marked_result_notes(&self, cx: &App) -> Vec<SpacerNote> {
+        let current = self.highlighted.as_ref().filter(|_| self.highlight_shown());
+        let colour = self.tones(cx).current();
+        self.result_notes
+            .iter()
+            .map(|(region, note)| match current {
+                Some((at, bytes)) if at == region => {
+                    let note = note.clone().with_edge(colour);
+                    if bytes.is_empty() { note.with_border(colour) } else { note }
+                }
+                _ => note.clone(),
+            })
+            .collect()
     }
 
     /// Blink the highlight: hidden and shown in turn, starting hidden and ending shown.
@@ -3060,16 +3083,25 @@ fn choice_menu(menu: NativeMenu, items: &[MenuChoice]) -> NativeMenu {
 
 /// One spacer row and its note for each placeholder of the result (`placeholder::placeholders`),
 /// filled, framed and marked as the block it stands for (`marks::placeholder_mark`).
-/// The result's spacer rows and their notes: a placeholder for each region with no lines
-/// (§A6.2) and a fold row for each of `folds`, with the region of each placeholder. A
-/// placeholder above hidden lines moves below them; on one line, rows go in region order.
+/// The result's spacer rows, as the editor takes them, their notes, each with its region,
+/// and the region of each placeholder.
+struct ResultSpacers {
+    spacers: Vec<(usize, usize)>,
+    notes: Vec<(RegionIx, SpacerNote)>,
+    placeholders: Vec<RegionIx>,
+}
+
+/// The result's spacer rows and their notes, each with its region: a placeholder for each
+/// region with no lines (§A6.2) and a fold row for each of `folds`, with the region of each
+/// placeholder. A placeholder above hidden lines moves below them; on one line, rows go in
+/// region order.
 fn result_spacers(
     doc: &MergeDocument,
     inherited: &Inherited,
     tones: &Tones,
     folds: &[MergeFold],
     muted: Hsla,
-) -> (Vec<(usize, usize)>, Vec<SpacerNote>, Vec<RegionIx>) {
+) -> ResultSpacers {
     let colour = tones.deleted();
     let found = placeholder::placeholders(doc);
     let regions = found.iter().map(|p| p.region).collect();
@@ -3103,8 +3135,9 @@ fn result_spacers(
         .chain(fold_rows)
         .collect();
     rows.sort_by_key(|&(region, (line, _), _)| (line, region));
-    let (spacers, notes) = rows.into_iter().map(|(_, spacer, note)| (spacer, note)).unzip();
-    (spacers, notes, regions)
+    let (spacers, notes) =
+        rows.into_iter().map(|(region, spacer, note)| (spacer, (region, note))).unzip();
+    ResultSpacers { spacers, notes, placeholders: regions }
 }
 
 /// A full-line band and a gutter mark for each band of the result (`marks::bands`).

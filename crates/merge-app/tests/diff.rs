@@ -2607,15 +2607,45 @@ fn previous_difference_blinks_the_region_it_reaches(cx: &mut TestAppContext) {
     assert!(flashing(cx, &o.view));
 }
 
+/// `side`'s filler runs that carry the edge bar: line, rows, framed.
+fn filler_bars(cx: &mut TestAppContext, o: &Opened, side: Side) -> Vec<(usize, usize, bool)> {
+    cx.read(|cx| o.view.read(cx).filler_bars(side, cx))
+}
+
 #[gpui_kit::test]
-fn a_region_empty_on_one_side_blinks_on_the_other_alone(cx: &mut TestAppContext) {
+fn a_region_empty_on_one_side_blinks_its_filler_rows_there(cx: &mut TestAppContext) {
     let files = Files::new(FIVE_LEFT, FIVE_RIGHT);
     let o = open(cx, &files);
     focus_at(cx, &o, Side::Left, 0);
     press(cx, &o, "secondary-down");
     press(cx, &o, "secondary-down");
-    // Region 3: d\n at left 6..8, nothing on the right.
+    // Region 3: d\n at left 6..8; on the right, one filler row above line 3, e.
     assert_eq!(frames(cx, &o.view), [Some(6..8), None]);
+    assert_eq!(filler_bars(cx, &o, Side::Right), [(3, 1, true)]);
+    assert_eq!(filler_bars(cx, &o, Side::Left), []);
+    wait(cx, BLINK);
+    assert_eq!(filler_bars(cx, &o, Side::Right), [], "hidden with the frame");
+    wait(cx, BLINK * 4);
+    assert!(!flashing(cx, &o.view));
+    assert_eq!(filler_bars(cx, &o, Side::Right), [(3, 1, false)], "the bar stays, unframed");
+}
+
+#[gpui_kit::test]
+fn a_shorter_sides_filler_rows_take_the_bar_without_the_frame(cx: &mut TestAppContext) {
+    // b c on the left, B on the right: one filler row on the right above line 2, d.
+    let files = Files::new("a\nb\nc\nd\n", "a\nB\nd\n");
+    let o = open(cx, &files);
+    assert_eq!(edge_bars(cx, &o.view), [Some(2..6), Some(2..4)]);
+    assert_eq!(filler_bars(cx, &o, Side::Right), [(2, 1, false)]);
+    // A step past the only difference blinks it: the frame goes round B alone.
+    press(cx, &o, "secondary-down");
+    assert_eq!(frames(cx, &o.view), [Some(2..6), Some(2..4)]);
+    assert_eq!(filler_bars(cx, &o, Side::Right), [(2, 1, false)]);
+    // Left byte 0 is in a, unchanged: no bar anywhere.
+    wait(cx, BLINK * 5);
+    focus_at(cx, &o, Side::Left, 0);
+    settle(cx, &o);
+    assert_eq!(filler_bars(cx, &o, Side::Right), []);
 }
 
 #[gpui_kit::test]
@@ -2731,6 +2761,8 @@ fn the_current_difference_takes_an_edge_bar_in_both_panes(cx: &mut TestAppContex
     focus_at(cx, &o, Side::Left, 6);
     settle(cx, &o);
     assert_eq!(edge_bars(cx, &o.view), [Some(6..8), None]);
+    // The right's filler row for d, above line 3, takes the bar instead.
+    assert_eq!(filler_bars(cx, &o, Side::Right), [(3, 1, false)]);
 }
 
 #[gpui_kit::test]

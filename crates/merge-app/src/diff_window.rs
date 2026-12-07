@@ -51,9 +51,9 @@ use merge_session::repository::{Handoff, WorkingCopy};
 use merge_syntax::language::Language;
 use merge_view::diff::{
     self, MOVE_MARK, Pin, differences, first_change, held_region, move_ends, move_target,
-    next_change, previous_change, region_bytes, spacers, spacers_by, tone,
+    next_change, previous_change, region_bytes, region_spacers_by, spacers, tone,
 };
-use merge_view::fold::{self, Fold, FoldRow, Opened};
+use merge_view::fold::{self, FillerNote, Fold, FoldRow, Opened};
 use merge_view::scroll::{Follow, ScrollSync, TopAnchor};
 use vcs::{Annotation, IdKind, RepoKind, VcsError};
 
@@ -338,6 +338,13 @@ struct Pane {
     found: RangeDecorationCollection,
     /// The bar beside the current difference.
     edge: EdgeBar,
+    /// Each region's spacer rows, `(region, line, rows)` in region order, and the fold rows
+    /// under them, as the editor stacks them.
+    fillers: Vec<(RegionIx, usize, usize)>,
+    fold_rows: Vec<FoldRow>,
+    /// The current difference whose filler rows take the edge bar, its colour, and whether
+    /// they show the jump's frame.
+    filler_mark: Option<(RegionIx, Hsla, bool)>,
     /// The steps the pane's search takes.
     steps: SearchSteps,
     read_only: bool,
@@ -587,9 +594,8 @@ pub fn open(
         let left = view.read(cx).panes[0].editor.clone();
         left.update(cx, |state, cx| state.focus(window, cx));
         view.update(cx, |this, cx| {
-            if this.collapse.on {
-                this.set_spacers(cx);
-            }
+            // Also records each pane's filler rows, which the edge bar marks.
+            this.set_spacers(cx);
             this.open_on_first_difference(window, cx);
             if this.layout == DiffLayout::Unified {
                 this.show_unified(window, cx);
@@ -1263,14 +1269,26 @@ impl DiffWindow {
         let wrapped = self.wrap.wraps();
         let colour = cx.theme().muted_foreground;
         for side in SIDES {
-            let rows: Vec<_> = if wrapped {
-                spacers_by(self.session.document(), side, self.line_rows(cx)).collect()
+            let tagged: Vec<_> = if wrapped {
+                region_spacers_by(self.session.document(), side, self.line_rows(cx)).collect()
             } else {
-                spacers(self.session.document(), side).collect()
+                region_spacers_by(self.session.document(), side, |_, lines| lines.len()).collect()
             };
-            let (rows, fold_rows) = fold::fold_spacers(rows, &self.collapse.folds, side);
-            let notes = fold_notes(&fold_rows, colour);
-            self.editor(side).update(cx, |state, cx| {
+            let (rows, fold_rows) = fold::fold_spacers(
+                tagged.iter().map(|&(_, spacer)| spacer),
+                &self.collapse.folds,
+                side,
+            );
+            // `fold_spacers` keeps the spacers' order and puts the fold rows after them.
+            let pane = &mut self.panes[index(side)];
+            pane.fillers = tagged
+                .iter()
+                .zip(&rows)
+                .map(|(&(region, _), &(line, count))| (region, line, count))
+                .collect();
+            pane.fold_rows = fold_rows;
+            let notes = filler_notes(pane, colour);
+            pane.editor.update(cx, |state, cx| {
                 state.set_spacers(rows, cx);
                 state.set_spacer_notes(notes, cx);
             });
@@ -1610,9 +1628,22 @@ impl DiffWindow {
         let doc = self.session.document();
         let changed = doc.regions().get(region.get()).is_some_and(|r| r.kind == Kind2::Changed);
         let shown = changed && (!self.flash.running() || self.flash.lit().is_some());
-        let bytes = SIDES.map(|side| shown.then(|| region_bytes(doc, side, region)));
-        for (side, bytes) in SIDES.into_iter().zip(bytes) {
-            self.panes[index(side)].edge.show(bytes, colour, cx);
+        let framed = self.flash.lit() == Some(region);
+        let muted = cx.theme().muted_foreground;
+        for side in SIDES {
+            let bytes = shown.then(|| region_bytes(doc, side, region));
+            // The frame goes round the filler rows only where the region has no lines.
+            let empty = bytes.as_ref().is_some_and(Range::is_empty);
+            let pane = &mut self.panes[index(side)];
+            pane.edge.show(bytes, colour, cx);
+            let mark = shown
+                .then_some((region, colour, framed && empty))
+                .filter(|_| pane.fillers.iter().any(|f| f.0 == region));
+            if mark != pane.filler_mark {
+                pane.filler_mark = mark;
+                let notes = filler_notes(pane, muted);
+                pane.editor.update(cx, |state, cx| state.set_spacer_notes(notes, cx));
+            }
         }
     }
 
@@ -1663,6 +1694,19 @@ impl DiffWindow {
     #[must_use]
     pub fn edge_bars(&self, side: Side, cx: &App) -> Vec<Range<usize>> {
         self.pane(side).edge.ranges(cx)
+    }
+
+    /// `side`'s spacer notes that carry the edge bar: their line, rows and whether the jump's
+    /// frame goes round them.
+    #[must_use]
+    pub fn filler_bars(&self, side: Side, cx: &App) -> Vec<(usize, usize, bool)> {
+        self.editor(side)
+            .read(cx)
+            .spacer_notes()
+            .iter()
+            .filter(|note| note.edge().is_some())
+            .map(|note| (note.line(), note.rows(), note.border().is_some()))
+            .collect()
     }
 
     /// The byte ranges beside which the unified pane draws the edge bar; none while it is
@@ -2432,14 +2476,25 @@ struct Look<'a> {
     chunked: Option<InputHighlighterFactory>,
 }
 
-/// The notes of `rows`: blank notes on the spacer rows above each fold row, then the fold
-/// row's count of hidden lines.
-fn fold_notes(rows: &[FoldRow], colour: Hsla) -> Vec<SpacerNote> {
-    rows.iter()
-        .flat_map(|row| {
-            let blank = std::iter::repeat_n(SpacerNote::new(row.line, "", colour), row.before);
-            let note = SpacerNote::new(row.line, strings::unchanged_lines(row.hidden), colour);
-            blank.chain(std::iter::once(note))
+/// The pane's spacer notes: each fold row's count of hidden lines in `colour`, and the edge
+/// bar beside the current difference's filler rows, framed while its jump's frame shows.
+/// Blank notes hold the rows above them.
+fn filler_notes(pane: &Pane, colour: Hsla) -> Vec<SpacerNote> {
+    let current = pane.filler_mark.map(|(region, ..)| region);
+    fold::filler_runs(&pane.fillers, &pane.fold_rows, current)
+        .into_iter()
+        .map(|run| {
+            let note = SpacerNote::new(run.line, "", colour).with_rows(run.rows);
+            match (run.note, pane.filler_mark) {
+                (FillerNote::Fold { hidden }, _) => {
+                    SpacerNote::new(run.line, strings::unchanged_lines(hidden), colour)
+                }
+                (FillerNote::Current, Some((_, bar, framed))) => {
+                    let note = note.with_edge(bar);
+                    if framed { note.with_border(bar) } else { note }
+                }
+                (FillerNote::Current | FillerNote::Blank, _) => note,
+            }
         })
         .collect()
 }
@@ -2502,6 +2557,9 @@ fn new_pane(
         flash,
         found,
         edge: EdgeBar::new(edge),
+        fillers: Vec::new(),
+        fold_rows: Vec::new(),
+        filler_mark: None,
         steps: SearchSteps::default(),
         read_only: file.read_only,
         asking: false,
