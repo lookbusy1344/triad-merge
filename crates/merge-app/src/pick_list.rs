@@ -69,12 +69,35 @@ pub(crate) type Step = fn(Option<usize>, usize) -> Option<usize>;
 pub(crate) struct Selection {
     focus: FocusHandle,
     scroll: ScrollHandle,
-    pub(crate) selected: Option<usize>,
+    selected: Option<usize>,
 }
 
 impl Selection {
     pub(crate) fn new(focus: FocusHandle) -> Self {
         Self { focus, scroll: ScrollHandle::new(), selected: None }
+    }
+
+    pub(crate) fn selected(&self) -> Option<usize> {
+        self.selected
+    }
+
+    pub(crate) fn is_selected(&self, ix: usize) -> bool {
+        self.selected == Some(ix)
+    }
+
+    pub(crate) fn select(&mut self, ix: usize) {
+        self.selected = Some(ix);
+    }
+
+    /// Move the selection to where `follow` puts its item in a new listing; none when the
+    /// item has gone.
+    pub(crate) fn follow(&mut self, follow: impl FnOnce(usize) -> Option<usize>) {
+        self.selected = self.selected.and_then(follow);
+    }
+
+    /// Keep the selection in a new listing of `len` items by place, or drop it past the end.
+    pub(crate) fn keep_within(&mut self, len: usize) {
+        self.follow(|ix| (ix < len).then_some(ix));
     }
 
     pub(crate) fn step(

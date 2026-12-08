@@ -348,9 +348,11 @@ impl DirWindow {
         match listed {
             Ok((files, compared)) => {
                 // The selection follows its file by path; it goes when the file drops out.
-                let selected = self.selection.selected.and_then(|ix| self.files().get(ix));
-                self.selection.selected =
-                    selected.and_then(|old| files.iter().position(|file| file.path == old.path));
+                let old = self.files.as_deref().unwrap_or_default();
+                self.selection.follow(|ix| {
+                    let old = old.get(ix)?;
+                    files.iter().position(|file| file.path == old.path)
+                });
                 self.files = Some(files);
                 self.compared = compared;
                 self.note = None;
@@ -437,21 +439,17 @@ impl DirWindow {
     /// Whether the window may close: not while a diff window is open, which comes forward
     /// instead. Closing ends the run with 0.
     fn close_requested(&mut self, cx: &mut Context<Self>) -> bool {
-        self.close.request(
-            self.open,
-            self.listing != ListJob::Idle || self.loading,
-            ExitCode::Resolved,
-            cx,
-        )
+        self.close.request(self.open, self.busy(), ExitCode::Resolved, cx)
+    }
+
+    /// A listing or a load runs off the UI thread.
+    fn busy(&self) -> bool {
+        self.listing != ListJob::Idle || self.loading
     }
 
     /// End the run when a close waits and no job runs: a loaded file opens no window.
     fn end_if_closing(&self, cx: &mut App) -> bool {
-        self.close.finish_if_ready(
-            self.listing != ListJob::Idle || self.loading,
-            ExitCode::Resolved,
-            cx,
-        )
+        self.close.finish_if_ready(self.busy(), ExitCode::Resolved, cx)
     }
 
     fn step(&mut self, step: pick_list::Step, cx: &mut Context<Self>) {
@@ -461,7 +459,7 @@ impl DirWindow {
     }
 
     fn activate(&mut self, cx: &mut Context<Self>) {
-        if let Some(file) = self.selection.selected {
+        if let Some(file) = self.selection.selected() {
             self.open_file(file, cx);
         }
     }
@@ -469,13 +467,13 @@ impl DirWindow {
     fn render_files(&self, cx: &mut Context<Self>) -> impl Iterator<Item = impl IntoElement> {
         self.files().iter().enumerate().map(|(ix, file)| {
             let state = State {
-                selected: self.selection.selected == Some(ix),
+                selected: self.selection.is_selected(ix),
                 disabled: !file.opens(),
                 ..State::default()
             };
             pick_list::row(file_id(ix), &strings::dir_file(file), state, cx).on_click(cx.listener(
                 move |this, _: &ClickEvent, _, cx| {
-                    this.selection.selected = Some(ix);
+                    this.selection.select(ix);
                     this.open_file(ix, cx);
                 },
             ))

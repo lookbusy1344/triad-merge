@@ -190,7 +190,7 @@ impl StackWindow {
                 self.root = Some(root.into_std_path_buf());
                 self.commits = commits;
                 let len = self.path_count();
-                self.selection.selected = self.selection.selected.filter(|&ix| ix < len);
+                self.selection.keep_within(len);
             }
             Err(error) => self.note = Some(Note::failed(&error)),
         }
@@ -330,18 +330,18 @@ impl StackWindow {
     /// instead. Closing ends the run.
     fn close_requested(&mut self, cx: &mut Context<Self>) -> bool {
         let code = self.code();
-        self.close.request(
-            self.open.as_ref().map(|child| child.window),
-            self.listing || self.loading,
-            code,
-            cx,
-        )
+        self.close.request(self.open.as_ref().map(|child| child.window), self.busy(), code, cx)
+    }
+
+    /// A listing or a load runs off the UI thread.
+    fn busy(&self) -> bool {
+        self.listing || self.loading
     }
 
     /// End the run when a close waits and no job runs, with the code of the last list: a
     /// loaded path opens no window.
     fn end_if_closing(&self, cx: &mut App) -> bool {
-        self.close.finish_if_ready(self.listing || self.loading, self.code(), cx)
+        self.close.finish_if_ready(self.busy(), self.code(), cx)
     }
 
     /// Every listed path as its commit and its place there, in list order.
@@ -370,7 +370,7 @@ impl StackWindow {
 
     fn activate(&mut self, cx: &mut Context<Self>) {
         if let Some((c, p)) =
-            self.selection.selected.and_then(|ix| Self::paths(&self.commits).nth(ix))
+            self.selection.selected().and_then(|ix| Self::paths(&self.commits).nth(ix))
         {
             self.open_path(c, p, cx);
         }
@@ -385,12 +385,12 @@ impl StackWindow {
                     .into_any_element(),
             );
             for (p, path) in commit.paths.iter().enumerate() {
-                let (row, selected) = (ix, self.selection.selected == Some(ix));
+                let (row, selected) = (ix, self.selection.is_selected(ix));
                 let state = State { selected, indented: true, ..State::default() };
                 rows.push(
                     pick_list::row(path_id(c, p), &strings::stack_path(path), state, cx)
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.selection.selected = Some(row);
+                            this.selection.select(row);
                             this.open_path(c, p, cx);
                         }))
                         .into_any_element(),

@@ -173,7 +173,7 @@ impl HistoryWindow {
                 self.file = Some(root.join(path).into_std_path_buf());
                 self.versions = versions;
                 let len = self.versions.len();
-                self.selection.selected = self.selection.selected.filter(|&ix| ix < len);
+                self.selection.keep_within(len);
             }
             Err(error) => self.note = Some(Note::failed(&error)),
         }
@@ -252,12 +252,17 @@ impl HistoryWindow {
     /// Whether the window may close: not while a diff window is open, which comes forward
     /// instead. Closing ends the run with 0.
     fn close_requested(&mut self, cx: &mut Context<Self>) -> bool {
-        self.close.request(self.open, self.listing || self.loading, ExitCode::Resolved, cx)
+        self.close.request(self.open, self.busy(), ExitCode::Resolved, cx)
+    }
+
+    /// A listing or a load runs off the UI thread.
+    fn busy(&self) -> bool {
+        self.listing || self.loading
     }
 
     /// End the run when a close waits and no job runs: a loaded version opens no window.
     fn end_if_closing(&self, cx: &mut App) -> bool {
-        self.close.finish_if_ready(self.listing || self.loading, ExitCode::Resolved, cx)
+        self.close.finish_if_ready(self.busy(), ExitCode::Resolved, cx)
     }
 
     fn step(&mut self, step: pick_list::Step, cx: &mut Context<Self>) {
@@ -267,17 +272,17 @@ impl HistoryWindow {
     }
 
     fn activate(&mut self, cx: &mut Context<Self>) {
-        if let Some(version) = self.selection.selected {
+        if let Some(version) = self.selection.selected() {
             self.open_version(version, cx);
         }
     }
 
     fn render_versions(&self, cx: &mut Context<Self>) -> impl Iterator<Item = impl IntoElement> {
         self.versions.iter().enumerate().map(|(v, version)| {
-            let state = State { selected: self.selection.selected == Some(v), ..State::default() };
+            let state = State { selected: self.selection.is_selected(v), ..State::default() };
             pick_list::row(version_id(v), &strings::history_version(version), state, cx).on_click(
                 cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.selection.selected = Some(v);
+                    this.selection.select(v);
                     this.open_version(v, cx);
                 }),
             )
