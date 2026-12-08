@@ -38,7 +38,7 @@ Dependency upgrades follow `jj-upgrade.md` and the dependency issue files. Optio
 
 Discovery refuses two operation heads and leaves them unchanged in jj and internal jj repositories (`vcs-jj/tests/main.rs`, `DESIGN.md` §A7.1).
 
-`cargo audit` flags `serde_json` 1.0.154 for RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659. 1.0.157 fixes all three. It was published on 2026-12-07 and passes the three-day publish age on 2026-12-10; then `cargo update -p serde_json --precise 1.0.157`.
+`cargo audit` flags `serde_json` 1.0.154 for RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659. 1.0.157 fixes all three. It was published on 2026-12-07 and passes the three-day publish age on 2026-12-10; then `cargo update -p serde_json --precise 1.0.157` and remove the three IDs from `deny.toml`'s `ignore`.
 
 ### 3.2 Release checks and packaging
 

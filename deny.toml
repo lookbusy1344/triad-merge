@@ -7,7 +7,13 @@ all-features = true
 yanked = "deny"
 # Unmaintained crates deep in the GPUI and jj-lib trees are outside our control; flag only direct dependencies.
 unmaintained = "workspace"
-ignore = []
+ignore = [
+    # serde_json 1.0.154. 1.0.157 fixes all three and passes the three-day publish age on
+    # 2026-12-10: bump it then and remove these.
+    "RUSTSEC-2026-0649",
+    "RUSTSEC-2026-0650",
+    "RUSTSEC-2026-0659",
+]
 
 [licenses]
 # triad is MIT. GPL and AGPL are rejected by omission: Zed's editor crates are GPL-3.0.
@@ -17,6 +23,8 @@ allow = [
     "Apache-2.0 WITH LLVM-exception",
     "BSD-2-Clause",
     "BSD-3-Clause",
+    # Boost licence, permissive: xxhash-rust, through notify.
+    "BSL-1.0",
     "CC0-1.0",
     "ISC",
     "MIT",
