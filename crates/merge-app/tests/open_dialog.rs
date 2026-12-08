@@ -29,18 +29,17 @@ fn inputs() -> TempDir {
 }
 
 fn opened(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<OpenDialog>) {
-    let opened = cx.update(|cx| {
-        crate::common::init(cx);
-        merge_app::open_dialog::open(
-            WindowSettings::default(),
-            merge_session::repository::Discovery::default(),
-            NO_WATCH,
-            cx,
-        )
-        .expect("the dialog opens")
-    });
-    act(cx, opened.0, TestWindowExt::render_frame);
-    opened
+    common::open_rendered(cx, |cx| open_dialog(WindowSettings::default(), cx))
+}
+
+fn open_dialog(settings: WindowSettings, cx: &mut App) -> (AnyWindowHandle, Entity<OpenDialog>) {
+    merge_app::open_dialog::open(
+        settings,
+        merge_session::repository::Discovery::default(),
+        NO_WATCH,
+        cx,
+    )
+    .expect("the dialog opens")
 }
 
 fn fill(cx: &mut TestAppContext, window: AnyWindowHandle, slot: Slot, path: &Path) {
@@ -350,13 +349,7 @@ fn the_dialog_aligns_with_the_settings_options(cx: &mut TestAppContext) {
     };
     let (window, _) = cx.update(|cx| {
         crate::common::init(cx);
-        merge_app::open_dialog::open(
-            settings,
-            merge_session::repository::Discovery::default(),
-            NO_WATCH,
-            cx,
-        )
-        .expect("the dialog opens")
+        open_dialog(settings, cx)
     });
     act(cx, window, TestWindowExt::render_frame);
     fill_all(cx, window, dir.path());
@@ -514,13 +507,7 @@ fn the_output_names_the_language_the_merge_keeps_syntax_boundaries_in(cx: &mut T
     };
     let (window, _) = cx.update(|cx| {
         crate::common::init(cx);
-        merge_app::open_dialog::open(
-            settings,
-            merge_session::repository::Discovery::default(),
-            NO_WATCH,
-            cx,
-        )
-        .expect("the dialog opens")
+        open_dialog(settings, cx)
     });
     act(cx, window, TestWindowExt::render_frame);
     for (slot, name) in [

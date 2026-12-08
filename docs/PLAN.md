@@ -10,7 +10,7 @@ The merge and diff tool is built and stable in regular use. v0.5.0, the workspac
 
 | Area | State | Design |
 |---|---|---|
-| Engine and front ends | Headless CLI, merge and diff windows, directory diff, native saves, recovery, file watches and bounded reads built | Parts A, B, D |
+| Engine and front ends | Headless CLI, merge and diff windows, directory diff, native saves, recovery, file watches and bounded reads built. Merge and diff editors share search-match tracking and ruler line positioning | Parts A, B, D |
 | Review tools | Folding, comparison filters, line picks, unified diff, patch export, moved blocks and duplicate suggestions built | §A4, §A6; spec §4–§6 |
 | Line origins and syntax | Revision chips and 20 highlighted languages built | Parts C, F |
 | jj-native tools | Stack resolution, operation history, absorb, evolog, interdiff and headless resolution reuse built. Tool windows share open and close handling, and single-list tools share selection and navigation | Part I |

@@ -1,6 +1,5 @@
 //! Find in the input panes.
 
-use gpui_kit::component::input::RopeExt as _;
 use gpui_kit::{AnyElement, AppContext as _, ClickEvent, Context, IntoElement, Window};
 use merge_core::merge3::Source;
 use merge_core::text::Text;
@@ -25,11 +24,13 @@ impl MergeWindow {
     /// Follow the result's search into the input panes: search them when its query or case
     /// changes, and drop their matches when it closes or empties.
     pub(super) fn follow_search(&mut self, cx: &mut Context<Self>) {
-        let session = self.result.read(cx).search_session();
-        if let Some(bytes) = self.result_steps.stepped(session) {
+        let update = self.result_steps.observe(self.result.read(cx));
+        if let Some(bytes) = update.reached {
             self.start_found(Found::Result(bytes.start, bytes.end), cx);
         }
-        self.open_searched_fold(cx);
+        if let Some(line) = update.unfold {
+            self.open_fold_over_line(line, cx);
+        }
         let session = self.result.read(cx).search_session();
         let wanted = (session.is_active() && !session.query.is_empty()).then(|| {
             let case = if session.case_insensitive { Case::Insensitive } else { Case::Sensitive };
@@ -39,26 +40,6 @@ impl MergeWindow {
             input_find::Follow::Unchanged => {}
             input_find::Follow::Search => self.search_inputs(Keep::No, cx),
             input_find::Follow::Cleared => cx.notify(),
-        }
-    }
-
-    /// Open the region whose hidden lines hold the result's current search match, once for
-    /// each match, so a collapse after it stays collapsed (spec §5).
-    pub(super) fn open_searched_fold(&mut self, cx: &mut Context<Self>) {
-        let state = self.result.read(cx);
-        let session = state.search_session();
-        let current = session
-            .is_active()
-            .then(|| session.matcher.current())
-            .flatten()
-            .and_then(|ix| session.matcher.matched_ranges().get(ix).cloned());
-        if current == self.collapse.searched {
-            return;
-        }
-        let line = current.as_ref().map(|bytes| state.text().offset_to_point(bytes.start).row);
-        self.collapse.searched = current;
-        if let Some(line) = line {
-            self.open_fold_over_line(line, cx);
         }
     }
 

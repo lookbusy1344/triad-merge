@@ -517,8 +517,6 @@ struct Collapse {
     opened: Opened,
     /// The folds the panes show.
     folds: Vec<Fold>,
-    /// Each pane's current search match when last seen, left then right.
-    searched: [Option<Range<usize>>; 2],
 }
 
 impl Collapse {
@@ -528,7 +526,6 @@ impl Collapse {
             context: collapsing.context_lines,
             opened: Opened::default(),
             folds: Vec::new(),
-            searched: [None, None],
         }
     }
 
@@ -1646,22 +1643,11 @@ impl DiffWindow {
     /// Blink the match `side`'s search stepped to, if it stepped.
     fn follow_search_step(&mut self, side: Side, cx: &mut Context<Self>) {
         let pane = &mut self.panes[index(side)];
-        let session = pane.editor.read(cx).search_session();
-        let reached = pane.steps.stepped(session);
-        let current = session
-            .is_active()
-            .then(|| session.matcher.current())
-            .flatten()
-            .and_then(|ix| session.matcher.matched_ranges().get(ix).cloned());
-        // The current match opens its fold once, so a collapse after it stays collapsed.
-        if current != self.collapse.searched[index(side)] {
-            self.collapse.searched[index(side)].clone_from(&current);
-            if let Some(bytes) = current {
-                let line = self.pane(side).editor.read(cx).text().offset_to_point(bytes.start).row;
-                self.open_folds_at(side, line, cx);
-            }
+        let update = pane.steps.observe(pane.editor.read(cx));
+        if let Some(line) = update.unfold {
+            self.open_folds_at(side, line, cx);
         }
-        if let Some(bytes) = reached {
+        if let Some(bytes) = update.reached {
             let target = (side, bytes.start, bytes.end);
             Flash::start(self, target, |this| &mut this.found, Self::paint_found, cx);
         }
@@ -2315,16 +2301,10 @@ impl DiffWindow {
                 self.start_flash(region, cx);
             }
             ruler::Click::Line(line) => {
-                let state = self.pane(Side::Right).editor.read(cx);
-                let Some(line_h) = state.line_height() else {
-                    return;
-                };
-                let view = f32::from(state.input_bounds().size.height);
-                // Spacers and folds part display rows from lines.
-                let row = state.display_map().buffer_line_to_display_row(line);
-                let top = merge_view::ruler::centred_top(row, f32::from(line_h), view);
-                self.scroll_pane(Side::Right, ScrollTarget::top(px(top)));
-                cx.notify();
+                if let Some(top) = ruler::line_top(self.editor(Side::Right).read(cx), line) {
+                    self.scroll_pane(Side::Right, ScrollTarget::top(top));
+                    cx.notify();
+                }
             }
         }
     }

@@ -62,11 +62,7 @@ fn status(cx: &mut TestAppContext, view: &Entity<MergeWindow>) -> String {
 }
 
 fn badge(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<String> {
-    let mut badge = None;
-    act(cx, window, |window, _| {
-        badge = window.find(CONFLICT_BADGE_ID).label().map(str::to_owned);
-    });
-    badge
+    act(cx, window, |window, _| window.find(CONFLICT_BADGE_ID).label().map(str::to_owned))
 }
 
 /// A window of twelve conflicts at its tenth, with the narrowest width that shows labels.

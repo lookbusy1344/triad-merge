@@ -676,8 +676,6 @@ struct Collapse {
     opened: MergeOpened,
     /// The folds the panes show.
     folds: Vec<MergeFold>,
-    /// The result's current search match when last seen.
-    searched: Option<Range<usize>>,
 }
 
 impl Collapse {
@@ -687,7 +685,6 @@ impl Collapse {
             context: collapsing.context_lines,
             opened: MergeOpened::default(),
             folds: Vec::new(),
-            searched: None,
         }
     }
 
@@ -1854,15 +1851,9 @@ impl MergeWindow {
                 self.start_flash(cx);
             }
             ruler::Click::Line(line) => self.result.update(cx, |state, cx| {
-                let Some(line_h) = state.line_height() else {
-                    return;
-                };
-                let offset = state.scroll_offset();
-                let view = f32::from(state.input_bounds().size.height);
-                // Spacers and folds part display rows from lines.
-                let row = state.display_map().buffer_line_to_display_row(line);
-                let top = merge_view::ruler::centred_top(row, f32::from(line_h), view);
-                state.set_scroll_offset(point(offset.x, px(-top)), cx);
+                if let Some(top) = ruler::line_top(state, line) {
+                    state.set_scroll_offset(point(state.scroll_offset().x, -top), cx);
+                }
             }),
         }
     }

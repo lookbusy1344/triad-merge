@@ -2,7 +2,10 @@
 
 use crate::common;
 
-use common::{act, doc, open_saving, press_and_wait as press, set_caret};
+use common::{
+    act, clean_merge as clean, conflict_merge as conflict, doc, open_saving,
+    press_and_wait as press, set_caret,
+};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, TestAppContext, VisualTestContext};
 use merge_app::ExitCode;
@@ -20,16 +23,6 @@ const SAVE_COPY_AS: &str = "Save Copy As…";
 const CANNOT_WRITE: &str = "Cannot write the output";
 const SAVE_CHANGES: &str = "Save your changes?";
 const SAVE_AND_EXIT: &str = "Save & Exit";
-
-/// Resolves without conflicts to `A b C`.
-fn clean() -> MergeDocument {
-    doc("a\nb\nc\n", "A\nb\nc\n", "a\nb\nC\n")
-}
-
-/// One conflict at line 2.
-fn conflict() -> MergeDocument {
-    doc("a\nb\nc\n", "a\nL\nc\n", "a\nR\nc\n")
-}
 
 const MARKERS: &str = "a\n<<<<<<<\nL\n|||||||\nb\n=======\nR\n>>>>>>>\nc\n";
 
@@ -501,13 +494,11 @@ fn save_copy_as_after_a_failure_writes_the_copy_and_stays_open(cx: &mut TestAppC
 }
 
 fn save_note(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<String> {
-    let mut note = None;
     act(cx, window, |window, _| {
-        note = window
+        window
             .try_find(merge_app::window::SAVE_NOTE_ID)
-            .and_then(|found| found.label().map(str::to_owned));
-    });
-    note
+            .and_then(|found| found.label().map(str::to_owned))
+    })
 }
 
 /// Save: ⌘S writes and stays open (spec §6.2).

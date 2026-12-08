@@ -3,7 +3,7 @@
 
 use crate::common;
 
-use common::{act, doc, open, open_with};
+use common::{act, doc, open, open_with, settle_scroll};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, Entity, Pixels, ScrollDelta, TestAppContext, point, px};
 use merge_app::window::{INPUT_LINES_ID, RESULT_ID, ROW_HEIGHT};
@@ -12,7 +12,6 @@ use merge_config::settings::Scrollbars;
 
 const LINES: usize = 200;
 /// Frames drawn after a click, so a scroll set in one frame applies in the next.
-const SETTLE_FRAMES: usize = 3;
 /// Inside a vertical bar: its thumb is 6 px wide, 4 px in from the pane's right edge.
 const BAR_FROM_RIGHT: Pixels = px(7.);
 /// Inside a horizontal bar, up from the pane's bottom edge.
@@ -33,12 +32,6 @@ fn unchanged(long: bool) -> merge_core::document::MergeDocument {
     doc(&text, &text, &text)
 }
 
-fn settle(cx: &mut TestAppContext, window: AnyWindowHandle) {
-    for _ in 0..SETTLE_FRAMES {
-        act(cx, window, TestWindowExt::render_frame);
-    }
-}
-
 /// Click `id` at `from_right` in from its right edge and `from_bottom` up from its bottom.
 fn click_near_corner(
     cx: &mut TestAppContext,
@@ -51,7 +44,7 @@ fn click_near_corner(
         let size = window.find(id).bounds().size;
         window.click_at(id, point(size.width - from_right, size.height - from_bottom), cx);
     });
-    settle(cx, window);
+    settle_scroll(cx, window);
 }
 
 fn rows_top(cx: &mut TestAppContext, view: &Entity<MergeWindow>) -> Pixels {
@@ -103,7 +96,7 @@ fn the_results_sideways_bar_shows_by_default_and_reaches_the_wheels_end(cx: &mut
     act(cx, window, |window, cx| {
         window.scroll(RESULT_ID, ScrollDelta::Pixels(point(px(-100_000.), px(0.))), cx);
     });
-    settle(cx, window);
+    settle_scroll(cx, window);
     let wheel_end = result_offset(cx, &view).x;
     assert!(wheel_end < px(-1000.), "the long line scrolls: {wheel_end:?}");
     view.update(cx, |view, cx| {
@@ -111,7 +104,7 @@ fn the_results_sideways_bar_shows_by_default_and_reaches_the_wheels_end(cx: &mut
             state.set_scroll_offset(point(Pixels::ZERO, Pixels::ZERO), cx);
         });
     });
-    settle(cx, window);
+    settle_scroll(cx, window);
     click_near_corner(cx, window, RESULT_ID, px(1.), BAR_FROM_BOTTOM);
     assert_eq!(result_offset(cx, &view).x, wheel_end);
 }

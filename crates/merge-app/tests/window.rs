@@ -532,12 +532,10 @@ fn element(
     window: gpui_kit::AnyWindowHandle,
     id: &'static str,
 ) -> Option<(Option<gpui_kit::Role>, Option<String>)> {
-    let mut found = None;
     act(cx, window, |window, cx| {
         window.render_frame(cx);
-        found = window.try_find(id).map(|e| (e.role(), e.label().map(str::to_owned)));
-    });
-    found
+        window.try_find(id).map(|e| (e.role(), e.label().map(str::to_owned)))
+    })
 }
 
 fn set_errors(

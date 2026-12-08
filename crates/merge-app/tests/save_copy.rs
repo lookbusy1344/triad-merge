@@ -6,7 +6,7 @@ use crate::common;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use common::{act, doc, open_with};
+use common::{act, clean_merge as clean, conflict_merge as conflict, open_with};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use merge_app::window::SAVE_NOTE_ID;
@@ -17,16 +17,6 @@ use tempfile::TempDir;
 
 /// Past every journal delay, so each write has run.
 const SETTLE: Duration = Duration::from_secs(60);
-
-/// Resolves without conflicts to `A b C`.
-fn clean() -> MergeDocument {
-    doc("a\nb\nc\n", "A\nb\nc\n", "a\nb\nC\n")
-}
-
-/// One conflict at line 2.
-fn conflict() -> MergeDocument {
-    doc("a\nb\nc\n", "a\nL\nc\n", "a\nR\nc\n")
-}
 
 const MARKERS_LF: &str = "a\n<<<<<<<\nL\n|||||||\nb\n=======\nR\n>>>>>>>\nc\n";
 const MARKERS_CRLF: &str = "a\r\n<<<<<<<\r\nL\r\n|||||||\r\nb\r\n=======\r\nR\r\n>>>>>>>\r\nc\r\n";
@@ -70,11 +60,9 @@ impl Session {
     }
 
     fn note(&self, cx: &mut TestAppContext) -> Option<String> {
-        let mut note = None;
         act(cx, self.window, |window, _| {
-            note = window.try_find(SAVE_NOTE_ID).and_then(|found| found.label().map(str::to_owned));
-        });
-        note
+            window.try_find(SAVE_NOTE_ID).and_then(|found| found.label().map(str::to_owned))
+        })
     }
 
     /// Every journal file's name and bytes, after the journal's writes have run.

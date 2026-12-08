@@ -7,6 +7,7 @@ use merge_core::index::RegionIx;
 use std::cell::Cell;
 use std::rc::Rc;
 
+use gpui_kit::component::input::EditorState;
 use gpui_kit::{
     App, Bounds, Hsla, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Styled as _, TestSupportExt as _,
@@ -42,6 +43,14 @@ pub(crate) enum Click {
     Region(RegionIx),
     /// Scroll the line into view.
     Line(usize),
+}
+
+/// The scroll top that centres a ruler click on a buffer line.
+pub(crate) fn line_top(editor: &EditorState, line: usize) -> Option<Pixels> {
+    let height = editor.line_height()?;
+    let view = editor.input_bounds().size.height;
+    let row = editor.display_map().buffer_line_to_display_row(line);
+    Some(px(merge_view::ruler::centred_top(row, f32::from(height), f32::from(view))))
 }
 
 /// What the strip shows: the marks, the lines they share, and the pane's scroll, whose thumb

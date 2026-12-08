@@ -7,6 +7,7 @@ use gpui_kit::{AnyWindowHandle, App, AppContext as _, ElementId, Entity, TestApp
 use merge_app::{ExitCode, MergeWindow, WindowSettings};
 use merge_core::document::MergeDocument;
 pub use merge_core::testing::{doc, text, three};
+use vcs_jj::testing::{Committed, Fixture};
 
 pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
@@ -64,6 +65,14 @@ pub fn click_and_wait(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl
 
 pub fn type_text(cx: &mut TestAppContext, window: AnyWindowHandle, text: &str) {
     act(cx, window, |window, cx| window.input(text, cx));
+}
+
+/// Draw three frames so a scroll queued during layout reaches both panes.
+pub fn settle_scroll(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    const FRAMES: usize = 3;
+    for _ in 0..FRAMES {
+        act(cx, window, TestWindowExt::render_frame);
+    }
 }
 
 pub fn wait(cx: &mut TestAppContext, duration: std::time::Duration) {
@@ -296,4 +305,28 @@ pub fn is_selected(
     id: impl Into<ElementId>,
 ) -> bool {
     rendered(cx, window, |window| window.find(id).selected() == Some(true))
+}
+
+/// Resolves without conflicts to `A b C`.
+pub fn clean_merge() -> MergeDocument {
+    doc("a\nb\nc\n", "A\nb\nc\n", "a\nb\nC\n")
+}
+
+/// One conflict at line 2.
+pub fn conflict_merge() -> MergeDocument {
+    doc("a\nb\nc\n", "a\nL\nc\n", "a\nR\nc\n")
+}
+
+/// `merge` of `left` and `right` conflicts in `a.txt`; `child` adds `b.txt`; the working
+/// copy sits on `child`, on disk, and inherits the conflict with it.
+pub fn stacked() -> (Fixture, Committed, Committed) {
+    let fixture = Fixture::new();
+    let base = fixture.commit_on(&[], "base", &[("a.txt", b"a\n")]);
+    let left = fixture.commit_on(&[&base], "left", &[("a.txt", b"left\n")]);
+    let right = fixture.commit_on(&[&base], "right", &[("a.txt", b"right\n")]);
+    let merge = fixture.commit_merged(&[&left, &right], "merge", &[]);
+    let child = fixture.commit_merged(&[&merge], "child", &[("b.txt", b"b\n")]);
+    fixture.check_out(&[&child]);
+    fixture.check_out_to_disk();
+    (fixture, merge, child)
 }

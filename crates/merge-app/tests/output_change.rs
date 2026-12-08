@@ -3,12 +3,11 @@
 
 use crate::common;
 
-use common::{act, doc, open_saving, texts};
+use common::{act, clean_merge as clean, open_saving, texts};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, Entity, Role, TestAppContext};
 use merge_app::window::{OUTPUT_BANNER_ID, RESULT_ID};
 use merge_app::{ExitCode, MergeWindow};
-use merge_core::document::MergeDocument;
 use tempfile::TempDir;
 
 const KEEP_EDITING: &str = "Keep Editing";
@@ -16,11 +15,6 @@ const QUIT: &str = "Quit";
 const BANNER: &str = "out changed on disk since the merge opened. Save & Exit replaces it.";
 /// What the merge of [`clean`] writes.
 const MERGED: &str = "A\nb\nC\n";
-
-/// Resolves without conflicts to [`MERGED`].
-fn clean() -> MergeDocument {
-    doc("a\nb\nc\n", "A\nb\nc\n", "a\nb\nC\n")
-}
 
 struct Opened {
     dir: TempDir,
@@ -66,12 +60,10 @@ fn output_changed(cx: &mut TestAppContext, o: &Opened) {
 }
 
 fn banner(cx: &mut TestAppContext, o: &Opened) -> Option<(Option<Role>, Option<String>)> {
-    let mut found = None;
     act(cx, o.window, |window, cx| {
         window.render_frame(cx);
-        found = window.try_find(OUTPUT_BANNER_ID).map(|e| (e.role(), e.label().map(str::to_owned)));
-    });
-    found
+        window.try_find(OUTPUT_BANNER_ID).map(|e| (e.role(), e.label().map(str::to_owned)))
+    })
 }
 
 fn save_and_exit(cx: &mut TestAppContext, o: &Opened) {

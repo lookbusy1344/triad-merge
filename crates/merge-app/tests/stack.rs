@@ -5,7 +5,7 @@ mod jj {
 
     use crate::common::tool_window::{LIST_INSET, LIST_TOP, ROW_HEIGHT, assert_frame};
     use crate::common::{
-        act, bounds, click_and_wait as click, is_selected, label, press_and_wait as press,
+        act, bounds, click_and_wait as click, is_selected, label, press_and_wait as press, stacked,
         viewport_width,
     };
     use gpui_kit::base::Root;
@@ -20,7 +20,7 @@ mod jj {
     use merge_core::document::MergeOptions;
     use merge_core::index::RegionIx;
     use vcs_jj::config::ConfigEnv;
-    use vcs_jj::testing::{Committed, Fixture, Held};
+    use vcs_jj::testing::{Fixture, Held};
 
     const SAVE: &str = "Save";
     const SHORT: usize = 8;
@@ -29,20 +29,6 @@ mod jj {
 
     fn short(id: &str) -> &str {
         &id[..SHORT]
-    }
-
-    /// `merge` of `left` and `right` conflicts in `a.txt`; `child` adds `b.txt`; the working
-    /// copy sits on `child`, on disk, and inherits the conflict with it.
-    fn stacked() -> (Fixture, Committed, Committed) {
-        let fixture = Fixture::new();
-        let base = fixture.commit_on(&[], "base", &[("a.txt", b"a\n")]);
-        let left = fixture.commit_on(&[&base], "left", &[("a.txt", b"left\n")]);
-        let right = fixture.commit_on(&[&base], "right", &[("a.txt", b"right\n")]);
-        let merge = fixture.commit_merged(&[&left, &right], "merge", &[]);
-        let child = fixture.commit_merged(&[&merge], "child", &[("b.txt", b"b\n")]);
-        fixture.check_out(&[&child]);
-        fixture.check_out_to_disk();
-        (fixture, merge, child)
     }
 
     type Started = crate::common::Started<StackWindow>;

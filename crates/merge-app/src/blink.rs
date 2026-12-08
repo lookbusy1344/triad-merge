@@ -7,9 +7,8 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui_kit::base::input::SearchSession;
 use gpui_kit::component::input::{
-    RangeDecoration, RangeDecorationCollection, RangeDecorationStyle,
+    EditorState, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, RopeExt as _,
 };
 use gpui_kit::{App, Context, Hsla, Pixels, Task, px, transparent_black};
 use merge_view::blink::{AtRest, Blink, STEPS};
@@ -137,14 +136,23 @@ pub(crate) struct SearchSteps {
     /// The matches last seen, shared with the matcher until it finds them again, and the
     /// current one among them.
     seen: Option<(Matches, Option<usize>)>,
+    current: Option<Range<usize>>,
+}
+
+#[derive(Default)]
+pub(crate) struct SearchUpdate {
+    /// The range to blink on a step through the same set of matches.
+    pub(crate) reached: Option<Range<usize>>,
+    /// The new match's line, to open any fold hiding it.
+    pub(crate) unfold: Option<usize>,
 }
 
 impl SearchSteps {
-    /// The match `session` stepped to since the last call, if it stepped.
-    pub(crate) fn stepped(&mut self, session: &SearchSession) -> Option<Range<usize>> {
+    pub(crate) fn observe(&mut self, editor: &EditorState) -> SearchUpdate {
+        let session = editor.search_session();
         if !session.is_active() {
-            self.seen = None;
-            return None;
+            *self = Self::default();
+            return SearchUpdate::default();
         }
         let matches = session.matcher.matched_ranges();
         let current = session.matcher.current();
@@ -152,9 +160,16 @@ impl SearchSteps {
             .seen
             .as_ref()
             .is_some_and(|(seen, was)| Rc::ptr_eq(seen, &matches) && *was != current);
-        let reached = current.filter(|_| stepped).and_then(|ix| matches.get(ix).cloned());
+        let range = current.and_then(|ix| matches.get(ix));
+        let reached = range.filter(|_| stepped).cloned();
+        let unfold = if range == self.current.as_ref() {
+            None
+        } else {
+            self.current = range.cloned();
+            range.map(|bytes| editor.text().offset_to_point(bytes.start).row)
+        };
         self.seen = Some((matches, current));
-        reached
+        SearchUpdate { reached, unfold }
     }
 }
 

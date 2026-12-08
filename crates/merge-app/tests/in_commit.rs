@@ -4,7 +4,7 @@
 mod jj {
     use std::path::Path;
 
-    use crate::common::{self, act, press_and_wait as press};
+    use crate::common::{self, act, press_and_wait as press, stacked};
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{AnyWindowHandle, TestAppContext};
     use merge_app::{ExitCode, WindowSettings};
@@ -16,20 +16,6 @@ mod jj {
     const KEEP_EDITING: &str = "Keep Editing";
     const SAVE_WITH_CONFLICTS: &str = "Save with Conflicts";
     const TWO_CHANGED: &str = "Saving changes the conflicts of 2 descendants.";
-
-    /// `merge` of `left` and `right` conflicts in `a.txt`; `child` adds `b.txt`; the working
-    /// copy sits on `child`, on disk, and inherits the conflict with it.
-    fn stacked() -> (Fixture, Committed, Committed) {
-        let fixture = Fixture::new();
-        let base = fixture.commit_on(&[], "base", &[("a.txt", b"a\n")]);
-        let left = fixture.commit_on(&[&base], "left", &[("a.txt", b"left\n")]);
-        let right = fixture.commit_on(&[&base], "right", &[("a.txt", b"right\n")]);
-        let merge = fixture.commit_merged(&[&left, &right], "merge", &[]);
-        let child = fixture.commit_merged(&[&merge], "child", &[("b.txt", b"b\n")]);
-        fixture.check_out(&[&child]);
-        fixture.check_out_to_disk();
-        (fixture, merge, child)
-    }
 
     /// The merge window on `a.txt` in `commit`, as `resolve -r` opens it.
     fn open_in(

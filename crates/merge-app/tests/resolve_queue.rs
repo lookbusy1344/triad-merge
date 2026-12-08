@@ -309,13 +309,11 @@ fn a_save_git_cannot_stage_says_so_in_the_status_bar_without_an_alert(cx: &mut T
 }
 
 fn save_note(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<String> {
-    let mut note = None;
     act(cx, window, |window, _| {
-        note = window
+        window
             .try_find(merge_app::window::SAVE_NOTE_ID)
-            .and_then(|found| found.label().map(str::to_owned));
-    });
-    note
+            .and_then(|found| found.label().map(str::to_owned))
+    })
 }
 
 /// The queue on one git conflict, `a.txt`, saved resolved to left while another git command

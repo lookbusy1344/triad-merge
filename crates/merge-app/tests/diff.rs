@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use common::{Finished, act, named, wait};
+use common::{Finished, act, named, settle_scroll, wait};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AnyWindowHandle, Entity, Pixels, Role, ScrollDelta, Size, TestAppContext, point, px, size,
@@ -759,15 +759,13 @@ fn a_file_gone_from_disk_is_left_as_it_is(cx: &mut TestAppContext) {
 
 /// The label of `side`'s banner for a failed reload, if it shows.
 fn read_banner(cx: &mut TestAppContext, o: &Opened, side: Side) -> Option<String> {
-    let mut found = None;
     act(cx, o.window, |window, cx| {
         window.render_frame(cx);
-        found = window.try_find(read_failed_banner_id(side)).map(|banner| {
+        window.try_find(read_failed_banner_id(side)).map(|banner| {
             assert_eq!(banner.role(), Some(Role::Alert));
             banner.label().map_or_else(String::new, str::to_owned)
-        });
-    });
-    found
+        })
+    })
 }
 
 /// One byte past a one-MiB limit.
@@ -900,16 +898,12 @@ fn a_reload_keeps_the_view_on_the_lines_it_showed(cx: &mut TestAppContext) {
     let arriving = "new\n".repeat(ARRIVING);
     std::fs::write(files.path(Side::Left), arriving + &numbered(0)).expect("left");
     disk_changed(cx, &o, Side::Left);
-    for _ in 0..SETTLE_FRAMES {
-        act(cx, o.window, TestWindowExt::render_frame);
-    }
+    settle_scroll(cx, o.window);
     let kept = line * to_f32(SCROLLED + ARRIVING);
     assert_eq!(scroll_tops(cx, &o.view).0, kept, "l50 stays at the top of the left pane");
     // The recompute gives the right pane spacers for the new lines; l50 stays put on both.
     wait(cx, DIFF_DEBOUNCE);
-    for _ in 0..SETTLE_FRAMES {
-        act(cx, o.window, TestWindowExt::render_frame);
-    }
+    settle_scroll(cx, o.window);
     assert_eq!(scroll_tops(cx, &o.view), (kept, kept, line));
 }
 
@@ -921,16 +915,12 @@ fn a_reload_that_drops_lines_above_keeps_the_view_once_the_panes_level(cx: &mut 
     wheel(cx, &o, Side::Left, line * to_f32(SCROLLED));
     std::fs::write(files.path(Side::Left), numbered(ARRIVING)).expect("left");
     disk_changed(cx, &o, Side::Left);
-    for _ in 0..SETTLE_FRAMES {
-        act(cx, o.window, TestWindowExt::render_frame);
-    }
+    settle_scroll(cx, o.window);
     let early = line * to_f32(SCROLLED - ARRIVING);
     assert_eq!(scroll_tops(cx, &o.view).0, early, "l50 is the left's line 40 until it levels");
     // The recompute gives the left pane spacers for the lines it lost: l50 is back on row 50.
     wait(cx, DIFF_DEBOUNCE);
-    for _ in 0..SETTLE_FRAMES {
-        act(cx, o.window, TestWindowExt::render_frame);
-    }
+    settle_scroll(cx, o.window);
     let kept = line * to_f32(SCROLLED);
     assert_eq!(scroll_tops(cx, &o.view), (kept, kept, line));
 }
@@ -944,9 +934,7 @@ fn a_reload_below_the_view_leaves_it_where_it_was(cx: &mut TestAppContext) {
     std::fs::write(files.path(Side::Left), numbered(0) + "tail\n").expect("left");
     disk_changed(cx, &o, Side::Left);
     wait(cx, DIFF_DEBOUNCE);
-    for _ in 0..SETTLE_FRAMES {
-        act(cx, o.window, TestWindowExt::render_frame);
-    }
+    settle_scroll(cx, o.window);
     let kept = line * to_f32(SCROLLED);
     assert_eq!(scroll_tops(cx, &o.view), (kept, kept, line));
 }
@@ -1378,8 +1366,6 @@ fn the_panes_use_the_default_text_size(cx: &mut TestAppContext) {
     }
 }
 
-/// Frames drawn after a scroll, so a change made in one frame shows in the next.
-const SETTLE_FRAMES: usize = 3;
 const SCROLL_LINES: usize = 200;
 /// Lines the left has above the right's first line, so the right starts with spacers.
 const LEFT_ONLY: usize = 3;
@@ -1398,9 +1384,7 @@ fn wheel(cx: &mut TestAppContext, o: &Opened, side: Side, by: gpui_kit::Pixels) 
     act(cx, o.window, |window, cx| {
         window.scroll(pane_id(side), ScrollDelta::Pixels(point(px(0.), -by)), cx);
     });
-    for _ in 0..SETTLE_FRAMES {
-        act(cx, o.window, TestWindowExt::render_frame);
-    }
+    settle_scroll(cx, o.window);
 }
 
 /// How far each pane is scrolled down, and the line height.
@@ -1439,9 +1423,7 @@ fn a_caret_that_scrolls_its_pane_scrolls_the_other(cx: &mut TestAppContext) {
     let end = numbered(LEFT_ONLY).len();
     focus_at(cx, &o, Side::Right, end);
     press(cx, &o, "left");
-    for _ in 0..SETTLE_FRAMES {
-        act(cx, o.window, TestWindowExt::render_frame);
-    }
+    settle_scroll(cx, o.window);
     let (left, right, _) = scroll_tops(cx, &o.view);
     assert_ne!(right, gpui_kit::px(0.), "the right scrolled to its caret");
     assert_eq!(left, right);
@@ -1797,9 +1779,7 @@ fn toggle_scroll_sync(cx: &mut TestAppContext, o: &Opened) {
     act(cx, o.window, |window, cx| {
         window.dispatch_action(Box::new(merge_app::ToggleScrollSync), cx);
     });
-    for _ in 0..SETTLE_FRAMES {
-        act(cx, o.window, TestWindowExt::render_frame);
-    }
+    settle_scroll(cx, o.window);
 }
 
 #[gpui_kit::test]
@@ -1837,18 +1817,14 @@ fn scroll_right(cx: &mut TestAppContext, o: &Opened, side: Side, by: Pixels) {
             state.set_scroll_offset(point(offset.x - by, offset.y), cx);
         });
     });
-    for _ in 0..SETTLE_FRAMES {
-        act(cx, o.window, TestWindowExt::render_frame);
-    }
+    settle_scroll(cx, o.window);
 }
 
 fn toggle_soft_wrap(cx: &mut TestAppContext, o: &Opened) {
     act(cx, o.window, |window, cx| {
         window.dispatch_action(Box::new(merge_app::ToggleSoftWrap), cx);
     });
-    for _ in 0..SETTLE_FRAMES {
-        act(cx, o.window, TestWindowExt::render_frame);
-    }
+    settle_scroll(cx, o.window);
 }
 
 #[gpui_kit::test]
@@ -1898,9 +1874,7 @@ fn a_pane_held_at_its_end_does_not_pull_the_other_back(cx: &mut TestAppContext) 
     let left = pane_left(cx, &o.view, Side::Left);
     let right = pane_left(cx, &o.view, Side::Right);
     assert!(right < left, "the right stops first: {right:?} < {left:?}");
-    for _ in 0..SETTLE_FRAMES {
-        act(cx, o.window, TestWindowExt::render_frame);
-    }
+    settle_scroll(cx, o.window);
     assert_eq!(
         (pane_left(cx, &o.view, Side::Left), pane_left(cx, &o.view, Side::Right)),
         (left, right)
@@ -1929,9 +1903,7 @@ fn a_diagonal_scroll_moves_the_other_pane_both_ways(cx: &mut TestAppContext) {
         act(cx, o.window, |window, cx| {
             window.scroll(pane_id(side), ScrollDelta::Pixels(point(-SIDEWAYS, -down)), cx);
         });
-        for _ in 0..SETTLE_FRAMES {
-            act(cx, o.window, TestWindowExt::render_frame);
-        }
+        settle_scroll(cx, o.window);
         assert_eq!(pane_offset(cx, &o.view, side), (SIDEWAYS, down), "{side:?} itself");
         assert_eq!(pane_offset(cx, &o.view, side.other()), (SIDEWAYS, down), "from {side:?}");
     }
@@ -2173,9 +2145,7 @@ const FAR_LINE: u16 = 150;
 #[gpui_kit::test]
 fn a_far_first_difference_is_scrolled_into_view_in_both_panes(cx: &mut TestAppContext) {
     let o = open(cx, &Files::new(&numbered(0), &numbered_with_change(FAR_LINE)));
-    for _ in 0..SETTLE_FRAMES {
-        act(cx, o.window, TestWindowExt::render_frame);
-    }
+    settle_scroll(cx, o.window);
     let (left, right, line) = scroll_tops(cx, &o.view);
     assert_eq!(left, right, "the panes show the same rows");
     let height = cx.read(|cx| {
@@ -2409,9 +2379,7 @@ fn click_ruler(cx: &mut TestAppContext, o: &Opened, line: f32) {
         let height = f32::from(window.find(DIFF_RULER_ID).bounds().size.height);
         window.click_at(DIFF_RULER_ID, point(ACROSS, px(line / 1000. * height)), cx);
     });
-    for _ in 0..3 {
-        act(cx, o.window, TestWindowExt::render_frame);
-    }
+    settle_scroll(cx, o.window);
 }
 
 #[gpui_kit::test]
@@ -2466,9 +2434,7 @@ fn click_pane(
             cx,
         );
     });
-    for _ in 0..3 {
-        act(cx, o.window, TestWindowExt::render_frame);
-    }
+    settle_scroll(cx, o.window);
 }
 
 fn pane_top_and_view(cx: &mut TestAppContext, o: &Opened, side: Side) -> (Pixels, Pixels) {
@@ -2488,18 +2454,14 @@ fn the_left_panes_bar_shows_by_default_so_a_click_at_its_foot_scrolls_to_the_end
     act(cx, o.window, |window, cx| {
         window.scroll(pane_id(Side::Left), ScrollDelta::Pixels(point(px(0.), px(-1_000_000.))), cx);
     });
-    for _ in 0..3 {
-        act(cx, o.window, TestWindowExt::render_frame);
-    }
+    settle_scroll(cx, o.window);
     let end = pane_top_and_view(cx, &o, Side::Left).0;
     o.view.update(cx, |view, cx| {
         view.editor(Side::Left).update(cx, |state, cx| {
             state.set_scroll_offset(point(Pixels::ZERO, Pixels::ZERO), cx);
         });
     });
-    for _ in 0..3 {
-        act(cx, o.window, TestWindowExt::render_frame);
-    }
+    settle_scroll(cx, o.window);
     assert_eq!(pane_top_and_view(cx, &o, Side::Left).0, Pixels::ZERO);
     click_pane(cx, &o, Side::Left, BAR_FROM_RIGHT, px(1.));
     assert_eq!(pane_top_and_view(cx, &o, Side::Left).0, end);
@@ -2620,7 +2582,7 @@ fn a_shorter_sides_filler_rows_take_the_bar_without_the_frame(cx: &mut TestAppCo
     // Left byte 0 is in a, unchanged: no bar anywhere.
     wait(cx, BLINK * 5);
     focus_at(cx, &o, Side::Left, 0);
-    settle(cx, &o);
+    settle_scroll(cx, o.window);
     assert_eq!(filler_bars(cx, &o, Side::Right), []);
 }
 
@@ -2731,11 +2693,11 @@ fn the_current_difference_takes_an_edge_bar_in_both_panes(cx: &mut TestAppContex
     assert_eq!(edge_bars(cx, &o.view), [Some(2..4), Some(2..4)]);
     // Left byte 0 is in a, unchanged: no bar.
     focus_at(cx, &o, Side::Left, 0);
-    settle(cx, &o);
+    settle_scroll(cx, o.window);
     assert_eq!(edge_bars(cx, &o.view), NO_FRAMES);
     // Left byte 6 is in d, which the right deletes: the right pane has no lines for it.
     focus_at(cx, &o, Side::Left, 6);
-    settle(cx, &o);
+    settle_scroll(cx, o.window);
     assert_eq!(edge_bars(cx, &o.view), [Some(6..8), None]);
     // The right's filler row for d, above line 3, takes the bar instead.
     assert_eq!(filler_bars(cx, &o, Side::Right), [(3, 1, false)]);
@@ -2746,11 +2708,11 @@ fn the_edge_bar_follows_the_focused_panes_caret(cx: &mut TestAppContext) {
     let files = Files::new(FIVE_LEFT, FIVE_RIGHT);
     let o = open(cx, &files);
     focus_at(cx, &o, Side::Left, 6);
-    settle(cx, &o);
+    settle_scroll(cx, o.window);
     assert_eq!(edge_bars(cx, &o.view), [Some(6..8), None]);
     // Right byte 2 starts B, the first difference; the left caret stays in d.
     focus_at(cx, &o, Side::Right, 2);
-    settle(cx, &o);
+    settle_scroll(cx, o.window);
     assert_eq!(edge_bars(cx, &o.view), [Some(2..4), Some(2..4)]);
 }
 
@@ -2992,17 +2954,11 @@ fn lines_tall(count: usize) -> gpui_kit::Pixels {
     LINE * count
 }
 
-fn settle(cx: &mut TestAppContext, o: &Opened) {
-    for _ in 0..SETTLE_FRAMES {
-        act(cx, o.window, TestWindowExt::render_frame);
-    }
-}
-
 #[gpui_kit::test]
 fn navigation_centres_a_change_that_fits_and_tops_one_that_does_not(cx: &mut TestAppContext) {
     let files = Files::new(&two_changes("L"), &two_changes("R"));
     let o = open(cx, &files);
-    settle(cx, &o);
+    settle_scroll(cx, o.window);
     let height =
         cx.read(|cx| o.view.read(cx).editor(Side::Left).read(cx).input_bounds().size.height);
     let short = lines_tall(SHORT_CHANGE.len());
@@ -3013,12 +2969,12 @@ fn navigation_centres_a_change_that_fits_and_tops_one_that_does_not(cx: &mut Tes
     assert_eq!(scroll_tops(cx, &o.view), (centred, centred, LINE));
 
     press(cx, &o, "secondary-down");
-    settle(cx, &o);
+    settle_scroll(cx, o.window);
     let top = lines_tall(TALL_CHANGE.start);
     assert_eq!(scroll_tops(cx, &o.view), (top, top, LINE));
 
     press(cx, &o, "secondary-up");
-    settle(cx, &o);
+    settle_scroll(cx, o.window);
     assert_eq!(scroll_tops(cx, &o.view), (centred, centred, LINE));
 }
 
@@ -3118,9 +3074,7 @@ fn long_against_short() -> Files {
 fn wrapped_panes_stay_level_below_a_long_changed_line(cx: &mut TestAppContext) {
     let settings = DiffSettings { soft_wrap: true, ..DiffSettings::default() };
     let o = open_set(cx, &long_against_short(), &settings);
-    for _ in 0..SETTLE_FRAMES {
-        act(cx, o.window, TestWindowExt::render_frame);
-    }
+    settle_scroll(cx, o.window);
     let wrapped = wrap_rows(cx, &o.view, Side::Left, 1);
     assert!(wrapped > 1, "the long line wraps: {wrapped} rows");
     // `end`, line 2 on both sides, sits on the same display row; the right pane takes the
@@ -3153,16 +3107,12 @@ fn navigation_reveals_a_change_below_wrapped_lines(cx: &mut TestAppContext) {
     let files = Files::new(&format!("{long}left\nend\n"), &format!("{long}right\nend\n"));
     let settings = DiffSettings { soft_wrap: true, ..DiffSettings::default() };
     let o = open_set(cx, &files, &settings);
-    for _ in 0..SETTLE_FRAMES {
-        act(cx, o.window, TestWindowExt::render_frame);
-    }
+    settle_scroll(cx, o.window);
     assert!(wrap_rows(cx, &o.view, Side::Left, 0) > 1, "the lines above wrap");
     act(cx, o.window, |window, cx| {
         window.click(Tool::NextDifference.id(), cx);
     });
-    for _ in 0..SETTLE_FRAMES {
-        act(cx, o.window, TestWindowExt::render_frame);
-    }
+    settle_scroll(cx, o.window);
     let (row, _) = display_row(cx, &o.view, Side::Left, WRAPPED_ABOVE);
     let change_top = LINE * f32::from(u16::try_from(row).expect("a few hundred rows"));
     let view = cx.read(|cx| o.view.read(cx).editor(Side::Left).read(cx).input_bounds().size.height);
@@ -3469,9 +3419,7 @@ fn a_search_step_into_a_fold_opens_it_and_shows_the_match(cx: &mut TestAppContex
     press(cx, &o, "secondary-f");
     search_for(cx, &o, Side::Right, "l150");
     next_match(cx, &o, Side::Right);
-    for _ in 0..SETTLE_FRAMES {
-        act(cx, o.window, TestWindowExt::render_frame);
-    }
+    settle_scroll(cx, o.window);
     for side in SIDES_OF_TEST {
         assert_eq!(hidden(cx, &o.view, side), [0..7], "{side:?}");
     }
@@ -3536,9 +3484,7 @@ fn a_jump_scrolls_to_the_difference_past_folds(cx: &mut TestAppContext) {
     "y\n".clone_into(&mut right[300]);
     let o = open_collapsed(cx, &Files::new(&left.concat(), &right.concat()), 3);
     press(cx, &o, "secondary-down");
-    for _ in 0..SETTLE_FRAMES {
-        act(cx, o.window, TestWindowExt::render_frame);
-    }
+    settle_scroll(cx, o.window);
     let row = cx.read(|cx| {
         o.view.read(cx).editor(Side::Right).read(cx).display_map().buffer_line_to_display_row(300)
     });

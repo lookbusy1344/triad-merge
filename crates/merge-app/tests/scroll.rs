@@ -4,7 +4,7 @@ use crate::common;
 use merge_core::index::Line;
 use merge_view::rows::RowIx;
 
-use common::{act, doc, open, set_caret};
+use common::{act, doc, open, set_caret, settle_scroll};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AnyWindowHandle, ElementId, Entity, InputEvent as _, Pixels, ScrollDelta, ScrollEvent,
@@ -16,8 +16,6 @@ use merge_app::window::{INPUT_LINES_ID, RESULT_ID, ROW_HEIGHT, cell_id};
 
 const LINES: usize = 200;
 const CONFLICT_LINE: usize = 2;
-/// Frames drawn after a scroll, so a change made in one frame shows in the next.
-const SETTLE_FRAMES: usize = 3;
 
 fn numbered(edit: Option<&str>) -> String {
     (0..LINES)
@@ -34,18 +32,12 @@ fn conflict(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MergeWindow>) {
     open(cx, doc(&numbered(None), &numbered(Some("L")), &numbered(Some("R"))))
 }
 
-fn settle(cx: &mut TestAppContext, window: AnyWindowHandle) {
-    for _ in 0..SETTLE_FRAMES {
-        act(cx, window, TestWindowExt::render_frame);
-    }
-}
-
 /// Scroll the pane under `id` down by `by`.
 fn wheel(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<ElementId>, by: Pixels) {
     act(cx, window, |window, cx| {
         window.scroll(id, ScrollDelta::Pixels(point(px(0.), -by)), cx);
     });
-    settle(cx, window);
+    settle_scroll(cx, window);
 }
 
 /// The rows' and the result's scroll tops, and the result's line height.
@@ -130,7 +122,7 @@ fn synced_panes_stay_put(cx: &mut TestAppContext) {
     let (window, view) = conflict(cx);
     wheel(cx, window, cell_id(0, RowIx::new(1)), ROW_HEIGHT * 40.);
     let synced = tops(cx, &view);
-    settle(cx, window);
+    settle_scroll(cx, window);
     assert_eq!(tops(cx, &view), synced, "no echo between the panes");
 }
 
@@ -141,7 +133,7 @@ fn a_caret_moved_off_screen_moves_the_rows(cx: &mut TestAppContext) {
     // Result line 150 is row 3 + (150 - 4) = 149.
     let at = cx.read(|cx| view.read(cx).document().byte_of_line(Line::new(150)).get());
     set_caret(cx, &view, at);
-    settle(cx, window);
+    settle_scroll(cx, window);
     act(cx, window, |window, _| {
         assert!(window.try_find(cell_id(0, RowIx::new(149))).is_some(), "row 149 shows");
         assert!(window.try_find(cell_id(0, RowIx::new(0))).is_none(), "row 0 is scrolled away");
@@ -181,7 +173,7 @@ fn toggle_scroll_sync(cx: &mut TestAppContext, window: AnyWindowHandle) {
     act(cx, window, |window, cx| {
         window.dispatch_action(Box::new(merge_app::ToggleScrollSync), cx);
     });
-    settle(cx, window);
+    settle_scroll(cx, window);
 }
 
 #[gpui_kit::test]
@@ -329,7 +321,7 @@ fn sweep(
         }
     }
     assert!(past_end > PACKETS_PAST_END, "{SWEEP_PACKETS} packets did not sweep {id} to its end");
-    settle(cx, window);
+    settle_scroll(cx, window);
 }
 
 #[gpui_kit::test]
@@ -427,7 +419,7 @@ fn the_gesture_after_a_lift_scrolls_the_result_from_its_first_packet(cx: &mut Te
         // The fingers lift while still moving.
         trackpad(cx, window, px(0.), TouchPhase::Ended);
         cx.executor().advance_clock(PACKET_INTERVAL);
-        settle(cx, window);
+        settle_scroll(cx, window);
     }
 }
 
@@ -471,14 +463,14 @@ fn result_view(cx: &mut TestAppContext, view: &Entity<MergeWindow>) -> Pixels {
 
 fn next_conflict(cx: &mut TestAppContext, window: AnyWindowHandle, step: Tool) {
     act(cx, window, |window, cx| window.click(step.id(), cx));
-    settle(cx, window);
+    settle_scroll(cx, window);
 }
 
 #[gpui_kit::test]
 fn navigation_centres_a_conflict_that_fits_and_tops_one_that_does_not(cx: &mut TestAppContext) {
     let (window, view) =
         open(cx, doc(&two_conflicts("l"), &two_conflicts("L"), &two_conflicts("R")));
-    settle(cx, window);
+    settle_scroll(cx, window);
     let height = rows_view(cx, &view);
     let short = rows_tall(&SHORT_CONFLICT);
     assert!(short <= height && short * 2. > height, "the short conflict fits, just");
@@ -515,7 +507,7 @@ fn small_conflict(side: &str) -> String {
 fn a_jump_centres_the_rows_and_the_result_lines_each_by_their_own_height(cx: &mut TestAppContext) {
     let (window, view) =
         open(cx, doc(&small_conflict("l"), &small_conflict("L"), &small_conflict("R")));
-    settle(cx, window);
+    settle_scroll(cx, window);
     let (rows_h, result_h) = (rows_view(cx, &view), result_view(cx, &view));
     let line = tops(cx, &view).2;
     // 5 rows; 10 result lines, both sides.

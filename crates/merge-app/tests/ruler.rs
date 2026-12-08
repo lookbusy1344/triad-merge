@@ -2,7 +2,7 @@
 
 use crate::common;
 
-use common::{act, caret, doc, open, set_caret};
+use common::{act, caret, doc, open, set_caret, settle_scroll};
 use gpui_kit::test::{TestEventExt as _, TestWindowExt};
 use gpui_kit::{
     AnyWindowHandle, Entity, MouseButton, Pixels, ScrollDelta, TestAppContext, point, px,
@@ -14,7 +14,6 @@ const LINES: usize = 1000;
 /// Result lines: 0-39, the conflict's left 40-49 and right 50-59, then 60-1009.
 const RESULT_LINES: f32 = 1010.;
 /// Frames drawn after a click, so a scroll set in one frame applies in the next.
-const SETTLE_FRAMES: usize = 3;
 /// Across the strip, inside its 12 px.
 const ACROSS: Pixels = px(6.);
 /// 10 pt text at 1.5 lines (spec §6.4).
@@ -33,12 +32,6 @@ fn conflict(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MergeWindow>) {
     open(cx, doc(&numbered(None), &numbered(Some("L")), &numbered(Some("R"))))
 }
 
-fn settle(cx: &mut TestAppContext, window: AnyWindowHandle) {
-    for _ in 0..SETTLE_FRAMES {
-        act(cx, window, TestWindowExt::render_frame);
-    }
-}
-
 /// Click the strip `line` lines of the result down.
 fn click_at_line(cx: &mut TestAppContext, window: AnyWindowHandle, line: f32) {
     act(cx, window, |window, cx| {
@@ -46,7 +39,7 @@ fn click_at_line(cx: &mut TestAppContext, window: AnyWindowHandle, line: f32) {
         let y = px(line / RESULT_LINES * height);
         window.click_at(RULER_ID, point(ACROSS, y), cx);
     });
-    settle(cx, window);
+    settle_scroll(cx, window);
 }
 
 fn result_top(cx: &mut TestAppContext, view: &Entity<MergeWindow>) -> Pixels {
@@ -68,7 +61,7 @@ fn a_click_between_marks_scrolls_there_and_leaves_the_caret(cx: &mut TestAppCont
     let (window, view) = conflict(cx);
     act(cx, window, |window, cx| window.click(RESULT_ID, cx));
     set_caret(cx, &view, 0);
-    settle(cx, window);
+    settle_scroll(cx, window);
     click_at_line(cx, window, 500.5);
     let view_height =
         cx.read(|cx| f32::from(view.read(cx).result_editor().read(cx).input_bounds().size.height));
@@ -95,7 +88,7 @@ fn scroll_result(
             state.set_scroll_offset(point(Pixels::ZERO, px(-top)), cx);
         });
     });
-    settle(cx, window);
+    settle_scroll(cx, window);
 }
 
 /// Press the strip at `from`, move to `to`, both down from its top, and let go there.
@@ -107,7 +100,7 @@ fn drag_strip(cx: &mut TestAppContext, window: AnyWindowHandle, from: Pixels, to
         window.pointer_move(at(to), Some(MouseButton::Left), cx);
         window.pointer_up(at(to), MouseButton::Left, cx);
     });
-    settle(cx, window);
+    settle_scroll(cx, window);
 }
 
 /// The end of the result's scroll, where the wheel stops; the result is back at its top after.
@@ -119,7 +112,7 @@ fn result_end(
     act(cx, window, |window, cx| {
         window.scroll(RESULT_ID, ScrollDelta::Pixels(point(px(0.), px(-1_000_000.))), cx);
     });
-    settle(cx, window);
+    settle_scroll(cx, window);
     let end = result_top(cx, view);
     scroll_result(cx, window, view, 0.);
     end
@@ -128,7 +121,7 @@ fn result_end(
 #[gpui_kit::test]
 fn the_thumb_drags_the_result_to_its_end_and_back(cx: &mut TestAppContext) {
     let (window, view) = conflict(cx);
-    settle(cx, window);
+    settle_scroll(cx, window);
     let end = result_end(cx, window, &view);
     let height = ruler_height(cx, window);
     // The thumb starts at the top; a drag well past the foot holds it there.
@@ -141,7 +134,7 @@ fn the_thumb_drags_the_result_to_its_end_and_back(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_press_on_the_track_centres_there_and_then_drags_the_thumb(cx: &mut TestAppContext) {
     let (window, view) = conflict(cx);
-    settle(cx, window);
+    settle_scroll(cx, window);
     let end = result_end(cx, window, &view);
     let height = ruler_height(cx, window);
     // Line 500 of 1010, between the marks, then on past the foot.

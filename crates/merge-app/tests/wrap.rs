@@ -2,7 +2,7 @@
 
 use crate::common;
 
-use common::{act, doc};
+use common::{act, doc, settle_scroll};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
@@ -14,8 +14,6 @@ use merge_app::{MergeWindow, NextConflict, ToggleSoftWrap, Typography, WindowSet
 use merge_core::document::MergeDocument;
 use merge_view::rows::RowIx;
 
-/// Frames drawn after a scroll, so a change made in one frame shows in the next.
-const SETTLE_FRAMES: usize = 3;
 /// Characters in the long line: wider than any pane.
 const LONG: u16 = 400;
 /// A sideways scroll well inside the long line.
@@ -57,9 +55,7 @@ fn open(cx: &mut TestAppContext, doc: MergeDocument) -> (AnyWindowHandle, Entity
 
 fn settle(cx: &mut TestAppContext, window: AnyWindowHandle) {
     cx.run_until_parked();
-    for _ in 0..SETTLE_FRAMES {
-        act(cx, window, TestWindowExt::render_frame);
-    }
+    settle_scroll(cx, window);
 }
 
 /// How far the result is scrolled right.
