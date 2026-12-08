@@ -2,14 +2,11 @@
 //! opening the directory window on the change's edits since that version, and the exit code.
 
 mod jj {
-    use std::cell::RefCell;
-    use std::rc::Rc;
 
     use crate::common::tool_window::assert_frame;
-    use crate::common::{act, label};
-    use gpui_kit::base::Root;
+    use crate::common::{act, click_and_wait as click, label, only_window, windows};
     use gpui_kit::test::TestWindowExt;
-    use gpui_kit::{AnyWindowHandle, App, Entity, TestAppContext, VisualTestContext};
+    use gpui_kit::{Entity, TestAppContext, VisualTestContext};
     use merge_app::dir_window::{DirWindow, SUMMARY_ID as DIR_SUMMARY};
     use merge_app::evolog_window::{
         self, EvologStart, EvologWindow, NOTE_ID, REFRESH_ID, SUMMARY_ID, version_id,
@@ -36,17 +33,11 @@ mod jj {
         [child, rebased, edited]
     }
 
-    struct Started {
-        window: AnyWindowHandle,
-        view: Entity<EvologWindow>,
-        exits: Rc<RefCell<Vec<ExitCode>>>,
-    }
+    type Started = crate::common::Started<EvologWindow>;
 
     /// The evolog window on `change`, recording the codes it exits with, once its list has
     /// landed.
     fn start(cx: &mut TestAppContext, fixture: &Fixture, change: &str) -> Started {
-        let exits = Rc::new(RefCell::new(Vec::new()));
-        let record = Rc::clone(&exits);
         let start = EvologStart {
             cwd: fixture.root().as_std_path().to_owned(),
             rev: Some(change.to_owned()),
@@ -57,34 +48,7 @@ mod jj {
             discovery: merge_session::repository::Discovery::new(ConfigEnv::default()),
             watch: false,
         };
-        let (window, view) = cx.update(|cx| {
-            gpui_kit::init(cx);
-            merge_app::init(cx);
-            evolog_window::start(start, move |code, _: &mut App| record.borrow_mut().push(code), cx)
-                .expect("the window opens")
-        });
-        cx.run_until_parked();
-        Started { window, view, exits }
-    }
-
-    fn click(cx: &mut TestAppContext, window: AnyWindowHandle, id: gpui_kit::ElementId) {
-        act(cx, window, TestWindowExt::render_frame);
-        act(cx, window, |window, cx| window.click(id, cx));
-        cx.run_until_parked();
-    }
-
-    /// Each open directory window.
-    fn dir_windows(cx: &mut TestAppContext) -> Vec<(AnyWindowHandle, Entity<DirWindow>)> {
-        cx.update(|cx| {
-            cx.windows()
-                .into_iter()
-                .filter_map(|w| {
-                    let root = w.downcast::<Root>()?.read(cx).ok()?;
-                    let view = root.view().clone().downcast::<DirWindow>().ok()?;
-                    Some((w, view))
-                })
-                .collect()
-        })
+        crate::common::start_tool(cx, start, evolog_window::start)
     }
 
     fn commits(cx: &mut TestAppContext, view: &Entity<EvologWindow>) -> Vec<String> {
@@ -104,7 +68,7 @@ mod jj {
         let started = start(cx, &fixture, &child.change_id);
         assert_eq!(commits(cx, &started.view), [edited.commit, rebased.commit, child.commit]);
         assert_eq!(label(cx, started.window, SUMMARY_ID), "3 versions");
-        assert_eq!(dir_windows(cx).len(), 0);
+        assert_eq!(windows::<DirWindow>(cx).len(), 0);
         assert_eq!(note(cx, &started.view), None);
     }
 
@@ -115,7 +79,7 @@ mod jj {
         let started = start(cx, &fixture, &child.change_id);
         // The oldest version: the rebase's edit to `a.txt` is taken out.
         click(cx, started.window, version_id(2));
-        let [(window, dir)] = &dir_windows(cx)[..] else { panic!("one directory window") };
+        let (window, dir) = &only_window::<DirWindow>(cx);
         let files: Vec<_> = cx.read(|cx| {
             dir.read(cx)
                 .files()
@@ -135,7 +99,7 @@ mod jj {
         let [child, ..] = edited_after_a_rebase(&fixture);
         let started = start(cx, &fixture, &child.change_id);
         click(cx, started.window, version_id(0));
-        assert_eq!(dir_windows(cx).len(), 0);
+        assert_eq!(windows::<DirWindow>(cx).len(), 0);
         let shown = note(cx, &started.view);
         assert_eq!(shown.as_deref(), Some("No difference from the current version."));
         assert_eq!(label(cx, started.window, NOTE_ID), "No difference from the current version.");
@@ -148,7 +112,7 @@ mod jj {
         let started = start(cx, &fixture, &child.change_id);
         click(cx, started.window, version_id(2));
         click(cx, started.window, version_id(1));
-        assert_eq!(dir_windows(cx).len(), 1);
+        assert_eq!(windows::<DirWindow>(cx).len(), 1);
     }
 
     #[gpui_kit::test]
@@ -157,13 +121,13 @@ mod jj {
         let [child, ..] = edited_after_a_rebase(&fixture);
         let started = start(cx, &fixture, &child.change_id);
         click(cx, started.window, version_id(2));
-        let [(dir, _)] = dir_windows(cx)[..] else { panic!("one directory window") };
+        let (dir, _) = only_window::<DirWindow>(cx);
         act(cx, dir, |window, cx| window.press("escape", cx));
         cx.run_until_parked();
-        assert_eq!(dir_windows(cx).len(), 0);
-        assert_eq!(started.exits.borrow().as_slice(), [], "the run goes on");
+        assert_eq!(windows::<DirWindow>(cx).len(), 0);
+        assert_eq!(started.finished.codes(), [], "the run goes on");
         click(cx, started.window, version_id(1));
-        assert_eq!(dir_windows(cx).len(), 1);
+        assert_eq!(windows::<DirWindow>(cx).len(), 1);
     }
 
     #[gpui_kit::test]
@@ -174,7 +138,7 @@ mod jj {
         click(cx, started.window, version_id(2));
         assert!(!VisualTestContext::from_window(started.window, cx).simulate_close());
         cx.run_until_parked();
-        assert_eq!(started.exits.borrow().as_slice(), []);
+        assert_eq!(started.finished.codes(), []);
     }
 
     #[gpui_kit::test]
@@ -184,7 +148,7 @@ mod jj {
         let started = start(cx, &fixture, &child.change_id);
         assert!(VisualTestContext::from_window(started.window, cx).simulate_close());
         cx.run_until_parked();
-        assert_eq!(started.exits.borrow().as_slice(), [ExitCode::Resolved]);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 
     #[gpui_kit::test]

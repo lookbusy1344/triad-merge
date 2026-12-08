@@ -4,15 +4,19 @@
 //! window's lists, and an optional footer. Escape in a list, Cancel (⌘W) and Save & Exit (⌘Q)
 //! close the window as its close button does: a tool window has nothing to save.
 
-use gpui_kit::base::ObservedElement;
+use std::rc::Rc;
 
-use crate::alert;
 use crate::decorations::{self, Fit};
+use crate::window::OpenError;
+use crate::{ExitCode, Finish, alert, ignore_closed_view};
+use gpui_kit::base::ObservedElement;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, h_flex};
 use gpui_kit::{
-    App, Div, ElementId, InteractiveElement as _, ParentElement as _, Pixels, Role, SharedString,
-    Stateful, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div, px,
+    AnyWindowHandle, App, AppContext as _, Context, Div, ElementId, Entity, FocusHandle,
+    InteractiveElement as _, ParentElement as _, Pixels, Render, Role, SharedString, Size,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Task, TestSupportExt as _, Window,
+    WindowBounds, WindowOptions, div, px,
 };
 
 /// The key context of a tool window, in which Cancel and Save & Exit bind.
@@ -24,6 +28,100 @@ const SUMMARY_HEIGHT: Pixels = crate::button::HEIGHT;
 /// The space between the header's or status line's text and the window's sides. With the
 /// list's inset and a row's padding, a row's text lines up with it.
 const SIDE: Pixels = px(12.);
+
+pub(crate) fn open<V: Render>(
+    size: Size<Pixels>,
+    title: Option<SharedString>,
+    close: fn(&mut V, &mut Context<V>) -> bool,
+    cx: &mut App,
+    build: impl FnOnce(FocusHandle, &mut Context<V>) -> V,
+) -> Result<(AnyWindowHandle, Entity<V>), OpenError> {
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(gpui_kit::Bounds::centered(None, size, cx))),
+        ..crate::menu_bar::plain_options()
+    };
+    Ok(gpui_kit::open_window(options, cx, |window, cx| {
+        if let Some(title) = title {
+            window.set_window_title(&title);
+        }
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        let view = cx.new(|cx| build(focus, cx));
+        let weak = view.downgrade();
+        window.on_window_should_close(cx, move |_, cx| weak.update(cx, close).unwrap_or(true));
+        view
+    })?)
+}
+
+type ExitFn = dyn Fn(ExitCode, &mut App);
+
+/// A close waits for the tool's jobs to land. An open child takes focus first.
+pub(crate) struct Close {
+    exit: Rc<ExitFn>,
+    requested: bool,
+}
+
+impl Close {
+    pub(crate) fn new(exit: impl Fn(ExitCode, &mut App) + 'static) -> Self {
+        Self { exit: Rc::new(exit), requested: false }
+    }
+
+    pub(crate) fn request(
+        &mut self,
+        child: Option<AnyWindowHandle>,
+        busy: bool,
+        code: ExitCode,
+        cx: &mut App,
+    ) -> bool {
+        if raise(child, cx) {
+            return false;
+        }
+        self.requested = true;
+        self.finish_if_ready(busy, code, cx)
+    }
+
+    pub(crate) fn finish_if_ready(&self, busy: bool, code: ExitCode, cx: &mut App) -> bool {
+        if self.requested && !busy {
+            let exit = Rc::clone(&self.exit);
+            cx.defer(move |cx| exit(code, cx));
+            return true;
+        }
+        false
+    }
+}
+
+pub(crate) fn raise(child: Option<AnyWindowHandle>, cx: &mut App) -> bool {
+    let Some(child) = child else { return false };
+    cx.defer(move |cx| {
+        ignore_closed_view(child.update(cx, |_, window, _| window.activate_window()));
+    });
+    true
+}
+
+/// Run the callback once the child releases its window borrow.
+pub(crate) fn on_finish<V: 'static>(
+    view: &Entity<V>,
+    finish: impl Fn(&mut V, ExitCode, &mut Context<V>) + Clone + 'static,
+    cx: &mut App,
+) {
+    let view = view.downgrade();
+    cx.set_global(Finish::new(move |code, cx| {
+        let (view, finish) = (view.clone(), finish.clone());
+        cx.defer(move |cx| ignore_closed_view(view.update(cx, |view, cx| finish(view, code, cx))));
+    }));
+}
+
+pub(crate) fn receive<V: 'static, T: 'static>(
+    task: Task<T>,
+    receive: impl FnOnce(&mut V, T, &mut Context<V>) + 'static,
+    cx: &mut Context<V>,
+) {
+    cx.spawn(async move |this, cx| {
+        let result = task.await;
+        ignore_closed_view(this.update(cx, |this, cx| receive(this, result, cx)));
+    })
+    .detach();
+}
 
 /// A tool window's root: it fills the window in the theme's colours at the chrome's text
 /// size, holds the key context and, where triad draws the frame, the title bar, and closes

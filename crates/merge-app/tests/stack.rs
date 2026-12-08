@@ -2,11 +2,12 @@
 //! opening in the merge window, a refresh after each save, the preview, and the exit code.
 
 mod jj {
-    use std::cell::RefCell;
-    use std::rc::Rc;
 
     use crate::common::tool_window::{LIST_INSET, LIST_TOP, ROW_HEIGHT, assert_frame};
-    use crate::common::{act, bounds, is_selected, label, viewport_width};
+    use crate::common::{
+        act, bounds, click_and_wait as click, is_selected, label, press_and_wait as press,
+        viewport_width,
+    };
     use gpui_kit::base::Root;
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{AnyWindowHandle, App, Entity, Role, TestAppContext, VisualTestContext};
@@ -44,11 +45,7 @@ mod jj {
         (fixture, merge, child)
     }
 
-    struct Started {
-        window: AnyWindowHandle,
-        view: Entity<StackWindow>,
-        exits: Rc<RefCell<Vec<ExitCode>>>,
-    }
+    type Started = crate::common::Started<StackWindow>;
 
     /// The stack window at `fixture`'s root on the default revset, recording the codes it
     /// exits with, once its list has landed.
@@ -58,8 +55,6 @@ mod jj {
 
     /// [`start`] on `revset`.
     fn start_on(cx: &mut TestAppContext, fixture: &Fixture, revset: Option<&str>) -> Started {
-        let exits = Rc::new(RefCell::new(Vec::new()));
-        let record = Rc::clone(&exits);
         let start = StackStart {
             cwd: fixture.root().as_std_path().to_owned(),
             revset: revset.map(str::to_owned),
@@ -68,25 +63,7 @@ mod jj {
             settings: WindowSettings::default(),
             discovery: merge_session::repository::Discovery::new(ConfigEnv::default()),
         };
-        let (window, view) = cx.update(|cx| {
-            gpui_kit::init(cx);
-            merge_app::init(cx);
-            stack_window::start(start, move |code, _: &mut App| record.borrow_mut().push(code), cx)
-                .expect("the window opens")
-        });
-        cx.run_until_parked();
-        Started { window, view, exits }
-    }
-
-    fn click(cx: &mut TestAppContext, window: AnyWindowHandle, id: gpui_kit::ElementId) {
-        act(cx, window, TestWindowExt::render_frame);
-        act(cx, window, |window, cx| window.click(id, cx));
-        cx.run_until_parked();
-    }
-
-    fn press(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
-        act(cx, window, |window, cx| window.press(key, cx));
-        cx.run_until_parked();
+        crate::common::start_tool(cx, start, stack_window::start)
     }
 
     /// Each open merge window.
@@ -143,15 +120,14 @@ mod jj {
             discovery,
         };
         let (window, view) = cx.update(|cx| {
-            gpui_kit::init(cx);
-            merge_app::init(cx);
+            crate::common::init(cx);
             stack_window::start(start, |_, _: &mut App| {}, cx).expect("the window opens")
         });
         let shown = |cx: &mut TestAppContext| view.read_with(cx, |view, _| view.commits().to_vec());
         assert_eq!(shown(cx), listed.commits, "shown before any job runs");
         cx.run_until_parked();
         assert_eq!(shown(cx), listed.commits, "not listed again");
-        click(cx, window, REFRESH_ID.into());
+        click(cx, window, REFRESH_ID);
         assert_eq!(shown(cx).len(), MERGE + 1, "a refresh lists the window's revset");
     }
 
@@ -192,7 +168,7 @@ mod jj {
         assert_eq!(listed(cx, &started.view), []);
         let note = cx.read(|cx| started.view.read(cx).note().map(str::to_owned));
         assert_eq!(note, Some(format!("Resolved a.txt in {}.", short(&merge.change_id))));
-        assert_eq!(started.exits.borrow().as_slice(), [], "the run goes on");
+        assert_eq!(started.finished.codes(), [], "the run goes on");
     }
 
     fn note(cx: &mut TestAppContext, started: &Started) -> Option<String> {
@@ -353,7 +329,7 @@ mod jj {
         press(cx, merging, "secondary-alt-down");
         press(cx, merging, "secondary-1");
         let operations = fixture.operation_count();
-        click(cx, started.window, PREVIEW_ID.into());
+        click(cx, started.window, PREVIEW_ID);
         let preview = cx.read(|cx| started.view.read(cx).preview().cloned());
         let Some(Preview::Done(rewrite)) = preview else {
             panic!("a finished preview, got {preview:?}")
@@ -380,7 +356,7 @@ mod jj {
     fn preview_needs_an_open_merge_window(cx: &mut TestAppContext) {
         let (fixture, ..) = stacked();
         let started = start(cx, &fixture);
-        click(cx, started.window, PREVIEW_ID.into());
+        click(cx, started.window, PREVIEW_ID);
         assert_eq!(cx.read(|cx| started.view.read(cx).preview().cloned()), None);
     }
 
@@ -390,7 +366,7 @@ mod jj {
         let started = start(cx, &fixture);
         assert!(VisualTestContext::from_window(started.window, cx).simulate_close());
         cx.run_until_parked();
-        assert_eq!(started.exits.borrow().as_slice(), [ExitCode::Conflicts]);
+        assert_eq!(started.finished.codes(), [ExitCode::Conflicts]);
     }
 
     /// jj's shortest conflict markers.
@@ -415,9 +391,9 @@ mod jj {
         act(cx, started.window, TestWindowExt::render_frame);
         act(cx, started.window, |window, cx| window.click(REFRESH_ID, cx));
         assert!(!VisualTestContext::from_window(started.window, cx).simulate_close());
-        assert_eq!(started.exits.borrow().as_slice(), []);
+        assert_eq!(started.finished.codes(), []);
         cx.run_until_parked();
-        assert_eq!(started.exits.borrow().as_slice(), [ExitCode::Resolved]);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 
     #[gpui_kit::test]
@@ -433,7 +409,7 @@ mod jj {
         cx.run_until_parked();
         assert!(VisualTestContext::from_window(started.window, cx).simulate_close());
         cx.run_until_parked();
-        assert_eq!(started.exits.borrow().as_slice(), [ExitCode::Resolved]);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 
     #[gpui_kit::test]
@@ -443,7 +419,7 @@ mod jj {
         click(cx, started.window, path_id(0, 0));
         assert!(!VisualTestContext::from_window(started.window, cx).simulate_close());
         cx.run_until_parked();
-        assert_eq!(started.exits.borrow().as_slice(), []);
+        assert_eq!(started.finished.codes(), []);
         assert_eq!(merge_windows(cx).len(), 1);
     }
 
@@ -471,7 +447,7 @@ mod jj {
         let (fixture, ..) = stacked();
         let started = start(cx, &fixture);
         press(cx, started.window, "escape");
-        assert_eq!(started.exits.borrow().as_slice(), [ExitCode::Conflicts]);
+        assert_eq!(started.finished.codes(), [ExitCode::Conflicts]);
         assert!(!cx.update(|cx| cx.windows().contains(&started.window)), "the window closed");
     }
 

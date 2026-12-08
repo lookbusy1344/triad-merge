@@ -263,8 +263,7 @@ fn the_polish_search_panel_replaces_in_polish(cx: &mut TestAppContext) {
 /// The open dialog in the run's language, rendered.
 fn open_dialog(cx: &mut TestAppContext) -> AnyWindowHandle {
     let (window, _) = cx.update(|cx| {
-        gpui_kit::init(cx);
-        merge_app::init(cx);
+        crate::common::init(cx);
         merge_app::open_dialog::open(
             WindowSettings::default(),
             merge_session::repository::Discovery::default(),

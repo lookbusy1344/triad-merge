@@ -4,7 +4,7 @@ use crate::common;
 
 use std::path::{Path, PathBuf};
 
-use common::act;
+use common::{act, named};
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyView, AnyWindowHandle, App, Entity, TestAppContext, VisualTestContext, px};
@@ -30,8 +30,7 @@ fn inputs() -> TempDir {
 
 fn opened(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<OpenDialog>) {
     let opened = cx.update(|cx| {
-        gpui_kit::init(cx);
-        merge_app::init(cx);
+        crate::common::init(cx);
         merge_app::open_dialog::open(
             WindowSettings::default(),
             merge_session::repository::Discovery::default(),
@@ -350,8 +349,7 @@ fn the_dialog_aligns_with_the_settings_options(cx: &mut TestAppContext) {
         ..WindowSettings::default()
     };
     let (window, _) = cx.update(|cx| {
-        gpui_kit::init(cx);
-        merge_app::init(cx);
+        crate::common::init(cx);
         merge_app::open_dialog::open(
             settings,
             merge_session::repository::Discovery::default(),
@@ -365,21 +363,6 @@ fn the_dialog_aligns_with_the_settings_options(cx: &mut TestAppContext) {
     act(cx, window, |window, cx| window.click(START_ID, cx));
     cx.run_until_parked();
     assert_eq!(merges(cx)[0].0, "b\n");
-}
-
-/// The role and label of the element `id`.
-fn named(
-    cx: &mut TestAppContext,
-    window: AnyWindowHandle,
-    id: impl Into<gpui_kit::ElementId>,
-) -> (Option<gpui_kit::Role>, Option<String>) {
-    let id = id.into();
-    let mut found = None;
-    act(cx, window, |window, _| {
-        let element = window.find(id);
-        found = Some((element.role(), element.label().map(str::to_owned)));
-    });
-    found.expect("the window ran")
 }
 
 #[gpui_kit::test]
@@ -530,8 +513,7 @@ fn the_output_names_the_language_the_merge_keeps_syntax_boundaries_in(cx: &mut T
         ..WindowSettings::default()
     };
     let (window, _) = cx.update(|cx| {
-        gpui_kit::init(cx);
-        merge_app::init(cx);
+        crate::common::init(cx);
         merge_app::open_dialog::open(
             settings,
             merge_session::repository::Discovery::default(),

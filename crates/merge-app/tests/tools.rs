@@ -7,7 +7,7 @@ use merge_view::rows::RowIx;
 
 use std::fmt::Write as _;
 
-use common::{act, bounds, caret, doc, label, open, set_caret, texts};
+use common::{act, bounds, caret, click, doc, label, open, press, set_caret, texts, type_text};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, Entity, OwnedMenuItem, TestAppContext};
 use merge_app::toolbar::{
@@ -22,18 +22,6 @@ use merge_app::{Find, MergeWindow, Typography, WindowSettings};
 use merge_core::document::{Labels, MergeDocument, MergeOptions, Resolution};
 use merge_core::merge3::{Inputs, Source};
 use merge_view::rows::PaneSet;
-
-fn press(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
-    act(cx, window, |window, cx| window.press(key, cx));
-}
-
-fn type_text(cx: &mut TestAppContext, window: AnyWindowHandle, text: &str) {
-    act(cx, window, |window, cx| window.input(text, cx));
-}
-
-fn click(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<gpui_kit::ElementId>) {
-    act(cx, window, |window, cx| window.click(id, cx));
-}
 
 fn bar_open(cx: &mut TestAppContext, view: &Entity<MergeWindow>) -> bool {
     cx.read(|cx| view.read(cx).go_to_line_open())

@@ -2,15 +2,15 @@
 //! directories, each text file opening in the diff window, a refresh after the diff window
 //! closes, and the exit code.
 
-use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 
 use crate::common::tool_window::{LIST_TOP, UNDER_HEADER, assert_frame};
-use crate::common::{act, bounds, is_selected};
-use gpui_kit::base::Root;
+use crate::common::{
+    act, bounds, click_and_wait as click, is_selected, label, only_window, press_and_wait as press,
+    windows,
+};
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AnyWindowHandle, App, Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use merge_app::diff_window::{DiffWindow, copy_id};
 use merge_app::dir_window::{
     self, DirStart, DirWindow, EMPTY_ID, NOTE_ID, REFRESH_ID, SUMMARY_ID, Source, file_id,
@@ -93,50 +93,12 @@ const IMG: usize = 1;
 const NEW: usize = 2;
 const A_RS: usize = 3;
 
-struct Started {
-    window: AnyWindowHandle,
-    view: Entity<DirWindow>,
-    exits: Rc<RefCell<Vec<ExitCode>>>,
-}
+type Started = crate::common::Started<DirWindow>;
 
 /// The directory window on `start`, recording the codes it exits with, once its list has
 /// landed.
 fn open(cx: &mut TestAppContext, start: DirStart) -> Started {
-    let exits = Rc::new(RefCell::new(Vec::new()));
-    let record = Rc::clone(&exits);
-    let (window, view) = cx.update(|cx| {
-        gpui_kit::init(cx);
-        merge_app::init(cx);
-        dir_window::start(start, move |code, _: &mut App| record.borrow_mut().push(code), cx)
-            .expect("the window opens")
-    });
-    cx.run_until_parked();
-    Started { window, view, exits }
-}
-
-fn click(cx: &mut TestAppContext, window: AnyWindowHandle, id: gpui_kit::ElementId) {
-    act(cx, window, TestWindowExt::render_frame);
-    act(cx, window, |window, cx| window.click(id, cx));
-    cx.run_until_parked();
-}
-
-fn press(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
-    act(cx, window, |window, cx| window.press(key, cx));
-    cx.run_until_parked();
-}
-
-/// Each open diff window.
-fn diff_windows(cx: &mut TestAppContext) -> Vec<(AnyWindowHandle, Entity<DiffWindow>)> {
-    cx.update(|cx| {
-        cx.windows()
-            .into_iter()
-            .filter_map(|w| {
-                let root = w.downcast::<Root>()?.read(cx).ok()?;
-                let view = root.view().clone().downcast::<DiffWindow>().ok()?;
-                Some((w, view))
-            })
-            .collect()
-    })
+    crate::common::start_tool(cx, start, dir_window::start)
 }
 
 /// `side`'s text, title and read-only flag in `view`.
@@ -162,15 +124,6 @@ fn note(cx: &mut TestAppContext, view: &Entity<DirWindow>) -> Option<String> {
     cx.read(|cx| view.read(cx).note().map(str::to_owned))
 }
 
-fn label(cx: &mut TestAppContext, window: AnyWindowHandle, id: gpui_kit::ElementId) -> String {
-    let mut found = String::new();
-    act(cx, window, |window, cx| {
-        window.render_frame(cx);
-        found = window.find(id).label().map_or_else(String::new, str::to_owned);
-    });
-    found
-}
-
 fn path_text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
@@ -191,8 +144,8 @@ fn the_window_lists_the_files_that_differ_by_path(cx: &mut TestAppContext) {
     assert_eq!(label(cx, started.window, file_id(GONE)), "gone.txt deleted");
     assert_eq!(label(cx, started.window, file_id(IMG)), "img.png added, binary");
     assert_eq!(label(cx, started.window, file_id(A_RS)), "src/a.rs modified");
-    assert_eq!(label(cx, started.window, SUMMARY_ID.into()), "4 files");
-    assert_eq!(diff_windows(cx).len(), 0);
+    assert_eq!(label(cx, started.window, SUMMARY_ID), "4 files");
+    assert_eq!(windows::<DiffWindow>(cx).len(), 0);
     assert_eq!(note(cx, &started.view), None);
 }
 
@@ -202,7 +155,7 @@ fn a_renamed_file_opens_its_old_file_on_the_left(cx: &mut TestAppContext) {
     let started = open(cx, dirs.start());
     assert_eq!(label(cx, started.window, file_id(0)), "lib/new.rs renamed from old.rs");
     click(cx, started.window, file_id(0));
-    let [(_, view)] = &diff_windows(cx)[..] else { panic!("one diff window") };
+    let (_, view) = &only_window::<DiffWindow>(cx);
     let left = path_text(&dirs.side("left").join("old.rs"));
     let right = path_text(&dirs.side("right").join("lib").join("new.rs"));
     assert_eq!(side(cx, view, Side::Left), ("1\n2\n3\n4\n".to_owned(), left, false));
@@ -218,7 +171,7 @@ fn a_renamed_file_opens_against_its_old_path_at_the_revision(cx: &mut TestAppCon
     let started = open(cx, changes_start(fixture.root(), None));
     assert_eq!(label(cx, started.window, file_id(0)), "new.txt renamed from old.txt");
     click(cx, started.window, file_id(0));
-    let [(_, view)] = &diff_windows(cx)[..] else { panic!("one diff window") };
+    let (_, view) = &only_window::<DiffWindow>(cx);
     let working = dunce::canonicalize(fixture.root()).expect("the root").join("new.txt");
     assert_eq!(side(cx, view, Side::Left), ("1\n2\n3\n4\n".to_owned(), "HEAD".to_owned(), true));
     assert_eq!(
@@ -232,7 +185,7 @@ fn a_modified_file_opens_with_both_sides_editable(cx: &mut TestAppContext) {
     let dirs = mixed();
     let started = open(cx, dirs.start());
     click(cx, started.window, file_id(A_RS));
-    let [(_, view)] = &diff_windows(cx)[..] else { panic!("one diff window") };
+    let (_, view) = &only_window::<DiffWindow>(cx);
     let [left, right] =
         ["left", "right"].map(|s| path_text(&dirs.side(s).join("src").join("a.rs")));
     assert_eq!(side(cx, view, Side::Left), ("1\n".to_owned(), left, false));
@@ -244,7 +197,7 @@ fn an_added_file_opens_with_an_empty_read_only_left_side(cx: &mut TestAppContext
     let dirs = mixed();
     let started = open(cx, dirs.start());
     click(cx, started.window, file_id(NEW));
-    let [(_, view)] = &diff_windows(cx)[..] else { panic!("one diff window") };
+    let (_, view) = &only_window::<DiffWindow>(cx);
     assert_eq!(side(cx, view, Side::Left), (String::new(), "new.md (no file)".to_owned(), true));
     let right = path_text(&dirs.side("right").join("new.md"));
     assert_eq!(side(cx, view, Side::Right), ("n\n".to_owned(), right, false));
@@ -255,7 +208,7 @@ fn a_deleted_file_opens_with_an_empty_read_only_right_side(cx: &mut TestAppConte
     let dirs = mixed();
     let started = open(cx, dirs.start());
     click(cx, started.window, file_id(GONE));
-    let [(_, view)] = &diff_windows(cx)[..] else { panic!("one diff window") };
+    let (_, view) = &only_window::<DiffWindow>(cx);
     let left = path_text(&dirs.side("left").join("gone.txt"));
     assert_eq!(side(cx, view, Side::Left), ("g\n".to_owned(), left, false));
     assert_eq!(side(cx, view, Side::Right), (String::new(), "gone.txt (no file)".to_owned(), true));
@@ -266,7 +219,7 @@ fn the_readonly_flags_hold_for_every_file(cx: &mut TestAppContext) {
     let dirs = mixed();
     let started = open(cx, dirs.start_with(dirs.side("left"), [true, false]));
     click(cx, started.window, file_id(A_RS));
-    let [(_, view)] = &diff_windows(cx)[..] else { panic!("one diff window") };
+    let (_, view) = &only_window::<DiffWindow>(cx);
     assert!(side(cx, view, Side::Left).2);
     assert!(!side(cx, view, Side::Right).2);
 }
@@ -283,7 +236,7 @@ fn a_git_copy_of_a_commit_opens_read_only_under_a_banner(cx: &mut TestAppContext
     let dirs = Dirs::below("git-difftool.", &[("a.txt", b"1\n")], &[("a.txt", b"2\n")]);
     let started = open(cx, dirs.start_with(dirs.side("left"), [true, false]));
     click(cx, started.window, file_id(0));
-    let [(_, view)] = &diff_windows(cx)[..] else { panic!("one diff window") };
+    let (_, view) = &only_window::<DiffWindow>(cx);
     assert!(side(cx, view, Side::Right).2, "the right copy is read-only");
     assert_eq!(banner(cx, view).as_deref(), Some(crate::diff::GIT_BANNER));
 }
@@ -294,7 +247,7 @@ fn jj_copies_of_a_revision_open_read_only_under_a_banner(cx: &mut TestAppContext
     let dirs = Dirs::below("jj-diff-", &[("a.txt", b"1\n")], &[("a.txt", b"2\n")]);
     let started = open(cx, dirs.start());
     click(cx, started.window, file_id(0));
-    let [(_, view)] = &diff_windows(cx)[..] else { panic!("one diff window") };
+    let (_, view) = &only_window::<DiffWindow>(cx);
     assert_eq!(
         [Side::Left, Side::Right].map(|s| side(cx, view, s).2),
         [true, true],
@@ -308,12 +261,12 @@ fn a_binary_file_opens_nothing(cx: &mut TestAppContext) {
     let dirs = mixed();
     let started = open(cx, dirs.start());
     click(cx, started.window, file_id(IMG));
-    assert_eq!(diff_windows(cx).len(), 0);
+    assert_eq!(windows::<DiffWindow>(cx).len(), 0);
     press(cx, started.window, "down");
     press(cx, started.window, "down");
     assert!(is_selected(cx, started.window, file_id(IMG)));
     press(cx, started.window, "enter");
-    assert_eq!(diff_windows(cx).len(), 0);
+    assert_eq!(windows::<DiffWindow>(cx).len(), 0);
     // Nothing was read: a read would fail to decode and say so.
     assert_eq!(note(cx, &started.view), None);
 }
@@ -323,16 +276,16 @@ fn a_file_copied_across_and_saved_drops_out_of_the_list(cx: &mut TestAppContext)
     let dirs = mixed();
     let started = open(cx, dirs.start());
     click(cx, started.window, file_id(A_RS));
-    let [(diff, _)] = diff_windows(cx)[..] else { panic!("one diff window") };
+    let (diff, _) = only_window::<DiffWindow>(cx);
     click(cx, diff, copy_id(RegionIx::new(0), Side::Right));
     press(cx, diff, "secondary-s");
     press(cx, diff, "secondary-w");
-    assert_eq!(diff_windows(cx).len(), 0);
+    assert_eq!(windows::<DiffWindow>(cx).len(), 0);
     let on_disk = std::fs::read(dirs.side("right").join("src/a.rs")).expect("a.rs reads");
     assert_eq!(on_disk, b"1\n");
     let paths: Vec<_> = listed(cx, &started.view).into_iter().map(|(path, ..)| path).collect();
     assert_eq!(paths, ["gone.txt", "img.png", "new.md"]);
-    assert_eq!(started.exits.borrow().as_slice(), [], "the run goes on");
+    assert_eq!(started.finished.codes(), [], "the run goes on");
 }
 
 #[gpui_kit::test]
@@ -340,10 +293,10 @@ fn a_second_file_while_a_diff_window_is_open_opens_nothing(cx: &mut TestAppConte
     let dirs = mixed();
     let started = open(cx, dirs.start());
     click(cx, started.window, file_id(A_RS));
-    let open_now: Vec<_> = diff_windows(cx).into_iter().map(|(w, _)| w).collect();
+    let open_now: Vec<_> = windows::<DiffWindow>(cx).into_iter().map(|(w, _)| w).collect();
     assert_eq!(open_now.len(), 1);
     click(cx, started.window, file_id(NEW));
-    let now: Vec<_> = diff_windows(cx).into_iter().map(|(w, _)| w).collect();
+    let now: Vec<_> = windows::<DiffWindow>(cx).into_iter().map(|(w, _)| w).collect();
     assert_eq!(now, open_now);
 }
 
@@ -354,12 +307,12 @@ fn a_file_gone_from_disk_says_why_and_opens_nothing(cx: &mut TestAppContext) {
     let file = dirs.side("right").join("new.md");
     std::fs::remove_file(&file).expect("new.md is removed");
     click(cx, started.window, file_id(NEW));
-    assert_eq!(diff_windows(cx).len(), 0);
+    assert_eq!(windows::<DiffWindow>(cx).len(), 0);
     let said = note(cx, &started.view).expect("a note");
     assert!(said.starts_with(&format!("cannot read {}: ", file.display())), "{said}");
     // The window is free to open another file.
     click(cx, started.window, file_id(A_RS));
-    assert_eq!(diff_windows(cx).len(), 1);
+    assert_eq!(windows::<DiffWindow>(cx).len(), 1);
     assert_eq!(note(cx, &started.view), None);
 }
 
@@ -379,7 +332,7 @@ fn refresh_lists_again(cx: &mut TestAppContext) {
     let dirs = mixed();
     let started = open(cx, dirs.start());
     std::fs::write(dirs.side("right").join("same.txt"), b"changed\n").expect("written");
-    click(cx, started.window, REFRESH_ID.into());
+    click(cx, started.window, REFRESH_ID);
     let paths: Vec<_> = listed(cx, &started.view).into_iter().map(|(path, ..)| path).collect();
     assert_eq!(paths, ["gone.txt", "img.png", "new.md", "same.txt", "src/a.rs"]);
 }
@@ -392,12 +345,12 @@ fn the_selection_follows_its_file_when_the_list_changes(cx: &mut TestAppContext)
     assert!(is_selected(cx, started.window, file_id(A_RS)));
     // `same.txt` now differs and lists before `src/a.rs`.
     std::fs::write(dirs.side("right").join("same.txt"), b"changed\n").expect("written");
-    click(cx, started.window, REFRESH_ID.into());
+    click(cx, started.window, REFRESH_ID);
     assert!(is_selected(cx, started.window, file_id(A_RS + 1)), "src/a.rs stays selected");
     assert!(!is_selected(cx, started.window, file_id(A_RS)));
     // The selected file drops out: nothing is selected.
     std::fs::write(dirs.side("right").join("src/a.rs"), b"1\n").expect("written");
-    click(cx, started.window, REFRESH_ID.into());
+    click(cx, started.window, REFRESH_ID);
     let rows = listed(cx, &started.view).len();
     assert_eq!(rows, 4);
     for row in 0..rows {
@@ -410,14 +363,14 @@ fn a_diff_window_closed_while_a_listing_runs_lists_again_once_it_lands(cx: &mut 
     let dirs = mixed();
     let started = open(cx, dirs.start());
     click(cx, started.window, file_id(A_RS));
-    let [(diff, _)] = diff_windows(cx)[..] else { panic!("one diff window") };
+    let (diff, _) = only_window::<DiffWindow>(cx);
     act(cx, started.window, TestWindowExt::render_frame);
     act(cx, started.window, |window, cx| window.click(REFRESH_ID, cx));
     // The listing reads the directories; its result has not reached the window.
     while cx.dispatcher.tick(true) {}
     std::fs::write(dirs.side("right").join("same.txt"), b"changed\n").expect("written");
     press(cx, diff, "secondary-w");
-    assert_eq!(diff_windows(cx).len(), 0);
+    assert_eq!(windows::<DiffWindow>(cx).len(), 0);
     let paths: Vec<_> = listed(cx, &started.view).into_iter().map(|(path, ..)| path).collect();
     assert_eq!(paths, ["gone.txt", "img.png", "new.md", "same.txt", "src/a.rs"]);
 }
@@ -428,7 +381,7 @@ fn closing_the_window_ends_the_run_with_0(cx: &mut TestAppContext) {
     let started = open(cx, dirs.start());
     assert!(VisualTestContext::from_window(started.window, cx).simulate_close());
     cx.run_until_parked();
-    assert_eq!(started.exits.borrow().as_slice(), [ExitCode::Resolved]);
+    assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
 }
 
 #[gpui_kit::test]
@@ -438,9 +391,9 @@ fn closing_while_a_refresh_runs_waits_for_it_then_ends_the_run(cx: &mut TestAppC
     act(cx, started.window, TestWindowExt::render_frame);
     act(cx, started.window, |window, cx| window.click(REFRESH_ID, cx));
     assert!(!VisualTestContext::from_window(started.window, cx).simulate_close());
-    assert_eq!(started.exits.borrow().as_slice(), []);
+    assert_eq!(started.finished.codes(), []);
     cx.run_until_parked();
-    assert_eq!(started.exits.borrow().as_slice(), [ExitCode::Resolved]);
+    assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
 }
 
 #[gpui_kit::test]
@@ -450,8 +403,8 @@ fn the_window_stays_open_while_its_diff_window_is(cx: &mut TestAppContext) {
     click(cx, started.window, file_id(A_RS));
     assert!(!VisualTestContext::from_window(started.window, cx).simulate_close());
     cx.run_until_parked();
-    assert_eq!(started.exits.borrow().as_slice(), []);
-    assert_eq!(diff_windows(cx).len(), 1);
+    assert_eq!(started.finished.codes(), []);
+    assert_eq!(windows::<DiffWindow>(cx).len(), 1);
 }
 
 #[gpui_kit::test]
@@ -468,7 +421,7 @@ fn escape_closes_the_window_and_ends_the_run_with_0(cx: &mut TestAppContext) {
     let dirs = mixed();
     let started = open(cx, dirs.start());
     press(cx, started.window, "escape");
-    assert_eq!(started.exits.borrow().as_slice(), [ExitCode::Resolved]);
+    assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     assert!(!cx.update(|cx| cx.windows().contains(&started.window)), "the window closed");
 }
 
@@ -478,7 +431,7 @@ fn cancel_closes_the_window_as_its_key_does(cx: &mut TestAppContext) {
     let started = open(cx, dirs.start());
     act(cx, started.window, |window, cx| window.dispatch_action(Box::new(merge_app::Cancel), cx));
     cx.run_until_parked();
-    assert_eq!(started.exits.borrow().as_slice(), [ExitCode::Resolved]);
+    assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     assert!(!cx.update(|cx| cx.windows().contains(&started.window)), "the window closed");
 }
 
@@ -488,9 +441,9 @@ fn escape_while_a_diff_window_is_open_keeps_the_window(cx: &mut TestAppContext) 
     let started = open(cx, dirs.start());
     click(cx, started.window, file_id(A_RS));
     press(cx, started.window, "escape");
-    assert_eq!(started.exits.borrow().as_slice(), []);
+    assert_eq!(started.finished.codes(), []);
     assert!(cx.update(|cx| cx.windows().contains(&started.window)), "the window stays");
-    assert_eq!(diff_windows(cx).len(), 1);
+    assert_eq!(windows::<DiffWindow>(cx).len(), 1);
 }
 
 #[gpui_kit::test]
@@ -500,7 +453,7 @@ fn up_and_enter_open_the_selected_file(cx: &mut TestAppContext) {
     press(cx, started.window, "up");
     assert!(is_selected(cx, started.window, file_id(A_RS)));
     press(cx, started.window, "enter");
-    let [(_, view)] = &diff_windows(cx)[..] else { panic!("one diff window") };
+    let (_, view) = &only_window::<DiffWindow>(cx);
     assert_eq!(side(cx, view, Side::Left).0, "1\n");
 }
 
@@ -545,7 +498,7 @@ fn the_working_copy_s_changes_are_listed(cx: &mut TestAppContext) {
             ("new.txt".to_owned(), Change::Added, Content::Text),
         ]
     );
-    assert_eq!(label(cx, started.window, SUMMARY_ID.into()), "3 files against HEAD");
+    assert_eq!(label(cx, started.window, SUMMARY_ID), "3 files against HEAD");
     assert_eq!(note(cx, &started.view), None);
 }
 
@@ -556,7 +509,7 @@ fn a_changed_file_opens_against_the_revision_and_saves_to_the_working_copy(
     let fixture = git_changes();
     let started = open(cx, changes_start(fixture.root(), None));
     click(cx, started.window, file_id(CHANGED_A));
-    let [(diff, view)] = &diff_windows(cx)[..] else { panic!("one diff window") };
+    let (diff, view) = &only_window::<DiffWindow>(cx);
     let working = dunce::canonicalize(fixture.root()).expect("the root").join("a.txt");
     assert_eq!(side(cx, view, Side::Left), ("1\n".to_owned(), "HEAD".to_owned(), true));
     assert_eq!(side(cx, view, Side::Right), ("2\n".to_owned(), path_text(&working), false));
@@ -565,7 +518,7 @@ fn a_changed_file_opens_against_the_revision_and_saves_to_the_working_copy(
     assert_eq!(std::fs::read(&working).expect("a.txt reads"), b"1\n");
     // Closing the diff window lists again: `a.txt` no longer differs.
     press(cx, *diff, "secondary-w");
-    assert_eq!(diff_windows(cx).len(), 0);
+    assert_eq!(windows::<DiffWindow>(cx).len(), 0);
     assert_eq!(
         listed(cx, &started.view),
         [
@@ -580,7 +533,7 @@ fn a_file_deleted_on_disk_opens_against_an_empty_read_only_right_side(cx: &mut T
     let fixture = git_changes();
     let started = open(cx, changes_start(fixture.root(), Some("HEAD")));
     click(cx, started.window, file_id(CHANGED_GONE));
-    let [(_, view)] = &diff_windows(cx)[..] else { panic!("one diff window") };
+    let (_, view) = &only_window::<DiffWindow>(cx);
     assert_eq!(side(cx, view, Side::Left), ("g\n".to_owned(), "HEAD".to_owned(), true));
     assert_eq!(side(cx, view, Side::Right), (String::new(), "gone.txt (no file)".to_owned(), true));
 }
@@ -590,7 +543,7 @@ fn a_file_new_since_the_revision_opens_against_an_empty_left_side(cx: &mut TestA
     let fixture = git_changes();
     let started = open(cx, changes_start(fixture.root(), None));
     click(cx, started.window, file_id(CHANGED_NEW));
-    let [(_, view)] = &diff_windows(cx)[..] else { panic!("one diff window") };
+    let (_, view) = &only_window::<DiffWindow>(cx);
     assert_eq!(side(cx, view, Side::Left), (String::new(), "HEAD (no file)".to_owned(), true));
     assert_eq!(side(cx, view, Side::Right).0, "n\n");
 }
@@ -659,7 +612,7 @@ mod jj {
             ]
         );
         let since = &old.commit[..SHORT];
-        assert_eq!(label(cx, started.window, SUMMARY_ID.into()), format!("2 files since {since}"));
+        assert_eq!(label(cx, started.window, SUMMARY_ID), format!("2 files since {since}"));
     }
 
     #[gpui_kit::test]
@@ -668,7 +621,7 @@ mod jj {
         let (old, new) = edited_after_a_rebase(&fixture);
         let started = open(cx, since_start(&fixture, &old.commit, &new.change_id));
         click(cx, started.window, file_id(0));
-        let [(_, view)] = &diff_windows(cx)[..] else { panic!("one diff window") };
+        let (_, view) = &only_window::<DiffWindow>(cx);
         let change = &new.change_id[..SHORT];
         let (old_short, new_short) = (&old.commit[..SHORT], &new.commit[..SHORT]);
         assert_eq!(
@@ -687,7 +640,7 @@ mod jj {
         let (old, new) = edited_after_a_rebase(&fixture);
         let started = open(cx, since_start(&fixture, &old.commit, &new.change_id));
         click(cx, started.window, file_id(1));
-        let [(_, view)] = &diff_windows(cx)[..] else { panic!("one diff window") };
+        let (_, view) = &only_window::<DiffWindow>(cx);
         assert_eq!(side(cx, view, Side::Left), (String::new(), "c.txt (no file)".to_owned(), true));
         assert_eq!(side(cx, view, Side::Right).0, "c\n");
     }
@@ -714,7 +667,7 @@ mod jj {
         let start = dirs_start(fixture.root().as_std_path(), left, right.clone(), [false; 2]);
         let started = open(cx, start);
         click(cx, started.window, file_id(0));
-        let [(diff, view)] = &diff_windows(cx)[..] else { panic!("one diff window") };
+        let (diff, view) = &only_window::<DiffWindow>(cx);
         let working = dunce::canonicalize(fixture.root()).expect("the root").join("a.txt");
         assert!(side(cx, view, Side::Left).2, "the left copy turns read-only");
         assert_eq!(side(cx, view, Side::Right).1, path_text(&working));
@@ -739,7 +692,7 @@ mod jj {
             [("a.txt".to_owned(), Change::Modified, Content::Text)]
         );
         click(cx, started.window, file_id(0));
-        let [(_, view)] = &diff_windows(cx)[..] else { panic!("one diff window") };
+        let (_, view) = &only_window::<DiffWindow>(cx);
         let working = dunce::canonicalize(fixture.root()).expect("the root").join("a.txt");
         assert_eq!(side(cx, view, Side::Left), ("1\n".to_owned(), "@-".to_owned(), true));
         assert_eq!(side(cx, view, Side::Right), ("2\n".to_owned(), path_text(&working), false));
@@ -753,7 +706,7 @@ mod jj {
         fixture.write("a.txt", b"2\n");
         let started = open(cx, changes_start(fixture.root(), None));
         click(cx, started.window, file_id(0));
-        let [(diff, view)] = &diff_windows(cx)[..] else { panic!("one diff window") };
+        let (diff, view) = &only_window::<DiffWindow>(cx);
         click(cx, *diff, copy_id(RegionIx::new(0), Side::Right));
         let operations = fixture.operation_count();
         press(cx, *diff, "secondary-s");
@@ -773,7 +726,7 @@ mod jj {
         fixture.write("a.txt", b"2\n");
         let started = open(cx, changes_start(fixture.root(), None));
         click(cx, started.window, file_id(0));
-        let [(diff, view)] = &diff_windows(cx)[..] else { panic!("one diff window") };
+        let (diff, view) = &only_window::<DiffWindow>(cx);
         // The view moves on; the files on disk stay at `one`, so the working copy is stale.
         fixture.check_out(&[&other]);
         click(cx, *diff, copy_id(RegionIx::new(0), Side::Right));

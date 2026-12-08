@@ -10,8 +10,8 @@ use gpui_kit::base::ObservedElement;
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, Theme};
 use gpui_kit::{
-    App, Div, ElementId, FocusHandle, FontWeight, Hsla, InteractiveElement as _, KeyBinding,
-    ParentElement as _, Pixels, Role, ScrollHandle, SharedString, Stateful,
+    App, Context, Div, ElementId, FocusHandle, FontWeight, Hsla, InteractiveElement as _,
+    KeyBinding, ParentElement as _, Pixels, Role, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, actions, div,
     prelude::FluentBuilder as _, px,
 };
@@ -61,6 +61,47 @@ pub(crate) fn next(selected: Option<usize>, len: usize) -> Option<usize> {
 pub(crate) fn previous(selected: Option<usize>, len: usize) -> Option<usize> {
     let last = len.checked_sub(1)?;
     Some(selected.map_or(last, |ix| ix.saturating_sub(1).min(last)))
+}
+
+pub(crate) type Step = fn(Option<usize>, usize) -> Option<usize>;
+
+/// Selection and scroll position for a tool with one list.
+pub(crate) struct Selection {
+    focus: FocusHandle,
+    scroll: ScrollHandle,
+    pub(crate) selected: Option<usize>,
+}
+
+impl Selection {
+    pub(crate) fn new(focus: FocusHandle) -> Self {
+        Self { focus, scroll: ScrollHandle::new(), selected: None }
+    }
+
+    pub(crate) fn step(
+        &mut self,
+        step: Step,
+        len: usize,
+        row: impl FnOnce(usize) -> Option<usize>,
+    ) {
+        self.selected = step(self.selected, len);
+        if let Some(row) = self.selected.and_then(row) {
+            self.scroll.scroll_to_item(row);
+        }
+    }
+
+    pub(crate) fn render<V: 'static>(
+        &self,
+        id: &'static str,
+        step: fn(&mut V, Step, &mut Context<V>),
+        activate: fn(&mut V, &mut Context<V>),
+        cx: &Context<V>,
+    ) -> ObservedElement<Stateful<Div>> {
+        list(id, &self.focus, &self.scroll)
+            .flex_1()
+            .on_action(cx.listener(move |view, _: &SelectNext, _, cx| step(view, next, cx)))
+            .on_action(cx.listener(move |view, _: &SelectPrevious, _, cx| step(view, previous, cx)))
+            .on_action(cx.listener(move |view, _: &Activate, _, cx| activate(view, cx)))
+    }
 }
 
 /// A file's state, shown as Zed's git panel shows it: a square icon in the theme's colour

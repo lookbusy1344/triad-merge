@@ -297,8 +297,7 @@ fn open_diff_with(
     settings: &DiffSettings,
 ) -> Diff {
     let (window, view, finished) = cx.update(|cx| {
-        gpui_kit::init(cx);
-        merge_app::init(cx);
+        crate::common::init(cx);
         let finished = Finished::install(cx);
         let (window, view) =
             merge_app::diff_window::open(left, right, settings, cx).expect("window opens");

@@ -669,13 +669,15 @@ impl DiffWindow {
             Wrap::new(settings.soft_wrap, [left, right].iter().map(|file| file.text.line_count()));
         let ruler_feed = scrollbars::Feed::default();
         let look = Look {
-            soft_wrap: wrap.wraps(),
-            whitespace: settings.whitespace.shown(),
+            presentation: editor_sync::Presentation {
+                language: colouring.editor_language(),
+                wrap: wrap.wraps(),
+                whitespace: settings.whitespace.shown(),
+                tabs: settings.typography.tab_size(),
+            },
             scrollbars: scrollbars::mode(settings.scrollbars),
             ruler_feed: &ruler_feed,
-            typography: &settings.typography,
             tones,
-            language: colouring.editor_language(),
             chunked: colouring.chunked_factory(left.text.line_count().max(right.text.line_count())),
         };
         let mut subscriptions = Vec::with_capacity(SIDES.len());
@@ -995,13 +997,7 @@ impl DiffWindow {
     fn reload(&mut self, side: Side, caret: usize, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.session.document().text(side).to_string();
         let pane = self.pane(side);
-        pane.recorded.muted(|| {
-            pane.editor.update(cx, |state, cx| {
-                let caret = caret.min(text.len());
-                state.set_value(text, window, cx);
-                state.set_selected_range(caret..caret, cx);
-            });
-        });
+        editor_sync::reload(&pane.editor, &pane.recorded, text, caret, window, cx);
     }
 
     /// Recompute the regions [`DIFF_DEBOUNCE`] after the last edit, or at once while a
@@ -2463,16 +2459,12 @@ fn title(origin: &Origin, modified: bool) -> SharedString {
 
 /// How a new pane's editor looks.
 struct Look<'a> {
-    soft_wrap: bool,
-    whitespace: bool,
+    presentation: editor_sync::Presentation,
     /// When the panes' bars show.
     scrollbars: ScrollbarMode,
     /// The right pane's scroll, which its ruler is the vertical bar of.
     ruler_feed: &'a scrollbars::Feed,
-    typography: &'a Typography,
     tones: &'a Tones,
-    /// The editor's language name, the same for both panes.
-    language: &'static str,
     /// The chunked highlighter past `syntax-whole-file-max-lines`, for both panes.
     chunked: Option<InputHighlighterFactory>,
 }
@@ -2509,27 +2501,13 @@ fn new_pane(
     cx: &mut Context<DiffWindow>,
 ) -> Pane {
     let recorded = Recorded::default();
-    let factory = recorded.clone();
     let decorations = bands(doc, side, look.tones);
     // The editor needs its own copy of the starting text.
     let text = doc.text(side).to_string();
     let editor = cx.new(|cx| {
-        let mut state = EditorState::new(window, cx)
-            .language(look.language)
-            .line_number(true)
-            .gutter_marks(true)
-            .edge_strips(true)
-            .char_marks(crate::window::char_mark)
-            .folding(false)
-            .indent_guides(false)
-            .soft_wrap(look.soft_wrap)
-            .show_whitespaces(look.whitespace)
-            .searchable(true)
-            // Replace edits the right side only (spec §5, Two-way mode).
-            .replaceable(side == Side::Right)
-            .tab_size(look.typography.tab_size())
-            .default_value(text);
-        state.set_edit_observer(factory.observer());
+        let mut state = look.presentation.editor(text, &recorded, window, cx);
+        // Replace edits the right side only (spec §5, Two-way mode).
+        state = state.replaceable(side == Side::Right);
         let ruler = (side == Side::Right).then(|| look.ruler_feed.clone());
         scrollbars::install(&mut state, look.scrollbars, ruler);
         if let Some(chunked) = &look.chunked {

@@ -7,15 +7,12 @@
 //! ends the run with 0.
 
 use merge_core::unusual::escaped;
-use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
-    Styled as _, Window, WindowBounds, WindowOptions, px,
+    AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId, Entity, IntoElement,
+    ParentElement as _, Pixels, Render, Window, px,
 };
 use merge_core::diff::DiffOptions;
 use merge_core::text::Text;
@@ -27,11 +24,11 @@ use merge_session::repository::{Discovery, Handoff};
 use crate::decorations::Fit;
 use crate::diff_window::{self, DiffFile, DiffLookup, DiffSettings};
 use crate::load_error::LoadError;
-use crate::pick_list::{self, Activate, SelectNext, SelectPrevious, State};
+use crate::pick_list::{self, State};
 use crate::run::ToolDiff;
 use crate::tool_window::{self, Note};
 use crate::window::{OpenError, WindowSettings};
-use crate::{ExitCode, Finish, ignore_closed_view, strings};
+use crate::{ExitCode, ignore_closed_view, strings};
 use gpui_kit::SharedString;
 use merge_session::diff_tool::ToolPair;
 
@@ -51,9 +48,6 @@ pub fn file_id(file: usize) -> ElementId {
 /// The window's size: a list beside the diff window, not over it.
 const WINDOW_WIDTH: Pixels = px(520.);
 const WINDOW_HEIGHT: Pixels = px(560.);
-
-/// How the run ends: the process exits, or a test records the code.
-type ExitFn = dyn Fn(ExitCode, &mut App);
 
 /// What the directory window lists.
 pub enum Source {
@@ -97,7 +91,7 @@ pub struct DirStart {
 
 pub struct DirWindow {
     start: DirStart,
-    exit: Rc<ExitFn>,
+    close: tool_window::Close,
     fit: Fit,
     title: SharedString,
     /// The files listed; none before a listing lands.
@@ -109,17 +103,12 @@ pub struct DirWindow {
     open: Option<AnyWindowHandle>,
     /// A file is loading for its diff window.
     loading: bool,
-    /// A close came while a job ran: the run ends when the job lands.
-    closing: bool,
     /// The last error.
     note: Option<Note>,
-    /// The list's focus, which takes the list keys.
-    focus: FocusHandle,
-    scroll: ScrollHandle,
-    selected: Option<usize>,
+    selection: pick_list::Selection,
 }
 
-/// Open the directory window on `start`, take over the app's [`Finish`] so each diff window
+/// Open the directory window on `start`, take over the app's [`crate::Finish`] so each diff window
 /// it opens comes back to it, and list the files. `exit` ends the run.
 ///
 /// # Errors
@@ -131,25 +120,16 @@ pub fn start(
     cx: &mut App,
 ) -> Result<(AnyWindowHandle, Entity<DirWindow>), OpenError> {
     crate::apply_theme(start.settings.theme, cx);
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(gpui_kit::Bounds::centered(
-            None,
-            gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
-            cx,
-        ))),
-        ..crate::menu_bar::plain_options()
-    };
-    let exit: Rc<ExitFn> = Rc::new(exit);
-    let (window, view) = gpui_kit::open_window(options, cx, |window, cx| {
-        let title = start.title.as_deref().filter(|title| !title.is_empty());
-        let title =
-            title.map_or_else(strings::dirs_title, |title| escaped(title).into_owned().into());
-        window.set_window_title(&title);
-        let focus = cx.focus_handle();
-        focus.focus(window, cx);
-        let view = cx.new(|_| DirWindow {
+    let title = start.title.as_deref().filter(|title| !title.is_empty());
+    let title = title.map_or_else(strings::dirs_title, |title| escaped(title).into_owned().into());
+    let (window, view) = tool_window::open(
+        gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
+        Some(title.clone()),
+        DirWindow::close_requested,
+        cx,
+        |focus, _| DirWindow {
             start,
-            exit,
+            close: tool_window::Close::new(exit),
             fit: Fit::default(),
             title,
             files: None,
@@ -157,24 +137,11 @@ pub fn start(
             listing: ListJob::Idle,
             open: None,
             loading: false,
-            closing: false,
             note: None,
-            focus,
-            scroll: ScrollHandle::new(),
-            selected: None,
-        });
-        let this = view.downgrade();
-        window.on_window_should_close(cx, move |_, cx| {
-            this.update(cx, DirWindow::close_requested).unwrap_or(true)
-        });
-        view
-    })?;
-    let returned = Rc::new(RefCell::new(view.downgrade()));
-    cx.set_global(Finish::new(move |_, cx| {
-        let view = returned.borrow().clone();
-        // The finishing diff window is still borrowed; close it once that ends.
-        cx.defer(move |cx| ignore_closed_view(view.update(cx, DirWindow::compared)));
-    }));
+            selection: pick_list::Selection::new(focus),
+        },
+    )?;
+    tool_window::on_finish(&view, |view, _, cx| DirWindow::compared(view, cx), cx);
     view.update(cx, |this, cx| match this.start.listed.take() {
         Some(InterdiffListing { root, interdiff, files }) => {
             this.arrived_list(Ok((files, Some(Compared::Interdiff { root, interdiff }))), cx);
@@ -349,11 +316,7 @@ impl DirWindow {
         let (source, cwd) = (self.source_owned(), self.start.cwd.clone());
         let discovery = self.start.discovery.clone();
         let listed = cx.background_spawn(async move { list(&source, &cwd, &discovery) });
-        cx.spawn(async move |this, cx| {
-            let listed = listed.await;
-            ignore_closed_view(this.update(cx, |this, cx| this.arrived_list(listed, cx)));
-        })
-        .detach();
+        tool_window::receive(listed, Self::arrived_list, cx);
         cx.notify();
     }
 
@@ -385,8 +348,8 @@ impl DirWindow {
         match listed {
             Ok((files, compared)) => {
                 // The selection follows its file by path; it goes when the file drops out.
-                let selected = self.selected.and_then(|ix| self.files().get(ix));
-                self.selected =
+                let selected = self.selection.selected.and_then(|ix| self.files().get(ix));
+                self.selection.selected =
                     selected.and_then(|old| files.iter().position(|file| file.path == old.path));
                 self.files = Some(files);
                 self.compared = compared;
@@ -400,10 +363,7 @@ impl DirWindow {
     /// Open file `file` in the diff window, loaded off the UI thread. While a diff window is
     /// open, bring it forward instead. A file that does not open does nothing.
     fn open_file(&mut self, file: usize, cx: &mut Context<Self>) {
-        if let Some(window) = self.open {
-            cx.defer(move |cx| {
-                ignore_closed_view(window.update(cx, |_, window, _| window.activate_window()));
-            });
+        if tool_window::raise(self.open, cx) {
             return;
         }
         let Some(listed) = self.files().get(file).filter(|file| file.opens()).cloned() else {
@@ -429,11 +389,7 @@ impl DirWindow {
             (Source::Changes { .. } | Source::Interdiff { .. }, None) => return,
         };
         self.loading = true;
-        cx.spawn(async move |this, cx| {
-            let loaded = loaded.await;
-            ignore_closed_view(this.update(cx, |this, cx| this.arrived_file(loaded, cx)));
-        })
-        .detach();
+        tool_window::receive(loaded, Self::arrived_file, cx);
         cx.notify();
     }
 
@@ -481,49 +437,31 @@ impl DirWindow {
     /// Whether the window may close: not while a diff window is open, which comes forward
     /// instead. Closing ends the run with 0.
     fn close_requested(&mut self, cx: &mut Context<Self>) -> bool {
-        if let Some(window) = self.open {
-            cx.defer(move |cx| {
-                ignore_closed_view(window.update(cx, |_, window, _| window.activate_window()));
-            });
-            return false;
-        }
-        if self.listing != ListJob::Idle || self.loading {
-            self.closing = true;
-            return false;
-        }
-        let exit = Rc::clone(&self.exit);
-        cx.defer(move |cx| exit(ExitCode::Resolved, cx));
-        true
+        self.close.request(
+            self.open,
+            self.listing != ListJob::Idle || self.loading,
+            ExitCode::Resolved,
+            cx,
+        )
     }
 
     /// End the run when a close waits and no job runs: a loaded file opens no window.
-    fn end_if_closing(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.closing || self.listing != ListJob::Idle || self.loading {
-            return false;
-        }
-        let exit = Rc::clone(&self.exit);
-        cx.defer(move |cx| exit(ExitCode::Resolved, cx));
-        true
+    fn end_if_closing(&self, cx: &mut App) -> bool {
+        self.close.finish_if_ready(
+            self.listing != ListJob::Idle || self.loading,
+            ExitCode::Resolved,
+            cx,
+        )
     }
 
-    fn step(&mut self, step: fn(Option<usize>, usize) -> Option<usize>, cx: &mut Context<Self>) {
-        self.selected = step(self.selected, self.files().len());
-        if let Some(ix) = self.selected {
-            self.scroll.scroll_to_item(ix);
-        }
+    fn step(&mut self, step: pick_list::Step, cx: &mut Context<Self>) {
+        let len = self.files().len();
+        self.selection.step(step, len, Some);
         cx.notify();
     }
 
-    fn select_next(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
-        self.step(pick_list::next, cx);
-    }
-
-    fn select_previous(&mut self, _: &SelectPrevious, _: &mut Window, cx: &mut Context<Self>) {
-        self.step(pick_list::previous, cx);
-    }
-
-    fn activate(&mut self, _: &Activate, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(file) = self.selected {
+    fn activate(&mut self, cx: &mut Context<Self>) {
+        if let Some(file) = self.selection.selected {
             self.open_file(file, cx);
         }
     }
@@ -531,13 +469,13 @@ impl DirWindow {
     fn render_files(&self, cx: &mut Context<Self>) -> impl Iterator<Item = impl IntoElement> {
         self.files().iter().enumerate().map(|(ix, file)| {
             let state = State {
-                selected: self.selected == Some(ix),
+                selected: self.selection.selected == Some(ix),
                 disabled: !file.opens(),
                 ..State::default()
             };
             pick_list::row(file_id(ix), &strings::dir_file(file), state, cx).on_click(cx.listener(
                 move |this, _: &ClickEvent, _, cx| {
-                    this.selected = Some(ix);
+                    this.selection.selected = Some(ix);
                     this.open_file(ix, cx);
                 },
             ))
@@ -573,11 +511,8 @@ impl Render for DirWindow {
         .children(tool_window::status(NOTE_ID, self.note.as_ref(), cx))
         .child(
             tool_window::body().child(
-                pick_list::list(LIST_ID, &self.focus, &self.scroll)
-                    .flex_1()
-                    .on_action(cx.listener(Self::select_next))
-                    .on_action(cx.listener(Self::select_previous))
-                    .on_action(cx.listener(Self::activate))
+                self.selection
+                    .render(LIST_ID, Self::step, Self::activate, cx)
                     .children(self.render_files(cx))
                     .children(empty),
             ),

@@ -5,13 +5,11 @@
 //! or Escape or Cancel, ends the run with 0.
 
 use std::path::PathBuf;
-use std::rc::Rc;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
-    Styled as _, Window, WindowBounds, WindowOptions, px,
+    AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId, Entity, IntoElement,
+    ParentElement as _, Pixels, Render, Window, px,
 };
 use merge_core::diff::DiffOptions;
 use merge_session::jj_native::Evolog;
@@ -21,7 +19,7 @@ use merge_session::resolve::ResolveError;
 
 use crate::decorations::Fit;
 use crate::dir_window::{self, DirStart, Source};
-use crate::pick_list::{self, Activate, SelectNext, SelectPrevious, State};
+use crate::pick_list::{self, State};
 use crate::tool_window::{self, Note};
 use crate::window::{OpenError, WindowSettings};
 use crate::{ExitCode, ignore_closed_view, strings};
@@ -44,9 +42,6 @@ pub fn version_id(version: usize) -> ElementId {
 const WINDOW_WIDTH: Pixels = px(520.);
 const WINDOW_HEIGHT: Pixels = px(560.);
 
-/// How the run ends: the process exits, or a test records the code.
-type ExitFn = dyn Fn(ExitCode, &mut App);
-
 /// What the evolog window opens with: the revision and limit as the command line gave them,
 /// the versions listed before it opened, and what its directory windows take.
 pub struct EvologStart {
@@ -66,7 +61,7 @@ pub struct EvologStart {
 
 pub struct EvologWindow {
     start: EvologStart,
-    exit: Rc<ExitFn>,
+    close: tool_window::Close,
     fit: Fit,
     /// The versions listed; none before the first list lands.
     evolog: Option<Evolog>,
@@ -75,12 +70,8 @@ pub struct EvologWindow {
     open: Option<AnyWindowHandle>,
     /// A version's files are being listed.
     loading: bool,
-    /// A close came while a job ran: the run ends when the job lands (spec §7.5).
-    closing: bool,
     note: Option<Note>,
-    focus: FocusHandle,
-    scroll: ScrollHandle,
-    selected: Option<usize>,
+    selection: pick_list::Selection,
 }
 
 /// Open the evolog window on `start` and list the versions. `exit` ends the run.
@@ -94,38 +85,23 @@ pub fn start(
     cx: &mut App,
 ) -> Result<(AnyWindowHandle, Entity<EvologWindow>), OpenError> {
     crate::apply_theme(start.settings.theme, cx);
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(gpui_kit::Bounds::centered(
-            None,
-            gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
-            cx,
-        ))),
-        ..crate::menu_bar::plain_options()
-    };
-    let exit: Rc<ExitFn> = Rc::new(exit);
-    let (window, view) = gpui_kit::open_window(options, cx, |window, cx| {
-        let focus = cx.focus_handle();
-        focus.focus(window, cx);
-        let view = cx.new(|_| EvologWindow {
+    let (window, view) = tool_window::open(
+        gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
+        None,
+        EvologWindow::close_requested,
+        cx,
+        |focus, _| EvologWindow {
             start,
-            exit,
+            close: tool_window::Close::new(exit),
             fit: Fit::default(),
             evolog: None,
             listing: false,
             open: None,
             loading: false,
-            closing: false,
             note: None,
-            focus,
-            scroll: ScrollHandle::new(),
-            selected: None,
-        });
-        let this = view.downgrade();
-        window.on_window_should_close(cx, move |_, cx| {
-            this.update(cx, EvologWindow::close_requested).unwrap_or(true)
-        });
-        view
-    })?;
+            selection: pick_list::Selection::new(focus),
+        },
+    )?;
     view.update(cx, |this, cx| match this.start.listed.take() {
         Some(listed) => this.listed(Ok(listed), cx),
         None => this.refresh(cx),
@@ -162,11 +138,7 @@ impl EvologWindow {
         let listed = cx.background_spawn(async move {
             merge_session::jj_native::evolog(&cwd, rev.as_deref(), limit, &discovery)
         });
-        cx.spawn(async move |this, cx| {
-            let listed = listed.await;
-            ignore_closed_view(this.update(cx, |this, cx| this.listed(listed, cx)));
-        })
-        .detach();
+        tool_window::receive(listed, Self::listed, cx);
         cx.notify();
     }
 
@@ -181,7 +153,7 @@ impl EvologWindow {
         match listed {
             Ok(evolog) => {
                 let len = evolog.versions.len();
-                self.selected = self.selected.filter(|&ix| ix < len);
+                self.selection.selected = self.selection.selected.filter(|&ix| ix < len);
                 self.evolog = Some(evolog);
             }
             Err(error) => self.note = Some(Note::failed(&error)),
@@ -192,10 +164,7 @@ impl EvologWindow {
     /// List the files version `version` differs in, off the UI thread, then open them in the
     /// directory window. While a directory window is open, bring it forward instead.
     fn open_version(&mut self, version: usize, cx: &mut Context<Self>) {
-        if let Some(window) = self.open {
-            cx.defer(move |cx| {
-                ignore_closed_view(window.update(cx, |_, window, _| window.activate_window()));
-            });
+        if tool_window::raise(self.open, cx) {
             return;
         }
         let Some(since) = self.versions().get(version).map(|v| v.commit.as_str().to_owned()) else {
@@ -211,11 +180,7 @@ impl EvologWindow {
             merge_session::native::interdiff(&cwd, &since, rev.as_deref(), &discovery)
                 .map(|listing| (since, listing))
         });
-        cx.spawn(async move |this, cx| {
-            let loaded = loaded.await;
-            ignore_closed_view(this.update(cx, |this, cx| this.arrived(loaded, cx)));
-        })
-        .detach();
+        tool_window::receive(loaded, Self::arrived, cx);
         cx.notify();
     }
 
@@ -276,59 +241,32 @@ impl EvologWindow {
     /// Whether the window may close: not while a directory window is open, which comes
     /// forward instead. Closing ends the run with 0.
     fn close_requested(&mut self, cx: &mut Context<Self>) -> bool {
-        if let Some(window) = self.open {
-            cx.defer(move |cx| {
-                ignore_closed_view(window.update(cx, |_, window, _| window.activate_window()));
-            });
-            return false;
-        }
-        if self.listing || self.loading {
-            self.closing = true;
-            return false;
-        }
-        let exit = Rc::clone(&self.exit);
-        cx.defer(move |cx| exit(ExitCode::Resolved, cx));
-        true
+        self.close.request(self.open, self.listing || self.loading, ExitCode::Resolved, cx)
     }
 
     /// End the run when a close waits and no job runs: a listed version opens no window.
-    fn end_if_closing(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.closing || self.listing || self.loading {
-            return false;
-        }
-        let exit = Rc::clone(&self.exit);
-        cx.defer(move |cx| exit(ExitCode::Resolved, cx));
-        true
+    fn end_if_closing(&self, cx: &mut App) -> bool {
+        self.close.finish_if_ready(self.listing || self.loading, ExitCode::Resolved, cx)
     }
 
-    fn step(&mut self, step: fn(Option<usize>, usize) -> Option<usize>, cx: &mut Context<Self>) {
-        self.selected = step(self.selected, self.versions().len());
-        if let Some(ix) = self.selected {
-            self.scroll.scroll_to_item(ix);
-        }
+    fn step(&mut self, step: pick_list::Step, cx: &mut Context<Self>) {
+        let len = self.versions().len();
+        self.selection.step(step, len, Some);
         cx.notify();
     }
 
-    fn select_next(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
-        self.step(pick_list::next, cx);
-    }
-
-    fn select_previous(&mut self, _: &SelectPrevious, _: &mut Window, cx: &mut Context<Self>) {
-        self.step(pick_list::previous, cx);
-    }
-
-    fn activate(&mut self, _: &Activate, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(version) = self.selected {
+    fn activate(&mut self, cx: &mut Context<Self>) {
+        if let Some(version) = self.selection.selected {
             self.open_version(version, cx);
         }
     }
 
     fn render_versions(&self, cx: &mut Context<Self>) -> impl Iterator<Item = impl IntoElement> {
         self.versions().iter().enumerate().map(|(v, version)| {
-            let state = State { selected: self.selected == Some(v), ..State::default() };
+            let state = State { selected: self.selection.selected == Some(v), ..State::default() };
             pick_list::row(version_id(v), &strings::evolog_version(version), state, cx).on_click(
                 cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.selected = Some(v);
+                    this.selection.selected = Some(v);
                     this.open_version(v, cx);
                 }),
             )
@@ -361,11 +299,8 @@ impl Render for EvologWindow {
         .children(tool_window::status(NOTE_ID, self.note.as_ref(), cx))
         .child(
             tool_window::body().child(
-                pick_list::list(LIST_ID, &self.focus, &self.scroll)
-                    .flex_1()
-                    .on_action(cx.listener(Self::select_next))
-                    .on_action(cx.listener(Self::select_previous))
-                    .on_action(cx.listener(Self::activate))
+                self.selection
+                    .render(LIST_ID, Self::step, Self::activate, cx)
                     .children(self.render_versions(cx))
                     .children(empty),
             ),

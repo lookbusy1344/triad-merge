@@ -4,7 +4,7 @@
 mod jj {
     use std::path::Path;
 
-    use crate::common::{self, act};
+    use crate::common::{self, act, press_and_wait as press};
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{AnyWindowHandle, TestAppContext};
     use merge_app::{ExitCode, WindowSettings};
@@ -79,11 +79,6 @@ mod jj {
         let (window, view, _) = common::open_with(cx, doc, &settings);
         cx.run_until_parked();
         (window, view)
-    }
-
-    fn press(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
-        act(cx, window, |window, cx| window.press(key, cx));
-        cx.run_until_parked();
     }
 
     /// Take the left side of the one conflict.

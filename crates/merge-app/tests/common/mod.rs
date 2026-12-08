@@ -3,27 +3,117 @@
 #![allow(dead_code, reason = "each test binary uses a different subset")]
 
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity, TestAppContext};
-use merge_app::{MergeWindow, WindowSettings};
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, ElementId, Entity, TestAppContext};
+use merge_app::{ExitCode, MergeWindow, WindowSettings};
 use merge_core::document::MergeDocument;
 pub use merge_core::testing::{doc, text, three};
 
+pub fn init(cx: &mut App) {
+    gpui_kit::init(cx);
+    merge_app::init(cx);
+}
+
 pub fn open(cx: &mut TestAppContext, doc: MergeDocument) -> (AnyWindowHandle, Entity<MergeWindow>) {
-    let opened = cx.update(|cx| {
-        gpui_kit::init(cx);
-        merge_app::init(cx);
+    open_rendered(cx, |cx| {
         merge_app::open(doc, &WindowSettings::default(), cx).expect("window opens")
+    })
+}
+
+pub fn open_rendered<V>(
+    cx: &mut TestAppContext,
+    open: impl FnOnce(&mut App) -> (AnyWindowHandle, V),
+) -> (AnyWindowHandle, V) {
+    let opened = cx.update(|cx| {
+        init(cx);
+        open(cx)
     });
     act(cx, opened.0, TestWindowExt::render_frame);
     opened
 }
 
-pub fn act(
+pub fn act<R>(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
-    f: impl FnOnce(&mut gpui_kit::Window, &mut App),
-) {
-    cx.update_window(window, |_, window, cx| f(window, cx)).expect("window open");
+    f: impl FnOnce(&mut gpui_kit::Window, &mut App) -> R,
+) -> R {
+    cx.update_window(window, |_, window, cx| f(window, cx)).expect("window open")
+}
+
+pub fn press(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
+    act(cx, window, |window, cx| window.press(key, cx));
+}
+
+pub fn press_and_wait(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
+    press(cx, window, key);
+    cx.run_until_parked();
+}
+
+pub fn click(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<ElementId>) {
+    act(cx, window, |window, cx| window.click(id, cx));
+}
+
+pub fn click_rendered(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<ElementId>) {
+    act(cx, window, TestWindowExt::render_frame);
+    click(cx, window, id);
+}
+
+pub fn click_and_wait(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<ElementId>) {
+    click_rendered(cx, window, id);
+    cx.run_until_parked();
+}
+
+pub fn type_text(cx: &mut TestAppContext, window: AnyWindowHandle, text: &str) {
+    act(cx, window, |window, cx| window.input(text, cx));
+}
+
+pub fn wait(cx: &mut TestAppContext, duration: std::time::Duration) {
+    cx.executor().advance_clock(duration);
+    cx.run_until_parked();
+}
+
+pub fn windows<V: 'static>(cx: &mut TestAppContext) -> Vec<(AnyWindowHandle, Entity<V>)> {
+    cx.update(|cx| {
+        cx.windows()
+            .into_iter()
+            .filter_map(|window| {
+                let root = window.downcast::<gpui_kit::base::Root>()?.read(cx).ok()?;
+                let view = root.view().clone().downcast::<V>().ok()?;
+                Some((window, view))
+            })
+            .collect()
+    })
+}
+
+#[track_caller]
+pub fn only_window<V: 'static>(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<V>) {
+    let mut open = windows(cx);
+    assert_eq!(open.len(), 1, "open windows of type {}", std::any::type_name::<V>());
+    open.pop().expect("one open window")
+}
+
+pub struct Started<V> {
+    pub window: AnyWindowHandle,
+    pub view: Entity<V>,
+    pub finished: Finished,
+}
+
+pub fn start_tool<S, V>(
+    cx: &mut TestAppContext,
+    settings: S,
+    start: impl FnOnce(
+        S,
+        Box<dyn Fn(ExitCode, &mut App)>,
+        &mut App,
+    ) -> Result<(AnyWindowHandle, Entity<V>), merge_app::window::OpenError>,
+) -> Started<V> {
+    let finished = Finished::default();
+    let record = finished.clone();
+    let (window, view) = cx.update(|cx| {
+        init(cx);
+        start(settings, Box::new(move |code, _| record.record(code)), cx).expect("the window opens")
+    });
+    cx.run_until_parked();
+    Started { window, view, finished }
 }
 
 /// End `window` as a crash does: the window and its session go, and nothing finishes.
@@ -71,15 +161,12 @@ pub fn open_with(
     doc: MergeDocument,
     settings: &WindowSettings,
 ) -> (AnyWindowHandle, Entity<MergeWindow>, Finished) {
-    let (opened, finished) = cx.update(|cx| {
-        gpui_kit::init(cx);
-        merge_app::init(cx);
+    let (window, (view, finished)) = open_rendered(cx, |cx| {
         let finished = Finished::install(cx);
-        let opened = merge_app::open(doc, settings, cx).expect("window opens");
-        (opened, finished)
+        let (window, view) = merge_app::open(doc, settings, cx).expect("window opens");
+        (window, (view, finished))
     });
-    act(cx, opened.0, TestWindowExt::render_frame);
-    (opened.0, opened.1, finished)
+    (window, view, finished)
 }
 
 /// The exit codes a window finished with, in order.
@@ -92,9 +179,13 @@ impl Finished {
         let finished = Self::default();
         let record = finished.clone();
         cx.set_global(merge_app::Finish::new(move |code, _| {
-            record.0.borrow_mut().push(code);
+            record.record(code);
         }));
         finished
+    }
+
+    fn record(&self, code: ExitCode) {
+        self.0.borrow_mut().push(code);
     }
 
     pub fn codes(&self) -> Vec<merge_app::ExitCode> {
@@ -150,69 +241,59 @@ pub mod tool_window {
     }
 }
 
-/// The bounds of `id` in `window`'s last frame.
+fn rendered<R>(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    inspect: impl FnOnce(&gpui_kit::Window) -> R,
+) -> R {
+    act(cx, window, |window, cx| {
+        window.render_frame(cx);
+        inspect(window)
+    })
+}
+
+/// The bounds of `id` in a fresh frame.
 pub fn bounds(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
-    id: impl Into<gpui_kit::ElementId>,
+    id: impl Into<ElementId>,
 ) -> gpui_kit::Bounds<gpui_kit::Pixels> {
-    let id = id.into();
-    let mut found = gpui_kit::Bounds::default();
-    act(cx, window, |window, cx| {
-        window.render_frame(cx);
-        found = window.find(id).bounds();
-    });
-    found
+    rendered(cx, window, |window| window.find(id).bounds())
 }
 
-/// The accessible name of `id` in `window`'s last frame; empty without one.
-pub fn label(
+/// The accessible name of `id`; empty without one.
+pub fn label(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<ElementId>) -> String {
+    rendered(cx, window, |window| window.find(id).label().unwrap_or_default().to_owned())
+}
+
+/// The role and accessible name in the current frame.
+pub fn named(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
-    id: impl Into<gpui_kit::ElementId>,
-) -> String {
-    let id = id.into();
-    let mut found = String::new();
-    act(cx, window, |window, cx| {
-        window.render_frame(cx);
-        found = window.find(id).label().map_or_else(String::new, str::to_owned);
-    });
-    found
+    id: impl Into<ElementId>,
+) -> (Option<gpui_kit::Role>, Option<String>) {
+    act(cx, window, |window, _| {
+        let element = window.find(id);
+        (element.role(), element.label().map(str::to_owned))
+    })
 }
 
-/// The accessible role of `id` in `window`'s last frame.
 pub fn role(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
-    id: impl Into<gpui_kit::ElementId>,
+    id: impl Into<ElementId>,
 ) -> Option<gpui_kit::Role> {
-    let id = id.into();
-    let mut found = None;
-    act(cx, window, |window, cx| {
-        window.render_frame(cx);
-        found = window.find(id).role();
-    });
-    found
+    rendered(cx, window, |window| window.find(id).role())
 }
 
-/// The width of `window`'s content.
 pub fn viewport_width(cx: &mut TestAppContext, window: AnyWindowHandle) -> gpui_kit::Pixels {
-    let mut width = gpui_kit::Pixels::ZERO;
-    act(cx, window, |window, _| width = window.viewport_size().width);
-    width
+    act(cx, window, |window, _| window.viewport_size().width)
 }
 
-/// Whether `id` shows as selected in `window`'s last frame.
 pub fn is_selected(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
-    id: impl Into<gpui_kit::ElementId>,
+    id: impl Into<ElementId>,
 ) -> bool {
-    let id = id.into();
-    let mut selected = false;
-    act(cx, window, |window, cx| {
-        window.render_frame(cx);
-        selected = window.find(id).selected() == Some(true);
-    });
-    selected
+    rendered(cx, window, |window| window.find(id).selected() == Some(true))
 }

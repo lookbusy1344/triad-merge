@@ -2,7 +2,7 @@
 
 use crate::common;
 
-use common::{act, doc, open_saving, set_caret};
+use common::{act, doc, open_saving, press_and_wait as press, set_caret};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, TestAppContext, VisualTestContext};
 use merge_app::ExitCode;
@@ -42,11 +42,6 @@ fn two_conflicts() -> MergeDocument {
 const SECOND_MARKERS: &str = "a\nL\nc\n<<<<<<<\nM\n|||||||\nd\n=======\nN\n>>>>>>>\ne\n";
 
 /// Press `key`, then run what it started, a save's background write included.
-fn press(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
-    act(cx, window, |window, cx| window.press(key, cx));
-    cx.run_until_parked();
-}
-
 fn written(dir: &TempDir) -> Option<String> {
     std::fs::read_to_string(dir.path().join("out")).ok()
 }

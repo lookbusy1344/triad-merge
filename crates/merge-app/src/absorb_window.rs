@@ -7,13 +7,12 @@
 //! again. Escape in the hunks, Cancel or closing the window ends the run with 0.
 
 use std::path::PathBuf;
-use std::rc::Rc;
 
 use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId, Entity, FocusHandle,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
-    Styled as _, TestSupportExt as _, Window, WindowBounds, WindowOptions, div, px,
+    Styled as _, TestSupportExt as _, Window, div, px,
 };
 use merge_session::jj_native::{AbsorbHunk, Absorbed, Destination, HunkChoice};
 use merge_session::repository::Discovery;
@@ -25,7 +24,7 @@ use crate::pick_list::{self, Activate, Leave, SelectNext, SelectPrevious, State}
 use crate::tones::Palette;
 use crate::tool_window::{self, Note};
 use crate::window::{OpenError, WindowSettings};
-use crate::{ExitCode, Typography, ignore_closed_view, strings};
+use crate::{ExitCode, Typography, strings};
 
 /// The element ids tests look up.
 pub const APPLY_ID: &str = "absorb-apply";
@@ -66,9 +65,6 @@ const COMMITS_WIDTH: Pixels = px(300.);
 /// A listing handed to the window is a listing, not an apply.
 const LISTED: bool = false;
 
-/// How the run ends: the process exits, or a test records the code.
-type ExitFn = dyn Fn(ExitCode, &mut App);
-
 /// What the absorb window opens with: the paths and `--into` it lists with, the settings
 /// whose font and colours show the hunks' lines, and the user's jj config.
 pub struct AbsorbStart {
@@ -83,7 +79,7 @@ pub struct AbsorbStart {
 
 pub struct AbsorbWindow {
     start: AbsorbStart,
-    exit: Rc<ExitFn>,
+    close: tool_window::Close,
     fit: Fit,
     /// The last listing; none before the first lands.
     listed: Option<Absorbed>,
@@ -92,8 +88,6 @@ pub struct AbsorbWindow {
     selected: Option<usize>,
     /// The list is loading, or Apply is writing.
     busy: bool,
-    /// A close came while a job ran: the run ends when the job lands (spec §7.5).
-    closing: bool,
     /// What happened last: an apply, or an error.
     note: Option<Note>,
     /// The hunks' lines: their font, and their tones by side.
@@ -119,45 +113,34 @@ pub fn start(
     exit: impl Fn(ExitCode, &mut App) + 'static,
     cx: &mut App,
 ) -> Result<(AnyWindowHandle, Entity<AbsorbWindow>), OpenError> {
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(gpui_kit::Bounds::centered(
-            None,
-            gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
-            cx,
-        ))),
-        ..crate::menu_bar::plain_options()
-    };
-    let exit: Rc<ExitFn> = Rc::new(exit);
-    let (window, view) = gpui_kit::open_window(options, cx, |window, cx| {
-        window.set_window_title(&strings::absorb_title());
-        let hunks_focus = cx.focus_handle();
-        hunks_focus.focus(window, cx);
-        let typography = start.settings.typography.clone();
-        let palette = Palette::new(&start.settings.colours);
-        let view = cx.new(|cx| AbsorbWindow {
-            start,
-            exit,
-            fit: Fit::default(),
-            listed: None,
-            chosen: Vec::new(),
-            selected: None,
-            busy: false,
-            closing: false,
-            note: None,
-            typography,
-            palette,
-            hunks_focus,
-            commits_focus: cx.focus_handle(),
-            hunks_scroll: ScrollHandle::new(),
-            commits_scroll: ScrollHandle::new(),
-            highlighted: None,
-        });
-        let this = view.downgrade();
-        window.on_window_should_close(cx, move |_, cx| {
-            this.update(cx, AbsorbWindow::close_requested).unwrap_or(true)
-        });
-        view
-    })?;
+    let title = strings::absorb_title();
+    let (window, view) = tool_window::open(
+        gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
+        Some(title),
+        AbsorbWindow::close_requested,
+        cx,
+        |hunks_focus, cx| {
+            let typography = start.settings.typography.clone();
+            let palette = Palette::new(&start.settings.colours);
+            AbsorbWindow {
+                start,
+                close: tool_window::Close::new(exit),
+                fit: Fit::default(),
+                listed: None,
+                chosen: Vec::new(),
+                selected: None,
+                busy: false,
+                note: None,
+                typography,
+                palette,
+                hunks_focus,
+                commits_focus: cx.focus_handle(),
+                hunks_scroll: ScrollHandle::new(),
+                commits_scroll: ScrollHandle::new(),
+                highlighted: None,
+            }
+        },
+    )?;
     view.update(cx, |this, cx| match this.start.listed.take() {
         Some(listed) => this.ran(Ok(listed), LISTED, cx),
         None => this.refresh(cx),
@@ -255,22 +238,16 @@ impl AbsorbWindow {
                 &discovery,
             )
         });
-        cx.spawn(async move |this, cx| {
-            let ran = ran.await;
-            ignore_closed_view(this.update(cx, |this, cx| this.ran(ran, apply, cx)));
-        })
-        .detach();
+        tool_window::receive(ran, move |this, ran, cx| this.ran(ran, apply, cx), cx);
         cx.notify();
     }
 
     fn ran(&mut self, ran: Result<Absorbed, ResolveError>, applied: bool, cx: &mut Context<Self>) {
         self.busy = false;
-        if self.closing {
+        if self.close.finish_if_ready(self.busy, ExitCode::Resolved, cx) {
             if let Err(error) = &ran {
                 tracing::warn!(%error, "absorb failed as the window closed; the run ends anyway");
             }
-            let exit = Rc::clone(&self.exit);
-            cx.defer(move |cx| exit(ExitCode::Resolved, cx));
             return;
         }
         match ran {
@@ -321,13 +298,7 @@ impl AbsorbWindow {
 
     /// Closing ends the run with 0.
     fn close_requested(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.busy {
-            self.closing = true;
-            return false;
-        }
-        let exit = Rc::clone(&self.exit);
-        cx.defer(move |cx| exit(ExitCode::Resolved, cx));
-        true
+        self.close.request(None, self.busy, ExitCode::Resolved, cx)
     }
 
     /// The commit rows: each destination, then Working copy.

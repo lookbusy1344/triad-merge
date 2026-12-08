@@ -4,15 +4,12 @@
 //! right, where lines copied back save. One diff window at a time; closing it lists the
 //! versions again. Closing the history window, or Escape or Cancel, ends the run with 0.
 
-use std::cell::RefCell;
 use std::path::PathBuf;
-use std::rc::Rc;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
-    Styled as _, Window, WindowBounds, WindowOptions, px,
+    AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId, Entity, IntoElement,
+    ParentElement as _, Pixels, Render, Window, px,
 };
 use merge_session::jj_native::{FileHistory, FileVersion};
 use merge_session::repository::Discovery;
@@ -23,10 +20,10 @@ use vcs::RepoKind;
 use crate::decorations::Fit;
 use crate::diff_window::{self, DiffFile, DiffLookup, DiffSettings};
 use crate::load_error::LoadError;
-use crate::pick_list::{self, Activate, SelectNext, SelectPrevious, State};
+use crate::pick_list::{self, State};
 use crate::tool_window::{self, Note};
 use crate::window::{OpenError, WindowSettings};
-use crate::{ExitCode, Finish, ignore_closed_view, strings};
+use crate::{ExitCode, ignore_closed_view, strings};
 use gpui_kit::SharedString;
 
 /// The element ids tests look up.
@@ -45,9 +42,6 @@ pub fn version_id(version: usize) -> ElementId {
 /// The window's size: a list beside the diff window, not over it.
 const WINDOW_WIDTH: Pixels = px(520.);
 const WINDOW_HEIGHT: Pixels = px(560.);
-
-/// How the run ends: the process exits, or a test records the code.
-type ExitFn = dyn Fn(ExitCode, &mut App);
 
 /// What the history window opens with: the file, as the command line gave it, the limit,
 /// the settings its diff windows take, and the user's jj config.
@@ -76,7 +70,7 @@ struct Loaded {
 
 pub struct HistoryWindow {
     start: HistoryStart,
-    exit: Rc<ExitFn>,
+    close: tool_window::Close,
     fit: Fit,
     title: SharedString,
     /// The file's absolute path; none before the first list lands.
@@ -88,17 +82,12 @@ pub struct HistoryWindow {
     open: Option<AnyWindowHandle>,
     /// A version is loading for its diff window.
     loading: bool,
-    /// A close came while a job ran: the run ends when the job lands (spec §7.5).
-    closing: bool,
     /// The last error.
     note: Option<Note>,
-    /// The list's focus, which takes the list keys.
-    focus: FocusHandle,
-    scroll: ScrollHandle,
-    selected: Option<usize>,
+    selection: pick_list::Selection,
 }
 
-/// Open the history window on `start`, take over the app's [`Finish`] so each diff window it
+/// Open the history window on `start`, take over the app's [`crate::Finish`] so each diff window it
 /// opens comes back to it, and list the versions. `exit` ends the run.
 ///
 /// # Errors
@@ -109,23 +98,15 @@ pub fn start(
     exit: impl Fn(ExitCode, &mut App) + 'static,
     cx: &mut App,
 ) -> Result<(AnyWindowHandle, Entity<HistoryWindow>), OpenError> {
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(gpui_kit::Bounds::centered(
-            None,
-            gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
-            cx,
-        ))),
-        ..crate::menu_bar::plain_options()
-    };
-    let exit: Rc<ExitFn> = Rc::new(exit);
-    let (window, view) = gpui_kit::open_window(options, cx, |window, cx| {
-        let title = SharedString::from(strings::history_title(&start.path.to_string_lossy()));
-        window.set_window_title(&title);
-        let focus = cx.focus_handle();
-        focus.focus(window, cx);
-        let view = cx.new(|_| HistoryWindow {
+    let title = SharedString::from(strings::history_title(&start.path.to_string_lossy()));
+    let (window, view) = tool_window::open(
+        gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
+        Some(title.clone()),
+        HistoryWindow::close_requested,
+        cx,
+        |focus, _| HistoryWindow {
             start,
-            exit,
+            close: tool_window::Close::new(exit),
             fit: Fit::default(),
             title,
             file: None,
@@ -133,24 +114,11 @@ pub fn start(
             listing: false,
             open: None,
             loading: false,
-            closing: false,
             note: None,
-            focus,
-            scroll: ScrollHandle::new(),
-            selected: None,
-        });
-        let this = view.downgrade();
-        window.on_window_should_close(cx, move |_, cx| {
-            this.update(cx, HistoryWindow::close_requested).unwrap_or(true)
-        });
-        view
-    })?;
-    let returned = Rc::new(RefCell::new(view.downgrade()));
-    cx.set_global(Finish::new(move |_, cx| {
-        let view = returned.borrow().clone();
-        // The finishing diff window is still borrowed; close it once that ends.
-        cx.defer(move |cx| ignore_closed_view(view.update(cx, HistoryWindow::compared)));
-    }));
+            selection: pick_list::Selection::new(focus),
+        },
+    )?;
+    tool_window::on_finish(&view, |view, _, cx| HistoryWindow::compared(view, cx), cx);
     view.update(cx, |this, cx| match this.start.listed.take() {
         Some(listed) => this.listed(Ok(listed), cx),
         None => this.refresh(cx),
@@ -188,11 +156,7 @@ impl HistoryWindow {
         let listed = cx.background_spawn(async move {
             merge_session::jj_native::file_history(&cwd, &path, limit, &discovery)
         });
-        cx.spawn(async move |this, cx| {
-            let listed = listed.await;
-            ignore_closed_view(this.update(cx, |this, cx| this.listed(listed, cx)));
-        })
-        .detach();
+        tool_window::receive(listed, Self::listed, cx);
         cx.notify();
     }
 
@@ -209,7 +173,7 @@ impl HistoryWindow {
                 self.file = Some(root.join(path).into_std_path_buf());
                 self.versions = versions;
                 let len = self.versions.len();
-                self.selected = self.selected.filter(|&ix| ix < len);
+                self.selection.selected = self.selection.selected.filter(|&ix| ix < len);
             }
             Err(error) => self.note = Some(Note::failed(&error)),
         }
@@ -219,10 +183,7 @@ impl HistoryWindow {
     /// Open version `version` in the diff window, loaded off the UI thread. While a diff
     /// window is open, bring it forward instead.
     fn open_version(&mut self, version: usize, cx: &mut Context<Self>) {
-        if let Some(window) = self.open {
-            cx.defer(move |cx| {
-                ignore_closed_view(window.update(cx, |_, window, _| window.activate_window()));
-            });
+        if tool_window::raise(self.open, cx) {
             return;
         }
         let (Some(file), Some(listed)) = (self.file.clone(), self.versions.get(version)) else {
@@ -241,11 +202,7 @@ impl HistoryWindow {
             let commit = commit.as_str().to_owned();
             Ok::<_, LoadError>(Loaded { left, right, file, commit, repo })
         });
-        cx.spawn(async move |this, cx| {
-            let loaded = loaded.await;
-            ignore_closed_view(this.update(cx, |this, cx| this.arrived(loaded, cx)));
-        })
-        .detach();
+        tool_window::receive(loaded, Self::arrived, cx);
         cx.notify();
     }
 
@@ -295,59 +252,32 @@ impl HistoryWindow {
     /// Whether the window may close: not while a diff window is open, which comes forward
     /// instead. Closing ends the run with 0.
     fn close_requested(&mut self, cx: &mut Context<Self>) -> bool {
-        if let Some(window) = self.open {
-            cx.defer(move |cx| {
-                ignore_closed_view(window.update(cx, |_, window, _| window.activate_window()));
-            });
-            return false;
-        }
-        if self.listing || self.loading {
-            self.closing = true;
-            return false;
-        }
-        let exit = Rc::clone(&self.exit);
-        cx.defer(move |cx| exit(ExitCode::Resolved, cx));
-        true
+        self.close.request(self.open, self.listing || self.loading, ExitCode::Resolved, cx)
     }
 
     /// End the run when a close waits and no job runs: a loaded version opens no window.
-    fn end_if_closing(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.closing || self.listing || self.loading {
-            return false;
-        }
-        let exit = Rc::clone(&self.exit);
-        cx.defer(move |cx| exit(ExitCode::Resolved, cx));
-        true
+    fn end_if_closing(&self, cx: &mut App) -> bool {
+        self.close.finish_if_ready(self.listing || self.loading, ExitCode::Resolved, cx)
     }
 
-    fn step(&mut self, step: fn(Option<usize>, usize) -> Option<usize>, cx: &mut Context<Self>) {
-        self.selected = step(self.selected, self.versions.len());
-        if let Some(ix) = self.selected {
-            self.scroll.scroll_to_item(ix);
-        }
+    fn step(&mut self, step: pick_list::Step, cx: &mut Context<Self>) {
+        let len = self.versions.len();
+        self.selection.step(step, len, Some);
         cx.notify();
     }
 
-    fn select_next(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
-        self.step(pick_list::next, cx);
-    }
-
-    fn select_previous(&mut self, _: &SelectPrevious, _: &mut Window, cx: &mut Context<Self>) {
-        self.step(pick_list::previous, cx);
-    }
-
-    fn activate(&mut self, _: &Activate, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(version) = self.selected {
+    fn activate(&mut self, cx: &mut Context<Self>) {
+        if let Some(version) = self.selection.selected {
             self.open_version(version, cx);
         }
     }
 
     fn render_versions(&self, cx: &mut Context<Self>) -> impl Iterator<Item = impl IntoElement> {
         self.versions.iter().enumerate().map(|(v, version)| {
-            let state = State { selected: self.selected == Some(v), ..State::default() };
+            let state = State { selected: self.selection.selected == Some(v), ..State::default() };
             pick_list::row(version_id(v), &strings::history_version(version), state, cx).on_click(
                 cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.selected = Some(v);
+                    this.selection.selected = Some(v);
                     this.open_version(v, cx);
                 }),
             )
@@ -372,11 +302,8 @@ impl Render for HistoryWindow {
         .children(tool_window::status(NOTE_ID, self.note.as_ref(), cx))
         .child(
             tool_window::body().child(
-                pick_list::list(LIST_ID, &self.focus, &self.scroll)
-                    .flex_1()
-                    .on_action(cx.listener(Self::select_next))
-                    .on_action(cx.listener(Self::select_previous))
-                    .on_action(cx.listener(Self::activate))
+                self.selection
+                    .render(LIST_ID, Self::step, Self::activate, cx)
                     .children(self.render_versions(cx))
                     .children(empty),
             ),

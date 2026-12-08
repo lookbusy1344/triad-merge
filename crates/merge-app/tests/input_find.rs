@@ -6,7 +6,7 @@ use crate::common;
 use std::fmt::Write as _;
 use std::time::Duration;
 
-use common::{act, doc, open};
+use common::{act, doc, open, press_and_wait as press};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, Entity, HighlightStyle, Hsla, TestAppContext, rgb};
@@ -38,13 +38,8 @@ fn numbered() -> MergeDocument {
     doc(&text, &text, &text)
 }
 
-fn press(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
-    act(cx, window, |window, cx| window.press(key, cx));
-    cx.run_until_parked();
-}
-
 fn type_text(cx: &mut TestAppContext, window: AnyWindowHandle, text: &str) {
-    act(cx, window, |window, cx| window.input(text, cx));
+    common::type_text(cx, window, text);
     cx.run_until_parked();
 }
 

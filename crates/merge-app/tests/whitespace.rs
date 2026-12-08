@@ -63,8 +63,7 @@ fn the_toggle_shows_and_hides_the_results_whitespace(cx: &mut TestAppContext) {
 fn the_setting_opens_every_pane_with_whitespace_shown(cx: &mut TestAppContext) {
     let settings = WindowSettings { whitespace: Visibility::Shown, ..WindowSettings::default() };
     let (window, view) = cx.update(|cx| {
-        gpui_kit::init(cx);
-        merge_app::init(cx);
+        crate::common::init(cx);
         merge_app::open(doc("a\tb", "a\tb", "a\tb"), &settings, cx).expect("window opens")
     });
     act(cx, window, TestWindowExt::render_frame);

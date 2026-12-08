@@ -777,24 +777,16 @@ fn result_editor(
 ) -> (Entity<EditorState>, Highlighter) {
     // The editor needs its own copy of the starting text.
     let text = doc.text();
-    let language = colouring.editor_language();
+    let presentation = editor_sync::Presentation {
+        language: colouring.editor_language(),
+        wrap: wrap.wraps(),
+        whitespace: settings.whitespace.shown(),
+        tabs: settings.typography.tab_size(),
+    };
     let chunked = colouring.chunked_factory(doc.line_count());
     let highlighter = if chunked.is_some() { Highlighter::Chunked } else { Highlighter::Whole };
     let editor = cx.new(|cx| {
-        let mut state = EditorState::new(window, cx)
-            .language(language)
-            .line_number(true)
-            .folding(false)
-            .indent_guides(false)
-            .soft_wrap(wrap.wraps())
-            .gutter_marks(true)
-            .edge_strips(true)
-            .char_marks(char_mark)
-            .show_whitespaces(settings.whitespace.shown())
-            .searchable(true)
-            .tab_size(settings.typography.tab_size())
-            .default_value(text);
-        state.set_edit_observer(recorded.observer());
+        let mut state = presentation.editor(text, recorded, window, cx);
         if let Some(factory) = chunked {
             state.set_highlighter_factory(factory, cx);
         }
@@ -1411,13 +1403,8 @@ impl MergeWindow {
     }
     fn reload_result(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.session.document().text();
-        self.recorded.muted(|| {
-            self.result.update(cx, |state, cx| {
-                let caret = state.cursor().min(text.len());
-                state.set_value(text, window, cx);
-                state.set_selected_range(caret..caret, cx);
-            });
-        });
+        let caret = self.result.read(cx).cursor();
+        editor_sync::reload(&self.result, &self.recorded, text, caret, window, cx);
         self.refresh(cx);
     }
 

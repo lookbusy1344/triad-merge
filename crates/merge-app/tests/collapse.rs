@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use std::ops::Range;
 
 use crate::common;
-use common::{act, doc, open_with, set_caret};
+use common::{act, doc, open_with, press, set_caret, type_text};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, Entity, Pixels, ScrollDelta, TestAppContext, point, px};
 use merge_app::window::{RESULT_ID, ROW_HEIGHT, fold_row_id, input_match_next_id};
@@ -118,14 +118,6 @@ fn toggle(cx: &mut TestAppContext, window: AnyWindowHandle) {
         window.dispatch_action(Box::new(merge_app::ToggleCollapseUnchanged), cx);
     });
     act(cx, window, TestWindowExt::render_frame);
-}
-
-fn press(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
-    act(cx, window, |window, cx| window.press(key, cx));
-}
-
-fn type_text(cx: &mut TestAppContext, window: AnyWindowHandle, text: &str) {
-    act(cx, window, |window, cx| window.input(text, cx));
 }
 
 fn click(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<gpui_kit::ElementId>) {

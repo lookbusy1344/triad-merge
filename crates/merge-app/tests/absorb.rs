@@ -2,13 +2,14 @@
 //! the commit it goes into, sent elsewhere or kept by a click, and written by Apply.
 
 mod jj {
-    use std::cell::RefCell;
-    use std::rc::Rc;
 
     use crate::common::tool_window::{BUTTON_HEIGHT, LIST_INSET, LIST_TOP, ROW_HEIGHT, SIDE};
-    use crate::common::{act, bounds, is_selected, label, viewport_width};
+    use crate::common::{
+        act, bounds, click_and_wait as click, is_selected, label, press_and_wait as press,
+        viewport_width,
+    };
     use gpui_kit::test::TestWindowExt;
-    use gpui_kit::{AnyWindowHandle, App, Entity, TestAppContext, VisualTestContext};
+    use gpui_kit::{App, Entity, TestAppContext, VisualTestContext};
     use merge_app::absorb_window::{
         self, APPLY_ID, AbsorbStart, AbsorbWindow, KEEP_ID, REFRESH_ID, SUMMARY_ID, destination_id,
         hunk_id, lines_id,
@@ -35,11 +36,7 @@ mod jj {
         (fixture, one, two)
     }
 
-    struct Started {
-        window: AnyWindowHandle,
-        view: Entity<AbsorbWindow>,
-        exits: Rc<RefCell<Vec<ExitCode>>>,
-    }
+    type Started = crate::common::Started<AbsorbWindow>;
 
     /// The absorb window at `fixture`'s root over every path, recording the codes it exits
     /// with, once its list has landed.
@@ -49,8 +46,6 @@ mod jj {
 
     /// [`start`] with `settings`.
     fn start_with(cx: &mut TestAppContext, fixture: &Fixture, settings: WindowSettings) -> Started {
-        let exits = Rc::new(RefCell::new(Vec::new()));
-        let record = Rc::clone(&exits);
         let start = AbsorbStart {
             cwd: fixture.root().as_std_path().to_owned(),
             paths: Vec::new(),
@@ -59,14 +54,7 @@ mod jj {
             settings,
             discovery: merge_session::repository::Discovery::new(ConfigEnv::default()),
         };
-        let (window, view) = cx.update(|cx| {
-            gpui_kit::init(cx);
-            merge_app::init(cx);
-            absorb_window::start(start, move |code, _: &mut App| record.borrow_mut().push(code), cx)
-                .expect("the window opens")
-        });
-        cx.run_until_parked();
-        Started { window, view, exits }
+        crate::common::start_tool(cx, start, absorb_window::start)
     }
 
     #[gpui_kit::test]
@@ -92,25 +80,13 @@ mod jj {
             discovery,
         };
         let (_, view) = cx.update(|cx| {
-            gpui_kit::init(cx);
-            merge_app::init(cx);
+            crate::common::init(cx);
             absorb_window::start(start, |_, _: &mut App| {}, cx).expect("the window opens")
         });
         let shown = |cx: &mut TestAppContext| view.read_with(cx, |view, _| view.hunks().to_vec());
         assert_eq!(shown(cx), listed.hunks, "shown before any job runs");
         cx.run_until_parked();
         assert_eq!(shown(cx), listed.hunks, "not listed again");
-    }
-
-    fn press(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
-        act(cx, window, |window, cx| window.press(key, cx));
-        cx.run_until_parked();
-    }
-
-    fn click(cx: &mut TestAppContext, window: AnyWindowHandle, id: gpui_kit::ElementId) {
-        act(cx, window, TestWindowExt::render_frame);
-        act(cx, window, |window, cx| window.click(id, cx));
-        cx.run_until_parked();
     }
 
     /// Each hunk's path and the full ID of the commit it goes into now.
@@ -164,7 +140,7 @@ mod jj {
     fn apply_sends_each_hunk_where_the_list_shows(cx: &mut TestAppContext) {
         let (fixture, one, two) = stack();
         let started = start(cx, &fixture);
-        click(cx, started.window, APPLY_ID.into());
+        click(cx, started.window, APPLY_ID);
         assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_AFTER.to_vec()));
         assert_eq!(fixture.held_in(&fixture.latest(&two), "b.txt"), Held::File(B_AFTER.to_vec()));
         assert_eq!(note(cx, &started.view).as_deref(), Some("Absorbed 2 hunks into 2 commits."));
@@ -175,7 +151,7 @@ mod jj {
         );
         // The working copy has nothing left to absorb.
         assert_eq!(targets(cx, &started.view), []);
-        assert_eq!(started.exits.borrow().as_slice(), [], "the run goes on");
+        assert_eq!(started.finished.codes(), [], "the run goes on");
     }
 
     #[gpui_kit::test]
@@ -189,7 +165,7 @@ mod jj {
         assert_eq!(targets(cx, &started.view)[0].1.as_deref(), Some(two.commit.as_str()));
         // The next hunk is selected for the next choice.
         assert_eq!(selected(cx, &started.view), Some(1));
-        click(cx, started.window, APPLY_ID.into());
+        click(cx, started.window, APPLY_ID);
         assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_BEFORE.to_vec()));
         assert_eq!(fixture.held_in(&fixture.latest(&two), "a.txt"), Held::File(A_AFTER.to_vec()));
         assert_eq!(fixture.held_in(&fixture.latest(&two), "b.txt"), Held::File(B_AFTER.to_vec()));
@@ -201,11 +177,11 @@ mod jj {
         let (fixture, one, two) = stack();
         let started = start(cx, &fixture);
         click(cx, started.window, hunk_id(1));
-        click(cx, started.window, KEEP_ID.into());
+        click(cx, started.window, KEEP_ID);
         assert_eq!(targets(cx, &started.view)[1].1, None);
         // The last hunk has no next one: the selection stays.
         assert_eq!(selected(cx, &started.view), Some(1));
-        click(cx, started.window, APPLY_ID.into());
+        click(cx, started.window, APPLY_ID);
         assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_AFTER.to_vec()));
         assert_eq!(fixture.held_in(&fixture.latest(&two), "b.txt"), Held::File(B_BEFORE.to_vec()));
         assert_eq!(
@@ -223,7 +199,7 @@ mod jj {
         let (fixture, ..) = stack();
         let started = start(cx, &fixture);
         let before = targets(cx, &started.view);
-        click(cx, started.window, KEEP_ID.into());
+        click(cx, started.window, KEEP_ID);
         click(cx, started.window, destination_id(1));
         assert_eq!(targets(cx, &started.view), before);
     }
@@ -237,7 +213,7 @@ mod jj {
         std::fs::write(fixture.root().join("a.txt"), b"ONE\n2\nTHREE\n4\n5\n").expect("written");
         let mut repo = vcs_jj::JjRepository::discover(fixture.root()).expect("the repository");
         vcs::Repository::snapshot(&mut repo).expect("the snapshot");
-        click(cx, started.window, APPLY_ID.into());
+        click(cx, started.window, APPLY_ID);
         assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_BEFORE.to_vec()));
         let short = &operation[..vcs_jj::SHORT_OPERATION];
         assert_eq!(
@@ -249,7 +225,7 @@ mod jj {
         );
         // The choices stay until a refresh lists the hunks again.
         assert_eq!(targets(cx, &started.view).len(), 2);
-        click(cx, started.window, REFRESH_ID.into());
+        click(cx, started.window, REFRESH_ID);
         let paths: Vec<_> = targets(cx, &started.view).into_iter().map(|(p, _)| p).collect();
         assert_eq!(paths, ["a.txt", "a.txt", "b.txt"]);
     }
@@ -260,7 +236,7 @@ mod jj {
         let started = start(cx, &fixture);
         assert!(VisualTestContext::from_window(started.window, cx).simulate_close());
         cx.run_until_parked();
-        assert_eq!(started.exits.borrow().as_slice(), [ExitCode::Resolved]);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
         assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_BEFORE.to_vec()));
     }
 
@@ -272,9 +248,9 @@ mod jj {
         act(cx, started.window, |window, cx| window.click(APPLY_ID, cx));
         // The write runs off the UI thread: the window stays until it lands.
         assert!(!VisualTestContext::from_window(started.window, cx).simulate_close());
-        assert_eq!(started.exits.borrow().as_slice(), []);
+        assert_eq!(started.finished.codes(), []);
         cx.run_until_parked();
-        assert_eq!(started.exits.borrow().as_slice(), [ExitCode::Resolved]);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
         assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_AFTER.to_vec()));
     }
 
@@ -309,7 +285,7 @@ mod jj {
         let (fixture, one, _) = stack();
         let started = start(cx, &fixture);
         press(cx, started.window, "escape");
-        assert_eq!(started.exits.borrow().as_slice(), [ExitCode::Resolved]);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
         assert!(!cx.update(|cx| cx.windows().contains(&started.window)), "the window closed");
         assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_BEFORE.to_vec()));
     }
@@ -372,7 +348,7 @@ mod jj {
         press(cx, started.window, "up");
         press(cx, started.window, "escape");
         assert!(!is_selected(cx, started.window, destination_id(0)));
-        assert_eq!(started.exits.borrow().as_slice(), [], "the window stays open");
+        assert_eq!(started.finished.codes(), [], "the window stays open");
         // The keys move through the hunks again.
         press(cx, started.window, "down");
         assert_eq!(selected(cx, &started.view), Some(1));

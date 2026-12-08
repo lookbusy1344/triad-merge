@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use common::{Finished, act};
+use common::{Finished, act, named, wait};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AnyWindowHandle, Entity, Pixels, Role, ScrollDelta, Size, TestAppContext, point, px, size,
@@ -106,15 +106,12 @@ fn open_files_with(
     right: DiffFile,
     settings: &DiffSettings,
 ) -> Opened {
-    let (window, view, finished) = cx.update(|cx| {
-        gpui_kit::init(cx);
-        merge_app::init(cx);
+    let (window, (view, finished)) = common::open_rendered(cx, |cx| {
         let finished = Finished::install(cx);
         let (window, view) =
             merge_app::diff_window::open(left, right, settings, cx).expect("window opens");
-        (window, view, finished)
+        (window, (view, finished))
     });
-    act(cx, window, TestWindowExt::render_frame);
     Opened { window, view, finished }
 }
 
@@ -124,11 +121,7 @@ fn open(cx: &mut TestAppContext, files: &Files) -> Opened {
 
 /// The size the window opened at.
 fn window_size(cx: &mut TestAppContext, o: &Opened) -> Size<Pixels> {
-    let mut opened = None;
-    act(cx, o.window, |window, _| {
-        opened = Some(window.bounds().size);
-    });
-    opened.expect("the window reports its bounds")
+    act(cx, o.window, |window, _| window.bounds().size)
 }
 
 #[gpui_kit::test]
@@ -172,11 +165,6 @@ fn press(cx: &mut TestAppContext, o: &Opened, key: &str) {
 /// Save, and let the writes land.
 fn save(cx: &mut TestAppContext, o: &Opened) {
     press(cx, o, "secondary-s");
-    cx.run_until_parked();
-}
-
-fn wait(cx: &mut TestAppContext, by: Duration) {
-    cx.executor().advance_clock(by);
     cx.run_until_parked();
 }
 
@@ -255,7 +243,7 @@ fn a_revision_side_shows_its_title_and_refuses_typing(cx: &mut TestAppContext) {
     assert!(!has_copy(cx, &o, RegionIx::new(1), Side::Left), "nothing copies into a revision");
     assert!(has_copy(cx, &o, RegionIx::new(1), Side::Right));
     let editor = cx.read(|cx| o.view.read(cx).editor(Side::Left).entity_id());
-    assert_eq!(named(cx, &o, ("input", editor)).1.as_deref(), Some("Left: main"));
+    assert_eq!(named(cx, o.window, ("input", editor)).1.as_deref(), Some("Left: main"));
 }
 
 #[gpui_kit::test]
@@ -1096,11 +1084,11 @@ fn move_pill(cx: &mut TestAppContext, o: &Opened, side: Side) -> Option<gpui_kit
 fn each_end_of_a_move_shows_a_pill_naming_the_other_ends_line(cx: &mut TestAppContext) {
     let o = open(cx, &Files::new(MOVED_LEFT, MOVED_RIGHT));
     assert_eq!(
-        named(cx, &o, move_pill_id(Side::Left, RegionIx::new(0))),
+        named(cx, o.window, move_pill_id(Side::Left, RegionIx::new(0))),
         (Some(Role::Button), Some("Moved block: go to its other end, right line 5".to_owned()))
     );
     assert_eq!(
-        named(cx, &o, move_pill_id(Side::Right, RegionIx::new(0))),
+        named(cx, o.window, move_pill_id(Side::Right, RegionIx::new(0))),
         (Some(Role::Button), Some("Moved block: go to its other end, left line 1".to_owned()))
     );
 }
@@ -2024,21 +2012,6 @@ fn the_tab_key_types_the_tab_width_in_spaces(cx: &mut TestAppContext) {
     assert_eq!(texts(cx, &o.view, Side::Right), ("      b\n".to_owned(), "      b\n".to_owned()));
 }
 
-/// The role and label of the element `id`.
-fn named(
-    cx: &mut TestAppContext,
-    o: &Opened,
-    id: impl Into<gpui_kit::ElementId>,
-) -> (Option<gpui_kit::Role>, Option<String>) {
-    let id = id.into();
-    let mut found = None;
-    act(cx, o.window, |window, _| {
-        let element = window.find(id);
-        found = Some((element.role(), element.label().map(str::to_owned)));
-    });
-    found.expect("the window ran")
-}
-
 #[gpui_kit::test]
 fn the_panes_copy_buttons_and_status_are_named(cx: &mut TestAppContext) {
     use merge_app::diff_window::STATUS_ID;
@@ -2049,20 +2022,20 @@ fn the_panes_copy_buttons_and_status_are_named(cx: &mut TestAppContext) {
         let editor = cx.read(|cx| o.view.read(cx).editor(side).entity_id());
         let path = files.path(side);
         assert_eq!(
-            named(cx, &o, ("input", editor)),
+            named(cx, o.window, ("input", editor)),
             (Some(Role::MultilineTextInput), Some(format!("{side:?}: {}", path.display())))
         );
     }
     assert_eq!(
-        named(cx, &o, copy_id(RegionIx::new(1), Side::Right)),
+        named(cx, o.window, copy_id(RegionIx::new(1), Side::Right)),
         (Some(Role::Button), Some("Copy this difference to the right".to_owned()))
     );
     assert_eq!(
-        named(cx, &o, copy_id(RegionIx::new(1), Side::Left)),
+        named(cx, o.window, copy_id(RegionIx::new(1), Side::Left)),
         (Some(Role::Button), Some("Copy this difference to the left".to_owned()))
     );
     assert_eq!(
-        named(cx, &o, STATUS_ID),
+        named(cx, o.window, STATUS_ID),
         (Some(Role::Status), Some("no repo · 1 difference · whitespace significant".to_owned()))
     );
 }
@@ -2074,7 +2047,7 @@ fn the_temporary_copy_banner_is_an_alert(cx: &mut TestAppContext) {
     let settings = DiffSettings { temporary: Some(DiffTool::Jj), ..DiffSettings::default() };
     let o = open_files_with(cx, left, right, &settings);
     assert_eq!(
-        named(cx, &o, merge_app::diff_window::BANNER_ID),
+        named(cx, o.window, merge_app::diff_window::BANNER_ID),
         (Some(gpui_kit::Role::Alert), Some(JJ_BANNER.to_owned()))
     );
 }
@@ -2228,9 +2201,12 @@ const DIFF_TOOLS: [(Tool, &str); 8] = [
 #[gpui_kit::test]
 fn the_toolbar_names_its_tools(cx: &mut TestAppContext) {
     let o = open(cx, &Files::new(FIVE_LEFT, FIVE_RIGHT));
-    assert_eq!(named(cx, &o, TOOLBAR_ID), (Some(Role::Toolbar), Some("Diff tools".to_owned())));
+    assert_eq!(
+        named(cx, o.window, TOOLBAR_ID),
+        (Some(Role::Toolbar), Some("Diff tools".to_owned()))
+    );
     for (tool, label) in DIFF_TOOLS {
-        assert_eq!(named(cx, &o, tool.id()), (Some(Role::Button), Some(label.to_owned())));
+        assert_eq!(named(cx, o.window, tool.id()), (Some(Role::Button), Some(label.to_owned())));
     }
 }
 
@@ -2327,7 +2303,7 @@ fn a_stray_byte_on_one_side_reads_both_sides_alike(cx: &mut TestAppContext) {
     // Right's FF makes it Windows-1252; left's `café` reads the same way, so line 1 matches.
     let o = open(cx, &Files::bytes(b"caf\xC3\xA9\nm\nx\n", b"caf\xC3\xA9\nm\ny\xFF\n"));
     assert_eq!(
-        named(cx, &o, STATUS_ID),
+        named(cx, o.window, STATUS_ID),
         (Some(Role::Status), Some("no repo · 1 difference · whitespace significant".to_owned()))
     );
 }
@@ -2401,7 +2377,7 @@ fn settings_errors_show_in_the_diff_window_and_close(cx: &mut TestAppContext) {
     o.view.update(cx, |view, cx| view.set_settings_errors(&errors, cx));
     act(cx, o.window, TestWindowExt::render_frame);
     assert_eq!(
-        named(cx, &o, BANNER_ID),
+        named(cx, o.window, BANNER_ID),
         (Some(gpui_kit::Role::Alert), Some(format!("The config file has errors: {}", errors[0])))
     );
     assert_eq!(

@@ -140,8 +140,7 @@ fn diff_languages(
     settings: &DiffSettings,
 ) -> [String; 2] {
     let view = cx.update(|cx| {
-        gpui_kit::init(cx);
-        merge_app::init(cx);
+        crate::common::init(cx);
         let (_, view) =
             merge_app::diff_window::open(left, right, settings, cx).expect("window opens");
         view
@@ -371,8 +370,7 @@ fn a_diff_side_past_the_line_limit_highlights_both_panes_a_chunk_at_a_time(
     };
     let settings = DiffSettings { syntax_max_lines: 1, ..DiffSettings::default() };
     let view = cx.update(|cx| {
-        gpui_kit::init(cx);
-        merge_app::init(cx);
+        crate::common::init(cx);
         merge_app::diff_window::open(
             file(Origin::File(PathBuf::from("a.rs"))),
             two("b.rs"),
@@ -565,8 +563,7 @@ fn the_diff_windows_button_and_menu_item_turn_both_panes_off_and_on(cx: &mut Tes
     };
     let settings = DiffSettings { syntax: Syntax::Plain, ..DiffSettings::default() };
     let (window, view) = cx.update(|cx| {
-        gpui_kit::init(cx);
-        merge_app::init(cx);
+        crate::common::init(cx);
         merge_app::diff_window::open(rust("a.rs"), rust("b.rs"), &settings, cx)
             .expect("window opens")
     });

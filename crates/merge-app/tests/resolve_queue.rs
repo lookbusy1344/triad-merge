@@ -2,6 +2,7 @@
 //! (spec §7.4, `DESIGN.md` §D5.4).
 
 use crate::common;
+use crate::common::press_and_wait as press;
 use merge_view::rows::RowIx;
 
 use std::cell::RefCell;
@@ -73,8 +74,7 @@ fn start_unparked(cx: &mut TestAppContext, root: &Path) -> Rc<RefCell<Vec<ExitCo
     let record = Rc::clone(&exits);
     let root = root.to_owned();
     cx.update(|cx| {
-        gpui_kit::init(cx);
-        merge_app::init(cx);
+        crate::common::init(cx);
         merge_app::resolve_queue::start(
             merge_app::resolve_queue::Queue::new(
                 root,
@@ -193,11 +193,6 @@ fn the_window(cx: &mut TestAppContext) -> (AnyWindowHandle, PathBuf) {
     let open = windows(cx);
     assert_eq!(open.len(), 1, "one window at a time: {open:?}");
     open.into_iter().next().expect("one window")
-}
-
-fn press(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
-    act(cx, window, |window, cx| window.press(key, cx));
-    cx.run_until_parked();
 }
 
 /// Save the window's conflict with markers.

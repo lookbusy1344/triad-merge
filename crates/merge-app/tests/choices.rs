@@ -4,7 +4,7 @@ use crate::common;
 use merge_core::index::RegionIx;
 use merge_view::rows::RowIx;
 
-use common::{act, caret, doc, open, set_caret, texts};
+use common::{act, caret, doc, open, press, set_caret, texts};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use merge_app::window::{RESULT_ID, cell_id, pick_id};
@@ -36,10 +36,6 @@ fn start(cx: &mut TestAppContext, view: &Entity<MergeWindow>, region: RegionIx) 
 
 fn resolution(cx: &mut TestAppContext, view: &Entity<MergeWindow>, region: RegionIx) -> Resolution {
     cx.read(|cx| view.read(cx).document().resolution(region).clone())
-}
-
-fn press(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
-    act(cx, window, |window, cx| window.press(key, cx));
 }
 
 /// The window's text from region 1 on, up to the second conflict.

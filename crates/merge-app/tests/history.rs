@@ -3,14 +3,14 @@
 //! after the diff window closes, and the exit code.
 
 mod jj {
-    use std::cell::RefCell;
-    use std::rc::Rc;
 
     use crate::common::tool_window::{LIST_INSET, LIST_TOP, ROW_HEIGHT, assert_frame};
-    use crate::common::{act, bounds, is_selected, label, viewport_width};
-    use gpui_kit::base::Root;
+    use crate::common::{
+        act, bounds, click_and_wait as click, is_selected, label, only_window,
+        press_and_wait as press, viewport_width, windows,
+    };
     use gpui_kit::test::TestWindowExt;
-    use gpui_kit::{AnyWindowHandle, App, Entity, TestAppContext, VisualTestContext};
+    use gpui_kit::{App, Entity, TestAppContext, VisualTestContext};
     use merge_app::diff_window::{DiffWindow, copy_id};
     use merge_app::history_window::{
         self, EMPTY_ID, HistoryStart, HistoryWindow, REFRESH_ID, SUMMARY_ID, version_id,
@@ -38,17 +38,11 @@ mod jj {
         (fixture, ops)
     }
 
-    struct Started {
-        window: AnyWindowHandle,
-        view: Entity<HistoryWindow>,
-        exits: Rc<RefCell<Vec<ExitCode>>>,
-    }
+    type Started = crate::common::Started<HistoryWindow>;
 
     /// The history window on `a.txt` at `fixture`'s root, recording the codes it exits with,
     /// once its list has landed.
     fn start(cx: &mut TestAppContext, fixture: &Fixture, limit: Option<usize>) -> Started {
-        let exits = Rc::new(RefCell::new(Vec::new()));
-        let record = Rc::clone(&exits);
         let start = HistoryStart {
             cwd: fixture.root().as_std_path().to_owned(),
             path: "a.txt".into(),
@@ -58,43 +52,7 @@ mod jj {
             discovery: merge_session::repository::Discovery::new(ConfigEnv::default()),
             watch: false,
         };
-        let (window, view) = cx.update(|cx| {
-            gpui_kit::init(cx);
-            merge_app::init(cx);
-            history_window::start(
-                start,
-                move |code, _: &mut App| record.borrow_mut().push(code),
-                cx,
-            )
-            .expect("the window opens")
-        });
-        cx.run_until_parked();
-        Started { window, view, exits }
-    }
-
-    fn click(cx: &mut TestAppContext, window: AnyWindowHandle, id: gpui_kit::ElementId) {
-        act(cx, window, TestWindowExt::render_frame);
-        act(cx, window, |window, cx| window.click(id, cx));
-        cx.run_until_parked();
-    }
-
-    fn press(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
-        act(cx, window, |window, cx| window.press(key, cx));
-        cx.run_until_parked();
-    }
-
-    /// Each open diff window.
-    fn diff_windows(cx: &mut TestAppContext) -> Vec<(AnyWindowHandle, Entity<DiffWindow>)> {
-        cx.update(|cx| {
-            cx.windows()
-                .into_iter()
-                .filter_map(|w| {
-                    let root = w.downcast::<Root>()?.read(cx).ok()?;
-                    let view = root.view().clone().downcast::<DiffWindow>().ok()?;
-                    Some((w, view))
-                })
-                .collect()
-        })
+        crate::common::start_tool(cx, start, history_window::start)
     }
 
     /// `side`'s text and title in `view`.
@@ -146,8 +104,7 @@ mod jj {
             watch: false,
         };
         let (_, view) = cx.update(|cx| {
-            gpui_kit::init(cx);
-            merge_app::init(cx);
+            crate::common::init(cx);
             history_window::start(start, |_, _: &mut App| {}, cx).expect("the window opens")
         });
         let shown =
@@ -166,7 +123,7 @@ mod jj {
         assert_eq!(states, [VersionState::File, VersionState::File, VersionState::Absent]);
         let ops: Vec<_> = versions.iter().take(2).map(|(op, _)| op.clone()).collect();
         assert_eq!(ops, [second, first]);
-        assert_eq!(diff_windows(cx).len(), 0);
+        assert_eq!(windows::<DiffWindow>(cx).len(), 0);
         assert_eq!(note(cx, &started.view), None);
     }
 
@@ -182,7 +139,7 @@ mod jj {
         let (fixture, [first, _]) = edited();
         let started = start(cx, &fixture, None);
         click(cx, started.window, version_id(1));
-        let [(_, view)] = &diff_windows(cx)[..] else { panic!("one diff window") };
+        let (_, view) = &only_window::<DiffWindow>(cx);
         let title = format!("@ at operation {}", &first[..SHORT]);
         assert_eq!(side(cx, view, Side::Left), ("1\n".to_owned(), title));
         assert_eq!(side(cx, view, Side::Right).0, "2\n");
@@ -193,7 +150,7 @@ mod jj {
         let (fixture, _) = edited();
         let started = start(cx, &fixture, None);
         click(cx, started.window, version_id(2));
-        let [(_, view)] = &diff_windows(cx)[..] else { panic!("one diff window") };
+        let (_, view) = &only_window::<DiffWindow>(cx);
         let (text, title) = side(cx, view, Side::Left);
         assert_eq!(text, "");
         assert!(title.ends_with(" (no file)"), "{title}");
@@ -204,11 +161,11 @@ mod jj {
         let (fixture, ops) = edited();
         let started = start(cx, &fixture, None);
         click(cx, started.window, version_id(1));
-        let [(diff, _)] = diff_windows(cx)[..] else { panic!("one diff window") };
+        let (diff, _) = only_window::<DiffWindow>(cx);
         click(cx, diff, copy_id(RegionIx::new(0), Side::Right));
         press(cx, diff, "secondary-s");
         press(cx, diff, "secondary-w");
-        assert_eq!(diff_windows(cx).len(), 0);
+        assert_eq!(windows::<DiffWindow>(cx).len(), 0);
         let on_disk = std::fs::read(fixture.root().join("a.txt")).expect("a.txt reads");
         assert_eq!(on_disk, b"1\n");
         // The refresh snapshots the restored file: a new version at the top.
@@ -216,7 +173,7 @@ mod jj {
         assert_eq!(versions.len(), 4, "{versions:?}");
         assert!(!ops.contains(&versions[0].0), "a new operation: {versions:?}");
         assert_eq!(versions[0].1, VersionState::File);
-        assert_eq!(started.exits.borrow().as_slice(), [], "the run goes on");
+        assert_eq!(started.finished.codes(), [], "the run goes on");
     }
 
     #[gpui_kit::test]
@@ -224,10 +181,10 @@ mod jj {
         let (fixture, _) = edited();
         let started = start(cx, &fixture, None);
         click(cx, started.window, version_id(1));
-        let open: Vec<_> = diff_windows(cx).into_iter().map(|(w, _)| w).collect();
+        let open: Vec<_> = windows::<DiffWindow>(cx).into_iter().map(|(w, _)| w).collect();
         assert_eq!(open.len(), 1);
         click(cx, started.window, version_id(0));
-        let now: Vec<_> = diff_windows(cx).into_iter().map(|(w, _)| w).collect();
+        let now: Vec<_> = windows::<DiffWindow>(cx).into_iter().map(|(w, _)| w).collect();
         assert_eq!(now, open);
     }
 
@@ -238,7 +195,7 @@ mod jj {
         let file = fixture.root().join("a.txt");
         std::fs::remove_file(&file).expect("a.txt is removed");
         click(cx, started.window, version_id(1));
-        assert_eq!(diff_windows(cx).len(), 0);
+        assert_eq!(windows::<DiffWindow>(cx).len(), 0);
         let said = note(cx, &started.view).expect("a note");
         let root = dunce::canonicalize(fixture.root()).expect("the root");
         let missing = root.join("a.txt");
@@ -246,7 +203,7 @@ mod jj {
         // The window is free to open another version.
         std::fs::write(&file, b"3\n").expect("a.txt is written");
         click(cx, started.window, version_id(1));
-        assert_eq!(diff_windows(cx).len(), 1);
+        assert_eq!(windows::<DiffWindow>(cx).len(), 1);
         assert_eq!(note(cx, &started.view), None);
     }
 
@@ -256,7 +213,7 @@ mod jj {
         let started = start(cx, &fixture, None);
         assert!(VisualTestContext::from_window(started.window, cx).simulate_close());
         cx.run_until_parked();
-        assert_eq!(started.exits.borrow().as_slice(), [ExitCode::Resolved]);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 
     #[gpui_kit::test]
@@ -267,9 +224,9 @@ mod jj {
         act(cx, started.window, |window, cx| window.click(REFRESH_ID, cx));
         // The refresh snapshots the working copy off the UI thread.
         assert!(!VisualTestContext::from_window(started.window, cx).simulate_close());
-        assert_eq!(started.exits.borrow().as_slice(), []);
+        assert_eq!(started.finished.codes(), []);
         cx.run_until_parked();
-        assert_eq!(started.exits.borrow().as_slice(), [ExitCode::Resolved]);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 
     #[gpui_kit::test]
@@ -279,8 +236,8 @@ mod jj {
         click(cx, started.window, version_id(1));
         assert!(!VisualTestContext::from_window(started.window, cx).simulate_close());
         cx.run_until_parked();
-        assert_eq!(started.exits.borrow().as_slice(), []);
-        assert_eq!(diff_windows(cx).len(), 1);
+        assert_eq!(started.finished.codes(), []);
+        assert_eq!(windows::<DiffWindow>(cx).len(), 1);
     }
 
     #[gpui_kit::test]
@@ -303,7 +260,7 @@ mod jj {
         let (fixture, _) = edited();
         let started = start(cx, &fixture, None);
         press(cx, started.window, "escape");
-        assert_eq!(started.exits.borrow().as_slice(), [ExitCode::Resolved]);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
         assert!(!cx.update(|cx| cx.windows().contains(&started.window)), "the window closed");
     }
 
@@ -326,7 +283,7 @@ mod jj {
         assert!(is_selected(cx, started.window, version_id(1)));
         assert!(!is_selected(cx, started.window, version_id(0)));
         press(cx, started.window, "enter");
-        let [(_, view)] = &diff_windows(cx)[..] else { panic!("one diff window") };
+        let (_, view) = &only_window::<DiffWindow>(cx);
         let title = format!("@ at operation {}", &first[..SHORT]);
         assert_eq!(side(cx, view, Side::Left), ("1\n".to_owned(), title));
     }

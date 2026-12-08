@@ -5,15 +5,12 @@
 //! Closing the stack window, or Escape or Cancel, ends the run: 0 when no conflicted commit
 //! is left, else 1.
 
-use std::cell::RefCell;
 use std::path::PathBuf;
-use std::rc::Rc;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId, Entity,
-    FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
-    ScrollHandle, SharedString, Styled as _, WeakEntity, Window, WindowBounds, WindowOptions, px,
+    IntoElement, ParentElement as _, Pixels, Render, SharedString, WeakEntity, Window, px,
 };
 use merge_core::document::MergeOptions;
 use merge_session::jj_native::{Origin, Rewrite, StackCommit, Stacked};
@@ -24,10 +21,10 @@ use vcs::IdKind;
 
 use crate::decorations::Fit;
 use crate::load_error::LoadError;
-use crate::pick_list::{self, Activate, SelectNext, SelectPrevious, State};
+use crate::pick_list::{self, State};
 use crate::tool_window::{self, Note};
 use crate::window::{MergeWindow, OpenError, WindowSettings};
-use crate::{ExitCode, Finish, ignore_closed_view, strings};
+use crate::{ExitCode, ignore_closed_view, strings};
 
 /// The element ids tests look up.
 pub const PREVIEW_ID: &str = "stack-preview";
@@ -53,9 +50,6 @@ pub fn path_id(commit: usize, path: usize) -> ElementId {
 /// The window's size: a list beside the merge window, not over it.
 const WINDOW_WIDTH: Pixels = px(420.);
 const WINDOW_HEIGHT: Pixels = px(560.);
-
-/// How the run ends: the process exits, or a test records the code.
-type ExitFn = dyn Fn(ExitCode, &mut App);
 
 /// What the stack window opens with: the revset, the merge options its merge windows take,
 /// the settings they open with, and the user's jj config.
@@ -89,7 +83,7 @@ pub enum Preview {
 
 pub struct StackWindow {
     start: StackStart,
-    exit: Rc<ExitFn>,
+    close: tool_window::Close,
     fit: Fit,
     /// The repository's root, which the listed paths are relative to; none before the first
     /// list lands.
@@ -100,19 +94,14 @@ pub struct StackWindow {
     open: Option<OpenMerge>,
     /// A path is loading for its merge window.
     loading: bool,
-    /// A close came while a job ran: the run ends when the job lands (spec §7.5).
-    closing: bool,
     preview: Option<Preview>,
     /// What happened last: a save, or an error.
     note: Option<Note>,
-    /// The list's focus, which takes the list keys.
-    focus: FocusHandle,
-    scroll: ScrollHandle,
-    /// The selected path, counted from 0 across the commits.
-    selected: Option<usize>,
+    /// The selected path, counted across commits.
+    selection: pick_list::Selection,
 }
 
-/// Open the stack window on `start`, take over the app's [`Finish`] so each merge window it
+/// Open the stack window on `start`, take over the app's [`crate::Finish`] so each merge window it
 /// opens comes back to it, and list the commits. `exit` ends the run.
 ///
 /// # Errors
@@ -123,47 +112,27 @@ pub fn start(
     exit: impl Fn(ExitCode, &mut App) + 'static,
     cx: &mut App,
 ) -> Result<(AnyWindowHandle, Entity<StackWindow>), OpenError> {
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(gpui_kit::Bounds::centered(
-            None,
-            gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
-            cx,
-        ))),
-        ..crate::menu_bar::plain_options()
-    };
-    let exit: Rc<ExitFn> = Rc::new(exit);
-    let (window, view) = gpui_kit::open_window(options, cx, |window, cx| {
-        window.set_window_title(&strings::stack_title());
-        let focus = cx.focus_handle();
-        focus.focus(window, cx);
-        let view = cx.new(|_| StackWindow {
+    let title = strings::stack_title();
+    let (window, view) = tool_window::open(
+        gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
+        Some(title),
+        StackWindow::close_requested,
+        cx,
+        |focus, _| StackWindow {
             start,
-            exit,
+            close: tool_window::Close::new(exit),
             fit: Fit::default(),
             root: None,
             commits: Vec::new(),
             listing: false,
             open: None,
             loading: false,
-            closing: false,
             preview: None,
             note: None,
-            focus,
-            scroll: ScrollHandle::new(),
-            selected: None,
-        });
-        let this = view.downgrade();
-        window.on_window_should_close(cx, move |_, cx| {
-            this.update(cx, StackWindow::close_requested).unwrap_or(true)
-        });
-        view
-    })?;
-    let returned = Rc::new(RefCell::new(view.downgrade()));
-    cx.set_global(Finish::new(move |code, cx| {
-        let view = returned.borrow().clone();
-        // The finishing merge window is still borrowed; close it once that ends.
-        cx.defer(move |cx| ignore_closed_view(view.update(cx, |this, cx| this.merged(code, cx))));
-    }));
+            selection: pick_list::Selection::new(focus),
+        },
+    )?;
+    tool_window::on_finish(&view, StackWindow::merged, cx);
     view.update(cx, |this, cx| match this.start.listed.take() {
         Some(listed) => this.listed(Ok(listed), cx),
         None => this.refresh(cx),
@@ -210,11 +179,7 @@ impl StackWindow {
         let listed = cx.background_spawn(async move {
             merge_session::jj_native::stacked(&cwd, revset.as_deref(), &discovery)
         });
-        cx.spawn(async move |this, cx| {
-            let listed = listed.await;
-            ignore_closed_view(this.update(cx, |this, cx| this.listed(listed, cx)));
-        })
-        .detach();
+        tool_window::receive(listed, Self::listed, cx);
         cx.notify();
     }
 
@@ -225,7 +190,7 @@ impl StackWindow {
                 self.root = Some(root.into_std_path_buf());
                 self.commits = commits;
                 let len = self.path_count();
-                self.selected = self.selected.filter(|&ix| ix < len);
+                self.selection.selected = self.selection.selected.filter(|&ix| ix < len);
             }
             Err(error) => self.note = Some(Note::failed(&error)),
         }
@@ -241,11 +206,7 @@ impl StackWindow {
     /// Open path `path` of commit `commit` in the merge window, loaded off the UI thread. While
     /// a merge window is open, bring it forward instead.
     fn open_path(&mut self, commit: usize, path: usize, cx: &mut Context<Self>) {
-        if let Some(open) = &self.open {
-            let window = open.window;
-            cx.defer(move |cx| {
-                ignore_closed_view(window.update(cx, |_, window, _| window.activate_window()));
-            });
+        if tool_window::raise(self.open.as_ref().map(|child| child.window), cx) {
             return;
         }
         let (Some(root), Some(listed)) = (self.root.clone(), self.commits.get(commit)) else {
@@ -271,13 +232,11 @@ impl StackWindow {
             let repo = discovery.find([root.as_path()]);
             Ok::<_, LoadError>((opened, repo, root))
         });
-        cx.spawn(async move |this, cx| {
-            let loaded = loaded.await;
-            ignore_closed_view(this.update(cx, |this, cx| {
-                this.arrived(loaded, change, path, notice, cx);
-            }));
-        })
-        .detach();
+        tool_window::receive(
+            loaded,
+            move |this, loaded, cx| this.arrived(loaded, change, path, notice, cx),
+            cx,
+        );
         self.preview = None;
         cx.notify();
     }
@@ -370,36 +329,24 @@ impl StackWindow {
     /// Whether the window may close: not while a merge window is open, which comes forward
     /// instead. Closing ends the run.
     fn close_requested(&mut self, cx: &mut Context<Self>) -> bool {
-        if let Some(open) = &self.open {
-            let window = open.window;
-            cx.defer(move |cx| {
-                ignore_closed_view(window.update(cx, |_, window, _| window.activate_window()));
-            });
-            return false;
-        }
-        if self.listing || self.loading {
-            self.closing = true;
-            return false;
-        }
-        let (exit, code) = (Rc::clone(&self.exit), self.code());
-        cx.defer(move |cx| exit(code, cx));
-        true
+        let code = self.code();
+        self.close.request(
+            self.open.as_ref().map(|child| child.window),
+            self.listing || self.loading,
+            code,
+            cx,
+        )
     }
 
     /// End the run when a close waits and no job runs, with the code of the last list: a
     /// loaded path opens no window.
-    fn end_if_closing(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.closing || self.listing || self.loading {
-            return false;
-        }
-        let (exit, code) = (Rc::clone(&self.exit), self.code());
-        cx.defer(move |cx| exit(code, cx));
-        true
+    fn end_if_closing(&self, cx: &mut App) -> bool {
+        self.close.finish_if_ready(self.listing || self.loading, self.code(), cx)
     }
 
     /// Every listed path as its commit and its place there, in list order.
-    fn paths(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
-        self.commits
+    fn paths(commits: &[StackCommit]) -> impl Iterator<Item = (usize, usize)> + '_ {
+        commits
             .iter()
             .enumerate()
             .flat_map(|(c, commit)| (0..commit.paths.len()).map(move |p| (c, p)))
@@ -411,27 +358,20 @@ impl StackWindow {
 
     /// Select the path `step` gives, and scroll its row into view: the list's children are
     /// each commit's heading, then its paths.
-    fn step(&mut self, step: fn(Option<usize>, usize) -> Option<usize>, cx: &mut Context<Self>) {
-        self.selected = step(self.selected, self.path_count());
-        if let Some(ix) = self.selected
-            && let Some((c, _)) = self.paths().nth(ix)
-        {
+    fn step(&mut self, step: pick_list::Step, cx: &mut Context<Self>) {
+        let count = self.path_count();
+        let mut paths = Self::paths(&self.commits);
+        self.selection.step(step, count, |ix| {
             // Each commit's heading comes before its paths.
-            self.scroll.scroll_to_item(ix + c + 1);
-        }
+            paths.nth(ix).map(|(commit, _)| ix + commit + 1)
+        });
         cx.notify();
     }
 
-    fn select_next(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
-        self.step(pick_list::next, cx);
-    }
-
-    fn select_previous(&mut self, _: &SelectPrevious, _: &mut Window, cx: &mut Context<Self>) {
-        self.step(pick_list::previous, cx);
-    }
-
-    fn activate(&mut self, _: &Activate, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some((c, p)) = self.selected.and_then(|ix| self.paths().nth(ix)) {
+    fn activate(&mut self, cx: &mut Context<Self>) {
+        if let Some((c, p)) =
+            self.selection.selected.and_then(|ix| Self::paths(&self.commits).nth(ix))
+        {
             self.open_path(c, p, cx);
         }
     }
@@ -445,12 +385,12 @@ impl StackWindow {
                     .into_any_element(),
             );
             for (p, path) in commit.paths.iter().enumerate() {
-                let (row, selected) = (ix, self.selected == Some(ix));
+                let (row, selected) = (ix, self.selection.selected == Some(ix));
                 let state = State { selected, indented: true, ..State::default() };
                 rows.push(
                     pick_list::row(path_id(c, p), &strings::stack_path(path), state, cx)
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.selected = Some(row);
+                            this.selection.selected = Some(row);
                             this.open_path(c, p, cx);
                         }))
                         .into_any_element(),
@@ -496,11 +436,8 @@ impl Render for StackWindow {
         .children(tool_window::status(NOTE_ID, self.note.as_ref(), cx))
         .child(
             tool_window::body().child(
-                pick_list::list(LIST_ID, &self.focus, &self.scroll)
-                    .flex_1()
-                    .on_action(cx.listener(Self::select_next))
-                    .on_action(cx.listener(Self::select_previous))
-                    .on_action(cx.listener(Self::activate))
+                self.selection
+                    .render(LIST_ID, Self::step, Self::activate, cx)
                     .children(self.render_commits(cx))
                     .children(empty),
             ),

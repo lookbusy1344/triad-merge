@@ -4,11 +4,63 @@
 
 use gpui_kit::base::input::RopeExt as _;
 use gpui_kit::component::input::EditorState;
-use gpui_kit::{App, Entity, EntityInputHandler as _, Window};
+use gpui_kit::{App, Context, Entity, EntityInputHandler as _, Window};
 use merge_core::document::{EditBatch, TextPatch};
 
 use crate::patches::{ByteText, batched_difference, end_of_last, map_offset};
 use crate::recorder::Recorded;
+
+/// The editor controls common to the merge result and both diff panes.
+pub(crate) struct Presentation {
+    pub(crate) language: &'static str,
+    pub(crate) wrap: bool,
+    pub(crate) whitespace: bool,
+    pub(crate) tabs: gpui_kit::base::input::TabSize,
+}
+
+impl Presentation {
+    pub(crate) fn editor(
+        &self,
+        text: String,
+        recorded: &Recorded,
+        window: &mut Window,
+        cx: &mut Context<EditorState>,
+    ) -> EditorState {
+        let mut state = EditorState::new(window, cx)
+            .language(self.language)
+            .line_number(true)
+            .gutter_marks(true)
+            .edge_strips(true)
+            .char_marks(crate::window::char_mark)
+            .folding(false)
+            .indent_guides(false)
+            .soft_wrap(self.wrap)
+            .show_whitespaces(self.whitespace)
+            .searchable(true)
+            .tab_size(self.tabs)
+            .default_value(text);
+        state.set_edit_observer(recorded.observer());
+        state
+    }
+}
+
+/// Install the core's text without recording an edit and clamp the caret to the new end.
+pub(crate) fn reload(
+    editor: &Entity<EditorState>,
+    recorded: &Recorded,
+    text: String,
+    caret: usize,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    recorded.muted(|| {
+        editor.update(cx, |state, cx| {
+            let caret = caret.min(text.len());
+            state.set_value(text, window, cx);
+            state.set_selected_range(caret..caret, cx);
+        });
+    });
+}
 
 /// Where the caret goes after the core's patches reach the editor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -6,7 +6,7 @@ use merge_core::index::RegionIx;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use common::{Finished, act, crash, open_with, set_caret};
+use common::{Finished, act, crash, open_with, press, set_caret, wait};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use merge_app::window::{JOURNAL_DEBOUNCE, JOURNAL_OFF_ID};
@@ -87,15 +87,6 @@ impl Session {
         cx.run_until_parked();
         opened
     }
-}
-
-fn press(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
-    act(cx, window, |window, cx| window.press(key, cx));
-}
-
-fn wait(cx: &mut TestAppContext, by: Duration) {
-    cx.executor().advance_clock(by);
-    cx.run_until_parked();
 }
 
 /// Pick right in the conflict, then type at the start: two commands.

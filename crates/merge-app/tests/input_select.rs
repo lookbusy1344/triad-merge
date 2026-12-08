@@ -5,7 +5,7 @@ use crate::common;
 
 use std::fmt::Write as _;
 
-use common::{act, doc, open};
+use common::{act, doc, open, press_and_wait as press};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::test::{ClickOptions, TestWindowExt};
 use gpui_kit::{
@@ -107,11 +107,6 @@ fn press_at(
     act(cx, window, |window, cx| {
         window.click_with_options(cell_text_id(pane, RowIx::new(row)), options, cx);
     });
-    cx.run_until_parked();
-}
-
-fn press(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
-    act(cx, window, |window, cx| window.press(key, cx));
     cx.run_until_parked();
 }
 

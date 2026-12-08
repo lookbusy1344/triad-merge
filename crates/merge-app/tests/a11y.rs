@@ -5,9 +5,9 @@
 use crate::common;
 use merge_view::rows::RowIx;
 
-use common::{act, doc, open, set_caret};
+use common::{act, doc, named, open, set_caret};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, ElementId, Entity, Role, TestAppContext};
+use gpui_kit::{AnyWindowHandle, Entity, Role, TestAppContext};
 use merge_app::MergeWindow;
 use merge_app::toolbar::{
     MORE_ID, MORE_MENU_BASE, MORE_MENU_LEFT_THEN_RIGHT, MORE_MENU_NONE, MORE_MENU_RIGHT_THEN_LEFT,
@@ -22,21 +22,6 @@ use merge_app::window::{
 /// Rows: 0 a, 1 the conflict (left L, right deleted b), 2 c. Three regions.
 fn deleted_on_the_right(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MergeWindow>) {
     open(cx, doc("a\nb\nc\n", "a\nL\nc\n", "a\nc\n"))
-}
-
-/// The role and label of the element `id`.
-fn named(
-    cx: &mut TestAppContext,
-    window: AnyWindowHandle,
-    id: impl Into<ElementId>,
-) -> (Option<Role>, Option<String>) {
-    let id = id.into();
-    let mut found = None;
-    act(cx, window, |window, _| {
-        let element = window.find(id);
-        found = Some((element.role(), element.label().map(str::to_owned)));
-    });
-    found.expect("the window ran")
 }
 
 #[gpui_kit::test]

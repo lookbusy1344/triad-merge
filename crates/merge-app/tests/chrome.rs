@@ -65,8 +65,7 @@ fn open_diff(cx: &mut TestAppContext) -> AnyWindowHandle {
         read_only: false,
     };
     let (window, _) = cx.update(|cx| {
-        gpui_kit::init(cx);
-        merge_app::init(cx);
+        crate::common::init(cx);
         merge_app::diff_window::open(
             file("left", "a\nb\n"),
             file("right", "a\nB\n"),
