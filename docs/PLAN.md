@@ -4,16 +4,16 @@
 
 ## 1. Status
 
-As of 2026-12-07.
+As of 2026-12-08.
 
 The merge and diff tool is built and stable in regular use. v0.5.0, the workspace version, is the latest release. No open work blocks 1.0.
 
 | Area | State | Design |
 |---|---|---|
-| Engine and front ends | Headless CLI, merge and diff windows, directory diff, native saves, recovery, file watches and bounded reads built. Merge and diff editors share search-match tracking and ruler line positioning | Parts A, B, D |
+| Engine and front ends | Headless CLI, merge and diff windows, directory diff, native saves, recovery, file watches and bounded reads built | Parts A, B, D |
 | Review tools | Folding, comparison filters, line picks, unified diff, patch export, moved blocks and duplicate suggestions built | §A4, §A6; spec §4–§6 |
 | Line origins and syntax | Revision chips and 20 highlighted languages built | Parts C, F |
-| jj-native tools | Stack resolution, operation history, absorb, evolog, interdiff and headless resolution reuse built. Tool windows share open and close handling, and single-list tools share selection and navigation | Part I |
+| jj-native tools | Stack resolution, operation history, absorb, evolog, interdiff and headless resolution reuse built | Part I |
 | Platforms | macOS, Linux and Windows builds; GNOME Wayland checked in a software-rendered VM; Windows x64 windows and tool integration checked on hardware | §E7 |
 | Accessibility and languages | Labelled controls and 14 UI languages. Catalogues share the English message IDs and arguments. Merge menus distinguish region picks, unresolved conflicts and whole-file picks. The release checklist calls for native-speaker review. Spoken screen-reader checks are deferred. | §A6.6, §E3.6, part J below |
 | Release checks | Routine checks live in `release-checklist.md`. VoiceOver work is deferred by the owner | §A7 |
@@ -38,7 +38,7 @@ Dependency upgrades follow `jj-upgrade.md` and the dependency issue files. Optio
 
 Discovery refuses two operation heads and leaves them unchanged in jj and internal jj repositories (`vcs-jj/tests/main.rs`, `DESIGN.md` §A7.1).
 
-`cargo audit` flags `serde_json` 1.0.154 for RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659. Version 1.0.157 addresses all three advisories.
+`cargo audit` flags `serde_json` 1.0.154 for RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659. 1.0.157 fixes all three. It was published on 2026-12-07 and passes the three-day publish age on 2026-12-10; then `cargo update -p serde_json --precise 1.0.157`.
 
 ### 3.2 Release checks and packaging
 
