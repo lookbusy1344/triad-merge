@@ -137,7 +137,9 @@ fn hunks(regions: &[Region2], context: usize, scope: Scope) -> Vec<Hunk> {
     let mut groups: Vec<Range<usize>> = Vec::new();
     for i in starts {
         match groups.last_mut() {
-            Some(group) if gap(&regions[group.end..i]) <= 2 * context => group.end = i + 1,
+            Some(group) if gap(&regions[group.end..i]) <= context.saturating_mul(2) => {
+                group.end = i + 1;
+            }
             _ => groups.push(i..i + 1),
         }
     }
@@ -294,6 +296,15 @@ mod tests {
         assert_eq!(
             patch(&numbered(), &right, 0),
             "--- old\n+++ new\n@@ -3 +3 @@\n-3\n+c\n@@ -6 +6 @@\n-6\n+f\n"
+        );
+    }
+
+    #[test]
+    fn the_largest_context_joins_every_change_into_one_hunk_of_the_whole_file() {
+        let right = numbered().replace("3\n", "c\n").replace("6\n", "f\n");
+        assert_eq!(
+            patch(&numbered(), &right, usize::MAX),
+            "--- old\n+++ new\n@@ -1,10 +1,10 @@\n 1\n 2\n-3\n+c\n 4\n 5\n-6\n+f\n 7\n 8\n 9\n 10\n"
         );
     }
 
