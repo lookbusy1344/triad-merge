@@ -238,6 +238,7 @@ The view model: everything the windows compute that is not drawing. It turns a `
 - **`runs`**: a cell's text as styled runs, syntax colours with highlights and search matches over them. The style type is generic, so no GPUI type crosses in.
 - **`tabs`**: a line as it draws outside an editor: tabs to stops, invisible characters as badges, visible whitespace as symbols.
 - **`blink`**: the blink state after a jump. The window owns the timers.
+- **`spacer`**: `LineSpacer`, the spacer rows above one buffer line that level a pane with the others, and `RegionSpacer`, one with the region it levels. Both windows hand them to the editor.
 
 ## 8. `merge-session`
 

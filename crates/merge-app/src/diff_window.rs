@@ -55,6 +55,7 @@ use merge_view::diff::{
 };
 use merge_view::fold::{self, FillerNote, Fold, FoldRow, Opened};
 use merge_view::scroll::{Follow, ScrollSync, TopAnchor};
+use merge_view::spacer::RegionSpacer;
 use vcs::{Annotation, IdKind, RepoKind, VcsError};
 
 use crate::blink::{self, EdgeBar, Flash, SearchSteps};
@@ -325,6 +326,16 @@ enum Closing {
 
 const CLOSING: [Closing; 3] = [Closing::Save, Closing::Discard, Closing::KeepEditing];
 
+/// The current difference whose filler rows take the edge bar.
+#[derive(Clone, Copy, PartialEq)]
+struct FillerMark {
+    region: RegionIx,
+    /// The edge bar's colour.
+    colour: Hsla,
+    /// Whether the rows show the jump's frame.
+    framed: bool,
+}
+
 struct Pane {
     origin: Origin,
     editor: Entity<EditorState>,
@@ -338,13 +349,12 @@ struct Pane {
     found: RangeDecorationCollection,
     /// The bar beside the current difference.
     edge: EdgeBar,
-    /// Each region's spacer rows, `(region, line, rows)` in region order, and the fold rows
-    /// under them, as the editor stacks them.
-    fillers: Vec<(RegionIx, usize, usize)>,
+    /// Each region's spacer rows in region order, and the fold rows under them, as the editor
+    /// stacks them.
+    fillers: Vec<RegionSpacer>,
     fold_rows: Vec<FoldRow>,
-    /// The current difference whose filler rows take the edge bar, its colour, and whether
-    /// they show the jump's frame.
-    filler_mark: Option<(RegionIx, Hsla, bool)>,
+    /// The current difference whose filler rows take the edge bar.
+    filler_mark: Option<FillerMark>,
     /// The steps the pane's search takes.
     steps: SearchSteps,
     read_only: bool,
@@ -1267,7 +1277,7 @@ impl DiffWindow {
                 region_spacers_by(self.session.document(), side, |_, lines| lines.len()).collect()
             };
             let (rows, fold_rows) = fold::fold_spacers(
-                tagged.iter().map(|&(_, spacer)| spacer),
+                tagged.iter().map(|found| found.spacer),
                 &self.collapse.folds,
                 side,
             );
@@ -1276,7 +1286,7 @@ impl DiffWindow {
             pane.fillers = tagged
                 .iter()
                 .zip(&rows)
-                .map(|(&(region, _), &(line, count))| (region, line, count))
+                .map(|(found, &spacer)| RegionSpacer { region: found.region, spacer })
                 .collect();
             pane.fold_rows = fold_rows;
             let notes = filler_notes(pane, colour);
@@ -1628,8 +1638,8 @@ impl DiffWindow {
             let pane = &mut self.panes[index(side)];
             pane.edge.show(bytes, colour, cx);
             let mark = shown
-                .then_some((region, colour, framed && empty))
-                .filter(|_| pane.fillers.iter().any(|f| f.0 == region));
+                .then_some(FillerMark { region, colour, framed: framed && empty })
+                .filter(|_| pane.fillers.iter().any(|f| f.region == region));
             if mark != pane.filler_mark {
                 pane.filler_mark = mark;
                 let notes = filler_notes(pane, muted);
@@ -2451,7 +2461,7 @@ struct Look<'a> {
 /// bar beside the current difference's filler rows, framed while its jump's frame shows.
 /// Blank notes hold the rows above them.
 fn filler_notes(pane: &Pane, colour: Hsla) -> Vec<SpacerNote> {
-    let current = pane.filler_mark.map(|(region, ..)| region);
+    let current = pane.filler_mark.map(|mark| mark.region);
     fold::filler_runs(&pane.fillers, &pane.fold_rows, current)
         .into_iter()
         .map(|run| {
@@ -2460,9 +2470,9 @@ fn filler_notes(pane: &Pane, colour: Hsla) -> Vec<SpacerNote> {
                 (FillerNote::Fold { hidden }, _) => {
                     SpacerNote::new(run.line, strings::unchanged_lines(hidden), colour)
                 }
-                (FillerNote::Current, Some((_, bar, framed))) => {
-                    let note = note.with_edge(bar);
-                    if framed { note.with_border(bar) } else { note }
+                (FillerNote::Current, Some(FillerMark { colour, framed, .. })) => {
+                    let note = note.with_edge(colour);
+                    if framed { note.with_border(colour) } else { note }
                 }
                 (FillerNote::Current | FillerNote::Blank, _) => note,
             }
