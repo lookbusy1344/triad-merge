@@ -9,6 +9,7 @@ use merge_core::document::{EditBatch, TextPatch};
 
 use crate::patches::{ByteText, batched_difference, end_of_last, map_offset};
 use crate::recorder::Recorded;
+use crate::sideways::sticky_edge;
 
 /// The editor controls common to the merge result and both diff panes.
 pub(crate) struct Presentation {
@@ -40,6 +41,7 @@ impl Presentation {
             .tab_size(self.tabs)
             .default_value(text);
         state.set_edit_observer(recorded.observer());
+        state.set_sideways_filter(sticky_edge());
         state
     }
 }

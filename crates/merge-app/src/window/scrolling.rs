@@ -197,7 +197,7 @@ impl MergeWindow {
     }
 
     /// Scroll the top panes' text sideways by a wheel's horizontal move, unless the move is
-    /// mostly vertical: the list scrolls by that.
+    /// mostly vertical, which scrolls the list, or the left edge holds it.
     pub(super) fn wheel_sideways(
         &mut self,
         event: &ScrollEvent,
@@ -205,10 +205,7 @@ impl MergeWindow {
         cx: &mut Context<Self>,
     ) {
         let delta = event.delta.pixel_delta(window.line_height());
-        if delta.x.abs() <= delta.y.abs() {
-            return;
-        }
-        let left = self.scroll.sideways().left() - delta.x;
+        let left = self.scroll.sideways_mut().wheel(event.touch_phase, delta);
         if self.scroll.scroll_sideways_to(left, &self.panes.sources()) {
             cx.notify();
         }

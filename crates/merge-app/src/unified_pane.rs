@@ -16,6 +16,7 @@ use merge_view::diff::tone;
 use merge_view::unified::{LineKind, Unified};
 
 use crate::blink::EdgeBar;
+use crate::sideways::sticky_edge;
 use crate::tones::Tones;
 use crate::{Typography, scrollbars};
 
@@ -66,6 +67,7 @@ impl UnifiedPane {
                 .replaceable(false)
                 .tab_size(look.typography.tab_size())
                 .default_value(text);
+            state.set_sideways_filter(sticky_edge());
             scrollbars::install(&mut state, look.scrollbars, None);
             state
         });

@@ -1,5 +1,5 @@
 // Modified for Triad: the edit observer, triad's decorations, hidden lines, char marks, the
-// spacer and gutter mark clicks; tests run on published GPUI. See PATCHES.md.
+// spacer and gutter mark clicks, the sideways filter; tests run on published GPUI. See PATCHES.md.
 //! A text input field that allows the user to enter text.
 //!
 //! Based on the `Input` example from the `gpui` crate.
@@ -513,6 +513,8 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) spacer_notes: Vec<crate::input::SpacerNote>,
     /// Triad: the characters that draw as badges or shades.
     pub(super) char_marker: Option<crate::input::CharMarker>,
+    /// Triad: what a wheel packet scrolls sideways; all of it without one.
+    sideways_filter: Option<crate::input::SidewaysFilter>,
     pub(super) wrapping_indent: WrappingIndent,
     /// When false, Tab inserts a literal tab instead of indenting.
     pub(super) indent_with_tab: bool,
@@ -1093,6 +1095,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             line_numbers: None,
             spacer_notes: Vec::new(),
             char_marker: None,
+            sideways_filter: None,
             wrapping_indent: WrappingIndent::default(),
             indent_with_tab: true,
             scroll_beyond_last_line: None,
@@ -1272,6 +1275,12 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// observer gets them whether or not a highlighter is installed. Code-editor mode only.
     pub fn set_edit_observer(&mut self, observer: crate::input::EditObserver) {
         self.mode.set_edit_observer(observer);
+    }
+
+    /// Triad: scroll sideways by what `filter` returns for each wheel or trackpad packet, in
+    /// place of the packet's own sideways part. The vertical part is unchanged.
+    pub fn set_sideways_filter(&mut self, filter: crate::input::SidewaysFilter) {
+        self.sideways_filter = Some(filter);
     }
 
     /// Install a default adapter without replacing an application-provided one.
@@ -3205,6 +3214,11 @@ impl<M: InputModeKind> InputBaseState<M> {
 
         let old_offset = self.scroll_handle.offset();
         let old_y_f64 = self.effective_scroll_y_f64();
+        // Triad: the sideways part goes through the filter.
+        let sideways = self
+            .sideways_filter
+            .as_ref()
+            .map_or(delta.x, |filter| filter(event.touch_phase, -old_offset.x, delta));
         let precise = matches!(event.delta, gpui::ScrollDelta::Pixels(_));
         if !precise || !self.scroll_bounce || cx.reduce_motion() || !self.overflows_vertically() {
             let displaced = self.overscroll.offset() != 0.;
@@ -3229,7 +3243,7 @@ impl<M: InputModeKind> InputBaseState<M> {
                     let before_x = self.scroll_handle.offset().x;
                     let before_y = self.effective_scroll_y_f64();
                     self.update_scroll_offset_parts(
-                        before_x + delta.x,
+                        before_x + sideways,
                         before_y + f64::from(dy),
                         cx,
                     );
@@ -3259,7 +3273,7 @@ impl<M: InputModeKind> InputBaseState<M> {
                 cx.notify();
             }
             self.update_scroll_offset_parts(
-                old_offset.x + delta.x,
+                old_offset.x + sideways,
                 old_y_f64 + f64::from(f32::from(delta.y)),
                 cx,
             );
@@ -14573,6 +14587,57 @@ mod tests {
             swipe(&view, &mut cx, 0., Ended);
             frame(&mut cx);
             assert_eq!(state(&mut cx), (expected, 0.), "after gesture {gesture}");
+        }
+    }
+
+    // Triad: the sideways filter.
+    #[gpui::test]
+    fn test_sideways_filter_sets_the_sideways_part_of_a_packet(cx: &mut TestAppContext) {
+        use gpui::TouchPhase::Moved;
+        use std::{cell::RefCell, rc::Rc};
+
+        // With bounce the packet takes the overscroll path, without it the plain one.
+        for bounce in [true, false] {
+            let view = InputView::build_textarea(cx, move |state| {
+                let wide = "x".repeat(400);
+                state
+                    .soft_wrap(false)
+                    .scroll_bounce(bounce)
+                    .default_value(format!("{wide}\n{}", long_text()))
+            });
+            let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let seen = Rc::new(RefCell::new(Vec::new()));
+            view.input.update(&mut cx, |state, _| {
+                let seen = seen.clone();
+                state.set_sideways_filter(Rc::new(move |phase, left, delta| {
+                    seen.borrow_mut().push((phase, left, delta));
+                    px(-3.)
+                }));
+            });
+            let delta = point(px(-5.), px(-20.));
+            for _ in 0..2 {
+                cx.update(|window, cx| {
+                    view.input.update(cx, |state, cx| {
+                        state.on_scroll_wheel(
+                            &ScrollEvent {
+                                delta: gpui::ScrollDelta::Pixels(delta),
+                                touch_phase: Moved,
+                                ..Default::default()
+                            },
+                            window,
+                            cx,
+                        )
+                    })
+                });
+            }
+            let offset = view.input.read_with(&cx, |state, _| state.scroll_handle.offset());
+            assert_eq!(offset, point(px(-6.), px(-40.)), "bounce {bounce}");
+            assert_eq!(
+                *seen.borrow(),
+                [(Moved, px(0.), delta), (Moved, px(3.), delta)],
+                "bounce {bounce}"
+            );
         }
     }
 

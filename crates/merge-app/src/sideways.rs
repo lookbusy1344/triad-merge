@@ -2,12 +2,14 @@
 //! edge and the end of the widest line a pane shows. The panes' text widths it records also
 //! set where their rows wrap.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use gpui_kit::{Bounds, IntoElement, Pixels, Styled as _, Window, canvas, px};
+use gpui_kit::base::input::SidewaysFilter;
+use gpui_kit::{Bounds, IntoElement, Pixels, Point, Styled as _, TouchPhase, Window, canvas, px};
 use merge_core::merge3::Source;
 use merge_core::text::Text;
+use merge_view::left_edge::LeftEdge;
 use merge_view::scroll::clamp_left;
 use merge_view::tabs::{self, Drawing};
 
@@ -22,10 +24,32 @@ pub(crate) fn widest(texts: &[(Source, Text)], drawing: Drawing) -> Widest {
     texts.iter().map(|(source, text)| (*source, tabs::widest(text.lines(), drawing))).collect()
 }
 
+/// How far a wheel or trackpad packet of `delta` scrolls text standing `left` from its left
+/// edge sideways, as a change to its scroll offset, after `edge`'s hold.
+fn past_edge(edge: &mut LeftEdge, phase: TouchPhase, left: Pixels, delta: Point<Pixels>) -> Pixels {
+    if phase == TouchPhase::Started {
+        edge.begin();
+    }
+    -px(edge.travel(f32::from(left), -f32::from(delta.x), -f32::from(delta.y)))
+}
+
+/// The sticky left edge of one editor.
+pub(crate) fn sticky_edge() -> SidewaysFilter {
+    let edge = Cell::new(LeftEdge::default());
+    Rc::new(move |phase, left, delta| {
+        let mut held = edge.get();
+        let moved = past_edge(&mut held, phase, left, delta);
+        edge.set(held);
+        moved
+    })
+}
+
 #[derive(Default)]
 pub(crate) struct Sideways {
     /// How far the panes' text is scrolled right.
     left: Pixels,
+    /// The left edge's hold on a wheel move.
+    edge: LeftEdge,
     /// Each input's widest line; `None` until counted.
     widest: Option<Widest>,
     /// Each pane's text width, as the first row on screen laid it out in the last frame.
@@ -41,6 +65,7 @@ impl Sideways {
     pub(crate) fn measured(widest: Widest, advance: Pixels, views: Vec<Pixels>) -> Self {
         Self {
             left: Pixels::ZERO,
+            edge: LeftEdge::default(),
             widest: Some(widest),
             views: Rc::new(RefCell::new(views)),
             advance: Some(advance),
@@ -49,6 +74,13 @@ impl Sideways {
 
     pub(crate) fn left(&self) -> Pixels {
         self.left
+    }
+
+    /// Where a wheel or trackpad packet takes the panes' left offset, before their range holds
+    /// it. A packet no more sideways than vertical leaves it: the rows scroll by that.
+    pub(crate) fn wheel(&mut self, phase: TouchPhase, delta: Point<Pixels>) -> Pixels {
+        let moved = past_edge(&mut self.edge, phase, self.left, delta);
+        if delta.x.abs() > delta.y.abs() { self.left - moved } else { self.left }
     }
 
     /// Each pane's text width, as the last frame laid it out.

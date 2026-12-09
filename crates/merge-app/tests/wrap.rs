@@ -6,7 +6,8 @@ use common::{act, doc, settle_scroll};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    AnyWindowHandle, ElementId, Entity, Pixels, ScrollDelta, TestAppContext, point, px,
+    AnyWindowHandle, ElementId, Entity, InputEvent as _, Pixels, ScrollDelta, ScrollEvent,
+    TestAppContext, TouchPhase, point, px,
 };
 use merge_app::toolbar::Tool;
 use merge_app::window::{SOFT_WRAP_MAX_LINES, cell_id, cell_text_id, cell_text_part_id};
@@ -495,4 +496,81 @@ fn rows_keep_their_wrap_when_the_deletion_note_scrolls_to_the_top(cx: &mut TestA
     );
     assert_eq!(top_row(cx, &view), NOTE_ROW, "the note's row is at the top");
     assert_eq!(row_rows(cx, &view, long_row), before);
+}
+
+/// A packet of a vertical scroll, drifting right as fingers do.
+const DRIFTING: (Pixels, Pixels) = (px(5.), px(20.));
+/// Packets in one gesture: their drift adds up to 50 px, past what leaves the left edge.
+const PACKETS: usize = 10;
+
+/// Send one trackpad packet scrolling `by`, right and down, to the pane under `id`.
+fn trackpad(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    id: impl Into<ElementId>,
+    by: (Pixels, Pixels),
+) {
+    act(cx, window, |window, cx| {
+        window.scroll(id, ScrollDelta::Pixels(point(-by.0, -by.1)), cx);
+    });
+    settle(cx, window);
+}
+
+/// [`wide`]'s long line at [`LONG_ROW`], then enough lines to scroll down through.
+fn wide_and_tall() -> MergeDocument {
+    let rest = format!("{}\n{}", "x".repeat(usize::from(LONG)), "t\n".repeat(500));
+    doc(&format!("b\n{rest}"), &format!("l\n{rest}"), &format!("r\n{rest}"))
+}
+
+#[gpui_kit::test]
+fn a_vertical_scroll_that_drifts_leaves_the_panes_at_the_left_edge(cx: &mut TestAppContext) {
+    for id in [merge_app::window::RESULT_ID, merge_app::window::INPUT_LINES_ID] {
+        let (window, view) = open(cx, wide_and_tall());
+        for _ in 0..PACKETS {
+            trackpad(cx, window, id, DRIFTING);
+        }
+        assert_eq!((rows_left(cx, &view), result_left(cx, &view)), (px(0.), px(0.)), "{id}");
+        let top = cx.read(|cx| -view.read(cx).result_editor().read(cx).scroll_offset().y);
+        assert!(top > px(0.), "{id}: the panes scrolled down: {top:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_sideways_swipe_that_drifts_down_leaves_the_left_edge(cx: &mut TestAppContext) {
+    for id in [merge_app::window::RESULT_ID, merge_app::window::INPUT_LINES_ID] {
+        let (window, view) = open(cx, wide_and_tall());
+        // 5 and 10 px fall short of the 12 px that leave the edge; the third packet passes.
+        for (packet, left) in [px(0.), px(0.), px(5.), px(10.)].into_iter().enumerate() {
+            trackpad(cx, window, id, (px(5.), px(1.)));
+            assert_eq!(
+                (rows_left(cx, &view), result_left(cx, &view)),
+                (left, left),
+                "{id}, packet {packet}"
+            );
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_new_touch_at_the_left_edge_starts_from_nothing(cx: &mut TestAppContext) {
+    for id in [merge_app::window::RESULT_ID, merge_app::window::INPUT_LINES_ID] {
+        let (window, view) = open(cx, wide_and_tall());
+        // Two touches of 8 px each: together past the 12 px that leave the edge, alone short.
+        for _ in 0..2 {
+            for (right, touch_phase) in [(px(0.), TouchPhase::Started), (px(8.), TouchPhase::Moved)]
+            {
+                act(cx, window, |window, cx| {
+                    let event = ScrollEvent {
+                        position: window.find(id).bounds().center(),
+                        delta: ScrollDelta::Pixels(point(-right, px(0.))),
+                        touch_phase,
+                        ..ScrollEvent::default()
+                    };
+                    window.dispatch_event(event.to_platform_input(), cx);
+                });
+                settle(cx, window);
+            }
+        }
+        assert_eq!((rows_left(cx, &view), result_left(cx, &view)), (px(0.), px(0.)), "{id}");
+    }
 }

@@ -33,6 +33,10 @@ triad turns soft wrap off, and allows it only up to `SOFT_WRAP_MAX_LINES` (DESIG
 
 `gpui-base` 0.13.0 keeps rounding from stretching the scroll edge and throws the edge only when it is stretched. triad's tests of both stay in the vendored copy ([PATCHES.md](../vendor/gpui-base/PATCHES.md)). [scroll-debugging.md](scroll-debugging.md) gives the failure modes and how to reproduce them.
 
+## Editors scroll on both axes at once
+
+An editor applies both parts of every wheel packet, with no axis lock and no setting for one, so the drift of a vertical trackpad scroll shifts the text sideways. triad's vendored `gpui-base` adds `EditorState::set_sideways_filter`, through which triad makes the left edge sticky (DESIGN.md §A6.3).
+
 ## The search panel cannot be styled
 
 gpui-component's `SearchPanel` (`input/search.rs`) draws the editors' search with its own sizes: 14 px text, 12 px side padding, a full-width field. It takes no style from the editor, and the crate is not vendored, so triad's 12 px chrome cannot reach it. Its layout already follows Zed's buffer search bar.

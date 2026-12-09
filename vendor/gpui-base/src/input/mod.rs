@@ -1,4 +1,4 @@
-// Modified for Triad: exports `EditObserver`, `GutterMark`, the line labels, the line
+// Modified for Triad: exports `EditObserver`, `SidewaysFilter`, `GutterMark`, the line labels, the line
 // numbers, `SpacerNote` and the char marks; adds triad's modules. See PATCHES.md.
 //! Text input: the shared editing engine and the three states built on it.
 //!
@@ -120,7 +120,7 @@ pub use editor::{Editor, EditorLineNumberRenderer, EditorState};
 pub use highlighting::{
     DiagnosticColors, EditObserver, FoldIconRenderer, FoldPlaceholderRenderer, HighlightStyleResolver,
     InputEditorStyle, InputHighlighter, InputHighlighterFactory, SharedHighlightStyleResolver,
-    SyntaxContext, SyntaxContextProvider,
+    SidewaysFilter, SyntaxContext, SyntaxContextProvider,
 };
 pub use indent::TabSize;
 pub use input::{Input, InputState};

@@ -1,4 +1,4 @@
-// Modified for Triad: adds `EditObserver`. See PATCHES.md.
+// Modified for Triad: adds `EditObserver` and `SidewaysFilter`. See PATCHES.md.
 use std::{ops::Range, rc::Rc, sync::Arc};
 
 use gpui::{AnyElement, Context, HighlightStyle, Hsla, SharedString, Window};
@@ -82,6 +82,11 @@ pub type InputHighlighterFactory = Rc<dyn Fn(&str) -> Option<Box<dyn InputHighli
 /// Triad: receives a code editor's edits, each with the text right after it, in the order
 /// applied (`EditorState::set_edit_observer`).
 pub type EditObserver = Rc<dyn Fn(&[(InputEdit, Rope)])>;
+/// Triad: how far a wheel or trackpad packet scrolls an editor sideways, as a change to its
+/// scroll offset, given the packet's phase, how far the text is scrolled right and the
+/// packet's own delta (`EditorState::set_sideways_filter`).
+pub type SidewaysFilter =
+    Rc<dyn Fn(gpui::TouchPhase, gpui::Pixels, gpui::Point<gpui::Pixels>) -> gpui::Pixels>;
 pub type SharedHighlightStyleResolver = Arc<dyn HighlightStyleResolver>;
 pub type FoldIconRenderer = Rc<dyn Fn(usize, bool) -> AnyElement>;
 pub type FoldPlaceholderRenderer = Rc<dyn Fn(usize) -> AnyElement>;

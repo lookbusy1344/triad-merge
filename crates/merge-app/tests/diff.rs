@@ -1900,15 +1900,55 @@ fn pane_offset(cx: &mut TestAppContext, view: &Entity<DiffWindow>, side: Side) -
 fn a_diagonal_scroll_moves_the_other_pane_both_ways(cx: &mut TestAppContext) {
     // A trackpad swipe sideways drifts down a little, and one down drifts sideways.
     let down = LINE * 10.;
+    let half = SIDEWAYS / 2.;
     for side in SIDES_OF_TEST {
         let o = open(cx, &Files::new(&wide_and_tall(400), &wide_and_tall(400)));
+        // Off the left edge, which holds a move as steep as this one.
+        scroll_right(cx, &o, side, half);
         act(cx, o.window, |window, cx| {
-            window.scroll(pane_id(side), ScrollDelta::Pixels(point(-SIDEWAYS, -down)), cx);
+            window.scroll(pane_id(side), ScrollDelta::Pixels(point(-half, -down)), cx);
         });
         settle_scroll(cx, o.window);
         assert_eq!(pane_offset(cx, &o.view, side), (SIDEWAYS, down), "{side:?} itself");
         assert_eq!(pane_offset(cx, &o.view, side.other()), (SIDEWAYS, down), "from {side:?}");
     }
+}
+
+/// Packets in one gesture, each 5 px right: 50 px, past what leaves the left edge.
+const DRIFTING_PACKETS: u8 = 10;
+
+#[gpui_kit::test]
+fn a_vertical_scroll_that_drifts_leaves_the_diff_panes_at_the_left_edge(cx: &mut TestAppContext) {
+    for side in SIDES_OF_TEST {
+        let o = open(cx, &Files::new(&wide_and_tall(400), &wide_and_tall(400)));
+        for _ in 0..DRIFTING_PACKETS {
+            act(cx, o.window, |window, cx| {
+                window.scroll(pane_id(side), ScrollDelta::Pixels(point(px(-5.), -LINE)), cx);
+            });
+            settle_scroll(cx, o.window);
+        }
+        let down = LINE * f32::from(DRIFTING_PACKETS);
+        assert_eq!(pane_offset(cx, &o.view, side), (px(0.), down), "{side:?} itself");
+        assert_eq!(pane_offset(cx, &o.view, side.other()), (px(0.), down), "from {side:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_vertical_scroll_that_drifts_leaves_the_unified_pane_at_the_left_edge(cx: &mut TestAppContext) {
+    let o = open(cx, &Files::new(&wide_and_tall(400), &wide_and_tall(400)));
+    toggle_unified(cx, &o);
+    settle_scroll(cx, o.window);
+    for _ in 0..DRIFTING_PACKETS {
+        act(cx, o.window, |window, cx| {
+            let drift = ScrollDelta::Pixels(point(px(-5.), -LINE));
+            window.scroll(merge_app::diff_window::UNIFIED_PANE_ID, drift, cx);
+        });
+        settle_scroll(cx, o.window);
+    }
+    let offset = cx.read(|cx| {
+        o.view.read(cx).unified_editor().expect("the unified pane shows").read(cx).scroll_offset()
+    });
+    assert_eq!((-offset.x, -offset.y), (px(0.), LINE * f32::from(DRIFTING_PACKETS)));
 }
 
 #[gpui_kit::test]
