@@ -49,6 +49,8 @@ prompt-output-changed-detail = Другая программа изменила 
 prompt-keep-mine = Оставить мою
 prompt-working-copy-stale = Сохранено, но рабочая копия устарела
 prompt-working-copy-stale-detail = После сохранения jj не смог обновить файлы на диске. Устраните причину, например папку только для чтения, затем обновите рабочую копию.
+prompt-index-left-alone = Сохранено, но индекс git оставлен как есть
+prompt-index-left-alone-detail = С момента открытия слияния конфликт изменился вне triad: git add, git merge --abort, коммит или новое слияние. Файл содержит результат; выполните git add, чтобы проиндексировать его.
 prompt-cannot-update-working-copy = Не удаётся обновить рабочую копию
 prompt-update-working-copy = Обновить рабочую копию
 prompt-not-now = Не сейчас
@@ -195,6 +197,7 @@ absorb-apply = Применить
 absorb-keep = Рабочая копия
 absorb-note = Поглощено: { $hunks } в { $commits }.
 working-copy-stale = Рабочая копия устарела: выполните jj workspace update-stale.
+index-left-alone = Конфликт изменился вне triad: индекс git оставлен как есть.
 absorb-skipped = Пропущен { $path }: { $reason }
 
 ## Open dialog

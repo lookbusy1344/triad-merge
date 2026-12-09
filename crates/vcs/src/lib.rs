@@ -328,7 +328,17 @@ pub trait ConflictSave: fmt::Debug + Send + Sync {
     /// # Errors
     ///
     /// [`VcsError`] when the file or repository cannot be read or written.
-    fn save(&self, resolved: bool) -> Result<(), VcsError>;
+    fn save(&self, resolved: bool) -> Result<SaveRecord, VcsError>;
+}
+
+/// What a [`ConflictSave`] did with the repository.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveRecord {
+    /// The repository holds the save, or held it already.
+    Recorded,
+    /// The conflict changed outside triad since it loaded, and the repository is left as it
+    /// is: git's index after `git add`, `git merge --abort`, a commit or a new conflict.
+    LeftAlone,
 }
 
 /// A git or jj repository, read through gix or jj-lib. `Send`, so a run hands its open

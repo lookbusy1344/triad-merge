@@ -48,6 +48,8 @@ prompt-output-changed-detail = Outro programa o alterou desde que a mesclagem fo
 prompt-keep-mine = Manter a minha
 prompt-working-copy-stale = Salvo, mas a cópia de trabalho está desatualizada
 prompt-working-copy-stale-detail = O jj não conseguiu atualizar os arquivos no disco depois de salvar. Corrija a causa, como uma pasta somente leitura, e depois atualize a cópia de trabalho.
+prompt-index-left-alone = Salvo, mas o índice do git fica como estava
+prompt-index-left-alone-detail = O conflito mudou fora do triad desde que a mesclagem foi aberta: git add, git merge --abort, um commit ou uma nova mesclagem. O arquivo contém o resultado; execute git add para prepará-lo.
 prompt-cannot-update-working-copy = Não é possível atualizar a cópia de trabalho
 prompt-update-working-copy = Atualizar cópia de trabalho
 prompt-not-now = Agora não
@@ -184,6 +186,7 @@ absorb-apply = Aplicar
 absorb-keep = Cópia de trabalho
 absorb-note = Absorção de { $hunks } em { $commits }.
 working-copy-stale = A cópia de trabalho está desatualizada: execute jj workspace update-stale.
+index-left-alone = O conflito mudou fora do triad: o índice do git fica como estava.
 absorb-skipped = { $path } ignorado: { $reason }
 
 ## Open dialog

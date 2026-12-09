@@ -49,6 +49,8 @@ prompt-output-changed-detail = Inny program zmienił go od otwarcia scalania. Za
 prompt-keep-mine = Zachowaj moją
 prompt-working-copy-stale = Zapisano, ale kopia robocza jest nieaktualna
 prompt-working-copy-stale-detail = jj nie mógł zaktualizować plików na dysku po zapisie. Usuń przyczynę, na przykład folder tylko do odczytu, a potem zaktualizuj kopię roboczą.
+prompt-index-left-alone = Zapisano, ale indeks gita pozostaje bez zmian
+prompt-index-left-alone-detail = Konflikt zmienił się poza triad od otwarcia scalania: git add, git merge --abort, commit lub nowe scalanie. Plik zawiera wynik; uruchom git add, aby go dodać do indeksu.
 prompt-cannot-update-working-copy = Nie można zaktualizować kopii roboczej
 prompt-update-working-copy = Zaktualizuj kopię roboczą
 prompt-not-now = Nie teraz
@@ -195,6 +197,7 @@ absorb-apply = Zastosuj
 absorb-keep = Kopia robocza
 absorb-note = Wchłonięto { $hunks } do { $commits }.
 working-copy-stale = Kopia robocza jest nieaktualna: uruchom jj workspace update-stale.
+index-left-alone = Konflikt zmienił się poza triad: indeks gita pozostaje bez zmian.
 absorb-skipped = Pominięto { $path }: { $reason }
 
 ## Open dialog

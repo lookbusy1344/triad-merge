@@ -48,6 +48,8 @@ prompt-output-changed-detail = 병합을 연 뒤 다른 프로그램이 변경�
 prompt-keep-mine = 내 버전 유지
 prompt-working-copy-stale = 저장했지만 작업 사본이 오래되었습니다
 prompt-working-copy-stale-detail = 저장 후 jj가 디스크의 파일을 업데이트하지 못했습니다. 읽기 전용 폴더 같은 원인을 고친 뒤 작업 사본을 업데이트하세요.
+prompt-index-left-alone = 저장했지만 git 인덱스는 그대로입니다
+prompt-index-left-alone-detail = 병합을 연 뒤 triad 밖에서 충돌이 바뀌었습니다: git add, git merge --abort, 커밋 또는 새 병합. 파일에는 결과가 들어 있습니다. 스테이징하려면 git add를 실행하세요.
 prompt-cannot-update-working-copy = 작업 사본을 업데이트할 수 없습니다
 prompt-update-working-copy = 작업 사본 업데이트
 prompt-not-now = 나중에
@@ -140,6 +142,7 @@ absorb-apply = 적용
 absorb-keep = 작업 사본
 absorb-note = { $hunks }을(를) { $commits }에 흡수했습니다.
 working-copy-stale = 작업 사본이 오래되었습니다: jj workspace update-stale을 실행하세요.
+index-left-alone = triad 밖에서 충돌이 바뀌었습니다: git 인덱스는 그대로입니다.
 absorb-skipped = { $path } 건너뜀: { $reason }
 
 ## Open dialog

@@ -48,6 +48,8 @@ prompt-output-changed-detail = 合并打开后，另一个程序修改了它。�
 prompt-keep-mine = 保留我的
 prompt-working-copy-stale = 已保存，但工作副本已过时
 prompt-working-copy-stale-detail = 保存后 jj 无法更新磁盘上的文件。请先修复原因，例如只读文件夹，然后更新工作副本。
+prompt-index-left-alone = 已保存，但 git 索引保持不变
+prompt-index-left-alone-detail = 合并打开后，冲突在 triad 之外发生了变化：git add、git merge --abort、提交或新的合并。文件中是合并结果；请运行 git add 暂存它。
 prompt-cannot-update-working-copy = 无法更新工作副本
 prompt-update-working-copy = 更新工作副本
 prompt-not-now = 以后再说
@@ -140,6 +142,7 @@ absorb-apply = 应用
 absorb-keep = 工作副本
 absorb-note = 已将 { $hunks } 吸收到 { $commits } 中。
 working-copy-stale = 工作副本已过时：请运行 jj workspace update-stale。
+index-left-alone = 冲突在 triad 之外发生了变化：git 索引保持不变。
 absorb-skipped = 已跳过 { $path }：{ $reason }
 
 ## Open dialog

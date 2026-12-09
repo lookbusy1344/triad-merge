@@ -8,7 +8,7 @@ use merge_core::document::Labels;
 use merge_core::text::DecodeError;
 use merge_session::repository::{Discovery, RunRepository};
 use merge_session::resolve::{self, Conflicted, Destination, Loaded, ResolveError, Snapshot};
-use merge_session::{EncodedOutput, ExitCode};
+use merge_session::{EncodedOutput, ExitCode, Recorded};
 use vcs::testing::Entry;
 use vcs::{EntryKind, RepoKind, VcsError};
 use vcs_jj::config::ConfigEnv;
@@ -693,9 +693,37 @@ fn a_resolved_save_writes_the_file_then_stages_it() {
         .unwrap()
         .save(&opened.destination, None)
         .expect("the save is written and recorded");
-    assert_eq!(code, merge_session::Written { code: ExitCode::Resolved, stale: false });
+    assert_eq!(code, merge_session::Written { code: ExitCode::Resolved, recorded: Recorded::Held });
     assert_eq!(std::fs::read(opened.destination.file().expect("a file")).expect("written"), LEFT);
     assert_eq!(git_stages(&fixture, "a.txt"), [Stage::Unconflicted]);
+}
+
+#[test]
+fn a_save_after_git_add_elsewhere_is_written_and_says_the_index_is_left_alone() {
+    use gix::index::entry::Stage;
+    use merge_core::document::OutputEnding;
+    use vcs::{Repository, RevSpec};
+    let (fixture, _) = git_stopped(&[], &[("a.txt", files(BOTH_CHANGED))]);
+    let opened = resolved_to_left(&fixture);
+    // `git add a.txt` in another terminal, with the right side in the file.
+    fixture.stage(&[("a.txt", RIGHT)]);
+    let written = EncodedOutput::new(&opened.doc, OutputEnding::Keep)
+        .unwrap()
+        .save(&opened.destination, None)
+        .expect("the save is written");
+    assert_eq!(
+        written,
+        merge_session::Written { code: ExitCode::Resolved, recorded: Recorded::LeftAlone }
+    );
+    assert_eq!(std::fs::read(opened.destination.file().expect("a file")).expect("written"), LEFT);
+    assert_eq!(git_stages(&fixture, "a.txt"), [Stage::Unconflicted]);
+    assert_eq!(
+        fixture.open().file_at(Utf8Path::new("a.txt"), &RevSpec::Index).unwrap(),
+        Some(RIGHT.to_vec())
+    );
+    // Recording again finds the same index and says so again.
+    let record = opened.destination.record().cloned().expect("git held the conflict");
+    assert_eq!(record.resave(ExitCode::Resolved).expect("no error"), Recorded::LeftAlone);
 }
 
 #[test]
@@ -732,7 +760,7 @@ fn a_save_the_index_refuses_is_written_and_says_it_is_not_recorded() {
         .cloned()
         .expect("git holds the conflict")
         .resave(ExitCode::Resolved);
-    assert_eq!(code.expect("recorded"), ExitCode::Resolved);
+    assert_eq!(code.expect("recorded"), Recorded::Held);
     assert_eq!(git_stages(&fixture, "a.txt"), [Stage::Unconflicted]);
 }
 
@@ -799,7 +827,7 @@ fn a_save_through_the_runs_repository_stages_it_there_and_refuses_another() {
     assert_eq!(git_stages(&fixture, "a.txt"), [Stage::Base, Stage::Ours, Stage::Theirs]);
     let mut run = RunRepository::find([fixture.root().as_std_path()]);
     let code = encoded.save(&opened.destination, Some(&mut run)).expect("written and recorded");
-    assert_eq!(code, merge_session::Written { code: ExitCode::Resolved, stale: false });
+    assert_eq!(code, merge_session::Written { code: ExitCode::Resolved, recorded: Recorded::Held });
     assert_eq!(git_stages(&fixture, "a.txt"), [Stage::Unconflicted]);
     assert_eq!(git_stages(&other, "a.txt"), [Stage::Base, Stage::Ours, Stage::Theirs]);
 }
@@ -923,7 +951,7 @@ mod jj {
                 .save(&opened.destination, None)
                 .expect("the save is written and recorded");
             let code = if resolve { ExitCode::Resolved } else { ExitCode::Conflicts };
-            assert_eq!(written, merge_session::Written { code, stale: false });
+            assert_eq!(written, merge_session::Written { code, recorded: Recorded::Held });
             let on_disk = std::fs::read(fixture.root().join("clean.txt")).expect("written");
             assert_ne!(on_disk, markers, "resolved: {resolve}");
             assert_eq!(fixture.operations().len(), before + 1, "resolved: {resolve}");
@@ -1392,7 +1420,10 @@ mod jj {
             .unwrap()
             .save(&opened.destination, None)
             .expect("written into the commit");
-        assert_eq!(code, merge_session::Written { code: ExitCode::Resolved, stale: false });
+        assert_eq!(
+            code,
+            merge_session::Written { code: ExitCode::Resolved, recorded: Recorded::Held }
+        );
         assert_eq!(
             fixture.held_in(&fixture.latest(&merge), "a.txt"),
             vcs_jj::testing::Held::File(LEFT.to_vec())
@@ -1442,7 +1473,10 @@ mod jj {
         set_mode(WRITABLE_DIR);
         assert_eq!(
             saved.expect("written into the commit"),
-            merge_session::Written { code: ExitCode::Resolved, stale: true }
+            merge_session::Written {
+                code: ExitCode::Resolved,
+                recorded: Recorded::StaleWorkingCopy
+            }
         );
         assert_eq!(
             fixture.held_in(&fixture.latest(&merge), "a.txt"),
@@ -1501,7 +1535,7 @@ mod jj {
         let saved = job.run();
         assert_eq!(
             saved.outcome().as_ref().expect("written"),
-            &merge_session::Written { code: ExitCode::Resolved, stale: false }
+            &merge_session::Written { code: ExitCode::Resolved, recorded: Recorded::Held }
         );
         assert_eq!(
             fixture.held_in(&fixture.latest(&merge), "a.txt"),

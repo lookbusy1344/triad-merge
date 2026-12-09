@@ -17,7 +17,7 @@ use vcs_jj::{Freshness, JjRepository, Rewrite};
 use crate::backend;
 use crate::jj_native::EarlierSource;
 use crate::repository::{Discovery, RunRepository};
-use crate::{ExitCode, SaveError};
+use crate::{ExitCode, Recorded, SaveError};
 
 /// A conflict, loaded as a merge's inputs.
 #[derive(Debug)]
@@ -162,9 +162,9 @@ impl Record {
     ///
     /// [`VcsError::OutsideRepository`] when `run` holds another repository than the
     /// conflict's, before any write; [`VcsError`] when `run` holds none or cannot be written.
-    pub fn saved_in(&self, run: &mut RunRepository, code: ExitCode) -> Result<(), VcsError> {
+    pub fn saved_in(&self, run: &mut RunRepository, code: ExitCode) -> Result<Recorded, VcsError> {
         let Some(resolved) = resolved_by(code) else {
-            return Ok(());
+            return Ok(Recorded::Held);
         };
         let repo = run.require_mut()?;
         if repo.root() != self.root {
@@ -185,9 +185,9 @@ impl Record {
     /// # Errors
     ///
     /// [`VcsError`] when the repository cannot be opened or written.
-    pub fn saved(&self, code: ExitCode) -> Result<(), VcsError> {
+    pub fn saved(&self, code: ExitCode) -> Result<Recorded, VcsError> {
         let Some(resolved) = resolved_by(code) else {
-            return Ok(());
+            return Ok(Recorded::Held);
         };
         let mut run = self.discovery.find([self.root.as_std_path()]);
         self.record(run.require_mut()?, resolved)
@@ -199,9 +199,8 @@ impl Record {
     /// # Errors
     ///
     /// [`SaveError::Record`] when the repository refuses the record again.
-    pub fn resave(&self, code: ExitCode) -> Result<ExitCode, SaveError> {
-        self.saved(code).map_err(|source| self.unrecorded(code, source))?;
-        Ok(code)
+    pub fn resave(&self, code: ExitCode) -> Result<Recorded, SaveError> {
+        self.saved(code).map_err(|source| self.unrecorded(code, source))
     }
 
     /// The error of a save written with `code` that the repository refused to record.
@@ -209,16 +208,26 @@ impl Record {
         SaveError::Record { path: self.path.clone(), code, source }
     }
 
-    fn record(&self, repo: &mut dyn Repository, resolved: bool) -> Result<(), VcsError> {
-        match &self.save {
-            Some(save) => {
-                save.save(resolved)?;
-                repo.refresh()?;
+    fn record(&self, repo: &mut dyn Repository, resolved: bool) -> Result<Recorded, VcsError> {
+        let recorded = if let Some(save) = &self.save {
+            let recorded = Recorded::of(save.save(resolved)?);
+            repo.refresh()?;
+            recorded
+        } else {
+            repo.record_save(&self.path, resolved)?;
+            Recorded::Held
+        };
+        match recorded {
+            Recorded::LeftAlone => tracing::warn!(
+                path = %self.path,
+                resolved,
+                "the conflict changed outside triad; the repository is left as it is"
+            ),
+            Recorded::Held | Recorded::StaleWorkingCopy => {
+                tracing::info!(path = %self.path, resolved, "recorded the save in the repository");
             }
-            None => repo.record_save(&self.path, resolved)?,
         }
-        tracing::info!(path = %self.path, resolved, "recorded the save in the repository");
-        Ok(())
+        Ok(recorded)
     }
 }
 

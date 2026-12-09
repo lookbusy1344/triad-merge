@@ -286,13 +286,33 @@ pub enum SaveError {
     },
 }
 
-/// What a save wrote: the merge's exit code, and whether the working copy is stale because
-/// jj could not check it out after the save went into a commit. `jj workspace update-stale`
-/// updates it.
+/// What a save wrote: the merge's exit code, and what the repository did with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Written {
     pub code: ExitCode,
-    pub stale: bool,
+    pub recorded: Recorded,
+}
+
+/// What the repository did with a written save (spec §7.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recorded {
+    /// The repository holds the save, or has nothing of it to hold.
+    Held,
+    /// jj holds the save in its commit, but could not check out the working copy after it:
+    /// the working copy is stale. `jj workspace update-stale` updates it.
+    StaleWorkingCopy,
+    /// The conflict changed outside triad since it loaded, so the repository is left as it
+    /// is: git's index after `git add`, `git merge --abort`, a commit or a new conflict.
+    LeftAlone,
+}
+
+impl Recorded {
+    fn of(record: vcs::SaveRecord) -> Self {
+        match record {
+            vcs::SaveRecord::Recorded => Self::Held,
+            vcs::SaveRecord::LeftAlone => Self::LeftAlone,
+        }
+    }
 }
 
 /// The result in the output encoding, with conflict markers for unresolved regions and line
@@ -374,20 +394,21 @@ impl EncodedOutput {
                 let rewrite = commit.write(&self.bytes, WRITE).map_err(|source| {
                     SaveError::Commit { path: commit.path().to_owned(), source }
                 })?;
-                return Ok(Written { code: self.code, stale: rewrite.stale });
+                let recorded =
+                    if rewrite.stale { Recorded::StaleWorkingCopy } else { Recorded::Held };
+                return Ok(Written { code: self.code, recorded });
             }
         };
         let code = self.write(path)?;
-        let written = Written { code, stale: false };
         let Some(record) = record else {
-            return Ok(written);
+            return Ok(Written { code, recorded: Recorded::Held });
         };
-        match run {
+        let recorded = match run {
             Some(run) => record.saved_in(run, code),
             None => record.saved(code),
         }
         .map_err(|source| record.unrecorded(code, source))?;
-        Ok(written)
+        Ok(Written { code, recorded })
     }
 }
 

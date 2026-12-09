@@ -440,10 +440,16 @@ fn a_save_with_markers_after_a_resolved_save_restores_the_conflict() {
         let save = conflict_save(&fixture);
         for round in 0..2 {
             fixture.write("a.txt", MERGED);
-            save.save(true).expect("the resolution is recorded");
+            assert_eq!(
+                save.save(true).expect("the resolution is recorded"),
+                vcs::SaveRecord::Recorded
+            );
             assert_eq!(fixture.held_at(0, "a.txt"), held(MERGED), "{store} {round}");
             fixture.write("a.txt", &markers);
-            save.save(false).expect("the markers are recorded");
+            assert_eq!(
+                save.save(false).expect("the markers are recorded"),
+                vcs::SaveRecord::Recorded
+            );
             assert_eq!(
                 fixture.operations()[0],
                 Op { description: "save a.txt in triad".to_owned(), is_snapshot: false },
@@ -468,11 +474,11 @@ fn a_save_with_markers_after_jj_records_another_resolution_keeps_the_markers_as_
         let markers = edited_markers(&fixture);
         let save = conflict_save(&fixture);
         fixture.write("a.txt", MERGED);
-        save.save(true).expect("the resolution is recorded");
+        assert_eq!(save.save(true).expect("the resolution is recorded"), vcs::SaveRecord::Recorded);
         fixture.write("a.txt", EDITED);
         open(&fixture).snapshot().expect("jj takes in the edit");
         fixture.write("a.txt", &markers);
-        save.save(false).expect("the markers are recorded");
+        assert_eq!(save.save(false).expect("the markers are recorded"), vcs::SaveRecord::Recorded);
         assert_eq!(fixture.held_at(0, "a.txt"), held(&markers), "{store}");
     }
 }
@@ -485,11 +491,11 @@ fn a_save_with_markers_in_a_new_change_keeps_the_markers_as_text() {
         let markers = edited_markers(&fixture);
         let save = conflict_save(&fixture);
         fixture.write("a.txt", MERGED);
-        save.save(true).expect("the resolution is recorded");
+        assert_eq!(save.save(true).expect("the resolution is recorded"), vcs::SaveRecord::Recorded);
         fixture.check_out(&[&fixture.working_copy_commit()]);
         fixture.check_out_to_disk();
         fixture.write("a.txt", &markers);
-        save.save(false).expect("the markers are recorded");
+        assert_eq!(save.save(false).expect("the markers are recorded"), vcs::SaveRecord::Recorded);
         assert_eq!(fixture.held_at(0, "a.txt"), held(&markers), "{store}");
         assert_eq!(fixture.held_at(1, "a.txt"), held(MERGED), "{store}");
     }
@@ -514,9 +520,9 @@ fn a_restored_conflict_keeps_its_marker_length_for_jjs_next_snapshot() {
         let loaded = open(&fixture).read_conflict(path).expect("the conflict reads");
         let save = conflict_save(&fixture);
         fixture.write("a.txt", MERGED);
-        save.save(true).expect("the resolution is recorded");
+        assert_eq!(save.save(true).expect("the resolution is recorded"), vcs::SaveRecord::Recorded);
         fixture.write("a.txt", &markers);
-        save.save(false).expect("the markers are recorded");
+        assert_eq!(save.save(false).expect("the markers are recorded"), vcs::SaveRecord::Recorded);
         assert_eq!(fixture.held_at(0, "a.txt"), Held::Conflict, "{store}");
         let mut repo = open(&fixture);
         repo.snapshot().expect("the snapshot is taken");

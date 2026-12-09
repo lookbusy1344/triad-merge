@@ -52,6 +52,8 @@ prompt-output-changed-detail = Another program changed it since the merge opened
 prompt-keep-mine = Keep Mine
 prompt-working-copy-stale = Saved, but the working copy is stale
 prompt-working-copy-stale-detail = jj could not update the files on disk after the save. Fix the cause, such as a read-only folder, then update the working copy.
+prompt-index-left-alone = Saved, but git's index is left as it is
+prompt-index-left-alone-detail = The conflict changed outside triad since the merge opened: git add, git merge --abort, a commit or a new merge. The file holds the result; run git add to stage it.
 prompt-cannot-update-working-copy = Cannot update the working copy
 prompt-update-working-copy = Update Working Copy
 prompt-not-now = Not Now
@@ -188,6 +190,7 @@ absorb-apply = Apply
 absorb-keep = Working copy
 absorb-note = Absorbed { $hunks } into { $commits }.
 working-copy-stale = The working copy is stale: run jj workspace update-stale.
+index-left-alone = The conflict changed outside triad: git's index is left as it is.
 absorb-skipped = Skipped { $path }: { $reason }
 
 ## Open dialog

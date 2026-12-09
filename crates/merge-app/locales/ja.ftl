@@ -48,6 +48,8 @@ prompt-output-changed-detail = マージを開いた後に別のプログラム�
 prompt-keep-mine = 自分の版を保持
 prompt-working-copy-stale = 保存しましたが、作業コピーが古くなっています
 prompt-working-copy-stale-detail = 保存後、jj はディスク上のファイルを更新できませんでした。読み取り専用のフォルダーなどの原因を直してから、作業コピーを更新してください。
+prompt-index-left-alone = 保存しましたが、git のインデックスはそのままです
+prompt-index-left-alone-detail = マージを開いてから、triad の外で競合が変わりました: git add、git merge --abort、コミット、または新しいマージ。ファイルには結果が入っています。ステージするには git add を実行してください。
 prompt-cannot-update-working-copy = 作業コピーを更新できません
 prompt-update-working-copy = 作業コピーを更新
 prompt-not-now = 後で
@@ -140,6 +142,7 @@ absorb-apply = 適用
 absorb-keep = 作業コピー
 absorb-note = { $hunks } を { $commits } に吸収しました。
 working-copy-stale = 作業コピーが古くなっています: jj workspace update-stale を実行してください。
+index-left-alone = triad の外で競合が変わりました: git のインデックスはそのままです。
 absorb-skipped = { $path } をスキップ: { $reason }
 
 ## Open dialog

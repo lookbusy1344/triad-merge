@@ -48,6 +48,8 @@ prompt-output-changed-detail = Un autre programme l’a modifié depuis l’ouve
 prompt-keep-mine = Garder la mienne
 prompt-working-copy-stale = Enregistré, mais la copie de travail est périmée
 prompt-working-copy-stale-detail = jj n’a pas pu mettre à jour les fichiers sur le disque après l’enregistrement. Corrigez la cause, par exemple un dossier en lecture seule, puis mettez à jour la copie de travail.
+prompt-index-left-alone = Enregistré, mais l’index de git reste tel quel
+prompt-index-left-alone-detail = Le conflit a changé hors de triad depuis l’ouverture de la fusion : git add, git merge --abort, un commit ou une nouvelle fusion. Le fichier contient le résultat ; lancez git add pour l’indexer.
 prompt-cannot-update-working-copy = Impossible de mettre à jour la copie de travail
 prompt-update-working-copy = Actualiser la copie de travail
 prompt-not-now = Pas maintenant
@@ -184,6 +186,7 @@ absorb-apply = Appliquer
 absorb-keep = Copie de travail
 absorb-note = Absorption de { $hunks } dans { $commits }.
 working-copy-stale = La copie de travail est périmée : lancez jj workspace update-stale.
+index-left-alone = Le conflit a changé hors de triad : l’index de git reste tel quel.
 absorb-skipped = { $path } ignoré : { $reason }
 
 ## Open dialog

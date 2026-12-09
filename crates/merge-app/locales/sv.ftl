@@ -47,6 +47,8 @@ prompt-output-changed-detail = Ett annat program har ändrat den sedan sammansla
 prompt-keep-mine = Behåll min
 prompt-working-copy-stale = Sparat, men arbetskopian är inaktuell
 prompt-working-copy-stale-detail = jj kunde inte uppdatera filerna på disken efter sparandet. Åtgärda orsaken, till exempel en skrivskyddad mapp, och uppdatera sedan arbetskopian.
+prompt-index-left-alone = Sparat, men gits index lämnas som det är
+prompt-index-left-alone-detail = Konflikten har ändrats utanför triad sedan sammanslagningen öppnades: git add, git merge --abort, en commit eller en ny sammanslagning. Filen innehåller resultatet; kör git add för att köa den.
 prompt-cannot-update-working-copy = Kan inte uppdatera arbetskopian
 prompt-update-working-copy = Uppdatera arbetskopian
 prompt-not-now = Inte nu
@@ -183,6 +185,7 @@ absorb-apply = Verkställ
 absorb-keep = Arbetskopia
 absorb-note = { $hunks } absorberade i { $commits }.
 working-copy-stale = Arbetskopian är inaktuell: kör jj workspace update-stale.
+index-left-alone = Konflikten har ändrats utanför triad: gits index lämnas som det är.
 absorb-skipped = { $path } hoppades över: { $reason }
 
 ## Open dialog

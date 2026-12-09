@@ -1011,7 +1011,8 @@ struct Restore<'a> {
 }
 
 impl vcs::ConflictSave for ConflictSave {
-    fn save(&self, resolved: bool) -> Result<(), VcsError> {
+    /// jj records every save: its snapshot takes in the working copy, whatever it holds.
+    fn save(&self, resolved: bool) -> Result<vcs::SaveRecord, VcsError> {
         // A panic in another save leaves the last value written, which is still accurate.
         let mut resolution = self.resolution.lock().unwrap_or_else(PoisonError::into_inner);
         let mut repo = JjRepository::discover(&self.root)?.with_limit(self.limit);
@@ -1032,7 +1033,7 @@ impl vcs::ConflictSave for ConflictSave {
         } else {
             None
         };
-        Ok(())
+        Ok(vcs::SaveRecord::Recorded)
     }
 }
 

@@ -47,6 +47,8 @@ prompt-output-changed-detail = Een ander programma heeft het gewijzigd sinds de 
 prompt-keep-mine = Mijn versie houden
 prompt-working-copy-stale = Opgeslagen, maar de werkkopie is verouderd
 prompt-working-copy-stale-detail = jj kon de bestanden op schijf na het opslaan niet bijwerken. Herstel de oorzaak, zoals een alleen-lezen map, en werk dan de werkkopie bij.
+prompt-index-left-alone = Opgeslagen, maar de git-index blijft zoals hij is
+prompt-index-left-alone-detail = Het conflict is buiten triad veranderd sinds de merge openging: git add, git merge --abort, een commit of een nieuwe merge. Het bestand bevat het resultaat; voer git add uit om het te stagen.
 prompt-cannot-update-working-copy = Kan de werkkopie niet bijwerken
 prompt-update-working-copy = Werkkopie bijwerken
 prompt-not-now = Niet nu
@@ -183,6 +185,7 @@ absorb-apply = Toepassen
 absorb-keep = Werkkopie
 absorb-note = { $hunks } geabsorbeerd in { $commits }.
 working-copy-stale = De werkkopie is verouderd: voer jj workspace update-stale uit.
+index-left-alone = Het conflict is buiten triad veranderd: de git-index blijft zoals hij is.
 absorb-skipped = { $path } overgeslagen: { $reason }
 
 ## Open dialog

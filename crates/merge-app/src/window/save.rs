@@ -63,6 +63,7 @@ impl MergeWindow {
             Next::SavedStale { code, after } => {
                 Self::offer_update(code, after, None, window, cx);
             }
+            Next::SavedLeftAlone { code, after } => self.tell_left_alone(code, after, window, cx),
             Next::SavedUnrecorded { error, .. } => {
                 let error = error.error();
                 tracing::warn!(%error, "the repository did not record the save");
@@ -297,6 +298,38 @@ impl MergeWindow {
                     this.save_note = Some(strings::saved_stale(unresolved).into());
                     cx.notify();
                 }
+            }));
+        })
+        .detach();
+    }
+
+    /// Say that the save is written and git's index left alone: a status note when the merge
+    /// goes on, an alert before the session ends.
+    fn tell_left_alone(
+        &mut self,
+        code: ExitCode,
+        after: After,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if after == After::Stay {
+            let unresolved = self.session.document().unresolved();
+            self.save_note = Some(strings::saved_left_alone(unresolved).into());
+            cx.notify();
+            return;
+        }
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &prompt::index_left_alone(),
+            Some(&prompt::index_left_alone_detail()),
+            &[prompt::ok_button()],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            // The one button only closes the alert.
+            let _ = answer.await;
+            ignore_closed_view(this.update_in(cx, |this, window, cx| {
+                this.step(ending::left_alone_told(code, after), window, cx);
             }));
         })
         .detach();

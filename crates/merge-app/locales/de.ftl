@@ -47,6 +47,8 @@ prompt-output-changed-detail = Ein anderes Programm hat sie geändert, seit die 
 prompt-keep-mine = Meine behalten
 prompt-working-copy-stale = Gespeichert, aber die Arbeitskopie ist veraltet
 prompt-working-copy-stale-detail = jj konnte die Dateien auf der Festplatte nach dem Speichern nicht aktualisieren. Beheben Sie die Ursache, etwa einen schreibgeschützten Ordner, und aktualisieren Sie dann die Arbeitskopie.
+prompt-index-left-alone = Gespeichert, aber der Git-Index bleibt unverändert
+prompt-index-left-alone-detail = Der Konflikt hat sich seit dem Öffnen außerhalb von triad geändert: git add, git merge --abort, ein Commit oder ein neuer Merge. Die Datei enthält das Ergebnis; führen Sie git add aus, um sie vorzumerken.
 prompt-cannot-update-working-copy = Die Arbeitskopie kann nicht aktualisiert werden
 prompt-update-working-copy = Arbeitskopie aktualisieren
 prompt-not-now = Nicht jetzt
@@ -183,6 +185,7 @@ absorb-apply = Anwenden
 absorb-keep = Arbeitskopie
 absorb-note = { $hunks } in { $commits } absorbiert.
 working-copy-stale = Die Arbeitskopie ist veraltet: jj workspace update-stale ausführen.
+index-left-alone = Der Konflikt hat sich außerhalb von triad geändert: Der Git-Index bleibt unverändert.
 absorb-skipped = { $path } übersprungen: { $reason }
 
 ## Open dialog
