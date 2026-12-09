@@ -380,6 +380,7 @@ unresolved = Не розв’язано: { $count }
 mixed-endings = змішані кінці рядків
 journal-off-shared = без журналу: це злиття відкрите в іншому вікні
 journal-off-unlocked = без журналу: його не вдається заблокувати
+journal-off-kept = без журналу: журнал попереднього сеансу збережено для відновлення
 journal-off-full = без журналу: він перевищив { $mib } МіБ
 compare-whitespace = пробільні символи значущі
 compare-line-endings = кінці рядків ігноруються

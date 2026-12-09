@@ -310,6 +310,7 @@ unresolved = { $count } 件未解決
 mixed-endings = 改行コード混在
 journal-off-shared = ジャーナルなし: このマージは別のウィンドウで開いています
 journal-off-unlocked = ジャーナルなし: ロックできません
+journal-off-kept = ジャーナルなし: 以前のセッションのジャーナルを復元用に残しています
 journal-off-full = ジャーナルなし: { $mib } MiB を超えました
 compare-whitespace = 空白を区別
 compare-line-endings = 改行コードを無視

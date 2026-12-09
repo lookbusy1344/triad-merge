@@ -365,6 +365,7 @@ unresolved = { $count } olösta
 mixed-endings = blandade radslut
 journal-off-shared = ingen journal: den här sammanslagningen är öppen i ett annat fönster
 journal-off-unlocked = ingen journal: den kan inte låsas
+journal-off-kept = ingen journal: en tidigare sessions journal sparas för återställning
 journal-off-full = ingen journal: den växte förbi { $mib } MiB
 compare-whitespace = blanktecken räknas
 compare-line-endings = radslut ignoreras

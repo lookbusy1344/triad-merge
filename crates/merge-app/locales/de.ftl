@@ -365,6 +365,7 @@ unresolved = { $count } ungelöst
 mixed-endings = gemischte Zeilenenden
 journal-off-shared = kein Journal: diese Zusammenführung ist in einem anderen Fenster offen
 journal-off-unlocked = kein Journal: es lässt sich nicht sperren
+journal-off-kept = kein Journal: das Journal einer früheren Sitzung bleibt für eine Wiederherstellung
 journal-off-full = kein Journal: es wuchs über { $mib } MiB
 compare-whitespace = Leerraum zählt
 compare-line-endings = Zeilenenden ignoriert

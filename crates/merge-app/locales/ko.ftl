@@ -310,6 +310,7 @@ unresolved = { $count }개 해결되지 않음
 mixed-endings = 줄 끝 혼용
 journal-off-shared = 저널 없음: 이 병합은 다른 창에서 열려 있습니다
 journal-off-unlocked = 저널 없음: 잠글 수 없습니다
+journal-off-kept = 저널 없음: 이전 세션의 저널을 복원용으로 남겨 둡니다
 journal-off-full = 저널 없음: { $mib } MiB를 넘었습니다
 compare-whitespace = 공백 구분
 compare-line-endings = 줄 끝 무시

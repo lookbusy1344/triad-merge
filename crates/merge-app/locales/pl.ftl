@@ -380,6 +380,7 @@ unresolved = Nierozwiązane: { $count }
 mixed-endings = mieszane końce wierszy
 journal-off-shared = brak dziennika: to scalanie jest otwarte w innym oknie
 journal-off-unlocked = brak dziennika: nie można go zablokować
+journal-off-kept = brak dziennika: dziennik wcześniejszej sesji zostaje zachowany do przywrócenia
 journal-off-full = brak dziennika: przekroczył { $mib } MiB
 compare-whitespace = białe znaki mają znaczenie
 compare-line-endings = końce wierszy pomijane

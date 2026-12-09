@@ -365,6 +365,7 @@ unresolved = { $count } sin resolver
 mixed-endings = finales mixtos
 journal-off-shared = sin diario: esta fusión está abierta en otra ventana
 journal-off-unlocked = sin diario: no se puede bloquear
+journal-off-kept = sin diario: se conserva el diario de una sesión anterior para restaurarlo
 journal-off-full = sin diario: superó { $mib } MiB
 compare-whitespace = espacios significativos
 compare-line-endings = finales de línea ignorados

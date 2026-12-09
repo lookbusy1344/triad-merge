@@ -310,6 +310,7 @@ unresolved = { $count } 個未解決
 mixed-endings = 換行字元混用
 journal-off-shared = 無日誌：此合併已在另一個視窗中開啟
 journal-off-unlocked = 無日誌：無法鎖定日誌
+journal-off-kept = 無日誌：保留先前工作階段的日誌以供還原
 journal-off-full = 無日誌：日誌超過了 { $mib } MiB
 compare-whitespace = 空白有意義
 compare-line-endings = 忽略換行字元

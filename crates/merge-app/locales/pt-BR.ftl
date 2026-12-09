@@ -374,6 +374,7 @@ unresolved =
 mixed-endings = finais de linha mistos
 journal-off-shared = sem diário: esta mesclagem está aberta em outra janela
 journal-off-unlocked = sem diário: não é possível bloqueá-lo
+journal-off-kept = sem diário: o diário de uma sessão anterior é mantido para restauração
 journal-off-full = sem diário: passou de { $mib } MiB
 compare-whitespace = espaços em branco contam
 compare-line-endings = finais de linha ignorados

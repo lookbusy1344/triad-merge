@@ -370,6 +370,7 @@ unresolved = { $count } unresolved
 mixed-endings = mixed endings
 journal-off-shared = no journal: this merge is open in another window
 journal-off-unlocked = no journal: it cannot be locked
+journal-off-kept = no journal: an earlier session's journal is kept for a restore
 journal-off-full = no journal: it grew past { $mib } MiB
 compare-whitespace = whitespace significant
 compare-line-endings = line endings ignored

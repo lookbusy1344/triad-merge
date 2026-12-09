@@ -365,6 +365,7 @@ unresolved = { $count } onopgelost
 mixed-endings = gemengde regeleinden
 journal-off-shared = geen journaal: deze samenvoeging is in een ander venster open
 journal-off-unlocked = geen journaal: het kan niet worden vergrendeld
+journal-off-kept = geen journaal: het journaal van een eerdere sessie blijft bewaard voor herstel
 journal-off-full = geen journaal: het groeide voorbij { $mib } MiB
 compare-whitespace = witruimte telt
 compare-line-endings = regeleinden genegeerd

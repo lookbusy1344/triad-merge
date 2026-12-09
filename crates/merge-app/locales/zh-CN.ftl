@@ -310,6 +310,7 @@ unresolved = { $count } 个未解决
 mixed-endings = 换行符混用
 journal-off-shared = 无日志：此合并已在另一个窗口中打开
 journal-off-unlocked = 无日志：无法锁定日志
+journal-off-kept = 无日志：保留先前会话的日志以供恢复
 journal-off-full = 无日志：日志超过了 { $mib } MiB
 compare-whitespace = 空白有意义
 compare-line-endings = 忽略换行符

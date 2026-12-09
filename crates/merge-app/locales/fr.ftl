@@ -378,6 +378,7 @@ unresolved =
 mixed-endings = fins de ligne mixtes
 journal-off-shared = pas de journal : cette fusion est ouverte dans une autre fenêtre
 journal-off-unlocked = pas de journal : il ne peut pas être verrouillé
+journal-off-kept = pas de journal : le journal d’une session précédente est conservé pour une restauration
 journal-off-full = pas de journal : il a dépassé { $mib } Mio
 compare-whitespace = caractères blancs significatifs
 compare-line-endings = fins de ligne ignorées

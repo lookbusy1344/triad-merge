@@ -500,7 +500,7 @@ fn a_restore_that_fails_says_so_and_the_session_goes_on(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
-fn a_journal_whose_markers_pass_the_limit_is_refused_and_the_session_goes_on(
+fn a_journal_whose_markers_pass_the_limit_is_kept_for_a_run_with_a_higher_limit(
     cx: &mut TestAppContext,
 ) {
     // A run with wider markers: four lines of 300_000 take past 1 MiB.
@@ -514,7 +514,7 @@ fn a_journal_whose_markers_pass_the_limit_is_refused_and_the_session_goes_on(
         limit: merge_content::ByteLimit::from_mib(1).expect("1 MiB is a limit"),
         ..session.settings()
     };
-    let (_, view, _) = open_with(cx, conflict(MergeOptions::default()), &settings);
+    let (window, view, _) = open_with(cx, conflict(MergeOptions::default()), &settings);
     cx.run_until_parked();
     cx.simulate_prompt_answer(RESTORE);
     cx.run_until_parked();
@@ -527,6 +527,19 @@ fn a_journal_whose_markers_pass_the_limit_is_refused_and_the_session_goes_on(
     cx.run_until_parked();
     let length = cx.read(|cx| view.read(cx).document().marker_length());
     assert_eq!(length, merge_core::document::DEFAULT_MARKER_LENGTH);
+    assert!(shows_journal_off(cx, window), "this session keeps no journal of its own");
+    // This session's commands neither replace nor delete the kept journal.
+    work(cx, window, &view);
+    wait(cx, JOURNAL_DEBOUNCE);
+    assert_eq!(session.journal().expect("kept").commands(), journal.commands());
+    crash(cx, window, view);
+    // A run under the default limit restores it.
+    let (_, after, _) = session.open(cx, conflict(MergeOptions::default()));
+    cx.simulate_prompt_answer(RESTORE);
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt(), "the restore succeeds");
+    assert_eq!(cx.read(|cx| after.read(cx).document().marker_length()), WIDE);
+    assert_eq!(output(cx, &after).0, "a\nR\nc\n");
 }
 
 #[gpui_kit::test]
