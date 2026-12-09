@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# test-vendor-crate — check script/vendor-crate --write-patch: it writes triad.patch from a
+# release's tree and a patched copy, and leaves the patch in place when it fails. Each case runs
+# a copy of the script in a temporary checkout with a vendor/jj-local-util of its own.
+#
+# Usage: script/test-vendor-crate
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+readonly VENDOR_CRATE="$ROOT/script/vendor-crate"
+readonly CRATE=jj-local-util
+readonly OLD_PATCH=$'--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-old\n+older\n'
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/triad-test-vendor-crate.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+
+failures=0
+
+# Compare output $1 with the expected $2.
+expect() {
+  [[ $1 == "$2" ]] && return
+  echo "    expected: ${2//$'\n'/\\n}" >&2
+  echo "    actual:   ${1//$'\n'/\\n}" >&2
+  return 1
+}
+
+# A checkout in $work/$1, entered, holding the script and the crate's patch, OLD_PATCH; and a
+# release tree, release/, of the files triad keeps, with copy patched/ of it.
+make_checkout() {
+  mkdir -p "$work/$1/script" "$work/$1/vendor/$CRATE"
+  cd "$work/$1"
+  cp "$VENDOR_CRATE" script/vendor-crate
+  printf '%s' "$OLD_PATCH" >"vendor/$CRATE/triad.patch"
+  mkdir -p release/src
+  printf 'a\nb\nc\n' >release/src/lib.rs
+  for f in Cargo.toml Cargo.toml.orig LICENSE README.md; do echo "$f" >"release/$f"; done
+  cp -R release patched
+}
+
+# The patch holds what it held, and no temporary file sits beside it.
+expect_old_patch() {
+  expect "$(cat "vendor/$CRATE/triad.patch"; echo .)" "${OLD_PATCH}."
+  expect "$(ls "vendor/$CRATE")" triad.patch
+}
+
+identical_trees_keep_the_patch() {
+  make_checkout identical
+  local status=0
+  script/vendor-crate --write-patch "$CRATE" release patched 2>err || status=$?
+  expect "$status" 1
+  expect "$(cat err)" "error: patched does not differ from release"
+  expect_old_patch
+}
+
+a_missing_tree_keeps_the_patch() {
+  make_checkout missing
+  local status=0
+  script/vendor-crate --write-patch "$CRATE" release absent 2>/dev/null || status=$?
+  expect "$status" 1
+  expect_old_patch
+}
+
+a_changed_file_writes_the_patch() {
+  make_checkout changed
+  printf 'a\nB\nc\n' >patched/src/lib.rs
+  echo added >patched/src/new.rs
+  expect "$(script/vendor-crate --write-patch "$CRATE" release patched)" \
+    "wrote vendor/$CRATE/triad.patch"
+  local expected
+  expected=$(
+    cat <<'EOF'
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,3 +1,3 @@
+ a
+-b
++B
+ c
+--- a/src/new.rs
++++ b/src/new.rs
+@@ -0,0 +1 @@
++added
+EOF
+  )
+  expect "$(cat "vendor/$CRATE/triad.patch")" "$expected"
+  expect "$(ls "vendor/$CRATE")" triad.patch
+}
+
+# Run case function $1 in a subshell with errexit, so a failed setup step fails the case.
+run_case() {
+  local status=0
+  set +e
+  (set -e; "$1")
+  status=$?
+  set -e
+  if [[ $status -eq 0 ]]; then
+    echo "ok   $1"
+  else
+    echo "FAIL $1" >&2
+    failures=$((failures + 1))
+  fi
+}
+
+run_case identical_trees_keep_the_patch
+run_case a_missing_tree_keeps_the_patch
+run_case a_changed_file_writes_the_patch
+
+if [[ $failures -gt 0 ]]; then
+  echo "$failures case(s) failed" >&2
+  exit 1
+fi

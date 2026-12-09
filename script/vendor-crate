@@ -12,7 +12,8 @@
 # repository. FreeBSD diff3, macOS's, leaves twice the conflicts on gpui-base.
 #
 # --write-patch CRATE RELEASE PATCHED writes triad.patch from a release's tree and a patched
-# copy. A file the patched copy adds goes into the patch whole.
+# copy. A file the patched copy adds goes into the patch whole. When the trees do not differ or
+# cannot be read, triad.patch stays as it was.
 # Usage: script/vendor-crate CRATE X.Y.Z
 #        script/vendor-crate --write-patch CRATE RELEASE PATCHED
 set -euo pipefail
@@ -52,19 +53,31 @@ if ${write_patch}; then
     # Compare only the files triad keeps, as trees a/ and b/, so each file reads as patch -p1
     # expects.
     trees=$(mktemp -d)
-    trap 'rm -rf "${trees}"' EXIT
+    trap 'rm -rf "${trees}" "${dest}/triad.patch.new"' EXIT
     mkdir "${trees}/a" "${trees}/b"
     for f in "${upstream_files[@]}"; do
         cp -R "${release}/${f}" "${trees}/a/"
         cp -R "${patched}/${f}" "${trees}/b/"
     done
     find "${trees}" \( -name '*.rej' -o -name '*.orig' \) ! -name Cargo.toml.orig -delete
-    (cd "${trees}" && diff -ruN -U"${patch_context}" a b || true) |
-        sed -E -e '/^diff /d' -e 's/^((---|\+\+\+) [^[:space:]]+).*/\1/' >"${dest}/triad.patch"
-    if [[ ! -s ${dest}/triad.patch ]]; then
-        echo "error: ${patched} does not differ from ${release}" >&2
-        exit 1
-    fi
+    # diff exits 0 for no difference, 1 for differences and 2 on trouble.
+    status=0
+    (cd "${trees}" && diff -ruN -U"${patch_context}" a b) >"${trees}/diff" || status=$?
+    case ${status} in
+        0)
+            echo "error: ${patched} does not differ from ${release}" >&2
+            exit 1
+            ;;
+        1) ;;
+        *)
+            echo "error: diff failed comparing ${release} with ${patched}" >&2
+            exit 1
+            ;;
+    esac
+    # Write beside the patch and rename, so the patch is whole or untouched.
+    sed -E -e '/^diff /d' -e 's/^((---|\+\+\+) [^[:space:]]+).*/\1/' \
+        "${trees}/diff" >"${dest}/triad.patch.new"
+    mv "${dest}/triad.patch.new" "${dest}/triad.patch"
     echo "wrote ${dest}/triad.patch"
     exit 0
 fi
