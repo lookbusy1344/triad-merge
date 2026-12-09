@@ -449,6 +449,7 @@ mod tests {
     use std::path::PathBuf;
 
     use merge_core::diff::{BlankLineRule, Whitespace};
+    use merge_core::testing::patch_headers;
     use serde_json::{Value, json};
 
     use super::*;
@@ -871,10 +872,7 @@ mod tests {
             diff_unified(&left, &right, &DiffOptions::default(), 0, ByteLimit::DEFAULT)
                 .expect("ok");
         assert_eq!(code, ExitCode::Conflicts);
-        assert_eq!(
-            out.text(),
-            format!("--- {}\n+++ {}\n@@ -2 +2 @@ a\n-b\n+B\n", left.display(), right.display())
-        );
+        assert_eq!(out.text(), format!("{}@@ -2 +2 @@ a\n-b\n+B\n", patch_headers(&left, &right)));
     }
 
     #[test]

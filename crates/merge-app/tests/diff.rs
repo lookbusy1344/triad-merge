@@ -29,6 +29,7 @@ use merge_config::keybind::{KeyBindings, Keybind, Platform};
 use merge_config::settings::Collapsing;
 use merge_content::ByteLimit;
 use merge_core::diff2::{Kind2, Region2, Side};
+use merge_core::testing::patch_headers;
 use merge_core::text::Text;
 use merge_session::diff_tool::Tool as DiffTool;
 use tempfile::TempDir;
@@ -3526,7 +3527,7 @@ fn copy_patch(cx: &mut TestAppContext, o: &Opened, action: impl gpui_kit::Action
 }
 
 fn headers(files: &Files) -> String {
-    format!("--- {}\n+++ {}\n", files.path(Side::Left).display(), files.path(Side::Right).display())
+    patch_headers(files.path(Side::Left).as_ref(), files.path(Side::Right).as_ref())
 }
 
 #[gpui_kit::test]

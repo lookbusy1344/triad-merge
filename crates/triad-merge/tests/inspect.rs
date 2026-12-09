@@ -3,6 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use merge_core::testing::patch_headers;
+
 const BINARY: &str = env!("CARGO_BIN_EXE_triad-merge");
 
 /// The binary, logging into a directory that outlives the process but not the test run, and
@@ -639,7 +641,7 @@ fn diff_inspect_unified_prints_a_patch_and_follows_diff_exit_codes() {
     // `clean-merge`: base `a b c`, left `A b c`.
     assert_eq!(
         String::from_utf8_lossy(&differ.stdout),
-        format!("--- {}\n+++ {}\n@@ -1,2 +1,2 @@\n-a\n+A\n b\n", base.display(), left.display())
+        format!("{}@@ -1,2 +1,2 @@\n-a\n+A\n b\n", patch_headers(&base, &left))
     );
     let same = triad(&[
         "diff".as_ref(),
@@ -668,11 +670,7 @@ fn diff_inspect_unified_into_a_pipe_keeps_every_byte_so_the_patch_applies() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        format!(
-            "--- {}\n+++ {}\n@@ -1,2 +1,2 @@\n a\u{A0}b\r\n-c\r\n+C\r\n",
-            left.display(),
-            right.display()
-        )
+        format!("{}@@ -1,2 +1,2 @@\n a\u{A0}b\r\n-c\r\n+C\r\n", patch_headers(&left, &right))
     );
 }
 
@@ -692,7 +690,7 @@ fn diff_inspect_unified_of_a_stray_byte_keeps_both_sides_bytes() {
         right.as_os_str(),
     ]);
     assert_eq!(out.status.code(), Some(1));
-    let mut expected = format!("--- {}\n+++ {}\n", left.display(), right.display()).into_bytes();
+    let mut expected = patch_headers(&left, &right).into_bytes();
     expected.extend_from_slice(b"@@ -1,2 +1,2 @@\n caf\xC3\xA9\n-x\n+y\xFF\n");
     assert_eq!(String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&expected));
     assert_eq!(out.stdout, expected);

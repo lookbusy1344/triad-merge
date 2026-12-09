@@ -825,6 +825,8 @@ fn encoded(
 mod tests {
     use std::ffi::OsStr;
 
+    use merge_core::testing::patch_headers;
+
     use super::*;
 
     fn run_args(args: &[&str]) -> (Outcome, String, String) {
@@ -957,11 +959,8 @@ mod tests {
             .chain([left.as_os_str(), right.as_os_str()]);
         let outcome = run(args, None, &mut out, Reader::Terminal, &mut err);
         assert!(matches!(outcome, Outcome::Exit(ExitCode::Conflicts)));
-        let expected = format!(
-            "--- {}\n+++ {}\n@@ -1 +1 @@\n-a\\u000d\n+b\\u202e\\u000d\n",
-            left.display(),
-            right.display()
-        );
+        let expected =
+            format!("{}@@ -1 +1 @@\n-a\\u000d\n+b\\u202e\\u000d\n", patch_headers(&left, &right));
         assert_eq!(String::from_utf8(out).unwrap(), expected);
     }
 

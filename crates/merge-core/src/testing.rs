@@ -6,6 +6,7 @@
 )]
 
 use std::fmt::Write as _;
+use std::path::Path;
 
 use crate::document::{Labels, MergeDocument, MergeOptions};
 use crate::merge3::Inputs;
@@ -29,6 +30,18 @@ impl SplitMix64 {
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         z ^ (z >> 31)
     }
+}
+
+/// The `---` and `+++` lines of a patch of the files `left` and `right`, which hold no `"` or
+/// control character. A path holding `\`, as every absolute Windows path does, goes in double
+/// quotes with each `\` doubled (spec §4.6).
+#[must_use]
+pub fn patch_headers(left: &Path, right: &Path) -> String {
+    let [left, right] = [left, right].map(|path| {
+        let name = path.display().to_string();
+        if name.contains('\\') { format!("\"{}\"", name.replace('\\', r"\\")) } else { name }
+    });
+    format!("--- {left}\n+++ {right}\n")
 }
 
 pub struct Triple {
