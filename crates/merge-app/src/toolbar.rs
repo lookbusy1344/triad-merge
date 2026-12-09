@@ -462,8 +462,9 @@ mod tests {
 
     #[test]
     fn the_toolbar_takes_the_ui_font() {
-        let theme =
-            Theme { font_family: "UI".into(), mono_font_family: "Mono".into(), ..Theme::default() };
+        let mut theme = Theme::default();
+        theme.font_family = "UI".into();
+        theme.mono_font_family = "Mono".into();
         let mut bar =
             bar("Toolbar".into(), &DIFF_GROUPS, "Diff", &theme, Labels::Shown, px(8.4), &[]);
         assert_eq!(bar.style().text.font_family, Some("UI".into()));

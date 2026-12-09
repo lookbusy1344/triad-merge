@@ -28,11 +28,11 @@ use gpui_kit::component::input::{
 };
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, ClipboardItem, Context, Div,
-    ElementId, Entity, Focusable as _, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, PromptButton, PromptLevel, Render, Role, SharedString, Size,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _, Window,
-    WindowOptions, canvas, div, point, prelude::FluentBuilder as _, px,
+    App, AppContext as _, Bounds, ClickEvent, ClipboardItem, Context, Div, ElementId, Entity,
+    Focusable as _, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    PromptButton, PromptLevel, Render, Role, SharedString, Size, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Task, TestSupportExt as _, Window, WindowOptions, canvas, div,
+    point, prelude::FluentBuilder as _, px,
 };
 use merge_config::settings::{Collapsing, Colours, DEFAULT_COLOURS, DiffLayout, Scrollbars};
 use merge_content::ByteLimit;
@@ -75,7 +75,7 @@ use crate::tones::{Palette, Tones};
 use crate::toolbar::{self, DIFF_GROUPS, Labels};
 use crate::unified_pane::{UnifiedLook, UnifiedPane};
 use crate::window::{
-    INTRALINE_ALPHA, OpenError, SCROLL_EPSILON, SOFT_WRAP_MAX_LINES, Syntax, revision_chip_element,
+    INTRALINE_ALPHA, Opening, SCROLL_EPSILON, SOFT_WRAP_MAX_LINES, Syntax, revision_chip_element,
     revision_chip_id,
 };
 use crate::wrap::Wrap;
@@ -567,26 +567,25 @@ enum Waiting {
     CopyPatch(PatchTarget, Side),
 }
 
-/// Open a diff window.
-///
-/// # Errors
-///
-/// [`OpenError::Window`] when the platform refuses a window.
+/// Open a diff window. The task fails with [`crate::OpenError::Window`] when the platform refuses a
+/// window.
 pub fn open(
     left: DiffFile,
     right: DiffFile,
-    settings: &DiffSettings,
+    settings: DiffSettings,
     cx: &mut App,
-) -> Result<(AnyWindowHandle, Entity<DiffWindow>), OpenError> {
+) -> Opening<DiffWindow> {
     crate::apply_theme(settings.theme, cx);
     let options = WindowOptions {
         window_bounds: Some(crate::window_bounds(settings.window_size, cx)),
         ..crate::menu_bar::window_options()
     };
-    let title = settings.title.as_deref().map_or(Cow::Borrowed(strings::APP_NAME), escaped);
-    Ok(gpui_kit::open_window(options, cx, |window, cx| {
+    let title = SharedString::from(
+        settings.title.as_deref().map_or(Cow::Borrowed(strings::APP_NAME), escaped).into_owned(),
+    );
+    crate::window::open_window(options, cx, move |window, cx| {
         window.set_window_title(&title);
-        let view = cx.new(|cx| DiffWindow::new([left, right], settings, window, cx));
+        let view = cx.new(|cx| DiffWindow::new([left, right], &settings, window, cx));
         // Keys reach the window only through a focused element.
         let left = view.read(cx).panes[0].editor.clone();
         left.update(cx, |state, cx| state.focus(window, cx));
@@ -604,7 +603,7 @@ pub fn open(
             false
         });
         view
-    })?)
+    })
 }
 
 impl DiffWindow {
@@ -1281,10 +1280,9 @@ impl DiffWindow {
                 .collect();
             pane.fold_rows = fold_rows;
             let notes = filler_notes(pane, colour);
-            pane.editor.update(cx, |state, cx| {
-                state.set_spacers(rows, cx);
-                state.set_spacer_notes(notes, cx);
-            });
+            let editor = pane.editor.clone();
+            crate::spacer_rows::set(&editor, &rows, cx);
+            editor.update(cx, |state, cx| state.set_spacer_notes(notes, cx));
         }
         if wrapped {
             self.wrap_fit = Some(self.wrap_fit(cx));
@@ -2493,7 +2491,8 @@ fn new_pane(
         if let Some(chunked) = &look.chunked {
             state.set_highlighter_factory(Rc::clone(chunked), cx);
         }
-        state.set_spacers(spacers(doc, side).collect(), cx);
+        let rows: Vec<_> = spacers(doc, side).collect();
+        crate::spacer_rows::provide(&mut state, &rows, cx);
         state
     });
     // Collections paint in the order they are made: a search fill lies over the marks.

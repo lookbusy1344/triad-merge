@@ -106,7 +106,8 @@ mod tests {
 
     #[test]
     fn a_surface_takes_the_large_radius_a_border_and_its_shadow() {
-        let theme = Theme { radius_lg: px(8.), ..Theme::default() };
+        let mut theme = Theme::default();
+        theme.radius_lg = px(8.);
         let mut card: Div = surface(div(), Elevation::Raised, &theme);
         let style = card.style();
         let eight = Some(AbsoluteLength::Pixels(px(8.)));

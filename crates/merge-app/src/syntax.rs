@@ -121,15 +121,10 @@ impl Colouring {
     }
 }
 
-/// Register the highlight queries gpui-component leaves out or breaks
-/// (`docs/gpui-kit-issues.md`): [`Language::highlight_query`] gives C#, Swift, Kotlin and
-/// C++ theirs. gpui-component's C# and Swift queries are empty; its Kotlin query names
-/// nodes its Kotlin grammar lacks; its C++ query holds only the lines C++ adds to C's. C#
-/// has no injections; Swift's inject only grammars triad does not build; C++'s raw-string
-/// injections name a grammar by the string's delimiter, which triad leaves plain. Its TSX
-/// grammar comes with
-/// only the lines `tree-sitter-typescript` adds to JavaScript's query, so TSX takes
-/// TypeScript's whole query and JavaScript's injections, as TypeScript has them.
+/// Register the queries shared by triad's panes and the editors. gpui-component ships
+/// the same C# and Swift queries. Its Kotlin query names nodes its grammar lacks. Its
+/// C++ query holds only the lines C++ adds to C's. TSX takes TypeScript's whole query
+/// and injections. See `docs/gpui-kit-issues.md`.
 pub(crate) fn register_queries() {
     let registry = LanguageRegistry::singleton();
     for language in Language::ALL {

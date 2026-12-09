@@ -1,0 +1,558 @@
+// Triad: new file. The decorations that span the editor's width or sit in triad's
+// gutter columns: full-line bands and their borders, hatching and notes on spacer
+// rows, gutter marks, edge strips, line labels and the gutter's pointers. See
+// PATCHES.md.
+//
+// Triad's columns sit between the fold icons and the next column out, and the
+// edge strips at the gutter's outer edge. `TextElement` reserves their widths,
+// asks `layout` in prepaint and paints the result in two passes: under the text
+// and over the gutter background.
+
+use std::ops::Range;
+
+use gpui::{
+    AnyElement, App, Bounds, CursorStyle, ElementId, Half as _, Hitbox, HitboxBehavior, Hsla,
+    InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, Point, SharedString,
+    ShapedLine, Styled as _, TextAlign, TextRun, TextStyle, Window, fill, point, px, size,
+};
+
+use super::{
+    InputBaseState, InputModeKind, RangeDecorationStyle, RopeExt as _, element::TextElement,
+    layout::LastLayout,
+};
+use crate::input::{GutterMark, InputExtras as _, LineNumbers, SpacerNote};
+
+/// Opacity of the editor foreground for full-line bands without their own color.
+pub(super) const DEFAULT_FILL_OPACITY: f32 = 0.12;
+/// The hatching on spacer rows, in pixels.
+const SPACER_STRIPE_WIDTH: f32 = 1.;
+const SPACER_STRIPE_INTERVAL: f32 = 6.;
+/// A spacer note's gap from the left of the text area.
+pub(super) const SPACER_NOTE_INSET: Pixels = px(8.);
+/// The width of a spacer note's frame.
+pub(super) const SPACER_NOTE_BORDER_WIDTH: Pixels = px(1.);
+/// The gutter mark column: a label, then a strip beside the text.
+pub(super) const GUTTER_MARK_LABEL_WIDTH: Pixels = px(12.);
+pub(super) const GUTTER_MARK_STRIP_WIDTH: Pixels = px(3.);
+pub(super) const GUTTER_MARK_WIDTH: Pixels = px(15.);
+/// An edge strip at the gutter's outer edge, then a gap before the next column.
+pub(super) const EDGE_STRIP_WIDTH: Pixels = px(3.);
+pub(super) const EDGE_STRIP_RESERVE: Pixels = px(9.);
+
+/// Whether the gutter has the gutter mark column.
+pub(super) fn gutter_marks_shown<M: InputModeKind>(state: &InputBaseState<M>) -> bool {
+    state.gutter_marks && state.is_code_editor()
+}
+
+/// Whether the gutter reserves its outer edge for edge strips.
+pub(super) fn edge_strips_shown<M: InputModeKind>(state: &InputBaseState<M>) -> bool {
+    state.edge_strips && state.is_code_editor() && state.mode.line_number()
+}
+
+/// The width of the line label column.
+fn line_labels_width<M: InputModeKind>(state: &InputBaseState<M>) -> Pixels {
+    state
+        .line_labels
+        .as_ref()
+        .filter(|_| state.is_code_editor())
+        .map_or(px(0.), crate::input::LineLabels::width)
+}
+
+/// The width triad's columns take beside the fold icons: the line labels, then
+/// the gutter marks.
+pub(super) fn inner_width<M: InputModeKind>(state: &InputBaseState<M>) -> Pixels {
+    let marks = if gutter_marks_shown(state) {
+        GUTTER_MARK_WIDTH
+    } else {
+        px(0.)
+    };
+    line_labels_width(state) + marks
+}
+
+/// The width the gutter keeps at its outer edge for edge strips.
+pub(super) fn edge_width<M: InputModeKind>(state: &InputBaseState<M>) -> Pixels {
+    if edge_strips_shown(state) {
+        EDGE_STRIP_RESERVE
+    } else {
+        px(0.)
+    }
+}
+
+/// The width of the line numbers in characters, when `numbers` sets it.
+pub(super) fn line_number_len(numbers: Option<&LineNumbers>) -> Option<usize> {
+    numbers.map(LineNumbers::width)
+}
+
+/// A line number's text from `numbers`, shaped as the default renderer shapes a number.
+pub(super) fn shape_line_number(
+    numbers: &LineNumbers,
+    buffer_line: usize,
+    style: &TextStyle,
+    window: &Window,
+) -> ShapedLine {
+    let label = numbers.label(buffer_line);
+    shape(label, style.font_size.to_pixels(window.rem_size()), style, style.color, window)
+}
+
+fn shape(
+    text: SharedString,
+    text_size: Pixels,
+    style: &TextStyle,
+    color: Hsla,
+    window: &Window,
+) -> ShapedLine {
+    let run = TextRun {
+        len: text.len(),
+        font: style.font(),
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    window.text_system().shape_line(text, text_size, &[run], None)
+}
+
+/// What triad lays out in prepaint and paints.
+#[derive(Default)]
+pub(super) struct TriadLayout {
+    /// Full-line bands and filled spacer notes, over the active line.
+    pub(super) fills: Vec<(Bounds<Pixels>, Hsla)>,
+    /// Borders inside full-line bands and spacer notes, with their widths.
+    pub(super) borders: Vec<(Bounds<Pixels>, Hsla, Pixels)>,
+    /// One hatched band per run of spacer rows, across the text width.
+    pub(super) spacers: Vec<Bounds<Pixels>>,
+    pub(super) spacer_notes: Vec<NoteLayout>,
+    pub(super) gutter_marks: Vec<MarkLayout>,
+    pub(super) edges: Vec<(Bounds<Pixels>, Hsla)>,
+    pub(super) line_labels: Vec<LabelLayout>,
+    label_elements: Vec<AnyElement>,
+    pub(super) cursor_hitboxes: Vec<(Hitbox, CursorStyle)>,
+    /// The gutter mark column over the whole input, for presses.
+    pub(super) mark_column: Option<Bounds<Pixels>>,
+}
+
+pub(super) struct NoteLayout {
+    pub(super) label: ShapedLine,
+    pub(super) origin: Point<Pixels>,
+}
+
+pub(super) struct MarkLayout {
+    /// The mark column over the mark's rows, when a press there acts.
+    pub(super) click_area: Option<Bounds<Pixels>>,
+    pub(super) strip: Bounds<Pixels>,
+    pub(super) color: Hsla,
+    pub(super) label: ShapedLine,
+    pub(super) label_origin: Point<Pixels>,
+}
+
+pub(super) struct LabelLayout {
+    /// The label's place in [`LineLabels::labels`](crate::input::LineLabels::labels).
+    pub(super) index: usize,
+    pub(super) bounds: Bounds<Pixels>,
+}
+
+/// Where the parts of the editor triad paints in lie, relative to the window.
+pub(super) struct Frame {
+    /// The scrolled content's origin: a display row's top is its `y` plus
+    /// [`LastLayout::display_row_y`].
+    pub(super) origin_y: Pixels,
+    /// The input, unscrolled.
+    pub(super) input: Bounds<Pixels>,
+    /// The part of the input that shows, for leaving out what lies past it.
+    pub(super) viewport: Bounds<Pixels>,
+    /// The left of triad's inner columns, relative to the input.
+    pub(super) inner_x: Pixels,
+    /// The rows below this display row move down by this height, for inline
+    /// completion ghost lines.
+    pub(super) ghost_rows: Option<(usize, Pixels)>,
+}
+
+impl Frame {
+    fn row_top(&self, last_layout: &LastLayout, row: usize) -> Pixels {
+        let ghost = self
+            .ghost_rows
+            .filter(|(after, _)| row > *after)
+            .map_or(px(0.), |(_, height)| height);
+        self.origin_y + last_layout.display_row_y(row) + ghost
+    }
+
+    /// The display rows that meet the viewport.
+    fn visible_rows(&self, last_layout: &LastLayout) -> Range<usize> {
+        let line_height = f32::from(last_layout.line_height);
+        if line_height <= 0. {
+            return 0..0;
+        }
+        let top = self.origin_y + last_layout.display_row_y(last_layout.anchor_display_row);
+        let row = |y: Pixels| (f32::from(y - top) / line_height).floor();
+        let anchor = last_layout.anchor_display_row as f32;
+        let start = (anchor + row(self.viewport.top())).max(0.) as usize;
+        let end = (anchor + row(self.viewport.bottom()) + 1.).max(0.) as usize;
+        start..end
+    }
+
+    /// A band across the text area from display row `rows.start` to `rows.end`.
+    fn text_band(&self, last_layout: &LastLayout, rows: Range<usize>) -> Bounds<Pixels> {
+        let left = self.input.left() + last_layout.text_origin_x;
+        let right = if last_layout.gutter_side.is_left() {
+            self.input.right()
+        } else {
+            self.input.left() + last_layout.gutter_origin_x
+        };
+        let width = (right - left).max(px(0.));
+        let top = self.row_top(last_layout, rows.start);
+        let bottom = self.row_top(last_layout, rows.end.saturating_sub(1).max(rows.start))
+            + last_layout.line_height;
+        Bounds::from_corners(point(left, top), point(left + width, bottom))
+    }
+
+    fn mark_column_left<M: InputModeKind>(&self, state: &InputBaseState<M>) -> Pixels {
+        self.input.left() + self.inner_x + line_labels_width(state)
+    }
+}
+
+/// Lay out what triad paints in the rows on screen.
+pub(super) fn layout<M: InputModeKind>(
+    state: &InputBaseState<M>,
+    last_layout: &LastLayout,
+    frame: &Frame,
+    text_style: &TextStyle,
+    window: &Window,
+) -> TriadLayout {
+    let mut layout = TriadLayout::default();
+    let text_size = text_style.font_size.to_pixels(window.rem_size());
+    let rows = frame.visible_rows(last_layout);
+    let marks_shown = gutter_marks_shown(state);
+    let edges_shown = edge_strips_shown(state);
+    let mark_layout = |mark: &GutterMark, rows: Bounds<Pixels>, clickable: bool| {
+        let left = frame.mark_column_left(state);
+        let label = shape(mark.label().clone(), text_size, text_style, mark.color(), window);
+        MarkLayout {
+            click_area: (clickable && mark.is_clickable()).then(|| {
+                Bounds::new(point(left, rows.top()), size(GUTTER_MARK_WIDTH, rows.size.height))
+            }),
+            strip: Bounds::new(
+                point(left + GUTTER_MARK_LABEL_WIDTH, rows.top()),
+                size(GUTTER_MARK_STRIP_WIDTH, rows.size.height),
+            ),
+            color: mark.color(),
+            label_origin: point(left + (GUTTER_MARK_LABEL_WIDTH - label.width).half(), rows.top()),
+            label,
+        }
+    };
+    // The gutter's outer edge.
+    let edge_left = frame.input.left()
+        + last_layout.gutter_origin_x
+        + if last_layout.gutter_side.is_left() {
+            px(0.)
+        } else {
+            last_layout.line_number_width - EDGE_STRIP_WIDTH
+        };
+    let edge = |rows: Bounds<Pixels>, color: Hsla| {
+        (
+            Bounds::new(
+                point(edge_left, rows.top()),
+                size(EDGE_STRIP_WIDTH, rows.size.height),
+            ),
+            color,
+        )
+    };
+
+    // Spacer rows: hatched, and the notes in their order on each run.
+    let display_map = &state.display_map;
+    let line_count = display_map.buffer_line_count();
+    let mut note_font = text_style.clone();
+    note_font.font_style = gpui::FontStyle::Italic;
+    for (start, line, above, run_rows) in display_map.spacer_runs_meeting(rows.clone()) {
+        layout
+            .spacers
+            .push(frame.text_band(last_layout, start..start + run_rows));
+        // A run above a line holds that line's notes, the run below the last
+        // line the notes past the end.
+        let holds = |note: &&SpacerNote| {
+            if above {
+                note.line() == line
+            } else {
+                line + 1 == line_count && note.line() >= line_count
+            }
+        };
+        let mut row = start;
+        for note in state.spacer_notes.iter().filter(holds) {
+            let end = start + run_rows;
+            if row >= end {
+                break;
+            }
+            let span = note.rows().min(end - row);
+            if span == 0 {
+                continue;
+            }
+            let band = frame.text_band(last_layout, row..row + span);
+            row += span;
+            if let Some(color) = note.fill() {
+                layout.fills.push((band, color));
+            }
+            if let Some(color) = note.border() {
+                layout.borders.push((band, color, SPACER_NOTE_BORDER_WIDTH));
+            }
+            if let Some(color) = note.edge().filter(|_| edges_shown) {
+                layout.edges.push(edge(band, color));
+            }
+            if let Some(mark) = note.gutter_mark().filter(|_| marks_shown) {
+                layout.gutter_marks.push(mark_layout(mark, band, false));
+            }
+            layout.spacer_notes.push(NoteLayout {
+                label: shape(note.text().clone(), text_size, &note_font, note.color(), window),
+                origin: point(band.left() + SPACER_NOTE_INSET, band.top()),
+            });
+        }
+    }
+
+    // Range decorations: full-line bands, their marks and edge strips.
+    for decoration in state
+        .extras
+        .range_decorations(std::slice::from_ref(&last_layout.visible_range_offset))
+    {
+        let full_line = decoration.style() == RangeDecorationStyle::FullLine;
+        let mark = decoration.gutter_mark().filter(|_| marks_shown);
+        let edge_color = decoration.edge().filter(|_| edges_shown);
+        if !full_line && mark.is_none() && edge_color.is_none() {
+            continue;
+        }
+        // The rows the range touches, wrapped rows apart, and the spacer
+        // rows between them.
+        let Some(band) = TextElement::<M>::layout_range_corners(decoration.range(), last_layout)
+            .and_then(|corners| Some((*corners.first()?, *corners.last()?)))
+            .map(|(first, last)| {
+                let mut band = frame.text_band(last_layout, 0..1);
+                band.origin.y = frame.origin_y + first.top_left.y;
+                band.size.height = last.bottom_left.y - first.top_left.y;
+                band
+            })
+        else {
+            continue;
+        };
+        if let Some(color) = edge_color {
+            layout.edges.push(edge(band, color));
+        }
+        if full_line {
+            let color = decoration
+                .color()
+                .unwrap_or(state.editor_style.foreground.opacity(DEFAULT_FILL_OPACITY));
+            layout.fills.push((band, color));
+            if let Some(border) = decoration.border() {
+                layout.borders.push((band, border, decoration.border_width()));
+            }
+        }
+        if let Some(mark) = mark {
+            layout.gutter_marks.push(mark_layout(mark, band, true));
+        }
+    }
+
+    // Line labels, over the visible part of their lines.
+    if let Some(labels) = state.line_labels.as_ref().filter(|_| state.is_code_editor()) {
+        let left = frame.input.left() + frame.inner_x;
+        layout.line_labels = labels
+            .labels()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, label)| {
+                let lines = label.lines();
+                // A line past the last starts at the end of the text.
+                let range = state.text.line_start_offset(lines.start)
+                    ..state.text.line_start_offset(lines.end);
+                let rows = decoration_rows(state, last_layout, &range)?;
+                let band = frame.text_band(last_layout, rows);
+                Some(LabelLayout {
+                    index,
+                    bounds: Bounds::new(
+                        point(left, band.top()),
+                        size(labels.width(), band.size.height),
+                    ),
+                })
+            })
+            .filter(|label| {
+                label.bounds.bottom() >= frame.viewport.top()
+                    && label.bounds.top() <= frame.viewport.bottom()
+            })
+            .collect();
+    }
+    if marks_shown {
+        layout.mark_column = Some(Bounds::new(
+            point(frame.mark_column_left(state), frame.input.top()),
+            size(GUTTER_MARK_WIDTH, frame.input.size.height),
+        ));
+    }
+    layout
+}
+
+/// The display rows of the lines on screen a range of whole lines touches,
+/// spacer rows between them included; `None` when it touches none. A range
+/// ending at a line's start does not touch that line; an empty range touches
+/// its line.
+fn decoration_rows<M: InputModeKind>(
+    state: &InputBaseState<M>,
+    last_layout: &LastLayout,
+    range: &Range<usize>,
+) -> Option<Range<usize>> {
+    let text = &state.text;
+    let start_line = text.offset_to_point(range.start.min(text.len())).row;
+    let mut end_line = text.offset_to_point(range.end.min(text.len())).row;
+    if end_line > start_line && text.line_start_offset(end_line) == range.end {
+        end_line -= 1;
+    }
+    let lines = &last_layout.visible_buffer_lines;
+    let first = lines[lines.partition_point(|&line| line < start_line)..]
+        .first()
+        .filter(|&&line| line <= end_line)?;
+    let last = lines[..lines.partition_point(|&line| line <= end_line)].last()?;
+    let display_map = &state.display_map;
+    let first = display_map.buffer_line_to_display_row_range(*first)?;
+    let last = display_map.buffer_line_to_display_row_range(*last)?;
+    Some(first.start..last.end)
+}
+
+/// Lay out the line labels' elements and the gutter's pointers. The gutter takes
+/// no text, so it shows an arrow; a mark that takes presses shows a pointing hand.
+pub(super) fn prepaint(
+    labels: Option<&crate::input::LineLabels>,
+    layout: &mut TriadLayout,
+    gutter: Option<Bounds<Pixels>>,
+    line_height: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if let Some(labels) = labels {
+        layout.label_elements = layout
+            .line_labels
+            .iter()
+            .map(|label_layout| {
+                let label = &labels.labels()[label_layout.index];
+                let tooltip = label.tooltip().cloned();
+                let element = gpui::div()
+                    .id(ElementId::named_usize("line-label", label_layout.index))
+                    .w(label_layout.bounds.size.width)
+                    .h(label_layout.bounds.size.height)
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .line_height(line_height)
+                    .text_color(labels.color())
+                    .child(label.label().clone());
+                let mut element = match tooltip {
+                    Some(tooltip) => {
+                        gpui::StatefulInteractiveElement::tooltip(element, move |window, cx| {
+                            tooltip(window, cx)
+                        })
+                        .into_any_element()
+                    }
+                    None => element.into_any_element(),
+                };
+                element.layout_as_root(label_layout.bounds.size.into(), window, cx);
+                element.prepaint_at(label_layout.bounds.origin, window, cx);
+                element
+            })
+            .collect();
+    }
+    layout.cursor_hitboxes = gutter_cursors(gutter, &layout.gutter_marks)
+        .into_iter()
+        .map(|(area, style)| (window.insert_hitbox(area, HitboxBehavior::Normal), style))
+        .collect();
+}
+
+/// The gutter's pointers in the order they go down: an arrow over the gutter,
+/// then a pointing hand over each mark that takes presses.
+pub(super) fn gutter_cursors(
+    gutter: Option<Bounds<Pixels>>,
+    marks: &[MarkLayout],
+) -> Vec<(Bounds<Pixels>, CursorStyle)> {
+    gutter
+        .filter(|gutter| gutter.size.width > px(0.))
+        .map(|gutter| (gutter, CursorStyle::Arrow))
+        .into_iter()
+        .chain(
+            marks
+                .iter()
+                .filter_map(|mark| mark.click_area)
+                .map(|area| (area, CursorStyle::PointingHand)),
+        )
+        .collect()
+}
+
+/// Lay out as prepaint does, with the content's origin at `bounds` and no ghost
+/// lines.
+#[cfg(test)]
+pub(super) fn layout_for_test<M: InputModeKind>(
+    state: &InputBaseState<M>,
+    last_layout: &LastLayout,
+    bounds: &Bounds<Pixels>,
+    input_bounds: &Bounds<Pixels>,
+    window: &Window,
+) -> TriadLayout {
+    let frame = Frame {
+        origin_y: bounds.origin.y,
+        input: *input_bounds,
+        viewport: *input_bounds,
+        inner_x: super::element::triad_inner_x(last_layout, state.mode.is_folding()),
+        ghost_rows: None,
+    };
+    layout(state, last_layout, &frame, &window.text_style(), window)
+}
+
+/// Paint the hatching, the notes, the bands and the borders: after the active
+/// line, which shows through the translucent fills, and before the text.
+pub(super) fn paint_under_text(
+    layout: &TriadLayout,
+    hatch_color: Hsla,
+    line_height: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    for bounds in &layout.spacers {
+        window.paint_quad(fill(
+            *bounds,
+            gpui::pattern_slash(hatch_color, SPACER_STRIPE_WIDTH, SPACER_STRIPE_INTERVAL),
+        ));
+    }
+    for (bounds, color) in &layout.fills {
+        window.paint_quad(fill(*bounds, *color));
+    }
+    for note in &layout.spacer_notes {
+        _ = note
+            .label
+            .paint(note.origin, line_height, TextAlign::Left, None, window, cx);
+    }
+    // Borders go last, so a frame shows on every row.
+    for &(bounds, color, width) in &layout.borders {
+        window.paint_quad(gpui::quad(
+            bounds,
+            px(0.),
+            gpui::transparent_black(),
+            width,
+            color,
+            gpui::BorderStyle::Solid,
+        ));
+    }
+}
+
+/// Paint the gutter's pointers, edge strips, marks and line labels, over the
+/// gutter background and before the fold icons, whose pointer wins.
+pub(super) fn paint_gutter(
+    layout: &mut TriadLayout,
+    line_height: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    for (hitbox, style) in &layout.cursor_hitboxes {
+        window.set_cursor_style(*style, hitbox);
+    }
+    for (strip, color) in &layout.edges {
+        window.paint_quad(fill(*strip, *color));
+    }
+    for mark in &layout.gutter_marks {
+        window.paint_quad(fill(mark.strip, mark.color));
+        _ = mark
+            .label
+            .paint(mark.label_origin, line_height, TextAlign::Left, None, window, cx);
+    }
+    for element in &mut layout.label_elements {
+        element.paint(window, cx);
+    }
+}

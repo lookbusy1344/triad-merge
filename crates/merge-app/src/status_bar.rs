@@ -57,8 +57,9 @@ mod tests {
 
     #[test]
     fn the_bar_takes_chrome_text_in_the_ui_font_over_a_border() {
-        let theme =
-            Theme { font_family: "UI".into(), mono_font_family: "Mono".into(), ..Theme::default() };
+        let mut theme = Theme::default();
+        theme.font_family = "UI".into();
+        theme.mono_font_family = "Mono".into();
         let mut bar = bar("status", "a status".into(), &theme);
         let style = bar.style();
         assert_eq!(style.text.font_family, Some("UI".into()));

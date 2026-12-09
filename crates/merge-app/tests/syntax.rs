@@ -139,12 +139,11 @@ fn diff_languages(
     [left, right]: [DiffFile; 2],
     settings: &DiffSettings,
 ) -> [String; 2] {
-    let view = cx.update(|cx| {
+    let opening = cx.update(|cx| {
         crate::common::init(cx);
-        let (_, view) =
-            merge_app::diff_window::open(left, right, settings, cx).expect("window opens");
-        view
+        merge_app::diff_window::open(left, right, settings.clone(), cx)
     });
+    let (_, view) = crate::common::opened(cx, opening);
     cx.read(|cx| {
         let window: &DiffWindow = view.read(cx);
         [Side::Left, Side::Right]
@@ -369,17 +368,16 @@ fn a_diff_side_past_the_line_limit_highlights_both_panes_a_chunk_at_a_time(
         read_only: false,
     };
     let settings = DiffSettings { syntax_max_lines: 1, ..DiffSettings::default() };
-    let view = cx.update(|cx| {
+    let opening = cx.update(|cx| {
         crate::common::init(cx);
         merge_app::diff_window::open(
             file(Origin::File(PathBuf::from("a.rs"))),
             two("b.rs"),
-            &settings,
+            settings,
             cx,
         )
-        .expect("window opens")
-        .1
     });
+    let (_, view) = crate::common::opened(cx, opening);
     let languages = cx.read(|cx| {
         [Side::Left, Side::Right]
             .map(|side| view.read(cx).editor(side).read(cx).language_name().to_string())
@@ -387,11 +385,9 @@ fn a_diff_side_past_the_line_limit_highlights_both_panes_a_chunk_at_a_time(
     assert_eq!(languages, ["rust", "rust"]);
     assert!(cx.read(|cx| view.read(cx).chunked()));
     let settings = DiffSettings { syntax_max_lines: 2, ..DiffSettings::default() };
-    let view = cx.update(|cx| {
-        merge_app::diff_window::open(two("a.rs"), two("b.rs"), &settings, cx)
-            .expect("window opens")
-            .1
-    });
+    let opening =
+        cx.update(|cx| merge_app::diff_window::open(two("a.rs"), two("b.rs"), settings, cx));
+    let (_, view) = crate::common::opened(cx, opening);
     let languages = cx.read(|cx| {
         [Side::Left, Side::Right]
             .map(|side| view.read(cx).editor(side).read(cx).language_name().to_string())
@@ -562,11 +558,11 @@ fn the_diff_windows_button_and_menu_item_turn_both_panes_off_and_on(cx: &mut Tes
         read_only: false,
     };
     let settings = DiffSettings { syntax: Syntax::Plain, ..DiffSettings::default() };
-    let (window, view) = cx.update(|cx| {
+    let opening = cx.update(|cx| {
         crate::common::init(cx);
-        merge_app::diff_window::open(rust("a.rs"), rust("b.rs"), &settings, cx)
-            .expect("window opens")
+        merge_app::diff_window::open(rust("a.rs"), rust("b.rs"), settings, cx)
     });
+    let (window, view) = crate::common::opened(cx, opening);
     act(cx, window, TestWindowExt::render_frame);
     let languages = |cx: &mut TestAppContext| {
         cx.read(|cx| {

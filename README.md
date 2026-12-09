@@ -80,12 +80,12 @@ Release build on a Mac M4 Pro, 120 Hz display, plain text. [Spec](docs/SPEC.md) 
 
 | Operation | 100k lines | Target | 1M lines | Target |
 |---|--:|--:|--:|--:|
-| Load and merge | 48–52 ms | 100 ms | 537–547 ms | 1 s |
-| Command to first frame | 196–257 ms | 300 ms | 743–763 ms | 1.5 s |
-| Scrolling, frame interval p95 | 8.4 ms | one refresh | 8.4 ms | one refresh |
-| Pick a side, max | 1.0 ms | 16 ms | 6.7 ms | 16 ms |
-| Keystroke, max | 1.1 ms | 8 ms | 5.5 ms | 8 ms |
-| Peak resident memory | 211 MB | 300 MB | 873 MB | 2 GB |
+| Load and merge | 49–54 ms | 100 ms | 529–541 ms | 1 s |
+| Command to first frame | 175–211 ms | 300 ms | 717–844 ms | 1.5 s |
+| Scrolling, frame interval p95 | 8.4 ms | one refresh | 8.3 ms | one refresh |
+| Pick a side, max | 1.1 ms | 16 ms | 6.7 ms | 16 ms |
+| Keystroke, max | 0.7 ms | 8 ms | 5.3 ms | 8 ms |
+| Peak resident memory | 209 MB | 300 MB | 954 MB | 2 GB |
 
 An idle window draws nothing.
 
@@ -203,6 +203,7 @@ The GPUI shell, `merge-app`, holds 17,000 lines of product code; `merge-core` ho
 | [`docs/residue.md`](docs/residue.md) | Files triad and its scripts leave behind |
 | [`docs/gpui-kit-issues.md`](docs/gpui-kit-issues.md), [`docs/gix-issues.md`](docs/gix-issues.md) | UI toolkit and gix problems, and triad's answers |
 | [`docs/jj-upgrade.md`](docs/jj-upgrade.md) | The steps of a jj upgrade |
+| [`docs/gpui-kit-upgrade.md`](docs/gpui-kit-upgrade.md) | The steps of a gpui-kit upgrade |
 | [`docs/release.md`](docs/release.md) | The steps of a release |
 | [`docs/release-checklist.md`](docs/release-checklist.md) | Manual checks before a release |
 

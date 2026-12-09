@@ -66,6 +66,13 @@ fn marked_part(text: &str, ends_line: bool) -> &str {
     }
 }
 
+/// Whether `text` has a badge character. `ends_line` says whether a newline follows it.
+pub(crate) fn has_badge(text: &str, marker: CharMarker, ends_line: bool) -> bool {
+    marked_part(text, ends_line)
+        .chars()
+        .any(|c| marker(c) == Some(CharMark::Badge))
+}
+
 /// `text` as it is shaped: each badge character as spaces of its byte length. `ends_line`
 /// says whether `text` ends its line.
 pub(crate) fn masked(text: &str, marker: Option<CharMarker>, ends_line: bool) -> Cow<'_, str> {
@@ -233,7 +240,8 @@ pub(crate) enum LineEnd {
 
 /// The whitespace symbols of `text`, laid out from its [`masked`] text with `x_for_index`
 /// giving the x of each byte, asked in rising order so it can scan the glyphs once: each
-/// symbol and the x of its left edge. A space's symbol, `space_width` wide, sits in the
+/// symbol, the x of its left edge and, for a tab, the width of the tab's cell, which clips
+/// its symbol. A space's symbol, `space_width` wide, sits in the
 /// middle of the space; a tab's and a carriage return's at their start. The no-newline
 /// symbol follows the text, and the carriage return's symbol, `return_width` wide, when one
 /// ends it. A carriage return inside the line is a badge, not whitespace.
@@ -243,7 +251,7 @@ pub(crate) fn whitespace_symbols(
     end: LineEnd,
     space_width: Pixels,
     return_width: Pixels,
-) -> Vec<(Symbol, Pixels)> {
+) -> Vec<(Symbol, Pixels, Option<Pixels>)> {
     let body = marked_part(text, end == LineEnd::Newline);
     let mut symbols: Vec<_> = body
         .char_indices()
@@ -252,9 +260,12 @@ pub(crate) fn whitespace_symbols(
             match c {
                 ' ' => {
                     let end = x_for_index(ix + c.len_utf8());
-                    Some((Symbol::Space, (start + end - space_width) / 2.))
+                    Some((Symbol::Space, (start + end - space_width) / 2., None))
                 }
-                '\t' => Some((Symbol::Tab, start)),
+                '\t' => {
+                    let end = x_for_index(ix + c.len_utf8());
+                    Some((Symbol::Tab, start, Some(end - start)))
+                }
                 _ => None,
             }
         })
@@ -262,11 +273,11 @@ pub(crate) fn whitespace_symbols(
     let carriage_return = (body.len() < text.len()).then(|| x_for_index(body.len()));
     let mut after = x_for_index(text.len());
     if let Some(x) = carriage_return {
-        symbols.push((Symbol::CarriageReturn, x));
+        symbols.push((Symbol::CarriageReturn, x, None));
         after = after.max(x + return_width);
     }
     if end == LineEnd::NoNewline {
-        symbols.push((Symbol::NoNewline, after));
+        symbols.push((Symbol::NoNewline, after, None));
     }
     symbols
 }
@@ -381,7 +392,10 @@ mod tests {
             width: px(glyphs.len() as f32 * ADVANCE),
             ascent: px(8.),
             descent: px(2.),
-            runs: vec![ShapedRun { font_id: FontId(0), glyphs }],
+            runs: vec![ShapedRun {
+                font_id: FontId(0),
+                glyphs: gpui::ShapedGlyphs::from_vec(glyphs),
+            }],
             len: text.len(),
         }
     }
@@ -444,8 +458,14 @@ mod tests {
     /// `layout(text)` with its glyphs split into two runs, the second from glyph `split`.
     fn layout_in_two_runs(text: &str, split: usize) -> LineLayout {
         let mut layout = layout(text);
-        let second = layout.runs[0].glyphs.split_off(split);
-        layout.runs.push(ShapedRun { font_id: FontId(1), glyphs: second });
+        // Published GPUI has no `ShapedGlyphs::split_off`.
+        let mut first = std::mem::take(&mut layout.runs[0].glyphs).into_vec();
+        let second = first.split_off(split);
+        layout.runs[0].glyphs = gpui::ShapedGlyphs::from_vec(first);
+        layout.runs.push(ShapedRun {
+            font_id: FontId(1),
+            glyphs: gpui::ShapedGlyphs::from_vec(second),
+        });
         layout
     }
 
@@ -485,7 +505,7 @@ mod tests {
         let shaped = layout(&masked(text, Some(marker), end != LineEnd::Wrapped));
         whitespace_symbols(x_for_rising_index(&shaped), text, end, px(SYMBOL), px(SYMBOL))
             .into_iter()
-            .map(|(symbol, x)| (symbol, f32::from(x)))
+            .map(|(symbol, x, _)| (symbol, f32::from(x)))
             .collect()
     }
 
@@ -495,6 +515,19 @@ mod tests {
             symbols("a b\tc", LineEnd::Newline),
             [(Symbol::Space, 13.), (Symbol::Tab, 30.)]
         );
+        // The tab's cell, one 10 px glyph here, clips its symbol.
+        let shaped = layout("a b\tc");
+        let cells: Vec<_> = whitespace_symbols(
+            x_for_rising_index(&shaped),
+            "a b\tc",
+            LineEnd::Newline,
+            px(SYMBOL),
+            px(SYMBOL),
+        )
+        .into_iter()
+        .map(|(_, _, cell)| cell)
+        .collect();
+        assert_eq!(cells, [None, Some(px(10.))]);
     }
 
     #[test]
@@ -522,7 +555,7 @@ mod tests {
         // The CRLF symbol width does not move a standalone CR's final mark.
         let shaped = layout("ab\r");
         let wide = whitespace_symbols(x_for_rising_index(&shaped), "ab\r", LineEnd::NoNewline, px(SYMBOL), px(15.));
-        assert_eq!(wide.last(), Some(&(Symbol::NoNewline, px(30.))));
+        assert_eq!(wide.last(), Some(&(Symbol::NoNewline, px(30.), None)));
     }
 
     #[test]

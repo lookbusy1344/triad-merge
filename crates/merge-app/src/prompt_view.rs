@@ -149,7 +149,8 @@ mod tests {
 
     #[test]
     fn the_card_takes_dialog_spacing_and_text_on_a_modal_surface() {
-        let theme = Theme { font_family: "UI".into(), ..Theme::default() };
+        let mut theme = Theme::default();
+        theme.font_family = "UI".into();
         let mut card = card(&theme);
         let style = card.style();
         let twelve = Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(px(12.))));

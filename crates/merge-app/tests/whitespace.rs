@@ -62,11 +62,9 @@ fn the_toggle_shows_and_hides_the_results_whitespace(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_setting_opens_every_pane_with_whitespace_shown(cx: &mut TestAppContext) {
     let settings = WindowSettings { whitespace: Visibility::Shown, ..WindowSettings::default() };
-    let (window, view) = cx.update(|cx| {
-        crate::common::init(cx);
-        merge_app::open(doc("a\tb", "a\tb", "a\tb"), &settings, cx).expect("window opens")
+    let (_, view) = crate::common::open_rendered(cx, |cx| {
+        merge_app::open(doc("a\tb", "a\tb", "a\tb"), settings, cx)
     });
-    act(cx, window, TestWindowExt::render_frame);
     assert!(result_shows_whitespace(cx, &view));
     // The tab runs from column 1 to the stop at 4; the last line has no newline.
     assert_eq!(left_cell(cx, &view).0.as_ref(), "a→  b∅");

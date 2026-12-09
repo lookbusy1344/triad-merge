@@ -124,13 +124,13 @@ mod tests {
     fn both_buttons_draw_a_one_pixel_edge(cx: &mut TestAppContext) {
         in_mode(cx, ThemeMode::Light, |cx| {
             let one = Some(AbsoluteLength::from(px(1.)));
-            for (name, mut button) in
-                [("outlined", outlined("o", "O", cx)), ("default", default_action("d", "D", cx))]
-            {
+            let check_edge = |name, mut button: Button| {
                 let widths = button.style().border_widths.clone();
                 let sides = [widths.top, widths.right, widths.bottom, widths.left];
                 assert_eq!(sides, [one; 4], "{name}");
-            }
+            };
+            check_edge("outlined", outlined("o", "O", cx));
+            check_edge("default", default_action("d", "D", cx));
         });
     }
 

@@ -285,7 +285,7 @@ fn result_end(cx: &mut TestAppContext, view: &Entity<MergeWindow>, line: Pixels)
         let result = view.result_editor().read(cx);
         // Placeholder rows add to the result's height.
         let placeholders: usize =
-            result.display_map().spacers().iter().map(|&(_, rows)| rows).sum();
+            crate::common::spacer_rows(result.display_map()).iter().map(|&(_, rows)| rows).sum();
         (view.document().line_count() + placeholders, result.input_bounds().size.height)
     });
     let rows = f32::from(u16::try_from(lines + 1).expect("a small document"));
@@ -367,6 +367,11 @@ const FRACTIONAL_STEP: Pixels = px(1.37);
 /// Packets in one gesture, well inside the result: 274 px of its 2834.5.
 const GESTURE_PACKETS: usize = 200;
 
+#[expect(clippy::cast_possible_truncation, reason = "a scroll top far inside f32's range")]
+fn narrow(top: f64) -> f32 {
+    top as f32
+}
+
 /// Send one trackpad packet scrolling down by `by` to the middle of the result.
 fn trackpad(cx: &mut TestAppContext, window: AnyWindowHandle, by: Pixels, phase: TouchPhase) {
     act(cx, window, |window, cx| {
@@ -389,11 +394,12 @@ fn trackpad(cx: &mut TestAppContext, window: AnyWindowHandle, by: Pixels, phase:
 fn one_trackpad_gesture_scrolls_the_result_by_every_packet(cx: &mut TestAppContext) {
     let (window, view) = conflict(cx);
     trackpad(cx, window, px(0.), TouchPhase::Started);
-    let mut expected = px(0.);
+    // The editor keeps its scroll top in f64: after n packets it stands n steps down.
+    let mut expected = 0_f64;
     for packet in 0..GESTURE_PACKETS {
         trackpad(cx, window, FRACTIONAL_STEP, TouchPhase::Moved);
-        expected += FRACTIONAL_STEP;
-        assert_eq!(tops(cx, &view).1, expected, "result top after packet {packet}");
+        expected += f64::from(f32::from(FRACTIONAL_STEP));
+        assert_eq!(tops(cx, &view).1, px(narrow(expected)), "result top after packet {packet}");
     }
     trackpad(cx, window, px(0.), TouchPhase::Ended);
 }

@@ -326,14 +326,14 @@ The top panes are rows, not editors: `pane_scroll`, `row_wrap` and `sideways` sc
 - `diff_window`: the two-way diff, two editable panes over a `DiffDocument`, with region recomputation debounced off the UI thread; `unified_pane` for the unified layout.
 - `dir_window`, `stack_window`, `history_window`, `absorb_window`: tool windows. The directory window lists two directories, the working copy's changes, or a jj change's edits since an earlier version (`diff --since`).
 - `evolog_window`: a jj change's versions; each opens `dir_window` on the change's edits since that version.
-- `tool_window` opens and frames all five tools, defers a close while work runs, and delivers job and child-window results to the tool. `pick_list` draws the lists and handles selection, keyboard navigation and scrolling for the single-list tools.
+- `tool_window` opens and frames all five tools, delivers job and child-window task results to the tool, and defers a close until they settle. `pick_list` draws the lists and handles selection, keyboard navigation and scrolling for the single-list tools.
 - `open_dialog`, `about`, `prompt_view` (Linux alerts), `menu_bar` (Linux and Windows in-window menus).
 - `decorations`: what a window draws of its frame under client-side decorations on Linux. `Fit` grows every window by what gpui-component's frame and a title bar take, so the content keeps the size the window opened at; `plain_root` gives a window without a toolbar its title bar there. `tool_window`, `open_dialog` and `about` build on `plain_root`; the merge and diff windows hold a `Fit`.
 
 ### 10.4 Shared parts
 
 - Chrome: `toolbar`, `menu_button`, `button`, `tooltip`, `status_bar`, `alert`, `settings_banner`, `elevation`, `corners`, after Zed's components and `docs/STYLE.md`.
-- Panes: `ruler`, `scrollbars`, `wrap`, `origin_column`, `move_pill`, `blink`, `go_to_line`, `tones` (region colours from the settings). `editor_sync` configures the common editor controls and reloads text with edit recording muted.
+- Panes: `ruler`, `scrollbars`, `wrap`, `origin_column`, `move_pill`, `blink`, `go_to_line`, `tones` (region colours from the settings). `editor_sync` configures the common editor controls and reloads text with edit recording muted. `spacer_rows` turns alignment gaps and fold placeholders into editor spacer rows and refreshes the display map before the viewport is restored.
 - Syntax: `syntax` and `editor_syntax` colour the top panes and editors, parsing off the UI thread; `syntax_colours` adjusts the light theme for contrast.
 - Files: `file_watch` owns the OS watcher on a background worker and follows file symlinks, watching each link and target directory and updating subscriptions after a link changes. `output_watch` stamps merge output to notice changes another program makes; `merge_session::diff_session` tells the diff window's own writes apart.
 - Text: `strings` holds every string a window shows, each a Fluent message from `locales/` formatted by `i18n`; `error_text` names each error in the run's language; `load_error::LoadError` carries a window's failed background load to the UI thread.

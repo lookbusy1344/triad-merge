@@ -18,10 +18,10 @@ use merge_session::repository::Discovery;
 use merge_session::resolve::ResolveError;
 
 use crate::decorations::Fit;
-use crate::dir_window::{self, DirStart, Source};
+use crate::dir_window::{self, DirStart, DirWindow, Source};
 use crate::pick_list::{self, State};
 use crate::tool_window::{self, Note};
-use crate::window::{OpenError, WindowSettings};
+use crate::window::{OpenError, Opening, WindowSettings};
 use crate::{ExitCode, ignore_closed_view, strings};
 use gpui_kit::SharedString;
 
@@ -76,21 +76,19 @@ pub struct EvologWindow {
 
 /// Open the evolog window on `start` and list the versions. `exit` ends the run.
 ///
-/// # Errors
-///
-/// When the platform refuses the window.
+/// The task fails when the platform refuses the window.
 pub fn start(
     start: EvologStart,
     exit: impl Fn(ExitCode, &mut App) + 'static,
     cx: &mut App,
-) -> Result<(AnyWindowHandle, Entity<EvologWindow>), OpenError> {
+) -> Opening<EvologWindow> {
     crate::apply_theme(start.settings.theme, cx);
-    let (window, view) = tool_window::open(
+    let opening = tool_window::open(
         gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
         None,
         EvologWindow::close_requested,
         cx,
-        |focus, _| EvologWindow {
+        move |focus, _| EvologWindow {
             start,
             close: tool_window::Close::new(exit),
             fit: Fit::default(),
@@ -101,12 +99,13 @@ pub fn start(
             note: None,
             selection: pick_list::Selection::new(focus),
         },
-    )?;
-    view.update(cx, |this, cx| match this.start.listed.take() {
-        Some(listed) => this.listed(Ok(listed), cx),
-        None => this.refresh(cx),
-    });
-    Ok((window, view))
+    );
+    crate::window::then_update(opening, cx, move |view, cx| {
+        view.update(cx, |this, cx| match this.start.listed.take() {
+            Some(listed) => this.listed(Ok(listed), cx),
+            None => this.refresh(cx),
+        });
+    })
 }
 
 impl EvologWindow {
@@ -222,7 +221,25 @@ impl EvologWindow {
         let closed = move |_: ExitCode, cx: &mut App| {
             ignore_closed_view(this.update(cx, EvologWindow::dir_closed));
         };
-        match dir_window::start(start, closed, cx) {
+        self.loading = true;
+        let opening = dir_window::start(start, closed, cx);
+        tool_window::receive(opening, Self::opened, cx);
+        cx.notify();
+    }
+
+    /// The directory window opened, or did not. While this window closes, the directory
+    /// window closes with it.
+    fn opened(
+        &mut self,
+        opened: Result<(AnyWindowHandle, Entity<DirWindow>), OpenError>,
+        cx: &mut Context<Self>,
+    ) {
+        self.loading = false;
+        let Some(opened) = self.close.settle_child(opened, self.busy(), ExitCode::Resolved, cx)
+        else {
+            return;
+        };
+        match opened {
             Ok((window, _)) => {
                 self.open = Some(window);
                 self.note = None;

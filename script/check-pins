@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# check-pins — compare the exact pins that cargo update leaves alone with the newest stable
+# release on crates.io. Step 2 of docs/release.md. Dev-time only; needs curl and jq.
+#
+# jj-lib moves through docs/jj-upgrade.md, gpui-kit through docs/gpui-kit-upgrade.md; each
+# carries a vendored crate. The script reports and changes nothing. It exits 0 when every pin
+# is current, 1 when one lags, 2 when it cannot read a pin or the index.
+# Usage: script/check-pins
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+readonly index_url=https://index.crates.io
+# crate and the document that moves it.
+readonly pins=(
+    "jj-lib docs/jj-upgrade.md"
+    "gpui-kit docs/gpui-kit-upgrade.md"
+)
+
+# The sparse index path of a crate name of four characters or more: ab/cd/abcd.
+index_path() { printf '%s/%s/%s' "${1:0:2}" "${1:2:2}" "$1"; }
+
+pinned() {
+    sed -nE "s/^$1 = (\{ version = )?\"=([0-9]+\.[0-9]+\.[0-9]+)\".*/\2/p" Cargo.toml
+}
+
+# Newest release neither yanked nor a pre-release.
+latest() {
+    curl -sSfL "${index_url}/$(index_path "$1")" |
+        jq -r 'select(.yanked | not) | .vers | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' |
+        sort -V | tail -1
+}
+
+status=0
+for entry in "${pins[@]}"; do
+    read -r crate doc <<<"${entry}"
+    ours=$(pinned "${crate}")
+    if [[ -z ${ours} ]]; then
+        echo "error: no exact pin on ${crate} in Cargo.toml" >&2
+        exit 2
+    fi
+    if ! newest=$(latest "${crate}") || [[ -z ${newest} ]]; then
+        echo "error: cannot read ${crate} from the crates.io index" >&2
+        exit 2
+    fi
+    if [[ ${ours} == "${newest}" ]]; then
+        echo "${crate} ${ours}: current"
+    else
+        echo "${crate} ${ours}: ${newest} is out; upgrade through ${doc}"
+        status=1
+    fi
+done
+exit "${status}"

@@ -18,7 +18,8 @@
 # script/pre-commit, script/checks, script/check-workspace, script/platform.sh or that test
 # changed, script/test-agent-pre-push-hook only when script/agent-pre-push-hook,
 # script/platform.sh or that test changed, script/test-tip only when script/build-id,
-# script/pre-push or that test changed, and script/test-jj-repos only when script/gen-jj-repo,
+# script/pre-push or that test changed, script/test-vendor-crate only when script/vendor-crate
+# or that test changed, and script/test-jj-repos only when script/gen-jj-repo,
 # script/platform.sh, that test or the directory demo it builds from changed. A change to a vendored crate
 # also runs the tests of the workspace crates that depend on the crate it reaches the
 # workspace through, and of their dependents: gpui-kit for gpui-base, jj-lib for
@@ -72,6 +73,7 @@ pre_push=true
 pre_commit=true
 agent_hook=true
 tip=true
+vendor_crate=true
 jj_repos=true
 crate_dirs=()
 # The crates through which a changed vendored crate reaches the workspace.
@@ -84,6 +86,7 @@ if [[ "${quick}" == true && ${#changed[@]} -gt 0 ]]; then
     pre_commit=false
     agent_hook=false
     tip=false
+    vendor_crate=false
     jj_repos=false
     for path in "${changed[@]}"; do
         case "${path}" in
@@ -123,6 +126,10 @@ if [[ "${quick}" == true && ${#changed[@]} -gt 0 ]]; then
                 ;;
             script/build-id | script/test-tip)
                 tip=true
+                all_tests=true
+                ;;
+            script/vendor-crate | script/test-vendor-crate)
+                vendor_crate=true
                 all_tests=true
                 ;;
             script/gen-jj-repo | script/test-jj-repos | fixtures/demo/dirs/*)
@@ -200,12 +207,18 @@ fi
 [[ "${pre_commit}" == true ]] && run script/test-pre-commit
 [[ "${agent_hook}" == true ]] && run script/test-agent-pre-push-hook
 [[ "${tip}" == true ]] && run script/test-tip
+[[ "${vendor_crate}" == true ]] && run script/test-vendor-crate
 # Runs the binary that the build, or nextest's build of the integration tests, leaves.
 [[ "${jj_repos}" == true ]] && run script/test-jj-repos
 # gpui-base sits outside the workspace; its own unit tests cover the patch.
+readonly gpui_base_slow_tests='test(/(fast|table)_resize_matches_cold_wrapping_at_fractional_thresholds$/)'
 # Built outside the timeout, as the workspace's tests are.
 if [[ "${gpui_base_tests}" == true ]]; then
     gpui_base_tests_args=(--manifest-path vendor/gpui-base/Cargo.toml --features test-support --lib)
+    # The full suite runs upstream's exhaustive wrap sweeps (DESIGN.md §A13.5).
+    if [[ "${quick}" == true ]]; then
+        gpui_base_tests_args+=(-E "not ${gpui_base_slow_tests}")
+    fi
     run env CARGO_TARGET_DIR=target/vendor cargo nextest run "${gpui_base_tests_args[@]}" --no-run
     run ${test_prefix[@]+"${test_prefix[@]}"} env CARGO_TARGET_DIR=target/vendor \
         cargo nextest run "${gpui_base_tests_args[@]}"

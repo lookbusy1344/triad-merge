@@ -258,7 +258,7 @@ fn the_polish_search_panel_replaces_in_polish(cx: &mut TestAppContext) {
 
 /// The open dialog in the run's language, rendered.
 fn open_dialog(cx: &mut TestAppContext) -> AnyWindowHandle {
-    let (window, _) = cx.update(|cx| {
+    let opening = cx.update(|cx| {
         crate::common::init(cx);
         merge_app::open_dialog::open(
             WindowSettings::default(),
@@ -266,8 +266,8 @@ fn open_dialog(cx: &mut TestAppContext) -> AnyWindowHandle {
             false,
             cx,
         )
-        .expect("the dialog opens")
     });
+    let (window, _) = crate::common::opened(cx, opening);
     act(cx, window, TestWindowExt::render_frame);
     window
 }

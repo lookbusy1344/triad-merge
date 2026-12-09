@@ -64,16 +64,16 @@ fn open_diff(cx: &mut TestAppContext) -> AnyWindowHandle {
         text: Text::decode(body.as_bytes().to_vec()).expect("decodes"),
         read_only: false,
     };
-    let (window, _) = cx.update(|cx| {
+    let opening = cx.update(|cx| {
         crate::common::init(cx);
         merge_app::diff_window::open(
             file("left", "a\nb\n"),
             file("right", "a\nB\n"),
-            &DiffSettings::default(),
+            DiffSettings::default(),
             cx,
         )
-        .expect("window opens")
     });
+    let (window, _) = crate::common::opened(cx, opening);
     act(cx, window, TestWindowExt::render_frame);
     window
 }

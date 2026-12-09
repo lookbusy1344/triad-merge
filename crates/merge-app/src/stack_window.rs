@@ -23,7 +23,7 @@ use crate::decorations::Fit;
 use crate::load_error::LoadError;
 use crate::pick_list::{self, State};
 use crate::tool_window::{self, Note};
-use crate::window::{MergeWindow, OpenError, WindowSettings};
+use crate::window::{MergeWindow, OpenError, Opening, WindowSettings};
 use crate::{ExitCode, ignore_closed_view, strings};
 
 /// The element ids tests look up.
@@ -104,21 +104,19 @@ pub struct StackWindow {
 /// Open the stack window on `start`, take over the app's [`crate::Finish`] so each merge window it
 /// opens comes back to it, and list the commits. `exit` ends the run.
 ///
-/// # Errors
-///
-/// When the platform refuses the window.
+/// The task fails when the platform refuses the window.
 pub fn start(
     start: StackStart,
     exit: impl Fn(ExitCode, &mut App) + 'static,
     cx: &mut App,
-) -> Result<(AnyWindowHandle, Entity<StackWindow>), OpenError> {
+) -> Opening<StackWindow> {
     let title = strings::stack_title();
-    let (window, view) = tool_window::open(
+    let opening = tool_window::open(
         gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
         Some(title),
         StackWindow::close_requested,
         cx,
-        |focus, _| StackWindow {
+        move |focus, _| StackWindow {
             start,
             close: tool_window::Close::new(exit),
             fit: Fit::default(),
@@ -131,13 +129,14 @@ pub fn start(
             note: None,
             selection: pick_list::Selection::new(focus),
         },
-    )?;
-    tool_window::on_finish(&view, StackWindow::merged, cx);
-    view.update(cx, |this, cx| match this.start.listed.take() {
-        Some(listed) => this.listed(Ok(listed), cx),
-        None => this.refresh(cx),
-    });
-    Ok((window, view))
+    );
+    crate::window::then_update(opening, cx, move |view, cx| {
+        tool_window::on_finish(view, StackWindow::merged, cx);
+        view.update(cx, |this, cx| match this.start.listed.take() {
+            Some(listed) => this.listed(Ok(listed), cx),
+            None => this.refresh(cx),
+        });
+    })
 }
 
 impl StackWindow {
@@ -266,7 +265,30 @@ impl StackWindow {
         let (doc, settings) =
             crate::resolve_queue::window_settings(opened, &root, repo, self.start.settings.clone());
         let settings = WindowSettings { notice: notice.map(SharedString::from), ..settings };
-        match crate::window::open(doc, &settings, cx) {
+        self.loading = true;
+        let opening = crate::window::open(doc, settings, cx);
+        tool_window::receive(
+            opening,
+            move |this, opened, cx| this.opened(opened, change, path, cx),
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// The merge window opened, or did not. While the stack window closes, the merge window
+    /// closes with it.
+    fn opened(
+        &mut self,
+        opened: Result<(AnyWindowHandle, Entity<MergeWindow>), OpenError>,
+        change: String,
+        path: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.loading = false;
+        let Some(opened) = self.close.settle_child(opened, self.busy(), self.code(), cx) else {
+            return;
+        };
+        match opened {
             Ok((window, view)) => {
                 self.open = Some(OpenMerge { window, view: view.downgrade(), change, path });
                 self.note = None;
@@ -432,7 +454,7 @@ impl Render for StackWindow {
         tool_window::frame(&self.fit, strings::stack_title(), window, cx, move |_, cx| {
             this.update(cx, StackWindow::close_requested).unwrap_or(true)
         })
-        .child(tool_window::header(SUMMARY_ID, summary, [refresh, preview], cx))
+        .child(tool_window::header(SUMMARY_ID, summary, vec![refresh, preview], cx))
         .children(tool_window::status(NOTE_ID, self.note.as_ref(), cx))
         .child(
             tool_window::body().child(

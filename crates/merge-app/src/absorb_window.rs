@@ -10,9 +10,9 @@ use std::path::PathBuf;
 
 use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
-    Styled as _, TestSupportExt as _, Window, div, px,
+    App, AppContext as _, ClickEvent, Context, ElementId, FocusHandle, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Render, ScrollHandle, Styled as _,
+    TestSupportExt as _, Window, div, px,
 };
 use merge_session::jj_native::{AbsorbHunk, Absorbed, Destination, HunkChoice};
 use merge_session::repository::Discovery;
@@ -23,7 +23,7 @@ use crate::decorations::Fit;
 use crate::pick_list::{self, Activate, Leave, SelectNext, SelectPrevious, State};
 use crate::tones::Palette;
 use crate::tool_window::{self, Note};
-use crate::window::{OpenError, WindowSettings};
+use crate::window::{Opening, WindowSettings};
 use crate::{ExitCode, Typography, strings};
 
 /// The element ids tests look up.
@@ -105,21 +105,19 @@ pub struct AbsorbWindow {
 
 /// Open the absorb window on `start` and list the hunks. `exit` ends the run.
 ///
-/// # Errors
-///
-/// When the platform refuses the window.
+/// The task fails when the platform refuses the window.
 pub fn start(
     start: AbsorbStart,
     exit: impl Fn(ExitCode, &mut App) + 'static,
     cx: &mut App,
-) -> Result<(AnyWindowHandle, Entity<AbsorbWindow>), OpenError> {
+) -> Opening<AbsorbWindow> {
     let title = strings::absorb_title();
-    let (window, view) = tool_window::open(
+    let opening = tool_window::open(
         gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
         Some(title),
         AbsorbWindow::close_requested,
         cx,
-        |hunks_focus, cx| {
+        move |hunks_focus, cx| {
             let typography = start.settings.typography.clone();
             let palette = Palette::new(&start.settings.colours);
             AbsorbWindow {
@@ -140,12 +138,13 @@ pub fn start(
                 highlighted: None,
             }
         },
-    )?;
-    view.update(cx, |this, cx| match this.start.listed.take() {
-        Some(listed) => this.ran(Ok(listed), LISTED, cx),
-        None => this.refresh(cx),
-    });
-    Ok((window, view))
+    );
+    crate::window::then_update(opening, cx, move |view, cx| {
+        view.update(cx, |this, cx| match this.start.listed.take() {
+            Some(listed) => this.ran(Ok(listed), LISTED, cx),
+            None => this.refresh(cx),
+        });
+    })
 }
 
 impl AbsorbWindow {
@@ -460,7 +459,7 @@ impl Render for AbsorbWindow {
         tool_window::frame(&self.fit, strings::absorb_title(), window, cx, move |_, cx| {
             this.update(cx, AbsorbWindow::close_requested).unwrap_or(true)
         })
-        .child(tool_window::header(SUMMARY_ID, summary, [refresh, apply], cx))
+        .child(tool_window::header(SUMMARY_ID, summary, vec![refresh, apply], cx))
         .children(tool_window::status(NOTE_ID, self.note.as_ref(), cx))
         .child(
             tool_window::body()

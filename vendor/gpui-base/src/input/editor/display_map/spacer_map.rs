@@ -1,141 +1,173 @@
-// Added for Triad: spacer rows between buffer lines. See PATCHES.md.
-//! SpacerMap: spacer projection layer (fold display rows → display rows).
-//!
-//! A spacer is a visual row that belongs to no buffer line, as two-way diff
-//! alignment needs. Spacers are asked for above buffer lines; a line at or past
-//! the end puts them after the last row. The map keeps sorted runs, each with a
-//! running count of the spacer rows before it, so both directions are a binary
-//! search, as in `FoldMap`.
+// Modified for Triad: the projection asks for each spacer's rows by the spacer; the runs
+// that meet a range of display rows. See PATCHES.md.
+/// SpacerMap: Spacer projection layer (Fold rows → Display rows).
+///
+/// This module adds blank rows above or below buffer lines, the inverse of
+/// what [`FoldMap`](super::fold_map::FoldMap) does:
+/// - Placing each spacer between the fold rows of its line and its neighbor
+/// - Maintaining bidirectional mapping: fold row ↔ display row
+/// - Telling a spacer row from a row that holds text
+use std::ops::Range;
 
-/// Spacer rows that sit above one inner row.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Run {
-    /// The inner (fold display) row the spacers sit above; the inner row count
-    /// for spacers after the last row.
-    inner: usize,
-    rows: usize,
-    /// Spacer rows in the runs before this one.
-    before: usize,
+use gpui::Hsla;
+
+use crate::input::Spacer;
+
+/// Blank rows standing together between two fold rows.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct SpacerRows {
+    /// The fold row the rows stand above, or the fold row count when they
+    /// stand below the last one.
+    pub(super) before: usize,
+    /// The buffer line the rows belong to.
+    pub(super) line: usize,
+    /// Whether the rows stand above `line` rather than below it.
+    pub(super) above: bool,
+    pub(super) rows: usize,
+    pub(super) background: Option<Hsla>,
+    /// How many spacer rows the runs before this one hold.
+    rows_before: usize,
 }
 
-impl Run {
-    /// The first display row of this run's spacers.
-    fn start(&self) -> usize {
-        self.inner + self.before
+impl SpacerRows {
+    /// The first display row of the run.
+    fn display_start(&self) -> usize {
+        self.before + self.rows_before
+    }
+
+    /// The display row after the run.
+    fn display_end(&self) -> usize {
+        self.display_start() + self.rows
     }
 }
 
-/// What a display row is.
+/// What a display row shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Row {
-    /// An inner row.
-    Real(usize),
-    /// A spacer above inner row `below`, which equals the inner row count after
-    /// the last row.
-    Spacer { below: usize },
+pub(super) enum DisplayRow {
+    /// A row of text: this fold row.
+    Text(usize),
+    /// A row of the spacer run at this index.
+    Spacer(usize),
 }
 
-#[derive(Debug, Default)]
+/// SpacerMap projects fold rows to display rows by inserting spacer rows.
+#[derive(Default)]
 pub(super) struct SpacerMap {
-    /// Requested spacers: (buffer line, rows), sorted by line, no zero rows.
-    requested: Vec<(usize, usize)>,
-    runs: Vec<Run>,
+    /// The spacer runs, in display order: sorted by `before`, and at one place
+    /// the rows below a line before the rows above the next one.
+    runs: Vec<SpacerRows>,
+    /// How many rows the runs hold in total.
     total: usize,
-    inner_count: usize,
 }
 
 impl SpacerMap {
-    /// Ask for `rows` spacer rows above each buffer line. Lines may repeat and
-    /// come in any order; their rows add up.
-    pub(super) fn set(&mut self, mut spacers: Vec<(usize, usize)>) {
-        spacers.retain(|&(_, rows)| rows > 0);
-        spacers.sort_unstable_by_key(|&(line, _)| line);
-        spacers.dedup_by(|later, kept| {
-            let same = later.0 == kept.0;
-            if same {
-                kept.1 += later.1;
-            }
-            same
-        });
-        self.requested = spacers;
-    }
-
-    pub(super) fn requested(&self) -> &[(usize, usize)] {
-        &self.requested
-    }
-
-    /// Place the requested spacers. `anchor` gives the inner row of a buffer
-    /// line's first visible row, or `None` when the line is hidden; its spacers
-    /// are then dropped. Lines at or past `buffer_lines` go after the last row.
+    /// Place `spacers` between fold rows; `fold_rows` gives the fold rows of a
+    /// buffer line, or `None` for a line that is hidden or does not exist.
     pub(super) fn rebuild(
         &mut self,
-        inner_count: usize,
-        buffer_lines: usize,
-        anchor: impl Fn(usize) -> Option<usize>,
+        spacers: &[Spacer],
+        fold_rows: impl Fn(&Spacer) -> Option<Range<usize>>,
     ) {
-        self.inner_count = inner_count;
-        self.runs.clear();
-        let mut before = 0;
-        for &(line, rows) in &self.requested {
-            let inner = if line >= buffer_lines {
-                Some(inner_count)
-            } else {
-                anchor(line)
-            };
-            let Some(inner) = inner else { continue };
-            match self.runs.last_mut() {
-                // Lines past the end all land after the last row.
-                Some(last) if last.inner == inner => last.rows += rows,
-                _ => self.runs.push(Run {
-                    inner,
-                    rows,
-                    before,
-                }),
-            }
-            before += rows;
+        let mut runs: Vec<SpacerRows> = spacers
+            .iter()
+            .filter(|spacer| spacer.rows() > 0)
+            .filter_map(|spacer| {
+                let rows = fold_rows(spacer)?;
+                Some(SpacerRows {
+                    before: if spacer.is_above() {
+                        rows.start
+                    } else {
+                        rows.end
+                    },
+                    line: spacer.line(),
+                    above: spacer.is_above(),
+                    rows: spacer.rows(),
+                    background: spacer.background(),
+                    rows_before: 0,
+                })
+            })
+            .collect();
+        runs.sort_by_key(|run| (run.before, run.above));
+
+        let mut total = 0;
+        for run in &mut runs {
+            run.rows_before = total;
+            total += run.rows;
         }
-        self.total = before;
+        self.runs = runs;
+        self.total = total;
     }
 
-    /// Spacer rows in total.
-    pub(super) fn total(&self) -> usize {
+    /// How many rows the spacers hold in total.
+    pub(super) fn row_count(&self) -> usize {
         self.total
     }
 
-    /// Display rows: inner rows and spacers.
-    pub(super) fn display_count(&self) -> usize {
-        self.inner_count + self.total
-    }
-
-    /// The display row of an inner row.
-    pub(super) fn to_display(&self, inner: usize) -> usize {
-        // Runs at or before `inner` put their rows ahead of it.
-        let ix = self.runs.partition_point(|run| run.inner <= inner);
-        match ix.checked_sub(1).map(|i| self.runs[i]) {
-            Some(run) => inner + run.before + run.rows,
-            None => inner,
-        }
-    }
-
-    /// What display row `row` is.
-    pub(super) fn row(&self, row: usize) -> Row {
-        // The last run starting at or before `row`.
-        let ix = self.runs.partition_point(|run| run.start() <= row);
-        let Some(run) = ix.checked_sub(1).map(|i| self.runs[i]) else {
-            return Row::Real(row);
-        };
-        if row < run.start() + run.rows {
-            Row::Spacer { below: run.inner }
-        } else {
-            Row::Real(row - run.before - run.rows)
-        }
-    }
-
-    /// The spacer rows above inner row `inner`.
-    pub(super) fn rows_above(&self, inner: usize) -> usize {
+    /// How many spacer rows the runs before `index` hold.
+    fn rows_before(&self, index: usize) -> usize {
         self.runs
-            .binary_search_by_key(&inner, |run| run.inner)
-            .map_or(0, |ix| self.runs[ix].rows)
+            .get(index)
+            .map_or(self.total, |run| run.rows_before)
+    }
+
+    /// The display row of a fold row: pushed down by every spacer row above it.
+    pub(super) fn fold_row_to_display_row(&self, fold_row: usize) -> usize {
+        let index = self.runs.partition_point(|run| run.before <= fold_row);
+        fold_row + self.rows_before(index)
+    }
+
+    /// What a display row shows: a fold row or a spacer row.
+    pub(super) fn display_row(&self, display_row: usize) -> DisplayRow {
+        let index = self
+            .runs
+            .partition_point(|run| run.display_end() <= display_row);
+        match self.runs.get(index) {
+            Some(run) if run.display_start() <= display_row => DisplayRow::Spacer(index),
+            _ => DisplayRow::Text(display_row - self.rows_before(index)),
+        }
+    }
+
+    /// The spacer run at `index`.
+    pub(super) fn run(&self, index: usize) -> &SpacerRows {
+        &self.runs[index]
+    }
+
+    /// The spacer runs beside the buffer lines within `lines`, in display order,
+    /// each with the display row it starts at.
+    pub(super) fn runs_beside(
+        &self,
+        lines: Range<usize>,
+    ) -> impl Iterator<Item = (usize, &SpacerRows)> + '_ {
+        let start = self.runs.partition_point(|run| run.line < lines.start);
+        self.runs[start..]
+            .iter()
+            .take_while(move |run| run.line < lines.end)
+            .map(|run| (run.display_start(), run))
+    }
+
+    /// Triad: the spacer runs whose rows meet the display rows `rows`, in display
+    /// order, each with the display row it starts at.
+    pub(super) fn runs_meeting(
+        &self,
+        rows: Range<usize>,
+    ) -> impl Iterator<Item = (usize, &SpacerRows)> + '_ {
+        let start = self.runs.partition_point(|run| run.display_end() <= rows.start);
+        self.runs[start..]
+            .iter()
+            .take_while(move |run| run.display_start() < rows.end)
+            .map(|run| (run.display_start(), run))
+    }
+
+    /// How many spacer rows stand above and below a buffer line.
+    pub(super) fn rows_beside(&self, line: usize) -> (usize, usize) {
+        self.runs_beside(line..line + 1)
+            .fold((0, 0), |(above, below), (_, run)| {
+                if run.above {
+                    (above + run.rows, below)
+                } else {
+                    (above, below + run.rows)
+                }
+            })
     }
 }
 
@@ -143,123 +175,107 @@ impl SpacerMap {
 mod tests {
     use super::*;
 
-    /// No folds and no wrapping: line n is inner row n.
-    fn built(lines: usize, spacers: &[(usize, usize)]) -> SpacerMap {
+    /// One entry per display row: `Some(fold row)` for text, `None` for a
+    /// spacer row — the projection built row by row, the slow obvious way.
+    fn dense_projection(fold_row_count: usize, spacers: &[(usize, usize)]) -> Vec<Option<usize>> {
+        let mut rows = Vec::new();
+        for fold_row in 0..=fold_row_count {
+            for &(before, count) in spacers {
+                if before == fold_row {
+                    rows.extend(std::iter::repeat_n(None, count));
+                }
+            }
+            if fold_row < fold_row_count {
+                rows.push(Some(fold_row));
+            }
+        }
+        rows
+    }
+
+    /// Lines of one, three, one, two and one rows; line 3 hidden by a fold.
+    fn lines() -> Vec<Option<Range<usize>>> {
+        vec![
+            Some(0..1),
+            Some(1..4),
+            Some(4..5),
+            None,
+            Some(5..7),
+            Some(7..8),
+        ]
+    }
+
+    fn map(spacers: &[Spacer]) -> SpacerMap {
+        let lines = lines();
         let mut map = SpacerMap::default();
-        map.set(spacers.to_vec());
-        map.rebuild(lines, lines, Some);
+        map.rebuild(spacers, |spacer| lines.get(spacer.line()).cloned().flatten());
         map
     }
 
-    /// Each display row, in order.
-    fn rows(map: &SpacerMap) -> Vec<Row> {
-        (0..map.display_count()).map(|r| map.row(r)).collect()
-    }
-
     #[test]
-    fn no_spacers_is_the_identity() {
-        let map = built(3, &[]);
-        assert_eq!(map.display_count(), 3);
-        assert_eq!(rows(&map), [Row::Real(0), Row::Real(1), Row::Real(2)]);
-        assert_eq!(map.to_display(2), 2);
-    }
+    fn spacer_runs_match_the_dense_projection() {
+        let spacers = [
+            Spacer::above(0, 2),
+            Spacer::below(1, 1),
+            Spacer::above(2, 3),
+            Spacer::below(3, 4),
+            Spacer::below(5, 2),
+            Spacer::below(6, 9),
+            Spacer::above(4, 0),
+        ];
+        let map = map(&spacers);
+        // Line 3 is hidden and line 6 does not exist; a spacer of no rows is none.
+        let dense = dense_projection(8, &[(0, 2), (4, 1), (4, 3), (8, 2)]);
+        assert_eq!(map.row_count(), 8);
 
-    #[test]
-    fn spacers_sit_above_their_line() {
-        // 0, two spacers, 1, 2, one spacer, 3.
-        let map = built(4, &[(1, 2), (3, 1)]);
-        assert_eq!(map.total(), 3);
+        for (display_row, expected) in dense.iter().enumerate() {
+            match (map.display_row(display_row), expected) {
+                (DisplayRow::Text(fold_row), Some(expected)) => {
+                    assert_eq!(fold_row, *expected, "display row {display_row}");
+                    assert_eq!(map.fold_row_to_display_row(fold_row), display_row);
+                }
+                (DisplayRow::Spacer(_), None) => {}
+                (shown, expected) => {
+                    panic!("display row {display_row}: {shown:?}, expected {expected:?}")
+                }
+            }
+        }
         assert_eq!(
-            rows(&map),
-            [
-                Row::Real(0),
-                Row::Spacer { below: 1 },
-                Row::Spacer { below: 1 },
-                Row::Real(1),
-                Row::Real(2),
-                Row::Spacer { below: 3 },
-                Row::Real(3),
-            ]
-        );
-        assert_eq!(
-            (0..4).map(|i| map.to_display(i)).collect::<Vec<_>>(),
-            [0, 3, 4, 6]
-        );
-        assert_eq!(map.rows_above(1), 2);
-        assert_eq!(map.rows_above(2), 0);
-        assert_eq!(map.rows_above(3), 1);
-    }
-
-    #[test]
-    fn spacers_above_line_0_come_first() {
-        let map = built(2, &[(0, 1)]);
-        assert_eq!(
-            rows(&map),
-            [Row::Spacer { below: 0 }, Row::Real(0), Row::Real(1)]
-        );
-        assert_eq!(map.to_display(0), 1);
-    }
-
-    #[test]
-    fn spacers_past_the_end_follow_the_last_row() {
-        let map = built(2, &[(2, 1), (9, 1)]);
-        assert_eq!(
-            rows(&map),
-            [
-                Row::Real(0),
-                Row::Real(1),
-                Row::Spacer { below: 2 },
-                Row::Spacer { below: 2 },
-            ]
-        );
-        assert_eq!(map.rows_above(2), 2);
-    }
-
-    #[test]
-    fn repeated_lines_add_up_and_order_does_not_matter() {
-        let map = built(3, &[(2, 1), (1, 1), (2, 2), (1, 0)]);
-        assert_eq!(map.requested(), [(1, 1), (2, 3)]);
-        assert_eq!(map.rows_above(2), 3);
-        // 0, one spacer, 1, three spacers, 2.
-        assert_eq!(map.to_display(2), 6);
-    }
-
-    #[test]
-    fn a_hidden_line_drops_its_spacers() {
-        let mut map = SpacerMap::default();
-        map.set(vec![(1, 2), (2, 1)]);
-        // Line 1 is folded away: lines 0 and 2 are inner rows 0 and 1.
-        map.rebuild(2, 3, |line| match line {
-            0 => Some(0),
-            2 => Some(1),
-            _ => None,
-        });
-        assert_eq!(map.total(), 1);
-        assert_eq!(
-            rows(&map),
-            [Row::Real(0), Row::Spacer { below: 1 }, Row::Real(1)]
+            map.display_row(dense.len()),
+            DisplayRow::Text(8),
+            "past the end is past the last fold row"
         );
     }
 
     #[test]
-    fn wrapped_lines_anchor_at_their_first_row() {
-        let mut map = SpacerMap::default();
-        map.set(vec![(1, 1)]);
-        // Line 0 wraps over inner rows 0 and 1; line 1 starts at inner row 2.
-        map.rebuild(3, 2, |line| Some(line * 2));
-        assert_eq!(map.to_display(1), 1, "the second row of line 0");
-        assert_eq!(map.row(2), Row::Spacer { below: 2 });
-        assert_eq!(map.to_display(2), 3);
+    fn the_rows_below_a_line_come_before_the_rows_above_the_next() {
+        let map = map(&[Spacer::above(2, 3), Spacer::below(1, 1)]);
+        let runs: Vec<_> = map
+            .runs_beside(0..6)
+            .map(|(start, run)| (start, run.line))
+            .collect();
+        assert_eq!(runs, vec![(4, 1), (5, 2)]);
+        assert_eq!(map.rows_beside(1), (0, 1));
+        assert_eq!(map.rows_beside(2), (3, 0));
+        assert_eq!(map.rows_beside(4), (0, 0));
     }
 
     #[test]
-    fn a_rebuild_follows_new_anchors_and_set_replaces() {
-        let mut map = built(3, &[(1, 1)]);
-        map.rebuild(4, 4, Some);
-        assert_eq!(map.display_count(), 5);
-        map.set(vec![]);
-        map.rebuild(4, 4, Some);
-        assert_eq!(map.display_count(), 4);
-        assert_eq!(map.row(3), Row::Real(3));
+    fn a_line_with_spacers_on_both_sides_counts_both() {
+        let background = gpui::red();
+        let map = map(&[
+            Spacer::below(4, 2).with_background(background),
+            Spacer::above(4, 1),
+        ]);
+        assert_eq!(map.rows_beside(4), (1, 2));
+        let runs: Vec<_> = map
+            .runs_beside(4..5)
+            .map(|(start, run)| (start, run.above, run.background))
+            .collect();
+        assert_eq!(runs, vec![(5, true, None), (8, false, Some(background))]);
+        // The line's two rows stand between its spacers.
+        assert_eq!(map.fold_row_to_display_row(5), 6);
+        assert_eq!(map.fold_row_to_display_row(6), 7);
+        assert_eq!(map.display_row(8), DisplayRow::Spacer(1));
+        assert_eq!(map.display_row(10), DisplayRow::Text(7));
     }
 }

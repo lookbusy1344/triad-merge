@@ -22,12 +22,12 @@ use merge_session::native::{self, Against, InterdiffListing, Listing};
 use merge_session::repository::{Discovery, Handoff};
 
 use crate::decorations::Fit;
-use crate::diff_window::{self, DiffFile, DiffLookup, DiffSettings};
+use crate::diff_window::{self, DiffFile, DiffLookup, DiffSettings, DiffWindow};
 use crate::load_error::LoadError;
 use crate::pick_list::{self, State};
 use crate::run::ToolDiff;
 use crate::tool_window::{self, Note};
-use crate::window::{OpenError, WindowSettings};
+use crate::window::{OpenError, Opening, WindowSettings};
 use crate::{ExitCode, ignore_closed_view, strings};
 use gpui_kit::SharedString;
 use merge_session::diff_tool::ToolPair;
@@ -111,23 +111,21 @@ pub struct DirWindow {
 /// Open the directory window on `start`, take over the app's [`crate::Finish`] so each diff window
 /// it opens comes back to it, and list the files. `exit` ends the run.
 ///
-/// # Errors
-///
-/// When the platform refuses the window.
+/// The task fails when the platform refuses the window.
 pub fn start(
     start: DirStart,
     exit: impl Fn(ExitCode, &mut App) + 'static,
     cx: &mut App,
-) -> Result<(AnyWindowHandle, Entity<DirWindow>), OpenError> {
+) -> Opening<DirWindow> {
     crate::apply_theme(start.settings.theme, cx);
     let title = start.title.as_deref().filter(|title| !title.is_empty());
     let title = title.map_or_else(strings::dirs_title, |title| escaped(title).into_owned().into());
-    let (window, view) = tool_window::open(
+    let opening = tool_window::open(
         gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
         Some(title.clone()),
         DirWindow::close_requested,
         cx,
-        |focus, _| DirWindow {
+        move |focus, _| DirWindow {
             start,
             close: tool_window::Close::new(exit),
             fit: Fit::default(),
@@ -140,15 +138,16 @@ pub fn start(
             note: None,
             selection: pick_list::Selection::new(focus),
         },
-    )?;
-    tool_window::on_finish(&view, |view, _, cx| DirWindow::compared(view, cx), cx);
-    view.update(cx, |this, cx| match this.start.listed.take() {
-        Some(InterdiffListing { root, interdiff, files }) => {
-            this.arrived_list(Ok((files, Some(Compared::Interdiff { root, interdiff }))), cx);
-        }
-        None => this.refresh(cx),
-    });
-    Ok((window, view))
+    );
+    crate::window::then_update(opening, cx, move |view, cx| {
+        tool_window::on_finish(view, |view, _, cx| DirWindow::compared(view, cx), cx);
+        view.update(cx, |this, cx| match this.start.listed.take() {
+            Some(InterdiffListing { root, interdiff, files }) => {
+                this.arrived_list(Ok((files, Some(Compared::Interdiff { root, interdiff }))), cx);
+            }
+            None => this.refresh(cx),
+        });
+    })
 }
 
 /// Whether a listing runs off the UI thread.
@@ -416,7 +415,25 @@ impl DirWindow {
             temporary,
             ..crate::run::diff_settings(title, self.start.diff.clone(), base, origins, kind)
         };
-        match diff_window::open(left, right, &settings, cx) {
+        self.loading = true;
+        let opening = diff_window::open(left, right, settings, cx);
+        tool_window::receive(opening, Self::opened, cx);
+        cx.notify();
+    }
+
+    /// The diff window opened, or did not. While this window closes, the diff window closes
+    /// with it.
+    fn opened(
+        &mut self,
+        opened: Result<(AnyWindowHandle, Entity<DiffWindow>), OpenError>,
+        cx: &mut Context<Self>,
+    ) {
+        self.loading = false;
+        let Some(opened) = self.close.settle_child(opened, self.busy(), ExitCode::Resolved, cx)
+        else {
+            return;
+        };
+        match opened {
             Ok((window, _)) => {
                 self.open = Some(window);
                 self.note = None;

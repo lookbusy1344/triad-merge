@@ -103,10 +103,11 @@ mod jj {
             discovery,
             watch: false,
         };
-        let (_, view) = cx.update(|cx| {
+        let opening = cx.update(|cx| {
             crate::common::init(cx);
-            history_window::start(start, |_, _: &mut App| {}, cx).expect("the window opens")
+            history_window::start(start, |_, _: &mut App| {}, cx)
         });
+        let (_, view) = crate::common::opened(cx, opening);
         let shown =
             |cx: &mut TestAppContext| view.read_with(cx, |view, _| view.versions().to_vec());
         assert_eq!(shown(cx), listed.versions, "shown before any job runs");

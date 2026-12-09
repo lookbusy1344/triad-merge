@@ -22,7 +22,15 @@ CI covers Linux, macOS and Windows; a local gate covers only the platform it run
 cargo update
 ```
 
-`.cargo/config.toml` takes only versions at least three days old. Exact pins stay put: jj-lib, jj-core and gix move only through [jj-upgrade.md](jj-upgrade.md); gpui-kit through `docs/gpui-kit-issues.md`.
+`.cargo/config.toml` takes only versions at least three days old. Exact pins stay put: jj-lib, jj-core and gix move only through [jj-upgrade.md](jj-upgrade.md); gpui-kit through [gpui-kit-upgrade.md](gpui-kit-upgrade.md). Each brings a vendored crate with triad's patch.
+
+Then compare those pins with crates.io:
+
+```sh
+script/check-pins
+```
+
+It names each pin a newer stable release has passed, and the document that moves it. It changes nothing. A lagging pin does not hold the release: record it in `PLAN.md` §2 and upgrade after the release, as its own task. A pin that lags at two releases in a row moves before the next one.
 
 Then check for advisories:
 

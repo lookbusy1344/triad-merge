@@ -7,7 +7,7 @@
 use std::rc::Rc;
 
 use crate::decorations::{self, Fit};
-use crate::window::OpenError;
+use crate::window::{OpenError, Opening};
 use crate::{ExitCode, Finish, alert, ignore_closed_view};
 use gpui_kit::base::ObservedElement;
 use gpui_kit::component::button::Button;
@@ -34,13 +34,13 @@ pub(crate) fn open<V: Render>(
     title: Option<SharedString>,
     close: fn(&mut V, &mut Context<V>) -> bool,
     cx: &mut App,
-    build: impl FnOnce(FocusHandle, &mut Context<V>) -> V,
-) -> Result<(AnyWindowHandle, Entity<V>), OpenError> {
+    build: impl FnOnce(FocusHandle, &mut Context<V>) -> V + 'static,
+) -> Opening<V> {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(gpui_kit::Bounds::centered(None, size, cx))),
         ..crate::menu_bar::plain_options()
     };
-    Ok(gpui_kit::open_window(options, cx, |window, cx| {
+    crate::window::open_window(options, cx, move |window, cx| {
         if let Some(title) = title {
             window.set_window_title(&title);
         }
@@ -50,7 +50,7 @@ pub(crate) fn open<V: Render>(
         let weak = view.downgrade();
         window.on_window_should_close(cx, move |_, cx| weak.update(cx, close).unwrap_or(true));
         view
-    })?)
+    })
 }
 
 type ExitFn = dyn Fn(ExitCode, &mut App);
@@ -88,6 +88,34 @@ impl Close {
         }
         false
     }
+
+    /// Settle the open of a child window: the window and its view, or the platform's
+    /// refusal. A close that waits finishes on either outcome once no other job runs (`busy`
+    /// false): an opened child closes with the tool, and a refusal is logged. Otherwise the
+    /// outcome comes back to the tool.
+    pub(crate) fn settle_child<C>(
+        &self,
+        opened: Result<(AnyWindowHandle, C), OpenError>,
+        busy: bool,
+        code: ExitCode,
+        cx: &mut App,
+    ) -> Option<Result<(AnyWindowHandle, C), OpenError>> {
+        if !self.finish_if_ready(busy, code, cx) {
+            return Some(opened);
+        }
+        match opened {
+            Ok((child, _)) => remove(child, cx),
+            Err(error) => {
+                tracing::warn!(%error, "a child window failed to open as the tool closed");
+            }
+        }
+        None
+    }
+}
+
+/// Close `child`, unless it has closed already.
+pub(crate) fn remove(child: AnyWindowHandle, cx: &mut App) {
+    ignore_closed_view(child.update(cx, |_, window, _| window.remove_window()));
 }
 
 pub(crate) fn raise(child: Option<AnyWindowHandle>, cx: &mut App) -> bool {
@@ -271,4 +299,63 @@ fn line(id: &'static str, role: Role, text: SharedString) -> ObservedElement<Sta
 /// The space under the header that holds a window's lists.
 pub(crate) fn body() -> Div {
     div().flex().flex_1().min_h_0()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use gpui_kit::{AnyWindowHandle, TestAppContext};
+
+    use super::Close;
+    use crate::ExitCode;
+    use crate::window::OpenError;
+
+    /// The exit code each test closes with.
+    const CODE: ExitCode = ExitCode::Resolved;
+
+    /// A close whose exit records its code.
+    fn recording() -> (Close, Rc<Cell<Option<ExitCode>>>) {
+        let exited = Rc::new(Cell::new(None));
+        let record = Rc::clone(&exited);
+        (Close::new(move |code, _| record.set(Some(code))), exited)
+    }
+
+    fn refused() -> Result<(AnyWindowHandle, ()), OpenError> {
+        Err(OpenError::Window(anyhow::anyhow!("the platform refused the window")))
+    }
+
+    #[gpui_kit::test]
+    fn a_refused_child_ends_a_close_that_waited_for_it(cx: &mut TestAppContext) {
+        let (mut close, exited) = recording();
+        let settled = cx.update(|cx| {
+            assert!(!close.request(None, true, CODE, cx), "the close waits for the child");
+            close.settle_child(refused(), false, CODE, cx)
+        });
+        cx.run_until_parked();
+        assert!(settled.is_none(), "the refusal shows nowhere: the window closes");
+        assert_eq!(exited.get(), Some(CODE));
+    }
+
+    #[gpui_kit::test]
+    fn a_refused_child_comes_back_when_no_close_waits(cx: &mut TestAppContext) {
+        let (close, exited) = recording();
+        let settled = cx.update(|cx| close.settle_child(refused(), false, CODE, cx));
+        cx.run_until_parked();
+        assert!(matches!(settled, Some(Err(OpenError::Window(_)))), "{settled:?}");
+        assert_eq!(exited.get(), None);
+    }
+
+    #[gpui_kit::test]
+    fn a_refused_child_leaves_the_close_waiting_while_another_job_runs(cx: &mut TestAppContext) {
+        let (mut close, exited) = recording();
+        let settled = cx.update(|cx| {
+            close.request(None, true, CODE, cx);
+            close.settle_child(refused(), true, CODE, cx)
+        });
+        cx.run_until_parked();
+        assert!(matches!(settled, Some(Err(OpenError::Window(_)))), "{settled:?}");
+        assert_eq!(exited.get(), None);
+    }
 }

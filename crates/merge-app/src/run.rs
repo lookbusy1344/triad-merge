@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use gpui_kit::{App, px};
+use gpui_kit::{App, Task, px};
 use merge_config::keybind::KeyBindings;
 use merge_config::settings::Settings as Stored;
 use merge_content::ByteLimit;
@@ -30,7 +30,7 @@ use crate::history_window::{self, HistoryStart};
 use crate::measure::{self, Measure};
 use crate::resolve_queue::{self, Queue};
 use crate::stack_window::{self, StackStart};
-use crate::window::{OpenError, OriginLookup, Watching, WindowSettings};
+use crate::window::{OpenError, Opening, OriginLookup, Watching, WindowSettings};
 use crate::{ExitCode, Finish, Typography, open_dialog, strings};
 
 /// A diff window opened from the open dialog or the history window watches its files on
@@ -91,7 +91,7 @@ pub fn run(form: WindowForm) -> ExitCode {
         }
         Window::Resolve(resolve) => run_resolve(resolve, repo, base, errors, bindings),
         Window::OpenDialog => launch(bindings, move |cx| {
-            open_dialog::open(base, repo.discovery().clone(), WATCH_FILES, cx).map(drop)
+            opened(open_dialog::open(base, repo.discovery().clone(), WATCH_FILES, cx), cx)
         }),
         Window::Diff(diff) => {
             let pair = ToolPair {
@@ -189,10 +189,7 @@ fn dir_start(
 
 /// Open the directory window on `start`.
 fn launch_dirs(start: DirStart, bindings: KeyBindings) -> ExitCode {
-    launch(bindings, move |cx| {
-        dir_window::start(start, |code, _| exit(code), cx).map(drop)?;
-        Ok(())
-    })
+    launch(bindings, move |cx| opened(dir_window::start(start, |code, _| exit(code), cx), cx))
 }
 
 /// The history window on `history`'s file, whose diff windows watch their files, showing
@@ -213,10 +210,7 @@ fn run_history(
         settings: base,
         watch: WATCH_FILES,
     };
-    launch(bindings, move |cx| {
-        history_window::start(start, |code, _| exit(code), cx).map(drop)?;
-        Ok(())
-    })
+    launch(bindings, move |cx| opened(history_window::start(start, |code, _| exit(code), cx), cx))
 }
 
 /// The evolog window on `evolog`'s change, whose directory windows compare with `diff`,
@@ -239,10 +233,7 @@ fn run_evolog(
         discovery: repo.discovery().clone(),
         watch: WATCH_FILES,
     };
-    launch(bindings, move |cx| {
-        evolog_window::start(start, |code, _| exit(code), cx).map(drop)?;
-        Ok(())
-    })
+    launch(bindings, move |cx| opened(evolog_window::start(start, |code, _| exit(code), cx), cx))
 }
 
 /// The absorb window on `absorb`'s paths and `--into`, from the working directory `cwd`,
@@ -264,10 +255,7 @@ fn run_absorb(
         settings,
         discovery: repo.discovery().clone(),
     };
-    launch(bindings, move |cx| {
-        absorb_window::start(start, |code, _| exit(code), cx).map(drop)?;
-        Ok(())
-    })
+    launch(bindings, move |cx| opened(absorb_window::start(start, |code, _| exit(code), cx), cx))
 }
 
 /// The stack window on `stack`'s revset, whose merge windows read with the run's jj config,
@@ -287,10 +275,7 @@ fn run_stack(
         discovery: repo.discovery().clone(),
         settings: base,
     };
-    launch(bindings, move |cx| {
-        stack_window::start(start, |code, _| exit(code), cx).map(drop)?;
-        Ok(())
-    })
+    launch(bindings, move |cx| opened(stack_window::start(start, |code, _| exit(code), cx), cx))
 }
 
 /// A tool diff's sides, loaded, with its line origins' lookup, its repository's kind and
@@ -414,7 +399,7 @@ fn run_resolve(
         let queue = Queue::new(cwd, discovery, resolve.options, base, |code, _| exit(code));
         return launch(bindings, move |cx| {
             resolve_queue::start(queue, cx);
-            Ok(())
+            Task::ready(Ok(()))
         });
     }
     let loaded = match resolve.in_commit() {
@@ -440,9 +425,11 @@ fn launch_merge(
     bindings: KeyBindings,
 ) -> ExitCode {
     launch(bindings, move |cx| {
-        let (_, view) = crate::window::open(doc, &settings, cx)?;
-        view.update(cx, |view, cx| view.set_settings_errors(&errors, cx));
-        Ok(())
+        let opening = crate::window::open(doc, settings, cx);
+        let opening = crate::window::then_update(opening, cx, move |view, cx| {
+            view.update(cx, |view, cx| view.set_settings_errors(&errors, cx));
+        });
+        opened(opening, cx)
     })
 }
 
@@ -456,9 +443,11 @@ fn launch_diff(
     bindings: KeyBindings,
 ) -> ExitCode {
     launch(bindings, move |cx| {
-        let (_, view) = diff_window::open(left, right, &settings, cx)?;
-        view.update(cx, |view, cx| view.set_settings_errors(&errors, cx));
-        Ok(())
+        let opening = diff_window::open(left, right, settings, cx);
+        let opening = crate::window::then_update(opening, cx, move |view, cx| {
+            view.update(cx, |view, cx| view.set_settings_errors(&errors, cx));
+        });
+        opened(opening, cx)
     })
 }
 
@@ -575,7 +564,7 @@ fn report(message: &str) -> ExitCode {
 /// Start the platform, open a window and exit the process when the window finishes.
 fn launch(
     bindings: KeyBindings,
-    open: impl FnOnce(&mut App) -> Result<(), OpenError> + 'static,
+    open: impl FnOnce(&mut App) -> Task<Result<(), OpenError>> + 'static,
 ) -> ExitCode {
     gpui_kit::application().with_assets(AppAssets).run(move |cx| {
         gpui_kit::init(cx);
@@ -583,13 +572,22 @@ fn launch(
         crate::prompt_view::install(cx);
         // The platform's own quit exits with 0 on macOS, so the process exits here instead.
         cx.set_global(Finish::new(|code, _| exit(code)));
-        if let Err(error) = open(cx) {
-            exit(report(&error.to_string()));
-        }
-        cx.activate(true);
+        let opening = open(cx);
+        cx.spawn(async move |cx| {
+            if let Err(error) = opening.await {
+                exit(report(&error.to_string()));
+            }
+            cx.update(|cx| cx.activate(true));
+        })
+        .detach();
     });
     // Where the platform's loop returns, it ended without a decision.
     ExitCode::Error
+}
+
+/// The window `opening` gives, once open, as a launch's result.
+fn opened<V: 'static>(opening: Opening<V>, cx: &mut App) -> Task<Result<(), OpenError>> {
+    cx.spawn(async move |_| opening.await.map(drop))
 }
 
 fn exit(code: ExitCode) -> ! {

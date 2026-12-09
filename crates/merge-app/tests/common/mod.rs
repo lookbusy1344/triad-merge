@@ -2,9 +2,10 @@
 
 #![allow(dead_code, reason = "each test binary uses a different subset")]
 
+use gpui_kit::base::input::DisplayMap;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, ElementId, Entity, TestAppContext};
-use merge_app::{ExitCode, MergeWindow, WindowSettings};
+use merge_app::{ExitCode, MergeWindow, Opening, WindowSettings};
 use merge_core::document::MergeDocument;
 pub use merge_core::testing::{doc, text, three};
 use vcs_jj::testing::{Committed, Fixture};
@@ -15,21 +16,48 @@ pub fn init(cx: &mut App) {
 }
 
 pub fn open(cx: &mut TestAppContext, doc: MergeDocument) -> (AnyWindowHandle, Entity<MergeWindow>) {
-    open_rendered(cx, |cx| {
-        merge_app::open(doc, &WindowSettings::default(), cx).expect("window opens")
-    })
+    open_rendered(cx, |cx| merge_app::open(doc, WindowSettings::default(), cx))
 }
 
-pub fn open_rendered<V>(
+/// The window `opening` gives, once the platform has opened it.
+pub fn opened<V: 'static>(
     cx: &mut TestAppContext,
-    open: impl FnOnce(&mut App) -> (AnyWindowHandle, V),
-) -> (AnyWindowHandle, V) {
-    let opened = cx.update(|cx| {
+    opening: Opening<V>,
+) -> (AnyWindowHandle, Entity<V>) {
+    cx.foreground_executor().block_test(opening).expect("the window opens")
+}
+
+/// Open the window `open` starts, after `init`, and render a frame.
+pub fn open_rendered<V: 'static>(
+    cx: &mut TestAppContext,
+    open: impl FnOnce(&mut App) -> Opening<V>,
+) -> (AnyWindowHandle, Entity<V>) {
+    let opening = cx.update(|cx| {
         init(cx);
         open(cx)
     });
+    let opened = opened(cx, opening);
     act(cx, opened.0, TestWindowExt::render_frame);
     opened
+}
+
+/// The spacer rows of `map`, as a buffer line and the rows above it; the line count for rows
+/// below the last line.
+pub fn spacer_rows(map: &DisplayMap) -> Vec<(usize, usize)> {
+    let mut rows = Vec::new();
+    let mut run = 0;
+    for row in 0..map.display_row_count() {
+        if map.is_spacer_row(row) {
+            run += 1;
+        } else if run > 0 {
+            rows.push((map.display_row_to_buffer_line(row), run));
+            run = 0;
+        }
+    }
+    if run > 0 {
+        rows.push((map.buffer_line_count(), run));
+    }
+    rows
 }
 
 pub fn act<R>(
@@ -106,21 +134,18 @@ pub struct Started<V> {
     pub finished: Finished,
 }
 
-pub fn start_tool<S, V>(
+pub fn start_tool<S, V: 'static>(
     cx: &mut TestAppContext,
     settings: S,
-    start: impl FnOnce(
-        S,
-        Box<dyn Fn(ExitCode, &mut App)>,
-        &mut App,
-    ) -> Result<(AnyWindowHandle, Entity<V>), merge_app::window::OpenError>,
+    start: impl FnOnce(S, Box<dyn Fn(ExitCode, &mut App)>, &mut App) -> Opening<V>,
 ) -> Started<V> {
     let finished = Finished::default();
     let record = finished.clone();
-    let (window, view) = cx.update(|cx| {
+    let opening = cx.update(|cx| {
         init(cx);
-        start(settings, Box::new(move |code, _| record.record(code)), cx).expect("the window opens")
+        start(settings, Box::new(move |code, _| record.record(code)), cx)
     });
+    let (window, view) = opened(cx, opening);
     cx.run_until_parked();
     Started { window, view, finished }
 }
@@ -170,11 +195,12 @@ pub fn open_with(
     doc: MergeDocument,
     settings: &WindowSettings,
 ) -> (AnyWindowHandle, Entity<MergeWindow>, Finished) {
-    let (window, (view, finished)) = open_rendered(cx, |cx| {
-        let finished = Finished::install(cx);
-        let (window, view) = merge_app::open(doc, settings, cx).expect("window opens");
-        (window, (view, finished))
+    let finished = cx.update(|cx| {
+        init(cx);
+        Finished::install(cx)
     });
+    let settings = settings.clone();
+    let (window, view) = open_rendered(cx, |cx| merge_app::open(doc, settings, cx));
     (window, view, finished)
 }
 

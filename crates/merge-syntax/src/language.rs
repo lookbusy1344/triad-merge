@@ -600,7 +600,7 @@ mod tests {
         let mut found = Vec::new();
         let mut matches = cursor.matches(&query, tree.root_node(), source.as_bytes());
         while let Some(m) = matches.next() {
-            for capture in m.captures {
+            for capture in m.captures() {
                 let name = query.capture_names()[capture.index as usize].to_owned();
                 found.push((source[capture.node.byte_range()].to_owned(), name));
             }

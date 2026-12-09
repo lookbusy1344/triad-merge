@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# upgrade-gpui-kit — step 2 of docs/gpui-kit-upgrade.md: move triad's gpui-kit pin to release
+# X.Y.Z. Dev-time only. Needs curl, jq, patch and network access.
+#
+# - Lists each tree-sitter crate triad pins beside gpui-component's requirement in the release.
+#   The pins must meet it, so the build holds one tree-sitter and builds each grammar once.
+# - Replaces vendor/gpui-base through script/vendor-crate. gpui-kit, gpui-component and
+#   gpui-base share their version numbers.
+# - Sets the exact pin on gpui-kit and the versions Cargo.toml's comments name.
+# - Updates Cargo.lock, then lists each crate the build now holds twice that it held once.
+#
+# Cargo's 3-day publish age (.cargo/config.toml) holds back a younger release. To take one on
+# the owner's word: CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE="0 days" script/upgrade-gpui-kit X.Y.Z
+# Usage: script/upgrade-gpui-kit X.Y.Z
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+readonly component_index=https://index.crates.io/gp/ui/gpui-component
+
+version=${1:?usage: script/upgrade-gpui-kit X.Y.Z}
+if [[ ! ${version} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "error: ${version} is not a release number X.Y.Z" >&2
+    exit 1
+fi
+old=$(sed -nE 's/^gpui-kit = "=([0-9]+\.[0-9]+\.[0-9]+)"/\1/p' Cargo.toml)
+if [[ -z ${old} ]]; then
+    echo "error: no exact pin on gpui-kit in Cargo.toml" >&2
+    exit 1
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "${work}"' EXIT
+
+curl -sSfL "${component_index}" |
+    jq -r --arg v "${version}" \
+        'select(.vers == $v) | .deps[] | select(.name | startswith("tree-sitter")) | "\(.name) \(.req)"' \
+        >"${work}/requirements"
+if [[ ! -s ${work}/requirements ]]; then
+    echo "error: crates.io has no gpui-component ${version}, or it names no tree-sitter crate" >&2
+    exit 1
+fi
+
+# The crates the locked build holds more than once. Fails when Cargo.toml and Cargo.lock
+# disagree, as after an earlier run that stopped part way.
+duplicates() {
+    cargo tree --locked --workspace -d -e normal --depth 0 2>"${work}/tree.err" |
+        sed -nE 's/^([a-z0-9_-]+) v.*/\1/p' | sort -u
+}
+if ! duplicates >"${work}/before"; then
+    echo "warning: cannot read the current build's crates, so every crate held twice is listed below:" >&2
+    sed 's/^/  /' "${work}/tree.err" >&2
+    : >"${work}/before"
+fi
+
+# Vendor first: it touches only vendor/, so a failed download or patch leaves the pin and the
+# vendored copy in step, and the script runs again from the start.
+script/vendor-crate gpui-base "${version}"
+
+sed -E -i.bak \
+    -e "s/^gpui-kit = \"=[0-9]+\.[0-9]+\.[0-9]+\"/gpui-kit = \"=${version}\"/" \
+    -e "s/^# gpui-base [0-9]+\.[0-9]+\.[0-9]+ with/# gpui-base ${version} with/" \
+    -e "s/^# The versions gpui-component [0-9]+\.[0-9]+\.[0-9]+ links/# The versions gpui-component ${version} links/" \
+    Cargo.toml
+rm Cargo.toml.bak
+
+cargo update -p gpui-kit -p gpui-component -p gpui-base
+
+if ! duplicates >"${work}/after"; then
+    cat "${work}/tree.err" >&2
+    exit 1
+fi
+new_duplicates=$(comm -13 "${work}/before" "${work}/after")
+
+echo
+echo "gpui-kit ${old} -> ${version}"
+echo "tree-sitter pins against gpui-component ${version}'s requirements:"
+while read -r crate requirement; do
+    pin=$(sed -nE "s/^${crate} = \"=([^\"]+)\".*/\1/p" Cargo.toml)
+    if [[ -n ${pin} ]]; then
+        printf '  %-24s pin %-10s needs %s\n' "${crate}" "${pin}" "${requirement}"
+    fi
+done <"${work}/requirements"
+if [[ -n ${new_duplicates} ]]; then
+    echo "Crates the build now holds twice; move triad's pin to the version gpui-component takes:"
+    for crate in ${new_duplicates}; do echo "  ${crate}"; done
+fi
+echo "Next: docs/gpui-kit-upgrade.md step 3, cargo build --workspace --all-targets."

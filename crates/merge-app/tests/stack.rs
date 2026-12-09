@@ -105,10 +105,11 @@ mod jj {
             settings: WindowSettings::default(),
             discovery,
         };
-        let (window, view) = cx.update(|cx| {
+        let opening = cx.update(|cx| {
             crate::common::init(cx);
-            stack_window::start(start, |_, _: &mut App| {}, cx).expect("the window opens")
+            stack_window::start(start, |_, _: &mut App| {}, cx)
         });
+        let (window, view) = crate::common::opened(cx, opening);
         let shown = |cx: &mut TestAppContext| view.read_with(cx, |view, _| view.commits().to_vec());
         assert_eq!(shown(cx), listed.commits, "shown before any job runs");
         cx.run_until_parked();
