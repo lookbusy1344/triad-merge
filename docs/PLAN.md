@@ -40,7 +40,6 @@ Discovery refuses two operation heads and leaves them unchanged in jj and intern
 
 Open findings of the 2026-12-09 code review:
 
-- Unified-diff headers carry a path's tabs and newlines unquoted (`merge-core::patch`).
 - Fold notes cost the product of fold and filler counts (`merge-view::fold`).
 
 ### 3.2 Release checks and packaging
