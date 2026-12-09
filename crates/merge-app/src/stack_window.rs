@@ -285,8 +285,10 @@ impl StackWindow {
         cx: &mut Context<Self>,
     ) {
         self.loading = false;
+        let Some(opened) = self.close.settle_child(opened, self.busy(), self.code(), cx) else {
+            return;
+        };
         match opened {
-            Ok((window, _)) if self.end_if_closing(cx) => tool_window::remove(window, cx),
             Ok((window, view)) => {
                 self.open = Some(OpenMerge { window, view: view.downgrade(), change, path });
                 self.note = None;

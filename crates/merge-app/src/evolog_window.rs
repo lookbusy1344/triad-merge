@@ -235,8 +235,11 @@ impl EvologWindow {
         cx: &mut Context<Self>,
     ) {
         self.loading = false;
+        let Some(opened) = self.close.settle_child(opened, self.busy(), ExitCode::Resolved, cx)
+        else {
+            return;
+        };
         match opened {
-            Ok((window, _)) if self.end_if_closing(cx) => tool_window::remove(window, cx),
             Ok((window, _)) => {
                 self.open = Some(window);
                 self.note = None;
