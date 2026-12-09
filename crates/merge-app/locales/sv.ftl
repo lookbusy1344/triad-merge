@@ -516,3 +516,4 @@ component-replace-all = Ersätt alla
 component-clear = Rensa
 
 err-content-limit = Filen innehåller { $actual } byte eller mer, över gränsen på { $mib } MiB som max-file-size-mib anger.
+err-marker-limit = konfliktmarkeringarna, { $width } tecken breda, skulle ta { $actual } byte, över gränsen på { $mib } MiB som max-file-size-mib anger

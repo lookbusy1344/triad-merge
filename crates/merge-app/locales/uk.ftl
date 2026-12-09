@@ -531,3 +531,4 @@ component-replace-all = Замінити все
 component-clear = Очистити
 
 err-content-limit = Файл містить { $actual } байтів або більше, що перевищує межу { $mib } МіБ, задану max-file-size-mib.
+err-marker-limit = маркери конфлікту завширшки { $width } символів зайняли б { $actual } байтів, що перевищує межу { $mib } МіБ, задану max-file-size-mib

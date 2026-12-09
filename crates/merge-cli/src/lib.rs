@@ -596,7 +596,7 @@ fn resolve_in_commit(
     stdout: &mut impl Write,
 ) -> Result<ExitCode, CliError> {
     let loaded = resolve::load_at_commit(cwd, rev, path, discovery)?;
-    let mut opened = loaded.open(resolve.options.clone()).map_err(SessionError::from)?;
+    let mut opened = loaded.open(resolve.options.clone())?;
     if resolve.reuse {
         let taken = reuse(&mut opened)?;
         show(stdout, &reuse_line(taken, resolve.dry_run), ExitCode::Resolved)?;
@@ -639,13 +639,14 @@ fn resolve_headless(
     let snapshot =
         if resolve.path.is_none() { resolve::Snapshot::Taken } else { resolve::Snapshot::Take };
     targets.iter().try_fold(ExitCode::Resolved, |code, target| {
-        let loaded = match resolve::load(repo, cwd, target, snapshot) {
+        let opened = resolve::load(repo, cwd, target, snapshot)
+            .and_then(|loaded| loaded.open(resolve.options.clone()));
+        let mut opened = match opened {
             Err(error) if resolve.path.is_none() && error.is_refusal() => {
                 return Ok(report(stderr, &format!("{PROGRAM}: {error}\n"), ExitCode::Conflicts));
             }
-            loaded => loaded?,
+            opened => opened?,
         };
-        let mut opened = loaded.open(resolve.options.clone()).map_err(SessionError::from)?;
         if resolve.reuse {
             let taken = reuse(&mut opened)?;
             show(stdout, &reuse_line(taken, resolve.dry_run), ExitCode::Resolved)?;

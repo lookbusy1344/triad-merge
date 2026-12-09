@@ -382,6 +382,36 @@ fn a_git_file_as_git_wrote_it_loads_from_the_stages() {
 }
 
 #[test]
+fn a_git_conflict_whose_markers_pass_the_limit_is_refused_before_they_are_compared() {
+    use merge_content::{ByteLimit, LimitError};
+    use merge_session::MarkerLimitError;
+    // Markers 262_144 wide: four bare lines and their newlines take 1_048_580 bytes.
+    let left = format!("{}\n", "<".repeat(262_143)).into_bytes();
+    let terms = [Some(Entry::File(BASE)), Some(Entry::File(&left)), Some(Entry::File(RIGHT))];
+    let (fixture, _) = git_stopped(&[], &[("a.txt", terms)]);
+    fixture.write("a.txt", GIT_MARKERS);
+    let limit = ByteLimit::from_mib(1).expect("1 MiB is a limit");
+    let root = fixture.root().as_std_path();
+    let mut run = Discovery::new(ConfigEnv::default()).with_limit(limit).of_resolve(root, None);
+    let error = resolve::load(&mut run, root, Path::new("a.txt"), Snapshot::Take)
+        .expect_err("the markers pass the limit");
+    assert!(error.is_refusal(), "a run over every file skips it");
+    match error {
+        ResolveError::MarkerLimit { path, source } => {
+            assert_eq!(path, "a.txt");
+            assert_eq!(
+                source,
+                MarkerLimitError {
+                    width: 262_144,
+                    bytes: LimitError { actual: 1_048_580, limit: 1_048_576 }
+                }
+            );
+        }
+        other => panic!("expected a marker limit error, got {other:?}"),
+    }
+}
+
+#[test]
 fn git_leaves_the_marker_length_to_the_tool_though_a_side_holds_a_marker_like_line() {
     let marker_like: [Option<&[u8]>; 3] = [Some(BASE), Some(b"<<<<<<< left\n"), Some(RIGHT)];
     let (fixture, _) = git_stopped(&[], &[("a.txt", files(marker_like))]);

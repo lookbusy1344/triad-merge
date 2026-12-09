@@ -459,3 +459,4 @@ component-replace-all = すべて置換
 component-clear = クリア
 
 err-content-limit = ファイルは { $actual } バイト以上あり、max-file-size-mib で設定された上限 { $mib } MiB を超えています。
+err-marker-limit = 幅 { $width } 文字の競合マーカーは { $actual } バイトになり、max-file-size-mib で設定された上限 { $mib } MiB を超えます

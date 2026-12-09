@@ -459,3 +459,4 @@ component-replace-all = 全部替换
 component-clear = 清除
 
 err-content-limit = 文件有 { $actual } 字节或更多，超过了 max-file-size-mib 设定的 { $mib } MiB 上限。
+err-marker-limit = 宽 { $width } 个字符的冲突标记将占用 { $actual } 字节，超过 max-file-size-mib 设定的 { $mib } MiB 上限

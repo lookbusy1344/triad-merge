@@ -516,3 +516,4 @@ component-replace-all = Reemplazar todo
 component-clear = Borrar
 
 err-content-limit = El archivo tiene { $actual } bytes o más y supera el límite de { $mib } MiB que fija max-file-size-mib.
+err-marker-limit = los marcadores de conflicto, de { $width } caracteres de ancho, ocuparían { $actual } bytes y superarían el límite de { $mib } MiB que fija max-file-size-mib

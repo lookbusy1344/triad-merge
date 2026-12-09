@@ -195,6 +195,30 @@ fn without_a_path_a_refused_file_is_skipped_with_its_reason() {
 }
 
 #[test]
+fn without_a_path_a_file_whose_markers_pass_the_limit_is_skipped_with_its_reason() {
+    // Markers 300_001 wide: four lines of them take past 1 MiB.
+    const RUN: usize = 300_000;
+    fn terms(left: &[u8]) -> [Option<Entry<'_>>; 3] {
+        [b"a\n".as_slice(), left, b"right\n"].map(|t| Some(Entry::File(t)))
+    }
+    let fixture = vcs_git::testing::Fixture::new();
+    fixture.commit("one", &[("x.txt", b"x\n")]);
+    let wide = format!("{}\n", "<".repeat(RUN)).into_bytes();
+    fixture.stage_conflicts(&[], &[("a.txt", terms(&wide)), ("b.txt", terms(b"left\n"))]);
+    let result = triad(fixture.root(), &["resolve", "--headless", "--max-file-size-mib=1"]);
+    let (code, stdout, stderr) = outcome(&result);
+    assert_eq!((code, stdout.as_str()), (Some(CONFLICTS), "a.txt\nb.txt\n"), "{stderr}");
+    assert!(
+        stderr.starts_with(
+            "triad-merge: a.txt: the conflict markers, 300001 characters wide, would take "
+        ) && stderr.ends_with(" bytes, past the 1 MiB limit set by max-file-size-mib\n"),
+        "{stderr}"
+    );
+    assert!(!fixture.root().join("a.txt").exists(), "a.txt is not written");
+    assert!(read(fixture.root(), "b.txt").starts_with(b"<<<<<<<"), "b.txt is written");
+}
+
+#[test]
 fn without_a_path_a_file_resolved_by_hand_is_skipped_and_kept() {
     let (fixture, _) = git_stopped(&["a.txt", "b.txt"], [b"a\n", b"left\n", b"right\n"]);
     fixture.write("a.txt", b"resolved by hand\n");

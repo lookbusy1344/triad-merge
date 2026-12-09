@@ -516,3 +516,4 @@ component-replace-all = Alles vervangen
 component-clear = Wissen
 
 err-content-limit = Het bestand bevat { $actual } bytes of meer, boven de limiet van { $mib } MiB die max-file-size-mib instelt.
+err-marker-limit = de conflictmarkeringen, { $width } tekens breed, zouden { $actual } bytes beslaan, boven de limiet van { $mib } MiB die max-file-size-mib instelt

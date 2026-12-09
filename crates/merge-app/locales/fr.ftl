@@ -529,3 +529,4 @@ component-replace-all = Tout remplacer
 component-clear = Effacer
 
 err-content-limit = Le fichier contient { $actual } octets ou plus, au-delà de la limite de { $mib } Mio fixée par max-file-size-mib.
+err-marker-limit = les marqueurs de conflit, larges de { $width } caractères, prendraient { $actual } octets, au-delà de la limite de { $mib } Mio fixée par max-file-size-mib

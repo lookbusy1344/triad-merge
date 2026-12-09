@@ -17,7 +17,7 @@ use vcs_jj::{Freshness, JjRepository, Rewrite};
 use crate::backend;
 use crate::jj_native::EarlierSource;
 use crate::repository::{Discovery, RunRepository};
-use crate::{ExitCode, Recorded, SaveError};
+use crate::{DocumentError, ExitCode, MarkerLimitError, Recorded, SaveError};
 
 /// A conflict, loaded as a merge's inputs.
 #[derive(Debug)]
@@ -38,6 +38,8 @@ pub struct Loaded {
     /// The conflict each parent commit holds at the path, for `resolve -r` (spec §7.5.1):
     /// the merge window draws the conflicts the commit inherits in their own tone.
     pub parents: Vec<Inputs>,
+    /// The limit each term was read within, which the conflict markers also keep to.
+    pub limit: ByteLimit,
 }
 
 /// Where a merge's result goes.
@@ -334,15 +336,24 @@ impl Loaded {
     ///
     /// # Errors
     ///
-    /// [`LabelCountError`] when the labels do not fit the inputs.
-    pub fn open(self, options: MergeOptions) -> Result<Opened, LabelCountError> {
+    /// [`ResolveError::Labels`] when the labels do not fit the inputs, and
+    /// [`ResolveError::MarkerLimit`] when the markers would take more than
+    /// [`Loaded::limit`].
+    pub fn open(self, options: MergeOptions) -> Result<Opened, ResolveError> {
         let options = MergeOptions {
             marker_length: options.marker_length.max(self.marker_length.unwrap_or_default()),
             ..options
         };
         let names = Language::detect([self.path.as_std_path()]);
         Ok(Opened {
-            doc: crate::align(self.inputs, options, self.labels, names)?,
+            doc: crate::align(self.inputs, options, self.labels, names, self.limit).map_err(
+                |error| match error {
+                    DocumentError::Labels(error) => ResolveError::Labels(error),
+                    DocumentError::Markers(source) => {
+                        ResolveError::MarkerLimit { path: self.path.clone(), source }
+                    }
+                },
+            )?,
             path: self.path,
             destination: self.destination,
             repo: self.repo,
@@ -387,6 +398,12 @@ pub enum ResolveError {
     Markers { path: Utf8PathBuf, source: MarkerError },
     #[error("{path}: {source}")]
     Shape { path: Utf8PathBuf, source: ShapeError },
+    /// The conflict's markers would take more than one input may hold.
+    #[error("{path}: {source}")]
+    MarkerLimit { path: Utf8PathBuf, source: MarkerLimitError },
+    /// Labels that do not fit the conflict's terms: a bug in triad.
+    #[error(transparent)]
+    Labels(#[from] LabelCountError),
     /// A jj-native command run outside a jj repository (spec §1.2).
     #[error("{0} needs a jj repository")]
     NeedsJj(&'static str),
@@ -405,6 +422,7 @@ impl ResolveError {
                 | Self::DeletedEverywhere(_)
                 | Self::ResolvedInWorkingTree(_)
                 | Self::Markers { .. }
+                | Self::MarkerLimit { .. }
         )
     }
 }
@@ -509,10 +527,12 @@ pub fn load(
         && let Some(text) = working
     {
         let parsed = parse_markers(&relative, &text)?;
-        if !same_conflict(&parsed, &inputs) {
+        if !same_conflict(&parsed, &inputs, limit)
+            .map_err(|source| ResolveError::MarkerLimit { path: relative.clone(), source })?
+        {
             tracing::info!(path = %relative, "the working-tree file differs from the stages; opening it from its markers");
             let destination = Destination::File { path: file.into_std_path_buf(), record };
-            return Ok(from_parsed(relative, destination, Some(repo.kind()), parsed));
+            return Ok(from_parsed(relative, destination, Some(repo.kind()), parsed, limit));
         }
     }
     let marker_length = recorded
@@ -526,6 +546,7 @@ pub fn load(
         repo: Some(repo.kind()),
         marker_length,
         parents: Vec::new(),
+        limit,
     })
 }
 
@@ -591,6 +612,7 @@ pub fn load_at_commit(
         repo: Some(RepoKind::Jj),
         marker_length: Some(marker_length),
         parents,
+        limit: discovery.limit(),
     })
 }
 
@@ -651,7 +673,16 @@ fn working_text(
 /// edits: each side it rebuilds equals the side triad's git-semantics merge of `inputs`
 /// rebuilds. Labels, marker length and style, and lines moved out of a conflict, as zdiff3
 /// moves them, do not count. Bases do not count either: the `merge` style writes none.
-fn same_conflict(parsed: &Parsed, inputs: &Inputs) -> bool {
+///
+/// # Errors
+///
+/// [`MarkerLimitError`] when the merge's markers would take more than `limit`: building
+/// them to compare is refused as opening the merge would be.
+fn same_conflict(
+    parsed: &Parsed,
+    inputs: &Inputs,
+    limit: ByteLimit,
+) -> Result<bool, MarkerLimitError> {
     let options = MergeOptions { semantics: Semantics::Git, ..MergeOptions::default() };
     // Texts share their content, so the copy is O(1).
     #[expect(
@@ -660,13 +691,14 @@ fn same_conflict(parsed: &Parsed, inputs: &Inputs) -> bool {
     )]
     let doc = MergeDocument::new(inputs.clone(), options, Labels::none())
         .expect("no labels fit any inputs");
+    crate::check_markers(&doc, limit)?;
     let Output::Conflicted(merged) = doc.output() else {
-        return false;
+        return Ok(false);
     };
-    Text::decode(merged.into_bytes())
+    Ok(Text::decode(merged.into_bytes())
         .ok()
         .and_then(|merged| markers::parse(&merged).ok())
-        .is_some_and(|expected| sides(&expected).eq(sides(parsed)))
+        .is_some_and(|expected| sides(&expected).eq(sides(parsed))))
 }
 
 /// The content of each side `parsed` rebuilds.
@@ -692,7 +724,7 @@ fn from_markers(
     };
     let parsed = parse_markers(&path, &text)?;
     let destination = Destination::File { path: file.into_std_path_buf(), record };
-    Ok(from_parsed(path, destination, repo, parsed))
+    Ok(from_parsed(path, destination, repo, parsed, limit))
 }
 
 /// `text`'s conflict markers, `path` naming the file in errors.
@@ -708,6 +740,7 @@ fn from_parsed(
     destination: Destination,
     repo: Option<RepoKind>,
     parsed: Parsed,
+    limit: ByteLimit,
 ) -> Loaded {
     Loaded {
         path,
@@ -718,6 +751,7 @@ fn from_parsed(
         // The VCS reads the markers back at any length.
         marker_length: None,
         parents: Vec::new(),
+        limit,
     }
 }
 
@@ -814,6 +848,7 @@ mod tests {
             repo: None,
             marker_length: None,
             parents: Vec::new(),
+            limit: ByteLimit::DEFAULT,
         }
     }
 

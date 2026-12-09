@@ -21,7 +21,7 @@ use merge_session::native::NativeError;
 use merge_session::resolve::ResolveError;
 use merge_session::semantics::SemanticsError;
 use merge_session::session::{CannotSave, PreviewError, Refused};
-use merge_session::{SaveError, SessionError};
+use merge_session::{MarkerLimitError, SaveError, SessionError};
 use vcs::{EntryKind, VcsError};
 
 use crate::i18n::{self, Arg, Locale};
@@ -80,6 +80,7 @@ impl Namer {
         }
         named_as!(
             merge_content::LimitError => content_limit,
+            MarkerLimitError => marker_limit,
             SessionError => session,
             SaveError => save,
             WriteError => write,
@@ -114,6 +115,18 @@ impl Namer {
         )
     }
 
+    fn marker_limit(&self, error: &MarkerLimitError) -> String {
+        let count = |n: u64| Arg::Count(usize::try_from(n).unwrap_or(usize::MAX));
+        self.say(
+            "err-marker-limit",
+            &[
+                ("width", Arg::Count(error.width)),
+                ("actual", count(error.bytes.actual)),
+                ("mib", count(error.bytes.mib())),
+            ],
+        )
+    }
+
     fn session(&self, error: &SessionError) -> String {
         match error {
             SessionError::Read { path, source } => {
@@ -126,6 +139,7 @@ impl Namer {
                 self.about_with("err-cannot-save", &shown(path), source)
             }
             SessionError::Write(error) => self.write(error),
+            SessionError::Markers(error) => self.marker_limit(error),
             SessionError::Semantics(error) => self.semantics(error),
             SessionError::JjConfig(error) => self.jj_config(error),
             SessionError::SameFile { path } => self.about("err-same-file", &shown(path)),
@@ -369,6 +383,11 @@ impl Namer {
             ResolveError::Shape { path, source } => {
                 self.about_with("err-in", path.as_str(), source)
             }
+            ResolveError::MarkerLimit { path, source } => {
+                self.about_with("err-in", path.as_str(), source)
+            }
+            // Labels that do not fit are a bug in triad, named as the code names them.
+            ResolveError::Labels(_) => error.to_string(),
             ResolveError::NeedsJj(command) => self.needs_jj(command),
         }
     }
@@ -565,6 +584,10 @@ mod tests {
             Box::new(CannotSave::Ended),
             Box::new(RestoreError::Version { found: JOURNAL_VERSION + 1 }),
             Box::new(RestoreError::Inputs),
+            Box::new(MarkerLimitError {
+                width: 262_144,
+                bytes: merge_content::LimitError { actual: 1_048_580, limit: 1_048_576 },
+            }),
             Box::new(SessionError::Read {
                 path: PathBuf::from("in.c"),
                 source: io::Error::other(DecodeError::OddUtf16Length),
