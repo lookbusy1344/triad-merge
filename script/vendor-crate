@@ -46,6 +46,8 @@ readonly download_url=https://static.crates.io/crates/${crate}
 readonly patch_context=2
 # git merge-file exits with the conflict count, capped at 127; above that is an error.
 readonly max_conflicts=127
+# The mode of a new file before the umask, as the shell creates one.
+readonly new_file_mode=0666
 
 if ${write_patch}; then
     release=${2:?${usage}}
@@ -53,7 +55,8 @@ if ${write_patch}; then
     # Compare only the files triad keeps, as trees a/ and b/, so each file reads as patch -p1
     # expects.
     trees=$(mktemp -d)
-    trap 'rm -rf "${trees}" "${dest}/triad.patch.new"' EXIT
+    patch_tmp=
+    trap 'rm -rf "${trees}"; if [[ -n ${patch_tmp} ]]; then rm -f "${patch_tmp}"; fi' EXIT
     mkdir "${trees}/a" "${trees}/b"
     for f in "${upstream_files[@]}"; do
         cp -R "${release}/${f}" "${trees}/a/"
@@ -74,10 +77,13 @@ if ${write_patch}; then
             exit 1
             ;;
     esac
-    # Write beside the patch and rename, so the patch is whole or untouched.
+    # Each writer stages on the destination filesystem for an atomic rename.
+    patch_tmp=$(mktemp "${dest}/.triad.patch.XXXXXX")
     sed -E -e '/^diff /d' -e 's/^((---|\+\+\+) [^[:space:]]+).*/\1/' \
-        "${trees}/diff" >"${dest}/triad.patch.new"
-    mv "${dest}/triad.patch.new" "${dest}/triad.patch"
+        "${trees}/diff" >"${patch_tmp}"
+    # mktemp makes the file private; the patch takes a new file's mode under the umask.
+    chmod "$(printf '%o' $((new_file_mode & ~$(umask))))" "${patch_tmp}"
+    mv "${patch_tmp}" "${dest}/triad.patch"
     echo "wrote ${dest}/triad.patch"
     exit 0
 fi

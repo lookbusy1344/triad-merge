@@ -84,6 +84,45 @@ EOF
   )
   expect "$(cat "vendor/$CRATE/triad.patch")" "$expected"
   expect "$(ls "vendor/$CRATE")" triad.patch
+  # The patch takes the mode of any new file under the umask.
+  touch fresh
+  expect "$(ls -l "vendor/$CRATE/triad.patch" | cut -c1-10)" "$(ls -l fresh | cut -c1-10)"
+}
+
+a_failed_writer_keeps_another_writers_patch() {
+  make_checkout overlapping
+  cp -R patched other
+  printf 'a\nB\nc\n' >patched/src/lib.rs
+  printf 'a\nb\nC\n' >other/src/lib.rs
+  mkdir bin
+  # Run the second writer once the first has opened its staging file.
+  cat >bin/sed <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+PATH="$test_path" script/vendor-crate --write-patch jj-local-util release other >other.out
+printf 'partial patch\n'
+exit 7
+EOF
+  chmod +x bin/sed
+
+  local status=0
+  test_path="$PATH" PATH="$PWD/bin:$PATH" \
+    script/vendor-crate --write-patch "$CRATE" release patched || status=$?
+  expect "$status" 7
+  expect "$(cat other.out)" "wrote vendor/$CRATE/triad.patch"
+  local expected
+  expected=$(cat <<'EOF'
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,3 +1,3 @@
+ a
+ b
+-c
++C
+EOF
+  )
+  expect "$(cat "vendor/$CRATE/triad.patch"; echo .)" "$expected"$'\n.'
+  expect "$(ls -A "vendor/$CRATE")" triad.patch
 }
 
 # Run case function $1 in a subshell with errexit, so a failed setup step fails the case.
@@ -104,6 +143,7 @@ run_case() {
 run_case identical_trees_keep_the_patch
 run_case a_missing_tree_keeps_the_patch
 run_case a_changed_file_writes_the_patch
+run_case a_failed_writer_keeps_another_writers_patch
 
 if [[ $failures -gt 0 ]]; then
   echo "$failures case(s) failed" >&2
