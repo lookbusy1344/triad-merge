@@ -295,9 +295,9 @@ impl MergeWindow {
             if changed {
                 state.set_hidden_lines(hidden, cx);
             }
-            state.set_spacers(spacers, cx);
             state.set_spacer_notes(notes, cx);
         });
+        crate::spacer_rows::set(&self.result, &spacers, cx);
         self.scroll.set_folds(
             folds.iter().map(|fold| fold.rows.clone()).collect(),
             f32::from(self.typography.line_height()),

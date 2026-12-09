@@ -72,7 +72,7 @@ etcetera = "0.11"
 dunce = "1.0.5"
 # Revision and index reading only. Exact pin: the version jj-lib uses, so the build holds one gix.
 gix = { version = "=0.90.0", default-features = false, features = ["revision", "sha1"] }
-gpui-kit = "=0.8.1"
+gpui-kit = "=0.13.0"
 imara-diff = "0.2"
 # Already in the tree through jj-lib; the current time for jj revset date patterns, and the
 # local time of a line origin.
@@ -116,13 +116,13 @@ regex = "1.13"
 unicase = "2.10"
 # Exact pins: the versions gpui-component builds, so the build holds one tree-sitter. The top
 # panes parse with it directly, in chunks (docs/DESIGN.md §F6.3); the grammars test that.
-tree-sitter = "=0.26.13"
+tree-sitter = "=0.27.2"
 tree-sitter-rust = "=0.24.2"
 tree-sitter-c = "=0.24.2"
 tree-sitter-cpp = "=0.23.4"
 tree-sitter-c-sharp = "=0.23.5"
 tree-sitter-swift = "=0.7.4"
-# The versions gpui-component 0.8.1 links, so each grammar builds once.
+# The versions gpui-component 0.13.0 links, so each grammar builds once.
 tree-sitter-bash = "=0.23.3"
 tree-sitter-go = "=0.23.4"
 tree-sitter-html = "=0.23.2"
@@ -130,7 +130,7 @@ tree-sitter-java = "=0.23.5"
 tree-sitter-javascript = "=0.23.1"
 tree-sitter-json = "=0.24.8"
 tree-sitter-kotlin-sg = "=0.4.0"
-tree-sitter-md = "=0.5.1"
+tree-sitter-md = "=0.5.4"
 tree-sitter-css = "=0.23.2"
 tree-sitter-toml-ng = "=0.7.0"
 tree-sitter-yaml = "=0.7.1"
@@ -150,7 +150,7 @@ tracing-appender = "0.2"
 whoami = "2.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "std"] }
 
-# gpui-base 0.8.1 with triad's editor patch (DESIGN.md §A6.1, vendor/gpui-base/PATCHES.md).
+# gpui-base 0.13.0 with triad's editor patch (DESIGN.md §A6.1, vendor/gpui-base/PATCHES.md).
 # jj-local-util 0.48.0 with a test-only feature that skips the flush to disk
 # (DESIGN.md §A13.5, vendor/jj-local-util/PATCHES.md).
 [patch.crates-io]

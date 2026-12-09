@@ -10,7 +10,7 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyView, AnyWindowHandle, App, Entity, TestAppContext, VisualTestContext, px};
 use merge_app::diff_window::DiffWindow;
 use merge_app::open_dialog::{Mode, OpenDialog, START_ID, Slot};
-use merge_app::{ExitCode, MergeWindow, WindowSettings};
+use merge_app::{ExitCode, MergeWindow, Opening, WindowSettings};
 use merge_core::diff2::Side;
 use tempfile::TempDir;
 
@@ -32,14 +32,13 @@ fn opened(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<OpenDialog>) {
     common::open_rendered(cx, |cx| open_dialog(WindowSettings::default(), cx))
 }
 
-fn open_dialog(settings: WindowSettings, cx: &mut App) -> (AnyWindowHandle, Entity<OpenDialog>) {
+fn open_dialog(settings: WindowSettings, cx: &mut App) -> Opening<OpenDialog> {
     merge_app::open_dialog::open(
         settings,
         merge_session::repository::Discovery::default(),
         NO_WATCH,
         cx,
     )
-    .expect("the dialog opens")
 }
 
 fn fill(cx: &mut TestAppContext, window: AnyWindowHandle, slot: Slot, path: &Path) {
@@ -347,11 +346,7 @@ fn the_dialog_aligns_with_the_settings_options(cx: &mut TestAppContext) {
         },
         ..WindowSettings::default()
     };
-    let (window, _) = cx.update(|cx| {
-        crate::common::init(cx);
-        open_dialog(settings, cx)
-    });
-    act(cx, window, TestWindowExt::render_frame);
+    let (window, _) = common::open_rendered(cx, |cx| open_dialog(settings, cx));
     fill_all(cx, window, dir.path());
     act(cx, window, |window, cx| window.click(START_ID, cx));
     cx.run_until_parked();
@@ -505,11 +500,7 @@ fn the_output_names_the_language_the_merge_keeps_syntax_boundaries_in(cx: &mut T
         },
         ..WindowSettings::default()
     };
-    let (window, _) = cx.update(|cx| {
-        crate::common::init(cx);
-        open_dialog(settings, cx)
-    });
-    act(cx, window, TestWindowExt::render_frame);
+    let (window, _) = common::open_rendered(cx, |cx| open_dialog(settings, cx));
     for (slot, name) in [
         (Slot::Base, "base"),
         (Slot::Left, "left"),

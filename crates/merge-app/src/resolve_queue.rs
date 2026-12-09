@@ -238,13 +238,19 @@ fn arrived(queue: &Rc<RefCell<Queue>>, found: Found, cx: &mut App) {
         window_settings(next.opened, &state.finder.cwd, next.repo, state.settings.clone());
     drop(state);
     queue.borrow_mut().finder.opened.push(next.file);
-    match crate::window::open(doc, &settings, cx) {
-        Ok((window, _)) => queue.borrow_mut().window = Some(window),
-        Err(error) => {
-            report(&QueueError::from(error));
-            end(queue, ExitCode::Error, cx);
-        }
-    }
+    let opening = crate::window::open(doc, settings, cx);
+    let queue = Rc::clone(queue);
+    cx.spawn(async move |cx| {
+        let opened = opening.await;
+        cx.update(|cx| match opened {
+            Ok((window, _)) => queue.borrow_mut().window = Some(window),
+            Err(error) => {
+                report(&QueueError::from(error));
+                end(&queue, ExitCode::Error, cx);
+            }
+        });
+    })
+    .detach();
 }
 
 /// End the run with `code`. The callback runs with the queue unborrowed, so it may use it.

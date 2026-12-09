@@ -1081,8 +1081,8 @@ fn the_view_menu_follows_the_active_window(cx: &mut TestAppContext) {
     activate(cx, first);
     assert_eq!(view_ticks(cx), ticks([false, true, false, false, false, false, true]));
     let settings = WindowSettings { base_pane: true, soft_wrap: true, ..WindowSettings::default() };
-    let (second, _) =
-        cx.update(|cx| merge_app::open(mixed(), &settings, cx).expect("window opens"));
+    let opening = cx.update(|cx| merge_app::open(mixed(), settings, cx));
+    let (second, _) = crate::common::opened(cx, opening);
     activate(cx, second);
     assert_eq!(view_ticks(cx), ticks([true, true, true, false, false, false, true]));
     activate(cx, first);

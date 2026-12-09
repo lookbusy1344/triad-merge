@@ -130,6 +130,31 @@ EOF
   expect "$(<nextest)" 'nextest run --workspace --profile quick -E package(b) | package(c)'
 }
 
+# The quick gate leaves both exhaustive wrap sweeps to the full suite.
+checks_quick_skips_both_slow_wrap_sweeps() {
+  local dir="$work/vendor-wrap"
+  mkdir -p "$dir/script" "$dir/bin"
+  cd "$dir"
+  cp "$ROOT/script/checks" "$ROOT/script/platform.sh" script/
+  printf '#!/usr/bin/env bash\nexit 0\n' >script/check-workspace
+  chmod +x script/check-workspace
+
+  cat >bin/cargo <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  'metadata '*) printf '%s\n' '{"packages":[]}' ;;
+  'nextest run --manifest-path '*)
+    printf '%s\n' "$*" >>vendor-nextest
+    ;;
+esac
+EOF
+  chmod +x bin/cargo
+
+  PATH="$dir/bin:$PATH" script/checks --quick vendor/gpui-base/src/lib.rs >/dev/null
+  local invocation='nextest run --manifest-path vendor/gpui-base/Cargo.toml --features test-support --lib -E not test(/(fast|table)_resize_matches_cold_wrapping_at_fractional_thresholds$/)'
+  expect "$(<vendor-nextest)" "$invocation --no-run"$'\n'"$invocation"
+}
+
 # check-workspace fails on a script with a #! line that is not executable, as a commit from
 # Windows leaves it, and passes once it is. Windows has no executable bit to check.
 check_workspace_names_a_script_without_the_executable_bit() {
@@ -165,6 +190,7 @@ EOF
 run_case pre_commit_passes_slash_paths
 run_case pre_commit_skips_docs
 run_case checks_filters_changed_crate_and_dependents
+run_case checks_quick_skips_both_slow_wrap_sweeps
 run_case check_workspace_names_a_script_without_the_executable_bit
 
 if [[ $failures -gt 0 ]]; then

@@ -4,7 +4,7 @@
 #
 # - Compares the release's MSRV with the toolchain and its gix with triad's pin.
 # - Sets the exact pins on jj-lib, jj-core and jj-local-util, and gix to the release's.
-# - Replaces vendor/jj-local-util through script/vendor-jj-local-util.
+# - Replaces vendor/jj-local-util through script/vendor-crate.
 # - Updates Cargo.lock, then lists each crate the build now holds twice that it held once.
 #   A second copy of a crate whose types cross jj-lib's API (gix, jiff) breaks the build or
 #   bloats it: move triad's own requirement to jj's.
@@ -56,7 +56,7 @@ fi
 
 # Vendor first: it touches only vendor/, so a failed download or patch leaves the pins and
 # the vendored copy in step, and the script runs again from the start.
-script/vendor-jj-local-util "${version}"
+script/vendor-crate jj-local-util "${version}"
 
 for crate in "${jj_crates[@]}"; do
     sed -E -i.bak "s/^(${crate} = (\{ version = )?\")=[0-9]+\.[0-9]+\.[0-9]+\"/\1=${version}\"/" Cargo.toml

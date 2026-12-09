@@ -203,9 +203,14 @@ fi
 # Runs the binary that the build, or nextest's build of the integration tests, leaves.
 [[ "${jj_repos}" == true ]] && run script/test-jj-repos
 # gpui-base sits outside the workspace; its own unit tests cover the patch.
+readonly gpui_base_slow_tests='test(/(fast|table)_resize_matches_cold_wrapping_at_fractional_thresholds$/)'
 # Built outside the timeout, as the workspace's tests are.
 if [[ "${gpui_base_tests}" == true ]]; then
     gpui_base_tests_args=(--manifest-path vendor/gpui-base/Cargo.toml --features test-support --lib)
+    # The full suite runs upstream's exhaustive wrap sweeps (DESIGN.md §A13.5).
+    if [[ "${quick}" == true ]]; then
+        gpui_base_tests_args+=(-E "not ${gpui_base_slow_tests}")
+    fi
     run env CARGO_TARGET_DIR=target/vendor cargo nextest run "${gpui_base_tests_args[@]}" --no-run
     run ${test_prefix[@]+"${test_prefix[@]}"} env CARGO_TARGET_DIR=target/vendor \
         cargo nextest run "${gpui_base_tests_args[@]}"

@@ -1,5 +1,5 @@
-// Modified for Triad: a row keeps no copy of its text; whitespace symbols come from the
-// buffer. See PATCHES.md.
+// Modified for Triad: x for offsets asked in rising order, for the whitespace symbols. See
+// PATCHES.md.
 //! A visual row whose offsets remain in source UTF-8 bytes.
 use gpui::{App, Pixels, Point, ShapedLine, SharedString, TextAlign, Window, point, px};
 use std::ops::Range;
@@ -11,18 +11,36 @@ pub(crate) struct InlineFragment {
     pub(crate) x: Pixels,
     pub(crate) width: Pixels,
     pub(crate) text: Option<ShapedLine>,
+    /// For an inlay, whose `range` is empty: whether the caret at its offset is drawn
+    /// before it rather than after.
+    pub(crate) caret_before: bool,
+}
+impl InlineFragment {
+    fn x_for_index(&self, ix: usize) -> Pixels {
+        self.x
+            + self.text.as_ref().map_or(
+                if ix <= self.range.start {
+                    px(0.)
+                } else {
+                    self.width
+                },
+                |line| line.x_for_index(ix.saturating_sub(self.range.start)),
+            )
+    }
 }
 
 pub(crate) struct InputLine {
     pub(crate) len: usize,
     pub(crate) width: Pixels,
+    pub(crate) text: SharedString,
     content: Content,
 }
-// Keep the ordinary shaped row inline: boxing it would add an allocation to
-// every existing plain-text row. Only token rows allocate fragment storage.
-#[allow(clippy::large_enum_variant)]
+// A shaped row is boxed: `ShapedLine` keeps its decoration runs inline, kilobytes
+// per row, and a long wrapped line lays out tens of thousands of unshaped rows
+// that would otherwise each be that large. Only shaped rows near the viewport
+// pay the allocation.
 enum Content {
-    Text(ShapedLine),
+    Text(Box<ShapedLine>),
     Inline(Vec<InlineFragment>),
 }
 impl From<ShapedLine> for InputLine {
@@ -30,7 +48,8 @@ impl From<ShapedLine> for InputLine {
         Self {
             len: line.len,
             width: line.width,
-            content: Content::Text(line),
+            text: line.text.clone(),
+            content: Content::Text(Box::new(line)),
         }
     }
 }
@@ -39,8 +58,21 @@ impl InputLine {
         let width = fragments.last().map_or(px(0.), |f| f.x + f.width);
         Self {
             len: text.len(),
+            text,
             width,
             content: Content::Inline(fragments),
+        }
+    }
+    /// A row away from the viewport, keeping its length without being shaped.
+    ///
+    /// It has no glyphs and no width: it is never painted where it can be seen, and only its
+    /// length is needed to place the rows after it.
+    pub(crate) fn unshaped(len: usize) -> Self {
+        Self {
+            len,
+            width: px(0.),
+            text: SharedString::default(),
+            content: Content::Inline(Vec::new()),
         }
     }
     pub(crate) fn x_for_index(&self, ix: usize) -> Pixels {
@@ -48,20 +80,17 @@ impl InputLine {
             Content::Text(line) => line.x_for_index(ix),
             Content::Inline(fragments) => {
                 for f in fragments {
-                    if ix < f.range.end {
-                        return f.x
-                            + f.text.as_ref().map_or(
-                                if ix <= f.range.start { px(0.) } else { f.width },
-                                |line| line.x_for_index(ix.saturating_sub(f.range.start)),
-                            );
+                    if ix < f.range.end || (ix == f.range.start && f.caret_before) {
+                        return f.x_for_index(ix);
                     }
                 }
                 self.width
             }
         }
     }
-    /// `x_for_index` for offsets asked in rising order, in one pass over the fragments and
-    /// glyphs: the whitespace symbols of a long line cost one scan, not one per character.
+    /// Triad: [`Self::x_for_index`] for offsets asked in rising order, in one pass over the
+    /// fragments and glyphs: the whitespace symbols of a long line cost one scan, not one per
+    /// character.
     pub(crate) fn x_for_rising_index(&self) -> Box<dyn FnMut(usize) -> Pixels + '_> {
         match &self.content {
             Content::Text(line) => Box::new(char_marks::x_for_rising_index(line)),
@@ -70,7 +99,11 @@ impl InputLine {
                 let mut current = 0;
                 let mut shaped = None;
                 Box::new(move |ix| {
-                    while fragments.get(current).is_some_and(|f| ix >= f.range.end) {
+                    // A fragment `x_for_index` passes over for one offset, it passes over
+                    // for every later one.
+                    while fragments.get(current).is_some_and(|f| {
+                        ix >= f.range.end && !(ix == f.range.start && f.caret_before)
+                    }) {
                         current += 1;
                         shaped = None;
                     }
@@ -95,7 +128,8 @@ impl InputLine {
             Content::Inline(fragments) => {
                 for f in fragments {
                     if x <= f.x + f.width {
-                        return f.text.as_ref().map_or(
+                        // A click on an inlay lands on its offset.
+                        return f.text.as_ref().filter(|_| !f.range.is_empty()).map_or(
                             if x - f.x < f.width / 2. {
                                 f.range.start
                             } else {
@@ -107,6 +141,19 @@ impl InputLine {
                 }
                 self.len
             }
+        }
+    }
+    /// The left and right edges of the characters in `range`, which lie in one fragment.
+    /// Unlike [`Self::x_for_index`], an inlay at either end is outside them.
+    pub(crate) fn x_range_for_chars(&self, range: Range<usize>) -> (Pixels, Pixels) {
+        match &self.content {
+            Content::Text(line) => (line.x_for_index(range.start), line.x_for_index(range.end)),
+            Content::Inline(fragments) => fragments
+                .iter()
+                .find(|f| f.range.start <= range.start && range.start < f.range.end)
+                .map_or((self.width, self.width), |f| {
+                    (f.x_for_index(range.start), f.x_for_index(range.end))
+                }),
         }
     }
     pub(crate) fn index_for_x(&self, x: Pixels) -> Option<usize> {
@@ -189,39 +236,72 @@ impl InputLine {
 mod tests {
     use super::*;
 
-    /// Token fragments without shaped text: 0..2 over 0..20 px, 2..5 over 20..50 px, then a
-    /// 10 px gap, 5..6 over 60..70 px.
-    fn tokens() -> InputLine {
-        let fragment = |range: Range<usize>, x: f32, width: f32| InlineFragment {
+    fn fragment(range: Range<usize>, x: f32, width: f32, text: Option<ShapedLine>) -> InlineFragment {
+        InlineFragment {
             range,
             x: px(x),
             width: px(width),
-            text: None,
-        };
+            text,
+            caret_before: false,
+        }
+    }
+
+    /// Token fragments without shaped text: 0..2 over 0..20 px, 2..5 over 20..50 px, then a
+    /// 10 px gap, 5..6 over 60..70 px.
+    fn tokens() -> InputLine {
         InputLine::inline(
             "abcdef".into(),
-            vec![fragment(0..2, 0., 20.), fragment(2..5, 20., 30.), fragment(5..6, 60., 10.)],
+            vec![
+                fragment(0..2, 0., 20., None),
+                fragment(2..5, 20., 30., None),
+                fragment(5..6, 60., 10., None),
+            ],
         )
     }
 
     /// x per offset, by hand: a token's start at its left edge, any offset inside it at its
     /// right edge, and past the last token the line's width.
-    const TOKEN_XS: [(usize, f32); 9] =
-        [(0, 0.), (1, 20.), (1, 20.), (2, 20.), (3, 50.), (4, 50.), (5, 60.), (6, 70.), (7, 70.)];
+    const TOKEN_XS: [(usize, f32); 9] = [
+        (0, 0.),
+        (1, 20.),
+        (1, 20.),
+        (2, 20.),
+        (3, 50.),
+        (4, 50.),
+        (5, 60.),
+        (6, 70.),
+        (7, 70.),
+    ];
 
     #[test]
-    fn token_offsets_place_at_their_tokens_edges() {
-        let line = tokens();
-        let xs: Vec<_> = TOKEN_XS.iter().map(|&(ix, _)| f32::from(line.x_for_index(ix))).collect();
-        assert_eq!(xs, TOKEN_XS.map(|(_, x)| x));
-    }
-
-    #[test]
-    fn rising_offsets_place_as_single_lookups_do() {
+    fn rising_offsets_place_at_their_tokens_edges() {
         let line = tokens();
         let mut x_at = line.x_for_rising_index();
         let xs: Vec<_> = TOKEN_XS.iter().map(|&(ix, _)| f32::from(x_at(ix))).collect();
         assert_eq!(xs, TOKEN_XS.map(|(_, x)| x));
+    }
+
+    #[test]
+    fn rising_offsets_may_skip_tokens() {
+        let line = tokens();
+        let mut x_at = line.x_for_rising_index();
+        assert_eq!([0, 5, 7].map(|ix| f32::from(x_at(ix))), [0., 60., 70.]);
+    }
+
+    #[test]
+    fn an_inlay_drawn_after_the_caret_lies_before_its_offset() {
+        // "ab", an inlay at 1 over 10..25 px, the caret before it, then "b".
+        let mut inlay = fragment(1..1, 10., 15., None);
+        inlay.caret_before = true;
+        let line = InputLine::inline(
+            "ab".into(),
+            vec![fragment(0..1, 0., 10., None), inlay, fragment(1..2, 25., 10., None)],
+        );
+        let single: Vec<_> = (0..=2).map(|ix| line.x_for_index(ix)).collect();
+        let mut x_at = line.x_for_rising_index();
+        let rising: Vec<_> = (0..=2).map(&mut x_at).collect();
+        assert_eq!(rising, single);
+        assert_eq!(rising, [px(0.), px(10.), px(35.)]);
     }
 
     #[gpui::test]
@@ -244,9 +324,9 @@ mod tests {
             let line = InputLine::inline(
                 "abcdefg".into(),
                 vec![
-                    InlineFragment { range: 0..3, x: px(0.), width: abc_width, text: Some(abc) },
-                    InlineFragment { range: 3..6, x: abc_width, width: def_width, text: Some(def) },
-                    InlineFragment { range: 6..7, x: abc_width + def_width, width: px(10.), text: None },
+                    fragment(0..3, 0., f32::from(abc_width), Some(abc)),
+                    fragment(3..6, f32::from(abc_width), f32::from(def_width), Some(def)),
+                    fragment(6..7, f32::from(abc_width + def_width), 10., None),
                 ],
             );
             let single: Vec<_> = (0..=8).map(|ix| line.x_for_index(ix)).collect();
@@ -254,12 +334,5 @@ mod tests {
             let rising: Vec<_> = (0..=8).map(&mut x_at).collect();
             assert_eq!(rising, single);
         });
-    }
-
-    #[test]
-    fn rising_offsets_may_skip_tokens() {
-        let line = tokens();
-        let mut x_at = line.x_for_rising_index();
-        assert_eq!([0, 5, 7].map(|ix| f32::from(x_at(ix))), [0., 60., 70.]);
     }
 }

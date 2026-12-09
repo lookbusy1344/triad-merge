@@ -16,7 +16,7 @@ fn shown(cx: &mut TestAppContext, view: &Entity<MergeWindow>) -> Shown {
     cx.read(|cx| {
         let state = view.read(cx).result_editor().read(cx);
         (
-            state.display_map().spacers().to_vec(),
+            crate::common::spacer_rows(state.display_map()),
             state
                 .spacer_notes()
                 .iter()

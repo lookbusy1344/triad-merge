@@ -11,7 +11,9 @@ use gpui_kit::component::{ActiveTheme as _, Theme, ThemeConfig};
 pub(crate) const RADIUS: usize = 4;
 
 fn with_radius(config: &ThemeConfig) -> Rc<ThemeConfig> {
-    Rc::new(ThemeConfig { radius: Some(RADIUS), ..config.clone() })
+    let mut config = config.clone();
+    config.radius = Some(RADIUS);
+    Rc::new(config)
 }
 
 /// Give both themes Zed's radius and redraw in the current mode.

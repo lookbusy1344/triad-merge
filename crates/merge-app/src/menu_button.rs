@@ -309,13 +309,12 @@ mod tests {
     /// tooltip's delay and give the number of tooltips built.
     fn tooltips_on_hover(cx: &mut TestAppContext, open_menu: bool) -> usize {
         let builds = Rc::new(Cell::new(0));
-        let window = cx.update(|cx| {
+        cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_reduce_motion(true);
-            let builds = Rc::clone(&builds);
-            cx.open_window(gpui_kit::WindowOptions::default(), |_, cx| cx.new(|_| Probe { builds }))
-                .expect("window opens")
         });
+        let probe = Rc::clone(&builds);
+        let window = cx.add_window(|_, _| Probe { builds: probe });
         let act = |cx: &mut TestAppContext, f: &dyn Fn(&mut Window, &mut App)| {
             cx.update_window(window.into(), |_, window, cx| f(window, cx)).expect("window open");
         };

@@ -106,12 +106,13 @@ fn open_files_with(
     right: DiffFile,
     settings: &DiffSettings,
 ) -> Opened {
-    let (window, (view, finished)) = common::open_rendered(cx, |cx| {
-        let finished = Finished::install(cx);
-        let (window, view) =
-            merge_app::diff_window::open(left, right, settings, cx).expect("window opens");
-        (window, (view, finished))
+    let finished = cx.update(|cx| {
+        common::init(cx);
+        Finished::install(cx)
     });
+    let settings = settings.clone();
+    let (window, view) =
+        common::open_rendered(cx, |cx| merge_app::diff_window::open(left, right, settings, cx));
     Opened { window, view, finished }
 }
 
@@ -1314,7 +1315,7 @@ fn rows(
 ) -> (Vec<(usize, usize)>, usize) {
     cx.read(|cx| {
         let map = view.read(cx).editor(side).read(cx).display_map();
-        (map.spacers().to_vec(), map.display_row_count())
+        (common::spacer_rows(map), map.display_row_count())
     })
 }
 
@@ -2838,15 +2839,13 @@ fn a_chord_bound_to_find_opens_the_focused_panes_search(cx: &mut TestAppContext)
     bindings.apply(Keybind::parse("ctrl+j=find", Platform::CURRENT).expect("the line reads"));
     let files = Files::new(SEARCH_LEFT, SEARCH_RIGHT);
     let (left, right) = (files.file(Side::Left, false), files.file(Side::Right, false));
-    let (window, view, _finished) = cx.update(|cx| {
+    let (opening, _finished) = cx.update(|cx| {
         gpui_kit::init(cx);
         merge_app::init_with(&bindings, cx);
         let finished = Finished::install(cx);
-        let (window, view) =
-            merge_app::diff_window::open(left, right, &DiffSettings::default(), cx)
-                .expect("window opens");
-        (window, view, finished)
+        (merge_app::diff_window::open(left, right, DiffSettings::default(), cx), finished)
     });
+    let (window, view) = common::opened(cx, opening);
     act(cx, window, TestWindowExt::render_frame);
     act(cx, window, |window, cx| {
         window.click(pane_id(Side::Right), cx);

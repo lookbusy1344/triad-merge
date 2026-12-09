@@ -11,11 +11,10 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, ElementId, Entity,
-    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Pixels, Rems,
-    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    TestSupportExt as _, Window, WindowBounds, WindowOptions, div, prelude::FluentBuilder as _, px,
-    rems, size,
+    App, AppContext as _, Bounds, ClickEvent, Context, ElementId, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, PathPromptOptions, Pixels, Rems, Render, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _, Window,
+    WindowBounds, WindowOptions, div, prelude::FluentBuilder as _, px, rems, size,
 };
 use merge_core::document::Labels;
 use merge_session::invocation::MergeFiles;
@@ -26,7 +25,7 @@ use merge_view::status::FileNames;
 use crate::decorations::{self, Fit};
 use crate::diff_window::{self, DiffFile, DiffLookup, Origin};
 use crate::load_error::LoadError;
-use crate::window::{OpenError, WindowSettings};
+use crate::window::{Opening, WindowSettings};
 use crate::{ExitCode, alert, finish, ignore_closed_view, run, strings, toolbar};
 
 const ROOT_ID: &str = "open-dialog";
@@ -159,7 +158,7 @@ enum Load {
 }
 
 /// Opens the window of the inputs a [`Load`] loaded.
-type Opener = Box<dyn FnOnce(&mut App) -> Result<(), LoadError> + Send>;
+type Opener = Box<dyn FnOnce(&mut App) -> Task<Result<(), LoadError>> + Send>;
 
 impl Load {
     /// Read the inputs, find their repository and merge them.
@@ -177,9 +176,7 @@ impl Load {
                     file_names: FileNames::three_way(&files.base, &files.left, &files.right),
                     ..settings
                 };
-                Ok(Box::new(move |cx| {
-                    crate::window::open(doc, &settings, cx).map(drop).map_err(LoadError::from)
-                }))
+                Ok(Box::new(move |cx| opened(crate::window::open(doc, settings, cx), cx)))
             }
             Self::Diff { left, right, settings, discovery, watch } => {
                 let cwd = settings.cwd.as_deref();
@@ -205,27 +202,28 @@ impl Load {
                     watch,
                     ..run::diff_settings(None, diff_options, settings, Some(origins), kind)
                 };
-                Ok(Box::new(move |cx| {
-                    diff_window::open(left, right, &settings, cx).map(drop).map_err(LoadError::from)
-                }))
+                Ok(Box::new(move |cx| opened(diff_window::open(left, right, settings, cx), cx)))
             }
         }
     }
+}
+
+/// The window `opening` gives, once open, as a load's result.
+fn opened<V: 'static>(opening: Opening<V>, cx: &mut App) -> Task<Result<(), LoadError>> {
+    cx.spawn(async move |_| opening.await.map(drop).map_err(LoadError::from))
 }
 
 /// Open the dialog. The merge window it starts gets `settings`, with the output slot's path;
 /// the diff window gets their text, colour and scroll settings, and watches its files when
 /// `watch` is set (spec §6.1).
 ///
-/// # Errors
-///
-/// [`OpenError::Window`] when the platform refuses a window.
+/// The task fails with [`crate::OpenError::Window`] when the platform refuses a window.
 pub fn open(
     settings: WindowSettings,
     discovery: Discovery,
     watch: bool,
     cx: &mut App,
-) -> Result<(AnyWindowHandle, Entity<OpenDialog>), OpenError> {
+) -> Opening<OpenDialog> {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
@@ -234,7 +232,7 @@ pub fn open(
         ))),
         ..crate::menu_bar::plain_options()
     };
-    Ok(gpui_kit::open_window(options, cx, |window, cx| {
+    crate::window::open_window(options, cx, move |window, cx| {
         window.set_window_title(&strings::open_title(Mode::default()));
         // Closing the dialog cancels: nothing is written.
         window.on_window_should_close(cx, |_, cx| {
@@ -242,7 +240,7 @@ pub fn open(
             true
         });
         cx.new(|cx| OpenDialog::new(settings, discovery, watch, window, cx))
-    })?)
+    })
 }
 
 impl OpenDialog {
@@ -320,8 +318,16 @@ impl OpenDialog {
         self.error = None;
         self.loading = Some(cx.spawn_in(window, async move |this, cx| {
             let loaded = cx.background_spawn(async move { load.run() }).await;
+            let opening = match cx.update(|_, cx| loaded.map(|open| open(cx))) {
+                Ok(opening) => opening,
+                Err(closed) => return ignore_closed_view::<()>(Err(closed)),
+            };
+            let opened = match opening {
+                Ok(task) => task.await,
+                Err(error) => Err(error),
+            };
             ignore_closed_view(this.update_in(cx, |this, window, cx| {
-                this.loaded(loaded, window, cx);
+                this.loaded(opened, window, cx);
             }));
         }));
         cx.notify();
@@ -352,15 +358,15 @@ impl OpenDialog {
         })
     }
 
-    /// Open the window of the inputs `loaded`, or say why not.
+    /// Close once the inputs' window is open, or say why it did not open.
     fn loaded(
         &mut self,
-        loaded: Result<Opener, LoadError>,
+        opened: Result<(), LoadError>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.loading = None;
-        match loaded.and_then(|open| open(cx)) {
+        match opened {
             Ok(()) => window.remove_window(),
             Err(error) => self.error = Some(crate::error_text::describe(&error).into()),
         }

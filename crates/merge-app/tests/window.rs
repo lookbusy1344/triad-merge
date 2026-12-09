@@ -809,3 +809,19 @@ fn line_numbers_follow_the_pick_target_and_precede_the_conflict_mark(cx: &mut Te
         [(PICK_SLOT, digits, AFTER_NUMBERS), (PICK_SLOT + DIVIDER, digits, AFTER_NUMBERS)]
     );
 }
+
+/// The caret blinks every 500 ms and rests, shown, 10 s after the last key, click or focus
+/// (spec §9), so an idle window draws nothing; the theme carries the policy to every editor.
+#[gpui_kit::test]
+fn the_caret_blinks_then_rests_after_ten_seconds(cx: &mut TestAppContext) {
+    use gpui_kit::base::input::CursorBlink;
+    cx.update(common::init);
+    let expected = CursorBlink::blinking(Duration::from_millis(500))
+        .with_idle_timeout(Duration::from_secs(10));
+    cx.update(|cx| assert_eq!(gpui_kit::base::Theme::global(cx).cursor_blink, expected));
+    // A change of mode keeps it.
+    cx.update(|cx| {
+        gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+        assert_eq!(gpui_kit::base::Theme::global(cx).cursor_blink, expected);
+    });
+}

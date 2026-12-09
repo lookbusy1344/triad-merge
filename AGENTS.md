@@ -131,6 +131,8 @@ Push only on explicit request. Before `jj git push` or moving a shared bookmark,
 | Try a merge by hand | `cargo build --workspace`, then the inputs in `fixtures/demo/README.md` |
 | Disposable jj repositories, and the check of triad's jj commands in them; needs the pinned `jj` on `PATH` | `script/gen-conflict-repo`, `script/gen-jj-repo SCENARIO`, `script/test-jj-repos` (`docs/test-repos.md`) |
 | Upgrade jj: pins, oracles, the jj-cli behaviour triad copies, docs and checks | `docs/jj-upgrade.md`: `script/upgrade-jj X.Y.Z`, then `script/jj-compare OLD X.Y.Z` |
+| Compare the jj-lib and gpui-kit pins with crates.io; reports only, release step 2 | `script/check-pins` |
+| Upgrade gpui-kit: pin, vendored gpui-base, tree-sitter pins, docs and checks | `docs/gpui-kit-upgrade.md`: `script/upgrade-gpui-kit X.Y.Z` |
 | Benchmarks against spec §9 | `cargo bench -p merge-core --bench merge`, `cargo bench -p merge-syntax --bench boundaries`, `cargo bench -p merge-cli --bench memory`, then `script/check-bench` |
 | Lines of Rust, product code and tests apart, for README § Code size | `script/code-size` |
 | Costs spec §9 sets no target for: `resolve`'s repository steps on 10k and 100k files (`DESIGN.md` §D5.5), `annotate` against history length (§C5.5) | `cargo bench -p merge-cli --bench resolve`, `--bench annotate` |
@@ -165,5 +167,5 @@ Push only on explicit request. Before `jj git push` or moving a shared bookmark,
 | `images` | Mark, logo and app icon as SVG, PNG, ICNS and ICO, from `script/gen-images.swift`. |
 | `packaging/linux` | Desktop entry of the Linux packages. |
 | `docs` | The documents README § Documents lists. |
-| `vendor/gpui-base` | `gpui-base` 0.8.1 with triad's editor patch, through `[patch.crates-io]`. Outside the workspace: no workspace lints, `cargo fmt` or `jj fix`. See its `PATCHES.md`. |
+| `vendor/gpui-base` | `gpui-base` 0.13.0 with triad's editor patch, through `[patch.crates-io]`. Outside the workspace: no workspace lints, `cargo fmt` or `jj fix`. See its `PATCHES.md`. |
 | `vendor/jj-local-util` | `jj-local-util` 0.48.0 with a test-only `skip-sync` feature, which leaves out jj's flush to disk, through `[patch.crates-io]`. Outside the workspace, as `vendor/gpui-base`. Each jj upgrade replaces it. See its `PATCHES.md`. |

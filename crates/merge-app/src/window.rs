@@ -517,6 +517,32 @@ pub enum OpenError {
     Window(#[from] anyhow::Error),
 }
 
+/// A window the platform is opening: it gives the window and its view once open.
+pub type Opening<V> = Task<Result<(AnyWindowHandle, Entity<V>), OpenError>>;
+
+/// Open a window through gpui-kit, which builds its view once the platform opens it.
+pub(crate) fn open_window<V: Render>(
+    options: WindowOptions,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+) -> Opening<V> {
+    let task = gpui_kit::open_window(options, cx, build);
+    cx.spawn(async move |_| Ok(task.await?))
+}
+
+/// `opening`, then `opened` on its view once the window is open.
+pub(crate) fn then_update<V: 'static>(
+    opening: Opening<V>,
+    cx: &mut App,
+    opened: impl FnOnce(&Entity<V>, &mut App) + 'static,
+) -> Opening<V> {
+    cx.spawn(async move |cx| {
+        let (window, view) = opening.await?;
+        cx.update(|cx| opened(&view, cx));
+        Ok((window, view))
+    })
+}
+
 /// Why the session cannot switch to a rebuilt document.
 #[derive(Debug, thiserror::Error)]
 enum RebuildError {
@@ -701,30 +727,28 @@ pub fn default_panes(doc: &MergeDocument) -> PaneSet {
     if inputs.is_three_way() { PaneSet::LeftRight } else { PaneSet::Sides(inputs.sides().len()) }
 }
 
-/// Open a merge window.
-///
-/// # Errors
-///
-/// [`OpenError`] when the panes do not fit the merge or the platform refuses a window.
-pub fn open(
-    doc: MergeDocument,
-    settings: &WindowSettings,
-    cx: &mut App,
-) -> Result<(AnyWindowHandle, Entity<MergeWindow>), OpenError> {
+/// Open a merge window. The task fails with [`OpenError`] when the panes do not fit the merge
+/// or the platform refuses a window.
+pub fn open(doc: MergeDocument, settings: WindowSettings, cx: &mut App) -> Opening<MergeWindow> {
     crate::apply_theme(settings.theme, cx);
     let panes = match default_panes(&doc) {
         PaneSet::LeftRight if settings.base_pane => PaneSet::LeftBaseRight,
         panes => panes,
     };
-    let rows = RowMap::new(&doc, panes)?;
+    let rows = match RowMap::new(&doc, panes) {
+        Ok(rows) => rows,
+        Err(error) => return Task::ready(Err(error.into())),
+    };
     let options = WindowOptions {
         window_bounds: Some(crate::window_bounds(settings.window_size, cx)),
         ..crate::menu_bar::window_options()
     };
-    let title = settings.title.as_deref().map_or(Cow::Borrowed(strings::APP_NAME), escaped);
-    Ok(gpui_kit::open_window(options, cx, |window, cx| {
+    let title = SharedString::from(
+        settings.title.as_deref().map_or(Cow::Borrowed(strings::APP_NAME), escaped).into_owned(),
+    );
+    open_window(options, cx, move |window, cx| {
         window.set_window_title(&title);
-        let view = cx.new(|cx| MergeWindow::new(doc, panes, rows, settings, window, cx));
+        let view = cx.new(|cx| MergeWindow::new(doc, panes, rows, &settings, window, cx));
         // Keys reach the window only through a focused element.
         let result = view.read(cx).result.clone();
         result.update(cx, |state, cx| state.focus(window, cx));
@@ -739,7 +763,7 @@ pub fn open(
             false
         });
         view
-    })?)
+    })
 }
 
 /// Where `settings` say Save & Exit writes, and how.

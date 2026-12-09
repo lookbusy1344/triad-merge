@@ -44,7 +44,9 @@ fn recolour(syntax: &SyntaxColors) -> Result<SyntaxColors, ColourError> {
 fn readable(config: &ThemeConfig) -> Result<ThemeConfig, ColourError> {
     let mut highlight = config.highlight.clone().ok_or(ColourError::NoHighlight)?;
     highlight.syntax = recolour(&highlight.syntax)?;
-    Ok(ThemeConfig { highlight: Some(highlight), ..config.clone() })
+    let mut config = config.clone();
+    config.highlight = Some(highlight);
+    Ok(config)
 }
 
 /// Give the light theme triad's syntax colours and redraw in the current mode.

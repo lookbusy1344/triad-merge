@@ -50,14 +50,13 @@ impl Opened {
 
     fn with(cx: &mut TestAppContext, lines: &[String], document: MergeDocument) -> Self {
         let bindings = bindings(lines);
-        let (window, view, finished) = cx.update(|cx| {
+        let (opening, finished) = cx.update(|cx| {
             gpui_kit::init(cx);
             merge_app::init_with(&bindings, cx);
             let finished = Finished::install(cx);
-            let (window, view) =
-                merge_app::open(document, &WindowSettings::default(), cx).expect("window opens");
-            (window, view, finished)
+            (merge_app::open(document, WindowSettings::default(), cx), finished)
         });
+        let (window, view) = crate::common::opened(cx, opening);
         act(cx, window, TestWindowExt::render_frame);
         Self { window, view, _finished: finished }
     }

@@ -24,7 +24,7 @@ AGENTS.md § Layout lists the crates; §A13.7 gives their layers. The `triad-mer
 |---|---|---|
 | Line diff | `imara-diff` | 0.2.x |
 | Result text model in core | `ropey` | 1.6.x. gpui-base uses ropey 2 beta internally; the two never cross. |
-| GUI | `gpui-kit` (re-exports `gpui-component` and `gpui-base`) | `=0.8.1`, exact pin; bump on purpose |
+| GUI | `gpui-kit` (re-exports `gpui-component` and `gpui-base`) | `=0.13.0`, exact pin. Uses `gpui-pre` 0.3.16. |
 | CLI | `clap` (derive) | 4.x |
 | Errors | `thiserror` in libraries | latest |
 | Serialisation (journal, `--json`) | `serde`, `serde_json` | 1.x |
@@ -166,11 +166,11 @@ A plain-Rust view model with no GPUI. Every lookup is by index or offset, in O(l
 
 #### A6.1 Vendored editor
 
-`vendor/gpui-base` is gpui-base 0.8.1 with triad's patch, through `[patch.crates-io]`, with Apache-2.0 notices; `PATCHES.md` lists every change. The main ones: full-line fills and gutter marks, the edit observer (§F3), spacer rows and their click event, hidden lines (§A6.5), line labels (§C5.4), line numbers by a function, one-pass line layout, a resting caret, and tab stops. The vendored crate sits outside the workspace; `script/checks` runs its unit tests.
+`vendor/gpui-base` holds gpui-base 0.13.0 with triad's patch and the Apache-2.0 notices. Cargo takes it through `[patch.crates-io]`. `PATCHES.md` lists the changes. `triad.patch` records the diff against the release for `script/upgrade-gpui-kit` (`gpui-kit-upgrade.md`). The patch adds full-line fills and gutter marks, the edit observer (§F3), spacer hatching, notes, clicks and eager refresh, hidden lines (§A6.5), line labels (§C5.4), line numbers by a function, character badges and whitespace symbols (§A6.10). The vendored crate sits outside the workspace; `script/checks` runs its unit tests.
 
 Zed paints row highlights and diff hunk backgrounds as quads across the text area and hunk status as a gutter strip. triad does the same and adds a letter, since colour is never the only signal (spec §6.5).
 
-gpui-component's `Input::render` copies the whole text each frame, but only with an accessibility client or `test-support`; it is not measured (§A6.7).
+With an accessibility client active, the editor exposes text runs and the caret. For a buffer over 1 MiB it exposes up to 4 KiB around the caret. See `gpui-kit-issues.md`.
 
 #### A6.2 Window and panes
 
@@ -185,7 +185,8 @@ gpui-component's `Input::render` copies the whole text each frame, but only with
 - Moved blocks (spec §5): `merge_view::moves::move_ends` places each side's moves in the row table, keyed by pane and row, since moves name input lines and the window has up to three panes. Each move has an origin and a destination in its side's pane and, while the base pane shows, a third end on its base lines there. The window keeps the ends and finds them again whenever the rows change: a command that joins regions, a restored session, the base pane shown or hidden. A cell on a side's end's rows takes `MOVE_TONE` for its band (`MoveEnd::tinted`); base's lines keep their region's band, so base shows only the pills; the end's first row holds the pill, `move_pill::move_pill`, which the diff window also uses, in a run placed absolutely against the cell's right edge. A base row can start one end of each side's move, so a row holds a run of pills, and a pill's id names the other end's input. Its press stops there, so the cell starts no selection and makes no other region current.
 - Go to line: a card over the top of the result, after Zed's modal, mapped through `scroll::row_of_line`. It floats in the result's box, so opening it moves no text. Zed's modal takes `row:column`; triad takes a line.
 - Open dialog: Merge and Diff tabs after Zed's modals (small text, a tab strip, icon-only pickers), on gpui-base's headless `Tabs`, which carry tab roles. Start validates the slots on the UI thread and hands a `Load` to the background executor, which reads, decodes and merges the inputs or reads the diff's files and finds their repository; the dialog opens the window when it lands. The button shows its loading state meanwhile and takes no clicks. The dialog keeps one line for its error between the slots and the start button (`docs/STYLE.md` § Errors).
-- gpui-kit's `test-support` pins `cocoa` 0.26.0 and `unicode-properties` 0.1.3 in the lockfile through weak dependency features (rust-lang/cargo#10801).
+- Window opens return an `Opening<V>` task. A tool window stays busy until its child opens. A close requested during the open takes effect when the task settles and removes any child it opened.
+- The macOS title bar reserves 12 px at the left in full screen. Triad sets the inset because its padding overrides gpui-component's padding.
 
 #### A6.3 Scroll sync for every source
 
@@ -213,9 +214,9 @@ The journal (`merge_session::recovery`) holds the format version, SHA-256 of eac
 
 - Two editor panes over `DiffDocument`, edits through the core as in the merge window, per-side undo, a background recompute after 100 ms (`DIFF_DEBOUNCE_MS`). One diff runs at a time: an edit while one runs leaves it, and a diff that lands for an older text starts the next, after the debounce unless a navigation waits. Close and Discard finish only once the save running has landed; a save that fails keeps the window open. gpui-component's `Editor` sets the read-only flag on each render, so read-only goes on the element.
 - File watching: `file_watch::watch` runs `notify` on each file's directory and the directories of its symlink chain, keeping the links watched as well as the target. `Targets` routes an event on any alias to each pane that names it, follows relative links from their own directory, and stops on a cycle or after `MAX_LINKS` (40). A background worker owns the watcher, refreshes aliases after a matching event, adds new directory subscriptions and removes old ones before reporting the change. Failed subscriptions are logged and retried on later events. Each file is reported once per 100 ms settle, by its index; the diff window passes both sides to `DiffWindow::disk_changed`, and the merge window passes OUTPUT to `MergeWindow::output_disk_changed`. Headless tests route target, link, retarget and dangling-file events and check subscriptions through a mock OS watcher; live OS event delivery remains a platform check. `merge_session::diff_session`'s `OwnWrites` holds each side's writes from their start, so a change the watcher reports before the save's result arrives is still the window's own.
-- Reload keeps place: the read off the UI thread also builds a `merge_core::line_map::LineMap`, an exact line diff of the pane's text as the read began against the file's, skipped when they match. `LineMap::offset` moves the caret; `merge_view::scroll::TopAnchor` holds the view's top as a line and a pixel distance below that line's first display row, so spacer rows above the line keep their share of the view. `apply_held_top` sets both panes' top before the left pane lays out, as a jump's reveal does, then once more after the recompute that follows the reload, when the spacers change. An edit or a jump drops it.
+- Reload keeps place: the read off the UI thread also builds a `merge_core::line_map::LineMap`, an exact line diff of the pane's text as the read began against the file's, skipped when they match. `LineMap::offset` moves the caret; `merge_view::scroll::TopAnchor` holds the view's top as a line and a pixel distance below that line's first display row, so spacer rows above the line keep their share of the view. `apply_held_top` sets both panes' top before the left pane lays out, as a jump's reveal does, then once more after the recompute that follows the reload, when the spacers change. `InputBaseState::ask_spacers` updates the display map before the reload reads it, so the anchor includes the new rows. An edit or a jump drops it.
 - OUTPUT watch (spec §6.2): `merge_session::stamp::Stamp` is a file's length and 64-bit SipHash, or its absence. `Stamp::read` hashes the file 64 KiB at a time, so OUTPUT of any size stamps in that much memory. `OutputWatch` stamps OUTPUT as the window opens and after a save that leaves the session open, and checks each reported change against the stamp, off the UI thread. A generation counter, raised by each stamp and each save start, drops a read that began before either. The banner shows while the check differs from the stamp. `OutputWatch::ask` is true for the first change of the session only; while its question is open, `asking_output` makes the result read-only on render and `run` and `edit_regions` drop commands.
-- **Alignment: spacer rows, as Zed does.** Zed's split diff keeps both sides editable and aligns them with spacer rows from its block map. The vendored editor has a `SpacerMap` layer between `FoldMap` and `DisplayMap` (`EditorState::set_spacers`): sorted runs of inserted rows, mapped by binary search, painted hatched, skipped by cursor movement, selection and hit testing. A spacer row is a display row, and line painting places each line at its own display row. `merge_view::diff::spacers` gives each changed region's shorter side the difference in rows. Between a keystroke and the recompute, spacers stay on their line numbers. `EditorState::set_hidden_lines` hides whole lines through `FoldMap`, apart from tree-sitter's folds and with folding off; a hidden line's spacers drop out, and a left press on a spacer row emits `InputEvent::SpacerClick` with the line below it. These carry the fold rows of §G2.
+- **Alignment: spacer rows, as Zed does.** Zed's split diff keeps both sides editable and aligns them with spacer rows from its block map. The vendored editor has a `SpacerMap` layer between `FoldMap` and `DisplayMap` with sorted runs of inserted rows, mapped by binary search, painted hatched, skipped by cursor movement, selection and hit testing. A spacer row is a display row, and line painting places each line at its own display row. `merge_view::diff::spacers` gives each changed region's shorter side the difference in rows. `spacer_rows` installs a fixed `SpacerProvider` with these rows and the fold placeholders. Between a keystroke and the recompute, spacers stay on their line numbers. `EditorState::set_hidden_lines` hides whole lines through `FoldMap`, apart from tree-sitter's folds and with folding off; a hidden line's spacers drop out, and a left press on a spacer row emits `InputEvent::SpacerClick` with the line below it. These carry the fold rows of §G2.
 - **Collapsed unchanged regions** (spec §5). `merge_view::fold::folds` gives the lines each side hides from the regions, the context and the opened regions. The window hands each editor its folds' lines with `set_hidden_lines`; `fold_spacers` moves filler rows off hidden lines and adds one spacer row per fold, which a spacer note names. While the regions lag the text, the folds stay as they are, as the spacers do. `Opened` keeps an opened region by its lines on each side. `Opened::note_patches` takes each edit's patches, last first, opens the folds they touch and moves the opened regions by each patch's `LineEdit`: the lines that differ once what the old and new text share at either end is trimmed, since a replace-all sends the whole text as one patch. `LineEdit::spliced` reads the patch as the old text's first bytes then the new text, so no new text is built. A recompute keeps the opened regions that share lines with an unchanged region. Fold rows are display rows, so scroll sync, the copy buttons, a jump's reveal and a ruler click read rows from the editors' display maps. The editor scrolls a search match out of a fold once it lays out.
 - Spacers give both panes the same rows, so they share one scroll top. The left pane, laid out first, takes a move a frame late.
 - Moved blocks: `merge_view::diff::pieces` cuts each move's end out of its changed region and gives it `MOVE_TONE`, `Tone::Moved`, which takes the `both` colour setting with its band at half the band opacity (`tones::MOVED_BAND_SHARE`), so moved text reads fainter than a side's change and paints no fill over another. `diff::bands` and the ruler's `diff_marks` both read the pieces. Each pane reserves the gutter mark column at all times, so a move found by a recompute does not shift the text; the band carries `MOVE_MARK`. The vendored editor emits `InputEvent::GutterMarkClick { line }` on a press in that column, and `move_target` maps the line to the other end's region and the byte of the block's first line there, none while the regions lag the text. `move_ends` gives each end with the other end's lines; the window floats a pill for each end whose first row lies wholly in view, anchored top-right to the pane, in an `anchored` layer so it paints over the editor text. Its colours are fixed in both themes, `MOVE_PILL_FILL` and `MOVE_PILL_TEXT`, not the move tone, so the pill stands apart from the teal band beneath it. A press on the pill takes the path of a press on the `M`. The right end can sit below its region's start, among new lines, so the jump puts the caret on the block's first line and pins the region with that caret.
@@ -235,19 +236,19 @@ A change to the alignment options re-aligns the open merge while every region ke
 
 `merge_app::measure`: `TRIAD_MEASURE=open|scroll-rows|scroll-result|type|pick|syntax` makes the window act once a frame for 300 frames, reports frame intervals and each action's time on stderr, and exits with 2 without writing. `script/measure-app` runs every mode at 100k and 1M lines and fails on a missed spec §9 target. A window in the background gets 41.7 ms frames and keystrokes three to four times slower, from macOS; keep it frontmost. `script/ax-tree.swift` prints and presses the accessibility tree; GPUI builds it on the first query, so that query can return an empty window.
 
-`script/measure-app 120`, 2026-11-24:
+`script/measure-app 120`, 2026-12-09. The 100k open mode takes 193 ms when run alone. The first launch in the batch takes 355 ms.
 
 | Measure | 100k lines | 1M lines |
 |---|--:|--:|
-| Load and merge | 48–52 ms | 537–547 ms |
-| First frame | 196–257 ms | 743–763 ms |
-| Scroll the top panes, frame p95 | 8.4 ms | 8.4 ms |
-| Scroll the result, frame p95 | 8.4 ms | 8.4 ms |
-| Keystroke work, mean | 0.3 ms | 2.3 ms |
-| Keystroke work, max | 1.1 ms | 5.5 ms |
-| Pick work, mean | 0.5 ms | 4.9 ms |
-| Pick work, max | 1.0 ms | 6.7 ms |
-| Peak RSS | 211 MB | 873 MB |
+| Load and merge | 49–54 ms | 529–541 ms |
+| First frame | 175–211 ms | 717–844 ms |
+| Scroll the top panes, frame p95 | 8.4 ms | 8.3 ms |
+| Scroll the result, frame p95 | 8.4 ms | 8.3 ms |
+| Keystroke work, mean | 0.3 ms | 2.2 ms |
+| Keystroke work, max | 0.7 ms | 5.3 ms |
+| Pick work, mean | 0.5 ms | 5.0 ms |
+| Pick work, max | 1.1 ms | 6.7 ms |
+| Peak RSS | 209 MB | 954 MB |
 
 `script/check-bench`, 2026-11-24; `load` and `load-braced` 2026-12-04:
 
@@ -269,14 +270,14 @@ A change to the alignment options re-aligns the open merge while every region ke
 
 What sets these figures:
 
-- **First frame.** Interval 0 holds the editor's line layout; the vendored editor reads the lines in one pass. Interval 1 (44–53 ms) fills the glyph atlas and builds Metal pipelines, once.
+- **First frame.** Interval 0 holds the editor's line layout; the editor reads the lines in one pass through `LinesFrom`. Interval 1 (44–53 ms) fills the glyph atlas and builds Metal pipelines, once.
 - **Journal hashing** runs once per input on its own thread, so the window shows first.
 - **Incremental refresh.** The editor moves its decorations with each edit; `refresh` compares the new bands with the moved ranges (`marks::bands_unchanged`) and rebuilds only when a range or look differs. The keystroke maximum at 1M is the first key into a region, which changes its look. A pick always rebuilds. Bands, placeholders and status counts still scan every region per command.
 - **Ruler.** `ruler::painted` gives each whole pixel the style of the last mark on it and joins equal neighbours, so a long file paints no more runs than the strip has pixels. One quad per mark took a third of the main thread at 1M.
 - **Alignment** is 381 of load's 456 ms at 1M and grows faster than linear (17 ms at 100k): the first place to look if load nears 1 s.
 - **Known whole-text copies**, each a few milliseconds and one file's size at 1M: `Recompute::run` copies both diff texts twice; `MergeDocument::output` copies the rope to save; `Text` keeps an 8-byte line start per line where `u32` would do under 4 GiB.
 
-**Idle memory.** The caret's blink draws every 500 ms, which keeps the Metal driver's reclaimable blocks in use: a bare GPUI window takes 52 MB idle and 185 MB blinking. The vendored caret rests, shown, after 10 s without a key, click or focus. At rest the demo diff of `fixtures/demo/code_a.py` and `code_b.py` takes 98 MB of physical footprint (p4merge: 121 MB): 37 MB of drawables, 33 MB of heap, and the binary. GPUI counts a window losing the front as a blur, which stops the blink. GPUI's per-window path texture and the drawables remain.
+**Idle memory.** The caret's blink draws every 500 ms, which keeps the Metal driver's reclaimable blocks in use: a bare GPUI window takes 52 MB idle and 185 MB blinking. Triad sets the theme's `cursor_blink` to rest, shown, after 10 s without a key, click or focus. At rest the demo diff of `fixtures/demo/code_a.py` and `code_b.py` takes 98 MB of physical footprint (p4merge: 121 MB): 37 MB of drawables, 33 MB of heap, and the binary. GPUI counts a window losing the front as a blur, which stops the blink. GPUI's per-window path texture and the drawables remain.
 
 **Against VS Code** (README § Performance). `script/compare-vscode` runs the 100k and 1M triples, VS Code's `--merge` given `git merge-file`'s output as its result, a fresh `--user-data-dir` with `--disable-extensions`. It launches the tool, samples the CPU time of its process tree every 100 ms through `ps`, and takes as ready the last sample with more than 20 ms of work before 1.5 s with under 30 ms. Memory is the sum of `footprint`'s `phys_footprint` over the tree at that point; it counts GPU surfaces, so triad's figure exceeds its peak RSS. The first VS Code launch on the fresh profile builds its caches and does not count.
 
@@ -389,11 +390,11 @@ Tests hold the lock on a second thread behind a barrier, with no sleeps. A retir
 
 #### A13.5 Pre-commit gate time
 
-Limit: 35 s on a warm build (AGENTS.md). The gate takes 12 s after an edit to `merge-app` and 16 s after one to `merge-core`.
+Limit: 35 s on a warm build (AGENTS.md). The gate takes 12 s after an edit to `merge-app` and 16 s after one to `merge-core`. On a warm build with the lockfile, vendor patch and gate scripts changed, it takes 21 s.
 
-An edit under `vendor/` has a 60 s limit. It takes 45 s: the 107k-line `gpui-base` compiles three times, for clippy (7 s), for the workspace tests with `merge-app` and `triad-merge` (20 s), and for its own unit tests in `target/vendor`, with test features and debug info (8 s). The next run takes 10 s.
+An edit under `vendor/` has a 60 s limit. Cargo compiles `gpui-base` for clippy, for the workspace tests and for its own unit tests in `target/vendor`. The quick gate leaves the two exhaustive wrapping sweeps to the full suite. They take 38 s and 47 s in the full run.
 
-The full suite, which `script/pre-push` runs, takes 19 s on a warm build; the quick profile, which `script/pre-commit` runs, takes 8 s. `script/checks` stops a full run after 60 s and a quick one after 45 s: each run's time plus nextest's 30 s per-test cap, so nextest names a hung test first. Every test build happens before the limit starts, `gpui-base`'s included.
+The full workspace suite takes 19 s on a warm build. The quick profile leaves out jj fixtures, scrolling and the serial highlight comparisons. `script/checks` stops a full run after 60 s and a quick one after 45 s: each run's time plus nextest's 30 s per-test cap, so nextest names a hung test first. Every test build happens before the limit starts, `gpui-base`'s included.
 
 On Windows the gate has no time limit. Each test process takes 57 ms to start, even alone, and the quick profile takes 102 s on an 8-core machine. On GitHub's Windows runner the full suite takes 89 s; `vcs-jj`'s 309 tests there take 63 s of test time against 15 s on Linux, and the slowest, an interdiff oracle case, takes 0.7 s. The gate scripts run there under Git Bash. `script/platform.sh` covers what differs: jj prints paths with `\`, cargo prints `C:\…` manifest paths, native `jq` and `python` write CRLF, and native programs such as rustfmt take `C:/…` paths. `script/test-pre-commit` checks the path handling. A script written there has no executable bit; `script/check-workspace` fails on macOS and Linux when a file under `script/` has a `#!` line and no executable bit.
 
@@ -840,15 +841,15 @@ Not covered: Razor, which has no grammar that covers its code blocks; styles ins
 
 ### F2 What gpui-component gives
 
-- Grammars as cargo features through `gpui-kit`, each building its C sources. JSON comes with the base `tree-sitter` feature. `LanguageRegistry::register` takes grammars from other crates.
-- C# and Swift come without a highlight query, and Kotlin with one that names nodes its grammar lacks and does not compile; triad registers the three again with their grammar crates' queries. TSX comes with only the lines TypeScript adds to JavaScript's query; triad registers it with gpui-component's TypeScript query and injections. C++ comes with only the lines `tree-sitter-cpp` adds to C's query; triad registers it with C's query followed by C++'s. `merge_syntax::language::Language::highlight_query` holds the C#, Swift, Kotlin and C++ queries; `merge-app` registers them with the editors' registry and builds TSX's from the registry's TypeScript entry. `.h` takes C++, whose grammar parses C headers too, as in Zed.
+- Grammars as cargo features through `gpui-kit`, each building its C sources. Triad and gpui-component share tree-sitter 0.27.2 and tree-sitter-md 0.5.4. JSON comes with the base `tree-sitter` feature. `LanguageRegistry::register` takes grammars from other crates.
+- Triad registers the grammar crates' C#, Swift and Kotlin queries for its own panes and the editors. gpui-component ships the same C# and Swift queries. Its Kotlin query names nodes its grammar lacks. TSX comes with only the lines TypeScript adds to JavaScript's query; triad registers it with gpui-component's TypeScript query and injections. C++ comes with only the lines `tree-sitter-cpp` adds to C's query; triad registers it with C's query followed by C++'s. `merge_syntax::language::Language::highlight_query` holds the C#, Swift, Kotlin and C++ queries; `merge-app` registers them with the editors' registry and builds TSX's from the registry's TypeScript entry. `.h` takes C++, whose grammar parses C headers too, as in Zed.
 - The editors' query puts locals before highlights, so an unstyled local capture (`@local.reference` on a JavaScript identifier) draws plain. The top panes take the same query.
 - The editor's tree-sitter highlighter is crate-private: it parses within 2 ms on the UI thread, else in the background after 150 ms, and always in the background over 256 KiB. `SyntaxHighlighter` is public and `Send`.
 - `HighlightTheme::default_light()` and `default_dark()` resolve capture names to colours.
 
 ### F3 The edit observer
 
-An editor holds one highlighter, and gpui-component's tree-sitter highlighter is crate-private, so triad can neither wrap it nor record edits through the highlighter slot. The vendored `EditorState::set_edit_observer` gives the edit recorder every edit the editor reports to its highlighter, in the same order and at the same moment, and leaves the slot to the highlighter.
+An editor holds one highlighter, and gpui-component's tree-sitter highlighter is crate-private, so triad can neither wrap it nor record edits through the highlighter slot. The vendored `EditorState::set_edit_observer` gives the edit recorder every edit the editor reports to its highlighter, in the same order and at the same moment, and leaves the slot to the highlighter. It runs inside the edit, while the recorder can still suppress a core patch. Upstream's `InputEditsEvent` reaches subscribers after the update returns.
 
 ### F4 The top panes
 

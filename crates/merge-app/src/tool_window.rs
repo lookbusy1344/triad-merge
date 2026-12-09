@@ -7,7 +7,7 @@
 use std::rc::Rc;
 
 use crate::decorations::{self, Fit};
-use crate::window::OpenError;
+use crate::window::Opening;
 use crate::{ExitCode, Finish, alert, ignore_closed_view};
 use gpui_kit::base::ObservedElement;
 use gpui_kit::component::button::Button;
@@ -34,13 +34,13 @@ pub(crate) fn open<V: Render>(
     title: Option<SharedString>,
     close: fn(&mut V, &mut Context<V>) -> bool,
     cx: &mut App,
-    build: impl FnOnce(FocusHandle, &mut Context<V>) -> V,
-) -> Result<(AnyWindowHandle, Entity<V>), OpenError> {
+    build: impl FnOnce(FocusHandle, &mut Context<V>) -> V + 'static,
+) -> Opening<V> {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(gpui_kit::Bounds::centered(None, size, cx))),
         ..crate::menu_bar::plain_options()
     };
-    Ok(gpui_kit::open_window(options, cx, |window, cx| {
+    crate::window::open_window(options, cx, move |window, cx| {
         if let Some(title) = title {
             window.set_window_title(&title);
         }
@@ -50,7 +50,7 @@ pub(crate) fn open<V: Render>(
         let weak = view.downgrade();
         window.on_window_should_close(cx, move |_, cx| weak.update(cx, close).unwrap_or(true));
         view
-    })?)
+    })
 }
 
 type ExitFn = dyn Fn(ExitCode, &mut App);
@@ -88,6 +88,11 @@ impl Close {
         }
         false
     }
+}
+
+/// Close `child`, unless it has closed already.
+pub(crate) fn remove(child: AnyWindowHandle, cx: &mut App) {
+    ignore_closed_view(child.update(cx, |_, window, _| window.remove_window()));
 }
 
 pub(crate) fn raise(child: Option<AnyWindowHandle>, cx: &mut App) -> bool {

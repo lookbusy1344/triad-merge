@@ -550,7 +550,7 @@ fn captured_language<'s>(
     source: &'s [u8],
 ) -> Option<&'s str> {
     let index = injections.language?;
-    let capture = found.captures.iter().find(|capture| capture.index == index)?;
+    let capture = found.captures().iter().find(|capture| capture.index == index)?;
     let bytes = source.get(capture.node.byte_range())?;
     if bytes.len() > MAX_LANGUAGE_BYTES {
         return None;
@@ -620,7 +620,7 @@ fn captures(
             .property_settings(found.pattern_index)
             .iter()
             .any(|setting| &*setting.key == ALLOW_OVERLAP);
-        for capture in found.captures {
+        for capture in found.captures() {
             let range = capture.node.byte_range();
             let skip = match nesting {
                 Nesting::All => range == last,
@@ -668,7 +668,7 @@ fn injected(
             continue;
         };
         let mut ranges: Vec<_> = found
-            .captures
+            .captures()
             .iter()
             .filter(|capture| capture.index == injections.content)
             .map(|capture| capture.node.range())

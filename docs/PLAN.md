@@ -4,7 +4,7 @@
 
 ## 1. Status
 
-As of 2026-12-08.
+As of 2026-12-09.
 
 The merge and diff tool is built and stable in regular use. v0.5.0, the workspace version, is the latest release. No open work blocks 1.0.
 
@@ -22,7 +22,7 @@ The merge and diff tool is built and stable in regular use. v0.5.0, the workspac
 
 The conformance suite covers git, jj and internal jj repositories, with six checks on jj's experimental simple store. Recorded measurements meet spec §9 on the macOS reference machine (`DESIGN.md` §A6.7); Linux and Windows reference-machine measurements run from `release-checklist.md`.
 
-Toolchain: stable Rust 1.100, `rust-version` 1.100. Dependencies: jj-lib and jj-core 0.48.0, gix 0.90, gpui-kit 0.8.1. The vendored `gpui-base` editor patch and test-only `jj-local-util` flush patch are documented in their `PATCHES.md` files. Dependency issues live in `gpui-kit-issues.md` and `gix-issues.md`.
+Toolchain: stable Rust 1.100, `rust-version` 1.100. Dependencies: jj-lib and jj-core 0.48.0, gix 0.90, gpui-kit 0.13.0. The vendored `gpui-base` editor patch and test-only `jj-local-util` flush patch are documented in their `PATCHES.md` files. Dependency issues live in `gpui-kit-issues.md` and `gix-issues.md`.
 
 Build profiles and their sizes are in `DESIGN.md` §A13.8. CI tests Linux, macOS and Windows. Release checks include Linux and Windows ARM64. Weekly workflows run benchmarks and security audits. The recorded full suite takes 19 s on macOS and 89 s on CI's Windows runner (`DESIGN.md` §A13.5). CI results and release history belong in GitHub and jj.
 
@@ -30,15 +30,13 @@ Build profiles and their sizes are in `DESIGN.md` §A13.8. CI tests Linux, macOS
 
 Prepare 1.0.
 
-Dependency upgrades follow `jj-upgrade.md` and the dependency issue files. Optional work in §3.3 enters this queue only for a reported need, a reproducing bug or a measured cost. VoiceOver and part J remain deferred at the owner's request.
+Dependency upgrades follow `jj-upgrade.md` and `gpui-kit-upgrade.md`. `script/check-pins` checks the jj-lib and gpui-kit pins against crates.io. Optional work in §3.3 enters this queue only for a reported need, a reproducing bug or a measured cost. VoiceOver and part J remain deferred at the owner's request.
 
 ## 3. Outstanding work
 
 ### 3.1 Reliability and validation
 
 Discovery refuses two operation heads and leaves them unchanged in jj and internal jj repositories (`vcs-jj/tests/main.rs`, `DESIGN.md` §A7.1).
-
-`cargo audit` flags `serde_json` 1.0.154 for RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659. 1.0.157 fixes all three. It was published on 2026-12-07 and passes the three-day publish age on 2026-12-10; then `cargo update -p serde_json --precise 1.0.157` and remove the three IDs from `deny.toml`'s `ignore`.
 
 ### 3.2 Release checks and packaging
 
@@ -69,7 +67,7 @@ Performance tuning follows a measured failure. Error-type cleanup follows work i
 
 ## 4. Maintenance
 
-Reported bugs get reproducing tests. Dependency upgrades run the gate, the version-pinned oracles and the relevant platform checks. `jj-upgrade.md` covers jj; the dependency issue files and vendored patches record the other known constraints. Gate limits and timings are in `DESIGN.md` §A13.5.
+Reported bugs get reproducing tests. Dependency upgrades run the gate, the version-pinned oracles and the relevant platform checks. `jj-upgrade.md` covers jj and `gpui-kit-upgrade.md` gpui-kit; the dependency issue files and vendored patches record the other known constraints. Gate limits and timings are in `DESIGN.md` §A13.5.
 
 ## G. Review and diff features
 

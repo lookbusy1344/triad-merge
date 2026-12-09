@@ -10,6 +10,7 @@ use gpui_kit::{
 };
 
 use crate::decorations::{self, Fit};
+use crate::window::Opening;
 use crate::{logo, strings};
 
 const WINDOW_WIDTH: Pixels = px(360.);
@@ -45,13 +46,18 @@ pub(crate) fn show(cx: &mut App) {
     if raised {
         return;
     }
-    match open(cx) {
-        Ok(window) => cx.set_global(Opened(window)),
-        Err(error) => tracing::error!(%error, "the About window did not open"),
-    }
+    let opening = open(cx);
+    cx.spawn(async move |cx| {
+        let opened = opening.await;
+        cx.update(|cx| match opened {
+            Ok((window, _)) => cx.set_global(Opened(window)),
+            Err(error) => tracing::error!(%error, "the About window did not open"),
+        });
+    })
+    .detach();
 }
 
-fn open(cx: &mut App) -> anyhow::Result<AnyWindowHandle> {
+fn open(cx: &mut App) -> Opening<AboutWindow> {
     let build = strings::build_of_this_binary();
     let height = if build.is_some() { WINDOW_HEIGHT + BUILD_LINE_HEIGHT } else { WINDOW_HEIGHT };
     let content = size(WINDOW_WIDTH, height);
@@ -61,13 +67,12 @@ fn open(cx: &mut App) -> anyhow::Result<AnyWindowHandle> {
         is_minimizable: false,
         ..crate::menu_bar::plain_options()
     };
-    let (window, _) = gpui_kit::open_window(options, cx, |window, cx| {
+    crate::window::open_window(options, cx, move |window, cx| {
         window.set_window_title(&strings::about_title());
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         cx.new(|_| AboutWindow { focus, build, fit: Fit::default() })
-    })?;
-    Ok(window)
+    })
 }
 
 struct AboutWindow {

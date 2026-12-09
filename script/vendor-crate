@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# vendor-crate — replace vendor/CRATE with a release from crates.io and apply triad's patch
+# (vendor/CRATE/triad.patch) to it. Dev-time only; script/upgrade-jj runs it for jj-local-util
+# (docs/jj-upgrade.md), script/upgrade-gpui-kit for gpui-base (docs/gpui-kit-upgrade.md).
+# Needs curl, jq and patch.
+#
+# The crate's checksum must match the one crates.io's index records. The patch must apply
+# cleanly. When it does not, the script leaves the vendored copy as it was, merges triad's
+# changes into the release three ways against the release PATCHES.md names, keeps its work
+# directory, and prints the files with conflict markers and the commands that finish the job
+# once they are resolved. Needs git for that: git merge-file reads three files and no
+# repository. FreeBSD diff3, macOS's, leaves twice the conflicts on gpui-base.
+#
+# --write-patch CRATE RELEASE PATCHED writes triad.patch from a release's tree and a patched
+# copy. A file the patched copy adds goes into the patch whole.
+# Usage: script/vendor-crate CRATE X.Y.Z
+#        script/vendor-crate --write-patch CRATE RELEASE PATCHED
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+readonly usage="usage: script/vendor-crate CRATE X.Y.Z | --write-patch CRATE RELEASE PATCHED"
+write_patch=false
+if [[ ${1:-} == --write-patch ]]; then
+    write_patch=true
+    shift
+fi
+crate=${1:?${usage}}
+
+# The files a release ships that triad keeps; PATCHES.md and triad.patch are triad's own.
+case ${crate} in
+    jj-local-util) upstream_files=(src Cargo.toml Cargo.toml.orig LICENSE README.md) ;;
+    gpui-base) upstream_files=(benches src tests Cargo.lock Cargo.toml Cargo.toml.orig LICENSE-APACHE README.md) ;;
+    *)
+        echo "error: ${crate} is not a vendored crate (jj-local-util, gpui-base)" >&2
+        exit 1
+        ;;
+esac
+readonly crate upstream_files
+readonly dest=vendor/${crate}
+# The sparse index path of a crate name of four characters or more: ab/cd/abcd.
+readonly index_url=https://index.crates.io/${crate:0:2}/${crate:2:2}/${crate}
+readonly download_url=https://static.crates.io/crates/${crate}
+# Lines of context in triad.patch: enough to place each hunk, few enough to survive upstream
+# edits nearby.
+readonly patch_context=2
+# git merge-file exits with the conflict count, capped at 127; above that is an error.
+readonly max_conflicts=127
+
+if ${write_patch}; then
+    release=${2:?${usage}}
+    patched=${3:?${usage}}
+    # Compare only the files triad keeps, as trees a/ and b/, so each file reads as patch -p1
+    # expects.
+    trees=$(mktemp -d)
+    trap 'rm -rf "${trees}"' EXIT
+    mkdir "${trees}/a" "${trees}/b"
+    for f in "${upstream_files[@]}"; do
+        cp -R "${release}/${f}" "${trees}/a/"
+        cp -R "${patched}/${f}" "${trees}/b/"
+    done
+    find "${trees}" \( -name '*.rej' -o -name '*.orig' \) ! -name Cargo.toml.orig -delete
+    (cd "${trees}" && diff -ruN -U"${patch_context}" a b || true) |
+        sed -E -e '/^diff /d' -e 's/^((---|\+\+\+) [^[:space:]]+).*/\1/' >"${dest}/triad.patch"
+    if [[ ! -s ${dest}/triad.patch ]]; then
+        echo "error: ${patched} does not differ from ${release}" >&2
+        exit 1
+    fi
+    echo "wrote ${dest}/triad.patch"
+    exit 0
+fi
+
+version=${2:?${usage}}
+
+work=$(mktemp -d)
+trap 'rm -rf "${work}"' EXIT
+
+sha256() {
+    if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
+}
+
+# Fetch release $1 of the crate into ${work}/CRATE-$1, its checksum checked against the index.
+fetch() {
+    local v=$1 expected actual
+    expected=$(curl -sSfL "${index_url}" | jq -r --arg v "${v}" 'select(.vers == $v) | .cksum')
+    if [[ -z ${expected} ]]; then
+        echo "error: crates.io has no ${crate} ${v}" >&2
+        exit 1
+    fi
+    curl -sSfL -o "${work}/${v}.tar.gz" "${download_url}/${crate}-${v}.crate"
+    actual=$(sha256 "${work}/${v}.tar.gz")
+    if [[ ${actual} != "${expected}" ]]; then
+        echo "error: checksum of ${crate} ${v} is ${actual}; the index records ${expected}" >&2
+        exit 1
+    fi
+    tar -xzf "${work}/${v}.tar.gz" -C "${work}"
+}
+
+fetch "${version}"
+src=${work}/${crate}-${version}
+
+# Merge triad's changes into the new release file by file: the vendored copy against the
+# release it was vendored from, the base, and the new release. Writes ${merged} and lists each
+# file with conflict markers. patch(1) cannot do this: it stops at the first file whose hunks
+# no longer apply in order.
+three_way_merge() {
+    local old f status
+    old=$(sed -nE "s/^.*\`${crate}\` ([0-9]+\.[0-9]+\.[0-9]+) from crates.io.*/\1/p" "${dest}/PATCHES.md")
+    if [[ -z ${old} ]]; then
+        echo "error: ${dest}/PATCHES.md names no vendored release to merge from" >&2
+        exit 1
+    fi
+    fetch "${old}"
+    local base=${work}/${crate}-${old}
+    merged=${work}/merged
+    mkdir "${merged}"
+    for f in "${upstream_files[@]}"; do cp -R "${src}/${f}" "${merged}/"; done
+    while read -r f; do
+        if [[ ! -e ${base}/${f} && ! -e ${src}/${f} ]]; then
+            mkdir -p "$(dirname "${merged}/${f}")"
+            cp "${dest}/${f}" "${merged}/${f}"
+            continue
+        fi
+        if [[ ! -e ${src}/${f} ]]; then
+            echo "  removed upstream, kept triad's copy: ${f}" >&2
+            mkdir -p "$(dirname "${merged}/${f}")"
+            cp "${dest}/${f}" "${merged}/${f}"
+            continue
+        fi
+        # A file both sides added merges against an empty base.
+        local base_file=${base}/${f} base_label=${crate}-${old}
+        if [[ ! -e ${base_file} ]]; then
+            base_file=/dev/null
+            base_label="(none)"
+        fi
+        # git merge-file works on the three files alone, outside any repository. It
+        # exits with the number of conflicts, or a negative status on an error.
+        status=0
+        git merge-file -p --diff3 -L triad -L "${base_label}" -L "${crate}-${version}" \
+            "${dest}/${f}" "${base_file}" "${src}/${f}" >"${merged}/${f}.merged" || status=$?
+        mv "${merged}/${f}.merged" "${merged}/${f}"
+        if ((status > max_conflicts)); then
+            echo "error: git merge-file failed on ${f}" >&2
+            exit 1
+        elif ((status > 0)); then
+            echo "  conflicts: ${f} ($(grep -c '^<<<<<<< ' "${merged}/${f}"))" >&2
+        fi
+    done < <(sed -nE 's/^\+\+\+ b\/(.*)/\1/p' "${dest}/triad.patch")
+}
+
+# Patch a copy first, so a conflict leaves the vendored copy untouched.
+staged=${work}/staged
+mkdir "${staged}"
+for f in "${upstream_files[@]}"; do cp -R "${src}/${f}" "${staged}/"; done
+if ! patch -s -p1 -N -d "${staged}" <"${dest}/triad.patch" >"${work}/patch.log" 2>&1; then
+    trap - EXIT
+    echo "error: triad.patch does not apply to ${crate} ${version}" >&2
+    three_way_merge
+    echo "  release:     ${src}" >&2
+    echo "  merged copy: ${merged}" >&2
+    echo "Resolve each conflict in the merged copy, then run:" >&2
+    echo "  script/vendor-crate --write-patch ${crate} '${src}' '${merged}'" >&2
+    echo "  script/vendor-crate ${crate} ${version}" >&2
+    exit 1
+fi
+# patch keeps a backup of a file it applied with fuzz.
+find "${staged}" -name '*.orig' ! -path "${staged}/Cargo.toml.orig" -delete
+
+for f in "${upstream_files[@]}"; do rm -rf "${dest:?}/${f}"; done
+for f in "${upstream_files[@]}"; do cp -R "${staged}/${f}" "${dest}/"; done
+
+commit=$(jq -r .git.sha1 "${src}/.cargo_vcs_info.json")
+sed -E -i.bak \
+    -e "s/\`${crate}\` [0-9]+\.[0-9]+\.[0-9]+ from crates.io/\`${crate}\` ${version} from crates.io/" \
+    -e "s/commit \`[0-9a-f]{40}\`/commit \`${commit}\`/" \
+    "${dest}/PATCHES.md"
+rm "${dest}/PATCHES.md.bak"
+
+echo "${crate} ${version} (upstream ${commit}) vendored with triad.patch"

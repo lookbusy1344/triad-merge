@@ -46,6 +46,7 @@ mod scrollbars;
 pub mod settings_banner;
 mod settings_file;
 mod sideways;
+mod spacer_rows;
 pub mod stack_window;
 mod status_bar;
 mod strings;
@@ -69,7 +70,7 @@ use gpui_kit::{
 use merge_config::keybind::{KeyAction, KeyBindings};
 pub use merge_session::ExitCode;
 pub use run::run;
-pub use window::{MergeWindow, OpenError, WindowSettings, open};
+pub use window::{MergeWindow, OpenError, Opening, WindowSettings, open};
 
 /// Hold the windows to `theme`'s appearance; [`Theme::System`] keeps the system's, which
 /// `gpui_kit::init` takes.
@@ -265,6 +266,7 @@ pub fn init(cx: &mut App) {
 /// Set up the app with `bindings` (spec §6.3). The menus show them, so they bind first.
 pub fn init_with(bindings: &KeyBindings, cx: &mut App) {
     corners::install(cx);
+    install_caret_blink(cx);
     syntax_colours::install(cx);
     syntax::register_queries();
     keys::bind(bindings, cx);
@@ -274,6 +276,19 @@ pub fn init_with(bindings: &KeyBindings, cx: &mut App) {
     cx.on_action(|_: &About, cx| about::show(cx));
     cx.set_menus(menus(ViewTicks::default()));
     menu_bar::publish(menus(ViewTicks::default()), cx);
+}
+
+/// Each phase of the caret's blink, shown or hidden.
+const CARET_BLINK: std::time::Duration = std::time::Duration::from_millis(500);
+/// How long the caret blinks after the last key, click or focus; then it rests, shown, and an
+/// idle window draws nothing (spec §9).
+const CARET_IDLE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Give every editor triad's caret blink, which the theme carries through changes of mode.
+fn install_caret_blink(cx: &mut App) {
+    let blink =
+        gpui_kit::base::input::CursorBlink::blinking(CARET_BLINK).with_idle_timeout(CARET_IDLE);
+    gpui_kit::component::Theme::update(cx, |theme| theme.cursor_blink = blink);
 }
 
 /// Which View menu items show a tick: the views the active window shows.
@@ -382,7 +397,10 @@ mod tests {
     use super::*;
 
     fn theme() -> Theme {
-        Theme { font_family: "UI".into(), mono_font_family: "Mono".into(), ..Theme::default() }
+        let mut theme = Theme::default();
+        theme.font_family = "UI".into();
+        theme.mono_font_family = "Mono".into();
+        theme
     }
 
     #[test]

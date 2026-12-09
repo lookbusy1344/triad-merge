@@ -49,7 +49,7 @@ Later:
 |---|---|
 | Licence | MIT. Every crate sets `license = "MIT"`. |
 | Language | Rust edition 2024 on the stable toolchain. `rust-toolchain.toml` names channel `stable`; `rust-version = "1.100"` in the workspace sets the minimum. |
-| UI | GPUI through `gpui-kit` 0.8.1 from crates.io, with triad's patched `gpui-base` in `vendor/` |
+| UI | GPUI through `gpui-kit` 0.13.0 from crates.io, with triad's patched `gpui-base` in `vendor/` |
 | Build | `cargo` only. Scripts build each platform's package. No Xcode project and no Xcode GUI. |
 | Tests | `cargo nextest run` is the test runner, locally and in CI. `.config/nextest.toml` sets `slow-timeout` with `terminate-after`, so a hung test fails instead of stalling the run. It also defines a `ci` profile with JUnit output and a `quick` profile for the commit gate. nextest cannot run doctests, so `script/checks` and CI also run `cargo test --doc --workspace`. |
 
@@ -886,16 +886,16 @@ After release 1. The proptest suites of §8.2 cover the merge engine and the edi
 
 Measured with a release build. The reference machines are an M4 Pro MacBook Pro, an x64 Linux machine with 8 cores and a Windows ARM64 laptop (Snapdragon X). Every target must meet the targets on its reference machine.
 
-Line counts are per file. Scrolling holds the display's refresh rate with no dropped frames. The measured columns come from `script/measure-app 120` (DESIGN.md §A6.7) on 2026-11-24, on an M4 Pro at 120 Hz, plain text.
+Line counts are per file. Scrolling holds the display's refresh rate with no dropped frames. The measured columns come from `script/measure-app 120` (DESIGN.md §A6.7) on 2026-12-09, on an M4 Pro at 120 Hz, plain text.
 
 | Operation | Target, 100k lines | Measured | Target, 1M lines | Measured |
 |---|--:|--:|--:|--:|
-| Load and merge | < 100 ms | 48–52 ms | < 1 s | 537–547 ms |
-| Command to window shown with content | < 300 ms | 196–257 ms | < 1.5 s | 743–763 ms |
-| Scrolling, frame interval p95 | one refresh | 8.4 ms | one refresh | 8.4 ms |
-| Take left/right on one region, max | < 16 ms | 1.0 ms | < 16 ms | 6.7 ms |
-| Keystroke in result pane, max | < 8 ms | 1.1 ms | < 8 ms | 5.5 ms |
-| Peak resident memory | < 300 MB | 211 MB | < 2 GB | 873 MB |
+| Load and merge | < 100 ms | 49–54 ms | < 1 s | 529–541 ms |
+| Command to window shown with content | < 300 ms | 175–211 ms | < 1.5 s | 717–844 ms |
+| Scrolling, frame interval p95 | one refresh | 8.4 ms | one refresh | 8.3 ms |
+| Take left/right on one region, max | < 16 ms | 1.1 ms | < 16 ms | 6.7 ms |
+| Keystroke in result pane, max | < 8 ms | 0.7 ms | < 8 ms | 5.3 ms |
+| Peak resident memory | < 300 MB | 209 MB | < 2 GB | 954 MB |
 
 Panes render only visible rows. Character-level diffs and the rows' layout run on demand.
 
