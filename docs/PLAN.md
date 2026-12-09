@@ -38,10 +38,6 @@ Dependency upgrades follow `jj-upgrade.md` and `gpui-kit-upgrade.md`. `script/ch
 
 Discovery refuses two operation heads and leaves them unchanged in jj and internal jj repositories (`vcs-jj/tests/main.rs`, `DESIGN.md` §A7.1).
 
-Open findings of the 2026-12-09 code review:
-
-- Fold notes cost the product of fold and filler counts (`merge-view::fold`).
-
 ### 3.2 Release checks and packaging
 
 Routine release checks live in `release-checklist.md` and `test-repos.md`. They guide checks when a release or an affected change calls for them. They are not a separate 1.0 backlog.

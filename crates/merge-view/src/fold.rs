@@ -238,32 +238,42 @@ pub struct FoldRow {
 /// A spacer above a hidden line moves to the line after the fold, since the editor drops
 /// spacers on hidden lines; it levels the change above the fold, so it stays ahead of the
 /// fold row. Each fold adds one spacer row above the line after it, after the last line for a
-/// fold at the end.
+/// fold at the end. `folds` are in line order, as [`folds`] gives them, so each spacer finds
+/// its fold by binary search.
 #[must_use]
 pub fn fold_spacers(
     spacers: impl IntoIterator<Item = LineSpacer>,
     folds: &[Fold],
     side: Side,
 ) -> (Vec<LineSpacer>, Vec<FoldRow>) {
+    // The first fold that ends after `line`, the only one that can hide it.
+    let fold_at = |line: usize| folds.partition_point(|fold| fold.lines(side).end <= line);
     let after_fold = |line: usize| {
         folds
-            .iter()
+            .get(fold_at(line))
             .map(|fold| fold.lines(side))
-            .find(|hidden| hidden.contains(&line))
+            .filter(|hidden| hidden.contains(&line))
             .map_or(line, |hidden| hidden.end)
     };
     let mut moved: Vec<LineSpacer> = spacers
         .into_iter()
         .map(|spacer| LineSpacer { line: after_fold(spacer.line), ..spacer })
         .collect();
+    let mut before = vec![0; folds.len()];
+    for spacer in &moved {
+        // The fold whose end is the spacer's line, if any: the one before the first that
+        // ends after it.
+        let ending = fold_at(spacer.line)
+            .checked_sub(1)
+            .filter(|&i| folds[i].lines(side).end == spacer.line);
+        if let Some(i) = ending {
+            before[i] += spacer.rows;
+        }
+    }
     let rows = folds
         .iter()
-        .map(|fold| {
-            let line = fold.lines(side).end;
-            let before =
-                moved.iter().filter(|spacer| spacer.line == line).map(|spacer| spacer.rows).sum();
-            FoldRow { line, before, hidden: fold.len() }
-        })
+        .zip(before)
+        .map(|(fold, before)| FoldRow { line: fold.lines(side).end, before, hidden: fold.len() })
         .collect();
     moved.extend(
         folds.iter().map(|fold| LineSpacer { line: fold.lines(side).end, rows: FOLD_ROWS }),
@@ -293,33 +303,32 @@ pub struct FillerRun {
 /// The spacer runs an editor needs notes for, in the order it stacks them above each line:
 /// the lines holding a fold row or the filler rows of `current`, each with every run above
 /// it. `fillers` are each region's spacer rows as `fold_spacers` placed them, in region
-/// order; a line's fold row sits under its fillers.
+/// order; a line's fold row sits under its fillers. One sort and one pass over the runs.
 #[must_use]
 pub fn filler_runs(
     fillers: &[RegionSpacer],
     fold_rows: &[FoldRow],
     current: Option<RegionIx>,
 ) -> Vec<FillerRun> {
-    let mut lines: Vec<usize> = fold_rows
+    let mut runs: Vec<FillerRun> = fillers
         .iter()
-        .map(|row| row.line)
-        .chain(fillers.iter().filter(|f| Some(f.region) == current).map(|f| f.spacer.line))
-        .collect();
-    lines.sort_unstable();
-    lines.dedup();
-    lines
-        .into_iter()
-        .flat_map(|line| {
-            let regions = fillers.iter().filter(move |f| f.spacer.line == line).map(move |f| {
-                let note =
-                    if Some(f.region) == current { FillerNote::Current } else { FillerNote::Blank };
-                FillerRun { line, rows: f.spacer.rows, note }
-            });
-            let folds = fold_rows.iter().filter(move |row| row.line == line).map(move |row| {
-                FillerRun { line, rows: FOLD_ROWS, note: FillerNote::Fold { hidden: row.hidden } }
-            });
-            regions.chain(folds)
+        .map(|f| {
+            let note =
+                if Some(f.region) == current { FillerNote::Current } else { FillerNote::Blank };
+            FillerRun { line: f.spacer.line, rows: f.spacer.rows, note }
         })
+        .chain(fold_rows.iter().map(|row| FillerRun {
+            line: row.line,
+            rows: FOLD_ROWS,
+            note: FillerNote::Fold { hidden: row.hidden },
+        }))
+        .collect();
+    // Stable: a line's fillers keep their region order, and its fold row goes under them.
+    runs.sort_by_key(|run| (run.line, matches!(run.note, FillerNote::Fold { .. })));
+    runs.chunk_by(|a, b| a.line == b.line)
+        .filter(|line| line.iter().any(|run| run.note != FillerNote::Blank))
+        .flatten()
+        .copied()
         .collect()
 }
 
@@ -676,6 +685,39 @@ mod tests {
         assert_eq!(
             filler_runs(&fillers, &folds, Some(r(1))),
             [run(5, 2, FillerNote::Current), run(5, 1, FillerNote::Fold { hidden: 6 })]
+        );
+    }
+
+    #[test]
+    fn each_spacer_moves_past_the_fold_that_hides_its_line() {
+        let folds = [Fold { left: 4..8, right: 4..8 }, Fold { left: 12..16, right: 12..16 }];
+        let spacers = [at(5, 1), at(10, 2), at(13, 3), at(16, 1)];
+        let (moved, rows) = fold_spacers(spacers, &folds, Side::Left);
+        assert_eq!(
+            moved,
+            [at(8, 1), at(10, 2), at(16, 3), at(16, 1), at(8, FOLD_ROWS), at(16, FOLD_ROWS)]
+        );
+        assert_eq!(
+            rows,
+            [FoldRow { line: 8, before: 1, hidden: 4 }, FoldRow { line: 16, before: 4, hidden: 4 }]
+        );
+    }
+
+    #[test]
+    fn runs_on_lines_without_a_note_are_left_out_between_noted_ones() {
+        let r = RegionIx::new;
+        let fillers = [filler(1, 3, 1), filler(2, 5, 2), filler(3, 8, 1), filler(5, 8, 2)];
+        let folds =
+            [FoldRow { line: 3, before: 1, hidden: 4 }, FoldRow { line: 11, before: 0, hidden: 2 }];
+        assert_eq!(
+            filler_runs(&fillers, &folds, Some(r(5))),
+            [
+                run(3, 1, FillerNote::Blank),
+                run(3, FOLD_ROWS, FillerNote::Fold { hidden: 4 }),
+                run(8, 1, FillerNote::Blank),
+                run(8, 2, FillerNote::Current),
+                run(11, FOLD_ROWS, FillerNote::Fold { hidden: 2 }),
+            ]
         );
     }
 
