@@ -68,6 +68,63 @@ fn a_store_file_past_the_read_limit_is_refused() {
     }
 }
 
+/// `data` as a zlib stream of one stored deflate block, as RFC 1950 and 1951 lay it out.
+fn zlib_stored(data: &[u8]) -> Vec<u8> {
+    /// Deflate without compression, the smallest window.
+    const CMF: u8 = 0x78;
+    /// Makes `CMF * 256 + FLG` a multiple of 31, with no dictionary.
+    const FLG: u8 = 0x01;
+    /// BFINAL set, BTYPE 00: the last block, stored.
+    const LAST_STORED: u8 = 0x01;
+    const ADLER_MOD: u32 = 65_521;
+    let len = u16::try_from(data.len()).expect("one stored block holds at most 65535 bytes");
+    let (a, b) = data.iter().fold((1_u32, 0_u32), |(a, b), &byte| {
+        let a = (a + u32::from(byte)) % ADLER_MOD;
+        (a, (b + a) % ADLER_MOD)
+    });
+    [&[CMF, FLG, LAST_STORED][..], &len.to_le_bytes(), &(!len).to_le_bytes(), data]
+        .concat()
+        .into_iter()
+        .chain(((b << 16) | a).to_be_bytes())
+        .collect()
+}
+
+#[test]
+fn a_store_file_past_the_read_limit_is_refused_by_its_header_before_it_is_read() {
+    const MIB: u64 = 1024 * 1024;
+    const CLAIMED: u64 = MIB + 1;
+    const CONTENT: &[u8] = b"small\n";
+    for (fixture, git_dir) in
+        [(Fixture::colocated(), ".git"), (Fixture::internal(), ".jj/repo/store/git")]
+    {
+        fixture.commit("one", &[("a.txt", CONTENT)]);
+        let git_dir = fixture.root().join(git_dir);
+        let id = gix::open(&git_dir)
+            .expect("jj's git store opens")
+            .write_blob(CONTENT)
+            .expect("the blob is in the store")
+            .detach()
+            .to_hex()
+            .to_string();
+        // The loose object's header claims more bytes than the limit and than it holds: a
+        // read of the whole object fails as corrupt, a check of the header refuses it by size.
+        let object = git_dir.join("objects").join(&id[..2]).join(&id[2..]);
+        let mut permissions = std::fs::metadata(&object).expect("loose").permissions();
+        #[expect(clippy::permissions_set_readonly_false, reason = "a test owns the file")]
+        permissions.set_readonly(false);
+        std::fs::set_permissions(&object, permissions).expect("the object is writable");
+        let loose = [format!("blob {CLAIMED}\0").as_bytes(), CONTENT].concat();
+        std::fs::write(&object, zlib_stored(&loose)).expect("the object is rewritten");
+        let limit = merge_content::ByteLimit::from_mib(1).expect("1 MiB is a limit");
+        match read_err(&fixture.open().with_limit(limit), "a.txt", &rev("@-")) {
+            VcsError::Limit(error) => {
+                assert_eq!(error, merge_content::LimitError { actual: CLAIMED, limit: MIB });
+            }
+            other => panic!("expected a limit error in {git_dir}, got {other:?}"),
+        }
+    }
+}
+
 fn parent(fixture: &Fixture) -> Parent {
     fixture.open().default_parent(Utf8Path::new("a.txt")).expect("the parent is found")
 }
