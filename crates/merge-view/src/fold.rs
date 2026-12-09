@@ -12,6 +12,8 @@ use merge_core::diff2::{DiffDocument, Kind2, Region2, Side};
 use merge_core::edit::TextPatch;
 use merge_core::index::RegionIx;
 
+use crate::spacer::{FOLD_ROWS, LineSpacer, RegionSpacer};
+
 /// The fewest lines a fold hides: one hidden line takes no less room than its fold row.
 pub const MIN_FOLDED_LINES: usize = 2;
 
@@ -236,31 +238,46 @@ pub struct FoldRow {
 /// A spacer above a hidden line moves to the line after the fold, since the editor drops
 /// spacers on hidden lines; it levels the change above the fold, so it stays ahead of the
 /// fold row. Each fold adds one spacer row above the line after it, after the last line for a
-/// fold at the end. `spacers` are `(line, rows)` pairs as the editor takes them.
+/// fold at the end. `folds` are in line order, as [`folds`] gives them, so each spacer finds
+/// its fold by binary search.
 #[must_use]
 pub fn fold_spacers(
-    spacers: impl IntoIterator<Item = (usize, usize)>,
+    spacers: impl IntoIterator<Item = LineSpacer>,
     folds: &[Fold],
     side: Side,
-) -> (Vec<(usize, usize)>, Vec<FoldRow>) {
+) -> (Vec<LineSpacer>, Vec<FoldRow>) {
+    // The first fold that ends after `line`, the only one that can hide it.
+    let fold_at = |line: usize| folds.partition_point(|fold| fold.lines(side).end <= line);
     let after_fold = |line: usize| {
         folds
-            .iter()
+            .get(fold_at(line))
             .map(|fold| fold.lines(side))
-            .find(|hidden| hidden.contains(&line))
+            .filter(|hidden| hidden.contains(&line))
             .map_or(line, |hidden| hidden.end)
     };
-    let mut moved: Vec<(usize, usize)> =
-        spacers.into_iter().map(|(line, rows)| (after_fold(line), rows)).collect();
+    let mut moved: Vec<LineSpacer> = spacers
+        .into_iter()
+        .map(|spacer| LineSpacer { line: after_fold(spacer.line), ..spacer })
+        .collect();
+    let mut before = vec![0; folds.len()];
+    for spacer in &moved {
+        // The fold whose end is the spacer's line, if any: the one before the first that
+        // ends after it.
+        let ending = fold_at(spacer.line)
+            .checked_sub(1)
+            .filter(|&i| folds[i].lines(side).end == spacer.line);
+        if let Some(i) = ending {
+            before[i] += spacer.rows;
+        }
+    }
     let rows = folds
         .iter()
-        .map(|fold| {
-            let line = fold.lines(side).end;
-            let before = moved.iter().filter(|&&(at, _)| at == line).map(|&(_, rows)| rows).sum();
-            FoldRow { line, before, hidden: fold.len() }
-        })
+        .zip(before)
+        .map(|(fold, before)| FoldRow { line: fold.lines(side).end, before, hidden: fold.len() })
         .collect();
-    moved.extend(folds.iter().map(|fold| (fold.lines(side).end, 1)));
+    moved.extend(
+        folds.iter().map(|fold| LineSpacer { line: fold.lines(side).end, rows: FOLD_ROWS }),
+    );
     (moved, rows)
 }
 
@@ -285,38 +302,33 @@ pub struct FillerRun {
 
 /// The spacer runs an editor needs notes for, in the order it stacks them above each line:
 /// the lines holding a fold row or the filler rows of `current`, each with every run above
-/// it. `fillers` are each region's spacer rows as `fold_spacers` placed them, `(region,
-/// line, rows)` in region order; a line's fold row sits under its fillers.
+/// it. `fillers` are each region's spacer rows as `fold_spacers` placed them, in region
+/// order; a line's fold row sits under its fillers. One sort and one pass over the runs.
 #[must_use]
 pub fn filler_runs(
-    fillers: &[(RegionIx, usize, usize)],
+    fillers: &[RegionSpacer],
     fold_rows: &[FoldRow],
     current: Option<RegionIx>,
 ) -> Vec<FillerRun> {
-    let mut lines: Vec<usize> = fold_rows
+    let mut runs: Vec<FillerRun> = fillers
         .iter()
-        .map(|row| row.line)
-        .chain(fillers.iter().filter(|f| Some(f.0) == current).map(|f| f.1))
-        .collect();
-    lines.sort_unstable();
-    lines.dedup();
-    lines
-        .into_iter()
-        .flat_map(|line| {
-            let regions =
-                fillers.iter().filter(move |f| f.1 == line).map(move |&(region, _, rows)| {
-                    let note = if Some(region) == current {
-                        FillerNote::Current
-                    } else {
-                        FillerNote::Blank
-                    };
-                    FillerRun { line, rows, note }
-                });
-            let folds = fold_rows.iter().filter(move |row| row.line == line).map(move |row| {
-                FillerRun { line, rows: 1, note: FillerNote::Fold { hidden: row.hidden } }
-            });
-            regions.chain(folds)
+        .map(|f| {
+            let note =
+                if Some(f.region) == current { FillerNote::Current } else { FillerNote::Blank };
+            FillerRun { line: f.spacer.line, rows: f.spacer.rows, note }
         })
+        .chain(fold_rows.iter().map(|row| FillerRun {
+            line: row.line,
+            rows: FOLD_ROWS,
+            note: FillerNote::Fold { hidden: row.hidden },
+        }))
+        .collect();
+    // Stable: a line's fillers keep their region order, and its fold row goes under them.
+    runs.sort_by_key(|run| (run.line, matches!(run.note, FillerNote::Fold { .. })));
+    runs.chunk_by(|a, b| a.line == b.line)
+        .filter(|line| line.iter().any(|run| run.note != FillerNote::Blank))
+        .flatten()
+        .copied()
         .collect()
 }
 
@@ -617,14 +629,22 @@ mod tests {
         let folds = folds(&d, 0, &Opened::default());
         assert_eq!(folds, [Fold { left: 2..10, right: 1..9 }]);
         let spacers: Vec<_> = crate::diff::spacers(&d, Side::Right).collect();
-        assert_eq!(spacers, [(1, 1)]);
+        assert_eq!(spacers, [at(1, 1)]);
         let (moved, rows) = fold_spacers(spacers, &folds, Side::Right);
-        assert_eq!(moved, [(9, 1), (9, 1)]);
+        assert_eq!(moved, [at(9, 1), at(9, 1)]);
         assert_eq!(rows, [FoldRow { line: 9, before: 1, hidden: 8 }]);
         // The left has no filler: its fold row is the first spacer above line 10.
         let (moved, rows) = fold_spacers(crate::diff::spacers(&d, Side::Left), &folds, Side::Left);
-        assert_eq!(moved, [(10, 1)]);
+        assert_eq!(moved, [at(10, 1)]);
         assert_eq!(rows, [FoldRow { line: 10, before: 0, hidden: 8 }]);
+    }
+
+    fn at(line: usize, rows: usize) -> LineSpacer {
+        LineSpacer { line, rows }
+    }
+
+    fn filler(region: usize, line: usize, rows: usize) -> RegionSpacer {
+        RegionSpacer { region: RegionIx::new(region), spacer: at(line, rows) }
     }
 
     fn run(line: usize, rows: usize, note: FillerNote) -> FillerRun {
@@ -635,7 +655,7 @@ mod tests {
     fn the_current_regions_fillers_come_with_the_runs_above_them_on_their_line() {
         let r = RegionIx::new;
         // Regions 1 and 3 both level above line 5; region 7 above line 9.
-        let fillers = [(r(1), 5, 2), (r(3), 5, 1), (r(7), 9, 4)];
+        let fillers = [filler(1, 5, 2), filler(3, 5, 1), filler(7, 9, 4)];
         assert_eq!(
             filler_runs(&fillers, &[], Some(r(3))),
             [run(5, 2, FillerNote::Blank), run(5, 1, FillerNote::Current)]
@@ -648,7 +668,7 @@ mod tests {
     #[test]
     fn a_fold_row_sits_under_the_fillers_on_its_line() {
         let r = RegionIx::new;
-        let fillers = [(r(1), 5, 2), (r(4), 12, 1)];
+        let fillers = [filler(1, 5, 2), filler(4, 12, 1)];
         let folds = [FoldRow { line: 5, before: 2, hidden: 6 }];
         assert_eq!(
             filler_runs(&fillers, &folds, None),
@@ -669,10 +689,43 @@ mod tests {
     }
 
     #[test]
+    fn each_spacer_moves_past_the_fold_that_hides_its_line() {
+        let folds = [Fold { left: 4..8, right: 4..8 }, Fold { left: 12..16, right: 12..16 }];
+        let spacers = [at(5, 1), at(10, 2), at(13, 3), at(16, 1)];
+        let (moved, rows) = fold_spacers(spacers, &folds, Side::Left);
+        assert_eq!(
+            moved,
+            [at(8, 1), at(10, 2), at(16, 3), at(16, 1), at(8, FOLD_ROWS), at(16, FOLD_ROWS)]
+        );
+        assert_eq!(
+            rows,
+            [FoldRow { line: 8, before: 1, hidden: 4 }, FoldRow { line: 16, before: 4, hidden: 4 }]
+        );
+    }
+
+    #[test]
+    fn runs_on_lines_without_a_note_are_left_out_between_noted_ones() {
+        let r = RegionIx::new;
+        let fillers = [filler(1, 3, 1), filler(2, 5, 2), filler(3, 8, 1), filler(5, 8, 2)];
+        let folds =
+            [FoldRow { line: 3, before: 1, hidden: 4 }, FoldRow { line: 11, before: 0, hidden: 2 }];
+        assert_eq!(
+            filler_runs(&fillers, &folds, Some(r(5))),
+            [
+                run(3, 1, FillerNote::Blank),
+                run(3, FOLD_ROWS, FillerNote::Fold { hidden: 4 }),
+                run(8, 1, FillerNote::Blank),
+                run(8, 2, FillerNote::Current),
+                run(11, FOLD_ROWS, FillerNote::Fold { hidden: 2 }),
+            ]
+        );
+    }
+
+    #[test]
     fn spacers_outside_folds_stay() {
         let folds = [Fold { left: 4..8, right: 4..8 }];
-        let (moved, rows) = fold_spacers([(2, 3), (8, 1), (9, 2)], &folds, Side::Left);
-        assert_eq!(moved, [(2, 3), (8, 1), (9, 2), (8, 1)]);
+        let (moved, rows) = fold_spacers([at(2, 3), at(8, 1), at(9, 2)], &folds, Side::Left);
+        assert_eq!(moved, [at(2, 3), at(8, 1), at(9, 2), at(8, 1)]);
         assert_eq!(rows, [FoldRow { line: 8, before: 1, hidden: 4 }]);
     }
 }

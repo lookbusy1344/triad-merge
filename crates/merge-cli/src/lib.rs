@@ -9,6 +9,7 @@ pub mod jj_native;
 use jj_native::STALE_WORKING_COPY;
 pub mod logging;
 
+use std::borrow::Cow;
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -23,8 +24,8 @@ use merge_session::jj_native::{Absorbed, Listing, file_history, stacked};
 use merge_session::repository::{Discovery, RunRepository};
 use merge_session::resolve::Destination;
 use merge_session::{
-    EncodedOutput, SaveError, SessionError, apply_semantics, choose_semantics, load, replay,
-    resolve,
+    EncodedOutput, Recorded, SaveError, SessionError, apply_semantics, choose_semantics, load,
+    replay, resolve,
 };
 
 pub use merge_session::{ExitCode, WindowForm};
@@ -109,6 +110,10 @@ impl Prepared {
 
 /// Prefix of every error line on stderr.
 const PROGRAM: &str = "triad-merge";
+
+/// Why a written save left git's index alone (spec §7.4).
+const INDEX_LEFT_ALONE: &str =
+    "the conflict changed outside triad since it loaded; git's index is left as it is";
 
 /// Run the command line, program name first, with the settings file at `settings`
 /// ([`settings::path`]; none for the defaults). Help and version go to `stdout`; errors go
@@ -591,7 +596,7 @@ fn resolve_in_commit(
     stdout: &mut impl Write,
 ) -> Result<ExitCode, CliError> {
     let loaded = resolve::load_at_commit(cwd, rev, path, discovery)?;
-    let mut opened = loaded.open(resolve.options.clone()).map_err(SessionError::from)?;
+    let mut opened = loaded.open(resolve.options.clone())?;
     if resolve.reuse {
         let taken = reuse(&mut opened)?;
         show(stdout, &reuse_line(taken, resolve.dry_run), ExitCode::Resolved)?;
@@ -634,13 +639,14 @@ fn resolve_headless(
     let snapshot =
         if resolve.path.is_none() { resolve::Snapshot::Taken } else { resolve::Snapshot::Take };
     targets.iter().try_fold(ExitCode::Resolved, |code, target| {
-        let loaded = match resolve::load(repo, cwd, target, snapshot) {
+        let opened = resolve::load(repo, cwd, target, snapshot)
+            .and_then(|loaded| loaded.open(resolve.options.clone()));
+        let mut opened = match opened {
             Err(error) if resolve.path.is_none() && error.is_refusal() => {
                 return Ok(report(stderr, &format!("{PROGRAM}: {error}\n"), ExitCode::Conflicts));
             }
-            loaded => loaded?,
+            opened => opened?,
         };
-        let mut opened = loaded.open(resolve.options.clone()).map_err(SessionError::from)?;
         if resolve.reuse {
             let taken = reuse(&mut opened)?;
             show(stdout, &reuse_line(taken, resolve.dry_run), ExitCode::Resolved)?;
@@ -653,10 +659,17 @@ fn resolve_headless(
             output.code()
         } else {
             let written = output.save(&opened.destination, Some(repo))?;
-            if written.stale {
-                report(stderr, &format!("{PROGRAM}: {STALE_WORKING_COPY}\n"), written.code);
-            }
-            written.code
+            let note = match written.recorded {
+                Recorded::StaleWorkingCopy => Some(Cow::Borrowed(STALE_WORKING_COPY)),
+                Recorded::LeftAlone => Some(Cow::Owned(format!(
+                    "{}: {INDEX_LEFT_ALONE}",
+                    opened.destination.name().display()
+                ))),
+                Recorded::Held => None,
+            };
+            note.map_or(written.code, |note| {
+                report(stderr, &format!("{PROGRAM}: {note}\n"), written.code)
+            })
         };
         Ok(if written == ExitCode::Resolved { code } else { written })
     })

@@ -221,12 +221,18 @@ impl MergeWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let restored =
-            replayed.map_err(RebuildError::from).and_then(|doc| with_rows(doc, self.panes));
+        // The journal recorded its run's options, whose markers may be wider than this
+        // run's limit allows.
+        let restored = replayed
+            .map_err(RebuildError::from)
+            .and_then(|doc| Ok(merge_session::check_markers(&doc, self.limit).map(|()| doc)?))
+            .and_then(|doc| with_rows(doc, self.panes));
         let (doc, rows) = match restored {
             Ok(restored) => restored,
             Err(error) => {
                 tracing::warn!(%error, "cannot restore the journal");
+                // A run with a higher limit can restore it.
+                let kept = matches!(error, RebuildError::Markers(_));
                 let detail = error.describe();
                 let answer = window.prompt(
                     PromptLevel::Warning,
@@ -240,8 +246,16 @@ impl MergeWindow {
                     let _ = answer.await;
                 })
                 .detach();
-                // It would fail the same way on the next open.
-                self.discard_journal(cx);
+                if kept {
+                    self.journal.cancel();
+                    if let Some(recovery) = self.session.recovery_mut() {
+                        recovery.keep_offered();
+                    }
+                    cx.notify();
+                } else {
+                    // It would fail the same way on the next open.
+                    self.discard_journal(cx);
+                }
                 return;
             }
         };

@@ -172,6 +172,8 @@ pub(crate) mod prompt {
         output_changed_detail = "prompt-output-changed-detail";
         working_copy_stale = "prompt-working-copy-stale";
         working_copy_stale_detail = "prompt-working-copy-stale-detail";
+        index_left_alone = "prompt-index-left-alone";
+        index_left_alone_detail = "prompt-index-left-alone-detail";
         cannot_update_working_copy = "prompt-cannot-update-working-copy";
         update_working_copy = "prompt-update-working-copy";
         not_now = "prompt-not-now";
@@ -1136,6 +1138,7 @@ pub(crate) fn journal_off(off: Off) -> SharedString {
     match off {
         Off::Shared => t!("journal-off-shared"),
         Off::Unlocked => t!("journal-off-unlocked"),
+        Off::Kept => t!("journal-off-kept"),
         Off::Full { mib } => {
             // Saturates as the content-limit message does.
             let mib = usize::try_from(mib).unwrap_or(usize::MAX);
@@ -1152,6 +1155,12 @@ pub(crate) fn copy_saved(unresolved: usize) -> String {
 /// The status bar's note after Save: how many conflicts the output holds.
 pub(crate) fn saved(unresolved: usize) -> String {
     t!("saved", count = unresolved)
+}
+
+/// The note after a save that git's index was left alone for, since the conflict changed
+/// outside triad.
+pub(crate) fn saved_left_alone(unresolved: usize) -> String {
+    format!("{}\n{}", saved(unresolved), t!("index-left-alone"))
 }
 
 /// The note after a save into a jj commit that left the working copy stale.

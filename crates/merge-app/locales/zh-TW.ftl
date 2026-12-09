@@ -48,6 +48,8 @@ prompt-output-changed-detail = 合併開啟後，另一個程式修改了它。�
 prompt-keep-mine = 保留我的
 prompt-working-copy-stale = 已儲存，但工作副本已過時
 prompt-working-copy-stale-detail = 儲存後 jj 無法更新磁碟上的檔案。請先修正原因，例如唯讀資料夾，然後更新工作副本。
+prompt-index-left-alone = 已儲存，但 git 索引維持不變
+prompt-index-left-alone-detail = 合併開啟後，衝突在 triad 之外發生了變化：git add、git merge --abort、提交或新的合併。檔案中是合併結果；請執行 git add 暫存它。
 prompt-cannot-update-working-copy = 無法更新工作副本
 prompt-update-working-copy = 更新工作副本
 prompt-not-now = 稍後再說
@@ -140,6 +142,7 @@ absorb-apply = 套用
 absorb-keep = 工作副本
 absorb-note = 已將 { $hunks } 吸收到 { $commits } 中。
 working-copy-stale = 工作副本已過時：請執行 jj workspace update-stale。
+index-left-alone = 衝突在 triad 之外發生了變化：git 索引維持不變。
 absorb-skipped = 已略過 { $path }：{ $reason }
 
 ## Open dialog
@@ -307,6 +310,7 @@ unresolved = { $count } 個未解決
 mixed-endings = 換行字元混用
 journal-off-shared = 無日誌：此合併已在另一個視窗中開啟
 journal-off-unlocked = 無日誌：無法鎖定日誌
+journal-off-kept = 無日誌：保留先前工作階段的日誌以供還原
 journal-off-full = 無日誌：日誌超過了 { $mib } MiB
 compare-whitespace = 空白有意義
 compare-line-endings = 忽略換行字元
@@ -456,3 +460,4 @@ component-replace-all = 全部取代
 component-clear = 清除
 
 err-content-limit = 檔案有 { $actual } 位元組或更多，超過了 max-file-size-mib 設定的 { $mib } MiB 上限。
+err-marker-limit = 寬 { $width } 個字元的衝突標記將佔用 { $actual } 位元組，超過 max-file-size-mib 設定的 { $mib } MiB 上限

@@ -52,6 +52,8 @@ prompt-output-changed-detail = Another program changed it since the merge opened
 prompt-keep-mine = Keep Mine
 prompt-working-copy-stale = Saved, but the working copy is stale
 prompt-working-copy-stale-detail = jj could not update the files on disk after the save. Fix the cause, such as a read-only folder, then update the working copy.
+prompt-index-left-alone = Saved, but git's index is left as it is
+prompt-index-left-alone-detail = The conflict changed outside triad since the merge opened: git add, git merge --abort, a commit or a new merge. The file holds the result; run git add to stage it.
 prompt-cannot-update-working-copy = Cannot update the working copy
 prompt-update-working-copy = Update Working Copy
 prompt-not-now = Not Now
@@ -188,6 +190,7 @@ absorb-apply = Apply
 absorb-keep = Working copy
 absorb-note = Absorbed { $hunks } into { $commits }.
 working-copy-stale = The working copy is stale: run jj workspace update-stale.
+index-left-alone = The conflict changed outside triad: git's index is left as it is.
 absorb-skipped = Skipped { $path }: { $reason }
 
 ## Open dialog
@@ -367,6 +370,7 @@ unresolved = { $count } unresolved
 mixed-endings = mixed endings
 journal-off-shared = no journal: this merge is open in another window
 journal-off-unlocked = no journal: it cannot be locked
+journal-off-kept = no journal: an earlier session's journal is kept for a restore
 journal-off-full = no journal: it grew past { $mib } MiB
 compare-whitespace = whitespace significant
 compare-line-endings = line endings ignored
@@ -521,3 +525,4 @@ component-replace-all = Replace All
 component-clear = Clear
 
 err-content-limit = The file holds { $actual } bytes or more, past the { $mib } MiB limit set by max-file-size-mib.
+err-marker-limit = the conflict markers, { $width } characters wide, would take { $actual } bytes, past the { $mib } MiB limit set by max-file-size-mib

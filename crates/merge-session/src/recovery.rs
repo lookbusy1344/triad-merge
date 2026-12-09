@@ -116,6 +116,9 @@ pub enum Off {
     Unlocked,
     /// The journal grew past `mib` MiB, the most a restore reads.
     Full { mib: u64 },
+    /// The journal a crashed session left did not restore under this run's settings, such
+    /// as its read limit, and stays for a run whose settings restore it.
+    Kept,
 }
 
 /// A session's exclusive lock on the file beside its journal. Dropping it deletes the file,
@@ -721,6 +724,15 @@ impl Recovery {
             *commands = journal.take_commands().into_iter().map(Arc::new).collect();
             *header = Arc::new(journal);
         }
+    }
+
+    /// Leave the offered journal on disk for a later run and keep none for this session: its
+    /// restore was refused under settings another run may not share.
+    pub fn keep_offered(&mut self) {
+        tracing::info!(path = ?self.path(), "the journal stays for a later restore; keeping none");
+        self.retire();
+        self.off = Some(Off::Kept);
+        self.drop_commands();
     }
 
     /// Keep no journal from here on: it would pass the limit a restore reads under, and the

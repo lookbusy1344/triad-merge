@@ -1011,7 +1011,8 @@ struct Restore<'a> {
 }
 
 impl vcs::ConflictSave for ConflictSave {
-    fn save(&self, resolved: bool) -> Result<(), VcsError> {
+    /// jj records every save: its snapshot takes in the working copy, whatever it holds.
+    fn save(&self, resolved: bool) -> Result<vcs::SaveRecord, VcsError> {
         // A panic in another save leaves the last value written, which is still accurate.
         let mut resolution = self.resolution.lock().unwrap_or_else(PoisonError::into_inner);
         let mut repo = JjRepository::discover(&self.root)?.with_limit(self.limit);
@@ -1032,7 +1033,7 @@ impl vcs::ConflictSave for ConflictSave {
         } else {
             None
         };
-        Ok(())
+        Ok(vcs::SaveRecord::Recorded)
     }
 }
 
@@ -1165,13 +1166,26 @@ fn colocated_git(store: &jj_lib::store::Store, root: &std::path::Path) -> Option
     jj_lib::git::get_git_backend(store).ok()?.open_git_repo_at_workdir(root).ok()
 }
 
-/// The bytes of the file `id` at `path` in `store`, at most `limit` of them.
+/// The bytes of the file `id` at `path` in `store`, at most `limit` of them. A git store
+/// gives the object's size from its header, checked before the object is read; jj's own
+/// read of a git blob holds the whole object first.
 fn read_blob(
     store: &jj_lib::store::Store,
     path: &RepoPath,
     id: &FileId,
     limit: ByteLimit,
 ) -> Result<Vec<u8>, VcsError> {
+    if let Ok(git) = jj_lib::git::get_git_repo(store) {
+        let id = gix::ObjectId::try_from(id.as_bytes()).map_err(backend("reading a file ID"))?;
+        let header = git.find_header(id).map_err(backend("reading a file's header"))?;
+        limit.check(header.size())?;
+        let blob = git
+            .find_object(id)
+            .map_err(backend("reading a file"))?
+            .try_into_blob()
+            .map_err(backend("reading a file"))?;
+        return Ok(blob.detach().data);
+    }
     let reader = store.read_file(path, id).block_on().map_err(backend("opening a file"))?;
     let mut bytes = Vec::new();
     reader

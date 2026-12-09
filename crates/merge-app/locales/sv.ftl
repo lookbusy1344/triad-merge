@@ -47,6 +47,8 @@ prompt-output-changed-detail = Ett annat program har ändrat den sedan sammansla
 prompt-keep-mine = Behåll min
 prompt-working-copy-stale = Sparat, men arbetskopian är inaktuell
 prompt-working-copy-stale-detail = jj kunde inte uppdatera filerna på disken efter sparandet. Åtgärda orsaken, till exempel en skrivskyddad mapp, och uppdatera sedan arbetskopian.
+prompt-index-left-alone = Sparat, men gits index lämnas som det är
+prompt-index-left-alone-detail = Konflikten har ändrats utanför triad sedan sammanslagningen öppnades: git add, git merge --abort, en commit eller en ny sammanslagning. Filen innehåller resultatet; kör git add för att köa den.
 prompt-cannot-update-working-copy = Kan inte uppdatera arbetskopian
 prompt-update-working-copy = Uppdatera arbetskopian
 prompt-not-now = Inte nu
@@ -183,6 +185,7 @@ absorb-apply = Verkställ
 absorb-keep = Arbetskopia
 absorb-note = { $hunks } absorberade i { $commits }.
 working-copy-stale = Arbetskopian är inaktuell: kör jj workspace update-stale.
+index-left-alone = Konflikten har ändrats utanför triad: gits index lämnas som det är.
 absorb-skipped = { $path } hoppades över: { $reason }
 
 ## Open dialog
@@ -362,6 +365,7 @@ unresolved = { $count } olösta
 mixed-endings = blandade radslut
 journal-off-shared = ingen journal: den här sammanslagningen är öppen i ett annat fönster
 journal-off-unlocked = ingen journal: den kan inte låsas
+journal-off-kept = ingen journal: en tidigare sessions journal sparas för återställning
 journal-off-full = ingen journal: den växte förbi { $mib } MiB
 compare-whitespace = blanktecken räknas
 compare-line-endings = radslut ignoreras
@@ -513,3 +517,4 @@ component-replace-all = Ersätt alla
 component-clear = Rensa
 
 err-content-limit = Filen innehåller { $actual } byte eller mer, över gränsen på { $mib } MiB som max-file-size-mib anger.
+err-marker-limit = konfliktmarkeringarna, { $width } tecken breda, skulle ta { $actual } byte, över gränsen på { $mib } MiB som max-file-size-mib anger

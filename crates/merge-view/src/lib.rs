@@ -19,6 +19,7 @@ pub mod runs;
 pub mod scroll;
 pub mod search;
 pub mod selection;
+pub mod spacer;
 pub mod status;
 pub mod tabs;
 pub mod unified;

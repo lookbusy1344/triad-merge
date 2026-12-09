@@ -7,6 +7,7 @@ use merge_core::diff2::{DiffDocument, Kind2, Move, Region2, Side};
 use merge_core::index::RegionIx;
 
 use crate::marks::{Mark, Tone};
+use crate::spacer::{LineSpacer, RegionSpacer};
 
 /// The region navigation last made current on `side`, and the caret it left. While the caret
 /// stays there, that region is current: an empty region shares its start with the next one.
@@ -235,15 +236,15 @@ pub fn previous_change(doc: &DiffDocument, from: RegionIx) -> Option<RegionIx> {
         .map(RegionIx::new)
 }
 
-/// The spacer rows that level `side` with the other: `(line, rows)` for each changed or
+/// The spacer rows that level `side` with the other: one for each changed or
 /// ignored region with fewer lines here, set above the line after it. A region at the end puts its rows
 /// after the last line.
-pub fn spacers(doc: &DiffDocument, side: Side) -> impl Iterator<Item = (usize, usize)> + '_ {
+pub fn spacers(doc: &DiffDocument, side: Side) -> impl Iterator<Item = LineSpacer> + '_ {
     spacers_by(doc, side, |_, lines| lines.len())
 }
 
 /// The spacer rows that level `side` with the other when `rows` gives the display rows a
-/// run of one side's lines takes, as under soft wrap: `(line, rows)` for each region that
+/// run of one side's lines takes, as under soft wrap: one for each region that
 /// takes fewer rows here, set above the line after it. Unchanged regions count too, since
 /// panes of different widths wrap the same line differently. Two regions may name one line;
 /// their rows add up.
@@ -251,8 +252,8 @@ pub fn spacers_by<'a>(
     doc: &'a DiffDocument,
     side: Side,
     rows: impl Fn(Side, Range<usize>) -> usize + 'a,
-) -> impl Iterator<Item = (usize, usize)> + 'a {
-    region_spacers_by(doc, side, rows).map(|(_, spacer)| spacer)
+) -> impl Iterator<Item = LineSpacer> + 'a {
+    region_spacers_by(doc, side, rows).map(|found| found.spacer)
 }
 
 /// [`spacers_by`], each with the region whose rows it levels.
@@ -260,12 +261,15 @@ pub fn region_spacers_by<'a>(
     doc: &'a DiffDocument,
     side: Side,
     rows: impl Fn(Side, Range<usize>) -> usize + 'a,
-) -> impl Iterator<Item = (RegionIx, (usize, usize))> + 'a {
+) -> impl Iterator<Item = RegionSpacer> + 'a {
     doc.regions().iter().enumerate().filter_map(move |(index, region)| {
         let here = region.lines(side);
         let short =
             rows(side.other(), region.lines(side.other())).checked_sub(rows(side, here.clone()))?;
-        (short > 0).then_some((RegionIx::new(index), (here.end, short)))
+        (short > 0).then_some(RegionSpacer {
+            region: RegionIx::new(index),
+            spacer: LineSpacer { line: here.end, rows: short },
+        })
     })
 }
 
@@ -546,7 +550,11 @@ mod tests {
         assert_eq!(previous_change(&d, RegionIx::new(0)), None);
     }
 
-    fn spacer_rows(d: &DiffDocument, side: Side) -> Vec<(usize, usize)> {
+    fn at(line: usize, rows: usize) -> LineSpacer {
+        LineSpacer { line, rows }
+    }
+
+    fn spacer_rows(d: &DiffDocument, side: Side) -> Vec<LineSpacer> {
         spacers(d, side).collect()
     }
 
@@ -554,7 +562,7 @@ mod tests {
     fn the_shorter_side_of_a_change_gets_the_difference_below_it() {
         // b (left 1..2) against x y (right 1..3): left needs one row above c, its line 2.
         let d = doc("a\nb\nc\n", "a\nx\ny\nc\n");
-        assert_eq!(spacer_rows(&d, Side::Left), [(2, 1)]);
+        assert_eq!(spacer_rows(&d, Side::Left), [at(2, 1)]);
         assert_eq!(spacer_rows(&d, Side::Right), []);
     }
 
@@ -562,14 +570,14 @@ mod tests {
     fn a_deletion_at_the_start_puts_rows_above_line_0() {
         let d = doc("x\ny\na\n", "a\n");
         assert_eq!(spacer_rows(&d, Side::Left), []);
-        assert_eq!(spacer_rows(&d, Side::Right), [(0, 2)]);
+        assert_eq!(spacer_rows(&d, Side::Right), [at(0, 2)]);
     }
 
     #[test]
     fn an_insertion_at_the_end_puts_rows_after_the_last_line() {
         // Left has one line; its rows go above line 1, the end.
         let d = doc("a\n", "a\nb\nc\n");
-        assert_eq!(spacer_rows(&d, Side::Left), [(1, 2)]);
+        assert_eq!(spacer_rows(&d, Side::Left), [at(1, 2)]);
         assert_eq!(spacer_rows(&d, Side::Right), []);
     }
 
@@ -577,11 +585,11 @@ mod tests {
     fn each_change_levels_on_its_own_side() {
         // Regions of five(): 1 b→B (level), 3 d→(none): right needs one row above e, line 3.
         assert_eq!(spacer_rows(&five(), Side::Left), []);
-        assert_eq!(spacer_rows(&five(), Side::Right), [(3, 1)]);
+        assert_eq!(spacer_rows(&five(), Side::Right), [at(3, 1)]);
         // a→A1 A2 then c d→C: left short by one at line 1, right short by one at line 4.
         let d = doc("a\nb\nc\nd\n", "A1\nA2\nb\nC\n");
-        assert_eq!(spacer_rows(&d, Side::Left), [(1, 1)]);
-        assert_eq!(spacer_rows(&d, Side::Right), [(4, 1)]);
+        assert_eq!(spacer_rows(&d, Side::Left), [at(1, 1)]);
+        assert_eq!(spacer_rows(&d, Side::Right), [at(4, 1)]);
     }
 
     #[test]
@@ -612,7 +620,7 @@ mod tests {
             ..DiffOptions::default()
         };
         let d = DiffDocument::new(&text("a\n\n\nb\n"), &text("a\nb\n"), options);
-        assert_eq!(spacer_rows(&d, Side::Right), [(1, 2)]);
+        assert_eq!(spacer_rows(&d, Side::Right), [at(1, 2)]);
         assert_eq!(region_rows(&d, RegionIx::new(2)), 3..4);
         assert_eq!(differences(&d), 0);
         assert_eq!(first_change(&d), None);
@@ -638,7 +646,7 @@ mod tests {
         side: Side,
         left: &[usize],
         right: &[usize],
-    ) -> Vec<(usize, usize)> {
+    ) -> Vec<LineSpacer> {
         spacers_by(d, side, wrapped(left, right)).collect()
     }
 
@@ -647,7 +655,7 @@ mod tests {
         // five(): b wraps to 3 rows against B's 1, so right needs 2 rows above c, its line 2.
         let (left, right) = ([1, 3, 1, 1, 1], [1, 1, 1, 1]);
         assert_eq!(wrapped_spacer_rows(&five(), Side::Left, &left, &right), []);
-        assert_eq!(wrapped_spacer_rows(&five(), Side::Right, &left, &right), [(2, 2), (3, 1)]);
+        assert_eq!(wrapped_spacer_rows(&five(), Side::Right, &left, &right), [at(2, 2), at(3, 1)]);
     }
 
     #[test]
@@ -656,7 +664,7 @@ mod tests {
         let d = doc("a\nb\nc\n", "a\nx\ny\nc\n");
         let (left, right) = ([1, 4, 1], [1, 1, 1, 1]);
         assert_eq!(wrapped_spacer_rows(&d, Side::Left, &left, &right), []);
-        assert_eq!(wrapped_spacer_rows(&d, Side::Right, &left, &right), [(3, 2)]);
+        assert_eq!(wrapped_spacer_rows(&d, Side::Right, &left, &right), [at(3, 2)]);
     }
 
     #[test]
@@ -665,7 +673,7 @@ mod tests {
         let d = doc("a\nb\n", "a\nc\n");
         let (left, right) = ([2, 1], [1, 1]);
         assert_eq!(wrapped_spacer_rows(&d, Side::Left, &left, &right), []);
-        assert_eq!(wrapped_spacer_rows(&d, Side::Right, &left, &right), [(1, 1)]);
+        assert_eq!(wrapped_spacer_rows(&d, Side::Right, &left, &right), [at(1, 1)]);
     }
 
     #[test]
@@ -673,7 +681,7 @@ mod tests {
         // five(): c wraps to 2 rows on the left only, and d, deleted, to 3. Both levels sit
         // above e, right's line 3, one entry per region.
         let (left, right) = ([1, 1, 2, 3, 1], [1, 1, 1, 1]);
-        assert_eq!(wrapped_spacer_rows(&five(), Side::Right, &left, &right), [(3, 1), (3, 3)]);
+        assert_eq!(wrapped_spacer_rows(&five(), Side::Right, &left, &right), [at(3, 1), at(3, 3)]);
         assert_eq!(wrapped_spacer_rows(&five(), Side::Left, &left, &right), []);
     }
 

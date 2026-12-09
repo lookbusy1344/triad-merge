@@ -47,6 +47,8 @@ prompt-output-changed-detail = Otro programa lo cambió desde que se abrió la f
 prompt-keep-mine = Conservar la mía
 prompt-working-copy-stale = Guardado, pero la copia de trabajo está desactualizada
 prompt-working-copy-stale-detail = jj no pudo actualizar los archivos en disco tras guardar. Corrija la causa, como una carpeta de solo lectura, y luego actualice la copia de trabajo.
+prompt-index-left-alone = Guardado, pero el índice de git queda como estaba
+prompt-index-left-alone-detail = El conflicto cambió fuera de triad desde que se abrió la fusión: git add, git merge --abort, un commit o una nueva fusión. El archivo contiene el resultado; ejecute git add para prepararlo.
 prompt-cannot-update-working-copy = No se puede actualizar la copia de trabajo
 prompt-update-working-copy = Actualizar copia de trabajo
 prompt-not-now = Ahora no
@@ -183,6 +185,7 @@ absorb-apply = Aplicar
 absorb-keep = Copia de trabajo
 absorb-note = Se absorbieron { $hunks } en { $commits }.
 working-copy-stale = La copia de trabajo está desactualizada: ejecuta jj workspace update-stale.
+index-left-alone = El conflicto cambió fuera de triad: el índice de git queda como estaba.
 absorb-skipped = Se omitió { $path }: { $reason }
 
 ## Open dialog
@@ -362,6 +365,7 @@ unresolved = { $count } sin resolver
 mixed-endings = finales mixtos
 journal-off-shared = sin diario: esta fusión está abierta en otra ventana
 journal-off-unlocked = sin diario: no se puede bloquear
+journal-off-kept = sin diario: se conserva el diario de una sesión anterior para restaurarlo
 journal-off-full = sin diario: superó { $mib } MiB
 compare-whitespace = espacios significativos
 compare-line-endings = finales de línea ignorados
@@ -513,3 +517,4 @@ component-replace-all = Reemplazar todo
 component-clear = Borrar
 
 err-content-limit = El archivo tiene { $actual } bytes o más y supera el límite de { $mib } MiB que fija max-file-size-mib.
+err-marker-limit = los marcadores de conflicto, de { $width } caracteres de ancho, ocuparían { $actual } bytes y superarían el límite de { $mib } MiB que fija max-file-size-mib

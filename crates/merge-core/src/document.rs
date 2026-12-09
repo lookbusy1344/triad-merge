@@ -1010,45 +1010,12 @@ impl MergeDocument {
         at_end: bool,
     ) -> String {
         let eol = marker_ending(&self.inputs, region).as_str();
-        let line = |c: char, label: Option<&str>| {
-            let run = c.to_string().repeat(self.marker_length);
-            match label {
-                Some(label) => format!("{run} {label}"),
-                None => run,
-            }
-        };
-        let (sides, bases) = (&self.labels.sides, &self.labels.bases);
-        // A label the output encoding cannot hold is left out, so the save can encode.
-        let encoding = output_encoding(&self.inputs.bases()[0], &self.inputs.sides()[0]);
-        // Each section's marker line and source, in order; then the opening and end lines.
-        let (start, sections, end): (Option<String>, Vec<(String, Source)>, String) =
-            if self.inputs.is_three_way() {
-                let base = (self.options.marker_style == MarkerStyle::Diff3)
-                    .then(|| (line('|', label(bases, 0, encoding)), Source::Base(0)));
-                let sections =
-                    std::iter::once((line('<', label(sides, 0, encoding)), Source::Side(0)))
-                        .chain(base)
-                        .chain(std::iter::once((line('=', None), Source::Side(1))))
-                        .collect();
-                (None, sections, line('>', label(sides, 1, encoding)))
-            } else {
-                let term = |c: char, labels: &[String], i: usize, kind: &str, source: Source| {
-                    let name = label(labels, i, encoding)
-                        .map_or_else(|| format!("{kind} #{}", i + 1), str::to_owned);
-                    (line(c, Some(&name)), source)
-                };
-                let sections = (0..self.inputs.sides().len())
-                    .flat_map(|i| {
-                        let side = term('+', sides, i, "side", Source::Side(i));
-                        let base = (i < self.inputs.bases().len())
-                            .then(|| term('-', bases, i, "base", Source::Base(i)));
-                        std::iter::once(side).chain(base)
-                    })
-                    .collect();
-                (Some(line('<', Some("conflict"))), sections, line('>', Some("conflict ends")))
-            };
+        let line = |marker: &MarkerLine<'_>| marker.render(self.marker_length);
+        let MarkerLines { start, sections, end } = self.marker_lines();
+        let start = start.as_ref().map(line);
+        let end = line(&end);
         let texts: Vec<(String, Cow<'a, str>)> =
-            sections.into_iter().map(|(marker, source)| (marker, text(source))).collect();
+            sections.iter().map(|(marker, source)| (line(marker), text(*source))).collect();
         let unbroken = |text: &str| !text.is_empty() && !text.ends_with('\n');
         let spread = at_end
             && self.options.semantics == Semantics::Jj
@@ -1063,6 +1030,73 @@ impl MergeDocument {
         }
         out.extend([end.as_str(), if spread { "" } else { eol }]);
         out
+    }
+
+    /// The marker lines of a conflict, without their endings: git's diff3 or merge style
+    /// for two sides, jj's snapshot style for more.
+    fn marker_lines(&self) -> MarkerLines<'_> {
+        // A label the output encoding cannot hold is left out, so the save can encode.
+        let encoding = output_encoding(&self.inputs.bases()[0], &self.inputs.sides()[0]);
+        let given = |source: Source| {
+            let (labels, i) = match source {
+                Source::Side(i) => (&self.labels.sides, i),
+                Source::Base(i) => (&self.labels.bases, i),
+            };
+            label(labels, i, encoding).map(Cow::Borrowed)
+        };
+        let line = |c: char, label: Option<Cow<'static, str>>| MarkerLine { c, label };
+        if self.inputs.is_three_way() {
+            let section =
+                |c: char, source: Source| (MarkerLine { c, label: given(source) }, source);
+            let base = (self.options.marker_style == MarkerStyle::Diff3)
+                .then(|| section('|', Source::Base(0)));
+            let sections = std::iter::once(section('<', Source::Side(0)))
+                .chain(base)
+                .chain(std::iter::once((line('=', None), Source::Side(1))))
+                .collect();
+            let end = MarkerLine { c: '>', label: given(Source::Side(1)) };
+            MarkerLines { start: None, sections, end }
+        } else {
+            let term = |c: char, kind: &str, i: usize, source: Source| {
+                let name =
+                    given(source).unwrap_or_else(|| Cow::Owned(format!("{kind} #{}", i + 1)));
+                (MarkerLine { c, label: Some(name) }, source)
+            };
+            let sections = (0..self.inputs.sides().len())
+                .flat_map(|i| {
+                    let side = term('+', "side", i, Source::Side(i));
+                    let base = (i < self.inputs.bases().len())
+                        .then(|| term('-', "base", i, Source::Base(i)));
+                    std::iter::once(side).chain(base)
+                })
+                .collect();
+            MarkerLines {
+                start: Some(line('<', Some(Cow::Borrowed("conflict")))),
+                sections,
+                end: line('>', Some(Cow::Borrowed("conflict ends"))),
+            }
+        }
+    }
+
+    /// The bytes the conflict markers take, their line endings included, when every
+    /// conflict is unresolved in markers of its own: at most what any output writes for
+    /// markers, since jj's semantics join neighbouring conflicts under one set. Counted
+    /// without building a marker, whose width grows with the inputs' longest marker-like
+    /// line (spec §4.4).
+    #[must_use]
+    pub fn marker_bytes(&self) -> u64 {
+        let MarkerLines { start, sections, end } = self.marker_lines();
+        let lines: Vec<&MarkerLine<'_>> =
+            start.iter().chain(sections.iter().map(|(line, _)| line)).chain([&end]).collect();
+        let width: u64 = lines.iter().map(|line| line.len(self.marker_length)).sum();
+        self.regions
+            .iter()
+            .filter(|region| region.kind == Kind::Conflict)
+            .map(|region| {
+                let eol = marker_ending(&self.inputs, region).as_str().len() as u64;
+                width + eol * lines.len() as u64
+            })
+            .sum()
     }
 
     /// The result pane's text: every region's text in order.
@@ -1435,6 +1469,36 @@ fn merged(regions: &[Region]) -> Region {
         a.iter().zip(b).map(|(a, b)| a.start..b.end).collect()
     };
     Region { kind, bases: join(&first.bases, &last.bases), sides: join(&first.sides, &last.sides) }
+}
+
+/// One conflict marker line without its ending: its character `width` times, then a space
+/// and the label when there is one.
+struct MarkerLine<'a> {
+    c: char,
+    label: Option<Cow<'a, str>>,
+}
+
+impl MarkerLine<'_> {
+    fn len(&self, width: usize) -> u64 {
+        let label = self.label.as_ref().map_or(0, |label| 1 + label.len());
+        (width * self.c.len_utf8() + label) as u64
+    }
+
+    fn render(&self, width: usize) -> String {
+        let run = self.c.to_string().repeat(width);
+        match &self.label {
+            Some(label) => format!("{run} {label}"),
+            None => run,
+        }
+    }
+}
+
+/// A conflict's marker lines: the opening line of jj's snapshot style, each section's line
+/// and source in order, and the end line.
+struct MarkerLines<'a> {
+    start: Option<MarkerLine<'a>>,
+    sections: Vec<(MarkerLine<'a>, Source)>,
+    end: MarkerLine<'a>,
 }
 
 /// Characters that start marker lines in diff3 style and in jj's snapshot style.
@@ -2359,6 +2423,56 @@ mod tests {
             d.output().into_text(),
             "<<<<<<<< left\n<<<<<<< x\n|||||||| base\na\n========\nb\n>>>>>>>> right\n"
         );
+    }
+
+    #[test]
+    fn marker_bytes_count_each_marker_line_of_a_diff3_conflict() {
+        // `<<<<<<<< left\n` 14, `|||||||| base\n` 14, `========\n` 9, `>>>>>>>> right\n` 15.
+        assert_eq!(doc("a\n", "<<<<<<< x\n", "b\n").marker_bytes(), 52);
+        assert_eq!(doc("a\n", "a\n", "a\n").marker_bytes(), 0);
+    }
+
+    #[test]
+    fn marker_bytes_count_every_conflict_in_its_own_line_ending() {
+        // Per conflict: `<<<<<<< left\r\n` 14, `||||||| base\r\n` 14, `=======\r\n` 9,
+        // `>>>>>>> right\r\n` 15.
+        let d = doc(
+            "a\r\nb\r\nc\r\nd\r\ne\r\n",
+            "a\r\nL\r\nc\r\nM\r\ne\r\n",
+            "a\r\nR\r\nc\r\nN\r\ne\r\n",
+        );
+        assert_eq!(d.marker_bytes(), 2 * 52);
+    }
+
+    #[test]
+    fn marker_bytes_of_merge_style_leave_out_the_base_line() {
+        // `<<<<<<< left\n` 13, `=======\n` 8, `>>>>>>> right\n` 14.
+        assert_eq!(doc_with("a\nb\n", "a\nL\n", "a\nR\n", merge_style()).marker_bytes(), 35);
+    }
+
+    #[test]
+    fn marker_bytes_of_snapshot_markers_count_the_default_names() {
+        let abc = "a\nb\n";
+        let inputs = Inputs::new(
+            vec![text("a\nX\n"), text(abc), text("a\nY\n")],
+            vec![text(abc), text(abc)],
+        )
+        .expect("three sides");
+        let d =
+            MergeDocument::new(inputs, MergeOptions::default(), Labels::none()).expect("no labels");
+        // `<<<<<<< conflict\n` 17, five of `+++++++ side #1\n` and the like at 16,
+        // `>>>>>>> conflict ends\n` 22.
+        assert_eq!(d.marker_bytes(), 17 + 5 * 16 + 22);
+    }
+
+    #[test]
+    fn marker_bytes_grow_with_the_width_without_building_the_markers() {
+        const RUN: usize = 100_000;
+        let left = format!("{}\n", "<".repeat(RUN));
+        let d = doc("a\n", &left, "b\n");
+        let width = (RUN + 1) as u64;
+        // Four marker lines; labels ` left`, ` base`, ` right`; four newlines.
+        assert_eq!(d.marker_bytes(), 4 * width + 5 + 5 + 6 + 4);
     }
 
     #[test]

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use merge_core::text::EncodeError;
 
-use crate::{ExitCode, SaveError, Written};
+use crate::{ExitCode, Recorded, SaveError, Written};
 
 /// What Save & Exit does while conflicts are unresolved (spec §6.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -131,6 +131,10 @@ pub enum Next {
     /// the working copy after it: the working copy is stale. Offer to update it; once
     /// updated, the save goes on as `after` says ([`working_copy_updated`]).
     SavedStale { code: ExitCode, after: After },
+    /// Save wrote the output with `code`, but the conflict changed outside triad since it
+    /// loaded, so the repository is left as it is. Say so, then go on as `after` says
+    /// ([`left_alone_told`]).
+    SavedLeftAlone { code: ExitCode, after: After },
     /// Save wrote the output with `code`, but the repository did not record it, as `error`
     /// says. The merge goes on; the next save or jj command records it.
     SavedUnrecorded { code: ExitCode, error: SaveFault },
@@ -223,12 +227,18 @@ impl PartialEq for SaveFault {
 impl Eq for SaveFault {}
 
 /// The outcome of a save, which `after` follows. A save that left jj's working copy stale
-/// keeps the merge going and says so. Save & Exit ends the session as [`finished`] says; Save goes on with the journal, and a record the repository refused only
-/// says so. A failure keeps the latest work in the journal and leaves the window open.
+/// keeps the merge going and says so; one the repository left alone says so first. Save &
+/// Exit ends the session as [`finished`] says; Save goes on with the journal, and a record
+/// the repository refused only says so. A failure keeps the latest work in the journal and leaves the window open.
 #[must_use]
 pub fn saved(outcome: Result<Written, SaveError>, after: After) -> Next {
     match (outcome, after) {
-        (Ok(Written { code, stale: true }), after) => Next::SavedStale { code, after },
+        (Ok(Written { code, recorded: Recorded::StaleWorkingCopy }), after) => {
+            Next::SavedStale { code, after }
+        }
+        (Ok(Written { code, recorded: Recorded::LeftAlone }), after) => {
+            Next::SavedLeftAlone { code, after }
+        }
         (Ok(Written { code, .. }), After::Exit) => finished(code),
         (Ok(Written { code, .. }), After::Stay) => Next::Saved(code),
         (Err(error @ SaveError::Record { code, .. }), After::Stay) => {
@@ -241,11 +251,21 @@ pub fn saved(outcome: Result<Written, SaveError>, after: After) -> Next {
     }
 }
 
+/// After the user is told that a save written with `code` left the repository alone: end
+/// the session as a recorded Save & Exit would, or go on with the merge.
+#[must_use]
+pub fn left_alone_told(code: ExitCode, after: After) -> Next {
+    match after {
+        After::Exit => finished(code),
+        After::Stay => Next::Stay,
+    }
+}
+
 /// After a save written with `code` that left the working copy stale, which is now updated:
 /// go on as `after` says, as a save that checked out would.
 #[must_use]
 pub fn working_copy_updated(code: ExitCode, after: After) -> Next {
-    saved(Ok(Written { code, stale: false }), after)
+    saved(Ok(Written { code, recorded: Recorded::Held }), after)
 }
 
 /// The answer to the alert after a save that left `undone` undone and was to go on as
@@ -408,12 +428,12 @@ mod tests {
     }
 
     fn fresh(code: ExitCode) -> Written {
-        Written { code, stale: false }
+        Written { code, recorded: Recorded::Held }
     }
 
     #[test]
     fn a_save_that_leaves_the_working_copy_stale_says_so_and_keeps_the_window_open() {
-        let stale = |code| Written { code, stale: true };
+        let stale = |code| Written { code, recorded: Recorded::StaleWorkingCopy };
         for after in [After::Stay, After::Exit] {
             assert_eq!(
                 saved(Ok(stale(ExitCode::Resolved)), after),
@@ -424,6 +444,32 @@ mod tests {
                 Next::SavedStale { code: ExitCode::Conflicts, after }
             );
         }
+    }
+
+    #[test]
+    fn a_save_the_repository_left_alone_says_so_then_goes_on_as_asked() {
+        let left_alone = |code| Written { code, recorded: Recorded::LeftAlone };
+        for after in [After::Stay, After::Exit] {
+            for code in [ExitCode::Resolved, ExitCode::Conflicts] {
+                assert_eq!(
+                    saved(Ok(left_alone(code)), after),
+                    Next::SavedLeftAlone { code, after }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_save_left_alone_ends_the_session_as_a_recorded_one_once_told() {
+        assert_eq!(
+            left_alone_told(ExitCode::Resolved, After::Exit),
+            Next::Finish { code: ExitCode::Resolved, journal: Journal::Remove }
+        );
+        assert_eq!(
+            left_alone_told(ExitCode::Conflicts, After::Exit),
+            Next::Finish { code: ExitCode::Conflicts, journal: Journal::Flush }
+        );
+        assert_eq!(left_alone_told(ExitCode::Resolved, After::Stay), Next::Stay);
     }
 
     #[test]

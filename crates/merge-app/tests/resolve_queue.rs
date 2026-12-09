@@ -308,6 +308,46 @@ fn a_save_git_cannot_stage_says_so_in_the_status_bar_without_an_alert(cx: &mut T
     assert_eq!(exits.borrow().as_slice(), []);
 }
 
+#[gpui_kit::test]
+fn a_save_after_git_add_elsewhere_says_the_index_is_left_alone(cx: &mut TestAppContext) {
+    let fixture = stopped(&["a.txt"]);
+    let exits = start(cx, &fixture);
+    let (window, _) = the_window(cx);
+    // `git add a.txt` in another terminal while the window is open.
+    fixture.stage(&[("a.txt", b"right\n")]);
+    press(cx, window, "secondary-alt-down");
+    press(cx, window, "secondary-1");
+    press(cx, window, "secondary-s");
+    assert!(!cx.has_pending_prompt(), "Save only says so");
+    assert_eq!(
+        save_note(cx, window).as_deref(),
+        Some("Saved, resolved\nThe conflict changed outside triad: git's index is left as it is.")
+    );
+    assert_eq!(std::fs::read(fixture.root().join("a.txt")).expect("written"), b"left\n");
+    assert_eq!(
+        vcs::Repository::file_at(&fixture.open(), "a.txt".into(), &vcs::RevSpec::Index)
+            .expect("read"),
+        Some(b"right\n".to_vec())
+    );
+    assert_eq!(exits.borrow().as_slice(), []);
+}
+
+#[gpui_kit::test]
+fn save_and_exit_after_git_add_elsewhere_says_so_then_exits(cx: &mut TestAppContext) {
+    let fixture = stopped(&["a.txt"]);
+    let exits = start(cx, &fixture);
+    let (window, _) = the_window(cx);
+    fixture.stage(&[("a.txt", b"right\n")]);
+    save_resolved(cx, window);
+    let (message, _) = cx.pending_prompt().expect("an alert says so");
+    assert_eq!(message, "Saved, but git's index is left as it is");
+    assert_eq!(exits.borrow().as_slice(), []);
+    cx.simulate_prompt_answer("OK");
+    cx.run_until_parked();
+    assert_eq!(exits.borrow().as_slice(), [ExitCode::Resolved]);
+    assert_eq!(std::fs::read(fixture.root().join("a.txt")).expect("written"), b"left\n");
+}
+
 fn save_note(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<String> {
     act(cx, window, |window, _| {
         window

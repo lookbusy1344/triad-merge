@@ -49,6 +49,8 @@ prompt-output-changed-detail = Другая программа изменила 
 prompt-keep-mine = Оставить мою
 prompt-working-copy-stale = Сохранено, но рабочая копия устарела
 prompt-working-copy-stale-detail = После сохранения jj не смог обновить файлы на диске. Устраните причину, например папку только для чтения, затем обновите рабочую копию.
+prompt-index-left-alone = Сохранено, но индекс git оставлен как есть
+prompt-index-left-alone-detail = С момента открытия слияния конфликт изменился вне triad: git add, git merge --abort, коммит или новое слияние. Файл содержит результат; выполните git add, чтобы проиндексировать его.
 prompt-cannot-update-working-copy = Не удаётся обновить рабочую копию
 prompt-update-working-copy = Обновить рабочую копию
 prompt-not-now = Не сейчас
@@ -195,6 +197,7 @@ absorb-apply = Применить
 absorb-keep = Рабочая копия
 absorb-note = Поглощено: { $hunks } в { $commits }.
 working-copy-stale = Рабочая копия устарела: выполните jj workspace update-stale.
+index-left-alone = Конфликт изменился вне triad: индекс git оставлен как есть.
 absorb-skipped = Пропущен { $path }: { $reason }
 
 ## Open dialog
@@ -377,6 +380,7 @@ unresolved = Не разрешено: { $count }
 mixed-endings = смешанные концы строк
 journal-off-shared = без журнала: это слияние открыто в другом окне
 journal-off-unlocked = без журнала: его не удаётся заблокировать
+journal-off-kept = без журнала: журнал прежнего сеанса сохранён для восстановления
 journal-off-full = без журнала: он превысил { $mib } МиБ
 compare-whitespace = пробельные символы значимы
 compare-line-endings = концы строк игнорируются
@@ -528,3 +532,4 @@ component-replace-all = Заменить все
 component-clear = Очистить
 
 err-content-limit = Файл содержит { $actual } байт или больше, что превышает предел { $mib } МиБ, заданный max-file-size-mib.
+err-marker-limit = маркеры конфликта шириной { $width } символов заняли бы { $actual } байт, что превышает предел { $mib } МиБ, заданный max-file-size-mib

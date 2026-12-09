@@ -48,6 +48,8 @@ prompt-output-changed-detail = 병합을 연 뒤 다른 프로그램이 변경�
 prompt-keep-mine = 내 버전 유지
 prompt-working-copy-stale = 저장했지만 작업 사본이 오래되었습니다
 prompt-working-copy-stale-detail = 저장 후 jj가 디스크의 파일을 업데이트하지 못했습니다. 읽기 전용 폴더 같은 원인을 고친 뒤 작업 사본을 업데이트하세요.
+prompt-index-left-alone = 저장했지만 git 인덱스는 그대로입니다
+prompt-index-left-alone-detail = 병합을 연 뒤 triad 밖에서 충돌이 바뀌었습니다: git add, git merge --abort, 커밋 또는 새 병합. 파일에는 결과가 들어 있습니다. 스테이징하려면 git add를 실행하세요.
 prompt-cannot-update-working-copy = 작업 사본을 업데이트할 수 없습니다
 prompt-update-working-copy = 작업 사본 업데이트
 prompt-not-now = 나중에
@@ -140,6 +142,7 @@ absorb-apply = 적용
 absorb-keep = 작업 사본
 absorb-note = { $hunks }을(를) { $commits }에 흡수했습니다.
 working-copy-stale = 작업 사본이 오래되었습니다: jj workspace update-stale을 실행하세요.
+index-left-alone = triad 밖에서 충돌이 바뀌었습니다: git 인덱스는 그대로입니다.
 absorb-skipped = { $path } 건너뜀: { $reason }
 
 ## Open dialog
@@ -307,6 +310,7 @@ unresolved = { $count }개 해결되지 않음
 mixed-endings = 줄 끝 혼용
 journal-off-shared = 저널 없음: 이 병합은 다른 창에서 열려 있습니다
 journal-off-unlocked = 저널 없음: 잠글 수 없습니다
+journal-off-kept = 저널 없음: 이전 세션의 저널을 복원용으로 남겨 둡니다
 journal-off-full = 저널 없음: { $mib } MiB를 넘었습니다
 compare-whitespace = 공백 구분
 compare-line-endings = 줄 끝 무시
@@ -456,3 +460,4 @@ component-replace-all = 모두 바꾸기
 component-clear = 지우기
 
 err-content-limit = 파일이 { $actual }바이트 이상으로, max-file-size-mib에서 정한 한도 { $mib }MiB를 넘습니다.
+err-marker-limit = 너비 { $width }자의 충돌 표시가 { $actual }바이트를 차지해, max-file-size-mib에서 정한 한도 { $mib }MiB를 넘습니다

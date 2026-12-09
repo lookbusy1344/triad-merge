@@ -64,6 +64,7 @@ use merge_view::ruler::RulerMark;
 use merge_view::runs::{self, Matched};
 use merge_view::scroll::ResultRows;
 use merge_view::search::line_bytes;
+use merge_view::spacer::{FOLD_ROWS, LineSpacer, RegionSpacer};
 use merge_view::status::{FileNames, Status};
 use merge_view::tabs::{Drawing, Mark};
 use merge_view::{scroll, status};
@@ -552,6 +553,8 @@ enum RebuildError {
     Labels(#[from] LabelCountError),
     #[error(transparent)]
     Panes(#[from] PaneError),
+    #[error(transparent)]
+    Markers(#[from] merge_session::MarkerLimitError),
 }
 
 impl RebuildError {
@@ -559,6 +562,7 @@ impl RebuildError {
     fn describe(&self) -> String {
         match self {
             Self::Restore(error) => crate::error_text::describe(error),
+            Self::Markers(error) => crate::error_text::describe(error),
             Self::Labels(_) | Self::Panes(_) => self.to_string(),
         }
     }
@@ -658,6 +662,8 @@ pub struct MergeWindow {
     whitespace: Visibility,
     /// The config file's bad lines, which the settings banner shows.
     settings_errors: Option<SharedString>,
+    /// The most bytes one input may hold, which a restored merge's markers keep to too.
+    limit: ByteLimit,
     /// The opener's warning, which a banner shows while the window is open.
     notice: Option<SharedString>,
     /// The conflicts a parent commit holds too, drawn in the inherited tone.
@@ -827,6 +833,10 @@ impl MergeWindow {
         self.palette.tones(cx.theme().is_dark())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one line per field of the window, which it builds whole"
+    )]
     fn new(
         doc: MergeDocument,
         panes: PaneSet,
@@ -915,6 +925,7 @@ impl MergeWindow {
             whitespace: settings.whitespace,
             palette,
             settings_errors: None,
+            limit: settings.limit,
             notice: settings.notice.clone(),
             inherited,
             save_note: None,
@@ -3190,7 +3201,7 @@ fn choice_menu(menu: NativeMenu, items: &[MenuChoice]) -> NativeMenu {
 /// The result's spacer rows, as the editor takes them, their notes, each with its region,
 /// and the region of each placeholder.
 struct ResultSpacers {
-    spacers: Vec<(usize, usize)>,
+    spacers: Vec<LineSpacer>,
     notes: Vec<(RegionIx, SpacerNote)>,
     placeholders: Vec<RegionIx>,
 }
@@ -3214,7 +3225,8 @@ fn result_spacers(
     let fold_rows = folds.iter().map(|fold| {
         let line = fold.result.end;
         let note = SpacerNote::new(line, strings::unchanged_lines(fold.len()), muted);
-        (fold.region, (line, 1), note)
+        let spacer = LineSpacer { line, rows: FOLD_ROWS };
+        (RegionSpacer { region: fold.region, spacer }, note)
     });
     let mut rows: Vec<_> = found
         .iter()
@@ -3234,13 +3246,14 @@ fn result_spacers(
                 Some(tone) => note.with_border(tones.mark(tone)),
                 None => note,
             };
-            (p.region, (line, placeholder::PLACEHOLDER_ROWS), note)
+            let spacer = LineSpacer { line, rows: placeholder::PLACEHOLDER_ROWS };
+            (RegionSpacer { region: p.region, spacer }, note)
         })
         .chain(fold_rows)
         .collect();
-    rows.sort_by_key(|&(region, (line, _), _)| (line, region));
+    rows.sort_by_key(|(found, _)| (found.spacer.line, found.region));
     let (spacers, notes) =
-        rows.into_iter().map(|(region, spacer, note)| (spacer, (region, note))).unzip();
+        rows.into_iter().map(|(found, note)| (found.spacer, (found.region, note))).unzip();
     ResultSpacers { spacers, notes, placeholders: regions }
 }
 

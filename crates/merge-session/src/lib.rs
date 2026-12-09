@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 
 use crate::io::{WriteError, write_atomic, write_atomic_with};
 use camino::Utf8PathBuf;
-use merge_content::ByteLimit;
+use merge_content::{ByteLimit, LimitError};
 use merge_core::boundaries::Boundaries;
 use merge_core::document::{
     LabelCountError, Labels, MarkerStyle, MergeDocument, MergeOptions, Output, OutputEnding,
@@ -110,6 +110,8 @@ pub enum SessionError {
     Encode { path: PathBuf, source: EncodeError },
     #[error(transparent)]
     Labels(#[from] LabelCountError),
+    #[error(transparent)]
+    Markers(#[from] MarkerLimitError),
     #[error(transparent)]
     Write(#[from] WriteError),
     #[error(transparent)]
@@ -220,20 +222,74 @@ pub fn language(names: Option<Language>, inputs: &Inputs) -> Option<Language> {
     })
 }
 
+/// The conflict markers of a merge would take more bytes than one input may hold. Their
+/// width grows with the inputs' longest marker-like line (spec §4.4), so a line of
+/// `<` repeated past half the limit would otherwise multiply into every conflict.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "the conflict markers, {width} characters wide, would take {} bytes, past the {} MiB limit set by {}",
+    .bytes.actual,
+    .bytes.mib(),
+    merge_content::KEY
+)]
+pub struct MarkerLimitError {
+    /// The markers' width in characters.
+    pub width: usize,
+    /// The bytes every conflict's markers take ([`MergeDocument::marker_bytes`]), and the
+    /// limit.
+    pub bytes: LimitError,
+}
+
+/// Why a merge's inputs did not open as a document.
+#[derive(Debug, thiserror::Error)]
+pub enum DocumentError {
+    #[error(transparent)]
+    Labels(#[from] LabelCountError),
+    #[error(transparent)]
+    Markers(#[from] MarkerLimitError),
+}
+
+impl From<DocumentError> for SessionError {
+    fn from(error: DocumentError) -> Self {
+        match error {
+            DocumentError::Labels(error) => Self::Labels(error),
+            DocumentError::Markers(error) => Self::Markers(error),
+        }
+    }
+}
+
 /// `inputs` aligned under `options`, with the syntax boundaries of the merge's [`language`].
+/// The markers of all its conflicts together may take as many bytes as one input may: with
+/// the inputs, the output stays within the limit once per input and once more.
 pub(crate) fn align(
     inputs: Inputs,
     options: MergeOptions,
     labels: Labels,
     names: Option<Language>,
-) -> Result<MergeDocument, LabelCountError> {
+    limit: ByteLimit,
+) -> Result<MergeDocument, DocumentError> {
     let boundaries = language(names, &inputs).map(SyntaxBoundaries::new);
-    MergeDocument::new_bounded(
+    let doc = MergeDocument::new_bounded(
         inputs,
         options,
         labels,
         boundaries.as_ref().map(|b| b as &dyn Boundaries),
-    )
+    )?;
+    check_markers(&doc, limit)?;
+    Ok(doc)
+}
+
+/// Refuse `doc` when its markers take more than `limit` ([`MarkerLimitError`]): a merge
+/// opened here is checked, and a document rebuilt elsewhere, such as a journal's replay
+/// under the options it recorded, is checked through this.
+///
+/// # Errors
+///
+/// [`MarkerLimitError`] when the markers take more than `limit`.
+pub fn check_markers(doc: &MergeDocument, limit: ByteLimit) -> Result<(), MarkerLimitError> {
+    limit
+        .check(doc.marker_bytes())
+        .map_err(|bytes| MarkerLimitError { width: doc.marker_length(), bytes })
 }
 
 /// Read and decode the inputs, each within `limit`, and align them, with the syntax
@@ -253,7 +309,7 @@ pub fn load(
     let base = read_text(&files.base, limit)?;
     let left = read_text(&files.left, limit)?;
     let right = read_text(&files.right, limit)?;
-    Ok(align(Inputs::three_way(base, left, right), options, labels, names)?)
+    Ok(align(Inputs::three_way(base, left, right), options, labels, names, limit)?)
 }
 
 /// Why a save of a conflict the VCS holds failed (spec §6.2, §7.4).
@@ -286,13 +342,33 @@ pub enum SaveError {
     },
 }
 
-/// What a save wrote: the merge's exit code, and whether the working copy is stale because
-/// jj could not check it out after the save went into a commit. `jj workspace update-stale`
-/// updates it.
+/// What a save wrote: the merge's exit code, and what the repository did with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Written {
     pub code: ExitCode,
-    pub stale: bool,
+    pub recorded: Recorded,
+}
+
+/// What the repository did with a written save (spec §7.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recorded {
+    /// The repository holds the save, or has nothing of it to hold.
+    Held,
+    /// jj holds the save in its commit, but could not check out the working copy after it:
+    /// the working copy is stale. `jj workspace update-stale` updates it.
+    StaleWorkingCopy,
+    /// The conflict changed outside triad since it loaded, so the repository is left as it
+    /// is: git's index after `git add`, `git merge --abort`, a commit or a new conflict.
+    LeftAlone,
+}
+
+impl Recorded {
+    fn of(record: vcs::SaveRecord) -> Self {
+        match record {
+            vcs::SaveRecord::Recorded => Self::Held,
+            vcs::SaveRecord::LeftAlone => Self::LeftAlone,
+        }
+    }
 }
 
 /// The result in the output encoding, with conflict markers for unresolved regions and line
@@ -374,20 +450,21 @@ impl EncodedOutput {
                 let rewrite = commit.write(&self.bytes, WRITE).map_err(|source| {
                     SaveError::Commit { path: commit.path().to_owned(), source }
                 })?;
-                return Ok(Written { code: self.code, stale: rewrite.stale });
+                let recorded =
+                    if rewrite.stale { Recorded::StaleWorkingCopy } else { Recorded::Held };
+                return Ok(Written { code: self.code, recorded });
             }
         };
         let code = self.write(path)?;
-        let written = Written { code, stale: false };
         let Some(record) = record else {
-            return Ok(written);
+            return Ok(Written { code, recorded: Recorded::Held });
         };
-        match run {
+        let recorded = match run {
             Some(run) => record.saved_in(run, code),
             None => record.saved(code),
         }
         .map_err(|source| record.unrecorded(code, source))?;
-        Ok(written)
+        Ok(Written { code, recorded })
     }
 }
 
@@ -494,6 +571,42 @@ mod tests {
         // Unchanged, conflict, unchanged: the shared `}` stays inside the conflict. As plain
         // text it splits off between two conflicts, in five regions.
         assert_eq!(doc.regions().len(), 3);
+    }
+
+    /// A merge whose left input opens with a run of `run` `<`, under a 1 MiB limit: its
+    /// markers are `run + 1` wide.
+    fn load_with_run(run: usize) -> Result<MergeDocument, SessionError> {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, body: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, body).unwrap();
+            path
+        };
+        let files = MergeFiles {
+            base: write("BASE", "a\n"),
+            left: write("LEFT", &format!("{}\n", "<".repeat(run))),
+            right: write("RIGHT", "b\n"),
+        };
+        let limit = ByteLimit::from_mib(1).unwrap();
+        load(&files, MergeOptions::default(), Labels::none(), None, limit)
+    }
+
+    #[test]
+    fn markers_up_to_one_files_limit_load_and_past_it_are_refused() {
+        // Four bare marker lines and their newlines: 4 × 262_143 + 4 = 1 MiB.
+        const AT_LIMIT: usize = 262_142;
+        let doc = load_with_run(AT_LIMIT).expect("markers of 1 MiB fit");
+        assert_eq!(doc.marker_bytes(), 1_048_576);
+        match load_with_run(AT_LIMIT + 1) {
+            Err(SessionError::Markers(error)) => assert_eq!(
+                error,
+                MarkerLimitError {
+                    width: 262_144,
+                    bytes: LimitError { actual: 1_048_580, limit: 1_048_576 }
+                }
+            ),
+            other => panic!("expected a marker limit error, got {other:?}"),
+        }
     }
 
     /// Lines of `é\n`, more than one rope chunk holds.

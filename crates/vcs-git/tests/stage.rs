@@ -4,7 +4,7 @@
 use camino::Utf8Path;
 use gix::index::entry::{Mode, Stage};
 use vcs::testing::Entry;
-use vcs::{Repository, VcsError};
+use vcs::{Repository, SaveRecord, VcsError};
 use vcs_git::testing::Fixture;
 
 const BASE: &[u8] = b"a\n";
@@ -239,9 +239,9 @@ fn retained_conflict_stages_keep_absence_and_modes_after_a_failed_restore() {
     fixture.append_config("[core]\n\tfileMode = false\n");
     let save = fixture.open().conflict_save(Utf8Path::new("a.txt")).unwrap().expect("a conflict");
     fixture.write("a.txt", MERGED);
-    save.save(true).expect("resolved");
+    assert_eq!(save.save(true).expect("resolved"), SaveRecord::Recorded);
     fixture.write("a.txt", b"second\n");
-    save.save(true).expect("resolved again");
+    assert_eq!(save.save(true).expect("resolved again"), SaveRecord::Recorded);
     let first_index = index(&fixture);
     let staged =
         first_index.entry_by_path_and_stage("a.txt".into(), Stage::Unconflicted).expect("staged");
@@ -253,7 +253,7 @@ fn retained_conflict_stages_keep_absence_and_modes_after_a_failed_restore() {
     assert!(matches!(error, VcsError::Backend { context: "writing the index", .. }));
     assert_eq!(index_bytes(&fixture), before);
     std::fs::remove_file(lock).expect("unlock");
-    save.save(false).expect("restore after failure");
+    assert_eq!(save.save(false).expect("restore after failure"), SaveRecord::Recorded);
     assert_eq!(entries(&fixture), [entry("a.txt", STAGE_2, OURS), entry("a.txt", STAGE_3, THEIRS)]);
     let index = index(&fixture);
     assert_eq!(
@@ -273,15 +273,15 @@ fn saves_after_git_resets_the_path_leave_the_index() {
     fixture.stage_conflicts(&[], &[("a.txt", both_changed())]);
     let save = fixture.open().conflict_save(Utf8Path::new("a.txt")).unwrap().expect("a conflict");
     fixture.write("a.txt", MERGED);
-    save.save(true).expect("resolved");
+    assert_eq!(save.save(true).expect("resolved"), SaveRecord::Recorded);
     // `git merge --abort`: the index holds HEAD's entry, no merge is in progress.
     fixture.stage_conflicts(&[("a.txt", BASE)], &[]);
     let before = index_bytes(&fixture);
     fixture.write("a.txt", b"<<<<<<< ours\nleft\n=======\nright\n>>>>>>> theirs\n");
-    save.save(false).expect("a save with markers");
+    assert_eq!(save.save(false).expect("a save with markers"), SaveRecord::LeftAlone);
     assert_eq!(index_bytes(&fixture), before);
     fixture.write("a.txt", b"later\n");
-    save.save(true).expect("a resolved save");
+    assert_eq!(save.save(true).expect("a resolved save"), SaveRecord::LeftAlone);
     assert_eq!(index_bytes(&fixture), before);
 }
 
@@ -295,10 +295,10 @@ fn saves_after_git_removes_the_path_leave_the_index() {
     fixture.stage_conflicts(&[("clean.txt", b"c\n")], &[]);
     let before = index_bytes(&fixture);
     fixture.write("a.txt", MERGED);
-    save.save(true).expect("a resolved save");
+    assert_eq!(save.save(true).expect("a resolved save"), SaveRecord::LeftAlone);
     assert_eq!(index_bytes(&fixture), before);
     fixture.write("a.txt", b"<<<<<<< ours\nleft\n=======\nright\n>>>>>>> theirs\n");
-    save.save(false).expect("a save with markers");
+    assert_eq!(save.save(false).expect("a save with markers"), SaveRecord::LeftAlone);
     assert_eq!(index_bytes(&fixture), before);
 }
 
@@ -313,16 +313,16 @@ fn a_save_with_markers_after_git_merge_abort_leaves_head_s_bytes_staged() {
     let save = fixture.open().conflict_save(Utf8Path::new("a.txt")).unwrap().expect("a conflict");
     // The user picks ours, so the staged blob is HEAD's.
     fixture.write("a.txt", OURS);
-    save.save(true).expect("resolved");
+    assert_eq!(save.save(true).expect("resolved"), SaveRecord::Recorded);
     // `git merge --abort`: MERGE_HEAD goes and the index holds HEAD's entry, the same blob.
     std::fs::remove_file(fixture.root().join(".git/MERGE_HEAD")).expect("MERGE_HEAD removed");
     fixture.stage_conflicts(&[("a.txt", OURS)], &[]);
     let before = index_bytes(&fixture);
     fixture.write("a.txt", b"<<<<<<< ours\nleft\n=======\nright\n>>>>>>> theirs\n");
-    save.save(false).expect("a save with markers");
+    assert_eq!(save.save(false).expect("a save with markers"), SaveRecord::LeftAlone);
     assert_eq!(index_bytes(&fixture), before);
     fixture.write("a.txt", MERGED);
-    save.save(true).expect("a resolved save");
+    assert_eq!(save.save(true).expect("a resolved save"), SaveRecord::LeftAlone);
     assert_eq!(index_bytes(&fixture), before);
 }
 
@@ -334,12 +334,12 @@ fn a_save_with_markers_after_the_resolution_is_committed_leaves_the_index() {
     fixture.stage_conflicts(&[], &[("a.txt", both_changed())]);
     let save = fixture.open().conflict_save(Utf8Path::new("a.txt")).unwrap().expect("a conflict");
     fixture.write("a.txt", MERGED);
-    save.save(true).expect("resolved");
+    assert_eq!(save.save(true).expect("resolved"), SaveRecord::Recorded);
     // `git commit`: HEAD moves on, the index keeps the staged blob.
     fixture.commit("resolved", &[("a.txt", MERGED)]);
     let before = index_bytes(&fixture);
     fixture.write("a.txt", b"<<<<<<< ours\nleft\n=======\nright\n>>>>>>> theirs\n");
-    save.save(false).expect("a save with markers");
+    assert_eq!(save.save(false).expect("a save with markers"), SaveRecord::LeftAlone);
     assert_eq!(index_bytes(&fixture), before);
 }
 
@@ -353,7 +353,7 @@ fn saves_after_a_new_merge_conflicts_at_the_path_leave_its_stages() {
     fixture.write_pseudo_ref("MERGE_HEAD", right);
     let save = fixture.open().conflict_save(Utf8Path::new("a.txt")).unwrap().expect("a conflict");
     fixture.write("a.txt", MERGED);
-    save.save(true).expect("resolved");
+    assert_eq!(save.save(true).expect("resolved"), SaveRecord::Recorded);
     // `git merge --abort`, then `git merge other`, which conflicts at the same path.
     let other = fixture.commit_on(&[one], "other", &[("a.txt", b"other\n")]);
     fixture.stage_conflicts(
@@ -363,10 +363,10 @@ fn saves_after_a_new_merge_conflicts_at_the_path_leave_its_stages() {
     fixture.write_pseudo_ref("MERGE_HEAD", other);
     let before = index_bytes(&fixture);
     fixture.write("a.txt", b"stale\n");
-    save.save(true).expect("a resolved save");
+    assert_eq!(save.save(true).expect("a resolved save"), SaveRecord::LeftAlone);
     assert_eq!(index_bytes(&fixture), before);
     fixture.write("a.txt", b"<<<<<<< ours\nleft\n=======\nright\n>>>>>>> theirs\n");
-    save.save(false).expect("a save with markers");
+    assert_eq!(save.save(false).expect("a save with markers"), SaveRecord::LeftAlone);
     assert_eq!(index_bytes(&fixture), before);
 }
 
@@ -384,7 +384,7 @@ fn a_resolved_save_leaves_other_stages_of_the_same_operation() {
     );
     let before = index_bytes(&fixture);
     fixture.write("a.txt", MERGED);
-    save.save(true).expect("a resolved save");
+    assert_eq!(save.save(true).expect("a resolved save"), SaveRecord::LeftAlone);
     assert_eq!(index_bytes(&fixture), before);
 }
 
@@ -395,7 +395,7 @@ fn saves_after_git_changes_the_staged_mode_leave_the_index() {
     fixture.stage_conflicts(&[], &[("a.txt", both_changed())]);
     let save = fixture.open().conflict_save(Utf8Path::new("a.txt")).unwrap().expect("a conflict");
     fixture.write("a.txt", MERGED);
-    save.save(true).expect("resolved");
+    assert_eq!(save.save(true).expect("resolved"), SaveRecord::Recorded);
     // `git update-index --chmod=+x a.txt`: the blob triad staged, now executable.
     let mut index = index(&fixture);
     index.entry_mut_by_path_and_stage("a.txt".into(), Stage::Unconflicted).expect("staged").mode =
@@ -403,9 +403,9 @@ fn saves_after_git_changes_the_staged_mode_leave_the_index() {
     index.write(gix::index::write::Options::default()).expect("the index is written");
     let before = index_bytes(&fixture);
     fixture.write("a.txt", b"<<<<<<< ours\nleft\n=======\nright\n>>>>>>> theirs\n");
-    save.save(false).expect("a save with markers");
+    assert_eq!(save.save(false).expect("a save with markers"), SaveRecord::LeftAlone);
     assert_eq!(index_bytes(&fixture), before);
     fixture.write("a.txt", MERGED);
-    save.save(true).expect("a resolved save");
+    assert_eq!(save.save(true).expect("a resolved save"), SaveRecord::LeftAlone);
     assert_eq!(index_bytes(&fixture), before);
 }

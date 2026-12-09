@@ -12,7 +12,7 @@ use merge_core::text::EncodeError;
 use crate::ending::{self, After, Closing, Journal, Next, UnresolvedSave};
 use crate::recovery::Recovery;
 use crate::resolve::{Destination, InCommit, Record};
-use crate::{EncodedOutput, ExitCode, SaveError, Written};
+use crate::{EncodedOutput, ExitCode, Recorded, SaveError, Written};
 use vcs::VcsError;
 use vcs_jj::Rewrite;
 
@@ -210,8 +210,8 @@ impl SaveJob {
                 .and_then(|encoded| encoded.save(&destination, None)),
             SaveWork::Record { record, code } => record
                 .as_ref()
-                .map_or(Ok(code), |record| record.resave(code))
-                .map(|code| Written { code, stale: false }),
+                .map_or(Ok(Recorded::Held), |record| record.resave(code))
+                .map(|recorded| Written { code, recorded }),
         };
         Saved { outcome, after: self.after, recovery }
     }
@@ -478,7 +478,8 @@ impl Session {
     /// that left jj's working copy stale keeps the session locked until
     /// [`Session::end_update`], so no command lands between the save and its exit.
     pub fn saved(&mut self, saved: Saved) -> Next {
-        self.saving = matches!(saved.outcome, Ok(Written { stale: true, .. }));
+        self.saving =
+            matches!(saved.outcome, Ok(Written { recorded: Recorded::StaleWorkingCopy, .. }));
         if let Some(recovery) = saved.recovery {
             self.recovery = Some(recovery);
         }
@@ -580,7 +581,7 @@ mod tests {
     fn a_save_that_left_the_working_copy_stale_keeps_the_session_locked_until_the_update_ends() {
         let mut session = Session::new(conflict(), target(None, UnresolvedSave::Write), None);
         let stale = Saved {
-            outcome: Ok(Written { code: ExitCode::Resolved, stale: true }),
+            outcome: Ok(Written { code: ExitCode::Resolved, recorded: Recorded::StaleWorkingCopy }),
             after: After::Exit,
             recovery: None,
         };
@@ -646,7 +647,7 @@ mod tests {
         let job = session.start_save(After::Exit).expect("starts");
         assert_eq!(
             *job.run().outcome().as_ref().expect("writes"),
-            Written { code: ExitCode::Conflicts, stale: false }
+            Written { code: ExitCode::Conflicts, recorded: Recorded::Held }
         );
         assert_eq!(std::fs::read_to_string(dir.path().join("out")).expect("written"), MARKERS);
     }
@@ -679,7 +680,7 @@ mod tests {
         let saved = job.run();
         assert_eq!(
             *saved.outcome().as_ref().expect("writes"),
-            Written { code: ExitCode::Resolved, stale: false }
+            Written { code: ExitCode::Resolved, recorded: Recorded::Held }
         );
         session.saved(saved);
         assert_eq!(journal_commands(&session), 1);
@@ -711,7 +712,7 @@ mod tests {
         let saved = job.run();
         assert_eq!(
             *saved.outcome().as_ref().expect("nothing to record"),
-            Written { code: ExitCode::Resolved, stale: false }
+            Written { code: ExitCode::Resolved, recorded: Recorded::Held }
         );
     }
 

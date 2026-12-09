@@ -48,6 +48,8 @@ prompt-output-changed-detail = Un autre programme l’a modifié depuis l’ouve
 prompt-keep-mine = Garder la mienne
 prompt-working-copy-stale = Enregistré, mais la copie de travail est périmée
 prompt-working-copy-stale-detail = jj n’a pas pu mettre à jour les fichiers sur le disque après l’enregistrement. Corrigez la cause, par exemple un dossier en lecture seule, puis mettez à jour la copie de travail.
+prompt-index-left-alone = Enregistré, mais l’index de git reste tel quel
+prompt-index-left-alone-detail = Le conflit a changé hors de triad depuis l’ouverture de la fusion : git add, git merge --abort, un commit ou une nouvelle fusion. Le fichier contient le résultat ; lancez git add pour l’indexer.
 prompt-cannot-update-working-copy = Impossible de mettre à jour la copie de travail
 prompt-update-working-copy = Actualiser la copie de travail
 prompt-not-now = Pas maintenant
@@ -184,6 +186,7 @@ absorb-apply = Appliquer
 absorb-keep = Copie de travail
 absorb-note = Absorption de { $hunks } dans { $commits }.
 working-copy-stale = La copie de travail est périmée : lancez jj workspace update-stale.
+index-left-alone = Le conflit a changé hors de triad : l’index de git reste tel quel.
 absorb-skipped = { $path } ignoré : { $reason }
 
 ## Open dialog
@@ -375,6 +378,7 @@ unresolved =
 mixed-endings = fins de ligne mixtes
 journal-off-shared = pas de journal : cette fusion est ouverte dans une autre fenêtre
 journal-off-unlocked = pas de journal : il ne peut pas être verrouillé
+journal-off-kept = pas de journal : le journal d’une session précédente est conservé pour une restauration
 journal-off-full = pas de journal : il a dépassé { $mib } Mio
 compare-whitespace = caractères blancs significatifs
 compare-line-endings = fins de ligne ignorées
@@ -526,3 +530,4 @@ component-replace-all = Tout remplacer
 component-clear = Effacer
 
 err-content-limit = Le fichier contient { $actual } octets ou plus, au-delà de la limite de { $mib } Mio fixée par max-file-size-mib.
+err-marker-limit = les marqueurs de conflit, larges de { $width } caractères, prendraient { $actual } octets, au-delà de la limite de { $mib } Mio fixée par max-file-size-mib

@@ -6,6 +6,7 @@
 //! hunk; inside one it prints as a change. Context lines print from the right side, as
 //! `git diff -w` prints them.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use crate::diff2::{Kind2, Region2};
@@ -107,7 +108,7 @@ pub fn unified_patch(
     let mut head = String::new();
     for (sign, title) in [("--- ", titles.left), ("+++ ", titles.right)] {
         head.push_str(sign);
-        head.push_str(title);
+        head.push_str(&quoted(title));
         head.push('\n');
     }
     let mut out = String::new();
@@ -137,7 +138,9 @@ fn hunks(regions: &[Region2], context: usize, scope: Scope) -> Vec<Hunk> {
     let mut groups: Vec<Range<usize>> = Vec::new();
     for i in starts {
         match groups.last_mut() {
-            Some(group) if gap(&regions[group.end..i]) <= 2 * context => group.end = i + 1,
+            Some(group) if gap(&regions[group.end..i]) <= context.saturating_mul(2) => {
+                group.end = i + 1;
+            }
             _ => groups.push(i..i + 1),
         }
     }
@@ -149,6 +152,51 @@ fn hunks(regions: &[Region2], context: usize, scope: Scope) -> Vec<Hunk> {
             Hunk { lead: lead.min(context), trail: trail.min(context), regions: group }
         })
         .collect()
+}
+
+/// `name` as a patch header holds it, as git's `quote_c_style` writes it: bare, unless it
+/// holds `"`, `\` or a control character, which a reader takes for the name's end or a
+/// line's. Then it goes in double quotes, with C escapes and three octal digits for a control
+/// that has none. Other characters, non-ASCII ones included, stay as they are, as git writes
+/// them under `core.quotePath = false`.
+fn quoted(name: &str) -> Cow<'_, str> {
+    const QUOTE: char = '"';
+    let needs = |c: char| c == '"' || c == '\\' || c.is_ascii_control();
+    if !name.contains(needs) {
+        return Cow::Borrowed(name);
+    }
+    let mut out = String::with_capacity(name.len() + 2 * QUOTE.len_utf8());
+    out.push(QUOTE);
+    for c in name.chars() {
+        match c {
+            '\u{7}' => out.push_str("\\a"),
+            '\u{8}' => out.push_str("\\b"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\u{b}' => out.push_str("\\v"),
+            '\u{c}' => out.push_str("\\f"),
+            '\r' => out.push_str("\\r"),
+            '"' | '\\' => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if c.is_ascii_control() => {
+                /// An ASCII control's three octal digits: the bits each one starts at.
+                const DIGIT_SHIFTS: [u32; 3] = [6, 3, 0];
+                const OCTAL: u32 = 8;
+                let code = u32::from(c);
+                out.push('\\');
+                out.extend(
+                    DIGIT_SHIFTS
+                        .iter()
+                        .filter_map(|shift| char::from_digit((code >> shift) % OCTAL, OCTAL)),
+                );
+            }
+            c => out.push(c),
+        }
+    }
+    out.push(QUOTE);
+    Cow::Owned(out)
 }
 
 /// The lines between two changes: the longer side of each region between them.
@@ -298,6 +346,15 @@ mod tests {
     }
 
     #[test]
+    fn the_largest_context_joins_every_change_into_one_hunk_of_the_whole_file() {
+        let right = numbered().replace("3\n", "c\n").replace("6\n", "f\n");
+        assert_eq!(
+            patch(&numbered(), &right, usize::MAX),
+            "--- old\n+++ new\n@@ -1,10 +1,10 @@\n 1\n 2\n-3\n+c\n 4\n 5\n-6\n+f\n 7\n 8\n 9\n 10\n"
+        );
+    }
+
+    #[test]
     fn changes_one_line_too_far_apart_stay_in_two_hunks() {
         // Lines 2 and 6 changed: 3 lines between, more than 2 × 1.
         let right = numbered().replace("2\n", "b\n").replace("6\n", "f\n");
@@ -315,6 +372,30 @@ mod tests {
             "--- old\n+++ new\n@@ -2,0 +3,2 @@\n+3\n+4\n"
         );
         assert_eq!(patch("1\n2\n3\n", "1\n3\n", 0), "--- old\n+++ new\n@@ -2 +1,0 @@\n-2\n");
+    }
+
+    fn headed(left: &str, right: &str) -> String {
+        let (l, r) = (text("a\n"), text("b\n"));
+        let found = regions(&l, &r, &DiffOptions::default());
+        let patch = unified(&l, &r, &found, DEFAULT_CONTEXT, Scope::File, Titles { left, right });
+        patch.lines().take(2).collect::<Vec<_>>().join("\n")
+    }
+
+    #[test]
+    fn a_plain_name_stays_bare_in_the_header() {
+        assert_eq!(headed("dir/a b.txt", "é.txt"), "--- dir/a b.txt\n+++ é.txt");
+    }
+
+    #[test]
+    fn a_name_with_a_delimiter_is_quoted_as_git_quotes_it() {
+        assert_eq!(headed("a\tb", "c\nd"), "--- \"a\\tb\"\n+++ \"c\\nd\"");
+        assert_eq!(
+            headed("say \"hi\"", "back\\slash"),
+            "--- \"say \\\"hi\\\"\"\n+++ \"back\\\\slash\""
+        );
+        // Controls without a short escape, and DEL, as three octal digits.
+        assert_eq!(headed("x\u{1}y", "z\u{7f}"), "--- \"x\\001y\"\n+++ \"z\\177\"");
+        assert_eq!(headed("\u{7}\u{8}\u{b}\u{c}\r", "ok"), "--- \"\\a\\b\\v\\f\\r\"\n+++ ok");
     }
 
     #[test]
