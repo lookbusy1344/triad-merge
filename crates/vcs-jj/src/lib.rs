@@ -1179,8 +1179,12 @@ fn read_blob(
         let id = gix::ObjectId::try_from(id.as_bytes()).map_err(backend("reading a file ID"))?;
         let header = git.find_header(id).map_err(backend("reading a file's header"))?;
         limit.check(header.size())?;
-        let object = git.find_object(id).map_err(backend("reading a file"))?;
-        return Ok(object.detach().data);
+        let blob = git
+            .find_object(id)
+            .map_err(backend("reading a file"))?
+            .try_into_blob()
+            .map_err(backend("reading a file"))?;
+        return Ok(blob.detach().data);
     }
     let reader = store.read_file(path, id).block_on().map_err(backend("opening a file"))?;
     let mut bytes = Vec::new();
