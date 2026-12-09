@@ -279,8 +279,14 @@ pub(crate) fn align(
     Ok(doc)
 }
 
-/// Refuse `doc` when its markers take more than `limit` ([`MarkerLimitError`]).
-pub(crate) fn check_markers(doc: &MergeDocument, limit: ByteLimit) -> Result<(), MarkerLimitError> {
+/// Refuse `doc` when its markers take more than `limit` ([`MarkerLimitError`]): a merge
+/// opened here is checked, and a document rebuilt elsewhere, such as a journal's replay
+/// under the options it recorded, is checked through this.
+///
+/// # Errors
+///
+/// [`MarkerLimitError`] when the markers take more than `limit`.
+pub fn check_markers(doc: &MergeDocument, limit: ByteLimit) -> Result<(), MarkerLimitError> {
     limit
         .check(doc.marker_bytes())
         .map_err(|bytes| MarkerLimitError { width: doc.marker_length(), bytes })

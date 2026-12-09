@@ -500,6 +500,36 @@ fn a_restore_that_fails_says_so_and_the_session_goes_on(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+fn a_journal_whose_markers_pass_the_limit_is_refused_and_the_session_goes_on(
+    cx: &mut TestAppContext,
+) {
+    // A run with wider markers: four lines of 300_000 take past 1 MiB.
+    const WIDE: usize = 300_000;
+    let session = Session::new();
+    let wide = MergeOptions { marker_length: WIDE, ..MergeOptions::default() };
+    let mut journal = Journal::new(&conflict(wide));
+    journal.record(Command::Pick { region: RegionIx::new(1), sources: vec![Source::Side(1)] });
+    plant(&session, &journal, JOURNAL_VERSION);
+    let settings = WindowSettings {
+        limit: merge_content::ByteLimit::from_mib(1).expect("1 MiB is a limit"),
+        ..session.settings()
+    };
+    let (_, view, _) = open_with(cx, conflict(MergeOptions::default()), &settings);
+    cx.run_until_parked();
+    cx.simulate_prompt_answer(RESTORE);
+    cx.run_until_parked();
+    let (_, detail) = cx.pending_prompt().expect("an alert says the restore failed");
+    assert!(
+        detail.starts_with("the conflict markers, 300000 characters wide, would take "),
+        "{detail}"
+    );
+    cx.simulate_prompt_answer(OK);
+    cx.run_until_parked();
+    let length = cx.read(|cx| view.read(cx).document().marker_length());
+    assert_eq!(length, merge_core::document::DEFAULT_MARKER_LENGTH);
+}
+
+#[gpui_kit::test]
 fn opening_a_window_deletes_journals_past_their_age(cx: &mut TestAppContext) {
     const DAY: Duration = Duration::from_hours(24);
     let session = Session::new();

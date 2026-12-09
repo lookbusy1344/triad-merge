@@ -553,6 +553,8 @@ enum RebuildError {
     Labels(#[from] LabelCountError),
     #[error(transparent)]
     Panes(#[from] PaneError),
+    #[error(transparent)]
+    Markers(#[from] merge_session::MarkerLimitError),
 }
 
 impl RebuildError {
@@ -560,6 +562,7 @@ impl RebuildError {
     fn describe(&self) -> String {
         match self {
             Self::Restore(error) => crate::error_text::describe(error),
+            Self::Markers(error) => crate::error_text::describe(error),
             Self::Labels(_) | Self::Panes(_) => self.to_string(),
         }
     }
@@ -659,6 +662,8 @@ pub struct MergeWindow {
     whitespace: Visibility,
     /// The config file's bad lines, which the settings banner shows.
     settings_errors: Option<SharedString>,
+    /// The most bytes one input may hold, which a restored merge's markers keep to too.
+    limit: ByteLimit,
     /// The opener's warning, which a banner shows while the window is open.
     notice: Option<SharedString>,
     /// The conflicts a parent commit holds too, drawn in the inherited tone.
@@ -828,6 +833,10 @@ impl MergeWindow {
         self.palette.tones(cx.theme().is_dark())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one line per field of the window, which it builds whole"
+    )]
     fn new(
         doc: MergeDocument,
         panes: PaneSet,
@@ -916,6 +925,7 @@ impl MergeWindow {
             whitespace: settings.whitespace,
             palette,
             settings_errors: None,
+            limit: settings.limit,
             notice: settings.notice.clone(),
             inherited,
             save_note: None,
