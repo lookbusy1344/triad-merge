@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use merge_content::ByteLimit;
@@ -88,6 +89,33 @@ fn a_dropped_file_and_a_path_below_it_cannot_both_stay() {
         matches!(&error, TreeError::Overlap { file, below } if file == "a" && below == "a/b"),
         "{error}"
     );
+}
+
+/// Another program filled the directory that replaced a file. The refused save removes none of
+/// it, its empty directories included.
+#[test]
+fn a_directory_in_use_where_a_file_comes_back_stays_whole() {
+    let trees = Trees::new(&[("a", "1\n")], &[]);
+    let dir = trees.root("output").join("a");
+    let empty = ["b", "d"].map(|name| dir.join(name));
+    for made in &empty {
+        fs::create_dir_all(made).expect("made");
+    }
+    fs::write(dir.join("c"), "mine\n").expect("written");
+    let error = trees.read().write(&BTreeMap::from([(0, Chosen::Side(LEFT))])).expect_err("used");
+    let TreeError::Write(error) = &error else { panic!("{error}") };
+    assert_eq!((&error.path, error.source.kind()), (&dir, ErrorKind::DirectoryNotEmpty));
+    assert!(empty.iter().all(|made| made.is_dir()));
+    assert_eq!(trees.output("a/c").as_deref(), Some("mine\n"));
+}
+
+/// Empty directories are no part of a tree, so a file takes their place.
+#[test]
+fn a_file_comes_back_over_empty_directories() {
+    let trees = Trees::new(&[("a", "1\n")], &[]);
+    fs::create_dir_all(trees.root("output").join("a").join("b")).expect("made");
+    trees.read().write(&BTreeMap::from([(0, Chosen::Side(LEFT))])).expect("writes");
+    assert_eq!(trees.output("a").as_deref(), Some("1\n"));
 }
 
 #[test]

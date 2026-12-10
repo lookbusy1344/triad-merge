@@ -18,7 +18,7 @@ The merge and diff tool is built and stable in regular use. v0.5.0, the workspac
 | Accessibility and languages | Labelled controls and 14 UI languages. Catalogues share the English message IDs and arguments. Merge menus distinguish region picks, unresolved conflicts and whole-file picks. The release checklist calls for native-speaker review. Spoken screen-reader checks are deferred. | §A6.6, §E3.6, part J below |
 | Release checks | Routine checks live in `release-checklist.md`. VoiceOver work is deferred by the owner | §A7 |
 | Beta, macOS | Open: testers build `triad.app` and install it in `/Applications` | §A7.4 |
-| Diff editor | `edit` chooses the changes of one path of any kind, or of every path of a change in one window, down to single lines. `install --jj` configures it for jj's `dir` mode, and `--diff-editor` makes it jj's default. Its git commands are open | `DESIGN.md` part H; §2 |
+| Diff editor | `edit` chooses the changes of one path of any kind, or of every path of a change in one window, down to single lines. `install --jj` configures it for jj's `dir` mode, and `--diff-editor` makes it jj's default. `stage`, `unstage` and `discard` do the same for git's index and working tree. The read-only directory view (§H10) is optional | `DESIGN.md` part H; §2 |
 
 The conformance suite covers git, jj and internal jj repositories, with six checks on jj's experimental simple store. Recorded measurements meet spec §9 on the macOS reference machine (`DESIGN.md` §A6.7); Linux and Windows reference-machine measurements run from `release-checklist.md`.
 
@@ -28,8 +28,7 @@ Build profiles and their sizes are in `DESIGN.md` §A13.8. CI tests Linux, macOS
 
 ## 2. Next steps
 
-1. The diff editor, in the order of `PLAN-diff-editor.md` §H12. Next: §H9, git.
-2. Prepare 1.0.
+1. Prepare 1.0.
 
 Dependency upgrades follow `jj-upgrade.md` and `gpui-kit-upgrade.md`. `script/check-pins` checks the jj-lib and gpui-kit pins against crates.io. Optional work in §3.3 enters this queue only for a reported need, a reproducing bug or a measured cost. VoiceOver and part J remain deferred at the owner's request.
 
@@ -51,6 +50,7 @@ Unordered. An item moves to §2 when a user need, a reproducing bug or a measure
 
 | Work | Trigger or constraint | Where |
 |---|---|---|
+| File list beside the panes of `diff` on two directories | The owner's word, once the diff editor's window has seen use | `PLAN-diff-editor.md` §H10 |
 | Line-level absorb | After the diff editor's line selection (§H6), whose model it can share | `PLAN-diff-editor.md` |
 | Review conveniences: alignment points, swap sides, merge-input reload, stdin/clipboard inputs, fold navigation and a top-pane horizontal scrollbar | A workflow or navigation problem that needs them | §G2, §G7, §G12–§G14; `DESIGN.md` §E4.4 |
 | Blank-line filtering in a merge; edited moves; aligned intra-line pairing | Define the merge/filter semantics or supply a bad pairing. Output bytes remain invariant. Whole-file indentation changes can use `ignore-whitespace = amount` | §G4, §G5; `DESIGN.md` §A4.7 |

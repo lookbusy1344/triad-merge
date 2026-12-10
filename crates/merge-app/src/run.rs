@@ -14,7 +14,9 @@ use merge_session::WindowForm;
 use merge_session::diff_tool::{self, Access, Tool, ToolPair, ToolSide};
 use merge_session::edit::Target;
 use merge_session::edit_tree::Tree;
-use merge_session::invocation::{Absorb, DiffSince, Edit, Evolog, History, Resolve, Stack, Window};
+use merge_session::invocation::{
+    Absorb, DiffSince, Edit, Evolog, History, Resolve, Select, Stack, Window,
+};
 use merge_session::jj_native::Listing;
 use merge_session::native::InterdiffFile;
 use merge_session::repository::{Handoff, RunRepository};
@@ -94,6 +96,7 @@ pub fn run(form: WindowForm) -> ExitCode {
             launch_merge(doc, settings, errors, bindings)
         }
         Window::Edit(edit) => run_edit(&edit, &repo, base, errors, bindings),
+        Window::Select(select) => run_select(&select, listing, &repo, base, errors, bindings),
         Window::Resolve(resolve) => run_resolve(resolve, repo, base, errors, bindings),
         Window::OpenDialog => launch(bindings, move |cx| {
             opened(open_dialog::open(base, repo.discovery().clone(), WATCH_FILES, cx), cx)
@@ -216,6 +219,22 @@ fn run_edit_tree(
     let settings =
         WindowSettings { title: edit.title.clone(), journal_name: Some(journal_name), ..base };
     let start = TreeStart { tree, repo: repo.kind(), settings, errors };
+    launch(bindings, move |cx| opened(tree_window::start(start, cx), cx))
+}
+
+/// `stage`, `unstage` and `discard` (spec §7.6): the window that lists the changed files.
+fn run_select(
+    select: &Select,
+    listing: Option<Listing>,
+    repo: &RunRepository,
+    base: WindowSettings,
+    errors: Vec<String>,
+    bindings: KeyBindings,
+) -> ExitCode {
+    let Some(selection) = listing.and_then(Listing::selection) else {
+        return report("the selection has no changes to open");
+    };
+    let start = tree_window::git_start(select.action, selection, repo, base, errors);
     launch(bindings, move |cx| opened(tree_window::start(start, cx), cx))
 }
 

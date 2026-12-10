@@ -20,7 +20,9 @@ use merge_session::SessionError;
 use merge_session::edit::{self, Chosen};
 use merge_session::edit_tree::{self, Step, Tree, TreeError};
 use merge_session::ending::{self, After, Closing, Journal, Next};
+use merge_session::git_select::{self, Action, Selection};
 use merge_session::recovery::{FoundJournal, Off, Recovery, prune};
+use merge_session::repository::RunRepository;
 use merge_session::session::PendingOutput;
 use merge_view::rows::PaneError;
 use vcs::RepoKind;
@@ -183,9 +185,37 @@ fn page_settings(
         // The host keeps one journal for every page.
         journal_dir: None,
         title: Some(tree.entries()[ix].path().to_string_lossy().into_owned()),
-        notice: edit::holds_markers(document).then(strings::selection_markers),
+        // Only jj reads the markers of a selection back.
+        notice: (base.repo != Some(RepoKind::Git) && edit::holds_markers(document))
+            .then(strings::selection_markers),
         ..base.clone()
     }
+}
+
+/// What the window of git's `stage`, `unstage` or `discard` opens with, in the repository
+/// `repo`. The note over the list says what the command does, and which paths are left out.
+#[must_use]
+pub fn git_start(
+    action: Action,
+    selection: Selection,
+    repo: &RunRepository,
+    base: WindowSettings,
+    errors: Vec<String>,
+) -> TreeStart {
+    let Selection { tree, left } = selection;
+    let note: Vec<String> = std::iter::once(strings::selection_note(action).to_string())
+        .chain(left.iter().map(strings::left_out))
+        .collect();
+    let [before, after] = strings::selection_sides(action);
+    let tree = tree.described(note.join("\n"), [&before, &after]);
+    let command = git_select::command(action);
+    let settings = WindowSettings {
+        title: Some(strings::selection_title(action).to_string()),
+        // One journal for each command in a repository: its hash says which changes it is of.
+        journal_name: repo.found().map(|repo| repo.root.join(command)),
+        ..base
+    };
+    TreeStart { tree, repo: repo.kind(), settings, errors }
 }
 
 /// Open the window on `start`, every change kept. [`crate::Finish`] ends the run.
@@ -564,21 +594,26 @@ impl TreeWindow {
         }
     }
 
-    /// End the run with `code`, once the journal is written or removed off the UI thread.
+    /// End the run with `code`, once the journal is written or removed and the copies of git's
+    /// versions are gone, off the UI thread.
     fn end(&mut self, code: ExitCode, journal: Journal, cx: &mut Context<Self>) {
         self.ended = true;
         self.journal.cancel();
-        let Some(mut recovery) = self.recovery.take() else {
+        let mut recovery = self.recovery.take();
+        if recovery.is_none() && self.tree.copies().is_none() {
             return finish(code, cx);
-        };
+        }
         let tree = Arc::clone(&self.tree);
         cx.spawn(async move |_, cx| {
             cx.background_spawn(async move {
-                match journal {
-                    Journal::Remove => recovery.remove(),
-                    Journal::Flush => flush(&mut recovery, &tree),
-                    Journal::Keep => {}
+                if let Some(recovery) = &mut recovery {
+                    match journal {
+                        Journal::Remove => recovery.remove(),
+                        Journal::Flush => flush(recovery, &tree),
+                        Journal::Keep => {}
+                    }
                 }
+                tree.remove_copies();
             })
             .await;
             cx.update(|cx| finish(code, cx));

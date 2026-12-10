@@ -290,6 +290,17 @@ mod unix {
     }
 
     #[test]
+    fn a_slash_added_to_a_links_target_is_a_change() {
+        let trees = Trees::new(&[], &[]);
+        for (side, target) in [("left", "file"), ("right", "file/"), ("output", "file/")] {
+            symlink(target, trees.file(side, "link")).expect("linked");
+        }
+        trees.selected(&[("link", DROP_FILE)]);
+        let target = fs::read_link(trees.file("output", "link")).expect("a link");
+        assert_eq!(target.as_os_str(), "file");
+    }
+
+    #[test]
     fn a_change_of_the_executable_bit_alone_is_a_change() {
         let trees = Trees::new(&[("run.sh", "x\n")], &[("run.sh", "x\n")]);
         set_mode(&trees.file("left", "run.sh"), READ_ONLY);

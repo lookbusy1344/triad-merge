@@ -1,5 +1,6 @@
 //! `Repository` for git, through gix. Pinned to the gix version jj-lib uses, so the build holds one copy.
 
+pub mod select;
 #[cfg(feature = "testing")]
 pub mod testing;
 pub mod tool_config;
@@ -386,9 +387,6 @@ impl GitRepository {
         owner: Option<Owner<'_>>,
     ) -> Result<Staging, VcsError> {
         use gix::index::entry::{Flags, Stage};
-        use gix::lock::acquire::Fail;
-        /// The mode bits `core.sharedRepository` would add; gix's own index write adds none.
-        const NO_SHARED_PERMISSIONS: i32 = 0;
         /// The stages a conflict's mode comes from, in the order `git add` takes it.
         const CONFLICT_STAGES: [Stage; 3] = [Stage::Ours, Stage::Theirs, Stage::Base];
         /// The ID and mode of each conflict stage `entry_at` finds.
@@ -398,13 +396,7 @@ impl GitRepository {
             CONFLICT_STAGES.map(|stage| entry_at(stage).map(|entry| (entry.id, entry.mode)))
         }
         let git_path = git_path(path);
-        let lock = gix::lock::File::acquire_to_update_resource(
-            self.repo.index_path(),
-            Fail::Immediately,
-            None,
-            NO_SHARED_PERMISSIONS,
-        )
-        .map_err(backend("writing the index"))?;
+        let lock = self.lock_index()?;
         let mut index = self.repo.open_index().map_err(backend("reading the index"))?;
         let held = terms(|stage| index.entry_by_path_and_stage(git_path.as_ref(), stage));
         let conflicted = held.iter().any(Option::is_some);
@@ -457,15 +449,31 @@ impl GitRepository {
             }
             None
         };
-        index.sort_entries();
-        index.remove_tree();
-        let mut out = std::io::BufWriter::new(lock);
-        index
-            .write_to(&mut out, gix::index::write::Options::default())
-            .map_err(backend("writing the index"))?;
-        let lock = out.into_inner().map_err(|e| backend("writing the index")(e.into_error()))?;
-        lock.commit().map_err(|e| backend("writing the index")(e.error))?;
+        write_index(index, lock)?;
         Ok(Staging::Done(now_staged))
+    }
+
+    /// The index's lock, which another program may hold.
+    fn lock_index(&self) -> Result<gix::lock::File, VcsError> {
+        /// The mode bits `core.sharedRepository` would add; gix's own index write adds none.
+        const NO_SHARED_PERMISSIONS: i32 = 0;
+        gix::lock::File::acquire_to_update_resource(
+            self.repo.index_path(),
+            gix::lock::acquire::Fail::Immediately,
+            None,
+            NO_SHARED_PERMISSIONS,
+        )
+        .map_err(backend("writing the index"))
+    }
+
+    /// The index as the file holds it now; empty when there is none yet.
+    fn fresh_index(&self) -> Result<gix::index::File, VcsError> {
+        let path = self.repo.index_path();
+        if path.try_exists().map_err(backend("reading the index"))? {
+            return self.repo.open_index().map_err(backend("reading the index"));
+        }
+        let empty = gix::index::State::new(self.repo.object_hash());
+        Ok(gix::index::File::from_state(empty, path))
     }
 
     fn resolved_entry(
@@ -531,6 +539,20 @@ impl GitRepository {
             .map(|name| name.shorten().to_string());
         Ok(Term { label, change: Some(change_info(commit)?) })
     }
+}
+
+/// Write `index` through its `lock`, its entries sorted. The tree cache goes: it may name
+/// entries that changed.
+fn write_index(mut index: gix::index::File, lock: gix::lock::File) -> Result<(), VcsError> {
+    index.sort_entries();
+    index.remove_tree();
+    let mut out = std::io::BufWriter::new(lock);
+    index
+        .write_to(&mut out, gix::index::write::Options::default())
+        .map_err(backend("writing the index"))?;
+    let lock = out.into_inner().map_err(|e| backend("writing the index")(e.into_error()))?;
+    lock.commit().map_err(|e| backend("writing the index")(e.error))?;
+    Ok(())
 }
 
 /// `id` as the `vcs` crate names a commit: its full hex.

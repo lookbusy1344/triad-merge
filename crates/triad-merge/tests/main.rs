@@ -8,6 +8,7 @@
 mod edit;
 mod edit_dirs;
 mod forward;
+mod git_select;
 mod gui;
 mod headless;
 mod inspect;

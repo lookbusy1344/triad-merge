@@ -347,6 +347,8 @@ triad-merge diff --inspect LEFT RIGHT --unified[=N] [--diff-algorithm A] [--igno
 triad-merge diff --inspect LEFT_DIR RIGHT_DIR [--json]   # print the files that differ between two directories; no window
 triad-merge edit LEFT RIGHT OUTPUT [--title T]           # choose which changes of a file to keep, as jj's diff editor (§7.1)
 triad-merge edit --headless LEFT RIGHT OUTPUT [--commands FILE]   # the same without a window; also on three directories
+triad-merge stage | unstage | discard [PATH...]          # choose which changes go into git's index or stay in the working tree (§7.6)
+triad-merge stage | unstage | discard [PATH...] --headless [--commands FILE]   # the same without a window
 triad-merge resolve [PATH] [--headless [--commands FILE]] # resolve in the working copy (§7.4)
 triad-merge resolve PATH -r REV [--headless [--commands FILE] [--dry-run]]   # resolve in a jj commit (§7.5.1)
 triad-merge resolve PATH [-r REV] --reuse --headless [--commands FILE] [--dry-run]   # take earlier resolutions from the jj change's evolog (§7.5.5)
@@ -875,6 +877,27 @@ Commands built on what only jj records (§1.2). In a git repository each exits w
 - A conflict region of the current merge matches an earlier one when every side and base holds the same text, compared as the merge compares lines, as an inherited region matches (§7.5.1). A region may match several; the newest pair comes first.
 - jj carries a resolution through later rebases: a conflict a rebase makes after it holds the resolution as a side, so it matches no earlier conflict. A conflict matches when the change returns to a conflicted version, as `jj restore --from` an earlier version does.
 - `--reuse` with `--headless` takes the newest earlier resolution for every unresolved region that has one, before `--commands`, and its report starts `reused N earlier resolutions` (`reused 1 earlier resolution` for one). With `--dry-run` it reads `would reuse N earlier resolutions` and writes nothing, in the working copy as with `-r`; the exit code is the one the write would give. `--reuse` without `--headless` is refused. In a git repository `--reuse` exits with 3: `resolve --reuse needs a jj repository`.
+
+### 7.6 git's index
+
+`stage`, `unstage` and `discard` choose changes in a git repository, down to single lines, in the window `edit` opens on two directories (§6.1). git has no hook for a diff editor, so they are commands of triad's own.
+
+| Command | Parent pane | Change pane | The selection goes into |
+|---|---|---|---|
+| `stage [PATH...]` | Index | Working tree | the index |
+| `unstage [PATH...]` | HEAD | Index | the index: a kept change stays staged |
+| `discard [PATH...]` | Index | Working tree | the working tree: a kept change stays in the file |
+
+- Every change starts kept. The note over the list says what becomes of the kept and the dropped changes. The panes, and the rows of a path without lines, carry the names in the table.
+- With no PATH the window lists every tracked path with a change. With PATHs, relative to the working directory, it lists those at or below one, and `stage` lists the untracked files there too. A file the index holds in the place of a directory of a listed path is listed with it, since the index cannot hold both: `stage a/b` lists the deletion of `a` when the directory `a` replaced that file. An ignored file is never listed. A symbolic link named as PATH is the link itself. A name `git add -N` noted counts as an added file for `stage`, and `discard` leaves it out.
+- `stage` and `unstage` show each version as git stores it, after the clean filters, and leave the working tree alone. `discard` shows each version as git checks it out, and leaves the index alone.
+- The index takes every path in one write, under its lock: blob, mode, and no entry for a dropped addition or a kept deletion. A selection that would leave a path there both as a file and as a directory is refused, and the index stays as it is. `discard` writes each file as `edit` does.
+- A save checks first that each path still holds what triad read or last saved. `stage` checks the file on disk and the index, `unstage` the index and HEAD, and `discard` the index and the file. When another program staged, reset, committed or edited one, the save says which, writes nothing, and the window stays open.
+- A path in conflict, a submodule or repository inside this one, a file past `max-file-size-mib`, a named pipe, socket or device and, with `core.symlinks` off, a symbolic link are left out. The note over the list names each and why. Before a window opens, and with `--headless`, stdout names them.
+- With nothing to choose, no window opens: the command prints `no changes to stage`, and exits 0.
+- `--headless` keeps every change but those `--commands` drops; each line names its path, relative to the repository's root. Without `--commands`, `stage --headless` stages every change listed, and the other two write nothing.
+- The recovery journal goes by the repository and the command, so a crash in `stage` offers nothing to `discard`.
+- In a jj repository, which has no index, they exit with 3 and name jj's command: `jj split`, `jj squash -i` or `jj restore -i`, with `--tool triad`. Outside a repository, and for a PATH outside it, they exit with 3.
 
 ## 8. Testing
 

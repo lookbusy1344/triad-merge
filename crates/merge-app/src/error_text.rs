@@ -402,6 +402,14 @@ impl Namer {
             TreeError::Overlap { file, below } => {
                 self.say("err-overlap", &[("file", Arg::Text(file)), ("below", Arg::Text(below))])
             }
+            TreeError::Vcs(error) => self.vcs(error),
+            TreeError::IndexChanged(path) => self.about("err-index-changed", &shown(path)),
+            TreeError::HeadChanged(path) => self.about("err-head-changed", &shown(path)),
+            TreeError::FileChanged(path) => self.about("err-file-changed", &shown(path)),
+            TreeError::NeedsGit { command, instead } => self.say(
+                "err-needs-git",
+                &[("command", (*command).into()), ("instead", (*instead).into())],
+            ),
         }
     }
 

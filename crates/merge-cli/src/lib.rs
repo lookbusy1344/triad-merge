@@ -21,7 +21,10 @@ use merge_session::dir_diff::{self, Pair};
 use merge_session::edit::Chosen;
 use merge_session::edit_tree::{self, Tree, TreeError};
 use merge_session::env::Env;
-use merge_session::invocation::{Absorb, Diff, Edit, Merge, Resolve, SemanticsFlags, Window};
+use merge_session::git_select::{self, Selection};
+use merge_session::invocation::{
+    Absorb, Diff, DiffSince, Edit, Merge, Resolve, Select, SemanticsFlags, Window,
+};
 use merge_session::jj_native::{Absorbed, Listing, file_history, stacked};
 use merge_session::repository::{Discovery, RunRepository};
 use merge_session::resolve::Destination;
@@ -248,6 +251,48 @@ fn merge_form(
     Ok(Prepared::new(Window::Merge(merge), repo))
 }
 
+/// The window of `stage`, `unstage` or `discard`; none when there is nothing to choose.
+///
+/// # Errors
+///
+/// As [`git_selection`].
+fn select_form(
+    select: Select,
+    cwd: &Path,
+    discovery: &Discovery,
+    stdout: &mut impl Write,
+) -> Result<Option<Prepared>, CliError> {
+    let (selection, repo) = git_selection(&select, cwd, discovery, stdout)?;
+    Ok((!selection.tree.entries().is_empty()).then(|| Prepared {
+        window: Window::Select(select),
+        repo,
+        listing: Some(Listing::Selection(selection)),
+    }))
+}
+
+/// The window of `diff --since`, its comparison read.
+///
+/// # Errors
+///
+/// [`CliError::Native`] when the revisions or the path cannot be read.
+fn diff_since_form(
+    since: DiffSince,
+    cwd: &Path,
+    discovery: &Discovery,
+) -> Result<Prepared, CliError> {
+    use merge_session::native::{interdiff, interdiff_path};
+    let (old, rev) = (since.since.as_str(), since.rev.as_deref());
+    let listing = match &since.path {
+        Some(path) => Listing::InterdiffFile(interdiff_path(cwd, path, old, rev, discovery)?),
+        None => Listing::Interdiff(interdiff(cwd, old, rev, discovery)?),
+    };
+    Ok(Prepared {
+        window: Window::DiffSince(since),
+        repo: discovery.of_resolve(cwd, None),
+        listing: Some(listing),
+    })
+}
+
 /// The window `window` opens, settled; none when there is nothing to open.
 ///
 /// # Errors
@@ -288,31 +333,9 @@ fn prepare_window(
             let repo = run.discovery.of_merge(cwd, None);
             Prepared::new(Window::Edit(edit), repo)
         }
+        Window::Select(select) => return select_form(select, need_cwd()?, run.discovery, stdout),
         Window::OpenDialog => Prepared::new(Window::OpenDialog, run.discovery.find([])),
-        Window::DiffSince(since) => {
-            let cwd = need_cwd()?;
-            let (old, rev) = (since.since.as_str(), since.rev.as_deref());
-            let listing = match &since.path {
-                Some(path) => Listing::InterdiffFile(merge_session::native::interdiff_path(
-                    cwd,
-                    path,
-                    old,
-                    rev,
-                    run.discovery,
-                )?),
-                None => Listing::Interdiff(merge_session::native::interdiff(
-                    cwd,
-                    old,
-                    rev,
-                    run.discovery,
-                )?),
-            };
-            Prepared {
-                window: Window::DiffSince(since),
-                repo: run.discovery.of_resolve(cwd, None),
-                listing: Some(listing),
-            }
-        }
+        Window::DiffSince(since) => diff_since_form(since, need_cwd()?, run.discovery)?,
         Window::Evolog(evolog) => {
             let cwd = need_cwd()?;
             let listed = merge_session::jj_native::evolog(
@@ -417,6 +440,11 @@ fn batch_form(
             headless(&merge, commands.as_deref(), settings.line_ending, limit)
         }
         Batch::Edit { edit, commands } => edit_headless(&edit, commands.as_deref(), cwd, limit),
+        Batch::Select { select, commands } => {
+            let cwd = cwd.ok_or(CliError::NoWorkingDirectory)?;
+            let (selection, _) = git_selection(&select, cwd, run.discovery, stdout)?;
+            write_tree(&selection.tree, commands.as_deref(), limit)
+        }
         Batch::Resolve(mut resolve) => {
             let cwd = cwd.ok_or(CliError::NoWorkingDirectory)?;
             let (targets, mut repo) = resolve_prepare(&mut resolve, settings, cwd, run, stdout)?;
@@ -856,16 +884,53 @@ fn edit_tree_headless(
     commands: Option<&Path>,
     limit: ByteLimit,
 ) -> Result<ExitCode, CliError> {
-    let tree = Tree::read(edit.clone(), limit)?;
+    write_tree(&Tree::read(edit.clone(), limit)?, commands, limit)
+}
+
+/// The changes `select` chooses among in the repository of `cwd` or of the first path given.
+/// The paths left out, and that nothing is left to choose, go to `stdout`.
+///
+/// # Errors
+///
+/// [`CliError::EditTree`] as [`git_select::open`], and [`CliError::Output`] when `stdout`
+/// takes no text.
+fn git_selection(
+    select: &Select,
+    cwd: &Path,
+    discovery: &Discovery,
+    stdout: &mut impl Write,
+) -> Result<(Selection, RunRepository), CliError> {
+    let mut repo = discovery.of_resolve(cwd, select.paths.first().map(PathBuf::as_path));
+    let selection = git_select::open(cwd, select, &mut repo)?;
+    for left in &selection.left {
+        show(stdout, &format!("{left}\n"), ExitCode::Resolved)?;
+    }
+    if selection.tree.entries().is_empty() {
+        let command = git_select::command(select.action);
+        show(stdout, &format!("no changes to {command}\n"), ExitCode::Resolved)?;
+    }
+    Ok((selection, repo))
+}
+
+/// Write the selection `commands` makes in `tree`, every change kept but those they drop.
+///
+/// # Errors
+///
+/// As [`edit_tree_headless`].
+fn write_tree(
+    tree: &Tree,
+    commands: Option<&Path>,
+    limit: ByteLimit,
+) -> Result<ExitCode, CliError> {
     let documents = commands
-        .map(|path| replay::apply_tree_file(&tree, path, limit.for_own_files(), limit))
+        .map(|path| replay::apply_tree_file(tree, path, limit.for_own_files(), limit))
         .transpose()?
         .unwrap_or_default();
     let chosen = documents
         .iter()
         .map(|(&ix, document)| {
-            let path = edit.output.join(tree.entries()[ix].path());
-            Ok((ix, Chosen::Edited(encoded(document, OutputEnding::Keep, &path)?)))
+            let path = tree.entries()[ix].path();
+            Ok((ix, Chosen::Edited(encoded(document, OutputEnding::Keep, path)?)))
         })
         .collect::<Result<_, SessionError>>()?;
     tree.write(&chosen)?;

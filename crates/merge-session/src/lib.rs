@@ -11,6 +11,7 @@ pub mod edit;
 pub mod edit_tree;
 pub mod ending;
 pub mod env;
+pub mod git_select;
 pub mod install;
 pub mod invocation;
 pub mod io;

@@ -949,7 +949,7 @@ jj opens a window per file, and the three texts share a name. So the panes are t
 
 `edit_tree::Tree` is the list of paths that differ, each with the `Target` one path has (§H5). A path's document is built when it is first needed, so a path without a command costs a read and a comparison, and no alignment.
 
-- **Order of writes.** Removals, then files and links. A file that a directory replaced comes back once the files below it are gone and the empty directories removed. A selection that keeps both is refused before the first write, since no tree holds it.
+- **Order of writes.** Removals, then files and links. A file that a directory replaced comes back once the files below it are gone and the empty directories removed. They go only when no link lies above them and none of them holds a file: a refused save removes no directory. A selection that keeps both is refused before the first write, since no tree holds it.
 - **No record of what is written.** `Target` compares OUTPUT with what it should hold and leaves it alone when they agree. A save after a failed or an earlier one needs no state, and 1 000 paths cost no thousand disk flushes: `edit --headless` on 1 000 changed files of 300 lines takes 0.15 s in a debug build.
 - **Links.** §H5's rule on links above a path takes its depth from the tree's root, so it holds outside jj's temporary directory too.
 - **`JJ-INSTRUCTIONS`** is told from a file of the repository by LEFT: jj never writes its note there. A commit that adds a file of that name keeps it, unlisted.
@@ -966,6 +966,18 @@ jj opens a window per file, and the three texts share a name. So the panes are t
 - `install --jj` always writes `edit-args` and `edit-invocation-mode`: they act only when a command names triad. `ui.diff-editor` changes what `jj split` opens for everyone who types it, so it takes `--diff-editor` (owner, 2026-12-10).
 - A plain install does not reset `ui.diff-editor`. Users rerun `install` after moving the binary, and that run must keep their choice.
 - `DiffEditor` goes through `Backend::install`. git has none: the command line refuses the flag, and its backend ignores the value.
+
+### H9 git parity
+
+`stage`, `unstage` and `discard` (spec §7.6) are §H7's window over copies of git's versions.
+
+- **Copies, as jj makes them.** `merge_session::git_select::open` writes both versions of each changed path into `left` and `right` in a temporary directory, so `edit_tree::Tree` reads them as it reads jj's. `Tree` holds the directory. For the index, each copy's executable bit comes from git, beside the copy (`edit::Bits`): a file on Windows holds none. git reads the owner's bit of a file on disk and jj reads everyone's, so `io::ModeReader` names whose rule a file goes by. The process ends through `exit`, which runs no destructor, so the window removes the copies before it finishes. A killed window leaves them for the system to clear.
+- **A sink, not a second tree.** `edit_tree::Sink` is what a selection goes into: OUTPUT for `edit`, git's index, or the working tree. Documents, commands and the journal are the same for all three.
+- **Two forms of a file.** The index holds a file after the clean filters, the working tree before them. A selection in the form of its target needs no filter on the way out, so a kept change has the bytes git would give it and a file without a change is never rewritten. `stage` so shows LF where the file on disk has CRLF under `core.autocrlf`.
+- **`vcs_git::select`** finds the paths through gix's status, reads the versions and writes the index. It lies outside `vcs::Repository`: jj has no index.
+- **One index write.** `IndexSave::save` takes the picks lazily, writes each blob as it comes and commits the index once, under the lock `resolve` takes. A refused path drops the lock, so the index keeps every entry. `check_overlap` reads the finished index, not the list: a path left out of the list, such as a file past the size limit, can hold the place of one picked. The stat of a written entry is zero, so git compares the file's content the next time it looks.
+- **Others write too.** jj's OUTPUT is triad's alone; the index and the working tree are not. `IndexSave` holds each path's entry, and `Sink::WorkingTree` each file's length, mode and hash (`edit::OnDisk`), as triad read it or last wrote it. The side a dropped change brings back is checked too: `IndexSave` holds each path's entry in `HEAD` for `unstage`, and `Sink::WorkingTree` an `IndexSave` for `discard`. `stage` checks the files its versions came from: `Sink::Index` holds each as it is on disk, before the clean filters, so a check runs no filter. It is taken before the version is read, so an edit between the two refuses the save. A check reads no more bytes than the file had: a longer one has changed. `discard` takes each file anew as it writes it, so a save that fails leaves the files it did not reach as the save before held them. The checks go path by path, so a commit of other files refuses nothing. A difference refuses the save before the first write. An edit between that check and the write of the same file is lost; the gap is the time the writes before it take.
+- **Every change starts kept**, as in `edit`. Save & Exit on an untouched `stage` window so stages everything listed, and on an untouched `discard` window loses nothing.
 
 ## I. jj-native features
 

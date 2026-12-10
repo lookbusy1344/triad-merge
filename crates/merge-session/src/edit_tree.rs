@@ -3,16 +3,21 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
+use camino::Utf8Path;
 use merge_content::ByteLimit;
-use merge_core::document::{Command, FileChange, MergeDocument, Start};
+use merge_core::document::{Command, FileChange, Labels, MergeDocument, Start};
 use merge_core::journal::{InputHasher, InputHashes, Journal, RestoreError};
 use serde::{Deserialize, Serialize};
+use tempfile::TempDir;
+use vcs::VcsError;
+use vcs_git::select::{IndexSave, SelectError};
 
 use crate::dir_diff::{self, DirDiffError};
-use crate::edit::{self, Chosen, Target, Version};
+use crate::edit::{self, Bits, Chosen, OnDisk, Target, Version};
 use crate::invocation::Edit;
-use crate::io::{self, WriteError};
+use crate::io::{ModeReader, WriteError};
 use crate::origin::jj_diff_copy;
 use crate::{RIGHT, SessionError};
 
@@ -40,6 +45,33 @@ pub enum TreeError {
     /// The selection keeps a file or link, and a path that needs a directory in its place.
     #[error("cannot keep both {file} and {below}: {file} would be a file and a directory")]
     Overlap { file: String, below: String },
+    #[error(transparent)]
+    Vcs(#[from] VcsError),
+    /// Another program changed a path in git's index since the window read it.
+    #[error("{0} changed in git's index since triad read it; nothing is written")]
+    IndexChanged(PathBuf),
+    /// Another program committed a path, or moved git's `HEAD`, since the window read it.
+    #[error("{0} changed in git's HEAD since triad read it; nothing is written")]
+    HeadChanged(PathBuf),
+    /// Another program changed a file since the window read it.
+    #[error("{0} changed on disk since triad read it; nothing is written")]
+    FileChanged(PathBuf),
+    /// A command that writes git's index, in a jj repository.
+    #[error("{command} needs a git repository; in a jj repository, use {instead}")]
+    NeedsGit { command: &'static str, instead: &'static str },
+}
+
+impl From<SelectError> for TreeError {
+    fn from(error: SelectError) -> Self {
+        match error {
+            SelectError::Vcs(error) => Self::Vcs(error),
+            SelectError::Changed(path) => Self::IndexChanged(path.into()),
+            SelectError::HeadChanged(path) => Self::HeadChanged(path.into()),
+            SelectError::Overlap { file, below } => {
+                Self::Overlap { file: file.into_string(), below: below.into_string() }
+            }
+        }
+    }
 }
 
 impl From<DirDiffError> for TreeError {
@@ -106,6 +138,11 @@ impl Entry {
         self.target.whole()
     }
 
+    /// The path as git's repository names it.
+    fn git_path(&self) -> Result<&Utf8Path, VcsError> {
+        Utf8Path::from_path(&self.path).ok_or_else(|| VcsError::NotUtf8(self.path.clone()))
+    }
+
     #[must_use]
     pub fn change(&self) -> Change {
         match self.versions() {
@@ -124,13 +161,46 @@ pub enum Change {
     Deleted,
 }
 
-/// The paths that differ between two trees, ordered by path, component by component, and the
-/// tree that takes the selection.
+/// The paths that differ between two trees, ordered by path, component by component, and what
+/// takes the selection.
 #[derive(Debug)]
 pub struct Tree {
     roots: Edit,
     entries: Vec<Entry>,
     instructions: Option<String>,
+    labels: Labels,
+    limit: ByteLimit,
+    sink: Sink,
+    /// The directory that holds copies of both versions; none for trees the caller made.
+    copies: Option<TempDir>,
+}
+
+/// What takes a selection.
+#[derive(Debug)]
+pub(crate) enum Sink {
+    /// OUTPUT, the caller's copy of the tree after the change.
+    Output,
+    /// git's index. OUTPUT, the working tree, is not touched.
+    Index {
+        index: IndexSave,
+        /// For a stage, each file a version was read from, by its path. An unstage reads no
+        /// file.
+        files: Option<BTreeMap<PathBuf, OnDisk>>,
+    },
+    /// OUTPUT, git's working tree, which other programs write too.
+    WorkingTree {
+        /// Each entry by its path, as triad read it or last wrote it. One that another
+        /// program made too large by then has none, and counts as changed.
+        held: Mutex<BTreeMap<PathBuf, OnDisk>>,
+        /// The index as triad read it, whose versions a dropped change brings back.
+        index: IndexSave,
+    },
+}
+
+impl Sink {
+    pub(crate) fn working_tree(index: IndexSave) -> Self {
+        Self::WorkingTree { held: Mutex::default(), index }
+    }
 }
 
 impl Tree {
@@ -152,14 +222,44 @@ impl Tree {
             .flatten();
         let after = dir_diff::paths_below(&roots.right)?;
         paths.extend(after.filter(|path| path != Path::new(JJ_INSTRUCTIONS)));
-        let mut entries = Vec::with_capacity(paths.len());
-        for path in paths {
-            let (target, _) = Target::read(&below(&roots, &path), depth(&path), limit)?;
-            if target.changes()? {
-                entries.push(Entry { path, target });
+        let entries = changed(
+            &roots,
+            paths.into_iter().map(|path| (path, Bits::Files(ModeReader::Jj))),
+            limit,
+        )?;
+        let sink = Sink::Output;
+        let labels = Labels::none();
+        Ok(Self { roots, entries, instructions, labels, limit, sink, copies: None })
+    }
+
+    /// The trees at `roots`' LEFT and RIGHT, which `copies` holds, over `paths` alone, each
+    /// with where its executable bits are, into `sink`.
+    pub(crate) fn copied(
+        roots: Edit,
+        paths: Vec<(PathBuf, Bits)>,
+        sink: Sink,
+        copies: TempDir,
+        limit: ByteLimit,
+    ) -> Result<Self, TreeError> {
+        let entries = changed(&roots, paths, limit)?;
+        if let Sink::WorkingTree { held, .. } = &sink {
+            let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
+            for Entry { path, target } in &entries {
+                if let Some(found) = target.after(limit)? {
+                    held.insert(path.clone(), found);
+                }
             }
         }
-        Ok(Self { roots, entries, instructions })
+        let (instructions, labels, copies) = (None, Labels::none(), Some(copies));
+        Ok(Self { roots, entries, instructions, labels, limit, sink, copies })
+    }
+
+    /// This tree with `note` in place of jj's, and the versions before and after the change
+    /// named by `sides`.
+    #[must_use]
+    pub fn described(self, note: String, [before, after]: [&str; 2]) -> Self {
+        let labels = Labels::three_way(before, before, after);
+        Self { instructions: Some(note), labels, ..self }
     }
 
     #[must_use]
@@ -167,8 +267,31 @@ impl Tree {
         &self.entries
     }
 
-    /// jj's note on what the command does with the selection, less what it says of panes: its
-    /// first paragraph names the command and the commits.
+    /// The directory that holds copies of both versions; none for trees the caller made.
+    #[must_use]
+    pub fn copies(&self) -> Option<&Path> {
+        self.copies.as_ref().map(TempDir::path)
+    }
+
+    /// Remove the copies, for a process that ends without running destructors. The tree can
+    /// not be read or written after it.
+    pub fn remove_copies(&self) {
+        if let Some(dir) = self.copies()
+            && let Err(error) = std::fs::remove_dir_all(dir)
+        {
+            // The selection is settled; the copies stay until the system clears its directory.
+            tracing::warn!(%error, dir = %dir.display(), "cannot remove the copies");
+        }
+    }
+
+    /// The name of each version, where it has one.
+    #[must_use]
+    pub fn labels(&self) -> &Labels {
+        &self.labels
+    }
+
+    /// The note on what the command does with the selection. jj's comes without what it says of
+    /// panes: its first paragraph names the command and the commits.
     #[must_use]
     pub fn instructions(&self) -> Option<&str> {
         self.instructions.as_deref()
@@ -187,10 +310,10 @@ impl Tree {
     ///
     /// [`SessionError`] when a version cannot be read.
     pub fn document(&self, ix: usize, limit: ByteLimit) -> Result<MergeDocument, SessionError> {
-        let path = &self.entries[ix].path;
+        let Entry { path, target } = &self.entries[ix];
         let edit = below(&self.roots, path);
-        let (target, lines) = Target::read(&edit, depth(path), limit)?;
-        edit::document(&edit, &target, lines, limit)
+        let (target, lines) = Target::read(&edit, depth(path), target.bits(), limit)?;
+        edit::document(&edit, &target, lines, self.labels.clone(), limit)
     }
 
     /// A hash of every entry: its path and its two versions. Slow: it reads the files.
@@ -229,15 +352,17 @@ impl Tree {
         Ok(commands)
     }
 
-    /// Make OUTPUT the selection: for each entry what `chosen` holds at its index, and every
+    /// Write the selection: for each entry what `chosen` holds at its index, and every
     /// change kept where it holds nothing. Removals go first, so a file can take the place of
-    /// a directory. A path that already is as chosen is not written.
+    /// a directory. A path that already is as chosen is not written. git's index takes every
+    /// path in one write.
     ///
     /// # Errors
     ///
-    /// [`TreeError::Overlap`] before anything is written. [`TreeError::Write`] for the first
-    /// path that cannot be written: the paths before it stay written, and the next write does
-    /// the rest.
+    /// [`TreeError::Overlap`], [`TreeError::IndexChanged`], [`TreeError::HeadChanged`] and
+    /// [`TreeError::FileChanged`] before anything is written. [`TreeError::Write`] for the
+    /// first path that cannot be written: the paths before it stay written, and the next write
+    /// does the rest.
     pub fn write(&self, chosen: &BTreeMap<usize, Chosen>) -> Result<(), TreeError> {
         let (kept, gone): (Vec<_>, Vec<_>) = self
             .entries
@@ -254,15 +379,80 @@ impl Tree {
                 });
             }
         }
-        for (entry, _) in gone {
-            entry.target.remove()?;
+        match &self.sink {
+            Sink::Output => write_files(&kept, &gone, |_, _| Ok(())),
+            Sink::Index { index, files } => {
+                if let Some(files) = files {
+                    for Entry { path, target } in &self.entries {
+                        check_file(path, target, files.get(path))?;
+                    }
+                }
+                index.save(gone.into_iter().chain(kept).map(|(entry, chosen)| {
+                    Ok((entry.git_path()?.to_owned(), entry.target.pick(chosen)?))
+                }))
+            }
+            Sink::WorkingTree { held, index } => {
+                let paths: Vec<_> =
+                    self.entries.iter().map(Entry::git_path).collect::<Result<_, _>>()?;
+                index.check(paths)?;
+                // A panic in another save leaves hashes that at worst refuse this one.
+                let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
+                for Entry { path, target } in &self.entries {
+                    check_file(path, target, held.get(path))?;
+                }
+                // A save that fails leaves the files it did not reach as they were held.
+                write_files(&kept, &gone, |Entry { path, target }, chosen| {
+                    held.remove(path);
+                    if let Some(found) = target.saved(chosen, self.limit)? {
+                        held.insert(path.clone(), found);
+                    }
+                    Ok(())
+                })
+            }
         }
-        for (entry, chosen) in kept {
-            io::remove_empty_dir(entry.target.output())?;
-            entry.target.write_chosen(chosen)?;
-        }
-        Ok(())
     }
+}
+
+/// The entries of `paths` whose versions differ.
+fn changed(
+    roots: &Edit,
+    paths: impl IntoIterator<Item = (PathBuf, Bits)>,
+    limit: ByteLimit,
+) -> Result<Vec<Entry>, SessionError> {
+    let mut entries = Vec::new();
+    for (path, bits) in paths {
+        let (target, _) = Target::read(&below(roots, &path), depth(&path), bits, limit)?;
+        if target.changes()? {
+            entries.push(Entry { path, target });
+        }
+    }
+    Ok(entries)
+}
+
+/// Refuse the file at `path`, where `target` goes, unless it still is as `known`.
+fn check_file(path: &Path, target: &Target, known: Option<&OnDisk>) -> Result<(), TreeError> {
+    match known {
+        Some(known) if target.output_is(known)? => Ok(()),
+        _ => Err(TreeError::FileChanged(path.to_owned())),
+    }
+}
+
+/// Remove the files `gone`, then write the files `kept`, and call `done` after each.
+fn write_files(
+    kept: &[(&Entry, &Chosen)],
+    gone: &[(&Entry, &Chosen)],
+    mut done: impl FnMut(&Entry, &Chosen) -> Result<(), TreeError>,
+) -> Result<(), TreeError> {
+    for (entry, chosen) in gone {
+        entry.target.remove()?;
+        done(entry, chosen)?;
+    }
+    for (entry, chosen) in kept {
+        entry.target.make_room()?;
+        entry.target.write_chosen(chosen)?;
+        done(entry, chosen)?;
+    }
+    Ok(())
 }
 
 /// jj's note in the tree at `output`. One that cannot be read is left out: the selection does
@@ -297,6 +487,6 @@ fn below(roots: &Edit, path: &Path) -> Edit {
 }
 
 /// How many directories `path` is below its tree's root.
-fn depth(path: &Path) -> usize {
+pub(crate) fn depth(path: &Path) -> usize {
     path.components().count().saturating_sub(1)
 }

@@ -8,6 +8,8 @@ use merge_core::document::{Labels, MergeOptions};
 use merge_core::merge3::{HunkLevel, SameChange};
 use merge_syntax::language::Language;
 
+use vcs_git::select::Action;
+
 use merge_config::settings::Choice;
 use merge_config::settings::Settings;
 
@@ -20,6 +22,9 @@ pub enum Window {
     Merge(Merge),
     /// `edit LEFT RIGHT OUTPUT`: the merge window, choosing which changes OUTPUT keeps.
     Edit(Edit),
+    /// `stage`, `unstage` and `discard`: the merge window beside git's changed files, choosing
+    /// which changes go into the index or stay in the working tree.
+    Select(Select),
     /// The two-way diff window.
     Diff(Diff),
     /// `diff LEFT_DIR RIGHT_DIR`: the files that differ, each opening in the diff window.
@@ -100,6 +105,14 @@ pub struct Stack {
     /// The options each conflict merges with; the semantics are settled before the window
     /// opens.
     pub options: MergeOptions,
+}
+
+/// `stage`, `unstage` or `discard`, with `[PATH...]` (spec §7.6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Select {
+    pub action: Action,
+    /// Only the changes at or below these paths; none for every tracked path.
+    pub paths: Vec<PathBuf>,
 }
 
 /// `edit LEFT RIGHT OUTPUT` (spec §6.1).

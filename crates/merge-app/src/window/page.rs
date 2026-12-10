@@ -231,9 +231,11 @@ impl MergeWindow {
     pub(super) fn render_whole(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let whole = self.whole()?;
         let chosen = self.chosen();
+        let labels = self.session.document().labels();
         let rows = whole.versions.iter().zip(ROLES).enumerate().map(|(side, (version, role))| {
             let state = State { selected: side == chosen, ..State::default() };
-            let row = strings::whole_row(role, version);
+            let name = labels.side(side).map(|label| label.to_owned().into());
+            let row = strings::whole_row(name.unwrap_or_else(|| strings::role(role)), version);
             pick_list::row(page_version_id(side), &row, state, cx).on_click(cx.listener(
                 move |this, _: &ClickEvent, window, cx| {
                     this.focus(window, cx);

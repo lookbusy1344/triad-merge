@@ -2,7 +2,7 @@
 
 Inputs: [SPEC.md](SPEC.md), [PLAN.md](PLAN.md), [DESIGN.md](DESIGN.md). Rules for changes: `AGENTS.md`.
 
-This file holds the open sections of part H. §H3–§H5 are built: spec §6.1 and §7.1, `DESIGN.md` §H3–§H5. Cite it by part and section: §H4 is section 4 here; §A–§F are in DESIGN.md. [PLAN.md](PLAN.md) §1–§3 carry its status and next steps. Each section is one or more commits, lands with its spec change, and follows the ground rules of §A1.
+This file holds the open sections of part H. §H3–§H9 are built: spec §6.1, §7.1 and §7.6, `DESIGN.md` §H3–§H9. Cite it by part and section: §H4 is section 4 here; §A–§F are in DESIGN.md. [PLAN.md](PLAN.md) §1–§3 carry its status and next steps. Each section is one or more commits, lands with its spec change, and follows the ground rules of §A1.
 
 ## H1 Goal
 
@@ -13,7 +13,7 @@ triad becomes jj's diff editor: the tool `jj split`, `jj squash -i`, `jj commit 
 | `jj resolve`, `git mergetool` | Done | — |
 | `jj diff --tool`, `jj interdiff --tool`, `git difftool` | File diff and directory listing built | File list beside the panes (§H10) |
 | `jj split`, `jj squash -i`, `jj commit -i`, `jj restore -i`, `jj diffedit` | Done: every changed path, in one window | — |
-| `git add -p`, `git reset -p`, `git restore -p` | No hook in git | `triad-merge stage`, `unstage`, `discard` (§H9) |
+| `git add -p`, `git reset -p`, `git restore -p` | Done: `triad-merge stage`, `unstage`, `discard` | — |
 
 The selection is the core of the feature: per change, per line, and per file, with undo, in triad's merge window.
 
@@ -59,19 +59,7 @@ Built: spec §7.1, `DESIGN.md` §H8.
 
 ## H9 Step 6: git parity
 
-git has no diff editor hook: `git add -p`, `git reset -p` and `git restore -p` select in the terminal. triad gives git the same selection as native commands, through gix, as `resolve` does (spec §7.4).
-
-```
-triad-merge stage [PATH...]      # left: index, right: working tree, output: index
-triad-merge unstage [PATH...]    # left: HEAD, right: index, output: index (what stays staged)
-triad-merge discard [PATH...]    # left: index, right: working tree, output: working tree (what stays)
-```
-
-- The window is §H7's, over the changed paths, or the named ones.
-- `stage` and `unstage` write blobs and index entries through gix, as `resolve` stages a resolved save (part D). The working tree is untouched. `discard` writes the working tree with the atomic write.
-- In a jj repository these commands exit with 3 and name the jj command to use: jj's own commands select changes and run triad as their editor.
-- `git difftool --dir-diff` and `jj diff --tool` in `dir` mode open the same window read-only (§H10).
-- Tests: in git repositories built with gix: stage part of a hunk, a line, an added file, a deleted file, a mode change; unstage part of a staged change; discard a line; the index entry's blob and mode checked after each, and the working tree's bytes.
+Built: spec §7.6, `DESIGN.md` §H9.
 
 ## H10 Step 7, optional: directory diff view
 
@@ -92,14 +80,13 @@ The directory window of §H7 without a result pane: two panes and the file list,
 2. §H8: built.
 3. §H6: line selection: built.
 4. §H7: built.
-5. §H9.
+5. §H9: built.
 6. §H10, if wanted.
 
 ## H13 Open points
 
 - Pane titles. jj passes no labels. Parent and Change fit `split`, `squash -i` and `commit -i`; `restore -i` and `diffedit` read slightly off. Reading command names out of `JJ-INSTRUCTIONS` would be fragile, so the instructions show as text and the titles stay fixed.
 - Whether §H6's line rule needs a mode that keeps a dropped removal beside its replacement, for a replaced line pair split one way and the other. git gui and jj's built-in editor use the rule above.
-- Whether `unstage` and `discard` ship with `stage` or follow it.
 
 ## H14 Out of scope
 

@@ -144,13 +144,20 @@ pub(crate) fn metadata_of(path: &Path) -> io::Result<Option<fs::Metadata>> {
     }
 }
 
-/// Whether `path` is a regular file, executable or not, that holds the bytes `bytes` gives.
-pub(crate) fn file_holds(path: &Path, bytes: &mut dyn Read, executable: bool) -> io::Result<bool> {
+/// Whether `path` is a regular file, executable or not to `reader`, that holds the bytes `bytes` gives.
+pub(crate) fn file_holds(
+    path: &Path,
+    bytes: &mut dyn Read,
+    executable: bool,
+    reader: ModeReader,
+) -> io::Result<bool> {
     let found = metadata_of(path)?
-        .is_some_and(|found| found.is_file() && is_executable(&found) == executable);
-    if !found {
-        return Ok(false);
-    }
+        .is_some_and(|found| found.is_file() && is_executable(&found, reader) == executable);
+    Ok(found && same_bytes(path, bytes)?)
+}
+
+/// Whether the file at `path` holds the bytes `bytes` gives.
+pub(crate) fn same_bytes(path: &Path, bytes: &mut dyn Read) -> io::Result<bool> {
     let mut file = io::BufReader::new(fs::File::open(path)?);
     let mut bytes = io::BufReader::new(bytes);
     loop {
@@ -171,16 +178,28 @@ pub(crate) fn file_holds(path: &Path, bytes: &mut dyn Read, executable: bool) ->
 ///
 /// # Errors
 ///
-/// [`WriteError`] when something else is in one, or a directory cannot be removed.
+/// [`WriteError`] when something else is in one, and nothing is removed, or when a directory
+/// cannot be removed.
 pub(crate) fn remove_empty_dir(path: &Path) -> Result<(), WriteError> {
     let fail = |source| WriteError { path: path.to_owned(), source };
     if !metadata_of(path).map_err(fail)?.is_some_and(|found| found.is_dir()) {
         return Ok(());
     }
-    for entry in fs::read_dir(path).map_err(fail)? {
-        remove_empty_dir(&entry.map_err(fail)?.path())?;
+    let mut dirs = vec![path.to_owned()];
+    let mut read = 0;
+    while let Some(dir) = dirs.get(read) {
+        let entries = fs::read_dir(dir).map_err(fail)?;
+        for entry in entries {
+            let entry = entry.map_err(fail)?;
+            if !entry.file_type().map_err(fail)?.is_dir() {
+                return Err(fail(io::ErrorKind::DirectoryNotEmpty.into()));
+            }
+            dirs.push(entry.path());
+        }
+        read += 1;
     }
-    fs::remove_dir(path).map_err(fail)
+    // Each directory is listed before those below it.
+    dirs.iter().rev().try_for_each(fs::remove_dir).map_err(fail)
 }
 
 /// The symbolic link nearest `path` among the `depth` directories above it, if any is one.
@@ -193,6 +212,15 @@ pub(crate) fn link_above(path: &Path, depth: usize) -> io::Result<Option<&Path>>
     Ok(None)
 }
 
+/// Whose rule says which files are executable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ModeReader {
+    /// Those anyone may execute.
+    Jj,
+    /// Those their owner may execute.
+    Git,
+}
+
 fn make_parent(path: &Path) -> Result<(), WriteError> {
     path.parent()
         .map_or(Ok(()), fs::create_dir_all)
@@ -201,7 +229,10 @@ fn make_parent(path: &Path) -> Result<(), WriteError> {
 
 cfg_select! {
     unix => {
-        use std::os::unix::fs::{PermissionsExt as _, symlink};
+        use std::os::unix::fs::PermissionsExt as _;
+
+        /// Make a symbolic link, the second path, to the first.
+        pub(crate) use std::os::unix::fs::symlink;
 
         /// The permission bits that let the owner, the group and others execute a file.
         const EXECUTE_BITS: u32 = 0o111;
@@ -210,9 +241,16 @@ cfg_select! {
         /// The places between who may read and who may execute.
         const READ_TO_EXECUTE: u32 = 2;
 
-        /// Whether anyone may execute the file, as jj and git read its mode.
-        pub(crate) fn is_executable(metadata: &fs::Metadata) -> bool {
-            metadata.permissions().mode() & EXECUTE_BITS != 0
+        /// The bit that lets the owner execute it.
+        const OWNER_EXECUTES: u32 = 0o100;
+
+        /// Whether the file is executable to `reader`.
+        pub(crate) fn is_executable(metadata: &fs::Metadata, reader: ModeReader) -> bool {
+            let bits = match reader {
+                ModeReader::Jj => EXECUTE_BITS,
+                ModeReader::Git => OWNER_EXECUTES,
+            };
+            metadata.permissions().mode() & bits != 0
         }
 
         /// `permissions` with the file executable by everyone who may read it, or by no one.
@@ -224,7 +262,7 @@ cfg_select! {
     }
     _ => {
         /// Windows files hold no executable bit.
-        pub(crate) fn is_executable(_: &fs::Metadata) -> bool {
+        pub(crate) fn is_executable(_: &fs::Metadata, _: ModeReader) -> bool {
             false
         }
 
@@ -232,10 +270,16 @@ cfg_select! {
             permissions.clone()
         }
 
-        fn symlink(target: &Path, link: &Path) -> io::Result<()> {
+        /// Make `link` a symbolic link to `target`.
+        pub(crate) fn symlink(target: &Path, link: &Path) -> io::Result<()> {
             std::os::windows::fs::symlink_file(target, link)
         }
     }
+}
+
+/// Make the file at `path` executable, or not, in place.
+pub(crate) fn set_executable(path: &Path, executable: bool) -> io::Result<()> {
+    fs::set_permissions(path, with_executable(&fs::metadata(path)?.permissions(), executable))
 }
 
 fn write_replacing(

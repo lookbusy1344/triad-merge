@@ -387,6 +387,27 @@ triad-merge diff --rev main    # the changed files against main
 
 The list leaves untracked files out, as `git diff` does. Each file opens against the revision; edits save to the working tree.
 
+### Choose what to stage
+
+```sh
+triad-merge stage                  # tracked files: choose what goes into the index
+triad-merge stage src new.txt      # only these paths, untracked files included
+triad-merge unstage                # choose what stays in the index
+triad-merge discard                # choose what stays in your files
+```
+
+They do the work of `git add -p`, `git reset -p` and `git restore -p` in the window of [Choose which changes go where](#choose-which-changes-go-where): the changed files in a list, circles to keep or drop a change or a file, and line numbers for single lines. Every change starts kept.
+
+- `stage` puts the kept changes into the index. Your files stay as they are.
+- `unstage` keeps the kept changes staged and takes the dropped ones out of the index. Your files stay as they are.
+- `discard` removes the dropped changes from your files. git keeps no copy of them.
+
+Save & Exit (⌘Q) writes the choice; Cancel (⌘W) changes nothing. Save (⌘S) writes it and leaves the window open. When another program stages, commits or edits one of the files meanwhile, the save names it and writes nothing: close the window and run the command again.
+
+The note over the list names each path left out and why. A file in conflict is one; run `triad-merge resolve` first. So are a submodule or other repository, a file past `max-file-size-mib`, a named pipe, socket or device and, with `core.symlinks` off, a symbolic link.
+
+In a jj repository, use `jj split`, `jj squash -i` and `jj restore -i` with `--tool triad`.
+
 ### Diff against older revisions
 
 `--rev` takes git's revision syntax.
@@ -442,6 +463,7 @@ Every command has a form without a window.
 triad-merge --headless BASE LEFT RIGHT -o OUTPUT                   # the automatic merge, markers for conflicts
 triad-merge --headless BASE LEFT RIGHT -o OUTPUT --commands FILE   # then FILE's picks and edits
 triad-merge edit --headless LEFT RIGHT OUTPUT --commands FILE      # RIGHT without the changes FILE drops, as jj's diff editor; files or directories
+triad-merge stage PATH --headless --commands FILE                  # git: PATH's changes into the index without those FILE drops; unstage and discard alike
 triad-merge inspect --json BASE LEFT RIGHT                         # the merge's regions
 triad-merge diff --inspect --json LEFT RIGHT                       # the diff's regions
 triad-merge diff --inspect --unified LEFT RIGHT                    # the diff as a patch, 3 lines of context; --unified=N for N; > a file keeps each line's bytes, so git apply takes it
@@ -462,13 +484,13 @@ triad-merge absorb --json
 
 `--commands` takes JSON Lines, one command per line, each naming a region by its index in `inspect`'s output. `docs/json-schema.md` defines the commands and every JSON output.
 
-Under `edit` on directories, each line names its file too. This one drops a change by picking LEFT:
+Under `edit` on directories, `stage`, `unstage` and `discard`, each line names its file too. This one drops a change by picking the Parent pane's side:
 
 ```json
 {"path":"src/a.rs","command":{"Pick":{"region":1,"sources":[{"Side":0}]}}}
 ```
 
-A file no line names keeps its changes.
+A file no line names keeps its changes, so `stage --headless` without `--commands` stages every change it lists. `unstage` and `discard` then write nothing.
 
 Everything triad prints, reports and errors alike, writes each unusual character as a JSON escape, `\u202e`, so a path or commit description cannot rewrite the terminal.
 
@@ -505,12 +527,12 @@ The windows follow the system's language. `ui-language = ja` holds them to Japan
 
 ## 8. Exit codes
 
-| Code | Merge, `resolve` | `edit` | `diff --inspect` | `stack` | Other commands |
+| Code | Merge, `resolve` | `edit`, `stage`, `unstage`, `discard` | `diff --inspect` | `stack` | Other commands |
 |---|---|---|---|---|---|
 | 0 | All resolved | Written | Equal | No conflicted commit | Done |
 | 1 | Conflicts left | — | Different | Conflicted commits listed or left | — |
 | 2 | Cancelled | Cancelled | — | — | — |
-| 3 | Error, or a jj-enabled command in git | Error | Error | Error | Error |
+| 3 | Error, or a jj-enabled command in git | Error, or `stage`, `unstage` or `discard` in a jj repository | Error | Error | Error |
 
 A report or patch that stdout cannot take, on a full disk say, exits with 3 and says why on stderr. A reader that stops early, such as `triad-merge diff --inspect --unified a b | head -1`, leaves the command's own code.
 

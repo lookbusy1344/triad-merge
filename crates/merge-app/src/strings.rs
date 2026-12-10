@@ -21,6 +21,7 @@ use merge_session::diff_tool;
 use merge_session::dir_diff::{Change, ChangedFile, Content};
 use merge_session::edit;
 use merge_session::edit_tree;
+use merge_session::git_select::{Action, Left, Skipped};
 use merge_session::jj_native::{
     AbsorbHunk, Absorbed, ChangeVersion, CommitEffect, FileVersion, Goes, Rewrite, SHORT_OPERATION,
     StackCommit, StackPath, Stay, VersionState, stays,
@@ -1301,6 +1302,46 @@ pub(crate) fn kept_label(name: &str, kept: Kept) -> SharedString {
     format!("{name}, {}", kept_state(kept)).into()
 }
 
+/// The title of the window that chooses among git's changes for `action`.
+pub(crate) fn selection_title(action: Action) -> SharedString {
+    match action {
+        Action::Stage => t!("select-title-stage"),
+        Action::Unstage => t!("select-title-unstage"),
+        Action::Discard => t!("select-title-discard"),
+    }
+}
+
+/// What `action` does with the changes kept and dropped.
+pub(crate) fn selection_note(action: Action) -> SharedString {
+    match action {
+        Action::Stage => t!("select-note-stage"),
+        Action::Unstage => t!("select-note-unstage"),
+        Action::Discard => t!("select-note-discard"),
+    }
+}
+
+/// Which of git's versions `action` chooses between, before the change and after it.
+pub(crate) fn selection_sides(action: Action) -> [SharedString; 2] {
+    /// git's own name, the same in every language.
+    const HEAD: &str = "HEAD";
+    match action {
+        Action::Stage | Action::Discard => [t!("side-index"), t!("side-working-tree")],
+        Action::Unstage => [HEAD.into(), t!("side-index")],
+    }
+}
+
+/// Why a changed path is not in the list.
+pub(crate) fn left_out(left: &Left) -> String {
+    let path = merge_core::unusual::escaped(left.path.as_str());
+    match left.why {
+        Skipped::Conflict => t!("left-out-conflict", path = &*path),
+        Skipped::Submodule => t!("left-out-submodule", path = &*path),
+        Skipped::TooLarge => t!("left-out-large", path = &*path),
+        Skipped::Link => t!("left-out-link", path = &*path),
+        Skipped::Special => t!("left-out-special", path = &*path),
+    }
+}
+
 /// A row of the list of files a change holds.
 pub(crate) fn tree_entry(entry: &edit_tree::Entry, kept: Kept) -> Row {
     let (status, change, shown) = match entry.change() {
@@ -1330,8 +1371,8 @@ pub(crate) fn whole_status(kind: Option<RepoKind>, status: &Status) -> String {
     [repo(kind).to_string(), kept].join(ITEMS)
 }
 
-/// A row of the whole-file window: `version`, the path as `role` has it.
-pub(crate) fn whole_row(role: Role, version: &edit::Version) -> Row {
+/// A row of the whole-file window: `version`, the path as the side `name` has it.
+pub(crate) fn whole_row(name: Cow<'static, str>, version: &edit::Version) -> Row {
     let (text, trail) = match version {
         edit::Version::Absent => (t!("whole-absent"), None),
         edit::Version::Link(target) => {
@@ -1349,7 +1390,7 @@ pub(crate) fn whole_row(role: Role, version: &edit::Version) -> Row {
             (text, Some(trail.into_iter().flatten().collect::<Vec<String>>().join(ITEMS).into()))
         }
     };
-    Row { lead: Some(i18n::shared(self::role(role))), text, trail, ..Row::default() }
+    Row { lead: Some(i18n::shared(name)), text, trail, ..Row::default() }
 }
 
 /// A choice's item in the result pane's right-click menu.
@@ -2504,7 +2545,7 @@ mod tests {
     #[test]
     fn a_whole_versions_row_says_what_the_path_is() {
         let file = |content, bytes, executable| edit::Version::File { content, bytes, executable };
-        let of = |version| whole_row(Role::Change, &version).label().to_string();
+        let of = |version| whole_row(role(Role::Change), &version).label().to_string();
         let utf8 = edit::Content::Text(Encoding::Utf8);
         let bom = edit::Content::Text(Encoding::Utf8Bom);
         assert_eq!(of(edit::Version::Absent), "Change No file");

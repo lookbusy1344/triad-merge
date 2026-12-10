@@ -138,7 +138,7 @@ impl WholeWindow {
     fn render_versions(&self, cx: &mut Context<Self>) -> impl Iterator<Item = impl IntoElement> {
         self.target.versions().iter().zip(ROLES).enumerate().map(|(side, (version, role))| {
             let state = State { selected: self.selection.is_selected(side), ..State::default() };
-            let row = strings::whole_row(role, version);
+            let row = strings::whole_row(strings::role(role), version);
             pick_list::row(version_id(side), &row, state, cx).on_click(cx.listener(
                 move |this, _: &ClickEvent, _, cx| {
                     this.selection.select(side);

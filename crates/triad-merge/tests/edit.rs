@@ -462,6 +462,21 @@ mod unix {
         assert_eq!(link_text(&trees), Path::new("../old"));
     }
 
+    /// `file/` names a directory, so it leads nowhere where `file` is a file. `Path` takes the
+    /// two as equal.
+    #[test]
+    fn a_link_that_gained_a_slash_is_a_change() {
+        let trees = Trees::new(LEFT, RIGHT);
+        link(&trees, "left", "file");
+        link(&trees, "right", "file/");
+        link(&trees, "output", "file/");
+        let target = || link_text(&trees).into_os_string();
+        exits_with_0(&trees.run(Some(DROP_FILE), ""));
+        assert_eq!(target(), "file");
+        exits_with_0(&trees.run(None, ""));
+        assert_eq!(target(), "file/");
+    }
+
     /// The file a link names is not OUTPUT: it must stay as it is.
     #[test]
     fn a_file_that_became_a_link_comes_back_and_the_links_target_stays() {

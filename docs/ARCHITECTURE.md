@@ -148,6 +148,7 @@ Each reads and writes what a repository holds through the library's own abstract
 - **Conflicts** come from the index: `read_conflict` reads stages 1–3 of a path, and labels them from the operation git stopped in (merge, rebase, cherry-pick, revert), which `merge_candidates` also reports.
 - **Origins** use gix's `blame`.
 - **Saving:** `snapshot` does nothing, since git takes the working tree in only at `git add`. `record_save` stages a resolved file through git's clean filters, as `git add` would. `conflict_save` retains the original index entries without their blob contents; the session shares that record across saves. Its resolved saves update stage 0, and its saves with markers restore the original stages, through a fresh repository and the index lock.
+- **Selections** (`select`, `DESIGN.md` §H9): `selectable(action, paths)` lists the paths `stage`, `unstage` or `discard` has a change for, through gix's status. `Changes::versions` gives a path's two versions, through git's filters, or why it is left out. `IndexSave` writes a selection into the index in one locked write, and refuses when another program changed one of its entries. These are git's own API, outside the trait.
 - `tool_config` writes the `mergetool` and `difftool` entries of spec §7.1 into a git config file.
 - `testing` (feature) builds repositories in temporary directories through gix, conflicted ones through `gix-merge`; the product never merges trees.
 
@@ -287,6 +288,7 @@ The layer under both front ends. It owns everything a merge does outside the eng
 - `native` loads the inputs of `diff PATH` (the working-copy file and its parent revision, or a jj operation's version) and lists changed files for `diff [--rev]` and `diff --since`.
 - `dir_diff` lists the files that differ between two directories.
 - `edit_tree` is `edit` on three directories (`DESIGN.md` §H7): `Tree::read` pairs the trees into entries, each an `edit::Target`; `document` opens one; `write` puts the selection into OUTPUT. `replay::apply_tree_file` applies a command file to it.
+- `git_select` is git's `stage`, `unstage` and `discard` (`DESIGN.md` §H9): `open` copies the versions of each changed path from `vcs_git::select` into two trees and gives an `edit_tree::Tree` whose `Sink` is the index or the working tree.
 - `origin` finds which commit each input's line origins come from: one whose file holds the input's exact bytes, or for the working copy its parent by a line diff (`DESIGN.md` §C3). `carry` moves an annotation onto an edited text.
 
 ### 8.4 Saving and ending
@@ -349,7 +351,7 @@ The top panes are rows, not editors: `pane_scroll`, `row_wrap` and `sideways` sc
 
 - `diff_window`: the two-way diff, two editable panes over a `DiffDocument`, with region recomputation debounced off the UI thread; `unified_pane` for the unified layout.
 - `dir_window`, `stack_window`, `history_window`, `absorb_window`, `whole_window`: tool windows. `whole_window` keeps or drops a path `edit` offers whole. The directory window lists two directories, the working copy's changes, or a jj change's edits since an earlier version (`diff --since`).
-- `tree_window`: `edit` on three directories. It hosts a merge window per file as a page (`window/page.rs`) and saves and closes for them all; `file_list` is the list beside the panes.
+- `tree_window`: `edit` on three directories, and git's `stage`, `unstage` and `discard` (`git_start`). It hosts a merge window per file as a page (`window/page.rs`) and saves and closes for them all; `file_list` is the list beside the panes.
 - `evolog_window`: a jj change's versions; each opens `dir_window` on the change's edits since that version.
 - `tool_window` opens all five tools under the `theme` setting and frames them, delivers job and child-window task results to the tool, and defers a close until they settle. `pick_list` draws the lists and handles selection, keyboard navigation and scrolling for the single-list tools.
 - `open_dialog`, `about`, `prompt_view` (Linux alerts), `menu_bar` (Linux and Windows in-window menus).

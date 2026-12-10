@@ -14,10 +14,11 @@ use merge_config::named::Named;
 use merge_config::settings::{Algorithm, Settings, Whitespace};
 use merge_config::settings::{Choice, HunkLevelArg, SameChangeArg};
 use merge_content::ByteLimit;
+use merge_session::git_select::Action;
 use merge_session::install::DiffEditor;
 use merge_session::invocation::{
     Absorb, Diff, DiffFlags, DiffSince, Edit, Evolog as EvologForm, History, Merge, MergeFiles,
-    Resolve, SemanticsFlags, Stack, Window,
+    Resolve, Select, SemanticsFlags, Stack, Window,
 };
 use merge_session::jj_native::HunkChoice;
 
@@ -40,6 +41,9 @@ pub enum Batch {
     /// `edit --headless`: every change kept but those `commands` drop, written without a
     /// window.
     Edit { edit: Edit, commands: Option<PathBuf> },
+    /// `stage`, `unstage` or `discard` with `--headless`: every change kept but those
+    /// `commands` drop, written without a window.
+    Select { select: Select, commands: Option<PathBuf> },
     /// `resolve --headless`: each conflicted file's automatic merge, with `commands`
     /// applied, written to its working-tree file.
     Resolve(Resolve),
@@ -358,6 +362,13 @@ enum Command {
     Diff(DiffCli),
     /// Choose which changes between LEFT and RIGHT to keep in OUTPUT, as jj runs a diff editor.
     Edit(EditCli),
+    /// Choose which changes in the working tree go into the index, down to single lines
+    /// (git only).
+    Stage(SelectCli),
+    /// Choose which staged changes stay in the index (git only).
+    Unstage(SelectCli),
+    /// Choose which unstaged changes stay in the working tree; the rest is lost (git only).
+    Discard(SelectCli),
     /// Resolve a conflicted file from the repository; with no PATH, the first of them.
     Resolve(ResolveCli),
     /// Register triad as git's or jj's merge and diff tool.
@@ -416,6 +427,32 @@ impl EditCli {
             Invocation::Batch(Batch::Edit { edit, commands })
         } else {
             Invocation::Window(Window::Edit(edit))
+        }
+    }
+}
+
+#[derive(Debug, clap::Args)]
+struct SelectCli {
+    /// Only the changes at or below these paths. `stage` also lists the untracked files there.
+    #[arg(value_name = "PATH")]
+    paths: Vec<PathBuf>,
+    /// Keep every change without opening a window.
+    #[arg(long)]
+    headless: bool,
+    /// With --headless: first apply the merge commands in FILE, one JSON object per line, each
+    /// naming its path.
+    #[arg(long, value_name = "FILE", requires = "headless")]
+    commands: Option<PathBuf>,
+}
+
+impl SelectCli {
+    fn invocation(self, action: Action) -> Invocation {
+        let Self { paths, headless, commands } = self;
+        let select = Select { action, paths };
+        if headless {
+            Invocation::Batch(Batch::Select { select, commands })
+        } else {
+            Invocation::Window(Window::Select(select))
         }
     }
 }
@@ -621,6 +658,9 @@ impl Cli {
             }
             Some(Command::Diff(diff)) => diff.invocation(settings),
             Some(Command::Edit(edit)) => Ok(edit.invocation()),
+            Some(Command::Stage(select)) => Ok(select.invocation(Action::Stage)),
+            Some(Command::Unstage(select)) => Ok(select.invocation(Action::Unstage)),
+            Some(Command::Discard(select)) => Ok(select.invocation(Action::Discard)),
             Some(Command::Resolve(resolve)) => resolve.invocation(settings),
             Some(Command::Install(install)) => Ok(install.invocation()),
             Some(Command::Stack { revset, list, json }) => Ok(if list || json {

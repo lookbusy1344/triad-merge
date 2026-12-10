@@ -4,19 +4,21 @@
 //! A selection is a merge whose base and left are the same text: every change is right's, so
 //! the automatic result is right and dropping a change picks left.
 
-use std::io::BufReader;
+use std::ffi::{OsStr, OsString};
+use std::io::{BufReader, Read as _};
 use std::path::{Path, PathBuf};
 
 use merge_content::{ByteLimit, LimitError};
 use merge_core::document::{FileChange, Labels, MergeDocument, MergeOptions, Purpose};
-use merge_core::journal::InputHasher;
+use merge_core::journal::{InputHasher, InputHashes};
 use merge_core::markers::has_conflict_start;
 use merge_core::merge3::{Inputs, Semantics};
 use merge_core::text::{Encoding, Text};
 use merge_syntax::language::Language;
+use vcs_git::select::Pick;
 
 use crate::invocation::Edit;
-use crate::io::{self, WriteError};
+use crate::io::{self, ModeReader, WriteError};
 use crate::origin::jj_diff_copy;
 use crate::{EncodedOutput, SessionError, align, check_output_dir, read_text};
 
@@ -30,8 +32,9 @@ pub enum Version {
         bytes: u64,
         executable: bool,
     },
-    /// A symbolic link and the path it holds.
-    Link(PathBuf),
+    /// A symbolic link and the path it holds, compared as the text it is: `Path` takes `a` and
+    /// `a/` as equal, and a link to a file resolves only without the slash.
+    Link(OsString),
 }
 
 /// What a file holds.
@@ -46,25 +49,20 @@ pub enum Content {
 
 impl Version {
     /// What is at `path`, `depth` directories below its tree's root, and its text when it has
-    /// one within `limit`. Behind a link in the tree there is nothing: the link is the tree's
-    /// entry.
+    /// one within `limit`, executable or not to `reader`. Behind a link in the tree there is
+    /// nothing: the link is the tree's entry.
     fn read(
         path: &Path,
         depth: usize,
+        reader: ModeReader,
         limit: ByteLimit,
     ) -> Result<(Self, Option<Text>), SessionError> {
         let fail = |source| SessionError::Read { path: path.to_owned(), source };
-        if io::link_above(path, depth).map_err(fail)?.is_some() {
-            return Ok((Self::Absent, None));
-        }
-        let Some(metadata) = io::metadata_of(path).map_err(fail)? else {
+        let Some(metadata) = entry_at(path, depth)? else {
             return Ok((Self::Absent, None));
         };
-        if metadata.is_dir() {
-            return Ok((Self::Absent, None));
-        }
         if metadata.is_symlink() {
-            return Ok((Self::Link(std::fs::read_link(path).map_err(fail)?), None));
+            return Ok((Self::Link(std::fs::read_link(path).map_err(fail)?.into()), None));
         }
         let (text, content) = match limit.read_file(path) {
             Ok(bytes) => match Text::decode(bytes) {
@@ -77,15 +75,91 @@ impl Version {
             Err(error) if is_limit(&error) => (None, Content::TooLarge),
             Err(error) => return Err(fail(error)),
         };
-        let version =
-            Self::File { content, bytes: metadata.len(), executable: io::is_executable(&metadata) };
+        let executable = io::is_executable(&metadata, reader);
+        let version = Self::File { content, bytes: metadata.len(), executable };
         Ok((version, text))
+    }
+
+    /// Add the version, which is at `path`, to `hasher`.
+    fn hash(&self, path: &Path, hasher: &mut InputHasher) -> Result<(), SessionError> {
+        const ABSENT: &[u8] = b"absent";
+        const FILE: &[u8] = b"file";
+        const EXECUTABLE: &[u8] = b"executable";
+        const LINK: &[u8] = b"link";
+        match self {
+            Self::Absent => hasher.part(ABSENT),
+            Self::Link(target) => {
+                hasher.part(LINK);
+                hasher.part(target.as_encoded_bytes());
+            }
+            Self::File { bytes, executable, .. } => {
+                hasher.part(if *executable { EXECUTABLE } else { FILE });
+                std::fs::File::open(path)
+                    .and_then(|file| hasher.stream(*bytes, BufReader::new(file)))
+                    .map_err(|source| SessionError::Read { path: path.to_owned(), source })?;
+            }
+        }
+        Ok(())
     }
 
     fn executable(&self) -> Option<bool> {
         match self {
             Self::File { executable, .. } => Some(*executable),
             Self::Absent | Self::Link(_) => None,
+        }
+    }
+}
+
+/// The metadata of the file or link at `path`, `depth` directories below its tree's root; none
+/// for a directory. Behind a link in the tree there is nothing: the link is the tree's entry.
+fn entry_at(path: &Path, depth: usize) -> Result<Option<std::fs::Metadata>, SessionError> {
+    let fail = |source| SessionError::Read { path: path.to_owned(), source };
+    if io::link_above(path, depth).map_err(fail)?.is_some() {
+        return Ok(None);
+    }
+    Ok(io::metadata_of(path).map_err(fail)?.filter(|found| !found.is_dir()))
+}
+
+/// What a path of git's working tree holds, to tell whether another program changed it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum OnDisk {
+    /// Nothing, or a directory.
+    Absent,
+    File {
+        length: u64,
+        executable: bool,
+        hash: InputHashes,
+    },
+    Link(OsString),
+}
+
+impl OnDisk {
+    /// What is at `path`, `depth` directories below its tree's root. None for a file of more
+    /// than `most` bytes and for a named pipe, socket or device, none of which is opened.
+    pub(crate) fn read(path: &Path, depth: usize, most: u64) -> Result<Option<Self>, SessionError> {
+        let fail = |source| SessionError::Read { path: path.to_owned(), source };
+        let Some(metadata) = entry_at(path, depth)? else {
+            return Ok(Some(Self::Absent));
+        };
+        if metadata.is_symlink() {
+            return Ok(Some(Self::Link(std::fs::read_link(path).map_err(fail)?.into())));
+        }
+        let length = metadata.len();
+        if !metadata.is_file() || length > most {
+            return Ok(None);
+        }
+        let mut hasher = InputHasher::default();
+        std::fs::File::open(path)
+            .and_then(|file| hasher.stream(length, BufReader::new(file.take(length))))
+            .map_err(fail)?;
+        let executable = io::is_executable(&metadata, ModeReader::Git);
+        Ok(Some(Self::File { length, executable, hash: hasher.finish() }))
+    }
+
+    fn length(&self) -> u64 {
+        match self {
+            Self::File { length, .. } => *length,
+            Self::Absent | Self::Link(_) => 0,
         }
     }
 }
@@ -100,11 +174,32 @@ fn is_limit(error: &std::io::Error) -> bool {
     error.get_ref().is_some_and(<dyn std::error::Error + Send + Sync>::is::<LimitError>)
 }
 
+/// Where the executable bits of a path's two versions are.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Bits {
+    /// On the files themselves, as this reader takes them.
+    Files(ModeReader),
+    /// Beside them, for copies of what git records: a file on Windows holds no bit.
+    Recorded([bool; 2]),
+}
+
+impl Bits {
+    /// Whose rule a file's bit goes by.
+    fn reader(self) -> ModeReader {
+        match self {
+            Self::Files(reader) => reader,
+            // Only git's versions are recorded.
+            Self::Recorded(_) => ModeReader::Git,
+        }
+    }
+}
+
 /// Where a selection goes: OUTPUT, and the two versions it chooses between.
 #[derive(Debug, Clone)]
 pub struct Target {
     paths: [PathBuf; 2],
     versions: [Version; 2],
+    bits: Bits,
     output: PathBuf,
     /// How many directories OUTPUT is below its tree's root, as far as that is known.
     depth: usize,
@@ -125,14 +220,22 @@ pub(crate) type Lines = Option<(Text, Text)>;
 
 impl Target {
     /// Read `edit`'s two versions, whose paths are `depth` directories below their trees'
-    /// roots, the text of each within `limit`.
+    /// roots, the text of each within `limit` and its executable bit from `bits`.
     pub(crate) fn read(
         edit: &Edit,
         depth: usize,
+        bits: Bits,
         limit: ByteLimit,
     ) -> Result<(Self, Lines), SessionError> {
-        let (left, before) = Version::read(&edit.left, depth, limit)?;
-        let (right, after) = Version::read(&edit.right, depth, limit)?;
+        let (mut left, before) = Version::read(&edit.left, depth, bits.reader(), limit)?;
+        let (mut right, after) = Version::read(&edit.right, depth, bits.reader(), limit)?;
+        if let Bits::Recorded(recorded) = bits {
+            for (version, bit) in [&mut left, &mut right].into_iter().zip(recorded) {
+                if let Version::File { executable, .. } = version {
+                    *executable = bit;
+                }
+            }
+        }
         let lines = match (before, after) {
             (Some(l), Some(r)) if l.content() != r.content() || left == right => Some((l, r)),
             (None, Some(r)) if left == Version::Absent && !r.content().is_empty() => {
@@ -152,6 +255,7 @@ impl Target {
         let target = Self {
             paths: [edit.left.clone(), edit.right.clone()],
             versions: [left, right],
+            bits,
             output: edit.output.clone(),
             depth,
             change,
@@ -165,38 +269,70 @@ impl Target {
         if left != right {
             return Ok(true);
         }
-        let Version::File { executable, .. } = right else {
+        if !matches!(right, Version::File { .. }) {
             return Ok(false);
-        };
+        }
         let [before, after] = &self.paths;
         let same = std::fs::File::open(before)
-            .and_then(|mut before| io::file_holds(after, &mut before, *executable))
+            .and_then(|mut before| io::same_bytes(after, &mut before))
             .map_err(|source| SessionError::Read { path: after.clone(), source })?;
         Ok(!same)
     }
 
     /// Add both versions to `hasher`: what each is, its bytes, its executable bit.
     pub(crate) fn hash(&self, hasher: &mut InputHasher) -> Result<(), SessionError> {
-        const ABSENT: &[u8] = b"absent";
-        const FILE: &[u8] = b"file";
-        const EXECUTABLE: &[u8] = b"executable";
-        const LINK: &[u8] = b"link";
-        for (version, path) in self.versions.iter().zip(&self.paths) {
-            match version {
-                Version::Absent => hasher.part(ABSENT),
-                Version::Link(target) => {
-                    hasher.part(LINK);
-                    hasher.part(target.as_os_str().as_encoded_bytes());
-                }
-                Version::File { bytes, executable, .. } => {
-                    hasher.part(if *executable { EXECUTABLE } else { FILE });
-                    std::fs::File::open(path)
-                        .and_then(|file| hasher.stream(*bytes, BufReader::new(file)))
-                        .map_err(|source| SessionError::Read { path: path.clone(), source })?;
-                }
+        self.versions
+            .iter()
+            .zip(&self.paths)
+            .try_for_each(|(version, path)| version.hash(path, hasher))
+    }
+
+    /// The version after the change, as [`OnDisk::read`] finds it.
+    pub(crate) fn after(&self, limit: ByteLimit) -> Result<Option<OnDisk>, SessionError> {
+        let [_, path] = &self.paths;
+        OnDisk::read(path, self.depth, limit.bytes())
+    }
+
+    /// Whether OUTPUT is still as `known`. A longer file is not, and is not opened.
+    pub(crate) fn output_is(&self, known: &OnDisk) -> Result<bool, SessionError> {
+        let now = OnDisk::read(&self.output, self.depth, known.length())?;
+        Ok(now.as_ref() == Some(known))
+    }
+
+    /// What OUTPUT holds after a save of `chosen`, which can be longer than `limit`: a
+    /// selection can keep the lines of both versions.
+    pub(crate) fn saved(
+        &self,
+        chosen: &Chosen,
+        limit: ByteLimit,
+    ) -> Result<Option<OnDisk>, SessionError> {
+        let written = match chosen {
+            Chosen::Side(_) => 0,
+            Chosen::Edited(encoded) => encoded.bytes.len() as u64,
+        };
+        OnDisk::read(&self.output, self.depth, limit.bytes().max(written))
+    }
+
+    /// What `chosen` puts at the path of an index.
+    pub(crate) fn pick(&self, chosen: &Chosen) -> Result<Pick, SessionError> {
+        let side = match chosen {
+            Chosen::Side(side) => *side,
+            Chosen::Edited(encoded) if self.whole() => encoded.file,
+            Chosen::Edited(encoded) if self.emptied(encoded) => return Ok(Pick::Absent),
+            Chosen::Edited(encoded) => {
+                return Ok(Pick::File { bytes: encoded.bytes.clone(), side: encoded.file });
             }
-        }
-        Ok(())
+        };
+        let path = &self.paths[side];
+        Ok(match &self.versions[side] {
+            Version::Absent => Pick::Absent,
+            Version::Link(target) => Pick::Link(target.into()),
+            Version::File { .. } => Pick::File {
+                bytes: std::fs::read(path)
+                    .map_err(|source| SessionError::Read { path: path.clone(), source })?,
+                side,
+            },
+        })
     }
 
     /// Whether a save of `chosen` leaves a file or link at OUTPUT.
@@ -215,12 +351,23 @@ impl Target {
         encoded.empty && self.versions.contains(&Version::Absent)
     }
 
+    /// Remove the empty directories at OUTPUT, for a file or link to take their place. Behind a
+    /// link they are none of the tree's.
+    pub(crate) fn make_room(&self) -> Result<(), WriteError> {
+        self.check_links()?;
+        io::remove_empty_dir(&self.output)
+    }
+
     /// Make OUTPUT what `chosen` holds.
     pub(crate) fn write_chosen(&self, chosen: &Chosen) -> Result<(), WriteError> {
         match chosen {
             Chosen::Side(side) => self.write_whole(*side),
             Chosen::Edited(encoded) => self.write(encoded),
         }
+    }
+
+    pub(crate) fn bits(&self) -> Bits {
+        self.bits
     }
 
     #[must_use]
@@ -247,8 +394,18 @@ impl Target {
         open: impl FnOnce() -> std::io::Result<R>,
     ) -> Result<bool, WriteError> {
         open()
-            .and_then(|mut bytes| io::file_holds(&self.output, &mut bytes, executable))
+            .and_then(|mut bytes| {
+                io::file_holds(&self.output, &mut bytes, executable, self.bits.reader())
+            })
             .map_err(|source| WriteError { path: self.output.clone(), source })
+    }
+
+    /// Whether OUTPUT is already a link to `target`.
+    fn links_to(&self, target: &OsStr) -> Result<bool, WriteError> {
+        let fail = |source| WriteError { path: self.output.clone(), source };
+        let is_link =
+            io::metadata_of(&self.output).map_err(fail)?.is_some_and(|found| found.is_symlink());
+        Ok(is_link && std::fs::read_link(&self.output).map_err(fail)?.as_os_str() == target)
     }
 
     /// Make OUTPUT the path's version on `side`, 0 before the change and 1 after it.
@@ -271,7 +428,8 @@ impl Target {
             Version::File { executable, .. } => {
                 io::copy_file(&self.paths[side], &self.output, *executable)
             }
-            Version::Link(target) => io::write_link(target, &self.output),
+            Version::Link(target) if self.links_to(target)? => Ok(()),
+            Version::Link(target) => io::write_link(Path::new(target), &self.output),
         }
     }
 
@@ -352,7 +510,7 @@ pub fn load(
     let depth = jj_diff_copy(&edit.output, cwd)
         .and_then(|path| path.parent().map(|dir| dir.components().count()))
         .unwrap_or_default();
-    let (target, lines) = Target::read(edit, depth, limit)?;
+    let (target, lines) = Target::read(edit, depth, Bits::Files(ModeReader::Jj), limit)?;
     match &target.versions {
         [Version::Absent, Version::Absent] => {
             if jj_diff_copy(&edit.output, cwd).is_some() {
@@ -364,15 +522,16 @@ pub fn load(
         [_, Version::Absent] => {}
         _ => check_output_dir(&edit.output)?,
     }
-    let document = document(edit, &target, lines, limit)?;
+    let document = document(edit, &target, lines, Labels::none(), limit)?;
     Ok(Some((document, target)))
 }
 
-/// The document that chooses among `lines`, with every change kept.
+/// The document that chooses among `lines`, its sides named by `labels`, with every change kept.
 pub(crate) fn document(
     edit: &Edit,
     target: &Target,
     lines: Lines,
+    labels: Labels,
     limit: ByteLimit,
 ) -> Result<MergeDocument, SessionError> {
     let (before, after) = lines.unwrap_or_else(|| (empty(), empty()));
@@ -380,7 +539,7 @@ pub(crate) fn document(
         Language::of_run([&*edit.left, &*edit.right], Some(&edit.output), edit.title.as_deref());
     // A text's clone shares its content.
     let inputs = Inputs::three_way(before.clone(), before, after);
-    Ok(align(inputs, options(target.change), Labels::none(), language, limit)?)
+    Ok(align(inputs, options(target.change), labels, language, limit)?)
 }
 
 /// Whether either version of a selection's text holds a conflict's first marker. jj reads the
