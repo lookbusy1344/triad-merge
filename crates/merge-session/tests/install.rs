@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use merge_session::env::Env;
-use merge_session::install::{self, InstallError, Installed};
+use merge_session::install::{self, DiffEditor, InstallError, Installed};
 
 const PROGRAM: &str = "/opt/triad/triad-merge";
 
@@ -61,7 +61,10 @@ mod git {
     fn an_absent_config_is_created_with_its_directory() {
         let dir = dir();
         let path = dir.path().join("git/config");
-        assert_eq!(install(&path), Installed { path: path.clone(), changed: true });
+        assert_eq!(
+            install(&path),
+            Installed { path: path.clone(), changed: true, offers_diff_editor: false }
+        );
         assert_entries(&path);
     }
 
@@ -200,7 +203,7 @@ mod jj {
     }
 
     fn install(path: &Path, program: &str) -> Installed {
-        install::jj(path, Path::new(program)).expect("the install succeeds")
+        install::jj(path, Path::new(program), DiffEditor::Unchanged).expect("the install succeeds")
     }
 
     /// The entries of spec §7.1, for `program`.
@@ -234,13 +237,51 @@ mod jj {
         assert_eq!(tool["diff-args"], strings(&["diff", "$left", "$right"]));
         assert_eq!(tool["diff-invocation-mode"].as_str(), Some("dir"));
         assert_eq!(tool["diff-do-chdir"].as_bool(), Some(false));
+        assert_eq!(tool["edit-args"], strings(&["edit", "$left", "$right", "$output"]));
+        assert_eq!(tool["edit-invocation-mode"].as_str(), Some("file-by-file"));
+    }
+
+    #[test]
+    fn jj_keeps_its_own_diff_editor_unless_asked() {
+        let dir = dir();
+        let path = dir.path().join("config.toml");
+        install(&path, PROGRAM);
+        assert_eq!(table(&path)["ui"].get("diff-editor"), None);
+
+        let chosen = "[ui]\ndiff-editor = \":builtin\"\ndiff-instructions = false\n";
+        std::fs::write(&path, chosen).expect("the config is written");
+        assert!(install(&path, PROGRAM).offers_diff_editor, "another editor is set");
+        assert_eq!(table(&path)["ui"]["diff-editor"].as_str(), Some(":builtin"));
+        assert_eq!(table(&path)["ui"]["diff-instructions"].as_bool(), Some(false));
+    }
+
+    #[test]
+    fn asked_triad_becomes_the_diff_editor_and_a_plain_install_leaves_it() {
+        let dir = dir();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[ui]\ndiff-editor = \":builtin\"\ndiff-instructions = false\n")
+            .expect("the config is written");
+        let ask = || install::jj(&path, Path::new(PROGRAM), DiffEditor::Triad).expect("installs");
+        assert!(ask().changed);
+        assert_entries(&path, PROGRAM);
+        let ui = &table(&path)["ui"];
+        assert_eq!(ui["diff-editor"].as_str(), Some("triad"));
+        assert_eq!(ui["diff-instructions"].as_bool(), Some(false));
+
+        let first = std::fs::read(&path).expect("the config reads");
+        assert!(!ask().changed);
+        assert!(!install(&path, PROGRAM).changed);
+        assert_eq!(std::fs::read(&path).expect("the config reads"), first);
     }
 
     #[test]
     fn an_absent_config_is_created_with_its_directory() {
         let dir = dir();
         let path = dir.path().join("jj/config.toml");
-        assert_eq!(install(&path, PROGRAM), Installed { path: path.clone(), changed: true });
+        assert_eq!(
+            install(&path, PROGRAM),
+            Installed { path: path.clone(), changed: true, offers_diff_editor: true }
+        );
         assert_entries(&path, PROGRAM);
     }
 
@@ -298,7 +339,7 @@ mod jj {
         let path = dir.path().join("config.toml");
         let broken = "[ui\nmerge-editor = \"meld\"\n";
         std::fs::write(&path, broken).expect("the config is written");
-        match install::jj(&path, Path::new(PROGRAM)) {
+        match install::jj(&path, Path::new(PROGRAM), DiffEditor::Unchanged) {
             Err(InstallError::Parse { path: named, .. }) => assert_eq!(named, path),
             other => panic!("expected Parse, got {other:?}"),
         }
@@ -311,7 +352,7 @@ mod jj {
         let path = dir.path().join("config.toml");
         let odd = "merge-tools = \"none\"\n";
         std::fs::write(&path, odd).expect("the config is written");
-        match install::jj(&path, Path::new(PROGRAM)) {
+        match install::jj(&path, Path::new(PROGRAM), DiffEditor::Unchanged) {
             Err(InstallError::Set { path: named, key, .. }) => {
                 assert_eq!(named, path);
                 assert_eq!(key, "merge-tools.triad.program");
@@ -397,7 +438,9 @@ mod failures {
         let dir = dir();
         let config = dir.path().join("config");
         let program = Path::new(OsStr::from_bytes(b"/opt/\xff/triad-merge"));
-        for result in [install::git(&config, program), install::jj(&config, program)] {
+        for result in
+            [install::git(&config, program), install::jj(&config, program, DiffEditor::Unchanged)]
+        {
             assert!(
                 matches!(&result, Err(InstallError::NotUtf8(path)) if path == program),
                 "{result:?}"
@@ -418,8 +461,10 @@ mod failures {
         let wanted = locked.join("new");
         let config = wanted.join("config");
         set_mode(READ_ONLY);
-        let results =
-            [install::git(&config, Path::new(PROGRAM)), install::jj(&config, Path::new(PROGRAM))];
+        let results = [
+            install::git(&config, Path::new(PROGRAM)),
+            install::jj(&config, Path::new(PROGRAM), DiffEditor::Unchanged),
+        ];
         set_mode(WRITABLE);
         for result in results {
             assert!(
@@ -445,12 +490,16 @@ mod dispatch {
             ..Env::default()
         };
         let program = Path::new(PROGRAM);
-        let installed = install::install(RepoKind::Git, None, program, &env).expect("git");
+        let installed = install::install(RepoKind::Git, None, program, DiffEditor::Unchanged, &env)
+            .expect("git");
         assert_eq!(installed.path, git);
-        let installed = install::install(RepoKind::Jj, None, program, &env).expect("jj");
+        let installed =
+            install::install(RepoKind::Jj, None, program, DiffEditor::Triad, &env).expect("jj");
         assert_eq!(installed.path, jj);
         assert!(std::fs::read_to_string(&git).expect("git").contains("[mergetool \"triad\"]"));
-        assert!(std::fs::read_to_string(&jj).expect("jj").contains("[merge-tools.triad]"));
+        let jj = std::fs::read_to_string(&jj).expect("jj");
+        assert!(jj.contains("[merge-tools.triad]"), "{jj}");
+        assert!(jj.contains("diff-editor = \"triad\""), "{jj}");
     }
 
     #[test]
@@ -458,15 +507,27 @@ mod dispatch {
         let dir = dir();
         let given = dir.path().join("given");
         let env = Env { git_config_global: Some(dir.path().join("unused")), ..Env::default() };
-        let installed =
-            install::install(RepoKind::Git, Some(&given), Path::new(PROGRAM), &env).expect("git");
+        let installed = install::install(
+            RepoKind::Git,
+            Some(&given),
+            Path::new(PROGRAM),
+            DiffEditor::Unchanged,
+            &env,
+        )
+        .expect("git");
         assert_eq!(installed.path, given);
         assert!(!dir.path().join("unused").exists());
     }
 
     #[test]
     fn without_a_config_or_a_home_nothing_is_written() {
-        let result = install::install(RepoKind::Jj, None, Path::new(PROGRAM), &Env::default());
+        let result = install::install(
+            RepoKind::Jj,
+            None,
+            Path::new(PROGRAM),
+            DiffEditor::Unchanged,
+            &Env::default(),
+        );
         assert!(matches!(result, Err(InstallError::NoHome)), "{result:?}");
     }
 }

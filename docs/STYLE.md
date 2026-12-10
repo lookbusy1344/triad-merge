@@ -101,6 +101,7 @@ A window opens at the size its content needs, where the system draws the frame:
 | Directory, history, evolog | 520 × 560 |
 | Stack | 420 × 560 |
 | Absorb | 900 × 600 |
+| Whole-file choice of `edit` | 520 × 136: the header, two rows and an error of two lines |
 
 Where triad draws the frame, gpui-component's frame (a 20 px shadow and a 1 px border on each side) and a plain window's title bar come on top, so the content keeps its size (`decorations::Fit`). The window grows or shrinks again when the frame changes hands; a size the user picks stays.
 
@@ -140,7 +141,7 @@ One look marks a moved block wherever triad shows one (spec §4.3, §4.6, §5). 
 | Gutter mark | `M` in the move tone | The diff window only. The merge window's top-pane gutters hold pick targets, and the result's gutter names each line's input | `merge_view::diff::MOVE_MARK` |
 | Duplicate on the ruler | The copy's tone inside a 2 px outline in the conflict tone; the conflict tone alone on a mark too short for both | The merge window's ruler, over each copy the result holds | `DUPLICATE_OUTLINE` in `ruler.rs` |
 
-A top-pane line number in a region that differs is a toggle that picks its line (spec §4.4). It keeps the line-number column's width and muted colour; a picked line's number is bold in its pane's mark tone. No box or background: the bands already tint the row, and the pick targets keep the region's state.
+A top-pane line number in a region that differs is a toggle that picks its line (spec §4.4). It keeps the line-number column's width and muted colour; a picked line's number is bold in its pane's mark tone. No box or background: the bands already tint the row, and the pick targets keep the region's state. A selection's change kept in part shows `◐` in both panes, in the text colour; the conflict tone stays for an unresolved conflict.
 
 - A pill's press and Go to Other End of Move (⇧⌘M) go to the other end with a jump's blink. An end named by a base line shows the base pane first.
 - Initials: `L` left, `R` right, `B` base, as the result gutter's marks.

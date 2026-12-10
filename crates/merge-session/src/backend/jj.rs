@@ -9,7 +9,7 @@ use vcs_jj::JjRepository;
 
 use super::{Backend, DiffToolSides, MergeToolFile};
 use crate::env::Env;
-use crate::install::{self, InstallError, Installed};
+use crate::install::{self, DiffEditor, InstallError, Installed};
 use crate::repository::Discovery;
 
 /// jj's data directory at a workspace root.
@@ -78,8 +78,13 @@ impl Backend for Jj {
         install::jj_config_path(env)
     }
 
-    fn install(&self, config: &Path, program: &Path) -> Result<Installed, InstallError> {
-        install::jj(config, program)
+    fn install(
+        &self,
+        config: &Path,
+        program: &Path,
+        diff_editor: DiffEditor,
+    ) -> Result<Installed, InstallError> {
+        install::jj(config, program, diff_editor)
     }
 
     /// `jj diff --tool` checks out both sides to a temporary directory.

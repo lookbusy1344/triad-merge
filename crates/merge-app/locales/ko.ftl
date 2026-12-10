@@ -64,6 +64,7 @@ count-commits = 커밋 { $count }개
 count-files = 파일 { $count }개
 count-versions = 버전 { $count }개
 count-hunks = 헝크 { $count }개
+changes-kept = 변경 { $count }개 중 { $kept }개 유지
 count-differences = 차이 { $count }개
 count-conflicts = 충돌 { $count }개
 count-unchanged-lines = 변경되지 않은 줄 { $count }개
@@ -195,6 +196,7 @@ menu-take-left-all-unresolved = 해결되지 않은 모든 곳에 왼쪽 채택
 menu-take-right-all-unresolved = 해결되지 않은 모든 곳에 오른쪽 채택
 menu-take-whole-left = 왼쪽 파일 전체 채택
 menu-take-whole-right = 오른쪽 파일 전체 채택
+menu-executable = 실행 비트 변경 유지
 menu-carry-moved-edit = 편집을 이동된 블록으로 옮기기
 menu-drop-duplicate = 중복 제거
 menu-next-difference = 다음 차이
@@ -241,10 +243,12 @@ tool-go-to-line = 결과의 줄로 이동
 tool-syntax = 구문 색상 켜기 또는 끄기
 tool-soft-wrap = 자동 줄 바꿈 켜기 또는 끄기
 tool-whitespace = 공백 표시 또는 숨기기
+tool-executable = 실행 비트 변경을 유지하거나 버리기
 
 ## Conflict badge and pick targets
 
 pick-label = { $title }, 영역 { $region }/{ $regions }
+pick-label-part = { $title }, 영역 { $region }/{ $regions }, 일부
 pick-label-unresolved = { $title }, 영역 { $region }/{ $regions }, 해결되지 않음
 pick-label-inherited = { $title }, 영역 { $region }/{ $regions }, 해결되지 않음, 상속됨
 inherited-pill = 상속됨
@@ -264,6 +268,22 @@ role-base = 기준
 role-side = 쪽 { $number }
 role-base-of = 기준 { $number }
 role-result = 결과
+role-parent = 부모
+role-change = 변경
+role-selected = 선택 결과
+selection-markers = 이 파일에는 충돌 표식이 있습니다. jj가 다시 읽으므로 각 충돌을 통째로 유지하거나 버리세요.
+executable = 실행 가능
+not-executable = 실행 불가
+whole-absent = 파일 없음
+whole-text = 텍스트, { $encoding }
+whole-empty = 빈 파일
+whole-binary = 바이너리 파일
+whole-large = 크기 제한을 넘는 파일
+whole-link = { $target } 링크
+whole-bytes =
+    { $count ->
+       *[other] { $count }바이트
+    }
 cell-line = { $title }, { $line }번째 줄: { $text }
 cell-no-line = { $title }, 줄 없음
 cell-no-line-deleted = { $title }, 줄 없음: { $deleted }
@@ -336,6 +356,8 @@ copy-saved =
         [0] 사본 저장됨, 해결됨
        *[other] 사본 저장됨, 충돌 { $count }개
     }
+saved-selection = 저장됨
+copy-saved-selection = 사본 저장됨
 saved =
     { $count ->
         [0] 저장됨, 해결됨

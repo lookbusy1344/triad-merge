@@ -95,7 +95,7 @@ The engine. It turns decoded texts into aligned regions, holds each region's res
 - each region's byte length and line count in Fenwick trees (`lengths`, `region_lines`), so offset↔region lookups cost O(log n);
 - undo and redo stacks of steps.
 
-`MergeDocument::apply(Command) -> Result<Applied, CommandError>` is the one way to change it. `Command` is `Toggle`, `ToggleLines`, `Clear`, `Pick`, `PickAll`, `Edit(EditBatch)`, `Undo` or `Redo`. `Applied` carries the `TextPatch`es that turn the old result into the new one, sorted and disjoint, and whether regions merged or split. A pick returns the patch the editor must apply; a typed edit, which the editor has already made, returns only the line-ending corrections. `output()` gives `Output::Resolved(text)` or `Output::Conflicted(text with markers)`; `markers` writes and reads git's and jj's marker styles.
+`MergeDocument::apply(Command) -> Result<Applied, CommandError>` is the one way to change it. `Command` is `Toggle`, `ToggleLines`, `SetLines`, `Clear`, `Pick`, `PickAll`, `PickFile`, `Edit(EditBatch)`, `Undo` or `Redo`. `Applied` carries the `TextPatch`es that turn the old result into the new one, sorted and disjoint, and whether regions merged or split. A pick returns the patch the editor must apply; a typed edit, which the editor has already made, returns only the line-ending corrections. `output()` gives `Output::Resolved(text)` or `Output::Conflicted(text with markers)`; `markers` writes and reads git's and jj's marker styles.
 
 Typed edits that cross region boundaries merge regions; `Edited` marks text that lives only in the result. `suggest` offers resolutions the user may take from a region's menu; the core never applies them itself.
 
@@ -266,13 +266,15 @@ The layer under both front ends. It owns everything a merge does outside the eng
 
 ### 8.1 Forms and the repository
 
-`invocation::Window` lists the forms that open a window: `OpenDialog`, `Merge`, `Diff`, `DiffDirs`, `DiffChanges`, `DiffNative`, `Resolve`, `Stack`, `History`, `Absorb`. `merge-cli` fills them; `merge-app` matches on them. `WindowForm` bundles one with its settings, settings errors, working directory and repository.
+`invocation::Window` lists the forms that open a window: `OpenDialog`, `Merge`, `Diff`, `DiffDirs`, `DiffChanges`, `DiffNative`, `Edit`, `Resolve`, `Stack`, `History`, `Absorb`. `merge-cli` fills them; `merge-app` matches on them. `WindowForm` bundles one with its settings, settings errors, working directory and repository.
 
 `repository::RunRepository` is the one repository of a run. It holds the directories the repository may lie in, in order, and opens the first match on first use; semantics, marker style, `resolve`, origins and saves all read the same open repository. `native::nearest_repo` finds the nearest directory that a backend takes as a repository root, in the order of `backend::BACKENDS`: jj's `.jj` directory before git's `.git` entry. A `.git` git cannot open is `NotARepository`, never a climb to an outer repository. A `Handoff` carries the repository to a second window, such as from the stack window to a merge window. `repository::Discovery` is how a run finds its repositories: a front end builds it once from the run's `Env` (`Discovery::from_env`), and every repository of the run, the windows' later ones included, comes from its constructors, so jj's snapshots, writes and revsets read the user's jj config. `RunRepository::discovery` hands it to the next window.
 
 `backend` is the registry of backends. `Backend` is what the session asks of a VCS before and around an open repository: whether a directory is a repository root, whether finding one opens it to confirm it, how to open it, the name of its data directory, which the directory diff skips, whether a merge there takes jj's semantics only, whether a save snapshots the working copy, the marker length the VCS reads markers back at, and the tool protocols line origins follow: where a merge tool call names the file (`MergeToolFile`) and how a diff tool's sides find their commits (`DiffToolSides`); and where the VCS's user config file lies and how to write triad's tool entries to it. `Git` and `Jj` implement it, each in its own module; `backend::of(RepoKind)` is the one match on `RepoKind` that picks behaviour.
 
 `diff_tool` holds the two-way diff's file rules: `read_pair` reads the sides of `diff LEFT RIGHT` and opens the working-copy file for jj's right-side copy (spec §7.1); `save` writes a diff window's sides and snapshots the jj working copy. `diff_session::DiffSession` is one open two-way diff: the `DiffDocument`, each side's file and encoding, its unsaved edits and its own writes (`own_writes`), and the saves that write it. The diff window drives it.
+
+`edit` holds the rules of `edit LEFT RIGHT OUTPUT`, jj's diff editor (`DESIGN.md` §H3): `load` builds the `MergeDocument` whose base and left are LEFT, with `Purpose::Selection`, and the `Target`: both `Version`s of the path and OUTPUT, which `Destination::Selection` writes as a file, a link or nothing; `title` and `journal_name` take the file's path from jj's temporary directory. Both front ends then drive it as a merge.
 
 ### 8.2 Choosing how to merge
 
@@ -308,7 +310,7 @@ The command line and every form that runs without a window. A library with no GU
 
 - **`args`** parses spec §6.1's command line with clap's derive API into an `Invocation`:
   - `Window(merge_session::invocation::Window)`;
-  - `Batch`: `Headless`, `Resolve` (headless), `Inspect`, `DiffInspect`, `ChangesInspect`, `Install`, or `Jj(JjBatch)` with `Stack`, `History`, `Evolog`, `Interdiff` and `Absorb`;
+  - `Batch`: `Headless`, `Edit` (headless), `Resolve` (headless), `Inspect`, `DiffInspect`, `ChangesInspect`, `Install`, or `Jj(JjBatch)` with `Stack`, `History`, `Evolog`, `Interdiff` and `Absorb`;
   - `ShowConfig`.
 
   `parse_with` takes the loaded `Settings`, so a flag's default is the config file's value. Flag names and values come from `merge-config::named`.
@@ -345,7 +347,7 @@ The top panes are rows, not editors: `pane_scroll`, `row_wrap` and `sideways` sc
 ### 10.3 Other windows
 
 - `diff_window`: the two-way diff, two editable panes over a `DiffDocument`, with region recomputation debounced off the UI thread; `unified_pane` for the unified layout.
-- `dir_window`, `stack_window`, `history_window`, `absorb_window`: tool windows. The directory window lists two directories, the working copy's changes, or a jj change's edits since an earlier version (`diff --since`).
+- `dir_window`, `stack_window`, `history_window`, `absorb_window`, `whole_window`: tool windows. `whole_window` keeps or drops a path `edit` offers whole. The directory window lists two directories, the working copy's changes, or a jj change's edits since an earlier version (`diff --since`).
 - `evolog_window`: a jj change's versions; each opens `dir_window` on the change's edits since that version.
 - `tool_window` opens and frames all five tools, delivers job and child-window task results to the tool, and defers a close until they settle. `pick_list` draws the lists and handles selection, keyboard navigation and scrolling for the single-list tools.
 - `open_dialog`, `about`, `prompt_view` (Linux alerts), `menu_bar` (Linux and Windows in-window menus).

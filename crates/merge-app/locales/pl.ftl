@@ -99,6 +99,7 @@ count-hunks =
         [few] { $count } fragmenty
        *[many] { $count } fragmentów
     }
+changes-kept = Zachowane zmiany: { $kept } z { $count }
 count-differences =
     { $count ->
         [one] { $count } różnica
@@ -250,6 +251,7 @@ menu-take-left-all-unresolved = Weź lewą we wszystkich nierozwiązanych
 menu-take-right-all-unresolved = Weź prawą we wszystkich nierozwiązanych
 menu-take-whole-left = Weź cały lewy plik
 menu-take-whole-right = Weź cały prawy plik
+menu-executable = Zachowaj zmianę bitu wykonywalności
 menu-carry-moved-edit = Przenieś edycję do przeniesionego bloku
 menu-drop-duplicate = Usuń duplikat
 menu-next-difference = Następna różnica
@@ -296,10 +298,12 @@ tool-go-to-line = Przejdź do wiersza wyniku
 tool-syntax = Włącz lub wyłącz kolory składni
 tool-soft-wrap = Włącz lub wyłącz zawijanie wierszy
 tool-whitespace = Pokaż lub ukryj białe znaki
+tool-executable = Zachowaj lub odrzuć zmianę bitu wykonywalności
 
 ## Conflict badge and pick targets
 
 pick-label = { $title } w obszarze { $region } z { $regions }
+pick-label-part = { $title } w obszarze { $region } z { $regions }, częściowo
 pick-label-unresolved = { $title } w obszarze { $region } z { $regions }, nierozwiązany
 pick-label-inherited = { $title } w obszarze { $region } z { $regions }, nierozwiązany, odziedziczony
 inherited-pill = odziedziczony
@@ -319,6 +323,25 @@ role-base = Baza
 role-side = Strona { $number }
 role-base-of = Baza { $number }
 role-result = Wynik
+role-parent = Rodzic
+role-change = Zmiana
+role-selected = Wybór
+selection-markers = Ten plik zawiera znaczniki konfliktu. jj odczyta je ponownie, więc zachowaj lub odrzuć każdy konflikt w całości.
+executable = wykonywalny
+not-executable = niewykonywalny
+whole-absent = Brak pliku
+whole-text = Tekst, { $encoding }
+whole-empty = Pusty plik
+whole-binary = Plik binarny
+whole-large = Plik ponad limit rozmiaru
+whole-link = Dowiązanie do { $target }
+whole-bytes =
+    { $count ->
+        [one] { $count } bajt
+        [few] { $count } bajty
+        [many] { $count } bajtów
+       *[other] { $count } bajta
+    }
 cell-line = { $title }, wiersz { $line }: { $text }
 cell-no-line = { $title }, brak wiersza
 cell-no-line-deleted = { $title }, brak wiersza: { $deleted }
@@ -407,6 +430,8 @@ copy-saved =
         [one] Kopia zapisana z { $count } konfliktem
        *[many] Kopia zapisana z konfliktami: { $count }
     }
+saved-selection = Zapisano
+copy-saved-selection = Zapisano kopię
 saved =
     { $count ->
         [0] Zapisano, rozwiązano

@@ -99,6 +99,7 @@ count-hunks =
         [few] { $count } фрагмента
        *[many] { $count } фрагментов
     }
+changes-kept = Оставлено изменений: { $kept } из { $count }
 count-differences =
     { $count ->
         [one] { $count } различие
@@ -250,6 +251,7 @@ menu-take-left-all-unresolved = Взять левую во всех неразр
 menu-take-right-all-unresolved = Взять правую во всех неразрешённых
 menu-take-whole-left = Взять весь левый файл
 menu-take-whole-right = Взять весь правый файл
+menu-executable = Оставить изменение бита исполнения
 menu-carry-moved-edit = Перенести правку в перемещённый блок
 menu-drop-duplicate = Удалить повтор
 menu-next-difference = Следующее различие
@@ -296,10 +298,12 @@ tool-go-to-line = Перейти к строке результата
 tool-syntax = Включить или выключить цвета синтаксиса
 tool-soft-wrap = Включить или выключить перенос строк
 tool-whitespace = Показать или скрыть пробельные символы
+tool-executable = Оставить или отбросить изменение бита исполнения
 
 ## Conflict badge and pick targets
 
 pick-label = { $title } в области { $region } из { $regions }
+pick-label-part = { $title } в области { $region } из { $regions }, частично
 pick-label-unresolved = { $title } в области { $region } из { $regions }, не разрешено
 pick-label-inherited = { $title } в области { $region } из { $regions }, не разрешено, унаследовано
 inherited-pill = унаследован
@@ -319,6 +323,25 @@ role-base = База
 role-side = Сторона { $number }
 role-base-of = База { $number }
 role-result = Результат
+role-parent = Родитель
+role-change = Изменение
+role-selected = Выбранное
+selection-markers = Этот файл содержит маркеры конфликта. jj прочитает их снова, поэтому оставляйте или отбрасывайте каждый конфликт целиком.
+executable = исполняемый
+not-executable = не исполняемый
+whole-absent = Нет файла
+whole-text = Текст, { $encoding }
+whole-empty = Пустой файл
+whole-binary = Двоичный файл
+whole-large = Файл сверх ограничения размера
+whole-link = Ссылка на { $target }
+whole-bytes =
+    { $count ->
+        [one] { $count } байт
+        [few] { $count } байта
+        [many] { $count } байт
+       *[other] { $count } байта
+    }
 cell-line = { $title }, строка { $line }: { $text }
 cell-no-line = { $title }, нет строки
 cell-no-line-deleted = { $title }, нет строки: { $deleted }
@@ -407,6 +430,8 @@ copy-saved =
         [one] Копия сохранена с { $count } конфликтом
        *[many] Копия сохранена с { $count } конфликтами
     }
+saved-selection = Сохранено
+copy-saved-selection = Копия сохранена
 saved =
     { $count ->
         [0] Сохранено, всё разрешено

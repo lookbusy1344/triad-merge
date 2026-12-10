@@ -170,7 +170,7 @@ With no BOM, UTF-8 and UTF-16 each read with or without one. After a BOM, text t
 
 All inputs are decoded to Rust strings before diffing.
 
-- The output uses base's encoding and BOM. If base is empty, it uses left's.
+- The output uses base's encoding and BOM. If base is empty, it uses left's. In `edit` (§6.1) it uses right's, or left's when the result is left's text and not right's, or right is empty, so keeping every change gives RIGHT's bytes and dropping every change gives LEFT's. A change of encoding or BOM alone is no region: `edit` keeps or drops it whole.
 - If the inputs use different encodings, a warning shows in the status bar and in the `inspect` output.
 - The output encoding must hold every character the result holds. Windows-1252 holds 256 characters; a character typed or pasted outside them, such as `ł` or an emoji, makes a save refuse, naming the character and its line (§6.2). A conflict marker's label the output encoding cannot hold is left out, as an empty label is (§4.4); the pane titles keep it.
 - Lines end at `\n`, as in git `merge-file` and the result editor. A line includes its terminator: `\n`, or `\r\n` when a `\r` comes before it. A lone `\r` is an ordinary character inside a line. A missing newline at end of file is part of the last line.
@@ -248,7 +248,7 @@ Rules:
 - An `Auto` region whose text is one side's counts as picking that side: `LeftOnly` and `BothSame` pick left, `RightOnly` picks right. Its pick target shows filled, and toggling starts from that pick, so toggling left on a `LeftOnly` region removes its text and toggling right gives left then right. An `Unchanged` or `WordMerged` region picks nothing, so its first toggle picks that source alone.
 - A take command sets the pick outright: none, base, left, right, left then right, or right then left. None drops the region's text; base restores base's text. Taking a pick the region already holds changes nothing.
 - A bulk take sets one pick in many regions as one undo step. Take Left for All Unresolved and Take Right for All Unresolved pick that side in every unresolved conflict; picked and edited conflicts stay. Take Whole Left File and Take Whole Right File pick that side in every region, so the result is that input's text byte for byte, as git's `checkout --ours` and `--theirs`. Regions that already hold the pick stay as they are; a bulk take that changes no region adds no undo step.
-- A line pick toggles a run of one source's lines: it turns them off where they stand when every one is picked; otherwise it turns off any that are picked and adds the whole run last. A line pick on a region that takes whole sources, picked or automatic, starts from every line of those sources in the pick's order, so a pick of right then a left line gives right, then the left line. A region's lines never take every source they name whole: that is a `Pick` of those sources, in their order. A press on a region's pick target replaces its lines with that whole source, as for any region without a whole-source pick. Turning off a conflict's last line leaves it unresolved, as with sources; other regions go down to an empty pick. Undo reverts a line pick as one step.
+- A line pick toggles a run of one source's lines (choosing changes orders them by line: §6.1): it turns them off where they stand when every one is picked; otherwise it turns off any that are picked and adds the whole run last. A line pick on a region that takes whole sources, picked or automatic, starts from every line of those sources in the pick's order, so a pick of right then a left line gives right, then the left line. A region's lines never take every source they name whole: that is a `Pick` of those sources, in their order. A press on a region's pick target replaces its lines with that whole source, as for any region without a whole-source pick. Turning off a conflict's last line leaves it unresolved, as with sources; other regions go down to an empty pick. Undo reverts a line pick as one step.
 - Picking a source or a line for an `Edited` region replaces the edit. Undo restores it.
 - The result pane's text is the concatenation of every region's text. An unresolved region shows every side in order, left then right, joined as in a pick of those sides.
 - The output text is the result pane's text, with conflict markers in place of each unresolved region.
@@ -345,6 +345,8 @@ triad-merge diff [PATH] --since OLD [-r REV] [--inspect [--json]]   # a jj chang
 triad-merge diff --inspect LEFT RIGHT [--diff-algorithm A] [--ignore-whitespace W] [--json]   # print two-way regions; no window
 triad-merge diff --inspect LEFT RIGHT --unified[=N] [--diff-algorithm A] [--ignore-whitespace W]   # print a unified diff; no window
 triad-merge diff --inspect LEFT_DIR RIGHT_DIR [--json]   # print the files that differ between two directories; no window
+triad-merge edit LEFT RIGHT OUTPUT [--title T]           # choose which changes of a file to keep, as jj's diff editor (§7.1)
+triad-merge edit --headless LEFT RIGHT OUTPUT [--commands FILE]   # the same without a window
 triad-merge resolve [PATH] [--headless [--commands FILE]] # resolve in the working copy (§7.4)
 triad-merge resolve PATH -r REV [--headless [--commands FILE] [--dry-run]]   # resolve in a jj commit (§7.5.1)
 triad-merge resolve PATH [-r REV] --reuse --headless [--commands FILE] [--dry-run]   # take earlier resolutions from the jj change's evolog (§7.5.5)
@@ -352,7 +354,7 @@ triad-merge stack [REVSET] [--list | --json]              # jj's conflicted comm
 triad-merge history PATH [--limit N] [--list | --json]   # a file's versions across jj's operation log, in a window or printed (§7.5.2)
 triad-merge absorb [PATH...] [--into REVSET] [--list] [--move N=REV]... [--keep N]... [--apply [--listed-at OP]] [--json]   # the working copy's hunks into the jj commits that wrote their lines, in a window or printed (§7.5.3)
 triad-merge evolog [-r REV] [--limit N] [--list | --json]   # a jj change's versions across its evolog, in a window or printed (§7.5.4)
-triad-merge install --git | --jj [--config FILE]          # register as merge and diff tool (§7.1)
+triad-merge install --git | --jj [--diff-editor] [--config FILE]   # register as merge and diff tool, and as jj's diff editor (§7.1)
 triad-merge show-config [--default] [--docs]            # print the settings in effect (§6.4)
 ```
 
@@ -416,6 +418,34 @@ Native mode (`triad-merge diff PATH`):
 - `--rev` picks another revision, in the VCS's own syntax. For jj it is a revset, evaluated with the user's revset aliases over jj's defaults, as `stack` evaluates its own (§7.5), so `trunk()` works. A revset naming several commits reads from the merge of their trees.
 - jj is read at its head operation, without a snapshot, so `--rev @` shows the working-copy commit as of the last jj command. Opening writes nothing to a jj repository: when concurrent operations have left more than one head operation, it refuses with an error and leaves jj to reconcile them on its next command.
 - Each Save snapshots the working copy, as §6.1's Save says.
+
+Choosing changes (`triad-merge edit LEFT RIGHT OUTPUT`):
+
+- LEFT is the path before the changes, RIGHT the path after them. OUTPUT gets RIGHT without the changes dropped. Each side is a file, a symbolic link, which is never followed, or absent: no path, or a directory. When both are absent `edit` exits with 0 and writes nothing in jj's temporary directory, where a submodule gives such a pair, and exits with 3 elsewhere.
+- What can be chosen depends on the two sides:
+
+| Change | Choice |
+|---|---|
+| Text to other text | Each region |
+| Text file added | Each region, against an empty left. With no text left, OUTPUT is absent |
+| Text file deleted | Each region, against an empty right. With no text left, OUTPUT is absent |
+| Executable bit, beside a change of text | The bit by itself, beside the regions |
+| Executable bit, encoding or BOM alone; empty file added or deleted; binary, undecodable or over `max-file-size-mib` on either side; symbolic link on either side | The whole path |
+
+- OUTPUT is written as the chosen version: its bytes, its executable bit (not on Windows), or a link to the same target. A link at OUTPUT is replaced, never written through. A file that comes back makes its directory. When a directory stands at OUTPUT, or a link in jj's temporary directory stands in place of a directory above it, a file cannot come back there: `edit` exits with 3. A path behind such a link is absent.
+- The regions are those of a merge whose base and left are both LEFT, so every change is right's and is kept until it is dropped (§4.4). It takes jj's semantics and hunk level `line`, and compares every byte: whitespace, line endings, case and blank lines. The comparison settings and `output-line-ending` (§6.4) do not apply: an ignored difference would be kept without being shown.
+- The window is the merge window with the left pane titled Parent, the right one Change, and the result headed by the file's path with the chip `SELECTED`. The path is `--title`, else the path below jj's temporary directory (§7.1), else OUTPUT's file name.
+- A pick of the right pane keeps a change; a pick of the left one drops it. A pick replaces the region's choice, and a second press changes nothing. The right-click menu offers the two. An edit in the result keeps part of a change.
+- A line number in a change picks its line (§4.4): on in the right pane, the added line is kept; on in the left pane, the removed line stays in the file. At first every right line is on and every left line off. The region's text is the left lines that are on, then the right lines that are on, each in their file's order, whatever the order of the presses. Every right line on and no left line on is a pick of the right pane; the reverse is a pick of the left one.
+- A shift-press gives the run from the line pressed last the state that press left it in, so a press and a shift-press drop a run. Pick Selected Lines turns the selected lines off when every one is on, else on. Each press is one undo step.
+- A change whose lines are kept in part shows half-filled pick targets in both panes, off, whose names end ", in part". A press on one takes its pane's whole side.
+- There is no base pane and no conflict. The commands and toolbar buttons for them, for taking both sides and for clearing a region do nothing or are absent.
+- The status bar counts the changes kept, whole or in part: `4 of 9 changes kept`.
+- Save & Exit writes OUTPUT and exits with 0, with no confirmation. Cancel exits with 2 and leaves OUTPUT as it was (§6.2).
+- The window shows no line origins (§7.3): jj's temporary files name no revision.
+- When the executable bit changes beside the text, the toolbar has a toggle for it, pressed while the change is kept, and the Merge menu the item Keep Executable Bit Change (`toggle-executable`). It counts as one change, is undone like a pick, and a pick of a whole side takes the bit too. The status bar says whether the result is executable.
+- A file that holds conflict markers on either side opens under a banner: jj reads the markers back, so an edit to one changes the conflict.
+- A change chosen whole opens a small window headed by the path. It lists Parent and Change with what each is: no file, text and its encoding, an empty file, a binary file, a file past the size limit or a link and its target, with the size in bytes and whether it is executable. Change is selected at first. ↑ ↓ or a click choose; Enter, Save & Exit or its button write the selected version and exit with 0; Escape, Cancel or the close button exit with 2. A failed write shows its error and leaves the window open.
 
 Started with no arguments, the app shows a compact open dialog, headed by the mark beside two tabs: Merge and Diff. A click on the mark opens About triad, as in the merge window (§6.3). The Merge tab has four file slots: base, left, right and output. The Diff tab has two: left and right, the Merge tab's own left and right, so a path typed on one tab shows on the other. Each slot takes a typed path or one chosen with the platform's file picker; the output picker starts in base's directory. On the Merge tab, Merge, or Enter in a slot, opens the merge window and closes the dialog. On the Diff tab, Compare, or Enter in a slot, opens the diff window as `diff LEFT RIGHT` does, with its repository, line origins and file watch, and closes the dialog. The inputs load and merge off the UI thread; while they do, the button shows a spinner and a second Merge, Compare or Enter does nothing. An empty slot, an input that cannot be read or decoded, or an output whose directory does not exist leaves the dialog open, with the slots kept and the reason shown. A switch of tab clears the reason. Nothing is written until Save & Exit.
 
@@ -489,7 +519,7 @@ In the result and the diff panes these keys run the command, not the editor's ow
 `keybind = CHORD=ACTION` binds a chord to a command: `keybind = cmd+j=next-conflict`.
 
 - A chord is modifiers and a key joined by `+`. The modifiers are `ctrl`, `alt` and `shift`, with `cmd` on macOS and `super` on Linux and Windows. The key is one printing character, in lower case, or a GPUI key name: `enter`, `tab`, `space`, `backspace`, `delete`, `insert`, `escape`, `home`, `end`, `pageup`, `pagedown`, `up`, `down`, `left`, `right`, `f1` to `f35`.
-- An action is the kebab-case name of a menu command: `undo`, `redo`, `next-difference`, `previous-difference`, `go-to-move-end`, `next-conflict`, `previous-conflict`, `toggle-left`, `toggle-base`, `toggle-right`, `clear-choice`, `pick-selected-lines`, `take-base`, `take-left`, `take-right`, `take-left-then-right`, `take-right-then-left`, `take-left-all-unresolved`, `take-right-all-unresolved`, `take-whole-left`, `take-whole-right`, `take-sorted-union`, `carry-moved-edit`, `drop-duplicate`, `toggle-base-pane`, `toggle-origin-column`, `toggle-syntax`, `toggle-soft-wrap`, `toggle-whitespace`, `toggle-collapse-unchanged`, `toggle-scroll-sync`, `toggle-unified`, `find`, `go-to-line`, `copy-as-patch`, `copy-difference-as-patch`, `save-and-exit`, `save-copy-as`, `save`, `cancel`, `open-settings`, `about`.
+- An action is the kebab-case name of a menu command: `undo`, `redo`, `next-difference`, `previous-difference`, `go-to-move-end`, `next-conflict`, `previous-conflict`, `toggle-left`, `toggle-base`, `toggle-right`, `clear-choice`, `pick-selected-lines`, `toggle-executable`, `take-base`, `take-left`, `take-right`, `take-left-then-right`, `take-right-then-left`, `take-left-all-unresolved`, `take-right-all-unresolved`, `take-whole-left`, `take-whole-right`, `take-sorted-union`, `carry-moved-edit`, `drop-duplicate`, `toggle-base-pane`, `toggle-origin-column`, `toggle-syntax`, `toggle-soft-wrap`, `toggle-whitespace`, `toggle-collapse-unchanged`, `toggle-scroll-sync`, `toggle-unified`, `find`, `go-to-line`, `copy-as-patch`, `copy-difference-as-patch`, `save-and-exit`, `save-copy-as`, `save`, `cancel`, `open-settings`, `about`.
 - Each line adds a binding. A later line for a chord replaces an earlier one in each window that has both commands, so `cmd+s=take-left` leaves the diff window's `cmd+s=save`, and the defaults `cmd+]=next-difference` then `cmd+]=next-conflict` give ⌘] to conflicts in the merge window and to differences in the diff window. A binding replaced in every window is dropped.
 - `CHORD=unbind` makes the chord do nothing, in every window and in the editors. `clear` does the same for every chord bound so far. An empty value gives the default bindings.
 - The last `=` parts a line, so `cmd+==take-left` binds the `=` key.
@@ -631,7 +661,7 @@ The command line takes five settings: `--merge-semantics`, `--same-change`, `--h
   - toolbar buttons, the copy buttons and the open dialog's buttons are buttons named for their action;
   - the open dialog's Merge and Diff tabs are tabs in a tab list, named for their mode, selected while they show;
   - a line number that picks its line is a toggle button named for the line and its pane's title ("Line 3 of Right"), on while the line is picked;
-  - a pick target is a toggle button named for its pane's title and region ("Left in region 2 of 3"), on while its source is in the pick and off otherwise; in an unresolved conflict the name ends ", unresolved" ("Left in region 2 of 3, unresolved"), since macOS reads a mixed toggle as on;
+  - a pick target is a toggle button named for its pane's title and region ("Left in region 2 of 3"), on while its source is in the pick and off otherwise; in an unresolved conflict the name ends ", unresolved" ("Left in region 2 of 3, unresolved"), since macOS reads a mixed toggle as on; on a change kept in part it ends ", in part" (§6.1);
   - the merge window's input lines are a table of rows and cells, each cell named for its pane, line number and text, or "no line";
   - the result and the diff panes are multi-line text fields named "Result", "Left: PATH" and "Right: PATH";
   - the status bars and the conflict badge have the status role and their text as label;
@@ -706,7 +736,20 @@ Where edits land:
 - `git difftool -d` links a right-side file that holds the working tree's bytes to the working-tree file, or with `--no-symlinks`, the default where `core.symlinks` is false, copies it and copies it back after the run. Either way saved edits persist. Any other file below `git-difftool.<random>/left` or `right` is a copy git deletes. triad reads the bytes: a right-side file below `right` that matches the working-tree file at its path, in the repository of the run, keeps its edits.
 - Every other side that lies in jj's or git's temporary directory, and that the command line left editable, opens read-only, since the tool deletes it with every edit. A banner names the tool, says the copies are read-only and points to native mode, `triad-merge diff PATH`, which edits the working-copy file. The read-only left of an ordinary `git difftool` or `jj diff --tool` shows no banner. Outside a repository, a right-side file below `git-difftool.<random>/right` opens read-only, since nothing shows that git keeps it.
 
-`triad-merge install --jj | --git` writes these entries through jj-lib's config API and gix's config API. The `install` command writes the binary's absolute path, quoted for the platform. On Windows that means backslash paths, a space-safe quoted `cmd` string for git, and `triad-merge.exe` (§6.1).
+Diff editor configuration, for `jj split`, `jj squash -i`, `jj commit -i`, `jj restore -i` and `jj diffedit`:
+
+```toml
+[ui]
+diff-editor = "triad"
+
+[merge-tools.triad]
+edit-args = ["edit", "$left", "$right", "$output"]
+edit-invocation-mode = "file-by-file"
+```
+
+`file-by-file` makes jj run the tool once for each changed path. With `$output` in `edit-args` jj passes a copy of the right side to write, and reads the selection back from it. A non-zero exit stops jj, which then changes nothing: so does Cancel. jj passes a file replaced by a directory as a deleted file, then the directory's files: the file cannot come back while they are there (§6.1). `install --jj` writes the two `edit-` entries, so `--tool triad` works on these commands, and sets `ui.diff-editor` only with `--diff-editor`.
+
+`triad-merge install --jj | --git` writes the merge and diff tool entries through jj-lib's config API and gix's config API. The `install` command writes the binary's absolute path, quoted for the platform. On Windows that means backslash paths, a space-safe quoted `cmd` string for git, and `triad-merge.exe` (§6.1).
 
 - The path is the running binary's canonical path. Run from `triad-merge-gui.exe`, it names `triad-merge.exe` beside it. Run from an AppImage, it names the AppImage, whose runtime sets `APPIMAGE`: the binary inside lies in a mount that ends with the run.
 - git runs `cmd` through `sh` on every platform, Git for Windows included, so the path is single-quoted, with `'` written as `'\''`. Backslashes and spaces need nothing more inside single quotes.
@@ -714,7 +757,7 @@ Where edits land:
 - `--jj` writes to the user config file `jj config set --user` uses: the first path in `JJ_CONFIG`; else `~/.jjconfig.toml` when it exists; else `jj/config.toml` in the user config directory (`$XDG_CONFIG_HOME`, absolute, or `~/.config` on Unix and macOS; `%APPDATA%` on Windows). A `JJ_CONFIG` that names a directory is refused.
 - jj runs `program` directly, without a shell, so the path needs only TOML string quoting.
 - `install` is the only command that writes git's or jj's config, and only to the one file named above. Merging and diffing read config and never write it.
-- `merge.tool` and `diff.tool` (git) and `ui.merge-editor` (jj) become `triad`; jj has no default diff tool to set, so `jj diff --tool triad` names it. Other tools' sections, other settings and comments stay. A second install with the same path leaves the file byte for byte as it was. The file is written atomically, and created with its directory when absent.
+- `merge.tool` and `diff.tool` (git) and `ui.merge-editor` (jj) become `triad`; jj has no default diff tool to set, so `jj diff --tool triad` names it. `--jj --diff-editor` also makes `ui.diff-editor` `triad`. Without the flag the user's value stays, `triad` from an earlier install included; when it is not `triad`, the report names the flag. `ui.diff-instructions` stays as it is. `--diff-editor` with `--git` is a usage error, since git has no diff editor. Other tools' sections, other settings and comments stay. A second install with the same path leaves the file byte for byte as it was. The file is written atomically, and created with its directory when absent.
 - A file the VCS cannot parse is refused and left as it is; the command exits with 3. On success it prints the file it wrote, or that the file held the entries already, and exits with 0.
 
 ### 7.2 Git library choice

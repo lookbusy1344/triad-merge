@@ -34,7 +34,7 @@ use merge_content::ByteLimit;
 use merge_core::diff::DiffOptions;
 use merge_core::document::{
     Applied, Command, EditBatch, LabelCountError, MergeDocument, MergeOptions, OutputEnding,
-    PickScope, Resolution, TextPatch,
+    PickScope, Purpose, Resolution, TextPatch,
 };
 use merge_core::index::{ByteOffset, Line, RegionIx};
 use merge_core::inherited::Inherited;
@@ -93,15 +93,17 @@ use crate::status_bar;
 use crate::strings::prompt;
 use crate::syntax::{self, Colouring, InputSyntax};
 use crate::tones::{Palette, Tones};
-use crate::toolbar::{self, Badge, GROUPS, Labels, PICKS, Tool};
+use crate::toolbar::{
+    self, Badge, EXECUTABLE_GROUPS, GROUPS, Labels, PICKS, SELECTION_GROUPS, Tool,
+};
 use crate::wrap::Wrap;
 use crate::{
     Cancel, CarryMovedEdit, ClearChoice, DropDuplicate, GoToLine, GoToMoveEnd, LINE_HEIGHT,
     NextConflict, NextDifference, PickSelectedLines, PreviousConflict, PreviousDifference, Redo,
     TakeBase, TakeLeft, TakeLeftAllUnresolved, TakeLeftThenRight, TakeRight,
     TakeRightAllUnresolved, TakeRightThenLeft, TakeSortedUnion, TakeWholeLeft, TakeWholeRight,
-    ToggleBase, ToggleBasePane, ToggleLeft, ToggleRight, ToggleSyntax, Typography, Undo,
-    go_to_line, ignore_closed_view, strings,
+    ToggleBase, ToggleBasePane, ToggleExecutable, ToggleLeft, ToggleRight, ToggleSyntax,
+    Typography, Undo, go_to_line, ignore_closed_view, strings,
 };
 use merge_session::session::{PreviewJob, Refused, SaveTarget, Session};
 
@@ -145,9 +147,9 @@ const INPUT_MARK_STRIP_WIDTH: Pixels = px(3.);
 /// The line number slot of a filler row whose side deleted base lines there.
 const DELETED_ROW_MARK: &str = "−";
 /// What a pick target shows when its source is in the region's pick, when an unresolved
-/// conflict shows its source undecided, and otherwise.
+/// conflict shows its source undecided or a selection keeps part of a change, and otherwise.
 const PICKED: &str = "●";
-const SHOWN: &str = "◐";
+const HALF: &str = "◐";
 const UNPICKED: &str = "○";
 const PANE_DIVIDER: Pixels = px(1.);
 /// The space before a fold row's text, past the pick target and the line numbers: 4 px grid.
@@ -348,7 +350,9 @@ impl From<bool> for Syntax {
 impl PickState {
     fn of(doc: &MergeDocument, region: RegionIx, source: Source) -> Self {
         let unresolved = *doc.resolution(region) == Resolution::Unresolved;
-        if doc.is_picked(region, source) {
+        if doc.is_kept_in_part(region) {
+            Self::Part
+        } else if doc.is_picked(region, source) {
             Self::On
         } else if unresolved && matches!(source, Source::Side(_)) {
             Self::Shown
@@ -733,12 +737,18 @@ pub fn default_panes(doc: &MergeDocument) -> PaneSet {
     if inputs.is_three_way() { PaneSet::LeftRight } else { PaneSet::Sides(inputs.sides().len()) }
 }
 
+/// Whether `doc` chooses which changes of one file to keep. Each change then takes one of its
+/// two versions, and its base is the left pane.
+fn selecting(doc: &MergeDocument) -> bool {
+    matches!(doc.options().purpose, Purpose::Selection { .. })
+}
+
 /// Open a merge window. The task fails with [`OpenError`] when the panes do not fit the merge
 /// or the platform refuses a window.
 pub fn open(doc: MergeDocument, settings: WindowSettings, cx: &mut App) -> Opening<MergeWindow> {
     crate::apply_theme(settings.theme, cx);
     let panes = match default_panes(&doc) {
-        PaneSet::LeftRight if settings.base_pane => PaneSet::LeftBaseRight,
+        PaneSet::LeftRight if settings.base_pane && !selecting(&doc) => PaneSet::LeftBaseRight,
         panes => panes,
     };
     let rows = match RowMap::new(&doc, panes) {
@@ -900,7 +910,7 @@ impl MergeWindow {
             result_highlighter,
             parsing: colouring.language().is_some(),
             headings: headings(&doc, panes, &settings.file_names),
-            result_heading: status::result_heading(settings.result_name(), strings::role).into(),
+            result_heading: result_heading(&doc, settings),
             file_names: settings.file_names.clone(),
             journal: JournalTasks::default(),
             session: Session::new(doc, save_target(settings), recovery),
@@ -1188,6 +1198,8 @@ impl MergeWindow {
             collapse_unchanged: self.collapse.on,
             scroll_sync: self.scroll.syncing(),
             unified: false,
+            // The window of a path without lines is another: a change here is the bit's.
+            executable: self.session.document().file_kept(),
         }
     }
 
@@ -1472,8 +1484,8 @@ impl MergeWindow {
         self.run(Command::Redo, window, cx);
     }
 
-    /// Toggle `source` in `region`'s pick, or clear the pick with `None`. The region stays
-    /// current.
+    /// Toggle `source` in `region`'s pick, or clear the pick with `None`. In a selection, take
+    /// `source` alone: a change is dropped or kept. The region stays current.
     fn pick(
         &mut self,
         region: RegionIx,
@@ -1482,6 +1494,9 @@ impl MergeWindow {
         cx: &mut Context<Self>,
     ) {
         let command = match source {
+            Some(source) if selecting(self.session.document()) => {
+                Command::Pick { region, sources: vec![source] }
+            }
             Some(source) => Command::Toggle { region, source },
             None => Command::Clear { region },
         };
@@ -1490,7 +1505,8 @@ impl MergeWindow {
     }
 
     /// Toggle the line `target` names, or with `extend` the run from the line last pressed
-    /// (spec §4.4). The region becomes current.
+    /// (spec §4.4). In a selection the run takes that line's state (spec §6.1). The region
+    /// becomes current.
     fn pick_line(
         &mut self,
         target: LineTarget,
@@ -1498,12 +1514,10 @@ impl MergeWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let lines = match (&self.line_anchor, extend) {
-            (Some(anchor), true) => line_pick::extend(anchor, target.clone()),
-            _ => target.clone(),
-        };
-        self.line_anchor = Some(target);
-        self.toggle_lines(lines, window, cx);
+        let anchor = self.line_anchor.replace(target.clone()).filter(|_| extend);
+        let region = target.region;
+        self.run(line_pick::press(self.session.document(), anchor.as_ref(), target), window, cx);
+        self.go_to(region, window, cx);
     }
 
     /// Pick Selected Lines: toggle the lines the top panes' selection touches, in the region
@@ -1518,12 +1532,6 @@ impl MergeWindow {
         {
             self.run(Command::ToggleLines { region, source, lines }, window, cx);
         }
-    }
-
-    fn toggle_lines(&mut self, target: LineTarget, window: &mut Window, cx: &mut Context<Self>) {
-        let LineTarget { region, source, lines } = target;
-        self.run(Command::ToggleLines { region, source, lines }, window, cx);
-        self.go_to(region, window, cx);
     }
 
     fn pick_current(
@@ -1571,6 +1579,19 @@ impl MergeWindow {
         self.send_edits(window, cx);
         let sources = vec![source];
         self.run(Command::PickAll { scope, sources }, window, cx);
+    }
+
+    /// Keep the change to a selection's executable bit, or drop it when it is kept.
+    fn toggle_executable(
+        &mut self,
+        _: &ToggleExecutable,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(kept) = self.session.document().file_kept() {
+            let side = if kept { LEFT } else { RIGHT };
+            self.run(Command::PickFile { source: Source::Side(side) }, window, cx);
+        }
     }
 
     /// Take the current region's suggestion `wanted` as an edit, when the region offers it
@@ -1622,31 +1643,42 @@ impl MergeWindow {
         self.go_to(region, window, cx);
     }
 
-    /// Bind the Merge menu's commands on `root`.
-    fn on_merge_actions(root: Div, cx: &mut Context<Self>) -> Div {
+    /// Bind the Merge menu's commands that choose one side on `root`.
+    fn on_side_actions(root: Div, cx: &mut Context<Self>) -> Div {
         root.on_action(cx.listener(|this, _: &PickSelectedLines, window, cx| {
             this.pick_selected_lines(window, cx);
         }))
         .on_action(cx.listener(|this, _: &ToggleLeft, window, cx| {
-            this.pick_current(Some(Source::Side(0)), window, cx);
-        }))
-        .on_action(cx.listener(|this, _: &ToggleBase, window, cx| {
-            this.pick_current(Some(Source::Base(0)), window, cx);
+            this.pick_current(Some(Source::Side(LEFT)), window, cx);
         }))
         .on_action(cx.listener(|this, _: &ToggleRight, window, cx| {
-            this.pick_current(Some(Source::Side(1)), window, cx);
+            this.pick_current(Some(Source::Side(RIGHT)), window, cx);
+        }))
+        .on_action(
+            cx.listener(|this, _: &TakeLeft, window, cx| this.take(Choice::Left, window, cx)),
+        )
+        .on_action(
+            cx.listener(|this, _: &TakeRight, window, cx| this.take(Choice::Right, window, cx)),
+        )
+        .on_action(cx.listener(|this, _: &TakeWholeLeft, window, cx| {
+            this.take_all(PickScope::All, Source::Side(LEFT), window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &TakeWholeRight, window, cx| {
+            this.take_all(PickScope::All, Source::Side(RIGHT), window, cx);
+        }))
+    }
+
+    /// Bind on `root` the commands only a merge has: those of a base, of both sides together
+    /// and of conflicts. A selection leaves them unbound, so macOS greys their menu items.
+    fn on_merge_actions(root: Div, cx: &mut Context<Self>) -> Div {
+        root.on_action(cx.listener(|this, _: &ToggleBase, window, cx| {
+            this.pick_current(Some(Source::Base(0)), window, cx);
         }))
         .on_action(
             cx.listener(|this, _: &ClearChoice, window, cx| this.pick_current(None, window, cx)),
         )
         .on_action(
             cx.listener(|this, _: &TakeBase, window, cx| this.take(Choice::Base, window, cx)),
-        )
-        .on_action(
-            cx.listener(|this, _: &TakeLeft, window, cx| this.take(Choice::Left, window, cx)),
-        )
-        .on_action(
-            cx.listener(|this, _: &TakeRight, window, cx| this.take(Choice::Right, window, cx)),
         )
         .on_action(cx.listener(|this, _: &TakeLeftThenRight, window, cx| {
             this.take(Choice::LeftThenRight, window, cx);
@@ -1660,12 +1692,7 @@ impl MergeWindow {
         .on_action(cx.listener(|this, _: &TakeRightAllUnresolved, window, cx| {
             this.take_all(PickScope::Unresolved, Source::Side(RIGHT), window, cx);
         }))
-        .on_action(cx.listener(|this, _: &TakeWholeLeft, window, cx| {
-            this.take_all(PickScope::All, Source::Side(LEFT), window, cx);
-        }))
-        .on_action(cx.listener(|this, _: &TakeWholeRight, window, cx| {
-            this.take_all(PickScope::All, Source::Side(RIGHT), window, cx);
-        }))
+        .on_action(cx.listener(Self::toggle_base_pane))
         .on_action(cx.listener(|this, _: &TakeSortedUnion, window, cx| {
             this.take_suggestion(EditSuggestion::SortedUnion, window, cx);
         }))
@@ -1679,9 +1706,13 @@ impl MergeWindow {
 
     /// The right-click menu's choices for the current region.
     fn menu_choices(&self, cx: &App) -> Vec<MenuChoice> {
-        let region = self.current_region(cx);
-        let suggested = choice::suggested_actions(self.session.document(), region);
-        choice::menu_choices(Choice::of(self.session.document().resolution(region)), &suggested)
+        let (doc, region) = (self.session.document(), self.current_region(cx));
+        let resolution = doc.resolution(region);
+        let current = Choice::of(resolution);
+        if selecting(doc) {
+            return choice::selection_choices(current, *resolution == Resolution::Auto).to_vec();
+        }
+        choice::menu_choices(current, &choice::suggested_actions(doc, region))
     }
 
     /// Put the caret at the start of `region` and bring its rows into view.
@@ -1930,7 +1961,11 @@ impl MergeWindow {
             .collect();
         toolbar::bar(
             strings::toolbar(),
-            &GROUPS,
+            match (selecting(doc), ticks.executable) {
+                (false, _) => &GROUPS,
+                (true, None) => &SELECTION_GROUPS,
+                (true, Some(_)) => &EXECUTABLE_GROUPS,
+            },
             WINDOW_CONTEXT,
             cx.theme(),
             Labels::for_width(
@@ -2755,6 +2790,8 @@ enum PickState {
     Off,
     /// An unresolved conflict shows the source in the result, undecided.
     Shown,
+    /// The lines kept of a selection's change are neither side's whole.
+    Part,
 }
 
 /// What a pick target stands for.
@@ -2828,17 +2865,18 @@ fn install_scrollbars(
 
 /// The accessible label of the pick target for `region` in the pane titled `title`.
 fn pick_label(doc: &MergeDocument, inherited: &Inherited, title: &str, region: RegionIx) -> String {
-    let pending = match *doc.resolution(region) {
-        Resolution::Unresolved if inherited.contains(region) => strings::Pending::Inherited,
-        Resolution::Unresolved => strings::Pending::Unresolved,
-        _ => strings::Pending::No,
+    let note = match *doc.resolution(region) {
+        Resolution::Unresolved if inherited.contains(region) => strings::PickNote::Inherited,
+        Resolution::Unresolved => strings::PickNote::Unresolved,
+        _ if doc.is_kept_in_part(region) => strings::PickNote::Part,
+        _ => strings::PickNote::None,
     };
-    strings::pick_label(title, region, doc.regions().len(), pending)
+    strings::pick_label(title, region, doc.regions().len(), note)
 }
 
 /// The pick target on a region's first row: filled, and toggled on, when its source is in
-/// the pick; half filled in the conflict tone, and toggled off, when an unresolved conflict
-/// shows it.
+/// the pick; half filled, and toggled off, when an unresolved conflict shows it, in the
+/// conflict tone, or when a selection keeps part of the change.
 fn pick_target(
     target: PickTarget,
     label: String,
@@ -2851,7 +2889,7 @@ fn pick_target(
         .role(Role::Button)
         .aria_toggled(match state {
             PickState::On => Toggled::True,
-            PickState::Off | PickState::Shown => Toggled::False,
+            PickState::Off | PickState::Shown | PickState::Part => Toggled::False,
         })
         .aria_label(label)
         .w(PICK_WIDTH)
@@ -2862,7 +2900,7 @@ fn pick_target(
         .child(div().id(pick_glyph_id(pane, row)).test_support().child(match state {
             PickState::On => PICKED,
             PickState::Off => UNPICKED,
-            PickState::Shown => SHOWN,
+            PickState::Shown | PickState::Part => HALF,
         }))
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.pick(region, Some(source), window, cx);
@@ -3167,6 +3205,18 @@ fn input_wrap(doc: &MergeDocument, wanted: bool) -> Wrap {
     Wrap::new(wanted, lines.map(Text::line_count))
 }
 
+/// The result pane's heading: OUTPUT's name, or the file's path in a selection that has one.
+fn result_heading(doc: &MergeDocument, settings: &WindowSettings) -> Heading {
+    match settings.title.as_deref() {
+        Some(title) if selecting(doc) => status::selection_heading(title, strings::role),
+        _ => {
+            let role = status::Role::of_result(doc);
+            status::result_heading(settings.result_name(), role, strings::role)
+        }
+    }
+    .into()
+}
+
 fn headings(doc: &MergeDocument, panes: PaneSet, names: &FileNames) -> Vec<Heading> {
     status::pane_headings(doc, panes, names, strings::role).into_iter().map(Heading::from).collect()
 }
@@ -3336,7 +3386,12 @@ impl Render for MergeWindow {
         let (ui_font, border) = (theme.font_family.clone(), theme.border);
         let status = self.render_status(warning_tone, theme);
         let (input_headings, result_heading) = self.render_headings(theme, controls);
-        Self::on_merge_actions(v_flex(), cx)
+        let selecting = selecting(self.session.document());
+        Self::on_side_actions(v_flex(), cx)
+            .when(!selecting, |root| Self::on_merge_actions(root, cx))
+            .when(ticks.executable.is_some(), |root| {
+                root.on_action(cx.listener(Self::toggle_executable))
+            })
             .size_full()
             .child(self.fit.probe(Pixels::ZERO))
             .key_context(WINDOW_CONTEXT)
@@ -3361,7 +3416,6 @@ impl Render for MergeWindow {
                     this.go_to_move_end(other, to, window, cx);
                 }
             }))
-            .on_action(cx.listener(Self::toggle_base_pane))
             .on_action(cx.listener(Self::toggle_syntax))
             .on_action(cx.listener(Self::toggle_soft_wrap))
             .on_action(cx.listener(Self::toggle_collapse_unchanged))

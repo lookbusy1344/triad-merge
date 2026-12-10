@@ -64,6 +64,7 @@ count-commits = { $count } 个提交
 count-files = { $count } 个文件
 count-versions = { $count } 个版本
 count-hunks = { $count } 个差异块
+changes-kept = 已保留 { $kept }/{ $count } 处更改
 count-differences = { $count } 处差异
 count-conflicts = { $count } 个冲突
 count-unchanged-lines = { $count } 行未更改
@@ -195,6 +196,7 @@ menu-take-left-all-unresolved = 所有未解决处采用左侧
 menu-take-right-all-unresolved = 所有未解决处采用右侧
 menu-take-whole-left = 采用整个左侧文件
 menu-take-whole-right = 采用整个右侧文件
+menu-executable = 保留可执行位更改
 menu-carry-moved-edit = 将编辑带到移动的块
 menu-drop-duplicate = 删除重复
 menu-next-difference = 下一处差异
@@ -241,10 +243,12 @@ tool-go-to-line = 前往结果中的某一行
 tool-syntax = 打开或关闭语法颜色
 tool-soft-wrap = 打开或关闭自动换行
 tool-whitespace = 显示或隐藏空白字符
+tool-executable = 保留或放弃可执行位更改
 
 ## Conflict badge and pick targets
 
 pick-label = { $title }，第 { $region }/{ $regions } 个区域
+pick-label-part = { $title }，第 { $region }/{ $regions } 个区域，部分
 pick-label-unresolved = { $title }，第 { $region }/{ $regions } 个区域，未解决
 pick-label-inherited = { $title }，第 { $region }/{ $regions } 个区域，未解决，继承
 inherited-pill = 继承
@@ -264,6 +268,22 @@ role-base = 基础
 role-side = 第 { $number } 方
 role-base-of = 基础 { $number }
 role-result = 结果
+role-parent = 父版本
+role-change = 更改
+role-selected = 所选
+selection-markers = 此文件含有冲突标记。jj 会重新读取它们，请整体保留或放弃每个冲突。
+executable = 可执行
+not-executable = 不可执行
+whole-absent = 无文件
+whole-text = 文本，{ $encoding }
+whole-empty = 空文件
+whole-binary = 二进制文件
+whole-large = 超出大小限制的文件
+whole-link = 指向 { $target } 的链接
+whole-bytes =
+    { $count ->
+       *[other] { $count } 字节
+    }
 cell-line = { $title }，第 { $line } 行：{ $text }
 cell-no-line = { $title }，无此行
 cell-no-line-deleted = { $title }，无此行：{ $deleted }
@@ -336,6 +356,8 @@ copy-saved =
         [0] 副本已保存，已解决
        *[other] 副本已保存，含 { $count } 个冲突
     }
+saved-selection = 已保存
+copy-saved-selection = 已保存副本
 saved =
     { $count ->
         [0] 已保存，已解决

@@ -57,6 +57,7 @@ mod tool_window;
 pub mod toolbar;
 mod tooltip;
 mod unified_pane;
+pub mod whole_window;
 pub mod window;
 mod wrap;
 
@@ -191,6 +192,7 @@ commands!(
     ToggleRight,
     ClearChoice,
     PickSelectedLines,
+    ToggleExecutable,
     TakeBase,
     TakeLeft,
     TakeRight,
@@ -304,6 +306,9 @@ pub(crate) struct ViewTicks {
     pub whitespace: bool,
     pub collapse_unchanged: bool,
     pub scroll_sync: bool,
+    /// Whether a selection keeps the change to the executable bit; none without one, and the
+    /// Merge menu then leaves it out.
+    pub executable: Option<bool>,
     /// Whether the diff window shows its unified pane (spec §5).
     pub unified: bool,
 }
@@ -332,27 +337,35 @@ pub(crate) fn menus(ticks: ViewTicks) -> Vec<Menu> {
             MenuItem::action(menu::copy_as_patch(), CopyAsPatch),
             MenuItem::action(menu::copy_difference_as_patch(), CopyDifferenceAsPatch),
         ]),
-        Menu::new(menu::merge()).items([
-            MenuItem::action(menu::toggle_left(), ToggleLeft),
-            MenuItem::action(menu::toggle_base(), ToggleBase),
-            MenuItem::action(menu::toggle_right(), ToggleRight),
-            MenuItem::action(menu::clear_choice(), ClearChoice),
-            MenuItem::action(menu::pick_selected_lines(), PickSelectedLines),
-            MenuItem::separator(),
-            MenuItem::action(menu::take_base(), TakeBase),
-            MenuItem::action(menu::take_left(), TakeLeft),
-            MenuItem::action(menu::take_right(), TakeRight),
-            MenuItem::action(menu::take_left_then_right(), TakeLeftThenRight),
-            MenuItem::action(menu::take_right_then_left(), TakeRightThenLeft),
-            MenuItem::action(menu::take_sorted_union(), TakeSortedUnion),
-            MenuItem::action(menu::carry_moved_edit(), CarryMovedEdit),
-            MenuItem::action(menu::drop_duplicate(), DropDuplicate),
-            MenuItem::separator(),
-            MenuItem::action(menu::take_left_all_unresolved(), TakeLeftAllUnresolved),
-            MenuItem::action(menu::take_right_all_unresolved(), TakeRightAllUnresolved),
-            MenuItem::action(menu::take_whole_left(), TakeWholeLeft),
-            MenuItem::action(menu::take_whole_right(), TakeWholeRight),
-        ]),
+        Menu::new(menu::merge()).items(
+            [
+                MenuItem::action(menu::toggle_left(), ToggleLeft),
+                MenuItem::action(menu::toggle_base(), ToggleBase),
+                MenuItem::action(menu::toggle_right(), ToggleRight),
+                MenuItem::action(menu::clear_choice(), ClearChoice),
+                MenuItem::action(menu::pick_selected_lines(), PickSelectedLines),
+                MenuItem::separator(),
+                MenuItem::action(menu::take_base(), TakeBase),
+                MenuItem::action(menu::take_left(), TakeLeft),
+                MenuItem::action(menu::take_right(), TakeRight),
+                MenuItem::action(menu::take_left_then_right(), TakeLeftThenRight),
+                MenuItem::action(menu::take_right_then_left(), TakeRightThenLeft),
+                MenuItem::action(menu::take_sorted_union(), TakeSortedUnion),
+                MenuItem::action(menu::carry_moved_edit(), CarryMovedEdit),
+                MenuItem::action(menu::drop_duplicate(), DropDuplicate),
+                MenuItem::separator(),
+                MenuItem::action(menu::take_left_all_unresolved(), TakeLeftAllUnresolved),
+                MenuItem::action(menu::take_right_all_unresolved(), TakeRightAllUnresolved),
+                MenuItem::action(menu::take_whole_left(), TakeWholeLeft),
+                MenuItem::action(menu::take_whole_right(), TakeWholeRight),
+            ]
+            .into_iter()
+            .chain(
+                ticks.executable.map(|kept| {
+                    MenuItem::action(menu::executable(), ToggleExecutable).checked(kept)
+                }),
+            ),
+        ),
         Menu::new(menu::go()).items([
             MenuItem::action(menu::next_difference(), NextDifference),
             MenuItem::action(menu::previous_difference(), PreviousDifference),

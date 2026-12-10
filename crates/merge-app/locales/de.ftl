@@ -91,6 +91,11 @@ count-hunks =
         [one] { $count } Hunk
        *[other] { $count } Hunks
     }
+changes-kept =
+    { $count ->
+        [one] { $kept } von { $count } Änderung behalten
+       *[other] { $kept } von { $count } Änderungen behalten
+    }
 count-differences =
     { $count ->
         [one] { $count } Unterschied
@@ -238,6 +243,7 @@ menu-take-left-all-unresolved = Links für alle ungelösten übernehmen
 menu-take-right-all-unresolved = Rechts für alle ungelösten übernehmen
 menu-take-whole-left = Ganze linke Datei übernehmen
 menu-take-whole-right = Ganze rechte Datei übernehmen
+menu-executable = Änderung des Ausführungsbits behalten
 menu-carry-moved-edit = Änderung in verschobenen Block übertragen
 menu-drop-duplicate = Duplikat entfernen
 menu-next-difference = Nächster Unterschied
@@ -284,10 +290,12 @@ tool-go-to-line = Zu einer Zeile im Ergebnis gehen
 tool-syntax = Syntaxfarben ein- oder ausschalten
 tool-soft-wrap = Zeilenumbruch ein- oder ausschalten
 tool-whitespace = Leerraum zeigen oder ausblenden
+tool-executable = Änderung des Ausführungsbits behalten oder verwerfen
 
 ## Conflict badge and pick targets
 
 pick-label = { $title } in Bereich { $region } von { $regions }
+pick-label-part = { $title } in Bereich { $region } von { $regions }, teilweise
 pick-label-unresolved = { $title } in Bereich { $region } von { $regions }, ungelöst
 pick-label-inherited = { $title } in Bereich { $region } von { $regions }, ungelöst, geerbt
 inherited-pill = geerbt
@@ -307,6 +315,23 @@ role-base = Basis
 role-side = Seite { $number }
 role-base-of = Basis { $number }
 role-result = Ergebnis
+role-parent = Vorher
+role-change = Änderung
+role-selected = Auswahl
+selection-markers = Diese Datei enthält Konfliktmarkierungen. jj liest sie wieder ein; jeden Konflikt deshalb ganz behalten oder verwerfen.
+executable = ausführbar
+not-executable = nicht ausführbar
+whole-absent = Keine Datei
+whole-text = Text, { $encoding }
+whole-empty = Leere Datei
+whole-binary = Binärdatei
+whole-large = Datei über der Größengrenze
+whole-link = Verknüpfung zu { $target }
+whole-bytes =
+    { $count ->
+        [one] { $count } Byte
+       *[other] { $count } Bytes
+    }
 cell-line = { $title }, Zeile { $line }: { $text }
 cell-no-line = { $title }, keine Zeile
 cell-no-line-deleted = { $title }, keine Zeile: { $deleted }
@@ -392,6 +417,8 @@ copy-saved =
         [one] Kopie mit { $count } Konflikt gespeichert
        *[other] Kopie mit { $count } Konflikten gespeichert
     }
+saved-selection = Gespeichert
+copy-saved-selection = Kopie gespeichert
 saved =
     { $count ->
         [0] Gespeichert, gelöst

@@ -5,6 +5,7 @@
     reason = "test support: a failed setup fails the test, named by its message"
 )]
 
+mod edit;
 mod forward;
 mod gui;
 mod headless;

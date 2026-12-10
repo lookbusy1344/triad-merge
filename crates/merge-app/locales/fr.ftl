@@ -92,6 +92,11 @@ count-hunks =
         [one] { $count } section
        *[other] { $count } sections
     }
+changes-kept =
+    { $count ->
+        [one] { $kept } modification conservée sur { $count }
+       *[other] { $kept } modifications conservées sur { $count }
+    }
 count-differences =
     { $count ->
         [one] { $count } différence
@@ -239,6 +244,7 @@ menu-take-left-all-unresolved = Prendre gauche pour les non résolus
 menu-take-right-all-unresolved = Prendre droite pour les non résolus
 menu-take-whole-left = Prendre tout le fichier de gauche
 menu-take-whole-right = Prendre tout le fichier de droite
+menu-executable = Garder le changement du bit d’exécution
 menu-carry-moved-edit = Reporter la modification au bloc déplacé
 menu-drop-duplicate = Supprimer le doublon
 menu-next-difference = Différence suivante
@@ -285,10 +291,12 @@ tool-go-to-line = Aller à une ligne du résultat
 tool-syntax = Activer ou désactiver les couleurs syntaxiques
 tool-soft-wrap = Activer ou désactiver le retour à la ligne
 tool-whitespace = Afficher ou masquer les caractères blancs
+tool-executable = Garder ou abandonner le changement du bit d’exécution
 
 ## Conflict badge and pick targets
 
 pick-label = { $title } dans la région { $region } sur { $regions }
+pick-label-part = { $title } dans la région { $region } sur { $regions }, en partie
 pick-label-unresolved = { $title } dans la région { $region } sur { $regions }, non résolu
 pick-label-inherited = { $title } dans la région { $region } sur { $regions }, non résolu, hérité
 inherited-pill = hérité
@@ -312,6 +320,23 @@ role-base = Base
 role-side = Côté { $number }
 role-base-of = Base { $number }
 role-result = Résultat
+role-parent = Parent
+role-change = Modification
+role-selected = Sélection
+selection-markers = Ce fichier contient des marqueurs de conflit. jj les relit : gardez ou abandonnez chaque conflit en entier.
+executable = exécutable
+not-executable = non exécutable
+whole-absent = Aucun fichier
+whole-text = Texte, { $encoding }
+whole-empty = Fichier vide
+whole-binary = Fichier binaire
+whole-large = Fichier au-delà de la limite de taille
+whole-link = Lien vers { $target }
+whole-bytes =
+    { $count ->
+        [one] { $count } octet
+       *[other] { $count } octets
+    }
 cell-line = { $title }, ligne { $line } : { $text }
 cell-no-line = { $title }, aucune ligne
 cell-no-line-deleted = { $title }, aucune ligne : { $deleted }
@@ -405,6 +430,8 @@ copy-saved =
         [one] Copie enregistrée avec { $count } conflit
        *[other] Copie enregistrée avec { $count } conflits
     }
+saved-selection = Enregistré
+copy-saved-selection = Copie enregistrée
 saved =
     { $count ->
         [0] Enregistré, résolu

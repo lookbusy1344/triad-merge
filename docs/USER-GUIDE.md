@@ -21,7 +21,7 @@ Keys are macOS keys. On Linux and Windows, ⌘ is Ctrl and ⌥ is Alt.
 Install triad as the README says, then register it once per VCS:
 
 ```sh
-triad-merge install --jj     # jj resolve, jj diff --tool triad
+triad-merge install --jj     # jj resolve, jj diff --tool triad, jj split --tool triad
 triad-merge install --git    # git mergetool, git difftool
 ```
 
@@ -112,7 +112,27 @@ Under `jj resolve`, a save with conflicts left exits 1. jj reads the saved marke
 
 `install --jj` sets `diff-invocation-mode = "dir"`, so jj passes two directories holding the changed files and triad lists them (§2). `jj diff --tool` passes temporary copies. When a right-side file is the working copy, triad opens the working-copy file instead, so edits there persist. Every other copy opens read-only under a banner, since jj deletes it after the diff: to edit a file, run `triad-merge diff PATH`. This needs `diff-do-chdir = false`, which `install --jj` writes.
 
-`jj split -i`, `jj squash -i` and `jj diffedit` use jj's own diff editor (`docs/PLAN-diff-editor.md`).
+### Choose which changes go where
+
+`jj split`, `jj squash -i`, `jj commit -i`, `jj restore -i` and `jj diffedit` run a diff editor to choose changes. After `install --jj`, `--tool triad` makes it triad:
+
+```sh
+jj split --tool triad               # the kept changes stay in this commit, the dropped ones go into a new one
+jj squash -i --tool triad           # move the kept changes into the parent
+triad-merge install --jj --diff-editor      # use triad without --tool
+```
+
+Without `--diff-editor`, `install --jj` leaves `ui.diff-editor` as it is. To go back to jj's own editor, run `jj config unset --user ui.diff-editor`.
+
+jj opens one window for each changed file. Every change starts kept. Press the circle beside a change in the Parent pane (⌘1) to drop it, or in the Change pane (⌘3) to keep it again. The Selected pane shows the file jj gets, and you can edit it. Save & Exit (⌘Q) goes on to the next file; Cancel (⌘W) stops the jj command, which then changes nothing.
+
+To split one change, click line numbers. Bold numbers are the lines in the Selected pane. Click a bold number in the Change pane to drop that added line; click a number in the Parent pane to bring that removed line back. Shift-click gives every line since your last click the same state, and ⇧⌘L turns the selected lines off or on. The circles show half filled while a change is kept in part. Removed lines you bring back go above the added lines you keep; edit the Selected pane if you want another order.
+
+An added or deleted text file opens the same way. Drop all of an added file's text and the file is left out; drop a deletion and the file comes back. When a file became executable, or stopped being so, the toolbar has a button for that change.
+
+A binary file, a symbolic link, an empty file, or a change of mode or encoding alone has no lines to choose. It opens a small window with two rows, Parent and Change. Select the one you want (↑ ↓) and press Enter. Escape stops the jj command.
+
+Name files to see only those: `jj split --tool triad src/a.rs src/b.rs`. When a directory has replaced a file, the file cannot be brought back this way; leave the pair out or keep it.
 
 The `triad-merge` commands below do the same work and more, without the `jj` binary.
 
@@ -409,6 +429,7 @@ Every command has a form without a window.
 ```sh
 triad-merge --headless BASE LEFT RIGHT -o OUTPUT                   # the automatic merge, markers for conflicts
 triad-merge --headless BASE LEFT RIGHT -o OUTPUT --commands FILE   # then FILE's picks and edits
+triad-merge edit --headless LEFT RIGHT OUTPUT --commands FILE      # RIGHT without the changes FILE drops, as jj's diff editor
 triad-merge inspect --json BASE LEFT RIGHT                         # the merge's regions
 triad-merge diff --inspect --json LEFT RIGHT                       # the diff's regions
 triad-merge diff --inspect --unified LEFT RIGHT                    # the diff as a patch, 3 lines of context; --unified=N for N; > a file keeps each line's bytes, so git apply takes it

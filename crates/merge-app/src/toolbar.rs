@@ -21,7 +21,8 @@ use crate::window::TOOLBAR_ID;
 use crate::{
     About, ClearChoice, Find, GoToLine, NextConflict, NextDifference, PreviousConflict,
     PreviousDifference, Redo, TakeLeftThenRight, TakeRightThenLeft, ToggleBase, ToggleBasePane,
-    ToggleLeft, ToggleRight, ToggleSoftWrap, ToggleSyntax, ToggleWhitespace, Undo,
+    ToggleExecutable, ToggleLeft, ToggleRight, ToggleSoftWrap, ToggleSyntax, ToggleWhitespace,
+    Undo,
 };
 use crate::{ViewTicks, logo, menu_bar, strings, tooltip};
 
@@ -46,6 +47,8 @@ pub enum Tool {
     Syntax,
     SoftWrap,
     Whitespace,
+    /// The change to a selection's executable bit, which only a selection with one shows.
+    Executable,
 }
 
 /// The mark that opens the About window, also used by tests.
@@ -155,13 +158,14 @@ impl Labels {
 /// The tools that toggle a source in the current region's pick.
 pub(crate) const PICKS: [Tool; 3] = [Tool::Left, Tool::Base, Tool::Right];
 
-/// The view toggles that `ticks` turns on, as the View menu ticks them.
+/// The toggles that `ticks` turns on, as the menus tick them.
 pub(crate) fn views_on(ticks: ViewTicks) -> impl Iterator<Item = Tool> {
     [
         (Tool::BasePane, ticks.base_pane),
         (Tool::Syntax, ticks.syntax),
         (Tool::SoftWrap, ticks.soft_wrap),
         (Tool::Whitespace, ticks.whitespace),
+        (Tool::Executable, ticks.executable == Some(true)),
     ]
     .into_iter()
     .filter_map(|(tool, on)| on.then_some(tool))
@@ -183,6 +187,30 @@ pub(crate) const GROUPS: [&[Control]; 4] = [
         Control::Button(Tool::SoftWrap),
         Control::Button(Tool::Whitespace),
     ],
+];
+
+/// The merge window's controls in a selection: its changes have two versions and no conflict,
+/// and its base is the left pane.
+pub(crate) const SELECTION_GROUPS: [&[Control]; 4] = [
+    &[Control::Pair(Tool::PreviousDifference, Tool::NextDifference)],
+    &[Control::Button(Tool::Left), Control::Button(Tool::Right)],
+    &[Control::Button(Tool::Undo), Control::Button(Tool::Redo)],
+    &[
+        Control::Button(Tool::Find),
+        Control::Button(Tool::GoToLine),
+        Control::Button(Tool::Syntax),
+        Control::Button(Tool::SoftWrap),
+        Control::Button(Tool::Whitespace),
+    ],
+];
+
+/// [`SELECTION_GROUPS`], with the change to the file's executable bit beside the picks of its
+/// lines.
+pub(crate) const EXECUTABLE_GROUPS: [&[Control]; 4] = [
+    SELECTION_GROUPS[0],
+    &[Control::Button(Tool::Left), Control::Button(Tool::Right), Control::Button(Tool::Executable)],
+    SELECTION_GROUPS[2],
+    SELECTION_GROUPS[3],
 ];
 
 /// The diff window's controls, in groups, from left to right. It has no merge regions.
@@ -388,6 +416,7 @@ impl Tool {
                 | Self::Syntax
                 | Self::SoftWrap
                 | Self::Whitespace
+                | Self::Executable
         )
     }
 
@@ -423,6 +452,7 @@ impl Tool {
             Self::Syntax => Box::new(ToggleSyntax),
             Self::SoftWrap => Box::new(ToggleSoftWrap),
             Self::Whitespace => Box::new(ToggleWhitespace),
+            Self::Executable => Box::new(ToggleExecutable),
         }
     }
 
@@ -447,6 +477,7 @@ impl Tool {
             Self::Syntax => IconName::Highlighter,
             Self::SoftWrap => IconName::TextWrap,
             Self::Whitespace => IconName::Pilcrow,
+            Self::Executable => IconName::Terminal,
         }
     }
 }

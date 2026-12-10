@@ -133,6 +133,7 @@ pub enum KeyAction {
     ToggleRight,
     ClearChoice,
     PickSelectedLines,
+    ToggleExecutable,
     TakeBase,
     TakeLeft,
     TakeRight,

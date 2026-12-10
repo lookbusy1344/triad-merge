@@ -91,6 +91,11 @@ count-hunks =
         [one] { $count } fragmento
        *[other] { $count } fragmentos
     }
+changes-kept =
+    { $count ->
+        [one] { $kept } de { $count } cambio conservado
+       *[other] { $kept } de { $count } cambios conservados
+    }
 count-differences =
     { $count ->
         [one] { $count } diferencia
@@ -238,6 +243,7 @@ menu-take-left-all-unresolved = Tomar izquierda en los no resueltos
 menu-take-right-all-unresolved = Tomar derecha en los no resueltos
 menu-take-whole-left = Tomar todo el archivo izquierdo
 menu-take-whole-right = Tomar todo el archivo derecho
+menu-executable = Conservar cambio del bit de ejecución
 menu-carry-moved-edit = Llevar la edición al bloque movido
 menu-drop-duplicate = Quitar duplicado
 menu-next-difference = Diferencia siguiente
@@ -284,10 +290,12 @@ tool-go-to-line = Ir a una línea del resultado
 tool-syntax = Activar o desactivar los colores de sintaxis
 tool-soft-wrap = Activar o desactivar el ajuste de línea
 tool-whitespace = Mostrar u ocultar espacios en blanco
+tool-executable = Conservar o descartar el cambio del bit de ejecución
 
 ## Conflict badge and pick targets
 
 pick-label = { $title } en la región { $region } de { $regions }
+pick-label-part = { $title } en la región { $region } de { $regions }, en parte
 pick-label-unresolved = { $title } en la región { $region } de { $regions }, sin resolver
 pick-label-inherited = { $title } en la región { $region } de { $regions }, sin resolver, heredado
 inherited-pill = heredado
@@ -307,6 +315,23 @@ role-base = Base
 role-side = Lado { $number }
 role-base-of = Base { $number }
 role-result = Resultado
+role-parent = Anterior
+role-change = Cambio
+role-selected = Selección
+selection-markers = Este archivo contiene marcas de conflicto. jj las vuelve a leer: conserva o descarta cada conflicto entero.
+executable = ejecutable
+not-executable = no ejecutable
+whole-absent = Sin archivo
+whole-text = Texto, { $encoding }
+whole-empty = Archivo vacío
+whole-binary = Archivo binario
+whole-large = Archivo por encima del límite de tamaño
+whole-link = Enlace a { $target }
+whole-bytes =
+    { $count ->
+        [one] { $count } byte
+       *[other] { $count } bytes
+    }
 cell-line = { $title }, línea { $line }: { $text }
 cell-no-line = { $title }, sin línea
 cell-no-line-deleted = { $title }, sin línea: { $deleted }
@@ -392,6 +417,8 @@ copy-saved =
         [one] Copia guardada con { $count } conflicto
        *[other] Copia guardada con { $count } conflictos
     }
+saved-selection = Guardado
+copy-saved-selection = Copia guardada
 saved =
     { $count ->
         [0] Guardado, resuelto

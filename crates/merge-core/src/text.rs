@@ -37,6 +37,17 @@ pub struct EncodeError {
 }
 
 impl Encoding {
+    /// The encoding a file read in this one is written in. A UTF-8 file read beside a
+    /// Windows-1252 one goes out byte by byte, as Windows-1252, since the output may hold the
+    /// bytes of both.
+    #[must_use]
+    pub fn written(self) -> Self {
+        match self {
+            Self::Utf8AsWindows1252 => Self::Windows1252,
+            encoding => encoding,
+        }
+    }
+
     /// The encoding's name, as an error names it.
     #[must_use]
     pub fn name(self) -> &'static str {
@@ -605,9 +616,7 @@ fn check_utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16, offset: usize) -> Result<
 /// The output's encoding: base's, or left's when base is empty (spec §4.1).
 #[must_use]
 pub fn output_encoding(base: &Text, left: &Text) -> Encoding {
-    let encoding = if base.content().is_empty() { left.encoding() } else { base.encoding() };
-    // The output holds the bytes of every input, a Windows-1252 one's included.
-    if encoding == Encoding::Utf8AsWindows1252 { Encoding::Windows1252 } else { encoding }
+    if base.content().is_empty() { left.encoding() } else { base.encoding() }.written()
 }
 
 /// Give texts compared or merged together one 8-bit fallback (spec §4.1): when any is

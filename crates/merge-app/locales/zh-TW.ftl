@@ -64,6 +64,7 @@ count-commits = { $count } 個提交
 count-files = { $count } 個檔案
 count-versions = { $count } 個版本
 count-hunks = { $count } 個差異區塊
+changes-kept = 已保留 { $kept }/{ $count } 處變更
 count-differences = { $count } 處差異
 count-conflicts = { $count } 個衝突
 count-unchanged-lines = { $count } 行未變更
@@ -195,6 +196,7 @@ menu-take-left-all-unresolved = 所有未解決處採用左側
 menu-take-right-all-unresolved = 所有未解決處採用右側
 menu-take-whole-left = 採用整個左側檔案
 menu-take-whole-right = 採用整個右側檔案
+menu-executable = 保留可執行位元變更
 menu-carry-moved-edit = 將編輯帶到移動的區塊
 menu-drop-duplicate = 刪除重複
 menu-next-difference = 下一處差異
@@ -241,10 +243,12 @@ tool-go-to-line = 前往結果中的某一行
 tool-syntax = 開啟或關閉語法色彩
 tool-soft-wrap = 開啟或關閉自動換行
 tool-whitespace = 顯示或隱藏空白字元
+tool-executable = 保留或放棄可執行位元變更
 
 ## Conflict badge and pick targets
 
 pick-label = { $title }，第 { $region }/{ $regions } 個區域
+pick-label-part = { $title }，第 { $region }/{ $regions } 個區域，部分
 pick-label-unresolved = { $title }，第 { $region }/{ $regions } 個區域，未解決
 pick-label-inherited = { $title }，第 { $region }/{ $regions } 個區域，未解決，繼承
 inherited-pill = 繼承
@@ -264,6 +268,22 @@ role-base = 基礎
 role-side = 第 { $number } 方
 role-base-of = 基礎 { $number }
 role-result = 結果
+role-parent = 父版本
+role-change = 變更
+role-selected = 所選
+selection-markers = 此檔案含有衝突標記。jj 會重新讀取它們，請整體保留或放棄每個衝突。
+executable = 可執行
+not-executable = 不可執行
+whole-absent = 無檔案
+whole-text = 文字，{ $encoding }
+whole-empty = 空檔案
+whole-binary = 二進位檔案
+whole-large = 超出大小限制的檔案
+whole-link = 指向 { $target } 的連結
+whole-bytes =
+    { $count ->
+       *[other] { $count } 位元組
+    }
 cell-line = { $title }，第 { $line } 行：{ $text }
 cell-no-line = { $title }，無此行
 cell-no-line-deleted = { $title }，無此行：{ $deleted }
@@ -336,6 +356,8 @@ copy-saved =
         [0] 副本已儲存，已解決
        *[other] 副本已儲存，含 { $count } 個衝突
     }
+saved-selection = 已儲存
+copy-saved-selection = 已儲存副本
 saved =
     { $count ->
         [0] 已儲存，已解決

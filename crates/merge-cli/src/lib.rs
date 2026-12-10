@@ -19,13 +19,13 @@ use merge_content::ByteLimit;
 use merge_core::document::{MergeDocument, OutputEnding};
 use merge_session::dir_diff::{self, Pair};
 use merge_session::env::Env;
-use merge_session::invocation::{Absorb, Diff, Merge, Resolve, SemanticsFlags, Window};
+use merge_session::invocation::{Absorb, Diff, Edit, Merge, Resolve, SemanticsFlags, Window};
 use merge_session::jj_native::{Absorbed, Listing, file_history, stacked};
 use merge_session::repository::{Discovery, RunRepository};
 use merge_session::resolve::Destination;
 use merge_session::{
-    EncodedOutput, Recorded, SaveError, SessionError, apply_semantics, choose_semantics, load,
-    replay, resolve,
+    EncodedOutput, Recorded, SaveError, SessionError, apply_semantics, choose_semantics, edit,
+    load, replay, resolve,
 };
 
 pub use merge_session::{ExitCode, WindowForm};
@@ -280,6 +280,10 @@ fn prepare_window(
             let repo = run.discovery.of_file(&path);
             Prepared::new(Window::DiffNative { path, rev, op, diff, title }, repo)
         }
+        Window::Edit(edit) => {
+            let repo = run.discovery.of_merge(cwd, None);
+            Prepared::new(Window::Edit(edit), repo)
+        }
         Window::OpenDialog => Prepared::new(Window::OpenDialog, run.discovery.find([])),
         Window::DiffSince(since) => {
             let cwd = need_cwd()?;
@@ -408,6 +412,7 @@ fn batch_form(
             choose_for(&mut merge, settings, cwd, &mut repo, run)?;
             headless(&merge, commands.as_deref(), settings.line_ending, limit)
         }
+        Batch::Edit { edit, commands } => edit_headless(&edit, commands.as_deref(), cwd, limit),
         Batch::Resolve(mut resolve) => {
             let cwd = cwd.ok_or(CliError::NoWorkingDirectory)?;
             let (targets, mut repo) = resolve_prepare(&mut resolve, settings, cwd, run, stdout)?;
@@ -472,8 +477,8 @@ fn batch_form(
             let (text, code) = inspect::files_report("diff-changes", &listing.files, json)?;
             show(stdout, &text, code)
         }
-        Batch::Install { vcs, config } => {
-            let message = install::run(vcs, config.as_deref())?;
+        Batch::Install { vcs, diff_editor, config } => {
+            let message = install::run(vcs, diff_editor, config.as_deref())?;
             show(stdout, &message, ExitCode::Resolved)
         }
         Batch::Jj(jj) => {
@@ -607,7 +612,9 @@ fn resolve_in_commit(
     let output = encoded(&opened.doc, ending, opened.path.as_std_path())?;
     let commit = match &opened.destination {
         Destination::Commit(commit) => commit,
-        file @ Destination::File { .. } => return Ok(output.save(file, None)?.code),
+        file @ (Destination::File { .. } | Destination::Selection(_)) => {
+            return Ok(output.save(file, None)?.code);
+        }
     };
     let rewrite = commit
         .write(output.bytes(), resolve.dry_run)
@@ -805,6 +812,30 @@ pub fn headless(
     }
     let output = encoded(&document, ending, &merge.output)?;
     Ok(output.write(&merge.output).map_err(SessionError::from)?)
+}
+
+/// Write `edit`'s OUTPUT: RIGHT with the commands in the file at `commands` applied, each
+/// line with its own ending.
+///
+/// # Errors
+///
+/// As [`headless`].
+fn edit_headless(
+    edit: &Edit,
+    commands: Option<&Path>,
+    cwd: Option<&Path>,
+    limit: ByteLimit,
+) -> Result<ExitCode, CliError> {
+    // Without a working directory, a relative path stays relative.
+    let cwd = cwd.unwrap_or(Path::new(""));
+    let Some((mut document, target)) = edit::load(edit, cwd, limit)? else {
+        return Ok(ExitCode::Resolved);
+    };
+    if let Some(path) = commands {
+        replay::apply_file(&mut document, path, limit.for_own_files())?;
+    }
+    let output = encoded(&document, OutputEnding::Keep, &edit.output)?;
+    Ok(output.save(&Destination::Selection(target), None)?.code)
 }
 
 /// `document`'s output as a save to `path` writes it.

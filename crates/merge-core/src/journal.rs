@@ -19,7 +19,7 @@ use crate::document::{
 use crate::merge3::{Inputs, Kind, Region};
 
 /// The format of the journal. A journal of another version is not restored.
-pub const JOURNAL_VERSION: u32 = 13;
+pub const JOURNAL_VERSION: u32 = 14;
 
 const HEX_DIGITS_PER_BYTE: usize = 2;
 
@@ -507,13 +507,13 @@ mod tests {
     }
 
     #[test]
-    fn the_format_version_is_thirteen() {
-        assert_eq!(JOURNAL_VERSION, 13);
+    fn the_format_version_is_fourteen() {
+        assert_eq!(JOURNAL_VERSION, 14);
         let (d, journal) = session();
         let all = bytes(&journal);
         let header =
             std::str::from_utf8(&all).expect("JSON is UTF-8").lines().next().expect("a header");
-        assert!(header.starts_with(r#"{"version":13,"#), "{header}");
+        assert!(header.starts_with(r#"{"version":14,"#), "{header}");
         let alignment = format!(r#""alignment":"{}""#, d.start().alignment);
         assert!(header.contains(&alignment), "{header}");
         assert!(header.contains(r#""refine":"ends""#), "{header}");
@@ -720,6 +720,7 @@ mod tests {
     }
 
     const BY_WORD: MergeOptions = MergeOptions {
+        purpose: crate::document::Purpose::Merge,
         hunk_level: HunkLevel::Word,
         semantics: Semantics::Jj,
         same_change: SameChange::Accept,

@@ -96,6 +96,11 @@ count-hunks =
         [one] { $count } hunk
        *[other] { $count } hunks
     }
+changes-kept =
+    { $count ->
+        [one] { $kept } of { $count } change kept
+       *[other] { $kept } of { $count } changes kept
+    }
 count-differences =
     { $count ->
         [one] { $count } difference
@@ -243,6 +248,7 @@ menu-take-left-all-unresolved = Take Left for All Unresolved
 menu-take-right-all-unresolved = Take Right for All Unresolved
 menu-take-whole-left = Take Whole Left File
 menu-take-whole-right = Take Whole Right File
+menu-executable = Keep Executable Bit Change
 menu-carry-moved-edit = Carry Edit to Moved Block
 menu-drop-duplicate = Drop Duplicate
 menu-next-difference = Next Difference
@@ -289,10 +295,12 @@ tool-go-to-line = Go to a line in the result
 tool-syntax = Turn syntax colours on or off
 tool-soft-wrap = Turn soft wrap on or off
 tool-whitespace = Show or hide whitespace
+tool-executable = Keep or drop the change to the executable bit
 
 ## Conflict badge and pick targets
 
 pick-label = { $title } in region { $region } of { $regions }
+pick-label-part = { $title } in region { $region } of { $regions }, in part
 pick-label-unresolved = { $title } in region { $region } of { $regions }, unresolved
 pick-label-inherited = { $title } in region { $region } of { $regions }, unresolved, inherited
 inherited-pill = inherited
@@ -312,6 +320,23 @@ role-base = Base
 role-side = Side { $number }
 role-base-of = Base { $number }
 role-result = Result
+role-parent = Parent
+role-change = Change
+role-selected = Selected
+selection-markers = This file holds conflict markers. jj reads them back, so keep or drop each conflict whole.
+executable = executable
+not-executable = not executable
+whole-absent = No file
+whole-text = Text, { $encoding }
+whole-empty = Empty file
+whole-binary = Binary file
+whole-large = File past the size limit
+whole-link = Link to { $target }
+whole-bytes =
+    { $count ->
+        [one] { $count } byte
+       *[other] { $count } bytes
+    }
 cell-line = { $title }, line { $line }: { $text }
 cell-no-line = { $title }, no line
 cell-no-line-deleted = { $title }, no line: { $deleted }
@@ -397,6 +422,8 @@ copy-saved =
         [one] Copy saved with { $count } conflict
        *[other] Copy saved with { $count } conflicts
     }
+saved-selection = Saved
+copy-saved-selection = Copy saved
 saved =
     { $count ->
         [0] Saved, resolved

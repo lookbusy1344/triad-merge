@@ -14,9 +14,10 @@ use merge_config::named::Named;
 use merge_config::settings::{Algorithm, Settings, Whitespace};
 use merge_config::settings::{Choice, HunkLevelArg, SameChangeArg};
 use merge_content::ByteLimit;
+use merge_session::install::DiffEditor;
 use merge_session::invocation::{
-    Absorb, Diff, DiffFlags, DiffSince, Evolog as EvologForm, History, Merge, MergeFiles, Resolve,
-    SemanticsFlags, Stack, Window,
+    Absorb, Diff, DiffFlags, DiffSince, Edit, Evolog as EvologForm, History, Merge, MergeFiles,
+    Resolve, SemanticsFlags, Stack, Window,
 };
 use merge_session::jj_native::HunkChoice;
 
@@ -36,6 +37,9 @@ pub enum Invocation {
 pub enum Batch {
     /// The automatic merge, with the commands in `commands` applied, written without a window.
     Headless { merge: Merge, commands: Option<PathBuf> },
+    /// `edit --headless`: every change kept but those `commands` drop, written without a
+    /// window.
+    Edit { edit: Edit, commands: Option<PathBuf> },
     /// `resolve --headless`: each conflicted file's automatic merge, with `commands`
     /// applied, written to its working-tree file.
     Resolve(Resolve),
@@ -55,7 +59,7 @@ pub enum Batch {
     /// revision, and the working copy.
     ChangesInspect { rev: Option<String>, json: bool },
     /// Write the merge and diff tool entries to `vcs`'s user config, or to `config`.
-    Install { vcs: RepoKind, config: Option<PathBuf> },
+    Install { vcs: RepoKind, diff_editor: DiffEditor, config: Option<PathBuf> },
     /// A jj-native form (spec §7.5).
     Jj(JjBatch),
 }
@@ -352,6 +356,8 @@ enum Command {
     },
     /// Two-way diff: LEFT RIGHT, or PATH against its parent revision.
     Diff(DiffCli),
+    /// Choose which changes between LEFT and RIGHT to keep in OUTPUT, as jj runs a diff editor.
+    Edit(EditCli),
     /// Resolve a conflicted file from the repository; with no PATH, the first of them.
     Resolve(ResolveCli),
     /// Register triad as git's or jj's merge and diff tool.
@@ -377,6 +383,41 @@ enum Command {
         #[arg(long)]
         docs: bool,
     },
+}
+
+#[derive(Debug, clap::Args)]
+struct EditCli {
+    /// The file before the changes.
+    #[arg(value_name = "LEFT")]
+    left: PathBuf,
+    /// The file after the changes.
+    #[arg(value_name = "RIGHT")]
+    right: PathBuf,
+    /// The file to write: RIGHT without the changes dropped.
+    #[arg(value_name = "OUTPUT")]
+    output: PathBuf,
+    /// Write OUTPUT without opening a window.
+    #[arg(long)]
+    headless: bool,
+    /// With --headless: apply the merge commands in FILE, one JSON object per line, before
+    /// writing OUTPUT.
+    #[arg(long, value_name = "FILE", requires = "headless")]
+    commands: Option<PathBuf>,
+    /// Window title.
+    #[arg(long)]
+    title: Option<String>,
+}
+
+impl EditCli {
+    fn invocation(self) -> Invocation {
+        let Self { left, right, output, headless, commands, title } = self;
+        let edit = Edit { left, right, output, title };
+        if headless {
+            Invocation::Batch(Batch::Edit { edit, commands })
+        } else {
+            Invocation::Window(Window::Edit(edit))
+        }
+    }
 }
 
 #[derive(Debug, clap::Args)]
@@ -449,6 +490,9 @@ struct InstallCli {
     /// Write to jj's user config.
     #[arg(long, group = "vcs")]
     jj: bool,
+    /// Make triad jj's diff editor too: `jj split`, `jj squash -i` and the like then open it.
+    #[arg(long, conflicts_with = "git")]
+    diff_editor: bool,
     /// Write to this file instead of the user's config.
     #[arg(long, value_name = "FILE")]
     config: Option<PathBuf>,
@@ -456,10 +500,11 @@ struct InstallCli {
 
 impl InstallCli {
     fn invocation(self) -> Invocation {
-        let InstallCli { git, jj, config } = self;
+        let InstallCli { git, jj, diff_editor, config } = self;
         debug_assert!(git != jj, "clap requires exactly one VCS");
         let vcs = if jj { RepoKind::Jj } else { RepoKind::Git };
-        Invocation::Batch(Batch::Install { vcs, config })
+        let diff_editor = if diff_editor { DiffEditor::Triad } else { DiffEditor::Unchanged };
+        Invocation::Batch(Batch::Install { vcs, diff_editor, config })
     }
 }
 
@@ -575,6 +620,7 @@ impl Cli {
                 }))
             }
             Some(Command::Diff(diff)) => diff.invocation(settings),
+            Some(Command::Edit(edit)) => Ok(edit.invocation()),
             Some(Command::Resolve(resolve)) => resolve.invocation(settings),
             Some(Command::Install(install)) => Ok(install.invocation()),
             Some(Command::Stack { revset, list, json }) => Ok(if list || json {
@@ -777,6 +823,33 @@ mod tests {
 
     fn files() -> MergeFiles {
         MergeFiles { base: "b".into(), left: "l".into(), right: "r".into() }
+    }
+
+    #[test]
+    fn edit_takes_three_files_and_opens_a_window_unless_headless() {
+        let edit = Edit {
+            left: "l".into(),
+            right: "r".into(),
+            output: "o".into(),
+            title: Some("t".to_owned()),
+        };
+        assert_eq!(
+            ok(&["edit", "l", "r", "o", "--title", "t"]),
+            Invocation::Window(Window::Edit(edit.clone()))
+        );
+        assert_eq!(
+            ok(&["edit", "l", "r", "o", "--title", "t", "--headless", "--commands", "c"]),
+            Invocation::Batch(Batch::Edit { edit, commands: Some("c".into()) })
+        );
+        let rejected = |args: &[&str]| match parsed(args) {
+            Err(ParseError::Clap(error)) => error.kind(),
+            other => panic!("clap refuses {args:?}: {other:?}"),
+        };
+        assert_eq!(rejected(&["edit", "l", "r"]), ErrorKind::MissingRequiredArgument);
+        assert_eq!(
+            rejected(&["edit", "l", "r", "o", "--commands", "c"]),
+            ErrorKind::MissingRequiredArgument
+        );
     }
 
     #[test]
@@ -1246,16 +1319,38 @@ mod tests {
     fn install_names_the_vcs_and_optionally_the_config_file() {
         assert_eq!(
             ok(&["install", "--git"]),
-            Invocation::Batch(Batch::Install { vcs: RepoKind::Git, config: None })
+            Invocation::Batch(Batch::Install {
+                vcs: RepoKind::Git,
+                diff_editor: DiffEditor::Unchanged,
+                config: None
+            })
         );
         assert_eq!(
             ok(&["install", "--git", "--config", "c.toml"]),
-            Invocation::Batch(Batch::Install { vcs: RepoKind::Git, config: Some("c.toml".into()) })
+            Invocation::Batch(Batch::Install {
+                vcs: RepoKind::Git,
+                diff_editor: DiffEditor::Unchanged,
+                config: Some("c.toml".into())
+            })
         );
         assert_eq!(
             ok(&["install", "--jj"]),
-            Invocation::Batch(Batch::Install { vcs: RepoKind::Jj, config: None })
+            Invocation::Batch(Batch::Install {
+                vcs: RepoKind::Jj,
+                diff_editor: DiffEditor::Unchanged,
+                config: None
+            })
         );
+        assert_eq!(
+            ok(&["install", "--jj", "--diff-editor"]),
+            Invocation::Batch(Batch::Install {
+                vcs: RepoKind::Jj,
+                diff_editor: DiffEditor::Triad,
+                config: None
+            })
+        );
+        assert_eq!(clap_kind(&["install", "--git", "--diff-editor"]), ErrorKind::ArgumentConflict);
+        assert_eq!(clap_kind(&["install", "--diff-editor"]), ErrorKind::MissingRequiredArgument);
         assert_eq!(clap_kind(&["install", "--git", "--jj"]), ErrorKind::ArgumentConflict);
         assert_eq!(clap_kind(&["install"]), ErrorKind::MissingRequiredArgument);
         assert_eq!(clap_kind(&["install", "--git", "extra"]), ErrorKind::UnknownArgument);

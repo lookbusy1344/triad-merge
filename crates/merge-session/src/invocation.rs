@@ -18,6 +18,8 @@ pub enum Window {
     OpenDialog,
     /// The merge window.
     Merge(Merge),
+    /// `edit LEFT RIGHT OUTPUT`: the merge window, choosing which changes OUTPUT keeps.
+    Edit(Edit),
     /// The two-way diff window.
     Diff(Diff),
     /// `diff LEFT_DIR RIGHT_DIR`: the files that differ, each opening in the diff window.
@@ -98,6 +100,18 @@ pub struct Stack {
     /// The options each conflict merges with; the semantics are settled before the window
     /// opens.
     pub options: MergeOptions,
+}
+
+/// `edit LEFT RIGHT OUTPUT` (spec §6.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edit {
+    /// The file before the changes.
+    pub left: PathBuf,
+    /// The file after them.
+    pub right: PathBuf,
+    /// The file that takes the changes kept.
+    pub output: PathBuf,
+    pub title: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -91,6 +91,11 @@ count-hunks =
         [one] { $count } hunk
        *[other] { $count } hunks
     }
+changes-kept =
+    { $count ->
+        [one] { $kept } van { $count } wijziging behouden
+       *[other] { $kept } van { $count } wijzigingen behouden
+    }
 count-differences =
     { $count ->
         [one] { $count } verschil
@@ -238,6 +243,7 @@ menu-take-left-all-unresolved = Links nemen voor alle onopgeloste
 menu-take-right-all-unresolved = Rechts nemen voor alle onopgeloste
 menu-take-whole-left = Het hele linkerbestand nemen
 menu-take-whole-right = Het hele rechterbestand nemen
+menu-executable = Wijziging van uitvoerbaar-bit behouden
 menu-carry-moved-edit = Bewerking naar verplaatst blok meenemen
 menu-drop-duplicate = Dubbel verwijderen
 menu-next-difference = Volgend verschil
@@ -284,10 +290,12 @@ tool-go-to-line = Naar een regel in het resultaat
 tool-syntax = Syntaxiskleuren aan- of uitzetten
 tool-soft-wrap = Regelomloop aan- of uitzetten
 tool-whitespace = Witruimte tonen of verbergen
+tool-executable = De wijziging van het uitvoerbaar-bit behouden of laten vallen
 
 ## Conflict badge and pick targets
 
 pick-label = { $title } in gebied { $region } van { $regions }
+pick-label-part = { $title } in gebied { $region } van { $regions }, gedeeltelijk
 pick-label-unresolved = { $title } in gebied { $region } van { $regions }, onopgelost
 pick-label-inherited = { $title } in gebied { $region } van { $regions }, onopgelost, geërfd
 inherited-pill = geërfd
@@ -307,6 +315,23 @@ role-base = Basis
 role-side = Kant { $number }
 role-base-of = Basis { $number }
 role-result = Resultaat
+role-parent = Ouder
+role-change = Wijziging
+role-selected = Selectie
+selection-markers = Dit bestand bevat conflictmarkeringen. jj leest ze terug: behoud elk conflict in zijn geheel of laat het vallen.
+executable = uitvoerbaar
+not-executable = niet uitvoerbaar
+whole-absent = Geen bestand
+whole-text = Tekst, { $encoding }
+whole-empty = Leeg bestand
+whole-binary = Binair bestand
+whole-large = Bestand boven de groottelimiet
+whole-link = Koppeling naar { $target }
+whole-bytes =
+    { $count ->
+        [one] { $count } byte
+       *[other] { $count } bytes
+    }
 cell-line = { $title }, regel { $line }: { $text }
 cell-no-line = { $title }, geen regel
 cell-no-line-deleted = { $title }, geen regel: { $deleted }
@@ -392,6 +417,8 @@ copy-saved =
         [one] Kopie opgeslagen met { $count } conflict
        *[other] Kopie opgeslagen met { $count } conflicten
     }
+saved-selection = Opgeslagen
+copy-saved-selection = Kopie opgeslagen
 saved =
     { $count ->
         [0] Opgeslagen, opgelost

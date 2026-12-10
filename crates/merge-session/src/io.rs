@@ -22,6 +22,9 @@ enum Access {
     Shared,
     /// The owner alone.
     Private,
+    /// An existing file's permissions, or those of any new file, with the executable bit as
+    /// given. A link at the path is replaced, not followed.
+    File { executable: bool },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -71,24 +74,158 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> Result<(), WriteError> {
     write_replacing(path, Access::Private, |file| file.write_all(bytes))
 }
 
+/// Make `path` a regular file holding `bytes`, executable or not, in place of the file or link
+/// there. An existing file keeps its other permissions. Its directory is made when missing.
+///
+/// # Errors
+///
+/// As [`write_atomic`], a directory at `path` included.
+pub(crate) fn write_file(path: &Path, bytes: &[u8], executable: bool) -> Result<(), WriteError> {
+    make_parent(path)?;
+    write_replacing(path, Access::File { executable }, |file| file.write_all(bytes))
+}
+
+/// Make `path` a copy of the file `from` as [`write_file`] does, a buffer at a time, so a file
+/// of any size copies.
+///
+/// # Errors
+///
+/// As [`write_file`], and when `from` cannot be read.
+pub(crate) fn copy_file(from: &Path, path: &Path, executable: bool) -> Result<(), WriteError> {
+    make_parent(path)?;
+    write_replacing(path, Access::File { executable }, |file| {
+        io::copy(&mut fs::File::open(from)?, file).map(|_| ())
+    })
+}
+
+/// Make `path` a symbolic link to `target`, in place of the file or link there. Its directory
+/// is made when missing.
+///
+/// # Errors
+///
+/// [`WriteError`] when the link cannot be made, or a directory is at `path`. `path` is then
+/// unchanged.
+pub(crate) fn write_link(target: &Path, path: &Path) -> Result<(), WriteError> {
+    let fail = |source| WriteError { path: path.to_owned(), source };
+    make_parent(path)?;
+    let dir = path.parent().unwrap_or(Path::new(""));
+    let link = Builder::new().make_in(dir, |link| symlink(target, link)).map_err(fail)?;
+    link.persist(path).map_err(|e| fail(e.error))?;
+    sync_dir_of(path);
+    Ok(())
+}
+
+/// Remove the file or link at `path`. A directory there is no file, so it stays.
+///
+/// # Errors
+///
+/// [`WriteError`] when the file cannot be removed.
+pub(crate) fn remove_file(path: &Path) -> Result<(), WriteError> {
+    let fail = |source| WriteError { path: path.to_owned(), source };
+    match metadata_of(path).map_err(fail)? {
+        Some(metadata) if !metadata.is_dir() => {
+            fs::remove_file(path).map_err(fail)?;
+            sync_dir_of(path);
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The metadata of what is at `path`, a link's its own; none when nothing is there, a parent
+/// that is no directory included.
+pub(crate) fn metadata_of(path: &Path) -> io::Result<Option<fs::Metadata>> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => {
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// The symbolic link nearest `path` among the `depth` directories above it, if any is one.
+pub(crate) fn link_above(path: &Path, depth: usize) -> io::Result<Option<&Path>> {
+    for dir in path.ancestors().skip(1).take(depth) {
+        if metadata_of(dir)?.is_some_and(|metadata| metadata.is_symlink()) {
+            return Ok(Some(dir));
+        }
+    }
+    Ok(None)
+}
+
+fn make_parent(path: &Path) -> Result<(), WriteError> {
+    path.parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .map_err(|source| WriteError { path: path.to_owned(), source })
+}
+
+cfg_select! {
+    unix => {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+        /// The permission bits that let the owner, the group and others execute a file.
+        const EXECUTE_BITS: u32 = 0o111;
+        /// The bits that let each read it.
+        const READ_BITS: u32 = 0o444;
+        /// The places between who may read and who may execute.
+        const READ_TO_EXECUTE: u32 = 2;
+
+        /// Whether anyone may execute the file, as jj and git read its mode.
+        pub(crate) fn is_executable(metadata: &fs::Metadata) -> bool {
+            metadata.permissions().mode() & EXECUTE_BITS != 0
+        }
+
+        /// `permissions` with the file executable by everyone who may read it, or by no one.
+        fn with_executable(permissions: &fs::Permissions, executable: bool) -> fs::Permissions {
+            let mode = permissions.mode();
+            let execute = if executable { (mode & READ_BITS) >> READ_TO_EXECUTE } else { 0 };
+            fs::Permissions::from_mode(mode & !EXECUTE_BITS | execute)
+        }
+    }
+    _ => {
+        /// Windows files hold no executable bit.
+        pub(crate) fn is_executable(_: &fs::Metadata) -> bool {
+            false
+        }
+
+        fn with_executable(permissions: &fs::Permissions, _: bool) -> fs::Permissions {
+            permissions.clone()
+        }
+
+        fn symlink(target: &Path, link: &Path) -> io::Result<()> {
+            std::os::windows::fs::symlink_file(target, link)
+        }
+    }
+}
+
 fn write_replacing(
     path: &Path,
     access: Access,
     write: impl FnOnce(&mut fs::File) -> io::Result<()>,
 ) -> Result<(), WriteError> {
     let fail = |source| WriteError { path: path.to_owned(), source };
-    let target = link_target(path).map_err(fail)?;
+    let target = match access {
+        Access::File { .. } => Cow::Borrowed(path),
+        Access::Shared | Access::Private => link_target(path).map_err(fail)?,
+    };
     let mut temp = temp_file_beside(&target, access).map_err(fail)?;
     // The mode goes on before any byte, so the new contents are never more readable than
     // the old.
-    if access == Access::Shared {
-        match fs::metadata(&target) {
-            Ok(existing) => {
-                temp.as_file().set_permissions(existing.permissions()).map_err(fail)?;
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(fail(e)),
+    let existing = match access {
+        Access::Private => None,
+        Access::Shared => metadata_of(&target).map_err(fail)?.map(|m| m.permissions()),
+        Access::File { executable } => {
+            let existing = metadata_of(&target).map_err(fail)?.filter(fs::Metadata::is_file);
+            let new = match existing {
+                Some(existing) => existing.permissions(),
+                None => temp.as_file().metadata().map_err(fail)?.permissions(),
+            };
+            Some(with_executable(&new, executable))
         }
+    };
+    if let Some(permissions) = existing {
+        temp.as_file().set_permissions(permissions).map_err(fail)?;
     }
     write(temp.as_file_mut()).map_err(fail)?;
     temp.as_file().sync_all().map_err(fail)?;
@@ -141,7 +278,7 @@ pub(crate) fn link_target(path: &Path) -> io::Result<Cow<'_, Path>> {
 fn temp_file_beside(path: &Path, access: Access) -> io::Result<NamedTempFile> {
     let dir = path.parent().unwrap_or(Path::new(""));
     match access {
-        Access::Shared => new_file_builder().tempfile_in(dir),
+        Access::Shared | Access::File { .. } => new_file_builder().tempfile_in(dir),
         // `tempfile` makes its files owner-only.
         Access::Private => Builder::new().tempfile_in(dir),
     }

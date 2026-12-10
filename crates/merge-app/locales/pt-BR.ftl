@@ -92,6 +92,11 @@ count-hunks =
         [one] { $count } trecho
        *[other] { $count } trechos
     }
+changes-kept =
+    { $count ->
+        [one] { $kept } de { $count } alteração mantida
+       *[other] { $kept } de { $count } alterações mantidas
+    }
 count-differences =
     { $count ->
         [one] { $count } diferença
@@ -239,6 +244,7 @@ menu-take-left-all-unresolved = Usar esquerda nos não resolvidos
 menu-take-right-all-unresolved = Usar direita nos não resolvidos
 menu-take-whole-left = Usar todo o arquivo esquerdo
 menu-take-whole-right = Usar todo o arquivo direito
+menu-executable = Manter mudança do bit de execução
 menu-carry-moved-edit = Levar a edição ao bloco movido
 menu-drop-duplicate = Remover duplicata
 menu-next-difference = Próxima diferença
@@ -285,10 +291,12 @@ tool-go-to-line = Ir a uma linha do resultado
 tool-syntax = Ligar ou desligar as cores de sintaxe
 tool-soft-wrap = Ligar ou desligar a quebra automática de linha
 tool-whitespace = Mostrar ou ocultar espaços em branco
+tool-executable = Manter ou descartar a mudança do bit de execução
 
 ## Conflict badge and pick targets
 
 pick-label = { $title } na região { $region } de { $regions }
+pick-label-part = { $title } na região { $region } de { $regions }, em parte
 pick-label-unresolved = { $title } na região { $region } de { $regions }, não resolvido
 pick-label-inherited = { $title } na região { $region } de { $regions }, não resolvido, herdado
 inherited-pill = herdado
@@ -308,6 +316,23 @@ role-base = Base
 role-side = Lado { $number }
 role-base-of = Base { $number }
 role-result = Resultado
+role-parent = Pai
+role-change = Alteração
+role-selected = Seleção
+selection-markers = Este arquivo contém marcadores de conflito. O jj os lê de volta: mantenha ou descarte cada conflito por inteiro.
+executable = executável
+not-executable = não executável
+whole-absent = Nenhum arquivo
+whole-text = Texto, { $encoding }
+whole-empty = Arquivo vazio
+whole-binary = Arquivo binário
+whole-large = Arquivo acima do limite de tamanho
+whole-link = Link para { $target }
+whole-bytes =
+    { $count ->
+        [one] { $count } byte
+       *[other] { $count } bytes
+    }
 cell-line = { $title }, linha { $line }: { $text }
 cell-no-line = { $title }, sem linha
 cell-no-line-deleted = { $title }, sem linha: { $deleted }
@@ -401,6 +426,8 @@ copy-saved =
         [one] Cópia salva com { $count } conflito
        *[other] Cópia salva com { $count } conflitos
     }
+saved-selection = Salvo
+copy-saved-selection = Cópia salva
 saved =
     { $count ->
         [0] Salvo, resolvido

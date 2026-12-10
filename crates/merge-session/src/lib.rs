@@ -7,6 +7,7 @@ pub mod backend;
 pub mod diff_session;
 pub mod diff_tool;
 pub mod dir_diff;
+pub mod edit;
 pub mod ending;
 pub mod env;
 pub mod install;
@@ -35,8 +36,8 @@ use merge_core::boundaries::Boundaries;
 use merge_core::document::{
     LabelCountError, Labels, MarkerStyle, MergeDocument, MergeOptions, Output, OutputEnding,
 };
-use merge_core::merge3::{Inputs, Semantics};
-use merge_core::text::{DecodeError, EncodeError, Encoding, Text, output_encoding};
+use merge_core::merge3::{Inputs, LEFT, RIGHT, Semantics};
+use merge_core::text::{DecodeError, EncodeError, Encoding, Text};
 use merge_syntax::boundaries::SyntaxBoundaries;
 use merge_syntax::language::Language;
 use vcs::VcsError;
@@ -378,6 +379,10 @@ impl Recorded {
 pub struct EncodedOutput {
     bytes: Vec<u8>,
     code: ExitCode,
+    /// The result's text is empty. A byte order mark may still fill `bytes`.
+    empty: bool,
+    /// The side a selection takes the file itself from (`FileChange`).
+    file: usize,
 }
 
 impl EncodedOutput {
@@ -387,19 +392,20 @@ impl EncodedOutput {
     ///
     /// [`EncodeError`] when the output encoding cannot hold a character of the result.
     pub fn new(document: &MergeDocument, ending: OutputEnding) -> Result<Self, EncodeError> {
-        let inputs = document.inputs();
-        let encoding = output_encoding(&inputs.bases()[0], &inputs.sides()[0]);
+        let encoding = document.output_encoding();
         let (text, code) = match document.output_with(ending) {
             Output::Resolved(text) => (text, ExitCode::Resolved),
             Output::Conflicted(text) => (text, ExitCode::Conflicts),
         };
+        let empty = text.is_empty();
         // UTF-8 without a mark encodes as the text's own bytes: take them, not a copy.
         let encoded = match encoding.encode(&text)? {
             Cow::Owned(bytes) => Some(bytes),
             Cow::Borrowed(_) => None,
         };
         let bytes = encoded.unwrap_or_else(|| text.into_bytes());
-        Ok(Self { bytes, code })
+        let file = if document.file_kept() == Some(false) { LEFT } else { RIGHT };
+        Ok(Self { bytes, code, empty, file })
     }
 
     /// The bytes a save writes.
@@ -445,6 +451,10 @@ impl EncodedOutput {
     ) -> Result<Written, SaveError> {
         let (path, record) = match destination {
             Destination::File { path, record } => (path, record),
+            Destination::Selection(target) => {
+                target.write(self)?;
+                return Ok(Written { code: self.code, recorded: Recorded::Held });
+            }
             Destination::Commit(commit) => {
                 const WRITE: bool = false;
                 let rewrite = commit.write(&self.bytes, WRITE).map_err(|source| {

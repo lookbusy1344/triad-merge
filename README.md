@@ -143,7 +143,7 @@ target\release\triad-merge.exe install --git          # git mergetool, git difft
 
 ### Register with jj and git
 
-`install` registers the binary it runs from in jj's user config or git's global config, and leaves other settings alone; `--config FILE` writes elsewhere. Rerun it after moving the binary.
+`install` registers the binary it runs from in jj's user config or git's global config, and leaves other settings alone; `--config FILE` writes elsewhere. `install --jj --diff-editor` also makes triad the editor `jj split` and `jj squash -i` open. Rerun it after moving the binary.
 
 ## Use
 
@@ -191,7 +191,7 @@ The GPUI shell, `merge-app`, holds 17,000 lines of product code; `merge-core` ho
 | [`fixtures/demo/README.md`](fixtures/demo/README.md), [`fixtures/conflict-repo/README.md`](fixtures/conflict-repo/README.md) | Inputs for trying triad by hand |
 | [`docs/SPEC.md`](docs/SPEC.md) | Behaviour |
 | [`docs/PLAN.md`](docs/PLAN.md) | Status, next steps and open work |
-| [`docs/PLAN-diff-editor.md`](docs/PLAN-diff-editor.md) | The diff editor plan, part H |
+| [`docs/PLAN-diff-editor.md`](docs/PLAN-diff-editor.md) | The open sections of the diff editor, part H |
 | [`docs/DESIGN.md`](docs/DESIGN.md) | Design: reasons, decisions, measurements |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | The crates, their main types, and how a run moves through them |
 | [`docs/STYLE.md`](docs/STYLE.md) | UI style |

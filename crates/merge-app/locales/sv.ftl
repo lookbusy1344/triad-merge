@@ -91,6 +91,11 @@ count-hunks =
         [one] { $count } stycke
        *[other] { $count } stycken
     }
+changes-kept =
+    { $count ->
+        [one] { $kept } av { $count } ändring behållen
+       *[other] { $kept } av { $count } ändringar behållna
+    }
 count-differences =
     { $count ->
         [one] { $count } skillnad
@@ -238,6 +243,7 @@ menu-take-left-all-unresolved = Ta vänster för alla olösta
 menu-take-right-all-unresolved = Ta höger för alla olösta
 menu-take-whole-left = Ta hela vänstra filen
 menu-take-whole-right = Ta hela högra filen
+menu-executable = Behåll ändring av körbarhetsbiten
 menu-carry-moved-edit = För ändringen till flyttat block
 menu-drop-duplicate = Ta bort dubblett
 menu-next-difference = Nästa skillnad
@@ -284,10 +290,12 @@ tool-go-to-line = Gå till en rad i resultatet
 tool-syntax = Slå på eller av syntaxfärger
 tool-soft-wrap = Slå på eller av radbrytning
 tool-whitespace = Visa eller dölj blanktecken
+tool-executable = Behåll eller släpp ändringen av körbarhetsbiten
 
 ## Conflict badge and pick targets
 
 pick-label = { $title } i område { $region } av { $regions }
+pick-label-part = { $title } i område { $region } av { $regions }, delvis
 pick-label-unresolved = { $title } i område { $region } av { $regions }, olöst
 pick-label-inherited = { $title } i område { $region } av { $regions }, olöst, ärvd
 inherited-pill = ärvd
@@ -307,6 +315,23 @@ role-base = Bas
 role-side = Sida { $number }
 role-base-of = Bas { $number }
 role-result = Resultat
+role-parent = Förälder
+role-change = Ändring
+role-selected = Urval
+selection-markers = Filen innehåller konfliktmarkeringar. jj läser tillbaka dem, så behåll eller släpp varje konflikt i sin helhet.
+executable = körbar
+not-executable = inte körbar
+whole-absent = Ingen fil
+whole-text = Text, { $encoding }
+whole-empty = Tom fil
+whole-binary = Binärfil
+whole-large = Fil över storleksgränsen
+whole-link = Länk till { $target }
+whole-bytes =
+    { $count ->
+        [one] { $count } byte
+       *[other] { $count } byte
+    }
 cell-line = { $title }, rad { $line }: { $text }
 cell-no-line = { $title }, ingen rad
 cell-no-line-deleted = { $title }, ingen rad: { $deleted }
@@ -392,6 +417,8 @@ copy-saved =
         [one] Kopia sparad med { $count } konflikt
        *[other] Kopia sparad med { $count } konflikter
     }
+saved-selection = Sparad
+copy-saved-selection = Kopia sparad
 saved =
     { $count ->
         [0] Sparad, löst

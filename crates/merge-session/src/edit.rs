@@ -1,0 +1,336 @@
+//! `edit LEFT RIGHT OUTPUT`: the changes between two versions of a file, each kept or dropped
+//! in OUTPUT, as jj runs a diff editor (spec §6.1, §7.1).
+//!
+//! A selection is a merge whose base and left are the same text: every change is right's, so
+//! the automatic result is right and dropping a change picks left.
+
+use std::path::{Path, PathBuf};
+
+use merge_content::{ByteLimit, LimitError};
+use merge_core::document::{FileChange, Labels, MergeDocument, MergeOptions, Purpose};
+use merge_core::markers::has_conflict_start;
+use merge_core::merge3::{Inputs, Semantics};
+use merge_core::text::{Encoding, Text};
+use merge_syntax::language::Language;
+
+use crate::invocation::Edit;
+use crate::io::{self, WriteError};
+use crate::origin::jj_diff_copy;
+use crate::{EncodedOutput, SessionError, align, check_output_dir, read_text};
+
+/// What is at a path in one of the trees.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Version {
+    /// Nothing, or a directory: the path is no file.
+    Absent,
+    File {
+        content: Content,
+        bytes: u64,
+        executable: bool,
+    },
+    /// A symbolic link and the path it holds.
+    Link(PathBuf),
+}
+
+/// What a file holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Content {
+    Text(Encoding),
+    /// Bytes that are no text triad decodes.
+    Binary,
+    /// Past the size limit, so not read.
+    TooLarge,
+}
+
+impl Version {
+    /// What is at `path`, `depth` directories below its tree's root, and its text when it has
+    /// one within `limit`. Behind a link in the tree there is nothing: the link is the tree's
+    /// entry.
+    fn read(
+        path: &Path,
+        depth: usize,
+        limit: ByteLimit,
+    ) -> Result<(Self, Option<Text>), SessionError> {
+        let fail = |source| SessionError::Read { path: path.to_owned(), source };
+        if io::link_above(path, depth).map_err(fail)?.is_some() {
+            return Ok((Self::Absent, None));
+        }
+        let Some(metadata) = io::metadata_of(path).map_err(fail)? else {
+            return Ok((Self::Absent, None));
+        };
+        if metadata.is_dir() {
+            return Ok((Self::Absent, None));
+        }
+        if metadata.is_symlink() {
+            return Ok((Self::Link(std::fs::read_link(path).map_err(fail)?), None));
+        }
+        let (text, content) = match limit.read_file(path) {
+            Ok(bytes) => match Text::decode(bytes) {
+                Ok(text) => {
+                    let encoding = text.encoding();
+                    (Some(text), Content::Text(encoding))
+                }
+                Err(_) => (None, Content::Binary),
+            },
+            Err(error) if is_limit(&error) => (None, Content::TooLarge),
+            Err(error) => return Err(fail(error)),
+        };
+        let version =
+            Self::File { content, bytes: metadata.len(), executable: io::is_executable(&metadata) };
+        Ok((version, text))
+    }
+
+    fn executable(&self) -> Option<bool> {
+        match self {
+            Self::File { executable, .. } => Some(*executable),
+            Self::Absent | Self::Link(_) => None,
+        }
+    }
+}
+
+/// The text of an absent file.
+fn empty() -> Text {
+    Text::from_utf8(String::new())
+}
+
+/// Whether a read failed because the file passes the [`ByteLimit`].
+fn is_limit(error: &std::io::Error) -> bool {
+    error.get_ref().is_some_and(<dyn std::error::Error + Send + Sync>::is::<LimitError>)
+}
+
+/// Where a selection goes: OUTPUT, and the two versions it chooses between.
+#[derive(Debug, Clone)]
+pub struct Target {
+    paths: [PathBuf; 2],
+    versions: [Version; 2],
+    output: PathBuf,
+    /// How many directories OUTPUT is below its tree's root, as far as that is known.
+    depth: usize,
+    /// The path has no lines to choose from ([`FileChange::Whole`]).
+    whole: bool,
+}
+
+impl Target {
+    #[must_use]
+    pub fn output(&self) -> &Path {
+        &self.output
+    }
+
+    /// The path before the change and after it.
+    #[must_use]
+    pub fn versions(&self) -> &[Version; 2] {
+        &self.versions
+    }
+
+    /// Whether the path is kept or dropped whole.
+    #[must_use]
+    pub fn whole(&self) -> bool {
+        self.whole
+    }
+
+    /// Make OUTPUT the path's version on `side`, 0 before the change and 1 after it.
+    ///
+    /// # Errors
+    ///
+    /// [`WriteError`] when OUTPUT cannot be written.
+    pub fn write_whole(&self, side: usize) -> Result<(), WriteError> {
+        if self.versions[side] == Version::Absent {
+            return self.remove();
+        }
+        self.check_links()?;
+        match &self.versions[side] {
+            Version::Absent => Ok(()),
+            Version::File { executable, .. } => {
+                io::copy_file(&self.paths[side], &self.output, *executable)
+            }
+            Version::Link(target) => io::write_link(target, &self.output),
+        }
+    }
+
+    /// Make OUTPUT the selection `encoded` holds. An added or deleted file with no text left
+    /// is absent.
+    ///
+    /// # Errors
+    ///
+    /// [`WriteError`] when OUTPUT cannot be written.
+    pub(crate) fn write(&self, encoded: &EncodedOutput) -> Result<(), WriteError> {
+        if self.whole {
+            return self.write_whole(encoded.file);
+        }
+        if encoded.empty && self.versions.contains(&Version::Absent) {
+            return self.remove();
+        }
+        self.check_links()?;
+        // The side that has no file gives no mode.
+        let executable = self.versions[encoded.file]
+            .executable()
+            .or_else(|| self.versions.iter().find_map(Version::executable));
+        io::write_file(&self.output, &encoded.bytes, executable.unwrap_or_default())
+    }
+
+    /// The link in OUTPUT's tree that OUTPUT is behind.
+    fn link_above(&self) -> Result<Option<&Path>, WriteError> {
+        io::link_above(&self.output, self.depth)
+            .map_err(|source| WriteError { path: self.output.clone(), source })
+    }
+
+    /// Remove OUTPUT. Behind a link there is no file of the tree to remove.
+    fn remove(&self) -> Result<(), WriteError> {
+        match self.link_above()? {
+            Some(_) => Ok(()),
+            None => io::remove_file(&self.output),
+        }
+    }
+
+    /// Refuse to write OUTPUT through a link of its tree, to a file that is none of the tree's.
+    fn check_links(&self) -> Result<(), WriteError> {
+        self.link_above()?.map_or(Ok(()), |link| {
+            let source = std::io::Error::other(format!("{} is a link", link.display()));
+            Err(WriteError { path: self.output.clone(), source })
+        })
+    }
+}
+
+/// The options a selection aligns with, whatever the settings file says: jj's hunks, by line,
+/// comparing every byte. An ignored difference would be kept without being shown. `file` is
+/// the change to the file itself.
+#[must_use]
+pub fn options(file: FileChange) -> MergeOptions {
+    MergeOptions {
+        semantics: Semantics::Jj,
+        purpose: Purpose::Selection { file },
+        ..MergeOptions::default()
+    }
+}
+
+/// Read `edit`'s two versions, the text of each within `limit`, with every change kept, and
+/// where the selection goes. A path with no lines to choose from, such as a binary file, a
+/// link or a change of mode or encoding alone, gives a document of empty texts. None when jj
+/// passes a path neither tree holds, such as a submodule: there is nothing to choose.
+///
+/// # Errors
+///
+/// [`SessionError`] when a version cannot be read, neither is there, or OUTPUT's directory is
+/// missing.
+pub fn load(
+    edit: &Edit,
+    cwd: &Path,
+    limit: ByteLimit,
+) -> Result<Option<(MergeDocument, Target)>, SessionError> {
+    let depth = jj_diff_copy(&edit.output, cwd)
+        .and_then(|path| path.parent().map(|dir| dir.components().count()))
+        .unwrap_or_default();
+    let (left, before) = Version::read(&edit.left, depth, limit)?;
+    let (right, after) = Version::read(&edit.right, depth, limit)?;
+    if right == Version::Absent {
+        if left == Version::Absent {
+            if jj_diff_copy(&edit.output, cwd).is_some() {
+                return Ok(None);
+            }
+            read_text(&edit.right, limit)?;
+        }
+        // The tree may lack the directory too: the file that comes back makes it.
+    } else {
+        check_output_dir(&edit.output)?;
+    }
+    let lines = match (before, after) {
+        (Some(l), Some(r)) if l.content() != r.content() || left == right => Some((l, r)),
+        (None, Some(r)) if left == Version::Absent && !r.content().is_empty() => Some((empty(), r)),
+        (Some(l), None) if right == Version::Absent && !l.content().is_empty() => {
+            Some((l, empty()))
+        }
+        _ => None,
+    };
+    let file = match (&lines, left.executable(), right.executable()) {
+        (None, ..) => FileChange::Whole,
+        (_, Some(false), Some(true)) => FileChange::Executable,
+        (_, Some(true), Some(false)) => FileChange::Plain,
+        _ => FileChange::None,
+    };
+    let whole = lines.is_none();
+    let (before, after) = lines.unwrap_or_else(|| (empty(), empty()));
+    let language =
+        Language::of_run([&*edit.left, &*edit.right], Some(&edit.output), edit.title.as_deref());
+    // A text's clone shares its content.
+    let inputs = Inputs::three_way(before.clone(), before, after);
+    let document = align(inputs, options(file), Labels::none(), language, limit)?;
+    let target = Target {
+        paths: [edit.left.clone(), edit.right.clone()],
+        versions: [left, right],
+        output: edit.output.clone(),
+        depth,
+        whole,
+    };
+    Ok(Some((document, target)))
+}
+
+/// Whether either version of a selection's text holds a conflict's first marker. jj reads the
+/// markers back, so a change to one changes the conflict.
+#[must_use]
+pub fn holds_markers(document: &MergeDocument) -> bool {
+    document.inputs().sides().iter().any(|side| has_conflict_start(side.content()))
+}
+
+/// The window's title: `--title`, else the file's path in the repository when jj's temporary
+/// directory holds OUTPUT.
+#[must_use]
+pub fn title(edit: &Edit, cwd: &Path) -> Option<String> {
+    edit.title
+        .clone()
+        .or_else(|| Some(jj_diff_copy(&edit.output, cwd)?.to_string_lossy().into_owned()))
+}
+
+/// The path that names the recovery journal from one run to the next: OUTPUT, or the file it
+/// copies below the repository's root `root`, since jj makes a new directory each run.
+#[must_use]
+pub fn journal_name(edit: &Edit, cwd: &Path, root: Option<&Path>) -> PathBuf {
+    match (jj_diff_copy(&edit.output, cwd), root) {
+        (Some(path), Some(root)) => root.join(path),
+        (Some(path), None) => path,
+        (None, _) => cwd.join(&edit.output),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn edit(output: &str, title: Option<&str>) -> Edit {
+        Edit {
+            left: PathBuf::from("l"),
+            right: PathBuf::from("r"),
+            output: PathBuf::from(output),
+            title: title.map(str::to_owned),
+        }
+    }
+
+    fn cwd() -> PathBuf {
+        PathBuf::from(if cfg!(windows) { r"C:\w" } else { "/w" })
+    }
+
+    #[test]
+    fn jjs_output_is_titled_by_its_path_in_the_repository() {
+        let path = Path::new("src").join("a.rs");
+        let output = edit("jj-diff-x1/output/src/a.rs", None);
+        assert_eq!(title(&output, &cwd()), Some(path.display().to_string()));
+        let given = edit("jj-diff-x1/output/src/a.rs", Some("mine"));
+        assert_eq!(title(&given, &cwd()), Some("mine".to_owned()));
+        assert_eq!(title(&edit("out", None), &cwd()), None);
+    }
+
+    #[test]
+    fn two_jj_runs_on_one_file_share_a_journal_name() {
+        let root = cwd().join("repo");
+        let name = |dir: &str| {
+            journal_name(&edit(&format!("{dir}/output/src/a.rs"), None), &cwd(), Some(&root))
+        };
+        assert_eq!(name("jj-diff-x1"), root.join("src").join("a.rs"));
+        assert_eq!(name("jj-diff-y2"), name("jj-diff-x1"));
+    }
+
+    #[test]
+    fn a_plain_output_names_its_own_journal() {
+        let root = cwd().join("repo");
+        assert_eq!(journal_name(&edit("out", None), &cwd(), Some(&root)), cwd().join("out"));
+    }
+}

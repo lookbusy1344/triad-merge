@@ -904,6 +904,51 @@ The rows on screen colour 110–185 ms after the first frame at any length; a ch
 5. The top panes parse only the chunks on screen and their neighbours, and keep 16 per input (owner, 2026-11-04).
 6. Past `syntax-whole-file-max-lines` the editors parse a chunk at a time with triad's highlighter (owner, 2026-11-04).
 
+## H. Diff editor
+
+`triad-merge edit` chooses which changes of a file to keep (spec §6.1), as jj's diff editor (spec §7.1). Section numbers follow [PLAN-diff-editor.md](PLAN-diff-editor.md), which holds the open sections.
+
+### H3 Selection as a merge
+
+A selection is a merge whose base and left are the same text, LEFT. Every change is then `RightOnly`, so the automatic result is RIGHT and a pick of left drops a change. The resolution model, undo, the journal and the ruler serve it unchanged. `MergeOptions::purpose` is `Purpose::Selection`, so the journal records it and a merge of the same texts never takes up a selection's commands. Four things differ from a merge:
+
+- **Encoding.** A merge writes base's encoding. Here that is the encoding before the change, so a change of encoding would be lost with every change kept. `MergeDocument::output_encoding` takes right's, or left's when the result is left's text and not right's: keeping all gives RIGHT's bytes, dropping all LEFT's. A partial selection takes right's, or left's when right is empty: a part of a deleted file keeps the file's encoding.
+- **Picks replace.** A toggle of left on a kept change would append the old text after the new. The window sends `Command::Pick` with the one source.
+- **Commands of a merge.** `MergeWindow::on_merge_actions` binds the actions for a base, for both sides and for conflicts, and a selection leaves them unbound: macOS then greys their menu items and the keys do nothing. The toolbar draws `SELECTION_GROUPS`.
+- **Moves.** A moved block's other end is named as left's line, since the base pane is hidden and left has its line numbers.
+
+`MergeDocument::kept` counts the regions whose text is not left's, so a change edited in part counts as kept.
+
+### H4 One file at a time
+
+`merge_session::edit` loads the two versions, names the window and names the journal. jj makes a new directory `jj-diff-<random>` for each run, so the journal's name is the file's path under the repository's root, as for `jj resolve`. The comparison settings do not reach `edit::options`, and the output keeps each line's ending.
+
+jj opens a window per file, and the three texts share a name. So the panes are titled by their part in the change, and the result's heading gives the path.
+
+### H5 Entries of every kind
+
+`edit::load` reads each side without following links into a `Version`: absent, a file with its content, size and executable bit, or a link. Text on both sides, or text against an absent file, gives a document with regions. Every other pair is chosen whole, over a document of empty texts.
+
+- **The file itself is a choice of the document.** `Purpose::Selection { file }` says how the file changes beside its lines: not at all, its executable bit, or whole. `Command::PickFile` picks the side it comes from, and `Step` carries it, so undo, the journal and `--commands` serve it as they serve a pick. A pick of one side everywhere takes it in the same step.
+- **`Destination::Selection` writes the path.** An added file with no text left is absent, while a file whose text the change removed is empty: the text alone cannot tell the two apart, so the `Target` keeps both versions. A whole version copies as a stream, so a file past the size limit needs no memory.
+- **Modes.** jj makes LEFT read-only, so its mode is not copied. The executable bit is set for whoever may read OUTPUT, or cleared; the other bits stay OUTPUT's, or a new file's.
+- **Links.** A save to a merge's OUTPUT follows a link there. A selection replaces it: the link is the thing chosen, and its target may lie outside jj's tree. A link in place of a directory above the path, inside jj's tree, is an entry of its own: the paths behind it are absent, and nothing is written or removed through it (`io::link_above`).
+- **The whole-file window is a tool window**, not the merge window with empty panes: the two versions are two rows, and the selected one is the result. It writes from a background thread, and its frame's Save & Exit handler is overridden, since other tool windows have nothing to save.
+
+### H6 Line selection
+
+- A selection's lines are a merge's line picks: `Resolution::Lines` and `Command::ToggleLines`. No second resolution holds them, so origins, gutter marks and undo serve both.
+- **Order.** A merge keeps the order of the presses. A selection sorts the runs by side, then line (`line_pick::in_line_order`): the removals dropped, then the additions kept, as git gui's Stage Lines does. A dropped removal cannot keep a place between two added lines, since a changed region pairs no lines.
+- **Whole sides.** Lines that make up one side's text are a `Pick` of that side. For a side without lines, such as left in an insertion, that is the choice of no line.
+- **`SetLines`** says on or off where `ToggleLines` finds out. Every line starts on, so a press turns one off, and a toggle of the run a shift-press makes would turn it back on. `merge_view::line_pick::press` picks the command.
+- No key acts on a single line: the top panes have a selection and no caret. Pick Selected Lines serves the keyboard.
+
+### H8 Install
+
+- `install --jj` always writes `edit-args` and `edit-invocation-mode`: they act only when a command names triad. `ui.diff-editor` changes what `jj split` opens for everyone who types it, so it takes `--diff-editor` (owner, 2026-12-10).
+- A plain install does not reset `ui.diff-editor`. Users rerun `install` after moving the binary, and that run must keep their choice.
+- `DiffEditor` goes through `Backend::install`. git has none: the command line refuses the flag, and its backend ignores the value.
+
 ## I. jj-native features
 
 Features git cannot have (spec §1.2, §7.5). Each rests on something jj records and git does not:

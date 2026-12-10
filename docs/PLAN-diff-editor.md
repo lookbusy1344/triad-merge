@@ -2,7 +2,7 @@
 
 Inputs: [SPEC.md](SPEC.md), [PLAN.md](PLAN.md), [DESIGN.md](DESIGN.md). Rules for changes: `AGENTS.md`.
 
-This file is part H, a deferred proposal. It has no delivery date; PLAN.md §2 holds the active queue. Cite it by part and section: §H4 is section 4 here; §A–§F are in DESIGN.md. [PLAN.md](PLAN.md) §1–§3 carry its status and next steps. Each section is one or more commits, lands with its spec change, and follows the ground rules of §A1.
+This file holds the open sections of part H. §H3–§H5 are built: spec §6.1 and §7.1, `DESIGN.md` §H3–§H5. Cite it by part and section: §H4 is section 4 here; §A–§F are in DESIGN.md. [PLAN.md](PLAN.md) §1–§3 carry its status and next steps. Each section is one or more commits, lands with its spec change, and follows the ground rules of §A1.
 
 ## H1 Goal
 
@@ -12,7 +12,7 @@ triad becomes jj's diff editor: the tool `jj split`, `jj squash -i`, `jj commit 
 |---|---|---|
 | `jj resolve`, `git mergetool` | Done | — |
 | `jj diff --tool`, `jj interdiff --tool`, `git difftool` | File diff and directory listing built | File list beside the panes (§H10) |
-| `jj split`, `jj squash -i`, `jj commit -i`, `jj restore -i`, `jj diffedit` | Not supported | §H4–§H8 |
+| `jj split`, `jj squash -i`, `jj commit -i`, `jj restore -i`, `jj diffedit` | Every changed path, one window each | §H7 |
 | `git add -p`, `git reset -p`, `git restore -p` | No hook in git | `triad-merge stage`, `unstage`, `discard` (§H9) |
 
 The selection is the core of the feature: per change, per line, and per file, with undo, in triad's merge window.
@@ -33,66 +33,19 @@ From jj's source at 0.47.1 (`cli/src/merge_tools/external.rs`, `diff_working_cop
 
 ## H3 Selection as a merge
 
-A diff edit is a merge where base and left are the same text:
-
-- Base and left: the `$left` file. Right: the `$right` file. Output: the `$output` file.
-- Every change is `RightOnly`, so the automatic result is `$right`, which is jj's default: no change to the selection.
-- Picking right keeps a change in the selection. Picking left drops it and restores the left text. An edit in the result pane is an `Edited` region, as in a merge.
-- The resolution model (spec §4.4), undo, the recovery journal, the ruler, Take Whole Left File (drop everything) and Take Whole Right File (keep everything) work unchanged.
-- The edit runs under jj semantics with hunk level `line`, whitespace mode `none` and line endings compared. jj's diff gives the hunks `jj diff` shows. An ignored difference would be kept without being shown, so the comparison settings do not apply.
-- triad uses the three-pane form: `edit-args = ["edit", "$left", "$right", "$output"]`. Left and right stay read-only, and `$right` stays intact for the whole session.
-
-The window is the merge window in a selection layout: left titled Parent, right titled Change, the result titled Selected. The base pane and its toggle are hidden. A pick target on the right pane keeps a change; one on the left drops it. The status bar counts kept changes: `4 of 9 changes kept`. No region is a conflict, so Save & Exit asks no confirmation.
+Built: spec §6.1, `DESIGN.md` §H3.
 
 ## H4 Step 1: `triad-merge edit`, file by file
 
-```
-triad-merge edit LEFT RIGHT OUTPUT [--title T]
-triad-merge edit --headless LEFT RIGHT OUTPUT --commands FILE
-```
-
-- A new form in `merge-cli`, `merge-session` and `merge-app`. Text files only at this step; §H5 adds the other entries.
-- jj config, from `install --jj` (§H8):
-
-  ```toml
-  [merge-tools.triad]
-  edit-args = ["edit", "$left", "$right", "$output"]
-  edit-invocation-mode = "file-by-file"
-  ```
-
-- The title is the path below `jj-diff-<random>/output`, found as `diff` finds jj's paths (spec §7.1). `edit` never redirects to the working copy and shows no "edits are lost" banner.
-- Save & Exit writes OUTPUT with the atomic write of spec §6.2 and exits with 0. The write keeps OUTPUT's permissions, so the executable bit survives. Cancel exits with 2 and leaves OUTPUT as jj wrote it; jj then aborts the command.
-- A missing side reads as empty and is handled by §H5's entry rules; this step refuses it with exit code 3.
-- `--headless --commands` applies merge commands as spec §6.1 describes, for scripts and the CLI tests.
-- Line origins (spec §7.3) are off: jj's temporary trees name no revision.
+Built: spec §6.1 and §7.1, `DESIGN.md` §H4.
 
 ## H5 Step 2: whole-file entries
 
-Each path is an entry. An entry is a regular file, an executable file, a symlink or absent in each tree. An entry carries a text selection only when both sides are text files or absent.
-
-| Entry | Choice |
-|---|---|
-| Text file changed | Regions, as §H3 |
-| Added text file (left absent) | Regions against empty left; dropping every region makes the output absent |
-| Deleted text file (right absent) | Regions against empty right; keeping every region makes the output absent |
-| Executable bit changed | Keep or drop the mode change, beside the text selection |
-| Empty file added or deleted, binary file, symlink, type change | Keep or drop the whole entry |
-
-- An absent side and an empty file differ. The output is absent when the selection takes the absent side's text in every region, or when the entry is dropped whole.
-- Dropping a deleted file recreates it with left's bytes and mode, and creates its parent directories.
-- Binary is spec §4.1's rule. A binary entry shows the two sizes; it never exits with 3, which would abort the jj command.
-- A file with conflict markers is plain text here. jj parses markers back on snapshot, so an edit to a marker line changes the conflict. The window shows a banner on such a file.
-- Tests: every row of the table, each kept and dropped, with the output tree checked byte for byte and mode for mode; an added file with every region dropped is absent, not empty; a deleted file kept whole recreates its directory.
+Built: spec §6.1, `DESIGN.md` §H5. Open: in `file-by-file` mode a file that a directory replaced cannot come back, since jj passes the directory's files after it. §H7 sees both and writes the tree in order: removals, then files.
 
 ## H6 Step 3: line selection
 
-Hunk selection is the minimum. Line selection lets a change be split inside a hunk.
-
-- A changed region holds removed lines (from left) and added lines (from right). Each line is kept or dropped on its own.
-- The region's output is the removed lines that are dropped from the selection, in order, then the added lines that are kept, in order. This is the rule of git gui's Stage Lines: a dropped removal becomes context, a dropped addition disappears.
-- Core: a new resolution, `Lines { removed, added }`, two bit sets over the region's lines. Every line kept equals a pick of right; every line dropped equals a pick of left; the core normalises both. Journal format version rises by one.
-- UI: a check mark in each pane's gutter on a changed line. Click toggles one line, shift-click a range, Space the caret's line or the selection's lines. A region with mixed lines shows a mixed mark. Each toggle is one undo step.
-- Tests: hand-computed outputs for a region of 2 removed and 3 added lines under each of several selections; normalisation to a plain pick; undo across a partial selection; journal replay.
+Built: spec §6.1, `DESIGN.md` §H6.
 
 ## H7 Step 4: directory mode
 
@@ -105,13 +58,11 @@ One window for the whole change, with `edit-invocation-mode = "dir"`.
 - Save & Exit writes every entry whose selection differs from right, then exits with 0. Cancel exits with 2 and writes nothing. A failed write shows an alert and leaves the window open; entries already written stay written, and the next save writes the rest.
 - The recovery journal keys on the hashes of every entry's inputs and holds each document's command log.
 - Spec §9 gains targets: open a 1 000-file change, step between files, save.
-- `install --jj` switches to `edit-invocation-mode = "dir"` when this lands.
+- `install --jj` writes `edit-invocation-mode = "dir"` when this lands.
 
 ## H8 Step 5: install
 
-- `install --jj` writes `edit-args` and `edit-invocation-mode` into `[merge-tools.triad]`, beside the existing keys, and sets `ui.diff-editor = "triad"`, as it sets `ui.merge-editor`. `--no-diff-editor` leaves `ui.diff-editor` alone.
-- `ui.diff-instructions` stays as the user set it: the directory window shows the instructions (§H7), and `file-by-file` never sees them.
-- Tests: as spec §7.1's install tests: a second run leaves the file byte for byte as it was, and other tools' sections stay.
+Built for `file-by-file`: spec §7.1, `DESIGN.md` §H8. Open: the switch to `dir`, with §H7.
 
 ## H9 Step 6: git parity
 
@@ -144,19 +95,17 @@ The directory window of §H7 without a result pane: two panes and the file list,
 
 ## H12 Order
 
-1. §H3 and §H4: a usable `jj split` and `jj squash -i` on text files, file by file.
-2. §H5: every entry kind, so no jj command aborts on a binary or deleted file.
-3. §H8 for `file-by-file`.
-4. §H6: line selection.
-5. §H7, then §H8's switch to `dir`.
-6. §H9.
-7. §H10, if wanted.
+1. §H3, §H4 and §H5: built.
+2. §H8 for `file-by-file`: built.
+3. §H6: line selection: built.
+4. §H7, then §H8's switch to `dir`.
+5. §H9.
+6. §H10, if wanted.
 
 ## H13 Open points
 
 - Pane titles. jj passes no labels. Parent and Change fit `split`, `squash -i` and `commit -i`; `restore -i` and `diffedit` read slightly off. Reading command names out of `JJ-INSTRUCTIONS` would be fragile, so the instructions show as text and the titles stay fixed.
 - Whether §H6's line rule needs a mode that keeps a dropped removal beside its replacement, for a replaced line pair split one way and the other. git gui and jj's built-in editor use the rule above.
-- Whether `install --jj` sets `ui.diff-editor` by default (§H8) or only on request. It replaces jj's built-in editor.
 - Whether `unstage` and `discard` ship with `stage` or follow it.
 
 ## H14 Out of scope

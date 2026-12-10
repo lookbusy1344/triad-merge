@@ -50,7 +50,8 @@ mod jj {
     fn tool_table() -> toml::Table {
         let dir = dir();
         let path = dir.path().join("config.toml");
-        install::jj(&path, Path::new(BINARY)).expect("the install succeeds");
+        install::jj(&path, Path::new(BINARY), install::DiffEditor::Unchanged)
+            .expect("the install succeeds");
         let mut config: toml::Table =
             std::fs::read_to_string(&path).expect("the config reads").parse().expect("TOML");
         let tools = config.remove("merge-tools").expect("merge-tools");
@@ -182,6 +183,37 @@ mod jj {
         };
         assert_eq!(diff.left, PathBuf::from("left/a.rs"));
         assert_eq!(diff.right, PathBuf::from("right/a.rs"));
+    }
+
+    #[test]
+    fn jj_s_edit_arguments_keep_the_change_of_the_path_jj_names() {
+        let dir = dir();
+        let at = |side: &str| dir.path().join(side).join("a.txt");
+        for (side, text) in [("left", "a\nb\n"), ("right", "a\nB\n"), ("output", "a\nB\n")] {
+            std::fs::create_dir(dir.path().join(side)).expect("the side's directory");
+            std::fs::write(at(side), text).expect("the side is written");
+        }
+        let table = tool_table();
+        assert_eq!(table["edit-invocation-mode"].as_str(), Some("file-by-file"));
+        let args = vcs_jj::testing::interpolate(
+            &strings(&table, "edit-args"),
+            &["left", "right", "output"].map(|side| (side, at(side).into_os_string())).into(),
+        );
+        let Invocation::Window(Window::Edit(_)) = parsed(args.iter().cloned()) else {
+            panic!("a selection window");
+        };
+        // The one change from what jj runs: no window, and every change dropped.
+        let commands = dir.path().join("commands");
+        std::fs::write(&commands, r#"{"PickAll":{"scope":"All","sources":[{"Side":0}]}}"#)
+            .expect("the commands are written");
+        let ran = command()
+            .args(args)
+            .args(["--headless", "--commands"])
+            .arg(commands)
+            .output()
+            .expect("triad runs");
+        assert_eq!(ran.status.code(), Some(0), "{ran:?}");
+        assert_eq!(std::fs::read_to_string(at("output")).expect("output"), "a\nb\n");
     }
 }
 

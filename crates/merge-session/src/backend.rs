@@ -19,7 +19,7 @@ use merge_core::merge3::Inputs;
 use vcs::{RepoKind, Repository, VcsError};
 
 use crate::env::Env;
-use crate::install::{InstallError, Installed};
+use crate::install::{DiffEditor, InstallError, Installed};
 use crate::repository::Discovery;
 
 pub use git::Git;
@@ -82,13 +82,19 @@ pub trait Backend: Sync {
     fn user_config(&self, env: &Env) -> Result<PathBuf, InstallError>;
 
     /// Write the VCS's merge and diff tool entries for `program` (spec §7.1) to the config
-    /// file at `config`, keeping everything else in it.
+    /// file at `config`, keeping everything else in it. A VCS with a diff editor of its own sets
+    /// it as `diff_editor` says.
     ///
     /// # Errors
     ///
     /// [`InstallError`] when the file cannot be read, parsed or written, or `program` is not
     /// UTF-8. The file is then unchanged.
-    fn install(&self, config: &Path, program: &Path) -> Result<Installed, InstallError>;
+    fn install(
+        &self,
+        config: &Path,
+        program: &Path,
+        diff_editor: DiffEditor,
+    ) -> Result<Installed, InstallError>;
 }
 
 /// Where a VCS's merge tool call names the conflicted file, whose line origins a merge looks
