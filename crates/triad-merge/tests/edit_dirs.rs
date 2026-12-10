@@ -194,9 +194,8 @@ fn a_command_that_does_not_apply_writes_nothing() {
 fn jjs_instructions_are_no_change_unless_the_tree_before_holds_the_file() {
     const NAME: &str = "JJ-INSTRUCTIONS";
     let trees = Trees::new(BEFORE, AFTER);
-    for side in ["right", "output"] {
-        trees.write(side, NAME, "You are splitting\n");
-    }
+    trees.write("right", NAME, "The content of this pane should NOT be edited. Any edits will be\nlost.\n\nYou are splitting\n");
+    trees.write("output", NAME, "Please make your edits in this pane.\n\nYou are splitting\n");
     assert!(trees.refused(&[(NAME, KEEP_LEFT)]).contains("names a path without a change"));
     trees.write("left", NAME, "tracked\n");
     assert_eq!(trees.selected(&[(NAME, KEEP_LEFT)])[NAME], "tracked\n");

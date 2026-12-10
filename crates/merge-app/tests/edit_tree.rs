@@ -498,7 +498,7 @@ fn a_file_that_cannot_be_read_says_why_and_leaves_the_one_shown(cx: &mut TestApp
 #[gpui_kit::test]
 fn jjs_note_shows_its_first_paragraph_and_a_click_the_rest(cx: &mut TestAppContext) {
     let dir = trees(BEFORE, AFTER);
-    let note = "You are splitting a commit\n\nAdjust the right side.\n";
+    let note = "Please make your edits in this pane.\n\nYou are splitting a commit\n\nAdjust the right side.\n";
     fs::write(dir.path().join("output").join("JJ-INSTRUCTIONS"), note).expect("written");
     let opened = open(cx, dir);
     assert_eq!(label(cx, opened.window, INSTRUCTIONS_ID), "You are splitting a commit");

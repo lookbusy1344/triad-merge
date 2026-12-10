@@ -2,6 +2,7 @@
 //! OUTPUT, as jj runs a diff editor once for a whole change (spec §6.1, §7.1).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
@@ -30,6 +31,19 @@ const JJ_PANE_NOTES: [&str; 2] =
     ["Please make your edits in this pane.", "You are using the experimental 3-pane diff editor"];
 /// Between two paragraphs of the note.
 const PARAGRAPH: &str = "\n\n";
+/// The opening lines jj puts in the two panes when it supplies a separate output tree.
+const JJ_RIGHT_NOTE: &[u8] =
+    b"The content of this pane should NOT be edited. Any edits will be\nlost.\n\n";
+const JJ_OUTPUT_NOTE: &[u8] = b"Please make your edits in this pane.\n\n";
+/// The introductions jj uses when its right tree is also its output tree.
+const JJ_TWO_PANE_NOTES: &[&[u8]] = &[
+    b"You are editing changes in: ",
+    b"You are moving changes from: ",
+    b"You are restoring changes from: ",
+    b"You are selecting changes from: ",
+    b"You are splitting a commit into two: ",
+    b"You are splitting the working-copy commit: ",
+];
 
 /// What becomes of an entry nothing is chosen for.
 const KEPT: Chosen = Chosen::Side(RIGHT);
@@ -219,7 +233,7 @@ impl Sink {
 
 impl Tree {
     /// List the paths that differ between `roots`' LEFT and RIGHT, the text of each file read
-    /// within `limit`. [`JJ_INSTRUCTIONS`] at the root is left out unless LEFT holds it too.
+    /// within `limit`. jj's note at the root is left out ([`holds_note`]).
     ///
     /// # Errors
     ///
@@ -231,11 +245,10 @@ impl Tree {
             return Err(DirDiffError::NotADirectory(roots.output).into());
         }
         let mut paths: BTreeSet<PathBuf> = dir_diff::paths_below(&roots.left)?.collect();
-        let instructions = (!paths.contains(Path::new(JJ_INSTRUCTIONS)))
-            .then(|| instructions(&roots.output, limit))
-            .flatten();
+        let noted = !paths.contains(Path::new(JJ_INSTRUCTIONS)) && holds_note(&roots)?;
+        let instructions = noted.then(|| instructions(&roots.output, limit)).flatten();
         let after = dir_diff::paths_below(&roots.right)?;
-        paths.extend(after.filter(|path| path != Path::new(JJ_INSTRUCTIONS)));
+        paths.extend(after.filter(|path| !noted || path != Path::new(JJ_INSTRUCTIONS)));
         let entries = changed(
             &roots,
             paths.into_iter().map(|path| (path, Bits::Files(ModeReader::Jj))),
@@ -521,15 +534,37 @@ fn write_files(
     Ok(())
 }
 
+/// Whether [`JJ_INSTRUCTIONS`] in the trees after a change is jj's note, where the tree before
+/// it holds no such file. With separate trees each pane's note has a different introduction.
+/// When RIGHT is OUTPUT, jj puts its command instructions there without a pane introduction.
+fn holds_note(roots: &Edit) -> Result<bool, SessionError> {
+    let [right, output] = [&roots.right, &roots.output].map(|root| root.join(JJ_INSTRUCTIONS));
+    let is_file = |path: &Path| path.symlink_metadata().is_ok_and(|found| found.is_file());
+    if !is_file(&output) {
+        return Ok(false);
+    }
+    if roots.right == roots.output {
+        let most = JJ_TWO_PANE_NOTES.iter().map(|start| start.len()).max().unwrap_or_default();
+        let prefix = note_prefix(&output, most)?;
+        return Ok(JJ_TWO_PANE_NOTES.iter().any(|start| prefix.starts_with(start)));
+    }
+    Ok(note_prefix(&output, JJ_OUTPUT_NOTE.len())? == JJ_OUTPUT_NOTE
+        && (!is_file(&right) || note_prefix(&right, JJ_RIGHT_NOTE.len())? == JJ_RIGHT_NOTE))
+}
+
+fn note_prefix(path: &Path, len: usize) -> Result<Vec<u8>, SessionError> {
+    let mut prefix = Vec::with_capacity(len);
+    std::fs::File::open(path)
+        .and_then(|file| file.take(len as u64).read_to_end(&mut prefix))
+        .map_err(|source| SessionError::Read { path: path.to_owned(), source })?;
+    Ok(prefix)
+}
+
 /// jj's note in the tree at `output`. One that cannot be read is left out: the selection does
 /// not need it.
 fn instructions(output: &Path, limit: ByteLimit) -> Option<String> {
-    let path = output.join(JJ_INSTRUCTIONS);
-    if !path.symlink_metadata().is_ok_and(|found| found.is_file()) {
-        return None;
-    }
     let bytes = limit
-        .read_file(&path)
+        .read_file(&output.join(JJ_INSTRUCTIONS))
         .inspect_err(|error| tracing::warn!(%error, "cannot read jj's instructions"))
         .ok()?;
     let text = String::from_utf8_lossy(&bytes);

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use merge_content::ByteLimit;
 use merge_core::merge3::{LEFT, RIGHT};
 use merge_session::edit::Chosen;
-use merge_session::edit_tree::{Change, Tree, TreeError};
+use merge_session::edit_tree::{Change, Entry, Tree, TreeError};
 use merge_session::invocation::Edit;
 use tempfile::TempDir;
 
@@ -136,4 +136,69 @@ fn jjs_note_is_told_without_what_it_says_of_panes() {
 fn a_file_of_the_repository_is_no_note() {
     let trees = Trees::new(&[("JJ-INSTRUCTIONS", "mine\n")], &[("JJ-INSTRUCTIONS", "ours\n")]);
     assert_eq!(trees.read().instructions(), None);
+}
+
+/// jj leaves its note out when the change adds a file of that name, so both trees after it
+/// hold the file.
+#[test]
+fn a_file_a_change_adds_by_the_notes_name_is_an_entry() {
+    let trees = Trees::new(&[], &[("JJ-INSTRUCTIONS", "mine\n")]);
+    let tree = trees.read();
+    let found: Vec<_> = tree.entries().iter().map(|e| (e.path(), e.change())).collect();
+    assert_eq!(found, [(Path::new("JJ-INSTRUCTIONS"), Change::Added)]);
+    assert_eq!(tree.instructions(), None);
+    tree.write(&BTreeMap::from([(0, Chosen::Side(LEFT))])).expect("writes");
+    assert_eq!(trees.output("JJ-INSTRUCTIONS"), None);
+}
+
+#[test]
+fn an_added_file_can_start_like_jjs_note() {
+    let trees = Trees::new(
+        &[],
+        &[("JJ-INSTRUCTIONS", "You are splitting a commit into two: an example.\n")],
+    );
+    let tree = trees.read();
+    assert_eq!(
+        tree.entries().iter().map(Entry::path).collect::<Vec<_>>(),
+        [Path::new("JJ-INSTRUCTIONS")]
+    );
+    assert_eq!(tree.instructions(), None);
+    tree.write(&BTreeMap::from([(0, Chosen::Side(LEFT))])).expect("writes");
+    assert_eq!(trees.output("JJ-INSTRUCTIONS"), None);
+}
+
+/// The first lines of jj 0.48's notes for `split`, `commit`, `squash`, `restore`, `diffedit` and
+/// `absorb`, with `-i` where the command takes it.
+#[test]
+fn jjs_command_note_is_used_when_right_is_output() {
+    for note in [
+        "You are splitting a commit into two: tqvkutmr 77a54e66 two things\n",
+        "You are splitting the working-copy commit: tqvkutmr 77a54e66 two things\n",
+        "You are moving changes from: tqvkutmr 77a54e66 two things\n",
+        "You are restoring changes from: tqvkutmr 77a54e66 two things\n",
+        "You are editing changes in: tqvkutmr 77a54e66 two things\n",
+        "You are selecting changes from: tqvkutmr 77a54e66 two things to be considered for\n",
+    ] {
+        let trees = Trees::new(&[], &[("JJ-INSTRUCTIONS", note), ("a", "1\n")]);
+        let right = trees.root("right");
+        let roots = Edit { left: trees.root("left"), output: right.clone(), right, title: None };
+        let tree = Tree::read(roots, ByteLimit::default()).expect("reads");
+        assert_eq!(tree.entries().iter().map(Entry::path).collect::<Vec<_>>(), [Path::new("a")]);
+        assert_eq!(tree.instructions(), Some(note.trim_end()));
+    }
+}
+
+/// jj 0.48 writes a note into RIGHT too when it passes three directories, and not the same one.
+#[test]
+fn jjs_notes_in_both_trees_are_no_entry() {
+    const RIGHT_NOTE: &str = "The content of this pane should NOT be edited. Any edits will \
+        be\nlost.\n\nYou are splitting a commit into two: tqvkutmr 77a54e66 two things\n";
+    let trees = Trees::new(&[], &[("a", "1\n")]);
+    for (side, note) in [("right", RIGHT_NOTE), ("output", NOTE)] {
+        fs::write(trees.root(side).join("JJ-INSTRUCTIONS"), note).expect("written");
+    }
+    let tree = trees.read();
+    let found: Vec<_> = tree.entries().iter().map(Entry::path).collect();
+    assert_eq!(found, [Path::new("a")]);
+    assert!(tree.instructions().is_some_and(|note| note.starts_with("You are splitting")));
 }
