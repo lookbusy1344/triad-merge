@@ -1,23 +1,35 @@
 //! The recovery journal: writing it, hashing the inputs and offering a restore (spec §6.2).
 
-use std::io;
 use std::path::Path;
 use std::time::SystemTime;
 
 use gpui_kit::{AppContext as _, Context, PromptButton, PromptLevel, Window};
 use merge_core::boundaries::Boundaries;
-use merge_core::document::MergeDocument;
+use merge_core::document::{Command, MergeDocument};
 use merge_core::journal::{Journal, RestoreError};
-use merge_session::recovery::{FoundJournal, Locator, Recovery, WriteMode, Written, prune};
+use merge_session::recovery::{FoundJournal, Locator, Recovery, prune};
 use merge_syntax::boundaries::SyntaxBoundaries;
 use merge_view::highlight::Highlights;
 use merge_view::moves;
 use merge_view::rows::RowMap;
 
 use crate::ignore_closed_view;
+use crate::recovery::{JournalTasks, Journaled};
 use crate::strings::prompt;
 
-use super::{GO_AHEAD, JOURNAL_DEBOUNCE, MergeWindow, RebuildError, WindowSettings, with_rows};
+use super::{GO_AHEAD, MergeWindow, RebuildError, WindowSettings, with_rows};
+
+impl Journaled for MergeWindow {
+    type Line = Command;
+
+    fn tasks(&mut self) -> &mut JournalTasks {
+        &mut self.journal
+    }
+
+    fn journal(&mut self) -> Option<(&mut Recovery, &mut JournalTasks)> {
+        Some((self.session.recovery_mut()?, &mut self.journal))
+    }
+}
 
 impl MergeWindow {
     /// The recovery journal `settings` asks for, with the inputs' hashes computing.
@@ -34,78 +46,6 @@ impl MergeWindow {
             Self::hash_inputs(doc, recovery.locator(), window, cx);
             recovery
         })
-    }
-
-    /// Write the journal once commands pause for [`JOURNAL_DEBOUNCE`].
-    pub(super) fn schedule_journal(&mut self, cx: &mut Context<Self>) {
-        if self.session.recovery().is_none() {
-            return;
-        }
-        // Replacing the task drops the one waiting, which cancels it.
-        self.journal.waiting = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(JOURNAL_DEBOUNCE).await;
-            ignore_closed_view(this.update(cx, Self::write_journal));
-        }));
-    }
-
-    /// Start the next write on a background thread. While one runs, it starts the next when
-    /// it ends.
-    pub(super) fn write_journal(&mut self, cx: &mut Context<Self>) {
-        self.journal.waiting = None;
-        if self.journal.running.is_some() {
-            return;
-        }
-        let Some((write, upto)) = self.session.recovery().and_then(Recovery::next_write) else {
-            return;
-        };
-        self.journal.running = Some(cx.spawn(async move |this, cx| {
-            let mode = write.mode;
-            let result = cx.background_spawn(async move { write.run() }).await;
-            ignore_closed_view(this.update(cx, |this, cx| this.written(mode, upto, result, cx)));
-        }));
-    }
-
-    /// Take the result of a write that leaves the file with `upto` commands.
-    pub(super) fn written(
-        &mut self,
-        mode: WriteMode,
-        upto: usize,
-        result: io::Result<Written>,
-        cx: &mut Context<Self>,
-    ) {
-        let full = matches!(result, Ok(Written::Full));
-        if let Some(recovery) = self.session.recovery_mut()
-            && self.journal.written(recovery, mode, upto, result)
-        {
-            self.write_journal(cx);
-        }
-        // The status bar says the journal ended.
-        if full {
-            cx.notify();
-        }
-    }
-
-    /// Delete the journal's file on a background thread; then commands made since start a
-    /// new one.
-    pub(super) fn discard_journal(&mut self, cx: &mut Context<Self>) {
-        self.journal.cancel();
-        let Some(removal) = self.session.recovery_mut().and_then(Recovery::discard) else {
-            self.write_journal(cx);
-            return;
-        };
-        self.journal.running = Some(cx.spawn(async move |this, cx| {
-            let result = cx.background_spawn(async move { removal.run() }).await;
-            ignore_closed_view(this.update(cx, |this, cx| this.removed(result, cx)));
-        }));
-    }
-
-    /// Take the result of the journal's removal.
-    pub(super) fn removed(&mut self, result: io::Result<Written>, cx: &mut Context<Self>) {
-        if let Some(recovery) = self.session.recovery_mut()
-            && self.journal.removed(recovery, result)
-        {
-            self.write_journal(cx);
-        }
     }
 
     /// Off the UI thread, delete old journals, hash the inputs and read the journal they

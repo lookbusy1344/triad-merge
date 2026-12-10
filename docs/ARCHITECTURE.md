@@ -286,6 +286,7 @@ The layer under both front ends. It owns everything a merge does outside the eng
 - `resolve::load` reads a conflict for `resolve`: from the repository through `read_conflict`, or else from the file's conflict markers (`merge_core::markers`). `load_at_commit` reads one in another jj commit for the stack window.
 - `native` loads the inputs of `diff PATH` (the working-copy file and its parent revision, or a jj operation's version) and lists changed files for `diff [--rev]` and `diff --since`.
 - `dir_diff` lists the files that differ between two directories.
+- `edit_tree` is `edit` on three directories (`DESIGN.md` §H7): `Tree::read` pairs the trees into entries, each an `edit::Target`; `document` opens one; `write` puts the selection into OUTPUT. `replay::apply_tree_file` applies a command file to it.
 - `origin` finds which commit each input's line origins come from: one whose file holds the input's exact bytes, or for the working copy its parent by a line diff (`DESIGN.md` §C3). `carry` moves an annotation onto an edited text.
 
 ### 8.4 Saving and ending
@@ -348,6 +349,7 @@ The top panes are rows, not editors: `pane_scroll`, `row_wrap` and `sideways` sc
 
 - `diff_window`: the two-way diff, two editable panes over a `DiffDocument`, with region recomputation debounced off the UI thread; `unified_pane` for the unified layout.
 - `dir_window`, `stack_window`, `history_window`, `absorb_window`, `whole_window`: tool windows. `whole_window` keeps or drops a path `edit` offers whole. The directory window lists two directories, the working copy's changes, or a jj change's edits since an earlier version (`diff --since`).
+- `tree_window`: `edit` on three directories. It hosts a merge window per file as a page (`window/page.rs`) and saves and closes for them all; `file_list` is the list beside the panes.
 - `evolog_window`: a jj change's versions; each opens `dir_window` on the change's edits since that version.
 - `tool_window` opens all five tools under the `theme` setting and frames them, delivers job and child-window task results to the tool, and defers a close until they settle. `pick_list` draws the lists and handles selection, keyboard navigation and scrolling for the single-list tools.
 - `open_dialog`, `about`, `prompt_view` (Linux alerts), `menu_bar` (Linux and Windows in-window menus).
@@ -362,7 +364,7 @@ The top panes are rows, not editors: `pane_scroll`, `row_wrap` and `sideways` sc
 - Text: `strings` holds every string a window shows, each a Fluent message from `locales/` formatted by `i18n`; `error_text` names each error in the run's language; `load_error::LoadError` carries a window's failed background load to the UI thread.
 - `keys` turns `merge-config`'s `KeyBindings` into GPUI's.
 - `choice`: the ways to fill a region from the two sides, for the result pane's right-click menu.
-- `recovery`: the tasks that write the session's recovery journal on the background executor.
+- `recovery`: the tasks that write a window's recovery journal on the background executor. `Journaled` is the part `MergeWindow` and `TreeWindow` share.
 - `settings_file`: Settings… opens the config file in the default editor, writing the template first when the file is missing.
 - `assets` and `logo`: the icons and the logo, in the tones that read on the theme.
 - `measure`: `TRIAD_MEASURE=<mode>` makes the merge window drive itself and report frame times (`DESIGN.md` §A6.7).

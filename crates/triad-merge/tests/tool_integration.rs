@@ -186,7 +186,7 @@ mod jj {
     }
 
     #[test]
-    fn jj_s_edit_arguments_keep_the_change_of_the_path_jj_names() {
+    fn jj_s_edit_arguments_keep_the_changes_of_the_trees_jj_names() {
         let dir = dir();
         let at = |side: &str| dir.path().join(side).join("a.txt");
         for (side, text) in [("left", "a\nb\n"), ("right", "a\nB\n"), ("output", "a\nB\n")] {
@@ -194,17 +194,20 @@ mod jj {
             std::fs::write(at(side), text).expect("the side is written");
         }
         let table = tool_table();
-        assert_eq!(table["edit-invocation-mode"].as_str(), Some("file-by-file"));
+        assert_eq!(table["edit-invocation-mode"].as_str(), Some("dir"));
         let args = vcs_jj::testing::interpolate(
             &strings(&table, "edit-args"),
-            &["left", "right", "output"].map(|side| (side, at(side).into_os_string())).into(),
+            &["left", "right", "output"]
+                .map(|side| (side, dir.path().join(side).into_os_string()))
+                .into(),
         );
         let Invocation::Window(Window::Edit(_)) = parsed(args.iter().cloned()) else {
             panic!("a selection window");
         };
         // The one change from what jj runs: no window, and every change dropped.
         let commands = dir.path().join("commands");
-        std::fs::write(&commands, r#"{"PickAll":{"scope":"All","sources":[{"Side":0}]}}"#)
+        let drop_all = r#"{"PickAll":{"scope":"All","sources":[{"Side":0}]}}"#;
+        std::fs::write(&commands, format!(r#"{{"path":"a.txt","command":{drop_all}}}"#))
             .expect("the commands are written");
         let ran = command()
             .args(args)

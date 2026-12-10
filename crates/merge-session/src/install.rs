@@ -226,7 +226,7 @@ pub fn jj(
         // The run's working directory and absolute paths find the repository (spec §7.1).
         diff_do_chdir: false,
         edit_args: &JJ_EDIT_ARGS,
-        edit_invocation: DiffInvocation::FileByFile,
+        edit_invocation: DiffInvocation::Dir,
         diff_editor: diff_editor == DiffEditor::Triad,
     };
     let after = set_tool(&before, &tool).map_err(|error| match error {

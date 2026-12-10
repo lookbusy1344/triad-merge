@@ -12,18 +12,18 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, Theme};
 use gpui_kit::{
     App, Context, Div, ElementId, FocusHandle, FontWeight, Hsla, InteractiveElement as _,
     KeyBinding, ParentElement as _, Pixels, Role, ScrollHandle, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, actions, div,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, actions, div,
     prelude::FluentBuilder as _, px,
 };
 
 actions!(pick_list, [SelectNext, SelectPrevious, Activate, Leave]);
 
 /// The key context of a focused list.
-const CONTEXT: &str = "PickList";
+pub(crate) const CONTEXT: &str = "PickList";
 /// A list row (`docs/STYLE.md`).
-const ROW_HEIGHT: Pixels = px(24.);
+pub(crate) const ROW_HEIGHT: Pixels = px(24.);
 /// A row's side padding (`docs/STYLE.md`).
-const ROW_PADDING: Pixels = px(8.);
+pub(crate) const ROW_PADDING: Pixels = px(8.);
 /// The space either side of a heading's mark.
 const MARK_PADDING: Pixels = px(4.);
 /// The band behind a heading's mark: lime, as the owner chose for jj's `@`, Tailwind's lime-400
@@ -110,6 +110,27 @@ impl Selection {
         if let Some(row) = self.selected.and_then(row) {
             self.scroll.scroll_to_item(row);
         }
+    }
+
+    pub(crate) fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.focus.focus(window, cx);
+    }
+
+    /// The list without an action of its own for Enter: `step` moves what is selected.
+    pub(crate) fn render_in<V: 'static>(
+        &self,
+        id: &'static str,
+        step: fn(&mut V, Step, &mut Window, &mut Context<V>),
+        cx: &Context<V>,
+    ) -> ObservedElement<Stateful<Div>> {
+        list(id, &self.focus, &self.scroll)
+            .flex_1()
+            .on_action(cx.listener(move |view, _: &SelectNext, window, cx| {
+                step(view, next, window, cx);
+            }))
+            .on_action(cx.listener(move |view, _: &SelectPrevious, window, cx| {
+                step(view, previous, window, cx);
+            }))
     }
 
     pub(crate) fn render<V: 'static>(

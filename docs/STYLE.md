@@ -69,6 +69,13 @@ The directory, stack, history and absorb windows are built from `tool_window` an
 - **Footer.** A result that belongs to the whole window, such as Preview Save's, sits under the lists over a 1 px `border`, laid out as the status line.
 - **Empty list.** One muted line where the first row would be: `No files differ.`
 
+## File list beside the panes
+
+`file_list`, in `edit` on directories, after Zed's git panel docked at the left. 260 px wide with a 1 px `border` at its right, under the toolbar and over the status bar, at 12 px chrome text. It takes a tool window's header, rows and list inset (§ Tool windows).
+
+- **Marks.** `●` kept whole, `◐` in part, `○` not at all, the pick targets' glyphs. A 16 px column, 8 px in from the row's right edge and 8 px from the path; the header's mark stands in the same column. A mark that keeps nothing is muted. Its accessible name says the state in words.
+- **Note.** jj's instructions stand between header and list over a 1 px `border`, muted, 12 px in from the sides with 4 px above and below. They wrap, and scroll past 160 px.
+
 ## Elevation
 
 A surface raised over the window is `elevation::surface`, after Zed's `ElevationIndex`: the popover's fill and text, a 1 px `border`, `theme.radius_lg` and a shadow for its height. `Elevation::Raised`, Zed's `ElevatedSurface`, holds a surface that leaves the rest of the window working: a menu, Go to Line. `Elevation::Modal`, Zed's `ModalSurface`, holds a dialog that takes the window until it closes: a prompt, over a scrim of black at 20 %. The shadows are Zed's figures, in `elevation.rs`. Inline parts, such as the toolbar, the headings and the status bar, sit flat.

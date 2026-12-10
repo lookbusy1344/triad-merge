@@ -13,6 +13,7 @@ use merge_core::document::{MergeDocument, MergeOptions, OutputEnding};
 use merge_session::WindowForm;
 use merge_session::diff_tool::{self, Access, Tool, ToolPair, ToolSide};
 use merge_session::edit::Target;
+use merge_session::edit_tree::Tree;
 use merge_session::invocation::{Absorb, DiffSince, Edit, Evolog, History, Resolve, Stack, Window};
 use merge_session::jj_native::Listing;
 use merge_session::native::InterdiffFile;
@@ -31,6 +32,7 @@ use crate::history_window::{self, HistoryStart};
 use crate::measure::{self, Measure};
 use crate::resolve_queue::{self, Queue};
 use crate::stack_window::{self, StackStart};
+use crate::tree_window::{self, TreeStart};
 use crate::whole_window::{self, WholeStart};
 use crate::window::{OpenError, Opening, OriginLookup, Watching, WindowSettings};
 use crate::{ExitCode, Finish, Typography, open_dialog, strings};
@@ -150,6 +152,9 @@ fn run_edit(
     bindings: KeyBindings,
 ) -> ExitCode {
     let cwd = working_dir(base.cwd.as_deref());
+    if merge_session::edit_tree::is_tree(edit, &cwd) {
+        return run_edit_tree(edit, &cwd, repo, base, errors, bindings);
+    }
     match merge_session::edit::load(edit, &cwd, base.limit) {
         Ok(Some((_, target))) if target.whole() => {
             let title = merge_session::edit::title(edit, &cwd)
@@ -190,6 +195,28 @@ fn edit_settings(
         line_ending: OutputEnding::Keep,
         ..base
     }
+}
+
+/// `edit LEFT_DIR RIGHT_DIR OUTPUT_DIR` (spec §6.1): the window that lists the changed files.
+fn run_edit_tree(
+    edit: &Edit,
+    cwd: &Path,
+    repo: &RunRepository,
+    base: WindowSettings,
+    errors: Vec<String>,
+    bindings: KeyBindings,
+) -> ExitCode {
+    let tree = match Tree::read(edit.clone(), base.limit) {
+        Ok(tree) if tree.entries().is_empty() => return ExitCode::Resolved,
+        Ok(tree) => tree,
+        Err(error) => return report(&error.to_string()),
+    };
+    let root = repo.found().map(|repo| repo.root.as_path());
+    let journal_name = merge_session::edit::journal_name(edit, cwd, root);
+    let settings =
+        WindowSettings { title: edit.title.clone(), journal_name: Some(journal_name), ..base };
+    let start = TreeStart { tree, repo: repo.kind(), settings, errors };
+    launch(bindings, move |cx| opened(tree_window::start(start, cx), cx))
 }
 
 /// `diff [PATH] --since OLD [-r REV]` (spec §7.5.4): with a path, the diff window on the

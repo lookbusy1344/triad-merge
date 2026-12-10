@@ -9,6 +9,7 @@
 use std::io;
 use std::path::Path;
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
@@ -27,10 +28,51 @@ const HEX_DIGITS_PER_BYTE: usize = 2;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InputHashes(Vec<String>);
 
+/// Hashes inputs that are no merge's texts, such as the files of two trees.
+#[derive(Debug, Default)]
+pub struct InputHasher(Sha256);
+
+impl InputHasher {
+    /// Add `bytes` as one part, told apart from the parts beside it.
+    pub fn part(&mut self, bytes: &[u8]) {
+        self.length(bytes.len() as u64);
+        self.0.update(bytes);
+    }
+
+    /// Add `reader`'s bytes as one part, `length` of them unless the source changes.
+    ///
+    /// # Errors
+    ///
+    /// The I/O error of a read that fails.
+    pub fn stream(&mut self, length: u64, mut reader: impl io::BufRead) -> io::Result<()> {
+        self.length(length);
+        loop {
+            let bytes = reader.fill_buf()?;
+            if bytes.is_empty() {
+                return Ok(());
+            }
+            self.0.update(bytes);
+            let read = bytes.len();
+            reader.consume(read);
+        }
+    }
+
+    fn length(&mut self, length: u64) {
+        self.0.update(length.to_le_bytes());
+    }
+
+    #[must_use]
+    pub fn finish(self) -> InputHashes {
+        InputHashes(vec![hex(&self.0.finalize())])
+    }
+}
+
+/// A session's commands. `C` is a [`Command`] for a merge of one file; a session on several
+/// files says which one each command is for.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Journal {
+pub struct Journal<C = Command> {
     header: Header,
-    commands: Vec<Command>,
+    commands: Vec<C>,
 }
 
 /// The journal's first line.
@@ -89,122 +131,19 @@ impl Journal {
         Self::with_hashes(input_hashes(doc.inputs()), doc.start())
     }
 
-    /// An empty journal for inputs with `hashes`, of a document that started from `start`.
+    /// [`Journal::empty`] for a merge.
     #[must_use]
     pub fn with_hashes(hashes: InputHashes, start: Start) -> Self {
-        let Start { options, alignment } = start;
-        Self {
-            header: Header { version: JOURNAL_VERSION, inputs: hashes.0, options, alignment },
-            commands: Vec::new(),
-        }
+        Self::empty(hashes, start)
     }
 
-    /// Read a journal file. A last line without its `\n` is dropped.
+    /// Read a merge's journal file, as [`Journal::read`] does.
     ///
     /// # Errors
     ///
-    /// [`ParseError::NoHeader`] without a whole first line, [`ParseError::Line`] for a whole
-    /// line that does not parse.
+    /// As [`Journal::read`].
     pub fn parse(bytes: &[u8]) -> Result<Self, ParseError> {
-        // Every whole line ends in `\n`; what follows the last one is cut short.
-        let Some(end) = bytes.iter().rposition(|&b| b == LINE_END) else {
-            return Err(ParseError::NoHeader);
-        };
-        let mut lines = bytes[..end].split(|&b| b == LINE_END).enumerate();
-        let Some((index, header)) = lines.next() else {
-            return Err(ParseError::NoHeader);
-        };
-        let header =
-            serde_json::from_slice(header).map_err(|source| ParseError::Line { index, source })?;
-        let commands = lines
-            .map(|(index, line)| {
-                serde_json::from_slice(line).map_err(|source| ParseError::Line { index, source })
-            })
-            .collect::<Result<_, _>>()?;
-        Ok(Self { header, commands })
-    }
-
-    /// The whole file: the header line and every command's line.
-    ///
-    /// # Errors
-    ///
-    /// [`serde_json::Error`] when a value does not serialise.
-    pub fn to_lines(&self) -> Result<Vec<u8>, serde_json::Error> {
-        let mut out = Vec::new();
-        self.write_header(&mut out)?;
-        self.push_commands(&mut out, 0)?;
-        Ok(out)
-    }
-
-    /// The lines of the commands from `from` on, to append to a file that holds the ones
-    /// before.
-    ///
-    /// # Errors
-    ///
-    /// [`serde_json::Error`] when a command does not serialise.
-    pub fn lines_from(&self, from: usize) -> Result<Vec<u8>, serde_json::Error> {
-        let mut out = Vec::new();
-        self.push_commands(&mut out, from)?;
-        Ok(out)
-    }
-
-    fn push_commands(&self, out: &mut Vec<u8>, from: usize) -> Result<(), serde_json::Error> {
-        self.commands[from..].iter().try_for_each(|command| write_line(&mut *out, command))
-    }
-
-    /// Write the header line, `\n` included, to `out`.
-    ///
-    /// # Errors
-    ///
-    /// [`serde_json::Error`] when the header does not serialise or `out` fails.
-    pub fn write_header(&self, out: impl io::Write) -> Result<(), serde_json::Error> {
-        write_line(out, &self.header)
-    }
-
-    /// Take the commands out, leaving the header.
-    pub fn take_commands(&mut self) -> Vec<Command> {
-        std::mem::take(&mut self.commands)
-    }
-
-    /// Add a command the document has applied.
-    pub fn record(&mut self, command: Command) {
-        self.commands.push(command);
-    }
-
-    #[must_use]
-    pub fn commands(&self) -> &[Command] {
-        &self.commands
-    }
-
-    #[must_use]
-    pub fn options(&self) -> &MergeOptions {
-        &self.header.options
-    }
-
-    /// The journal's file name: its [key](Journal::key) with the JSON Lines extension.
-    #[must_use]
-    pub fn file_name(&self, output: Option<&Path>) -> String {
-        format!("{}.{JOURNAL_EXTENSION}", self.key(output))
-    }
-
-    /// The name of the journal for its inputs and the output it saves to: SHA-256 of the
-    /// inputs' hashes, then the output path's bytes, in hex.
-    #[must_use]
-    pub fn key(&self, output: Option<&Path>) -> String {
-        let mut hasher = Sha256::new();
-        for hash in &self.header.inputs {
-            hasher.update(hash.as_bytes());
-        }
-        if let Some(output) = output {
-            hasher.update(output.as_os_str().as_encoded_bytes());
-        }
-        hex(&hasher.finalize())
-    }
-
-    /// Whether this journal has the format [`Journal::restore`] takes.
-    #[must_use]
-    pub fn is_current(&self) -> bool {
-        self.header.version == JOURNAL_VERSION
+        Self::read(bytes)
     }
 
     /// Rebuild the session on `inputs`, with the recorded options.
@@ -245,6 +184,157 @@ impl Journal {
             doc.apply(command.clone()).map_err(|source| RestoreError::Command { index, source })?;
         }
         Ok(doc)
+    }
+}
+
+impl<C> Journal<C> {
+    /// An empty journal for inputs with `hashes`, of a session that started from `start`.
+    #[must_use]
+    pub fn empty(hashes: InputHashes, start: Start) -> Self {
+        let Start { options, alignment } = start;
+        Self {
+            header: Header { version: JOURNAL_VERSION, inputs: hashes.0, options, alignment },
+            commands: Vec::new(),
+        }
+    }
+
+    /// Read a journal file. A last line without its `\n` is dropped.
+    ///
+    /// # Errors
+    ///
+    /// [`ParseError::NoHeader`] without a whole first line, [`ParseError::Line`] for a whole
+    /// line that does not parse.
+    pub fn read(bytes: &[u8]) -> Result<Self, ParseError>
+    where
+        C: DeserializeOwned,
+    {
+        // Every whole line ends in `\n`; what follows the last one is cut short.
+        let Some(end) = bytes.iter().rposition(|&b| b == LINE_END) else {
+            return Err(ParseError::NoHeader);
+        };
+        let mut lines = bytes[..end].split(|&b| b == LINE_END).enumerate();
+        let Some((index, header)) = lines.next() else {
+            return Err(ParseError::NoHeader);
+        };
+        let header =
+            serde_json::from_slice(header).map_err(|source| ParseError::Line { index, source })?;
+        let commands = lines
+            .map(|(index, line)| {
+                serde_json::from_slice(line).map_err(|source| ParseError::Line { index, source })
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self { header, commands })
+    }
+
+    /// The whole file: the header line and every command's line.
+    ///
+    /// # Errors
+    ///
+    /// [`serde_json::Error`] when a value does not serialise.
+    pub fn to_lines(&self) -> Result<Vec<u8>, serde_json::Error>
+    where
+        C: Serialize,
+    {
+        let mut out = Vec::new();
+        self.write_header(&mut out)?;
+        self.push_commands(&mut out, 0)?;
+        Ok(out)
+    }
+
+    /// The lines of the commands from `from` on, to append to a file that holds the ones
+    /// before.
+    ///
+    /// # Errors
+    ///
+    /// [`serde_json::Error`] when a command does not serialise.
+    pub fn lines_from(&self, from: usize) -> Result<Vec<u8>, serde_json::Error>
+    where
+        C: Serialize,
+    {
+        let mut out = Vec::new();
+        self.push_commands(&mut out, from)?;
+        Ok(out)
+    }
+
+    fn push_commands(&self, out: &mut Vec<u8>, from: usize) -> Result<(), serde_json::Error>
+    where
+        C: Serialize,
+    {
+        self.commands[from..].iter().try_for_each(|command| write_line(&mut *out, command))
+    }
+
+    /// Write the header line, `\n` included, to `out`.
+    ///
+    /// # Errors
+    ///
+    /// [`serde_json::Error`] when the header does not serialise or `out` fails.
+    pub fn write_header(&self, out: impl io::Write) -> Result<(), serde_json::Error> {
+        write_line(out, &self.header)
+    }
+
+    /// Take the commands out, leaving the header.
+    pub fn take_commands(&mut self) -> Vec<C> {
+        std::mem::take(&mut self.commands)
+    }
+
+    /// Add a command the document has applied.
+    pub fn record(&mut self, command: C) {
+        self.commands.push(command);
+    }
+
+    #[must_use]
+    pub fn commands(&self) -> &[C] {
+        &self.commands
+    }
+
+    #[must_use]
+    pub fn options(&self) -> &MergeOptions {
+        &self.header.options
+    }
+
+    /// The journal's file name: its [key](Journal::key) with the JSON Lines extension.
+    #[must_use]
+    pub fn file_name(&self, output: Option<&Path>) -> String {
+        format!("{}.{JOURNAL_EXTENSION}", self.key(output))
+    }
+
+    /// The name of the journal for its inputs and the output it saves to: SHA-256 of the
+    /// inputs' hashes, then the output path's bytes, in hex.
+    #[must_use]
+    pub fn key(&self, output: Option<&Path>) -> String {
+        let mut hasher = Sha256::new();
+        for hash in &self.header.inputs {
+            hasher.update(hash.as_bytes());
+        }
+        if let Some(output) = output {
+            hasher.update(output.as_os_str().as_encoded_bytes());
+        }
+        hex(&hasher.finalize())
+    }
+
+    /// Whether this journal has the format [`Journal::restore`] takes.
+    #[must_use]
+    pub fn is_current(&self) -> bool {
+        self.header.version == JOURNAL_VERSION
+    }
+
+    /// Check that this journal has this format and was written for inputs with `hashes`, of a
+    /// session that started from `start`.
+    ///
+    /// # Errors
+    ///
+    /// [`RestoreError::Version`], [`RestoreError::Inputs`] or [`RestoreError::Alignment`].
+    pub fn check(&self, hashes: &InputHashes, start: &Start) -> Result<(), RestoreError> {
+        if self.header.version != JOURNAL_VERSION {
+            return Err(RestoreError::Version { found: self.header.version });
+        }
+        if hashes.0 != self.header.inputs {
+            return Err(RestoreError::Inputs);
+        }
+        if start.alignment != self.header.alignment {
+            return Err(RestoreError::Alignment);
+        }
+        Ok(())
     }
 }
 
@@ -312,7 +402,10 @@ pub(crate) fn alignment_hash(
 /// # Errors
 ///
 /// [`serde_json::Error`] when the command does not serialise or `out` fails.
-pub fn write_command(out: impl io::Write, command: &Command) -> Result<(), serde_json::Error> {
+pub fn write_command(
+    out: impl io::Write,
+    command: &impl Serialize,
+) -> Result<(), serde_json::Error> {
     write_line(out, command)
 }
 

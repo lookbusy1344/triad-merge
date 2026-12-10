@@ -260,6 +260,16 @@ pub enum Command {
     Redo,
 }
 
+/// How much of a file's change a [`Purpose::Selection`] keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kept {
+    /// The file is as after the change.
+    All,
+    Part,
+    /// The file is as before the change.
+    Nothing,
+}
+
 /// The regions a [`Command::PickAll`] picks in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PickScope {
@@ -1588,6 +1598,26 @@ impl MergeDocument {
             + usize::from(self.file_kept() == Some(true))
     }
 
+    /// How much of a [`Purpose::Selection`]'s change the result keeps, the change to the file
+    /// itself and edits of unchanged lines included.
+    #[must_use]
+    pub fn kept_whole(&self) -> Kept {
+        let holds = |side: usize| {
+            self.file_kept().is_none_or(|_| self.file == side)
+                && self.regions.iter().enumerate().all(|(index, region)| {
+                    self.result.byte_slice(self.bytes_of(index))
+                        == self.source_text(region, Source::Side(side))
+                })
+        };
+        if holds(RIGHT) {
+            Kept::All
+        } else if holds(LEFT) {
+            Kept::Nothing
+        } else {
+            Kept::Part
+        }
+    }
+
     /// Whether line picks keep a part of `region`'s change in a [`Purpose::Selection`]: its
     /// text is neither side's whole.
     ///
@@ -2499,6 +2529,29 @@ mod tests {
         assert_eq!((text_of(&d).as_str(), d.file_kept(), d.kept()), ("a\nb\n", Some(false), 0));
         d.apply(Command::Undo).expect("undoes");
         assert_eq!((text_of(&d).as_str(), d.file_kept(), d.kept()), ("A\nb\n", Some(true), 2));
+    }
+
+    #[test]
+    fn a_selection_is_kept_whole_only_while_every_part_of_it_is() {
+        let mut d = made_executable();
+        assert_eq!(d.kept_whole(), Kept::All);
+        d.apply(pick_file(L)).expect("drops the bit");
+        assert_eq!(d.kept_whole(), Kept::Part);
+        d.apply(pick(0, &[L])).expect("drops the lines");
+        assert_eq!(d.kept_whole(), Kept::Nothing);
+        d.apply(pick_file(R)).expect("keeps the bit");
+        assert_eq!(d.kept_whole(), Kept::Part);
+        d.apply(pick(0, &[R])).expect("keeps the lines");
+        assert_eq!(d.kept_whole(), Kept::All);
+    }
+
+    #[test]
+    fn an_edit_of_an_unchanged_line_keeps_the_change_in_part() {
+        let mut d = made_executable();
+        d.apply(pick_all(PickScope::All, &[L])).expect("drops");
+        // "b", after "a\n", is the same on both sides.
+        d.apply(Command::Edit(EditBatch(vec![patch(2..3, "x")]))).expect("applies");
+        assert_eq!((d.kept(), d.kept_whole()), (0, Kept::Part));
     }
 
     #[test]

@@ -44,6 +44,7 @@ To keep only some of a side's lines, click their line numbers in the top panes. 
 | Next / previous conflict | ⌘] / ⌘[, or ⌥⌘↓ / ⌥⌘↑ | Ctrl+] / Ctrl+[, or Ctrl+Alt+↓ / Ctrl+Alt+↑ |
 | Next / previous difference | ⌘↓ / ⌘↑ | Ctrl+↓ / Ctrl+↑ |
 | Go to the other end of a moved block | ⇧⌘M | Ctrl+Shift+M |
+| Go to the file list and back (`edit` on directories) | ⇧⌘E | Ctrl+Shift+E |
 | Toggle left / base / right in the current region | ⌘1 / ⌘2 / ⌘3 | Ctrl+1 / Ctrl+2 / Ctrl+3 |
 | Take left then right / right then left | ⌘4 / ⌘5 | Ctrl+4 / Ctrl+5 |
 | Clear the pick | ⌘0 | Ctrl+0 |
@@ -124,15 +125,22 @@ triad-merge install --jj --diff-editor      # use triad without --tool
 
 Without `--diff-editor`, `install --jj` leaves `ui.diff-editor` as it is. To go back to jj's own editor, run `jj config unset --user ui.diff-editor`.
 
-jj opens one window for each changed file. Every change starts kept. Press the circle beside a change in the Parent pane (⌘1) to drop it, or in the Change pane (⌘3) to keep it again. The Selected pane shows the file jj gets, and you can edit it. Save & Exit (⌘Q) goes on to the next file; Cancel (⌘W) stops the jj command, which then changes nothing.
+One window opens for the whole change, with the changed files in a list at the left. Every change starts kept. The note above the list says what jj does with your choice; click it to read the rest.
+
+- Press the circle beside a change in the Parent pane (⌘1) to drop it, or in the Change pane (⌘3) to keep it again. The Selected pane shows the file jj gets, and you can edit it.
+- The circle beside a file drops it or keeps it whole, and the one over the list does so for every file. It is full while a file is kept whole, half filled in part, and empty when the file is dropped.
+- ⌘↓ and ⌘↑ go to the next and previous change, from file to file. In the list, ↑ ↓ show a file, Space presses its circle and Enter goes to the panes; ⇧⌘E goes back to the list.
+- Save & Exit (⌘Q) writes every file and lets jj go on. Cancel (⌘W) stops the jj command, which then changes nothing. After a crash, run the command again and triad offers your choices back.
 
 To split one change, click line numbers. Bold numbers are the lines in the Selected pane. Click a bold number in the Change pane to drop that added line; click a number in the Parent pane to bring that removed line back. Shift-click gives every line since your last click the same state, and ⇧⌘L turns the selected lines off or on. The circles show half filled while a change is kept in part. Removed lines you bring back go above the added lines you keep; edit the Selected pane if you want another order.
 
-An added or deleted text file opens the same way. Drop all of an added file's text and the file is left out; drop a deletion and the file comes back. When a file became executable, or stopped being so, the toolbar has a button for that change.
+An added or deleted text file works the same way. Drop all of an added file's text and the file is left out; drop a deletion and the file comes back. When a file became executable, or stopped being so, the toolbar has a button for that change.
 
-A binary file, a symbolic link, an empty file, or a change of mode or encoding alone has no lines to choose. It opens a small window with two rows, Parent and Change. Select the one you want (↑ ↓) and press Enter. Escape stops the jj command.
+A binary file, a symbolic link, an empty file, or a change of mode or encoding alone has no lines to choose. Two rows, Parent and Change, stand in place of the panes: select the one you want with a click or ↑ ↓.
 
-Name files to see only those: `jj split --tool triad src/a.rs src/b.rs`. When a directory has replaced a file, the file cannot be brought back this way; leave the pair out or keep it.
+A file that holds conflict markers opens under a banner. jj reads the markers back, so keep or drop each conflict whole.
+
+Name files to see only those: `jj split --tool triad src/a.rs src/b.rs`. When a directory has replaced a file, drop the directory's files to bring the file back.
 
 The `triad-merge` commands below do the same work and more, without the `jj` binary.
 
@@ -404,7 +412,11 @@ triad-merge BASE LEFT RIGHT OUTPUT                # the same, as git passes it
 triad-merge diff LEFT RIGHT                       # the diff window; each side saves to its own file
 triad-merge diff LEFT RIGHT --readonly-left
 triad-merge diff LEFT_DIR RIGHT_DIR               # the files that differ; each opens in the diff window
+triad-merge edit LEFT RIGHT OUTPUT                # choose which changes of RIGHT go into OUTPUT
+triad-merge edit LEFT_DIR RIGHT_DIR OUTPUT_DIR    # the same for every file that differs; OUTPUT_DIR must exist
 ```
+
+`edit` opens the window of [Choose which changes go where](#choose-which-changes-go-where). OUTPUT gets RIGHT without the changes you drop.
 
 `fixtures/demo` holds inputs to try (`fixtures/demo/README.md`):
 
@@ -429,7 +441,7 @@ Every command has a form without a window.
 ```sh
 triad-merge --headless BASE LEFT RIGHT -o OUTPUT                   # the automatic merge, markers for conflicts
 triad-merge --headless BASE LEFT RIGHT -o OUTPUT --commands FILE   # then FILE's picks and edits
-triad-merge edit --headless LEFT RIGHT OUTPUT --commands FILE      # RIGHT without the changes FILE drops, as jj's diff editor
+triad-merge edit --headless LEFT RIGHT OUTPUT --commands FILE      # RIGHT without the changes FILE drops, as jj's diff editor; files or directories
 triad-merge inspect --json BASE LEFT RIGHT                         # the merge's regions
 triad-merge diff --inspect --json LEFT RIGHT                       # the diff's regions
 triad-merge diff --inspect --unified LEFT RIGHT                    # the diff as a patch, 3 lines of context; --unified=N for N; > a file keeps each line's bytes, so git apply takes it
@@ -449,6 +461,14 @@ triad-merge absorb --json
 ```
 
 `--commands` takes JSON Lines, one command per line, each naming a region by its index in `inspect`'s output. `docs/json-schema.md` defines the commands and every JSON output.
+
+Under `edit` on directories, each line names its file too. This one drops a change by picking LEFT:
+
+```json
+{"path":"src/a.rs","command":{"Pick":{"region":1,"sources":[{"Side":0}]}}}
+```
+
+A file no line names keeps its changes.
 
 Everything triad prints, reports and errors alike, writes each unusual character as a JSON escape, `\u202e`, so a path or commit description cannot rewrite the terminal.
 
@@ -485,12 +505,12 @@ The windows follow the system's language. `ui-language = ja` holds them to Japan
 
 ## 8. Exit codes
 
-| Code | Merge, `resolve` | `diff --inspect` | `stack` | Other commands |
-|---|---|---|---|---|
-| 0 | All resolved | Equal | No conflicted commit | Done |
-| 1 | Conflicts left | Different | Conflicted commits listed or left | — |
-| 2 | Cancelled | — | — | — |
-| 3 | Error, or a jj-enabled command in git | Error | Error | Error |
+| Code | Merge, `resolve` | `edit` | `diff --inspect` | `stack` | Other commands |
+|---|---|---|---|---|---|
+| 0 | All resolved | Written | Equal | No conflicted commit | Done |
+| 1 | Conflicts left | — | Different | Conflicted commits listed or left | — |
+| 2 | Cancelled | Cancelled | — | — | — |
+| 3 | Error, or a jj-enabled command in git | Error | Error | Error | Error |
 
 A report or patch that stdout cannot take, on a full disk say, exits with 3 and says why on stderr. A reader that stops early, such as `triad-merge diff --inspect --unified a b | head -1`, leaves the command's own code.
 

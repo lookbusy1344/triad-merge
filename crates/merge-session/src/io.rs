@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, BufRead as _, Read, Write};
 use std::path::{Path, PathBuf};
 
 use tempfile::{Builder, NamedTempFile};
@@ -142,6 +142,45 @@ pub(crate) fn metadata_of(path: &Path) -> io::Result<Option<fs::Metadata>> {
         }
         Err(e) => Err(e),
     }
+}
+
+/// Whether `path` is a regular file, executable or not, that holds the bytes `bytes` gives.
+pub(crate) fn file_holds(path: &Path, bytes: &mut dyn Read, executable: bool) -> io::Result<bool> {
+    let found = metadata_of(path)?
+        .is_some_and(|found| found.is_file() && is_executable(&found) == executable);
+    if !found {
+        return Ok(false);
+    }
+    let mut file = io::BufReader::new(fs::File::open(path)?);
+    let mut bytes = io::BufReader::new(bytes);
+    loop {
+        let (held, wanted) = (file.fill_buf()?, bytes.fill_buf()?);
+        let len = held.len().min(wanted.len());
+        if held[..len] != wanted[..len] {
+            return Ok(false);
+        }
+        if len == 0 {
+            return Ok(held.is_empty() && wanted.is_empty());
+        }
+        file.consume(len);
+        bytes.consume(len);
+    }
+}
+
+/// Remove the directory at `path` when it and every directory below it are empty.
+///
+/// # Errors
+///
+/// [`WriteError`] when something else is in one, or a directory cannot be removed.
+pub(crate) fn remove_empty_dir(path: &Path) -> Result<(), WriteError> {
+    let fail = |source| WriteError { path: path.to_owned(), source };
+    if !metadata_of(path).map_err(fail)?.is_some_and(|found| found.is_dir()) {
+        return Ok(());
+    }
+    for entry in fs::read_dir(path).map_err(fail)? {
+        remove_empty_dir(&entry.map_err(fail)?.path())?;
+    }
+    fs::remove_dir(path).map_err(fail)
 }
 
 /// The symbolic link nearest `path` among the `depth` directories above it, if any is one.

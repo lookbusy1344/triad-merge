@@ -1,0 +1,111 @@
+//! The trees a diff editor chooses between, as its window reads and writes them (spec §6.1).
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use merge_content::ByteLimit;
+use merge_core::merge3::{LEFT, RIGHT};
+use merge_session::edit::Chosen;
+use merge_session::edit_tree::{Change, Tree, TreeError};
+use merge_session::invocation::Edit;
+use tempfile::TempDir;
+
+/// What jj 0.48 writes into OUTPUT for `jj split` when it passes three directories.
+const NOTE: &str = "Please make your edits in this pane.\n\nYou are using the experimental 3-pane \
+    diff editor config. Some of\nthe following instructions may have been written with a \
+    2-pane\ndiff editing in mind and be a little inaccurate.\n\nYou are splitting a commit into \
+    two: tqvkutmr 77a54e66 two things\n\nThe diff initially shows the changes in the commit \
+    you're splitting.\n";
+
+struct Trees(TempDir);
+
+impl Trees {
+    /// The tree before a change, the tree after it, and OUTPUT, a copy of the tree after it.
+    fn new(left: &[(&str, &str)], right: &[(&str, &str)]) -> Self {
+        let trees = Self(tempfile::tempdir().expect("trees"));
+        for (side, files) in [("left", left), ("right", right), ("output", right)] {
+            fs::create_dir_all(trees.root(side)).expect("made");
+            for (name, text) in files {
+                fs::write(trees.root(side).join(name), text).expect("written");
+            }
+        }
+        trees
+    }
+
+    fn root(&self, side: &str) -> PathBuf {
+        self.0.path().join(side)
+    }
+
+    fn read(&self) -> Tree {
+        let [left, right, output] = ["left", "right", "output"].map(|side| self.root(side));
+        Tree::read(Edit { left, right, output, title: None }, ByteLimit::default()).expect("reads")
+    }
+
+    fn output(&self, name: &str) -> Option<String> {
+        fs::read_to_string(self.root("output").join(name)).ok()
+    }
+}
+
+#[test]
+fn an_entry_says_what_the_change_does_to_its_path() {
+    let trees = Trees::new(&[("a", "1\n"), ("c", "1\n")], &[("b", "2\n"), ("c", "2\n")]);
+    let tree = trees.read();
+    let found: Vec<_> = tree.entries().iter().map(|e| (e.path(), e.change(), e.whole())).collect();
+    assert_eq!(
+        found,
+        [
+            (Path::new("a"), Change::Deleted, false),
+            (Path::new("b"), Change::Added, false),
+            (Path::new("c"), Change::Modified, false),
+        ]
+    );
+}
+
+#[test]
+fn a_dropped_path_is_as_before_the_change_and_the_rest_as_after_it() {
+    let trees = Trees::new(
+        &[("a", "1\n"), ("c", "1\n"), ("d", "1\n")],
+        &[("b", "2\n"), ("c", "2\n"), ("d", "2\n")],
+    );
+    let dropped = [(0, LEFT), (1, LEFT), (2, LEFT), (3, RIGHT)];
+    let chosen: BTreeMap<usize, Chosen> =
+        dropped.into_iter().map(|(ix, side)| (ix, Chosen::Side(side))).collect();
+    trees.read().write(&chosen).expect("writes");
+    let held = ["a", "b", "c", "d"].map(|name| trees.output(name));
+    assert_eq!(held, [Some("1\n"), None, Some("1\n"), Some("2\n")].map(|t| t.map(str::to_owned)));
+}
+
+#[test]
+fn a_dropped_file_and_a_path_below_it_cannot_both_stay() {
+    let trees = Trees::new(&[("a", "1\n")], &[]);
+    for side in ["right", "output"] {
+        fs::create_dir(trees.root(side).join("a")).expect("made");
+        fs::write(trees.root(side).join("a").join("b"), "2\n").expect("written");
+    }
+    let error = trees.read().write(&BTreeMap::from([(0, Chosen::Side(LEFT))])).expect_err("both");
+    assert!(
+        matches!(&error, TreeError::Overlap { file, below } if file == "a" && below == "a/b"),
+        "{error}"
+    );
+}
+
+#[test]
+fn jjs_note_is_told_without_what_it_says_of_panes() {
+    let trees = Trees::new(&[("a", "1\n")], &[("a", "2\n")]);
+    assert_eq!(trees.read().instructions(), None);
+    fs::write(trees.root("output").join("JJ-INSTRUCTIONS"), NOTE).expect("written");
+    assert_eq!(
+        trees.read().instructions(),
+        Some(
+            "You are splitting a commit into two: tqvkutmr 77a54e66 two things\n\nThe diff \
+             initially shows the changes in the commit you're splitting."
+        )
+    );
+}
+
+#[test]
+fn a_file_of_the_repository_is_no_note() {
+    let trees = Trees::new(&[("JJ-INSTRUCTIONS", "mine\n")], &[("JJ-INSTRUCTIONS", "ours\n")]);
+    assert_eq!(trees.read().instructions(), None);
+}

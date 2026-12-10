@@ -37,7 +37,7 @@ fn refit(last: Size<Pixels>, chrome: Size<Pixels>, viewport: Size<Pixels>) -> Op
 /// Keeps a window's content at the size the window opened at, across the chrome triad draws:
 /// at open, and each time the chrome changes, as when a Wayland compositor grants server-side
 /// decorations after the first frame. The window's view holds it.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Fit {
     /// The chrome last fitted; none at open, when the window's size is all content.
     chrome: Rc<Cell<Size<Pixels>>>,

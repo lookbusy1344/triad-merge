@@ -16,6 +16,7 @@ mod editor_syntax;
 mod elevation;
 mod error_text;
 pub mod evolog_window;
+mod file_list;
 mod file_watch;
 mod go_to_line;
 pub mod history_window;
@@ -56,6 +57,7 @@ mod tones;
 mod tool_window;
 pub mod toolbar;
 mod tooltip;
+pub mod tree_window;
 mod unified_pane;
 pub mod whole_window;
 pub mod window;
@@ -186,6 +188,7 @@ commands!(
     NextDifference,
     PreviousDifference,
     GoToMoveEnd,
+    GoToFileList,
     NextConflict,
     PreviousConflict,
     ToggleLeft,
@@ -275,6 +278,7 @@ pub fn init_with(bindings: &KeyBindings, cx: &mut App) {
     keys::bind(bindings, cx);
     menu_button::init(cx);
     pick_list::init(cx);
+    file_list::init(cx);
     cx.on_action(|_: &OpenSettings, cx| settings_file::open(cx));
     cx.on_action(|_: &About, cx| about::show(cx));
     cx.set_menus(menus(ViewTicks::default()));
@@ -312,6 +316,8 @@ pub(crate) struct ViewTicks {
     pub executable: Option<bool>,
     /// Whether the diff window shows its unified pane (spec §5).
     pub unified: bool,
+    /// Whether the window lists files beside its panes, so the Go menu goes to them.
+    pub files: bool,
 }
 
 /// The menu bar. Each item runs the same action as its key.
@@ -367,14 +373,18 @@ pub(crate) fn menus(ticks: ViewTicks) -> Vec<Menu> {
                 }),
             ),
         ),
-        Menu::new(menu::go()).items([
-            MenuItem::action(menu::next_difference(), NextDifference),
-            MenuItem::action(menu::previous_difference(), PreviousDifference),
-            MenuItem::action(menu::next_conflict(), NextConflict),
-            MenuItem::action(menu::previous_conflict(), PreviousConflict),
-            MenuItem::separator(),
-            MenuItem::action(menu::go_to_move_end(), GoToMoveEnd),
-        ]),
+        Menu::new(menu::go()).items(
+            [
+                MenuItem::action(menu::next_difference(), NextDifference),
+                MenuItem::action(menu::previous_difference(), PreviousDifference),
+                MenuItem::action(menu::next_conflict(), NextConflict),
+                MenuItem::action(menu::previous_conflict(), PreviousConflict),
+                MenuItem::separator(),
+                MenuItem::action(menu::go_to_move_end(), GoToMoveEnd),
+            ]
+            .into_iter()
+            .chain(ticks.files.then(|| MenuItem::action(menu::go_to_file_list(), GoToFileList))),
+        ),
         // Blame shows only in a window with origins: without them there is nothing to blame.
         Menu::new(menu::view()).items(
             [

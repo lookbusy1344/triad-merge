@@ -54,6 +54,7 @@ const DEFAULT_BINDINGS: &[(&str, KeyAction)] = &[
     ("cmd+down", KeyAction::NextDifference),
     ("cmd+up", KeyAction::PreviousDifference),
     ("cmd+shift+m", KeyAction::GoToMoveEnd),
+    ("cmd+shift+e", KeyAction::GoToFileList),
     ("cmd+alt+down", KeyAction::NextConflict),
     ("cmd+alt+up", KeyAction::PreviousConflict),
     ("cmd+]", KeyAction::NextConflict),
@@ -126,6 +127,7 @@ pub enum KeyAction {
     NextDifference,
     PreviousDifference,
     GoToMoveEnd,
+    GoToFileList,
     NextConflict,
     PreviousConflict,
     ToggleLeft,
@@ -632,6 +634,7 @@ mod tests {
             ("toggle-whitespace", KeyAction::ToggleWhitespace),
             ("toggle-collapse-unchanged", KeyAction::ToggleCollapseUnchanged),
             ("go-to-move-end", KeyAction::GoToMoveEnd),
+            ("go-to-file-list", KeyAction::GoToFileList),
             ("copy-as-patch", KeyAction::CopyAsPatch),
             ("copy-difference-as-patch", KeyAction::CopyDifferenceAsPatch),
             ("toggle-unified", KeyAction::ToggleUnified),
@@ -665,7 +668,8 @@ mod tests {
         assert_eq!(actions_of(&bindings, "cmd+u"), [KeyAction::ToggleCollapseUnchanged]);
         assert_eq!(windows_of(&bindings, "cmd+shift+m"), [(KeyAction::GoToMoveEnd, BOTH)]);
         assert_eq!(windows_of(&bindings, "cmd+shift+l"), [(KeyAction::PickSelectedLines, MERGE)]);
-        assert_eq!(bindings.bound().len(), 32);
+        assert_eq!(windows_of(&bindings, "cmd+shift+e"), [(KeyAction::GoToFileList, MERGE)]);
+        assert_eq!(bindings.bound().len(), 33);
         assert_eq!(bindings.unbound().count(), 0);
     }
 

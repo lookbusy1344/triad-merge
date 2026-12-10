@@ -238,7 +238,7 @@ mod jj {
         assert_eq!(tool["diff-invocation-mode"].as_str(), Some("dir"));
         assert_eq!(tool["diff-do-chdir"].as_bool(), Some(false));
         assert_eq!(tool["edit-args"], strings(&["edit", "$left", "$right", "$output"]));
-        assert_eq!(tool["edit-invocation-mode"].as_str(), Some("file-by-file"));
+        assert_eq!(tool["edit-invocation-mode"].as_str(), Some("dir"));
     }
 
     #[test]

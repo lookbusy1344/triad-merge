@@ -18,6 +18,8 @@ use merge_config::settings::{self, Settings};
 use merge_content::ByteLimit;
 use merge_core::document::{MergeDocument, OutputEnding};
 use merge_session::dir_diff::{self, Pair};
+use merge_session::edit::Chosen;
+use merge_session::edit_tree::{self, Tree, TreeError};
 use merge_session::env::Env;
 use merge_session::invocation::{Absorb, Diff, Edit, Merge, Resolve, SemanticsFlags, Window};
 use merge_session::jj_native::{Absorbed, Listing, file_history, stacked};
@@ -58,6 +60,8 @@ pub enum CliError {
     Session(#[from] SessionError),
     #[error("cannot write the report as JSON: {0}")]
     Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    EditTree(#[from] TreeError),
     #[error(transparent)]
     DirDiff(#[from] dir_diff::DirDiffError),
     #[error(transparent)]
@@ -828,6 +832,9 @@ fn edit_headless(
 ) -> Result<ExitCode, CliError> {
     // Without a working directory, a relative path stays relative.
     let cwd = cwd.unwrap_or(Path::new(""));
+    if edit_tree::is_tree(edit, cwd) {
+        return edit_tree_headless(edit, commands, limit);
+    }
     let Some((mut document, target)) = edit::load(edit, cwd, limit)? else {
         return Ok(ExitCode::Resolved);
     };
@@ -836,6 +843,33 @@ fn edit_headless(
     }
     let output = encoded(&document, OutputEnding::Keep, &edit.output)?;
     Ok(output.save(&Destination::Selection(target), None)?.code)
+}
+
+/// [`edit_headless`] for two trees: each line of the command file names its path.
+///
+/// # Errors
+///
+/// [`CliError`] as [`edit_headless`], and when the selection keeps a file where another path
+/// needs a directory.
+fn edit_tree_headless(
+    edit: &Edit,
+    commands: Option<&Path>,
+    limit: ByteLimit,
+) -> Result<ExitCode, CliError> {
+    let tree = Tree::read(edit.clone(), limit)?;
+    let documents = commands
+        .map(|path| replay::apply_tree_file(&tree, path, limit.for_own_files(), limit))
+        .transpose()?
+        .unwrap_or_default();
+    let chosen = documents
+        .iter()
+        .map(|(&ix, document)| {
+            let path = edit.output.join(tree.entries()[ix].path());
+            Ok((ix, Chosen::Edited(encoded(document, OutputEnding::Keep, &path)?)))
+        })
+        .collect::<Result<_, SessionError>>()?;
+    tree.write(&chosen)?;
+    Ok(ExitCode::Resolved)
 }
 
 /// `document`'s output as a save to `path` writes it.

@@ -8,6 +8,7 @@ pub mod diff_session;
 pub mod diff_tool;
 pub mod dir_diff;
 pub mod edit;
+pub mod edit_tree;
 pub mod ending;
 pub mod env;
 pub mod install;

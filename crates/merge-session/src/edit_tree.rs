@@ -1,0 +1,302 @@
+//! `edit LEFT_DIR RIGHT_DIR OUTPUT_DIR`: the changes between two trees, each kept or dropped in
+//! OUTPUT, as jj runs a diff editor once for a whole change (spec §6.1, §7.1).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use merge_content::ByteLimit;
+use merge_core::document::{Command, FileChange, MergeDocument, Start};
+use merge_core::journal::{InputHasher, InputHashes, Journal, RestoreError};
+use serde::{Deserialize, Serialize};
+
+use crate::dir_diff::{self, DirDiffError};
+use crate::edit::{self, Chosen, Target, Version};
+use crate::invocation::Edit;
+use crate::io::{self, WriteError};
+use crate::origin::jj_diff_copy;
+use crate::{RIGHT, SessionError};
+
+/// The file jj writes into the trees after a change to say what the command does. jj removes
+/// it before it reads the result.
+const JJ_INSTRUCTIONS: &str = "JJ-INSTRUCTIONS";
+/// How the paragraphs start that jj puts first in the note when it passes three directories.
+/// They explain the panes of a tool that opens all three, which triad does not.
+const JJ_PANE_NOTES: [&str; 2] =
+    ["Please make your edits in this pane.", "You are using the experimental 3-pane diff editor"];
+/// Between two paragraphs of the note.
+const PARAGRAPH: &str = "\n\n";
+
+/// What becomes of an entry nothing is chosen for.
+const KEPT: Chosen = Chosen::Side(RIGHT);
+
+#[derive(Debug, thiserror::Error)]
+pub enum TreeError {
+    #[error(transparent)]
+    Session(#[from] SessionError),
+    #[error(transparent)]
+    Directories(DirDiffError),
+    #[error(transparent)]
+    Write(#[from] WriteError),
+    /// The selection keeps a file or link, and a path that needs a directory in its place.
+    #[error("cannot keep both {file} and {below}: {file} would be a file and a directory")]
+    Overlap { file: String, below: String },
+}
+
+impl From<DirDiffError> for TreeError {
+    /// [`SessionError::Read`] says why a read failed, which [`DirDiffError::Read`] leaves to
+    /// its source.
+    fn from(error: DirDiffError) -> Self {
+        match error {
+            DirDiffError::Read { path, source } => SessionError::Read { path, source }.into(),
+            error => Self::Directories(error),
+        }
+    }
+}
+
+/// Whether `edit` names two trees. File by file, jj passes a directory on both sides for a
+/// path neither tree holds as a file, such as a submodule: that is one path.
+#[must_use]
+pub fn is_tree(edit: &Edit, cwd: &Path) -> bool {
+    let is_dir = |path: &Path| path.symlink_metadata().is_ok_and(|found| found.is_dir());
+    let one_path = jj_diff_copy(&edit.output, cwd).is_some_and(|path| !path.as_os_str().is_empty());
+    is_dir(&edit.left) && is_dir(&edit.right) && !one_path
+}
+
+/// A command on one entry of a tree, as the recovery journal holds it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Step {
+    /// The entry's index, which the trees' hash fixes.
+    pub entry: usize,
+    pub command: Command,
+}
+
+/// What a journal on a tree checks besides the files. The entries' documents are not built to
+/// hash them, so the version of triad stands in for how each one aligns.
+#[must_use]
+pub fn start() -> Start {
+    Start {
+        options: edit::options(FileChange::None),
+        alignment: format!("triad {}", env!("CARGO_PKG_VERSION")),
+    }
+}
+
+/// A path that differs between the trees.
+#[derive(Debug)]
+pub struct Entry {
+    path: PathBuf,
+    target: Target,
+}
+
+impl Entry {
+    /// The path below each tree.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// What is at the path before the change and after it.
+    #[must_use]
+    pub fn versions(&self) -> &[Version; 2] {
+        self.target.versions()
+    }
+
+    /// Whether the path is kept or dropped whole, having no lines to choose from.
+    #[must_use]
+    pub fn whole(&self) -> bool {
+        self.target.whole()
+    }
+
+    #[must_use]
+    pub fn change(&self) -> Change {
+        match self.versions() {
+            [Version::Absent, _] => Change::Added,
+            [_, Version::Absent] => Change::Deleted,
+            _ => Change::Modified,
+        }
+    }
+}
+
+/// What a change does to a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    Added,
+    Modified,
+    Deleted,
+}
+
+/// The paths that differ between two trees, ordered by path, component by component, and the
+/// tree that takes the selection.
+#[derive(Debug)]
+pub struct Tree {
+    roots: Edit,
+    entries: Vec<Entry>,
+    instructions: Option<String>,
+}
+
+impl Tree {
+    /// List the paths that differ between `roots`' LEFT and RIGHT, the text of each file read
+    /// within `limit`. [`JJ_INSTRUCTIONS`] at the root is left out unless LEFT holds it too.
+    ///
+    /// # Errors
+    ///
+    /// [`TreeError`] when one of the three is no directory, or a path cannot be read.
+    pub fn read(roots: Edit, limit: ByteLimit) -> Result<Self, TreeError> {
+        let metadata = std::fs::metadata(&roots.output)
+            .map_err(|source| SessionError::Read { path: roots.output.clone(), source })?;
+        if !metadata.is_dir() {
+            return Err(DirDiffError::NotADirectory(roots.output).into());
+        }
+        let mut paths: BTreeSet<PathBuf> = dir_diff::paths_below(&roots.left)?.collect();
+        let instructions = (!paths.contains(Path::new(JJ_INSTRUCTIONS)))
+            .then(|| instructions(&roots.output, limit))
+            .flatten();
+        let after = dir_diff::paths_below(&roots.right)?;
+        paths.extend(after.filter(|path| path != Path::new(JJ_INSTRUCTIONS)));
+        let mut entries = Vec::with_capacity(paths.len());
+        for path in paths {
+            let (target, _) = Target::read(&below(&roots, &path), depth(&path), limit)?;
+            if target.changes()? {
+                entries.push(Entry { path, target });
+            }
+        }
+        Ok(Self { roots, entries, instructions })
+    }
+
+    #[must_use]
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
+    /// jj's note on what the command does with the selection, less what it says of panes: its
+    /// first paragraph names the command and the commits.
+    #[must_use]
+    pub fn instructions(&self) -> Option<&str> {
+        self.instructions.as_deref()
+    }
+
+    /// The index of the entry at `path` below the trees.
+    #[must_use]
+    pub fn position(&self, path: &Path) -> Option<usize> {
+        self.entries.binary_search_by(|entry| entry.path.as_path().cmp(path)).ok()
+    }
+
+    /// The document that chooses among the changes of entry `ix`, every one kept, its texts
+    /// read within `limit`.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError`] when a version cannot be read.
+    pub fn document(&self, ix: usize, limit: ByteLimit) -> Result<MergeDocument, SessionError> {
+        let path = &self.entries[ix].path;
+        let edit = below(&self.roots, path);
+        let (target, lines) = Target::read(&edit, depth(path), limit)?;
+        edit::document(&edit, &target, lines, limit)
+    }
+
+    /// A hash of every entry: its path and its two versions. Slow: it reads the files.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Read`] when a file cannot be read.
+    pub fn hashes(&self) -> Result<InputHashes, SessionError> {
+        let mut hasher = InputHasher::default();
+        for Entry { path, target } in &self.entries {
+            hasher.part(path.as_os_str().as_encoded_bytes());
+            target.hash(&mut hasher)?;
+        }
+        Ok(hasher.finish())
+    }
+
+    /// The commands of `journal` by entry, in order.
+    ///
+    /// # Errors
+    ///
+    /// [`RestoreError`] when the journal has another format, or was written for trees with
+    /// other `hashes` or by another version of triad.
+    pub fn commands(
+        &self,
+        journal: &Journal<Step>,
+        hashes: &InputHashes,
+    ) -> Result<BTreeMap<usize, Vec<Command>>, RestoreError> {
+        journal.check(hashes, &start())?;
+        let mut commands: BTreeMap<usize, Vec<Command>> = BTreeMap::new();
+        for Step { entry, command } in journal.commands() {
+            if *entry >= self.entries.len() {
+                return Err(RestoreError::Inputs);
+            }
+            commands.entry(*entry).or_default().push(command.clone());
+        }
+        Ok(commands)
+    }
+
+    /// Make OUTPUT the selection: for each entry what `chosen` holds at its index, and every
+    /// change kept where it holds nothing. Removals go first, so a file can take the place of
+    /// a directory. A path that already is as chosen is not written.
+    ///
+    /// # Errors
+    ///
+    /// [`TreeError::Overlap`] before anything is written. [`TreeError::Write`] for the first
+    /// path that cannot be written: the paths before it stay written, and the next write does
+    /// the rest.
+    pub fn write(&self, chosen: &BTreeMap<usize, Chosen>) -> Result<(), TreeError> {
+        let (kept, gone): (Vec<_>, Vec<_>) = self
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(ix, entry)| (entry, chosen.get(&ix).unwrap_or(&KEPT)))
+            .partition(|(entry, chosen)| entry.target.leaves_file(chosen));
+        let files: BTreeSet<&Path> = kept.iter().map(|(entry, _)| entry.path()).collect();
+        for path in &files {
+            if let Some(file) = path.ancestors().skip(1).find(|dir| files.contains(dir)) {
+                return Err(TreeError::Overlap {
+                    file: dir_diff::display(file),
+                    below: dir_diff::display(path),
+                });
+            }
+        }
+        for (entry, _) in gone {
+            entry.target.remove()?;
+        }
+        for (entry, chosen) in kept {
+            io::remove_empty_dir(entry.target.output())?;
+            entry.target.write_chosen(chosen)?;
+        }
+        Ok(())
+    }
+}
+
+/// jj's note in the tree at `output`. One that cannot be read is left out: the selection does
+/// not need it.
+fn instructions(output: &Path, limit: ByteLimit) -> Option<String> {
+    let path = output.join(JJ_INSTRUCTIONS);
+    if !path.symlink_metadata().is_ok_and(|found| found.is_file()) {
+        return None;
+    }
+    let bytes = limit
+        .read_file(&path)
+        .inspect_err(|error| tracing::warn!(%error, "cannot read jj's instructions"))
+        .ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let shown: Vec<&str> = text
+        .split(PARAGRAPH)
+        .map(str::trim)
+        .filter(|paragraph| !paragraph.is_empty())
+        .filter(|paragraph| !JJ_PANE_NOTES.iter().any(|note| paragraph.starts_with(note)))
+        .collect();
+    (!shown.is_empty()).then(|| shown.join(PARAGRAPH))
+}
+
+/// `path` in each of the trees at `roots`.
+fn below(roots: &Edit, path: &Path) -> Edit {
+    Edit {
+        left: roots.left.join(path),
+        right: roots.right.join(path),
+        output: roots.output.join(path),
+        title: None,
+    }
+}
+
+/// How many directories `path` is below its tree's root.
+fn depth(path: &Path) -> usize {
+    path.components().count().saturating_sub(1)
+}

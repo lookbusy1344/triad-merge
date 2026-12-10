@@ -8,6 +8,7 @@
 mod conformance;
 mod diff_tool;
 mod discovery;
+mod edit_tree;
 mod install;
 mod native;
 mod origin;

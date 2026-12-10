@@ -14,6 +14,7 @@ mod collapse;
 mod common;
 mod diff;
 mod dirs;
+mod edit_tree;
 mod evolog;
 mod history;
 mod in_commit;

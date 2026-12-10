@@ -945,6 +945,22 @@ jj opens a window per file, and the three texts share a name. So the panes are t
 - **`SetLines`** says on or off where `ToggleLines` finds out. Every line starts on, so a press turns one off, and a toggle of the run a shift-press makes would turn it back on. `merge_view::line_pick::press` picks the command.
 - No key acts on a single line: the top panes have a selection and no caret. Pick Selected Lines serves the keyboard.
 
+### H7 Directory mode
+
+`edit_tree::Tree` is the list of paths that differ, each with the `Target` one path has (§H5). A path's document is built when it is first needed, so a path without a command costs a read and a comparison, and no alignment.
+
+- **Order of writes.** Removals, then files and links. A file that a directory replaced comes back once the files below it are gone and the empty directories removed. A selection that keeps both is refused before the first write, since no tree holds it.
+- **No record of what is written.** `Target` compares OUTPUT with what it should hold and leaves it alone when they agree. A save after a failed or an earlier one needs no state, and 1 000 paths cost no thousand disk flushes: `edit --headless` on 1 000 changed files of 300 lines takes 0.15 s in a debug build.
+- **Links.** §H5's rule on links above a path takes its depth from the tree's root, so it holds outside jj's temporary directory too.
+- **`JJ-INSTRUCTIONS`** is told from a file of the repository by LEFT: jj never writes its note there. A commit that adds a file of that name keeps it, unlisted.
+- **Pages.** `merge_app::tree_window::TreeWindow` hosts one `MergeWindow` per file in page mode (`window/page.rs`): the page draws the list beside its panes and binds no save, exit or cancel, which act on the whole tree in the host. The file, its undo steps and its view state are one entity, so showing a file again needs no restore.
+- **What stays in memory.** A page goes when another file shows and it has run no command. A file kept or dropped from the list without a page is a list of sides taken; a page opened later replays them, so they are its first undo steps. Marking 1 000 files reads none of them.
+- **A save** takes the output of each page that ran a command and the side of each file without one. An unchanged file is left out of the map given to `Tree::write`, which keeps it as RIGHT has it.
+- **The next file's change.** A page with no further change lets Next Difference propagate, and the host shows the next file. In a window of its own the action stops, or the editor would take the chord.
+- **One journal.** `Journal` and `Recovery` are generic over the line they hold: `Command` for a merge, `edit_tree::Step` for a tree. A page's `Session` collects its commands, and the host takes them after each, so each file's commands stay in order, which is all a replay needs. A restore replays each file apart: one whose steps only take sides whole needs no page, and the others get one. Hashing each document's alignment would build all of them, so the header holds triad's version instead.
+- **Time.** In a release build, reading and writing a change of 1 000 files of 300 lines takes 0.07 s on an M4 Pro. The trees are read before the window opens; a file's document is built off the UI thread when it shows.
+- **The mark lies over its row**, not in `ListItem`'s suffix, which a long path pushes out of the list.
+
 ### H8 Install
 
 - `install --jj` always writes `edit-args` and `edit-invocation-mode`: they act only when a command names triad. `ui.diff-editor` changes what `jj split` opens for everyone who types it, so it takes `--diff-editor` (owner, 2026-12-10).

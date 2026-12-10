@@ -338,6 +338,11 @@ fn read_error(path: &Path) -> impl FnOnce(std::io::Error) -> DirDiffError + '_ {
     move |source| DirDiffError::Read { path: path.to_path_buf(), source }
 }
 
+/// The path of every non-directory entry below `root`, as [`walk`] finds them.
+pub(crate) fn paths_below(root: &Path) -> Result<impl Iterator<Item = PathBuf>, DirDiffError> {
+    Ok(walk(root)?.into_keys())
+}
+
 /// Every non-directory entry below `root`, by its path relative to `root`.
 fn walk(root: &Path) -> Result<BTreeMap<PathBuf, Entry>, DirDiffError> {
     if !fs::metadata(root).map_err(read_error(root))?.is_dir() {

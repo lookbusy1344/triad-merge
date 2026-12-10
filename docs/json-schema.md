@@ -144,6 +144,7 @@ Exit code: 0 if no file differs, 1 if one does, 3 on error.
 | Undo | `"Undo"` | Undoes the last command. |
 | Redo | `"Redo"` | Redoes the last undone command. |
 
+- `edit` on three directories takes the path with each command: `{"path":"src/a.rs","command":{"Pick":{"region":1,"sources":[{"Side":0}]}}}`. `path` is below the trees, with `/` between its names. Each path counts its own regions, and has its own undo.
 - `region` is a 0-based index into `inspect`'s `regions` for the same inputs and options. Picks, clears and edits can merge or split regions, so each command sees the regions the commands before it left.
 - A source is `{"Side":0}` (left), `{"Side":1}` (right) or `{"Base":0}` (base).
 - An edit's patches are sorted and do not overlap. Each `range` is a half-open byte range `[start, end)` of the result text before any of the batch's patches, in UTF-8, on character boundaries. The result text is the result pane's: an unresolved conflict shows each side's text in order, without markers. Inserted line breaks take the result's line ending (spec §4.1).

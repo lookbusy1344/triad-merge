@@ -45,7 +45,6 @@ use merge_core::text::Text;
 use merge_core::unusual::{Unusual, escaped};
 use merge_session::ending::{Closing, SaveFailed, Undone, UnresolvedSave};
 use merge_session::origin::{self, find_merge};
-use merge_session::recovery::Recovery;
 use merge_session::repository::Handoff;
 use merge_session::resolve::Destination;
 use merge_syntax::language::Language;
@@ -84,7 +83,7 @@ use crate::origin_column::{HeadingText, ORIGIN_WIDTH, OriginCell, OriginColumn, 
 use crate::output_watch::OutputWatch;
 use crate::pane_scroll::PaneScroll;
 use crate::recorder::Recorded;
-use crate::recovery::JournalTasks;
+use crate::recovery::{JournalTasks, Journaled as _};
 use crate::ruler;
 use crate::scrollbars;
 use crate::settings_banner::{self, render as render_banner};
@@ -112,9 +111,14 @@ mod journal;
 mod measuring;
 mod origins;
 mod output;
+mod page;
 mod save;
 mod scrolling;
 mod search;
+
+use page::Page;
+pub use page::page_version_id;
+pub(crate) use page::{Arrive, PageContent, PageFrame};
 
 /// One row of the side panes at the default text size: an editor line, so the rows and the
 /// result stay level. [`Typography::line_height`] gives it for other sizes.
@@ -148,9 +152,9 @@ const INPUT_MARK_STRIP_WIDTH: Pixels = px(3.);
 const DELETED_ROW_MARK: &str = "−";
 /// What a pick target shows when its source is in the region's pick, when an unresolved
 /// conflict shows its source undecided or a selection keeps part of a change, and otherwise.
-const PICKED: &str = "●";
-const HALF: &str = "◐";
-const UNPICKED: &str = "○";
+pub(crate) const KEPT_WHOLE: &str = "●";
+pub(crate) const KEPT_IN_PART: &str = "◐";
+pub(crate) const NOT_KEPT: &str = "○";
 const PANE_DIVIDER: Pixels = px(1.);
 /// The space before a fold row's text, past the pick target and the line numbers: 4 px grid.
 const FOLD_ROW_INDENT: Pixels = px(48.);
@@ -169,12 +173,12 @@ pub const JOURNAL_DEBOUNCE: Duration = Duration::from_millis(500);
 /// (spec §7.3).
 pub const ORIGIN_DEBOUNCE: Duration = Duration::from_millis(100);
 /// The index of the answer that goes ahead in every confirmation.
-const GO_AHEAD: usize = 0;
+pub(crate) const GO_AHEAD: usize = 0;
 /// Quit, the second answer to the question about a changed OUTPUT.
 const OUTPUT_QUIT: usize = 1;
 
 /// A close question's button label.
-fn closing_label(answer: Closing) -> SharedString {
+pub(crate) fn closing_label(answer: Closing) -> SharedString {
     match answer {
         Closing::SaveAndExit => prompt::save_and_exit(),
         Closing::Discard => prompt::discard(),
@@ -550,7 +554,7 @@ pub(crate) fn then_update<V: 'static>(
 
 /// Why the session cannot switch to a rebuilt document.
 #[derive(Debug, thiserror::Error)]
-enum RebuildError {
+pub(crate) enum RebuildError {
     #[error(transparent)]
     Restore(#[from] RestoreError),
     #[error(transparent)]
@@ -563,7 +567,7 @@ enum RebuildError {
 
 impl RebuildError {
     /// The error in the run's language. Label and pane counts mark a bug, and stay English.
-    fn describe(&self) -> String {
+    pub(crate) fn describe(&self) -> String {
         match self {
             Self::Restore(error) => crate::error_text::describe(error),
             Self::Markers(error) => crate::error_text::describe(error),
@@ -701,6 +705,8 @@ pub struct MergeWindow {
     output_watch: Option<OutputWatch>,
     /// The question about a changed OUTPUT is open: the merge takes no commands.
     asking_output: bool,
+    /// What makes the window a page beside a list of files; none in a window of its own.
+    page: Option<Page>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -952,6 +958,7 @@ impl MergeWindow {
             result_labels: None,
             output_watch: None,
             asking_output: false,
+            page: None,
             _subscriptions: subscriptions,
         };
         this.output_watch = Self::watch_output(settings, window, cx);
@@ -1198,8 +1205,13 @@ impl MergeWindow {
             collapse_unchanged: self.collapse.on,
             scroll_sync: self.scroll.syncing(),
             unified: false,
-            // The window of a path without lines is another: a change here is the bit's.
-            executable: self.session.document().file_kept(),
+            // A path kept or dropped whole has no bit to choose by itself.
+            executable: self
+                .session
+                .document()
+                .executable()
+                .and_then(|_| self.session.document().file_kept()),
+            files: self.page.is_some(),
         }
     }
 
@@ -1470,7 +1482,12 @@ impl MergeWindow {
         self.counts = status::status(self.session.document(), self.session.line_ending());
         self.ruler = merge_view::ruler::marks(self.session.document(), &self.inherited).collect();
         self.follow_caret(cx);
-        self.status = strings::status(self.repo, &self.counts).into();
+        self.status = if self.is_whole() {
+            strings::whole_status(self.repo, &self.counts)
+        } else {
+            strings::status(self.repo, &self.counts)
+        }
+        .into();
         cx.notify();
     }
 
@@ -1493,6 +1510,11 @@ impl MergeWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(Source::Side(side)) = source
+            && self.pick_whole(side, window, cx)
+        {
+            return;
+        }
         let command = match source {
             Some(source) if selecting(self.session.document()) => {
                 Command::Pick { region, sources: vec![source] }
@@ -1560,6 +1582,11 @@ impl MergeWindow {
 
     /// Set the current region's pick to `choice`. The region stays current.
     fn take(&mut self, choice: Choice, window: &mut Window, cx: &mut Context<Self>) {
+        if let &[Source::Side(side)] = choice.sources()
+            && self.pick_whole(side, window, cx)
+        {
+            return;
+        }
         self.send_edits(window, cx);
         let region = self.current_region(cx);
         let sources = choice.sources().to_vec();
@@ -1769,6 +1796,10 @@ impl MergeWindow {
         self.send_edits(window, cx);
         if let Some(region) = step(self.session.document(), self.current_region(cx), target) {
             self.jump(region, window, cx);
+        } else if self.page.is_some() {
+            // The host goes on to the next file. In a window of its own the chord must not
+            // reach the editor, which moves the caret with it.
+            cx.propagate();
         }
     }
 
@@ -1954,9 +1985,13 @@ impl MergeWindow {
                 .child(text)
         });
         let (doc, region) = (self.session.document(), self.current_region(cx));
+        let picked = |source| match (self.is_whole(), source) {
+            (true, Source::Side(side)) => doc.file_kept() == Some(side == RIGHT),
+            _ => doc.is_picked(region, source),
+        };
         let pressed: Vec<Tool> = PICKS
             .into_iter()
-            .filter(|tool| tool.source().is_some_and(|source| doc.is_picked(region, source)))
+            .filter(|tool| tool.source().is_some_and(picked))
             .chain(toolbar::views_on(ticks))
             .collect();
         toolbar::bar(
@@ -2898,9 +2933,9 @@ fn pick_target(
         .cursor_pointer()
         .when(state == PickState::Shown, |d| d.text_color(shown))
         .child(div().id(pick_glyph_id(pane, row)).test_support().child(match state {
-            PickState::On => PICKED,
-            PickState::Off => UNPICKED,
-            PickState::Shown | PickState::Part => HALF,
+            PickState::On => KEPT_WHOLE,
+            PickState::Off => NOT_KEPT,
+            PickState::Shown | PickState::Part => KEPT_IN_PART,
         }))
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.pick(region, Some(source), window, cx);
@@ -3356,7 +3391,7 @@ impl MergeWindow {
                         .child(strings::mixed_endings()),
                 )
             })
-            .children(self.session.recovery().and_then(Recovery::off).map(|off| {
+            .children(self.journal_off().map(|off| {
                 let note = strings::journal_off(off);
                 div()
                     .id(JOURNAL_OFF_ID)
@@ -3387,6 +3422,35 @@ impl Render for MergeWindow {
         let status = self.render_status(warning_tone, theme);
         let (input_headings, result_heading) = self.render_headings(theme, controls);
         let selecting = selecting(self.session.document());
+        let sidebar = self.page.as_ref().map(|page| page.sidebar.clone());
+        let body = v_flex().flex_1().min_w_0().h_full();
+        let body = match self.render_whole(cx) {
+            Some(versions) => body.child(result_heading).child(versions),
+            None => body
+                .child(input_headings)
+                .child(self.render_rows(cx))
+                .child({
+                    // Between the panes: after the rows' prepaint, and before the result's, which
+                    // applies a scroll offset set here and drops one set after it.
+                    let this = cx.entity().downgrade();
+                    canvas(
+                        move |_, window, cx| {
+                            ignore_closed_view(this.update(cx, |this, cx| {
+                                this.fit_rows(window, cx);
+                                if !this.apply_reveal(window, cx) {
+                                    this.sync_scroll(window, cx);
+                                }
+                            }));
+                        },
+                        |_, (), _, _| {},
+                    )
+                    .absolute()
+                    .size_0()
+                })
+                .child(div().h(PANE_DIVIDER).w_full().bg(border))
+                .child(result_heading)
+                .child(self.render_result(cx)),
+        };
         Self::on_side_actions(v_flex(), cx)
             .when(!selecting, |root| Self::on_merge_actions(root, cx))
             .when(ticks.executable.is_some(), |root| {
@@ -3427,10 +3491,13 @@ impl Render for MergeWindow {
             })
             .on_action(cx.listener(Self::find))
             .on_action(cx.listener(Self::open_go_to_line))
-            .on_action(cx.listener(Self::save))
-            .on_action(cx.listener(Self::save_and_exit))
-            .on_action(cx.listener(Self::save_copy_as))
-            .on_action(cx.listener(|this, _: &Cancel, window, cx| this.cancel(window, cx)))
+            // A page leaves these to its host, which saves every file at once.
+            .when(self.page.is_none(), |root| {
+                root.on_action(cx.listener(Self::save))
+                    .on_action(cx.listener(Self::save_and_exit))
+                    .on_action(cx.listener(Self::save_copy_as))
+                    .on_action(cx.listener(|this, _: &Cancel, window, cx| this.cancel(window, cx)))
+            })
             .font_family(ui_font)
             .text_size(self.typography.size)
             .child(crate::menu_bar::render(
@@ -3446,29 +3513,7 @@ impl Render for MergeWindow {
             .children(
                 self.output_banner().map(|text| alert::warning_banner(OUTPUT_BANNER_ID, text, cx)),
             )
-            .child(input_headings)
-            .child(self.render_rows(cx))
-            .child({
-                // Between the panes: after the rows' prepaint, and before the result's, which
-                // applies a scroll offset set here and drops one set after it.
-                let this = cx.entity().downgrade();
-                canvas(
-                    move |_, window, cx| {
-                        ignore_closed_view(this.update(cx, |this, cx| {
-                            this.fit_rows(window, cx);
-                            if !this.apply_reveal(window, cx) {
-                                this.sync_scroll(window, cx);
-                            }
-                        }));
-                    },
-                    |_, (), _, _| {},
-                )
-                .absolute()
-                .size_0()
-            })
-            .child(div().h(PANE_DIVIDER).w_full().bg(border))
-            .child(result_heading)
-            .child(self.render_result(cx))
+            .child(div().flex().flex_1().min_h_0().w_full().children(sidebar).child(body))
             .child(status)
     }
 }
@@ -3482,7 +3527,7 @@ enum Keep {
 
 /// Show `title` and `detail` in an alert whose one button only closes it: the window stays
 /// as it was.
-fn alert(title: &str, detail: &str, window: &mut Window, cx: &mut App) {
+pub(crate) fn alert(title: &str, detail: &str, window: &mut Window, cx: &mut App) {
     tracing::error!(detail, "{title}");
     let answer =
         window.prompt(PromptLevel::Critical, title, Some(detail), &[prompt::ok_button()], cx);

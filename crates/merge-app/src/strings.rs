@@ -4,12 +4,14 @@
 //! read the same in every language.
 
 use std::borrow::Cow;
+use std::path::Path;
 
 use gpui_kit::SharedString;
 use merge_core::diff::{
     BlankLineRule, CaseRule, Comparison, DiffOptions, LineEndingRule, Whitespace,
 };
 use merge_core::diff2::Side;
+use merge_core::document::Kept;
 use merge_core::index::RegionIx;
 use merge_core::merge3::{HunkLevel, Semantics, Source};
 use merge_core::text::{Encoding, LineEnding};
@@ -18,6 +20,7 @@ use merge_session::backend;
 use merge_session::diff_tool;
 use merge_session::dir_diff::{Change, ChangedFile, Content};
 use merge_session::edit;
+use merge_session::edit_tree;
 use merge_session::jj_native::{
     AbsorbHunk, Absorbed, ChangeVersion, CommitEffect, FileVersion, Goes, Rewrite, SHORT_OPERATION,
     StackCommit, StackPath, Stay, VersionState, stays,
@@ -53,6 +56,11 @@ pub(crate) const PROGRAM: &str = "triad-merge";
 pub(crate) const MEASURE: &str = "triad-merge measure";
 /// Between the items of a status bar, a badge or a list row.
 const ITEMS: &str = " · ";
+
+/// [`visible`] for a text of several lines, which stay lines.
+pub(crate) fn visible_lines(text: &str) -> SharedString {
+    text.lines().map(merge_core::unusual::escaped).collect::<Vec<_>>().join("\n").into()
+}
 
 /// `text` from a file, a path or a repository as the chrome shows it: each unusual character
 /// as its escape, `\u202e`, as terminal output writes it (spec §5). A text without one is
@@ -166,6 +174,7 @@ pub(crate) mod prompt {
         save_changes = "prompt-save-changes";
         save = "menu-save";
         cannot_save = "prompt-cannot-save";
+        cannot_open = "prompt-cannot-open";
         ok = "prompt-ok";
         changed_detail = "prompt-changed-detail";
         reload = "prompt-reload";
@@ -709,6 +718,7 @@ pub(crate) mod menu {
         next_conflict = "menu-next-conflict";
         previous_conflict = "menu-previous-conflict";
         go_to_move_end = "menu-go-to-move-end";
+        go_to_file_list = "menu-go-to-file-list";
         base_pane = "menu-base-pane";
         blame = "menu-blame";
         syntax = "menu-syntax";
@@ -1260,6 +1270,64 @@ texts! {
 /// Whether a file is executable.
 fn executable(on: bool) -> SharedString {
     if on { t!("executable") } else { t!("not-executable") }
+}
+
+texts! {
+    /// The name of the list of files a change holds (spec §6.1).
+    files_list = "files-list";
+    keep_all_files = "keep-all-files";
+}
+
+pub(crate) fn count_files(files: usize) -> SharedString {
+    t!("count-files", count = files).into()
+}
+
+/// The name of the mark that keeps the file at `path`.
+pub(crate) fn keep_file(path: &Path) -> SharedString {
+    t!("keep-file", path = merge_session::dir_diff::display(path).as_str()).into()
+}
+
+/// How much of a file's change is kept, in words.
+fn kept_state(kept: Kept) -> SharedString {
+    match kept {
+        Kept::All => t!("file-kept"),
+        Kept::Part => t!("file-kept-part"),
+        Kept::Nothing => t!("file-dropped"),
+    }
+}
+
+/// `name` and how much is kept.
+pub(crate) fn kept_label(name: &str, kept: Kept) -> SharedString {
+    format!("{name}, {}", kept_state(kept)).into()
+}
+
+/// A row of the list of files a change holds.
+pub(crate) fn tree_entry(entry: &edit_tree::Entry, kept: Kept) -> Row {
+    let (status, change, shown) = match entry.change() {
+        edit_tree::Change::Added => (pick_list::Status::Added, t!("file-added"), Shown::Path),
+        edit_tree::Change::Modified => {
+            (pick_list::Status::Modified, t!("file-modified"), Shown::Path)
+        }
+        edit_tree::Change::Deleted => {
+            (pick_list::Status::Deleted, t!("file-deleted"), Shown::Deleted)
+        }
+    };
+    let path = merge_session::dir_diff::display(entry.path());
+    let label = t!("file-label", path = path.as_str(), change = &change);
+    Row {
+        status: Some(status),
+        label: Some(kept_label(&label, kept)),
+        text: path.into(),
+        shown,
+        ..Row::default()
+    }
+}
+
+/// The status of a path kept or dropped whole: it has no lines, so no encoding.
+pub(crate) fn whole_status(kind: Option<RepoKind>, status: &Status) -> String {
+    let kept =
+        t!("changes-kept", kept = status.kept.unwrap_or_default(), count = status.differences);
+    [repo(kind).to_string(), kept].join(ITEMS)
 }
 
 /// A row of the whole-file window: `version`, the path as `role` has it.

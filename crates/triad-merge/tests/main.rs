@@ -6,6 +6,7 @@
 )]
 
 mod edit;
+mod edit_dirs;
 mod forward;
 mod gui;
 mod headless;

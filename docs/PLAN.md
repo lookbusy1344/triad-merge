@@ -18,7 +18,7 @@ The merge and diff tool is built and stable in regular use. v0.5.0, the workspac
 | Accessibility and languages | Labelled controls and 14 UI languages. Catalogues share the English message IDs and arguments. Merge menus distinguish region picks, unresolved conflicts and whole-file picks. The release checklist calls for native-speaker review. Spoken screen-reader checks are deferred. | §A6.6, §E3.6, part J below |
 | Release checks | Routine checks live in `release-checklist.md`. VoiceOver work is deferred by the owner | §A7 |
 | Beta, macOS | Open: testers build `triad.app` and install it in `/Applications` | §A7.4 |
-| Diff editor | `edit` chooses the changes of one path of any kind, down to single lines, for jj's `file-by-file` mode. `install --jj` configures it, and `--diff-editor` makes it jj's default | `DESIGN.md` part H; §2 |
+| Diff editor | `edit` chooses the changes of one path of any kind, or of every path of a change in one window, down to single lines. `install --jj` configures it for jj's `dir` mode, and `--diff-editor` makes it jj's default. Its git commands are open | `DESIGN.md` part H; §2 |
 
 The conformance suite covers git, jj and internal jj repositories, with six checks on jj's experimental simple store. Recorded measurements meet spec §9 on the macOS reference machine (`DESIGN.md` §A6.7); Linux and Windows reference-machine measurements run from `release-checklist.md`.
 
@@ -28,7 +28,7 @@ Build profiles and their sizes are in `DESIGN.md` §A13.8. CI tests Linux, macOS
 
 ## 2. Next steps
 
-1. The diff editor, in the order of `PLAN-diff-editor.md` §H12. Next: §H7, directory mode, with §H8's switch to it; then §H9, git.
+1. The diff editor, in the order of `PLAN-diff-editor.md` §H12. Next: §H9, git.
 2. Prepare 1.0.
 
 Dependency upgrades follow `jj-upgrade.md` and `gpui-kit-upgrade.md`. `script/check-pins` checks the jj-lib and gpui-kit pins against crates.io. Optional work in §3.3 enters this queue only for a reported need, a reproducing bug or a measured cost. VoiceOver and part J remain deferred at the owner's request.

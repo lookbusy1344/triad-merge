@@ -12,7 +12,7 @@ triad becomes jj's diff editor: the tool `jj split`, `jj squash -i`, `jj commit 
 |---|---|---|
 | `jj resolve`, `git mergetool` | Done | — |
 | `jj diff --tool`, `jj interdiff --tool`, `git difftool` | File diff and directory listing built | File list beside the panes (§H10) |
-| `jj split`, `jj squash -i`, `jj commit -i`, `jj restore -i`, `jj diffedit` | Every changed path, one window each | §H7 |
+| `jj split`, `jj squash -i`, `jj commit -i`, `jj restore -i`, `jj diffedit` | Done: every changed path, in one window | — |
 | `git add -p`, `git reset -p`, `git restore -p` | No hook in git | `triad-merge stage`, `unstage`, `discard` (§H9) |
 
 The selection is the core of the feature: per change, per line, and per file, with undo, in triad's merge window.
@@ -41,7 +41,7 @@ Built: spec §6.1 and §7.1, `DESIGN.md` §H4.
 
 ## H5 Step 2: whole-file entries
 
-Built: spec §6.1, `DESIGN.md` §H5. Open: in `file-by-file` mode a file that a directory replaced cannot come back, since jj passes the directory's files after it. §H7 sees both and writes the tree in order: removals, then files.
+Built: spec §6.1, `DESIGN.md` §H5. Open: in `file-by-file` mode a file that a directory replaced cannot come back, since jj passes the directory's files after it. `dir` mode has no such limit (`DESIGN.md` §H7).
 
 ## H6 Step 3: line selection
 
@@ -51,18 +51,11 @@ Built: spec §6.1, `DESIGN.md` §H6.
 
 One window for the whole change, with `edit-invocation-mode = "dir"`.
 
-- `triad-merge edit LEFTDIR RIGHTDIR OUTPUTDIR`. `merge-session` pairs the three trees into entries (§H5) in path order, component by component, as the conflicted paths are ordered (spec §8.8). It skips `JJ-INSTRUCTIONS` at the top of each tree and the `_state` directories beside them.
-- A file list sits left of the panes: one row per entry, with its path, its kind (added, deleted, mode, binary, symlink) and its state: all kept, some kept, none kept. The list is a uniform list, so 10 000 entries cost no more than 100. Keyboard: next and previous file; next change crosses into the next file. Keep File and Drop File act on the selected rows.
-- Each text entry opens as a `MergeDocument` when first shown. A document with no picks is dropped from memory when it leaves the view and rebuilt when shown again.
-- `JJ-INSTRUCTIONS` from OUTPUTDIR shows in a collapsible note above the list. It names the command and the commits; the panes keep the titles of §H3.
-- Save & Exit writes every entry whose selection differs from right, then exits with 0. Cancel exits with 2 and writes nothing. A failed write shows an alert and leaves the window open; entries already written stay written, and the next save writes the rest.
-- The recovery journal keys on the hashes of every entry's inputs and holds each document's command log.
-- Spec §9 gains targets: open a 1 000-file change, step between files, save.
-- `install --jj` writes `edit-invocation-mode = "dir"` when this lands.
+Built: spec §6.1 and §6.2, `DESIGN.md` §H7.
 
 ## H8 Step 5: install
 
-Built for `file-by-file`: spec §7.1, `DESIGN.md` §H8. Open: the switch to `dir`, with §H7.
+Built: spec §7.1, `DESIGN.md` §H8.
 
 ## H9 Step 6: git parity
 
@@ -96,9 +89,9 @@ The directory window of §H7 without a result pane: two panes and the file list,
 ## H12 Order
 
 1. §H3, §H4 and §H5: built.
-2. §H8 for `file-by-file`: built.
+2. §H8: built.
 3. §H6: line selection: built.
-4. §H7, then §H8's switch to `dir`.
+4. §H7: built.
 5. §H9.
 6. §H10, if wanted.
 

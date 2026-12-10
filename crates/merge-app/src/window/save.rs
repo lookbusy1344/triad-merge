@@ -8,6 +8,7 @@ use merge_session::ending::{self, After, Closing, Next, Undone};
 use merge_session::jj_native::CommitEffect;
 use merge_session::session::{CannotSave, SaveJob};
 
+use crate::recovery::Journaled as _;
 use crate::strings::prompt;
 use crate::{ExitCode, Save, SaveAndExit, SaveCopyAs, finish, ignore_closed_view, strings};
 

@@ -387,13 +387,13 @@ enum Command {
 
 #[derive(Debug, clap::Args)]
 struct EditCli {
-    /// The file before the changes.
+    /// The file or directory before the changes.
     #[arg(value_name = "LEFT")]
     left: PathBuf,
-    /// The file after the changes.
+    /// The file or directory after the changes.
     #[arg(value_name = "RIGHT")]
     right: PathBuf,
-    /// The file to write: RIGHT without the changes dropped.
+    /// The file or directory to write: RIGHT without the changes dropped.
     #[arg(value_name = "OUTPUT")]
     output: PathBuf,
     /// Write OUTPUT without opening a window.
