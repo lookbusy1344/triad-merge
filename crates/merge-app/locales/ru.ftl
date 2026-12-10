@@ -42,6 +42,7 @@ prompt-start-over = Начать заново
 prompt-cannot-restore = Не удаётся восстановить сеанс
 prompt-save-changes = Сохранить изменения?
 prompt-cannot-save = Не удаётся сохранить файл
+prompt-cannot-open = Не удаётся открыть файл
 prompt-ok = ОК
 prompt-changed-detail = Перезагрузите файл и потеряйте правки или оставьте свою версию и сохраните её поверх позже.
 prompt-reload = Перезагрузить
@@ -99,6 +100,7 @@ count-hunks =
         [few] { $count } фрагмента
        *[many] { $count } фрагментов
     }
+changes-kept = Оставлено изменений: { $kept } из { $count }
 count-differences =
     { $count ->
         [one] { $count } различие
@@ -250,6 +252,7 @@ menu-take-left-all-unresolved = Взять левую во всех неразр
 menu-take-right-all-unresolved = Взять правую во всех неразрешённых
 menu-take-whole-left = Взять весь левый файл
 menu-take-whole-right = Взять весь правый файл
+menu-executable = Оставить изменение бита исполнения
 menu-carry-moved-edit = Перенести правку в перемещённый блок
 menu-drop-duplicate = Удалить повтор
 menu-next-difference = Следующее различие
@@ -257,6 +260,7 @@ menu-previous-difference = Предыдущее различие
 menu-next-conflict = Следующий конфликт
 menu-previous-conflict = Предыдущий конфликт
 menu-go-to-move-end = К другому концу перемещения
+menu-go-to-file-list = К списку файлов
 menu-base-pane = Панель базы
 menu-blame = Авторство
 menu-syntax = Подсветка синтаксиса
@@ -296,10 +300,12 @@ tool-go-to-line = Перейти к строке результата
 tool-syntax = Включить или выключить цвета синтаксиса
 tool-soft-wrap = Включить или выключить перенос строк
 tool-whitespace = Показать или скрыть пробельные символы
+tool-executable = Оставить или отбросить изменение бита исполнения
 
 ## Conflict badge and pick targets
 
 pick-label = { $title } в области { $region } из { $regions }
+pick-label-part = { $title } в области { $region } из { $regions }, частично
 pick-label-unresolved = { $title } в области { $region } из { $regions }, не разрешено
 pick-label-inherited = { $title } в области { $region } из { $regions }, не разрешено, унаследовано
 inherited-pill = унаследован
@@ -319,6 +325,44 @@ role-base = База
 role-side = Сторона { $number }
 role-base-of = База { $number }
 role-result = Результат
+role-parent = Родитель
+role-change = Изменение
+role-selected = Выбранное
+selection-markers = Этот файл содержит маркеры конфликта. jj прочитает их снова, поэтому оставляйте или отбрасывайте каждый конфликт целиком.
+select-title-stage = Добавить изменения в индекс
+select-title-unstage = Убрать изменения из индекса
+select-title-discard = Отбросить изменения
+select-note-stage = Оставленные изменения попадут в индекс. Файлы не изменятся.
+select-note-unstage = Оставленные изменения останутся в индексе. Отброшенные будут из него убраны; файлы не изменятся.
+select-note-discard = Отброшенные изменения будут удалены из файлов, и git не сохранит их копии.
+side-index = Индекс
+side-working-tree = Рабочее дерево
+left-out-conflict = { $path } пропущен: в файле конфликт. Используйте triad-merge resolve.
+left-out-submodule = { $path } пропущен: это подмодуль или другой репозиторий.
+left-out-large = { $path } пропущен: файл больше max-file-size-mib.
+left-out-link = { $path } пропущен: это символическая ссылка, а core.symlinks отключён.
+left-out-special = { $path } пропущен: это не обычный файл.
+files-list = Изменённые файлы
+keep-all-files = Оставить все файлы
+keep-file = Оставить { $path }
+file-kept = оставлено
+file-kept-part = оставлено частично
+file-dropped = отброшено
+executable = исполняемый
+not-executable = не исполняемый
+whole-absent = Нет файла
+whole-text = Текст, { $encoding }
+whole-empty = Пустой файл
+whole-binary = Двоичный файл
+whole-large = Файл сверх ограничения размера
+whole-link = Ссылка на { $target }
+whole-bytes =
+    { $count ->
+        [one] { $count } байт
+        [few] { $count } байта
+        [many] { $count } байт
+       *[other] { $count } байта
+    }
 cell-line = { $title }, строка { $line }: { $text }
 cell-no-line = { $title }, нет строки
 cell-no-line-deleted = { $title }, нет строки: { $deleted }
@@ -407,6 +451,8 @@ copy-saved =
         [one] Копия сохранена с { $count } конфликтом
        *[many] Копия сохранена с { $count } конфликтами
     }
+saved-selection = Сохранено
+copy-saved-selection = Копия сохранена
 saved =
     { $count ->
         [0] Сохранено, всё разрешено
@@ -498,6 +544,13 @@ err-resolved-in-tree = в { $path } не осталось маркеров ко�
 err-tree-not-text = { $path }: файл в рабочем дереве — не текст ({ $detail }), поэтому в нём могут быть правки, которые сохранение перезапишет; верните текст с маркерами конфликта или разрешите вручную
 err-not-a-directory = { $path } — не каталог
 err-mixed = diff принимает два файла или два каталога: { $dir } — каталог, { $other } — нет
+err-overlap = нельзя оставить и { $file }, и { $below }: { $file } был бы файлом и каталогом
+err-index-changed = { $path } изменился в индексе git после чтения triad; ничего не записано
+err-head-changed = { $path } изменился в HEAD git после чтения triad; ничего не записано
+err-file-changed = { $path } изменился на диске после чтения triad; ничего не записано
+err-changed-in-save = { $path } изменился на диске во время сохранения и не записан; файлы перед ним записаны
+err-behind-link = { $path } находится за символической ссылкой { $link }
+err-needs-git = { $command } требует репозиторий git; в репозитории jj используйте { $instead }
 err-git-in-jj = { $path } — репозиторий jj, где triad сливает только по семантике jj; разрешайте через `jj resolve`
 err-git-in-jj-resolve = { $path } — каталог разрешения jj, где triad сливает только по семантике jj; разрешайте через `jj resolve`
 err-no-markers = нет маркеров конфликта

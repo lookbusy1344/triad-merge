@@ -8,6 +8,7 @@ use merge_session::ending::{self, After, Closing, Next, Undone};
 use merge_session::jj_native::CommitEffect;
 use merge_session::session::{CannotSave, SaveJob};
 
+use crate::recovery::Journaled as _;
 use crate::strings::prompt;
 use crate::{ExitCode, Save, SaveAndExit, SaveCopyAs, finish, ignore_closed_view, strings};
 
@@ -56,8 +57,12 @@ impl MergeWindow {
                 Self::save_failed(undone, after, detail, window, cx);
             }
             Next::Saved(_) => {
-                let unresolved = self.session.document().unresolved();
-                self.save_note = Some(strings::saved(unresolved).into());
+                let doc = self.session.document();
+                self.save_note = Some(if super::selecting(doc) {
+                    strings::saved_selection()
+                } else {
+                    strings::saved(doc.unresolved()).into()
+                });
                 cx.notify();
             }
             Next::SavedStale { code, after } => {
@@ -184,7 +189,11 @@ impl MergeWindow {
     ) {
         match written {
             Ok(_) => {
-                self.save_note = Some(strings::copy_saved(unresolved).into());
+                self.save_note = Some(if super::selecting(self.session.document()) {
+                    strings::copy_saved_selection()
+                } else {
+                    strings::copy_saved(unresolved).into()
+                });
                 cx.notify();
             }
             Err(error) => alert(

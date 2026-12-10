@@ -41,6 +41,7 @@ prompt-start-over = 重新开始
 prompt-cannot-restore = 无法恢复会话
 prompt-save-changes = 保存更改？
 prompt-cannot-save = 无法保存文件
+prompt-cannot-open = 无法打开文件
 prompt-ok = 好
 prompt-changed-detail = 重新载入并丢弃你的编辑，或保留你的版本稍后覆盖保存。
 prompt-reload = 重新载入
@@ -64,6 +65,7 @@ count-commits = { $count } 个提交
 count-files = { $count } 个文件
 count-versions = { $count } 个版本
 count-hunks = { $count } 个差异块
+changes-kept = 已保留 { $kept }/{ $count } 处更改
 count-differences = { $count } 处差异
 count-conflicts = { $count } 个冲突
 count-unchanged-lines = { $count } 行未更改
@@ -195,6 +197,7 @@ menu-take-left-all-unresolved = 所有未解决处采用左侧
 menu-take-right-all-unresolved = 所有未解决处采用右侧
 menu-take-whole-left = 采用整个左侧文件
 menu-take-whole-right = 采用整个右侧文件
+menu-executable = 保留可执行位更改
 menu-carry-moved-edit = 将编辑带到移动的块
 menu-drop-duplicate = 删除重复
 menu-next-difference = 下一处差异
@@ -202,6 +205,7 @@ menu-previous-difference = 上一处差异
 menu-next-conflict = 下一个冲突
 menu-previous-conflict = 上一个冲突
 menu-go-to-move-end = 前往移动的另一端
+menu-go-to-file-list = 前往文件列表
 menu-base-pane = 基础窗格
 menu-blame = 追溯
 menu-syntax = 语法高亮
@@ -241,10 +245,12 @@ tool-go-to-line = 前往结果中的某一行
 tool-syntax = 打开或关闭语法颜色
 tool-soft-wrap = 打开或关闭自动换行
 tool-whitespace = 显示或隐藏空白字符
+tool-executable = 保留或放弃可执行位更改
 
 ## Conflict badge and pick targets
 
 pick-label = { $title }，第 { $region }/{ $regions } 个区域
+pick-label-part = { $title }，第 { $region }/{ $regions } 个区域，部分
 pick-label-unresolved = { $title }，第 { $region }/{ $regions } 个区域，未解决
 pick-label-inherited = { $title }，第 { $region }/{ $regions } 个区域，未解决，继承
 inherited-pill = 继承
@@ -264,6 +270,41 @@ role-base = 基础
 role-side = 第 { $number } 方
 role-base-of = 基础 { $number }
 role-result = 结果
+role-parent = 父版本
+role-change = 更改
+role-selected = 所选
+selection-markers = 此文件含有冲突标记。jj 会重新读取它们，请整体保留或放弃每个冲突。
+select-title-stage = 暂存更改
+select-title-unstage = 取消暂存更改
+select-title-discard = 丢弃更改
+select-note-stage = 保留的更改会进入索引。你的文件保持不变。
+select-note-unstage = 保留的更改留在索引中。放弃的更改会移出索引；你的文件保持不变。
+select-note-discard = 放弃的更改会从文件中删除，git 不保留副本。
+side-index = 索引
+side-working-tree = 工作树
+left-out-conflict = 已略过 { $path }：它有冲突。请使用 triad-merge resolve。
+left-out-submodule = 已略过 { $path }：它是子模块或另一个仓库。
+left-out-large = 已略过 { $path }：它超过 max-file-size-mib。
+left-out-link = 已略过 { $path }：它是符号链接，而 core.symlinks 已关闭。
+left-out-special = 已略过 { $path }：它不是普通文件。
+files-list = 已更改的文件
+keep-all-files = 保留所有文件
+keep-file = 保留 { $path }
+file-kept = 已保留
+file-kept-part = 部分保留
+file-dropped = 已放弃
+executable = 可执行
+not-executable = 不可执行
+whole-absent = 无文件
+whole-text = 文本，{ $encoding }
+whole-empty = 空文件
+whole-binary = 二进制文件
+whole-large = 超出大小限制的文件
+whole-link = 指向 { $target } 的链接
+whole-bytes =
+    { $count ->
+       *[other] { $count } 字节
+    }
 cell-line = { $title }，第 { $line } 行：{ $text }
 cell-no-line = { $title }，无此行
 cell-no-line-deleted = { $title }，无此行：{ $deleted }
@@ -336,6 +377,8 @@ copy-saved =
         [0] 副本已保存，已解决
        *[other] 副本已保存，含 { $count } 个冲突
     }
+saved-selection = 已保存
+copy-saved-selection = 已保存副本
 saved =
     { $count ->
         [0] 已保存，已解决
@@ -426,6 +469,13 @@ err-resolved-in-tree = { $path } 在工作树中已没有冲突标记，看起�
 err-tree-not-text = { $path }：工作树中的文件不是文本（{ $detail }），可能含有保存会覆盖的编辑；请放回带冲突标记的文本，或手动解决
 err-not-a-directory = { $path } 不是目录
 err-mixed = diff 需要两个文件或两个目录：{ $dir } 是目录，{ $other } 不是
+err-overlap = 无法同时保留 { $file } 和 { $below }：{ $file } 会既是文件又是目录
+err-index-changed = triad 读取后，{ $path } 在 git 索引中已更改；未写入任何内容
+err-head-changed = triad 读取后，{ $path } 在 git 的 HEAD 中已更改；未写入任何内容
+err-file-changed = triad 读取后，{ $path } 在磁盘上已更改；未写入任何内容
+err-changed-in-save = { $path } 在保存期间于磁盘上已更改，未写入；其之前的文件已写入
+err-behind-link = { $path } 位于符号链接 { $link } 之后
+err-needs-git = { $command } 需要 git 仓库；在 jj 仓库中请使用 { $instead }
 err-git-in-jj = { $path } 是 jj 仓库，triad 在此只按 jj 的语义合并；请用 `jj resolve` 解决
 err-git-in-jj-resolve = { $path } 是 jj 的解决目录，triad 在此只按 jj 的语义合并；请用 `jj resolve` 解决
 err-no-markers = 没有冲突标记

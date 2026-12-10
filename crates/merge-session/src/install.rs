@@ -15,12 +15,24 @@ use crate::io::{WriteError, write_atomic};
 /// The tool name the entries register.
 pub const TOOL: &str = "triad";
 
+/// What an install does with the tool the VCS runs to choose changes, jj's `ui.diff-editor`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffEditor {
+    /// Leave the user's choice.
+    Unchanged,
+    /// Make it triad.
+    Triad,
+}
+
 /// A config file after an install.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Installed {
     pub path: PathBuf,
     /// Whether the file changed: false when it held the entries already.
     pub changed: bool,
+    /// Whether the VCS has a diff editor and the file does not make it triad:
+    /// [`DiffEditor::Triad`] would.
+    pub offers_diff_editor: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -111,7 +123,8 @@ pub fn git(config: &Path, program: &Path) -> Result<Installed, InstallError> {
             parse_error(config, error)
         }
     })?;
-    save(config, &before, &after)
+    let changed = save(config, &before, &after)?;
+    Ok(Installed { path: config.to_owned(), changed, offers_diff_editor: false })
 }
 
 fn utf8(path: &Path) -> Result<&str, InstallError> {
@@ -135,8 +148,9 @@ fn read_or_empty(path: &Path) -> Result<Vec<u8>, InstallError> {
     }
 }
 
-/// Write `after` over `path` when it differs from `before`, making its directory.
-fn save(path: &Path, before: &[u8], after: &[u8]) -> Result<Installed, InstallError> {
+/// Write `after` over `path` when it differs from `before`, making its directory. Returns
+/// whether it differs.
+fn save(path: &Path, before: &[u8], after: &[u8]) -> Result<bool, InstallError> {
     let changed = before != after;
     if changed {
         if let Some(dir) = path.parent() {
@@ -145,7 +159,7 @@ fn save(path: &Path, before: &[u8], after: &[u8]) -> Result<Installed, InstallEr
         }
         write_atomic(path, after)?;
     }
-    Ok(Installed { path: path.to_owned(), changed })
+    Ok(changed)
 }
 
 /// The user config file jj writes to: the first path in `JJ_CONFIG`; else
@@ -180,6 +194,7 @@ const JJ_MERGE_ARGS: [&str; 11] = [
     "jj",
 ];
 const JJ_DIFF_ARGS: [&str; 3] = ["diff", "$left", "$right"];
+const JJ_EDIT_ARGS: [&str; 4] = ["edit", "$left", "$right", "$output"];
 /// [`ExitCode::Conflicts`]: jj reads the output after it.
 const JJ_CONFLICT_EXIT: i64 = ExitCode::Conflicts as i64;
 
@@ -191,7 +206,11 @@ const JJ_CONFLICT_EXIT: i64 = ExitCode::Conflicts as i64;
 /// [`InstallError`] when the file cannot be read, parsed or written, a key cannot be set
 /// because the file holds a value where jj needs a table, or `program` is not UTF-8. The file
 /// is then unchanged.
-pub fn jj(config: &Path, program: &Path) -> Result<Installed, InstallError> {
+pub fn jj(
+    config: &Path,
+    program: &Path,
+    diff_editor: DiffEditor,
+) -> Result<Installed, InstallError> {
     use vcs_jj::tool_config::{DiffInvocation, MarkerStyle, Tool, ToolConfigError, set_tool};
 
     let program = utf8(program)?;
@@ -206,6 +225,9 @@ pub fn jj(config: &Path, program: &Path) -> Result<Installed, InstallError> {
         diff_invocation: DiffInvocation::Dir,
         // The run's working directory and absolute paths find the repository (spec §7.1).
         diff_do_chdir: false,
+        edit_args: &JJ_EDIT_ARGS,
+        edit_invocation: DiffInvocation::Dir,
+        diff_editor: diff_editor == DiffEditor::Triad,
     };
     let after = set_tool(&before, &tool).map_err(|error| match error {
         ToolConfigError::Set { key, source } => set_error(config, key, source),
@@ -213,7 +235,8 @@ pub fn jj(config: &Path, program: &Path) -> Result<Installed, InstallError> {
             parse_error(config, error)
         }
     })?;
-    save(config, &before, after.as_bytes())
+    let changed = save(config, &before, after.text.as_bytes())?;
+    Ok(Installed { path: config.to_owned(), changed, offers_diff_editor: !after.is_diff_editor })
 }
 
 /// Write `vcs`'s entries for `program` to `config`, or to the user's config file `env` names,
@@ -227,6 +250,7 @@ pub fn install(
     vcs: RepoKind,
     config: Option<&Path>,
     program: &Path,
+    diff_editor: DiffEditor,
     env: &Env,
 ) -> Result<Installed, InstallError> {
     let backend = backend::of(vcs);
@@ -234,7 +258,7 @@ pub fn install(
         Some(path) => path.to_owned(),
         None => backend.user_config(env)?,
     };
-    backend.install(&path, program)
+    backend.install(&path, program, diff_editor)
 }
 
 #[cfg(test)]

@@ -64,10 +64,37 @@ mod command_line {
         let (outcome, stdout, stderr) = run(&["install", "--jj", "--config", path_str]);
         assert_eq!(outcome.exit_code(), Some(ExitCode::Resolved));
         assert_eq!(stderr, "");
-        assert_eq!(stdout, format!("triad-merge: installed in {path_str}\n"));
+        assert_eq!(
+            stdout,
+            format!(
+                "triad-merge: installed in {path_str}\n\
+                 triad-merge: to choose changes with triad in `jj split` and `jj squash -i`, \
+                 add --diff-editor\n"
+            )
+        );
         let config: toml::Table =
             std::fs::read_to_string(&path).expect("the config is written").parse().expect("TOML");
         assert_eq!(config["merge-tools"]["triad"]["program"].as_str(), Some(program().as_str()));
+    }
+
+    #[test]
+    fn install_jj_makes_triad_the_diff_editor_on_request() {
+        let dir = dir();
+        let path = dir.path().join("config.toml");
+        let path_str = path.to_str().expect("UTF-8");
+        let args = ["install", "--jj", "--diff-editor", "--config", path_str];
+        for state in ["installed", "already installed"] {
+            let (outcome, stdout, stderr) = run(&args);
+            assert_eq!(outcome.exit_code(), Some(ExitCode::Resolved));
+            assert_eq!(stderr, "");
+            assert_eq!(stdout, format!("triad-merge: {state} in {path_str}\n"));
+        }
+        let config: toml::Table =
+            std::fs::read_to_string(&path).expect("the config is written").parse().expect("TOML");
+        assert_eq!(config["ui"]["diff-editor"].as_str(), Some("triad"));
+        // A plain install keeps it, so the report has nothing to add.
+        let (_, stdout, _) = run(&["install", "--jj", "--config", path_str]);
+        assert_eq!(stdout, format!("triad-merge: already installed in {path_str}\n"));
     }
 
     #[test]

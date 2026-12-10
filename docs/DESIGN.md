@@ -788,6 +788,8 @@ Adding a language: copy `en.ftl` to `<tag>.ftl` and translate it, add the tag to
 
 Spec §6.4 lists the keys. The default colours are `tones.rs`'s hues as `#rrggbb`: HSL saturation 0.7 and lightness 0.45 in the light theme, 0.65 in the dark; the current region's 88° at 0.85/0.4 light and 0.75/0.55 dark. `merge-app::tones` builds a `Palette` from the settings when a window opens. `conflict-style` applies under git semantics, defaulting to git's `merge.conflictStyle` read through gix; `zdiff3` reads as `diff3`, since refinement is `refine-conflicts`'s job.
 
+`merge-app::apply_theme` sets the `theme` setting's appearance on gpui-component's theme and, through `App::set_window_appearance`, on the title bars and prompts macOS draws. `system` reads the system's appearance as the window opens, since `gpui_kit::init` always starts light. It stays for the run: the merge window builds its bands' colours at open. On Linux GPUI learns the appearance from the desktop portal after start-up, so a first window that opens before the answer is light.
+
 ### E4 Overview ruler
 
 A strip at the right edge of the result pane and the diff window's right pane marks every region not `Unchanged` (spec §5). `merge_view::ruler` places marks by result lines, since the strip stands beside the result; `painted` merges them per pixel (§A6.7). Both copies of each held duplicate come after the regions' marks as `Style::Duplicate`, so they paint over them; the strip draws one as a conflict-tone fill with the copy's tone inset 2 px. Under soft wrap the marks are approximate. The strip is the pane's vertical scrollbar: the thumb is the view's share of the content, at least 16 px. The drag state lives in the window, since the strip is rebuilt each frame, and mouse handlers are window-wide so a drag goes on past it.
@@ -903,6 +905,81 @@ The rows on screen colour 110–185 ms after the first frame at any length; a ch
 4. triad sets its own light colours for captures under 3:1 on a band (owner, 2026-11-03).
 5. The top panes parse only the chunks on screen and their neighbours, and keep 16 per input (owner, 2026-11-04).
 6. Past `syntax-whole-file-max-lines` the editors parse a chunk at a time with triad's highlighter (owner, 2026-11-04).
+
+## H. Diff editor
+
+`triad-merge edit` chooses which changes of a file to keep (spec §6.1), as jj's diff editor (spec §7.1). Section numbers follow [PLAN-diff-editor.md](PLAN-diff-editor.md), which holds the open sections.
+
+### H3 Selection as a merge
+
+A selection is a merge whose base and left are the same text, LEFT. Every change is then `RightOnly`, so the automatic result is RIGHT and a pick of left drops a change. The resolution model, undo, the journal and the ruler serve it unchanged. `MergeOptions::purpose` is `Purpose::Selection`, so the journal records it and a merge of the same texts never takes up a selection's commands. Four things differ from a merge:
+
+- **Encoding.** A merge writes base's encoding. Here that is the encoding before the change, so a change of encoding would be lost with every change kept. `MergeDocument::output_encoding` takes right's, or left's when the result is left's text and not right's: keeping all gives RIGHT's bytes, dropping all LEFT's. A partial selection takes right's, or left's when right is empty: a part of a deleted file keeps the file's encoding.
+- **Picks replace.** A toggle of left on a kept change would append the old text after the new. The window sends `Command::Pick` with the one source.
+- **Commands of a merge.** `MergeWindow::on_merge_actions` binds the actions for a base, for both sides and for conflicts, and a selection leaves them unbound: macOS then greys their menu items and the keys do nothing. The toolbar draws `SELECTION_GROUPS`.
+- **Moves.** A moved block's other end is named as left's line, since the base pane is hidden and left has its line numbers.
+
+`MergeDocument::kept` counts the regions whose text is not left's, so a change edited in part counts as kept.
+
+### H4 One file at a time
+
+`merge_session::edit` loads the two versions, names the window and names the journal. jj makes a new directory `jj-diff-<random>` for each run, so the journal's name is the file's path under the repository's root, as for `jj resolve`. The comparison settings do not reach `edit::options`, and the output keeps each line's ending.
+
+jj opens a window per file, and the three texts share a name. So the panes are titled by their part in the change, and the result's heading gives the path.
+
+### H5 Entries of every kind
+
+`edit::load` reads each side without following links into a `Version`: absent, a file with its content, size and executable bit, or a link. Text on both sides, or text against an absent file, gives a document with regions. Every other pair is chosen whole, over a document of empty texts.
+
+- **The file itself is a choice of the document.** `Purpose::Selection { file }` says how the file changes beside its lines: not at all, its executable bit, or whole. `Command::PickFile` picks the side it comes from, and `Step` carries it, so undo, the journal and `--commands` serve it as they serve a pick. A pick of one side everywhere takes it in the same step.
+- **`Destination::Selection` writes the path.** An added file with no text left is absent, while a file whose text the change removed is empty: the text alone cannot tell the two apart, so the `Target` keeps both versions. A whole version copies as a stream, so a file past the size limit needs no memory.
+- **Modes.** jj makes LEFT read-only, so its mode is not copied. The executable bit is set for whoever may read OUTPUT, or cleared; the other bits stay OUTPUT's, or a new file's.
+- **Links.** A save to a merge's OUTPUT follows a link there. A selection replaces it: the link is the thing chosen, and its target may lie outside jj's tree. A link in place of a directory above the path, inside jj's tree, is an entry of its own: the paths behind it are absent, and nothing is written or removed through it (`io::link_above`).
+- **The whole-file window is a tool window**, not the merge window with empty panes: the two versions are two rows, and the selected one is the result. It writes from a background thread, and its frame's Save & Exit handler is overridden, since other tool windows have nothing to save.
+- **Pipes and open files.** A pipe gives its bytes once, and on macOS a second read of `/dev/fd/N` goes on where the first ended, so `Target` keeps the bytes of both for a save that takes the side whole. Any other file is read again from its path. On Linux `/dev/fd/N` is a symbolic link, the one kind `edit` follows; `edit::is_open_file` knows these paths by name, since a link in jj's tree may lead to a pipe too.
+
+### H6 Line selection
+
+- A selection's lines are a merge's line picks: `Resolution::Lines` and `Command::ToggleLines`. No second resolution holds them, so origins, gutter marks and undo serve both.
+- **Order.** A merge keeps the order of the presses. A selection sorts the runs by side, then line (`line_pick::in_line_order`): the removals dropped, then the additions kept, as git gui's Stage Lines does. A dropped removal cannot keep a place between two added lines, since a changed region pairs no lines.
+- **Whole sides.** Lines that make up one side's text are a `Pick` of that side. For a side without lines, such as left in an insertion, that is the choice of no line.
+- **`SetLines`** says on or off where `ToggleLines` finds out. Every line starts on, so a press turns one off, and a toggle of the run a shift-press makes would turn it back on. `merge_view::line_pick::press` picks the command.
+- No key acts on a single line: the top panes have a selection and no caret. Pick Selected Lines serves the keyboard.
+
+### H7 Directory mode
+
+`edit_tree::Tree` is the list of paths that differ, each with the `Target` one path has (§H5). A path's document is built when it is first needed, so a path without a command costs a read and a comparison, and no alignment.
+
+- **Order of writes.** Removals, then files and links. A file that a directory replaced comes back once the files below it are gone and the empty directories removed. They go only when no link lies above them and none of them holds a file: a refused save removes no directory. A selection that keeps both is refused before the first write, since no tree holds it.
+- **No record of what is written.** `Target` compares OUTPUT with what it should hold and leaves it alone when they agree. A save after a failed or an earlier one needs no state, and 1 000 paths cost no thousand disk flushes: `edit --headless` on 1 000 changed files of 300 lines takes 0.15 s in a debug build.
+- **Links.** §H5's rule on links above a path takes its depth from the tree's root, so it holds outside jj's temporary directory too.
+- **`JJ-INSTRUCTIONS`.** LEFT holds no note. In separate RIGHT and OUTPUT trees, each jj note starts with its own pane introduction. `edit_tree::holds_note` checks these introductions. When RIGHT is OUTPUT, it checks the command introductions from jj's two-pane mode. The note check reads only the prefixes it needs.
+- **Pages.** `merge_app::tree_window::TreeWindow` hosts one `MergeWindow` per file in page mode (`window/page.rs`): the page draws the list beside its panes and binds no save, exit or cancel, which act on the whole tree in the host. The file, its undo steps and its view state are one entity, so showing a file again needs no restore.
+- **What stays in memory.** A page goes when another file shows and it has run no command. A file kept or dropped from the list without a page is a list of sides taken; a page opened later replays them, so they are its first undo steps. Marking 1 000 files reads none of them.
+- **A save** takes the output of each page that ran a command and the side of each file without one. An unchanged file is left out of the map given to `Tree::write`, which keeps it as RIGHT has it.
+- **The next file's change.** A page with no further change lets Next Difference propagate, and the host shows the next file. In a window of its own the action stops, or the editor would take the chord.
+- **One journal.** `Journal` and `Recovery` are generic over the line they hold: `Command` for a merge, `edit_tree::Step` for a tree. A page's `Session` collects its commands, and the host takes them after each, so each file's commands stay in order, which is all a replay needs. A restore replays each file apart: one whose steps only take sides whole needs no page, and the others get one. Hashing each document's alignment would build all of them, so the header holds triad's version instead.
+- **Time.** In a release build, reading and writing a change of 1 000 files of 300 lines takes 0.07 s on an M4 Pro. The trees are read before the window opens; a file's document is built off the UI thread when it shows.
+- **The mark lies over its row**, not in `ListItem`'s suffix, which a long path pushes out of the list.
+
+### H8 Install
+
+- `install --jj` always writes `edit-args` and `edit-invocation-mode`: they act only when a command names triad. `ui.diff-editor` changes what `jj split` opens for everyone who types it, so it takes `--diff-editor` (owner, 2026-12-10).
+- A plain install does not reset `ui.diff-editor`. Users rerun `install` after moving the binary, and that run must keep their choice.
+- `DiffEditor` goes through `Backend::install`. git has none: the command line refuses the flag, and its backend ignores the value.
+
+### H9 git parity
+
+`stage`, `unstage` and `discard` (spec §7.6) are §H7's window over copies of git's versions.
+
+- **Copies, as jj makes them.** `merge_session::git_select::open` writes both versions of each changed path into `left` and `right` in a temporary directory, so `edit_tree::Tree` reads them as it reads jj's. `Tree` holds the directory. For the index, each copy's executable bit comes from git, beside the copy (`edit::Bits`): a file on Windows holds none. git reads the owner's bit of a file on disk and jj reads everyone's, so `io::ModeReader` names whose rule a file goes by. The process ends through `exit`, which runs no destructor, so the window removes the copies before it finishes. A killed window leaves them for the system to clear.
+- **A sink, not a second tree.** `edit_tree::Sink` is what a selection goes into: OUTPUT for `edit`, git's index, or the working tree. Documents, commands and the journal are the same for all three.
+- **Two forms of a file.** The index holds a file after the clean filters, the working tree before them. A selection in the form of its target needs no filter on the way out, so a kept change has the bytes git would give it and a file without a change is never rewritten. `stage` so shows LF where the file on disk has CRLF under `core.autocrlf`.
+- **`vcs_git::select`** finds the paths through gix's status, given each PATH as a literal pathspec from the root, independently of Git's pathspec environment defaults. A worktree file past the size limit counts as changed without a read or a filter run when its length differs from the one the index recorded. One of that length is compared as git compares it, so a large file that was only copied or touched is not listed. It reads the versions and writes the index. It lies outside `vcs::Repository`: jj has no index.
+- **One index write.** `IndexSave::save` takes the picks lazily, writes each blob as it comes and commits the index once, under the lock `resolve` takes. A refused path drops the lock, so the index keeps every entry. `check_overlap` reads the finished index, not the list: a path left out of the list, such as a file past the size limit, can hold the place of one picked. The stat of a written entry is zero, so git compares the file's content the next time it looks.
+- **Others write too.** jj's OUTPUT is triad's alone; the index and the working tree are not. `IndexSave` holds each path's entry, and `Sink::WorkingTree` each file's length, mode and hash (`edit::OnDisk`), as triad read it or last wrote it. The side a dropped change brings back is checked too: `IndexSave` holds each path's entry in `HEAD` for `unstage`, and `Sink::WorkingTree` an `IndexSave` for `discard`. `stage` checks the files its versions came from: `Sink::Index` holds each as it is on disk, before the clean filters, so a check runs no filter. It is taken before the version is read, so an edit between the two refuses the save. A check reads no more bytes than the file had: a longer one has changed. `discard` takes each file anew as it writes it, so a save that fails leaves the files it did not reach as the save before held them. The checks go path by path, so a commit of other files refuses nothing. A difference refuses the save before the first write. `discard` writes many files, so it holds the index's lock through them (`IndexSave::hold`), as a git checkout does, and checks each file again before its own write: an edit made meanwhile stops the save with `TreeError::ChangedInSave`. A replacement checks again after copying and syncing the temporary file or preparing the link. The last check and the rename are separate filesystem operations.
+- **No restore past a Save** (owner, 2026-12-10). The journal goes by the hash of both versions, and Save changes one of them, so the next run looks for another journal. What was saved stands; the choices made after it are lost in a crash. A restore would need the versions from before the Save, kept in the temporary copies or in git's object store.
+- **Every change starts kept**, as in `edit`. Save & Exit on an untouched `stage` window so stages everything listed, and on an untouched `discard` window loses nothing.
 
 ## I. jj-native features
 

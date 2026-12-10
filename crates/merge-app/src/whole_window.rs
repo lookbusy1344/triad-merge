@@ -1,0 +1,174 @@
+//! The window of a diff editor's path with no lines to choose from (spec §6.1): a binary
+//! file, a symbolic link, an empty file added or deleted, or a change of mode or encoding
+//! alone. It lists the path's two versions, Parent and Change, and the selected one is what
+//! OUTPUT becomes. Enter or Save & Exit writes it and ends the run with 0; Escape, Cancel or
+//! the close button leaves OUTPUT alone and ends it with 2.
+
+use gpui_kit::{
+    App, AppContext as _, ClickEvent, Context, ElementId, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Render, SharedString, Window, px,
+};
+use merge_config::settings::Theme;
+use merge_core::merge3::{LEFT, RIGHT};
+use merge_session::edit::Target;
+use merge_session::io::WriteError;
+use merge_view::status::Role;
+
+use crate::decorations::Fit;
+use crate::pick_list::{self, State};
+use crate::tool_window::{self, Note};
+use crate::window::Opening;
+use crate::{ExitCode, SaveAndExit, strings};
+
+/// The element ids tests look up.
+pub const SUMMARY_ID: &str = "whole-summary";
+pub const SAVE_ID: &str = "whole-save";
+pub const NOTE_ID: &str = "whole-note";
+const LIST_ID: &str = "whole-list";
+
+/// The versions' roles, by side.
+const ROLES: [Role; 2] = [Role::Parent, Role::Change];
+
+/// The id of the row of the path's version on `side`, 0 before the change and 1 after it.
+#[must_use]
+pub fn version_id(side: usize) -> ElementId {
+    ElementId::Name(format!("whole-version-{side}").into())
+}
+
+/// The window's size (`docs/STYLE.md`): the header, two rows, and room for an error of two
+/// lines.
+const WINDOW_WIDTH: Pixels = px(520.);
+const WINDOW_HEIGHT: Pixels = px(136.);
+
+/// What the window opens with.
+pub struct WholeStart {
+    /// The path in the repository, else OUTPUT's name.
+    pub title: String,
+    pub target: Target,
+    pub theme: Theme,
+}
+
+pub struct WholeWindow {
+    target: Target,
+    close: tool_window::Close,
+    fit: Fit,
+    title: SharedString,
+    /// OUTPUT is being written.
+    saving: bool,
+    /// Why the last save failed.
+    note: Option<Note>,
+    selection: pick_list::Selection,
+}
+
+/// Open the window on `start`, with the change kept. `exit` ends the run.
+///
+/// The task fails when the platform refuses the window.
+pub fn start(
+    start: WholeStart,
+    exit: impl Fn(ExitCode, &mut App) + 'static,
+    cx: &mut App,
+) -> Opening<WholeWindow> {
+    let WholeStart { title, target, theme } = start;
+    let title = strings::visible(&title.into());
+    tool_window::open(
+        theme,
+        gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
+        Some(title.clone()),
+        WholeWindow::close_requested,
+        cx,
+        move |focus, _| {
+            let mut selection = pick_list::Selection::new(focus);
+            selection.select(RIGHT);
+            WholeWindow {
+                target,
+                close: tool_window::Close::new(exit),
+                fit: Fit::default(),
+                title,
+                saving: false,
+                note: None,
+                selection,
+            }
+        },
+    )
+}
+
+impl WholeWindow {
+    #[must_use]
+    pub fn note(&self) -> Option<&str> {
+        self.note.as_ref().map(Note::text)
+    }
+
+    /// Make OUTPUT the selected version, off the UI thread: a file of any size copies.
+    fn save(&mut self, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
+        self.saving = true;
+        let target = self.target.clone();
+        let side = if self.selection.is_selected(LEFT) { LEFT } else { RIGHT };
+        let saved = cx.background_spawn(async move { target.write_whole(side) });
+        tool_window::receive(saved, Self::saved, cx);
+        cx.notify();
+    }
+
+    /// The save landed. A close that waited for a failed one leaves OUTPUT as it was.
+    fn saved(&mut self, saved: Result<(), WriteError>, cx: &mut Context<Self>) {
+        self.saving = false;
+        match saved {
+            Ok(()) => {
+                self.close.request(None, self.saving, ExitCode::Resolved, cx);
+            }
+            Err(error) => {
+                self.note = Some(Note::failed(&error));
+                self.close.finish_if_ready(self.saving, ExitCode::Cancelled, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn close_requested(&mut self, cx: &mut Context<Self>) -> bool {
+        self.close.request(None, self.saving, ExitCode::Cancelled, cx)
+    }
+
+    fn step(&mut self, step: pick_list::Step, cx: &mut Context<Self>) {
+        self.selection.step(step, ROLES.len(), Some);
+        cx.notify();
+    }
+
+    fn render_versions(&self, cx: &mut Context<Self>) -> impl Iterator<Item = impl IntoElement> {
+        self.target.versions().iter().zip(ROLES).enumerate().map(|(side, (version, role))| {
+            let state = State { selected: self.selection.is_selected(side), ..State::default() };
+            let row = strings::whole_row(strings::role(role), version);
+            pick_list::row(version_id(side), &row, state, cx).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    this.selection.select(side);
+                    cx.notify();
+                },
+            ))
+        })
+    }
+}
+
+impl Render for WholeWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let save =
+            tool_window::write_button(SAVE_ID, strings::menu::save_and_exit(), self.saving, cx)
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.save(cx)));
+        let this = cx.entity().downgrade();
+        tool_window::frame(&self.fit, self.title.clone(), window, cx, move |_, cx| {
+            this.update(cx, WholeWindow::close_requested).unwrap_or(true)
+        })
+        .child(tool_window::header(SUMMARY_ID, Some(self.title.clone()), [save], cx))
+        .children(tool_window::status(NOTE_ID, self.note.as_ref(), cx))
+        .child(
+            // Inside the frame, which closes on Save & Exit: this window has a choice to save.
+            tool_window::body()
+                .on_action(cx.listener(|this, _: &SaveAndExit, _, cx| this.save(cx)))
+                .child(
+                    self.selection
+                        .render(LIST_ID, Self::step, Self::save, cx)
+                        .children(self.render_versions(cx)),
+                ),
+        )
+    }
+}

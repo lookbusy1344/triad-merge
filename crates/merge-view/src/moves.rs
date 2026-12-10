@@ -2,9 +2,9 @@
 
 use std::ops::Range;
 
-use merge_core::document::MergeDocument;
+use merge_core::document::{MergeDocument, Purpose};
 use merge_core::index::RegionIx;
-use merge_core::merge3::{Region, SideMove, Source};
+use merge_core::merge3::{LEFT, Region, SideMove, Source};
 
 use crate::rows::{RowIx, RowMap};
 
@@ -31,7 +31,7 @@ pub struct MoveEnd {
     /// This end's rows in the pane, one per block line, within its region's rows.
     pub rows: Range<RowIx>,
     /// The input and line the other end starts at: the side's line at an origin and in base,
-    /// base's line at a destination.
+    /// base's line at a destination, or left's in a selection.
     pub other: Source,
     pub other_line: usize,
     /// The region holding the other end.
@@ -61,6 +61,11 @@ impl MoveEnd {
 #[must_use]
 pub fn move_ends(doc: &MergeDocument, rows: &RowMap) -> Vec<MoveEnd> {
     let regions = doc.regions();
+    // A selection shows its base, which left equals line for line, as the left pane.
+    let before = match doc.options().purpose {
+        Purpose::Merge => Source::Base(0),
+        Purpose::Selection { .. } => Source::Side(LEFT),
+    };
     let mut ends: Vec<MoveEnd> = doc
         .moves()
         .iter()
@@ -76,7 +81,7 @@ pub fn move_ends(doc: &MergeDocument, rows: &RowMap) -> Vec<MoveEnd> {
                 kind: EndKind::Destination,
                 region,
                 rows: first..first.plus(m.lines.len()),
-                other: Source::Base(0),
+                other: before,
                 other_line: m.base.start,
                 other_region: origin_region,
             };

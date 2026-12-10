@@ -2,11 +2,16 @@
 //! (spec §6.1). The file is JSON Lines, one [`Command`] per line, in the recovery journal's
 //! encoding (`docs/json-schema.md`).
 
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
+use std::path::{Path, PathBuf};
 
 use merge_core::document::{Command, CommandError, MergeDocument};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
 
 use crate::SessionError;
+use crate::edit_tree::Tree;
 
 /// A command file line that does not parse or does not apply. Lines count from 1.
 #[derive(Debug, thiserror::Error)]
@@ -23,6 +28,8 @@ pub enum ReplayError {
         #[source]
         source: CommandError,
     },
+    #[error("line {line} names a path without a change: {}", path.display())]
+    Path { line: usize, path: PathBuf },
 }
 
 /// Apply the commands in the file at `path`, read under `limit`, to `document`, in order.
@@ -49,15 +56,74 @@ pub fn apply_file(
 ///
 /// [`ReplayError`] for the first line that does not parse or apply.
 pub fn apply(document: &mut MergeDocument, lines: &[u8]) -> Result<(), ReplayError> {
+    parsed(lines).try_for_each(|parsed| {
+        let (line, command) = parsed?;
+        apply_line(document, command, line)
+    })
+}
+
+/// A line of a command file for [`Tree`]: the path below the trees, with `/` between its
+/// names, and the command for that path.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PathCommand {
+    path: PathBuf,
+    command: Command,
+}
+
+/// Apply the commands in the file at `path`, each line naming its path in `tree`, read under
+/// `limit`. The paths' texts are read within `texts`. Gives the document of each path a
+/// command names, by the index of its entry.
+///
+/// # Errors
+///
+/// As [`apply_file`], and for the first line that names a path without a change.
+pub fn apply_tree_file(
+    tree: &Tree,
+    path: &Path,
+    limit: merge_content::ByteLimit,
+    texts: merge_content::ByteLimit,
+) -> Result<BTreeMap<usize, MergeDocument>, SessionError> {
+    let fail = |source| SessionError::Commands { path: path.to_owned(), source };
+    let bytes = limit
+        .read_file(path)
+        .map_err(|source| SessionError::Read { path: path.to_owned(), source })?;
+    let mut documents = BTreeMap::new();
+    for parsed in parsed::<PathCommand>(&bytes) {
+        let (line, PathCommand { path, command }) = parsed.map_err(fail)?;
+        let Some(ix) = tree.position(&path) else {
+            return Err(fail(ReplayError::Path { line, path }));
+        };
+        let document = match documents.entry(ix) {
+            Entry::Occupied(open) => open.into_mut(),
+            Entry::Vacant(new) => new.insert(tree.document(ix, texts)?),
+        };
+        apply_line(document, command, line).map_err(fail)?;
+    }
+    Ok(documents)
+}
+
+/// Each line of `lines` that holds more than whitespace, parsed, with its number.
+fn parsed<T: DeserializeOwned>(
+    lines: &[u8],
+) -> impl Iterator<Item = Result<(usize, T), ReplayError>> {
     lines
         .split(|&b| b == LINE_END)
         .zip(FIRST_LINE..)
         .filter(|(json, _)| !json.trim_ascii().is_empty())
-        .try_for_each(|(json, line)| {
-            let command: Command = serde_json::from_slice(json)
-                .map_err(|source| ReplayError::Parse { line, source })?;
-            document.apply(command).map(drop).map_err(|source| ReplayError::Apply { line, source })
+        .map(|(json, line)| {
+            serde_json::from_slice(json)
+                .map(|parsed| (line, parsed))
+                .map_err(|source| ReplayError::Parse { line, source })
         })
+}
+
+fn apply_line(
+    document: &mut MergeDocument,
+    command: Command,
+    line: usize,
+) -> Result<(), ReplayError> {
+    document.apply(command).map(drop).map_err(|source| ReplayError::Apply { line, source })
 }
 
 const LINE_END: u8 = b'\n';

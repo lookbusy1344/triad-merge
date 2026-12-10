@@ -14,9 +14,9 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, h_flex};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Div, ElementId, Entity, FocusHandle,
-    InteractiveElement as _, ParentElement as _, Pixels, Render, Role, SharedString, Size,
-    Stateful, StatefulInteractiveElement as _, Styled as _, Task, TestSupportExt as _, Window,
-    WindowBounds, WindowOptions, div, px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role, SharedString,
+    Size, Stateful, StatefulInteractiveElement as _, Styled as _, Task, TestSupportExt as _,
+    Window, WindowBounds, WindowOptions, div, px,
 };
 
 /// The key context of a tool window, in which Cancel and Save & Exit bind.
@@ -27,15 +27,19 @@ const HEADER_HEIGHT: Pixels = px(32.);
 const SUMMARY_HEIGHT: Pixels = crate::button::HEIGHT;
 /// The space between the header's or status line's text and the window's sides. With the
 /// list's inset and a row's padding, a row's text lines up with it.
-const SIDE: Pixels = px(12.);
+pub(crate) const SIDE: Pixels = px(12.);
 
+/// Open a tool window of `size` that holds the `theme` setting. `close` says whether its close
+/// button may close it.
 pub(crate) fn open<V: Render>(
+    theme: merge_config::settings::Theme,
     size: Size<Pixels>,
     title: Option<SharedString>,
     close: fn(&mut V, &mut Context<V>) -> bool,
     cx: &mut App,
     build: impl FnOnce(FocusHandle, &mut Context<V>) -> V + 'static,
 ) -> Opening<V> {
+    crate::apply_theme(theme, cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(gpui_kit::Bounds::centered(None, size, cx))),
         ..crate::menu_bar::plain_options()
@@ -188,7 +192,7 @@ fn close_if(close: &impl Fn(&mut Window, &mut App) -> bool, window: &mut Window,
 pub(crate) fn header(
     id: &'static str,
     summary: Option<SharedString>,
-    buttons: impl IntoIterator<Item = Button>,
+    buttons: impl IntoIterator<Item = impl IntoElement>,
     cx: &App,
 ) -> Div {
     let theme = cx.theme();

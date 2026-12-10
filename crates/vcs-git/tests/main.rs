@@ -7,4 +7,5 @@
 
 mod git;
 mod merge;
+mod select;
 mod stage;

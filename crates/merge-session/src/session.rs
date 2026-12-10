@@ -94,6 +94,9 @@ pub struct SaveTarget {
 pub struct Session {
     doc: MergeDocument,
     recovery: Option<Recovery>,
+    /// The commands applied since the last [`Session::take_commands`], for a window that
+    /// journals several sessions as one; none unless [`Session::collect_commands`] asked.
+    collected: Option<Vec<Command>>,
     target: SaveTarget,
     saving: bool,
     /// The session has ended: it takes no command and starts no save.
@@ -149,16 +152,7 @@ impl JournalEnd {
     pub fn run(self) {
         let JournalEnd { flush: JournalFlush { mut recovery, inputs, start }, journal } = self;
         match journal {
-            Journal::Remove => {
-                if let Some(removal) = recovery.discard()
-                    && let Err(error) = removal.run()
-                {
-                    // The next session for these inputs offers it, and the owner can start
-                    // over.
-                    let path = removal.path.display();
-                    tracing::warn!(%error, %path, "cannot remove the journal");
-                }
-            }
+            Journal::Remove => recovery.remove(),
             Journal::Flush => recovery.flush(|| input_hashes(&inputs), start),
             Journal::Keep => {}
         }
@@ -246,7 +240,16 @@ impl Session {
     /// A session on `doc` that saves to `target`, journalled in `recovery` when given.
     #[must_use]
     pub fn new(doc: MergeDocument, target: SaveTarget, recovery: Option<Recovery>) -> Self {
-        Self { doc, recovery, target, saving: false, ended: false, changes: 0, last_saved: None }
+        Self {
+            doc,
+            recovery,
+            collected: None,
+            target,
+            saving: false,
+            ended: false,
+            changes: 0,
+            last_saved: None,
+        }
     }
 
     #[must_use]
@@ -307,13 +310,27 @@ impl Session {
     pub fn apply(&mut self, command: Command) -> Result<Applied, Refused> {
         self.accepts()?;
         // The journal keeps its own copy. An edit's batch is usually one keystroke.
-        let recorded = self.recovery.is_some().then(|| command.clone());
+        let journalled = self.recovery.is_some() || self.collected.is_some();
+        let recorded = journalled.then(|| command.clone());
         let applied = self.doc.apply(command)?;
         self.changes += 1;
-        if let (Some(recovery), Some(command)) = (&mut self.recovery, recorded) {
-            recovery.record(command);
+        match (&mut self.recovery, &mut self.collected, recorded) {
+            (Some(recovery), _, Some(command)) => recovery.record(command),
+            (None, Some(collected), Some(command)) => collected.push(command),
+            _ => {}
         }
         Ok(applied)
+    }
+
+    /// Keep each command applied from here on for [`Session::take_commands`]. A session with
+    /// a journal of its own records them there instead.
+    pub fn collect_commands(&mut self) {
+        self.collected.get_or_insert_default();
+    }
+
+    /// The commands applied since the last call, oldest first.
+    pub fn take_commands(&mut self) -> Vec<Command> {
+        self.collected.as_mut().map_or_default(std::mem::take)
     }
 
     /// Show `doc`, the replay of `journal`, in place of the session's document, and carry on
@@ -491,6 +508,18 @@ impl Session {
             self.last_saved = Some(LastSaved { code, changes: self.changes });
         }
         ending::saved(saved.outcome, saved.after)
+    }
+
+    /// How many commands the session has taken.
+    #[must_use]
+    pub fn changes(&self) -> u64 {
+        self.changes
+    }
+
+    /// Refuse commands while a window writes this session's output with others', or take them
+    /// again.
+    pub fn set_held(&mut self, held: bool) {
+        self.saving = held;
     }
 
     /// End the update of a stale working copy after a save, updated or not, and unlock the

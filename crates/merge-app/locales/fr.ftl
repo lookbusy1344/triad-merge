@@ -41,6 +41,7 @@ prompt-start-over = Recommencer
 prompt-cannot-restore = Impossible de restaurer la session
 prompt-save-changes = Enregistrer les modifications ?
 prompt-cannot-save = Impossible d’enregistrer le fichier
+prompt-cannot-open = Impossible d’ouvrir le fichier
 prompt-ok = OK
 prompt-changed-detail = Rechargez-le et perdez vos modifications, ou gardez votre version et enregistrez-la par-dessus plus tard.
 prompt-reload = Recharger
@@ -91,6 +92,11 @@ count-hunks =
     { $count ->
         [one] { $count } section
        *[other] { $count } sections
+    }
+changes-kept =
+    { $count ->
+        [one] { $kept } modification conservée sur { $count }
+       *[other] { $kept } modifications conservées sur { $count }
     }
 count-differences =
     { $count ->
@@ -239,6 +245,7 @@ menu-take-left-all-unresolved = Prendre gauche pour les non résolus
 menu-take-right-all-unresolved = Prendre droite pour les non résolus
 menu-take-whole-left = Prendre tout le fichier de gauche
 menu-take-whole-right = Prendre tout le fichier de droite
+menu-executable = Garder le changement du bit d’exécution
 menu-carry-moved-edit = Reporter la modification au bloc déplacé
 menu-drop-duplicate = Supprimer le doublon
 menu-next-difference = Différence suivante
@@ -246,6 +253,7 @@ menu-previous-difference = Différence précédente
 menu-next-conflict = Conflit suivant
 menu-previous-conflict = Conflit précédent
 menu-go-to-move-end = Aller à l’autre bout du déplacement
+menu-go-to-file-list = Aller à la liste des fichiers
 menu-base-pane = Panneau de base
 menu-blame = Origine des lignes
 menu-syntax = Coloration syntaxique
@@ -285,10 +293,12 @@ tool-go-to-line = Aller à une ligne du résultat
 tool-syntax = Activer ou désactiver les couleurs syntaxiques
 tool-soft-wrap = Activer ou désactiver le retour à la ligne
 tool-whitespace = Afficher ou masquer les caractères blancs
+tool-executable = Garder ou abandonner le changement du bit d’exécution
 
 ## Conflict badge and pick targets
 
 pick-label = { $title } dans la région { $region } sur { $regions }
+pick-label-part = { $title } dans la région { $region } sur { $regions }, en partie
 pick-label-unresolved = { $title } dans la région { $region } sur { $regions }, non résolu
 pick-label-inherited = { $title } dans la région { $region } sur { $regions }, non résolu, hérité
 inherited-pill = hérité
@@ -312,6 +322,42 @@ role-base = Base
 role-side = Côté { $number }
 role-base-of = Base { $number }
 role-result = Résultat
+role-parent = Parent
+role-change = Modification
+role-selected = Sélection
+selection-markers = Ce fichier contient des marqueurs de conflit. jj les relit : gardez ou abandonnez chaque conflit en entier.
+select-title-stage = Indexer des modifications
+select-title-unstage = Désindexer des modifications
+select-title-discard = Abandonner des modifications
+select-note-stage = Les modifications gardées vont dans l’index. Vos fichiers restent tels quels.
+select-note-unstage = Les modifications gardées restent dans l’index. Celles que vous abandonnez en sortent ; vos fichiers restent tels quels.
+select-note-discard = Les modifications abandonnées sont retirées de vos fichiers, et git n’en garde aucune copie.
+side-index = Index
+side-working-tree = Arbre de travail
+left-out-conflict = { $path } est laissé de côté : il contient un conflit. Utilisez triad-merge resolve.
+left-out-submodule = { $path } est laissé de côté : c’est un sous-module ou un autre dépôt.
+left-out-large = { $path } est laissé de côté : il dépasse max-file-size-mib.
+left-out-link = { $path } est laissé de côté : c’est un lien symbolique et core.symlinks est désactivé.
+left-out-special = { $path } est laissé de côté : ce n’est pas un fichier ordinaire.
+files-list = Fichiers modifiés
+keep-all-files = Garder tous les fichiers
+keep-file = Garder { $path }
+file-kept = gardé
+file-kept-part = gardé en partie
+file-dropped = abandonné
+executable = exécutable
+not-executable = non exécutable
+whole-absent = Aucun fichier
+whole-text = Texte, { $encoding }
+whole-empty = Fichier vide
+whole-binary = Fichier binaire
+whole-large = Fichier au-delà de la limite de taille
+whole-link = Lien vers { $target }
+whole-bytes =
+    { $count ->
+        [one] { $count } octet
+       *[other] { $count } octets
+    }
 cell-line = { $title }, ligne { $line } : { $text }
 cell-no-line = { $title }, aucune ligne
 cell-no-line-deleted = { $title }, aucune ligne : { $deleted }
@@ -405,6 +451,8 @@ copy-saved =
         [one] Copie enregistrée avec { $count } conflit
        *[other] Copie enregistrée avec { $count } conflits
     }
+saved-selection = Enregistré
+copy-saved-selection = Copie enregistrée
 saved =
     { $count ->
         [0] Enregistré, résolu
@@ -496,6 +544,13 @@ err-resolved-in-tree = { $path } n’a plus de marqueurs de conflit dans l’arb
 err-tree-not-text = { $path } : le fichier de l’arbre de travail n’est pas du texte ({ $detail }) et peut donc contenir des modifications qu’une sauvegarde écraserait ; remettez du texte avec ses marqueurs de conflit, ou résolvez-le à la main
 err-not-a-directory = { $path } n’est pas un répertoire
 err-mixed = diff prend deux fichiers ou deux répertoires : { $dir } est un répertoire, { $other } non
+err-overlap = impossible de garder à la fois { $file } et { $below } : { $file } serait un fichier et un répertoire
+err-index-changed = { $path } a changé dans l’index de git depuis sa lecture par triad ; rien n’est écrit
+err-head-changed = { $path } a changé dans le HEAD de git depuis sa lecture par triad ; rien n’est écrit
+err-file-changed = { $path } a changé sur le disque depuis sa lecture par triad ; rien n’est écrit
+err-changed-in-save = { $path } a changé sur le disque pendant l’enregistrement et n’est pas écrit ; des fichiers avant lui le sont
+err-behind-link = { $path } se trouve derrière le lien symbolique { $link }
+err-needs-git = { $command } nécessite un dépôt git ; dans un dépôt jj, utilisez { $instead }
 err-git-in-jj = { $path } est un dépôt jj, où triad fusionne uniquement avec la sémantique de jj ; résolvez avec `jj resolve`
 err-git-in-jj-resolve = { $path } est le répertoire de résolution de jj, où triad fusionne uniquement avec la sémantique de jj ; résolvez avec `jj resolve`
 err-no-markers = aucun marqueur de conflit

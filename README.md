@@ -16,7 +16,7 @@
 
 triad is a **fast** native 3-way merge and 2-way diff tool, written in Rust and GPUI, built for [Jujutsu](https://www.jj-vcs.dev/latest/) with full Git support. It runs on macOS, Linux and Windows. It opens a million-line merge x10 faster than VS Code, merges as your VCS does, and resolves conflicts in the repository. The binary is `triad-merge`.
 
-![The triad merge window: left and right inputs above, the result below, with conflict 1 of 20 selected](images/merge.png)
+![The triad merge window: left and right inputs above, the result below, with conflict 2 of 20 selected](images/merge.png)
 
 ## Why triad
 
@@ -36,11 +36,15 @@ triad is a **fast** native 3-way merge and 2-way diff tool, written in Rust and 
 
 **File diff.** Two editable, aligned panes with copy to the other side. Moved blocks show at both ends. `triad-merge diff PATH` compares a working-copy file with its parent revision and saves edits to the working copy.
 
-![The triad diff window: two Python files side by side, with a moved function marked at both ends](images/diff.png)
+![The triad diff window: two Python files side by side, with moved code in teal and a pill naming the line of its other end](images/diff.png)
 
 **Directory diff.** Two directories, a revision against the working copy, `jj diff --tool` or `git difftool -d` open a list of the files that differ, with renames and copies paired as jj pairs them. Each opens in the diff window.
 
 **Resolve from the repository.** `triad-merge resolve` opens each conflicted file in turn, from jj's working-copy commit or git's index. git stages a resolved save; jj records each save as its own operation, which `jj undo` reverts.
+
+**Choose changes.** `jj split --tool triad` and jj's other interactive commands open every changed file in one window, where each change, line or file is kept or dropped. `triad-merge stage`, `unstage` and `discard` do the same for git's index and working tree.
+
+![The triad window under jj split: the changed files in a list, one of them kept in part, with the parent, the change and the selected result beside it](images/edit.png)
 
 **Line origins.** A blame column shows the commit, author and jj change that wrote each line.
 
@@ -143,7 +147,7 @@ target\release\triad-merge.exe install --git          # git mergetool, git difft
 
 ### Register with jj and git
 
-`install` registers the binary it runs from in jj's user config or git's global config, and leaves other settings alone; `--config FILE` writes elsewhere. Rerun it after moving the binary.
+`install` registers the binary it runs from in jj's user config or git's global config, and leaves other settings alone; `--config FILE` writes elsewhere. `install --jj --diff-editor` also makes triad the editor `jj split` and `jj squash -i` open. Rerun it after moving the binary.
 
 ## Use
 
@@ -152,8 +156,10 @@ target\release\triad-merge.exe install --git          # git mergetool, git difft
 ```sh
 jj resolve                               # each conflicted file, in turn
 jj diff --tool triad                     # the changed files, in a list
+jj split --tool triad                    # choose which changes stay in this commit
 git mergetool                            # each conflicted file; a resolved save is staged
 git difftool -d                          # the changed files, in a list
+triad-merge stage                        # git: choose which changes go into the index
 triad-merge resolve                      # the same as jj resolve or git mergetool, without the VCS binary
 triad-merge diff src/lib.rs              # a file against its parent; edits save to the working copy
 triad-merge diff --rev main              # the changed files against main
@@ -170,15 +176,15 @@ Exit codes: 0 all conflicts resolved, 1 conflicts left, 2 cancelled, 3 error.
 
 ## Code size
 
-About 104,000 lines of Rust in `crates/`, blank lines and comments excluded, as `script/code-size` counts them. Tests make up more than half.
+About 114,000 lines of Rust in `crates/`, blank lines and comments excluded, as `script/code-size` counts them. Tests make up more than half.
 
 | Part | Lines |
 |---|---|
-| Product code | 41,000 |
-| Tests: `tests/`, `#[cfg(test)]` modules and test-support modules | 61,000 |
+| Product code | 46,000 |
+| Tests: `tests/`, `#[cfg(test)]` modules and test-support modules | 66,000 |
 | Benchmarks and examples | 2,000 |
 
-The GPUI shell, `merge-app`, holds 17,000 lines of product code; `merge-core` holds 6,000. `vendor/` is left out.
+The GPUI shell, `merge-app`, holds 19,000 lines of product code; `merge-core` holds 6,000. `vendor/` is left out.
 
 ## Documents
 
@@ -191,7 +197,7 @@ The GPUI shell, `merge-app`, holds 17,000 lines of product code; `merge-core` ho
 | [`fixtures/demo/README.md`](fixtures/demo/README.md), [`fixtures/conflict-repo/README.md`](fixtures/conflict-repo/README.md) | Inputs for trying triad by hand |
 | [`docs/SPEC.md`](docs/SPEC.md) | Behaviour |
 | [`docs/PLAN.md`](docs/PLAN.md) | Status, next steps and open work |
-| [`docs/PLAN-diff-editor.md`](docs/PLAN-diff-editor.md) | The diff editor plan, part H |
+| [`docs/PLAN-diff-editor.md`](docs/PLAN-diff-editor.md) | The open sections of the diff editor, part H |
 | [`docs/DESIGN.md`](docs/DESIGN.md) | Design: reasons, decisions, measurements |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | The crates, their main types, and how a run moves through them |
 | [`docs/STYLE.md`](docs/STYLE.md) | UI style |

@@ -51,6 +51,9 @@ pub enum Destination {
     File { path: PathBuf, record: Option<Record> },
     /// A jj commit's conflict (`resolve -r`): each save writes the result into the commit.
     Commit(InCommit),
+    /// The path a diff editor selects changes of: each save makes it a file or a link, or
+    /// leaves nothing there.
+    Selection(crate::edit::Target),
 }
 
 impl Destination {
@@ -65,6 +68,7 @@ impl Destination {
     pub fn file(&self) -> Option<&Path> {
         match self {
             Self::File { path, .. } => Some(path),
+            Self::Selection(target) => Some(target.output()),
             Self::Commit(_) => None,
         }
     }
@@ -75,6 +79,7 @@ impl Destination {
     pub fn name(&self) -> &Path {
         match self {
             Self::File { path, .. } => path,
+            Self::Selection(target) => target.output(),
             Self::Commit(commit) => commit.path.as_std_path(),
         }
     }
@@ -84,7 +89,7 @@ impl Destination {
     pub fn record(&self) -> Option<&Record> {
         match self {
             Self::File { record, .. } => record.as_ref(),
-            Self::Commit(_) => None,
+            Self::Commit(_) | Self::Selection(_) => None,
         }
     }
 
@@ -106,7 +111,7 @@ impl Destination {
                 commit: None,
                 discovery: record.discovery.clone(),
             }),
-            (Self::File { .. }, _) => None,
+            (Self::File { .. } | Self::Selection(_), _) => None,
         }
     }
 
@@ -114,7 +119,7 @@ impl Destination {
     #[must_use]
     pub fn in_commit(&self) -> Option<&InCommit> {
         match self {
-            Self::File { .. } => None,
+            Self::File { .. } | Self::Selection(_) => None,
             Self::Commit(commit) => Some(commit),
         }
     }

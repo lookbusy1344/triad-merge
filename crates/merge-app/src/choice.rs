@@ -145,6 +145,16 @@ pub(crate) struct MenuChoice {
     pub(crate) suggested: bool,
 }
 
+/// The right-click menu's items in a selection: the change dropped or kept, with the one the
+/// region holds checked. An untouched change is kept.
+pub(crate) fn selection_choices(current: Option<Choice>, untouched: bool) -> [MenuChoice; 2] {
+    [Choice::Left, Choice::Right].map(|choice| MenuChoice {
+        action: MenuAction::Take(choice),
+        checked: current == Some(choice) || (untouched && choice == Choice::Right),
+        suggested: false,
+    })
+}
+
 /// The right-click menu's items: the region's suggestions first, then every choice, with
 /// the one the region holds checked.
 pub(crate) fn menu_choices(current: Option<Choice>, suggestions: &[MenuAction]) -> Vec<MenuChoice> {
@@ -202,6 +212,17 @@ mod tests {
             ]
         );
         assert!(menu_choices(None, &[]).iter().all(|item| !item.checked));
+    }
+
+    #[test]
+    fn a_selections_menu_drops_or_keeps_the_change() {
+        let checked = |current, untouched| {
+            selection_choices(current, untouched).map(|item| (item.action, item.checked))
+        };
+        let (left, right) = (MenuAction::Take(Choice::Left), MenuAction::Take(Choice::Right));
+        assert_eq!(checked(None, true), [(left, false), (right, true)]);
+        assert_eq!(checked(Some(Choice::Left), false), [(left, true), (right, false)]);
+        assert_eq!(checked(None, false), [(left, false), (right, false)]);
     }
 
     #[test]

@@ -41,6 +41,7 @@ prompt-start-over = 最初からやり直す
 prompt-cannot-restore = セッションを復元できません
 prompt-save-changes = 変更を保存しますか？
 prompt-cannot-save = ファイルを保存できません
+prompt-cannot-open = ファイルを開けません
 prompt-ok = OK
 prompt-changed-detail = 再読み込みして編集を破棄するか、自分の版を保持して後で上書き保存します。
 prompt-reload = 再読み込み
@@ -64,6 +65,7 @@ count-commits = { $count } 件のコミット
 count-files = { $count } 個のファイル
 count-versions = { $count } 個のバージョン
 count-hunks = { $count } 個のハンク
+changes-kept = { $count } 件中 { $kept } 件の変更を保持
 count-differences = { $count } 件の差分
 count-conflicts = { $count } 件の競合
 count-unchanged-lines = 変更のない { $count } 行
@@ -195,6 +197,7 @@ menu-take-left-all-unresolved = 未解決のすべてで左を採用
 menu-take-right-all-unresolved = 未解決のすべてで右を採用
 menu-take-whole-left = 左のファイル全体を採用
 menu-take-whole-right = 右のファイル全体を採用
+menu-executable = 実行ビットの変更を残す
 menu-carry-moved-edit = 編集を移動先のブロックへ反映
 menu-drop-duplicate = 重複を削除
 menu-next-difference = 次の差分
@@ -202,6 +205,7 @@ menu-previous-difference = 前の差分
 menu-next-conflict = 次の競合
 menu-previous-conflict = 前の競合
 menu-go-to-move-end = 移動のもう一方の端へ
+menu-go-to-file-list = ファイル一覧へ
 menu-base-pane = ベースペイン
 menu-blame = 行の由来
 menu-syntax = シンタックスハイライト
@@ -241,10 +245,12 @@ tool-go-to-line = 結果の行へ移動
 tool-syntax = 構文の色分けを切り替え
 tool-soft-wrap = ソフトラップを切り替え
 tool-whitespace = 空白の表示を切り替え
+tool-executable = 実行ビットの変更を残す、または捨てる
 
 ## Conflict badge and pick targets
 
 pick-label = { $title }、領域 { $region }/{ $regions }
+pick-label-part = { $title }、領域 { $region }/{ $regions }、一部
 pick-label-unresolved = { $title }、領域 { $region }/{ $regions }、未解決
 pick-label-inherited = { $title }、領域 { $region }/{ $regions }、未解決、継承
 inherited-pill = 継承
@@ -264,6 +270,41 @@ role-base = ベース
 role-side = サイド { $number }
 role-base-of = ベース { $number }
 role-result = 結果
+role-parent = 親
+role-change = 変更
+role-selected = 選択結果
+selection-markers = このファイルには競合マーカーがあります。jj が読み戻すため、競合は丸ごと残すか捨ててください。
+select-title-stage = 変更をステージ
+select-title-unstage = ステージを取り消す
+select-title-discard = 変更を破棄
+select-note-stage = 残した変更はインデックスに入ります。ファイルはそのままです。
+select-note-unstage = 残した変更はインデックスに残ります。捨てた変更はインデックスから外れ、ファイルはそのままです。
+select-note-discard = 捨てた変更はファイルから削除され、git にコピーは残りません。
+side-index = インデックス
+side-working-tree = 作業ツリー
+left-out-conflict = { $path } は対象外です: 競合があります。triad-merge resolve で解決してください。
+left-out-submodule = { $path } は対象外です: サブモジュールまたは別のリポジトリです。
+left-out-large = { $path } は対象外です: max-file-size-mib を超えています。
+left-out-link = { $path } は対象外です: シンボリックリンクで、core.symlinks がオフです。
+left-out-special = { $path } は対象外です: 通常のファイルではありません。
+files-list = 変更されたファイル
+keep-all-files = すべてのファイルを残す
+keep-file = { $path } を残す
+file-kept = 残す
+file-kept-part = 一部を残す
+file-dropped = 捨てる
+executable = 実行可能
+not-executable = 実行不可
+whole-absent = ファイルなし
+whole-text = テキスト、{ $encoding }
+whole-empty = 空のファイル
+whole-binary = バイナリファイル
+whole-large = サイズ上限を超えるファイル
+whole-link = { $target } へのリンク
+whole-bytes =
+    { $count ->
+       *[other] { $count } バイト
+    }
 cell-line = { $title }、{ $line } 行目: { $text }
 cell-no-line = { $title }、行なし
 cell-no-line-deleted = { $title }、行なし: { $deleted }
@@ -336,6 +377,8 @@ copy-saved =
         [0] コピーを保存しました（解決済み）
        *[other] コピーを保存しました（競合 { $count } 件）
     }
+saved-selection = 保存しました
+copy-saved-selection = コピーを保存しました
 saved =
     { $count ->
         [0] 保存しました（解決済み）
@@ -426,6 +469,13 @@ err-resolved-in-tree = { $path } の作業ツリーには競合マーカーが�
 err-tree-not-text = { $path }: 作業ツリーのファイルがテキストではない ({ $detail }) ため、保存で上書きされる編集が含まれている可能性があります。競合マーカー付きのテキストに戻すか、手で解決してください
 err-not-a-directory = { $path } はディレクトリではありません
 err-mixed = diff には 2 つのファイルか 2 つのディレクトリを渡します: { $dir } はディレクトリで、{ $other } は違います
+err-overlap = { $file } と { $below } の両方は残せません: { $file } がファイルとディレクトリの両方になります
+err-index-changed = { $path } は triad が読み込んだ後に git のインデックスで変更されました。何も書き込んでいません
+err-head-changed = { $path } は triad が読み込んだ後に git の HEAD で変更されました。何も書き込んでいません
+err-file-changed = { $path } は triad が読み込んだ後にディスク上で変更されました。何も書き込んでいません
+err-changed-in-save = { $path } は保存中にディスク上で変更されたため、書き込んでいません。それより前のファイルは書き込み済みです
+err-behind-link = { $path } はシンボリックリンク { $link } の先にあります
+err-needs-git = { $command } には git リポジトリが必要です。jj リポジトリでは { $instead } を使ってください
 err-git-in-jj = { $path } は jj リポジトリで、triad は jj の方式でのみマージします。`jj resolve` で解決してください
 err-git-in-jj-resolve = { $path } は jj の解決用ディレクトリで、triad は jj の方式でのみマージします。`jj resolve` で解決してください
 err-no-markers = 競合マーカーがありません

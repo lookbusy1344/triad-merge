@@ -4,12 +4,14 @@
 //! read the same in every language.
 
 use std::borrow::Cow;
+use std::path::Path;
 
 use gpui_kit::SharedString;
 use merge_core::diff::{
     BlankLineRule, CaseRule, Comparison, DiffOptions, LineEndingRule, Whitespace,
 };
 use merge_core::diff2::Side;
+use merge_core::document::Kept;
 use merge_core::index::RegionIx;
 use merge_core::merge3::{HunkLevel, Semantics, Source};
 use merge_core::text::{Encoding, LineEnding};
@@ -17,6 +19,9 @@ use merge_session::ExitCode;
 use merge_session::backend;
 use merge_session::diff_tool;
 use merge_session::dir_diff::{Change, ChangedFile, Content};
+use merge_session::edit;
+use merge_session::edit_tree;
+use merge_session::git_select::{Action, Left, Skipped};
 use merge_session::jj_native::{
     AbsorbHunk, Absorbed, ChangeVersion, CommitEffect, FileVersion, Goes, Rewrite, SHORT_OPERATION,
     StackCommit, StackPath, Stay, VersionState, stays,
@@ -52,6 +57,11 @@ pub(crate) const PROGRAM: &str = "triad-merge";
 pub(crate) const MEASURE: &str = "triad-merge measure";
 /// Between the items of a status bar, a badge or a list row.
 const ITEMS: &str = " · ";
+
+/// [`visible`] for a text of several lines, which stay lines.
+pub(crate) fn visible_lines(text: &str) -> SharedString {
+    text.lines().map(merge_core::unusual::escaped).collect::<Vec<_>>().join("\n").into()
+}
 
 /// `text` from a file, a path or a repository as the chrome shows it: each unusual character
 /// as its escape, `\u202e`, as terminal output writes it (spec §5). A text without one is
@@ -165,6 +175,7 @@ pub(crate) mod prompt {
         save_changes = "prompt-save-changes";
         save = "menu-save";
         cannot_save = "prompt-cannot-save";
+        cannot_open = "prompt-cannot-open";
         ok = "prompt-ok";
         changed_detail = "prompt-changed-detail";
         reload = "prompt-reload";
@@ -700,6 +711,7 @@ pub(crate) mod menu {
         take_right_all_unresolved = "menu-take-right-all-unresolved";
         take_whole_left = "menu-take-whole-left";
         take_whole_right = "menu-take-whole-right";
+        executable = "menu-executable";
         carry_moved_edit = "menu-carry-moved-edit";
         drop_duplicate = "menu-drop-duplicate";
         next_difference = "menu-next-difference";
@@ -707,6 +719,7 @@ pub(crate) mod menu {
         next_conflict = "menu-next-conflict";
         previous_conflict = "menu-previous-conflict";
         go_to_move_end = "menu-go-to-move-end";
+        go_to_file_list = "menu-go-to-file-list";
         base_pane = "menu-base-pane";
         blame = "menu-blame";
         syntax = "menu-syntax";
@@ -742,7 +755,8 @@ pub(crate) fn tool_label_in(locale: Locale, tool: Tool) -> Option<Cow<'static, s
         | Tool::GoToLine
         | Tool::Syntax
         | Tool::SoftWrap
-        | Tool::Whitespace => return None,
+        | Tool::Whitespace
+        | Tool::Executable => return None,
     };
     Some(i18n::format_in(locale, id, &[]))
 }
@@ -784,14 +798,17 @@ pub(crate) fn tool_name(tool: Tool) -> SharedString {
         Tool::Syntax => t!("tool-syntax"),
         Tool::SoftWrap => t!("tool-soft-wrap"),
         Tool::Whitespace => t!("tool-whitespace"),
+        Tool::Executable => t!("tool-executable"),
     }
 }
 
-/// Whether a pick target's region waits on the user.
+/// What a pick target's label says of its region beside where it sits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Pending {
-    /// Resolved, or never a conflict.
-    No,
+pub(crate) enum PickNote {
+    /// Nothing: one side's whole text, or never a choice of lines.
+    None,
+    /// A selection keeps part of the change.
+    Part,
     /// An unresolved conflict.
     Unresolved,
     /// An unresolved conflict a parent commit holds too (spec §7.5.1).
@@ -799,21 +816,19 @@ pub(crate) enum Pending {
 }
 
 /// A pick target's accessible label: the pane's title, where its region sits, and whether
-/// the region is an unresolved conflict, and an inherited one. The label carries that state
+/// it is kept in part, an unresolved conflict or an inherited one. The label carries that state
 /// because macOS reads a mixed toggle as on.
-pub(crate) fn pick_label(
-    title: &str,
-    region: RegionIx,
-    regions: usize,
-    pending: Pending,
-) -> String {
+pub(crate) fn pick_label(title: &str, region: RegionIx, regions: usize, note: PickNote) -> String {
     let region = region.next().get();
-    match pending {
-        Pending::No => t!("pick-label", title = title, region = region, regions = regions),
-        Pending::Unresolved => {
+    match note {
+        PickNote::None => t!("pick-label", title = title, region = region, regions = regions),
+        PickNote::Part => {
+            t!("pick-label-part", title = title, region = region, regions = regions)
+        }
+        PickNote::Unresolved => {
             t!("pick-label-unresolved", title = title, region = region, regions = regions)
         }
-        Pending::Inherited => {
+        PickNote::Inherited => {
             t!("pick-label-inherited", title = title, region = region, regions = regions)
         }
     }
@@ -910,6 +925,9 @@ pub(crate) fn role(role: Role) -> Cow<'static, str> {
         Role::Side(n) => i18n::format_in(locale, "role-side", &[("number", n.into())]),
         Role::BaseOf(n) => i18n::format_in(locale, "role-base-of", &[("number", n.into())]),
         Role::Result => i18n::format_in(locale, "role-result", &[]),
+        Role::Parent => i18n::format_in(locale, "role-parent", &[]),
+        Role::Change => i18n::format_in(locale, "role-change", &[]),
+        Role::Selected => i18n::format_in(locale, "role-selected", &[]),
     }
 }
 
@@ -1152,6 +1170,16 @@ pub(crate) fn copy_saved(unresolved: usize) -> String {
     t!("copy-saved", count = unresolved)
 }
 
+/// The status bar's note after Save in a selection, which has no conflicts.
+pub(crate) fn saved_selection() -> SharedString {
+    t!("saved-selection")
+}
+
+/// The status bar's note after Save Copy As in a selection.
+pub(crate) fn copy_saved_selection() -> SharedString {
+    t!("copy-saved-selection")
+}
+
 /// The status bar's note after Save: how many conflicts the output holds.
 pub(crate) fn saved(unresolved: usize) -> String {
     t!("saved", count = unresolved)
@@ -1189,7 +1217,8 @@ pub(crate) fn snapshot_failed(error: &str) -> SharedString {
     t!("snapshot-failed-banner", error = error).into()
 }
 
-/// The status bar's text (spec §5).
+/// The status bar's text (spec §5). A selection compares and merges one way, so it shows
+/// neither the rules of a merge nor its conflicts.
 pub(crate) fn status(kind: Option<RepoKind>, status: &Status) -> String {
     let encoding = encoding(status.encoding);
     let encoding = if status.encoding_mismatch {
@@ -1197,6 +1226,19 @@ pub(crate) fn status(kind: Option<RepoKind>, status: &Status) -> String {
     } else {
         encoding.to_string()
     };
+    if let Some(kept) = status.kept {
+        let items = [
+            repo(kind).to_string(),
+            t!("changes-kept", kept = kept, count = status.differences),
+            encoding,
+            line_ending(status.line_ending).to_owned(),
+        ];
+        return items
+            .into_iter()
+            .chain(status.executable.map(|on| executable(on).into()))
+            .collect::<Vec<String>>()
+            .join(ITEMS);
+    }
     let lead = [repo(kind), mode(status)]
         .into_iter()
         .chain(status.divergences().map(|d| divergence(d, status.semantics)))
@@ -1219,6 +1261,136 @@ pub(crate) fn status(kind: Option<RepoKind>, status: &Status) -> String {
         .chain([encoding, line_ending(status.line_ending).to_owned(), comparison.into()])
         .collect::<Vec<String>>()
         .join(ITEMS)
+}
+
+texts! {
+    /// The banner of a selection whose file holds conflict markers.
+    selection_markers = "selection-markers";
+}
+
+/// Whether a file is executable.
+fn executable(on: bool) -> SharedString {
+    if on { t!("executable") } else { t!("not-executable") }
+}
+
+texts! {
+    /// The name of the list of files a change holds (spec §6.1).
+    files_list = "files-list";
+    keep_all_files = "keep-all-files";
+}
+
+pub(crate) fn count_files(files: usize) -> SharedString {
+    t!("count-files", count = files).into()
+}
+
+/// The name of the mark that keeps the file at `path`.
+pub(crate) fn keep_file(path: &Path) -> SharedString {
+    t!("keep-file", path = merge_session::dir_diff::display(path).as_str()).into()
+}
+
+/// How much of a file's change is kept, in words.
+fn kept_state(kept: Kept) -> SharedString {
+    match kept {
+        Kept::All => t!("file-kept"),
+        Kept::Part => t!("file-kept-part"),
+        Kept::Nothing => t!("file-dropped"),
+    }
+}
+
+/// `name` and how much is kept.
+pub(crate) fn kept_label(name: &str, kept: Kept) -> SharedString {
+    format!("{name}, {}", kept_state(kept)).into()
+}
+
+/// The title of the window that chooses among git's changes for `action`.
+pub(crate) fn selection_title(action: Action) -> SharedString {
+    match action {
+        Action::Stage => t!("select-title-stage"),
+        Action::Unstage => t!("select-title-unstage"),
+        Action::Discard => t!("select-title-discard"),
+    }
+}
+
+/// What `action` does with the changes kept and dropped.
+pub(crate) fn selection_note(action: Action) -> SharedString {
+    match action {
+        Action::Stage => t!("select-note-stage"),
+        Action::Unstage => t!("select-note-unstage"),
+        Action::Discard => t!("select-note-discard"),
+    }
+}
+
+/// Which of git's versions `action` chooses between, before the change and after it.
+pub(crate) fn selection_sides(action: Action) -> [SharedString; 2] {
+    /// git's own name, the same in every language.
+    const HEAD: &str = "HEAD";
+    match action {
+        Action::Stage | Action::Discard => [t!("side-index"), t!("side-working-tree")],
+        Action::Unstage => [HEAD.into(), t!("side-index")],
+    }
+}
+
+/// Why a changed path is not in the list.
+pub(crate) fn left_out(left: &Left) -> String {
+    let path = merge_core::unusual::escaped(left.path.as_str());
+    match left.why {
+        Skipped::Conflict => t!("left-out-conflict", path = &*path),
+        Skipped::Submodule => t!("left-out-submodule", path = &*path),
+        Skipped::TooLarge => t!("left-out-large", path = &*path),
+        Skipped::Link => t!("left-out-link", path = &*path),
+        Skipped::Special => t!("left-out-special", path = &*path),
+    }
+}
+
+/// A row of the list of files a change holds.
+pub(crate) fn tree_entry(entry: &edit_tree::Entry, kept: Kept) -> Row {
+    let (status, change, shown) = match entry.change() {
+        edit_tree::Change::Added => (pick_list::Status::Added, t!("file-added"), Shown::Path),
+        edit_tree::Change::Modified => {
+            (pick_list::Status::Modified, t!("file-modified"), Shown::Path)
+        }
+        edit_tree::Change::Deleted => {
+            (pick_list::Status::Deleted, t!("file-deleted"), Shown::Deleted)
+        }
+    };
+    let path = merge_session::dir_diff::display(entry.path());
+    let label = t!("file-label", path = path.as_str(), change = &change);
+    Row {
+        status: Some(status),
+        label: Some(kept_label(&label, kept)),
+        text: path.into(),
+        shown,
+        ..Row::default()
+    }
+}
+
+/// The status of a path kept or dropped whole: it has no lines, so no encoding.
+pub(crate) fn whole_status(kind: Option<RepoKind>, status: &Status) -> String {
+    let kept =
+        t!("changes-kept", kept = status.kept.unwrap_or_default(), count = status.differences);
+    [repo(kind).to_string(), kept].join(ITEMS)
+}
+
+/// A row of the whole-file window: `version`, the path as the side `name` has it.
+pub(crate) fn whole_row(name: Cow<'static, str>, version: &edit::Version) -> Row {
+    let (text, trail) = match version {
+        edit::Version::Absent => (t!("whole-absent"), None),
+        edit::Version::Link(target) => {
+            (t!("whole-link", target = &*target.to_string_lossy()).into(), None)
+        }
+        edit::Version::File { content, bytes, executable: on } => {
+            let text = match content {
+                _ if *bytes == 0 => t!("whole-empty"),
+                edit::Content::Text(of) => t!("whole-text", encoding = &encoding(*of)).into(),
+                edit::Content::Binary => t!("whole-binary"),
+                edit::Content::TooLarge => t!("whole-large"),
+            };
+            let size = t!("whole-bytes", count = usize::try_from(*bytes).unwrap_or(usize::MAX));
+            let trail = [on.then(|| executable(true).to_string()), Some(size)];
+            (text, Some(trail.into_iter().flatten().collect::<Vec<String>>().join(ITEMS).into()))
+        }
+    };
+    Row { lead: Some(i18n::shared(name)), text, trail, ..Row::default() }
 }
 
 /// A choice's item in the result pane's right-click menu.
@@ -1795,6 +1967,8 @@ mod tests {
             differences,
             conflicts,
             unresolved,
+            kept: None,
+            executable: None,
             encoding: Encoding::Utf8,
             encoding_mismatch: false,
             line_ending: LineEnding::Lf,
@@ -2012,13 +2186,14 @@ mod tests {
     #[test]
     fn a_pick_target_says_whether_its_conflict_waits_and_is_inherited() {
         let region = RegionIx::new(1);
-        assert_eq!(pick_label("Left", region, 3, Pending::No), "Left in region 2 of 3");
+        assert_eq!(pick_label("Left", region, 3, PickNote::None), "Left in region 2 of 3");
+        assert_eq!(pick_label("Left", region, 3, PickNote::Part), "Left in region 2 of 3, in part");
         assert_eq!(
-            pick_label("Left", region, 3, Pending::Unresolved),
+            pick_label("Left", region, 3, PickNote::Unresolved),
             "Left in region 2 of 3, unresolved"
         );
         assert_eq!(
-            pick_label("Left", region, 3, Pending::Inherited),
+            pick_label("Left", region, 3, PickNote::Inherited),
             "Left in region 2 of 3, unresolved, inherited"
         );
     }
@@ -2355,12 +2530,52 @@ mod tests {
     }
 
     #[test]
+    fn a_selections_status_counts_the_changes_kept() {
+        let of = |differences, kept| {
+            status(Some(RepoKind::Jj), &Status { kept: Some(kept), ..with(differences, 0, 0) })
+        };
+        assert_eq!(of(9, 4), "jj repo · 4 of 9 changes kept · UTF-8 · LF");
+        assert_eq!(of(1, 0), "jj repo · 0 of 1 change kept · UTF-8 · LF");
+        let executable =
+            |on| status(None, &Status { kept: Some(1), executable: Some(on), ..with(1, 0, 0) });
+        assert_eq!(executable(true), "no repo · 1 of 1 change kept · UTF-8 · LF · executable");
+        assert_eq!(executable(false), "no repo · 1 of 1 change kept · UTF-8 · LF · not executable");
+    }
+
+    #[test]
+    fn a_whole_versions_row_says_what_the_path_is() {
+        let file = |content, bytes, executable| edit::Version::File { content, bytes, executable };
+        let of = |version| whole_row(role(Role::Change), &version).label().to_string();
+        let utf8 = edit::Content::Text(Encoding::Utf8);
+        let bom = edit::Content::Text(Encoding::Utf8Bom);
+        assert_eq!(of(edit::Version::Absent), "Change No file");
+        assert_eq!(of(edit::Version::Link("../a".into())), "Change Link to ../a");
+        assert_eq!(of(file(bom, 4, false)), "Change Text, UTF-8 with BOM 4 bytes");
+        assert_eq!(of(file(utf8, 1, true)), "Change Text, UTF-8 executable · 1 byte");
+        assert_eq!(of(file(utf8, 0, false)), "Change Empty file 0 bytes");
+        assert_eq!(
+            of(file(edit::Content::TooLarge, 9, false)),
+            "Change File past the size limit 9 bytes"
+        );
+    }
+
+    #[test]
     fn each_role_has_its_english_name() {
-        let roles =
-            [Role::Left, Role::Right, Role::Base, Role::Side(3), Role::BaseOf(2), Role::Result];
+        let roles = [
+            Role::Left,
+            Role::Right,
+            Role::Base,
+            Role::Side(3),
+            Role::BaseOf(2),
+            Role::Result,
+            Role::Parent,
+            Role::Change,
+            Role::Selected,
+        ];
         assert_eq!(
             roles.map(role),
-            ["Left", "Right", "Base", "Side 3", "Base 2", "Result"].map(Cow::Borrowed)
+            ["Left", "Right", "Base", "Side 3", "Base 2", "Result", "Parent", "Change", "Selected"]
+                .map(Cow::Borrowed)
         );
         assert_eq!(roles.map(role), roles.map(Role::english), "the view model's names agree");
     }

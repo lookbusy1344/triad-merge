@@ -41,6 +41,7 @@ prompt-start-over = 처음부터 시작
 prompt-cannot-restore = 세션을 복원할 수 없습니다
 prompt-save-changes = 변경 사항을 저장할까요?
 prompt-cannot-save = 파일을 저장할 수 없습니다
+prompt-cannot-open = 파일을 열 수 없습니다
 prompt-ok = 확인
 prompt-changed-detail = 다시 불러와 편집을 잃거나, 내 버전을 유지하고 나중에 덮어써 저장하세요.
 prompt-reload = 다시 불러오기
@@ -64,6 +65,7 @@ count-commits = 커밋 { $count }개
 count-files = 파일 { $count }개
 count-versions = 버전 { $count }개
 count-hunks = 헝크 { $count }개
+changes-kept = 변경 { $count }개 중 { $kept }개 유지
 count-differences = 차이 { $count }개
 count-conflicts = 충돌 { $count }개
 count-unchanged-lines = 변경되지 않은 줄 { $count }개
@@ -195,6 +197,7 @@ menu-take-left-all-unresolved = 해결되지 않은 모든 곳에 왼쪽 채택
 menu-take-right-all-unresolved = 해결되지 않은 모든 곳에 오른쪽 채택
 menu-take-whole-left = 왼쪽 파일 전체 채택
 menu-take-whole-right = 오른쪽 파일 전체 채택
+menu-executable = 실행 비트 변경 유지
 menu-carry-moved-edit = 편집을 이동된 블록으로 옮기기
 menu-drop-duplicate = 중복 제거
 menu-next-difference = 다음 차이
@@ -202,6 +205,7 @@ menu-previous-difference = 이전 차이
 menu-next-conflict = 다음 충돌
 menu-previous-conflict = 이전 충돌
 menu-go-to-move-end = 이동의 다른 끝으로
+menu-go-to-file-list = 파일 목록으로
 menu-base-pane = 기준 창
 menu-blame = 출처
 menu-syntax = 구문 강조
@@ -241,10 +245,12 @@ tool-go-to-line = 결과의 줄로 이동
 tool-syntax = 구문 색상 켜기 또는 끄기
 tool-soft-wrap = 자동 줄 바꿈 켜기 또는 끄기
 tool-whitespace = 공백 표시 또는 숨기기
+tool-executable = 실행 비트 변경을 유지하거나 버리기
 
 ## Conflict badge and pick targets
 
 pick-label = { $title }, 영역 { $region }/{ $regions }
+pick-label-part = { $title }, 영역 { $region }/{ $regions }, 일부
 pick-label-unresolved = { $title }, 영역 { $region }/{ $regions }, 해결되지 않음
 pick-label-inherited = { $title }, 영역 { $region }/{ $regions }, 해결되지 않음, 상속됨
 inherited-pill = 상속됨
@@ -264,6 +270,41 @@ role-base = 기준
 role-side = 쪽 { $number }
 role-base-of = 기준 { $number }
 role-result = 결과
+role-parent = 부모
+role-change = 변경
+role-selected = 선택 결과
+selection-markers = 이 파일에는 충돌 표식이 있습니다. jj가 다시 읽으므로 각 충돌을 통째로 유지하거나 버리세요.
+select-title-stage = 변경 사항 스테이징
+select-title-unstage = 스테이징 취소
+select-title-discard = 변경 사항 버리기
+select-note-stage = 유지한 변경은 인덱스에 들어갑니다. 파일은 그대로입니다.
+select-note-unstage = 유지한 변경은 인덱스에 남습니다. 버린 변경은 인덱스에서 빠지고 파일은 그대로입니다.
+select-note-discard = 버린 변경은 파일에서 제거되며 git에 사본이 남지 않습니다.
+side-index = 인덱스
+side-working-tree = 작업 트리
+left-out-conflict = { $path } 제외: 충돌이 있습니다. triad-merge resolve로 해결하세요.
+left-out-submodule = { $path } 제외: 서브모듈이거나 다른 저장소입니다.
+left-out-large = { $path } 제외: max-file-size-mib를 넘습니다.
+left-out-link = { $path } 제외: 심볼릭 링크이며 core.symlinks가 꺼져 있습니다.
+left-out-special = { $path } 제외: 일반 파일이 아닙니다.
+files-list = 변경된 파일
+keep-all-files = 모든 파일 유지
+keep-file = { $path } 유지
+file-kept = 유지됨
+file-kept-part = 일부 유지됨
+file-dropped = 버림
+executable = 실행 가능
+not-executable = 실행 불가
+whole-absent = 파일 없음
+whole-text = 텍스트, { $encoding }
+whole-empty = 빈 파일
+whole-binary = 바이너리 파일
+whole-large = 크기 제한을 넘는 파일
+whole-link = { $target } 링크
+whole-bytes =
+    { $count ->
+       *[other] { $count }바이트
+    }
 cell-line = { $title }, { $line }번째 줄: { $text }
 cell-no-line = { $title }, 줄 없음
 cell-no-line-deleted = { $title }, 줄 없음: { $deleted }
@@ -336,6 +377,8 @@ copy-saved =
         [0] 사본 저장됨, 해결됨
        *[other] 사본 저장됨, 충돌 { $count }개
     }
+saved-selection = 저장됨
+copy-saved-selection = 사본 저장됨
 saved =
     { $count ->
         [0] 저장됨, 해결됨
@@ -426,6 +469,13 @@ err-resolved-in-tree = { $path }의 작업 트리에 충돌 표시가 남아 있
 err-tree-not-text = { $path }: 작업 트리의 파일이 텍스트가 아니므로({ $detail }) 저장하면 덮어쓸 편집이 들어 있을 수 있습니다. 충돌 표시가 있는 텍스트로 되돌리거나 직접 해결하세요
 err-not-a-directory = { $path }은(는) 디렉터리가 아닙니다
 err-mixed = diff는 파일 두 개 또는 디렉터리 두 개를 받습니다: { $dir }은(는) 디렉터리이고 { $other }은(는) 아닙니다
+err-overlap = { $file }과(와) { $below }을(를) 둘 다 유지할 수 없습니다: { $file }이(가) 파일이면서 디렉터리가 됩니다
+err-index-changed = triad가 읽은 뒤 git 인덱스에서 변경됨: { $path }. 아무것도 쓰지 않았습니다
+err-head-changed = triad가 읽은 뒤 git HEAD에서 변경됨: { $path }. 아무것도 쓰지 않았습니다
+err-file-changed = triad가 읽은 뒤 디스크에서 변경됨: { $path }. 아무것도 쓰지 않았습니다
+err-changed-in-save = 저장하는 동안 디스크에서 변경되어 쓰지 않음: { $path }. 그 앞의 파일은 썼습니다
+err-behind-link = 심볼릭 링크 { $link } 너머에 있음: { $path }
+err-needs-git = { $command }에는 git 저장소가 필요합니다. jj 저장소에서는 { $instead } 명령을 사용하세요
 err-git-in-jj = { $path }은(는) jj 저장소이며, triad는 여기서 jj 방식으로만 병합합니다. `jj resolve`로 해결하세요
 err-git-in-jj-resolve = { $path }은(는) jj의 해결용 디렉터리이며, triad는 여기서 jj 방식으로만 병합합니다. `jj resolve`로 해결하세요
 err-no-markers = 충돌 표시가 없습니다

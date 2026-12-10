@@ -165,6 +165,7 @@ pub fn window_settings(
 ) -> (MergeDocument, WindowSettings) {
     let (file, journal_name) = match &opened.destination {
         Destination::File { path, .. } => (path.clone(), base.journal_name),
+        Destination::Selection(target) => (target.output().to_owned(), base.journal_name),
         Destination::Commit(commit) => (commit.worktree_file(), Some(commit.worktree_file())),
     };
     let title = opened.path.into_string();

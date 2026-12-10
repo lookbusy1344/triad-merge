@@ -9,7 +9,7 @@ use vcs_git::GitRepository;
 
 use super::{Backend, DiffToolSides, MergeToolFile};
 use crate::env::Env;
-use crate::install::{self, InstallError, Installed};
+use crate::install::{self, DiffEditor, InstallError, Installed};
 use crate::repository::Discovery;
 
 /// git's data directory, or the `.git` file of a linked work tree or submodule.
@@ -72,7 +72,13 @@ impl Backend for Git {
         install::git_config_path(env)
     }
 
-    fn install(&self, config: &Path, program: &Path) -> Result<Installed, InstallError> {
+    /// git has no diff editor to set.
+    fn install(
+        &self,
+        config: &Path,
+        program: &Path,
+        _: DiffEditor,
+    ) -> Result<Installed, InstallError> {
         install::git(config, program)
     }
 

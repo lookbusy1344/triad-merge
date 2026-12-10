@@ -1,7 +1,8 @@
 //! Lines picked one by one inside a region (spec §4.4).
 //!
-//! A selection is a list of [`PickedLines`] in the order they were picked, which is the
-//! order the result takes them in. In normal form each range is non-empty, no line is picked
+//! A selection is a list of [`PickedLines`] in the order the result takes them in: the order
+//! they were picked, or in a [`Purpose::Selection`](crate::document::Purpose::Selection) the
+//! order of the sides and their lines. In normal form each range is non-empty, no line is picked
 //! twice, and no run ends where the next one, of the same source, starts: those join.
 
 use std::ops::Range;
@@ -24,16 +25,34 @@ impl PickedLines {
     }
 }
 
-/// `selection` with `lines` of `source` toggled. When every one of them is picked, they are
-/// removed where they stand; otherwise any of them already picked are removed and the whole
-/// range goes last. `selection` is in normal form, and so is the result. `lines` is not empty.
+/// Whether `selection` holds every one of `lines` of `source`.
+pub(crate) fn covers(selection: &[PickedLines], source: Source, lines: &Range<usize>) -> bool {
+    let picked = |n: usize| selection.iter().any(|p| p.source == source && p.lines.contains(&n));
+    lines.clone().all(picked)
+}
+
+/// `selection` with `lines` of `source` toggled: turned off when every one of them is picked,
+/// otherwise picked. `selection` is in normal form, and so is the result.
 pub(crate) fn toggle(
     selection: &[PickedLines],
     source: Source,
     lines: &Range<usize>,
 ) -> Vec<PickedLines> {
-    let picked = |n: &usize| selection.iter().any(|p| p.source == source && p.lines.contains(n));
-    let covered = lines.clone().all(|n| picked(&n));
+    set(selection, source, lines, !covers(selection, source, lines))
+}
+
+/// `selection` with `lines` of `source` removed where they stand and, when `picked`, the whole
+/// range put last; unchanged when they are all picked already. `selection` is in normal form,
+/// and so is the result. `lines` is not empty.
+pub(crate) fn set(
+    selection: &[PickedLines],
+    source: Source,
+    lines: &Range<usize>,
+    picked: bool,
+) -> Vec<PickedLines> {
+    if picked && covers(selection, source, lines) {
+        return selection.to_vec();
+    }
     let kept = selection.iter().flat_map(|p| {
         if p.source != source {
             return [Some(p.clone()), None];
@@ -42,8 +61,26 @@ pub(crate) fn toggle(
         let after = p.lines.start.max(lines.end)..p.lines.end;
         [before, after].map(|lines| (!lines.is_empty()).then_some(PickedLines { source, lines }))
     });
-    let added = (!covered).then(|| PickedLines { source, lines: lines.clone() });
-    kept.flatten().chain(added).fold(Vec::new(), |mut runs, run| {
+    let added = picked.then(|| PickedLines { source, lines: lines.clone() });
+    joined(kept.flatten().chain(added))
+}
+
+/// `selection` in the order of the sides, then of each side's lines. The result is in normal
+/// form.
+pub(crate) fn in_line_order(mut selection: Vec<PickedLines>) -> Vec<PickedLines> {
+    selection.sort_unstable_by_key(|p| {
+        let input = match p.source {
+            Source::Base(i) => (0, i),
+            Source::Side(i) => (1, i),
+        };
+        (input, p.lines.start)
+    });
+    joined(selection.into_iter())
+}
+
+/// `runs` with each run that goes on from the one before it joined to it.
+fn joined(runs: impl Iterator<Item = PickedLines>) -> Vec<PickedLines> {
+    runs.fold(Vec::new(), |mut runs, run| {
         match runs.last_mut() {
             Some(last) if last.source == run.source && last.lines.end == run.lines.start => {
                 last.lines.end = run.lines.end;

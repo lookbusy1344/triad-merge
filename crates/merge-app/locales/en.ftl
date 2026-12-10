@@ -45,6 +45,7 @@ prompt-start-over = Start Over
 prompt-cannot-restore = Cannot restore the session
 prompt-save-changes = Save your changes?
 prompt-cannot-save = Cannot save the file
+prompt-cannot-open = Cannot open the file
 prompt-ok = OK
 prompt-changed-detail = Reload it and lose your edits, or keep your version and save over it later.
 prompt-reload = Reload
@@ -95,6 +96,11 @@ count-hunks =
     { $count ->
         [one] { $count } hunk
        *[other] { $count } hunks
+    }
+changes-kept =
+    { $count ->
+        [one] { $kept } of { $count } change kept
+       *[other] { $kept } of { $count } changes kept
     }
 count-differences =
     { $count ->
@@ -243,6 +249,7 @@ menu-take-left-all-unresolved = Take Left for All Unresolved
 menu-take-right-all-unresolved = Take Right for All Unresolved
 menu-take-whole-left = Take Whole Left File
 menu-take-whole-right = Take Whole Right File
+menu-executable = Keep Executable Bit Change
 menu-carry-moved-edit = Carry Edit to Moved Block
 menu-drop-duplicate = Drop Duplicate
 menu-next-difference = Next Difference
@@ -250,6 +257,7 @@ menu-previous-difference = Previous Difference
 menu-next-conflict = Next Conflict
 menu-previous-conflict = Previous Conflict
 menu-go-to-move-end = Go to Other End of Move
+menu-go-to-file-list = Go to File List
 menu-base-pane = Base Pane
 menu-blame = Blame
 menu-syntax = Syntax Highlighting
@@ -289,10 +297,12 @@ tool-go-to-line = Go to a line in the result
 tool-syntax = Turn syntax colours on or off
 tool-soft-wrap = Turn soft wrap on or off
 tool-whitespace = Show or hide whitespace
+tool-executable = Keep or drop the change to the executable bit
 
 ## Conflict badge and pick targets
 
 pick-label = { $title } in region { $region } of { $regions }
+pick-label-part = { $title } in region { $region } of { $regions }, in part
 pick-label-unresolved = { $title } in region { $region } of { $regions }, unresolved
 pick-label-inherited = { $title } in region { $region } of { $regions }, unresolved, inherited
 inherited-pill = inherited
@@ -312,6 +322,42 @@ role-base = Base
 role-side = Side { $number }
 role-base-of = Base { $number }
 role-result = Result
+role-parent = Parent
+role-change = Change
+role-selected = Selected
+selection-markers = This file holds conflict markers. jj reads them back, so keep or drop each conflict whole.
+select-title-stage = Stage changes
+select-title-unstage = Unstage changes
+select-title-discard = Discard changes
+select-note-stage = The changes you keep go into the index. Your files stay as they are.
+select-note-unstage = The changes you keep stay in the index. The ones you drop leave it; your files stay as they are.
+select-note-discard = The changes you drop are removed from your files, and git keeps no copy of them.
+side-index = Index
+side-working-tree = Working tree
+left-out-conflict = { $path } is left out: it has a conflict. triad-merge resolve takes it.
+left-out-submodule = { $path } is left out: it is a submodule or another repository.
+left-out-large = { $path } is left out: it is past max-file-size-mib.
+left-out-link = { $path } is left out: it is a symbolic link, and core.symlinks is off.
+left-out-special = { $path } is left out: it is no regular file.
+files-list = Changed files
+keep-all-files = Keep every file
+keep-file = Keep { $path }
+file-kept = kept
+file-kept-part = kept in part
+file-dropped = dropped
+executable = executable
+not-executable = not executable
+whole-absent = No file
+whole-text = Text, { $encoding }
+whole-empty = Empty file
+whole-binary = Binary file
+whole-large = File past the size limit
+whole-link = Link to { $target }
+whole-bytes =
+    { $count ->
+        [one] { $count } byte
+       *[other] { $count } bytes
+    }
 cell-line = { $title }, line { $line }: { $text }
 cell-no-line = { $title }, no line
 cell-no-line-deleted = { $title }, no line: { $deleted }
@@ -397,6 +443,8 @@ copy-saved =
         [one] Copy saved with { $count } conflict
        *[other] Copy saved with { $count } conflicts
     }
+saved-selection = Saved
+copy-saved-selection = Copy saved
 saved =
     { $count ->
         [0] Saved, resolved
@@ -490,6 +538,13 @@ err-resolved-in-tree = { $path } has no conflict markers left in the working tre
 err-tree-not-text = { $path }: the working-tree file is not text ({ $detail }), so it may hold edits a save would overwrite; put text with its conflict markers back, or resolve it by hand
 err-not-a-directory = { $path } is not a directory
 err-mixed = diff takes two files or two directories: { $dir } is a directory, { $other } is not
+err-overlap = cannot keep both { $file } and { $below }: { $file } would be a file and a directory
+err-index-changed = { $path } changed in git's index since triad read it; nothing is written
+err-head-changed = { $path } changed in git's HEAD since triad read it; nothing is written
+err-file-changed = { $path } changed on disk since triad read it; nothing is written
+err-changed-in-save = { $path } changed on disk during the save and is not written; files before it are
+err-behind-link = { $path } is behind the symbolic link { $link }
+err-needs-git = { $command } needs a git repository; in a jj repository, use { $instead }
 err-git-in-jj = { $path } is a jj repository, where triad merges with jj's semantics only; resolve with `jj resolve`
 err-git-in-jj-resolve = { $path } is jj's resolve directory, where triad merges with jj's semantics only; resolve with `jj resolve`
 err-no-markers = no conflict markers

@@ -95,7 +95,7 @@ The engine. It turns decoded texts into aligned regions, holds each region's res
 - each region's byte length and line count in Fenwick trees (`lengths`, `region_lines`), so offset↔region lookups cost O(log n);
 - undo and redo stacks of steps.
 
-`MergeDocument::apply(Command) -> Result<Applied, CommandError>` is the one way to change it. `Command` is `Toggle`, `ToggleLines`, `Clear`, `Pick`, `PickAll`, `Edit(EditBatch)`, `Undo` or `Redo`. `Applied` carries the `TextPatch`es that turn the old result into the new one, sorted and disjoint, and whether regions merged or split. A pick returns the patch the editor must apply; a typed edit, which the editor has already made, returns only the line-ending corrections. `output()` gives `Output::Resolved(text)` or `Output::Conflicted(text with markers)`; `markers` writes and reads git's and jj's marker styles.
+`MergeDocument::apply(Command) -> Result<Applied, CommandError>` is the one way to change it. `Command` is `Toggle`, `ToggleLines`, `SetLines`, `Clear`, `Pick`, `PickAll`, `PickFile`, `Edit(EditBatch)`, `Undo` or `Redo`. `Applied` carries the `TextPatch`es that turn the old result into the new one, sorted and disjoint, and whether regions merged or split. A pick returns the patch the editor must apply; a typed edit, which the editor has already made, returns only the line-ending corrections. `output()` gives `Output::Resolved(text)` or `Output::Conflicted(text with markers)`; `markers` writes and reads git's and jj's marker styles.
 
 Typed edits that cross region boundaries merge regions; `Edited` marks text that lives only in the result. `suggest` offers resolutions the user may take from a region's menu; the core never applies them itself.
 
@@ -148,6 +148,7 @@ Each reads and writes what a repository holds through the library's own abstract
 - **Conflicts** come from the index: `read_conflict` reads stages 1–3 of a path, and labels them from the operation git stopped in (merge, rebase, cherry-pick, revert), which `merge_candidates` also reports.
 - **Origins** use gix's `blame`.
 - **Saving:** `snapshot` does nothing, since git takes the working tree in only at `git add`. `record_save` stages a resolved file through git's clean filters, as `git add` would. `conflict_save` retains the original index entries without their blob contents; the session shares that record across saves. Its resolved saves update stage 0, and its saves with markers restore the original stages, through a fresh repository and the index lock.
+- **Selections** (`select`, `DESIGN.md` §H9): `selectable(action, paths)` lists the paths `stage`, `unstage` or `discard` has a change for, through gix's status. `BoundedComparison` takes a worktree file past the size limit for changed without reading it, unless its length is the one the index recorded. `Changes::versions` gives a path's two versions, through git's filters, or why it is left out. `IndexSave` writes a selection into the index in one locked write, and refuses when another program changed one of its entries. `IndexSave::hold` makes the same check and keeps the index locked while `discard` writes files. These are git's own API, outside the trait.
 - `tool_config` writes the `mergetool` and `difftool` entries of spec §7.1 into a git config file.
 - `testing` (feature) builds repositories in temporary directories through gix, conflicted ones through `gix-merge`; the product never merges trees.
 
@@ -266,13 +267,15 @@ The layer under both front ends. It owns everything a merge does outside the eng
 
 ### 8.1 Forms and the repository
 
-`invocation::Window` lists the forms that open a window: `OpenDialog`, `Merge`, `Diff`, `DiffDirs`, `DiffChanges`, `DiffNative`, `Resolve`, `Stack`, `History`, `Absorb`. `merge-cli` fills them; `merge-app` matches on them. `WindowForm` bundles one with its settings, settings errors, working directory and repository.
+`invocation::Window` lists the forms that open a window: `OpenDialog`, `Merge`, `Diff`, `DiffDirs`, `DiffChanges`, `DiffNative`, `Edit`, `Resolve`, `Stack`, `History`, `Absorb`. `merge-cli` fills them; `merge-app` matches on them. `WindowForm` bundles one with its settings, settings errors, working directory and repository.
 
 `repository::RunRepository` is the one repository of a run. It holds the directories the repository may lie in, in order, and opens the first match on first use; semantics, marker style, `resolve`, origins and saves all read the same open repository. `native::nearest_repo` finds the nearest directory that a backend takes as a repository root, in the order of `backend::BACKENDS`: jj's `.jj` directory before git's `.git` entry. A `.git` git cannot open is `NotARepository`, never a climb to an outer repository. A `Handoff` carries the repository to a second window, such as from the stack window to a merge window. `repository::Discovery` is how a run finds its repositories: a front end builds it once from the run's `Env` (`Discovery::from_env`), and every repository of the run, the windows' later ones included, comes from its constructors, so jj's snapshots, writes and revsets read the user's jj config. `RunRepository::discovery` hands it to the next window.
 
 `backend` is the registry of backends. `Backend` is what the session asks of a VCS before and around an open repository: whether a directory is a repository root, whether finding one opens it to confirm it, how to open it, the name of its data directory, which the directory diff skips, whether a merge there takes jj's semantics only, whether a save snapshots the working copy, the marker length the VCS reads markers back at, and the tool protocols line origins follow: where a merge tool call names the file (`MergeToolFile`) and how a diff tool's sides find their commits (`DiffToolSides`); and where the VCS's user config file lies and how to write triad's tool entries to it. `Git` and `Jj` implement it, each in its own module; `backend::of(RepoKind)` is the one match on `RepoKind` that picks behaviour.
 
 `diff_tool` holds the two-way diff's file rules: `read_pair` reads the sides of `diff LEFT RIGHT` and opens the working-copy file for jj's right-side copy (spec §7.1); `save` writes a diff window's sides and snapshots the jj working copy. `diff_session::DiffSession` is one open two-way diff: the `DiffDocument`, each side's file and encoding, its unsaved edits and its own writes (`own_writes`), and the saves that write it. The diff window drives it.
+
+`edit` holds the rules of `edit LEFT RIGHT OUTPUT`, jj's diff editor (`DESIGN.md` §H3): `load` builds the `MergeDocument` whose base and left are LEFT, with `Purpose::Selection`, and the `Target`: both `Version`s of the path and OUTPUT, which `Destination::Selection` writes as a file, a link or nothing; `title` and `journal_name` take the file's path from jj's temporary directory. Both front ends then drive it as a merge.
 
 ### 8.2 Choosing how to merge
 
@@ -284,6 +287,8 @@ The layer under both front ends. It owns everything a merge does outside the eng
 - `resolve::load` reads a conflict for `resolve`: from the repository through `read_conflict`, or else from the file's conflict markers (`merge_core::markers`). `load_at_commit` reads one in another jj commit for the stack window.
 - `native` loads the inputs of `diff PATH` (the working-copy file and its parent revision, or a jj operation's version) and lists changed files for `diff [--rev]` and `diff --since`.
 - `dir_diff` lists the files that differ between two directories.
+- `edit_tree` is `edit` on three directories (`DESIGN.md` §H7): `Tree::read` pairs the trees into entries, each an `edit::Target`; `document` opens one; `write` puts the selection into OUTPUT. `replay::apply_tree_file` applies a command file to it.
+- `git_select` is git's `stage`, `unstage` and `discard` (`DESIGN.md` §H9): `open` copies the versions of each changed path from `vcs_git::select` into two trees and gives an `edit_tree::Tree` whose `Sink` is the index or the working tree.
 - `origin` finds which commit each input's line origins come from: one whose file holds the input's exact bytes, or for the working copy its parent by a line diff (`DESIGN.md` §C3). `carry` moves an annotation onto an edited text.
 
 ### 8.4 Saving and ending
@@ -308,7 +313,7 @@ The command line and every form that runs without a window. A library with no GU
 
 - **`args`** parses spec §6.1's command line with clap's derive API into an `Invocation`:
   - `Window(merge_session::invocation::Window)`;
-  - `Batch`: `Headless`, `Resolve` (headless), `Inspect`, `DiffInspect`, `ChangesInspect`, `Install`, or `Jj(JjBatch)` with `Stack`, `History`, `Evolog`, `Interdiff` and `Absorb`;
+  - `Batch`: `Headless`, `Edit` (headless), `Resolve` (headless), `Inspect`, `DiffInspect`, `ChangesInspect`, `Install`, or `Jj(JjBatch)` with `Stack`, `History`, `Evolog`, `Interdiff` and `Absorb`;
   - `ShowConfig`.
 
   `parse_with` takes the loaded `Settings`, so a flag's default is the config file's value. Flag names and values come from `merge-config::named`.
@@ -345,9 +350,10 @@ The top panes are rows, not editors: `pane_scroll`, `row_wrap` and `sideways` sc
 ### 10.3 Other windows
 
 - `diff_window`: the two-way diff, two editable panes over a `DiffDocument`, with region recomputation debounced off the UI thread; `unified_pane` for the unified layout.
-- `dir_window`, `stack_window`, `history_window`, `absorb_window`: tool windows. The directory window lists two directories, the working copy's changes, or a jj change's edits since an earlier version (`diff --since`).
+- `dir_window`, `stack_window`, `history_window`, `absorb_window`, `whole_window`: tool windows. `whole_window` keeps or drops a path `edit` offers whole. The directory window lists two directories, the working copy's changes, or a jj change's edits since an earlier version (`diff --since`).
+- `tree_window`: `edit` on three directories, and git's `stage`, `unstage` and `discard` (`git_start`). It hosts a merge window per file as a page (`window/page.rs`) and saves and closes for them all; `file_list` is the list beside the panes.
 - `evolog_window`: a jj change's versions; each opens `dir_window` on the change's edits since that version.
-- `tool_window` opens and frames all five tools, delivers job and child-window task results to the tool, and defers a close until they settle. `pick_list` draws the lists and handles selection, keyboard navigation and scrolling for the single-list tools.
+- `tool_window` opens all five tools under the `theme` setting and frames them, delivers job and child-window task results to the tool, and defers a close until they settle. `pick_list` draws the lists and handles selection, keyboard navigation and scrolling for the single-list tools.
 - `open_dialog`, `about`, `prompt_view` (Linux alerts), `menu_bar` (Linux and Windows in-window menus).
 - `decorations`: what a window draws of its frame under client-side decorations on Linux. `Fit` grows every window by what gpui-component's frame and a title bar take, so the content keeps the size the window opened at; `plain_root` gives a window without a toolbar its title bar there. `tool_window`, `open_dialog` and `about` build on `plain_root`; the merge and diff windows hold a `Fit`.
 
@@ -360,7 +366,7 @@ The top panes are rows, not editors: `pane_scroll`, `row_wrap` and `sideways` sc
 - Text: `strings` holds every string a window shows, each a Fluent message from `locales/` formatted by `i18n`; `error_text` names each error in the run's language; `load_error::LoadError` carries a window's failed background load to the UI thread.
 - `keys` turns `merge-config`'s `KeyBindings` into GPUI's.
 - `choice`: the ways to fill a region from the two sides, for the result pane's right-click menu.
-- `recovery`: the tasks that write the session's recovery journal on the background executor.
+- `recovery`: the tasks that write a window's recovery journal on the background executor. `Journaled` is the part `MergeWindow` and `TreeWindow` share.
 - `settings_file`: Settings… opens the config file in the default editor, writing the template first when the file is missing.
 - `assets` and `logo`: the icons and the logo, in the tones that read on the theme.
 - `measure`: `TRIAD_MEASURE=<mode>` makes the merge window drive itself and report frame times (`DESIGN.md` §A6.7).

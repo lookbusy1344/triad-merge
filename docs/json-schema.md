@@ -129,18 +129,22 @@ Exit code: 0 if no file differs, 1 if one does, 3 on error.
 
 ## Merge commands
 
-`--headless --commands FILE` (spec §6.1) reads FILE as JSON Lines: one command per line. The recovery journal stores its commands in the same encoding. The format follows the schema number above.
+`--headless --commands FILE` (spec §6.1) reads FILE as JSON Lines: one command per line. Under `edit`, LEFT is both base and `{"Side":0}`, and RIGHT is `{"Side":1}`: a pick of side 0 drops a change. The recovery journal stores its commands in the same encoding. The format follows the schema number above.
 
 | Command | JSON | Effect (spec §4.4) |
 |---|---|---|
 | Pick | `{"Pick":{"region":1,"sources":[{"Side":1},{"Side":0}]}}` | The region takes these sources' texts in this order, each at most once. |
 | Toggle | `{"Toggle":{"region":1,"source":{"Base":0}}}` | Adds the source to the end of the region's pick, or removes it. Removing a conflict's last source leaves it unresolved. |
+| ToggleLines | `{"ToggleLines":{"region":1,"source":{"Side":1},"lines":{"start":0,"end":2}}}` | Picks these lines of the source, or turns them off when every one is picked. `lines` is half-open and counts from the region's first line of the source. Under `edit` the region's text is the lines of side 0, then those of side 1, each in their own order; in a merge it is in the order of the picks. |
+| SetLines | `{"SetLines":{"region":1,"source":{"Side":1},"lines":{"start":0,"end":2},"picked":false}}` | Picks these lines, or turns them off, as `picked` says. Lines that are so already change nothing. |
 | Clear | `{"Clear":{"region":1}}` | The region contributes no text. |
-| PickAll | `{"PickAll":{"scope":"Unresolved","sources":[{"Side":0}]}}` | Every region the scope names takes these sources, as one command. `"Unresolved"`: each unresolved conflict. `"All"`: every region, so one source gives that input's text. Regions that already hold the pick stay. |
+| PickAll | `{"PickAll":{"scope":"Unresolved","sources":[{"Side":0}]}}` | Every region the scope names takes these sources, as one command. `"Unresolved"`: each unresolved conflict. `"All"`: every region, so one source gives that input's text, and under `edit` the file itself comes from it too. Regions that already hold the pick stay. |
+| PickFile | `{"PickFile":{"source":{"Side":0}}}` | Under `edit`: the file itself, its executable bit or, for a path chosen whole (spec §6.1), everything, comes from this side. Refused when the file itself has no change. |
 | Edit | `{"Edit":[{"range":{"start":2,"end":3},"text":"B"}]}` | Replaces byte ranges of the result text. |
 | Undo | `"Undo"` | Undoes the last command. |
 | Redo | `"Redo"` | Redoes the last undone command. |
 
+- `edit` on three directories takes the path with each command: `{"path":"src/a.rs","command":{"Pick":{"region":1,"sources":[{"Side":0}]}}}`. `path` is below the trees, with `/` between its names. Each path counts its own regions, and has its own undo.
 - `region` is a 0-based index into `inspect`'s `regions` for the same inputs and options. Picks, clears and edits can merge or split regions, so each command sees the regions the commands before it left.
 - A source is `{"Side":0}` (left), `{"Side":1}` (right) or `{"Base":0}` (base).
 - An edit's patches are sorted and do not overlap. Each `range` is a half-open byte range `[start, end)` of the result text before any of the batch's patches, in UTF-8, on character boundaries. The result text is the result pane's: an unresolved conflict shows each side's text in order, without markers. Inserted line breaks take the result's line ending (spec §4.1).

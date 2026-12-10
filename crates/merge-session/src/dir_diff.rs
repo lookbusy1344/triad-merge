@@ -1,7 +1,7 @@
 //! The files that differ between two directories, for `diff LEFT_DIR RIGHT_DIR` (spec §6.1).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -329,12 +329,18 @@ fn is_store(name: &OsStr) -> bool {
 enum Entry {
     /// A regular file, or a symlink git's dir diff makes to one: the path that reads it.
     File(PathBuf),
-    /// Anything else: a symlink's target, or none for a socket, FIFO or device.
-    Special(Option<PathBuf>),
+    /// Anything else: a symlink's target, or none for a socket, FIFO or device. The target is
+    /// compared as text: `Path` takes `a` and `a/` as equal.
+    Special(Option<OsString>),
 }
 
 fn read_error(path: &Path) -> impl FnOnce(std::io::Error) -> DirDiffError + '_ {
     move |source| DirDiffError::Read { path: path.to_path_buf(), source }
+}
+
+/// The path of every non-directory entry below `root`, as [`walk`] finds them.
+pub(crate) fn paths_below(root: &Path) -> Result<impl Iterator<Item = PathBuf>, DirDiffError> {
+    Ok(walk(root)?.into_keys())
 }
 
 /// Every non-directory entry below `root`, by its path relative to `root`.
@@ -376,7 +382,7 @@ fn link(path: PathBuf, relative: &Path) -> Result<Entry, DirDiffError> {
     let target = fs::read_link(&path).map_err(read_error(&path))?;
     let to_file =
         into_work_tree(&target, relative) && fs::metadata(&path).is_ok_and(|meta| meta.is_file());
-    Ok(if to_file { Entry::File(path) } else { Entry::Special(Some(target)) })
+    Ok(if to_file { Entry::File(path) } else { Entry::Special(Some(target.into())) })
 }
 
 /// Whether `target` is `TREE/relative` for an absolute `TREE` that holds `.git`: the link
@@ -799,6 +805,15 @@ mod tests {
                     entry("b", Change::Added, Content::Special)
                 ]
             );
+        }
+
+        /// `t/` resolves only where `t` is a directory. `Path` takes the two as equal.
+        #[test]
+        fn a_slash_added_to_a_links_target_is_a_change() {
+            let dirs = Dirs::new(&[], &[]);
+            symlink("t", dirs.left.join("a")).unwrap();
+            symlink("t/", dirs.right.join("a")).unwrap();
+            assert_eq!(dirs.changed(), [entry("a", Change::Modified, Content::Special)]);
         }
 
         #[test]

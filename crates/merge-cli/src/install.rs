@@ -6,6 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use merge_session::env::Env;
+use merge_session::install::DiffEditor;
 use vcs::RepoKind;
 
 use crate::PROGRAM;
@@ -48,17 +49,31 @@ fn console_program(exe: &Path) -> PathBuf {
     }
 }
 
+/// What an install adds to its report when triad is not the VCS's diff editor.
+const DIFF_EDITOR_HINT: &str =
+    "to choose changes with triad in `jj split` and `jj squash -i`, add --diff-editor";
+
 /// Install for `vcs` in `config`, or in the user's config file, and say where.
 ///
 /// # Errors
 ///
 /// [`InstallError::Program`] when this program's path is unknown, else as
 /// [`merge_session::install::install`].
-pub fn run(vcs: RepoKind, config: Option<&Path>) -> Result<String, InstallError> {
+pub fn run(
+    vcs: RepoKind,
+    diff_editor: DiffEditor,
+    config: Option<&Path>,
+) -> Result<String, InstallError> {
     let program = program()?;
-    let installed = merge_session::install::install(vcs, config, &program, &Env::from_process())?;
+    let installed =
+        merge_session::install::install(vcs, config, &program, diff_editor, &Env::from_process())?;
     let state = if installed.changed { "installed" } else { "already installed" };
-    Ok(format!("{PROGRAM}: {state} in {}\n", installed.path.display()))
+    let hint = if installed.offers_diff_editor {
+        format!("{PROGRAM}: {DIFF_EDITOR_HINT}\n")
+    } else {
+        String::new()
+    };
+    Ok(format!("{PROGRAM}: {state} in {}\n{hint}", installed.path.display()))
 }
 
 #[cfg(test)]

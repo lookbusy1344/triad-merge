@@ -4,9 +4,9 @@ use std::borrow::Cow;
 use std::path::Path;
 
 use merge_core::diff::{CaseRule, LineEndingRule, Whitespace};
-use merge_core::document::{MergeDocument, OutputEnding};
-use merge_core::merge3::{HunkLevel, Kind, Refine, SameChange, Semantics, Source};
-use merge_core::text::{Encoding, LineEnding, LineEndings, Text, output_encoding};
+use merge_core::document::{MergeDocument, OutputEnding, Purpose};
+use merge_core::merge3::{HunkLevel, Kind, RIGHT, Refine, SameChange, Semantics, Source};
+use merge_core::text::{Encoding, LineEnding, LineEndings, Text};
 use merge_core::unusual::{escaped, escaped_owned};
 use smallvec::SmallVec;
 
@@ -24,6 +24,10 @@ pub struct Status {
     pub word_merged: usize,
     /// Conflicts still showing their markers.
     pub unresolved: usize,
+    /// How many of the differences a selection keeps; none in a merge.
+    pub kept: Option<usize>,
+    /// Whether the result is executable, in a selection that chooses it.
+    pub executable: Option<bool>,
     /// Blocks the result holds twice without a conflict (spec §4.3).
     pub duplicated: usize,
     /// The encoding the result is written in (spec §4.1).
@@ -99,17 +103,26 @@ impl Status {
 /// The counts and modes of `doc`, saved with `ending`.
 pub fn status(doc: &MergeDocument, ending: OutputEnding) -> Status {
     let inputs = doc.inputs();
-    let (base, left) = (&inputs.bases()[0], &inputs.sides()[0]);
-    let mut encodings = inputs.bases().iter().chain(inputs.sides()).map(Text::encoding);
+    let selection = matches!(doc.options().purpose, Purpose::Selection { .. });
+    // An empty side of a selection may be an absent file, which has no encoding.
+    let mut encodings = inputs
+        .bases()
+        .iter()
+        .chain(inputs.sides())
+        .filter(|text| !(selection && text.content().is_empty()))
+        .map(Text::encoding);
     let first = encodings.next();
     let count = |f: &dyn Fn(usize) -> bool| (0..doc.regions().len()).filter(|&r| f(r)).count();
     Status {
-        differences: count(&|r| doc.regions()[r].kind != Kind::Unchanged),
+        differences: count(&|r| doc.regions()[r].kind != Kind::Unchanged)
+            + usize::from(doc.file_kept().is_some()),
         conflicts: count(&|r| doc.regions()[r].kind == Kind::Conflict),
         word_merged: count(&|r| doc.regions()[r].kind == Kind::WordMerged),
         unresolved: doc.unresolved(),
+        kept: selection.then(|| doc.kept()),
+        executable: doc.executable(),
         duplicated: doc.held_duplicates().count(),
-        encoding: output_encoding(base, left),
+        encoding: doc.output_encoding(),
         encoding_mismatch: encodings.any(|e| Some(e) != first),
         line_ending: doc.typed_ending(),
         mixed_endings: doc.saved_endings(ending) == LineEndings::Mixed,
@@ -202,14 +215,28 @@ pub fn pane_headings<'a>(
 }
 
 /// The result pane's heading: the output's file name, or the whole path when it has none,
-/// with the role, named by `name`, in a chip; without an output, the role alone.
+/// with `role`, named by `name`, in a chip; without an output, the role alone.
 #[must_use]
 pub fn result_heading(
     output: Option<&Path>,
+    role: Role,
     name: impl Fn(Role) -> Cow<'static, str>,
 ) -> PaneHeading<'static> {
-    let role = name(Role::Result);
-    let (title, role) = match output.map(file_name).map(escaped_owned) {
+    edited_heading(output.map(file_name).map(escaped_owned), name(role))
+}
+
+/// The result pane's heading in a selection: `title`, the file's path, with the role in a
+/// chip.
+#[must_use]
+pub fn selection_heading(
+    title: &str,
+    name: impl Fn(Role) -> Cow<'static, str>,
+) -> PaneHeading<'static> {
+    edited_heading(Some(escaped_owned(title.into())), name(Role::Selected))
+}
+
+fn edited_heading(title: Option<String>, role: Cow<'static, str>) -> PaneHeading<'static> {
+    let (title, role) = match title {
         Some(title) if !title.eq_ignore_ascii_case(&role) => (Cow::Owned(title), Some(role)),
         Some(title) => (Cow::Owned(title), None),
         None => (role, None),
@@ -232,13 +259,31 @@ pub enum Role {
     BaseOf(usize),
     /// The merge's output.
     Result,
+    /// The file before the changes a selection chooses from.
+    Parent,
+    /// The file after them.
+    Change,
+    /// The file with the changes kept.
+    Selected,
 }
 
 impl Role {
-    /// `source`'s role: Left, Base and Right in a three-way merge, or Side n and Base n with
+    /// The role of `doc`'s result.
+    #[must_use]
+    pub fn of_result(doc: &MergeDocument) -> Self {
+        match doc.options().purpose {
+            Purpose::Merge => Self::Result,
+            Purpose::Selection { .. } => Self::Selected,
+        }
+    }
+
+    /// `source`'s role: Parent and Change in a selection, else Left, Base and Right in a three-way merge, or Side n and Base n with
     /// more sides.
     #[must_use]
     pub fn of(doc: &MergeDocument, source: Source) -> Self {
+        if matches!(doc.options().purpose, Purpose::Selection { .. }) {
+            return if source == Source::Side(RIGHT) { Self::Change } else { Self::Parent };
+        }
         let three_way = doc.inputs().is_three_way();
         match (source, three_way) {
             (Source::Side(0), true) => Self::Left,
@@ -259,6 +304,9 @@ impl Role {
             Self::Side(n) => Cow::Owned(format!("Side {n}")),
             Self::BaseOf(n) => Cow::Owned(format!("Base {n}")),
             Self::Result => Cow::Borrowed("Result"),
+            Self::Parent => Cow::Borrowed("Parent"),
+            Self::Change => Cow::Borrowed("Change"),
+            Self::Selected => Cow::Borrowed("Selected"),
         }
     }
 }
@@ -266,7 +314,7 @@ impl Role {
 #[cfg(test)]
 mod tests {
     use merge_core::diff::DiffOptions;
-    use merge_core::document::{Command, EditBatch, Labels, MergeOptions, TextPatch};
+    use merge_core::document::{Command, EditBatch, FileChange, Labels, MergeOptions, TextPatch};
     use merge_core::index::RegionIx;
     use merge_core::merge3::Inputs;
     use merge_core::pattern::Patterns;
@@ -348,6 +396,73 @@ mod tests {
     /// Result: "a\nB\nc\nD\ne\n" then the conflict.
     fn mixed() -> MergeDocument {
         three("a\nb\nc\nd\ne\nf\ng\n", "a\nB\nc\nd\ne\nF\ng\n", "a\nb\nc\nD\ne\nX\ng\n")
+    }
+
+    /// `a b c d e` before, `a B c D e` after, as a selection.
+    fn selection(file: FileChange) -> MergeDocument {
+        let before = || text(b"a\nb\nc\nd\ne\n");
+        let inputs = Inputs::three_way(before(), before(), text(b"a\nB\nc\nD\ne\n"));
+        let options =
+            MergeOptions { purpose: Purpose::Selection { file }, ..MergeOptions::default() };
+        MergeDocument::new(inputs, options, Labels::none()).expect("no labels")
+    }
+
+    #[test]
+    fn a_selection_counts_the_changes_kept_in_whole_or_in_part() {
+        let mut d = selection(FileChange::None);
+        let kept = |d: &MergeDocument| (status(d).kept, status(d).differences);
+        assert_eq!(kept(&d), (Some(2), 2));
+        let drop = Command::Pick { region: RegionIx::new(1), sources: vec![Source::Side(0)] };
+        d.apply(drop).expect("picks");
+        assert_eq!(kept(&d), (Some(1), 2));
+        // `D` typed back to `d` drops the second change; `dd` keeps a part of it.
+        let typed = |range, text: &str| {
+            Command::Edit(EditBatch(vec![TextPatch { range, text: text.to_owned() }]))
+        };
+        d.apply(typed(6..7, "d")).expect("edits");
+        assert_eq!(kept(&d), (Some(0), 2));
+        d.apply(typed(6..7, "dd")).expect("edits");
+        assert_eq!(kept(&d), (Some(1), 2));
+        assert_eq!(status(&mixed()).kept, None);
+    }
+
+    #[test]
+    fn a_selection_counts_the_change_to_the_file_itself() {
+        let mut d = selection(FileChange::Plain);
+        let of = |d: &MergeDocument| {
+            let s = status(d);
+            (s.kept, s.differences, s.executable)
+        };
+        assert_eq!(of(&d), (Some(3), 3, Some(false)));
+        d.apply(Command::PickFile { source: Source::Side(0) }).expect("picks");
+        assert_eq!(of(&d), (Some(2), 3, Some(true)));
+        assert_eq!(status(&selection(FileChange::None)).executable, None);
+    }
+
+    /// An added file has no encoding before the change.
+    #[test]
+    fn an_empty_side_of_a_selection_has_no_encoding_to_differ() {
+        let utf_16 = || text(b"\xFF\xFEa\0\n\0");
+        let purpose = Purpose::Selection { file: FileChange::None };
+        let differs = |before: &'static [u8]| {
+            let inputs = Inputs::three_way(text(before), text(before), utf_16());
+            let options = MergeOptions { purpose, ..MergeOptions::default() };
+            let d = MergeDocument::new(inputs, options, Labels::none()).expect("no labels");
+            status(&d).encoding_mismatch
+        };
+        assert!(!differs(b""));
+        assert!(differs(b"b\n"));
+    }
+
+    #[test]
+    fn a_selection_names_its_panes_for_the_change() {
+        let d = selection(FileChange::None);
+        let names = FileNames::default();
+        assert_eq!(pane_titles(&d, PaneSet::LeftRight, &names).as_slice(), ["Parent", "Change"]);
+        let result = selection_heading("src/a.rs", Role::english);
+        assert_eq!((&*result.title, result.role.as_deref()), ("src/a.rs", Some("Selected")));
+        assert_eq!(Role::of_result(&d), Role::Selected);
+        assert_eq!(Role::of_result(&mixed()), Role::Result);
     }
 
     fn counts(doc: &MergeDocument) -> (usize, usize, usize) {
@@ -715,12 +830,15 @@ mod tests {
         let untitled = pane_headings(&d, PaneSet::LeftRight, &unnamed, marked);
         let titles: Vec<_> = untitled.iter().map(|h| h.title.as_ref()).collect();
         assert_eq!(titles, ["<Left>", "<Right>"]);
-        assert_eq!(result_heading(None, marked).title, "<Result>");
+        assert_eq!(result_heading(None, Role::Result, marked).title, "<Result>");
         // A file named for the role in the caller's language needs no chip.
         let german = |_: Role| Cow::Borrowed("Ergebnis");
-        assert_eq!(result_heading(Some(Path::new("out/ergebnis")), german).role, None);
         assert_eq!(
-            result_heading(Some(Path::new("out/Result")), german).role.as_deref(),
+            result_heading(Some(Path::new("out/ergebnis")), Role::Result, german).role,
+            None
+        );
+        assert_eq!(
+            result_heading(Some(Path::new("out/Result")), Role::Result, german).role.as_deref(),
             Some("Ergebnis")
         );
     }
@@ -739,13 +857,18 @@ mod tests {
         let headings = pane_headings(&labelled, PaneSet::LeftBaseRight, &names, Role::english);
         let titles: Vec<_> = headings.iter().map(|h| h.title.as_ref()).collect();
         assert_eq!(titles, [r"ours\u202e", "Base", r"\u200bx"]);
-        let heading = result_heading(Some(Path::new("/repo/abc\u{202E}txt.exe")), Role::english);
+        let heading = result_heading(
+            Some(Path::new("/repo/abc\u{202E}txt.exe")),
+            Role::Result,
+            Role::english,
+        );
         assert_eq!(heading.title, r"abc\u202etxt.exe");
     }
 
     #[test]
     fn the_result_heading_names_the_output_file() {
-        let heading = result_heading(Some(Path::new("/repo/src/foo.c")), Role::english);
+        let heading =
+            result_heading(Some(Path::new("/repo/src/foo.c")), Role::Result, Role::english);
         assert_eq!(heading.title, "foo.c");
         assert_eq!(heading.role.as_deref(), Some("Result"));
         assert_eq!(heading.tone, Tone::Edited);
@@ -753,7 +876,7 @@ mod tests {
 
     #[test]
     fn the_result_heading_without_an_output_is_its_role() {
-        let heading = result_heading(None, Role::english);
+        let heading = result_heading(None, Role::Result, Role::english);
         assert_eq!(heading.title, "Result");
         assert_eq!(heading.role, None);
         assert_eq!(heading.tone, Tone::Edited);
@@ -761,14 +884,14 @@ mod tests {
 
     #[test]
     fn a_result_file_named_for_its_role_has_no_role() {
-        let heading = result_heading(Some(Path::new("out/RESULT")), Role::english);
+        let heading = result_heading(Some(Path::new("out/RESULT")), Role::Result, Role::english);
         assert_eq!(heading.title, "RESULT");
         assert_eq!(heading.role, None);
     }
 
     #[test]
     fn a_result_path_without_a_file_name_shows_whole() {
-        let heading = result_heading(Some(Path::new("..")), Role::english);
+        let heading = result_heading(Some(Path::new("..")), Role::Result, Role::english);
         assert_eq!(heading.title, "..");
         assert_eq!(heading.role.as_deref(), Some("Result"));
     }

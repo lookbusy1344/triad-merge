@@ -18,7 +18,7 @@ use crate::edit::{apply, caret_after, inverse, prepare, starts_after};
 use crate::index::{ByteOffset, Line, RegionIx};
 use crate::journal::alignment_hash;
 use crate::lengths::RegionLengths;
-use crate::line_pick::{PickedLines, toggle, whole_sources};
+use crate::line_pick::{PickedLines, in_line_order, set, toggle, whole_sources};
 use crate::merge3::{
     Aligned, Alignment, Duplicate, HunkLevel, Inputs, Kind, LEFT, RIGHT, Refine, Region,
     SameChange, Semantics, SideMove, Source, align_bounded, duplicates, side_moves, word_merge,
@@ -60,6 +60,37 @@ pub struct MergeOptions {
     /// which read as [`MarkerStyle::Diff3`].
     #[serde(default)]
     pub marker_style: MarkerStyle,
+    /// What the result is for. Absent from older journal headers, which read as
+    /// [`Purpose::Merge`].
+    #[serde(default)]
+    pub purpose: Purpose,
+}
+
+/// What a document's result is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Purpose {
+    /// Merging the sides' changes to their base.
+    #[default]
+    Merge,
+    /// Choosing which changes of one file to keep. Base and left are the file before them,
+    /// right the file after them, so every change is right's and is kept until dropped.
+    Selection { file: FileChange },
+}
+
+/// How a selection's file itself changes, beside the lines of its text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FileChange {
+    #[default]
+    None,
+    /// It becomes executable.
+    Executable,
+    /// It stops being executable.
+    Plain,
+    /// It has no lines to choose from, such as a binary file or a link: the file before the
+    /// change or the one after it stands whole, and the document's texts are empty.
+    Whole,
 }
 
 /// How a document was aligned, for a journal to check its replay against (spec §6.2): the
@@ -93,6 +124,7 @@ impl Default for MergeOptions {
             syntax_boundaries: false,
             marker_length: DEFAULT_MARKER_LENGTH,
             marker_style: MarkerStyle::default(),
+            purpose: Purpose::default(),
         }
     }
 }
@@ -167,9 +199,8 @@ pub enum Resolution {
     Auto,
     /// These sources' texts in this order, each at most once. Empty removes the region's text.
     Pick(Vec<Source>),
-    /// Runs of the sources' lines, in the normal form of [`crate::line_pick`]: in the order
-    /// they were picked, which the result takes them in. Never takes every source it
-    /// names whole; that is a [`Resolution::Pick`].
+    /// Runs of the sources' lines, in the normal form of [`crate::line_pick`] and the order the
+    /// result takes them in. Never takes every source it names whole; that is a [`Resolution::Pick`].
     Lines(Vec<PickedLines>),
     /// Text typed in the result pane. It lives in the result text.
     Edited,
@@ -194,6 +225,14 @@ pub enum Command {
         source: Source,
         lines: Range<usize>,
     },
+    /// Pick `lines` of `source`, counted as [`Command::ToggleLines`] counts them, or turn them
+    /// off. Lines that are so already change nothing.
+    SetLines {
+        region: RegionIx,
+        source: Source,
+        lines: Range<usize>,
+        picked: bool,
+    },
     /// Pick nothing: the region contributes no text.
     Clear {
         region: RegionIx,
@@ -204,15 +243,31 @@ pub enum Command {
         sources: Vec<Source>,
     },
     /// Pick these sources in every region `scope` names, as one step. Regions that already
-    /// hold the pick stay as they are.
+    /// hold the pick stay as they are. A pick of one side in all regions takes the file itself
+    /// from it too, as [`Command::PickFile`] does.
     PickAll {
         scope: PickScope,
         sources: Vec<Source>,
+    },
+    /// Take the file itself from `source`, left or right, in a selection whose
+    /// [`FileChange`] is not `None`.
+    PickFile {
+        source: Source,
     },
     /// Patches the editor has already made to its text.
     Edit(EditBatch),
     Undo,
     Redo,
+}
+
+/// How much of a file's change a [`Purpose::Selection`] keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kept {
+    /// The file is as after the change.
+    All,
+    Part,
+    /// The file is as before the change.
+    Nothing,
 }
 
 /// The regions a [`Command::PickAll`] picks in.
@@ -294,6 +349,8 @@ pub enum CommandError {
     NoInput { input: Source },
     #[error("the region has lines 0..{available} of {input:?}, not {lines:?}")]
     NoLines { input: Source, lines: Range<usize>, available: usize },
+    #[error("the file itself has no change to pick")]
+    NoFileChange,
     #[error("input {input:?} is picked twice")]
     RepeatedInput { input: Source },
     #[error(transparent)]
@@ -333,12 +390,14 @@ struct Step {
     patches: Vec<TextPatch>,
     /// Sorted by `at`, with indices of the regions before the step.
     splices: Vec<Splice>,
+    /// The side the file itself comes from after the step; none to leave it.
+    file: Option<usize>,
 }
 
 impl Step {
-    /// The step that takes the text and regions after this one back to `text` and the regions
-    /// it splices.
-    fn inverse(&self, text: &Rope) -> Step {
+    /// The step that takes the text, regions and file side after this one back to `text`, the
+    /// regions it splices and `file`.
+    fn inverse(&self, text: &Rope, file: usize) -> Step {
         let patches = inverse(&self.patches, text);
         let ats =
             starts_after(self.splices.iter().map(|s| (s.at..s.at + s.before.len(), s.after.len())));
@@ -348,7 +407,7 @@ impl Step {
             .zip(ats)
             .map(|(s, at)| Splice { at, before: s.after.clone(), after: s.before.clone() })
             .collect();
-        Step { patches, splices }
+        Step { patches, splices, file: self.file.map(|_| file) }
     }
 }
 
@@ -373,6 +432,8 @@ pub struct MergeDocument {
     typed_ending: LineEnding,
     /// The endings of the result's lines, kept as steps patch it.
     endings: EndingCounts,
+    /// The side a selection's file itself comes from.
+    file: usize,
     undo: Vec<Step>,
     redo: Vec<Step>,
     /// The last command typed text without a newline, so typing on at its end joins its step.
@@ -451,6 +512,7 @@ impl MergeDocument {
             endings: EndingCounts::default(),
             lengths: RegionLengths::new(Vec::new()),
             lines: RegionLines::default(),
+            file: RIGHT,
             undo: Vec::new(),
             redo: Vec::new(),
             typing: false,
@@ -637,26 +699,18 @@ impl MergeDocument {
                 Ok(self.resolve(region, resolution))
             }
             Command::ToggleLines { region, source, lines } => {
-                self.check_region(region)?;
-                self.check_input(source)?;
-                let ix = region.get();
-                let available = self.line_count_of(ix, source);
-                if lines.is_empty() || lines.end > available {
-                    return Err(CommandError::NoLines { input: source, lines, available });
-                }
+                self.check_lines(region, source, &lines)?;
                 let selection = toggle(&self.line_selection(region), source, &lines);
-                let resolution = if selection.is_empty() {
-                    // As with a toggle, a conflict never resolves to nothing: Clear does that.
-                    if self.regions[ix].kind == Kind::Conflict {
-                        Resolution::Unresolved
-                    } else {
-                        Resolution::Pick(Vec::new())
-                    }
-                } else {
-                    whole_sources(&selection, |s| self.line_count_of(ix, s))
-                        .map_or(Resolution::Lines(selection), Resolution::Pick)
-                };
-                Ok(self.resolve(ix, resolution))
+                Ok(self.resolve(region.get(), self.lines_resolution(region.get(), selection)))
+            }
+            Command::SetLines { region, source, lines, picked } => {
+                self.check_lines(region, source, &lines)?;
+                let before = self.line_selection(region);
+                let selection = set(&before, source, &lines, picked);
+                if selection == before {
+                    return Ok(Applied::default());
+                }
+                Ok(self.resolve(region.get(), self.lines_resolution(region.get(), selection)))
             }
             Command::Clear { region } => {
                 self.check_region(region)?;
@@ -675,9 +729,22 @@ impl MergeDocument {
                         PickScope::All => self.current_pick(r).as_deref() != Some(&sources),
                     })
                     .collect();
-                Ok(self.resolve_all(
-                    regions.into_iter().map(|r| (r, Resolution::Pick(sources.clone()))),
-                ))
+                let file = match (scope, &*sources) {
+                    (PickScope::All, &[Source::Side(side)]) => self.file_step(side),
+                    _ => None,
+                };
+                let picks = regions.into_iter().map(|r| (r, Resolution::Pick(sources.clone())));
+                Ok(self.resolve_all(picks, file))
+            }
+            Command::PickFile { source } => {
+                if self.file_change() == FileChange::None {
+                    return Err(CommandError::NoFileChange);
+                }
+                self.check_input(source)?;
+                let Source::Side(side) = source else {
+                    return Err(CommandError::NoInput { input: source });
+                };
+                Ok(self.resolve_all([], self.file_step(side)))
             }
             Command::Edit(batch) => self.edit(batch),
             Command::Undo => Ok(self.replay(History::Undo)),
@@ -688,6 +755,43 @@ impl MergeDocument {
     fn check_region(&self, region: RegionIx) -> Result<(), CommandError> {
         let regions = self.regions.len();
         (region.get() < regions).then_some(()).ok_or(CommandError::NoRegion { region, regions })
+    }
+
+    /// `lines` are lines of `source` in `region`, at least one.
+    fn check_lines(
+        &self,
+        region: RegionIx,
+        source: Source,
+        lines: &Range<usize>,
+    ) -> Result<(), CommandError> {
+        self.check_region(region)?;
+        self.check_input(source)?;
+        let available = self.line_count_of(region.get(), source);
+        if lines.is_empty() || lines.end > available {
+            return Err(CommandError::NoLines { input: source, lines: lines.clone(), available });
+        }
+        Ok(())
+    }
+
+    /// The resolution that takes the lines of `selection` in `region`: in their order, or in a
+    /// [`Purpose::Selection`] the removals dropped, then the additions kept.
+    fn lines_resolution(&self, region: usize, selection: Vec<PickedLines>) -> Resolution {
+        let selecting = matches!(self.options.purpose, Purpose::Selection { .. });
+        let selection = if selecting { in_line_order(selection) } else { selection };
+        if selection.is_empty() {
+            let r = &self.regions[region];
+            // As with a toggle, a conflict never resolves to nothing: Clear does that.
+            return if r.kind == Kind::Conflict {
+                Resolution::Unresolved
+            } else {
+                // A side without lines is whole with none picked.
+                let whole = [LEFT, RIGHT].into_iter().find(|&side| r.sides[side].is_empty());
+                let whole = whole.filter(|_| selecting).map(Source::Side);
+                Resolution::Pick(whole.into_iter().collect())
+            };
+        }
+        whole_sources(&selection, |source| self.line_count_of(region, source))
+            .map_or(Resolution::Lines(selection), Resolution::Pick)
     }
 
     /// Every source of a pick is an input of the merge, and none comes twice.
@@ -711,14 +815,44 @@ impl MergeDocument {
 
     /// Give `region` a new resolution and its text.
     fn resolve(&mut self, region: usize, resolution: Resolution) -> Applied {
-        self.resolve_all([(region, resolution)])
+        self.resolve_all([(region, resolution)], None)
     }
 
-    /// Give each region its new resolution and text, as one step. The regions come in order;
-    /// none, no step.
+    fn file_change(&self) -> FileChange {
+        match self.options.purpose {
+            Purpose::Merge => FileChange::None,
+            Purpose::Selection { file } => file,
+        }
+    }
+
+    /// What a step to take the file itself from `side` sets; none when it does, or has no
+    /// change.
+    fn file_step(&self, side: usize) -> Option<usize> {
+        (self.file_change() != FileChange::None && self.file != side).then_some(side)
+    }
+
+    /// Whether a selection keeps the change to the file itself; none without one.
+    #[must_use]
+    pub fn file_kept(&self) -> Option<bool> {
+        (self.file_change() != FileChange::None).then_some(self.file == RIGHT)
+    }
+
+    /// Whether the result is executable, in a selection that chooses it.
+    #[must_use]
+    pub fn executable(&self) -> Option<bool> {
+        match self.file_change() {
+            FileChange::None | FileChange::Whole => None,
+            FileChange::Executable => Some(self.file == RIGHT),
+            FileChange::Plain => Some(self.file == LEFT),
+        }
+    }
+
+    /// Give each region its new resolution and text, and take the file itself from side `file`,
+    /// as one step. The regions come in order; none and no side, no step.
     fn resolve_all(
         &mut self,
         resolutions: impl IntoIterator<Item = (usize, Resolution)>,
+        file: Option<usize>,
     ) -> Applied {
         let (patches, splices): (Vec<_>, Vec<_>) = resolutions
             .into_iter()
@@ -732,10 +866,10 @@ impl MergeDocument {
                 (patch, splice)
             })
             .unzip();
-        if splices.is_empty() {
+        if splices.is_empty() && file.is_none() {
             return Applied::default();
         }
-        let step = Step { patches, splices };
+        let step = Step { patches, splices, file };
         let regions_changed = self.commit(&step, false);
         Applied { patches: step.patches, regions_changed }
     }
@@ -746,8 +880,11 @@ impl MergeDocument {
         let Some(prepared) = prepare(&self.result, batch, self.typed_ending)? else {
             return Ok(Applied::default());
         };
-        let step =
-            Step { splices: self.edit_splices(&prepared.patches), patches: prepared.patches };
+        let step = Step {
+            splices: self.edit_splices(&prepared.patches),
+            patches: prepared.patches,
+            file: None,
+        };
         Ok(Applied {
             patches: prepared.corrections,
             regions_changed: self.commit(&step, prepared.typing),
@@ -820,7 +957,7 @@ impl MergeDocument {
     /// Make a new step and record its inverse for undo. Typing on at the end of typed text
     /// joins the step before. Returns whether regions merged or split.
     fn commit(&mut self, step: &Step, typing: bool) -> bool {
-        let undo = step.inverse(&self.result);
+        let undo = step.inverse(&self.result, self.file);
         let regions_changed = self.run(step);
         self.redo.clear();
         let joined = match self.undo.last_mut() {
@@ -850,7 +987,7 @@ impl MergeDocument {
         let Some(step) = from.pop() else {
             return Applied::default();
         };
-        let inverse = step.inverse(&self.result);
+        let inverse = step.inverse(&self.result, self.file);
         let regions_changed = self.run(&step);
         match direction {
             History::Undo => self.redo.push(inverse),
@@ -861,6 +998,7 @@ impl MergeDocument {
 
     /// Patch the text and splice the regions. Returns whether regions merged or split.
     fn run(&mut self, step: &Step) -> bool {
+        self.file = step.file.unwrap_or(self.file);
         // Last patch first, so each one's offsets hold. A patch changes the endings of the
         // newlines it removes and inserts, and of the newline just after it, whose `\r` it
         // may add or take away.
@@ -1036,7 +1174,7 @@ impl MergeDocument {
     /// for two sides, jj's snapshot style for more.
     fn marker_lines(&self) -> MarkerLines<'_> {
         // A label the output encoding cannot hold is left out, so the save can encode.
-        let encoding = output_encoding(&self.inputs.bases()[0], &self.inputs.sides()[0]);
+        let encoding = self.output_encoding();
         let given = |source: Source| {
             let (labels, i) = match source {
                 Source::Side(i) => (&self.labels.sides, i),
@@ -1131,6 +1269,7 @@ impl MergeDocument {
             marker_length: self.marker_length,
             typed_ending: self.typed_ending,
             endings: self.endings,
+            file: self.file,
             undo: Vec::new(),
             redo: Vec::new(),
             typing: false,
@@ -1167,6 +1306,23 @@ impl MergeDocument {
                 (source, start..at)
             })
             .collect()
+    }
+
+    /// The encoding the output is written in: a merge's by [`output_encoding`]. A selection
+    /// takes the encoding after the changes, or the one before them once every change is
+    /// dropped, so each whole file goes out byte for byte. A part of a file the changes empty
+    /// keeps its encoding.
+    #[must_use]
+    pub fn output_encoding(&self) -> Encoding {
+        let sides = self.inputs.sides();
+        match self.options.purpose {
+            Purpose::Merge => output_encoding(&self.inputs.bases()[0], &sides[LEFT]),
+            Purpose::Selection { .. } => {
+                let holds = |side: usize| self.result == sides[side].content();
+                let before = !holds(RIGHT) && (holds(LEFT) || sides[RIGHT].content().is_empty());
+                sides[if before { LEFT } else { RIGHT }].encoding().written()
+            }
+        }
     }
 
     /// The text to save.
@@ -1425,13 +1581,67 @@ impl MergeDocument {
         self.resolutions.iter().filter(|r| **r == Resolution::Unresolved).count()
     }
 
-    /// Whether a pick, a clear or an edit has changed any region from its automatic
-    /// resolution. Undoing them all leaves nothing changed.
+    /// How many changes the result keeps some part of: the regions that differ between the
+    /// inputs and whose text is not left's, the file before the changes in a
+    /// [`Purpose::Selection`], and the change to the file itself.
+    #[must_use]
+    pub fn kept(&self) -> usize {
+        self.regions
+            .iter()
+            .enumerate()
+            .filter(|(index, region)| {
+                region.kind != Kind::Unchanged
+                    && self.result.byte_slice(self.bytes_of(*index))
+                        != self.source_text(region, Source::Side(LEFT))
+            })
+            .count()
+            + usize::from(self.file_kept() == Some(true))
+    }
+
+    /// How much of a [`Purpose::Selection`]'s change the result keeps, the change to the file
+    /// itself and edits of unchanged lines included.
+    #[must_use]
+    pub fn kept_whole(&self) -> Kept {
+        let holds = |side: usize| {
+            self.file_kept().is_none_or(|_| self.file == side)
+                && self.regions.iter().enumerate().all(|(index, region)| {
+                    self.result.byte_slice(self.bytes_of(index))
+                        == self.source_text(region, Source::Side(side))
+                })
+        };
+        if holds(RIGHT) {
+            Kept::All
+        } else if holds(LEFT) {
+            Kept::Nothing
+        } else {
+            Kept::Part
+        }
+    }
+
+    /// Whether line picks keep a part of `region`'s change in a [`Purpose::Selection`]: its
+    /// text is neither side's whole.
+    ///
+    /// # Panics
+    ///
+    /// If the region does not exist.
+    #[must_use]
+    pub fn is_kept_in_part(&self, region: RegionIx) -> bool {
+        matches!(self.options.purpose, Purpose::Selection { .. })
+            && match &self.resolutions[region.get()] {
+                Resolution::Lines(_) => true,
+                Resolution::Pick(sources) => sources.len() != 1,
+                Resolution::Auto | Resolution::Edited | Resolution::Unresolved => false,
+            }
+    }
+
+    /// Whether a pick, a clear or an edit has changed any region, or the file itself, from its
+    /// automatic resolution. Undoing them all leaves nothing changed.
     #[must_use]
     pub fn changed(&self) -> bool {
         self.resolutions
             .iter()
             .any(|r| matches!(r, Resolution::Pick(_) | Resolution::Lines(_) | Resolution::Edited))
+            || self.file != RIGHT
     }
 
     /// Lines in the result. An unterminated last line counts; an empty text has none.
@@ -2282,6 +2492,88 @@ mod tests {
     }
 
     // Undo and redo
+
+    /// `a b` before, `A b` after, in a file that became executable.
+    fn made_executable() -> MergeDocument {
+        let options = MergeOptions {
+            purpose: Purpose::Selection { file: FileChange::Executable },
+            ..MergeOptions::default()
+        };
+        doc_with("a\nb\n", "a\nb\n", "A\nb\n", options)
+    }
+
+    fn pick_file(source: Source) -> Command {
+        Command::PickFile { source }
+    }
+
+    #[test]
+    fn a_change_to_the_file_is_picked_apart_from_its_lines() {
+        let mut d = made_executable();
+        assert_eq!((d.file_kept(), d.executable(), d.kept()), (Some(true), Some(true), 2));
+        assert!(!d.changed());
+        d.apply(pick_file(L)).expect("drops");
+        assert_eq!((d.file_kept(), d.executable(), d.kept()), (Some(false), Some(false), 1));
+        assert!(d.changed());
+        assert_eq!(text_of(&d), "A\nb\n");
+        d.apply(Command::Undo).expect("undoes");
+        assert_eq!(d.file_kept(), Some(true));
+        d.apply(Command::Redo).expect("redoes");
+        assert_eq!(d.file_kept(), Some(false));
+    }
+
+    #[test]
+    fn a_pick_of_everything_takes_the_file_too_as_one_step() {
+        let mut d = made_executable();
+        let all = |source| Command::PickAll { scope: PickScope::All, sources: vec![source] };
+        d.apply(all(L)).expect("drops");
+        assert_eq!((text_of(&d).as_str(), d.file_kept(), d.kept()), ("a\nb\n", Some(false), 0));
+        d.apply(Command::Undo).expect("undoes");
+        assert_eq!((text_of(&d).as_str(), d.file_kept(), d.kept()), ("A\nb\n", Some(true), 2));
+    }
+
+    #[test]
+    fn a_selection_is_kept_whole_only_while_every_part_of_it_is() {
+        let mut d = made_executable();
+        assert_eq!(d.kept_whole(), Kept::All);
+        d.apply(pick_file(L)).expect("drops the bit");
+        assert_eq!(d.kept_whole(), Kept::Part);
+        d.apply(pick(0, &[L])).expect("drops the lines");
+        assert_eq!(d.kept_whole(), Kept::Nothing);
+        d.apply(pick_file(R)).expect("keeps the bit");
+        assert_eq!(d.kept_whole(), Kept::Part);
+        d.apply(pick(0, &[R])).expect("keeps the lines");
+        assert_eq!(d.kept_whole(), Kept::All);
+    }
+
+    #[test]
+    fn an_edit_of_an_unchanged_line_keeps_the_change_in_part() {
+        let mut d = made_executable();
+        d.apply(pick_all(PickScope::All, &[L])).expect("drops");
+        // "b", after "a\n", is the same on both sides.
+        d.apply(Command::Edit(EditBatch(vec![patch(2..3, "x")]))).expect("applies");
+        assert_eq!((d.kept(), d.kept_whole()), (0, Kept::Part));
+    }
+
+    #[test]
+    fn a_repeated_pick_of_the_file_is_no_step() {
+        let mut d = made_executable();
+        d.apply(pick_file(L)).expect("drops");
+        d.apply(pick_file(L)).expect("drops nothing more");
+        d.apply(Command::Undo).expect("undoes");
+        assert_eq!(d.file_kept(), Some(true));
+    }
+
+    #[test]
+    fn a_pick_of_the_file_needs_a_change_to_it_and_one_of_its_two_sides() {
+        let mut d = conflict();
+        assert_eq!(d.apply(pick_file(L)), Err(CommandError::NoFileChange));
+        assert_eq!((d.file_kept(), d.executable()), (None, None));
+        let mut d = made_executable();
+        assert_eq!(d.apply(pick_file(B)), Err(CommandError::NoInput { input: B }));
+        let side = Source::Side(2);
+        assert_eq!(d.apply(pick_file(side)), Err(CommandError::NoInput { input: side }));
+        assert_eq!(d.file_kept(), Some(true));
+    }
 
     #[test]
     fn undo_and_redo_walk_the_history() {

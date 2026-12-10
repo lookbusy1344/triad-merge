@@ -42,6 +42,7 @@ prompt-start-over = Zacznij od nowa
 prompt-cannot-restore = Nie można przywrócić sesji
 prompt-save-changes = Zapisać zmiany?
 prompt-cannot-save = Nie można zapisać pliku
+prompt-cannot-open = Nie można otworzyć pliku
 prompt-ok = OK
 prompt-changed-detail = Wczytaj go ponownie i utrać edycje albo zachowaj swoją wersję i zapisz ją na nim później.
 prompt-reload = Wczytaj ponownie
@@ -99,6 +100,7 @@ count-hunks =
         [few] { $count } fragmenty
        *[many] { $count } fragmentów
     }
+changes-kept = Zachowane zmiany: { $kept } z { $count }
 count-differences =
     { $count ->
         [one] { $count } różnica
@@ -250,6 +252,7 @@ menu-take-left-all-unresolved = Weź lewą we wszystkich nierozwiązanych
 menu-take-right-all-unresolved = Weź prawą we wszystkich nierozwiązanych
 menu-take-whole-left = Weź cały lewy plik
 menu-take-whole-right = Weź cały prawy plik
+menu-executable = Zachowaj zmianę bitu wykonywalności
 menu-carry-moved-edit = Przenieś edycję do przeniesionego bloku
 menu-drop-duplicate = Usuń duplikat
 menu-next-difference = Następna różnica
@@ -257,6 +260,7 @@ menu-previous-difference = Poprzednia różnica
 menu-next-conflict = Następny konflikt
 menu-previous-conflict = Poprzedni konflikt
 menu-go-to-move-end = Do drugiego końca przeniesienia
+menu-go-to-file-list = Do listy plików
 menu-base-pane = Panel bazy
 menu-blame = Pochodzenie
 menu-syntax = Podświetlanie składni
@@ -296,10 +300,12 @@ tool-go-to-line = Przejdź do wiersza wyniku
 tool-syntax = Włącz lub wyłącz kolory składni
 tool-soft-wrap = Włącz lub wyłącz zawijanie wierszy
 tool-whitespace = Pokaż lub ukryj białe znaki
+tool-executable = Zachowaj lub odrzuć zmianę bitu wykonywalności
 
 ## Conflict badge and pick targets
 
 pick-label = { $title } w obszarze { $region } z { $regions }
+pick-label-part = { $title } w obszarze { $region } z { $regions }, częściowo
 pick-label-unresolved = { $title } w obszarze { $region } z { $regions }, nierozwiązany
 pick-label-inherited = { $title } w obszarze { $region } z { $regions }, nierozwiązany, odziedziczony
 inherited-pill = odziedziczony
@@ -319,6 +325,44 @@ role-base = Baza
 role-side = Strona { $number }
 role-base-of = Baza { $number }
 role-result = Wynik
+role-parent = Rodzic
+role-change = Zmiana
+role-selected = Wybór
+selection-markers = Ten plik zawiera znaczniki konfliktu. jj odczyta je ponownie, więc zachowaj lub odrzuć każdy konflikt w całości.
+select-title-stage = Dodaj zmiany do indeksu
+select-title-unstage = Usuń zmiany z indeksu
+select-title-discard = Odrzuć zmiany
+select-note-stage = Zachowane zmiany trafią do indeksu. Pliki pozostaną bez zmian.
+select-note-unstage = Zachowane zmiany pozostaną w indeksie. Odrzucone go opuszczą; pliki pozostaną bez zmian.
+select-note-discard = Odrzucone zmiany zostaną usunięte z plików, a git nie zachowa ich kopii.
+side-index = Indeks
+side-working-tree = Drzewo robocze
+left-out-conflict = { $path } pominięto: zawiera konflikt. Użyj triad-merge resolve.
+left-out-submodule = { $path } pominięto: to moduł podrzędny lub inne repozytorium.
+left-out-large = { $path } pominięto: przekracza max-file-size-mib.
+left-out-link = { $path } pominięto: to dowiązanie symboliczne, a core.symlinks jest wyłączone.
+left-out-special = { $path } pominięto: to nie jest zwykły plik.
+files-list = Zmienione pliki
+keep-all-files = Zachowaj wszystkie pliki
+keep-file = Zachowaj { $path }
+file-kept = zachowano
+file-kept-part = zachowano częściowo
+file-dropped = odrzucono
+executable = wykonywalny
+not-executable = niewykonywalny
+whole-absent = Brak pliku
+whole-text = Tekst, { $encoding }
+whole-empty = Pusty plik
+whole-binary = Plik binarny
+whole-large = Plik ponad limit rozmiaru
+whole-link = Dowiązanie do { $target }
+whole-bytes =
+    { $count ->
+        [one] { $count } bajt
+        [few] { $count } bajty
+        [many] { $count } bajtów
+       *[other] { $count } bajta
+    }
 cell-line = { $title }, wiersz { $line }: { $text }
 cell-no-line = { $title }, brak wiersza
 cell-no-line-deleted = { $title }, brak wiersza: { $deleted }
@@ -407,6 +451,8 @@ copy-saved =
         [one] Kopia zapisana z { $count } konfliktem
        *[many] Kopia zapisana z konfliktami: { $count }
     }
+saved-selection = Zapisano
+copy-saved-selection = Zapisano kopię
 saved =
     { $count ->
         [0] Zapisano, rozwiązano
@@ -498,6 +544,13 @@ err-resolved-in-tree = { $path } nie ma już znaczników konfliktu w drzewie rob
 err-tree-not-text = { $path }: plik w drzewie roboczym nie jest tekstem ({ $detail }), więc może zawierać zmiany, które zapis by nadpisał; przywróć tekst ze znacznikami konfliktu albo rozwiąż go ręcznie
 err-not-a-directory = { $path } nie jest katalogiem
 err-mixed = diff przyjmuje dwa pliki albo dwa katalogi: { $dir } jest katalogiem, { $other } nie
+err-overlap = nie można zachować jednocześnie { $file } i { $below }: { $file } byłby plikiem i katalogiem
+err-index-changed = { $path } zmienił się w indeksie gita od odczytu przez triad; niczego nie zapisano
+err-head-changed = { $path } zmienił się w HEAD gita od odczytu przez triad; niczego nie zapisano
+err-file-changed = { $path } zmienił się na dysku od odczytu przez triad; niczego nie zapisano
+err-changed-in-save = { $path } zmienił się na dysku podczas zapisu i nie został zapisany; pliki przed nim zostały
+err-behind-link = { $path } leży za dowiązaniem symbolicznym { $link }
+err-needs-git = { $command } wymaga repozytorium git; w repozytorium jj użyj { $instead }
 err-git-in-jj = { $path } to repozytorium jj, w którym triad scala wyłącznie według semantyki jj; rozwiąż przez `jj resolve`
 err-git-in-jj-resolve = { $path } to katalog rozwiązywania jj, w którym triad scala wyłącznie według semantyki jj; rozwiąż przez `jj resolve`
 err-no-markers = brak znaczników konfliktu

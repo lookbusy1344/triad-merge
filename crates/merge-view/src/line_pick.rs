@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use merge_core::document::MergeDocument;
+use merge_core::document::{Command, MergeDocument, Purpose};
 use merge_core::index::RegionIx;
 use merge_core::line_pick::PickedLines;
 use merge_core::merge3::{Kind, Region, Source};
@@ -64,6 +64,27 @@ pub fn extend(anchor: &LineTarget, to: LineTarget) -> LineTarget {
     let start = anchor.lines.start.min(to.lines.start);
     let end = anchor.lines.end.max(to.lines.end);
     LineTarget { lines: start..end, ..to }
+}
+
+/// The command of a press on `to`, which extends the pick from `anchor` when there is one. A
+/// merge toggles the lines. In a [`Purpose::Selection`] every line starts kept, so a run takes
+/// the state `anchor`'s press left it in, on or off.
+#[must_use]
+pub fn press(doc: &MergeDocument, anchor: Option<&LineTarget>, to: LineTarget) -> Command {
+    let target = match anchor {
+        Some(anchor) => extend(anchor, to),
+        None => to,
+    };
+    let LineTarget { region, source, lines } = target;
+    match anchor {
+        Some(anchor)
+            if lines.len() > 1 && matches!(doc.options().purpose, Purpose::Selection { .. }) =>
+        {
+            let picked = is_picked(&doc.line_selection(region), source, anchor.lines.start);
+            Command::SetLines { region, source, lines, picked }
+        }
+        _ => Command::ToggleLines { region, source, lines },
+    }
 }
 
 /// Whether line `line` of `source`, counted from the region's first line of it, is in
@@ -167,5 +188,13 @@ mod tests {
         let selection = d.line_selection(RegionIx::new(1));
         assert_eq!([0, 1, 2].map(|n| is_picked(&selection, R, n)), [false, true, false]);
         assert!(!is_picked(&selection, L, 1));
+    }
+
+    #[test]
+    fn a_press_in_a_merge_toggles_its_line_or_the_run_from_the_anchor() {
+        let d = conflict();
+        let toggle = |lines| Command::ToggleLines { region: RegionIx::new(1), source: R, lines };
+        assert_eq!(press(&d, None, target(1, R, 2..3)), toggle(2..3));
+        assert_eq!(press(&d, Some(&target(1, R, 0..1)), target(1, R, 2..3)), toggle(0..3));
     }
 }

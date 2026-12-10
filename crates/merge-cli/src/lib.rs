@@ -18,14 +18,19 @@ use merge_config::settings::{self, Settings};
 use merge_content::ByteLimit;
 use merge_core::document::{MergeDocument, OutputEnding};
 use merge_session::dir_diff::{self, Pair};
+use merge_session::edit::Chosen;
+use merge_session::edit_tree::{self, Tree, TreeError};
 use merge_session::env::Env;
-use merge_session::invocation::{Absorb, Diff, Merge, Resolve, SemanticsFlags, Window};
+use merge_session::git_select::{self, Selection};
+use merge_session::invocation::{
+    Absorb, Diff, DiffSince, Edit, Merge, Resolve, Select, SemanticsFlags, Window,
+};
 use merge_session::jj_native::{Absorbed, Listing, file_history, stacked};
 use merge_session::repository::{Discovery, RunRepository};
 use merge_session::resolve::Destination;
 use merge_session::{
-    EncodedOutput, Recorded, SaveError, SessionError, apply_semantics, choose_semantics, load,
-    replay, resolve,
+    EncodedOutput, Recorded, SaveError, SessionError, apply_semantics, choose_semantics, edit,
+    load, replay, resolve,
 };
 
 pub use merge_session::{ExitCode, WindowForm};
@@ -58,6 +63,8 @@ pub enum CliError {
     Session(#[from] SessionError),
     #[error("cannot write the report as JSON: {0}")]
     Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    EditTree(#[from] TreeError),
     #[error(transparent)]
     DirDiff(#[from] dir_diff::DirDiffError),
     #[error(transparent)]
@@ -244,6 +251,48 @@ fn merge_form(
     Ok(Prepared::new(Window::Merge(merge), repo))
 }
 
+/// The window of `stage`, `unstage` or `discard`; none when there is nothing to choose.
+///
+/// # Errors
+///
+/// As [`git_selection`].
+fn select_form(
+    select: Select,
+    cwd: &Path,
+    discovery: &Discovery,
+    stdout: &mut impl Write,
+) -> Result<Option<Prepared>, CliError> {
+    let (selection, repo) = git_selection(&select, cwd, discovery, stdout)?;
+    Ok((!selection.tree.entries().is_empty()).then(|| Prepared {
+        window: Window::Select(select),
+        repo,
+        listing: Some(Listing::Selection(selection)),
+    }))
+}
+
+/// The window of `diff --since`, its comparison read.
+///
+/// # Errors
+///
+/// [`CliError::Native`] when the revisions or the path cannot be read.
+fn diff_since_form(
+    since: DiffSince,
+    cwd: &Path,
+    discovery: &Discovery,
+) -> Result<Prepared, CliError> {
+    use merge_session::native::{interdiff, interdiff_path};
+    let (old, rev) = (since.since.as_str(), since.rev.as_deref());
+    let listing = match &since.path {
+        Some(path) => Listing::InterdiffFile(interdiff_path(cwd, path, old, rev, discovery)?),
+        None => Listing::Interdiff(interdiff(cwd, old, rev, discovery)?),
+    };
+    Ok(Prepared {
+        window: Window::DiffSince(since),
+        repo: discovery.of_resolve(cwd, None),
+        listing: Some(listing),
+    })
+}
+
 /// The window `window` opens, settled; none when there is nothing to open.
 ///
 /// # Errors
@@ -280,31 +329,13 @@ fn prepare_window(
             let repo = run.discovery.of_file(&path);
             Prepared::new(Window::DiffNative { path, rev, op, diff, title }, repo)
         }
-        Window::OpenDialog => Prepared::new(Window::OpenDialog, run.discovery.find([])),
-        Window::DiffSince(since) => {
-            let cwd = need_cwd()?;
-            let (old, rev) = (since.since.as_str(), since.rev.as_deref());
-            let listing = match &since.path {
-                Some(path) => Listing::InterdiffFile(merge_session::native::interdiff_path(
-                    cwd,
-                    path,
-                    old,
-                    rev,
-                    run.discovery,
-                )?),
-                None => Listing::Interdiff(merge_session::native::interdiff(
-                    cwd,
-                    old,
-                    rev,
-                    run.discovery,
-                )?),
-            };
-            Prepared {
-                window: Window::DiffSince(since),
-                repo: run.discovery.of_resolve(cwd, None),
-                listing: Some(listing),
-            }
+        Window::Edit(edit) => {
+            let repo = run.discovery.of_merge(cwd, None);
+            Prepared::new(Window::Edit(edit), repo)
         }
+        Window::Select(select) => return select_form(select, need_cwd()?, run.discovery, stdout),
+        Window::OpenDialog => Prepared::new(Window::OpenDialog, run.discovery.find([])),
+        Window::DiffSince(since) => diff_since_form(since, need_cwd()?, run.discovery)?,
         Window::Evolog(evolog) => {
             let cwd = need_cwd()?;
             let listed = merge_session::jj_native::evolog(
@@ -408,6 +439,12 @@ fn batch_form(
             choose_for(&mut merge, settings, cwd, &mut repo, run)?;
             headless(&merge, commands.as_deref(), settings.line_ending, limit)
         }
+        Batch::Edit { edit, commands } => edit_headless(&edit, commands.as_deref(), cwd, limit),
+        Batch::Select { select, commands } => {
+            let cwd = cwd.ok_or(CliError::NoWorkingDirectory)?;
+            let (selection, _) = git_selection(&select, cwd, run.discovery, stdout)?;
+            write_tree(&selection.tree, commands.as_deref(), limit)
+        }
         Batch::Resolve(mut resolve) => {
             let cwd = cwd.ok_or(CliError::NoWorkingDirectory)?;
             let (targets, mut repo) = resolve_prepare(&mut resolve, settings, cwd, run, stdout)?;
@@ -472,8 +509,8 @@ fn batch_form(
             let (text, code) = inspect::files_report("diff-changes", &listing.files, json)?;
             show(stdout, &text, code)
         }
-        Batch::Install { vcs, config } => {
-            let message = install::run(vcs, config.as_deref())?;
+        Batch::Install { vcs, diff_editor, config } => {
+            let message = install::run(vcs, diff_editor, config.as_deref())?;
             show(stdout, &message, ExitCode::Resolved)
         }
         Batch::Jj(jj) => {
@@ -607,7 +644,9 @@ fn resolve_in_commit(
     let output = encoded(&opened.doc, ending, opened.path.as_std_path())?;
     let commit = match &opened.destination {
         Destination::Commit(commit) => commit,
-        file @ Destination::File { .. } => return Ok(output.save(file, None)?.code),
+        file @ (Destination::File { .. } | Destination::Selection(_)) => {
+            return Ok(output.save(file, None)?.code);
+        }
     };
     let rewrite = commit
         .write(output.bytes(), resolve.dry_run)
@@ -805,6 +844,97 @@ pub fn headless(
     }
     let output = encoded(&document, ending, &merge.output)?;
     Ok(output.write(&merge.output).map_err(SessionError::from)?)
+}
+
+/// Write `edit`'s OUTPUT: RIGHT with the commands in the file at `commands` applied, each
+/// line with its own ending.
+///
+/// # Errors
+///
+/// As [`headless`].
+fn edit_headless(
+    edit: &Edit,
+    commands: Option<&Path>,
+    cwd: Option<&Path>,
+    limit: ByteLimit,
+) -> Result<ExitCode, CliError> {
+    // Without a working directory, a relative path stays relative.
+    let cwd = cwd.unwrap_or(Path::new(""));
+    if edit_tree::is_tree(edit, cwd) {
+        return edit_tree_headless(edit, commands, limit);
+    }
+    let Some((mut document, target)) = edit::load(edit, cwd, limit)? else {
+        return Ok(ExitCode::Resolved);
+    };
+    if let Some(path) = commands {
+        replay::apply_file(&mut document, path, limit.for_own_files())?;
+    }
+    let output = encoded(&document, OutputEnding::Keep, &edit.output)?;
+    Ok(output.save(&Destination::Selection(target), None)?.code)
+}
+
+/// [`edit_headless`] for two trees: each line of the command file names its path.
+///
+/// # Errors
+///
+/// [`CliError`] as [`edit_headless`], and when the selection keeps a file where another path
+/// needs a directory.
+fn edit_tree_headless(
+    edit: &Edit,
+    commands: Option<&Path>,
+    limit: ByteLimit,
+) -> Result<ExitCode, CliError> {
+    write_tree(&Tree::read(edit.clone(), limit)?, commands, limit)
+}
+
+/// The changes `select` chooses among in the repository of `cwd` or of the first path given.
+/// The paths left out, and that nothing is left to choose, go to `stdout`.
+///
+/// # Errors
+///
+/// [`CliError::EditTree`] as [`git_select::open`], and [`CliError::Output`] when `stdout`
+/// takes no text.
+fn git_selection(
+    select: &Select,
+    cwd: &Path,
+    discovery: &Discovery,
+    stdout: &mut impl Write,
+) -> Result<(Selection, RunRepository), CliError> {
+    let mut repo = discovery.of_resolve(cwd, select.paths.first().map(PathBuf::as_path));
+    let selection = git_select::open(cwd, select, &mut repo)?;
+    for left in &selection.left {
+        show(stdout, &format!("{left}\n"), ExitCode::Resolved)?;
+    }
+    if selection.tree.entries().is_empty() {
+        let command = git_select::command(select.action);
+        show(stdout, &format!("no changes to {command}\n"), ExitCode::Resolved)?;
+    }
+    Ok((selection, repo))
+}
+
+/// Write the selection `commands` makes in `tree`, every change kept but those they drop.
+///
+/// # Errors
+///
+/// As [`edit_tree_headless`].
+fn write_tree(
+    tree: &Tree,
+    commands: Option<&Path>,
+    limit: ByteLimit,
+) -> Result<ExitCode, CliError> {
+    let documents = commands
+        .map(|path| replay::apply_tree_file(tree, path, limit.for_own_files(), limit))
+        .transpose()?
+        .unwrap_or_default();
+    let chosen = documents
+        .iter()
+        .map(|(&ix, document)| {
+            let path = tree.entries()[ix].path();
+            Ok((ix, Chosen::Edited(encoded(document, OutputEnding::Keep, path)?)))
+        })
+        .collect::<Result<_, SessionError>>()?;
+    tree.write(&chosen)?;
+    Ok(ExitCode::Resolved)
 }
 
 /// `document`'s output as a save to `path` writes it.

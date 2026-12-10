@@ -40,6 +40,7 @@ prompt-start-over = Opnieuw beginnen
 prompt-cannot-restore = Kan de sessie niet herstellen
 prompt-save-changes = Wijzigingen opslaan?
 prompt-cannot-save = Kan het bestand niet opslaan
+prompt-cannot-open = Kan het bestand niet openen
 prompt-ok = OK
 prompt-changed-detail = Laad het opnieuw en verlies je bewerkingen, of houd je eigen versie en sla die later eroverheen op.
 prompt-reload = Opnieuw laden
@@ -90,6 +91,11 @@ count-hunks =
     { $count ->
         [one] { $count } hunk
        *[other] { $count } hunks
+    }
+changes-kept =
+    { $count ->
+        [one] { $kept } van { $count } wijziging behouden
+       *[other] { $kept } van { $count } wijzigingen behouden
     }
 count-differences =
     { $count ->
@@ -238,6 +244,7 @@ menu-take-left-all-unresolved = Links nemen voor alle onopgeloste
 menu-take-right-all-unresolved = Rechts nemen voor alle onopgeloste
 menu-take-whole-left = Het hele linkerbestand nemen
 menu-take-whole-right = Het hele rechterbestand nemen
+menu-executable = Wijziging van uitvoerbaar-bit behouden
 menu-carry-moved-edit = Bewerking naar verplaatst blok meenemen
 menu-drop-duplicate = Dubbel verwijderen
 menu-next-difference = Volgend verschil
@@ -245,6 +252,7 @@ menu-previous-difference = Vorig verschil
 menu-next-conflict = Volgend conflict
 menu-previous-conflict = Vorig conflict
 menu-go-to-move-end = Naar het andere eind van de verplaatsing
+menu-go-to-file-list = Naar de bestandenlijst
 menu-base-pane = Basispaneel
 menu-blame = Herkomst
 menu-syntax = Syntaxiskleuring
@@ -284,10 +292,12 @@ tool-go-to-line = Naar een regel in het resultaat
 tool-syntax = Syntaxiskleuren aan- of uitzetten
 tool-soft-wrap = Regelomloop aan- of uitzetten
 tool-whitespace = Witruimte tonen of verbergen
+tool-executable = De wijziging van het uitvoerbaar-bit behouden of laten vallen
 
 ## Conflict badge and pick targets
 
 pick-label = { $title } in gebied { $region } van { $regions }
+pick-label-part = { $title } in gebied { $region } van { $regions }, gedeeltelijk
 pick-label-unresolved = { $title } in gebied { $region } van { $regions }, onopgelost
 pick-label-inherited = { $title } in gebied { $region } van { $regions }, onopgelost, geërfd
 inherited-pill = geërfd
@@ -307,6 +317,42 @@ role-base = Basis
 role-side = Kant { $number }
 role-base-of = Basis { $number }
 role-result = Resultaat
+role-parent = Ouder
+role-change = Wijziging
+role-selected = Selectie
+selection-markers = Dit bestand bevat conflictmarkeringen. jj leest ze terug: behoud elk conflict in zijn geheel of laat het vallen.
+select-title-stage = Wijzigingen stagen
+select-title-unstage = Wijzigingen unstagen
+select-title-discard = Wijzigingen weggooien
+select-note-stage = De wijzigingen die je behoudt gaan naar de index. Je bestanden blijven zoals ze zijn.
+select-note-unstage = De wijzigingen die je behoudt blijven in de index. Wat je laat vallen gaat eruit; je bestanden blijven zoals ze zijn.
+select-note-discard = De wijzigingen die je laat vallen verdwijnen uit je bestanden, en git bewaart er geen kopie van.
+side-index = Index
+side-working-tree = Werkmap
+left-out-conflict = { $path } is weggelaten: het heeft een conflict. Gebruik triad-merge resolve.
+left-out-submodule = { $path } is weggelaten: het is een submodule of een andere repository.
+left-out-large = { $path } is weggelaten: het is groter dan max-file-size-mib.
+left-out-link = { $path } is weggelaten: het is een symbolische link en core.symlinks staat uit.
+left-out-special = { $path } is weggelaten: het is geen gewoon bestand.
+files-list = Gewijzigde bestanden
+keep-all-files = Alle bestanden behouden
+keep-file = { $path } behouden
+file-kept = behouden
+file-kept-part = deels behouden
+file-dropped = vervallen
+executable = uitvoerbaar
+not-executable = niet uitvoerbaar
+whole-absent = Geen bestand
+whole-text = Tekst, { $encoding }
+whole-empty = Leeg bestand
+whole-binary = Binair bestand
+whole-large = Bestand boven de groottelimiet
+whole-link = Koppeling naar { $target }
+whole-bytes =
+    { $count ->
+        [one] { $count } byte
+       *[other] { $count } bytes
+    }
 cell-line = { $title }, regel { $line }: { $text }
 cell-no-line = { $title }, geen regel
 cell-no-line-deleted = { $title }, geen regel: { $deleted }
@@ -392,6 +438,8 @@ copy-saved =
         [one] Kopie opgeslagen met { $count } conflict
        *[other] Kopie opgeslagen met { $count } conflicten
     }
+saved-selection = Opgeslagen
+copy-saved-selection = Kopie opgeslagen
 saved =
     { $count ->
         [0] Opgeslagen, opgelost
@@ -483,6 +531,13 @@ err-resolved-in-tree = { $path } heeft geen conflictmarkeringen meer in de werkb
 err-tree-not-text = { $path }: het bestand in de werkboom is geen tekst ({ $detail }) en kan dus bewerkingen bevatten die een opslag zou overschrijven; zet tekst met de conflictmarkeringen terug, of los het met de hand op
 err-not-a-directory = { $path } is geen map
 err-mixed = diff neemt twee bestanden of twee mappen: { $dir } is een map, { $other } niet
+err-overlap = kan { $file } en { $below } niet allebei behouden: { $file } zou een bestand en een map zijn
+err-index-changed = { $path } is in de index van git gewijzigd sinds triad het las; er is niets geschreven
+err-head-changed = { $path } is in de HEAD van git gewijzigd sinds triad het las; er is niets geschreven
+err-file-changed = { $path } is op schijf gewijzigd sinds triad het las; er is niets geschreven
+err-changed-in-save = { $path } is tijdens het opslaan op schijf gewijzigd en niet geschreven; bestanden ervoor wel
+err-behind-link = { $path } ligt achter de symbolische koppeling { $link }
+err-needs-git = { $command } heeft een git-repository nodig; gebruik in een jj-repository { $instead }
 err-git-in-jj = { $path } is een jj-repository, waar triad alleen met de semantiek van jj samenvoegt; los op met `jj resolve`
 err-git-in-jj-resolve = { $path } is de oplosmap van jj, waar triad alleen met de semantiek van jj samenvoegt; los op met `jj resolve`
 err-no-markers = geen conflictmarkeringen

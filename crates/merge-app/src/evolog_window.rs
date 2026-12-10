@@ -82,8 +82,8 @@ pub fn start(
     exit: impl Fn(ExitCode, &mut App) + 'static,
     cx: &mut App,
 ) -> Opening<EvologWindow> {
-    crate::apply_theme(start.settings.theme, cx);
     let opening = tool_window::open(
+        start.settings.theme,
         gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
         None,
         EvologWindow::close_requested,

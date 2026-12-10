@@ -40,6 +40,7 @@ prompt-start-over = Neu beginnen
 prompt-cannot-restore = Die Sitzung kann nicht wiederhergestellt werden
 prompt-save-changes = Änderungen speichern?
 prompt-cannot-save = Die Datei kann nicht gespeichert werden
+prompt-cannot-open = Die Datei lässt sich nicht öffnen
 prompt-ok = OK
 prompt-changed-detail = Neu laden und die Bearbeitungen verlieren, oder die eigene Fassung behalten und sie später darüber speichern.
 prompt-reload = Neu laden
@@ -90,6 +91,11 @@ count-hunks =
     { $count ->
         [one] { $count } Hunk
        *[other] { $count } Hunks
+    }
+changes-kept =
+    { $count ->
+        [one] { $kept } von { $count } Änderung behalten
+       *[other] { $kept } von { $count } Änderungen behalten
     }
 count-differences =
     { $count ->
@@ -238,6 +244,7 @@ menu-take-left-all-unresolved = Links für alle ungelösten übernehmen
 menu-take-right-all-unresolved = Rechts für alle ungelösten übernehmen
 menu-take-whole-left = Ganze linke Datei übernehmen
 menu-take-whole-right = Ganze rechte Datei übernehmen
+menu-executable = Änderung des Ausführungsbits behalten
 menu-carry-moved-edit = Änderung in verschobenen Block übertragen
 menu-drop-duplicate = Duplikat entfernen
 menu-next-difference = Nächster Unterschied
@@ -245,6 +252,7 @@ menu-previous-difference = Vorheriger Unterschied
 menu-next-conflict = Nächster Konflikt
 menu-previous-conflict = Vorheriger Konflikt
 menu-go-to-move-end = Zum anderen Ende der Verschiebung
+menu-go-to-file-list = Zur Dateiliste
 menu-base-pane = Basisbereich
 menu-blame = Herkunft
 menu-syntax = Syntaxhervorhebung
@@ -284,10 +292,12 @@ tool-go-to-line = Zu einer Zeile im Ergebnis gehen
 tool-syntax = Syntaxfarben ein- oder ausschalten
 tool-soft-wrap = Zeilenumbruch ein- oder ausschalten
 tool-whitespace = Leerraum zeigen oder ausblenden
+tool-executable = Änderung des Ausführungsbits behalten oder verwerfen
 
 ## Conflict badge and pick targets
 
 pick-label = { $title } in Bereich { $region } von { $regions }
+pick-label-part = { $title } in Bereich { $region } von { $regions }, teilweise
 pick-label-unresolved = { $title } in Bereich { $region } von { $regions }, ungelöst
 pick-label-inherited = { $title } in Bereich { $region } von { $regions }, ungelöst, geerbt
 inherited-pill = geerbt
@@ -307,6 +317,42 @@ role-base = Basis
 role-side = Seite { $number }
 role-base-of = Basis { $number }
 role-result = Ergebnis
+role-parent = Vorher
+role-change = Änderung
+role-selected = Auswahl
+selection-markers = Diese Datei enthält Konfliktmarkierungen. jj liest sie wieder ein; jeden Konflikt deshalb ganz behalten oder verwerfen.
+select-title-stage = Änderungen vormerken
+select-title-unstage = Vormerkung aufheben
+select-title-discard = Änderungen verwerfen
+select-note-stage = Behaltene Änderungen kommen in den Index. Die Dateien bleiben, wie sie sind.
+select-note-unstage = Behaltene Änderungen bleiben im Index. Verworfene verlassen ihn; die Dateien bleiben, wie sie sind.
+select-note-discard = Verworfene Änderungen werden aus den Dateien entfernt, und git behält keine Kopie davon.
+side-index = Index
+side-working-tree = Arbeitsverzeichnis
+left-out-conflict = { $path } wird ausgelassen: Die Datei hat einen Konflikt. triad-merge resolve löst ihn.
+left-out-submodule = { $path } wird ausgelassen: Es ist ein Submodul oder ein anderes Repository.
+left-out-large = { $path } wird ausgelassen: Die Datei überschreitet max-file-size-mib.
+left-out-link = { $path } wird ausgelassen: Es ist ein symbolischer Link, und core.symlinks ist aus.
+left-out-special = { $path } wird ausgelassen: Es ist keine reguläre Datei.
+files-list = Geänderte Dateien
+keep-all-files = Alle Dateien behalten
+keep-file = { $path } behalten
+file-kept = behalten
+file-kept-part = teilweise behalten
+file-dropped = verworfen
+executable = ausführbar
+not-executable = nicht ausführbar
+whole-absent = Keine Datei
+whole-text = Text, { $encoding }
+whole-empty = Leere Datei
+whole-binary = Binärdatei
+whole-large = Datei über der Größengrenze
+whole-link = Verknüpfung zu { $target }
+whole-bytes =
+    { $count ->
+        [one] { $count } Byte
+       *[other] { $count } Bytes
+    }
 cell-line = { $title }, Zeile { $line }: { $text }
 cell-no-line = { $title }, keine Zeile
 cell-no-line-deleted = { $title }, keine Zeile: { $deleted }
@@ -392,6 +438,8 @@ copy-saved =
         [one] Kopie mit { $count } Konflikt gespeichert
        *[other] Kopie mit { $count } Konflikten gespeichert
     }
+saved-selection = Gespeichert
+copy-saved-selection = Kopie gespeichert
 saved =
     { $count ->
         [0] Gespeichert, gelöst
@@ -483,6 +531,13 @@ err-resolved-in-tree = { $path } hat im Arbeitsbaum keine Konfliktmarker mehr un
 err-tree-not-text = { $path }: die Datei im Arbeitsbaum ist kein Text ({ $detail }) und kann daher Änderungen enthalten, die ein Speichern überschreiben würde; stellen Sie Text mit den Konfliktmarkern wieder her oder lösen Sie es von Hand
 err-not-a-directory = { $path } ist kein Verzeichnis
 err-mixed = diff nimmt zwei Dateien oder zwei Verzeichnisse: { $dir } ist ein Verzeichnis, { $other } nicht
+err-overlap = { $file } und { $below } lassen sich nicht beide behalten: { $file } wäre Datei und Verzeichnis zugleich
+err-index-changed = { $path } hat sich im git-Index geändert, seit triad es gelesen hat; nichts wurde geschrieben
+err-head-changed = { $path } hat sich in gits HEAD geändert, seit triad es gelesen hat; nichts wurde geschrieben
+err-file-changed = { $path } hat sich auf der Festplatte geändert, seit triad es gelesen hat; nichts wurde geschrieben
+err-changed-in-save = { $path } hat sich während des Speicherns auf der Festplatte geändert und wurde nicht geschrieben; Dateien davor schon
+err-behind-link = { $path } liegt hinter dem symbolischen Link { $link }
+err-needs-git = { $command } benötigt ein git-Repository; in einem jj-Repository { $instead } verwenden
 err-git-in-jj = { $path } ist ein jj-Repository, in dem triad nur mit der Semantik von jj zusammenführt; lösen Sie mit `jj resolve`
 err-git-in-jj-resolve = { $path } ist das Auflösungsverzeichnis von jj, in dem triad nur mit der Semantik von jj zusammenführt; lösen Sie mit `jj resolve`
 err-no-markers = keine Konfliktmarker

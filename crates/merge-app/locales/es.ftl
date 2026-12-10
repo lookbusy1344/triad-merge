@@ -40,6 +40,7 @@ prompt-start-over = Empezar de nuevo
 prompt-cannot-restore = No se puede restaurar la sesión
 prompt-save-changes = ¿Guardar los cambios?
 prompt-cannot-save = No se puede guardar el archivo
+prompt-cannot-open = No se puede abrir el archivo
 prompt-ok = Aceptar
 prompt-changed-detail = Recárgalo y pierde tus ediciones, o conserva tu versión y sobrescríbelo más tarde.
 prompt-reload = Recargar
@@ -90,6 +91,11 @@ count-hunks =
     { $count ->
         [one] { $count } fragmento
        *[other] { $count } fragmentos
+    }
+changes-kept =
+    { $count ->
+        [one] { $kept } de { $count } cambio conservado
+       *[other] { $kept } de { $count } cambios conservados
     }
 count-differences =
     { $count ->
@@ -238,6 +244,7 @@ menu-take-left-all-unresolved = Tomar izquierda en los no resueltos
 menu-take-right-all-unresolved = Tomar derecha en los no resueltos
 menu-take-whole-left = Tomar todo el archivo izquierdo
 menu-take-whole-right = Tomar todo el archivo derecho
+menu-executable = Conservar cambio del bit de ejecución
 menu-carry-moved-edit = Llevar la edición al bloque movido
 menu-drop-duplicate = Quitar duplicado
 menu-next-difference = Diferencia siguiente
@@ -245,6 +252,7 @@ menu-previous-difference = Diferencia anterior
 menu-next-conflict = Conflicto siguiente
 menu-previous-conflict = Conflicto anterior
 menu-go-to-move-end = Ir al otro extremo del movimiento
+menu-go-to-file-list = Ir a la lista de archivos
 menu-base-pane = Panel base
 menu-blame = Autoría
 menu-syntax = Resaltado de sintaxis
@@ -284,10 +292,12 @@ tool-go-to-line = Ir a una línea del resultado
 tool-syntax = Activar o desactivar los colores de sintaxis
 tool-soft-wrap = Activar o desactivar el ajuste de línea
 tool-whitespace = Mostrar u ocultar espacios en blanco
+tool-executable = Conservar o descartar el cambio del bit de ejecución
 
 ## Conflict badge and pick targets
 
 pick-label = { $title } en la región { $region } de { $regions }
+pick-label-part = { $title } en la región { $region } de { $regions }, en parte
 pick-label-unresolved = { $title } en la región { $region } de { $regions }, sin resolver
 pick-label-inherited = { $title } en la región { $region } de { $regions }, sin resolver, heredado
 inherited-pill = heredado
@@ -307,6 +317,42 @@ role-base = Base
 role-side = Lado { $number }
 role-base-of = Base { $number }
 role-result = Resultado
+role-parent = Anterior
+role-change = Cambio
+role-selected = Selección
+selection-markers = Este archivo contiene marcas de conflicto. jj las vuelve a leer: conserva o descarta cada conflicto entero.
+select-title-stage = Preparar cambios
+select-title-unstage = Quitar cambios del índice
+select-title-discard = Descartar cambios
+select-note-stage = Los cambios que conservas van al índice. Tus archivos quedan como están.
+select-note-unstage = Los cambios que conservas siguen en el índice. Los que descartas salen de él; tus archivos quedan como están.
+select-note-discard = Los cambios que descartas se eliminan de tus archivos, y git no guarda copia de ellos.
+side-index = Índice
+side-working-tree = Árbol de trabajo
+left-out-conflict = { $path } queda fuera: tiene un conflicto. Resuélvelo con triad-merge resolve.
+left-out-submodule = { $path } queda fuera: es un submódulo u otro repositorio.
+left-out-large = { $path } queda fuera: supera max-file-size-mib.
+left-out-link = { $path } queda fuera: es un enlace simbólico y core.symlinks está desactivado.
+left-out-special = { $path } queda fuera: no es un archivo normal.
+files-list = Archivos modificados
+keep-all-files = Conservar todos los archivos
+keep-file = Conservar { $path }
+file-kept = conservado
+file-kept-part = conservado en parte
+file-dropped = descartado
+executable = ejecutable
+not-executable = no ejecutable
+whole-absent = Sin archivo
+whole-text = Texto, { $encoding }
+whole-empty = Archivo vacío
+whole-binary = Archivo binario
+whole-large = Archivo por encima del límite de tamaño
+whole-link = Enlace a { $target }
+whole-bytes =
+    { $count ->
+        [one] { $count } byte
+       *[other] { $count } bytes
+    }
 cell-line = { $title }, línea { $line }: { $text }
 cell-no-line = { $title }, sin línea
 cell-no-line-deleted = { $title }, sin línea: { $deleted }
@@ -392,6 +438,8 @@ copy-saved =
         [one] Copia guardada con { $count } conflicto
        *[other] Copia guardada con { $count } conflictos
     }
+saved-selection = Guardado
+copy-saved-selection = Copia guardada
 saved =
     { $count ->
         [0] Guardado, resuelto
@@ -483,6 +531,13 @@ err-resolved-in-tree = { $path } ya no tiene marcadores de conflicto en el árbo
 err-tree-not-text = { $path }: el archivo del árbol de trabajo no es texto ({ $detail }), así que puede contener ediciones que un guardado sobrescribiría; restaure el texto con sus marcadores de conflicto o resuélvalo a mano
 err-not-a-directory = { $path } no es un directorio
 err-mixed = diff toma dos archivos o dos directorios: { $dir } es un directorio, { $other } no
+err-overlap = no se pueden conservar a la vez { $file } y { $below }: { $file } sería un archivo y un directorio
+err-index-changed = { $path } cambió en el índice de git desde que triad lo leyó; no se ha escrito nada
+err-head-changed = { $path } cambió en el HEAD de git desde que triad lo leyó; no se ha escrito nada
+err-file-changed = { $path } cambió en el disco desde que triad lo leyó; no se ha escrito nada
+err-changed-in-save = { $path } cambió en el disco mientras se guardaba y no se ha escrito; los archivos anteriores sí
+err-behind-link = { $path } está detrás del enlace simbólico { $link }
+err-needs-git = { $command } necesita un repositorio git; en un repositorio jj, usa { $instead }
 err-git-in-jj = { $path } es un repositorio jj, donde triad fusiona solo con la semántica de jj; resuelva con `jj resolve`
 err-git-in-jj-resolve = { $path } es el directorio de resolución de jj, donde triad fusiona solo con la semántica de jj; resuelva con `jj resolve`
 err-no-markers = no hay marcadores de conflicto

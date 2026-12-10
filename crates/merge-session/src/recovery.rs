@@ -16,6 +16,8 @@ use merge_core::document::{Command, Start};
 use merge_core::journal::{InputHashes, JOURNAL_EXTENSION, Journal, input_hashes, write_command};
 use merge_core::merge3::Inputs;
 use same_file::Handle;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 const JOURNAL_MAX_AGE_DAYS: u64 = 30;
@@ -219,9 +221,9 @@ fn claim_in(slot: &ClaimSlot, path: &Path) -> Option<Off> {
 }
 
 /// The journal at `path`, read under `limit`, if it has this format and holds commands.
-fn read_saved(path: &Path, limit: ByteLimit) -> Option<Journal> {
+fn read_saved<C: DeserializeOwned>(path: &Path, limit: ByteLimit) -> Option<Journal<C>> {
     let journal = match limit.read_file(path) {
-        Ok(bytes) => Journal::parse(&bytes),
+        Ok(bytes) => Journal::read(&bytes),
         Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
         Err(error) => {
             tracing::warn!(%error, "cannot read the journal");
@@ -252,9 +254,9 @@ pub struct Locator {
 
 /// The inputs' hashes, and the journal a crashed session left for them.
 #[derive(Debug)]
-pub struct FoundJournal {
+pub struct FoundJournal<C = Command> {
     pub hashes: InputHashes,
-    pub saved: Option<Journal>,
+    pub saved: Option<Journal<C>>,
 }
 
 impl Locator {
@@ -263,7 +265,17 @@ impl Locator {
     /// at 1M lines.
     #[must_use]
     pub fn find(&self, inputs: &Inputs, start: &Start) -> FoundJournal {
-        let hashes = input_hashes(inputs);
+        self.find_hashed(input_hashes(inputs), start)
+    }
+
+    /// Claim the journal that inputs with `hashes`, which start from `start`, name, and read
+    /// it. A journal this session cannot claim is not read.
+    #[must_use]
+    pub fn find_hashed<C: DeserializeOwned>(
+        &self,
+        hashes: InputHashes,
+        start: &Start,
+    ) -> FoundJournal<C> {
         let path = self.path(&hashes, start);
         let owned = claim_in(&self.claim, &path).is_none();
         let saved = owned.then(|| read_saved(&path, self.limit)).flatten();
@@ -336,19 +348,19 @@ pub enum Written {
 /// One write of the journal file. It shares the journal's commands and encodes them as it
 /// runs, off the UI thread.
 #[derive(Debug)]
-pub struct Write {
+pub struct Write<C = Command> {
     pub path: PathBuf,
     pub mode: WriteMode,
     /// The journal's header, which a whole write puts first.
-    header: Arc<Journal>,
+    header: Arc<Journal<C>>,
     /// The commands the write adds: all of them for a whole write.
-    commands: Vec<Arc<Command>>,
+    commands: Vec<Arc<C>>,
     /// The most bytes the file may hold: what a restore reads.
     limit: ByteLimit,
     gate: Gate,
 }
 
-impl Write {
+impl<C: Serialize> Write<C> {
     /// Encode, write and sync the lines, unless the gate has closed. A file that would pass
     /// the limit is deleted instead.
     ///
@@ -392,7 +404,7 @@ impl Write {
             WriteMode::Whole => self.header.write_header(&mut out),
             WriteMode::Append => Ok(()),
         }
-        .and_then(|()| self.commands.iter().try_for_each(|c| write_command(&mut out, c)));
+        .and_then(|()| self.commands.iter().try_for_each(|c| write_command(&mut out, &**c)));
         match encoded {
             Ok(()) => Ok(Some(out.bytes)),
             Err(_) if out.passed => Ok(None),
@@ -470,14 +482,20 @@ enum OnDisk {
     Offered,
 }
 
-/// This session's journal and its writes.
-pub struct Recovery {
+/// What a journal holds a line of.
+pub trait Line: Serialize + DeserializeOwned {}
+
+impl<T: Serialize + DeserializeOwned> Line for T {}
+
+/// This session's journal and its writes. `C` is what the journal holds a line of: a merge's
+/// [`Command`], or a step of a session on several files.
+pub struct Recovery<C = Command> {
     dir: PathBuf,
     /// The path that names the journal: the output, or what stands in for it (spec §6.2).
     name: Option<PathBuf>,
     /// The most bytes a read of a saved journal takes.
     limit: ByteLimit,
-    log: Log,
+    log: Log<C>,
     on_disk: OnDisk,
     gate: Gate,
     claim: ClaimSlot,
@@ -486,23 +504,31 @@ pub struct Recovery {
 }
 
 /// The journal, once the inputs' hashes have named its file.
-enum Log {
+enum Log<C> {
     /// The inputs hash off the UI thread. Commands wait here until they finish.
-    Hashing { commands: Vec<Arc<Command>> },
+    Hashing { commands: Vec<Arc<C>> },
     /// The writes share the header and the commands, and encode them off the UI thread.
     Ready {
         path: PathBuf,
         /// The journal's header: a journal without commands.
-        header: Arc<Journal>,
-        commands: Vec<Arc<Command>>,
+        header: Arc<Journal<C>>,
+        commands: Vec<Arc<C>>,
     },
 }
 
 impl Recovery {
+    /// A merge's journal, as [`Recovery::hashing`] makes it.
+    #[must_use]
+    pub fn new(dir: PathBuf, name: Option<PathBuf>) -> Self {
+        Self::hashing(dir, name)
+    }
+}
+
+impl<C: Line> Recovery<C> {
     /// A journal in `dir`, named for `name`, whose inputs are still hashing. A saved journal
     /// reads under [`ByteLimit::DEFAULT`].
     #[must_use]
-    pub fn new(dir: PathBuf, name: Option<PathBuf>) -> Self {
+    pub fn hashing(dir: PathBuf, name: Option<PathBuf>) -> Self {
         Self {
             dir,
             name,
@@ -536,7 +562,7 @@ impl Recovery {
         self.off
     }
 
-    pub fn record(&mut self, command: Command) {
+    pub fn record(&mut self, command: C) {
         if self.off.is_some() {
             return;
         }
@@ -555,7 +581,7 @@ impl Recovery {
             return false;
         };
         let commands = std::mem::take(commands);
-        let header = Journal::with_hashes(hashes, start);
+        let header = Journal::empty(hashes, start);
         let path = self.dir.join(header.file_name(self.name.as_deref()));
         self.off = claim_in(&self.claim, &path);
         self.log = Log::Ready { path, header: Arc::new(header), commands };
@@ -580,7 +606,7 @@ impl Recovery {
     /// The next write and the number of commands the file holds after it: none while the
     /// inputs hash or when the file is up to date.
     #[must_use]
-    pub fn next_write(&self) -> Option<(Write, usize)> {
+    pub fn next_write(&self) -> Option<(Write<C>, usize)> {
         let Log::Ready { path, header, commands } = &self.log else {
             return None;
         };
@@ -635,15 +661,20 @@ impl Recovery {
     /// with `hashes` if they are still hashing: the session is ending. `start` is the
     /// document's.
     pub fn flush(&mut self, hashes: impl FnOnce() -> InputHashes, start: Start) {
+        if matches!(self.log, Log::Hashing { .. }) {
+            self.hashed(hashes(), start);
+        }
+        self.flush_hashed();
+    }
+
+    /// [`Recovery::flush`] once the inputs are hashed; before, nothing.
+    pub fn flush_hashed(&mut self) {
         // The file holds every command this session wrote, and no write is in flight: each
         // write's result is taken before the next starts.
         if self.on_disk == OnDisk::Commands(self.len()) {
             return;
         }
         self.retire();
-        if matches!(self.log, Log::Hashing { .. }) {
-            self.hashed(hashes(), start);
-        }
         let Some((write, upto)) = self.next_write() else {
             return;
         };
@@ -669,6 +700,17 @@ impl Recovery {
         let path = self.path()?.to_owned();
         self.on_disk = OnDisk::Removing;
         Some(Removal { path, gate: self.gate.clone() })
+    }
+
+    /// Discard the journal on this thread, as the session ends.
+    pub fn remove(&mut self) {
+        if let Some(removal) = self.discard()
+            && let Err(error) = removal.run()
+        {
+            // The next session for these inputs offers it, and the owner can start over.
+            let path = removal.path.display();
+            tracing::warn!(%error, %path, "cannot remove the journal");
+        }
     }
 
     /// Take the result of the removal [`Recovery::discard`] gave. Returns whether the file
@@ -699,7 +741,7 @@ impl Recovery {
     /// The journal a crashed session left for these inputs, if it has this format and holds
     /// commands.
     #[must_use]
-    pub fn saved(&self) -> Option<Journal> {
+    pub fn saved(&self) -> Option<Journal<C>> {
         if self.off.is_some() {
             return None;
         }
@@ -708,14 +750,14 @@ impl Recovery {
 
     /// Offer `saved`, the journal a crashed session left, for a restore. Writes wait for the
     /// answer: [`Recovery::restored`], or [`Recovery::discard`] to start over.
-    pub fn offer(&mut self, saved: Option<Journal>) -> Option<Journal> {
+    pub fn offer(&mut self, saved: Option<Journal<C>>) -> Option<Journal<C>> {
         let journal = saved?;
         self.on_disk = OnDisk::Offered;
         Some(journal)
     }
 
     /// Carry on from `journal`, which the session was restored from.
-    pub fn restored(&mut self, journal: Journal) {
+    pub fn restored(&mut self, journal: Journal<C>) {
         // The file may end in a line the crash cut short, so the next write replaces it.
         self.retire();
         // A restore is offered only once the inputs are hashed.

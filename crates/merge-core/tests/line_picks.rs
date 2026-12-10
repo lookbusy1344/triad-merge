@@ -252,3 +252,191 @@ fn a_journal_replays_line_picks() {
     assert_eq!(restored.text(), "a\nR2\nL1\nc\n");
     assert_eq!(restored.resolutions(), d.resolutions());
 }
+
+/// Choosing lines of a change to keep (spec §6.1): a line of left in the text is a removal
+/// dropped, a line of right an addition kept.
+mod selection {
+    use merge_core::document::{FileChange, MergeOptions, Purpose};
+    use merge_core::testing::doc_with;
+
+    use super::*;
+
+    const CHANGE: usize = 1;
+    const REMOVED: [&str; 2] = ["b1\n", "b2\n"];
+    const ADDED: [&str; 3] = ["B1\n", "B2\n", "B3\n"];
+
+    fn selection(before: &str, after: &str) -> MergeDocument {
+        let purpose = Purpose::Selection { file: FileChange::None };
+        let d = doc_with(before, before, after, MergeOptions { purpose, ..Default::default() });
+        assert_eq!(d.regions()[CHANGE].kind, Kind::OneSide(1));
+        d
+    }
+
+    /// Unchanged `a`, two lines that become three, unchanged `c`.
+    fn change() -> MergeDocument {
+        selection("a\nb1\nb2\nc\n", "a\nB1\nB2\nB3\nc\n")
+    }
+
+    fn set_lines(source: Source, lines: Range<usize>, picked: bool) -> Command {
+        Command::SetLines { region: RegionIx::new(CHANGE), source, lines, picked }
+    }
+
+    #[test]
+    fn a_dropped_addition_leaves_and_a_dropped_removal_returns_before_the_additions() {
+        let mut d = change();
+        apply(&mut d, toggle_lines(CHANGE, R, 1..2));
+        assert_eq!(d.text(), "a\nB1\nB3\nc\n");
+        apply(&mut d, toggle_lines(CHANGE, L, 1..2));
+        assert_eq!(d.text(), "a\nb2\nB1\nB3\nc\n");
+        apply(&mut d, toggle_lines(CHANGE, L, 0..1));
+        assert_eq!(d.text(), "a\nb1\nb2\nB1\nB3\nc\n");
+        apply(&mut d, toggle_lines(CHANGE, R, 1..2));
+        assert_eq!(d.text(), "a\nb1\nb2\nB1\nB2\nB3\nc\n", "back in its place");
+        for text in ["a\nb1\nb2\nB1\nB3\nc\n", "a\nb2\nB1\nB3\nc\n", "a\nB1\nB3\nc\n"] {
+            apply(&mut d, Command::Undo);
+            assert_eq!(d.text(), text);
+        }
+    }
+
+    /// The text is the removals dropped, then the additions kept, whatever the order of the
+    /// presses that chose them.
+    #[test]
+    fn every_choice_of_lines_gives_them_in_line_order() {
+        let sides = [(L, REMOVED.as_slice()), (R, ADDED.as_slice())];
+        let lines: Vec<(Source, usize, &str)> = sides
+            .iter()
+            .flat_map(|&(source, lines)| {
+                lines.iter().enumerate().map(move |(n, &line)| (source, n, line))
+            })
+            .collect();
+        for chosen in 0..1_u32 << lines.len() {
+            let wanted = |at: usize| chosen & (1 << at) != 0;
+            let middle: String = lines
+                .iter()
+                .enumerate()
+                .filter_map(|(at, &(_, _, line))| wanted(at).then_some(line))
+                .collect();
+            let presses: Vec<Command> = lines
+                .iter()
+                .enumerate()
+                .filter(|&(at, &(source, ..))| wanted(at) != (source == R))
+                .map(|(_, &(source, n, _))| toggle_lines(CHANGE, source, n..n + 1))
+                .collect();
+            for presses in [presses.clone(), presses.into_iter().rev().collect()] {
+                let mut d = change();
+                for press in presses {
+                    apply(&mut d, press);
+                }
+                assert_eq!(d.text(), format!("a\n{middle}c\n"), "choice {chosen:05b}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_line_dropped_or_kept_is_the_whole_side() {
+        let mut d = change();
+        apply(&mut d, toggle_lines(CHANGE, R, 0..3));
+        assert_eq!((d.text().as_str(), d.kept()), ("a\nc\n", 1), "the removal is kept");
+        assert!(d.is_kept_in_part(RegionIx::new(CHANGE)));
+        apply(&mut d, toggle_lines(CHANGE, L, 0..2));
+        assert_eq!(d.resolutions()[CHANGE], Resolution::Pick(vec![L]));
+        assert_eq!((d.text().as_str(), d.kept()), ("a\nb1\nb2\nc\n", 0));
+        assert!(!d.is_kept_in_part(RegionIx::new(CHANGE)));
+        apply(&mut d, toggle_lines(CHANGE, L, 0..2));
+        apply(&mut d, toggle_lines(CHANGE, R, 0..3));
+        assert_eq!(d.resolutions()[CHANGE], Resolution::Pick(vec![R]));
+        assert!(!d.is_kept_in_part(RegionIx::new(CHANGE)));
+    }
+
+    /// A side without lines has none to pick: an addition dropped whole is left's, and a
+    /// removal kept whole is right's.
+    #[test]
+    fn a_change_with_one_empty_side_goes_to_a_whole_side_too() {
+        let mut added = selection("a\nc\n", "a\nB1\nB2\nc\n");
+        apply(&mut added, toggle_lines(CHANGE, R, 0..1));
+        assert!(added.is_kept_in_part(RegionIx::new(CHANGE)));
+        apply(&mut added, toggle_lines(CHANGE, R, 1..2));
+        assert_eq!(added.resolutions()[CHANGE], Resolution::Pick(vec![L]));
+        assert_eq!((added.text().as_str(), added.kept()), ("a\nc\n", 0));
+
+        let mut removed = selection("a\nb1\nb2\nc\n", "a\nc\n");
+        assert!(!removed.is_kept_in_part(RegionIx::new(CHANGE)));
+        apply(&mut removed, toggle_lines(CHANGE, L, 1..2));
+        assert_eq!(removed.text(), "a\nb2\nc\n");
+        assert!(removed.is_kept_in_part(RegionIx::new(CHANGE)));
+        apply(&mut removed, toggle_lines(CHANGE, L, 1..2));
+        assert_eq!(removed.resolutions()[CHANGE], Resolution::Pick(vec![R]));
+        assert_eq!((removed.text().as_str(), removed.kept()), ("a\nc\n", 1));
+    }
+
+    #[test]
+    fn a_dropped_removal_without_a_newline_gets_one_before_an_addition() {
+        let mut d = selection("a\nb", "a\nB");
+        apply(&mut d, toggle_lines(CHANGE, L, 0..1));
+        assert_eq!(d.text(), "a\nb\nB");
+    }
+
+    /// A toggle of a run partly picked picks all of it; `SetLines` says which it means.
+    #[test]
+    fn set_lines_drops_a_run_partly_dropped_already() {
+        let mut d = change();
+        apply(&mut d, toggle_lines(CHANGE, R, 0..1));
+        apply(&mut d, set_lines(R, 0..2, false));
+        assert_eq!(d.text(), "a\nB3\nc\n");
+        apply(&mut d, set_lines(R, 1..3, true));
+        assert_eq!(d.text(), "a\nB2\nB3\nc\n");
+    }
+
+    #[test]
+    fn set_lines_that_changes_nothing_is_no_step() {
+        let mut d = change();
+        apply(&mut d, toggle_lines(CHANGE, R, 0..1));
+        for command in [set_lines(R, 0..1, false), set_lines(R, 1..3, true)] {
+            assert_eq!(d.apply(command), Ok(Applied::default()));
+        }
+        apply(&mut d, Command::Undo);
+        assert_eq!(d.text(), "a\nB1\nB2\nB3\nc\n", "the undo takes back the toggle");
+    }
+
+    #[test]
+    fn set_lines_past_the_change_is_refused() {
+        let mut d = change();
+        let error = CommandError::NoLines { input: L, lines: 1..3, available: 2 };
+        assert_eq!(d.apply(set_lines(L, 1..3, true)), Err(error));
+        assert_eq!(d.text(), "a\nB1\nB2\nB3\nc\n");
+    }
+
+    #[test]
+    fn a_journal_gives_the_lines_back() {
+        let mut d = change();
+        let mut journal = Journal::new(&d);
+        for command in [toggle_lines(CHANGE, R, 1..2), set_lines(L, 0..1, true)] {
+            journal.record(command.clone());
+            apply(&mut d, command);
+        }
+        assert_eq!(d.text(), "a\nb1\nB1\nB3\nc\n");
+        let restored = Journal::parse(&journal.to_lines().expect("serialises"))
+            .expect("parses")
+            .restore(d.inputs().clone(), Labels::none())
+            .expect("restores");
+        assert_eq!(restored.text(), d.text());
+        assert_eq!(restored.resolutions(), d.resolutions());
+    }
+}
+
+/// In a merge the order of the picks is the order of the text.
+#[test]
+fn set_lines_in_a_merge_picks_last_and_drops_in_place() {
+    let set = |source, lines, picked| Command::SetLines {
+        region: RegionIx::new(CONFLICT),
+        source,
+        lines,
+        picked,
+    };
+    let mut d = two_line_conflict();
+    apply(&mut d, set(R, 0..2, true));
+    apply(&mut d, set(L, 0..1, true));
+    assert_eq!(d.text(), "a\nR1\nR2\nL1\nc\n");
+    apply(&mut d, set(R, 0..1, false));
+    assert_eq!(d.text(), "a\nR2\nL1\nc\n");
+}

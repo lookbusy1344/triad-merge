@@ -16,6 +16,7 @@ mod editor_syntax;
 mod elevation;
 mod error_text;
 pub mod evolog_window;
+mod file_list;
 mod file_watch;
 mod go_to_line;
 pub mod history_window;
@@ -56,7 +57,9 @@ mod tones;
 mod tool_window;
 pub mod toolbar;
 mod tooltip;
+pub mod tree_window;
 mod unified_pane;
+pub mod whole_window;
 pub mod window;
 mod wrap;
 
@@ -72,17 +75,18 @@ pub use merge_session::ExitCode;
 pub use run::run;
 pub use window::{MergeWindow, OpenError, Opening, WindowSettings, open};
 
-/// Hold the windows to `theme`'s appearance; [`Theme::System`] keeps the system's, which
-/// `gpui_kit::init` takes.
+/// Hold the windows, and the title bars and prompts macOS draws for them, to `theme`'s
+/// appearance. [`Theme::System`] takes the system's as the window opens (spec §6.4).
 fn apply_theme(theme: merge_config::settings::Theme, cx: &mut App) {
-    use gpui_kit::component::{Theme as Appearance, ThemeMode};
+    use gpui_kit::WindowAppearance;
     use merge_config::settings::Theme;
-    let mode = match theme {
-        Theme::System => return,
-        Theme::Light => ThemeMode::Light,
-        Theme::Dark => ThemeMode::Dark,
+    let appearance = match theme {
+        Theme::System => cx.window_appearance(),
+        Theme::Light => WindowAppearance::Light,
+        Theme::Dark => WindowAppearance::Dark,
     };
-    Appearance::change(mode, None, cx);
+    gpui_kit::component::Theme::change(appearance, None, cx);
+    cx.set_window_appearance(Some(appearance));
 }
 
 /// Take the result of an update through a weak handle. It fails only when the view or window
@@ -184,6 +188,7 @@ commands!(
     NextDifference,
     PreviousDifference,
     GoToMoveEnd,
+    GoToFileList,
     NextConflict,
     PreviousConflict,
     ToggleLeft,
@@ -191,6 +196,7 @@ commands!(
     ToggleRight,
     ClearChoice,
     PickSelectedLines,
+    ToggleExecutable,
     TakeBase,
     TakeLeft,
     TakeRight,
@@ -272,6 +278,7 @@ pub fn init_with(bindings: &KeyBindings, cx: &mut App) {
     keys::bind(bindings, cx);
     menu_button::init(cx);
     pick_list::init(cx);
+    file_list::init(cx);
     cx.on_action(|_: &OpenSettings, cx| settings_file::open(cx));
     cx.on_action(|_: &About, cx| about::show(cx));
     cx.set_menus(menus(ViewTicks::default()));
@@ -304,8 +311,13 @@ pub(crate) struct ViewTicks {
     pub whitespace: bool,
     pub collapse_unchanged: bool,
     pub scroll_sync: bool,
+    /// Whether a selection keeps the change to the executable bit; none without one, and the
+    /// Merge menu then leaves it out.
+    pub executable: Option<bool>,
     /// Whether the diff window shows its unified pane (spec §5).
     pub unified: bool,
+    /// Whether the window lists files beside its panes, so the Go menu goes to them.
+    pub files: bool,
 }
 
 /// The menu bar. Each item runs the same action as its key.
@@ -332,35 +344,47 @@ pub(crate) fn menus(ticks: ViewTicks) -> Vec<Menu> {
             MenuItem::action(menu::copy_as_patch(), CopyAsPatch),
             MenuItem::action(menu::copy_difference_as_patch(), CopyDifferenceAsPatch),
         ]),
-        Menu::new(menu::merge()).items([
-            MenuItem::action(menu::toggle_left(), ToggleLeft),
-            MenuItem::action(menu::toggle_base(), ToggleBase),
-            MenuItem::action(menu::toggle_right(), ToggleRight),
-            MenuItem::action(menu::clear_choice(), ClearChoice),
-            MenuItem::action(menu::pick_selected_lines(), PickSelectedLines),
-            MenuItem::separator(),
-            MenuItem::action(menu::take_base(), TakeBase),
-            MenuItem::action(menu::take_left(), TakeLeft),
-            MenuItem::action(menu::take_right(), TakeRight),
-            MenuItem::action(menu::take_left_then_right(), TakeLeftThenRight),
-            MenuItem::action(menu::take_right_then_left(), TakeRightThenLeft),
-            MenuItem::action(menu::take_sorted_union(), TakeSortedUnion),
-            MenuItem::action(menu::carry_moved_edit(), CarryMovedEdit),
-            MenuItem::action(menu::drop_duplicate(), DropDuplicate),
-            MenuItem::separator(),
-            MenuItem::action(menu::take_left_all_unresolved(), TakeLeftAllUnresolved),
-            MenuItem::action(menu::take_right_all_unresolved(), TakeRightAllUnresolved),
-            MenuItem::action(menu::take_whole_left(), TakeWholeLeft),
-            MenuItem::action(menu::take_whole_right(), TakeWholeRight),
-        ]),
-        Menu::new(menu::go()).items([
-            MenuItem::action(menu::next_difference(), NextDifference),
-            MenuItem::action(menu::previous_difference(), PreviousDifference),
-            MenuItem::action(menu::next_conflict(), NextConflict),
-            MenuItem::action(menu::previous_conflict(), PreviousConflict),
-            MenuItem::separator(),
-            MenuItem::action(menu::go_to_move_end(), GoToMoveEnd),
-        ]),
+        Menu::new(menu::merge()).items(
+            [
+                MenuItem::action(menu::toggle_left(), ToggleLeft),
+                MenuItem::action(menu::toggle_base(), ToggleBase),
+                MenuItem::action(menu::toggle_right(), ToggleRight),
+                MenuItem::action(menu::clear_choice(), ClearChoice),
+                MenuItem::action(menu::pick_selected_lines(), PickSelectedLines),
+                MenuItem::separator(),
+                MenuItem::action(menu::take_base(), TakeBase),
+                MenuItem::action(menu::take_left(), TakeLeft),
+                MenuItem::action(menu::take_right(), TakeRight),
+                MenuItem::action(menu::take_left_then_right(), TakeLeftThenRight),
+                MenuItem::action(menu::take_right_then_left(), TakeRightThenLeft),
+                MenuItem::action(menu::take_sorted_union(), TakeSortedUnion),
+                MenuItem::action(menu::carry_moved_edit(), CarryMovedEdit),
+                MenuItem::action(menu::drop_duplicate(), DropDuplicate),
+                MenuItem::separator(),
+                MenuItem::action(menu::take_left_all_unresolved(), TakeLeftAllUnresolved),
+                MenuItem::action(menu::take_right_all_unresolved(), TakeRightAllUnresolved),
+                MenuItem::action(menu::take_whole_left(), TakeWholeLeft),
+                MenuItem::action(menu::take_whole_right(), TakeWholeRight),
+            ]
+            .into_iter()
+            .chain(
+                ticks.executable.map(|kept| {
+                    MenuItem::action(menu::executable(), ToggleExecutable).checked(kept)
+                }),
+            ),
+        ),
+        Menu::new(menu::go()).items(
+            [
+                MenuItem::action(menu::next_difference(), NextDifference),
+                MenuItem::action(menu::previous_difference(), PreviousDifference),
+                MenuItem::action(menu::next_conflict(), NextConflict),
+                MenuItem::action(menu::previous_conflict(), PreviousConflict),
+                MenuItem::separator(),
+                MenuItem::action(menu::go_to_move_end(), GoToMoveEnd),
+            ]
+            .into_iter()
+            .chain(ticks.files.then(|| MenuItem::action(menu::go_to_file_list(), GoToFileList))),
+        ),
         // Blame shows only in a window with origins: without them there is nothing to blame.
         Menu::new(menu::view()).items(
             [

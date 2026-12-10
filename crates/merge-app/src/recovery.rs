@@ -3,8 +3,102 @@
 
 use std::io;
 
-use gpui_kit::Task;
-use merge_session::recovery::{Recovery, WriteMode, Written};
+use gpui_kit::{AppContext as _, Context, Task};
+use merge_session::recovery::{Line, Recovery, WriteMode, Written};
+
+use crate::ignore_closed_view;
+use crate::window::JOURNAL_DEBOUNCE;
+
+/// A view whose session keeps a recovery journal, written on background threads.
+pub(crate) trait Journaled: Sized + 'static {
+    /// What the journal holds a line of.
+    type Line: Line + Send + Sync + 'static;
+
+    fn tasks(&mut self) -> &mut JournalTasks;
+
+    /// The journal and the tasks that write it; none without a journal, or while a save
+    /// carries it.
+    fn journal(&mut self) -> Option<(&mut Recovery<Self::Line>, &mut JournalTasks)>;
+
+    /// The journal ended because it grew past its limit: show that.
+    fn journal_full(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+    }
+
+    /// Write the journal once commands pause for [`JOURNAL_DEBOUNCE`].
+    fn schedule_journal(&mut self, cx: &mut Context<Self>) {
+        if self.journal().is_none() {
+            return;
+        }
+        // Replacing the task drops the one waiting, which cancels it.
+        self.tasks().waiting = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(JOURNAL_DEBOUNCE).await;
+            ignore_closed_view(this.update(cx, Self::write_journal));
+        }));
+    }
+
+    /// Start the next write on a background thread. While one runs, it starts the next when
+    /// it ends.
+    fn write_journal(&mut self, cx: &mut Context<Self>) {
+        self.tasks().waiting = None;
+        if self.tasks().running.is_some() {
+            return;
+        }
+        let Some((write, upto)) = self.journal().and_then(|(journal, _)| journal.next_write())
+        else {
+            return;
+        };
+        self.tasks().running = Some(cx.spawn(async move |this, cx| {
+            let mode = write.mode;
+            let result = cx.background_spawn(async move { write.run() }).await;
+            ignore_closed_view(
+                this.update(cx, |this, cx| this.journal_written(mode, upto, result, cx)),
+            );
+        }));
+    }
+
+    /// Take the result of a write that leaves the file with `upto` commands.
+    fn journal_written(
+        &mut self,
+        mode: WriteMode,
+        upto: usize,
+        result: io::Result<Written>,
+        cx: &mut Context<Self>,
+    ) {
+        let full = matches!(result, Ok(Written::Full));
+        if let Some((journal, tasks)) = self.journal()
+            && tasks.written(journal, mode, upto, result)
+        {
+            self.write_journal(cx);
+        }
+        if full {
+            self.journal_full(cx);
+        }
+    }
+
+    /// Delete the journal's file on a background thread; then commands made since start a
+    /// new one.
+    fn discard_journal(&mut self, cx: &mut Context<Self>) {
+        self.tasks().cancel();
+        let Some(removal) = self.journal().and_then(|(journal, _)| journal.discard()) else {
+            self.write_journal(cx);
+            return;
+        };
+        self.tasks().running = Some(cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move { removal.run() }).await;
+            ignore_closed_view(this.update(cx, |this, cx| this.journal_removed(result, cx)));
+        }));
+    }
+
+    /// Take the result of the journal's removal.
+    fn journal_removed(&mut self, result: io::Result<Written>, cx: &mut Context<Self>) {
+        if let Some((journal, tasks)) = self.journal()
+            && tasks.removed(journal, result)
+        {
+            self.write_journal(cx);
+        }
+    }
+}
 
 /// The tasks that write a journal.
 #[derive(Default)]
@@ -18,9 +112,9 @@ pub(crate) struct JournalTasks {
 impl JournalTasks {
     /// Take the result of the running write into `journal`. Returns whether to start the
     /// next write now; a write waiting for a pause starts it itself.
-    pub(crate) fn written(
+    pub(crate) fn written<C: Line>(
         &mut self,
-        journal: &mut Recovery,
+        journal: &mut Recovery<C>,
         mode: WriteMode,
         upto: usize,
         result: io::Result<Written>,
@@ -31,7 +125,11 @@ impl JournalTasks {
 
     /// Take the result of the running removal into `journal`. Returns whether to start the
     /// next write now, as [`JournalTasks::written`] does.
-    pub(crate) fn removed(&mut self, journal: &mut Recovery, result: io::Result<Written>) -> bool {
+    pub(crate) fn removed<C: Line>(
+        &mut self,
+        journal: &mut Recovery<C>,
+        result: io::Result<Written>,
+    ) -> bool {
         self.running = None;
         journal.removed(result) && self.waiting.is_none()
     }

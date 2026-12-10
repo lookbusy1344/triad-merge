@@ -10,7 +10,7 @@ const HOME_CONFIG_FILE: &str = ".jjconfig.toml";
 const JJ_DIR: &str = "jj";
 const CONFIG_FILE: &str = "config.toml";
 
-/// How jj passes a diff tool its files.
+/// How jj passes a diff tool or a diff editor its files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiffInvocation {
     /// One run per changed file.
@@ -46,8 +46,8 @@ impl MarkerStyle {
     }
 }
 
-/// A tool jj runs as `ui.merge-editor` and as `jj diff --tool <name>`: its
-/// `merge-tools.<name>` table.
+/// A tool jj runs as `ui.merge-editor`, as `jj diff --tool <name>` and to choose changes, as in
+/// `jj split --tool <name>`: its `merge-tools.<name>` table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tool<'a> {
     pub name: &'a str,
@@ -62,6 +62,10 @@ pub struct Tool<'a> {
     /// jj runs the diff tool in its temporary directory, with paths relative to it. `false`
     /// keeps the user's working directory and passes absolute paths.
     pub diff_do_chdir: bool,
+    pub edit_args: &'a [&'a str],
+    pub edit_invocation: DiffInvocation,
+    /// Set `ui.diff-editor` to the tool; `false` leaves the user's.
+    pub diff_editor: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -78,19 +82,30 @@ pub enum ToolConfigError {
     },
 }
 
-/// `config`, a jj config file's text, with `tool` as the merge editor and its
-/// `merge-tools.<name>` table set. Everything else in it is kept.
+/// A jj config file's text with a tool in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Configured {
+    pub text: String,
+    /// Whether the file's `ui.diff-editor` names the tool.
+    pub is_diff_editor: bool,
+}
+
+/// `config`, a jj config file's text, with `tool` as the merge editor, as the diff editor when
+/// it asks to be, and its `merge-tools.<name>` table set. Everything else in it is kept.
 ///
 /// # Errors
 ///
 /// [`ToolConfigError`] when jj cannot parse `config`, or a key cannot be set because the file
 /// holds a value where jj needs a table.
-pub fn set_tool(config: &[u8], tool: &Tool<'_>) -> Result<String, ToolConfigError> {
+pub fn set_tool(config: &[u8], tool: &Tool<'_>) -> Result<Configured, ToolConfigError> {
     let text = std::str::from_utf8(config).map_err(ToolConfigError::NotUtf8)?;
     let mut layer = ConfigLayer::parse(ConfigSource::User, text).map_err(ToolConfigError::Parse)?;
     let strings = |args: &[&str]| args.iter().copied().collect::<ConfigValue>();
     set(&mut layer, &["ui", "merge-editor"], tool.name.into())?;
-    let table: [(&str, ConfigValue); 8] = [
+    if tool.diff_editor {
+        set(&mut layer, &["ui", "diff-editor"], tool.name.into())?;
+    }
+    let table: [(&str, ConfigValue); 10] = [
         ("program", tool.program.into()),
         ("merge-args", strings(tool.merge_args)),
         ("merge-tool-edits-conflict-markers", true.into()),
@@ -99,11 +114,17 @@ pub fn set_tool(config: &[u8], tool: &Tool<'_>) -> Result<String, ToolConfigErro
         ("diff-args", strings(tool.diff_args)),
         ("diff-invocation-mode", tool.diff_invocation.as_str().into()),
         ("diff-do-chdir", tool.diff_do_chdir.into()),
+        ("edit-args", strings(tool.edit_args)),
+        ("edit-invocation-mode", tool.edit_invocation.as_str().into()),
     ];
     for (name, value) in table {
         set(&mut layer, &["merge-tools", tool.name, name], value)?;
     }
-    Ok(layer.data.to_string())
+    // `ui` is a table here, since `merge-editor` was set in it.
+    let is_diff_editor = layer
+        .look_up_item(["ui", "diff-editor"])
+        .is_ok_and(|item| item.and_then(|item| item.as_str()) == Some(tool.name));
+    Ok(Configured { text: layer.data.to_string(), is_diff_editor })
 }
 
 fn set(layer: &mut ConfigLayer, path: &[&str], value: ConfigValue) -> Result<(), ToolConfigError> {
@@ -167,10 +188,13 @@ mod tests {
         conflict_exit_codes: &[3],
         diff_invocation: DiffInvocation::FileByFile,
         diff_do_chdir: false,
+        edit_args: &["$right"],
+        edit_invocation: DiffInvocation::Dir,
+        diff_editor: false,
     };
 
     fn set(config: &str) -> String {
-        set_tool(config.as_bytes(), &TOOL).expect("set")
+        set_tool(config.as_bytes(), &TOOL).expect("set").text
     }
 
     #[test]

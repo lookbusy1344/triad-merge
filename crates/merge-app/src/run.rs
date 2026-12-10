@@ -9,14 +9,18 @@ use merge_config::keybind::KeyBindings;
 use merge_config::settings::Settings as Stored;
 use merge_content::ByteLimit;
 use merge_core::diff::DiffOptions;
-use merge_core::document::{MergeDocument, MergeOptions};
+use merge_core::document::{MergeDocument, MergeOptions, OutputEnding};
 use merge_session::WindowForm;
 use merge_session::diff_tool::{self, Access, Tool, ToolPair, ToolSide};
-use merge_session::invocation::{Absorb, DiffSince, Evolog, History, Resolve, Stack, Window};
+use merge_session::edit::Target;
+use merge_session::edit_tree::Tree;
+use merge_session::invocation::{
+    Absorb, DiffSince, Edit, Evolog, History, Resolve, Select, Stack, Window,
+};
 use merge_session::jj_native::Listing;
 use merge_session::native::InterdiffFile;
 use merge_session::repository::{Handoff, RunRepository};
-use merge_session::resolve::Snapshot;
+use merge_session::resolve::{Destination, Snapshot};
 use merge_session::semantics::Caller;
 use merge_view::status::FileNames;
 use vcs::RepoKind;
@@ -30,6 +34,8 @@ use crate::history_window::{self, HistoryStart};
 use crate::measure::{self, Measure};
 use crate::resolve_queue::{self, Queue};
 use crate::stack_window::{self, StackStart};
+use crate::tree_window::{self, TreeStart};
+use crate::whole_window::{self, WholeStart};
 use crate::window::{OpenError, Opening, OriginLookup, Watching, WindowSettings};
 use crate::{ExitCode, Finish, Typography, open_dialog, strings};
 
@@ -89,6 +95,8 @@ pub fn run(form: WindowForm) -> ExitCode {
             };
             launch_merge(doc, settings, errors, bindings)
         }
+        Window::Edit(edit) => run_edit(&edit, &repo, base, errors, bindings),
+        Window::Select(select) => run_select(&select, listing, &repo, base, errors, bindings),
         Window::Resolve(resolve) => run_resolve(resolve, repo, base, errors, bindings),
         Window::OpenDialog => launch(bindings, move |cx| {
             opened(open_dialog::open(base, repo.discovery().clone(), WATCH_FILES, cx), cx)
@@ -135,6 +143,99 @@ pub fn run(form: WindowForm) -> ExitCode {
             run_absorb(absorb, listing, &repo, working_dir(dir), base, bindings)
         }
     }
+}
+
+/// `edit LEFT RIGHT OUTPUT` (spec §6.1): the merge window, choosing which changes to keep, or
+/// the whole-file window for a path with no lines.
+fn run_edit(
+    edit: &Edit,
+    repo: &RunRepository,
+    base: WindowSettings,
+    errors: Vec<String>,
+    bindings: KeyBindings,
+) -> ExitCode {
+    let cwd = working_dir(base.cwd.as_deref());
+    if merge_session::edit_tree::is_tree(edit, &cwd) {
+        return run_edit_tree(edit, &cwd, repo, base, errors, bindings);
+    }
+    match merge_session::edit::load(edit, &cwd, base.limit) {
+        Ok(Some((_, target))) if target.whole() => {
+            let title = merge_session::edit::title(edit, &cwd)
+                .unwrap_or_else(|| target.output().display().to_string());
+            let start = WholeStart { title, target, theme: base.theme };
+            launch(bindings, move |cx| {
+                opened(whole_window::start(start, |code, _| exit(code), cx), cx)
+            })
+        }
+        Ok(Some((doc, target))) => {
+            let settings = edit_settings(edit, &doc, target, &cwd, repo, base);
+            launch_merge(doc, settings, errors, bindings)
+        }
+        Ok(None) => ExitCode::Resolved,
+        Err(error) => report(&error.to_string()),
+    }
+}
+
+/// The settings of `edit`'s window in the run's repository `repo`. Each line keeps its own
+/// ending, so a change kept or dropped gives back its file's bytes. jj's temporary files name
+/// no revision, so the window has no line origins.
+fn edit_settings(
+    edit: &Edit,
+    doc: &MergeDocument,
+    target: Target,
+    cwd: &Path,
+    repo: &RunRepository,
+    base: WindowSettings,
+) -> WindowSettings {
+    let root = repo.found().map(|repo| repo.root.as_path());
+    let notice = merge_session::edit::holds_markers(doc).then(strings::selection_markers);
+    WindowSettings {
+        notice,
+        repo: repo.kind(),
+        journal_name: Some(merge_session::edit::journal_name(edit, cwd, root)),
+        title: merge_session::edit::title(edit, cwd),
+        destination: Some(Destination::Selection(target)),
+        line_ending: OutputEnding::Keep,
+        ..base
+    }
+}
+
+/// `edit LEFT_DIR RIGHT_DIR OUTPUT_DIR` (spec §6.1): the window that lists the changed files.
+fn run_edit_tree(
+    edit: &Edit,
+    cwd: &Path,
+    repo: &RunRepository,
+    base: WindowSettings,
+    errors: Vec<String>,
+    bindings: KeyBindings,
+) -> ExitCode {
+    let tree = match Tree::read(edit.clone(), base.limit) {
+        Ok(tree) if tree.entries().is_empty() => return ExitCode::Resolved,
+        Ok(tree) => tree,
+        Err(error) => return report(&error.to_string()),
+    };
+    let root = repo.found().map(|repo| repo.root.as_path());
+    let journal_name = merge_session::edit::journal_name(edit, cwd, root);
+    let settings =
+        WindowSettings { title: edit.title.clone(), journal_name: Some(journal_name), ..base };
+    let start = TreeStart { tree, repo: repo.kind(), settings, errors };
+    launch(bindings, move |cx| opened(tree_window::start(start, cx), cx))
+}
+
+/// `stage`, `unstage` and `discard` (spec §7.6): the window that lists the changed files.
+fn run_select(
+    select: &Select,
+    listing: Option<Listing>,
+    repo: &RunRepository,
+    base: WindowSettings,
+    errors: Vec<String>,
+    bindings: KeyBindings,
+) -> ExitCode {
+    let Some(selection) = listing.and_then(Listing::selection) else {
+        return report("the selection has no changes to open");
+    };
+    let start = tree_window::git_start(select.action, selection, repo, base, errors);
+    launch(bindings, move |cx| opened(tree_window::start(start, cx), cx))
 }
 
 /// `diff [PATH] --since OLD [-r REV]` (spec §7.5.4): with a path, the diff window on the
@@ -605,6 +706,68 @@ mod tests {
 
     use super::*;
     use crate::origin_column::Visibility;
+
+    /// A selection's window, run by jj: OUTPUT lies in a directory jj makes anew each run.
+    #[test]
+    fn an_edit_keeps_line_endings_and_names_its_journal_by_the_repositorys_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir(root.join(".jj")).unwrap();
+        let output = root.join("jj-diff-Ab12Cd").join("output").join("src").join("a.rs");
+        std::fs::create_dir_all(output.parent().unwrap()).unwrap();
+        let version = |name: &str, text: &str| {
+            let path = root.join(name);
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        let edit = Edit {
+            left: version("l", "a\n"),
+            right: version("r", "b\n"),
+            output: output.clone(),
+            title: None,
+        };
+        let (doc, target) =
+            merge_session::edit::load(&edit, &root, ByteLimit::default()).unwrap().unwrap();
+        let base = WindowSettings {
+            cwd: Some(root.clone()),
+            line_ending: OutputEnding::CrLf,
+            ..WindowSettings::default()
+        };
+        let settings =
+            edit_settings(&edit, &doc, target, &root, &RunRepository::find([root.as_path()]), base);
+        let file = Path::new("src").join("a.rs");
+        assert_eq!(settings.line_ending, OutputEnding::Keep);
+        assert_eq!(settings.journal_name, Some(root.join(&file)));
+        assert_eq!(settings.title, Some(file.display().to_string()));
+        assert_eq!(settings.output(), Some(output.as_path()));
+        assert_eq!(settings.repo, Some(RepoKind::Jj));
+    }
+
+    /// jj reads a conflict's markers back from the file it takes.
+    #[test]
+    fn an_edit_of_a_file_with_conflict_markers_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        let edit = Edit { left: path("l"), right: path("r"), output: path("out"), title: None };
+        let notice = |left: &str| {
+            std::fs::write(&edit.left, left).unwrap();
+            std::fs::write(&edit.right, "a\n").unwrap();
+            let (doc, target) = merge_session::edit::load(&edit, dir.path(), ByteLimit::default())
+                .unwrap()
+                .unwrap();
+            let base = WindowSettings::default();
+            edit_settings(&edit, &doc, target, dir.path(), &RunRepository::find([]), base).notice
+        };
+        let marked = "<<<<<<< a\nx\n=======\ny\n>>>>>>> b\n";
+        assert_eq!(
+            notice(marked).as_deref(),
+            Some(
+                "This file holds conflict markers. jj reads them back, so keep or drop each \
+                 conflict whole."
+            )
+        );
+        assert_eq!(notice("x\n"), None);
+    }
 
     #[test]
     fn the_repository_comes_from_the_file_when_the_working_directory_has_none() {

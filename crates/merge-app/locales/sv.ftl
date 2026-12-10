@@ -40,6 +40,7 @@ prompt-start-over = Börja om
 prompt-cannot-restore = Kan inte återställa sessionen
 prompt-save-changes = Spara ändringarna?
 prompt-cannot-save = Kan inte spara filen
+prompt-cannot-open = Filen kan inte öppnas
 prompt-ok = OK
 prompt-changed-detail = Läs in den igen och förlora dina redigeringar, eller behåll din version och spara över den senare.
 prompt-reload = Läs in igen
@@ -90,6 +91,11 @@ count-hunks =
     { $count ->
         [one] { $count } stycke
        *[other] { $count } stycken
+    }
+changes-kept =
+    { $count ->
+        [one] { $kept } av { $count } ändring behållen
+       *[other] { $kept } av { $count } ändringar behållna
     }
 count-differences =
     { $count ->
@@ -238,6 +244,7 @@ menu-take-left-all-unresolved = Ta vänster för alla olösta
 menu-take-right-all-unresolved = Ta höger för alla olösta
 menu-take-whole-left = Ta hela vänstra filen
 menu-take-whole-right = Ta hela högra filen
+menu-executable = Behåll ändring av körbarhetsbiten
 menu-carry-moved-edit = För ändringen till flyttat block
 menu-drop-duplicate = Ta bort dubblett
 menu-next-difference = Nästa skillnad
@@ -245,6 +252,7 @@ menu-previous-difference = Föregående skillnad
 menu-next-conflict = Nästa konflikt
 menu-previous-conflict = Föregående konflikt
 menu-go-to-move-end = Gå till flyttens andra ände
+menu-go-to-file-list = Gå till fillistan
 menu-base-pane = Baspanel
 menu-blame = Ursprung
 menu-syntax = Syntaxmarkering
@@ -284,10 +292,12 @@ tool-go-to-line = Gå till en rad i resultatet
 tool-syntax = Slå på eller av syntaxfärger
 tool-soft-wrap = Slå på eller av radbrytning
 tool-whitespace = Visa eller dölj blanktecken
+tool-executable = Behåll eller släpp ändringen av körbarhetsbiten
 
 ## Conflict badge and pick targets
 
 pick-label = { $title } i område { $region } av { $regions }
+pick-label-part = { $title } i område { $region } av { $regions }, delvis
 pick-label-unresolved = { $title } i område { $region } av { $regions }, olöst
 pick-label-inherited = { $title } i område { $region } av { $regions }, olöst, ärvd
 inherited-pill = ärvd
@@ -307,6 +317,42 @@ role-base = Bas
 role-side = Sida { $number }
 role-base-of = Bas { $number }
 role-result = Resultat
+role-parent = Förälder
+role-change = Ändring
+role-selected = Urval
+selection-markers = Filen innehåller konfliktmarkeringar. jj läser tillbaka dem, så behåll eller släpp varje konflikt i sin helhet.
+select-title-stage = Köa ändringar
+select-title-unstage = Avköa ändringar
+select-title-discard = Kasta ändringar
+select-note-stage = Ändringar du behåller läggs i indexet. Filerna förblir som de är.
+select-note-unstage = Ändringar du behåller stannar i indexet. De du släpper lämnar det; filerna förblir som de är.
+select-note-discard = Ändringar du släpper tas bort ur filerna, och git behåller ingen kopia av dem.
+side-index = Index
+side-working-tree = Arbetskatalog
+left-out-conflict = { $path } utelämnas: filen har en konflikt. Använd triad-merge resolve.
+left-out-submodule = { $path } utelämnas: det är en undermodul eller ett annat förråd.
+left-out-large = { $path } utelämnas: filen är större än max-file-size-mib.
+left-out-link = { $path } utelämnas: det är en symbolisk länk och core.symlinks är av.
+left-out-special = { $path } utelämnas: det är ingen vanlig fil.
+files-list = Ändrade filer
+keep-all-files = Behåll alla filer
+keep-file = Behåll { $path }
+file-kept = behållen
+file-kept-part = delvis behållen
+file-dropped = släppt
+executable = körbar
+not-executable = inte körbar
+whole-absent = Ingen fil
+whole-text = Text, { $encoding }
+whole-empty = Tom fil
+whole-binary = Binärfil
+whole-large = Fil över storleksgränsen
+whole-link = Länk till { $target }
+whole-bytes =
+    { $count ->
+        [one] { $count } byte
+       *[other] { $count } byte
+    }
 cell-line = { $title }, rad { $line }: { $text }
 cell-no-line = { $title }, ingen rad
 cell-no-line-deleted = { $title }, ingen rad: { $deleted }
@@ -392,6 +438,8 @@ copy-saved =
         [one] Kopia sparad med { $count } konflikt
        *[other] Kopia sparad med { $count } konflikter
     }
+saved-selection = Sparad
+copy-saved-selection = Kopia sparad
 saved =
     { $count ->
         [0] Sparad, löst
@@ -483,6 +531,13 @@ err-resolved-in-tree = { $path } har inga konfliktmarkörer kvar i arbetsträdet
 err-tree-not-text = { $path }: filen i arbetsträdet är inte text ({ $detail }) och kan därför innehålla ändringar som en sparning skulle skriva över; sätt tillbaka text med konfliktmarkörerna, eller lös den för hand
 err-not-a-directory = { $path } är ingen katalog
 err-mixed = diff tar två filer eller två kataloger: { $dir } är en katalog, { $other } är det inte
+err-overlap = kan inte behålla både { $file } och { $below }: { $file } skulle vara både fil och katalog
+err-index-changed = { $path } har ändrats i gits index sedan triad läste den; inget har skrivits
+err-head-changed = { $path } har ändrats i gits HEAD sedan triad läste den; inget har skrivits
+err-file-changed = { $path } har ändrats på disken sedan triad läste den; inget har skrivits
+err-changed-in-save = { $path } ändrades på disken medan det sparades och har inte skrivits; filer före den har skrivits
+err-behind-link = { $path } ligger bakom den symboliska länken { $link }
+err-needs-git = { $command } kräver ett git-förråd; använd { $instead } i ett jj-förråd
 err-git-in-jj = { $path } är ett jj-förråd, där triad slår samman enbart med jj:s semantik; lös med `jj resolve`
 err-git-in-jj-resolve = { $path } är jj:s lösningskatalog, där triad slår samman enbart med jj:s semantik; lös med `jj resolve`
 err-no-markers = inga konfliktmarkörer

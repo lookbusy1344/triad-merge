@@ -14,6 +14,7 @@ use merge_core::merge3::ShapeError;
 use merge_core::text::{BINARY_SNIFF_BYTES, DecodeError, EncodeError};
 use merge_session::diff_tool::DiffToolError;
 use merge_session::dir_diff::DirDiffError;
+use merge_session::edit_tree::TreeError;
 use merge_session::io::WriteError;
 use merge_session::jj_config::ConfigError;
 use merge_session::jj_native::JjError;
@@ -91,6 +92,7 @@ impl Namer {
             ConfigError => jj_config,
             NativeError => native,
             ResolveError => resolve,
+            TreeError => tree,
             DirDiffError => dir_diff,
             DiffToolError => diff_tool,
             SemanticsError => semantics,
@@ -389,6 +391,33 @@ impl Namer {
             // Labels that do not fit are a bug in triad, named as the code names them.
             ResolveError::Labels(_) => error.to_string(),
             ResolveError::NeedsJj(command) => self.needs_jj(command),
+        }
+    }
+
+    fn tree(&self, error: &TreeError) -> String {
+        match error {
+            TreeError::Session(error) => self.session(error),
+            TreeError::Directories(error) => self.dir_diff(error),
+            TreeError::Write(error) => self.write(error),
+            TreeError::Overlap { file, below } => {
+                self.say("err-overlap", &[("file", Arg::Text(file)), ("below", Arg::Text(below))])
+            }
+            TreeError::Vcs(error) => self.vcs(error),
+            TreeError::IndexChanged(path) => self.about("err-index-changed", &shown(path)),
+            TreeError::HeadChanged(path) => self.about("err-head-changed", &shown(path)),
+            TreeError::FileChanged(path) => self.about("err-file-changed", &shown(path)),
+            TreeError::ChangedInSave(path) => self.about("err-changed-in-save", &shown(path)),
+            TreeError::BehindLink { path, link } => {
+                let (path, link) = (shown(path), shown(link));
+                self.say(
+                    "err-behind-link",
+                    &[("path", Arg::Text(&path)), ("link", Arg::Text(&link))],
+                )
+            }
+            TreeError::NeedsGit { command, instead } => self.say(
+                "err-needs-git",
+                &[("command", (*command).into()), ("instead", (*instead).into())],
+            ),
         }
     }
 

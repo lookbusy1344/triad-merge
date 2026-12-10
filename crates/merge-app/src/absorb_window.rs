@@ -113,6 +113,7 @@ pub fn start(
 ) -> Opening<AbsorbWindow> {
     let title = strings::absorb_title();
     let opening = tool_window::open(
+        start.settings.theme,
         gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
         Some(title),
         AbsorbWindow::close_requested,

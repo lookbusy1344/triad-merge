@@ -16,9 +16,9 @@ pub use vcs_jj::{
 use crate::repository::Discovery;
 use crate::resolve::ResolveError;
 
-/// What a jj-native form listed before its window opened: the window shows it first and lists
-/// again only on a refresh.
-#[derive(Debug, Clone)]
+/// What a form that works on a repository listed before its window opened: the window shows it
+/// first and lists again only on a refresh.
+#[derive(Debug)]
 pub enum Listing {
     Stack(Stacked),
     Absorb(Absorbed),
@@ -26,6 +26,8 @@ pub enum Listing {
     Evolog(Evolog),
     Interdiff(crate::native::InterdiffListing),
     InterdiffFile(crate::native::InterdiffFile),
+    /// The changes git's `stage`, `unstage` or `discard` chooses among.
+    Selection(crate::git_select::Selection),
 }
 
 impl Listing {
@@ -43,6 +45,15 @@ impl Listing {
     pub fn absorb(self) -> Option<Absorbed> {
         match self {
             Self::Absorb(listed) => Some(listed),
+            _ => None,
+        }
+    }
+
+    /// The changes a git selection chooses among; none for another form's.
+    #[must_use]
+    pub fn selection(self) -> Option<crate::git_select::Selection> {
+        match self {
+            Self::Selection(listed) => Some(listed),
             _ => None,
         }
     }
