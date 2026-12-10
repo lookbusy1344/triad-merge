@@ -40,6 +40,7 @@ mod scrollbars;
 mod selection;
 mod stack;
 mod syntax;
+mod theme;
 mod tools;
 mod unusual;
 mod whitespace;

@@ -117,10 +117,10 @@ pub fn start(
     exit: impl Fn(ExitCode, &mut App) + 'static,
     cx: &mut App,
 ) -> Opening<DirWindow> {
-    crate::apply_theme(start.settings.theme, cx);
     let title = start.title.as_deref().filter(|title| !title.is_empty());
     let title = title.map_or_else(strings::dirs_title, |title| escaped(title).into_owned().into());
     let opening = tool_window::open(
+        start.settings.theme,
         gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
         Some(title.clone()),
         DirWindow::close_requested,

@@ -73,17 +73,18 @@ pub use merge_session::ExitCode;
 pub use run::run;
 pub use window::{MergeWindow, OpenError, Opening, WindowSettings, open};
 
-/// Hold the windows to `theme`'s appearance; [`Theme::System`] keeps the system's, which
-/// `gpui_kit::init` takes.
+/// Hold the windows, and the title bars and prompts macOS draws for them, to `theme`'s
+/// appearance. [`Theme::System`] takes the system's as the window opens (spec §6.4).
 fn apply_theme(theme: merge_config::settings::Theme, cx: &mut App) {
-    use gpui_kit::component::{Theme as Appearance, ThemeMode};
+    use gpui_kit::WindowAppearance;
     use merge_config::settings::Theme;
-    let mode = match theme {
-        Theme::System => return,
-        Theme::Light => ThemeMode::Light,
-        Theme::Dark => ThemeMode::Dark,
+    let appearance = match theme {
+        Theme::System => cx.window_appearance(),
+        Theme::Light => WindowAppearance::Light,
+        Theme::Dark => WindowAppearance::Dark,
     };
-    Appearance::change(mode, None, cx);
+    gpui_kit::component::Theme::change(appearance, None, cx);
+    cx.set_window_appearance(Some(appearance));
 }
 
 /// Take the result of an update through a weak handle. It fails only when the view or window

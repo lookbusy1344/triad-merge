@@ -6,6 +6,8 @@ Manual checks for releases and changes that affect the behaviour below. Select t
 
 Use the scenario repositories in `test-repos.md`. Check the directory, stack, history, absorb and evolog windows for layout, keys, focus and the accessibility tree.
 
+On macOS, open a tool window under `theme = light` with the system dark, `theme = dark` with the system light, and `theme = system` with each. The title bar and the content match the setting: GPUI's test platform has no title bar, so no test covers it.
+
 Check whitespace symbols and unusual characters, including masked bidirectional controls, in chrome and editor panes (`DESIGN.md` §A6.8, §A6.10). Have native speakers review translations, non-English macOS dialogs and menus; check CJK font fallback on Linux and Windows (§E3.6).
 
 Spoken VoiceOver checks and follow-up work remain deferred by the owner (`PLAN.md` part J).

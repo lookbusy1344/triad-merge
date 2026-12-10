@@ -69,9 +69,9 @@ pub fn start(
     cx: &mut App,
 ) -> Opening<WholeWindow> {
     let WholeStart { title, target, theme } = start;
-    crate::apply_theme(theme, cx);
     let title = strings::visible(&title.into());
     tool_window::open(
+        theme,
         gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
         Some(title.clone()),
         WholeWindow::close_requested,

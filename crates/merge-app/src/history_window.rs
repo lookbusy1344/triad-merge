@@ -98,6 +98,7 @@ pub fn start(
 ) -> Opening<HistoryWindow> {
     let title = SharedString::from(strings::history_title(&start.path.to_string_lossy()));
     let opening = tool_window::open(
+        start.settings.theme,
         gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
         Some(title.clone()),
         HistoryWindow::close_requested,
