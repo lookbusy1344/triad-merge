@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output};
 
 const BINARY: &str = env!("CARGO_BIN_EXE_triad-merge");
@@ -257,7 +257,7 @@ mod unix {
     const READ_ONLY: u32 = 0o444;
     const EXECUTE_BITS: u32 = 0o111;
 
-    fn set_mode(path: &Path, mode: u32) {
+    fn set_mode(path: &std::path::Path, mode: u32) {
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("mode set");
     }
 
