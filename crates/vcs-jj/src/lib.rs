@@ -1198,7 +1198,8 @@ fn read_blob(
 }
 
 /// jj's git import and export lock, held until the guard drops; another jj process waits
-/// for it before it loads the repository.
+/// for it before it loads the repository. jj-lib has the lock type but not the file's name,
+/// which must be jj's own for the two to exclude each other.
 fn lock_git_import_export(workspace: &Workspace) -> Result<jj_lib::lock::FileLock, VcsError> {
     jj_lib::lock::FileLock::lock(workspace.repo_path().join(GIT_IMPORT_EXPORT_LOCK))
         .map_err(backend("locking git's import and export"))

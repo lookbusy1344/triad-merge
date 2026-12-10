@@ -77,7 +77,7 @@ cargo nextest run --workspace -E '(package(merge-core) & test(jj_oracle)) | (pac
 
 A failure in the aliases test means jj's default `revset-aliases` changed: copy jj's set into `vcs_jj::native::DEFAULT_ALIASES`. A failure in the absorb, resolve or interdiff tests means triad departs from jj: fix triad, never the corpus. The departures triad keeps on purpose are listed in `DESIGN.md` §I5 and applied by the tests.
 
-## 5. Check the jj-cli behaviour triad copies
+## 5. Check the jj behaviour triad copies
 
 No oracle covers these. `script/jj-compare OLD NEW` fetches jj's source at both tags into `target/jj-src/` and prints, for each file below, the number of changed lines, `same`, `new` or `gone`. Read each changed file against triad's copy and change triad where jj changed: `diff -u target/jj-src/vOLD/FILE target/jj-src/vNEW/FILE`.
 
@@ -85,7 +85,9 @@ Audit the jj-cli defaults triad relies on as part of this check: config layers, 
 
 | triad | jj | What to compare |
 |---|---|---|
-| `vcs-jj/src/config.rs` | `cli/src/config.rs`, `cli/src/config/*.toml` | Config layers and their order, the user and system paths, `JJ_CONFIG`, the `JJ_*` overrides, `--when` scopes and the context they match, the snapshot defaults. |
+| `vcs-jj/src/config.rs` | `cli/src/config.rs`, `cli/src/config/*.toml` | Config layers and their order, the user and system paths, `JJ_CONFIG`, the `JJ_*` overrides, `--when` scopes and the context they match, the snapshot defaults. The path of git's `info/exclude`, which jj 0.48 takes from a linked work tree's own git directory. |
+| `vcs-jj/src/config.rs` (`secure_paths`, `read_id`) | `config/src/secure_config.rs` | The config ID's length and file names, the `repos` and `workspaces` directories, the legacy paths. A source comment plans for 0.49 to warn about a legacy config file and no longer migrate it. Once `SecureConfig` can find a file without writing, use it and delete the copy. |
+| `vcs-jj/src/lib.rs` (`read_blob`) | `git-backend/src/git_backend.rs` (`read_file`) | Whether jj still holds the whole blob before it returns a reader. Once it gives an object's size or a bounded read, use `Store::read_file` for git stores too. Keep the test that the header's size refuses a file before it is read. |
 | `Cargo.toml` comments on `etcetera` and `whoami` | `cli/src/config.rs`, `cli/Cargo.toml` | The crates jj-cli uses to find the home and config directories, and the host and user names. |
 | `vcs-jj/src/testing.rs` (`ToolOutcome`), `merge-session/src/semantics.rs`, `merge-session/src/origin.rs` | `cli/src/merge_tools/external.rs` | How `jj resolve` reads a merge tool's exit code and output, `$name` interpolation, the diff tool's temporary directory layout. |
 | `vcs-jj/src/tool_config.rs`, `merge-cli`'s `install` | `cli/src/config/merge_tools.toml`, jj's config docs | The `merge-tools.*` keys and their values. |

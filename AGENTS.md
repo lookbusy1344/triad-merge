@@ -17,6 +17,10 @@ triad is built for jj. git comes second, with parity wherever git has the capabi
 - The `vcs` types follow jj's model: n sides, n − 1 bases, optional labels (spec §1.2). git fills the same types. A jj-native feature lives in `vcs-jj`'s own API, outside the `vcs::Repository` trait.
 - Every shared VCS feature passes the conformance suite on jj, internal jj and git repositories. A jj-native feature passes its tests on jj and internal jj repositories.
 - The product reaches jj and git only through jj-lib and gix, never their executables.
+- **IMPORTANT:** use the library's own abstraction for everything a repository holds. Never read, parse or build paths to files inside `.jj` or `.git` by hand: pointer files, refs, config, the index and objects have rules (encoding, canonical paths, linked work trees, secondary workspaces, locks) that a copy gets wrong.
+  - jj: the workspace loader finds the repository, `Store` and `MergedTree` read content, a transaction writes. git: `gix::discover` or `gix::open`, then the `gix::Repository`.
+  - Outside `vcs-jj` and `vcs-git`, go through `vcs::Repository`, `merge_session::backend::Backend` or the jj-native API, never jj-lib or gix.
+  - Bypass an abstraction only when it cannot do the job, such as a read that must not write. Say why in a comment there, and list it in `docs/ARCHITECTURE.md` §4.4. One that copies jj's behaviour also gets a row in `docs/jj-upgrade.md` §5.
 - In a jj repository triad merges with jj's semantics only.
 
 **jj means jj's default layout**, colocated with git, in fixtures, scripts, docs and manual checks. Write "jj repository", never "colocated jj repository". Name the layout only for an internal repository, which keeps its git store inside `.jj` and behaves differently. The default is named in one place:
@@ -130,7 +134,7 @@ Push only on explicit request. Before `jj git push` or moving a shared bookmark,
 | Format | `cargo fmt --all` |
 | Try a merge by hand | `cargo build --workspace`, then the inputs in `fixtures/demo/README.md` |
 | Disposable jj repositories, and the check of triad's jj commands in them; needs the pinned `jj` on `PATH` | `script/gen-conflict-repo`, `script/gen-jj-repo SCENARIO`, `script/test-jj-repos` (`docs/test-repos.md`) |
-| Upgrade jj: pins, oracles, the jj-cli behaviour triad copies, docs and checks | `docs/jj-upgrade.md`: `script/upgrade-jj X.Y.Z`, then `script/jj-compare OLD X.Y.Z` |
+| Upgrade jj: pins, oracles, the jj behaviour triad copies, docs and checks | `docs/jj-upgrade.md`: `script/upgrade-jj X.Y.Z`, then `script/jj-compare OLD X.Y.Z` |
 | Compare the jj-lib and gpui-kit pins with crates.io; reports only, release step 2 | `script/check-pins` |
 | Upgrade gpui-kit: pin, vendored gpui-base, tree-sitter pins, docs and checks | `docs/gpui-kit-upgrade.md`: `script/upgrade-gpui-kit X.Y.Z` |
 | Benchmarks against spec §9 | `cargo bench -p merge-core --bench merge`, `cargo bench -p merge-syntax --bench boundaries`, `cargo bench -p merge-cli --bench memory`, then `script/check-bench` |

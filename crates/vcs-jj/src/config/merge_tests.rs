@@ -242,10 +242,78 @@ fn the_workspace_config_wins_over_the_repo_config() {
 fn a_secondary_workspace_reads_the_repo_its_pointer_names() {
     let w = World::new();
     write(&w.workspace().join(".jj/repo/config.toml"), "keep");
+    let second = secondary(&w, "../../ws/.jj/repo");
+    assert_eq!(same_change(&w.env(), Some(&second)), Some(SameChange::Keep));
+}
+
+/// A secondary workspace whose `.jj/repo` file holds `pointer`.
+fn secondary(w: &World, pointer: &str) -> PathBuf {
     let second = w.dir.path().join("second");
     fs::create_dir_all(second.join(".jj")).unwrap();
-    fs::write(second.join(".jj/repo"), "../../ws/.jj/repo").unwrap();
+    fs::write(second.join(".jj/repo"), pointer).unwrap();
+    second
+}
+
+#[test]
+fn a_secondary_workspace_takes_the_scopes_of_the_repository_it_shares() {
+    let w = World::new();
+    let second = secondary(&w, "../../ws/.jj/repo");
+    scoped_to(&w, &dunce::canonicalize(w.workspace()).unwrap());
     assert_eq!(same_change(&w.env(), Some(&second)), Some(SameChange::Keep));
+}
+
+#[test]
+fn a_repository_scope_for_a_secondary_workspaces_own_directory_does_not_apply() {
+    let w = World::new();
+    let second = secondary(&w, "../../ws/.jj/repo");
+    scoped_to(&w, &second);
+    assert_eq!(same_change(&w.env(), Some(&second)), None);
+    scoped_to(&w, &dunce::canonicalize(&second).unwrap());
+    assert_eq!(same_change(&w.env(), Some(&second)), None);
+}
+
+/// Windows drops a trailing space from a path's last component.
+#[cfg(unix)]
+#[test]
+fn a_repository_path_ending_in_a_space_is_read_whole() {
+    let w = World::new();
+    write(&w.dir.path().join("store /config.toml"), "keep");
+    let second = secondary(&w, "../../store ");
+    assert_eq!(same_change(&w.env(), Some(&second)), Some(SameChange::Keep));
+}
+
+#[test]
+fn a_secondary_workspace_whose_repository_is_a_file_is_refused_naming_it() {
+    let w = World::new();
+    let file = w.dir.path().join("store");
+    fs::write(&file, "").unwrap();
+    let second = secondary(&w, "../../store");
+    let error = merge_settings(&w.env(), Some(&second)).unwrap_err();
+    let file = dunce::canonicalize(file).unwrap();
+    assert!(
+        matches!(
+            &error,
+            ConfigError::Read { path, source }
+                if *path == file && source.kind() == std::io::ErrorKind::NotADirectory
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_secondary_workspace_whose_repository_is_gone_is_refused_naming_it() {
+    let w = World::new();
+    let second = secondary(&w, "../../gone/.jj/repo");
+    let error = merge_settings(&w.env(), Some(&second)).unwrap_err();
+    let missing = second.join(".jj").join("../../gone/.jj/repo");
+    assert!(
+        matches!(
+            &error,
+            ConfigError::Read { path, source }
+                if *path == missing && source.kind() == std::io::ErrorKind::NotFound
+        ),
+        "{error:?}"
+    );
 }
 
 /// A user config whose `[[--scope]]` sets `merge.same-change = "keep"` for the repositories

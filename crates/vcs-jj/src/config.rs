@@ -27,7 +27,7 @@ use jj_lib::config::{
 use jj_lib::default_backend_factories::{
     default_backend_factories, default_working_copy_factories,
 };
-use jj_lib::file_util::expand_home_path;
+use jj_lib::file_util::{PathError, expand_home_path};
 pub use jj_lib::files::FileMergeHunkLevel;
 use jj_lib::fileset::{self, FilesetAliasesMap, FilesetDiagnostics, FilesetParseContext};
 use jj_lib::git::get_git_backend;
@@ -74,7 +74,6 @@ const HOME_CONFIG_FILE: &str = ".jjconfig.toml";
 const REPO_CONFIG_DIR: &str = "repos";
 const WORKSPACE_CONFIG_DIR: &str = "workspaces";
 const UNIX_SYSTEM_CONFIG_DIR: &str = "/etc";
-const REPO_DIR: &str = "repo";
 const REPO_CONFIG_ID: &str = "config-id";
 const WORKSPACE_CONFIG_ID: &str = "workspace-config-id";
 const LEGACY_WORKSPACE_CONFIG: &str = "workspace-config.toml";
@@ -105,7 +104,8 @@ const EXCLUDES_FILE: &str = "core.excludesFile";
 /// git's default global ignore file, below the XDG config directory.
 const GIT_DIR: &str = "git";
 const GIT_IGNORE_FILE: &str = "ignore";
-/// The repository's own ignore file, below the git directory.
+/// The repository's own ignore file, below the git directory. jj-lib chains the ignore files
+/// it is given and finds none itself, so jj-cli names this path too.
 const GIT_INFO_EXCLUDE: [&str; 2] = ["info", "exclude"];
 
 /// Why the user's jj configuration cannot be loaded.
@@ -393,16 +393,16 @@ pub struct MergeSettings {
 ///
 /// [`ConfigError::Load`] for a file that cannot be read or is not TOML,
 /// [`ConfigError::BadId`] for a config ID other than 20 hex digits, [`ConfigError::Read`] for
-/// an ID file or repository pointer that cannot be read, and [`ConfigError::Value`] for a value
-/// jj does not accept; each names the file.
+/// an ID file, repository pointer or repository directory that cannot be read, and
+/// [`ConfigError::Value`] for a value jj does not accept; each names the file.
+/// [`ConfigError::Workspace`] when `workspace` is not a jj workspace.
 pub fn merge_settings(
     env: &ConfigEnv,
     workspace: Option<&Path>,
 ) -> Result<MergeSettings, ConfigError> {
     // No defaults: a key is set only when a file sets it.
     let mut config = user_files(env, StackedConfig::empty())?;
-    let paths =
-        workspace.map(|root| repo_dir(&root.join(JJ_DIR)).map(|repo| (root, repo))).transpose()?;
+    let paths = workspace.map(|root| repo_dir(root).map(|repo| (root, repo))).transpose()?;
     if let Some((root, repo)) = &paths {
         for (source, path) in env.secure_paths(root, repo)? {
             if path.exists() {
@@ -421,7 +421,8 @@ pub fn merge_settings(
 
 impl ConfigEnv {
     /// The repository's and the workspace's files, read-only: in the user config directory
-    /// under the config ID, or without an ID at the legacy path inside `.jj`.
+    /// under the config ID, or without an ID at the legacy path inside `.jj`. jj-lib's
+    /// `SecureConfig` finds the same files, but migrates and writes some as it looks.
     fn secure_paths(
         &self,
         workspace_root: &Path,
@@ -456,17 +457,20 @@ impl ConfigEnv {
     }
 }
 
-/// The repository directory: `.jj/repo`, or in a secondary workspace the directory its
-/// `.jj/repo` file names, relative to `.jj`.
-fn repo_dir(jj_dir: &Path) -> Result<PathBuf, ConfigError> {
-    let repo = jj_dir.join(REPO_DIR);
-    if repo.is_file() {
-        let target = std::fs::read_to_string(&repo)
-            .map_err(|source| ConfigError::Read { path: repo.clone(), source })?;
-        Ok(jj_dir.join(target.trim_end()))
-    } else {
-        Ok(repo)
-    }
+/// The repository directory of the workspace at `workspace_root`, as jj-lib finds it. An error
+/// names the directory a secondary workspace's `.jj/repo` points to.
+fn repo_dir(workspace_root: &Path) -> Result<PathBuf, ConfigError> {
+    let loader =
+        DefaultWorkspaceLoaderFactory.create(workspace_root).map_err(|error| match error {
+            WorkspaceLoadError::Path(PathError { path, source }) => {
+                ConfigError::Read { path: workspace_root.join(JJ_DIR).join(path), source }
+            }
+            WorkspaceLoadError::RepoDoesNotExist(path) => {
+                ConfigError::Read { path, source: std::io::ErrorKind::NotADirectory.into() }
+            }
+            error => ConfigError::Workspace(error),
+        })?;
+    Ok(loader.repo_path().to_owned())
 }
 
 /// The config ID in `path`, or none when the file does not exist. As in jj-lib, an ID is
