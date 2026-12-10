@@ -586,7 +586,7 @@ impl TreeWindow {
             }
             (Err(error), _) => {
                 // OUTPUT may hold a part of this selection, so no exit may claim an earlier one.
-                if matches!(error, TreeError::Write(_)) {
+                if error.partly_written() {
                     self.last_saved = None;
                 }
                 alert(&prompt::cannot_write(), &crate::error_text::describe(&error), window, cx);

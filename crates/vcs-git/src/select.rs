@@ -7,7 +7,10 @@ use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
 use camino::{Utf8Path, Utf8PathBuf};
+use gix::bstr::BString;
+use gix::index::Entry;
 use gix::index::entry::{Flags, Mode, Stage, Stat};
+use gix::status::plumbing::index_as_worktree::traits::{CompareBlobs, FastEq, ReadData};
 use merge_content::{ByteLimit, LimitError};
 use vcs::VcsError;
 
@@ -134,7 +137,8 @@ impl GitRepository {
         let mut paths = match action {
             Action::Unstage => self.staged_paths(head.as_ref(), &index)?,
             Action::Stage | Action::Discard => {
-                self.unstaged_paths(action == Action::Stage && !within.is_empty())?
+                let untracked = action == Action::Stage && !within.is_empty();
+                self.unstaged_paths(untracked, patterns(within, &index), &index)?
             }
         };
         if !within.is_empty() {
@@ -188,21 +192,102 @@ impl GitRepository {
         found.iter().map(AsRef::as_ref).chain(conflicts).map(utf8).collect()
     }
 
-    /// The paths that differ between the index and the files on disk, and with `untracked`
-    /// those git does not track nor ignore.
-    fn unstaged_paths(&self, untracked: bool) -> Result<BTreeSet<Utf8PathBuf>, VcsError> {
-        use gix::status::UntrackedFiles;
-        let files = if untracked { UntrackedFiles::Files } else { UntrackedFiles::None };
-        self.repo
-            .status(gix::progress::Discard)
-            .map_err(backend("reading the status"))?
-            .untracked_files(files)
-            .index_worktree_submodules(None)
-            .index_worktree_rewrites(None)
-            .into_index_worktree_iter(None)
-            .map_err(backend("reading the status"))?
-            .map(|item| utf8(item.map_err(backend("reading the status"))?.rela_path()))
+    /// The paths `patterns` match that differ between the index and the files on disk, and with
+    /// `untracked` those git does not track nor ignore.
+    fn unstaged_paths(
+        &self,
+        untracked: bool,
+        patterns: Vec<BString>,
+        index: &gix::index::State,
+    ) -> Result<BTreeSet<Utf8PathBuf>, VcsError> {
+        use gix::config::tree::gitoxide::Pathspec;
+        use gix::status::index_worktree::{BuiltinSubmoduleStatus, Options};
+        use gix::status::plumbing::index_as_worktree_with_renames::Recorder;
+
+        let mut repo = self.repo.clone();
+        // The environment's defaults are for pathspecs a user writes. These name files: taken
+        // verbatim, `:(top,literal)` would be part of the name, and in any case they would
+        // match other files.
+        let mut config = repo.config_snapshot_mut();
+        for key in [&Pathspec::LITERAL, &Pathspec::ICASE] {
+            config.set_value(key, "false").map_err(backend("setting the status pathspec"))?;
+        }
+        config.commit().map_err(backend("setting the status pathspec"))?;
+        let dirwalk_options = if untracked {
+            let options = repo.dirwalk_options().map_err(backend("reading the status"))?;
+            Some(options.emit_untracked(gix::dir::walk::EmissionMode::Matching))
+        } else {
+            None
+        };
+        let submodules = gix::status::Submodule::Given {
+            ignore: gix::submodule::config::Ignore::All,
+            check_dirty: false,
+        };
+        let submodules = BuiltinSubmoduleStatus::new(repo.clone().into_sync(), submodules)
+            .map_err(backend("reading the status"))?;
+        let mut changes = Recorder { records: Vec::new() };
+        repo.index_worktree_status(
+            index,
+            patterns,
+            &mut changes,
+            BoundedComparison(self.limit),
+            submodules,
+            &mut gix::progress::Discard,
+            &std::sync::atomic::AtomicBool::default(),
+            Options { dirwalk_options, ..Options::default() },
+        )
+        .map_err(backend("reading the status"))?;
+        changes
+            .records
+            .iter()
+            .filter(|item| item.summary().is_some())
+            .map(|item| utf8(item.destination_rela_path()))
             .collect()
+    }
+}
+
+/// Match the given paths and the tracked files that their directories replace.
+fn patterns(within: &[Utf8PathBuf], index: &gix::index::State) -> Vec<BString> {
+    const FROM_ROOT: &str = ":(top,literal)";
+    if within.iter().any(|path| path.as_str().is_empty()) {
+        return Vec::new();
+    }
+    let replaced = within
+        .iter()
+        .flat_map(|path| path.ancestors().skip(1))
+        .filter(|dir| index.entry_range(git_path(dir).as_ref()).is_some());
+    within
+        .iter()
+        .map(Utf8PathBuf::as_path)
+        .chain(replaced)
+        .map(|path| {
+            let mut pattern = BString::from(FROM_ROOT);
+            pattern.extend_from_slice(&git_path(path));
+            pattern
+        })
+        .collect()
+}
+
+/// git's comparison, which takes a file past the limit for changed, unread, unless it is as long
+/// as the index recorded: a copied or touched file is, and only its content tells.
+#[derive(Clone)]
+struct BoundedComparison(ByteLimit);
+
+impl CompareBlobs for BoundedComparison {
+    type Output = ();
+
+    fn compare_blobs<'a, 'b>(
+        &mut self,
+        entry: &Entry,
+        worktree_blob_size: u64,
+        data: impl ReadData<'a>,
+        buf: &mut Vec<u8>,
+    ) -> gix::Result<Option<Self::Output>> {
+        let as_recorded = u64::from(entry.stat.size) == worktree_blob_size;
+        if !as_recorded && self.0.check(worktree_blob_size).is_err() {
+            return Ok(Some(()));
+        }
+        FastEq.compare_blobs(entry, worktree_blob_size, data, buf)
     }
 }
 
@@ -377,8 +462,9 @@ impl Changes<'_> {
             return std::fs::read_link(&file).map(|to| Ok(Version::Link(to))).map_err(fail());
         }
         if metadata.is_dir() {
-            // git lists a directory only for a repository inside this one.
-            let nested = held(&self.index, path).is_none();
+            // git lists a directory for a repository inside this one, or where the index holds
+            // a file, which a repository can have replaced too.
+            let nested = held(&self.index, path).is_none() || is_repository(&file);
             return Ok(if nested { Err(Skipped::Submodule) } else { Ok(Version::Absent) });
         }
         // A read of a named pipe would wait for a writer.
@@ -461,6 +547,13 @@ impl GitRepository {
             }
         })
     }
+}
+
+/// Whether `dir` is the working tree of a repository, one that cannot be opened included. A
+/// bare repository is a directory of files to git.
+fn is_repository(dir: &Utf8Path) -> bool {
+    let opened = GitRepository::open(dir);
+    !matches!(opened, Err(VcsError::NotARepository(_) | VcsError::NoWorkingCopy(_)))
 }
 
 /// Whether `error` stopped a read at the [`ByteLimit`].
@@ -601,20 +694,31 @@ pub struct IndexSave {
     entries: Mutex<BTreeMap<Utf8PathBuf, Known>>,
 }
 
+/// The index's lock, for a save that writes the working tree: until it drops, no program that
+/// takes the lock, as git does, changes the index.
+#[derive(Debug)]
+#[must_use = "the index is free once this drops"]
+pub struct IndexHold {
+    _lock: gix::lock::File,
+}
+
 impl IndexSave {
-    /// Check that the index still holds each of `paths` as it was read.
+    /// Lock the index, and check that it still holds each of `paths` as it was read.
     ///
     /// # Errors
     ///
-    /// [`SelectError::Changed`] when it does not, and [`SelectError::Vcs`] when the index
-    /// cannot be read.
-    pub fn check<'p>(
+    /// [`SelectError::Changed`] when it does not, and [`SelectError::Vcs`] when another
+    /// program holds the lock or the index cannot be read.
+    pub fn hold<'p>(
         &self,
         paths: impl IntoIterator<Item = &'p Utf8Path>,
-    ) -> Result<(), SelectError> {
+    ) -> Result<IndexHold, SelectError> {
         let entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
-        let index = GitRepository::open(&self.root)?.fresh_index()?;
-        paths.into_iter().try_for_each(|path| known(&entries, &index, path).map(drop))
+        let repo = GitRepository::open(&self.root)?;
+        let lock = repo.lock_index()?;
+        let index = repo.fresh_index()?;
+        paths.into_iter().try_for_each(|path| known(&entries, &index, path).map(drop))?;
+        Ok(IndexHold { _lock: lock })
     }
 
     /// Make the index hold `picks`, all in one write. An entry already as picked is not

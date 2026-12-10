@@ -421,10 +421,14 @@ impl Target {
     }
 
     /// Make OUTPUT what `chosen` holds.
-    pub(crate) fn write_chosen(&self, chosen: &Chosen) -> Result<(), WriteError> {
+    pub(crate) fn write_chosen(
+        &self,
+        chosen: &Chosen,
+        before_replace: &dyn Fn() -> Result<(), WriteError>,
+    ) -> Result<(), WriteError> {
         match chosen {
-            Chosen::Side(side) => self.write_whole(*side),
-            Chosen::Edited(encoded) => self.write(encoded),
+            Chosen::Side(side) => self.write_whole_checked(*side, before_replace),
+            Chosen::Edited(encoded) => self.write_checked(encoded, before_replace),
         }
     }
 
@@ -476,12 +480,23 @@ impl Target {
     ///
     /// [`WriteError`] when OUTPUT cannot be written.
     pub fn write_whole(&self, side: usize) -> Result<(), WriteError> {
+        self.write_whole_checked(side, &|| Ok(()))
+    }
+
+    fn write_whole_checked(
+        &self,
+        side: usize,
+        before_replace: &dyn Fn() -> Result<(), WriteError>,
+    ) -> Result<(), WriteError> {
         if self.versions[side] == Version::Absent {
+            before_replace()?;
             return self.remove();
         }
         self.check_links()?;
         match (&self.versions[side], &self.kept[side]) {
-            (Version::File { executable, .. }, Some(bytes)) => self.write_bytes(bytes, *executable),
+            (Version::File { executable, .. }, Some(bytes)) => {
+                self.write_bytes(bytes, *executable, before_replace)
+            }
             (Version::File { executable, .. }, None)
                 if self.holds(*executable, || std::fs::File::open(&self.paths[side]))? =>
             {
@@ -489,10 +504,12 @@ impl Target {
             }
             (Version::Absent, _) => Ok(()),
             (Version::File { executable, .. }, None) => {
-                io::copy_file(&self.paths[side], &self.output, *executable)
+                io::copy_file(&self.paths[side], &self.output, *executable, before_replace)
             }
             (Version::Link(target), _) if self.links_to(target)? => Ok(()),
-            (Version::Link(target), _) => io::write_link(Path::new(target), &self.output),
+            (Version::Link(target), _) => {
+                io::write_link(Path::new(target), &self.output, before_replace)
+            }
         }
     }
 
@@ -503,10 +520,19 @@ impl Target {
     ///
     /// [`WriteError`] when OUTPUT cannot be written.
     pub(crate) fn write(&self, encoded: &EncodedOutput) -> Result<(), WriteError> {
+        self.write_checked(encoded, &|| Ok(()))
+    }
+
+    fn write_checked(
+        &self,
+        encoded: &EncodedOutput,
+        before_replace: &dyn Fn() -> Result<(), WriteError>,
+    ) -> Result<(), WriteError> {
         if self.whole() {
-            return self.write_whole(encoded.file);
+            return self.write_whole_checked(encoded.file, before_replace);
         }
         if self.emptied(encoded) {
+            before_replace()?;
             return self.remove();
         }
         self.check_links()?;
@@ -514,15 +540,20 @@ impl Target {
         let executable = self.versions[encoded.file]
             .executable()
             .or_else(|| self.versions.iter().find_map(Version::executable));
-        self.write_bytes(&encoded.bytes, executable.unwrap_or_default())
+        self.write_bytes(&encoded.bytes, executable.unwrap_or_default(), before_replace)
     }
 
     /// Make OUTPUT a file of `bytes`, unless it is one already.
-    fn write_bytes(&self, bytes: &[u8], executable: bool) -> Result<(), WriteError> {
+    fn write_bytes(
+        &self,
+        bytes: &[u8],
+        executable: bool,
+        before_replace: &dyn Fn() -> Result<(), WriteError>,
+    ) -> Result<(), WriteError> {
         if self.holds(executable, || Ok(bytes))? {
             return Ok(());
         }
-        io::write_file(&self.output, bytes, executable)
+        io::write_file(&self.output, bytes, executable, before_replace)
     }
 
     /// The link in OUTPUT's tree that OUTPUT is behind.

@@ -257,3 +257,67 @@ fn each_save_of_a_discard_goes_on_from_the_last() {
     tree.write(&dropped(1)).expect("writes");
     assert_eq!(on_disk(&fixture), [NEW, OLD]);
 }
+
+/// The staged version of `a.txt` comes through a named pipe, which holds the save at its first
+/// file until this test has acted as another program.
+#[cfg(unix)]
+#[test]
+fn a_discard_holds_the_index_and_writes_over_no_edit_made_while_it_saves() {
+    let fixture = changed();
+    let tree = open(&fixture, Action::Discard);
+    let other = open(&fixture, Action::Stage);
+    let copy = tree.copies().expect("git's versions are copied").join("left").join("a.txt");
+    let spare = copy.with_extension("spare");
+    std::fs::rename(&copy, &spare).expect("moved");
+    let made = std::process::Command::new("mkfifo").arg(&copy).status().expect("runs");
+    assert!(made.success());
+    let drop_both = BTreeMap::from([0, 1].map(|ix| (ix, Chosen::Side(LEFT))));
+    let (saved, staged_meanwhile) = std::thread::scope(|scope| {
+        let save = scope.spawn(|| tree.write(&drop_both));
+        // The open returns once the save reads the pipe. Its later reads find the file.
+        let mut pipe = std::fs::OpenOptions::new().write(true).open(&copy).expect("opens");
+        std::fs::rename(&spare, &copy).expect("moved back");
+        let staged = other.write(&BTreeMap::new());
+        fixture.write("b.txt", b"later\n");
+        std::io::Write::write_all(&mut pipe, OLD).expect("written");
+        drop(pipe);
+        (save.join().expect("no panic"), staged)
+    });
+    let error = staged_meanwhile.expect_err("the save holds the index's lock");
+    assert!(matches!(&error, TreeError::Vcs(_)), "{error}");
+    let error = saved.expect_err("b.txt was edited");
+    assert!(
+        matches!(&error, TreeError::ChangedInSave(path) if path.as_os_str() == "b.txt"),
+        "{error}"
+    );
+    assert_eq!(on_disk(&fixture), [OLD, b"later\n"]);
+    assert_eq!(staged(&fixture), [OLD, OLD]);
+    open(&fixture, Action::Stage).write(&dropped(0)).expect("the lock is gone");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_discard_checks_the_file_again_after_copying_its_replacement() {
+    let fixture = changed();
+    let tree = open(&fixture, Action::Discard);
+    let copy = tree.copies().expect("git's versions are copied").join("left").join("a.txt");
+    let spare = copy.with_extension("spare");
+    std::fs::rename(&copy, &spare).expect("moved");
+    assert!(std::process::Command::new("mkfifo").arg(&copy).status().expect("runs").success());
+    let saved = std::thread::scope(|scope| {
+        let save = scope.spawn(|| tree.write(&dropped(0)));
+        let mut pipe = std::fs::OpenOptions::new().write(true).open(&copy).expect("opens");
+        std::fs::rename(&spare, &copy).expect("moved back");
+        fixture.write("a.txt", b"later\n");
+        std::io::Write::write_all(&mut pipe, OLD).expect("written");
+        drop(pipe);
+        save.join().expect("no panic")
+    });
+    let error = saved.expect_err("the edit survives the copy");
+    assert!(
+        matches!(&error, TreeError::ChangedInSave(path) if path.as_os_str() == "a.txt"),
+        "{error}"
+    );
+    assert_eq!(on_disk(&fixture), [b"later\n", NEW]);
+    assert_eq!(staged(&fixture), [OLD, OLD]);
+}

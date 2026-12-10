@@ -20,17 +20,20 @@ static SCRATCH: std::sync::LazyLock<tempfile::TempDir> =
     std::sync::LazyLock::new(|| tempfile::tempdir().expect("a scratch directory"));
 
 fn triad(dir: &Utf8Path, args: &[&str]) -> Output {
-    Command::new(BINARY)
+    command(dir).args(args).output().expect("binary runs")
+}
+
+fn command(dir: &Utf8Path) -> Command {
+    let mut command = Command::new(BINARY);
+    command
         .env("TRIAD_LOG_DIR", SCRATCH.path())
         .env("TRIAD_CONFIG", SCRATCH.path().join("no-config.triad"))
         .env("GIT_CONFIG_GLOBAL", SCRATCH.path().join("no-gitconfig"))
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("JJ_CONFIG", SCRATCH.path().join("no-jjconfig.toml"))
         .env_remove("TRIAD_LOG")
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .expect("binary runs")
+        .current_dir(dir);
+    command
 }
 
 fn outcome(output: &Output) -> (Option<i32>, String, String) {
@@ -164,6 +167,43 @@ fn paths_are_relative_to_the_working_directory_and_take_untracked_files() {
         index(&fixture),
         [entry("a.txt", NEW), entry("dir/m.txt", b"m\n"), entry("dir/n.txt", b"n\n")]
     );
+}
+
+#[test]
+fn literal_git_pathspecs_keep_scoped_selection_in_its_paths() {
+    let fixture = Fixture::new();
+    let files: &[(&str, &[u8])] = &[("bad.txt", OLD), ("dir/ok.txt", OLD)];
+    fixture.stage(files);
+    fixture.write("bad.txt", NEW);
+    fixture.write("dir/ok.txt", NEW);
+    fixture.append_config("[filter \"broken\"]\n\tclean = false\n\trequired = true\n");
+    fixture.write(".gitattributes", b"bad.txt filter=broken\n");
+    let ran = command(&fixture.root().join("dir"))
+        .env("GIT_LITERAL_PATHSPECS", "1")
+        .args(["stage", "ok.txt", "--headless"])
+        .output()
+        .expect("binary runs");
+    assert_eq!(outcome(&ran), quiet());
+    assert_eq!(index(&fixture), [entry("bad.txt", OLD), entry("dir/ok.txt", NEW)]);
+}
+
+/// Two names that differ in case are two files, whatever git is told of pathspecs.
+#[test]
+fn git_icase_pathspecs_run_no_filter_of_a_file_named_in_another_case() {
+    let fixture = Fixture::new();
+    fixture.stage(&[("dir/ok.txt", OLD), ("DIR/OK.txt", OLD)]);
+    fixture.write("dir/ok.txt", NEW);
+    fixture.write("DIR/OK.txt", NEW);
+    fixture.append_config(
+        "[core]\n\tignorecase = false\n[filter \"broken\"]\n\tclean = false\n\trequired = true\n",
+    );
+    fixture.write(".gitattributes", b"DIR/OK.txt filter=broken\n");
+    let ran = command(fixture.root())
+        .env("GIT_ICASE_PATHSPECS", "1")
+        .args(["stage", "dir/ok.txt", "--headless"])
+        .output()
+        .expect("binary runs");
+    assert_eq!(outcome(&ran), quiet());
 }
 
 #[test]
@@ -456,4 +496,65 @@ mod jj {
             assert_eq!(outcome(&ran), (Some(ERROR), String::new(), expected));
         }
     }
+}
+
+/// `git add` refuses such a path too: the file belongs to another path, or to no path of the
+/// repository.
+#[cfg(unix)]
+#[test]
+fn a_path_behind_a_link_is_refused() {
+    let fixture = Fixture::new();
+    let files: &[(&str, &[u8])] = &[("real/a", OLD)];
+    fixture.commit("one", files);
+    fixture.stage(files);
+    fixture.write("real/a", NEW);
+    std::os::unix::fs::symlink("real", fixture.root().join("alias")).expect("linked");
+    std::os::unix::fs::symlink(".", fixture.root().join("here")).expect("linked");
+    let root = dunce::canonicalize(fixture.root()).expect("canonical");
+    for (link, below) in [("alias", "a"), ("here", "real")] {
+        let link = root.join(link);
+        let expected = format!(
+            "triad-merge: {} is behind the symbolic link {}\n",
+            link.join(below).display(),
+            link.display()
+        );
+        for command in ["stage", "discard"] {
+            let path = link.join(below);
+            let ran =
+                triad(fixture.root(), &[command, path.to_str().expect("UTF-8"), "--headless"]);
+            assert_eq!(outcome(&ran), (Some(ERROR), String::new(), expected.clone()), "{command}");
+        }
+    }
+    let ran = triad(fixture.root(), &["stage", "alias/a", "--headless"]);
+    assert_eq!(ran.status.code(), Some(ERROR), "relative to the working directory too");
+    assert_eq!(index(&fixture), [entry("real/a", OLD)]);
+    assert_eq!(outcome(&triad(fixture.root(), &["stage", "alias", "--headless"])), quiet());
+    assert_eq!(index(&fixture), [entry("alias", b"real"), entry("real/a", OLD)]);
+}
+
+/// The index and `HEAD` hold the path, whatever the working tree has in its place.
+#[cfg(unix)]
+#[test]
+fn unstage_takes_a_path_whose_directory_a_link_replaced() {
+    let fixture = Fixture::new();
+    fixture.commit("one", &[("dir/a", OLD)]);
+    fixture.stage(&[("dir/a", NEW)]);
+    fixture.write("real/a", NEW);
+    std::os::unix::fs::symlink("real", fixture.root().join("dir")).expect("linked");
+    assert_eq!(outcome(&run(&fixture, &["unstage", "dir/a"], &[&drop_all("dir/a")])), quiet());
+    assert_eq!(index(&fixture), [entry("dir/a", OLD)]);
+}
+
+/// A link outside the repository that leads to its root names the root.
+#[cfg(unix)]
+#[test]
+fn a_path_through_a_link_to_the_repository_is_inside_it() {
+    let fixture = changed();
+    let other = tempfile::tempdir().expect("another directory");
+    let link = other.path().join("link");
+    std::os::unix::fs::symlink(fixture.root(), &link).expect("linked");
+    let path = link.join("a.txt");
+    let ran = triad(fixture.root(), &["stage", path.to_str().expect("UTF-8"), "--headless"]);
+    assert_eq!(outcome(&ran), quiet());
+    assert_eq!(index(&fixture), [entry("a.txt", NEW), entry("gone.txt", b"g\n")]);
 }

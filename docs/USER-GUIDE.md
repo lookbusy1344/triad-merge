@@ -402,7 +402,7 @@ They do the work of `git add -p`, `git reset -p` and `git restore -p` in the win
 - `unstage` keeps the kept changes staged and takes the dropped ones out of the index. Your files stay as they are.
 - `discard` removes the dropped changes from your files. git keeps no copy of them.
 
-Save & Exit (⌘Q) writes the choice; Cancel (⌘W) changes nothing. Save (⌘S) writes it and leaves the window open. When another program stages, commits or edits one of the files meanwhile, the save names it and writes nothing: close the window and run the command again.
+Save & Exit (⌘Q) writes the selection. Save (⌘S) writes it and leaves the window open. When a file has changed before Save, the command names it and keeps the window open. `discard` checks each replacement just before it takes effect. If it detects a new edit, the file stays as edited and any files already written keep their new contents. Close the window and run the command again to select from the current versions. After a crash, what you saved stays, but choices made after the last Save are lost.
 
 The note over the list names each path left out and why. A file in conflict is one; run `triad-merge resolve` first. So are a submodule or other repository, a file past `max-file-size-mib`, a named pipe, socket or device and, with `core.symlinks` off, a symbolic link.
 

@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use vcs::{RepoKind, VcsError};
@@ -12,6 +12,7 @@ use vcs_git::GitRepository;
 pub use vcs_git::select::{Action, Skipped};
 use vcs_git::select::{Version, Versions};
 
+use crate::SessionError;
 use crate::edit::{Bits, OnDisk};
 use crate::edit_tree::{Sink, Tree, TreeError, depth};
 use crate::invocation::{Edit, Select};
@@ -77,7 +78,8 @@ pub struct Selection {
 /// # Errors
 ///
 /// [`TreeError::NeedsGit`] in a jj repository, [`TreeError::Vcs`] outside any repository, for
-/// a path outside it, or when git's data cannot be read, and [`TreeError::Write`] when a
+/// a path outside it, or when git's data cannot be read, [`TreeError::BehindLink`] for a path
+/// to stage or discard that lies behind a link in the working tree, and [`TreeError::Write`] when a
 /// version cannot be copied.
 pub fn open(cwd: &Path, select: &Select, run: &mut RunRepository) -> Result<Selection, TreeError> {
     let Select { action, paths } = select;
@@ -87,8 +89,10 @@ pub fn open(cwd: &Path, select: &Select, run: &mut RunRepository) -> Result<Sele
     let limit = run.discovery().limit();
     let root = run.require()?.root().to_owned();
     let repo = GitRepository::open(&root)?.with_limit(limit);
-    let within =
-        paths.iter().map(|path| inside(&cwd.join(path), &root)).collect::<Result<Vec<_>, _>>()?;
+    let within = paths
+        .iter()
+        .map(|path| inside(cwd, path, &root, *action))
+        .collect::<Result<Vec<_>, _>>()?;
     let changes = repo.selectable(*action, &within)?;
 
     let fail = |source| WriteError { path: std::env::temp_dir(), source };
@@ -138,22 +142,56 @@ pub fn open(cwd: &Path, select: &Select, run: &mut RunRepository) -> Result<Sele
     Ok(Selection { tree: Tree::copied(roots, listed, sink, copies, limit)?, left })
 }
 
-/// `path` relative to the repository's `root`. A link there is the path itself, not where it
-/// leads, as git takes it.
-fn inside(path: &Path, root: &Utf8Path) -> Result<Utf8PathBuf, VcsError> {
-    let whole = absolute(path)?;
-    let named = match (path.parent(), path.file_name()) {
-        (Some(dir), Some(name)) => {
-            let dir = absolute(dir)?;
-            Utf8PathBuf::from_path_buf(dir.as_std_path().join(name)).map_err(VcsError::NotUtf8)?
-        }
-        _ => whole.clone(),
+/// `path`, from the directory `cwd`, relative to the repository's `root`. Its names lead there
+/// as git takes them: `..` takes the name before it away, and a link is the path itself. Only
+/// an unstage, which reads no file, takes a path behind a link.
+fn inside(
+    cwd: &Path,
+    path: &Path,
+    root: &Utf8Path,
+    action: Action,
+) -> Result<Utf8PathBuf, TreeError> {
+    let path = without_dots(&absolute(cwd)?.as_std_path().join(path));
+    // The outermost, since a link in the working tree can lead to the root too.
+    let top = path
+        .ancestors()
+        .filter(|dir| dunce::canonicalize(dir).is_ok_and(|dir| dir == root.as_std_path()))
+        .last();
+    let Some(below) = top.and_then(|top| path.strip_prefix(top).ok()) else {
+        return Err(VcsError::OutsideRepository(absolute(&path)?).into());
     };
-    let relative = |path: &Utf8Path| path.strip_prefix(root).map(Utf8Path::to_owned).ok();
-    match relative(&named).or_else(|| relative(&whole)) {
-        Some(path) => Ok(path),
-        None => Err(VcsError::OutsideRepository(whole)),
-    }
+    let (Some(dir), Some(name)) = (below.parent(), below.file_name()) else {
+        return Ok(Utf8PathBuf::new());
+    };
+    let in_tree = root.as_std_path().join(below);
+    let link = io::link_above(&in_tree, depth(below))
+        .map_err(|source| SessionError::Read { path: in_tree.clone(), source })?;
+    let named = match link {
+        Some(link) if action != Action::Unstage => {
+            return Err(TreeError::BehindLink { link: link.to_owned(), path: in_tree });
+        }
+        Some(_) => below.to_owned(),
+        // The directories as the disk spells them, where it ignores case.
+        None => match absolute(&root.as_std_path().join(dir))?.strip_prefix(root) {
+            Ok(dir) => dir.as_std_path().join(name),
+            Err(_) => below.to_owned(),
+        },
+    };
+    Ok(Utf8PathBuf::from_path_buf(named).map_err(VcsError::NotUtf8)?)
+}
+
+/// The absolute `path` without `.` and `..`, whatever is on disk.
+fn without_dots(path: &Path) -> PathBuf {
+    path.components().fold(PathBuf::new(), |mut whole, component| {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                whole.pop();
+            }
+            component => whole.push(component),
+        }
+        whole
+    })
 }
 
 /// Write `version` to `path` in a new tree, its executable bit on the file when `bits` are

@@ -56,9 +56,23 @@ pub enum TreeError {
     /// Another program changed a file since the window read it.
     #[error("{0} changed on disk since triad read it; nothing is written")]
     FileChanged(PathBuf),
+    /// Another program changed a file after the save wrote others.
+    #[error("{0} changed on disk during the save and is not written; files before it are")]
+    ChangedInSave(PathBuf),
+    /// A path given to a command that reads the working tree, below a symbolic link there.
+    #[error("{} is behind the symbolic link {}", .path.display(), .link.display())]
+    BehindLink { path: PathBuf, link: PathBuf },
     /// A command that writes git's index, in a jj repository.
     #[error("{command} needs a git repository; in a jj repository, use {instead}")]
     NeedsGit { command: &'static str, instead: &'static str },
+}
+
+impl TreeError {
+    /// Whether the save that failed may have written some of its paths.
+    #[must_use]
+    pub fn partly_written(&self) -> bool {
+        matches!(self, Self::Write(_) | Self::ChangedInSave(_))
+    }
 }
 
 impl From<SelectError> for TreeError {
@@ -361,8 +375,9 @@ impl Tree {
     ///
     /// [`TreeError::Overlap`], [`TreeError::IndexChanged`], [`TreeError::HeadChanged`] and
     /// [`TreeError::FileChanged`] before anything is written. [`TreeError::Write`] for the
-    /// first path that cannot be written: the paths before it stay written, and the next write
-    /// does the rest.
+    /// first path that cannot be written, and [`TreeError::ChangedInSave`] for one that changed
+    /// since the write began: the paths before it stay written, and the next write does the
+    /// rest.
     pub fn write(&self, chosen: &BTreeMap<usize, Chosen>) -> Result<(), TreeError> {
         let (kept, gone): (Vec<_>, Vec<_>) = self
             .entries
@@ -380,7 +395,9 @@ impl Tree {
             }
         }
         match &self.sink {
-            Sink::Output => write_files(&kept, &gone, |_, _| Ok(())),
+            Sink::Output => write_files(&kept, &gone, |entry, chosen, write| {
+                Ok(write(entry, chosen, &|| Ok(()))?)
+            }),
             Sink::Index { index, files } => {
                 if let Some(files) = files {
                     for Entry { path, target } in &self.entries {
@@ -394,14 +411,40 @@ impl Tree {
             Sink::WorkingTree { held, index } => {
                 let paths: Vec<_> =
                     self.entries.iter().map(Entry::git_path).collect::<Result<_, _>>()?;
-                index.check(paths)?;
+                // Until the last file is written: what a dropped change brings back stays the
+                // index's version.
+                let _hold = index.hold(paths)?;
                 // A panic in another save leaves hashes that at worst refuse this one.
                 let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
                 for Entry { path, target } in &self.entries {
                     check_file(path, target, held.get(path))?;
                 }
                 // A save that fails leaves the files it did not reach as they were held.
-                write_files(&kept, &gone, |Entry { path, target }, chosen| {
+                write_files(&kept, &gone, |entry, chosen, write| {
+                    let Entry { path, target } = entry;
+                    // Again: the writes before it take time.
+                    check_file(path, target, held.get(path)).map_err(|error| match error {
+                        TreeError::FileChanged(path) => TreeError::ChangedInSave(path),
+                        error => error,
+                    })?;
+                    let before_replace = || {
+                        check_file(path, target, held.get(path)).map_err(|error| WriteError {
+                            path: target.output().to_owned(),
+                            source: std::io::Error::other(error),
+                        })
+                    };
+                    write(entry, chosen, &before_replace).map_err(|error| {
+                        match error
+                            .source
+                            .get_ref()
+                            .and_then(|source| source.downcast_ref::<TreeError>())
+                        {
+                            Some(TreeError::FileChanged(_)) => {
+                                TreeError::ChangedInSave(path.clone())
+                            }
+                            _ => TreeError::Write(error),
+                        }
+                    })?;
                     held.remove(path);
                     if let Some(found) = target.saved(chosen, self.limit)? {
                         held.insert(path.clone(), found);
@@ -451,20 +494,29 @@ fn check_file(path: &Path, target: &Target, known: Option<&OnDisk>) -> Result<()
     }
 }
 
-/// Remove the files `gone`, then write the files `kept`, and call `done` after each.
+/// Runs once the replacement is ready, just before it takes OUTPUT's place; an error stops it.
+type BeforeReplace<'a> = dyn Fn() -> Result<(), WriteError> + 'a;
+/// Makes OUTPUT what is chosen for an entry.
+type WriteEntry = fn(&Entry, &Chosen, &BeforeReplace<'_>) -> Result<(), WriteError>;
+
+/// Remove the files `gone`, then write the files `kept`. `each` gets an entry, its choice and
+/// what writes it.
 fn write_files(
     kept: &[(&Entry, &Chosen)],
     gone: &[(&Entry, &Chosen)],
-    mut done: impl FnMut(&Entry, &Chosen) -> Result<(), TreeError>,
+    mut each: impl FnMut(&Entry, &Chosen, WriteEntry) -> Result<(), TreeError>,
 ) -> Result<(), TreeError> {
     for (entry, chosen) in gone {
-        entry.target.remove()?;
-        done(entry, chosen)?;
+        each(entry, chosen, |entry, _, before_replace| {
+            before_replace()?;
+            entry.target.remove()
+        })?;
     }
     for (entry, chosen) in kept {
-        entry.target.make_room()?;
-        entry.target.write_chosen(chosen)?;
-        done(entry, chosen)?;
+        each(entry, chosen, |entry, chosen, before_replace| {
+            entry.target.make_room()?;
+            entry.target.write_chosen(chosen, before_replace)
+        })?;
     }
     Ok(())
 }

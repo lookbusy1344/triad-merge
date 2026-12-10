@@ -237,3 +237,47 @@ fn a_crash_restores_the_choices_to_the_same_command_only(cx: &mut TestAppContext
     cx.run_until_parked();
     assert_eq!(label(cx, opened.window, keep_id(A)), "Keep a.txt, dropped");
 }
+
+/// Files before the one edited are written, so the code of the save before no longer holds. The
+/// staged version of `c.bin` comes through a named pipe, which holds the save there until
+/// another program has edited `e.bin`.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_discard_stopped_by_an_edit_takes_back_the_code_of_the_save_before(cx: &mut TestAppContext) {
+    const E: usize = 2;
+    let fixture = changed();
+    fixture.stage(&[("a.txt", OLD), ("c.bin", b"1\0"), ("e.bin", b"1\0")]);
+    fixture.write("e.bin", b"2\0\0");
+    let opened = open(cx, &fixture, Action::Discard);
+    press(cx, opened.window, "secondary-s");
+    click(cx, opened.window, keep_id(BIN));
+    click(cx, opened.window, keep_id(E));
+    let copy = opened.copies.join("left").join("c.bin");
+    let spare = copy.with_extension("spare");
+    std::fs::rename(&copy, &spare).expect("moved");
+    let edited = fixture.root().join("e.bin");
+    let made = std::process::Command::new("mkfifo").arg(&copy).status().expect("runs");
+    assert!(made.success());
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut pipe = std::fs::OpenOptions::new().write(true).open(&copy).expect("opens");
+            std::fs::rename(&spare, &copy).expect("moved back");
+            std::fs::write(&edited, b"3\0\0").expect("written");
+            std::io::Write::write_all(&mut pipe, b"1\0").expect("written");
+        });
+        press(cx, opened.window, "secondary-s");
+    });
+    let (_, detail) = cx.pending_prompt().expect("an alert");
+    assert_eq!(
+        detail,
+        "e.bin changed on disk during the save and is not written; files before it are"
+    );
+    cx.simulate_prompt_answer("OK");
+    cx.run_until_parked();
+    assert_eq!(on_disk(&fixture, "c.bin"), b"1\0");
+    assert_eq!(on_disk(&fixture, "e.bin"), b"3\0\0");
+    press(cx, opened.window, "secondary-w");
+    cx.simulate_prompt_answer("Discard");
+    cx.run_until_parked();
+    assert_eq!(opened.finished.codes(), [ExitCode::Cancelled]);
+}

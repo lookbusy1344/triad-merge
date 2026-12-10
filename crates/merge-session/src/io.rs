@@ -80,9 +80,16 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> Result<(), WriteError> {
 /// # Errors
 ///
 /// As [`write_atomic`], a directory at `path` included.
-pub(crate) fn write_file(path: &Path, bytes: &[u8], executable: bool) -> Result<(), WriteError> {
+pub(crate) fn write_file(
+    path: &Path,
+    bytes: &[u8],
+    executable: bool,
+    before_replace: &dyn Fn() -> Result<(), WriteError>,
+) -> Result<(), WriteError> {
     make_parent(path)?;
-    write_replacing(path, Access::File { executable }, |file| file.write_all(bytes))
+    write_replacing_checked(path, Access::File { executable }, before_replace, |file| {
+        file.write_all(bytes)
+    })
 }
 
 /// Make `path` a copy of the file `from` as [`write_file`] does, a buffer at a time, so a file
@@ -91,9 +98,14 @@ pub(crate) fn write_file(path: &Path, bytes: &[u8], executable: bool) -> Result<
 /// # Errors
 ///
 /// As [`write_file`], and when `from` cannot be read.
-pub(crate) fn copy_file(from: &Path, path: &Path, executable: bool) -> Result<(), WriteError> {
+pub(crate) fn copy_file(
+    from: &Path,
+    path: &Path,
+    executable: bool,
+    before_replace: &dyn Fn() -> Result<(), WriteError>,
+) -> Result<(), WriteError> {
     make_parent(path)?;
-    write_replacing(path, Access::File { executable }, |file| {
+    write_replacing_checked(path, Access::File { executable }, before_replace, |file| {
         io::copy(&mut fs::File::open(from)?, file).map(|_| ())
     })
 }
@@ -105,11 +117,16 @@ pub(crate) fn copy_file(from: &Path, path: &Path, executable: bool) -> Result<()
 ///
 /// [`WriteError`] when the link cannot be made, or a directory is at `path`. `path` is then
 /// unchanged.
-pub(crate) fn write_link(target: &Path, path: &Path) -> Result<(), WriteError> {
+pub(crate) fn write_link(
+    target: &Path,
+    path: &Path,
+    before_replace: &dyn Fn() -> Result<(), WriteError>,
+) -> Result<(), WriteError> {
     let fail = |source| WriteError { path: path.to_owned(), source };
     make_parent(path)?;
     let dir = path.parent().unwrap_or(Path::new(""));
     let link = Builder::new().make_in(dir, |link| symlink(target, link)).map_err(fail)?;
+    before_replace()?;
     link.persist(path).map_err(|e| fail(e.error))?;
     sync_dir_of(path);
     Ok(())
@@ -287,6 +304,15 @@ fn write_replacing(
     access: Access,
     write: impl FnOnce(&mut fs::File) -> io::Result<()>,
 ) -> Result<(), WriteError> {
+    write_replacing_checked(path, access, &|| Ok(()), write)
+}
+
+fn write_replacing_checked(
+    path: &Path,
+    access: Access,
+    before_replace: &dyn Fn() -> Result<(), WriteError>,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> Result<(), WriteError> {
     let fail = |source| WriteError { path: path.to_owned(), source };
     let target = match access {
         Access::File { .. } => Cow::Borrowed(path),
@@ -312,6 +338,7 @@ fn write_replacing(
     }
     write(temp.as_file_mut()).map_err(fail)?;
     temp.as_file().sync_all().map_err(fail)?;
+    before_replace()?;
     // On failure the error owns the temporary file, which deletes it when dropped.
     temp.persist(&target).map_err(|e| fail(e.error))?;
     sync_dir_of(&target);

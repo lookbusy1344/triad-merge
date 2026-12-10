@@ -434,3 +434,115 @@ mod unix {
         assert_eq!(index(&fixture)[0], ("a.txt".to_owned(), Mode::SYMLINK, b"gone".to_vec()));
     }
 }
+
+/// A filter that fails, on a file not asked for, is none of the command's.
+#[test]
+fn a_path_given_runs_no_filter_of_another_file() {
+    let fixture = changed();
+    fixture.append_config("[filter \"broken\"]\n\tclean = false\n\trequired = true\n");
+    fixture.write(".gitattributes", b"a.txt filter=broken\n");
+    for action in [Action::Stage, Action::Discard] {
+        assert_eq!(
+            listed(&fixture, action, &["b.txt"]),
+            [both("b.txt", file(OLD), file(NEW))],
+            "{action:?}"
+        );
+    }
+    let repo = fixture.open();
+    assert!(repo.selectable(Action::Stage, &["a.txt".into()]).is_err(), "the filter does fail");
+}
+
+#[test]
+fn a_file_past_the_limit_runs_no_filter() {
+    use merge_content::ByteLimit;
+
+    let fixture = changed();
+    fixture.append_config("[filter \"broken\"]\n\tclean = false\n\trequired = true\n");
+    fixture.write(".gitattributes", b"a.txt filter=broken\n");
+    let limit = ByteLimit::from_mib(1).expect("a small limit");
+    fixture.write("a.txt", &vec![b'x'; usize::try_from(limit.probe()).expect("one MiB")]);
+    let repo = fixture.open().with_limit(limit);
+    for action in [Action::Stage, Action::Discard] {
+        let changes = repo.selectable(action, &["a.txt".into()]).expect("listed");
+        assert_eq!(changes.paths(), [Utf8Path::new("a.txt")]);
+        assert_eq!(
+            changes.versions(Utf8Path::new("a.txt")).expect("read"),
+            Versions::Skipped(Skipped::TooLarge)
+        );
+    }
+}
+
+/// A copied or touched file has another time than the index recorded, and the same bytes.
+#[test]
+fn an_unchanged_file_past_the_limit_is_not_listed() {
+    let fixture = Fixture::new();
+    let limit = merge_content::ByteLimit::from_mib(1).expect("a limit");
+    let large = vec![b'x'; usize::try_from(limit.probe()).expect("one MiB")];
+    fixture.stage(&[("a.txt", &large)]);
+    let file = fixture.write("a.txt", &large);
+    let mut index = gix::open(fixture.root()).expect("opens").open_index().expect("an index");
+    let metadata = gix::index::fs::Metadata::from_path_no_follow(file.as_std_path()).expect("read");
+    let mut stat = gix::index::entry::Stat::from_fs(&metadata).expect("a stat");
+    stat.mtime.secs -= 60;
+    index.entries_mut()[0].stat = stat;
+    index.write(gix::index::write::Options::default()).expect("written");
+
+    let repo = fixture.open().with_limit(limit);
+    for action in [Action::Stage, Action::Discard] {
+        assert!(repo.selectable(action, &[]).expect("listed").paths().is_empty(), "{action:?}");
+    }
+    fixture.write("a.txt", &vec![b'y'; large.len()]);
+    for action in [Action::Stage, Action::Discard] {
+        let changes = repo.selectable(action, &[]).expect("listed");
+        assert_eq!(changes.paths(), [Utf8Path::new("a.txt")], "{action:?}");
+    }
+}
+
+/// A path is a name, whatever it means in a git pathspec: the filter of a file it would match
+/// as a pattern does not run.
+#[test]
+fn a_path_given_is_no_pattern() {
+    let fixture = Fixture::new();
+    let files: &[(&str, &[u8])] = &[("[ab].txt", OLD), ("a.txt", OLD)];
+    fixture.commit("one", files);
+    fixture.stage(files);
+    fixture.write("[ab].txt", NEW);
+    fixture.write("a.txt", NEW);
+    fixture.append_config("[filter \"broken\"]\n\tclean = false\n\trequired = true\n");
+    fixture.write(".gitattributes", b"/a.txt filter=broken\n");
+    assert_eq!(names(&fixture, Action::Stage, &["[ab].txt"]), ["[ab].txt"]);
+}
+
+#[test]
+fn a_path_given_lists_a_file_of_a_directory_that_is_gone() {
+    let fixture = Fixture::new();
+    let files: &[(&str, &[u8])] = &[("dir/a", OLD), ("dir/b", OLD)];
+    fixture.commit("one", files);
+    fixture.stage(files);
+    for within in ["dir/a", "dir"] {
+        let expected: &[&str] = if within == "dir" { &["dir/a", "dir/b"] } else { &["dir/a"] };
+        assert_eq!(names(&fixture, Action::Stage, &[within]), expected);
+        assert_eq!(names(&fixture, Action::Discard, &[within]), expected);
+    }
+}
+
+/// git stages a repository in the place of a file as a submodule, never as a deletion.
+#[test]
+fn a_file_replaced_by_a_repository_is_skipped_by_name() {
+    let fixture = Fixture::new();
+    let files: &[(&str, &[u8])] = &[("dir", OLD), ("nested", OLD)];
+    fixture.commit("one", files);
+    fixture.stage(files);
+    gix::init(fixture.root().join("nested")).expect("git init");
+    std::fs::create_dir(fixture.root().join("dir")).expect("made");
+    for action in [Action::Stage, Action::Discard] {
+        assert_eq!(
+            listed(&fixture, action, &[]),
+            [
+                both("dir", file(OLD), Version::Absent),
+                ("nested".to_owned(), Versions::Skipped(Skipped::Submodule)),
+            ],
+            "{action:?}"
+        );
+    }
+}

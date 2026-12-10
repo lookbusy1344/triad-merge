@@ -406,6 +406,14 @@ impl Namer {
             TreeError::IndexChanged(path) => self.about("err-index-changed", &shown(path)),
             TreeError::HeadChanged(path) => self.about("err-head-changed", &shown(path)),
             TreeError::FileChanged(path) => self.about("err-file-changed", &shown(path)),
+            TreeError::ChangedInSave(path) => self.about("err-changed-in-save", &shown(path)),
+            TreeError::BehindLink { path, link } => {
+                let (path, link) = (shown(path), shown(link));
+                self.say(
+                    "err-behind-link",
+                    &[("path", Arg::Text(&path)), ("link", Arg::Text(&link))],
+                )
+            }
             TreeError::NeedsGit { command, instead } => self.say(
                 "err-needs-git",
                 &[("command", (*command).into()), ("instead", (*instead).into())],
