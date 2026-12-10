@@ -134,7 +134,7 @@ Push only on explicit request. Before `jj git push` or moving a shared bookmark,
 | Format | `cargo fmt --all` |
 | Try a merge by hand | `cargo build --workspace`, then the inputs in `fixtures/demo/README.md` |
 | Disposable jj repositories, and the check of triad's jj commands in them; needs the pinned `jj` on `PATH` | `script/gen-conflict-repo`, `script/gen-jj-repo SCENARIO`, `script/test-jj-repos` (`docs/test-repos.md`) |
-| Upgrade jj: pins, oracles, the jj-cli behaviour triad copies, docs and checks | `docs/jj-upgrade.md`: `script/upgrade-jj X.Y.Z`, then `script/jj-compare OLD X.Y.Z` |
+| Upgrade jj: pins, oracles, the jj behaviour triad copies, docs and checks | `docs/jj-upgrade.md`: `script/upgrade-jj X.Y.Z`, then `script/jj-compare OLD X.Y.Z` |
 | Compare the jj-lib and gpui-kit pins with crates.io; reports only, release step 2 | `script/check-pins` |
 | Upgrade gpui-kit: pin, vendored gpui-base, tree-sitter pins, docs and checks | `docs/gpui-kit-upgrade.md`: `script/upgrade-gpui-kit X.Y.Z` |
 | Benchmarks against spec §9 | `cargo bench -p merge-core --bench merge`, `cargo bench -p merge-syntax --bench boundaries`, `cargo bench -p merge-cli --bench memory`, then `script/check-bench` |

@@ -15,6 +15,8 @@ readonly dest=target/jj-src
 # The files docs/jj-upgrade.md §5 names, each with what triad takes from it.
 readonly watched=(
     "cli/src/config.rs|config layers, paths, JJ_* overrides, --when scopes (vcs-jj config.rs)"
+    "config/src/secure_config.rs|config IDs, file names and legacy paths (vcs-jj config.rs)"
+    "git-backend/src/git_backend.rs|whether read_file holds the whole blob (vcs-jj lib.rs read_blob)"
     "cli/src/config/misc.toml|snapshot and git defaults (vcs-jj config.rs)"
     "cli/src/config/revsets.toml|default revset-aliases (vcs-jj native.rs DEFAULT_ALIASES)"
     "cli/src/config/merge_tools.toml|merge-tools.* keys (vcs-jj tool_config.rs, install)"
