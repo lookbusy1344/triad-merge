@@ -936,6 +936,7 @@ jj opens a window per file, and the three texts share a name. So the panes are t
 - **Modes.** jj makes LEFT read-only, so its mode is not copied. The executable bit is set for whoever may read OUTPUT, or cleared; the other bits stay OUTPUT's, or a new file's.
 - **Links.** A save to a merge's OUTPUT follows a link there. A selection replaces it: the link is the thing chosen, and its target may lie outside jj's tree. A link in place of a directory above the path, inside jj's tree, is an entry of its own: the paths behind it are absent, and nothing is written or removed through it (`io::link_above`).
 - **The whole-file window is a tool window**, not the merge window with empty panes: the two versions are two rows, and the selected one is the result. It writes from a background thread, and its frame's Save & Exit handler is overridden, since other tool windows have nothing to save.
+- **Pipes and open files.** A pipe gives its bytes once, and on macOS a second read of `/dev/fd/N` goes on where the first ended, so `Target` keeps the bytes of both for a save that takes the side whole. Any other file is read again from its path. On Linux `/dev/fd/N` is a symbolic link, the one kind `edit` follows; `edit::is_open_file` knows these paths by name, since a link in jj's tree may lead to a pipe too.
 
 ### H6 Line selection
 

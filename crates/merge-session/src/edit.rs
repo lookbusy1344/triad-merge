@@ -7,6 +7,7 @@
 use std::ffi::{OsStr, OsString};
 use std::io::{BufReader, Read as _};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use merge_content::{ByteLimit, LimitError};
 use merge_core::document::{FileChange, Labels, MergeDocument, MergeOptions, Purpose};
@@ -47,37 +48,71 @@ pub enum Content {
     TooLarge,
 }
 
+/// A path's version as [`Version::read`] finds it.
+struct Found {
+    version: Version,
+    /// Its text, when it has one within the limit.
+    text: Option<Text>,
+    /// The bytes of a pipe or an open file, which give them once: a save that takes the version
+    /// whole needs them.
+    kept: Option<Arc<[u8]>>,
+}
+
+impl From<Version> for Found {
+    /// A version without content.
+    fn from(version: Version) -> Self {
+        Self { version, text: None, kept: None }
+    }
+}
+
 impl Version {
     /// What is at `path`, `depth` directories below its tree's root, and its text when it has
     /// one within `limit`, executable or not to `reader`. Behind a link in the tree there is
-    /// nothing: the link is the tree's entry.
+    /// nothing: the link is the tree's entry. A pipe or an open file ([`is_open_file`]) past
+    /// `limit` is an error, since its bytes cannot be kept.
     fn read(
         path: &Path,
         depth: usize,
         reader: ModeReader,
         limit: ByteLimit,
-    ) -> Result<(Self, Option<Text>), SessionError> {
+    ) -> Result<Found, SessionError> {
         let fail = |source| SessionError::Read { path: path.to_owned(), source };
-        let Some(metadata) = entry_at(path, depth)? else {
-            return Ok((Self::Absent, None));
+        let open_file = is_open_file(path);
+        let found = if open_file {
+            Some(std::fs::metadata(path).map_err(fail)?).filter(|found| !found.is_dir())
+        } else {
+            entry_at(path, depth)?
+        };
+        let Some(metadata) = found else {
+            return Ok(Self::Absent.into());
         };
         if metadata.is_symlink() {
-            return Ok((Self::Link(std::fs::read_link(path).map_err(fail)?.into()), None));
+            return Ok(Self::Link(std::fs::read_link(path).map_err(fail)?.into()).into());
         }
-        let (text, content) = match limit.read_file(path) {
-            Ok(bytes) => match Text::decode(bytes) {
-                Ok(text) => {
-                    let encoding = text.encoding();
-                    (Some(text), Content::Text(encoding))
-                }
-                Err(_) => (None, Content::Binary),
-            },
-            Err(error) if is_limit(&error) => (None, Content::TooLarge),
+        let read_once = open_file || !metadata.is_file();
+        let file = |content, bytes| Self::File {
+            content,
+            bytes,
+            executable: io::is_executable(&metadata, reader),
+        };
+        let bytes = match limit.read_file(path) {
+            Ok(bytes) => bytes,
+            Err(error) if is_limit(&error) && !read_once => {
+                return Ok(file(Content::TooLarge, metadata.len()).into());
+            }
             Err(error) => return Err(fail(error)),
         };
-        let executable = io::is_executable(&metadata, reader);
-        let version = Self::File { content, bytes: metadata.len(), executable };
-        Ok((version, text))
+        let length = bytes.len() as u64;
+        // The decoding takes the bytes, and a file is read again when they are needed.
+        let kept = read_once.then(|| Arc::from(bytes.as_slice()));
+        Ok(match Text::decode(bytes) {
+            Ok(text) => Found {
+                version: file(Content::Text(text.encoding()), length),
+                text: Some(text),
+                kept,
+            },
+            Err(_) => Found { version: file(Content::Binary, length), text: None, kept },
+        })
     }
 
     /// Add the version, which is at `path`, to `hasher`.
@@ -110,6 +145,16 @@ impl Version {
     }
 }
 
+/// Whether `path` names a file the process holds open, as shell process substitution passes
+/// one. On Linux it is a symbolic link, and what it leads to is the input. On macOS a second
+/// read goes on where the first ended.
+fn is_open_file(path: &Path) -> bool {
+    const STDIN: &str = "/dev/stdin";
+    const DIRS: [&str; 2] = ["/dev/fd", "/proc/self/fd"];
+    path == Path::new(STDIN)
+        || path.parent().is_some_and(|dir| DIRS.iter().any(|known| dir == Path::new(known)))
+}
+
 /// The metadata of the file or link at `path`, `depth` directories below its tree's root; none
 /// for a directory. Behind a link in the tree there is nothing: the link is the tree's entry.
 fn entry_at(path: &Path, depth: usize) -> Result<Option<std::fs::Metadata>, SessionError> {
@@ -118,6 +163,18 @@ fn entry_at(path: &Path, depth: usize) -> Result<Option<std::fs::Metadata>, Sess
         return Ok(None);
     }
     Ok(io::metadata_of(path).map_err(fail)?.filter(|found| !found.is_dir()))
+}
+
+/// Refuse what is at `path` in a tree, `depth` directories below its root, when it is neither a
+/// file nor a link. A read of a named pipe would wait for a writer.
+pub(crate) fn check_kind(path: &Path, depth: usize) -> Result<(), SessionError> {
+    match entry_at(path, depth)? {
+        Some(found) if !found.is_file() && !found.is_symlink() => Err(SessionError::Read {
+            path: path.to_owned(),
+            source: std::io::Error::other("it is no regular file"),
+        }),
+        _ => Ok(()),
+    }
 }
 
 /// What a path of git's working tree holds, to tell whether another program changed it.
@@ -199,6 +256,8 @@ impl Bits {
 pub struct Target {
     paths: [PathBuf; 2],
     versions: [Version; 2],
+    /// The bytes of each version that can be read only once.
+    kept: [Option<Arc<[u8]>>; 2],
     bits: Bits,
     output: PathBuf,
     /// How many directories OUTPUT is below its tree's root, as far as that is known.
@@ -227,8 +286,10 @@ impl Target {
         bits: Bits,
         limit: ByteLimit,
     ) -> Result<(Self, Lines), SessionError> {
-        let (mut left, before) = Version::read(&edit.left, depth, bits.reader(), limit)?;
-        let (mut right, after) = Version::read(&edit.right, depth, bits.reader(), limit)?;
+        let Found { version: mut left, text: before, kept: kept_left } =
+            Version::read(&edit.left, depth, bits.reader(), limit)?;
+        let Found { version: mut right, text: after, kept: kept_right } =
+            Version::read(&edit.right, depth, bits.reader(), limit)?;
         if let Bits::Recorded(recorded) = bits {
             for (version, bit) in [&mut left, &mut right].into_iter().zip(recorded) {
                 if let Version::File { executable, .. } = version {
@@ -255,6 +316,7 @@ impl Target {
         let target = Self {
             paths: [edit.left.clone(), edit.right.clone()],
             versions: [left, right],
+            kept: [kept_left, kept_right],
             bits,
             output: edit.output.clone(),
             depth,
@@ -418,18 +480,19 @@ impl Target {
             return self.remove();
         }
         self.check_links()?;
-        match &self.versions[side] {
-            Version::File { executable, .. }
+        match (&self.versions[side], &self.kept[side]) {
+            (Version::File { executable, .. }, Some(bytes)) => self.write_bytes(bytes, *executable),
+            (Version::File { executable, .. }, None)
                 if self.holds(*executable, || std::fs::File::open(&self.paths[side]))? =>
             {
                 Ok(())
             }
-            Version::Absent => Ok(()),
-            Version::File { executable, .. } => {
+            (Version::Absent, _) => Ok(()),
+            (Version::File { executable, .. }, None) => {
                 io::copy_file(&self.paths[side], &self.output, *executable)
             }
-            Version::Link(target) if self.links_to(target)? => Ok(()),
-            Version::Link(target) => io::write_link(Path::new(target), &self.output),
+            (Version::Link(target), _) if self.links_to(target)? => Ok(()),
+            (Version::Link(target), _) => io::write_link(Path::new(target), &self.output),
         }
     }
 
@@ -451,11 +514,15 @@ impl Target {
         let executable = self.versions[encoded.file]
             .executable()
             .or_else(|| self.versions.iter().find_map(Version::executable));
-        let executable = executable.unwrap_or_default();
-        if self.holds(executable, || Ok(encoded.bytes.as_slice()))? {
+        self.write_bytes(&encoded.bytes, executable.unwrap_or_default())
+    }
+
+    /// Make OUTPUT a file of `bytes`, unless it is one already.
+    fn write_bytes(&self, bytes: &[u8], executable: bool) -> Result<(), WriteError> {
+        if self.holds(executable, || Ok(bytes))? {
             return Ok(());
         }
-        io::write_file(&self.output, &encoded.bytes, executable)
+        io::write_file(&self.output, bytes, executable)
     }
 
     /// The link in OUTPUT's tree that OUTPUT is behind.

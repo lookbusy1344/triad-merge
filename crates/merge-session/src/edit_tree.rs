@@ -15,7 +15,7 @@ use vcs::VcsError;
 use vcs_git::select::{IndexSave, SelectError};
 
 use crate::dir_diff::{self, DirDiffError};
-use crate::edit::{self, Bits, Chosen, OnDisk, Target, Version};
+use crate::edit::{self, Bits, Chosen, Lines, OnDisk, Target, Version};
 use crate::invocation::Edit;
 use crate::io::{ModeReader, WriteError};
 use crate::origin::jj_diff_copy;
@@ -312,7 +312,7 @@ impl Tree {
     pub fn document(&self, ix: usize, limit: ByteLimit) -> Result<MergeDocument, SessionError> {
         let Entry { path, target } = &self.entries[ix];
         let edit = below(&self.roots, path);
-        let (target, lines) = Target::read(&edit, depth(path), target.bits(), limit)?;
+        let (target, lines) = read_entry(&edit, path, target.bits(), limit)?;
         edit::document(&edit, &target, lines, self.labels.clone(), limit)
     }
 
@@ -421,12 +421,26 @@ fn changed(
 ) -> Result<Vec<Entry>, SessionError> {
     let mut entries = Vec::new();
     for (path, bits) in paths {
-        let (target, _) = Target::read(&below(roots, &path), depth(&path), bits, limit)?;
+        let (target, _) = read_entry(&below(roots, &path), &path, bits, limit)?;
         if target.changes()? {
             entries.push(Entry { path, target });
         }
     }
     Ok(entries)
+}
+
+/// Read the versions at `edit`, which is `path` in each of the trees.
+fn read_entry(
+    edit: &Edit,
+    path: &Path,
+    bits: Bits,
+    limit: ByteLimit,
+) -> Result<(Target, Lines), SessionError> {
+    let depth = depth(path);
+    for side in [&edit.left, &edit.right] {
+        edit::check_kind(side, depth)?;
+    }
+    Target::read(edit, depth, bits, limit)
 }
 
 /// Refuse the file at `path`, where `target` goes, unless it still is as `known`.

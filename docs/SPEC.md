@@ -423,7 +423,7 @@ Native mode (`triad-merge diff PATH`):
 
 Choosing changes (`triad-merge edit LEFT RIGHT OUTPUT`):
 
-- LEFT is the path before the changes, RIGHT the path after them. OUTPUT gets RIGHT without the changes dropped. Each side is a file, a symbolic link, which is never followed, or absent: no path, or a directory. When both are absent `edit` exits with 0 and writes nothing in jj's temporary directory, where a submodule gives such a pair, and exits with 3 elsewhere.
+- LEFT is the path before the changes, RIGHT the path after them. OUTPUT gets RIGHT without the changes dropped. Each side is a file, a symbolic link, which is never followed, or absent: no path, or a directory. On two directories a named pipe, socket or device is refused, and nothing is written. On files, LEFT or RIGHT can be a pipe (§4.1) or an open file: `/dev/stdin`, or a path in `/dev/fd` or `/proc/self/fd`. Such a path is the file it leads to, even where it is a symbolic link, as process substitution gives on Linux. Each is read once; one past `max-file-size-mib` is refused, since its bytes cannot be kept whole. When both are absent `edit` exits with 0 and writes nothing in jj's temporary directory, where a submodule gives such a pair, and exits with 3 elsewhere.
 - What can be chosen depends on the two sides:
 
 | Change | Choice |

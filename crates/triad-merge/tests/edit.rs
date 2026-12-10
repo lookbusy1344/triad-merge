@@ -462,6 +462,94 @@ mod unix {
         assert_eq!(link_text(&trees), Path::new("../old"));
     }
 
+    /// Run the edit with a named pipe as `side`'s file, which gives `bytes` to one reader.
+    fn run_piped(
+        trees: &Trees,
+        side: &str,
+        bytes: &[u8],
+        commands: Option<&str>,
+        config: &str,
+    ) -> Output {
+        let pipe = trees.file(side);
+        fs::remove_file(&pipe).expect("removed");
+        assert!(Command::new("mkfifo").arg(&pipe).status().expect("runs").success());
+        std::thread::scope(|scope| {
+            // triad closes a pipe past the limit early, which fails the write.
+            scope.spawn(|| fs::write(&pipe, bytes));
+            trees.run(commands, config)
+        })
+    }
+
+    /// As shell process substitution passes one (spec §4.1). Bytes taken whole are the bytes
+    /// read for the comparison: a second read would find none.
+    #[test]
+    fn a_pipe_is_read_once_and_kept_whole_or_in_part() {
+        const BINARY_FILE: &[u8] = b"a\0b";
+        for (side, bytes, commands, expected) in [
+            ("right", RIGHT, None, RIGHT),
+            ("right", RIGHT, Some(DROP_FIRST), b"a\nb\nc\nD\ne\n".as_slice()),
+            ("right", BINARY_FILE, None, BINARY_FILE),
+            ("right", LEFT, None, LEFT),
+            ("left", BINARY_FILE, Some(DROP_FILE), BINARY_FILE),
+        ] {
+            let trees = Trees::new(LEFT, RIGHT);
+            fs::write(trees.file("output"), "mine\n").expect("written");
+            exits_with_0(&run_piped(&trees, side, bytes, commands, ""));
+            assert_eq!(trees.output(), expected, "{side} {commands:?}");
+        }
+    }
+
+    /// The paths of an open file, as process substitution passes one, are links on Linux, and
+    /// `/dev/stdin` is one on macOS too. The file they lead to is the version, not the link.
+    /// On macOS a second read of one goes on where the first ended.
+    #[test]
+    fn a_path_of_an_open_file_is_that_file() {
+        const BINARY_FILE: &[u8] = b"a\0b";
+        for right in ["/dev/stdin", "/dev/fd/0"] {
+            for (bytes, from_pipe) in
+                [(RIGHT, true), (BINARY_FILE, true), (RIGHT, false), (BINARY_FILE, false)]
+            {
+                let trees = Trees::new(LEFT, RIGHT);
+                let source = trees.dir.path().join("source");
+                fs::write(&source, bytes).expect("written");
+                let output = trees.dir.path().join("out");
+                fs::write(&output, "mine\n").expect("written");
+                let mut cat = Command::new("cat")
+                    .arg(&source)
+                    .stdout(std::process::Stdio::piped())
+                    .spawn()
+                    .expect("runs");
+                let pipe = cat.stdout.take().expect("piped");
+                let file = fs::File::open(&source).expect("opens");
+                let run = Command::new(BINARY)
+                    .env("TRIAD_LOG_DIR", trees.dir.path().join("logs"))
+                    .env("TRIAD_CONFIG", trees.dir.path().join("config.triad"))
+                    .env_remove("TRIAD_LOG")
+                    .args(["edit", "--headless"])
+                    .args([&trees.file("left"), Path::new(right), &output])
+                    .stdin(if from_pipe { pipe.into() } else { std::process::Stdio::from(file) })
+                    .output()
+                    .expect("runs");
+                cat.wait().expect("ends");
+                exits_with_0(&run);
+                let metadata = fs::symlink_metadata(&output).expect("OUTPUT");
+                assert!(metadata.is_file(), "{right}, a pipe: {from_pipe}");
+                assert_eq!(fs::read(&output).expect("read"), bytes, "{right}, {from_pipe}");
+            }
+        }
+    }
+
+    /// triad holds no more than the limit, so it cannot keep the pipe's bytes whole.
+    #[test]
+    fn a_pipe_past_the_limit_is_refused() {
+        let trees = Trees::new(LEFT, RIGHT);
+        let large = vec![b'x'; (1 << 20) + 1];
+        let run = run_piped(&trees, "right", &large, None, "max-file-size-mib = 1\n");
+        let message = refused(&trees, run);
+        assert!(message.starts_with(&read_error(&trees.file("right"))), "{message}");
+        assert!(message.contains("max-file-size-mib"), "{message}");
+    }
+
     /// `file/` names a directory, so it leads nowhere where `file` is a file. `Path` takes the
     /// two as equal.
     #[test]

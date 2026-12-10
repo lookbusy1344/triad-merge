@@ -289,6 +289,37 @@ mod unix {
         assert_eq!(fs::read_link(trees.file("output", "src")).expect("a link"), outside);
     }
 
+    /// A tree holds files, links and directories. A named pipe in one is refused unopened: a
+    /// read would wait for a writer.
+    #[test]
+    fn a_named_pipe_in_a_tree_is_refused_and_nothing_written() {
+        for side in ["left", "right"] {
+            let trees = Trees::new(&[("a", "1\n"), ("f", "1\n")], &[("a", "2\n"), ("f", "2\n")]);
+            let pipe = trees.file(side, "f");
+            fs::remove_file(&pipe).expect("removed");
+            assert!(Command::new("mkfifo").arg(&pipe).status().expect("runs").success());
+            let message = trees.refused(&[("a", KEEP_LEFT)]);
+            let expected =
+                format!("triad-merge: cannot read {}: it is no regular file\n", pipe.display());
+            assert_eq!(message, expected);
+        }
+    }
+
+    /// Behind a link there is nothing of the tree's, whatever it is.
+    #[test]
+    fn a_named_pipe_behind_a_link_is_none_of_the_tree() {
+        let trees = Trees::new(&[("src/f", "before\n")], &[]);
+        let outside = trees.dir.path().join("outside");
+        fs::create_dir(&outside).expect("made");
+        let pipe = outside.join("f");
+        assert!(Command::new("mkfifo").arg(&pipe).status().expect("runs").success());
+        for side in ["right", "output"] {
+            symlink(&outside, trees.file(side, "src")).expect("linked");
+        }
+        let both = [("src", DROP_FILE), ("src/f", KEEP_LEFT)];
+        assert_eq!(trees.selected(&both), files(&[("src/f", "before\n")]));
+    }
+
     #[test]
     fn a_slash_added_to_a_links_target_is_a_change() {
         let trees = Trees::new(&[], &[]);
