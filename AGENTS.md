@@ -17,6 +17,10 @@ triad is built for jj. git comes second, with parity wherever git has the capabi
 - The `vcs` types follow jj's model: n sides, n − 1 bases, optional labels (spec §1.2). git fills the same types. A jj-native feature lives in `vcs-jj`'s own API, outside the `vcs::Repository` trait.
 - Every shared VCS feature passes the conformance suite on jj, internal jj and git repositories. A jj-native feature passes its tests on jj and internal jj repositories.
 - The product reaches jj and git only through jj-lib and gix, never their executables.
+- **IMPORTANT:** use the library's own abstraction for everything a repository holds. Never read, parse or build paths to files inside `.jj` or `.git` by hand: pointer files, refs, config, the index and objects have rules (encoding, canonical paths, linked work trees, secondary workspaces, locks) that a copy gets wrong.
+  - jj: the workspace loader finds the repository, `Store` and `MergedTree` read content, a transaction writes. git: `gix::discover` or `gix::open`, then the `gix::Repository`.
+  - Outside `vcs-jj` and `vcs-git`, go through `vcs::Repository`, `merge_session::backend::Backend` or the jj-native API, never jj-lib or gix.
+  - Bypass an abstraction only when it cannot do the job, such as a read that must not write. Say why in a comment there, and list it in `docs/ARCHITECTURE.md` §4.4. One that copies jj's behaviour also gets a row in `docs/jj-upgrade.md` §5.
 - In a jj repository triad merges with jj's semantics only.
 
 **jj means jj's default layout**, colocated with git, in fixtures, scripts, docs and manual checks. Write "jj repository", never "colocated jj repository". Name the layout only for an internal repository, which keeps its git store inside `.jj` and behaves differently. The default is named in one place:

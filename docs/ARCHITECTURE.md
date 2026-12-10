@@ -139,6 +139,8 @@ A jj-native feature, one git cannot have, does not join the trait. It lives in `
 
 Both reach their VCS only through its library, never its executable. gix is exact-pinned to the version jj-lib uses, so the build holds one copy (`DESIGN.md` §A3); `script/check-workspace` enforces it.
 
+Each reads and writes what a repository holds through the library's own abstractions. §4.4 lists the exceptions.
+
 ### 4.1 `vcs-git`
 
 `GitRepository` wraps a `gix::Repository`. `discover` searches up from a path; `open` takes a root.
@@ -182,6 +184,23 @@ A backend for another VCS, such as Mercurial or Sapling over an in-process libra
 8. The docs: spec §1.2 (the VCSs triad serves) and §7.1 (`install`'s flags and the tool entries), `docs/USER-GUIDE.md`, and here the crate table of §1 and a section of §4 for the crate.
 
 The compiler names every match the new variant reaches. The status bar takes the backend's name, and `install` writes through the backend, so neither needs a change. The jj-native features stay jj's (spec §1.2).
+
+### 4.4 Direct access to `.jj` and `.git`
+
+The libraries own the layout of `.jj` and `.git`. A path or parser of triad's own can get their rules wrong (encoding, canonical paths, linked work trees, secondary workspaces, locks) and can go stale when jj or git changes. triad names an entry in either directory only where the library offers no way to do the job. This is the whole list; `AGENTS.md` § jj first, git parity holds the rule for adding to it.
+
+| Where | What it touches | Why the library cannot do it | What keeps it right |
+|---|---|---|---|
+| `Backend::is_root`, `JjRepository::discover` | Whether `.jj` or `.git` exists. Reads nothing inside. | The nearest repository of either kind wins, so one walk up the tree looks for both. jj-lib's workspace loader takes a root and does not search for one. | jj-lib or gix then opens what the walk found. |
+| `vcs_jj::config`: `secure_paths`, `read_id` | Reads `config-id` and `config.toml` in the repository directory, `workspace-config-id` and `workspace-config.toml` in `.jj`. Writes nothing. | jj-lib's `SecureConfig` migrates and writes files as it looks. Reading the merge settings must leave the repository as it was. | The workspace loader gives the repository directory. An ID passes the same check as in jj-lib, and jj-lib parses the config. |
+| `vcs_jj::config`: `base_ignores` | Names `info/exclude` in the git directory. jj-lib reads it. | jj-lib chains the ignore files it is given and finds none itself. | jj-lib gives the git directory, and the path is the one jj-cli uses. |
+| `vcs_jj`: `lock_git_import_export` | Creates and locks `git_import_export.lock` in the repository directory. | jj-lib has the lock type but not the file's name, which lives in `jj-frontend` behind a `WorkspaceEnvironment` triad does not build. | The name is jj's. Under another name, triad and jj would not exclude each other. jj-lib gives the directory and takes the lock. |
+
+`info/exclude` follows jj where jj and git differ. In a repository initialised inside a linked git work tree, jj 0.48 reads the work tree's own git directory and git reads the common one, so jj tracks files git excludes. A snapshot that followed git would drop those files from the change jj records.
+
+One read goes round a jj-lib abstraction without naming a file: `read_blob` reads a git-backed file through the gix repository jj-lib hands out. It checks the size in the object's header first; jj-lib's read holds the whole object before it returns, so a file past `ByteLimit` would already be in memory.
+
+`jj-upgrade.md` §5 checks each copy of jj's behaviour against the new release.
 
 ## 5. `merge-syntax`
 

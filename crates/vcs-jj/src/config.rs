@@ -104,7 +104,8 @@ const EXCLUDES_FILE: &str = "core.excludesFile";
 /// git's default global ignore file, below the XDG config directory.
 const GIT_DIR: &str = "git";
 const GIT_IGNORE_FILE: &str = "ignore";
-/// The repository's own ignore file, below the git directory.
+/// The repository's own ignore file, below the git directory. jj-lib chains the ignore files
+/// it is given and finds none itself, so jj-cli names this path too.
 const GIT_INFO_EXCLUDE: [&str; 2] = ["info", "exclude"];
 
 /// Why the user's jj configuration cannot be loaded.
@@ -420,7 +421,8 @@ pub fn merge_settings(
 
 impl ConfigEnv {
     /// The repository's and the workspace's files, read-only: in the user config directory
-    /// under the config ID, or without an ID at the legacy path inside `.jj`.
+    /// under the config ID, or without an ID at the legacy path inside `.jj`. jj-lib's
+    /// `SecureConfig` finds the same files, but migrates and writes some as it looks.
     fn secure_paths(
         &self,
         workspace_root: &Path,
