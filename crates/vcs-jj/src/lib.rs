@@ -83,8 +83,6 @@ const GIT_IMPORT_EXPORT_LOCK: &str = "git_import_export.lock";
 const IMMUTABLE: &str = "::(immutable_heads() | root())";
 /// The working copy's parents, in revset syntax.
 const PARENT: &str = "@-";
-/// Joins commit IDs into one revset: their union.
-const UNION: &str = " | ";
 /// triad shows change, commit and operation IDs at this many characters, as `jj log` shows a
 /// commit's two IDs; a change's and its commit's show more when shorter prefixes are ambiguous.
 pub const SHORT_ID: usize = 8;
@@ -617,6 +615,13 @@ impl JjRepository {
         read_blob(self.repo.store(), path, id, self.limit)
     }
 
+    /// `@-`: the working-copy commit's parents in the order it holds them, as `jj diff`
+    /// merges them. A revset lists them newest first, which orders a conflict's terms
+    /// otherwise.
+    fn parents(&self) -> Result<Vec<Commit>, VcsError> {
+        self.working_copy_commit()?.parents().block_on().map_err(backend("reading @'s parents"))
+    }
+
     fn working_copy_commit(&self) -> Result<Commit, VcsError> {
         let id = self
             .repo
@@ -660,8 +665,12 @@ impl JjRepository {
     fn tree_at(&self, rev: &RevSpec) -> Result<MergedTree, VcsError> {
         let commits = match rev {
             RevSpec::Index => return Err(VcsError::NoIndex(JJ)),
+            RevSpec::Expr(expr) if expr == PARENT => self.parents()?,
             RevSpec::Expr(expr) => self.resolve(expr)?,
             RevSpec::Commit(id) => vec![self.commit_by_id(id)?],
+            RevSpec::Merge(ids) => {
+                ids.iter().map(|id| self.commit_by_id(id)).collect::<Result<_, _>>()?
+            }
             RevSpec::Empty => return Ok(self.repo.store().empty_merged_tree()),
         };
         jj_lib::rewrite::merge_commit_trees(self.repo.as_ref(), &commits)
@@ -943,10 +952,11 @@ impl Repository for JjRepository {
     /// A revset may name several commits: the pin is their union, which reads as the merge
     /// of their trees.
     fn pin(&self, rev: &str) -> Result<Pinned, VcsError> {
-        let ids: Vec<String> = self.resolve(rev)?.iter().map(|commit| commit.id().hex()).collect();
-        let pinned = match <[String; 1]>::try_from(ids) {
-            Ok([id]) => RevSpec::Commit(vcs::CommitId::new(id)),
-            Err(ids) => RevSpec::Expr(ids.join(UNION)),
+        let commits = if rev == PARENT { self.parents()? } else { self.resolve(rev)? };
+        let ids: Vec<vcs::CommitId> = commits.iter().map(|commit| commit_id(commit.id())).collect();
+        let pinned = match <[vcs::CommitId; 1]>::try_from(ids) {
+            Ok([id]) => RevSpec::Commit(id),
+            Err(ids) => RevSpec::Merge(ids),
         };
         Ok(Pinned { name: rev.to_owned(), rev: pinned })
     }

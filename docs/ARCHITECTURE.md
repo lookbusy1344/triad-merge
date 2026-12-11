@@ -129,7 +129,7 @@ The types follow jj's model (spec §1.2): a `Conflict` has n `sides` and n − 1
 - **Line origins** (spec §7.3): `annotate(path, commit) -> Annotation`, `describe(commit) -> LineOrigin`, `merge_candidates()`, `copy_candidates()`, `working_copy_id()`, `index_base()`, `commits(revset)`, `merge_base`. Each backend says which commits an input may come from; `merge-session` matches them by content.
 - **Writing:** `snapshot()` takes the working copy in; `record_save(path, resolved)` records a save. `conflict_save(path)` returns an optional shared `ConflictSave` that retains the conflict a resolved save removes; `refresh()` reads at the newest state after it saves.
 
-`RevSpec` names a revision as the user typed it; `CommitId` wraps a hex ID. `VcsError` covers a missing repository, a path outside it, non-UTF-8 paths, a missing working copy, and `Backend { context, source }` for anything the library returns.
+`RevSpec` names a revision as the user typed it, one commit by ID, or several by ID as a merge in a set order (`Merge`, jj's alone); `CommitId` wraps a hex ID. `VcsError` covers a missing repository, a path outside it, non-UTF-8 paths, a missing working copy, and `Backend { context, source }` for anything the library returns.
 
 `merge-session` picks the backend through its registry, `backend::BACKENDS` (§8.1, `DESIGN.md` §A13.6).
 

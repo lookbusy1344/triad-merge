@@ -933,6 +933,35 @@ mod jj {
         assert_eq!((diff.left.content(), diff.left_at), (markers.as_str(), named("@-")));
     }
 
+    /// A merge working copy whose parents conflict at `a.txt`, left before right, though jj
+    /// lists right, the newer, first; the conflict as jj writes it to disk.
+    fn conflicted_merge() -> (Fixture, String) {
+        let fixture = Fixture::new();
+        fixture.three_way("a.txt", [b"base\n", b"left\n", b"right\n"]);
+        fixture.check_out_to_disk();
+        let markers = std::fs::read_to_string(fixture.root().join("a.txt")).expect("a.txt reads");
+        (fixture, markers)
+    }
+
+    #[test]
+    fn a_merge_s_parents_conflict_as_jj_diff_reads_them_in_parent_order() {
+        let (fixture, markers) = conflicted_merge();
+        assert_eq!(listed(fixture.root(), None).1, [], "the file on disk is the parents' merge");
+        let path = fixture.root().join("a.txt");
+        assert_eq!(load(&path, None).left.content(), markers);
+        assert_eq!(load(&path, Some("@-")).left.content(), markers);
+    }
+
+    #[test]
+    fn a_listed_merge_keeps_its_parent_order_after_the_working_copy_moves() {
+        let (fixture, markers) = conflicted_merge();
+        fixture.write("a.txt", b"resolved\n");
+        let listing = listing(&fixture);
+        fixture.commit("elsewhere", &[("b.txt", b"b\n")]);
+        let diff = super::load_from(&listing, "a.txt", "a.txt");
+        assert_eq!((diff.left.content(), diff.left_at), (markers.as_str(), named("@-")));
+    }
+
     #[test]
     fn a_conflicted_file_moved_on_disk_lists_as_a_rename() {
         let (fixture, markers) = conflicted_at_parent();
@@ -956,8 +985,10 @@ mod jj {
             &[("a.txt", vcs::testing::Entry::Symlink("b.txt"))],
         );
         fixture.check_out(&[&left, &right]);
+        let merge = fixture.working_copy_commit();
+        let resolved = fixture.commit_on(&[&merge], "resolve", &[("a.txt", b"resolved\n")]);
+        fixture.edit(&resolved);
         fixture.check_out_to_disk();
-        fixture.write("a.txt", b"resolved\n");
         assert_eq!(
             listed(fixture.root(), None).1,
             [file("a.txt", Change::Modified, Content::Special)]

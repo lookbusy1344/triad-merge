@@ -30,6 +30,9 @@ pub enum RevSpec {
     Expr(String),
     /// One commit, by its full ID. The backend looks it up without parsing an expression.
     Commit(CommitId),
+    /// Several commits, by full ID, read as the merge of their trees in this order: jj's
+    /// parents of a merge commit, in the order the commit holds them. git has none.
+    Merge(Vec<CommitId>),
     /// The empty tree, which holds no file: git's parent revision before the first commit.
     Empty,
 }
@@ -40,10 +43,17 @@ impl fmt::Display for RevSpec {
             Self::Index => f.write_str("index"),
             Self::Expr(expr) => f.write_str(expr),
             Self::Commit(id) => f.write_str(id.as_str()),
+            Self::Merge(ids) => {
+                let ids: Vec<&str> = ids.iter().map(CommitId::as_str).collect();
+                f.write_str(&ids.join(MERGE_SEPARATOR))
+            }
             Self::Empty => f.write_str(EMPTY_TREE),
         }
     }
 }
+
+/// What separates the commits of a [`RevSpec::Merge`] as it shows: jj's union.
+const MERGE_SEPARATOR: &str = " | ";
 
 /// How [`RevSpec::Empty`] shows.
 const EMPTY_TREE: &str = "empty tree";

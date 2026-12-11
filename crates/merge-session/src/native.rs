@@ -362,14 +362,14 @@ pub struct Against {
 }
 
 impl Against {
-    /// The commits the listing compared with, as a revision expression of their full IDs;
-    /// `None` for the empty tree.
+    /// The commit the listing compared with, by full ID; `None` for the empty tree and for a
+    /// merge of several, whose lines no one commit's history holds.
     #[must_use]
     pub fn pinned(&self) -> Option<&str> {
         match &self.pinned {
             RevSpec::Expr(expr) => Some(expr),
             RevSpec::Commit(id) => Some(id.as_str()),
-            RevSpec::Index | RevSpec::Empty => None,
+            RevSpec::Index | RevSpec::Merge(_) | RevSpec::Empty => None,
         }
     }
 }

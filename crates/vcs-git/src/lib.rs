@@ -576,6 +576,11 @@ fn change_info(commit: &gix::Commit<'_>) -> Result<ChangeInfo, VcsError> {
 /// `path` with `/` between its components, as git stores it.
 /// jj's rule for a repository path (`RepoPathBuf::from_relative_path`): `.` is the root, and
 /// any other path holds only named components.
+/// The refusal of a [`RevSpec::Merge`], which only jj gives.
+fn no_merge(rev: &RevSpec) -> VcsError {
+    VcsError::UnknownRevision(rev.to_string())
+}
+
 fn check_inside(path: &Utf8Path) -> Result<(), VcsError> {
     let named = |component| matches!(component, Utf8Component::Normal(_));
     if path == "." || path.components().all(named) {
@@ -666,12 +671,14 @@ impl Repository for GitRepository {
         &self.root
     }
 
+    /// [`RevSpec::Merge`] is jj's: git names no revision by a merge of trees.
     fn file_at(&self, path: &Utf8Path, rev: &RevSpec) -> Result<Option<Vec<u8>>, VcsError> {
         check_inside(path)?;
         match rev {
             RevSpec::Index => self.staged(path),
             RevSpec::Expr(expr) => self.committed(path, self.revision(expr)?),
             RevSpec::Commit(id) => self.committed(path, self.commit_by_id(id)?),
+            RevSpec::Merge(_) => Err(no_merge(rev)),
             RevSpec::Empty => Ok(None),
         }
     }
@@ -683,6 +690,7 @@ impl Repository for GitRepository {
             }
             RevSpec::Expr(expr) => Source::Tree(self.tree_of(self.revision(expr)?)?),
             RevSpec::Commit(id) => Source::Tree(self.tree_of(self.commit_by_id(id)?)?),
+            RevSpec::Merge(_) => return Err(no_merge(rev)),
             RevSpec::Empty => Source::Empty,
         };
         Ok(Box::new(GitTree { repo: self, source }))
@@ -842,6 +850,7 @@ impl Repository for GitRepository {
             RevSpec::Index => None,
             RevSpec::Expr(expr) => Some(self.tree_of(self.revision(expr)?)?.id),
             RevSpec::Commit(id) => Some(self.tree_of(self.commit_by_id(id)?)?.id),
+            RevSpec::Merge(_) => return Err(no_merge(rev)),
             RevSpec::Empty => Some(gix::ObjectId::empty_tree(gix::hash::Kind::Sha1)),
         };
         let status = self
