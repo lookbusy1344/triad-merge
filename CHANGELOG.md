@@ -2,6 +2,36 @@
 
 What changed for users in each release, newest first. [docs/release.md](docs/release.md) says how to write a section.
 
+## 0.6.0 — 2026-12-11
+
+- `triad-merge edit` is a diff editor: jj's `split`, `squash -i`, `commit -i`, `restore -i` and `diffedit` choose changes in the merge window, down to single lines, across every file of a change in one window. `install --jj --diff-editor` makes triad jj's default.
+- `stage`, `unstage` and `discard` choose what git stages, unstages and discards, down to single lines, in a window or headless.
+- The history window opens a version on what it changed; Compare with Current, or Space, opens it against the working-copy file.
+- The evolog window lists the selected version's files below the versions, marks the current version with `@`, and mutes versions with no changes.
+- The absorb window opens a hunk in the diff window, lists `@` first and marks where the selected hunk goes. Apply closes the window, or warns and offers Undo when it leaves a new conflict or a stale working copy.
+- The diff window shows a banner over conflict markers. Over a working-copy file, its Resolve button opens the conflict in the merge window.
+- `diff PATH` and the `diff` listing show a jj file conflicted at the revision with jj's markers, as `jj diff` does.
+- Change, commit and operation IDs sit on coloured chips at 8 characters, with the prefix that names a jj commit in bold, as in `jj log`. `color-change-id`, `color-commit-id` and `color-operation-id` set the colours.
+- Windows show times as `jj log` does.
+- The current region and the diff window's current difference carry an edge bar in every pane, filler rows included.
+- Text at the left edge stays put during a vertical trackpad scroll.
+
+Fixes:
+
+- When `@` is a merge, its parents' conflicts read in the merge's parent order, so an unchanged conflicted file shows no difference.
+- The `theme` setting holds in every window, title bars and prompts included; `theme = system` follows the system's appearance.
+- A secondary jj workspace finds its repository for `--when.repositories` scopes.
+- A merge whose conflict markers would pass `max-file-size-mib` is refused; a restored journal is checked the same way and kept for a run with a higher limit.
+- jj's git-backed reads check a blob's size before loading it, and refuse an object that is not a blob.
+- A save that git's index moved on from writes the file, leaves the index alone and says so.
+- Patch headers quote file names as git does.
+- A link whose target gained a trailing slash lists as changed in a directory diff.
+- An output whose directory does not exist is refused.
+- Kotlin highlights control flow and imports as keywords.
+- Banner text is readable on its fill in both themes.
+- Messages and help call the working-copy commit `@`.
+- Shorter menu, button and status-bar labels in nine translations.
+
 ## 0.5.0 — 2026-12-06
 
 - Built on jj-lib 0.48.0: triad reads and writes repositories as jj 0.48 does.
