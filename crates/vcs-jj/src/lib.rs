@@ -1,6 +1,6 @@
 //! `Repository` for jj, through jj-lib. It reads at the head operation, and writes only the
-//! working-copy snapshots of `resolve` (spec §7.4): concurrent operations are refused, not
-//! reconciled.
+//! working-copy snapshots of `resolve` (spec §7.4). The jj-native API also rewrites commits
+//! (spec §7.5). Concurrent operations are refused, not reconciled.
 
 mod absorb;
 pub mod config;

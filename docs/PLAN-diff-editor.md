@@ -19,7 +19,7 @@ The selection is the core of the feature: per change, per line, and per file, wi
 
 ## H2 jj's diff editor contract
 
-From jj's source at 0.47.1 (`cli/src/merge_tools/external.rs`, `diff_working_copies.rs`) and `docs/config.md`.
+From jj's source at 0.48.0 (`cli/src/merge_tools/external.rs`, `diff_working_copies.rs`) and `docs/config.md`.
 
 - jj names the tool in `ui.diff-editor`, or in `--tool` on the command. It runs `program` with `merge-tools.<tool>.edit-args`, in the user's working directory, with absolute paths. The default is `["$left", "$right"]`. `edit-args = []` refuses the tool for diff editing.
 - jj checks out the two trees into a temporary directory named `jj-diff-<random>`: `left` holds the tree before, `right` the tree after. Only the changed paths are checked out, through sparse patterns. Each tree gets a `<name>_state` directory beside it.

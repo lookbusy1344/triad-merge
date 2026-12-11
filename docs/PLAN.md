@@ -4,7 +4,7 @@
 
 ## 1. Status
 
-As of 2026-12-10.
+As of 2026-12-11.
 
 The merge and diff tool is built and stable in regular use. v0.5.0, the workspace version, is the latest release. No open work blocks 1.0.
 
