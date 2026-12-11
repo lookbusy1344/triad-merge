@@ -238,6 +238,34 @@ absorbed 3 hunks into 2 commits
   same "conflicted commits" "" "$(jjr log --no-graph -r 'conflicts()' -T 'change_id.short() ++ "\n"')"
 }
 
+test_absorb-functions() {
+  build absorb-functions
+  local a b c
+  a="$(change A) $(commit A)" b="$(change B) $(commit B)" c="$(change C) $(commit C)"
+  local hunks="1 invoice/discounts.py left 6..15 right 6..14 -> $b
+2 invoice/discounts.py left 19..19 right 18..27 -> $b
+3 invoice/parser.py left 7..15 right 7..14 stays: no one commit in --into wrote its lines
+4 invoice/parser.py left 22..29 right 21..21 -> $a
+5 invoice/parser.py left 30..37 right 22..30 -> $a
+6 invoice/parser.py left 40..45 right 33..41 stays: would conflict in $(change A)
+7 invoice/report.py left 4..13 right 4..14 -> $c"
+  triad absorb --list
+  same "absorb --list exit" 0 "$code"
+  same "absorb --list" "at operation $(jjr op log --no-graph -n 1 -T "id.short($SHORT_ID)")
+$hunks" "$out"
+
+  triad absorb --apply
+  same "absorb --apply exit" 0 "$code"
+  local fixes="$ROOT/fixtures/demo/absorb/fixes/invoice"
+  same "B's discounts.py" "$(cat "$fixes/discounts.py")" "$(jjr file show -r B invoice/discounts.py)"
+  same "C's report.py" "$(cat "$fixes/report.py")" "$(jjr file show -r C invoice/report.py)"
+  same "A's functions" "def read_rows(path):,def write_rows(path, rows):,def parse_amount(text):,def parse_row(cells):" \
+    "$(jjr file show -r A invoice/parser.py | grep '^def ' | paste -sd, -)"
+  same "what @ keeps" "A invoice/cli.py,M invoice/parser.py" \
+    "$(jjr diff --summary -r @ | slash_paths | paste -sd, -)"
+  same "conflicted commits" "" "$(jjr log --no-graph -r 'conflicts()' -T 'change_id.short() ++ "\n"')"
+}
+
 test_dirs() {
   build dirs
   # The demo's design (fixtures/demo/README.md), with renames and copies paired as jj pairs
@@ -351,7 +379,7 @@ test_prefixes() {
 }
 
 scenarios=("$@")
-[[ ${#scenarios[@]} -gt 0 ]] || scenarios=(stack sides history absorb dirs split prefixes)
+[[ ${#scenarios[@]} -gt 0 ]] || scenarios=(stack sides history absorb absorb-functions dirs split prefixes)
 for current in "${scenarios[@]}"; do
   declare -F "test_$current" >/dev/null || { echo "error: unknown scenario $current" >&2; exit 2; }
   before=$failures

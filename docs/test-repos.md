@@ -5,7 +5,7 @@ Scripts that build disposable jj repositories to try triad in by hand, and a scr
 | Script | Builds or checks |
 |---|---|
 | `script/gen-conflict-repo [dest]` | A merge with conflicts in two Rust files in the working copy (`fixtures/conflict-repo/README.md`) |
-| `script/gen-jj-repo SCENARIO [dest]` | One repository per feature: `stack`, `sides`, `history`, `absorb`, `dirs`, `split` |
+| `script/gen-jj-repo SCENARIO [dest]` | One repository per feature: `stack`, `sides`, `history`, `absorb`, `absorb-functions`, `dirs`, `split` |
 | `script/test-jj-repos [SCENARIO...]` | Builds each `gen-jj-repo` scenario in a temporary directory and runs triad's commands in it |
 
 Each generator prints the new repository's path, under `$TMPDIR` without `dest`, and fails when jj does not see the state it meant to build. The repositories stay until you delete them (`docs/residue.md`).
@@ -30,6 +30,7 @@ cd "$(script/gen-jj-repo stack)"     # build one and enter it
 | `sides` | A three-sided conflict in the working copy | `triad-merge resolve s.txt`: one pane per side; the badge shows `3 of 3 sides`, then `2 of 3 sides` |
 | `history` | `notes.txt` across nine operations, a deletion and a conflict among them | `triad-merge history notes.txt`; `triad-merge diff notes.txt --op OP` |
 | `absorb` | Working-copy fixes over commits A, B and C, on an immutable `base` | `triad-merge absorb`: hunks go to A or B, or stay: `base` wrote the lines, a new file, or it would conflict in A |
+| `absorb-functions` | The same over a small Python project: whole functions rewritten, one added and one deleted | `triad-merge absorb`: seven hunks of up to 10 lines a side, two of which stay |
 | `dirs` | The directory demo's change: `base` holds `fixtures/demo/dirs/left`, the working copy `right` | `triad-merge diff`; `jj diff --tool triad` after `triad-merge install --jj` |
 | `split` | One undescribed change to six files: separate changes in one file, an added, a deleted and a binary file, and an executable bit | `jj split --tool triad -m first`; `jj squash -i --tool triad` |
 
@@ -100,6 +101,31 @@ The repository's config makes `base` immutable (`revset-aliases."immutable_heads
 
 Send f12 to `A` anyway and Apply: `A` and its descendants then hold a conflict, and the report names them.
 
+### absorb-functions: whole functions over a stack
+
+```
+@        (no description)                  functions fixed in three files, cli.py added
+○  C     Print an invoice with its totals  adds report.py, changes parse_row's last line
+○  B     Discount large quantities         adds discounts.py
+○  A     Parse the rows of an invoice      adds is_comment, parse_amount and parse_row
+◆  base  Read and write invoices           parser.py: read_rows and write_rows; immutable
+```
+
+The files come from `fixtures/demo/absorb`, one directory for each commit and `fixes` for the working copy. Try `triad-merge absorb`:
+
+| Hunk | Function | Goes | Why |
+|---|---|---|---|
+| 1 | `discount_rate`, rewritten | `B` | `B` wrote it |
+| 2 | `describe_discount`, added at the end of the file | `B` | `B` wrote the line before it |
+| 3 | `read_rows`, rewritten | stays | `base` wrote it, and `base` is immutable |
+| 4 | `is_comment`, deleted | `A` | `A` wrote it |
+| 5 | `parse_amount`, rewritten | `A` | `A` wrote it |
+| 6 | `parse_row`, rewritten | stays: would conflict in `A` | `C` changed its last line, next to the hunk |
+| 7 | `render`, rewritten | `C` | `C` wrote it |
+| | `cli.py` | stays, unlisted | New files stay |
+
+Apply as listed: the window closes and no commit conflicts. Send hunk 6 to `A` instead and Apply: the window stays with a warning, and Undo puts every hunk back.
+
 ### dirs: changed files against a commit
 
 ```
@@ -139,7 +165,7 @@ In a jj repository `triad-merge stage`, `unstage` and `discard` exit with 3 and 
 
 ## What test-jj-repos checks
 
-Expected output comes from each scenario's design, written by hand; change and commit IDs come from jj, by bookmark. jj's CLI reads back every write. The script needs a built binary (`cargo build --workspace`) and the jj release that jj-lib is pinned to, and refuses any other. `script/checks` runs it on a full run and when `gen-jj-repo`, the script or `fixtures/demo/dirs` changes. It takes about 7 s.
+Expected output comes from each scenario's design, written by hand; change and commit IDs come from jj, by bookmark. jj's CLI reads back every write. The script needs a built binary (`cargo build --workspace`) and the jj release that jj-lib is pinned to, and refuses any other. `script/checks` runs it on a full run and when `gen-jj-repo`, the script `fixtures/demo/dirs` or `fixtures/demo/absorb` changes. It takes about 7 s.
 
 | Scenario | Checks |
 |---|---|
@@ -147,6 +173,7 @@ Expected output comes from each scenario's design, written by hand; change and c
 | sides | A headless save exits 1 and writes jj's snapshot-style markers, sides and bases in turn (spec §4.4); jj reads them back as the same conflict, so `@` keeps its commit and no operation is written (spec §7.4) |
 | history | `history --list` gives nine versions in order with their marks; jj, at each listed operation, shows the text the list implies |
 | absorb | `absorb --list` text, and `--apply`: the report, the text of `A` and `B`, what `@` keeps, no conflicted commit, one operation, `absorb in triad` |
+| absorb-functions | `absorb --list` text, and `--apply`: the files of `B` and `C`, the functions `A` holds, what `@` keeps, no conflicted commit |
 | dirs | `diff --inspect` text and exit 1, with and without `--rev base`; the renames and copy `jj diff --summary` names; `jj diff --tool` in dir mode with triad's `diff --inspect` as the tool prints the same list |
 | split | `jj split --tool` with triad's `edit --headless` as the tool. A selection triad refuses stops jj: `@` keeps its commit and no operation is written. A selection that drops a change, an added line, a deletion, a binary file and a line of a new file: the files and text of each commit, the executable bit in the first, and `@`'s tree as it was before the split |
 | prefixes | The `stack` scenario with 20 more commits outside `jj log`'s: `evolog -r` takes each change and commit prefix `jj log` highlights, and exits 3 on one character fewer |

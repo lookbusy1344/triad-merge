@@ -1536,6 +1536,7 @@ absorbed 3 hunks into 2 commits
 - [ ] On a fresh repository, send every hunk to `@`: Apply goes grey. Close it, run `absorb` again and Apply at once: the window closes and the terminal says 3 hunks went into 2 commits and 2 hunks stay in `@`.
 - [ ] On another fresh repository, run `triad-merge absorb`, then in another terminal `touch new.txt; jj st`. Apply refuses: Refresh and choose again.
 - [ ] Escape in the hunk list closes the window; the shell prints `0`.
+- [ ] `cd "$("$TRIAD_ROOT/script/gen-jj-repo" absorb-functions "$TEST/absorb-functions")"` and run `triad-merge absorb`: seven hunks of whole Python functions, which scroll. ↓ brings each selected hunk into view. `docs/test-repos.md` lists where each goes. Open hunk 5 in the diff window: it opens on `parse_amount`.
 
 ## 16. Split a change
 

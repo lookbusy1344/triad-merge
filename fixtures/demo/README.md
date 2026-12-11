@@ -74,3 +74,12 @@ target/debug/triad-merge diff fixtures/demo/dirs/{left,right}             # the 
 
 Edits in the diff window save to the files under `fixtures/demo/dirs`; `script/gen-dirs-demo` puts them back. The same change as a jj repository, for `triad-merge diff` and `jj diff --tool triad`, is `script/gen-jj-repo dirs` (`docs/test-repos.md`).
 
+## Absorb
+
+`absorb` holds a small Python project as a stack of commits, for trying `absorb` on whole functions: `base`, `A`, `B` and `C` each hold the files that commit writes, and `fixes` the working copy's. `script/gen-jj-repo absorb-functions` builds the jj repository, and `docs/test-repos.md` says where each function goes.
+
+```sh
+cargo build --workspace
+triad=$PWD/target/debug/triad-merge
+cd "$(script/gen-jj-repo absorb-functions)" && "$triad" absorb   # the absorb window: 7 hunks
+```

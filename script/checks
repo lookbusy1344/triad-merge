@@ -132,7 +132,7 @@ if [[ "${quick}" == true && ${#changed[@]} -gt 0 ]]; then
                 vendor_crate=true
                 all_tests=true
                 ;;
-            script/gen-jj-repo | script/test-jj-repos | fixtures/demo/dirs/*)
+            script/gen-jj-repo | script/test-jj-repos | fixtures/demo/dirs/* | fixtures/demo/absorb/*)
                 jj_repos=true
                 all_tests=true
                 ;;

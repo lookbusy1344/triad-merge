@@ -8,6 +8,7 @@
 #   sides    a three-sided conflict in the working copy: the panes and the conflict badge
 #   history  one file's versions across the operation log: `history`, `diff --op`
 #   absorb   working-copy fixes over a stack of commits: `absorb`
+#   absorb-functions  the same with whole Python functions, rewritten, added and deleted
 #   dirs     the demo directories as a commit and the working copy: `diff`, `jj diff --tool`
 #   split    one undescribed change to six files, to divide: `jj split --tool`, `jj squash -i`
 #
@@ -19,7 +20,7 @@
 #   dest  a directory that does not exist or is empty (default: a new temp directory)
 set -euo pipefail
 
-SCENARIOS="stack sides history absorb dirs split"
+SCENARIOS="stack sides history absorb absorb-functions dirs split"
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=platform.sh
 source "$ROOT/script/platform.sh"
@@ -232,6 +233,32 @@ gen_absorb() {
   mutable=$(cd "$dest" && jj --quiet log --no-graph -r 'mutable() & ::@-' -T 'description.first_line() ++ "\n"' | sort | paste -sd, -)
   [[ "$mutable" == "Parse quoted values,Report the line of a parse error,Skip blank lines" ]] ||
     fail "expected A, B and C mutable and base immutable, got: $mutable"
+}
+
+# fixtures/demo/absorb, one directory of changed files for each commit, then the fixes in the
+# working copy; fixtures/demo/README.md lists where each function goes.
+gen_absorb-functions() {
+  local demo="$ROOT/fixtures/demo/absorb"
+  cp -R "$demo/base/." "$dest/"
+  jj_ commit -m "Read and write invoices"
+  jj_ bookmark create base -r @-
+  jj_ config set --repo 'revset-aliases."immutable_heads()"' base
+  cp -R "$demo/A/." "$dest/"
+  jj_ commit -m "Parse the rows of an invoice"
+  jj_ bookmark create A -r @-
+  cp -R "$demo/B/." "$dest/"
+  jj_ commit -m "Discount large quantities"
+  jj_ bookmark create B -r @-
+  cp -R "$demo/C/." "$dest/"
+  jj_ commit -m "Print an invoice with its totals"
+  jj_ bookmark create C -r @-
+  cp -R "$demo/fixes/." "$dest/"
+  jj_ status >/dev/null
+
+  local summary
+  summary=$(cd "$dest" && jj --quiet diff --summary | slash_paths | paste -sd, -)
+  [[ "$summary" == "A invoice/cli.py,M invoice/discounts.py,M invoice/parser.py,M invoice/report.py" ]] ||
+    fail "expected three files changed and one added, jj lists: $summary"
 }
 
 # fixtures/demo/dirs/left committed as `base`; the working copy then holds right instead.
