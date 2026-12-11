@@ -190,6 +190,7 @@ dirs-since = { $files } з { $short }
 interdiff-rebased = { $change } на { $short }, перебазовано
 interdiff-version = { $change } на { $short }
 evolog-no-difference = Немає відмінностей від поточної версії.
+evolog-select-version = Виберіть версію, щоб побачити файли, які зміна відтоді редагувала.
 version-absent = (відсутній)
 version-current = поточна
 version-no-changes = (без змін)

@@ -521,6 +521,11 @@ pub(crate) fn evolog_version(version: &ChangeVersion, standing: Standing) -> Row
 /// What `evolog --list` prints in place of a missing operation.
 const NO_OPERATION: &str = "-";
 
+texts! {
+    /// The line in the evolog window's files before a version is selected.
+    evolog_select_version = "evolog-select-version";
+}
+
 /// The directory window's title for `diff --since` (spec §7.5.4).
 pub(crate) fn interdiff_title(change: &str, since: &str) -> String {
     t!("interdiff-title", change = change, short = since)

@@ -135,6 +135,7 @@ dirs-since = { $files }，自 { $short } 以来
 interdiff-rebased = { $short } 时的 { $change }（已变基）
 interdiff-version = { $short } 时的 { $change }
 evolog-no-difference = 与当前版本没有差异。
+evolog-select-version = 选择一个版本，查看此后该变更编辑过的文件。
 version-absent = （不存在）
 version-current = 当前
 version-no-changes = （无更改）

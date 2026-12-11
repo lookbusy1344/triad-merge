@@ -186,7 +186,7 @@ fn list(source: &Source, cwd: &Path, discovery: &Discovery) -> Listed {
 }
 
 /// The diff window's sides for `file` of a [`Source::Interdiff`] listing.
-fn load_interdiff(
+pub(crate) fn load_interdiff(
     file: &ChangedFile,
     root: &Path,
     interdiff: &Interdiff,
@@ -234,6 +234,24 @@ pub(crate) fn interdiff_diff(
         title: Some(shown),
         temporary: None,
     }
+}
+
+/// Open the diff window on a file a list window loaded, with the list's comparison options
+/// and settings; `watch` makes it watch its files on disk.
+pub(crate) fn open_diff(
+    loaded: ToolDiff,
+    diff: DiffOptions,
+    base: WindowSettings,
+    watch: bool,
+    cx: &mut App,
+) -> Opening<DiffWindow> {
+    let ToolDiff { left, right, origins, kind, title, temporary } = loaded;
+    let settings = DiffSettings {
+        watch,
+        temporary,
+        ..crate::run::diff_settings(title, diff, base, origins, kind)
+    };
+    diff_window::open(left, right, settings, cx)
 }
 
 /// The diff window's sides for `file` of a [`Source::Changes`] listing: the file at the
@@ -406,21 +424,16 @@ impl DirWindow {
             }
             return;
         }
-        let ToolDiff { left, right, origins, kind, title, temporary } = match loaded {
+        let loaded = match loaded {
             Ok(loaded) => loaded,
             Err(error) => {
                 self.note = Some(Note::failed(&error));
                 return cx.notify();
             }
         };
-        let base = self.start.settings.clone();
-        let settings = DiffSettings {
-            watch: self.start.watch,
-            temporary,
-            ..crate::run::diff_settings(title, self.start.diff.clone(), base, origins, kind)
-        };
+        let (diff, base) = (self.start.diff.clone(), self.start.settings.clone());
         self.loading = true;
-        let opening = diff_window::open(left, right, settings, cx);
+        let opening = open_diff(loaded, diff, base, self.start.watch, cx);
         tool_window::receive(opening, Self::opened, cx);
         cx.notify();
     }

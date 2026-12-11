@@ -1036,9 +1036,10 @@ triad-merge evolog
 ```
 
 - [ ] A window lists the three versions, newest first, each marked `(conflict)`. The top row carries `@` on the lime band. The middle row, which `jj describe` replaced, is muted and ends `(conflict, no changes)`.
-- [ ] Select the oldest, `4580eab1`, and press Enter: a directory window lists one file, `src/inventory.rs`.
-- [ ] Open it: the earlier version, with jj's conflict markers, on the left; the resolved file on the right. Both sides are read-only.
-- [ ] Select the newest version and press Enter: the window says `No difference from the current version.` and opens nothing.
+- [ ] Before any selection, the lower half says `Select a version to see the files the change edited since.`
+- [ ] Select the oldest, `4580eab1`: the lower half lists one file, `src/inventory.rs`, under `1 file since 4580eab1`.
+- [ ] Press Enter, then Enter again: the diff window opens on the earlier version, with jj's conflict markers under a banner, on the left and the resolved file on the right. Both sides are read-only. Close it.
+- [ ] Escape goes back to the versions. Select the newest version: the lower half says `No difference from the current version.`
 - [ ] Escape closes the window; the shell prints `0`.
 
 ## 13. Reuse an earlier resolution

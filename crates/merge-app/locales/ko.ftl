@@ -135,6 +135,7 @@ dirs-since = { $files }, { $short } 이후
 interdiff-rebased = { $short } 시점의 { $change } (리베이스됨)
 interdiff-version = { $short } 시점의 { $change }
 evolog-no-difference = 현재 버전과 차이가 없습니다.
+evolog-select-version = 버전을 선택하면 그 이후 변경이 편집한 파일을 봅니다.
 version-absent = (없음)
 version-current = 현재
 version-no-changes = (변경 없음)

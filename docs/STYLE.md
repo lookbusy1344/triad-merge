@@ -108,7 +108,8 @@ A window opens at the size its content needs, where the system draws the frame:
 | Merge, two-way diff | the `window-size` setting |
 | Open dialog | 440 × 236 |
 | About | 360 × 170, and 24 more with a build line |
-| Directory, evolog | 520 × 560 |
+| Directory | 520 × 560 |
+| Evolog: the versions over the files, half each | 520 × 720 |
 | History: room for a description beside each row's Compare with Current | 600 × 560 |
 | Stack | 420 × 560 |
 | Absorb | 900 × 600 |

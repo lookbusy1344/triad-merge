@@ -1,18 +1,23 @@
-//! Headless tests of the evolog window (spec §7.5.4): a change's versions, newest first, each
-//! opening the directory window on the change's edits since that version, and the exit code.
+//! Headless tests of the evolog window (spec §7.5.4): a change's versions, newest first, over
+//! the change's edits since the selected version, each opening in the diff window, and the
+//! exit code.
 
 mod jj {
 
     use crate::common::tool_window::assert_frame;
-    use crate::common::{act, click_and_wait as click, label, only_window, windows};
-    use gpui_kit::test::TestWindowExt;
+    use crate::common::{
+        click_and_wait as click, label, only_window, press_and_wait as press, windows,
+    };
     use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-    use merge_app::dir_window::{DirWindow, SUMMARY_ID as DIR_SUMMARY};
+    use merge_app::diff_window::DiffWindow;
+    use merge_app::dir_window::DirWindow;
     use merge_app::evolog_window::{
-        self, EvologStart, EvologWindow, NOTE_ID, REFRESH_ID, SUMMARY_ID, version_id,
+        self, EvologStart, EvologWindow, FILES_NOTE_ID, FILES_SUMMARY_ID, REFRESH_ID, SUMMARY_ID,
+        file_id, version_id,
     };
     use merge_app::{ExitCode, WindowSettings};
     use merge_core::diff::DiffOptions;
+    use merge_core::diff2::Side;
     use merge_session::dir_diff::{Change, Content};
     use vcs_jj::config::ConfigEnv;
     use vcs_jj::testing::{Committed, Fixture};
@@ -91,13 +96,9 @@ mod jj {
         let labels = row_labels(cx, &started);
         let marked: Vec<bool> = labels.iter().map(|l| l.ends_with(" (no changes)")).collect();
         assert_eq!(marked, [false, true, false, false], "{labels:?}");
-        // Opening it still says why nothing opens.
+        // Selected, it says so where its files would be.
         click(cx, started.window, version_id(1));
-        assert_eq!(windows::<DirWindow>(cx).len(), 0);
-        assert_eq!(
-            note(cx, &started.view).as_deref(),
-            Some("No difference from the current version.")
-        );
+        assert_eq!(label(cx, started.window, FILES_NOTE_ID), NO_DIFFERENCE);
     }
 
     #[gpui_kit::test]
@@ -117,70 +118,135 @@ mod jj {
         assert!(labels[1..].iter().all(|l| !l.starts_with("working copy ")), "{labels:?}");
     }
 
-    #[gpui_kit::test]
-    fn a_version_opens_the_change_s_own_edits_since_it(cx: &mut TestAppContext) {
-        let fixture = Fixture::new();
-        let [child, ..] = edited_after_a_rebase(&fixture);
-        let started = start(cx, &fixture, &child.change_id);
-        // The oldest version: the rebase's edit to `a.txt` is taken out.
-        click(cx, started.window, version_id(2));
-        let (window, dir) = &only_window::<DirWindow>(cx);
-        let files: Vec<_> = cx.read(|cx| {
-            dir.read(cx)
+    const NO_DIFFERENCE: &str = "No difference from the current version.";
+
+    /// The files listed under the selected version: path, change and content.
+    fn files(
+        cx: &mut TestAppContext,
+        view: &Entity<EvologWindow>,
+    ) -> Vec<(String, Change, Content)> {
+        cx.read(|cx| {
+            view.read(cx)
                 .files()
                 .iter()
                 .map(|f| (f.display_path(), f.change.clone(), f.content))
                 .collect()
-        });
-        assert_eq!(files, [("b.txt".to_owned(), Change::Modified, Content::Text)]);
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_version_lists_the_change_s_own_edits_since_it_below(cx: &mut TestAppContext) {
+        let fixture = Fixture::new();
+        let [child, ..] = edited_after_a_rebase(&fixture);
+        let started = start(cx, &fixture, &child.change_id);
+        assert_eq!(
+            label(cx, started.window, FILES_NOTE_ID),
+            "Select a version to see the files the change edited since."
+        );
+        // The oldest version: the rebase's edit to `a.txt` is taken out.
+        click(cx, started.window, version_id(2));
+        assert_eq!(
+            files(cx, &started.view),
+            [("b.txt".to_owned(), Change::Modified, Content::Text)]
+        );
         let since = &child.commit[..SHORT];
-        assert_eq!(label(cx, *window, DIR_SUMMARY), format!("1 file since {since}"));
+        assert_eq!(label(cx, started.window, FILES_SUMMARY_ID), format!("1 file since {since}"));
+        assert_eq!(windows::<DirWindow>(cx).len() + windows::<DiffWindow>(cx).len(), 0);
         assert_eq!(note(cx, &started.view), None);
     }
 
     #[gpui_kit::test]
-    fn the_current_version_opens_no_window_and_says_so(cx: &mut TestAppContext) {
+    fn the_current_version_lists_no_files_and_says_so(cx: &mut TestAppContext) {
         let fixture = Fixture::new();
         let [child, ..] = edited_after_a_rebase(&fixture);
         let started = start(cx, &fixture, &child.change_id);
         click(cx, started.window, version_id(0));
-        assert_eq!(windows::<DirWindow>(cx).len(), 0);
-        let shown = note(cx, &started.view);
-        assert_eq!(shown.as_deref(), Some("No difference from the current version."));
-        assert_eq!(label(cx, started.window, NOTE_ID), "No difference from the current version.");
+        assert_eq!(files(cx, &started.view), []);
+        assert_eq!(label(cx, started.window, FILES_NOTE_ID), NO_DIFFERENCE);
     }
 
     #[gpui_kit::test]
-    fn a_second_version_brings_the_open_directory_window_forward(cx: &mut TestAppContext) {
+    fn a_file_opens_both_versions_in_the_diff_window(cx: &mut TestAppContext) {
         let fixture = Fixture::new();
         let [child, ..] = edited_after_a_rebase(&fixture);
         let started = start(cx, &fixture, &child.change_id);
         click(cx, started.window, version_id(2));
-        click(cx, started.window, version_id(1));
-        assert_eq!(windows::<DirWindow>(cx).len(), 1);
+        click(cx, started.window, file_id(0));
+        let (_, diff) = only_window::<DiffWindow>(cx);
+        let texts = [Side::Left, Side::Right]
+            .map(|side| cx.read(|cx| diff.read(cx).document().text(side).to_string()));
+        assert_eq!(texts, ["x\n", "y\n"]);
+        // A second file, or the same, brings it forward.
+        click(cx, started.window, file_id(0));
+        assert_eq!(windows::<DiffWindow>(cx).len(), 1);
     }
 
     #[gpui_kit::test]
-    fn closing_the_directory_window_lets_another_version_open(cx: &mut TestAppContext) {
+    fn enter_moves_to_the_files_and_escape_back(cx: &mut TestAppContext) {
         let fixture = Fixture::new();
-        let [child, ..] = edited_after_a_rebase(&fixture);
+        let [child, rebased, _] = edited_after_a_rebase(&fixture);
         let started = start(cx, &fixture, &child.change_id);
-        click(cx, started.window, version_id(2));
-        let (dir, _) = only_window::<DirWindow>(cx);
-        act(cx, dir, |window, cx| window.press("escape", cx));
-        cx.run_until_parked();
-        assert_eq!(windows::<DirWindow>(cx).len(), 0);
+        for _ in 0..3 {
+            press(cx, started.window, "down");
+        }
+        press(cx, started.window, "enter");
+        assert_eq!(windows::<DiffWindow>(cx).len(), 0, "Enter on a version opens no window");
+        press(cx, started.window, "enter");
+        let (diff, _) = only_window::<DiffWindow>(cx);
+        press(cx, diff, "secondary-w");
+        assert_eq!(windows::<DiffWindow>(cx).len(), 0);
         assert_eq!(started.finished.codes(), [], "the run goes on");
-        click(cx, started.window, version_id(1));
-        assert_eq!(windows::<DirWindow>(cx).len(), 1);
+        // Escape in the files goes back to the versions, where it closes the window.
+        press(cx, started.window, "escape");
+        assert_eq!(started.finished.codes(), []);
+        // ↑ moves among the versions again.
+        press(cx, started.window, "up");
+        let since = &rebased.commit[..SHORT];
+        assert_eq!(label(cx, started.window, FILES_SUMMARY_ID), format!("1 file since {since}"));
+        press(cx, started.window, "escape");
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 
     #[gpui_kit::test]
-    fn the_window_stays_open_while_its_directory_window_is(cx: &mut TestAppContext) {
+    fn a_refresh_lists_each_version_s_files_against_the_new_current_one(cx: &mut TestAppContext) {
+        let fixture = Fixture::new();
+        let [child, _, edited] = edited_after_a_rebase(&fixture);
+        let started = start(cx, &fixture, &child.change_id);
+        click(cx, started.window, version_id(2));
+        assert_eq!(
+            files(cx, &started.view),
+            [("b.txt".to_owned(), Change::Modified, Content::Text)]
+        );
+        // The change goes back to the oldest version's b.txt.
+        fixture.amend(&edited, &[("a.txt", b"0\n"), ("b.txt", b"x\n")]);
+        click(cx, started.window, REFRESH_ID);
+        assert_eq!(commits(cx, &started.view).len(), 4);
+        click(cx, started.window, version_id(3));
+        assert_eq!(files(cx, &started.view), []);
+        assert_eq!(label(cx, started.window, FILES_NOTE_ID), NO_DIFFERENCE);
+    }
+
+    #[gpui_kit::test]
+    fn closing_the_diff_window_lets_another_file_open(cx: &mut TestAppContext) {
         let fixture = Fixture::new();
         let [child, ..] = edited_after_a_rebase(&fixture);
         let started = start(cx, &fixture, &child.change_id);
         click(cx, started.window, version_id(2));
+        click(cx, started.window, file_id(0));
+        let (diff, _) = only_window::<DiffWindow>(cx);
+        press(cx, diff, "secondary-w");
+        assert_eq!(windows::<DiffWindow>(cx).len(), 0);
+        click(cx, started.window, file_id(0));
+        assert_eq!(windows::<DiffWindow>(cx).len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn the_window_stays_open_while_its_diff_window_is(cx: &mut TestAppContext) {
+        let fixture = Fixture::new();
+        let [child, ..] = edited_after_a_rebase(&fixture);
+        let started = start(cx, &fixture, &child.change_id);
+        click(cx, started.window, version_id(2));
+        click(cx, started.window, file_id(0));
         assert!(!VisualTestContext::from_window(started.window, cx).simulate_close());
         cx.run_until_parked();
         assert_eq!(started.finished.codes(), []);

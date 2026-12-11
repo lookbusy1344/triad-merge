@@ -68,7 +68,7 @@ These rely on jj features missing from git; in a git repository each exits 3. [`
 
 - **Conflicts in any commit.** `triad-merge stack` lists the conflicted mutable commits in a window; open any conflicted path from there. `resolve PATH -r REV` resolves in that commit without `jj edit`. A save rewrites the commit and rebases its descendants, and triad asks first when that changes a descendant's conflicts.
 - **File history from the operation log.** `triad-merge history PATH` lists each version of a file across jj's snapshots. Open one to see what it changed, or compare it with the working copy and copy back what you overwrote.
-- **Earlier versions of a change.** `triad-merge evolog` lists each version of a change from jj's evolog. Open one to see what the change edited since, with any rebase taken out, as `jj interdiff` does; `diff --since OLD` does the same from the command line.
+- **Earlier versions of a change.** `triad-merge evolog` lists each version of a change from jj's evolog. Select one to list the files the change edited since, with any rebase taken out, as `jj interdiff` does; `diff --since OLD` does the same from the command line.
 - **Reuse an earlier resolution.** When a change returns to a conflict it held before, `resolve PATH --reuse --headless` takes the resolution the evolog kept.
 - **Absorb.** `triad-merge absorb` sends each working-copy hunk to the commit that last changed its lines. A window shows where each hunk goes and lets you send it elsewhere or keep it. A hunk that would conflict in its target stays, with the reason.
 

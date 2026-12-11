@@ -95,6 +95,14 @@ impl Selection {
         self.selected == Some(ix)
     }
 
+    pub(crate) fn scroll(&self) -> &ScrollHandle {
+        &self.scroll
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.selected = None;
+    }
+
     pub(crate) fn select(&mut self, ix: usize) {
         self.selected = Some(ix);
     }

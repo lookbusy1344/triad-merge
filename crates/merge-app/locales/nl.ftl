@@ -182,6 +182,7 @@ dirs-since = { $files } sinds { $short }
 interdiff-rebased = { $change } op { $short }, gerebased
 interdiff-version = { $change } op { $short }
 evolog-no-difference = Geen verschil met de huidige versie.
+evolog-select-version = Selecteer een versie om de bestanden te zien die de wijziging sindsdien bewerkte.
 version-absent = (afwezig)
 version-current = huidig
 version-no-changes = (geen wijzigingen)
