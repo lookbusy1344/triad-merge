@@ -885,19 +885,21 @@ gpui-component's light comment colour `#007fff` is 3.83:1 on white and 2.8–3.4
 
 A full parse costs about 90 bytes per byte of text: one 3.2 MB file of real Rust takes about 290 MB, and full parses of three 100k-line inputs reached 1 GB. Colouring costs about 31 µs per generated line and 10 µs per line of real Rust, parse, query and paint together. Hence chunks on screen only (§F4) and whole-file editors only up to 20 000 lines (§F4.1).
 
-`script/measure-app 120 rs`, 2026-12-11. The `rs` run names the output `out.rs`, so all four texts parse as Rust; the generated lines parse with error nodes.
+`script/measure-app 120 rs`, 2026-12-11, the range over six runs. The `rs` run names the output `out.rs`, so all four texts parse as Rust; the generated lines parse with error nodes.
 
 | Measure | 100k lines | 1M lines |
 |---|--:|--:|
-| First frame | 197–229 ms | 761–901 ms |
-| Scrolling the result, frame p95 | 8.4 ms | 8.4 ms |
-| Keystroke, max | 0.6 ms | 5.1 ms |
-| Pick, max | 2.1 ms | 7.4 ms |
-| Peak resident memory | 211–248 MB | 869–961 MB |
+| First frame | 197–251 ms | 755–901 ms |
+| Scrolling the result, frame p95 | 8.3–8.4 ms | 8.3–8.4 ms |
+| Keystroke, max | 0.6–1.4 ms | 5.1–5.9 ms |
+| Pick, max | 0.7–2.1 ms | 7.2–7.5 ms |
+| Peak resident memory | 194–254 MB | 869–961 MB |
+
+At 1M lines the first frame takes 875–901 ms in the `type` and `pick` modes and 755–797 ms in the others.
 
 The editors parse inline Markdown as one text from the first range with markup to the last, so a block line between two, such as a link reference definition, takes inline colours from text a chunk of the top panes may not hold. There the two can differ; whole, they match.
 
-The rows on screen colour about 67 ms after the first frame at either length; a chunk scrolled to parses in about 60 ms. Spans take about 12 bytes per capture run: the top panes stay within about 50 MB of plain text at 1M lines, the chunked result within 70 MB.
+The rows on screen colour 24–71 ms after the first frame; a chunk scrolled to parses in about 60 ms. Spans take about 12 bytes per capture run: the top panes stay within about 50 MB of plain text at 1M lines, the chunked result within 70 MB.
 
 ### F9 Decisions
 
