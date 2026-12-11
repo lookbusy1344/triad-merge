@@ -19,6 +19,10 @@ use crate::GitRepository;
 /// The branch a new fixture is on, whatever the machine's `init.defaultBranch`.
 const BRANCH: &str = "main";
 
+/// Files keep their line endings, whatever the machine's config: Git for Windows turns
+/// `core.autocrlf` on for the whole system.
+const KEEP_LINE_ENDINGS: &str = "[core]\n\tautocrlf = false\n";
+
 /// The author and committer of every fixture commit, at the epoch.
 fn signature() -> gix::actor::Signature {
     gix::actor::Signature {
@@ -66,7 +70,9 @@ impl Fixture {
             deref: false,
         })
         .expect("HEAD points at the branch");
-        Self { dir, repo }
+        let fixture = Self { dir, repo };
+        fixture.append_config(KEEP_LINE_ENDINGS);
+        fixture
     }
 
     pub fn root(&self) -> &Utf8Path {
