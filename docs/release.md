@@ -22,7 +22,7 @@ CI covers Linux, macOS and Windows; a local gate covers only the platform it run
 cargo update
 ```
 
-`.cargo/config.toml` takes only versions at least three days old. Exact pins stay put: jj-lib, jj-core and gix move only through [jj-upgrade.md](jj-upgrade.md); gpui-kit through [gpui-kit-upgrade.md](gpui-kit-upgrade.md). Each brings a vendored crate with triad's patch.
+`.cargo/config.toml` takes only versions at least three days old. Exact pins stay put: jj-lib, jj-core and gix move only through [jj-upgrade.md](jj-upgrade.md); gpui-kit through [gpui-kit-upgrade.md](gpui-kit-upgrade.md). Each brings a vendored crate with triad's patch. `cargo update --verbose` lists each tree-sitter pin a newer release has passed. Move one that gpui-component's requirement allows (`gpui-kit-upgrade.md` §2): set its version in `Cargo.toml`, run `cargo update -p` on it, then the syntax tests.
 
 Then compare those pins with crates.io:
 

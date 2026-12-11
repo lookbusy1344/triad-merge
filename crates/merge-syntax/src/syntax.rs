@@ -1444,14 +1444,15 @@ struct C;
     fn a_capture_repeated_in_later_matches_counts_once() {
         // Kotlin's query matches `"${" … "}"` once per pair of interpolations in a string,
         // so `${` is captured again in matches between which other captures fall. Repeated,
-        // it would fill the stack and push out the string under it.
-        let grammar = Grammar::new(
-            tree_sitter_kotlin_sg::LANGUAGE.into(),
-            "kotlin",
+        // it would fill the stack and push out the string under it. The added pattern
+        // captures `}` a second time, as a bracket.
+        let query = [
             tree_sitter_kotlin_sg::HIGHLIGHTS_QUERY,
-            "",
-        )
-        .expect("Kotlin's query compiles");
+            "\n(interpolation_expression_end) @punctuation.bracket\n",
+        ]
+        .concat();
+        let grammar = Grammar::new(tree_sitter_kotlin_sg::LANGUAGE.into(), "kotlin", &query, "")
+            .expect("Kotlin's query compiles");
         let spans = highlight(&grammar, &text("val a = \"${b} ${c}\"\n"), CHUNK_LINES);
         let stacks = stacks(&grammar, &spans, 0);
         let at = |bytes: Range<usize>| {
@@ -1465,8 +1466,8 @@ struct C;
                 "{bytes:?}: {stacks:?}"
             );
         }
-        // The query's list of brackets captures the last `}` too, in a match after other
-        // captures, so it counts as a second capture of the node; the first `}`'s comes
+        // The bracket pattern captures the last `}` too, in a match after other captures, so
+        // it counts as a second capture of the node; the first `}`'s comes
         // straight after its special capture and drops.
         assert_eq!(
             at(17..18),
