@@ -1,6 +1,6 @@
 # Human testing
 
-A script for testing triad by hand: plain diff and merge first, then each jj feature, ending with stacks and absorb. Each step gives the commands, the output they print and what the window shows. A step whose output differs from this page is a failure: note the step number and what you saw.
+A script for testing triad by hand: plain diff and merge first, then each jj feature, ending with stacks, absorb and splitting a change. Each step gives the commands, the output they print and what the window shows. A step whose output differs from this page is a failure: note the step number and what you saw.
 
 Every printed result below is real output from the fixtures and the scenario repositories. Window behaviour follows `docs/USER-GUIDE.md`. git is out of scope here; `docs/release-checklist.md` covers it.
 
@@ -24,7 +24,8 @@ Keys are macOS keys. On Linux and Windows, ⌘ is Ctrl and ⌥ is Alt.
 13. [Reuse an earlier resolution](#13-reuse-an-earlier-resolution)
 14. [Conflicts across a stack](#14-conflicts-across-a-stack)
 15. [Absorb](#15-absorb)
-16. [Clean up](#16-clean-up)
+16. [Split a change](#16-split-a-change)
+17. [Clean up](#17-clean-up)
 
 ## 0. Set up
 
@@ -54,7 +55,7 @@ EOF
 triad-merge install --jj
 ```
 
-`install` prints `triad-merge: installed in …/jj-config.toml` and adds to that file:
+`install` prints `triad-merge: installed in …/jj-config.toml` and a hint about `--diff-editor`, and adds to that file:
 
 ```toml
 [ui]
@@ -69,6 +70,8 @@ conflict-marker-style = "git"
 diff-args = ["diff", "$left", "$right"]
 diff-invocation-mode = "dir"
 diff-do-chdir = false
+edit-args = ["edit", "$left", "$right", "$output"]
+edit-invocation-mode = "dir"
 ```
 
 The scenario repositories come from `script/gen-jj-repo` and `script/gen-conflict-repo`. Their commits carry the author `fixture@example.invalid` and fixed change and commit IDs, so the IDs on this page match yours. Two kinds of ID differ per run: operation IDs, and the commit IDs and timestamps of commits rewritten during a test. Steps that need an operation ID read it from triad's output.
@@ -1530,7 +1533,104 @@ absorbed 3 hunks into 2 commits
 - [ ] Run `triad-merge absorb` again, then in another terminal `touch new.txt; jj st`. Apply refuses: Refresh and choose again.
 - [ ] Escape in the hunk list closes the window; the shell prints `0`.
 
-## 16. Clean up
+## 16. Split a change
+
+Divide one change that mixes edits, an added file, a deleted file, a binary file and an executable bit.
+
+```sh
+cd "$("$TRIAD_ROOT/script/gen-jj-repo" split "$TEST/split")"
+jj log
+jj diff --summary
+```
+
+```
+@  qpvuntsm fixture@example.invalid 2026-01-01 12:00:00 86e8f349
+│  (no description set)
+○  oxmtprsl fixture@example.invalid 2026-01-01 12:00:00 base c27dda2d
+│  Add the upload client
+◆  zzzzzzzz root() 00000000
+M a.txt
+D c.txt
+M e.txt
+M image.bin
+A new.txt
+M run.sh
+```
+
+### 16.1 Cancel
+
+```sh
+jj split --tool triad -m first; echo $?
+```
+
+- [ ] One window lists the six files, each kept. The note above the list starts `You are splitting a commit into two`. `a.txt` is open, and the status bar starts `jj repo · 2 of 2 changes kept`.
+- [ ] Cancel (⌘W). jj prints `Error: Failed to edit diff` and the shell prints `1`. `jj log` is as before.
+
+### 16.2 Split
+
+Run the same command again, and drop these:
+
+- [ ] `a.txt`: press the circle beside a3 in the Parent pane, then click line number 9 in the Change pane. The Selected pane holds `a3` and `a8 new`, and neither `a9` nor `a9 new`. The status bar says `1 of 2 changes kept`, and the file's circle is half filled.
+- [ ] `c.txt`: press its circle in the list. The circle empties.
+- [ ] `image.bin`: select the Parent row.
+- [ ] `new.txt`: click line number 2 in the Change pane.
+- [ ] `run.sh`: press the toolbar button for the executable bit. Its text change stays.
+- [ ] Save & Exit (⌘Q).
+
+```sh
+jj diff -r @- --summary
+jj diff --summary
+```
+
+```
+M a.txt
+M e.txt
+A new.txt
+M run.sh
+M a.txt
+D c.txt
+M image.bin
+M new.txt
+M run.sh
+```
+
+```sh
+jj file show -r @- a.txt | paste -sd' ' -
+jj file show -r @- new.txt | paste -sd' ' -
+jj diff --git run.sh
+```
+
+```
+a1 a2 a3 a4 a5 a6 a7 a8 new a10 a11 a12
+n1 n3
+diff --git a/run.sh b/run.sh
+old mode 100644
+new mode 100755
+```
+
+- [ ] `jj diff --git a.txt` adds `a3 new` and `a9 new`, and removes only `a3`.
+- [ ] `jj undo` puts the one change back.
+
+### 16.3 Named files, and squash
+
+```sh
+jj split --tool triad -m first a.txt e.txt
+jj undo
+jj squash -i --tool triad
+```
+
+- [ ] The first window lists `a.txt` and `e.txt` alone. Drop `e.txt` and Save & Exit: `jj diff -r @- --summary` prints `M a.txt`, and `jj diff --summary` still lists the other five files.
+- [ ] After `jj undo`, the squash window lists all six. Drop every file but `e.txt` and Save & Exit: `jj file show -r base e.txt` holds `e2 new`, and `jj diff --summary` lists the other five.
+
+### 16.4 git's commands
+
+```sh
+triad-merge stage; echo $?
+```
+
+- [ ] It opens no window, names `jj split` and prints `3`: a jj repository has no index.
+
+## 17. Clean up
 
 ```sh
 cd "$TRIAD_ROOT"

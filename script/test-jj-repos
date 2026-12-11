@@ -2,8 +2,10 @@
 # test-jj-repos — build each script/gen-jj-repo scenario and check triad's jj-enabled commands
 # in it through the built binary, end to end: `stack --list`, `resolve -r` with a dry run and
 # a write, a save of a three-sided conflict, `history --list`, `absorb --list` and
-# `--apply`, the ID prefixes `jj log` highlights as revisions, and the changed files of `diff --inspect`, natively and from `jj diff --tool`. Expected output comes from each scenario's design (docs/test-repos.md);
-# jj's CLI reads back what triad wrote. Change and commit IDs come from jj, by bookmark.
+# `--apply`, the ID prefixes `jj log` highlights as revisions, the changed files of
+# `diff --inspect`, natively and from `jj diff --tool`, and `edit --headless` under `jj split`.
+# Expected output comes from each scenario's design (docs/test-repos.md); jj's CLI reads back
+# what triad wrote. Change and commit IDs come from jj, by bookmark.
 #
 # Needs the pinned jj on PATH and a built binary: `cargo build --workspace` first.
 #
@@ -271,6 +273,56 @@ files: 12"
   same "jj diff --tool" "$want" "$got"
 }
 
+# Split @ with triad as jj's diff editor, without a window, applying the commands in FILE, a
+# path from the repository, where jj runs the tool. Sets `out` and `code`.
+split_with() {
+  code=0
+  out=$(jjr split --tool triad -m first \
+    --config "merge-tools.triad.program=\"$TRIAD\"" \
+    --config "merge-tools.triad.edit-args=[\"edit\", \"--headless\", \"--commands\", \"$1\", \"\$left\", \"\$right\", \"\$output\"]" \
+    --config 'merge-tools.triad.edit-invocation-mode="dir"' 2>&1) || code=$?
+}
+
+test_split() {
+  build split
+  local wc_commit before
+  wc_commit=$(jjr log --no-graph -r @ -T commit_id)
+  before=$(jjr op log --no-graph -n 1 -T 'id.short()')
+
+  # A refused selection stops jj, which then changes nothing.
+  echo '{"path":"same.txt","command":{"PickAll":{"scope":"All","sources":[{"Side":0}]}}}' >"$work/refused.jsonl"
+  split_with ../refused.jsonl
+  [[ $code -ne 0 ]] || fail "jj split took a selection triad refused"
+  [[ "$out" == *"line 1 names a path without a change: same.txt"* ]] || fail "refused split says: $out"
+  same "@ after the refused split" "$wc_commit" "$(jjr log --no-graph -r @ -T commit_id)"
+  same "operations after the refused split" "" "$(ops_since "$before")"
+
+  # Drop a3's change, the added line `a9 new`, the deletion of c.txt, image.bin and n2.
+  cat >"$work/split.jsonl" <<'EOF'
+{"path":"a.txt","command":{"Pick":{"region":1,"sources":[{"Side":0}]}}}
+{"path":"a.txt","command":{"SetLines":{"region":3,"source":{"Side":1},"lines":{"start":1,"end":2},"picked":false}}}
+{"path":"c.txt","command":{"PickAll":{"scope":"All","sources":[{"Side":0}]}}}
+{"path":"image.bin","command":{"PickFile":{"source":{"Side":0}}}}
+{"path":"new.txt","command":{"SetLines":{"region":0,"source":{"Side":1},"lines":{"start":1,"end":2},"picked":false}}}
+EOF
+  split_with ../split.jsonl
+  same "jj split exit" 0 "$code"
+  [[ $code -eq 0 ]] || { printf '%s\n' "$out"; return 0; }
+  same "the first commit's description" "first" "$(jjr log --no-graph -r @- -T 'description.first_line()')"
+  same "the first commit's files" "M a.txt,M e.txt,A new.txt,M run.sh" \
+    "$(jjr diff --summary -r @- | slash_paths | paste -sd, -)"
+  same "the first commit's a.txt" "a1 a2 a3 a4 a5 a6 a7 a8 new a10 a11 a12" \
+    "$(jjr file show -r @- a.txt | paste -sd' ' -)"
+  same "the first commit's new.txt" "n1 n3" "$(jjr file show -r @- new.txt | paste -sd' ' -)"
+  same "the first commit's run.sh mode" "old mode 100644,new mode 100755" \
+    "$(jjr diff --git -r @- run.sh | grep ' mode ' | paste -sd, -)"
+  same "the second commit's files" "M a.txt,D c.txt,M image.bin,M new.txt" \
+    "$(jjr diff --summary -r @ | slash_paths | paste -sd, -)"
+  same "the second commit's a.txt changes" "-a3,+a3 new,+a9 new" \
+    "$(jjr diff --git -r @ a.txt | grep -E '^[-+][^-+]' | paste -sd, -)"
+  same "the tree after both commits" "" "$(jjr diff --summary --from "$wc_commit" --to @)"
+}
+
 # triad accepts each prefix `jj log` highlights, and not one character fewer, so it looks IDs up
 # among the commits jj does.
 test_prefixes() {
@@ -299,7 +351,7 @@ test_prefixes() {
 }
 
 scenarios=("$@")
-[[ ${#scenarios[@]} -gt 0 ]] || scenarios=(stack sides history absorb dirs prefixes)
+[[ ${#scenarios[@]} -gt 0 ]] || scenarios=(stack sides history absorb dirs split prefixes)
 for current in "${scenarios[@]}"; do
   declare -F "test_$current" >/dev/null || { echo "error: unknown scenario $current" >&2; exit 2; }
   before=$failures

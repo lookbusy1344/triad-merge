@@ -9,6 +9,7 @@
 #   history  one file's versions across the operation log: `history`, `diff --op`
 #   absorb   working-copy fixes over a stack of commits: `absorb`
 #   dirs     the demo directories as a commit and the working copy: `diff`, `jj diff --tool`
+#   split    one undescribed change to six files, to divide: `jj split --tool`, `jj squash -i`
 #
 # Identity, timestamps and change IDs are fixed, so every run gives the same commit and
 # change IDs. The script ignores the user's jj config. Each scenario checks the state it built
@@ -18,7 +19,7 @@
 #   dest  a directory that does not exist or is empty (default: a new temp directory)
 set -euo pipefail
 
-SCENARIOS="stack sides history absorb dirs"
+SCENARIOS="stack sides history absorb dirs split"
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=platform.sh
 source "$ROOT/script/platform.sh"
@@ -247,6 +248,43 @@ gen_dirs() {
   summary=$(cd "$dest" && jj --quiet diff --summary | slash_paths | paste -sd, -)
   [[ "$summary" == "A assets/icon.png,M assets/logo.png,A docs/design.md,D docs/notes.md,A invoice/cli.py,R invoice/{util.py => helpers.py},R invoice/{ => io}/parser.py,C invoice/{totals.py => summary.py},M invoice/totals.py,D legacy.txt,A names-bad-mark.txt,A names-latin1.txt" ]] ||
     fail "expected two renames and a copy among twelve changes, jj lists: $summary"
+}
+
+# One change that mixes every kind a diff editor chooses from, over `base`:
+#   a.txt      a3, and a8 with a9: two changes, the second of two lines
+#   c.txt      deleted
+#   e.txt      e2: one change
+#   image.bin  other bytes: chosen whole
+#   new.txt    added, three lines
+#   run.sh     one change, and the executable bit
+# same.txt stays as it is.
+gen_split() {
+  seq_lines a 12 >"$dest/a.txt"
+  seq_lines c 4 >"$dest/c.txt"
+  seq_lines e 6 >"$dest/e.txt"
+  printf '\0\1base\n' >"$dest/image.bin"
+  put run.sh "#!/bin/sh" "echo start" "echo done"
+  put same.txt "same"
+  jj_ commit -m "Add the upload client"
+  jj_ bookmark create base -r @-
+
+  set_line a.txt 3 "a3 new"
+  set_line a.txt 8 "a8 new"
+  set_line a.txt 9 "a9 new"
+  rm "$dest/c.txt"
+  set_line e.txt 2 "e2 new"
+  printf '\0\1changed\n' >"$dest/image.bin"
+  seq_lines n 3 >"$dest/new.txt"
+  set_line run.sh 2 "echo begin"
+  # Through jj, which records the bit on Windows too.
+  jj_ file chmod x 'root:"run.sh"'
+
+  local summary modes
+  summary=$(cd "$dest" && jj --quiet diff --summary | slash_paths | paste -sd, -)
+  [[ "$summary" == "M a.txt,D c.txt,M e.txt,M image.bin,A new.txt,M run.sh" ]] ||
+    fail "expected changes to six files, jj lists: $summary"
+  modes=$(cd "$dest" && jj --quiet diff --git run.sh | grep ' mode ' | paste -sd, -)
+  [[ "$modes" == "old mode 100644,new mode 100755" ]] || fail "expected run.sh to become executable, got: $modes"
 }
 
 "gen_$scenario"

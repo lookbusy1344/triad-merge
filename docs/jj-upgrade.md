@@ -152,7 +152,7 @@ cargo test --doc --workspace
 
 The tests reach jj through jj-lib only. These steps run the new jj binary against triad:
 
-- `script/test-jj-repos`, with the new jj on `PATH`: triad's `stack`, `resolve -r`, `history` and `absorb` in each scenario, and jj's CLI reading back each write (`docs/test-repos.md`). Takes 5 s.
+- `script/test-jj-repos`, with the new jj on `PATH`: triad's `stack`, `resolve -r`, `history`, `absorb` and `edit` under `jj split`, each in its scenario, and jj's CLI reading back each write (`docs/test-repos.md`). Takes 7 s.
 - `docs/release-checklist.md` § Merge and diff tool integration, the jj rows: `jj resolve` and `jj diff --tool` with triad, in a scratch repository and config.
 - `script/gen-jj-repo` for each scenario, then its windows by hand as `docs/test-repos.md` lists them, and `jj log`, `jj op log` and `jj st` after each write: jj reads what triad wrote without complaint.
 

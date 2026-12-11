@@ -5,7 +5,7 @@ Scripts that build disposable jj repositories to try triad in by hand, and a scr
 | Script | Builds or checks |
 |---|---|
 | `script/gen-conflict-repo [dest]` | A merge with conflicts in two Rust files in the working copy (`fixtures/conflict-repo/README.md`) |
-| `script/gen-jj-repo SCENARIO [dest]` | One repository per feature: `stack`, `sides`, `history`, `absorb`, `dirs` |
+| `script/gen-jj-repo SCENARIO [dest]` | One repository per feature: `stack`, `sides`, `history`, `absorb`, `dirs`, `split` |
 | `script/test-jj-repos [SCENARIO...]` | Builds each `gen-jj-repo` scenario in a temporary directory and runs triad's commands in it |
 
 Each generator prints the new repository's path, under `$TMPDIR` without `dest`, and fails when jj does not see the state it meant to build. The repositories stay until you delete them (`docs/residue.md`).
@@ -13,9 +13,16 @@ Each generator prints the new repository's path, under `$TMPDIR` without `dest`,
 ## Quick start
 
 ```sh
-cd "$(script/gen-jj-repo stack)"     # build a scenario and enter it
-script/test-jj-repos                 # from the repo root, after cargo build --workspace
+# from the repo root
+cargo build --workspace
+export PATH="$PWD/target/debug:$PATH"
+script/test-jj-repos                 # check every scenario
+script/test-jj-repos split           # or only those named
+script/gen-jj-repo --help            # list the scenarios
+cd "$(script/gen-jj-repo stack)"     # build one and enter it
 ```
+
+`jj diff --tool triad`, `jj split --tool triad` and jj's other commands that take `--tool triad` need `triad-merge install --jj` once. It writes to your jj user config; set `JJ_CONFIG` to a scratch file first to leave that alone, as `docs/human-testing.md` §0 does.
 
 | Scenario | What it holds | Try |
 |---|---|---|
@@ -24,8 +31,9 @@ script/test-jj-repos                 # from the repo root, after cargo build --w
 | `history` | `notes.txt` across nine operations, a deletion and a conflict among them | `triad-merge history notes.txt`; `triad-merge diff notes.txt --op OP` |
 | `absorb` | Working-copy fixes over commits A, B and C, on an immutable `base` | `triad-merge absorb`: hunks go to A or B, or stay: `base` wrote the lines, a new file, or it would conflict in A |
 | `dirs` | The directory demo's change: `base` holds `fixtures/demo/dirs/left`, the working copy `right` | `triad-merge diff`; `jj diff --tool triad` after `triad-merge install --jj` |
+| `split` | One undescribed change to six files: separate changes in one file, an added, a deleted and a binary file, and an executable bit | `jj split --tool triad -m first`; `jj squash -i --tool triad` |
 
-`test-jj-repos` needs the jj release that jj-lib is pinned to, and takes about 5 s.
+`test-jj-repos` needs the jj release that jj-lib is pinned to, and takes about 7 s.
 
 ## gen-jj-repo scenarios
 
@@ -104,9 +112,34 @@ The working copy holds twelve changes, two of them renames and one a copy; `fixt
 - `triad-merge diff`: the directory window, against `@-`. Open `invoice/io/parser.py`: `invoice/parser.py` at `@-` on the left, read-only. Copy a line across, save and close: the list comes back, read again after a snapshot.
 - `jj diff --tool triad`: jj's dir mode passes two directories of the changed files; the same list opens.
 
+### split: one change to divide
+
+```
+@        (no description)       six files changed
+○  base  Add the upload client  a.txt, c.txt, e.txt, image.bin, run.sh, same.txt
+```
+
+| File | Change | What there is to choose |
+|---|---|---|
+| `a.txt` | a3; a8 and a9 | Two changes, the second of two lines |
+| `c.txt` | Deleted | The deletion; dropped, the file comes back |
+| `e.txt` | e2 | One change |
+| `image.bin` | Other bytes | The whole file: Parent or Change |
+| `new.txt` | Added, n1 to n3 | Each line; with all dropped, the file is left out |
+| `run.sh` | Line 2, and the executable bit | The line and the bit, each on its own |
+
+Every change starts kept. Try, with `jj undo` after each to start again:
+
+- `jj split --tool triad -m first`: one window lists the six files. In `a.txt`, drop a3 with its circle and `a9 new` with its line number; the status bar says `1 of 2 changes kept`. Save & Exit. `jj diff -r @-` holds what you kept and `jj diff` the rest. `docs/human-testing.md` §16 gives a full selection and its result.
+- `jj split --tool triad -m first a.txt e.txt`: the window lists those two alone.
+- `jj squash -i --tool triad`: what you keep moves into `base`.
+- Cancel the window: jj reports that the tool failed and changes nothing.
+
+In a jj repository `triad-merge stage`, `unstage` and `discard` exit with 3 and name the jj command to use.
+
 ## What test-jj-repos checks
 
-Expected output comes from each scenario's design, written by hand; change and commit IDs come from jj, by bookmark. jj's CLI reads back every write. The script needs a built binary (`cargo build --workspace`) and the jj release that jj-lib is pinned to, and refuses any other. `script/checks` runs it on a full run and when `gen-jj-repo`, the script or `fixtures/demo/dirs` changes. It takes about 5 s.
+Expected output comes from each scenario's design, written by hand; change and commit IDs come from jj, by bookmark. jj's CLI reads back every write. The script needs a built binary (`cargo build --workspace`) and the jj release that jj-lib is pinned to, and refuses any other. `script/checks` runs it on a full run and when `gen-jj-repo`, the script or `fixtures/demo/dirs` changes. It takes about 7 s.
 
 | Scenario | Checks |
 |---|---|
@@ -115,6 +148,7 @@ Expected output comes from each scenario's design, written by hand; change and c
 | history | `history --list` gives nine versions in order with their marks; jj, at each listed operation, shows the text the list implies |
 | absorb | `absorb --list` text, and `--apply`: the report, the text of `A` and `B`, what `@` keeps, no conflicted commit, one operation, `absorb in triad` |
 | dirs | `diff --inspect` text and exit 1, with and without `--rev base`; the renames and copy `jj diff --summary` names; `jj diff --tool` in dir mode with triad's `diff --inspect` as the tool prints the same list |
+| split | `jj split --tool` with triad's `edit --headless` as the tool. A selection triad refuses stops jj: `@` keeps its commit and no operation is written. A selection that drops a change, an added line, a deletion, a binary file and a line of a new file: the files and text of each commit, the executable bit in the first, and `@`'s tree as it was before the split |
 | prefixes | The `stack` scenario with 20 more commits outside `jj log`'s: `evolog -r` takes each change and commit prefix `jj log` highlights, and exits 3 on one character fewer |
 
 The Rust tests cover the same features through jj-lib, case by case (`DESIGN.md` part I). These scripts add the built binary, its argument parsing and report text, and jj's own CLI reading the result.
