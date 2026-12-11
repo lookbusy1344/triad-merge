@@ -123,4 +123,5 @@ for lines in "${SIZES[@]}"; do
     done
   done
 done
-echo "VS Code $("$VSCODE" --version 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | head -1)"
+# From the bundle: the app binary opens a window when given --version.
+echo "VS Code $(plutil -extract CFBundleShortVersionString raw "${VSCODE%/MacOS/*}/Info.plist")"
