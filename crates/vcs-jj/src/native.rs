@@ -303,6 +303,24 @@ pub struct CommitEffect {
     pub after: Vec<Utf8PathBuf>,
 }
 
+impl CommitEffect {
+    /// The paths in conflict now that were not before.
+    #[must_use]
+    pub fn gained(&self) -> Vec<&Utf8Path> {
+        missing_from(&self.after, &self.before)
+    }
+
+    /// The paths in conflict before that are not now.
+    #[must_use]
+    pub fn gone(&self) -> Vec<&Utf8Path> {
+        missing_from(&self.before, &self.after)
+    }
+}
+
+fn missing_from<'a>(paths: &'a [Utf8PathBuf], others: &[Utf8PathBuf]) -> Vec<&'a Utf8Path> {
+    paths.iter().filter(|path| !others.contains(path)).map(AsRef::as_ref).collect()
+}
+
 /// What a rewrite's closure changed: the commit the rewrite is about, as it was; the
 /// commits it rewrote, as they were, none when nothing changed; and the operation's
 /// description.

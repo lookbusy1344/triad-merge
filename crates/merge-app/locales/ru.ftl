@@ -198,6 +198,15 @@ absorb-empty = Нечего поглощать.
 absorb-apply = Применить
 absorb-open-diff = Открыть в окне сравнения
 absorb-note = Поглощено: { $hunks } в { $commits }.
+absorb-kept =
+    { $count ->
+        [one] { $count } фрагмент остаётся в @.
+        [few] { $count } фрагмента остаются в @.
+       *[many] { $count } фрагментов остаются в @.
+    }
+absorb-conflict = В { $change } теперь есть конфликт в { $paths }.
+absorb-conflict-gone = В { $change } больше нет конфликта в { $paths }.
+absorb-conflict-help = Разрешите с помощью triad-merge stack или отмените поглощение с помощью jj undo.
 working-copy-stale = Рабочая копия устарела: выполните jj workspace update-stale.
 index-left-alone = Конфликт изменился вне triad: индекс git оставлен как есть.
 absorb-skipped = Пропущен { $path }: { $reason }

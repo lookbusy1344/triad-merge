@@ -1,6 +1,7 @@
 //! The GUI forms of the command line (spec §6.1): load, open a window, and exit with the code
 //! the window finishes with.
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -358,7 +359,17 @@ fn run_absorb(
         settings,
         discovery: repo.discovery().clone(),
     };
-    launch(bindings, move |cx| opened(absorb_window::start(start, |code, _| exit(code), cx), cx))
+    launch(bindings, move |cx| {
+        opened(absorb_window::start(start, print_report, |code, _| exit(code), cx), cx)
+    })
+}
+
+/// Print `report` on the terminal that started the run.
+fn print_report(report: &str) {
+    if let Err(error) = writeln!(std::io::stdout().lock(), "{report}") {
+        // A closed pipe loses the report alone: what it reports is written.
+        tracing::warn!(%error, "the report could not be printed");
+    }
 }
 
 /// The stack window on `stack`'s revset, whose merge windows read with the run's jj config,

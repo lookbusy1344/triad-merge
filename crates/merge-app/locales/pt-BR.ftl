@@ -191,6 +191,14 @@ absorb-empty = Nada para absorver.
 absorb-apply = Aplicar
 absorb-open-diff = Abrir na janela de comparação
 absorb-note = Absorção de { $hunks } em { $commits }.
+absorb-kept =
+    { $count ->
+        [one] { $count } trecho fica em @.
+       *[other] { $count } trechos ficam em @.
+    }
+absorb-conflict = { $change } agora tem um conflito em { $paths }.
+absorb-conflict-gone = { $change } não tem mais conflito em { $paths }.
+absorb-conflict-help = Resolva com triad-merge stack ou desfaça a absorção com jj undo.
 working-copy-stale = A cópia de trabalho está desatualizada: execute jj workspace update-stale.
 index-left-alone = O conflito mudou fora do triad: o índice do git fica como estava.
 absorb-skipped = { $path } ignorado: { $reason }

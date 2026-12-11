@@ -78,7 +78,7 @@ fn the_absorb_window_holds_the_theme_setting(cx: &mut TestAppContext) {
             settings,
             discovery: Discovery::default(),
         };
-        absorb_window::start(start, |_, _| {}, cx)
+        absorb_window::start(start, |_| {}, |_, _| {}, cx)
     });
 }
 

@@ -1516,7 +1516,7 @@ triad-merge absorb
 - [ ] Click each hunk in turn. An outline on the right marks where it goes: `@` for hunks 1 and 5, `A` for 2 and 3, `B` for 4.
 - [ ] Select hunk 5 with ↓, press Enter, pick `A` with ↑ or ↓ and press Enter. `A`'s count becomes 3.
 - [ ] Select hunk 3, Enter, pick `@`, Enter: `A` drops to 2.
-- [ ] Apply. The window says 3 hunks went into 2 commits and names `A` and `B`, whose conflicts changed. The CLI form, on a fresh copy, gives the same report:
+- [ ] Apply. The window stays open, since two commits have new conflicts. A warning banner says 3 hunks went into 2 commits, 2 hunks stay in `@`, that `A` and `B` now have a conflict in `f.txt`, and how to resolve or undo; the terminal shows the same. The CLI form, on a fresh copy, reports the same result:
 
 ```sh
 OP=$(triad-merge absorb --list | head -1 | cut -d' ' -f3)
@@ -1532,7 +1532,8 @@ absorbed 3 hunks into 2 commits
 
 - [ ] What is left is listed: the f1 and f6 hunks. `jj diff --git f.txt` in the working copy shows the same two.
 - [ ] `jj op log -n 1` names `absorb in triad`; `jj undo` reverts it.
-- [ ] Run `triad-merge absorb` again, then in another terminal `touch new.txt; jj st`. Apply refuses: Refresh and choose again.
+- [ ] On a fresh repository, send every hunk to `@`: Apply goes grey. Close it, run `absorb` again and Apply at once: the window closes and the terminal says 3 hunks went into 2 commits and 2 hunks stay in `@`.
+- [ ] On another fresh repository, run `triad-merge absorb`, then in another terminal `touch new.txt; jj st`. Apply refuses: Refresh and choose again.
 - [ ] Escape in the hunk list closes the window; the shell prints `0`.
 
 ## 16. Split a change

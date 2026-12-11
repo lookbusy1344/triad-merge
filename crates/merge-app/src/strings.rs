@@ -590,8 +590,8 @@ fn with_hunks(hunks: usize) -> Option<SharedString> {
     (hunks > 0).then(|| format!("· {}", t!("count-hunks", count = hunks)).into())
 }
 
-/// What Apply did: the hunks moved and the commits they went into, then each commit whose
-/// conflicts changed.
+/// What Apply did: the hunks moved and the commits they went into, the hunks that stay in
+/// `@`, then each commit's conflicts that appeared or went, and how to go on from new ones.
 pub(crate) fn absorb_note(absorbed: &Absorbed) -> String {
     let moved: Vec<&str> =
         absorbed.hunks.iter().filter_map(AbsorbHunk::target).map(|t| t.commit.as_str()).collect();
@@ -603,14 +603,31 @@ pub(crate) fn absorb_note(absorbed: &Absorbed) -> String {
         hunks = &t!("count-hunks", count = moved.len()),
         commits = &t!("count-commits", count = commits.len()),
     );
-    let mut changed =
-        absorbed.rewrite.rewritten.iter().filter(|effect| effect.before != effect.after).peekable();
-    let note = if changed.peek().is_none() {
-        summary
-    } else {
-        format!("{summary}\n{}", descendant_effects(changed))
-    };
-    if absorbed.rewrite.stale { format!("{note}\n{}", t!("working-copy-stale")) } else { note }
+    let kept = absorbed.hunks.len() - moved.len();
+    let summary =
+        if kept == 0 { summary } else { format!("{summary} {}", t!("absorb-kept", count = kept)) };
+    let effects = &absorbed.rewrite.rewritten;
+    let changed = effects.iter().flat_map(|effect| {
+        let change = effect.change.id(IdKind::Change);
+        let (gained, gone) = (effect.gained(), effect.gone());
+        [
+            (!gained.is_empty())
+                .then(|| t!("absorb-conflict", change = change, paths = &path_list(&gained))),
+            (!gone.is_empty())
+                .then(|| t!("absorb-conflict-gone", change = change, paths = &path_list(&gone))),
+        ]
+    });
+    let help = effects
+        .iter()
+        .any(|effect| !effect.gained().is_empty())
+        .then(|| t!("absorb-conflict-help"));
+    let stale = absorbed.rewrite.stale.then(|| t!("working-copy-stale"));
+    std::iter::once(Some(summary))
+        .chain(changed)
+        .chain([help, stale].map(|line| line.map(String::from)))
+        .flatten()
+        .collect::<Vec<String>>()
+        .join("\n")
 }
 
 /// A path absorb cannot split, and why.
@@ -1693,7 +1710,7 @@ mod tests {
                 hunk(2, Goes::Stays(Stay::NoCommit)),
                 hunk(3, Goes::Into(change("kkkk", None)))
             ]),
-            "Absorbed 2 hunks into 1 commit."
+            "Absorbed 2 hunks into 1 commit. 1 hunk stays in @."
         );
         assert_eq!(
             note(vec![hunk(1, Goes::Into(change("kkkk", None)))]),
@@ -1707,8 +1724,12 @@ mod tests {
             "Absorbed 2 hunks into 2 commits."
         );
         assert_eq!(
-            note(vec![hunk(1, Goes::Stays(Stay::NoCommit))]),
-            "Absorbed 0 hunks into 0 commits."
+            note(vec![
+                hunk(1, Goes::Into(change("kkkk", None))),
+                hunk(2, Goes::Stays(Stay::NoCommit)),
+                hunk(3, Goes::Stays(Stay::Kept))
+            ]),
+            "Absorbed 1 hunk into 1 commit. 2 hunks stay in @."
         );
     }
 
@@ -1731,15 +1752,34 @@ mod tests {
                 resolved: true,
                 sides: None,
                 rewritten: vec![
-                    effect("kkkk", &[], &["a.txt"]),
+                    effect("kkkk", &[], &["a.txt", "c.txt"]),
                     effect("mmmm", &["b.txt"], &["b.txt"]),
+                    effect("pppp", &["b.txt", "d.txt"], &["a.txt", "b.txt"]),
                 ],
                 latest: None,
                 stale: false,
                 operation: String::new(),
             },
         };
-        assert_eq!(absorb_note(&absorbed), "Absorbed 1 hunk into 1 commit.\nkkkk: none -> a.txt");
+        assert_eq!(
+            absorb_note(&absorbed),
+            "Absorbed 1 hunk into 1 commit.\n\
+             kkkk now has a conflict in a.txt, c.txt.\n\
+             pppp now has a conflict in a.txt.\n\
+             pppp no longer has a conflict in d.txt.\n\
+             Resolve with triad-merge stack, or undo the absorb with jj undo."
+        );
+        let solved = Absorbed {
+            rewrite: Rewrite {
+                rewritten: vec![effect("kkkk", &["a.txt"], &[])],
+                ..absorbed.rewrite.clone()
+            },
+            ..absorbed
+        };
+        assert_eq!(
+            absorb_note(&solved),
+            "Absorbed 1 hunk into 1 commit.\nkkkk no longer has a conflict in a.txt."
+        );
     }
 
     #[test]

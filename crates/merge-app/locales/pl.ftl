@@ -198,6 +198,15 @@ absorb-empty = Nie ma czego wchłonąć.
 absorb-apply = Zastosuj
 absorb-open-diff = Otwórz w oknie porównania
 absorb-note = Wchłonięto { $hunks } do { $commits }.
+absorb-kept =
+    { $count ->
+        [one] { $count } fragment zostaje w @.
+        [few] { $count } fragmenty zostają w @.
+       *[many] { $count } fragmentów zostaje w @.
+    }
+absorb-conflict = { $change } ma teraz konflikt w { $paths }.
+absorb-conflict-gone = { $change } nie ma już konfliktu w { $paths }.
+absorb-conflict-help = Rozwiąż za pomocą triad-merge stack albo cofnij wchłonięcie za pomocą jj undo.
 working-copy-stale = Kopia robocza jest nieaktualna: uruchom jj workspace update-stale.
 index-left-alone = Konflikt zmienił się poza triad: indeks gita pozostaje bez zmian.
 absorb-skipped = Pominięto { $path }: { $reason }

@@ -6,8 +6,9 @@
 //! goes into; there ↑ and ↓ move, Enter sends the hunk and comes back, Escape comes back.
 //! A hunk's button, a double click on it or Space opens its file in the diff window on that
 //! hunk, both sides read-only; the choices stay.
-//! Apply writes the choices as `absorb --apply --listed-at` does and lists the hunks
-//! again. Escape in the hunks, Cancel or closing the window ends the run with 0.
+//! Apply writes the choices as `absorb --apply --listed-at` does, reports them and ends the
+//! run. When it leaves a commit with a new conflict or the working copy stale, the window
+//! stays, says so and lists the hunks again. Escape in the hunks, Cancel or closing the window ends the run with 0.
 
 use std::ops::Range;
 use std::path::PathBuf;
@@ -21,7 +22,7 @@ use gpui_kit::{
 };
 use merge_core::diff::DiffOptions;
 use merge_core::text::Text;
-use merge_session::jj_native::{AbsorbHunk, Absorbed, Destination, HunkChoice};
+use merge_session::jj_native::{AbsorbHunk, Absorbed, Destination, HunkChoice, Rewrite};
 use merge_session::native::{AbsorbedFile, NativeError};
 use merge_session::repository::{Discovery, Handoff, RunRepository};
 use merge_session::resolve::ResolveError;
@@ -115,6 +116,12 @@ fn choice_on(row: usize) -> Option<usize> {
     row.checked_sub(KEEP_ROW + 1)
 }
 
+/// Whether an apply left something to see to: a commit with a conflict it did not have, or
+/// a stale working copy.
+fn needs_attention(rewrite: &Rewrite) -> bool {
+    rewrite.stale || rewrite.rewritten.iter().any(|effect| !effect.gained().is_empty())
+}
+
 /// A listing handed to the window is a listing, not an apply.
 const LISTED: bool = false;
 
@@ -132,6 +139,8 @@ pub struct AbsorbStart {
 
 pub struct AbsorbWindow {
     start: AbsorbStart,
+    /// Takes what Apply did.
+    report: Box<dyn Fn(&str)>,
     close: tool_window::Close,
     fit: Fit,
     /// The last listing; none before the first lands.
@@ -171,11 +180,13 @@ struct Loaded {
 }
 
 /// Open the absorb window on `start`, take over the app's [`crate::Finish`] so each diff
-/// window it opens comes back to it, and list the hunks. `exit` ends the run.
+/// window it opens comes back to it, and list the hunks. `report` takes what Apply did, for
+/// the terminal, and `exit` ends the run.
 ///
 /// The task fails when the platform refuses the window.
 pub fn start(
     start: AbsorbStart,
+    report: impl Fn(&str) + 'static,
     exit: impl Fn(ExitCode, &mut App) + 'static,
     cx: &mut App,
 ) -> Opening<AbsorbWindow> {
@@ -192,6 +203,7 @@ pub fn start(
             let palette = Palette::new(&start.settings.colours);
             AbsorbWindow {
                 start,
+                report: Box::new(report),
                 close: tool_window::Close::new(exit),
                 fit: Fit::default(),
                 listed: None,
@@ -261,12 +273,17 @@ impl AbsorbWindow {
         self.run(Vec::new(), false, None, cx);
     }
 
+    /// Whether Apply has a hunk to move, and no listing or write runs.
+    fn can_apply(&self) -> bool {
+        !self.busy && self.chosen.iter().any(Option::is_some)
+    }
+
     /// Write each hunk's choice, checked against the listing's operation, off the UI thread.
     fn apply(&mut self, cx: &mut Context<Self>) {
         let Some(listed) = &self.listed else {
             return;
         };
-        if self.busy {
+        if !self.can_apply() {
             return;
         }
         let operation = listed.operation.clone();
@@ -316,19 +333,24 @@ impl AbsorbWindow {
 
     fn ran(&mut self, ran: Result<Absorbed, ResolveError>, applied: bool, cx: &mut Context<Self>) {
         self.busy = false;
+        let applied = applied.then(|| ran.as_ref().ok().map(strings::absorb_note)).flatten();
+        if let Some(note) = &applied {
+            (self.report)(note);
+        }
         if self.end_if_closing(cx) {
             if let Err(error) = &ran {
                 tracing::warn!(%error, "absorb failed as the window closed; the run ends anyway");
             }
             return;
         }
-        match ran {
-            Ok(absorbed) if applied => {
-                self.note = Some(Note::Outcome(strings::absorb_note(&absorbed).into()));
+        match (ran, applied) {
+            (Ok(absorbed), Some(_)) if !needs_attention(&absorbed.rewrite) => self.finish(cx),
+            (Ok(_), Some(note)) => {
+                self.note = Some(Note::Warning(note.into()));
                 // The working copy lost the moved hunks: list what is left.
                 self.refresh(cx);
             }
-            Ok(listed) => {
+            (Ok(listed), None) => {
                 self.chosen = listed
                     .hunks
                     .iter()
@@ -341,9 +363,17 @@ impl AbsorbWindow {
                 self.highlighted = None;
                 self.listed = Some(listed);
             }
-            Err(error) => self.note = Some(Note::failed(&error)),
+            (Err(error), _) => self.note = Some(Note::failed(&error)),
         }
         cx.notify();
+    }
+
+    /// Apply is done: end the run, with the diff window open on a hunk.
+    fn finish(&mut self, cx: &mut Context<Self>) {
+        if let Some(window) = self.open.take() {
+            tool_window::remove(window, cx);
+        }
+        self.close_requested(cx);
     }
 
     fn select(&mut self, hunk: usize, cx: &mut Context<Self>) {
@@ -681,13 +711,9 @@ impl Render for AbsorbWindow {
         );
         let refresh = tool_window::refresh_button(REFRESH_ID, self.busy, cx)
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx)));
-        let apply = tool_window::write_button(
-            APPLY_ID,
-            strings::absorb_apply(),
-            self.busy || self.hunks().is_empty(),
-            cx,
-        )
-        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.apply(cx)));
+        let apply =
+            tool_window::write_button(APPLY_ID, strings::absorb_apply(), !self.can_apply(), cx)
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.apply(cx)));
         let this = cx.entity().downgrade();
         tool_window::frame(&self.fit, strings::absorb_title(), window, cx, move |_, cx| {
             this.update(cx, AbsorbWindow::close_requested).unwrap_or(true)

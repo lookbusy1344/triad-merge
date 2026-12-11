@@ -49,6 +49,18 @@ mod jj {
 
     /// [`start`] with `settings`.
     fn start_with(cx: &mut TestAppContext, fixture: &Fixture, settings: WindowSettings) -> Started {
+        start_reporting(cx, fixture, settings).0
+    }
+
+    /// What the window reported for the terminal.
+    type Reports = std::rc::Rc<std::cell::RefCell<Vec<String>>>;
+
+    /// [`start_with`], recording the reports.
+    fn start_reporting(
+        cx: &mut TestAppContext,
+        fixture: &Fixture,
+        settings: WindowSettings,
+    ) -> (Started, Reports) {
         let start = AbsorbStart {
             cwd: fixture.root().as_std_path().to_owned(),
             paths: Vec::new(),
@@ -57,7 +69,13 @@ mod jj {
             settings,
             discovery: merge_session::repository::Discovery::new(ConfigEnv::default()),
         };
-        crate::common::start_tool(cx, start, absorb_window::start)
+        let reports = Reports::default();
+        let record = std::rc::Rc::clone(&reports);
+        let report = move |text: &str| record.borrow_mut().push(text.to_owned());
+        let started = crate::common::start_tool(cx, start, |start, exit, cx| {
+            absorb_window::start(start, report, exit, cx)
+        });
+        (started, reports)
     }
 
     #[gpui_kit::test]
@@ -84,7 +102,7 @@ mod jj {
         };
         let opening = cx.update(|cx| {
             crate::common::init(cx);
-            absorb_window::start(start, |_, _: &mut App| {}, cx)
+            absorb_window::start(start, |_| {}, |_, _: &mut App| {}, cx)
         });
         let (_, view) = crate::common::opened(cx, opening);
         let shown = |cx: &mut TestAppContext| view.read_with(cx, |view, _| view.hunks().to_vec());
@@ -141,7 +159,7 @@ mod jj {
     }
 
     #[gpui_kit::test]
-    fn the_working_copy_row_names_its_change_before_and_after_apply(cx: &mut TestAppContext) {
+    fn the_working_copy_row_names_its_change_before_and_after_an_absorb(cx: &mut TestAppContext) {
         let (fixture, ..) = stack();
         let started = start(cx, &fixture);
         // jj shows a change by its first 8 letters (spec §6.5).
@@ -150,8 +168,12 @@ mod jj {
             label(cx, started.window, KEEP_ID),
             format!("working copy {} (no description set)", change(&fixture))
         );
-        click(cx, started.window, APPLY_ID);
-        // Apply emptied the working copy, so a new change took its place.
+        let discovery = merge_session::repository::Discovery::new(ConfigEnv::default());
+        let root = fixture.root().as_std_path();
+        merge_session::jj_native::absorb(root, &[], None, &[], true, None, &discovery)
+            .expect("another run absorbs the hunks");
+        click(cx, started.window, REFRESH_ID);
+        // It emptied the working copy, so a new change took its place.
         assert_eq!(
             label(cx, started.window, KEEP_ID),
             format!("working copy {} (no description set)", change(&fixture))
@@ -159,27 +181,80 @@ mod jj {
     }
 
     #[gpui_kit::test]
-    fn apply_sends_each_hunk_where_the_list_shows(cx: &mut TestAppContext) {
+    fn apply_sends_each_hunk_where_the_list_shows_and_ends_the_run(cx: &mut TestAppContext) {
         let (fixture, one, two) = stack();
-        let started = start(cx, &fixture);
+        let (started, reports) = start_reporting(cx, &fixture, WindowSettings::default());
         click(cx, started.window, APPLY_ID);
         assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_AFTER.to_vec()));
         assert_eq!(fixture.held_in(&fixture.latest(&two), "b.txt"), Held::File(B_AFTER.to_vec()));
-        assert_eq!(note(cx, &started.view).as_deref(), Some("Absorbed 2 hunks into 2 commits."));
+        assert_eq!(*reports.borrow(), ["Absorbed 2 hunks into 2 commits."]);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn apply_that_leaves_a_new_conflict_says_so_and_stays_open(cx: &mut TestAppContext) {
+        let fixture = Fixture::new();
+        let one = fixture.commit_on(&[], "one", &[("a.txt", b"1\n2\n3\n")]);
+        let two = fixture.commit_merged(&[&one], "two", &[("a.txt", b"1\ntwo\n3\n")]);
+        fixture.check_out(&[&two]);
+        fixture.check_out_to_disk();
+        std::fs::write(fixture.root().join("a.txt"), b"1\nTWO\n3\n").expect("written");
+        let (started, reports) = start_reporting(cx, &fixture, WindowSettings::default());
+        // `one` holds `2` where the hunk replaces `two`.
+        click(cx, started.window, hunk_id(0));
+        click(cx, started.window, destination_id(1));
+        click(cx, started.window, APPLY_ID);
+        let said = note(cx, &started.view).expect("a note");
+        let conflict = format!("{} now has a conflict in a.txt.", &one.change_id[..8]);
+        let lines: Vec<_> = said.lines().collect();
+        assert_eq!(lines[..2], ["Absorbed 1 hunk into 1 commit.", conflict.as_str()]);
+        assert_eq!(
+            lines.last(),
+            Some(&"Resolve with triad-merge stack, or undo the absorb with jj undo.")
+        );
+        assert_eq!(*reports.borrow(), [said]);
         assert_eq!(
             crate::common::role(cx, started.window, absorb_window::NOTE_ID),
-            Some(gpui_kit::Role::Status),
-            "an outcome is no alert"
+            Some(gpui_kit::Role::Alert)
         );
-        // The working copy has nothing left to absorb.
-        assert_eq!(targets(cx, &started.view), []);
         assert_eq!(started.finished.codes(), [], "the run goes on");
+    }
+
+    #[gpui_kit::test]
+    fn apply_with_every_hunk_kept_does_nothing(cx: &mut TestAppContext) {
+        let (fixture, ..) = stack();
+        let (started, reports) = start_reporting(cx, &fixture, WindowSettings::default());
+        for hunk in [0, 1] {
+            click(cx, started.window, hunk_id(hunk));
+            click(cx, started.window, KEEP_ID);
+        }
+        let before = fixture.operation_ids();
+        click(cx, started.window, APPLY_ID);
+        assert_eq!(fixture.operation_ids(), before);
+        assert_eq!(*reports.borrow(), [""; 0]);
+        assert_eq!(started.finished.codes(), []);
+        // A hunk to move makes Apply work again.
+        click(cx, started.window, hunk_id(0));
+        click(cx, started.window, destination_id(1));
+        click(cx, started.window, APPLY_ID);
+        assert_eq!(*reports.borrow(), ["Absorbed 1 hunk into 1 commit. 1 hunk stays in @."]);
+    }
+
+    #[gpui_kit::test]
+    fn apply_ends_the_run_with_a_hunk_s_diff_window_open(cx: &mut TestAppContext) {
+        let (fixture, ..) = stack();
+        let started = start(cx, &fixture);
+        click(cx, started.window, diff_id(0));
+        assert_eq!(windows::<DiffWindow>(cx).len(), 1);
+        click(cx, started.window, APPLY_ID);
+        assert_eq!(windows::<DiffWindow>(cx).len(), 0);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 
     #[gpui_kit::test]
     fn a_hunk_sent_to_another_commit_goes_there(cx: &mut TestAppContext) {
         let (fixture, one, two) = stack();
-        let started = start(cx, &fixture);
+        let (started, reports) = start_reporting(cx, &fixture, WindowSettings::default());
         // The destinations are children first: `two`, then `one`.
         click(cx, started.window, hunk_id(0));
         assert_eq!(selected(cx, &started.view), Some(0));
@@ -191,13 +266,13 @@ mod jj {
         assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_BEFORE.to_vec()));
         assert_eq!(fixture.held_in(&fixture.latest(&two), "a.txt"), Held::File(A_AFTER.to_vec()));
         assert_eq!(fixture.held_in(&fixture.latest(&two), "b.txt"), Held::File(B_AFTER.to_vec()));
-        assert_eq!(note(cx, &started.view).as_deref(), Some("Absorbed 2 hunks into 1 commit."));
+        assert_eq!(*reports.borrow(), ["Absorbed 2 hunks into 1 commit."]);
     }
 
     #[gpui_kit::test]
     fn a_kept_hunk_stays_in_the_working_copy(cx: &mut TestAppContext) {
         let (fixture, one, two) = stack();
-        let started = start(cx, &fixture);
+        let (started, reports) = start_reporting(cx, &fixture, WindowSettings::default());
         click(cx, started.window, hunk_id(1));
         click(cx, started.window, KEEP_ID);
         assert_eq!(targets(cx, &started.view)[1].1, None);
@@ -210,10 +285,11 @@ mod jj {
             fixture.held_in(&fixture.working_copy_commit(), "b.txt"),
             Held::File(B_AFTER.to_vec())
         );
-        assert_eq!(note(cx, &started.view).as_deref(), Some("Absorbed 1 hunk into 1 commit."));
-        // Absorbing into `one` rebased `two`: the kept hunk now goes into its new commit.
+        assert_eq!(*reports.borrow(), ["Absorbed 1 hunk into 1 commit. 1 hunk stays in @."]);
+        // Absorbing into `one` rebased `two`: the next run sends the hunk into its new commit.
         let two_now = fixture.latest(&two).commit;
-        assert_eq!(targets(cx, &started.view), [("b.txt".to_owned(), Some(two_now))]);
+        let next = start(cx, &fixture);
+        assert_eq!(targets(cx, &next.view), [("b.txt".to_owned(), Some(two_now))]);
     }
 
     #[gpui_kit::test]
@@ -265,7 +341,7 @@ mod jj {
     #[gpui_kit::test]
     fn closing_while_apply_writes_waits_for_the_write_then_ends_the_run(cx: &mut TestAppContext) {
         let (fixture, one, _) = stack();
-        let started = start(cx, &fixture);
+        let (started, reports) = start_reporting(cx, &fixture, WindowSettings::default());
         act(cx, started.window, TestWindowExt::render_frame);
         act(cx, started.window, |window, cx| window.click(APPLY_ID, cx));
         // The write runs off the UI thread: the window stays until it lands.
@@ -273,6 +349,7 @@ mod jj {
         assert_eq!(started.finished.codes(), []);
         cx.run_until_parked();
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+        assert_eq!(*reports.borrow(), ["Absorbed 2 hunks into 2 commits."]);
         assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_AFTER.to_vec()));
     }
 

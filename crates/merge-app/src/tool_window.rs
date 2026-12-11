@@ -247,6 +247,8 @@ pub(crate) fn write_button(
 pub(crate) enum Note {
     /// The outcome of an action, such as what absorb moved.
     Outcome(SharedString),
+    /// An outcome that leaves the user something to do.
+    Warning(SharedString),
     /// Why an action failed.
     Error(SharedString),
 }
@@ -259,13 +261,13 @@ impl Note {
 
     pub(crate) fn text(&self) -> &str {
         match self {
-            Self::Outcome(text) | Self::Error(text) => text,
+            Self::Outcome(text) | Self::Warning(text) | Self::Error(text) => text,
         }
     }
 }
 
-/// The status line under the header, wrapping: an outcome muted, an error as an alert in
-/// `danger`.
+/// The status line under the header, wrapping: an outcome muted, a warning as a banner, an
+/// error as an alert in `danger`.
 pub(crate) fn status(
     id: &'static str,
     note: Option<&Note>,
@@ -275,6 +277,9 @@ pub(crate) fn status(
     note.map(|note| match note {
         Note::Outcome(text) => {
             line(id, Role::Status, text.clone()).text_color(theme.muted_foreground)
+        }
+        Note::Warning(text) => {
+            alert::banner_style(line(id, Role::Alert, text.clone()), theme.warning, theme)
         }
         Note::Error(text) => alert::style(line(id, Role::Alert, text.clone()), theme.danger),
     })
