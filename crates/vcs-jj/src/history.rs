@@ -10,7 +10,7 @@ use jj_lib::operation::Operation;
 use jj_lib::repo::Repo as _;
 use jj_lib::repo_path::RepoPathBuf;
 use pollster::FutureExt as _;
-use vcs::{Repository as _, VcsError};
+use vcs::{Repository as _, Timestamp, VcsError};
 
 use crate::{JjError, JjRepository, backend};
 
@@ -33,8 +33,8 @@ pub enum VersionState {
 pub struct FileVersion {
     /// The operation's full ID.
     pub operation: String,
-    /// When the operation ended, RFC 3339 in the operation's offset.
-    pub time: String,
+    /// When the operation ended.
+    pub time: Timestamp,
     pub description: String,
     /// The working-copy commit's full ID at the operation.
     pub commit: vcs::CommitId,
@@ -157,24 +157,10 @@ impl JjRepository {
     }
 }
 
-/// When `op` ended, RFC 3339 in its own offset; the instant in UTC when the offset is out of
-/// range.
-pub(crate) fn time(op: &Operation) -> String {
-    let end = &op.metadata().time.end;
-    let Ok(instant) = jiff::Timestamp::from_millisecond(end.timestamp.0) else {
-        return end.timestamp.0.to_string();
-    };
-    let seconds = end.tz_offset * SECONDS_PER_MINUTE;
-    match jiff::tz::Offset::from_seconds(seconds) {
-        Ok(offset) => instant
-            .to_zoned_datetime(jiff::tz::TimeZone::fixed(offset))
-            .strftime("%Y-%m-%dT%H:%M:%S%:z")
-            .to_string(),
-        Err(_) => instant.to_string(),
-    }
+/// When `op` ended.
+pub(crate) fn time(op: &Operation) -> Timestamp {
+    crate::timestamp(&op.metadata().time.end)
 }
-
-const SECONDS_PER_MINUTE: i32 = 60;
 
 fn state(value: &MergedTreeValue) -> VersionState {
     match value.as_resolved() {

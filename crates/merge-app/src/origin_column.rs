@@ -11,6 +11,8 @@ use merge_core::merge3::Source;
 use merge_view::origin::{OriginKey, Origins, hover_text, revision_heading, short_id};
 use vcs::{Annotation, IdKind, LineOrigin, VcsError};
 
+use crate::local_offset;
+
 /// The origin column's width.
 pub(crate) const ORIGIN_WIDTH: Pixels = px(72.);
 
@@ -152,7 +154,7 @@ impl OriginColumn {
         let origin = self.origins.cell(source, line)?;
         Some(OriginCell {
             label: self.origins.cell_label(source, line, self.kind).map(SharedString::new),
-            hover: hover_text(origin).into(),
+            hover: hover_text(origin, local_offset()).into(),
         })
     }
 
@@ -180,7 +182,10 @@ impl OriginColumn {
                         SharedString::new(short_id(annotation.origins.get(key.index)?, self.kind));
                     let (annotation, index) = (Arc::clone(annotation), key.index);
                     let hover = move |window: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
-                        let text = annotation.origins.get(index).map_or_default(hover_text);
+                        let text = annotation
+                            .origins
+                            .get(index)
+                            .map_or_default(|origin| hover_text(origin, local_offset()));
                         crate::tooltip::tooltip(text).build(window, cx)
                     };
                     Some(LineLabel::new(lines, label).with_tooltip(hover))
@@ -224,7 +229,7 @@ fn heading_text(revision: Option<&LineOrigin>, title: &SharedString, kind: IdKin
         title: shown,
         chip: Some(OriginCell {
             label: Some(SharedString::new(heading.id)),
-            hover: hover_text(origin).into(),
+            hover: hover_text(origin, local_offset()).into(),
         }),
     }
 }

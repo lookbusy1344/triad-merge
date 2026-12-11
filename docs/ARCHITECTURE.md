@@ -246,6 +246,7 @@ The view model: everything the windows compute that is not drawing. It turns a `
 - **`marks`**, **`ruler`**, **`placeholder`**, **`merge_fold`**: each region's gutter label and tone, the overview ruler's marks, the hatched row that stands for an empty region in the result, and folded unchanged regions.
 - **`status`**: `Status` counts conflicts, unresolved regions and differences for the status bar; `pane_headings` and `result_heading` title the panes.
 - **`origin`**: line origins per row and per result line, the gutter label at the start of each run, and the hover text.
+- **`local_time`**: `LocalOffset` shows a `vcs::Timestamp` as `jj log` does, for every window.
 - **`moves`**, **`line_pick`**, **`selection`**, **`search`**: moved-block ends, which lines a press picks, selection in a read-only pane, and literal search over every visible input with Aho-Corasick.
 
 ### 7.2 The diff window
@@ -332,7 +333,7 @@ The GPUI shell: windows, panes, editors, toolbar, menus and keys. It draws what 
 
 ### 10.1 Entry
 
-`run::run(WindowForm) -> ExitCode` sets the UI language, builds the window settings from `Settings`, loads the inputs, opens the window for the form and runs the GPUI app until it finishes. `resolve_queue` opens each conflicted file in turn for `resolve` without a path.
+`run::run(WindowForm) -> ExitCode` sets the UI language and the offset times show at, builds the window settings from `Settings`, loads the inputs, opens the window for the form and runs the GPUI app until it finishes. `resolve_queue` opens each conflicted file in turn for `resolve` without a path.
 
 ### 10.2 The merge window
 

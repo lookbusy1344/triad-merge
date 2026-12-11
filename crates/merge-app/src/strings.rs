@@ -34,6 +34,7 @@ use vcs::{ChangeInfo, IdKind, RepoKind};
 
 use crate::choice::{Choice, MenuAction};
 use crate::i18n::{self, Locale, t};
+use crate::local_offset;
 use crate::open_dialog::{Mode, Slot};
 use crate::pick_list::{self, Row, Shown};
 use crate::toolbar::Tool;
@@ -287,7 +288,7 @@ pub(crate) fn stack_commit_tooltip(commit: &StackCommit) -> String {
         "commit-tooltip",
         change = &commit.change_id,
         commit = commit.id.as_str(),
-        date = merge_view::origin::local_time(commit.time).as_str(),
+        date = local_offset().show(commit.time).as_str(),
     );
     if description.is_empty() {
         format!("{ids}\n\n{}", t!("no-description"))
@@ -428,8 +429,7 @@ pub(crate) fn history_title(path: &str) -> String {
     t!("history-title", path = path)
 }
 
-/// A listed version, as `history --list` prints it: the operation where it appeared, the
-/// time, the description, and a mark when the path holds no file there.
+/// A listed version: the operation where it appeared, the local time, the description, and a mark when the path holds no file there.
 pub(crate) fn history_version(version: &FileVersion) -> Row {
     let short: String = version.operation.chars().take(SHORT_OPERATION).collect();
     let mark = match version.state {
@@ -439,7 +439,7 @@ pub(crate) fn history_version(version: &FileVersion) -> Row {
         VersionState::Other => Some(t!("version-other")),
     };
     Row {
-        lead: Some(format!("{short} {}", version.time).into()),
+        lead: Some(format!("{short} {}", local_offset().show(version.time)).into()),
         text: version.description.clone().into(),
         trail: mark,
         ..Row::default()
@@ -460,13 +460,12 @@ pub(crate) fn evolog_title(change: &str) -> String {
 /// prints them.
 const SHORT_ID: usize = SHORT_OPERATION;
 
-/// A listed version of a change, as `evolog --list` prints it: the commit and the time its
-/// operation ended, then the operation's description, and `(conflict)` when the version holds
+/// A listed version of a change: the commit and the local time its operation ended, then the operation's description, and `(conflict)` when the version holds
 /// a conflict. A version without an operation shows `-`.
 pub(crate) fn evolog_version(version: &ChangeVersion) -> Row {
     let commit: String = version.commit.as_str().chars().take(SHORT_ID).collect();
     let (lead, text) = match &version.operation {
-        Some(op) => (format!("{commit} {}", op.time), op.description.clone()),
+        Some(op) => (format!("{commit} {}", local_offset().show(op.time)), op.description.clone()),
         None => (commit, NO_OPERATION.to_owned()),
     };
     Row {
@@ -1712,10 +1711,14 @@ mod tests {
         );
     }
 
+    /// 2026-11-13T09:00:00Z, recorded at UTC+01:00.
+    const OPERATION_TIME: vcs::Timestamp =
+        vcs::Timestamp { seconds: 1_794_560_400, offset_seconds: 3600 };
+
     fn version(state: VersionState) -> FileVersion {
         FileVersion {
             operation: "0123456789abcdef0123".to_owned(),
-            time: "2026-11-13T10:00:00+01:00".to_owned(),
+            time: OPERATION_TIME,
             description: "snapshot working copy".to_owned(),
             commit: vcs::CommitId::new("cccc".to_owned()),
             state,
@@ -1727,30 +1730,30 @@ mod tests {
         let line = |state| history_version(&version(state)).label();
         assert_eq!(
             line(VersionState::File),
-            "0123456789ab 2026-11-13T10:00:00+01:00 snapshot working copy"
+            "0123456789ab 2026-11-13 09:00:00 snapshot working copy"
         );
         assert_eq!(
             line(VersionState::Absent),
-            "0123456789ab 2026-11-13T10:00:00+01:00 snapshot working copy (absent)"
+            "0123456789ab 2026-11-13 09:00:00 snapshot working copy (absent)"
         );
         assert_eq!(
             line(VersionState::Conflict),
-            "0123456789ab 2026-11-13T10:00:00+01:00 snapshot working copy (conflict)"
+            "0123456789ab 2026-11-13 09:00:00 snapshot working copy (conflict)"
         );
         assert_eq!(
             line(VersionState::Other),
-            "0123456789ab 2026-11-13T10:00:00+01:00 snapshot working copy (other)"
+            "0123456789ab 2026-11-13 09:00:00 snapshot working copy (other)"
         );
         assert_eq!(
             history_version(&version(VersionState::Absent)),
             Row {
-                lead: Some("0123456789ab 2026-11-13T10:00:00+01:00".into()),
+                lead: Some("0123456789ab 2026-11-13 09:00:00".into()),
                 text: "snapshot working copy".into(),
                 trail: Some("(absent)".into()),
                 ..Row::default()
             }
         );
-        assert_eq!(history_title("src/a.txt"), "History of src/a.txt");
+        assert_eq!(history_title("src/a.txt"), "History of “src/a.txt”");
     }
 
     #[test]
@@ -1763,13 +1766,13 @@ mod tests {
         };
         let op = VersionOperation {
             id: "fedcba".to_owned(),
-            time: "2026-11-13T10:00:00+01:00".to_owned(),
+            time: OPERATION_TIME,
             description: "rebase commit".to_owned(),
         };
         assert_eq!(
             evolog_version(&version(Some(op), true)),
             Row {
-                lead: Some("0123456789ab 2026-11-13T10:00:00+01:00".into()),
+                lead: Some("0123456789ab 2026-11-13 09:00:00".into()),
                 text: "rebase commit".into(),
                 trail: Some("(conflict)".into()),
                 ..Row::default()
@@ -2154,7 +2157,7 @@ mod tests {
     fn a_listed_commit_s_tooltip_gives_its_full_ids_time_and_description() {
         let commit = listed_commit();
         let expected = "Change ID: qpvuntsmwlqt\nCommit ID: 1a2b3c4d5e6f\n\
-                        Date: 2001-02-03 05:05 +01:00\n\nmerge\n\nThe body.";
+                        Date: 2001-02-03 04:05:06\n\nmerge\n\nThe body.";
         assert_eq!(stack_commit_tooltip(&commit), expected);
         assert_eq!(stack_commit(&commit).hover.as_deref(), Some(expected));
     }
@@ -2166,7 +2169,7 @@ mod tests {
         assert_eq!(
             stack_commit_tooltip(&commit),
             "Change ID: qpvuntsmwlqt\nCommit ID: 1a2b3c4d5e6f\n\
-             Date: 2001-02-03 05:05 +01:00\n\n(no description set)"
+             Date: 2001-02-03 04:05:06\n\n(no description set)"
         );
     }
 

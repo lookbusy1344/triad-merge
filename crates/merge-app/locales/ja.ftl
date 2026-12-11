@@ -124,7 +124,7 @@ no-file = { $name }（ファイルなし）
 
 ## History window
 
-history-title = { $path } の履歴
+history-title = 「{ $path }」の履歴
 history-empty = バージョンはありません。
 version-conflict = （競合）
 evolog-title = { $change } のバージョン

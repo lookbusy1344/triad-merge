@@ -17,6 +17,8 @@ camino.workspace = true
 clap.workspace = true
 directories.workspace = true
 dunce.workspace = true
+# The times `history` and `evolog` print.
+jiff.workspace = true
 merge-config.workspace = true
 # The byte limit on the files a run reads.
 merge-content.workspace = true

@@ -205,7 +205,7 @@ triad-merge diff src/lib.rs --op f5a69619a1f9   # one version against the workin
 
 `history` opens a window listing each version, under the operation where it first appeared. Click one, or select it with ↑ and ↓ and press Enter, to open it in the diff window against the working-copy file: the version on the left, read-only, the file on the right. Copy lines back and save to restore them. One diff window is open at a time. When it closes, the list loads again and a save shows as a new version at the top. Closing the history window, or Escape or ⌘W, exits 0.
 
-`--list` prints the same list:
+The windows show times as `jj log` does: local time, `2026-11-13 15:35:02`. `--list` prints the same list with each time in its own offset:
 
 ```
 15eaadcad368 2026-11-13T15:35:02+00:00 snapshot working copy
@@ -235,7 +235,7 @@ triad-merge diff --since 0123abcd -r '@-'    # the change below @ since version 
 
 The directory window of `diff --since` is titled `CHANGE since SHORT`. A file opens in the diff window with the earlier version, rebased, on the left and the change on the right. Both sides are read-only: the comparison is of two commits, not of files on disk.
 
-`evolog --list` prints the same list, one line per version, with the operation's ID after the commit:
+`evolog --list` prints the same list, one line per version, with the operation's ID after the commit and each time in its own offset:
 
 ```
 5c0e9a3b71d2 6f1d0a27c94e 2026-11-22T10:04:11+01:00 rebase commit

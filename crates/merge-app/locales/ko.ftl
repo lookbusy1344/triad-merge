@@ -124,7 +124,7 @@ no-file = { $name } (파일 없음)
 
 ## History window
 
-history-title = { $path } 기록
+history-title = ‘{ $path }’ 기록
 history-empty = 버전이 없습니다.
 version-conflict = (충돌)
 evolog-title = { $change }의 버전

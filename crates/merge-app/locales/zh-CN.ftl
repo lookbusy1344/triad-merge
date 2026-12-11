@@ -124,7 +124,7 @@ no-file = { $name }（无文件）
 
 ## History window
 
-history-title = { $path } 的历史
+history-title = “{ $path }”的历史
 history-empty = 没有版本。
 version-conflict = （冲突）
 evolog-title = { $change } 的版本

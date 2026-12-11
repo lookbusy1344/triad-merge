@@ -9,16 +9,15 @@ use merge_core::document::{MergeDocument, Resolution};
 use merge_core::index::{ByteOffset, Line};
 use merge_core::merge3::{Inputs, Kind, Region, Source};
 use smallvec::SmallVec;
-use vcs::{Annotation, IdKind, LineOrigin, Timestamp};
+use vcs::{Annotation, IdKind, LineOrigin};
+
+use crate::local_time::LocalOffset;
 
 /// Inputs a result line can show at once: every input of a three-way merge.
 const SHOWN: usize = 3;
 
 /// The input lines a result line shows, in order of preference.
 pub type Shown = SmallVec<[(Source, usize); SHOWN]>;
-
-/// How the hover card shows an origin's time: the author's local time and offset.
-const HOVER_TIME: &str = "%Y-%m-%d %H:%M %:z";
 
 /// An origin by place: its input, and its index in that input's annotation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -311,31 +310,16 @@ pub fn revision_heading<'t, 'o>(
     RevisionHeading { title, id: short_id(origin, kind) }
 }
 
-/// `time` in its own offset, to the minute: `2001-02-03 05:05 +01:00`. A time or offset
-/// outside jiff's range shows as seconds since the epoch.
-#[must_use]
-pub fn local_time(time: Timestamp) -> String {
-    let offset = jiff::tz::Offset::from_seconds(time.offset_seconds).ok();
-    let instant = jiff::Timestamp::from_second(time.seconds).ok();
-    offset.zip(instant).map_or_else(
-        || format!("{} s", time.seconds),
-        |(offset, instant)| {
-            instant.to_zoned_datetime(offset.to_time_zone()).strftime(HOVER_TIME).to_string()
-        },
-    )
-}
-
 /// The hover card's text for `origin`: the change ID and commit, the author and the author's
-/// local time, then the summary. A time or offset outside jiff's range shows as seconds
-/// since the epoch.
+/// time at `offset`, then the summary.
 #[must_use]
-pub fn hover_text(origin: &LineOrigin) -> String {
+pub fn hover_text(origin: &LineOrigin, offset: LocalOffset) -> String {
     let change = &origin.change;
     let ids = match &change.change_id {
         Some(id) => format!("{id} {}", change.commit),
         None => change.commit.clone(),
     };
-    let author = format!("{}, {}", origin.author, local_time(origin.time));
+    let author = format!("{}, {}", origin.author, offset.show(origin.time));
     match change.summary.as_deref().filter(|s| !s.is_empty()) {
         Some(summary) => format!("{ids}\n{author}\n{summary}"),
         None => format!("{ids}\n{author}"),
@@ -820,20 +804,19 @@ mod tests {
             time: Timestamp { seconds: 981_173_106, offset_seconds: 3600 },
         };
         assert_eq!(
-            hover_text(&origin),
-            "kxqvmnop 1a2b3c4d\nAda, 2001-02-03 05:05 +01:00\nfix parsing"
+            hover_text(&origin, LocalOffset(jiff::tz::offset(-5))),
+            "kxqvmnop 1a2b3c4d\nAda, 2001-02-02 23:05:06\nfix parsing"
         );
     }
 
     #[test]
-    fn the_hover_of_a_git_commit_without_a_summary_west_of_utc() {
+    fn the_hover_of_a_git_commit_without_a_summary_names_no_change_id() {
         let origin = LineOrigin {
             change: ChangeInfo { commit: "1a2b3c4".to_owned(), change_id: None, summary: None },
             author: "Ada".to_owned(),
-            // The epoch, recorded at UTC−01:30: the evening before, local time.
             time: Timestamp { seconds: 0, offset_seconds: -5400 },
         };
-        assert_eq!(hover_text(&origin), "1a2b3c4\nAda, 1969-12-31 22:30 -01:30");
+        assert_eq!(hover_text(&origin, LocalOffset::UTC), "1a2b3c4\nAda, 1970-01-01 00:00:00");
     }
 
     #[test]
@@ -841,18 +824,21 @@ mod tests {
         let mut origin = git("1a2b3c4");
         origin.time = Timestamp { seconds: i64::MAX, offset_seconds: 0 };
         assert_eq!(
-            hover_text(&origin),
+            hover_text(&origin, LocalOffset::UTC),
             format!("1a2b3c4\nAda, {} s\nsummary of 1a2b3c4", i64::MAX)
         );
     }
 
     #[test]
-    fn the_hover_of_an_offset_beyond_a_day_shows_the_raw_seconds() {
+    fn the_hover_of_an_offset_beyond_a_day_still_shows_the_time() {
         // Git records offsets up to ±99:99; no time zone lies more than 26 hours from UTC.
         const OFFSET_BEYOND_ANY_ZONE: i32 = 27 * 3600;
         let mut origin = git("1a2b3c4");
         origin.time = Timestamp { seconds: 0, offset_seconds: OFFSET_BEYOND_ANY_ZONE };
-        assert_eq!(hover_text(&origin), "1a2b3c4\nAda, 0 s\nsummary of 1a2b3c4");
+        assert_eq!(
+            hover_text(&origin, LocalOffset::UTC),
+            "1a2b3c4\nAda, 1970-01-01 00:00:00\nsummary of 1a2b3c4"
+        );
     }
 
     #[test]

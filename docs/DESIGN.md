@@ -586,7 +586,7 @@ A region's text, less surrounding whitespace, is its core; a cut is a byte offse
 
 ### C1 Goal
 
-- Each line names the commit that last changed it, where the VCS records one: commit, jj change ID, author, author's date and summary, in a hover card and an optional gutter column.
+- Each line names the commit that last changed it, where the VCS records one: commit, jj change ID, author, author's date (spec §6.5) and summary, in a hover card and an optional gutter column.
 - Lines the VCS has not recorded, and inputs it cannot place (§C3), show no origin.
 - The window never waits: annotation runs off the UI thread. Its cost grows with history.
 - git and jj fill the same types; jj adds change IDs.
@@ -781,6 +781,8 @@ The windows' text lives in Project Fluent catalogues, one per language: `crates/
 - The open dialog's slot names take a column as wide as the longest in the run's language, 52 px at least: Spanish's Izquierda and Russian's Результат need 65 px.
 - The language belongs to the process, and `merge_app::set_language` fixes it once. nextest runs each test in a process of its own, so `tests/languages.rs` opens merge and About windows in Spanish and Japanese, the two that sit either side of English's toolbar width, and checks the headings, status bar, badge, label threshold, the About window's lines and, in Spanish and Russian, the open dialog's slot names. GPUI's test window keeps no title to read.
 - English stays where text is read by scripts or matches the command line: CLI output, `inspect` JSON, config errors, and the absorb trail, which prints as `absorb --list` does.
+- Times do not vary with the language: `merge_view::local_time::LocalOffset` formats each as `jj log` does (spec §6.5). Like the language, the offset belongs to the process: `run::run` fixes it once from the system, and tests, which never set it, show UTC. The backends hand over a `vcs::Timestamp`; `merge-cli` prints the same value as RFC 3339.
+- A path or slot name quoted in a message takes the quotation marks its catalogue uses.
 
 Adding a language: copy `en.ftl` to `<tag>.ftl` and translate it, add the tag to `Locale` in `i18n.rs` and to `UiLanguage` in `merge_config::settings`, add the language subtag to `Locale::of_system`, and add Apple's name for it to `CFBundleLocalizations` in `script/macos-app`. The catalogue tests then check it.
 

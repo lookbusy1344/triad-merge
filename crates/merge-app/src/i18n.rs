@@ -383,11 +383,11 @@ mod tests {
         let path = Arg::Text("a\u{202E}b\u{00A0}c");
         assert_eq!(
             format_in(Locale::En, "history-title", &[("path", path)]),
-            r"History of a\u202eb\u00a0c"
+            r"History of “a\u202eb\u00a0c”"
         );
         assert_eq!(
             format_in(Locale::En, "history-title", &[("path", Arg::Text("src/a.rs"))]),
-            "History of src/a.rs"
+            "History of “src/a.rs”"
         );
     }
 
@@ -598,11 +598,11 @@ mod tests {
     fn a_message_places_text_without_isolation_marks() {
         assert_eq!(
             format_in(Locale::De, "history-title", &[("path", "src/a.rs".into())]),
-            "Verlauf von src/a.rs"
+            "Verlauf von „src/a.rs“"
         );
         assert_eq!(
             format_in(Locale::ZhCn, "history-title", &[("path", "src/a.rs".into())]),
-            "src/a.rs 的历史"
+            "“src/a.rs”的历史"
         );
     }
 

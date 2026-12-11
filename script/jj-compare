@@ -19,6 +19,8 @@ readonly watched=(
     "git-backend/src/git_backend.rs|whether read_file holds the whole blob (vcs-jj lib.rs read_blob)"
     "cli/src/config/misc.toml|snapshot and git defaults (vcs-jj config.rs)"
     "cli/src/config/revsets.toml|default revset-aliases (vcs-jj native.rs DEFAULT_ALIASES)"
+    "cli/src/config/templates.toml|format_timestamp (merge-view local_time.rs)"
+    "cli/src/template_builder.rs|the offset local() gives (merge-view local_time.rs)"
     "cli/src/config/merge_tools.toml|merge-tools.* keys (vcs-jj tool_config.rs, install)"
     "cli/src/merge_tools/external.rs|merge tool exit codes, \$name interpolation, diff dirs (merge-session)"
     "cli/src/cli_util.rs|WorkspaceOperationRunner: snapshot, git HEAD and refs import/export, transaction end, stale recovery (vcs-jj lib.rs, native.rs)"

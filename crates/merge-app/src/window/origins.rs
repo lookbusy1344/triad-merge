@@ -14,7 +14,7 @@ use merge_view::rows::RowIx;
 use vcs::VcsError;
 
 use crate::origin_column::{Annotated, Described, OriginCell};
-use crate::{ToggleOriginColumn, ignore_closed_view};
+use crate::{ToggleOriginColumn, ignore_closed_view, local_offset};
 
 use super::{MergeWindow, OriginLookup};
 
@@ -103,7 +103,7 @@ impl MergeWindow {
             label: origins
                 .result_label(doc, line, self.origin_column.kind())
                 .map(SharedString::new),
-            hover: hover_text(origin).into(),
+            hover: hover_text(origin, local_offset()).into(),
         })
     }
 

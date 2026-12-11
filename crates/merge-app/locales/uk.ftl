@@ -179,7 +179,7 @@ no-file = { $name } (немає файлу)
 
 ## History window
 
-history-title = Історія { $path }
+history-title = Історія «{ $path }»
 history-empty = Немає версій.
 version-conflict = (конфлікт)
 evolog-title = Версії { $change }

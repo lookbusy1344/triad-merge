@@ -171,7 +171,7 @@ no-file = { $name } (geen bestand)
 
 ## History window
 
-history-title = Geschiedenis van { $path }
+history-title = Geschiedenis van ‘{ $path }’
 history-empty = Geen versies.
 version-conflict = (conflict)
 evolog-title = Versies van { $change }

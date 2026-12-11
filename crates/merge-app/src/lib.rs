@@ -65,6 +65,7 @@ mod wrap;
 
 use gpui_kit::base::input::TabSize;
 use std::rc::Rc;
+use std::sync::OnceLock;
 
 use gpui_kit::{
     App, Bounds, Global, Menu, MenuItem, Pixels, SharedString, Size, WindowBounds, actions, px,
@@ -72,6 +73,7 @@ use gpui_kit::{
 
 use merge_config::keybind::{KeyAction, KeyBindings};
 pub use merge_session::ExitCode;
+use merge_view::local_time::LocalOffset;
 pub use run::run;
 pub use window::{MergeWindow, OpenError, Opening, WindowSettings, open};
 
@@ -262,6 +264,22 @@ pub(crate) fn finish(code: ExitCode, cx: &mut App) {
 /// call keeps the first language.
 pub fn set_language(setting: merge_config::settings::UiLanguage, system: Option<&str>) {
     i18n::set_locale(i18n::Locale::choose(setting, system));
+}
+
+/// The offset this process's windows show times at. UTC until [`set_local_offset`].
+static LOCAL_OFFSET: OnceLock<LocalOffset> = OnceLock::new();
+
+/// Fix the offset this process's windows show times at (spec §6.5). Call it once, before the
+/// first window; a later call keeps the first offset.
+pub(crate) fn set_local_offset(offset: LocalOffset) {
+    if LOCAL_OFFSET.set(offset).is_err() {
+        tracing::warn!(?offset, kept = ?local_offset(), "the offset is already set; it stays");
+    }
+}
+
+/// The offset this process's windows show times at.
+pub(crate) fn local_offset() -> LocalOffset {
+    LOCAL_OFFSET.get().copied().unwrap_or(LocalOffset::UTC)
 }
 
 /// Set up the app with the default keys.

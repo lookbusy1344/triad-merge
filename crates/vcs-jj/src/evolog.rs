@@ -10,7 +10,7 @@ use jj_lib::evolution::{CommitEvolutionEntry, walk_predecessors};
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::repo_path::RepoPathBuf;
 use pollster::FutureExt as _;
-use vcs::{Repository as _, TermContent, VcsError};
+use vcs::{Repository as _, TermContent, Timestamp, VcsError};
 
 use crate::{JjRepository, backend, history};
 
@@ -19,8 +19,8 @@ use crate::{JjRepository, backend, history};
 pub struct VersionOperation {
     /// The operation's full ID.
     pub id: String,
-    /// When the operation ended, RFC 3339 in the operation's offset.
-    pub time: String,
+    /// When the operation ended.
+    pub time: Timestamp,
     pub description: String,
 }
 

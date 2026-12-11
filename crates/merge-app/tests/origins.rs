@@ -26,7 +26,7 @@ const BASE: &str = "a\nb\nc\n";
 const LEFT: &str = "A\nb\nc\n";
 const RIGHT: &str = "a\nb\nC\n";
 /// The git fixture's author time, the epoch, as the hover shows it.
-const FIXTURE_TIME: &str = "triad, 1970-01-01 00:00 +00:00";
+const FIXTURE_TIME: &str = "triad, 1970-01-01 00:00:00";
 
 fn merge() -> MergeDocument {
     doc(BASE, LEFT, RIGHT)

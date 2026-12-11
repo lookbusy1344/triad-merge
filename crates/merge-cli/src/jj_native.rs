@@ -128,6 +128,21 @@ fn list(paths: &[camino::Utf8PathBuf]) -> String {
     }
 }
 
+/// `time` in its own offset, RFC 3339; in UTC when the offset is out of jiff's range, and
+/// seconds since the epoch when the time is.
+fn rfc3339(time: vcs::Timestamp) -> String {
+    let Ok(instant) = jiff::Timestamp::from_second(time.seconds) else {
+        return time.seconds.to_string();
+    };
+    jiff::tz::Offset::from_seconds(time.offset_seconds).map_or_else(
+        |_| instant.to_string(),
+        |offset| instant.to_zoned_datetime(offset.to_time_zone()).strftime(RFC_3339).to_string(),
+    )
+}
+
+/// RFC 3339 to the second, with a numeric offset.
+const RFC_3339: &str = "%Y-%m-%dT%H:%M:%S%:z";
+
 /// `history`'s report: one line per version, newest first: the operation's short ID, its
 /// time and description, and a mark when the file is not a file there; or as JSON.
 ///
@@ -151,7 +166,7 @@ pub fn history_report(
             .map(|v| {
                 json!({
                     "operation": v.operation,
-                    "time": v.time,
+                    "time": rfc3339(v.time),
                     "description": v.description,
                     "commit": v.commit.as_str(),
                     "state": state(v.state),
@@ -170,7 +185,7 @@ pub fn history_report(
             VersionState::File => String::new(),
             other => format!(" ({})", state(other)),
         };
-        line(&mut text, format_args!("{short} {} {}{mark}", v.time, v.description));
+        line(&mut text, format_args!("{short} {} {}{mark}", rfc3339(v.time), v.description));
     }
     Ok(text)
 }
@@ -192,7 +207,7 @@ pub fn evolog_report(evolog: &Evolog, json: bool) -> Result<String, serde_json::
                 json!({
                     "commit": v.commit.as_str(),
                     "operation": op.map(|op| &op.id),
-                    "time": op.map(|op| &op.time),
+                    "time": op.map(|op| rfc3339(op.time)),
                     "description": op.map(|op| &op.description),
                     "conflicted": v.conflicted,
                 })
@@ -214,7 +229,7 @@ pub fn evolog_report(evolog: &Evolog, json: bool) -> Result<String, serde_json::
                 let short: String = op.id.chars().take(SHORT_OPERATION).collect();
                 line(
                     &mut text,
-                    format_args!("{commit} {short} {} {}{mark}", op.time, op.description),
+                    format_args!("{commit} {short} {} {}{mark}", rfc3339(op.time), op.description),
                 );
             }
             None => line(&mut text, format_args!("{commit} - -{mark}")),
@@ -435,7 +450,7 @@ mod tests {
     fn version(operation: &str, description: &str, state: VersionState) -> FileVersion {
         FileVersion {
             operation: operation.to_owned(),
-            time: "2026-11-13T10:00:00+01:00".to_owned(),
+            time: vcs::Timestamp { seconds: 1_794_560_400, offset_seconds: 3600 },
             description: description.to_owned(),
             commit: vcs::CommitId::new("cccc".to_owned()),
             state,
@@ -461,6 +476,16 @@ mod tests {
         assert_eq!(value["versions"][1]["operation"], "fedcba9876543210");
         assert_eq!(value["versions"][1]["state"], "absent");
         assert_eq!(value["versions"][2]["commit"], "cccc");
+        assert_eq!(value["versions"][2]["time"], "2026-11-13T10:00:00+01:00");
+    }
+
+    #[test]
+    fn a_time_jiff_cannot_place_prints_in_utc_or_as_seconds() {
+        const BEYOND_ANY_ZONE: i32 = 27 * 3600;
+        let time = |seconds, offset_seconds| rfc3339(vcs::Timestamp { seconds, offset_seconds });
+        assert_eq!(time(0, -5400), "1969-12-31T22:30:00-01:30");
+        assert_eq!(time(0, BEYOND_ANY_ZONE), "1970-01-01T00:00:00Z");
+        assert_eq!(time(i64::MAX, 0), i64::MAX.to_string());
     }
 
     fn absorbed() -> Absorbed {
@@ -587,7 +612,7 @@ mod tests {
                     commit: vcs::CommitId::new("0123456789abcdef".to_owned()),
                     operation: Some(VersionOperation {
                         id: "fedcba9876543210".to_owned(),
-                        time: "2026-11-22T10:00:00+01:00".to_owned(),
+                        time: vcs::Timestamp { seconds: 1_795_338_000, offset_seconds: 3600 },
                         description: "rebase commit".to_owned(),
                     }),
                     conflicted: true,

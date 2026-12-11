@@ -22,6 +22,7 @@ use merge_session::native::InterdiffFile;
 use merge_session::repository::{Handoff, RunRepository};
 use merge_session::resolve::{Destination, Snapshot};
 use merge_session::semantics::Caller;
+use merge_view::local_time::LocalOffset;
 use merge_view::status::FileNames;
 use vcs::RepoKind;
 
@@ -54,6 +55,7 @@ pub fn run(form: WindowForm) -> ExitCode {
         form;
     let system = sys_locale::get_locale();
     crate::set_language(stored.ui_language, system.as_deref());
+    crate::set_local_offset(LocalOffset::system());
     let bindings = std::mem::take(&mut stored.key_bindings);
     let base = WindowSettings { cwd: cwd.clone(), ..window_settings(&stored) };
     let dir = cwd.as_deref();
