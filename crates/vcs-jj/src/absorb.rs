@@ -99,6 +99,8 @@ pub struct Destination {
     /// The commit's full ID.
     pub id: vcs::CommitId,
     pub change: ChangeInfo,
+    /// The change has another visible commit, so its change ID alone names neither.
+    pub divergent: bool,
 }
 
 /// A choice that overrides where a hunk goes.
@@ -201,8 +203,11 @@ impl JjRepository {
             // An immutable commit is no destination; the lines it wrote are outside the
             // domain, as a commit outside `--into` is.
             let expr = format!("({into}) & mutable() & ::({})", parents.join(" | "));
-            let destinations = this.evaluate(repo, &expr, &revsets)?;
-            let domain = this.resolve_expression(repo, &expr, &revsets)?.into_inner().0;
+            let destinations = this.evaluate_named(repo, &expr, &revsets)?;
+            let domain = this
+                .resolve_expression(repo, &expr, &revsets, Some(this.prefixes()))?
+                .into_inner()
+                .0;
             let parent_tree = source
                 .parent_tree(repo.index())
                 .block_on()
@@ -261,6 +266,7 @@ impl JjRepository {
                     Ok(Destination {
                         id: vcs::CommitId::new(commit.id().hex()),
                         change: this.change_info(commit)?,
+                        divergent: crate::native::is_divergent(this.repo.as_ref(), commit)?,
                     })
                 })
                 .collect::<Result<Vec<_>, VcsError>>()?;

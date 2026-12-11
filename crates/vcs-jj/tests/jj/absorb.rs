@@ -257,6 +257,15 @@ fn into_limits_the_commits() {
 }
 
 #[test]
+fn a_destination_whose_change_is_divergent_is_marked() {
+    let (fixture, one, two) = stack(b"1\n2\nTHREE\n4\n5\n", b"x\nY\nz\n");
+    fixture.divergent_copy(&one, &[], "one copy");
+    let destinations = listed(&fixture, &[], false).destinations;
+    let marks: Vec<_> = destinations.iter().map(|d| (d.id.as_str(), d.divergent)).collect();
+    assert_eq!(marks, [(two.commit.as_str(), false), (one.commit.as_str(), true)]);
+}
+
+#[test]
 fn an_immutable_commit_in_into_takes_no_hunk() {
     // The tag makes `one` immutable; `--into` names every commit.
     let (fixture, one, two) = stack(b"1\n2\nTHREE\n4\n5\n", b"x\nY\nz\n");
@@ -354,7 +363,7 @@ fn apply_after_the_repository_moved_past_the_listing_is_refused_before_any_write
         refused,
         format!(
             "the repository changed since operation {}; list the hunks again",
-            &listing.operation[..vcs_jj::SHORT_OPERATION]
+            &listing.operation[..vcs_jj::SHORT_ID]
         )
     );
     // The snapshot of the edit is the one operation the refusal leaves.

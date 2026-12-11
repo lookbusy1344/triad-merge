@@ -940,19 +940,19 @@ triad-merge history notes.txt --list; echo $?
 ```
 
 ```
-<op>         2026-01-01T12:00:00+00:00 new empty commit (conflict)
-<op>         2026-01-01T12:00:00+00:00 snapshot working copy
-<op>         2026-01-01T12:00:00+00:00 new empty commit
-<op>         2026-01-01T12:00:00+00:00 snapshot working copy
-<op>         2026-01-01T12:00:00+00:00 snapshot working copy (absent)
-<op>         2026-01-01T12:00:00+00:00 snapshot working copy
-<op>         2026-01-01T12:00:00+00:00 snapshot working copy
-<op>         2026-01-01T12:00:00+00:00 snapshot working copy
-b6c48cf70d31 2026-01-01T12:00:00+00:00 add workspace 'default' (absent)
+<op>     2026-01-01T12:00:00+00:00 new empty commit (conflict)
+<op>     2026-01-01T12:00:00+00:00 snapshot working copy
+<op>     2026-01-01T12:00:00+00:00 new empty commit
+<op>     2026-01-01T12:00:00+00:00 snapshot working copy
+<op>     2026-01-01T12:00:00+00:00 snapshot working copy (absent)
+<op>     2026-01-01T12:00:00+00:00 snapshot working copy
+<op>     2026-01-01T12:00:00+00:00 snapshot working copy
+<op>     2026-01-01T12:00:00+00:00 snapshot working copy
+b6c48cf7 2026-01-01T12:00:00+00:00 add workspace 'default' (absent)
 0
 ```
 
-`<op>` is a 12-character operation ID that differs per run. Read each version with jj itself:
+`<op>` is an 8-character operation ID that differs per run. Read each version with jj itself:
 
 ```sh
 for n in 1 2 3 4 5 6 7 8 9; do
@@ -1006,13 +1006,13 @@ triad-merge evolog --list; echo $?
 
 ```
 0
-<commit>     <op>         <time> describe commit <commit ID> (conflict)
-<commit>     <op>         <time> save src/inventory.rs in triad (conflict)
-4580eab10197 <op>         <time> new empty commit (conflict)
+<commit> <op>     <time> describe commit <commit ID> (conflict)
+<commit> <op>     <time> save src/inventory.rs in triad (conflict)
+4580eab1 <op>     <time> new empty commit (conflict)
 0
 ```
 
-Each line gives the version's commit, the operation that wrote it, that operation's time and description. `<commit>` and `<time>` differ per run for the two rewritten versions; `4580eab10197` is the commit the script built. Every version is `(conflict)`: `src/config.rs` stays conflicted throughout.
+Each line gives the version's commit, the operation that wrote it, that operation's time and description. `<commit>` and `<time>` differ per run for the two rewritten versions; `4580eab1` is the commit the script built. Every version is `(conflict)`: `src/config.rs` stays conflicted throughout.
 
 ```sh
 triad-merge diff --since 4580eab1 --inspect; echo $?
@@ -1031,7 +1031,7 @@ triad-merge evolog
 ```
 
 - [ ] A window lists the three versions, newest first, each marked `(conflict)`.
-- [ ] Select the oldest, `4580eab10197`, and press Enter: a directory window lists one file, `src/inventory.rs`.
+- [ ] Select the oldest, `4580eab1`, and press Enter: a directory window lists one file, `src/inventory.rs`.
 - [ ] Open it: the earlier version, with jj's conflict markers, on the left; the resolved file on the right. Both sides are read-only.
 - [ ] Select the newest version and press Enter: the window says `No difference from the current version.` and opens nothing.
 - [ ] Escape closes the window; the shell prints `0`.

@@ -34,7 +34,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$IdLength = 12
+$IdLength = 8
 $JjTip = 'heads(::@ ~ (empty() ~ merges()))'
 $Package = 'triad-merge'
 $Binaries = @('triad-merge.exe', 'triad-merge-gui.exe')

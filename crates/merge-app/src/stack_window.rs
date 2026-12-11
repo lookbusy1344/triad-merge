@@ -113,6 +113,7 @@ pub fn start(
     let title = strings::stack_title();
     let opening = tool_window::open(
         start.settings.theme,
+        start.settings.colours,
         gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
         Some(title),
         StackWindow::close_requested,

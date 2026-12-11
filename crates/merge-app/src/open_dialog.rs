@@ -224,7 +224,7 @@ pub fn open(
     watch: bool,
     cx: &mut App,
 ) -> Opening<OpenDialog> {
-    crate::apply_theme(settings.theme, cx);
+    crate::apply_theme(settings.theme, &settings.colours, cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,

@@ -350,6 +350,7 @@ mod tests {
                 commit: commit.to_owned(),
                 change_id: None,
                 summary: Some(format!("summary of {commit}")),
+                unique: vcs::UniquePrefixes::default(),
             },
             author: "Ada".to_owned(),
             time: Timestamp { seconds: 0, offset_seconds: 0 },
@@ -798,6 +799,7 @@ mod tests {
                 commit: "1a2b3c4d".to_owned(),
                 change_id: Some("kxqvmnop".to_owned()),
                 summary: Some("fix parsing".to_owned()),
+                unique: vcs::UniquePrefixes::default(),
             },
             author: "Ada".to_owned(),
             // 2001-02-03T04:05:06Z, recorded at UTC+01:00.
@@ -812,7 +814,12 @@ mod tests {
     #[test]
     fn the_hover_of_a_git_commit_without_a_summary_names_no_change_id() {
         let origin = LineOrigin {
-            change: ChangeInfo { commit: "1a2b3c4".to_owned(), change_id: None, summary: None },
+            change: ChangeInfo {
+                commit: "1a2b3c4".to_owned(),
+                change_id: None,
+                summary: None,
+                unique: vcs::UniquePrefixes::default(),
+            },
             author: "Ada".to_owned(),
             time: Timestamp { seconds: 0, offset_seconds: -5400 },
         };

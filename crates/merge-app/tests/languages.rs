@@ -193,7 +193,7 @@ fn the_spanish_about_window_reads_in_spanish(cx: &mut TestAppContext) {
         about(cx),
         [
             Some(format!("Versión {version}")),
-            debug_only("Commit 000000000000, cambio zzzzzzzzzzzz"),
+            debug_only("Commit 00000000, cambio zzzzzzzz"),
             Some("Fusión de tres vías y comparación de dos vías".to_owned()),
             Some("Hecho para Jujutsu, con soporte completo de Git".to_owned()),
         ]
@@ -208,7 +208,7 @@ fn the_japanese_about_window_reads_in_japanese(cx: &mut TestAppContext) {
         about(cx),
         [
             Some(format!("バージョン {version}")),
-            debug_only("コミット 000000000000、変更 zzzzzzzzzzzz"),
+            debug_only("コミット 00000000、変更 zzzzzzzz"),
             Some("3 方向マージと 2 方向比較".to_owned()),
             Some("Jujutsu 向けに設計、Git も完全サポート".to_owned()),
         ]

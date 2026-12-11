@@ -68,7 +68,7 @@ enum Compared {
     /// The repository's root and the two versions.
     Interdiff {
         root: PathBuf,
-        interdiff: Interdiff,
+        interdiff: Box<Interdiff>,
     },
 }
 
@@ -121,6 +121,7 @@ pub fn start(
     let title = title.map_or_else(strings::dirs_title, |title| escaped(title).into_owned().into());
     let opening = tool_window::open(
         start.settings.theme,
+        start.settings.colours,
         gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
         Some(title.clone()),
         DirWindow::close_requested,
@@ -143,7 +144,10 @@ pub fn start(
         tool_window::on_finish(view, |view, _, cx| DirWindow::compared(view, cx), cx);
         view.update(cx, |this, cx| match this.start.listed.take() {
             Some(InterdiffListing { root, interdiff, files }) => {
-                this.arrived_list(Ok((files, Some(Compared::Interdiff { root, interdiff }))), cx);
+                this.arrived_list(
+                    Ok((files, Some(Compared::Interdiff { root, interdiff: Box::new(interdiff) }))),
+                    cx,
+                );
             }
             None => this.refresh(cx),
         });
@@ -176,7 +180,7 @@ fn list(source: &Source, cwd: &Path, discovery: &Discovery) -> Listed {
         Source::Interdiff { since, rev } => {
             let InterdiffListing { root, interdiff, files } =
                 native::interdiff(cwd, since, rev.as_deref(), discovery)?;
-            Ok((files, Some(Compared::Interdiff { root, interdiff })))
+            Ok((files, Some(Compared::Interdiff { root, interdiff: Box::new(interdiff) })))
         }
     }
 }

@@ -360,7 +360,7 @@ The top panes are rows, not editors: `pane_scroll`, `row_wrap` and `sideways` sc
 
 ### 10.4 Shared parts
 
-- Chrome: `toolbar`, `menu_button`, `button`, `tooltip`, `status_bar`, `alert`, `settings_banner`, `elevation`, `corners`, after Zed's components and `docs/STYLE.md`.
+- Chrome: `toolbar`, `menu_button`, `button`, `tooltip`, `id_chip` (a change, commit or operation ID), `status_bar`, `alert`, `settings_banner`, `elevation`, `corners`, after Zed's components and `docs/STYLE.md`.
 - Panes: `ruler`, `scrollbars`, `wrap`, `origin_column`, `move_pill`, `blink`, `go_to_line`, `tones` (region colours from the settings). `editor_sync` configures the common editor controls and reloads text with edit recording muted. `spacer_rows` turns alignment gaps and fold placeholders into editor spacer rows and refreshes the display map before the viewport is restored.
 - Syntax: `syntax` and `editor_syntax` colour the top panes and editors, parsing off the UI thread; `syntax_colours` adjusts the light theme for contrast.
 - Files: `file_watch` owns the OS watcher on a background worker and follows file symlinks, watching each link and target directory and updating subscriptions after a link changes. `output_watch` stamps merge output to notice changes another program makes; `merge_session::diff_session` tells the diff window's own writes apart.

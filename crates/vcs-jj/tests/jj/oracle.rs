@@ -12,8 +12,6 @@ const ALIASES: &str =
     concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/oracle/jj-cli-aliases.json");
 const ABSORB: &str =
     concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/oracle/jj-cli-absorb.json");
-/// jj's default aliases that triad leaves out: only `jj log` reads it.
-const LOG_ONLY: &str = "builtin_log()";
 /// The name the corpus gives the working-copy commit among the conflicted.
 const WORKING_COPY: &str = "@";
 
@@ -87,7 +85,6 @@ fn the_default_aliases_are_jj_s() {
     let jj: BTreeMap<String, String> = read::<Aliases>(ALIASES)
         .aliases
         .into_iter()
-        .filter(|(decl, _)| decl != LOG_ONLY)
         .map(|(decl, defn)| (decl, normalised(&defn)))
         .collect();
     assert_eq!(ours, jj);

@@ -101,6 +101,15 @@ pub struct ChangeInfo {
     pub change_id: Option<String>,
     /// The first line of the description.
     pub summary: Option<String>,
+    pub unique: UniquePrefixes,
+}
+
+/// How many leading characters of each of a commit's IDs name it alone; none where the VCS
+/// does not tell them apart, as git.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct UniquePrefixes {
+    pub change: Option<usize>,
+    pub commit: Option<usize>,
 }
 
 /// Which ID names a revision where jj gives two: the change ID, stable while the change is
@@ -120,6 +129,15 @@ impl ChangeInfo {
         match kind {
             IdKind::Change => self.change_id.as_deref().unwrap_or(&self.commit),
             IdKind::Commit => &self.commit,
+        }
+    }
+
+    /// How many leading characters of [`ChangeInfo::id`] name the commit alone.
+    #[must_use]
+    pub fn unique(&self, kind: IdKind) -> Option<usize> {
+        match kind {
+            IdKind::Change if self.change_id.is_some() => self.unique.change,
+            IdKind::Change | IdKind::Commit => self.unique.commit,
         }
     }
 }
@@ -599,6 +617,7 @@ mod tests {
             commit: commit.to_owned(),
             change_id: change_id.map(str::to_owned),
             summary: summary.map(str::to_owned),
+            unique: UniquePrefixes::default(),
         }
     }
 

@@ -9,7 +9,7 @@ use merge_app::ExitCode;
 use merge_app::whole_window::{
     self, NOTE_ID, SAVE_ID, SUMMARY_ID, WholeStart, WholeWindow, version_id,
 };
-use merge_config::settings::Theme;
+use merge_config::settings::{DEFAULT_COLOURS, Theme};
 use merge_content::ByteLimit;
 use merge_core::merge3::{LEFT, RIGHT};
 use merge_session::edit;
@@ -52,7 +52,12 @@ fn opened(cx: &mut TestAppContext, left: Option<&[u8]>, right: &[u8]) -> Opened 
     let (_, target) =
         edit::load(&edit, dir.path(), ByteLimit::default()).expect("loads").expect("an entry");
     assert!(target.whole());
-    let start = WholeStart { title: "img/a.png".to_owned(), target, theme: Theme::Dark };
+    let start = WholeStart {
+        title: "img/a.png".to_owned(),
+        target,
+        theme: Theme::Dark,
+        colours: DEFAULT_COLOURS,
+    };
     let started = crate::common::start_tool(cx, start, whole_window::start);
     Opened { dir, started }
 }

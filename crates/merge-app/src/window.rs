@@ -73,13 +73,16 @@ use crate::alert;
 use crate::blink::{self, EdgeBar, Flash, SearchSteps};
 use crate::choice::{self, Choice, MenuChoice};
 use crate::editor_sync::{self, Caret};
+use crate::id_chip::{Named, id_chip};
 use crate::input_find::{self};
 use crate::input_select::{
     self, AUTOSCROLL_MAX_ROWS, AUTOSCROLL_TICK, CellHit, INPUT_PANES_CONTEXT, InputSelect,
 };
 use crate::measure::{self, Measure, Measurement, Mode};
 use crate::move_pill::{MOVE_PILL_INSET, label_pill, move_pill};
-use crate::origin_column::{HeadingText, ORIGIN_WIDTH, OriginCell, OriginColumn, Visibility};
+use crate::origin_column::{
+    HeadingText, ORIGIN_WIDTH, OriginCell, OriginColumn, RevisionChip, Visibility,
+};
 use crate::output_watch::OutputWatch;
 use crate::pane_scroll::PaneScroll;
 use crate::recorder::Recorded;
@@ -752,7 +755,7 @@ fn selecting(doc: &MergeDocument) -> bool {
 /// Open a merge window. The task fails with [`OpenError`] when the panes do not fit the merge
 /// or the platform refuses a window.
 pub fn open(doc: MergeDocument, settings: WindowSettings, cx: &mut App) -> Opening<MergeWindow> {
-    crate::apply_theme(settings.theme, cx);
+    crate::apply_theme(settings.theme, &settings.colours, cx);
     let panes = match default_panes(&doc) {
         PaneSet::LeftRight if settings.base_pane && !selecting(&doc) => PaneSet::LeftBaseRight,
         panes => panes,
@@ -2018,13 +2021,13 @@ impl MergeWindow {
     /// The panes' headings, each input heading with its search controls from `controls`.
     fn render_headings(
         &self,
-        theme: &Theme,
         controls: Vec<Option<AnyElement>>,
+        cx: &App,
     ) -> (impl IntoElement + use<>, impl IntoElement + use<>) {
         let heading = |pane, h: &Heading, text, controls| {
-            let accent = self.palette.tones(theme.is_dark()).mark(h.tone);
+            let accent = self.tones(cx).mark(h.tone);
             let look = HeadingLook { text_size: self.typography.size, divided: pane > 0, accent };
-            pane_heading(theme, look, pane, h.role.clone(), text, controls)
+            pane_heading(look, pane, h.role.clone(), text, controls, cx)
         };
         let inputs = h_flex().w_full().children(
             self.headings.iter().zip(controls).enumerate().map(|(pane, (h, controls))| {
@@ -3141,13 +3144,14 @@ pub(crate) struct HeadingLook {
 /// commit its input shows, over a bar in its tone. It lines up with its pane: the same width
 /// and the same divider on its left.
 fn pane_heading(
-    theme: &Theme,
     look: HeadingLook,
     pane: usize,
     role: Option<SharedString>,
     text: HeadingText,
     controls: Option<AnyElement>,
+    cx: &App,
 ) -> impl IntoElement + use<> {
+    let theme = cx.theme();
     let HeadingLook { text_size, divided, accent } = look;
     let HeadingText { title, chip } = text;
     v_flex()
@@ -3183,9 +3187,11 @@ fn pane_heading(
                         .text_ellipsis_start()
                         .child(title),
                 )
-                .children(chip.map(|chip| {
-                    revision_chip_element(theme, text_size, revision_chip_id(pane), chip)
-                }))
+                .children(
+                    chip.map(|chip| {
+                        revision_chip_element(text_size, revision_chip_id(pane), chip, cx)
+                    }),
+                )
                 .children(controls),
         )
         .child(div().h(ACCENT_HEIGHT).w_full().bg(accent))
@@ -3194,24 +3200,15 @@ fn pane_heading(
 /// The chip naming the commit a pane's input shows, with its hover card. It keeps its width
 /// while the title loses its start.
 pub(crate) fn revision_chip_element(
-    theme: &Theme,
     text_size: Pixels,
     id: ElementId,
-    chip: OriginCell,
+    chip: RevisionChip,
+    cx: &App,
 ) -> impl IntoElement + use<> {
-    let OriginCell { label, hover } = chip;
-    div()
+    let RevisionChip { id: revision, kind, hover } = chip;
+    id_chip(&revision, Named::Revision(kind), cx)
         .id(id)
-        .flex_none()
-        .px_1()
-        .rounded(CHIP_RADIUS)
-        .border_1()
-        .border_color(theme.border)
-        .font_family(theme.mono_font_family.clone())
-        .font_weight(FontWeight::NORMAL)
-        .text_color(theme.muted_foreground)
         .text_size(text_size * CHIP_TEXT_SCALE)
-        .children(label)
         .tooltip(crate::tooltip::build(hover))
 }
 
@@ -3420,7 +3417,7 @@ impl Render for MergeWindow {
         let theme = cx.theme();
         let (ui_font, border) = (theme.font_family.clone(), theme.border);
         let status = self.render_status(warning_tone, theme);
-        let (input_headings, result_heading) = self.render_headings(theme, controls);
+        let (input_headings, result_heading) = self.render_headings(controls, cx);
         let selecting = selecting(self.session.document());
         let sidebar = self.page.as_ref().map(|page| page.sidebar.clone());
         let body = v_flex().flex_1().min_w_0().h_full();

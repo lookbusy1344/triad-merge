@@ -13,7 +13,7 @@ use merge_view::origin::hover_text;
 use merge_view::rows::RowIx;
 use vcs::VcsError;
 
-use crate::origin_column::{Annotated, Described, OriginCell};
+use crate::origin_column::{Annotated, Described, OriginCell, RevisionChip};
 use crate::{ToggleOriginColumn, ignore_closed_view, local_offset};
 
 use super::{MergeWindow, OriginLookup};
@@ -64,7 +64,7 @@ impl MergeWindow {
 
     /// The revision chip of `pane`'s heading: none for a pane whose input shows no commit.
     #[must_use]
-    pub fn revision_chip(&self, pane: usize) -> Option<OriginCell> {
+    pub fn revision_chip(&self, pane: usize) -> Option<RevisionChip> {
         self.heading_text(pane)?.chip
     }
 

@@ -565,7 +565,12 @@ fn change_info(commit: &gix::Commit<'_>) -> Result<ChangeInfo, VcsError> {
     let summary =
         commit.message().map_err(backend("reading a commit's message"))?.summary().to_string();
     let short = commit.id().shorten().map_err(backend("shortening a commit ID"))?;
-    Ok(ChangeInfo { commit: short.to_string(), change_id: None, summary: Some(summary) })
+    Ok(ChangeInfo {
+        commit: short.to_string(),
+        change_id: None,
+        summary: Some(summary),
+        unique: vcs::UniquePrefixes::default(),
+    })
 }
 
 /// `path` with `/` between its components, as git stores it.

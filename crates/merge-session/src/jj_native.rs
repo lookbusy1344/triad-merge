@@ -9,7 +9,7 @@ use vcs_jj::JjRepository;
 /// The reports the front ends show.
 pub use vcs_jj::{
     AbsorbHunk, Absorbed, ChangeVersion, CommitEffect, Destination, Evolog, FileVersion, Goes,
-    HunkChoice, Interdiff, JjError, Origin, Rewrite, SHORT_OPERATION, StackCommit, StackPath, Stay,
+    HunkChoice, Interdiff, JjError, Origin, Rewrite, SHORT_ID, StackCommit, StackPath, Stay,
     VersionOperation, VersionState,
 };
 
@@ -371,6 +371,7 @@ mod tests {
             commit: "c-kkkk".to_owned(),
             change_id: Some("kkkk".to_owned()),
             summary: None,
+            unique: vcs::UniquePrefixes::default(),
         };
         assert_eq!(stays(&Stay::NoCommit), "stays: no one commit in --into wrote its lines");
         assert_eq!(stays(&Stay::WouldConflict(change)), "stays: would conflict in kkkk");

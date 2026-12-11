@@ -12,7 +12,7 @@ use jj_lib::repo_path::RepoPathBuf;
 use pollster::FutureExt as _;
 use vcs::{Repository as _, TermContent, Timestamp, VcsError};
 
-use crate::{JjRepository, backend, history};
+use crate::{JjRepository, SHORT_ID, backend, history};
 
 /// The operation that wrote a version.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,10 +28,21 @@ pub struct VersionOperation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangeVersion {
     pub commit: vcs::CommitId,
+    /// How many leading characters of `commit` name it alone.
+    pub unique: usize,
     /// None for a version from before jj recorded predecessors.
     pub operation: Option<VersionOperation>,
     /// The commit holds a conflict.
     pub conflicted: bool,
+}
+
+impl ChangeVersion {
+    /// The commit ID as jj shows it: 8 characters, more where they are ambiguous.
+    #[must_use]
+    pub fn short_commit(&self) -> &str {
+        let id = self.commit.as_str();
+        id.get(..self.unique.max(SHORT_ID)).unwrap_or(id)
+    }
 }
 
 /// The versions of a change, newest first.
@@ -78,7 +89,7 @@ impl JjRepository {
             .into_iter()
             .map(|entry| {
                 let entry = entry.map_err(backend("walking a change's predecessors"))?;
-                Ok(version_of(&entry))
+                self.version_of(&entry)
             })
             .collect::<Result<_, VcsError>>()?;
         let short_change_id =
@@ -148,21 +159,26 @@ impl JjRepository {
             let TermContent::File { bytes, .. } = self.term_content(&repo_path, Some(file))? else {
                 continue;
             };
-            pairs.push(ResolvedPair { conflict, resolved: bytes, version: version_of(entry) });
+            pairs.push(ResolvedPair {
+                conflict,
+                resolved: bytes,
+                version: self.version_of(entry)?,
+            });
         }
         Ok(pairs)
     }
-}
 
-/// `entry` as a version of its change.
-fn version_of(entry: &CommitEvolutionEntry) -> ChangeVersion {
-    ChangeVersion {
-        commit: crate::commit_id(entry.commit.id()),
-        operation: entry.operation.as_ref().map(|op| VersionOperation {
-            id: op.id().hex(),
-            time: history::time(op),
-            description: op.metadata().description.clone(),
-        }),
-        conflicted: entry.commit.has_conflict(),
+    /// `entry` as a version of its change.
+    fn version_of(&self, entry: &CommitEvolutionEntry) -> Result<ChangeVersion, VcsError> {
+        Ok(ChangeVersion {
+            commit: crate::commit_id(entry.commit.id()),
+            unique: self.unique_prefixes(&entry.commit)?.commit.unwrap_or_default(),
+            operation: entry.operation.as_ref().map(|op| VersionOperation {
+                id: op.id().hex(),
+                time: history::time(op),
+                description: op.metadata().description.clone(),
+            }),
+            conflicted: entry.commit.has_conflict(),
+        })
     }
 }

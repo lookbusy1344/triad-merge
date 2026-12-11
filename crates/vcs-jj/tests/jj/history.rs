@@ -4,7 +4,7 @@
 use vcs::{Repository as _, VcsError};
 use vcs_jj::config::ConfigEnv;
 use vcs_jj::testing::Fixture;
-use vcs_jj::{JjError, JjRepository, SHORT_OPERATION, VersionState};
+use vcs_jj::{JjError, JjRepository, SHORT_ID, VersionState};
 
 fn open(fixture: &Fixture) -> JjRepository {
     fixture.open().with_config(ConfigEnv::default())
@@ -101,7 +101,7 @@ fn the_working_copy_at_an_operation_is_its_commit_then() {
     assert_ne!(fixture.working_copy_id(), commit_then);
     let (short, commit) =
         open(&fixture).working_copy_at(&one[..8]).expect("the operation resolves");
-    assert_eq!(short, one[..SHORT_OPERATION]);
+    assert_eq!(short, one[..SHORT_ID]);
     assert_eq!(commit.as_str(), commit_then);
     let (_, now) = open(&fixture).working_copy_at("@").expect("the head");
     assert_eq!(now.as_str(), fixture.working_copy_id());

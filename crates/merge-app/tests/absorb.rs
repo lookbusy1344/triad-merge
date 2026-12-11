@@ -216,7 +216,7 @@ mod jj {
         vcs::Repository::snapshot(&mut repo).expect("the snapshot");
         click(cx, started.window, APPLY_ID);
         assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_BEFORE.to_vec()));
-        let short = &operation[..vcs_jj::SHORT_OPERATION];
+        let short = &operation[..vcs_jj::SHORT_ID];
         assert_eq!(
             note(cx, &started.view),
             Some(format!(

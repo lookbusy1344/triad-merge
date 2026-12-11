@@ -5,8 +5,8 @@ use std::fmt::Write as _;
 use camino::Utf8Path;
 use merge_session::jj_native::stays;
 use merge_session::jj_native::{
-    AbsorbHunk, Absorbed, CommitEffect, Evolog, FileVersion, Goes, Origin, Rewrite,
-    SHORT_OPERATION, StackCommit, Stay, VersionState,
+    AbsorbHunk, Absorbed, CommitEffect, Evolog, FileVersion, Goes, Origin, Rewrite, SHORT_ID,
+    StackCommit, Stay, VersionState,
 };
 use serde_json::json;
 use vcs::IdKind;
@@ -180,7 +180,7 @@ pub fn history_report(
     }
     let mut text = String::new();
     for v in versions {
-        let short: String = v.operation.chars().take(SHORT_OPERATION).collect();
+        let short: String = v.operation.chars().take(SHORT_ID).collect();
         let mark = match v.state {
             VersionState::File => String::new(),
             other => format!(" ({})", state(other)),
@@ -222,11 +222,11 @@ pub fn evolog_report(evolog: &Evolog, json: bool) -> Result<String, serde_json::
     }
     let mut text = String::new();
     for v in &evolog.versions {
-        let commit: String = v.commit.as_str().chars().take(SHORT_OPERATION).collect();
+        let commit = v.short_commit();
         let mark = if v.conflicted { " (conflict)" } else { "" };
         match &v.operation {
             Some(op) => {
-                let short: String = op.id.chars().take(SHORT_OPERATION).collect();
+                let short: String = op.id.chars().take(SHORT_ID).collect();
                 line(
                     &mut text,
                     format_args!("{commit} {short} {} {}{mark}", rfc3339(op.time), op.description),
@@ -282,7 +282,7 @@ pub fn absorb_report(
     }
     let mut text = String::new();
     if !apply {
-        let short: String = absorbed.operation.chars().take(SHORT_OPERATION).collect();
+        let short: String = absorbed.operation.chars().take(SHORT_ID).collect();
         line(&mut text, format_args!("at operation {short}"));
     }
     for h in &absorbed.hunks {
@@ -348,6 +348,7 @@ mod tests {
             commit: format!("c-{change_id}"),
             change_id: Some(change_id.to_owned()),
             summary: summary.map(str::to_owned),
+            unique: vcs::UniquePrefixes::default(),
         }
     }
 
@@ -357,6 +358,7 @@ mod tests {
                 id: vcs::CommitId::new("aaaa".to_owned()),
                 change_id: "kkkkkkkk".to_owned(),
                 change: change("kkkk", Some("merge")),
+                divergent: false,
                 description: "merge\n".to_owned(),
                 time: vcs::Timestamp { seconds: 0, offset_seconds: 0 },
                 working_copy: false,
@@ -370,6 +372,7 @@ mod tests {
                 id: vcs::CommitId::new("bbbb".to_owned()),
                 change_id: "llllllll".to_owned(),
                 change: change("llll", None),
+                divergent: false,
                 description: String::new(),
                 time: vcs::Timestamp { seconds: 0, offset_seconds: 0 },
                 working_copy: false,
@@ -466,9 +469,9 @@ mod tests {
         ];
         assert_eq!(
             history_report(Utf8Path::new("a.txt"), &versions, false).expect("a report"),
-            "0123456789ab 2026-11-13T10:00:00+01:00 snapshot working copy\n\
-             fedcba987654 2026-11-13T10:00:00+01:00 new empty commit (absent)\n\
-             001122334455 2026-11-13T10:00:00+01:00 merge (conflict)\n"
+            "01234567 2026-11-13T10:00:00+01:00 snapshot working copy\n\
+             fedcba98 2026-11-13T10:00:00+01:00 new empty commit (absent)\n\
+             00112233 2026-11-13T10:00:00+01:00 merge (conflict)\n"
         );
         let text = history_report(Utf8Path::new("a.txt"), &versions, true).expect("a report");
         let value: serde_json::Value = serde_json::from_str(&text).expect("JSON");
@@ -517,7 +520,7 @@ mod tests {
     fn absorb_lists_each_hunk_with_its_commit_then_the_skipped_paths() {
         assert_eq!(
             absorb_report(&absorbed(), false, false).expect("a report"),
-            "at operation 0123456789ab\n\
+            "at operation 01234567\n\
              1 a.txt left 2..3 right 2..4 -> kkkk c-kkkk\n\
              2 a.txt left 2..3 right 2..4 stays: no one commit in --into wrote its lines\n\
              3 a.txt left 2..3 right 2..4 -> kkkk c-kkkk\n\
@@ -610,6 +613,7 @@ mod tests {
             versions: vec![
                 ChangeVersion {
                     commit: vcs::CommitId::new("0123456789abcdef".to_owned()),
+                    unique: 2,
                     operation: Some(VersionOperation {
                         id: "fedcba9876543210".to_owned(),
                         time: vcs::Timestamp { seconds: 1_795_338_000, offset_seconds: 3600 },
@@ -619,6 +623,7 @@ mod tests {
                 },
                 ChangeVersion {
                     commit: vcs::CommitId::new("aaaabbbbccccdddd".to_owned()),
+                    unique: 2,
                     operation: None,
                     conflicted: false,
                 },
@@ -626,8 +631,8 @@ mod tests {
         };
         assert_eq!(
             evolog_report(&evolog, false).expect("a report"),
-            "0123456789ab fedcba987654 2026-11-22T10:00:00+01:00 rebase commit (conflict)\n\
-             aaaabbbbcccc - -\n"
+            "01234567 fedcba98 2026-11-22T10:00:00+01:00 rebase commit (conflict)\n\
+             aaaabbbb - -\n"
         );
         let json: serde_json::Value =
             serde_json::from_str(&evolog_report(&evolog, true).expect("a report")).expect("JSON");
