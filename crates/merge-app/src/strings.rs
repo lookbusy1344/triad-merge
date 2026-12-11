@@ -446,7 +446,7 @@ pub(crate) fn history_version(version: &FileVersion) -> Row {
         VersionState::Other => Some(t!("version-other")),
     };
     Row {
-        lead: vec![Part::Id(IdKind::Commit, short.into()), shown_time(version.time)],
+        lead: vec![Part::Operation(short.into()), shown_time(version.time)],
         text: version.description.clone().into(),
         trail: mark,
         ..Row::default()
@@ -1779,7 +1779,7 @@ mod tests {
             history_version(&version(VersionState::Absent)),
             Row {
                 lead: vec![
-                    Part::Id(IdKind::Commit, "01234567".into()),
+                    Part::Operation("01234567".into()),
                     Part::Plain("2026-11-13 09:00:00".into())
                 ],
                 text: "snapshot working copy".into(),

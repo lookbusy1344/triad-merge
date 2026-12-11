@@ -1,5 +1,6 @@
-//! The chip every window shows a revision's ID on: a change ID on one background, a commit or
-//! operation ID on another, from the `color-change-id` and `color-commit-id` settings
+//! The chip every window shows a revision's ID on: a change ID on one background, a commit ID
+//! on another and a jj operation ID on a third, from the `color-change-id`, `color-commit-id` and
+//! `color-operation-id` settings
 //! (`docs/STYLE.md` § Controls).
 
 use std::ops::Range;
@@ -25,6 +26,14 @@ const LIGHT_TEXT: f32 = 0.85;
 /// The lightness of the prefix that names the commit alone, further from the background.
 const DARK_PREFIX: f32 = 0.12;
 const LIGHT_PREFIX: f32 = 0.97;
+
+/// What an ID on a chip names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Named {
+    Revision(IdKind),
+    /// A jj operation, as `jj op log` lists it.
+    Operation,
+}
 
 /// An ID as a window shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,13 +63,18 @@ impl ShortId {
 struct Fills {
     change: Themed<Colour>,
     commit: Themed<Colour>,
+    operation: Themed<Colour>,
 }
 
 impl Global for Fills {}
 
 impl Fills {
     const fn new(colours: &Colours) -> Self {
-        Self { change: colours.change_id, commit: colours.commit_id }
+        Self {
+            change: colours.change_id,
+            commit: colours.commit_id,
+            operation: colours.operation_id,
+        }
     }
 
     fn of(cx: &App) -> Self {
@@ -94,13 +108,14 @@ fn prefix(id: &ShortId) -> Option<Range<usize>> {
     id.unique.filter(|&len| len > 0).map(|len| 0..len.min(id.text.len()))
 }
 
-/// `id`, an ID of `kind`, on its chip. An operation's ID is drawn as a commit's, as jj does.
-pub(crate) fn id_chip(id: &ShortId, kind: IdKind, cx: &App) -> Div {
+/// `id`, the ID of what `named` says, on its chip.
+pub(crate) fn id_chip(id: &ShortId, named: Named, cx: &App) -> Div {
     let theme = cx.theme();
     let fills = Fills::of(cx);
-    let fill = match kind {
-        IdKind::Change => fills.change,
-        IdKind::Commit => fills.commit,
+    let fill = match named {
+        Named::Revision(IdKind::Change) => fills.change,
+        Named::Revision(IdKind::Commit) => fills.commit,
+        Named::Operation => fills.operation,
     };
     let fill = Hsla::from(rgb(fill.get(theme.is_dark()).hex()));
     div()
@@ -135,12 +150,12 @@ mod tests {
 
     #[test]
     fn an_id_reads_on_every_default_background_and_on_pale_or_dark_ones_a_user_sets() {
-        let Colours { change_id, commit_id, .. } = DEFAULT_COLOURS;
-        let defaults =
-            [change_id.light, change_id.dark, commit_id.light, commit_id.dark].map(Colour::hex);
+        let Colours { change_id, commit_id, operation_id, .. } = DEFAULT_COLOURS;
+        let defaults = [change_id, commit_id, operation_id]
+            .map(|fill| [fill.light, fill.dark].map(Colour::hex));
         // Pale yellow, pale green, grey, white, dark green and black.
         let set = [0xff_f3_b0, 0xc8_f0_d0, 0xdd_dd_dd, 0xff_ff_ff, 0x14_3d_1f, 0x00_00_00];
-        for hex in defaults.into_iter().chain(set) {
+        for hex in defaults.into_iter().flatten().chain(set) {
             let fill = fill_of(hex);
             let ratio = contrast(text_on(fill).into(), fill.into());
             assert!(ratio >= READABLE, "#{hex:06x}: {ratio:.2}");
@@ -165,20 +180,25 @@ mod tests {
         let colours = Colours {
             change_id: pair(0xff_f3_b0, 0x14_3d_1f),
             commit_id: pair(0xc8_f0_d0, 0x00_00_00),
+            operation_id: pair(0xdd_dd_dd, 0x11_11_11),
             ..DEFAULT_COLOURS
         };
         let fills = |cx: &App| {
-            [IdKind::Change, IdKind::Commit]
-                .map(|kind| id_chip(&"a".into(), kind, cx).style().background.clone())
+            [Named::Revision(IdKind::Change), Named::Revision(IdKind::Commit), Named::Operation]
+                .map(|named| id_chip(&"a".into(), named, cx).style().background.clone())
         };
-        let want = |hexes: [u32; 2]| hexes.map(|hex| Some(fill_of(hex).into()));
+        let want = |hexes: [u32; 3]| hexes.map(|hex| Some(fill_of(hex).into()));
         cx.update(|cx| {
             Theme::change(ThemeMode::Light, None, cx);
-            assert_eq!(fills(cx), want([0xec_da_fb, 0xd8_e3_fb]), "spec §6.4's defaults");
+            assert_eq!(
+                fills(cx),
+                want([0xec_da_fb, 0xd8_e3_fb, 0xe4_e4_e7]),
+                "spec §6.4's defaults"
+            );
             crate::apply_theme(merge_config::settings::Theme::Light, &colours, cx);
-            assert_eq!(fills(cx), want([0xff_f3_b0, 0xc8_f0_d0]));
+            assert_eq!(fills(cx), want([0xff_f3_b0, 0xc8_f0_d0, 0xdd_dd_dd]));
             crate::apply_theme(merge_config::settings::Theme::Dark, &colours, cx);
-            assert_eq!(fills(cx), want([0x14_3d_1f, 0x00_00_00]));
+            assert_eq!(fills(cx), want([0x14_3d_1f, 0x00_00_00, 0x11_11_11]));
         });
     }
 }

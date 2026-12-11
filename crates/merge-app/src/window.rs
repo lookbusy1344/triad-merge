@@ -73,7 +73,7 @@ use crate::alert;
 use crate::blink::{self, EdgeBar, Flash, SearchSteps};
 use crate::choice::{self, Choice, MenuChoice};
 use crate::editor_sync::{self, Caret};
-use crate::id_chip::id_chip;
+use crate::id_chip::{Named, id_chip};
 use crate::input_find::{self};
 use crate::input_select::{
     self, AUTOSCROLL_MAX_ROWS, AUTOSCROLL_TICK, CellHit, INPUT_PANES_CONTEXT, InputSelect,
@@ -3206,7 +3206,7 @@ pub(crate) fn revision_chip_element(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let RevisionChip { id: revision, kind, hover } = chip;
-    id_chip(&revision, kind, cx)
+    id_chip(&revision, Named::Revision(kind), cx)
         .id(id)
         .text_size(text_size * CHIP_TEXT_SCALE)
         .tooltip(crate::tooltip::build(hover))

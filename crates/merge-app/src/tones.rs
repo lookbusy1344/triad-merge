@@ -263,6 +263,7 @@ mod tests {
             inherited: Themed::both(Colour::rgb(0x0b_00_00)),
             change_id: DEFAULT_COLOURS.change_id,
             commit_id: DEFAULT_COLOURS.commit_id,
+            operation_id: DEFAULT_COLOURS.operation_id,
             band_opacity: Themed::both(0.5),
         };
         let palette = Palette::new(&colours);

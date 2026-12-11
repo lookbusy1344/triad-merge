@@ -274,8 +274,10 @@ pub struct Colours {
     pub inherited: Themed<Colour>,
     /// The background of a change ID's chip.
     pub change_id: Themed<Colour>,
-    /// The background of a commit or operation ID's chip.
+    /// The background of a commit ID's chip.
     pub commit_id: Themed<Colour>,
+    /// The background of a jj operation ID's chip.
+    pub operation_id: Themed<Colour>,
     pub band_opacity: Themed<f32>,
 }
 
@@ -287,7 +289,7 @@ const fn themed_colour(light: u32, dark: u32) -> Themed<Colour> {
 /// The colours of spec §6.4: each tone's hue at HSL saturation 0.7 and lightness 0.45 in the
 /// light theme, 0.65 in the dark; the current region's lime at saturation 0.85 and lightness
 /// 0.4 (light), 0.75 and 0.55 (dark). The ID chips' backgrounds are pale or dark shades of the
-/// magenta and blue `jj log` gives a change and a commit ID.
+/// magenta and blue `jj log` gives a change and a commit ID, and grey for an operation's.
 pub const DEFAULT_COLOURS: Colours = Colours {
     left: themed_colour(0x22_73_c3, 0x67_a6_e4),
     right: themed_colour(0x30_22_c3, 0x72_67_e4),
@@ -302,6 +304,7 @@ pub const DEFAULT_COLOURS: Colours = Colours {
     inherited: themed_colour(0x73_73_73, 0xa6_a6_a6),
     change_id: themed_colour(0xec_da_fb, 0x3a_22_50),
     commit_id: themed_colour(0xd8_e3_fb, 0x17_2c_4d),
+    operation_id: themed_colour(0xe4_e4_e7, 0x3f_3f_46),
     band_opacity: Themed { light: 0.18, dark: 0.28 },
 };
 
@@ -1082,7 +1085,8 @@ const KEYS: &[Key] = &[
         "The colour of conflicts a commit inherits unchanged from a parent"
     ),
     colour_key!("color-change-id", change_id, "The background of a jj change ID"),
-    colour_key!("color-commit-id", commit_id, "The background of a commit or operation ID"),
+    colour_key!("color-commit-id", commit_id, "The background of a commit ID"),
+    colour_key!("color-operation-id", operation_id, "The background of a jj operation ID"),
     key!(
         BAND_OPACITY_KEY,
         ["The opacity of the bands behind changed rows,", BAND_OPACITIES, ", or light:N,dark:N."],
@@ -1574,6 +1578,7 @@ mod tests {
             color-inherited = #1f2021
             color-change-id = #222324
             color-commit-id = #252627
+            color-operation-id = #28292a
             band-opacity = 0.5
             conflict-style = merge
             output-line-ending = crlf
@@ -1636,6 +1641,7 @@ mod tests {
                     inherited: Themed::both(Colour::rgb(0x1f_20_21)),
                     change_id: Themed::both(Colour::rgb(0x22_23_24)),
                     commit_id: Themed::both(Colour::rgb(0x25_26_27)),
+                    operation_id: Themed::both(Colour::rgb(0x28_29_2a)),
                     band_opacity: Themed::both(0.5),
                 },
                 conflict_style: Some(ConflictStyle::Merge),
@@ -2365,7 +2371,8 @@ mod tests {
             "color-right = #000001\ncolor-base = #000002\ncolor-result-edit = #000003\n\
              color-same-change = #000004\ncolor-word-merged = #000005\ncolor-current-region = #000006\n\
              color-deleted = #000007\ncolor-inherited = #000008\n\
-             color-change-id = #000009\ncolor-commit-id = #00000a",
+             color-change-id = #000009\ncolor-commit-id = #00000a\n\
+             color-operation-id = #00000b",
         )
         .colours;
         let got = [
@@ -2379,8 +2386,9 @@ mod tests {
             colours.inherited,
             colours.change_id,
             colours.commit_id,
+            colours.operation_id,
         ];
-        let want = (1..=10).map(|n| Themed::both(Colour::rgb(n)));
+        let want = (1..=11).map(|n| Themed::both(Colour::rgb(n)));
         assert!(got.into_iter().eq(want), "{got:?}");
         assert_eq!(colours.left, DEFAULT_COLOURS.left);
         assert_eq!(colours.conflict, DEFAULT_COLOURS.conflict);
@@ -2451,6 +2459,7 @@ mod tests {
                 inherited: pair(0x73_73_73, 0xa6_a6_a6),
                 change_id: pair(0xec_da_fb, 0x3a_22_50),
                 commit_id: pair(0xd8_e3_fb, 0x17_2c_4d),
+                operation_id: pair(0xe4_e4_e7, 0x3f_3f_46),
                 band_opacity: Themed { light: 0.18, dark: 0.28 },
             }
         );
@@ -2631,6 +2640,7 @@ color-resolved = light:#22c358,dark:#67e491
 color-inherited = light:#737373,dark:#a6a6a6
 color-change-id = light:#ecdafb,dark:#3a2250
 color-commit-id = light:#d8e3fb,dark:#172c4d
+color-operation-id = light:#e4e4e7,dark:#3f3f46
 band-opacity = light:0.18,dark:0.28
 conflict-style =
 output-line-ending = keep
@@ -2741,6 +2751,7 @@ max-file-size-mib = 256
                 inherited: Themed::both(Colour::rgb(0x00_00_09)),
                 change_id: Themed::both(Colour::rgb(0x00_00_0a)),
                 commit_id: Themed::both(Colour::rgb(0x00_00_0b)),
+                operation_id: Themed::both(Colour::rgb(0x00_00_0c)),
                 band_opacity: Themed { light: 0.5, dark: 0.75 },
             },
             conflict_style: Some(ConflictStyle::Merge),
@@ -2815,6 +2826,7 @@ color-resolved = #000008
 color-inherited = #000009
 color-change-id = #00000a
 color-commit-id = #00000b
+color-operation-id = #00000c
 band-opacity = light:0.5,dark:0.75
 conflict-style = merge
 output-line-ending = base

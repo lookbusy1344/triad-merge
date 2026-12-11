@@ -4,7 +4,7 @@
 //! its muted directory, text that ends in an ellipsis, IDs and states muted, and a selection
 //! that ↑ and ↓ move and Enter opens.
 
-use crate::id_chip::{ShortId, id_chip};
+use crate::id_chip::{Named, ShortId, id_chip};
 use crate::strings;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::ObservedElement;
@@ -199,9 +199,10 @@ pub(crate) enum Shown {
 /// A part of a row's lead or trail, drawn so the parts tell apart as in `jj log`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Part {
-    /// A revision's or an operation's ID, on its chip; an operation's is
-    /// [`IdKind::Commit`].
+    /// A revision's ID, on its chip.
     Id(IdKind, ShortId),
+    /// A jj operation's ID, on its chip.
+    Operation(SharedString),
     /// Anything else, such as a time or a hunk's number: muted.
     Plain(SharedString),
 }
@@ -209,14 +210,17 @@ pub(crate) enum Part {
 impl Part {
     const fn text(&self) -> &SharedString {
         match self {
-            Self::Id(_, ShortId { text, .. }) | Self::Plain(text) => text,
+            Self::Id(_, ShortId { text, .. }) | Self::Operation(text) | Self::Plain(text) => text,
         }
     }
 
     fn element(&self, cx: &App) -> Div {
         let text = strings::visible(self.text());
         match self {
-            Self::Id(kind, id) => id_chip(&ShortId { text, unique: id.unique }, *kind, cx),
+            Self::Id(kind, id) => {
+                id_chip(&ShortId { text, unique: id.unique }, Named::Revision(*kind), cx)
+            }
+            Self::Operation(_) => id_chip(&text.into(), Named::Operation, cx),
             Self::Plain(_) => div().flex_none().text_color(cx.theme().muted_foreground).child(text),
         }
     }
@@ -515,7 +519,7 @@ mod tests {
         let row = Row { text: "a.txt".into(), trail: Some("(inherited)".into()), ..Row::default() };
         assert_eq!(row.label(), "a.txt (inherited)");
         let row = Row {
-            lead: vec![Part::Id(IdKind::Commit, "op".into())],
+            lead: vec![Part::Operation("op".into())],
             trail: Some("(absent)".into()),
             ..Row::default()
         };
