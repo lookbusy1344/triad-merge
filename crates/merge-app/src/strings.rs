@@ -266,22 +266,28 @@ fn change_ids(change: &ChangeInfo, divergent: bool) -> Vec<Part> {
 /// A listed commit's heading: its change and summary, and its commit ID when the change is
 /// divergent. The tooltip holds both IDs in full.
 pub(crate) fn stack_commit(commit: &StackCommit) -> Row {
-    let text =
-        commit.change.summary.clone().map_or_else(|| t!("no-description"), SharedString::from);
     let row = Row {
-        lead: change_ids(&commit.change, commit.divergent),
-        text,
-        placeholder: commit.change.summary.is_none(),
         hover: Some(stack_commit_tooltip(commit).into()),
-        ..Row::default()
+        ..described(&commit.change, commit.divergent)
     };
-    if commit.working_copy {
-        let label = format!("{} {}", t!("working-copy"), row.label()).into();
-        let mark = Some(SharedString::new_static(WORKING_COPY_MARK));
-        Row { label: Some(label), mark, ..row }
-    } else {
-        row
+    if commit.working_copy { marked_working_copy(row) } else { row }
+}
+
+/// A commit's IDs and its summary, or that it has none.
+fn described(change: &ChangeInfo, divergent: bool) -> Row {
+    Row {
+        lead: change_ids(change, divergent),
+        text: change.summary.clone().map_or_else(|| t!("no-description"), SharedString::from),
+        placeholder: change.summary.is_none(),
+        ..Row::default()
     }
+}
+
+/// `row`, the working-copy commit's, under jj's `@`, which its accessible name says in words.
+fn marked_working_copy(row: Row) -> Row {
+    let label = format!("{} {}", t!("working-copy"), row.label()).into();
+    let mark = Some(SharedString::new_static(WORKING_COPY_MARK));
+    Row { label: Some(label), mark, ..row }
 }
 
 /// jj's mark for the working-copy commit, as `jj log` draws it.
@@ -570,9 +576,10 @@ pub(crate) fn absorb_destination(destination: &Destination, hunks: usize) -> Row
     }
 }
 
-/// The working copy as a choice, with the number of hunks kept when any.
-pub(crate) fn absorb_keep(hunks: usize) -> Row {
-    Row { text: t!("absorb-keep"), trail: with_hunks(hunks), ..Row::default() }
+/// The working-copy commit `at` as a choice, with the number of hunks kept when any. `@`
+/// names it even when its change is divergent.
+pub(crate) fn absorb_keep(at: &ChangeInfo, hunks: usize) -> Row {
+    marked_working_copy(Row { trail: with_hunks(hunks), ..described(at, false) })
 }
 
 fn with_hunks(hunks: usize) -> Option<SharedString> {
@@ -1633,8 +1640,6 @@ mod tests {
         assert_eq!(absorb_destination(&destination("mmmm", None), 2).label(), "mmmm · 2 hunks");
         let copy = Destination { divergent: true, ..target.clone() };
         assert_eq!(absorb_destination(&copy, 0).label(), "kkkk c-kkkk fix the parser");
-        assert_eq!(absorb_keep(0).label(), "Working copy");
-        assert_eq!(absorb_keep(3).label(), "Working copy · 3 hunks");
         assert_eq!(
             absorb_destination(&target, 1),
             Row {
@@ -1645,6 +1650,17 @@ mod tests {
             }
         );
         assert_eq!(absorb_skipped("b.bin", "not a file"), "Skipped b.bin: not a file");
+    }
+
+    #[test]
+    fn the_working_copy_as_a_choice_is_named_as_the_stack_window_names_it() {
+        let at = change("wnvv", Some("fix typos"));
+        assert_eq!(absorb_keep(&at, 0).label(), "working copy wnvv fix typos");
+        let row = absorb_keep(&change("wnvv", None), 3);
+        assert_eq!(row.label(), "working copy wnvv (no description set) · 3 hunks");
+        assert_eq!(row.mark.as_deref(), Some("@"));
+        assert_eq!(row.lead, [Part::Id(IdKind::Change, "wnvv".into())]);
+        assert!(row.placeholder);
     }
 
     #[test]

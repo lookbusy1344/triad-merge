@@ -138,6 +138,24 @@ mod jj {
     }
 
     #[gpui_kit::test]
+    fn the_working_copy_row_names_its_change_before_and_after_apply(cx: &mut TestAppContext) {
+        let (fixture, ..) = stack();
+        let started = start(cx, &fixture);
+        // jj shows a change by its first 8 letters (spec §6.5).
+        let change = |fixture: &Fixture| fixture.working_copy_commit().change_id[..8].to_owned();
+        assert_eq!(
+            label(cx, started.window, KEEP_ID),
+            format!("working copy {} (no description set)", change(&fixture))
+        );
+        click(cx, started.window, APPLY_ID);
+        // Apply emptied the working copy, so a new change took its place.
+        assert_eq!(
+            label(cx, started.window, KEEP_ID),
+            format!("working copy {} (no description set)", change(&fixture))
+        );
+    }
+
+    #[gpui_kit::test]
     fn apply_sends_each_hunk_where_the_list_shows(cx: &mut TestAppContext) {
         let (fixture, one, two) = stack();
         let started = start(cx, &fixture);

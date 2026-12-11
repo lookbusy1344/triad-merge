@@ -188,7 +188,6 @@ version-other = (anders)
 absorb-title = Absorberen
 absorb-empty = Niets te absorberen.
 absorb-apply = Toepassen
-absorb-keep = Werkkopie
 absorb-note = { $hunks } geabsorbeerd in { $commits }.
 working-copy-stale = De werkkopie is verouderd: voer jj workspace update-stale uit.
 index-left-alone = Het conflict is buiten triad veranderd: de git-index blijft zoals hij is.

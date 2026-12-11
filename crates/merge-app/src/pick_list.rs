@@ -26,12 +26,15 @@ pub(crate) const CONTEXT: &str = "PickList";
 pub(crate) const ROW_HEIGHT: Pixels = px(24.);
 /// A row's side padding (`docs/STYLE.md`).
 pub(crate) const ROW_PADDING: Pixels = px(8.);
-/// The space either side of a heading's mark.
+/// The space either side of a mark.
 const MARK_PADDING: Pixels = px(4.);
-/// The band behind a heading's mark: lime, as the owner chose for jj's `@`, Tailwind's lime-400
+/// The band behind a mark: lime, as the owner chose for jj's `@`, Tailwind's lime-400
 /// (`#a3e635`) at a strength that keeps the text readable in both themes. The theme has no
 /// lime.
 pub(crate) const MARKED_BAND: Hsla = Hsla { h: 83. / 360., s: 0.78, l: 0.55, a: 0.35 };
+/// The strength of a selected row's fill in a dark theme, over the list's background
+/// (`docs/STYLE.md`).
+const DARK_SELECTED_STRENGTH: f32 = 0.5;
 /// The extra left padding of a row under a heading, as Zed's `ListItem` indents a level.
 const INDENT: Pixels = px(12.);
 /// The space between the list's edge and its rows, so a selected row's corners show.
@@ -241,10 +244,10 @@ pub(crate) struct Row {
     pub label: Option<SharedString>,
     /// A heading's tooltip.
     pub hover: Option<SharedString>,
-    /// The text stands in for missing content, such as `(no description set)`: a heading
-    /// shows it muted and at normal weight.
+    /// The text stands in for missing content, such as `(no description set)`: muted, and in
+    /// a heading at normal weight.
     pub placeholder: bool,
-    /// A heading's mark, before its lead, on [`MARKED_BAND`]: the stack window's `@`.
+    /// A mark before the lead, on [`MARKED_BAND`]: jj's `@`.
     pub mark: Option<SharedString>,
     /// The row needs no action of its own, such as a conflict its parent's resolution
     /// resolves: its icon and text muted.
@@ -290,6 +293,21 @@ pub(crate) struct State {
     pub indented: bool,
 }
 
+/// The fill of a list's selected row. The dark theme's `list_active` hardly differs from the
+/// background, and gpui-component caps its strength, so a dark row takes its border's blue.
+fn selected_fill(theme: &Theme) -> Hsla {
+    if theme.is_dark() {
+        theme.list_active_border.opacity(DARK_SELECTED_STRENGTH)
+    } else {
+        theme.list_active
+    }
+}
+
+/// A row's or heading's mark, on its band.
+fn marked(mark: &SharedString, theme: &Theme) -> Div {
+    div().flex_none().px(MARK_PADDING).bg(MARKED_BAND).rounded(theme.radius).child(mark.clone())
+}
+
 /// A row across the list, 24 px tall.
 pub(crate) fn row(id: impl Into<ElementId>, content: &Row, state: State, cx: &App) -> ListItem {
     let theme = cx.theme();
@@ -309,7 +327,10 @@ pub(crate) fn row(id: impl Into<ElementId>, content: &Row, state: State, cx: &Ap
         .role(Role::ListBoxOption)
         .aria_selected(state.selected)
         .accessibility_label(content.label())
-        .selected(state.selected)
+        // `selected` would paint the theme's fill over this one. `confirmed` paints none and,
+        // as `selected` does, keeps the hover fill off the row.
+        .confirmed(state.selected)
+        .when(state.selected && !state.disabled, |row| row.bg(selected_fill(theme)))
         .disabled(state.disabled)
         .h(ROW_HEIGHT)
         .py_0()
@@ -325,8 +346,9 @@ pub(crate) fn row(id: impl Into<ElementId>, content: &Row, state: State, cx: &Ap
                 .min_w_0()
                 .gap_2()
                 .children(icon)
+                .children(content.mark.as_ref().map(|mark| marked(mark, theme)))
                 .children(content.lead.iter().map(|part| part.element(cx)))
-                .child(if content.quiet {
+                .child(if content.quiet || content.placeholder {
                     main_text(content, muted).text_color(muted)
                 } else {
                     main_text(content, muted)
@@ -387,14 +409,7 @@ pub(crate) fn heading(
         .px(ROW_PADDING)
         .gap_2()
         .text_xs()
-        .children(content.mark.as_ref().map(|mark| {
-            div()
-                .flex_none()
-                .px(MARK_PADDING)
-                .bg(MARKED_BAND)
-                .rounded(theme.radius)
-                .child(mark.clone())
-        }))
+        .children(content.mark.as_ref().map(|mark| marked(mark, theme)))
         .children(content.lead.iter().map(|part| part.element(cx)))
         .child(
             div()
@@ -454,7 +469,32 @@ pub(crate) fn note(
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::TestAppContext;
+    use gpui_kit::component::ThemeMode;
+
     use super::*;
+    use crate::contrast::{contrast, over};
+
+    #[gpui_kit::test]
+    fn a_selected_row_stands_out_in_a_dark_theme_and_its_text_reads(cx: &mut TestAppContext) {
+        /// WCAG's least contrast for text.
+        const READABLE: f32 = 4.5;
+        /// The least contrast of the fill with the list behind it (`docs/STYLE.md`).
+        const DISTINCT: f32 = 1.5;
+        cx.update(gpui_kit::init);
+        cx.update(|cx| {
+            Theme::change(ThemeMode::Dark, None, cx);
+            let theme = cx.theme();
+            let background = theme.background.into();
+            let fill = over(selected_fill(theme), background);
+            let ratio = contrast(fill, background);
+            assert!(ratio >= DISTINCT, "the fill: {ratio:.2}");
+            for (name, text) in [("text", theme.foreground), ("muted", theme.muted_foreground)] {
+                let ratio = contrast(text.into(), fill);
+                assert!(ratio >= READABLE, "{name}: {ratio:.2}");
+            }
+        });
+    }
 
     #[test]
     fn next_starts_at_the_first_and_holds_at_the_last() {

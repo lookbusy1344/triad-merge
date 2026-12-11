@@ -196,7 +196,6 @@ version-other = (inna)
 absorb-title = Wchłanianie
 absorb-empty = Nie ma czego wchłonąć.
 absorb-apply = Zastosuj
-absorb-keep = Kopia robocza
 absorb-note = Wchłonięto { $hunks } do { $commits }.
 working-copy-stale = Kopia robocza jest nieaktualna: uruchom jj workspace update-stale.
 index-left-alone = Konflikt zmienił się poza triad: indeks gita pozostaje bez zmian.

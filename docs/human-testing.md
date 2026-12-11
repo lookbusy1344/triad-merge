@@ -1511,9 +1511,9 @@ cd "$("$TRIAD_ROOT/script/gen-jj-repo" absorb "$TEST/absorb-window")"
 triad-merge absorb
 ```
 
-- [ ] The left list holds hunks 1–5 with their lines and targets, as in §15.1. The right list holds `A`, `B`, `C` and Working copy, each with a count of hunks going there: `A` 2, `B` 1.
+- [ ] The left list holds hunks 1–5 with their lines and targets, as in §15.1. The right list holds `A`, `B`, `C` and `@`, each with its change ID and a count of hunks going there: `A` 2, `B` 1.
 - [ ] Select hunk 5 with ↓, press Enter, pick `A` with ↑ or ↓ and press Enter. `A`'s count becomes 3.
-- [ ] Select hunk 3, Enter, pick Working copy, Enter: `A` drops to 2.
+- [ ] Select hunk 3, Enter, pick `@`, Enter: `A` drops to 2.
 - [ ] Apply. The window says 3 hunks went into 2 commits and names `A` and `B`, whose conflicts changed. The CLI form, on a fresh copy, gives the same report:
 
 ```sh
