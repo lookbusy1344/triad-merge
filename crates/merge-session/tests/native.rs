@@ -459,7 +459,9 @@ fn a_git_repository_has_no_working_copy_to_snapshot() {
 mod jj {
     use std::path::Path;
 
-    use super::{Change, Content, LeftAt, Revision, absent, file, listed, load, named};
+    use super::{
+        Change, Content, LeftAt, NativeError, Revision, VcsError, absent, file, listed, load, named,
+    };
     use merge_session::dir_diff::ChangedFile;
     use merge_session::jj_native;
     use merge_session::native::{self, VersionChange, VersionSide};
@@ -892,16 +894,79 @@ mod jj {
         assert_eq!(fixture.operation_count(), before + 1, "one snapshot operation");
     }
 
-    #[test]
-    fn a_file_conflicted_at_the_revision_is_special() {
+    /// `a.txt` conflicted in `@-`, a merge commit, and resolved on disk in `@`, which `jj new`
+    /// started on it; the conflict as jj writes it to disk.
+    fn conflicted_at_parent() -> (Fixture, String) {
         let fixture = Fixture::new();
         fixture.three_way("a.txt", [b"base\n", b"left\n", b"right\n"]);
+        let merge = fixture.working_copy_commit();
+        fixture.check_out(&[&merge]);
         fixture.check_out_to_disk();
-        // Resolved on disk; conflicted in the merge of `@-`'s trees.
+        let markers = std::fs::read_to_string(fixture.root().join("a.txt")).expect("a.txt reads");
+        assert!(markers.starts_with("<<<<<<< "), "{markers}");
+        fixture.write("a.txt", b"resolved\n");
+        (fixture, markers)
+    }
+
+    #[test]
+    fn a_file_conflicted_at_the_revision_lists_as_text_and_loads_its_markers() {
+        let (fixture, markers) = conflicted_at_parent();
+        assert_eq!(
+            listed(fixture.root(), None).1,
+            [file("a.txt", Change::Modified, Content::Text)]
+        );
+        let diff = super::load_from(&listing(&fixture), "a.txt", "a.txt");
+        assert_eq!((diff.left.content(), diff.left_at), (markers.as_str(), named("@-")));
+    }
+
+    #[test]
+    fn a_file_conflicted_at_the_parent_compares_with_its_markers() {
+        let (fixture, markers) = conflicted_at_parent();
+        let diff = load(&fixture.root().join("a.txt"), None);
+        assert_eq!((diff.left.content(), diff.left_at), (markers.as_str(), named("@-")));
+    }
+
+    #[test]
+    fn a_file_conflicted_at_a_named_revision_compares_with_its_markers() {
+        let (fixture, markers) = conflicted_at_parent();
+        let diff = load(&fixture.root().join("a.txt"), Some("@-"));
+        assert_eq!((diff.left.content(), diff.left_at), (markers.as_str(), named("@-")));
+    }
+
+    #[test]
+    fn a_conflicted_file_moved_on_disk_lists_as_a_rename() {
+        let (fixture, markers) = conflicted_at_parent();
+        std::fs::remove_file(fixture.root().join("a.txt")).expect("a.txt goes");
+        // Not the same bytes, so the pairing compares contents.
+        fixture.write("b.txt", format!("{markers}more\n").as_bytes());
+        assert_eq!(
+            listed(fixture.root(), None).1,
+            [file("b.txt", Change::Renamed { from: "a.txt".into() }, Content::Text)]
+        );
+    }
+
+    #[test]
+    fn a_conflict_with_a_symlink_side_stays_special() {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[("a.txt", b"base\n")]);
+        let left = fixture.commit_on(&[&base], "left", &[("a.txt", b"left\n")]);
+        let right = fixture.commit_entries_on(
+            &[&base],
+            "right",
+            &[("a.txt", vcs::testing::Entry::Symlink("b.txt"))],
+        );
+        fixture.check_out(&[&left, &right]);
+        fixture.check_out_to_disk();
         fixture.write("a.txt", b"resolved\n");
         assert_eq!(
             listed(fixture.root(), None).1,
             [file("a.txt", Change::Modified, Content::Special)]
+        );
+        let refused = super::try_load(fixture.root().join("a.txt").as_std_path(), None);
+        assert!(
+            matches!(&refused, Err(NativeError::Vcs(VcsError::Conflicted { path, rev }))
+                if path == "a.txt" && rev == "@-"),
+            "{refused:?}"
         );
     }
 

@@ -148,6 +148,24 @@ impl JjRepository {
         self.side(&tree, &repo_path, &self.materialize_options()?)
     }
 
+    /// `path` at `rev`, the merge of its commits' trees when it names several, as `jj diff`
+    /// shows it: a conflict of files written with jj's markers in the user's
+    /// `ui.conflict-marker-style`. [`vcs::Repository::file_at`] refuses such a conflict.
+    ///
+    /// # Errors
+    ///
+    /// As [`vcs::Repository::file_at`], without [`VcsError::Conflicted`].
+    pub fn content_at(
+        &self,
+        path: &Utf8Path,
+        rev: &vcs::RevSpec,
+    ) -> Result<InterdiffSide, VcsError> {
+        let repo_path = RepoPathBuf::from_relative_path(path)
+            .map_err(|_| VcsError::OutsideRepository(path.to_owned()))?;
+        let tree = self.tree_at(rev)?;
+        self.side(&tree, &repo_path, &self.materialize_options()?)
+    }
+
     /// The working-copy commit at the operation `op` names, as jj resolves an operation:
     /// an ID prefix, `@`, `@-`. Its short ID and the commit.
     ///

@@ -139,6 +139,7 @@ pub fn load(
     rev: Option<&str>,
 ) -> Result<NativeDiff, NativeError> {
     let absolute = canonical_file(path)?;
+    let discovery = repo.discovery().clone();
     let repo = repo.require()?;
     // Discovery canonicalises, so the root shares `absolute`'s form.
     let relative = absolute
@@ -156,7 +157,7 @@ pub fn load(
             .unwrap_or_else(|| parent.rev.to_string());
         (parent.rev, title)
     };
-    read_left(repo, relative, &spec, Revision::Named(title), path)
+    read_left(repo, &discovery, relative, &spec, Revision::Named(title), path)
 }
 
 /// Load `path` against the working-copy commit at the jj operation `op` names (`diff
@@ -299,15 +300,21 @@ pub fn load_absorbed(
 }
 
 /// `relative` at `spec` on the left, shown as `revision`, against the working-copy file
-/// `path`.
+/// `path`. A conflict of files in jj shows with its markers, as `jj diff` shows it.
 fn read_left(
     repo: &dyn Repository,
+    discovery: &Discovery,
     relative: &Utf8Path,
     spec: &RevSpec,
     revision: Revision,
     path: &Path,
 ) -> Result<NativeDiff, NativeError> {
-    let found = repo.file_at(relative, spec)?;
+    let found = match repo.file_at(relative, spec) {
+        Err(conflicted @ VcsError::Conflicted { .. }) => {
+            Some(conflict_markers(repo, discovery, relative, spec)?.ok_or(conflicted)?)
+        }
+        found => found?,
+    };
     let left_at = LeftAt { revision, exists: found.is_some() };
     let bytes = found.unwrap_or_default();
     let left = Text::decode(bytes).map_err(|source| NativeError::Decode {
@@ -316,6 +323,23 @@ fn read_left(
         source,
     })?;
     Ok(NativeDiff { left, left_at, right: path.to_owned() })
+}
+
+/// `relative` at `spec`, conflicted there, written with jj's markers; `None` for a conflict
+/// that is not of files alone, and for git, whose commits hold no conflicts.
+fn conflict_markers(
+    repo: &dyn Repository,
+    discovery: &Discovery,
+    relative: &Utf8Path,
+    spec: &RevSpec,
+) -> Result<Option<Vec<u8>>, NativeError> {
+    let Some(jj) = jj_native::jj_at(repo.root().as_std_path(), discovery)? else {
+        return Ok(None);
+    };
+    Ok(match jj.content_at(relative, spec)? {
+        InterdiffSide::File(bytes) => Some(bytes),
+        InterdiffSide::Absent | InterdiffSide::Other => None,
+    })
 }
 
 /// The working copy's changed files, as `diff` with no path lists them (spec §6.1).
@@ -365,7 +389,8 @@ impl Against {
 /// [`NativeError::Vcs`] when no repository is found, the snapshot fails, or the revision or
 /// a file cannot be read; [`NativeError::Find`] when a file on disk cannot be read.
 pub fn changed_files(repo: &mut RunRepository, rev: Option<&str>) -> Result<Listing, NativeError> {
-    let limit = repo.discovery().limit();
+    let discovery = repo.discovery().clone();
+    let limit = discovery.limit();
     let repo = repo.require_mut()?;
     repo.snapshot()?;
     let repo: &dyn Repository = repo;
@@ -381,8 +406,9 @@ pub fn changed_files(repo: &mut RunRepository, rev: Option<&str>) -> Result<List
         let at = match before.entry(&path) {
             Ok(TermContent::File { bytes, .. }) => Side::File(bytes),
             Ok(TermContent::Absent | TermContent::Other(EntryKind::Directory)) => Side::Absent,
-            Ok(TermContent::Other(EntryKind::Symlink | EntryKind::Submodule))
-            | Err(VcsError::Conflicted { .. }) => Side::Special,
+            Ok(TermContent::Other(EntryKind::Symlink | EntryKind::Submodule)) => Side::Special,
+            Err(VcsError::Conflicted { .. }) => conflict_markers(repo, &discovery, &path, &pinned)?
+                .map_or(Side::Special, Side::File),
             Err(error) => return Err(error.into()),
         };
         let now = match on_disk(&root.join(&path), limit)? {
@@ -400,11 +426,14 @@ pub fn changed_files(repo: &mut RunRepository, rev: Option<&str>) -> Result<List
         }
         let relative =
             Utf8Path::from_path(&file.path).ok_or_else(|| VcsError::NotUtf8(file.path.clone()))?;
-        match before.entry(relative)? {
-            TermContent::File { bytes, .. } => Ok(bytes),
-            TermContent::Absent | TermContent::Other(_) => {
-                Err(NativeError::Find { path, source: io::ErrorKind::NotFound.into() })
+        let not_found = || NativeError::Find { path, source: io::ErrorKind::NotFound.into() };
+        match before.entry(relative) {
+            Ok(TermContent::File { bytes, .. }) => Ok(bytes),
+            Ok(TermContent::Absent | TermContent::Other(_)) => Err(not_found()),
+            Err(VcsError::Conflicted { .. }) => {
+                conflict_markers(repo, &discovery, relative, &pinned)?.ok_or_else(not_found)
             }
+            Err(error) => Err(error.into()),
         }
     })?;
     Ok(Listing { against: Against { root, rev, pinned }, files })
@@ -599,7 +628,9 @@ pub fn load_listed(
 ) -> Result<NativeDiff, NativeError> {
     let path = Utf8Path::from_path(left).ok_or_else(|| VcsError::NotUtf8(left.to_owned()))?;
     let revision = Revision::Named(against.rev.clone());
-    read_left(repo.require()?, path, &against.pinned, revision, &against.root.join(right))
+    let discovery = repo.discovery().clone();
+    let right = against.root.join(right);
+    read_left(repo.require()?, &discovery, path, &against.pinned, revision, &right)
 }
 
 /// What a path holds on one side of a listing.
