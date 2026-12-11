@@ -1,7 +1,7 @@
 //! The text of an error or a warning, alike in every window (`docs/STYLE.md` § Errors): 12 px
 //! chrome text on 16 px lines that wraps, in a status colour.
 
-use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::{ActiveTheme as _, Theme};
 use gpui_kit::{
     App, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Role,
     SharedString, StatefulInteractiveElement as _, Styled, TestSupportExt as _, div, px,
@@ -15,6 +15,14 @@ pub(crate) fn style<E: Styled>(element: E, colour: Hsla) -> E {
     element.text_xs().line_height(LINE_HEIGHT).whitespace_normal().text_color(colour)
 }
 
+/// `element` styled as a banner on `fill`, a status colour. Its text takes the theme's
+/// near-black, which reads on every status fill; the theme's `warning_foreground` and
+/// `danger_foreground` do not.
+pub(crate) fn banner_style<E: Styled>(element: E, fill: Hsla, theme: &Theme) -> E {
+    let text = if theme.is_dark() { theme.background } else { theme.foreground };
+    style(element, text).bg(fill)
+}
+
 /// A warning across the window above its panes, with element id `id`.
 pub(crate) fn warning_banner(
     id: &'static str,
@@ -22,12 +30,42 @@ pub(crate) fn warning_banner(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let theme = cx.theme();
-    style(div(), theme.warning_foreground)
+    banner_style(div(), theme.warning, theme)
         .id(id)
         .test_support()
         .role(Role::Alert)
         .aria_label(text.clone())
         .px_2()
-        .bg(theme.warning)
         .child(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::component::ThemeMode;
+    use gpui_kit::{Fill, TestAppContext};
+
+    use super::*;
+    use crate::contrast::contrast;
+
+    /// WCAG's least contrast for text.
+    const READABLE: f32 = 4.5;
+
+    #[gpui_kit::test]
+    fn a_banners_text_reads_on_its_fill_in_both_themes(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            cx.update(|cx| {
+                Theme::change(mode, None, cx);
+                let theme = cx.theme();
+                for (name, fill) in [("warning", theme.warning), ("danger", theme.danger)] {
+                    let mut banner = banner_style(div(), fill, theme);
+                    let style = banner.style();
+                    assert_eq!(style.background, Some(Fill::from(fill)), "{name}, {mode:?}");
+                    let text = style.text.color.expect("the banner sets its text colour");
+                    let ratio = contrast(text.into(), fill.into());
+                    assert!(ratio >= READABLE, "{name}, {mode:?}: {ratio:.2}");
+                }
+            });
+        }
+    }
 }

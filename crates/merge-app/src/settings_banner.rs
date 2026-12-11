@@ -38,7 +38,7 @@ pub(crate) fn render<V: 'static>(
         }));
     };
     let theme = cx.theme();
-    let banner = h_flex()
+    let banner = alert::banner_style(h_flex(), theme.danger, theme)
         .id(BANNER_ID)
         .test_support()
         .role(Role::Alert)
@@ -47,8 +47,7 @@ pub(crate) fn render<V: 'static>(
         .px_2()
         .gap_2()
         .items_start()
-        .bg(theme.danger)
-        .child(alert::style(div().flex_1(), theme.danger_foreground).child(text.clone()))
+        .child(div().flex_1().child(text.clone()))
         .child(
             Button::new(CLOSE_ID)
                 .ghost()

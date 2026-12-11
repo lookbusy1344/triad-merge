@@ -36,7 +36,7 @@ Chrome takes the theme's UI font, as Zed's does: the toolbar, the headings, the 
 
 ## Errors
 
-Every error and warning takes `alert::style`: 12 px chrome text on 16 px lines, as a tooltip's and the status bar's, wrapping, in a status colour. An error on the background is `danger`, with the accessible role of an alert. A banner across a window is `danger` with its text in `danger_foreground`, or `warning` with `warning_foreground` for a warning, and keeps 12 px text in a window whose base text is the editor's. A dialog keeps room for one line of error under its fields, so a short error shows whole and the controls do not move when it appears; a longer one scrolls in that room.
+Every error and warning takes `alert::style`: 12 px chrome text on 16 px lines, as a tooltip's and the status bar's, wrapping, in a status colour. An error on the background is `danger`, with the accessible role of an alert. A banner across a window takes `alert::banner_style`: a `danger` fill, or `warning` for a warning, with its text in the theme's near-black, `foreground` in a light theme and `background` in a dark one, since the theme's `danger_foreground` and `warning_foreground` fall below 4.5:1 on those fills. It keeps 12 px text in a window whose base text is the editor's. A dialog keeps room for one line of error under its fields, so a short error shows whole and the controls do not move when it appears; a longer one scrolls in that room.
 
 A message never goes to a window the user cannot see: one another window covers, such as a tool window behind the merge window it just opened, or one minimised or closing. It goes where the user will see it, in a banner or the status line of the visible window, and a test checks that it shows there.
 
