@@ -12,6 +12,7 @@ mod prefix;
 #[cfg(feature = "testing")]
 pub mod testing;
 pub mod tool_config;
+mod undo;
 
 pub use absorb::{AbsorbHunk, Absorbed, DEFAULT_INTO, Destination, Goes, HunkChoice, Stay};
 pub use evolog::{ChangeVersion, Evolog, ResolvedPair, VersionOperation};
@@ -20,6 +21,7 @@ pub use interdiff::{Interdiff, InterdiffSide};
 pub use native::{
     CommitEffect, DEFAULT_ALIASES, Freshness, Origin, Rewrite, StackCommit, StackPath,
 };
+pub use undo::Undone;
 
 use std::collections::HashMap;
 use std::error::Error;
@@ -114,6 +116,9 @@ pub enum JjError {
     /// name other hunks now.
     #[error("the repository changed since operation {0}; list the hunks again")]
     RepositoryMoved(String),
+    /// The undo of an absorb that is no longer the repository's last operation.
+    #[error("the repository changed since the absorb, which is not undone; see jj op log")]
+    ChangedSinceAbsorb,
     /// A save bound to its preview, at an operation the repository has moved past: the
     /// write could change commits the preview did not name.
     #[error("the repository changed since the preview at operation {0}; nothing is written")]

@@ -252,6 +252,7 @@ impl Namer {
                 self.say("err-not-a-destination", &[("rev", rev.into())])
             }
             JjError::RepositoryMoved(op) => self.say("err-repository-moved", &[("op", op.into())]),
+            JjError::ChangedSinceAbsorb => self.say("err-changed-since-absorb", &[]),
             JjError::EditedWhileStale => self.say("err-edited-while-stale", &[]),
             JjError::ChangedSincePreview(op) => {
                 self.say("err-changed-since-preview", &[("op", op.into())])

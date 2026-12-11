@@ -31,6 +31,8 @@ readonly watched=(
     "lib/src/absorb.rs|absorb hunk split (vcs-jj absorb.rs)"
     "lib/src/annotate.rs|annotation rule (vcs-jj absorb.rs)"
     "cli/src/commands/resolve.rs|jj resolve (vcs-jj native.rs)"
+    "cli/src/commands/undo.rs|undo name and the operation restored (vcs-jj undo.rs)"
+    "cli/src/commands/operation/mod.rs|the view an undo restores (vcs-jj undo.rs)"
     "cli/src/commands/interdiff.rs|interdiff (vcs-jj interdiff.rs)"
     "lib/src/workspace.rs|WorkingCopyFreshness (vcs-jj lib.rs, native.rs)"
     "core/src/merge.rs|merge, same-change, hunk-level (merge-core jj mode)"

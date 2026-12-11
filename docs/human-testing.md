@@ -1530,6 +1530,7 @@ absorbed 3 hunks into 2 commits
   royxmykx: none -> none
 ```
 
+- [ ] Click Undo in the window. It says `The absorb is undone.`, as does the terminal; the five hunks are back, the Undo button is gone, and `jj log` shows no conflict. Choose and Apply as before, for the next steps.
 - [ ] What is left is listed: the f1 and f6 hunks. `jj diff --git f.txt` in the working copy shows the same two.
 - [ ] `jj op log -n 1` names `absorb in triad`; `jj undo` reverts it.
 - [ ] On a fresh repository, send every hunk to `@`: Apply goes grey. Close it, run `absorb` again and Apply at once: the window closes and the terminal says 3 hunks went into 2 commits and 2 hunks stay in `@`.

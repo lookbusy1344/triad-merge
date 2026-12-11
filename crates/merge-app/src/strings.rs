@@ -520,6 +520,8 @@ texts! {
     absorb_title = "absorb-title";
     absorb_empty = "absorb-empty";
     absorb_apply = "absorb-apply";
+    /// The button that undoes an absorb that left something to see to.
+    absorb_undo = "absorb-undo";
     /// What a hunk's button does: its tooltip and accessible name.
     absorb_open_diff = "absorb-open-diff";
     /// The button that opens a hunk in the diff window.
@@ -628,6 +630,12 @@ pub(crate) fn absorb_note(absorbed: &Absorbed) -> String {
         .flatten()
         .collect::<Vec<String>>()
         .join("\n")
+}
+
+/// What Undo did: the absorb is gone, and what to do about a `stale` working copy.
+pub(crate) fn absorb_undone(stale: bool) -> String {
+    let undone = t!("absorb-undone");
+    if stale { format!("{undone}\n{}", t!("working-copy-stale")) } else { undone.into() }
 }
 
 /// A path absorb cannot split, and why.

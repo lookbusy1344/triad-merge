@@ -130,6 +130,9 @@ pub struct Absorbed {
     pub rewrite: Rewrite,
 }
 
+/// The operation an apply writes.
+pub(crate) const DESCRIPTION: &str = "absorb in triad";
+
 /// Paths `absorb` cannot split, each with the reason.
 type Skipped = Vec<(Utf8PathBuf, String)>;
 
@@ -252,12 +255,8 @@ impl JjRepository {
                 })
                 .collect::<Result<Vec<_>, VcsError>>()?;
             let at = crate::commit_id(source.id());
-            let mutated = Mutated {
-                description: "absorb in triad".to_owned(),
-                target: source,
-                path: None,
-                roots,
-            };
+            let mutated =
+                Mutated { description: DESCRIPTION.to_owned(), target: source, path: None, roots };
             Ok((mutated, (operation, at, hunks, destinations, skipped)))
         })?;
         let (operation, at, hunks, destinations, skipped) = listed;

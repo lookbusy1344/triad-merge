@@ -220,6 +220,83 @@ fn apply_moves_each_hunk_and_leaves_the_rest_in_the_working_copy() {
     }
 }
 
+/// What a repository holds: its visible commits, its working-copy commit, the bookmark
+/// `top` and git's refs.
+fn state(fixture: &Fixture) -> impl PartialEq + std::fmt::Debug {
+    let mut commits: Vec<_> =
+        fixture.visible_commits().iter().map(|commit| format!("{commit:?}")).collect();
+    commits.sort_unstable();
+    (
+        commits,
+        fixture.working_copy_id(),
+        fixture.bookmark("top"),
+        fixture.git_refs(),
+        fixture.git_head(),
+    )
+}
+
+#[test]
+fn undo_puts_the_commits_and_the_files_back_and_leaves_the_hunks_to_absorb() {
+    for (kind, fixture) in [("colocated", Fixture::colocated()), ("internal", Fixture::internal())]
+    {
+        let one = fixture.commit_on(&[], "one", &[("a.txt", b"1\n2\n3\n4\n5\n")]);
+        fixture.set_bookmark("top", &one);
+        fixture.check_out(&[&one]);
+        fixture.check_out_to_disk();
+        std::fs::write(fixture.root().join("a.txt"), b"1\nTWO\n3\nFOUR\n5\n").expect("written");
+        let before = listed(&fixture, &[], false);
+        let held = state(&fixture);
+        let absorbed = listed(&fixture, &[], true);
+        assert_ne!(state(&fixture), held, "{kind}");
+        let undone = open(&fixture).undo_absorb(&absorbed.rewrite.operation).expect("undone");
+        assert!(!undone.stale, "{kind}");
+        assert_eq!(state(&fixture), held, "{kind}");
+        let on_disk = std::fs::read(fixture.root().join("a.txt")).expect("a.txt reads");
+        assert_eq!(on_disk, b"1\nTWO\n3\nFOUR\n5\n", "{kind}");
+        // The name `jj undo` and `jj redo` read.
+        let name = format!("undo: restore to operation {}", before.operation);
+        assert_eq!(fixture.operations()[0].description, name, "{kind}");
+        let again = listed(&fixture, &[], false);
+        assert_eq!((&again.hunks, &again.at), (&before.hunks, &before.at), "{kind}");
+        // A second undo names the same operation, not the first undo.
+        let absorbed = listed(&fixture, &[HunkChoice::Keep(2)], true);
+        open(&fixture).undo_absorb(&absorbed.rewrite.operation).expect("undone again");
+        assert_eq!(fixture.operations()[0].description, name, "{kind}");
+    }
+}
+
+#[test]
+fn undo_after_anything_followed_the_absorb_is_refused_and_restores_nothing() {
+    const REFUSED: &str =
+        "the repository changed since the absorb, which is not undone; see jj op log";
+    let refused = |fixture: &Fixture, at: &str| match open(fixture)
+        .undo_absorb(at)
+        .expect_err("the undo is refused")
+    {
+        VcsError::Backend { source, .. } => source.to_string(),
+        other => panic!("{other:?}"),
+    };
+    let (fixture, one, _) = stack(b"1\n2\nTHREE\n4\n5\n", b"x\ny\nz\n");
+    let listing = listed(&fixture, &[], false);
+    assert_eq!(refused(&fixture, &listing.operation), REFUSED, "nothing is applied");
+    fixture.set_bookmark("top", &one);
+    assert_eq!(refused(&fixture, &listing.operation), REFUSED, "another operation is last");
+    assert_eq!(fixture.bookmark("top"), Some(one.commit.clone()));
+    let earlier = listed(&fixture, &[], true);
+    std::fs::write(fixture.root().join("a.txt"), b"1\n2\nTHREE\n4\nFIVE\n").expect("written");
+    let absorbed = listed(&fixture, &[], true);
+    assert_eq!(refused(&fixture, &earlier.rewrite.operation), REFUSED, "another absorb is last");
+    // An edit on disk since: the undo would lose it.
+    std::fs::write(fixture.root().join("b.txt"), b"edited\n").expect("written");
+    assert_eq!(refused(&fixture, &absorbed.rewrite.operation), REFUSED);
+    let on_disk = std::fs::read(fixture.root().join("b.txt")).expect("b.txt reads");
+    assert_eq!(on_disk, b"edited\n");
+    assert_eq!(
+        fixture.held_in(&fixture.latest(&one), "a.txt"),
+        Held::File(b"1\n2\nTHREE\n4\nFIVE\n".to_vec())
+    );
+}
+
 #[test]
 fn an_emptied_working_copy_is_replaced_by_a_new_one_on_its_parent() {
     let (fixture, one, two) = stack(b"1\n2\nTHREE\n4\n5\n", b"x\ny\nz\n");

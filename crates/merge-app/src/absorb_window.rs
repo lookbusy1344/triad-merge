@@ -8,7 +8,8 @@
 //! hunk, both sides read-only; the choices stay.
 //! Apply writes the choices as `absorb --apply --listed-at` does, reports them and ends the
 //! run. When it leaves a commit with a new conflict or the working copy stale, the window
-//! stays, says so and lists the hunks again. Escape in the hunks, Cancel or closing the window ends the run with 0.
+//! stays, says so and lists the hunks again; Undo then puts the repository back as it was
+//! before Apply. Escape in the hunks, Cancel or closing the window ends the run with 0.
 
 use std::ops::Range;
 use std::path::PathBuf;
@@ -22,7 +23,7 @@ use gpui_kit::{
 };
 use merge_core::diff::DiffOptions;
 use merge_core::text::Text;
-use merge_session::jj_native::{AbsorbHunk, Absorbed, Destination, HunkChoice, Rewrite};
+use merge_session::jj_native::{AbsorbHunk, Absorbed, Destination, HunkChoice, Rewrite, Undone};
 use merge_session::native::{AbsorbedFile, NativeError};
 use merge_session::repository::{Discovery, Handoff, RunRepository};
 use merge_session::resolve::ResolveError;
@@ -49,6 +50,7 @@ pub(crate) fn init(cx: &mut App) {
 
 /// The element ids tests look up.
 pub const APPLY_ID: &str = "absorb-apply";
+pub const UNDO_ID: &str = "absorb-undo";
 pub const REFRESH_ID: &str = "absorb-refresh";
 pub const KEEP_ID: &str = "absorb-keep";
 pub const NOTE_ID: &str = "absorb-note";
@@ -139,7 +141,7 @@ pub struct AbsorbStart {
 
 pub struct AbsorbWindow {
     start: AbsorbStart,
-    /// Takes what Apply did.
+    /// Takes what Apply and Undo did.
     report: Box<dyn Fn(&str)>,
     close: tool_window::Close,
     fit: Fit,
@@ -150,8 +152,10 @@ pub struct AbsorbWindow {
     selected: Option<usize>,
     /// The list is loading, or Apply is writing.
     busy: bool,
-    /// What happened last: an apply, or an error.
+    /// What happened last: an apply, an undo, or an error.
     note: Option<Note>,
+    /// The operation Apply last wrote on, for Undo; none once undone.
+    applied_at: Option<String>,
     /// The hunks' lines: their font, and their tones by side.
     typography: Typography,
     palette: Palette,
@@ -180,8 +184,8 @@ struct Loaded {
 }
 
 /// Open the absorb window on `start`, take over the app's [`crate::Finish`] so each diff
-/// window it opens comes back to it, and list the hunks. `report` takes what Apply did, for
-/// the terminal, and `exit` ends the run.
+/// window it opens comes back to it, and list the hunks. `report` takes what Apply and Undo
+/// did, for the terminal, and `exit` ends the run.
 ///
 /// The task fails when the platform refuses the window.
 pub fn start(
@@ -211,6 +215,7 @@ pub fn start(
                 selected: None,
                 busy: false,
                 note: None,
+                applied_at: None,
                 typography,
                 palette,
                 hunks_focus,
@@ -345,7 +350,8 @@ impl AbsorbWindow {
         }
         match (ran, applied) {
             (Ok(absorbed), Some(_)) if !needs_attention(&absorbed.rewrite) => self.finish(cx),
-            (Ok(_), Some(note)) => {
+            (Ok(absorbed), Some(note)) => {
+                self.applied_at = Some(absorbed.rewrite.operation);
                 self.note = Some(Note::Warning(note.into()));
                 // The working copy lost the moved hunks: list what is left.
                 self.refresh(cx);
@@ -364,6 +370,42 @@ impl AbsorbWindow {
                 self.listed = Some(listed);
             }
             (Err(error), _) => self.note = Some(Note::failed(&error)),
+        }
+        cx.notify();
+    }
+
+    /// Undo the last Apply, off the UI thread; refused when anything followed it.
+    fn undo(&mut self, cx: &mut Context<Self>) {
+        let Some(applied_at) = self.applied_at.clone().filter(|_| !self.busy) else {
+            return;
+        };
+        self.busy = true;
+        let (cwd, discovery) = (self.start.cwd.clone(), self.start.discovery.clone());
+        let undone = cx.background_spawn(async move {
+            merge_session::jj_native::undo_absorb(&cwd, &applied_at, &discovery)
+        });
+        tool_window::receive(undone, Self::undone, cx);
+        cx.notify();
+    }
+
+    fn undone(&mut self, undone: Result<Undone, ResolveError>, cx: &mut Context<Self>) {
+        self.busy = false;
+        if let Ok(Undone { stale }) = undone {
+            let note = strings::absorb_undone(stale);
+            (self.report)(&note);
+            self.applied_at = None;
+            self.note =
+                Some(if stale { Note::Warning(note.into()) } else { Note::Outcome(note.into()) });
+        }
+        if self.end_if_closing(cx) {
+            if let Err(error) = &undone {
+                tracing::warn!(%error, "the undo failed as the window closed; the absorb stays");
+            }
+            return;
+        }
+        match undone {
+            Ok(_) => self.refresh(cx),
+            Err(error) => self.note = Some(Note::failed(&error)),
         }
         cx.notify();
     }
@@ -714,11 +756,16 @@ impl Render for AbsorbWindow {
         let apply =
             tool_window::write_button(APPLY_ID, strings::absorb_apply(), !self.can_apply(), cx)
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.apply(cx)));
+        let undo = self.applied_at.is_some().then(|| {
+            tool_window::button(UNDO_ID, strings::absorb_undo(), self.busy, cx)
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.undo(cx)))
+        });
+        let buttons = std::iter::once(refresh).chain(undo).chain([apply]).collect::<Vec<_>>();
         let this = cx.entity().downgrade();
         tool_window::frame(&self.fit, strings::absorb_title(), window, cx, move |_, cx| {
             this.update(cx, AbsorbWindow::close_requested).unwrap_or(true)
         })
-        .child(tool_window::header(SUMMARY_ID, summary, vec![refresh, apply], cx))
+        .child(tool_window::header(SUMMARY_ID, summary, buttons, cx))
         .children(tool_window::status(NOTE_ID, self.note.as_ref(), cx))
         .child(
             tool_window::body()

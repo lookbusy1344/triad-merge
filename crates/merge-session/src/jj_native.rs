@@ -10,7 +10,7 @@ use vcs_jj::JjRepository;
 pub use vcs_jj::{
     AbsorbHunk, Absorbed, ChangeVersion, CommitEffect, Destination, Evolog, FileVersion, Goes,
     HunkChoice, Interdiff, JjError, Origin, Rewrite, SHORT_ID, StackCommit, StackPath, Stay,
-    VersionOperation, VersionState,
+    Undone, VersionOperation, VersionState,
 };
 
 use crate::repository::Discovery;
@@ -242,6 +242,19 @@ pub fn absorb(
         })
         .collect::<Result<Vec<_>, VcsError>>()?;
     Ok(repo.absorb(&relative, into, choices, apply, listed_at)?)
+}
+
+/// Undo the absorb applied at operation `applied_at` in the jj repository holding `cwd`.
+///
+/// # Errors
+///
+/// As [`open`]; and [`ResolveError::Vcs`] as [`JjRepository::undo_absorb`] fails.
+pub fn undo_absorb(
+    cwd: &Path,
+    applied_at: &str,
+    discovery: &Discovery,
+) -> Result<Undone, ResolveError> {
+    Ok(open(cwd, discovery, "absorb")?.undo_absorb(applied_at)?)
 }
 
 /// What `absorb`'s listing says after a hunk that stays in the working copy, and why

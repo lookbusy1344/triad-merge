@@ -11,8 +11,8 @@ mod jj {
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{App, Entity, TestAppContext, VisualTestContext};
     use merge_app::absorb_window::{
-        self, APPLY_ID, AbsorbStart, AbsorbWindow, KEEP_ID, REFRESH_ID, SUMMARY_ID, destination_id,
-        diff_id, hunk_id, lines_id,
+        self, APPLY_ID, AbsorbStart, AbsorbWindow, KEEP_ID, REFRESH_ID, SUMMARY_ID, UNDO_ID,
+        destination_id, diff_id, hunk_id, lines_id,
     };
     use merge_app::diff_window::DiffWindow;
     use merge_app::{ExitCode, Typography, WindowSettings};
@@ -191,8 +191,9 @@ mod jj {
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 
-    #[gpui_kit::test]
-    fn apply_that_leaves_a_new_conflict_says_so_and_stays_open(cx: &mut TestAppContext) {
+    /// A window whose Apply sent the one hunk of `a.txt` to commit `one`, which holds `2`
+    /// where the hunk replaces `two`: a conflict there.
+    fn conflicted(cx: &mut TestAppContext) -> (Fixture, Committed, Started, Reports) {
         let fixture = Fixture::new();
         let one = fixture.commit_on(&[], "one", &[("a.txt", b"1\n2\n3\n")]);
         let two = fixture.commit_merged(&[&one], "two", &[("a.txt", b"1\ntwo\n3\n")]);
@@ -200,10 +201,73 @@ mod jj {
         fixture.check_out_to_disk();
         std::fs::write(fixture.root().join("a.txt"), b"1\nTWO\n3\n").expect("written");
         let (started, reports) = start_reporting(cx, &fixture, WindowSettings::default());
-        // `one` holds `2` where the hunk replaces `two`.
+        assert!(!has_undo(cx, &started), "nothing to undo before Apply");
         click(cx, started.window, hunk_id(0));
         click(cx, started.window, destination_id(1));
         click(cx, started.window, APPLY_ID);
+        (fixture, one, started, reports)
+    }
+
+    fn has_undo(cx: &mut TestAppContext, started: &Started) -> bool {
+        act(cx, started.window, |window, cx| {
+            window.render_frame(cx);
+            window.try_find(UNDO_ID).is_some()
+        })
+    }
+
+    fn hunk_count(cx: &mut TestAppContext, started: &Started) -> usize {
+        cx.read(|cx| started.view.read(cx).hunks().len())
+    }
+
+    #[gpui_kit::test]
+    fn undo_puts_the_absorbed_hunk_back_and_lists_it_again(cx: &mut TestAppContext) {
+        let (fixture, one, started, reports) = conflicted(cx);
+        assert_eq!(hunk_count(cx, &started), 0);
+        let [refresh, undo, apply] =
+            [REFRESH_ID, UNDO_ID, APPLY_ID].map(|id| bounds(cx, started.window, id));
+        assert!(refresh.right() < undo.left() && undo.right() < apply.left());
+        click(cx, started.window, UNDO_ID);
+        assert_eq!(fixture.latest(&one).commit, one.commit);
+        assert_eq!(hunk_count(cx, &started), 1);
+        assert_eq!(note(cx, &started.view).as_deref(), Some("The absorb is undone."));
+        assert_eq!(reports.borrow()[1..], ["The absorb is undone."]);
+        assert!(!has_undo(cx, &started), "one undo for one Apply");
+        assert_eq!(started.finished.codes(), [], "the run goes on");
+    }
+
+    #[gpui_kit::test]
+    fn undo_after_an_edit_is_refused_and_says_so(cx: &mut TestAppContext) {
+        let (fixture, one, started, reports) = conflicted(cx);
+        let absorbed = fixture.latest(&one).commit;
+        std::fs::write(fixture.root().join("b.txt"), b"new\n").expect("written");
+        click(cx, started.window, UNDO_ID);
+        assert_eq!(fixture.latest(&one).commit, absorbed);
+        assert_eq!(
+            note(cx, &started.view).as_deref(),
+            Some(
+                "undoing the absorb: the repository changed since the absorb, which is not \
+                 undone; see jj op log"
+            )
+        );
+        assert_eq!(reports.borrow().len(), 1, "only Apply is reported");
+    }
+
+    #[gpui_kit::test]
+    fn closing_while_undo_writes_waits_for_it_then_ends_the_run(cx: &mut TestAppContext) {
+        let (fixture, one, started, reports) = conflicted(cx);
+        act(cx, started.window, TestWindowExt::render_frame);
+        act(cx, started.window, |window, cx| window.click(UNDO_ID, cx));
+        assert!(!VisualTestContext::from_window(started.window, cx).simulate_close());
+        assert_eq!(started.finished.codes(), []);
+        cx.run_until_parked();
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+        assert_eq!(fixture.latest(&one).commit, one.commit);
+        assert_eq!(reports.borrow()[1..], ["The absorb is undone."]);
+    }
+
+    #[gpui_kit::test]
+    fn apply_that_leaves_a_new_conflict_says_so_and_stays_open(cx: &mut TestAppContext) {
+        let (_fixture, one, started, reports) = conflicted(cx);
         let said = note(cx, &started.view).expect("a note");
         let conflict = format!("{} now has a conflict in a.txt.", &one.change_id[..8]);
         let lines: Vec<_> = said.lines().collect();
