@@ -35,6 +35,8 @@ triad finds the repository from the working directory. It reads and writes jj an
 
 Left and right sit side by side, each showing its changes from base. The editable result sits below. Changes on one side, or the same change on both, apply on their own. A conflict, marked `!`, waits for you; until then the result previews both sides, and a save writes conflict markers there.
 
+![The merge window: left and right inputs above, the result below, with conflict 2 of 20 selected](../images/merge.png)
+
 Resolve a conflict by picking sources, or type in the result. Each region's first row has a pick target per source: `●` picked, `◐` previewed in an unresolved conflict, `○` not picked. Several picks write in the order you click them. The toolbar's Left and Right buttons toggle the same picks in the current region and show pressed while it holds them. Its More menu holds Base, ticked while picked, both sides in either order, and None, which picks nothing.
 
 To keep only some of a side's lines, click their line numbers in the top panes. A picked line's number shows bold in its pane's colour. Shift-click picks the run from the line clicked last; a second click turns a line off. Lines go into the result in the order you click them, so left and right lines can interleave. A line clicked right after the one above it in the same side joins it. A region's pick target replaces the lines with that whole side. Merge → Pick Selected Lines (⇧⌘L) picks the lines a selection in a top pane touches. In the result pane, each block of an unresolved conflict carries an orange `!` in the gutter; click it to keep that block's side alone.
@@ -72,11 +74,15 @@ A block a side moved from one place to another shows teal at both ends in that s
 
 Two aligned, editable panes, each with copy to the other side. A block deleted in one place and inserted once in another shows teal at both ends, with an `M` beside it and a pill naming the other end's line, such as `R5 →`; click the `M` or the pill, or press ⇧⌘M with the caret in the block, to go to the other end. Each side has its own undo. A file changed on disk reloads, or asks first when the pane has unsaved edits; the caret and the view stay on their lines. A file that cannot be read keeps the pane's text, with a banner above the panes saying why. This follows file symlinks too, including the working-tree links from `git difftool -d`; replacing a link updates which file is watched. When one side is a past revision, that side is read-only. Edit → Copy as Patch copies the whole diff as a unified patch, as `git diff` prints it; Copy Difference as Patch copies the difference at the caret alone. View → Unified shows the diff in one read-only pane, each change's deleted lines above its inserted lines, with both sides' line numbers; choose it again to edit side by side. `diff-layout = unified` opens every diff window that way.
 
+![The diff window: two Python files side by side, with moved code in teal and a pill naming the line of its other end](../images/diff.png)
+
 ⌘S saves each edited side and keeps the window open; ⌘Q saves and exits; ⌘W closes, asking first about unsaved edits. Under `triad-merge diff PATH`, the `diff` listing and `history` in a jj repository, each save is snapshotted at once, so jj sees it without another command. If jj cannot take the snapshot, a banner says why and the file stays saved. When jj or git runs triad as its diff tool, that command takes the files in.
 
 ### The directory list
 
 Given two directories, `diff` lists the files that differ, counted in its header. An icon shows how each file changed: added, modified, deleted or moved; a copy shows the added icon. Hover the icon to name the change. The file name comes first, then its directory. Enter or a click opens a file in the diff window; closing that window lists the files again. Binary files are listed and do not open. A file renamed or moved, alone or with edits that keep half its bytes, is listed once, ends with `from old.rs`, and opens against its old file, as `jj diff` pairs renames. A new file that keeps half the bytes of a modified file ends with `copied from a.rs` and opens against that file's old side, as `jj diff` finds copies.
+
+<img src="../images/dirs.png" width="521" alt="The directory list: twelve changed files, each with an icon for how it changed, two renames and a copy naming their source">
 
 ### Line origins
 
@@ -126,6 +132,8 @@ triad-merge install --jj --diff-editor      # use triad without --tool
 Without `--diff-editor`, `install --jj` leaves `ui.diff-editor` as it is. To go back to jj's own editor, run `jj config unset --user ui.diff-editor`.
 
 One window opens for the whole change, with the changed files in a list at the left. Every change starts kept. The note above the list says what jj does with your choice; click it to read the rest.
+
+![The window under jj split: the changed files in a list, one of them kept in part, with the parent, the change and the selected result beside it](../images/edit.png)
 
 - Press the circle beside a change in the Parent pane (⌘1) to drop it, or in the Change pane (⌘3) to keep it again. The Selected pane shows the file jj gets, and you can edit it.
 - The circle beside a file drops it or keeps it whole, and the one over the list does so for every file. It is full while a file is kept whole, half filled in part, and empty when the file is dropped.
@@ -205,6 +213,8 @@ triad-merge diff src/lib.rs --op f5a69619a1f9   # one version against the workin
 
 `history` opens a window listing each version, under the operation where it first appeared. Click one, or select it with ↑ and ↓ and press Enter, to open it in the diff window against the working-copy file: the version on the left, read-only, the file on the right. Copy lines back and save to restore them. One diff window is open at a time. When it closes, the list loads again and a save shows as a new version at the top. Closing the history window, or Escape or ⌘W, exits 0.
 
+<img src="../images/history.png" width="521" alt="The history window: eight versions of src/upload.py, newest first, each with its operation, local time and description">
+
 The windows show times as `jj log` does: local time, `2026-11-13 15:35:02`. `--list` prints the same list with each time in its own offset:
 
 ```
@@ -232,6 +242,8 @@ triad-merge diff --since 0123abcd -r '@-'    # the change below @ since version 
 `evolog -r`, `diff --since` and its `-r` each take a revset that names one commit, with your revset aliases. A revset that names no commit, or several, is an error. `--since` also takes the commit ID of a hidden version, as `evolog` lists it.
 
 `evolog` opens a window that lists each version: its commit, the time and description of the operation that wrote it, and `(conflict)` when the version holds one. Click a version, or select it with ↑ and ↓ and press Enter, to open the directory window on what the change edited since that version, as `diff --since COMMIT` does. A version that differs in nothing opens no window and says `No difference from the current version.` One directory window is open at a time; another version brings it forward. Closing the evolog window, or Escape or ⌘W, exits 0.
+
+<img src="../images/evolog.png" width="521" alt="The evolog window: six versions of a change, newest first, each with its commit, local time and the operation that wrote it">
 
 The directory window of `diff --since` is titled `CHANGE since SHORT`. A file opens in the diff window with the earlier version, rebased, on the left and the change on the right. Both sides are read-only: the comparison is of two commits, not of files on disk.
 
@@ -271,6 +283,8 @@ triad-merge resolve src/lib.rs -r 'description(wip) & mine()'
 
 `stack` opens a window that lists each commit's change, commit and summary, then its conflicted paths. The working-copy commit carries jj's `@`, on lime, when it is listed. Hover over a commit to see its full IDs, its date and its whole description. `(inherited)` marks a path whose parent holds a conflict there too: resolve the parent, listed below it, first and the child often clears with it. A muted inherited path is untouched: the commit holds it as its parent does, so resolving the parent resolves it. Open an inherited path and a banner across the merge window names the listed commit where its conflict arises, and each conflict the parent holds too shows greyed side colours, grey marks and an `inherited` pill in place of orange (`color-inherited`); a resolution saved in the child first will likely conflict again once that commit is resolved. `--json` gives that commit as each path's `origin`, and `untouched` for a muted path. Click a path, or select it with ↑ and ↓ and press Enter, to open its conflict in the merge window, as `resolve -r` does. One merge window is open at a time. Each save lists the commits again and says what it did. With a merge window open, Preview Save shows what saving its result would do to each descendant's conflicts. Like any jj command it snapshots the working copy first; it changes nothing else. Closing the stack window, or Escape or ⌘W, ends the run: 0 when no conflicted commit is left, 1 otherwise. With nothing conflicted, `stack` opens no window and exits 0.
 
+<img src="../images/stack.png" width="421" alt="The stack window: four conflicted commits, each with its conflicted files">
+
 `stack --list` prints the same list and exits the same way.
 
 `-r` takes any revset that names one commit, with your revset aliases, as `stack` does, and snapshots the working copy first. A revset that names no commit, or several, is an error.
@@ -302,6 +316,8 @@ triad-merge absorb --list           # print the list instead
 ```
 
 `absorb` opens a window listing each hunk, its lines and the commit it goes into or why it stays, beside the commits a hunk may go into and Working copy. Click a hunk, then a commit to send it there or Working copy to keep it; the next hunk is then selected. From the keys: ↑ and ↓ select a hunk, Enter moves to the commits, ↑ and ↓ pick one, Enter sends the hunk there and Escape comes back without a change. Each commit shows how many hunks go into it. Apply writes the choices, says how many hunks went into how many commits and names each commit whose conflicts changed, and lists what is left. Apply refuses when the repository moved on since the list: Refresh and choose again. Closing the window, ⌘W, or Escape in the hunks exits 0. With nothing to absorb, `absorb` opens no window and exits 0.
+
+<img src="../images/absorb.png" width="835" alt="The absorb window: four hunks with the lines they change, two going into the commits that wrote them and two staying, beside the commits">
 
 `absorb --list` prints the list; it writes only with `--apply`:
 
