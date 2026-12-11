@@ -9,7 +9,7 @@ use vcs_jj::JjRepository;
 /// The reports the front ends show.
 pub use vcs_jj::{
     AbsorbHunk, Absorbed, ChangeVersion, CommitEffect, Destination, Evolog, FileVersion, Goes,
-    HunkChoice, Interdiff, JjError, Origin, Rewrite, SHORT_OPERATION, StackCommit, StackPath, Stay,
+    HunkChoice, Interdiff, JjError, Origin, Rewrite, SHORT_ID, StackCommit, StackPath, Stay,
     VersionOperation, VersionState,
 };
 

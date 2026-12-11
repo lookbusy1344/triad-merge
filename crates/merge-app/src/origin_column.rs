@@ -53,12 +53,22 @@ pub struct OriginCell {
     pub hover: SharedString,
 }
 
+/// The chip that names the commit a pane's input shows (spec §5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RevisionChip {
+    pub id: SharedString,
+    /// Which ID `id` is: a commit's where the VCS has no change IDs.
+    pub kind: IdKind,
+    /// The hover card's text.
+    pub hover: SharedString,
+}
+
 /// A pane heading as drawn (spec §5): its title, and the chip of the commit its input shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeadingText {
     /// The title, without a leading ID the chip shows.
     pub title: SharedString,
-    pub chip: Option<OriginCell>,
+    pub chip: Option<RevisionChip>,
 }
 
 impl HeadingText {
@@ -227,8 +237,9 @@ fn heading_text(revision: Option<&LineOrigin>, title: &SharedString, kind: IdKin
     };
     HeadingText {
         title: shown,
-        chip: Some(OriginCell {
-            label: Some(SharedString::new(heading.id)),
+        chip: Some(RevisionChip {
+            id: SharedString::new(heading.id),
+            kind: origin.change.change_id.as_ref().map_or(IdKind::Commit, |_| kind),
             hover: hover_text(origin, local_offset()).into(),
         }),
     }
@@ -299,7 +310,10 @@ mod tests {
         let title = SharedString::from("a.rs");
         c.described([LEFT, RIGHT], vec![Ok(Some(origin("kxyz"))), Ok(None)]);
         let left = c.heading(LEFT, &title);
-        assert_eq!(left.chip.and_then(|chip| chip.label).as_deref(), Some("kxyz"));
+        assert_eq!(
+            left.chip.map(|chip| (chip.id, chip.kind)),
+            Some(("kxyz".into(), IdKind::Change))
+        );
         assert_eq!(c.heading(RIGHT, &title), HeadingText::plain(&title));
     }
 

@@ -283,7 +283,7 @@ mod jj {
         assert_eq!((code, err.as_str()), (Some(RESOLVED), ""), "{out}");
         let starts: Vec<String> =
             out.lines().map(|l| l.split(' ').next().unwrap_or_default().to_owned()).collect();
-        let short = |id: &str| id[..vcs_jj::SHORT_OPERATION].to_owned();
+        let short = |id: &str| id[..vcs_jj::SHORT_ID].to_owned();
         assert_eq!(starts[..2], [short(&ops[1]), short(&ops[0])], "{out}");
         assert_eq!(out.lines().count(), 3, "{out}");
         assert!(out.lines().nth(2).is_some_and(|l| l.ends_with(" (absent)")), "{out}");
@@ -327,7 +327,7 @@ mod jj {
         std::fs::write(fixture.root().join("b.txt"), b"x\nY\n").expect("written");
         let (code, out, err) = outcome(&triad(fixture.root(), &["absorb", "--list"]));
         assert_eq!((code, err.as_str()), (Some(RESOLVED), ""), "{out}");
-        let operation = &fixture.operation_ids()[0][..vcs_jj::SHORT_OPERATION];
+        let operation = &fixture.operation_ids()[0][..vcs_jj::SHORT_ID];
         assert_eq!(
             out,
             format!(
@@ -427,7 +427,7 @@ mod jj {
     fn evolog_lists_a_changes_versions_newest_first() {
         let (fixture, old, new) = rebased_child();
         let ops = fixture.operation_ids();
-        let short = |id: &str| id[..vcs_jj::SHORT_OPERATION].to_owned();
+        let short = |id: &str| id[..vcs_jj::SHORT_ID].to_owned();
         let args = ["evolog", "-r", &new.change_id, "--list"];
         let (code, out, err) = outcome(&triad(fixture.root(), &args));
         assert_eq!((code, err.as_str()), (Some(RESOLVED), ""), "{out}");

@@ -13,7 +13,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 readonly BUILD_ID="$ROOT/script/build-id"
 readonly WINDOWS_APP="$ROOT/script/windows-app.ps1"
 readonly PRE_PUSH="$ROOT/script/pre-push"
-readonly ID_LENGTH=12
+readonly ID_LENGTH=8
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/triad-test-tip.XXXXXX")
 trap 'rm -rf "$work"' EXIT

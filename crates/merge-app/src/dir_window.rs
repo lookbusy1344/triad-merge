@@ -121,6 +121,7 @@ pub fn start(
     let title = title.map_or_else(strings::dirs_title, |title| escaped(title).into_owned().into());
     let opening = tool_window::open(
         start.settings.theme,
+        start.settings.colours,
         gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
         Some(title.clone()),
         DirWindow::close_requested,

@@ -227,7 +227,7 @@ pub fn start(start: TreeStart, cx: &mut App) -> Opening<TreeWindow> {
         Ok(first) => first,
         Err(error) => return Task::ready(Err(error.into())),
     };
-    crate::apply_theme(settings.theme, cx);
+    crate::apply_theme(settings.theme, &settings.colours, cx);
     let title: SharedString = settings
         .title
         .as_deref()

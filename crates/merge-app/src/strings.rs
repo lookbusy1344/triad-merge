@@ -23,8 +23,8 @@ use merge_session::edit;
 use merge_session::edit_tree;
 use merge_session::git_select::{Action, Left, Skipped};
 use merge_session::jj_native::{
-    AbsorbHunk, Absorbed, ChangeVersion, CommitEffect, FileVersion, Goes, Rewrite, SHORT_OPERATION,
-    StackCommit, StackPath, Stay, VersionState, stays,
+    AbsorbHunk, Absorbed, ChangeVersion, CommitEffect, Destination, FileVersion, Goes, Rewrite,
+    SHORT_ID, StackCommit, StackPath, Stay, VersionState, stays,
 };
 use merge_session::native::{LeftAt, Revision};
 use merge_session::recovery::Off;
@@ -36,7 +36,7 @@ use crate::choice::{Choice, MenuAction};
 use crate::i18n::{self, Locale, t};
 use crate::local_offset;
 use crate::open_dialog::{Mode, Slot};
-use crate::pick_list::{self, Row, Shown};
+use crate::pick_list::{self, Part, Row, Shown};
 use crate::toolbar::Tool;
 
 /// One function per message without arguments, named for it.
@@ -124,10 +124,10 @@ pub(crate) fn build(
     }
 }
 
-/// git's null object id, cut to the build line's 12 characters.
-const NULL_COMMIT: &str = "000000000000";
-/// jj's root change id, cut to the build line's 12 characters.
-const ROOT_CHANGE: &str = "zzzzzzzzzzzz";
+/// git's null object id, cut to the build line's 8 characters.
+const NULL_COMMIT: &str = "00000000";
+/// jj's root change id, cut to the build line's 8 characters.
+const ROOT_CHANGE: &str = "zzzzzzzz";
 
 /// The build profile, which decides whether a build without a commit shows placeholder ids.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -255,25 +255,31 @@ texts! {
     preview_running = "preview-running";
 }
 
-/// A change's IDs, as the lists print them: change, then commit.
-fn change_ids(change: &ChangeInfo) -> SharedString {
-    format!("{} {}", change.id(IdKind::Change), change.id(IdKind::Commit)).into()
+/// The IDs that name a change's commit in a window: the change's, which a rewrite keeps, and
+/// the commit's too when the change is `divergent`.
+fn change_ids(change: &ChangeInfo, divergent: bool) -> Vec<Part> {
+    let part = |kind| Part::Id(kind, change.id(kind).to_owned().into());
+    [IdKind::Change].into_iter().chain(divergent.then_some(IdKind::Commit)).map(part).collect()
 }
 
-/// A listed commit's heading, as `stack --list` prints it: its change, commit and summary.
+/// A listed commit's heading: its change and summary, and its commit ID when the change is
+/// divergent. The tooltip holds both IDs in full.
 pub(crate) fn stack_commit(commit: &StackCommit) -> Row {
-    let ids = change_ids(&commit.change);
     let text =
         commit.change.summary.clone().map_or_else(|| t!("no-description"), SharedString::from);
-    let label = commit.working_copy.then(|| format!("{} {ids} {text}", t!("working-copy")).into());
-    Row {
-        mark: commit.working_copy.then_some(SharedString::new_static(WORKING_COPY_MARK)),
-        lead: Some(ids),
+    let row = Row {
+        lead: change_ids(&commit.change, commit.divergent),
         text,
-        label,
         placeholder: commit.change.summary.is_none(),
         hover: Some(stack_commit_tooltip(commit).into()),
         ..Row::default()
+    };
+    if commit.working_copy {
+        let label = format!("{} {}", t!("working-copy"), row.label()).into();
+        let mark = Some(SharedString::new_static(WORKING_COPY_MARK));
+        Row { label: Some(label), mark, ..row }
+    } else {
+        row
     }
 }
 
@@ -431,7 +437,7 @@ pub(crate) fn history_title(path: &str) -> String {
 
 /// A listed version: the operation where it appeared, the local time, the description, and a mark when the path holds no file there.
 pub(crate) fn history_version(version: &FileVersion) -> Row {
-    let short: String = version.operation.chars().take(SHORT_OPERATION).collect();
+    let short: String = version.operation.chars().take(SHORT_ID).collect();
     let mark = match version.state {
         VersionState::File => None,
         VersionState::Conflict => Some(t!("version-conflict")),
@@ -439,11 +445,16 @@ pub(crate) fn history_version(version: &FileVersion) -> Row {
         VersionState::Other => Some(t!("version-other")),
     };
     Row {
-        lead: Some(format!("{short} {}", local_offset().show(version.time)).into()),
+        lead: vec![Part::Id(IdKind::Commit, short.into()), shown_time(version.time)],
         text: version.description.clone().into(),
         trail: mark,
         ..Row::default()
     }
+}
+
+/// An operation's time, as the history and evolog windows list it.
+fn shown_time(time: vcs::Timestamp) -> Part {
+    Part::Plain(local_offset().show(time).into())
 }
 
 /// The history window's summary: the versions listed.
@@ -456,20 +467,16 @@ pub(crate) fn evolog_title(change: &str) -> String {
     t!("evolog-title", change = change)
 }
 
-/// The characters of a commit or operation ID the evolog window shows, as `evolog --list`
-/// prints them.
-const SHORT_ID: usize = SHORT_OPERATION;
-
 /// A listed version of a change: the commit and the local time its operation ended, then the operation's description, and `(conflict)` when the version holds
 /// a conflict. A version without an operation shows `-`.
 pub(crate) fn evolog_version(version: &ChangeVersion) -> Row {
     let commit: String = version.commit.as_str().chars().take(SHORT_ID).collect();
-    let (lead, text) = match &version.operation {
-        Some(op) => (format!("{commit} {}", local_offset().show(op.time)), op.description.clone()),
-        None => (commit, NO_OPERATION.to_owned()),
+    let (time, text) = match &version.operation {
+        Some(op) => (Some(shown_time(op.time)), op.description.clone()),
+        None => (None, NO_OPERATION.to_owned()),
     };
     Row {
-        lead: Some(lead.into()),
+        lead: [Part::Id(IdKind::Commit, commit.into())].into_iter().chain(time).collect(),
         text: text.into(),
         trail: version.conflicted.then(|| t!("version-conflict")),
         ..Row::default()
@@ -510,15 +517,15 @@ texts! {
 /// A listed hunk, as `absorb --list` prints it, with the commit chosen for it now: the
 /// listing's reason when it stays as listed, `kept` when the choice keeps a hunk the listing
 /// moved. The trail is the command line's text, so it reads the same in every language.
-pub(crate) fn absorb_hunk(hunk: &AbsorbHunk, target: Option<&ChangeInfo>) -> Row {
+pub(crate) fn absorb_hunk(hunk: &AbsorbHunk, target: Option<&Destination>) -> Row {
     let goes = match (target, &hunk.goes) {
-        (Some(t), _) => format!("-> {} {}", t.id(IdKind::Change), t.id(IdKind::Commit)),
+        (Some(_), _) => "->".to_owned(),
         (None, Goes::Stays(stay)) => stays(stay),
         (None, Goes::Into(_)) => stays(&Stay::Kept),
     };
     let (left, right) = (&hunk.left, &hunk.right);
     Row {
-        lead: Some(hunk.number.to_string().into()),
+        lead: vec![Part::Plain(hunk.number.to_string().into())],
         text: hunk.path.to_string().into(),
         shown: Shown::Path,
         trail: Some(
@@ -528,6 +535,7 @@ pub(crate) fn absorb_hunk(hunk: &AbsorbHunk, target: Option<&ChangeInfo>) -> Row
             )
             .into(),
         ),
+        goes: target.map_or_default(|target| change_ids(&target.change, target.divergent)),
         ..Row::default()
     }
 }
@@ -550,9 +558,10 @@ pub(crate) fn absorb_lines(hunk: &AbsorbHunk) -> Vec<(Side, String)> {
 }
 
 /// A commit a hunk may go into, with the number of hunks going there when any.
-pub(crate) fn absorb_destination(change: &ChangeInfo, hunks: usize) -> Row {
+pub(crate) fn absorb_destination(destination: &Destination, hunks: usize) -> Row {
+    let Destination { change, divergent, .. } = destination;
     Row {
-        lead: Some(change_ids(change)),
+        lead: change_ids(change, *divergent),
         text: change.summary.clone().unwrap_or_default().into(),
         trail: with_hunks(hunks),
         ..Row::default()
@@ -1389,7 +1398,7 @@ pub(crate) fn whole_row(name: Cow<'static, str>, version: &edit::Version) -> Row
             (text, Some(trail.into_iter().flatten().collect::<Vec<String>>().join(ITEMS).into()))
         }
     };
-    Row { lead: Some(i18n::shared(name)), text, trail, ..Row::default() }
+    Row { lead: vec![Part::Plain(i18n::shared(name))], text, trail, ..Row::default() }
 }
 
 /// A choice's item in the result pane's right-click menu.
@@ -1549,6 +1558,14 @@ mod tests {
         }
     }
 
+    fn destination(id: &str, summary: Option<&str>) -> Destination {
+        Destination {
+            id: vcs::CommitId::new(format!("c-{id}")),
+            change: change(id, summary),
+            divergent: false,
+        }
+    }
+
     fn hunk(number: usize, goes: Goes) -> AbsorbHunk {
         AbsorbHunk {
             number,
@@ -1571,20 +1588,27 @@ mod tests {
         assert_eq!(
             absorb_hunk(&kept, None),
             Row {
-                lead: Some("1".into()),
+                lead: vec![Part::Plain("1".into())],
                 text: "a.txt".into(),
                 shown: Shown::Path,
                 trail: Some("left 2..3 right 2..4 stays: would conflict in mmmm".into()),
                 ..Row::default()
             }
         );
-        let target = change("kkkk", None);
+        let target = destination("kkkk", None);
         assert_eq!(
             absorb_hunk(&kept, Some(&target)).label(),
-            "1 a.txt left 2..3 right 2..4 -> kkkk c-kkkk"
+            "1 a.txt left 2..3 right 2..4 -> kkkk"
         );
+        let goes = absorb_hunk(&kept, Some(&target)).goes;
+        assert_eq!(goes, [Part::Id(IdKind::Change, "kkkk".into())]);
+        // Two commits share the change's ID, so the row names this one too.
+        let copy = Destination { divergent: true, ..target.clone() };
+        let goes = absorb_hunk(&kept, Some(&copy)).goes;
+        let ids = [(IdKind::Change, "kkkk"), (IdKind::Commit, "c-kkkk")];
+        assert_eq!(goes, ids.map(|(kind, id)| Part::Id(kind, id.into())));
         // A hunk the listing moved, kept in the working copy by a choice in the window.
-        let moved = hunk(2, Goes::Into(target.clone()));
+        let moved = hunk(2, Goes::Into(target.change.clone()));
         assert_eq!(absorb_hunk(&moved, None).label(), "2 a.txt left 2..3 right 2..4 stays: kept");
         let line = |side, text: &str| (side, text.to_owned());
         assert_eq!(
@@ -1595,16 +1619,18 @@ mod tests {
 
     #[test]
     fn a_choice_counts_the_hunks_going_there() {
-        let target = change("kkkk", Some("fix the parser"));
-        assert_eq!(absorb_destination(&target, 0).label(), "kkkk c-kkkk fix the parser");
-        assert_eq!(absorb_destination(&target, 1).label(), "kkkk c-kkkk fix the parser · 1 hunk");
-        assert_eq!(absorb_destination(&change("mmmm", None), 2).label(), "mmmm c-mmmm · 2 hunks");
+        let target = destination("kkkk", Some("fix the parser"));
+        assert_eq!(absorb_destination(&target, 0).label(), "kkkk fix the parser");
+        assert_eq!(absorb_destination(&target, 1).label(), "kkkk fix the parser · 1 hunk");
+        assert_eq!(absorb_destination(&destination("mmmm", None), 2).label(), "mmmm · 2 hunks");
+        let copy = Destination { divergent: true, ..target.clone() };
+        assert_eq!(absorb_destination(&copy, 0).label(), "kkkk c-kkkk fix the parser");
         assert_eq!(absorb_keep(0).label(), "Working copy");
         assert_eq!(absorb_keep(3).label(), "Working copy · 3 hunks");
         assert_eq!(
             absorb_destination(&target, 1),
             Row {
-                lead: Some("kkkk c-kkkk".into()),
+                lead: vec![Part::Id(IdKind::Change, "kkkk".into())],
                 text: "fix the parser".into(),
                 trail: Some("· 1 hunk".into()),
                 ..Row::default()
@@ -1728,26 +1754,26 @@ mod tests {
     #[test]
     fn a_version_reads_as_history_lists_it() {
         let line = |state| history_version(&version(state)).label();
-        assert_eq!(
-            line(VersionState::File),
-            "0123456789ab 2026-11-13 09:00:00 snapshot working copy"
-        );
+        assert_eq!(line(VersionState::File), "01234567 2026-11-13 09:00:00 snapshot working copy");
         assert_eq!(
             line(VersionState::Absent),
-            "0123456789ab 2026-11-13 09:00:00 snapshot working copy (absent)"
+            "01234567 2026-11-13 09:00:00 snapshot working copy (absent)"
         );
         assert_eq!(
             line(VersionState::Conflict),
-            "0123456789ab 2026-11-13 09:00:00 snapshot working copy (conflict)"
+            "01234567 2026-11-13 09:00:00 snapshot working copy (conflict)"
         );
         assert_eq!(
             line(VersionState::Other),
-            "0123456789ab 2026-11-13 09:00:00 snapshot working copy (other)"
+            "01234567 2026-11-13 09:00:00 snapshot working copy (other)"
         );
         assert_eq!(
             history_version(&version(VersionState::Absent)),
             Row {
-                lead: Some("0123456789ab 2026-11-13 09:00:00".into()),
+                lead: vec![
+                    Part::Id(IdKind::Commit, "01234567".into()),
+                    Part::Plain("2026-11-13 09:00:00".into())
+                ],
                 text: "snapshot working copy".into(),
                 trail: Some("(absent)".into()),
                 ..Row::default()
@@ -1772,7 +1798,10 @@ mod tests {
         assert_eq!(
             evolog_version(&version(Some(op), true)),
             Row {
-                lead: Some("0123456789ab 2026-11-13 09:00:00".into()),
+                lead: vec![
+                    Part::Id(IdKind::Commit, "01234567".into()),
+                    Part::Plain("2026-11-13 09:00:00".into())
+                ],
                 text: "rebase commit".into(),
                 trail: Some("(conflict)".into()),
                 ..Row::default()
@@ -1780,7 +1809,11 @@ mod tests {
         );
         assert_eq!(
             evolog_version(&version(None, false)),
-            Row { lead: Some("0123456789ab".into()), text: "-".into(), ..Row::default() }
+            Row {
+                lead: vec![Part::Id(IdKind::Commit, "01234567".into())],
+                text: "-".into(),
+                ..Row::default()
+            }
         );
         assert_eq!(evolog_title("kxqpzmvw"), "Versions of kxqpzmvw");
         assert_eq!(interdiff_title("kxqpzmvw", "01234567"), "kxqpzmvw since 01234567");
@@ -1792,20 +1825,20 @@ mod tests {
     #[test]
     fn the_build_line_names_the_commit_and_the_jj_change() {
         assert_eq!(
-            build(Some("1a2b3c4d5e6f"), Some("kxqpzmvwrlty"), Profile::Release).as_deref(),
-            Some("Commit 1a2b3c4d5e6f, change kxqpzmvwrlty")
+            build(Some("1a2b3c4d"), Some("kxqpzmvw"), Profile::Release).as_deref(),
+            Some("Commit 1a2b3c4d, change kxqpzmvw")
         );
     }
 
     #[test]
     fn a_git_build_names_only_the_commit() {
         assert_eq!(
-            build(Some("1a2b3c4d5e6f-dirty"), None, Profile::Release).as_deref(),
-            Some("Commit 1a2b3c4d5e6f-dirty")
+            build(Some("1a2b3c4d-dirty"), None, Profile::Release).as_deref(),
+            Some("Commit 1a2b3c4d-dirty")
         );
         assert_eq!(
-            build(Some("1a2b3c4d5e6f"), Some(""), Profile::Release).as_deref(),
-            Some("Commit 1a2b3c4d5e6f")
+            build(Some("1a2b3c4d"), Some(""), Profile::Release).as_deref(),
+            Some("Commit 1a2b3c4d")
         );
     }
 
@@ -1813,26 +1846,26 @@ mod tests {
     fn a_build_without_a_commit_has_no_build_line() {
         assert_eq!(build(None, None, Profile::Release), None);
         assert_eq!(build(Some(""), None, Profile::Release), None);
-        assert_eq!(build(None, Some("kxqpzmvwrlty"), Profile::Release), None);
+        assert_eq!(build(None, Some("kxqpzmvw"), Profile::Release), None);
     }
 
     #[test]
     fn a_debug_build_without_a_commit_shows_the_null_ids() {
-        let placeholder = Some("Commit 000000000000, change zzzzzzzzzzzz");
+        let placeholder = Some("Commit 00000000, change zzzzzzzz");
         assert_eq!(build(None, None, Profile::Debug).as_deref(), placeholder);
         assert_eq!(build(Some(""), Some(""), Profile::Debug).as_deref(), placeholder);
-        assert_eq!(build(None, Some("kxqpzmvwrlty"), Profile::Debug).as_deref(), placeholder);
+        assert_eq!(build(None, Some("kxqpzmvw"), Profile::Debug).as_deref(), placeholder);
     }
 
     #[test]
     fn a_debug_build_given_a_commit_shows_it() {
         assert_eq!(
-            build(Some("1a2b3c4d5e6f"), Some("kxqpzmvwrlty"), Profile::Debug).as_deref(),
-            Some("Commit 1a2b3c4d5e6f, change kxqpzmvwrlty")
+            build(Some("1a2b3c4d"), Some("kxqpzmvw"), Profile::Debug).as_deref(),
+            Some("Commit 1a2b3c4d, change kxqpzmvw")
         );
         assert_eq!(
-            build(Some("1a2b3c4d5e6f"), None, Profile::Debug).as_deref(),
-            Some("Commit 1a2b3c4d5e6f")
+            build(Some("1a2b3c4d"), None, Profile::Debug).as_deref(),
+            Some("Commit 1a2b3c4d")
         );
     }
 
@@ -2135,6 +2168,7 @@ mod tests {
                 change_id: Some("qpvuntsm".to_owned()),
                 summary: Some("merge".to_owned()),
             },
+            divergent: false,
             description: "merge\n\nThe body.\n".to_owned(),
             time: vcs::Timestamp { seconds: 981_173_106, offset_seconds: 3600 },
             working_copy: false,
@@ -2149,8 +2183,8 @@ mod tests {
         commit.working_copy = true;
         let row = stack_commit(&commit);
         assert_eq!(row.mark.as_deref(), Some("@"));
-        assert_eq!(row.lead.as_deref(), Some("qpvuntsm 1a2b3c4d"));
-        assert_eq!(row.label(), "working copy qpvuntsm 1a2b3c4d merge");
+        assert_eq!(row.lead, [Part::Id(IdKind::Change, "qpvuntsm".into())]);
+        assert_eq!(row.label(), "working copy qpvuntsm merge");
     }
 
     #[test]
@@ -2174,14 +2208,17 @@ mod tests {
     }
 
     #[test]
-    fn a_listed_commit_reads_change_commit_and_summary() {
+    fn a_listed_commit_reads_change_and_summary_and_its_commit_when_divergent() {
         let mut commit = listed_commit();
+        assert_eq!(stack_commit(&commit).label(), "qpvuntsm merge");
+        commit.divergent = true;
         assert_eq!(stack_commit(&commit).label(), "qpvuntsm 1a2b3c4d merge");
+        commit.divergent = false;
         assert_eq!(stack_commit(&commit).text, "merge");
         assert!(!stack_commit(&commit).placeholder);
         // jj log's text for a commit without a description, muted in its place.
         commit.change.summary = None;
-        assert_eq!(stack_commit(&commit).label(), "qpvuntsm 1a2b3c4d (no description set)");
+        assert_eq!(stack_commit(&commit).label(), "qpvuntsm (no description set)");
         assert_eq!(stack_commit(&commit).text, "(no description set)");
         assert!(stack_commit(&commit).placeholder);
     }
@@ -2524,11 +2561,11 @@ mod tests {
     fn a_revision_title_names_the_revision_and_marks_a_missing_file() {
         let at = |revision, exists| revision_title(&LeftAt { revision, exists });
         let named = |name: &str| Revision::Named(name.to_owned());
-        let operation = || Revision::Operation("0123456789ab".to_owned());
+        let operation = || Revision::Operation("01234567".to_owned());
         assert_eq!(at(named("main"), true), "main");
         assert_eq!(at(named("HEAD~1"), false), "HEAD~1 (no file)");
-        assert_eq!(at(operation(), true), "@ at operation 0123456789ab");
-        assert_eq!(at(operation(), false), "@ at operation 0123456789ab (no file)");
+        assert_eq!(at(operation(), true), "@ at operation 01234567");
+        assert_eq!(at(operation(), false), "@ at operation 01234567 (no file)");
         assert_eq!(no_file("gone.txt"), "gone.txt (no file)");
     }
 

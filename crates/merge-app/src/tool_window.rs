@@ -29,17 +29,18 @@ const SUMMARY_HEIGHT: Pixels = crate::button::HEIGHT;
 /// list's inset and a row's padding, a row's text lines up with it.
 pub(crate) const SIDE: Pixels = px(12.);
 
-/// Open a tool window of `size` that holds the `theme` setting. `close` says whether its close
+/// Open a tool window of `size` that holds the `theme` setting and `colours`' ID chips. `close` says whether its close
 /// button may close it.
 pub(crate) fn open<V: Render>(
     theme: merge_config::settings::Theme,
+    colours: merge_config::settings::Colours,
     size: Size<Pixels>,
     title: Option<SharedString>,
     close: fn(&mut V, &mut Context<V>) -> bool,
     cx: &mut App,
     build: impl FnOnce(FocusHandle, &mut Context<V>) -> V + 'static,
 ) -> Opening<V> {
-    crate::apply_theme(theme, cx);
+    crate::apply_theme(theme, &colours, cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(gpui_kit::Bounds::centered(None, size, cx))),
         ..crate::menu_bar::plain_options()

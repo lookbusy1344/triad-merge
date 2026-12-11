@@ -175,7 +175,7 @@ fn a_git_conflicts_headings_read_title_then_chip_on_every_side(cx: &mut TestAppC
     let view = &open[0].1;
     let heading = |cx: &mut TestAppContext, pane| {
         let text = cx.read(|cx| view.read(cx).heading_text(pane)).expect("the pane exists");
-        let id = text.chip.and_then(|chip| chip.label).expect("every side names its commit");
+        let id = text.chip.map(|chip| chip.id).expect("every side names its commit");
         (text.title.to_string(), id.to_string())
     };
     // Ours is titled by its branch; theirs by `<commit> <summary>`, whose commit the chip

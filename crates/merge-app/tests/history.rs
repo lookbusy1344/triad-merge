@@ -22,7 +22,7 @@ mod jj {
     use vcs_jj::config::ConfigEnv;
     use vcs_jj::testing::Fixture;
 
-    const SHORT: usize = vcs_jj::SHORT_OPERATION;
+    const SHORT: usize = vcs_jj::SHORT_ID;
 
     /// A working copy on disk whose `a.txt` was snapshotted as `1\n`, then as `2\n`. Gives
     /// the two snapshots' operations, oldest first.

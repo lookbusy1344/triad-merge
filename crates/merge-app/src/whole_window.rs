@@ -8,7 +8,7 @@ use gpui_kit::{
     App, AppContext as _, ClickEvent, Context, ElementId, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Render, SharedString, Window, px,
 };
-use merge_config::settings::Theme;
+use merge_config::settings::{Colours, Theme};
 use merge_core::merge3::{LEFT, RIGHT};
 use merge_session::edit::Target;
 use merge_session::io::WriteError;
@@ -46,6 +46,7 @@ pub struct WholeStart {
     pub title: String,
     pub target: Target,
     pub theme: Theme,
+    pub colours: Colours,
 }
 
 pub struct WholeWindow {
@@ -68,10 +69,11 @@ pub fn start(
     exit: impl Fn(ExitCode, &mut App) + 'static,
     cx: &mut App,
 ) -> Opening<WholeWindow> {
-    let WholeStart { title, target, theme } = start;
+    let WholeStart { title, target, theme, colours } = start;
     let title = strings::visible(&title.into());
     tool_window::open(
         theme,
+        colours,
         gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
         Some(title.clone()),
         WholeWindow::close_requested,

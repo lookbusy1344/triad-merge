@@ -114,6 +114,7 @@ pub fn start(
     let title = strings::absorb_title();
     let opening = tool_window::open(
         start.settings.theme,
+        start.settings.colours,
         gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
         Some(title),
         AbsorbWindow::close_requested,
@@ -386,7 +387,7 @@ impl AbsorbWindow {
         let (size, line_height) = (self.typography.size, self.typography.line_height());
         let destinations = self.destinations();
         self.hunks().iter().zip(&self.chosen).enumerate().map(move |(h, (hunk, chosen))| {
-            let target = chosen.and_then(|d| destinations.get(d)).map(|d| &d.change);
+            let target = chosen.and_then(|d| destinations.get(d));
             let state = State { selected: self.selected == Some(h), ..State::default() };
             let lines = strings::absorb_lines(hunk)
                 .into_iter()
@@ -422,7 +423,7 @@ impl AbsorbWindow {
             pick_list::row(KEEP_ID, &strings::absorb_keep(counts(None)), state(keep_row), cx)
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.choose(None, cx)));
         let rows = self.destinations().iter().enumerate().map(move |(d, destination)| {
-            let content = strings::absorb_destination(&destination.change, counts(Some(d)));
+            let content = strings::absorb_destination(destination, counts(Some(d)));
             pick_list::row(destination_id(d), &content, state(d), cx).on_click(cx.listener(
                 move |this, _: &ClickEvent, _, cx| {
                     this.choose(Some(d), cx);

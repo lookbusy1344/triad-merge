@@ -63,7 +63,7 @@ use crate::editor_sync::{self, Caret};
 use crate::file_watch::Watch;
 use crate::move_pill::{MOVE_PILL_INSET, move_pill};
 use crate::origin_column::{
-    Annotated, Described, HeadingText, OriginCell, OriginColumn, Visibility,
+    Annotated, Described, HeadingText, OriginCell, OriginColumn, RevisionChip, Visibility,
 };
 use crate::recorder::Recorded;
 use crate::ruler;
@@ -585,7 +585,7 @@ pub fn open(
     settings: DiffSettings,
     cx: &mut App,
 ) -> Opening<DiffWindow> {
-    crate::apply_theme(settings.theme, cx);
+    crate::apply_theme(settings.theme, &settings.colours, cx);
     let options = WindowOptions {
         window_bounds: Some(crate::window_bounds(settings.window_size, cx)),
         ..crate::menu_bar::window_options()
@@ -905,7 +905,7 @@ impl DiffWindow {
 
     /// The revision chip of `side`'s heading: none for a side that shows no commit.
     #[must_use]
-    pub fn revision_chip(&self, side: Side) -> Option<OriginCell> {
+    pub fn revision_chip(&self, side: Side) -> Option<RevisionChip> {
         self.heading_text(side).chip
     }
 
@@ -2385,10 +2385,10 @@ impl DiffWindow {
                     )
                     .children(chip.map(|chip| {
                         revision_chip_element(
-                            theme,
                             self.typography.size,
                             revision_chip_id(index(side)),
                             chip,
+                            cx,
                         )
                     })),
             )

@@ -7,6 +7,8 @@ mod assets;
 mod blink;
 mod button;
 mod choice;
+#[cfg(test)]
+mod contrast;
 mod corners;
 pub mod decorations;
 pub mod diff_window;
@@ -21,6 +23,7 @@ mod file_watch;
 mod go_to_line;
 pub mod history_window;
 mod i18n;
+mod id_chip;
 mod input_find;
 mod input_select;
 mod keys;
@@ -77,11 +80,16 @@ use merge_view::local_time::LocalOffset;
 pub use run::run;
 pub use window::{MergeWindow, OpenError, Opening, WindowSettings, open};
 
-/// Hold the windows, and the title bars and prompts macOS draws for them, to `theme`'s
-/// appearance. [`Theme::System`] takes the system's as the window opens (spec §6.4).
-fn apply_theme(theme: merge_config::settings::Theme, cx: &mut App) {
+/// Give the windows `colours`' ID chips, and hold them, and the title bars and prompts macOS
+/// draws for them, to `theme`'s appearance. [`Theme::System`] takes the system's as the window opens (spec §6.4).
+fn apply_theme(
+    theme: merge_config::settings::Theme,
+    colours: &merge_config::settings::Colours,
+    cx: &mut App,
+) {
     use gpui_kit::WindowAppearance;
     use merge_config::settings::Theme;
+    id_chip::install(colours, cx);
     let appearance = match theme {
         Theme::System => cx.window_appearance(),
         Theme::Light => WindowAppearance::Light,

@@ -84,6 +84,7 @@ pub fn start(
 ) -> Opening<EvologWindow> {
     let opening = tool_window::open(
         start.settings.theme,
+        start.settings.colours,
         gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
         None,
         EvologWindow::close_requested,

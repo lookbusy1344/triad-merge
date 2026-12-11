@@ -65,6 +65,8 @@ pub struct StackCommit {
     /// The change's full ID, in jj's reverse hex.
     pub change_id: String,
     pub change: ChangeInfo,
+    /// The change has another visible commit, so its change ID alone names neither.
+    pub divergent: bool,
     /// The whole description, as jj stores it.
     pub description: String,
     /// The committer's time, which `jj log` shows.
@@ -374,6 +376,7 @@ impl JjRepository {
                     id: crate::commit_id(commit.id()),
                     change_id: commit.change_id().reverse_hex(),
                     change: self.change_info(commit)?,
+                    divergent: is_divergent(self.repo.as_ref(), commit)?,
                     description: commit.description().to_owned(),
                     time: crate::timestamp(&commit.committer().timestamp),
                     working_copy: working_copy.as_ref() == Some(commit.id()),
@@ -839,6 +842,11 @@ fn visible_ids(repo: &dyn Repo, change_id: &ChangeId) -> Result<Vec<CommitId>, V
     }))
 }
 
+/// Whether `commit`'s change has more than one visible commit in `repo`.
+pub(crate) fn is_divergent(repo: &dyn Repo, commit: &Commit) -> Result<bool, VcsError> {
+    Ok(visible_ids(repo, commit.change_id())?.len() > 1)
+}
+
 /// The commit `named` is in `repo`: itself while visible, else the one visible commit of its
 /// change, as after a rewrite elsewhere.
 ///
@@ -1018,6 +1026,7 @@ mod tests {
                 change_id: Some(name.to_owned()),
                 summary: None,
             },
+            divergent: false,
             description: String::new(),
             time: vcs::Timestamp { seconds: 0, offset_seconds: 0 },
             working_copy: false,

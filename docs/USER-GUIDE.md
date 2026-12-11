@@ -208,7 +208,7 @@ jj snapshots the working copy at every jj command, and its operation log keeps e
 triad-merge history src/lib.rs                  # a window on each version of the file, newest first
 triad-merge history src/lib.rs --limit 20       # the newest 20; stops reading the log there
 triad-merge history src/lib.rs --list           # print the list instead
-triad-merge diff src/lib.rs --op f5a69619a1f9   # one version against the working copy
+triad-merge diff src/lib.rs --op f5a69619   # one version against the working copy
 ```
 
 `history` opens a window listing each version, under the operation where it first appeared. Click one, or select it with ↑ and ↓ and press Enter, to open it in the diff window against the working-copy file: the version on the left, read-only, the file on the right. Copy lines back and save to restore them. One diff window is open at a time. When it closes, the list loads again and a save shows as a new version at the top. Closing the history window, or Escape or ⌘W, exits 0.
@@ -218,9 +218,9 @@ triad-merge diff src/lib.rs --op f5a69619a1f9   # one version against the workin
 The windows show times as `jj log` does: local time, `2026-11-13 15:35:02`. `--list` prints the same list with each time in its own offset:
 
 ```
-15eaadcad368 2026-11-13T15:35:02+00:00 snapshot working copy
-f5a69619a1f9 2026-11-13T15:35:02+00:00 snapshot working copy
-f09f484b2665 2026-11-13T15:35:02+00:00 add workspace 'default' (absent)
+15eaadca 2026-11-13T15:35:02+00:00 snapshot working copy
+f5a69619 2026-11-13T15:35:02+00:00 snapshot working copy
+f09f484b 2026-11-13T15:35:02+00:00 add workspace 'default' (absent)
 ```
 
 `(absent)`, `(conflict)` and `(other)` mark an operation where the path held no file, a conflict, or a symlink or directory. `diff --op` opens one version without the window; `--op` takes what `jj --at-op` takes: an ID prefix, `@`, `@-`. The history is as fine as jj's snapshots: one per jj command, or more with jj's file watcher.
@@ -250,8 +250,8 @@ The directory window of `diff --since` is titled `CHANGE since SHORT`. A file op
 `evolog --list` prints the same list, one line per version, with the operation's ID after the commit and each time in its own offset:
 
 ```
-5c0e9a3b71d2 6f1d0a27c94e 2026-11-22T10:04:11+01:00 rebase commit
-0123abcd8e9f 3a9c55e1b0d7 2026-11-22T09:58:40+01:00 snapshot working copy
+5c0e9a3b 6f1d0a27 2026-11-22T10:04:11+01:00 rebase commit
+0123abcd 3a9c55e1 2026-11-22T09:58:40+01:00 snapshot working copy
 ```
 
 The `--inspect` listing exits 0 when nothing differs, as after a rebase alone, and 1 when files differ. A file the rebase leaves conflicted shows with jj's conflict markers.
@@ -281,7 +281,7 @@ triad-merge resolve src/lib.rs -r '@-'
 triad-merge resolve src/lib.rs -r 'description(wip) & mine()'
 ```
 
-`stack` opens a window that lists each commit's change, commit and summary, then its conflicted paths. The working-copy commit carries jj's `@`, on lime, when it is listed. Hover over a commit to see its full IDs, its date and its whole description. `(inherited)` marks a path whose parent holds a conflict there too: resolve the parent, listed below it, first and the child often clears with it. A muted inherited path is untouched: the commit holds it as its parent does, so resolving the parent resolves it. Open an inherited path and a banner across the merge window names the listed commit where its conflict arises, and each conflict the parent holds too shows greyed side colours, grey marks and an `inherited` pill in place of orange (`color-inherited`); a resolution saved in the child first will likely conflict again once that commit is resolved. `--json` gives that commit as each path's `origin`, and `untouched` for a muted path. Click a path, or select it with ↑ and ↓ and press Enter, to open its conflict in the merge window, as `resolve -r` does. One merge window is open at a time. Each save lists the commits again and says what it did. With a merge window open, Preview Save shows what saving its result would do to each descendant's conflicts. Like any jj command it snapshots the working copy first; it changes nothing else. Closing the stack window, or Escape or ⌘W, ends the run: 0 when no conflicted commit is left, 1 otherwise. With nothing conflicted, `stack` opens no window and exits 0.
+`stack` opens a window that lists each commit's change ID and summary, then its conflicted paths. A divergent change, whose ID two commits share, shows its commit ID too. The working-copy commit carries jj's `@`, on lime, when it is listed. Hover over a commit to see its full IDs, its date and its whole description. `(inherited)` marks a path whose parent holds a conflict there too: resolve the parent, listed below it, first and the child often clears with it. A muted inherited path is untouched: the commit holds it as its parent does, so resolving the parent resolves it. Open an inherited path and a banner across the merge window names the listed commit where its conflict arises, and each conflict the parent holds too shows greyed side colours, grey marks and an `inherited` pill in place of orange (`color-inherited`); a resolution saved in the child first will likely conflict again once that commit is resolved. `--json` gives that commit as each path's `origin`, and `untouched` for a muted path. Click a path, or select it with ↑ and ↓ and press Enter, to open its conflict in the merge window, as `resolve -r` does. One merge window is open at a time. Each save lists the commits again and says what it did. With a merge window open, Preview Save shows what saving its result would do to each descendant's conflicts. Like any jj command it snapshots the working copy first; it changes nothing else. Closing the stack window, or Escape or ⌘W, ends the run: 0 when no conflicted commit is left, 1 otherwise. With nothing conflicted, `stack` opens no window and exits 0.
 
 <img src="../images/stack.png" width="421" alt="The stack window: four conflicted commits, each with its conflicted files">
 
@@ -317,12 +317,12 @@ triad-merge absorb --list           # print the list instead
 
 `absorb` opens a window listing each hunk, its lines and the commit it goes into or why it stays, beside the commits a hunk may go into and Working copy. Click a hunk, then a commit to send it there or Working copy to keep it; the next hunk is then selected. From the keys: ↑ and ↓ select a hunk, Enter moves to the commits, ↑ and ↓ pick one, Enter sends the hunk there and Escape comes back without a change. Each commit shows how many hunks go into it. Apply writes the choices, says how many hunks went into how many commits and names each commit whose conflicts changed, and lists what is left. Apply refuses when the repository moved on since the list: Refresh and choose again. Closing the window, ⌘W, or Escape in the hunks exits 0. With nothing to absorb, `absorb` opens no window and exits 0.
 
-<img src="../images/absorb.png" width="835" alt="The absorb window: four hunks with the lines they change, two going into the commits that wrote them and two staying, beside the commits">
+<img src="../images/absorb.png" width="835" alt="The absorb window: four hunks with the lines they change, three going into the commits that wrote them and one staying, beside the commits">
 
 `absorb --list` prints the list; it writes only with `--apply`:
 
 ```
-at operation 6c1e0e2b7f3a
+at operation 6c1e0e2b
 1 lib.rs left 0..1 right 0..1 -> womuzyvr 9843b8e4
 2 notes.txt left 2..3 right 2..3 -> qpnysvsn 14ede62f
 3 notes.txt left 9..10 right 9..11 stays: would conflict in qpnysvsn
@@ -337,7 +337,7 @@ triad-merge absorb --keep 2                  # hunk 2 stays in the working copy
 triad-merge absorb --move 1=xyz              # hunk 1 into xyz, a mutable ancestor
 triad-merge absorb --move 1='@--'            # hunk 1 into the grandparent of @
 triad-merge absorb --apply                   # write, as listed
-triad-merge absorb --keep 2 --apply --listed-at 6c1e0e2b7f3a   # write with choices
+triad-merge absorb --keep 2 --apply --listed-at 6c1e0e2b   # write with choices
 ```
 
 `--into` takes any revset. The `REV` of `--move` is a revset that names one commit. Both use your revset aliases. Hunk numbers hold only for the listing that printed them. `--move` and `--keep` with `--apply` need `--listed-at`, the listing's operation, and triad refuses when the repository has moved past it: an edit or a jj command since the listing. List again and choose again.
@@ -518,6 +518,8 @@ The config file is `~/.config/triad/config.triad` on macOS and Linux (under `$XD
 triad-merge show-config --default --docs   # every key, its default and what it does
 triad-merge show-config                    # the settings in effect
 ```
+
+`color-change-id` and `color-commit-id` set the backgrounds behind IDs in the windows, one colour or a pair: `color-change-id = light:#fff3b0,dark:#4d4000`.
 
 Bind a key with `keybind = CHORD=ACTION`, for example `keybind = cmd+j=next-conflict`.
 

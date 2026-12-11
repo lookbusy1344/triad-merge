@@ -14,7 +14,7 @@ pub mod tool_config;
 
 pub use absorb::{AbsorbHunk, Absorbed, DEFAULT_INTO, Destination, Goes, HunkChoice, Stay};
 pub use evolog::{ChangeVersion, Evolog, ResolvedPair, VersionOperation};
-pub use history::{FileVersion, SHORT_OPERATION, VersionState};
+pub use history::{FileVersion, VersionState};
 pub use interdiff::{Interdiff, InterdiffSide};
 pub use native::{
     CommitEffect, DEFAULT_ALIASES, Freshness, Origin, Rewrite, StackCommit, StackPath,
@@ -81,9 +81,9 @@ const IMMUTABLE: &str = "::(immutable_heads() | root())";
 const PARENT: &str = "@-";
 /// Joins commit IDs into one revset: their union.
 const UNION: &str = " | ";
-/// jj shows commit and change IDs with at least this many characters, more when shorter
-/// prefixes are ambiguous.
-const MIN_SHORT_ID: usize = 8;
+/// triad shows change, commit and operation IDs at this many characters, as `jj log` shows a
+/// commit's two IDs; a change's and its commit's show more when shorter prefixes are ambiguous.
+pub const SHORT_ID: usize = 8;
 const JJ: &str = "jj";
 const MILLIS_PER_SECOND: i64 = 1000;
 const SECONDS_PER_MINUTE: i32 = 60;
@@ -670,7 +670,7 @@ impl JjRepository {
             .block_on()
             .map_err(backend("shortening a commit ID"))?;
         let short = |mut hex: String, len: usize| {
-            hex.truncate(len.max(MIN_SHORT_ID));
+            hex.truncate(len.max(SHORT_ID));
             hex
         };
         Ok(ChangeInfo {

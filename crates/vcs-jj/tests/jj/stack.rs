@@ -148,6 +148,19 @@ fn each_listed_commit_carries_its_full_description_change_id_and_commit_time() {
 }
 
 #[test]
+fn each_copy_of_a_divergent_change_is_marked_and_no_other_commit() {
+    let Stack { fixture, left, right, merge, child, .. } = stack(Fixture::new());
+    let copy = fixture.divergent_copy(&merge, &[&left, &right], "merge copy");
+    let revset = format!("{} | {} | {}", merge.commit, copy.commit, child.commit);
+    let listed = open(&fixture).stack(Some(&revset)).expect("the stack is listed");
+    let divergent = |commit: &Committed| {
+        listed.iter().find(|c| c.id == id(commit)).expect("the commit is listed").divergent
+    };
+    assert!(divergent(&merge) && divergent(&copy));
+    assert!(!divergent(&child));
+}
+
+#[test]
 fn a_revset_without_conflicts_lists_nothing() {
     let Stack { fixture, left, .. } = stack(Fixture::new());
     let listed = open(&fixture).stack(Some(&left.commit)).expect("the stack is listed");
@@ -771,7 +784,7 @@ fn a_write_bound_to_its_preview_is_refused_once_the_repository_moves() {
         MARKER_LENGTH,
         &preview.operation,
     ));
-    let short = &preview.operation[..vcs_jj::SHORT_OPERATION];
+    let short = &preview.operation[..vcs_jj::SHORT_ID];
     assert_eq!(
         refusal,
         format!(

@@ -512,7 +512,7 @@ mod jj {
         assert_eq!(
             diff.left_at,
             LeftAt {
-                revision: Revision::Operation(one[..vcs_jj::SHORT_OPERATION].to_owned()),
+                revision: Revision::Operation(one[..vcs_jj::SHORT_ID].to_owned()),
                 exists: true
             }
         );
@@ -535,7 +535,7 @@ mod jj {
         assert_eq!(
             diff.left_at,
             LeftAt {
-                revision: Revision::Operation(first[..vcs_jj::SHORT_OPERATION].to_owned()),
+                revision: Revision::Operation(first[..vcs_jj::SHORT_ID].to_owned()),
                 exists: false
             }
         );

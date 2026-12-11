@@ -12,10 +12,7 @@ use jj_lib::repo_path::RepoPathBuf;
 use pollster::FutureExt as _;
 use vcs::{Repository as _, Timestamp, VcsError};
 
-use crate::{JjError, JjRepository, backend};
-
-/// The length of an operation ID as jj shows it.
-pub const SHORT_OPERATION: usize = 12;
+use crate::{JjError, JjRepository, SHORT_ID, backend};
 
 /// What a version of the file is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,7 +112,7 @@ impl JjRepository {
     pub fn working_copy_at(&self, op: &str) -> Result<(String, vcs::CommitId), VcsError> {
         let operation = self.operation(op)?;
         let view = operation.view().block_on().map_err(backend("reading an operation's view"))?;
-        let short: String = operation.id().hex().chars().take(SHORT_OPERATION).collect();
+        let short: String = operation.id().hex().chars().take(SHORT_ID).collect();
         let id = view.get_wc_commit_id(&self.workspace).ok_or_else(|| {
             backend("resolving an operation")(JjError::NoWorkingCopyAt(short.clone()))
         })?;
@@ -152,7 +149,7 @@ impl JjRepository {
         if operation.id() == self.repo.op_id() {
             return Ok(());
         }
-        let short: String = operation.id().hex().chars().take(SHORT_OPERATION).collect();
+        let short: String = operation.id().hex().chars().take(SHORT_ID).collect();
         Err(backend(doing)(moved(short)))
     }
 }

@@ -99,6 +99,8 @@ pub struct Destination {
     /// The commit's full ID.
     pub id: vcs::CommitId,
     pub change: ChangeInfo,
+    /// The change has another visible commit, so its change ID alone names neither.
+    pub divergent: bool,
 }
 
 /// A choice that overrides where a hunk goes.
@@ -261,6 +263,7 @@ impl JjRepository {
                     Ok(Destination {
                         id: vcs::CommitId::new(commit.id().hex()),
                         change: this.change_info(commit)?,
+                        divergent: crate::native::is_divergent(this.repo.as_ref(), commit)?,
                     })
                 })
                 .collect::<Result<Vec<_>, VcsError>>()?;

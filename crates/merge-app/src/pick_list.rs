@@ -4,6 +4,7 @@
 //! its muted directory, text that ends in an ellipsis, IDs and states muted, and a selection
 //! that ↑ and ↓ move and Enter opens.
 
+use crate::id_chip::id_chip;
 use crate::strings;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::ObservedElement;
@@ -15,6 +16,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, actions, div,
     prelude::FluentBuilder as _, px,
 };
+use vcs::IdKind;
 
 actions!(pick_list, [SelectNext, SelectPrevious, Activate, Leave]);
 
@@ -194,15 +196,43 @@ pub(crate) enum Shown {
     Deleted,
 }
 
-/// A row's text: a status icon, a muted lead such as IDs, the main text, which takes the
+/// A part of a row's lead or trail, drawn so the parts tell apart as in `jj log`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Part {
+    /// A revision's or an operation's ID, on its chip; an operation's is
+    /// [`IdKind::Commit`].
+    Id(IdKind, SharedString),
+    /// Anything else, such as a time or a hunk's number: muted.
+    Plain(SharedString),
+}
+
+impl Part {
+    const fn text(&self) -> &SharedString {
+        match self {
+            Self::Id(_, text) | Self::Plain(text) => text,
+        }
+    }
+
+    fn element(&self, cx: &App) -> Div {
+        let text = strings::visible(self.text());
+        match self {
+            Self::Id(kind, _) => id_chip(text, *kind, cx),
+            Self::Plain(_) => div().flex_none().text_color(cx.theme().muted_foreground).child(text),
+        }
+    }
+}
+
+/// A row's text: a status icon, a lead such as IDs and a time, the main text, which takes the
 /// room left and ends in an ellipsis, and a muted trail such as a state or a count.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Row {
     pub status: Option<Status>,
-    pub lead: Option<SharedString>,
+    pub lead: Vec<Part>,
     pub text: SharedString,
     pub shown: Shown,
     pub trail: Option<SharedString>,
+    /// After the trail, the commit an absorb hunk goes into.
+    pub goes: Vec<Part>,
     /// The accessible name, where the parts do not read as one.
     pub label: Option<SharedString>,
     /// A heading's tooltip.
@@ -231,9 +261,13 @@ impl Row {
         if let Some(label) = &self.label {
             return strings::visible(label);
         }
-        let joined: SharedString = [self.lead.as_ref(), Some(&self.text), self.trail.as_ref()]
-            .into_iter()
-            .flatten()
+        let joined: SharedString = self
+            .lead
+            .iter()
+            .map(Part::text)
+            .chain([&self.text])
+            .chain(&self.trail)
+            .chain(self.goes.iter().map(Part::text))
             .filter(|part| !part.is_empty())
             .map(SharedString::as_ref)
             .collect::<Vec<&str>>()
@@ -287,13 +321,14 @@ pub(crate) fn row(id: impl Into<ElementId>, content: &Row, state: State, cx: &Ap
                 .min_w_0()
                 .gap_2()
                 .children(icon)
-                .children(content.lead.as_ref().map(part))
+                .children(content.lead.iter().map(|part| part.element(cx)))
                 .child(if content.quiet {
                     main_text(content, muted).text_color(muted)
                 } else {
                     main_text(content, muted)
                 })
-                .children(content.trail.as_ref().map(part)),
+                .children(content.trail.as_ref().map(part))
+                .children(content.goes.iter().map(|part| part.element(cx))),
         )
 }
 
@@ -329,7 +364,8 @@ pub(crate) fn heading(
     content: &Row,
     cx: &App,
 ) -> ObservedElement<Stateful<Div>> {
-    let muted = cx.theme().muted_foreground;
+    let theme = cx.theme();
+    let muted = theme.muted_foreground;
     let part =
         |text: &SharedString| div().flex_none().text_color(muted).child(strings::visible(text));
     let hover = content.hover.as_ref().map(strings::visible);
@@ -352,10 +388,10 @@ pub(crate) fn heading(
                 .flex_none()
                 .px(MARK_PADDING)
                 .bg(MARKED_BAND)
-                .rounded(cx.theme().radius)
+                .rounded(theme.radius)
                 .child(mark.clone())
         }))
-        .children(content.lead.as_ref().map(part))
+        .children(content.lead.iter().map(|part| part.element(cx)))
         .child(
             div()
                 .flex_1()
@@ -461,7 +497,7 @@ mod tests {
     #[test]
     fn hidden_characters_in_a_row_show_as_escapes() {
         let row = Row {
-            lead: Some("a\u{1B}[31m".into()),
+            lead: vec![Part::Id(IdKind::Commit, "a\u{1B}[31m".into())],
             text: "src/x\u{202E}y.rs".into(),
             trail: Some("\u{2066}t".into()),
             ..Row::default()
@@ -473,11 +509,16 @@ mod tests {
 
     #[test]
     fn a_label_joins_the_parts_present() {
-        let row = Row { lead: Some("abc".into()), text: "a.txt".into(), ..Row::default() };
-        assert_eq!(row.label(), "abc a.txt");
+        let lead = vec![Part::Id(IdKind::Commit, "abc".into()), Part::Plain("09:00".into())];
+        let row = Row { lead, text: "a.txt".into(), ..Row::default() };
+        assert_eq!(row.label(), "abc 09:00 a.txt");
         let row = Row { text: "a.txt".into(), trail: Some("(inherited)".into()), ..Row::default() };
         assert_eq!(row.label(), "a.txt (inherited)");
-        let row = Row { lead: Some("op".into()), trail: Some("(absent)".into()), ..Row::default() };
+        let row = Row {
+            lead: vec![Part::Id(IdKind::Commit, "op".into())],
+            trail: Some("(absent)".into()),
+            ..Row::default()
+        };
         assert_eq!(row.label(), "op (absent)");
     }
 }

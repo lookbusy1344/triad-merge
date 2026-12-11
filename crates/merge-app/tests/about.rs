@@ -107,7 +107,7 @@ fn a_debug_build_without_a_commit_shows_the_null_ids_under_the_version(cx: &mut 
     let (_, about) = shown(cx);
     act(cx, about, |window, _| {
         let build = window.find(BUILD_ID);
-        assert_eq!(build.label(), Some("Commit 000000000000, change zzzzzzzzzzzz"));
+        assert_eq!(build.label(), Some("Commit 00000000, change zzzzzzzz"));
         assert_eq!(build.bounds().size.height, px(SMALL_LINE_HEIGHT));
         assert_eq!(build.bounds().top(), window.find(VERSION_ID).bounds().bottom() + px(BUILD_GAP));
     });

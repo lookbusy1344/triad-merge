@@ -164,7 +164,7 @@ fn run_edit(
         Ok(Some((_, target))) if target.whole() => {
             let title = merge_session::edit::title(edit, &cwd)
                 .unwrap_or_else(|| target.output().display().to_string());
-            let start = WholeStart { title, target, theme: base.theme };
+            let start = WholeStart { title, target, theme: base.theme, colours: base.colours };
             launch(bindings, move |cx| {
                 opened(whole_window::start(start, |code, _| exit(code), cx), cx)
             })
