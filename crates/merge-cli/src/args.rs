@@ -80,7 +80,7 @@ pub enum JjBatch {
     /// The files that differ between the version `since` names, rebased, and the change in
     /// the commit `rev` names.
     Interdiff { since: String, rev: Option<String>, json: bool },
-    /// The working copy's hunks, each with the ancestor it goes into; moved there with
+    /// The hunks of `@`, each with the ancestor it goes into; moved there with
     /// `apply`.
     Absorb {
         paths: Vec<PathBuf>,
@@ -299,7 +299,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// The versions of PATH in the working-copy commit across jj's operation log, newest
+    /// The versions of PATH in `@` across jj's operation log, newest
     /// first, in a window to compare and restore them from (jj only).
     History {
         #[arg(value_name = "PATH")]
@@ -329,20 +329,20 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// The working copy's hunks, each with the commit that wrote its lines, in a window to
+    /// The hunks of `@`, each with the commit that wrote its lines, in a window to
     /// send them there; or listed, and moved with --apply (jj only).
     Absorb {
         /// Only the hunks under these paths.
         #[arg(value_name = "PATH")]
         paths: Vec<PathBuf>,
-        /// The commits a hunk may go into; default `mutable()`, among the working copy's
+        /// The commits a hunk may go into; default `mutable()`, among `@`'s
         /// ancestors.
         #[arg(long, value_name = "REVSET")]
         into: Option<String>,
         /// Send hunk N into the commit REV names.
         #[arg(long = "move", value_name = "N=REV", value_parser = hunk_move)]
         moves: Vec<(usize, String)>,
-        /// Keep hunk N in the working copy.
+        /// Keep hunk N in `@`.
         #[arg(long = "keep", value_name = "N")]
         keeps: Vec<usize>,
         /// Move the hunks; without it, only list them.
@@ -553,7 +553,7 @@ struct DiffCli {
     /// The revision to compare PATH with.
     #[arg(long)]
     rev: Option<String>,
-    /// Compare PATH with its version in the working-copy commit at jj operation OP (jj only).
+    /// Compare PATH with its version in `@` at jj operation OP (jj only).
     #[arg(long, value_name = "OP", conflicts_with_all = ["rev", "inspect"])]
     op: Option<String>,
     /// Compare the change with its earlier version OLD, rebased onto the change's parents

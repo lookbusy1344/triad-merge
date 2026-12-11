@@ -307,7 +307,7 @@ jj refuses a write to an immutable commit, and so does triad, with your `revset-
 
 ### Absorb working-copy edits into the commits that wrote the lines (jj-enabled)
 
-Fix lines across a stack of commits in the working copy, then send each hunk to the commit that last changed the lines it replaces.
+Fix lines across a stack of commits in `@`, then send each hunk to the commit that last changed the lines it replaces.
 
 ```sh
 triad-merge absorb                  # a window of the hunks and the commits they go into
@@ -333,7 +333,7 @@ The first line names the operation the listing read. Each further line is a hunk
 ```sh
 triad-merge absorb src/                      # only these paths
 triad-merge absorb --into 'trunk()..@'       # only these commits (default mutable())
-triad-merge absorb --keep 2                  # hunk 2 stays in the working copy
+triad-merge absorb --keep 2                  # hunk 2 stays in @
 triad-merge absorb --move 1=xyz              # hunk 1 into xyz, a mutable ancestor
 triad-merge absorb --move 1='@--'            # hunk 1 into the grandparent of @
 triad-merge absorb --apply                   # write, as listed

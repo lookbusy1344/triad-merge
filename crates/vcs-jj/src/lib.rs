@@ -102,13 +102,13 @@ pub enum JjError {
     #[error("no operation {op}: {reason}")]
     UnknownOperation { op: String, reason: String },
     /// `diff --op` at an operation before the workspace had a working copy.
-    #[error("the workspace has no working copy at operation {0}")]
+    #[error("the workspace has no @ at operation {0}")]
     NoWorkingCopyAt(String),
     /// `absorb --move` or `--keep` of a hunk that does not exist.
     #[error("no hunk {hunk}; there are {count}")]
     NoHunk { hunk: usize, count: usize },
     /// `absorb --move` to a commit outside the ones a hunk may go into.
-    #[error("{0} is not a mutable ancestor of the working copy in --into")]
+    #[error("{0} is not a mutable ancestor of @ in --into")]
     NotADestination(String),
     /// `absorb --apply` at an operation the repository has moved past: the hunk numbers may
     /// name other hunks now.
@@ -352,14 +352,14 @@ impl JjRepository {
             }
             .write()
             .block_on()
-            .map_err(backend("writing the working-copy commit"))?;
+            .map_err(backend("writing @"))?;
             tx.repo_mut()
                 .set_wc_commit(name.clone(), commit.id().clone())
-                .map_err(backend("moving the working copy"))?;
+                .map_err(backend("moving @"))?;
             tx.repo_mut()
                 .rebase_descendants()
                 .block_on()
-                .map_err(backend("rebasing the working copy's descendants"))?;
+                .map_err(backend("rebasing @'s descendants"))?;
             if colocated {
                 sync_git(
                     tx.repo_mut(),
@@ -426,7 +426,7 @@ impl JjRepository {
                 .get_wc_commit_id(&self.workspace)
                 .map(|id| tx.repo().store().get_commit(id))
                 .transpose()
-                .map_err(backend("reading the working-copy commit"))?;
+                .map_err(backend("reading @"))?;
             sync_git(
                 tx.repo_mut(),
                 workspace.workspace_name(),
@@ -455,14 +455,14 @@ impl JjRepository {
             .get_wc_commit_id(&self.workspace)
             .map(|id| repo.store().get_commit(id))
             .transpose()
-            .map_err(backend("reading the working-copy commit"))?;
+            .map_err(backend("reading @"))?;
         let mut new_wc = tx
             .repo()
             .view()
             .get_wc_commit_id(&self.workspace)
             .map(|id| tx.repo().store().get_commit(id))
             .transpose()
-            .map_err(backend("reading the working-copy commit"))?;
+            .map_err(backend("reading @"))?;
         if let Some(wc) = &new_wc
             && self.is_immutable(tx.repo(), wc, revsets)?
         {
@@ -471,10 +471,10 @@ impl JjRepository {
                 .new_commit(vec![wc.id().clone()], wc.tree())
                 .write()
                 .block_on()
-                .map_err(backend("writing a working-copy commit"))?;
+                .map_err(backend("writing a new @"))?;
             tx.repo_mut()
                 .set_wc_commit(self.workspace.clone(), fresh.id().clone())
-                .map_err(backend("moving the working copy"))?;
+                .map_err(backend("moving @"))?;
             new_wc = Some(fresh);
         }
         let moved = new_wc.filter(|new| old_wc.as_ref().is_none_or(|old| old.id() != new.id()));
@@ -618,7 +618,7 @@ impl JjRepository {
             .view()
             .get_wc_commit_id(&self.workspace)
             .ok_or_else(|| VcsError::NoWorkingCopy(self.root.clone()))?;
-        self.repo.store().get_commit(id).map_err(backend("reading the working-copy commit"))
+        self.repo.store().get_commit(id).map_err(backend("reading @"))
     }
 
     /// The commit `id` names: the full ID of a commit jj's index holds. No revset is parsed.
@@ -1098,7 +1098,7 @@ fn fresh_working_copy(
             .view()
             .get_wc_commit_id(name)
             .ok_or_else(|| VcsError::NoWorkingCopy(root.to_owned()))?;
-        repo.store().get_commit(id).map_err(backend("reading the working-copy commit"))
+        repo.store().get_commit(id).map_err(backend("reading @"))
     };
     let commit = wc_commit(&repo)?;
     match WorkingCopyFreshness::check_stale(locked.locked_wc(), &commit, &repo)
@@ -1159,10 +1159,7 @@ fn import_git_head(
         .reset(&wc_commit)
         .block_on()
         .map_err(backend("resetting the working copy to git's HEAD"))?;
-    tx.repo_mut()
-        .rebase_descendants()
-        .block_on()
-        .map_err(backend("rebasing the working copy's descendants"))?;
+    tx.repo_mut().rebase_descendants().block_on().map_err(backend("rebasing @'s descendants"))?;
     let repo = tx
         .commit(IMPORT_HEAD_DESCRIPTION)
         .block_on()

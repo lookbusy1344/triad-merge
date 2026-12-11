@@ -389,7 +389,7 @@ impl JjRepository {
             .view()
             .get_wc_commit_id(&self.workspace)
             .ok_or_else(|| VcsError::NoWorkingCopy(self.root.clone()))?;
-        repo.store().get_commit(id).map_err(backend("reading the working-copy commit"))
+        repo.store().get_commit(id).map_err(backend("reading @"))
     }
 
     /// The files `matcher` takes that changed from `parent` to `source` and were files on
@@ -425,11 +425,11 @@ impl JjRepository {
                 Some(None) => (Vec::new(), true),
                 Some(Some(TreeValue::File { id, .. })) => (self.read_file(&entry.path, id)?, false),
                 Some(Some(_)) => {
-                    skipped.push((shown(), "not a file in the working copy".to_owned()));
+                    skipped.push((shown(), "not a file in @".to_owned()));
                     continue;
                 }
                 None => {
-                    skipped.push((shown(), "conflicted in the working copy".to_owned()));
+                    skipped.push((shown(), "conflicted in @".to_owned()));
                     continue;
                 }
             };
@@ -478,7 +478,7 @@ fn write_hunks(
     }
     let absorb_source = AbsorbSource::from_tree(source.clone(), source.tree(), parent_tree.clone())
         .block_on()
-        .map_err(backend("reading the working copy's parents"))?;
+        .map_err(backend("reading @'s parents"))?;
     absorb_hunks(repo, &absorb_source, trees.into_iter().collect())
         .block_on()
         .map_err(backend("absorbing the hunks"))?;

@@ -22,6 +22,7 @@ triad is built for jj. git comes second, with parity wherever git has the capabi
   - Outside `vcs-jj` and `vcs-git`, go through `vcs::Repository`, `merge_session::backend::Backend` or the jj-native API, never jj-lib or gix.
   - Bypass an abstraction only when it cannot do the job, such as a read that must not write. Say why in a comment there, and list it in `docs/ARCHITECTURE.md` §4.4. One that copies jj's behaviour also gets a row in `docs/jj-upgrade.md` §5.
 - In a jj repository triad merges with jj's semantics only.
+- Text about jj, in windows, messages, help and docs, calls the working-copy commit `@`, with its change ID where a window lists it. "Working copy" means the files on disk, as in jj's own `stale` messages. Text about git, or shared by both, keeps "working copy".
 
 **jj means jj's default layout**, colocated with git, in fixtures, scripts, docs and manual checks. Write "jj repository", never "colocated jj repository". Name the layout only for an internal repository, which keeps its git store inside `.jj` and behaves differently. The default is named in one place:
 

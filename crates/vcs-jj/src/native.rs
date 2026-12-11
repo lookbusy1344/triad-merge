@@ -210,7 +210,7 @@ impl JjRepository {
                 .get_wc_commit_id(&name)
                 .cloned()
                 .ok_or_else(|| VcsError::NoWorkingCopy(self.root.clone()))?;
-            repo.store().get_commit(&id).map_err(backend("reading the working-copy commit"))
+            repo.store().get_commit(&id).map_err(backend("reading @"))
         };
         let desired = wc_commit(&repo)?;
         let mut locked = workspace
@@ -722,7 +722,7 @@ impl JjRepository {
             let new_wc = (new_wc_id != *old_wc.id())
                 .then(|| tx.repo().store().get_commit(&new_wc_id))
                 .transpose()
-                .map_err(backend("reading the working-copy commit"))?;
+                .map_err(backend("reading @"))?;
             if colocated {
                 sync_git(
                     tx.repo_mut(),

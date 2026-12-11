@@ -285,9 +285,7 @@ pub enum VcsError {
     OutsideRepository(Utf8PathBuf),
     /// The file on disk was materialised from another version than the working-copy
     /// commit's, as when `@` moved in another workspace.
-    #[error(
-        "{0} on disk is not the working-copy commit's; run jj workspace update-stale and try again"
-    )]
+    #[error("{0} on disk does not match @; run jj workspace update-stale and try again")]
     StaleWorkingCopy(Utf8PathBuf),
     /// The working copy's record is of an operation behind or beside the repository's, so
     /// a snapshot would lose or mix changes.

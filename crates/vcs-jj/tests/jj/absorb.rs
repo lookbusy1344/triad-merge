@@ -281,7 +281,7 @@ fn an_immutable_commit_in_into_takes_no_hunk() {
     let moved = HunkChoice::Move { hunk: 1, rev: one.commit.clone() };
     assert_eq!(
         refusal(open(&fixture).absorb(&[], Some("all()"), &[moved], true, None)),
-        format!("{} is not a mutable ancestor of the working copy in --into", one.commit)
+        format!("{} is not a mutable ancestor of @ in --into", one.commit)
     );
     let applied = open(&fixture)
         .absorb(&[], Some("all()"), &[], true, None)
@@ -312,7 +312,7 @@ fn a_choice_of_a_missing_hunk_or_a_foreign_commit_is_refused_before_any_write() 
         (HunkChoice::Keep(0), "no hunk 0; there are 2"),
         (
             HunkChoice::Move { hunk: 1, rev: "@".to_owned() },
-            "@ is not a mutable ancestor of the working copy in --into",
+            "@ is not a mutable ancestor of @ in --into",
         ),
     ] {
         assert_eq!(refusal(open(&fixture).absorb(&[], None, &[choice], true, None)), message);
