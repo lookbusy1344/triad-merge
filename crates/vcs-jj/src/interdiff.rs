@@ -116,7 +116,7 @@ impl JjRepository {
         Ok([rebased, new.tree()])
     }
 
-    fn materialize_options(&self) -> Result<ConflictMaterializeOptions, VcsError> {
+    pub(crate) fn materialize_options(&self) -> Result<ConflictMaterializeOptions, VcsError> {
         let env = self.config.clone().unwrap_or_else(config::ConfigEnv::from_process);
         let loaded =
             config::load(&env, self.root.as_std_path()).map_err(backend("reading jj's config"))?;
@@ -131,7 +131,7 @@ impl JjRepository {
         })
     }
 
-    fn side(
+    pub(crate) fn side(
         &self,
         tree: &MergedTree,
         path: &RepoPathBuf,

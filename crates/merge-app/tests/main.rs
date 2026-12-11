@@ -13,6 +13,7 @@ mod chrome;
 mod collapse;
 mod common;
 mod diff;
+mod diff_resolve;
 mod dirs;
 mod edit_tree;
 mod evolog;

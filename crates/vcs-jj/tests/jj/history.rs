@@ -4,7 +4,7 @@
 use vcs::{Repository as _, VcsError};
 use vcs_jj::config::ConfigEnv;
 use vcs_jj::testing::Fixture;
-use vcs_jj::{JjError, JjRepository, SHORT_ID, VersionState};
+use vcs_jj::{InterdiffSide, JjError, JjRepository, SHORT_ID, VersionState};
 
 fn open(fixture: &Fixture) -> JjRepository {
     fixture.open().with_config(ConfigEnv::default())
@@ -134,4 +134,51 @@ fn a_limit_keeps_the_newest_versions_each_named_where_it_appeared() {
     );
     assert_eq!(summary(&history(1)), [(two, VersionState::File)]);
     assert_eq!(summary(&history(0)), []);
+}
+
+/// The operation of each version's predecessor, newest first.
+fn previous(versions: &[vcs_jj::FileVersion]) -> Vec<Option<String>> {
+    versions.iter().map(|v| v.previous.as_ref().map(|p| p.operation.clone())).collect()
+}
+
+#[test]
+fn each_version_names_the_one_it_replaced_where_that_one_appeared() {
+    let fixture = Fixture::new();
+    fixture.check_out_to_disk();
+    let one = snapshot(&fixture, Some(b"1\n"));
+    // This operation keeps version one, which still appeared at `one`.
+    fixture.commit_on(&[], "unrelated", &[("b.txt", b"b\n")]);
+    snapshot(&fixture, Some(b"2\n"));
+    let versions = open(&fixture).history("a.txt".into(), None).expect("the history");
+    let ids = fixture.operation_ids();
+    let first_absent = ids[ids.len() - 2].clone();
+    assert_eq!(previous(&versions), [Some(one), Some(first_absent), None]);
+}
+
+#[test]
+fn the_oldest_version_under_a_limit_still_names_the_one_it_replaced() {
+    let fixture = Fixture::new();
+    fixture.check_out_to_disk();
+    let one = snapshot(&fixture, Some(b"1\n"));
+    let commit_then = fixture.working_copy_id();
+    snapshot(&fixture, Some(b"2\n"));
+    let versions = open(&fixture).history("a.txt".into(), Some(1)).expect("the history");
+    let previous = versions[0].previous.clone().expect("version one came before");
+    assert_eq!((previous.operation, previous.commit.as_str()), (one, commit_then.as_str()));
+}
+
+#[test]
+fn a_conflicted_version_reads_with_its_markers() {
+    let fixture = Fixture::new();
+    fixture.three_way("a.txt", [b"base\n", b"left\n", b"right\n"]);
+    let commit = vcs::CommitId::new(fixture.working_copy_id());
+    let content = open(&fixture).version_content("a.txt".into(), &commit).expect("it reads");
+    let InterdiffSide::File(bytes) = content else { panic!("a file, got {content:?}") };
+    let text = String::from_utf8(bytes).expect("UTF-8");
+    let lines: Vec<_> = text.lines().collect();
+    assert!(lines[0].starts_with("<<<<<<< "), "{text}");
+    assert!(lines.contains(&"right"), "{text}");
+    assert!(lines.last().is_some_and(|line| line.starts_with(">>>>>>> ")), "{text}");
+    let absent = open(&fixture).version_content("b.txt".into(), &commit).expect("it reads");
+    assert_eq!(absent, InterdiffSide::Absent);
 }

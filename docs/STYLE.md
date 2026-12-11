@@ -36,7 +36,7 @@ Chrome takes the theme's UI font, as Zed's does: the toolbar, the headings, the 
 
 ## Errors
 
-Every error and warning takes `alert::style`: 12 px chrome text on 16 px lines, as a tooltip's and the status bar's, wrapping, in a status colour. An error on the background is `danger`, with the accessible role of an alert. A banner across a window takes `alert::banner_style`: a `danger` fill, or `warning` for a warning, with its text in the theme's near-black, `foreground` in a light theme and `background` in a dark one, since the theme's `danger_foreground` and `warning_foreground` fall below 4.5:1 on those fills. It keeps 12 px text in a window whose base text is the editor's. A dialog keeps room for one line of error under its fields, so a short error shows whole and the controls do not move when it appears; a longer one scrolls in that room.
+Every error and warning takes `alert::style`: 12 px chrome text on 16 px lines, as a tooltip's and the status bar's, wrapping, in a status colour. An error on the background is `danger`, with the accessible role of an alert. A banner across a window takes `alert::banner_style`: a `danger` fill, or `warning` for a warning, with its text in the theme's near-black, `foreground` in a light theme and `background` in a dark one, since the theme's `danger_foreground` and `warning_foreground` fall below 4.5:1 on those fills. It keeps 12 px text in a window whose base text is the editor's. A banner's button, as the diff window's Resolve, is an outlined text button 8 px after the text, on the theme's `background` with `foreground` text, so it reads on the fill in both themes. A dialog keeps room for one line of error under its fields, so a short error shows whole and the controls do not move when it appears; a longer one scrolls in that room.
 
 A message never goes to a window the user cannot see: one another window covers, such as a tool window behind the merge window it just opened, or one minimised or closing. It goes where the user will see it, in a banner or the status line of the visible window, and a test checks that it shows there.
 
@@ -53,7 +53,7 @@ A message never goes to a window the user cannot see: one another window covers,
 - A heading whose text stands in for missing content, such as `(no description set)`, shows it muted at normal weight.
 - A change, commit or operation ID is `id_chip::id_chip`: 8 characters (spec §6.5) at normal weight in the theme's monospace font, at 10 px in a list, since that font looks larger than the UI font beside it, and at the chip text size in a pane heading, 4 px in from the sides of a chip with the theme's radius. The chip's background is the `color-change-id`, `color-commit-id` or `color-operation-id` setting: by default shades of the magenta and blue `jj log` gives a change and a commit, and grey for an operation, so it does not read as a commit's. The text is the background's hue at 25 % lightness, or 85 % on a background under 50 %, which holds 4.5:1 on the defaults and on any pale or dark colour a user sets. The prefix that names the commit alone (spec §6.5) is bold, at 12 % or 97 % lightness: the rest has no room to fade and stay readable. Every list and pane heading uses it. The origin column's IDs stay plain and muted: they repeat down the gutter, beside the regions' bands.
 - A list whose rows are the choices for a row of another list, as absorb's commits are for a hunk, outlines the standing choice: `pick_list::choice`, 1 px of the theme's `list_active_border` mixed a quarter toward `foreground`, at least 3:1 against the background. The selected fill marks only the row the keys are on.
-- A row's own button, as absorb's `Diff`, is a 22 px text button after the row's other parts, inside its 8 px padding, through `pick_list::row_with`. It shows on every row. A double click on the row and a key do the same, and the tooltip names the key.
+- A row's own button, as absorb's `Diff`, is a 22 px text button after the row's other parts, inside its 8 px padding, through `pick_list::row_with`. It shows on every row. A key does the same on the selected row, and the tooltip names the key. In absorb a double click on the row does too; in history a click opens the version's own change, and the button, `Compare with Current`, and Space open it against the current file.
 - A heading's or row's mark, jj's `@` in the stack and absorb windows, sits before its lead on `pick_list::MARKED_BAND`, lime at 35 % strength, with 4 px either side and the theme's radius. Only its IDs' chips share the row with it.
 - Corners take `theme.radius`, 4 px, Zed's `rounded_sm` on its buttons, list items and inputs. `corners::install` writes it into both theme files, over gpui-component's 6 px. Dialogs, menus and other raised surfaces take `theme.radius_lg`, 8 px, Zed's `rounded_lg` (§ Elevation). An element inside a rounded one takes the outer radius less the inset: a menu row, 4 px inside the menu's edge, takes 4 px.
 
@@ -108,7 +108,8 @@ A window opens at the size its content needs, where the system draws the frame:
 | Merge, two-way diff | the `window-size` setting |
 | Open dialog | 440 × 236 |
 | About | 360 × 170, and 24 more with a build line |
-| Directory, history, evolog | 520 × 560 |
+| Directory, evolog | 520 × 560 |
+| History: room for a description beside each row's Compare with Current | 600 × 560 |
 | Stack | 420 × 560 |
 | Absorb | 900 × 600 |
 | Whole-file choice of `edit` | 520 × 136: the header, two rows and an error of two lines |

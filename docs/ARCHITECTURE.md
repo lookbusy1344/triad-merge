@@ -165,7 +165,7 @@ Each reads and writes what a repository holds through the library's own abstract
 The jj-native API (`DESIGN.md` part I) sits on `JjRepository` outside the trait:
 
 - `native`: `stack(revset)` lists conflicted commits and their paths; `conflict_at`, `parent_conflicts_at` read a conflict in any commit; `write_conflict` writes a resolution into a commit in one transaction and rebases its descendants. `CommitEffect` reports what a write would do to each descendant, for the stack window's preview.
-- `history`: a file's versions in the working-copy commit across the operation log, and `working_copy_at(op)`.
+- `history`: a file's versions in the working-copy commit across the operation log, each with the version it replaced; `version_content`, a version's text, conflicts written with jj's markers; and `working_copy_at(op)`.
 - `evolog`: the versions of a change across the operations that rewrote it, and the earlier resolutions of a conflict among them.
 - `interdiff`: an earlier version of a change rebased onto the change's parents, as `jj interdiff` builds it; the paths that differ and what each side holds, conflicts written with jj's markers.
 - `absorb`: the working copy's hunks against its parents, each with the ancestor it goes into, and the moves the user chose.
@@ -282,13 +282,13 @@ The layer under both front ends. It owns everything a merge does outside the eng
 
 ### 8.2 Choosing how to merge
 
-`semantics::choose` picks `Semantics::Git` or `Semantics::Jj`. A repository whose backend takes jj's semantics only, jj's, merges with them, and a git merge there is an error (`DESIGN.md` §B3). `jj_config` maps jj's `merge.same-change` and `merge.hunk-level` onto the engine's options. `choose_marker_style` reads the conflict style the repository's config sets, under git's semantics. `apply_semantics` runs both and sets the result in a form's `MergeOptions`, the one step each front-end form takes. `language` names the grammar for syntax boundaries.
+`semantics::choose` picks `Semantics::Git` or `Semantics::Jj`. A repository whose backend takes jj's semantics only, jj's, merges with them, and a git merge there is an error (`DESIGN.md` §B3). `jj_config` maps jj's `merge.same-change` and `merge.hunk-level` onto the engine's options. `choose_marker_style` reads the conflict style the repository's config sets, under git's semantics. `apply_semantics` runs both and sets the result in a form's `MergeOptions`, the one step each front-end form takes. `MergeRules` holds the run's settings and environment, from which a diff window's Resolve takes the same step. `language` names the grammar for syntax boundaries.
 
 ### 8.3 Loading
 
 - `load` reads a merge's files into `Inputs` and builds the `MergeDocument`.
 - `resolve::load` reads a conflict for `resolve`: from the repository through `read_conflict`, or else from the file's conflict markers (`merge_core::markers`). `load_at_commit` reads one in another jj commit for the stack window.
-- `native` loads the inputs of `diff PATH` (the working-copy file and its parent revision, or a jj operation's version) and lists changed files for `diff [--rev]` and `diff --since`.
+- `native` loads the inputs of `diff PATH` (the working-copy file and its parent revision, or a jj operation's version) and of one history version against the one it replaced (`load_version`), and lists changed files for `diff [--rev]` and `diff --since`.
 - `dir_diff` lists the files that differ between two directories.
 - `edit_tree` is `edit` on three directories (`DESIGN.md` §H7): `Tree::read` pairs the trees into entries, each an `edit::Target`; `document` opens one; `write` puts the selection into OUTPUT. `replay::apply_tree_file` applies a command file to it.
 - `git_select` is git's `stage`, `unstage` and `discard` (`DESIGN.md` §H9): `open` copies the versions of each changed path from `vcs_git::select` into two trees and gives an `edit_tree::Tree` whose `Sink` is the index or the working tree.
@@ -352,7 +352,7 @@ The top panes are rows, not editors: `pane_scroll`, `row_wrap` and `sideways` sc
 
 ### 10.3 Other windows
 
-- `diff_window`: the two-way diff, two editable panes over a `DiffDocument`, with region recomputation debounced off the UI thread; `unified_pane` for the unified layout.
+- `diff_window`: the two-way diff, two editable panes over a `DiffDocument`, with region recomputation debounced off the UI thread; `unified_pane` for the unified layout. `diff_window/resolving.rs` holds the conflict-marker banners and Resolve, which opens a merge window over the diff and takes over the app's `Finish` until it ends.
 - `dir_window`, `stack_window`, `history_window`, `absorb_window`, `whole_window`: tool windows. `whole_window` keeps or drops a path `edit` offers whole. The directory window lists two directories, the working copy's changes, or a jj change's edits since an earlier version (`diff --since`).
 - `tree_window`: `edit` on three directories, and git's `stage`, `unstage` and `discard` (`git_start`). It hosts a merge window per file as a page (`window/page.rs`) and saves and closes for them all; `file_list` is the list beside the panes.
 - `evolog_window`: a jj change's versions; each opens `dir_window` on the change's edits since that version.

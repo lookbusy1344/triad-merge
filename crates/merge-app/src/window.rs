@@ -43,6 +43,7 @@ use merge_core::merge3::{Inputs, Kind, LEFT, RIGHT, Source};
 use merge_core::suggest::{self, EditSuggestion};
 use merge_core::text::Text;
 use merge_core::unusual::{Unusual, escaped};
+use merge_session::MergeRules;
 use merge_session::ending::{Closing, SaveFailed, Undone, UnresolvedSave};
 use merge_session::origin::{self, find_merge};
 use merge_session::repository::Handoff;
@@ -439,6 +440,8 @@ pub struct WindowSettings {
     pub origins: Option<OriginLookup>,
     /// What the open dialog aligns the merge it starts with.
     pub options: MergeOptions,
+    /// What settles the merge a diff window's Resolve opens.
+    pub rules: MergeRules,
     /// What the open dialog compares the diff it starts with (spec §6.4).
     pub diff_options: DiffOptions,
     /// Drive the window and report its frames (DESIGN.md §A6.7).
@@ -509,6 +512,7 @@ impl Default for WindowSettings {
             limit: ByteLimit::DEFAULT,
             origins: None,
             options: MergeOptions::default(),
+            rules: MergeRules::default(),
             diff_options: merge_config::settings::Settings::default().two_way(),
             measure: None,
             file_names: FileNames::default(),

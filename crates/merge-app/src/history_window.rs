@@ -1,30 +1,51 @@
 //! The history window (spec §7.5.2): a file's versions in the working-copy commit across
-//! jj's operation log, newest first. A version opens in the diff window as
-//! `diff PATH --op OP` opens it: the version on the left, the working-copy file on the
-//! right, where lines copied back save. One diff window at a time; closing it lists the
-//! versions again. Closing the history window, or Escape or Cancel, ends the run with 0.
+//! jj's operation log, newest first. A version opens in the diff window on what it changed:
+//! the version it replaced on the left, the version on the right, both read-only. Its
+//! Compare button, or Space, opens it as `diff PATH --op OP` does: the version on the left,
+//! the working-copy file on the right, where lines copied back save. One diff window at a
+//! time; closing it lists the versions again. Closing the history window, or Escape or Cancel, ends the run with 0.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId, Entity, IntoElement,
-    ParentElement as _, Pixels, Render, Window, px,
+    AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId, Entity,
+    InteractiveElement as _, IntoElement, KeyBinding, KeyContext, ParentElement as _, Pixels,
+    Render, Window, actions, px,
 };
+use merge_core::text::Text;
 use merge_session::jj_native::{FileHistory, FileVersion};
-use merge_session::repository::Discovery;
-use merge_session::repository::{Handoff, RunRepository};
+use merge_session::native::{VersionChange, VersionSide};
+use merge_session::repository::{Discovery, Handoff};
 use merge_session::resolve::ResolveError;
 use vcs::RepoKind;
 
 use crate::decorations::Fit;
-use crate::diff_window::{self, DiffFile, DiffLookup, DiffSettings, DiffWindow};
+use crate::diff_window::{self, ConflictHelp, DiffFile, DiffLookup, DiffSettings, DiffWindow};
 use crate::load_error::LoadError;
 use crate::pick_list::{self, State};
 use crate::tool_window::{self, Note};
 use crate::window::{OpenError, Opening, WindowSettings};
-use crate::{ExitCode, ignore_closed_view, strings};
+use crate::{ExitCode, button, ignore_closed_view, strings, tooltip};
 use gpui_kit::SharedString;
+
+actions!(history_window, [CompareCurrent]);
+
+/// The key context of the versions, beside a list's own.
+const VERSIONS_CONTEXT: &str = "HistoryVersions";
+
+/// Bind the versions' own key: Space compares the selected version with the current file.
+pub(crate) fn init(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new("space", CompareCurrent, Some(VERSIONS_CONTEXT))]);
+}
+
+/// The versions' key context: a list's, and their own.
+fn versions_context() -> KeyContext {
+    let mut context = KeyContext::default();
+    context.add(pick_list::CONTEXT);
+    context.add(VERSIONS_CONTEXT);
+    context
+}
 
 /// The element ids tests look up.
 pub const REFRESH_ID: &str = "history-refresh";
@@ -39,8 +60,16 @@ pub fn version_id(version: usize) -> ElementId {
     ElementId::Name(format!("history-version-{version}").into())
 }
 
-/// The window's size: a list beside the diff window, not over it.
-const WINDOW_WIDTH: Pixels = px(520.);
+/// The id of the button that compares version `version`, counted from 0, with the
+/// working-copy file.
+#[must_use]
+pub fn compare_id(version: usize) -> ElementId {
+    ElementId::Name(format!("history-compare-{version}").into())
+}
+
+/// The window's size: a list beside the diff window, not over it, wide enough for a row's
+/// description beside its Compare with Current button (STYLE.md § Window sizes).
+const WINDOW_WIDTH: Pixels = px(600.);
 const WINDOW_HEIGHT: Pixels = px(560.);
 
 /// What the history window opens with: the file, as the command line gave it, the limit,
@@ -57,15 +86,69 @@ pub struct HistoryStart {
     pub watch: bool,
 }
 
-/// A diff window's sides and the repository its line origins read, loaded off the UI
-/// thread.
+/// The listed file.
+#[derive(Debug, Clone)]
+struct Listed {
+    /// The repository's root.
+    root: PathBuf,
+    /// Relative to `root`.
+    path: PathBuf,
+}
+
+/// What a version is compared with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Against {
+    /// The version it replaced.
+    Previous,
+    /// The working-copy file.
+    Current,
+}
+
+/// A diff window's sides, loaded off the UI thread.
 struct Loaded {
     left: DiffFile,
     right: DiffFile,
-    /// The working-copy file's absolute path.
-    file: PathBuf,
-    commit: String,
-    repo: RunRepository,
+    /// The window's title, which also names the language of sides without a file.
+    title: Option<String>,
+    /// None for two versions, which no file on disk holds.
+    origins: Option<DiffLookup>,
+}
+
+/// `version` of `file` against `against`. Blocks on the repository.
+fn load(
+    file: &Listed,
+    version: &FileVersion,
+    against: Against,
+    cwd: &Path,
+    discovery: &Discovery,
+) -> Result<Loaded, LoadError> {
+    match against {
+        Against::Previous => {
+            let shown = file.path.to_string_lossy().into_owned();
+            let VersionChange { before, after } =
+                merge_session::native::load_version(&file.root, &file.path, version, discovery)?;
+            let side =
+                |VersionSide { text, at }| DiffFile::revision(text, strings::revision_title(&at));
+            let before = before.map_or_else(
+                || {
+                    let title = strings::no_file(&shown);
+                    DiffFile::revision(Text::from_utf8(String::new()), title)
+                },
+                side,
+            );
+            Ok(Loaded { left: before, right: side(after), title: Some(shown), origins: None })
+        }
+        Against::Current => {
+            let path = file.root.join(&file.path);
+            let mut repo = discovery.find([cwd]);
+            let (native, commit) =
+                merge_session::native::load_at_operation(&mut repo, &path, &version.operation)?;
+            let (left, right) = crate::run::native_sides(native, repo.discovery().limit())?;
+            let rev = Some(commit.as_str().to_owned());
+            let origins = DiffLookup::Native { path, rev, repo: Handoff::new(repo) };
+            Ok(Loaded { left, right, title: None, origins: Some(origins) })
+        }
+    }
 }
 
 pub struct HistoryWindow {
@@ -73,8 +156,8 @@ pub struct HistoryWindow {
     close: tool_window::Close,
     fit: Fit,
     title: SharedString,
-    /// The file's absolute path; none before the first list lands.
-    file: Option<PathBuf>,
+    /// None before the first list lands.
+    file: Option<Listed>,
     versions: Vec<FileVersion>,
     /// The list is loading.
     listing: bool,
@@ -171,7 +254,8 @@ impl HistoryWindow {
         }
         match listed {
             Ok(FileHistory { root, path, versions }) => {
-                self.file = Some(root.join(path).into_std_path_buf());
+                self.file =
+                    Some(Listed { root: root.into_std_path_buf(), path: path.into_std_path_buf() });
                 self.versions = versions;
                 let len = self.versions.len();
                 self.selection.keep_within(len);
@@ -181,9 +265,9 @@ impl HistoryWindow {
         cx.notify();
     }
 
-    /// Open version `version` in the diff window, loaded off the UI thread. While a diff
-    /// window is open, bring it forward instead.
-    fn open_version(&mut self, version: usize, cx: &mut Context<Self>) {
+    /// Open version `version` against `against` in the diff window, loaded off the UI
+    /// thread. While a diff window is open, bring it forward instead.
+    fn open_version(&mut self, version: usize, against: Against, cx: &mut Context<Self>) {
         if tool_window::raise(self.open, cx) {
             return;
         }
@@ -194,15 +278,10 @@ impl HistoryWindow {
             return;
         }
         self.loading = true;
-        let (op, discovery) = (listed.operation.clone(), self.start.discovery.clone());
-        let dir = self.start.cwd.clone();
-        let loaded = cx.background_spawn(async move {
-            let mut repo = discovery.find([dir.as_path()]);
-            let (native, commit) = merge_session::native::load_at_operation(&mut repo, &file, &op)?;
-            let (left, right) = crate::run::native_sides(native, repo.discovery().limit())?;
-            let commit = commit.as_str().to_owned();
-            Ok::<_, LoadError>(Loaded { left, right, file, commit, repo })
-        });
+        let (listed, discovery) = (listed.clone(), self.start.discovery.clone());
+        let cwd = self.start.cwd.clone();
+        let loaded =
+            cx.background_spawn(async move { load(&file, &listed, against, &cwd, &discovery) });
         tool_window::receive(loaded, Self::arrived, cx);
         cx.notify();
     }
@@ -215,20 +294,20 @@ impl HistoryWindow {
             }
             return;
         }
-        let Loaded { left, right, file, commit, repo } = match loaded {
+        let Loaded { left, right, title, origins } = match loaded {
             Ok(loaded) => loaded,
             Err(error) => {
                 self.note = Some(Note::failed(&error));
                 return cx.notify();
             }
         };
-        let origins =
-            DiffLookup::Native { path: file, rev: Some(commit), repo: Handoff::new(repo) };
         let base = self.start.settings.clone();
         let options = base.diff_options.clone();
         let settings = DiffSettings {
             watch: self.start.watch,
-            ..crate::run::diff_settings(None, options, base, Some(origins), Some(RepoKind::Jj))
+            // The window is about the version, not the file's conflict of today.
+            conflict_help: ConflictHelp::Command(self.start.path.display().to_string()),
+            ..crate::run::diff_settings(title, options, base, origins, Some(RepoKind::Jj))
         };
         self.loading = true;
         let opening = diff_window::open(left, right, settings, cx);
@@ -292,19 +371,46 @@ impl HistoryWindow {
 
     fn activate(&mut self, cx: &mut Context<Self>) {
         if let Some(version) = self.selection.selected() {
-            self.open_version(version, cx);
+            self.open_version(version, Against::Previous, cx);
         }
+    }
+
+    fn compare_selected(&mut self, _: &CompareCurrent, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(version) = self.selection.selected() {
+            self.open_version(version, Against::Current, cx);
+        }
+    }
+
+    /// The button on version `version`'s row that compares it with the working-copy file.
+    fn compare_button(version: usize, cx: &Context<Self>) -> AnyElement {
+        let button = button::outlined(compare_id(version), strings::history_compare(), cx)
+            .accessibility_label(strings::history_compare_current())
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                // The row would take the click too.
+                cx.stop_propagation();
+                this.selection.focus(window, cx);
+                this.selection.select(version);
+                this.open_version(version, Against::Current, cx);
+            }));
+        let tip = tooltip::build_with_action(
+            strings::history_compare_current(),
+            Box::new(CompareCurrent),
+            VERSIONS_CONTEXT,
+        );
+        tooltip::wrap(compare_id(version), button, tip).into_any_element()
     }
 
     fn render_versions(&self, cx: &mut Context<Self>) -> impl Iterator<Item = impl IntoElement> {
         self.versions.iter().enumerate().map(|(v, version)| {
             let state = State { selected: self.selection.is_selected(v), ..State::default() };
-            pick_list::row(version_id(v), &strings::history_version(version), state, cx).on_click(
-                cx.listener(move |this, _: &ClickEvent, _, cx| {
+            let compare = Some(Self::compare_button(v, cx));
+            let content = strings::history_version(version);
+            pick_list::row_with(version_id(v), &content, state, compare, cx).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
                     this.selection.select(v);
-                    this.open_version(v, cx);
-                }),
-            )
+                    this.open_version(v, Against::Previous, cx);
+                },
+            ))
         })
     }
 }
@@ -328,6 +434,8 @@ impl Render for HistoryWindow {
             tool_window::body().child(
                 self.selection
                     .render(LIST_ID, Self::step, Self::activate, cx)
+                    .key_context(versions_context())
+                    .on_action(cx.listener(Self::compare_selected))
                     .children(self.render_versions(cx))
                     .children(empty),
             ),

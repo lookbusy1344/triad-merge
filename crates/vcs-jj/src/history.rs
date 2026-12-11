@@ -12,7 +12,7 @@ use jj_lib::repo_path::RepoPathBuf;
 use pollster::FutureExt as _;
 use vcs::{Repository as _, Timestamp, VcsError};
 
-use crate::{JjError, JjRepository, SHORT_ID, backend};
+use crate::{InterdiffSide, JjError, JjRepository, SHORT_ID, backend};
 
 /// What a version of the file is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +36,25 @@ pub struct FileVersion {
     /// The working-copy commit's full ID at the operation.
     pub commit: vcs::CommitId,
     pub state: VersionState,
+    /// The version this one replaced; none for the oldest in the log.
+    pub previous: Option<PreviousVersion>,
+}
+
+/// Where the version before a listed one is read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviousVersion {
+    /// The operation where the version appeared, or past a limit the last that held it: its
+    /// full ID.
+    pub operation: String,
+    /// The working-copy commit's full ID at the operation.
+    pub commit: vcs::CommitId,
+}
+
+impl FileVersion {
+    /// This version as the one before a newer version.
+    fn as_previous(&self) -> PreviousVersion {
+        PreviousVersion { operation: self.operation.clone(), commit: self.commit.clone() }
+    }
 }
 
 impl JjRepository {
@@ -60,6 +79,8 @@ impl JjRepository {
         let mut operations = std::pin::pin!(walk_ancestors(std::slice::from_ref(&head)));
         let mut versions: Vec<(MergedTreeValue, FileVersion)> = Vec::new();
         let mut last_commit = None;
+        // The version past the limit, which the oldest one kept replaced.
+        let mut past_limit = None;
         while let Some(op) = operations.next().block_on() {
             let op = op.map_err(backend("walking the operation log"))?;
             let view = op.view().block_on().map_err(backend("reading an operation's view"))?;
@@ -85,6 +106,7 @@ impl JjRepository {
                 description: op.metadata().description.clone(),
                 commit: vcs::CommitId::new(id.hex()),
                 state: state(&value),
+                previous: None,
             };
             last_commit = Some(id);
             match versions.last_mut() {
@@ -92,13 +114,38 @@ impl JjRepository {
                 _ => {
                     // A version past the limit ends the run of the last one kept.
                     if limit.is_some_and(|limit| versions.len() == limit) {
+                        past_limit = Some(version.as_previous());
                         break;
                     }
                     versions.push((value, version));
                 }
             }
         }
-        Ok(versions.into_iter().map(|(_, version)| version).collect())
+        let mut versions: Vec<_> = versions.into_iter().map(|(_, version)| version).collect();
+        let mut previous = past_limit;
+        for version in versions.iter_mut().rev() {
+            let this = version.as_previous();
+            version.previous = previous.replace(this);
+        }
+        Ok(versions)
+    }
+
+    /// What `path` holds in `commit`, a version's working-copy commit. A conflict of files is
+    /// written with jj's markers in the user's `ui.conflict-marker-style`, as jj shows it.
+    ///
+    /// # Errors
+    ///
+    /// [`VcsError::OutsideRepository`] for a path outside the root; [`VcsError::Backend`]
+    /// when the commit, the file or jj's config cannot be read.
+    pub fn version_content(
+        &self,
+        path: &Utf8Path,
+        commit: &vcs::CommitId,
+    ) -> Result<InterdiffSide, VcsError> {
+        let repo_path = RepoPathBuf::from_relative_path(path)
+            .map_err(|_| VcsError::OutsideRepository(path.to_owned()))?;
+        let tree = self.commit_by_id(commit)?.tree();
+        self.side(&tree, &repo_path, &self.materialize_options()?)
     }
 
     /// The working-copy commit at the operation `op` names, as jj resolves an operation:

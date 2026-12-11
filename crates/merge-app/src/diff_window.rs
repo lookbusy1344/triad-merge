@@ -10,6 +10,8 @@
 //! its revision's annotation and the text it describes, and carries it onto the pane's text
 //! in the same background step as each recompute.
 
+mod resolving;
+
 use std::borrow::Cow;
 
 use merge_core::unusual::escaped;
@@ -81,11 +83,14 @@ use crate::window::{
 };
 use crate::wrap::Wrap;
 use crate::{
-    Cancel, CopyAsPatch, CopyDifferenceAsPatch, ExitCode, Find, GoToMoveEnd, NextDifference,
+    Cancel, CopyAsPatch, CopyDifferenceAsPatch, Find, GoToMoveEnd, NextDifference,
     PreviousDifference, Redo, Save, SaveAndExit, ToggleCollapseUnchanged, ToggleOriginColumn,
-    ToggleSoftWrap, ToggleSyntax, ToggleUnified, ToggleWhitespace, Typography, Undo, alert, finish,
+    ToggleSoftWrap, ToggleSyntax, ToggleUnified, ToggleWhitespace, Typography, Undo, alert,
     ignore_closed_view,
 };
+
+pub use resolving::{ConflictHelp, RESOLVE_FAILED_ID, RESOLVE_ID, Resolver, markers_banner_id};
+use resolving::{Resolving, held_markers};
 
 /// How long edits must pause before the regions are recomputed (spec §4.6).
 pub const DIFF_DEBOUNCE: Duration = Duration::from_millis(100);
@@ -288,6 +293,8 @@ pub struct DiffSettings {
     /// The lines, left then right, whose difference the window opens on; the first
     /// difference without them, or when no difference holds them.
     pub open_at: Option<[Range<usize>; 2]>,
+    /// What the banner over the right side's conflict markers offers (spec §6.1).
+    pub conflict_help: ConflictHelp,
 }
 
 impl Default for DiffSettings {
@@ -316,6 +323,7 @@ impl Default for DiffSettings {
             temporary: None,
             working_copy: None,
             open_at: None,
+            conflict_help: ConflictHelp::None,
         }
     }
 }
@@ -484,6 +492,8 @@ pub struct DiffWindow {
     found: Flash<(Side, usize, usize)>,
     /// Why edits here do not last, when they do not.
     banner: Option<SharedString>,
+    /// The sides' conflict markers, and the merge window that resolves them.
+    resolving: Resolving,
     /// Why jj did not snapshot the last save, until a save it snapshots.
     snapshot_failed: Option<SharedString>,
     /// The config file's bad lines, which the settings banner shows.
@@ -700,6 +710,7 @@ impl DiffWindow {
             tones,
             chunked: colouring.chunked_factory(left.text.line_count().max(right.text.line_count())),
         };
+        let resolving = Resolving::new(settings.conflict_help.clone(), [&left.text, &right.text]);
         let mut subscriptions = Vec::with_capacity(SIDES.len());
         let sides = files.each_ref().map(|file| DiffSide {
             path: file.origin.path().map(Path::to_path_buf),
@@ -720,7 +731,6 @@ impl DiffWindow {
         let comparison = strings::diff_comparison(&settings.options);
         // Without a working directory, a relative path stays relative.
         let cwd = settings.cwd.as_deref().unwrap_or(Path::new(""));
-        let banner = settings.temporary.map(strings::temporary_banner);
         let watch = settings
             .watch
             .then(|| watch(&panes.each_ref().map(|p| p.origin.path()), cwd, window, cx));
@@ -746,7 +756,8 @@ impl DiffWindow {
             active: Side::Left,
             flash: Flash::default(),
             found: Flash::default(),
-            banner,
+            banner: settings.temporary.map(strings::temporary_banner),
+            resolving,
             snapshot_failed: None,
             settings_errors: None,
             synced: [Pixels::ZERO; 2],
@@ -1049,13 +1060,16 @@ impl DiffWindow {
             }) else {
                 return;
             };
-            let (diffed, carried) = cx
-                .background_spawn(async move { job.run_with(|texts| carried(&origins, texts)) })
+            let (diffed, (carried, markers)) = cx
+                .background_spawn(async move {
+                    job.run_with(|texts| (carried(&origins, texts), held_markers(texts)))
+                })
                 .await;
             ignore_closed_view(this.update_in(cx, |this, window, cx| {
                 this.computing = false;
                 if this.session.install(diffed) {
                     this.install_origins(carried);
+                    this.resolving.install(markers);
                     this.refresh(cx);
                     if this.layout == DiffLayout::Unified {
                         this.show_unified(window, cx);
@@ -1743,6 +1757,9 @@ impl DiffWindow {
     /// failed snapshot leaves the file written and a banner says why. With `AfterSave::Exit`
     /// the window exits once the last save running lands with every side saved.
     fn save(&mut self, after: AfterSave, window: &mut Window, cx: &mut Context<Self>) {
+        if after == AfterSave::Exit && self.raise_merge(cx) {
+            return;
+        }
         for side in SIDES {
             self.send_edits(side, window, cx);
         }
@@ -1803,7 +1820,7 @@ impl DiffWindow {
         }
         cx.notify();
         if exit {
-            finish(ExitCode::Resolved, cx);
+            self.finish_run(cx);
         }
     }
 
@@ -1812,14 +1829,14 @@ impl DiffWindow {
     /// why.
     fn exit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(saving) = self.saving.take() else {
-            finish(ExitCode::Resolved, cx);
+            self.finish_run(cx);
             return;
         };
         cx.spawn_in(window, async move |this, cx| {
             saving.await;
             ignore_closed_view(this.update(cx, |this, cx| {
                 if !this.session.save_failed() {
-                    finish(ExitCode::Resolved, cx);
+                    this.finish_run(cx);
                 }
             }));
         })
@@ -1828,12 +1845,15 @@ impl DiffWindow {
 
     /// Close the window, asking first when a side has unsaved edits. The window exits with 0.
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.raise_merge(cx) {
+            return;
+        }
         for side in SIDES {
             self.send_edits(side, window, cx);
         }
         if !self.session.any_modified() {
             if self.session.request_exit() {
-                finish(ExitCode::Resolved, cx);
+                self.finish_run(cx);
             }
             return;
         }
@@ -2724,6 +2744,7 @@ impl Render for DiffWindow {
             ))
             .children(render_banner(self.settings_errors.as_ref(), |v| &mut v.settings_errors, cx))
             .children(self.banner.clone().map(|text| alert::warning_banner(BANNER_ID, text, cx)))
+            .children(self.render_markers(cx))
             .children(
                 self.snapshot_failed
                     .clone()

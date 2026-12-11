@@ -457,11 +457,15 @@ fn a_git_repository_has_no_working_copy_to_snapshot() {
 }
 
 mod jj {
+    use std::path::Path;
+
     use super::{Change, Content, LeftAt, Revision, absent, file, listed, load, named};
     use merge_session::dir_diff::ChangedFile;
-    use merge_session::native;
+    use merge_session::jj_native;
+    use merge_session::native::{self, VersionChange, VersionSide};
     use merge_session::repository::{Discovery, RunRepository};
     use vcs::RepoKind;
+    use vcs_jj::config::ConfigEnv;
     use vcs_jj::testing::Fixture;
 
     #[test]
@@ -539,6 +543,71 @@ mod jj {
                 exists: false
             }
         );
+    }
+
+    /// A version's text and its title.
+    type Shown = (String, LeftAt);
+
+    /// What each version of `a.txt` in `fixture` changed, newest first: before and after it.
+    fn changes(fixture: &Fixture) -> Vec<(Option<Shown>, Shown)> {
+        let discovery = Discovery::new(ConfigEnv::default());
+        let root = fixture.root().as_std_path();
+        let file = fixture.root().join("a.txt");
+        let history =
+            jj_native::file_history(root, file.as_std_path(), None, &discovery).expect("a history");
+        let side = |side: VersionSide| (side.text.content().to_owned(), side.at);
+        history
+            .versions
+            .iter()
+            .map(|version| {
+                let change = native::load_version(root, Path::new("a.txt"), version, &discovery);
+                let VersionChange { before, after } = change.expect("the version loads");
+                (before.map(side), side(after))
+            })
+            .collect()
+    }
+
+    fn at(operation: &str, exists: bool) -> LeftAt {
+        let revision = Revision::Operation(operation[..vcs_jj::SHORT_ID].to_owned());
+        LeftAt { revision, exists }
+    }
+
+    #[test]
+    fn a_version_loads_with_the_one_it_replaced_and_not_the_file_on_disk() {
+        let fixture = Fixture::new();
+        let one = snapshot(&fixture, b"one\n");
+        let two = snapshot(&fixture, b"two\n");
+        std::fs::remove_file(fixture.root().join("a.txt")).expect("a.txt is removed");
+        let changes = changes(&fixture);
+        let [gone, second, first, start] = &changes[..] else {
+            panic!("four versions, got {changes:?}");
+        };
+        let (one, two) =
+            (("one\n".to_owned(), at(&one, true)), ("two\n".to_owned(), at(&two, true)));
+        assert_eq!(gone.0.as_ref(), Some(&two));
+        assert_eq!((gone.1.0.as_str(), gone.1.1.exists), ("", false));
+        assert_eq!(second, &(Some(one.clone()), two));
+        assert_eq!(first, &(Some(start.1.clone()), one));
+        assert_eq!(start.0, None, "the oldest version replaced none");
+    }
+
+    #[test]
+    fn a_conflicted_operation_compares_by_its_markers() {
+        let fixture = Fixture::new();
+        fixture.three_way("a.txt", [b"a\n", b"left\n", b"right\n"]);
+        fixture.check_out_to_disk();
+        let path = fixture.root().join("a.txt");
+        let conflicted = fixture.operation_ids()[0].clone();
+        let (diff, _) = native::load_at_operation(
+            &mut RunRepository::of_file(path.as_std_path()),
+            path.as_std_path(),
+            &conflicted,
+        )
+        .expect("the inputs load");
+        let on_disk = std::fs::read_to_string(&path).expect("a.txt reads");
+        assert!(on_disk.starts_with("<<<<<<< "), "{on_disk}");
+        assert_eq!(diff.left.content(), on_disk, "as jj writes the conflict to disk");
+        assert_eq!(diff.left_at, at(&conflicted, true));
     }
 
     /// `one` writes `a.txt`; the working copy sits on it, checked out to disk.

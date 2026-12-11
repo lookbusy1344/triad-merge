@@ -367,6 +367,12 @@ impl Handoff {
         taken.unwrap_or_else(|| self.discovery.find(self.dirs.iter().map(PathBuf::as_path)))
     }
 
+    /// The run's discovery, which finds its later repositories.
+    #[must_use]
+    pub const fn discovery(&self) -> &Discovery {
+        &self.discovery
+    }
+
     /// The jj working copy of the run's repository, as [`RunRepository::working_copy`]
     /// gives it, without taking the repository.
     #[must_use]

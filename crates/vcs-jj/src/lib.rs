@@ -16,7 +16,7 @@ mod undo;
 
 pub use absorb::{AbsorbHunk, Absorbed, DEFAULT_INTO, Destination, Goes, HunkChoice, Stay};
 pub use evolog::{ChangeVersion, Evolog, ResolvedPair, VersionOperation};
-pub use history::{FileVersion, VersionState};
+pub use history::{FileVersion, PreviousVersion, VersionState};
 pub use interdiff::{Interdiff, InterdiffSide};
 pub use native::{
     CommitEffect, DEFAULT_ALIASES, Freshness, Origin, Rewrite, StackCommit, StackPath,

@@ -1,5 +1,6 @@
 //! Headless tests of the history window (spec §7.5.2): a file's versions across jj's
-//! operation log, each opening in the diff window against the working-copy file, a refresh
+//! operation log, each opening in the diff window against the version it replaced or the
+//! working-copy file, a refresh
 //! after the diff window closes, and the exit code.
 
 mod jj {
@@ -11,9 +12,9 @@ mod jj {
     };
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{App, Entity, TestAppContext, VisualTestContext};
-    use merge_app::diff_window::{DiffWindow, copy_id};
+    use merge_app::diff_window::{DiffWindow, RESOLVE_ID, copy_id, markers_banner_id};
     use merge_app::history_window::{
-        self, EMPTY_ID, HistoryStart, HistoryWindow, REFRESH_ID, SUMMARY_ID, version_id,
+        self, EMPTY_ID, HistoryStart, HistoryWindow, REFRESH_ID, SUMMARY_ID, compare_id, version_id,
     };
     use merge_app::{ExitCode, WindowSettings};
     use merge_core::diff2::Side;
@@ -136,32 +137,117 @@ mod jj {
     }
 
     #[gpui_kit::test]
-    fn a_version_opens_in_the_diff_window_against_the_working_copy(cx: &mut TestAppContext) {
+    fn a_version_opens_on_what_it_changed_both_sides_read_only(cx: &mut TestAppContext) {
+        let (fixture, [first, second]) = edited();
+        // The file on disk plays no part.
+        std::fs::remove_file(fixture.root().join("a.txt")).expect("a.txt is removed");
+        let started = start(cx, &fixture, None);
+        // The removal is the newest version.
+        click(cx, started.window, version_id(1));
+        let (diff, view) = &only_window::<DiffWindow>(cx);
+        let title = |op: &str| format!("@ at operation {}", &op[..SHORT]);
+        assert_eq!(side(cx, view, Side::Left), ("1\n".to_owned(), title(&first)));
+        assert_eq!(side(cx, view, Side::Right), ("2\n".to_owned(), title(&second)));
+        let read_only = [Side::Left, Side::Right].map(|side| {
+            cx.read(|cx| view.read(cx).editor(side).read(cx).presentation().is_readonly())
+        });
+        assert_eq!(read_only, [true, true]);
+        act(cx, *diff, |window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find(RESOLVE_ID).is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_oldest_version_under_a_limit_opens_on_what_it_changed(cx: &mut TestAppContext) {
+        let (fixture, _) = edited();
+        let started = start(cx, &fixture, Some(1));
+        click(cx, started.window, version_id(0));
+        let (_, view) = &only_window::<DiffWindow>(cx);
+        assert_eq!(side(cx, view, Side::Left).0, "1\n");
+        assert_eq!(side(cx, view, Side::Right).0, "2\n");
+    }
+
+    #[gpui_kit::test]
+    fn compare_opens_a_version_against_the_working_copy(cx: &mut TestAppContext) {
         let (fixture, [first, _]) = edited();
         let started = start(cx, &fixture, None);
-        click(cx, started.window, version_id(1));
+        click(cx, started.window, compare_id(1));
+        assert!(is_selected(cx, started.window, version_id(1)));
         let (_, view) = &only_window::<DiffWindow>(cx);
         let title = format!("@ at operation {}", &first[..SHORT]);
         assert_eq!(side(cx, view, Side::Left), ("1\n".to_owned(), title));
         assert_eq!(side(cx, view, Side::Right).0, "2\n");
+        let saves =
+            cx.read(|cx| !view.read(cx).editor(Side::Right).read(cx).presentation().is_readonly());
+        assert!(saves, "lines copied back save");
+    }
+
+    #[gpui_kit::test]
+    fn space_compares_the_selected_version_with_the_working_copy(cx: &mut TestAppContext) {
+        let (fixture, _) = edited();
+        std::fs::write(fixture.root().join("a.txt"), b"3\n").expect("a.txt is written");
+        let started = start(cx, &fixture, None);
+        press(cx, started.window, "space");
+        assert_eq!(windows::<DiffWindow>(cx).len(), 0, "nothing is selected");
+        for _ in 0..3 {
+            press(cx, started.window, "down");
+        }
+        press(cx, started.window, "space");
+        let (_, view) = &only_window::<DiffWindow>(cx);
+        assert_eq!(side(cx, view, Side::Left).0, "1\n");
+        assert_eq!(side(cx, view, Side::Right).0, "3\n");
+    }
+
+    #[gpui_kit::test]
+    fn a_conflicted_version_opens_with_its_markers_under_a_banner(cx: &mut TestAppContext) {
+        let fixture = Fixture::new();
+        fixture.three_way("a.txt", [b"a\n", b"left\n", b"right\n"]);
+        fixture.check_out_to_disk();
+        let started = start(cx, &fixture, None);
+        assert_eq!(listed(cx, &started.view)[0].1, VersionState::Conflict);
+        click(cx, started.window, version_id(0));
+        let (diff, view) = &only_window::<DiffWindow>(cx);
+        let (text, title) = side(cx, view, Side::Right);
+        assert!(text.starts_with("<<<<<<< "), "{text}");
+        let banner = format!("{title} holds a conflict, shown here as its markers.");
+        assert_eq!(label(cx, *diff, markers_banner_id(Side::Right)), banner);
+        act(cx, *diff, |window, _| assert!(window.try_find(RESOLVE_ID).is_none()));
+        // Beside an old version, the file's conflict of today is named, with the command
+        // that resolves it and no button.
+        press(cx, *diff, "secondary-w");
+        click(cx, started.window, compare_id(0));
+        let (diff, _) = &only_window::<DiffWindow>(cx);
+        assert_eq!(
+            label(cx, *diff, markers_banner_id(Side::Right)),
+            "a.txt is in conflict now, so its markers show here. Run triad-merge resolve a.txt to \
+             resolve it."
+        );
+        act(cx, *diff, |window, _| assert!(window.try_find(RESOLVE_ID).is_none()));
     }
 
     #[gpui_kit::test]
     fn an_absent_version_opens_with_an_empty_left_side(cx: &mut TestAppContext) {
         let (fixture, _) = edited();
         let started = start(cx, &fixture, None);
-        click(cx, started.window, version_id(2));
-        let (_, view) = &only_window::<DiffWindow>(cx);
+        click(cx, started.window, version_id(1));
+        let (diff, view) = &only_window::<DiffWindow>(cx);
         let (text, title) = side(cx, view, Side::Left);
         assert_eq!(text, "");
         assert!(title.ends_with(" (no file)"), "{title}");
+        // The oldest version replaced none.
+        press(cx, *diff, "secondary-w");
+        click(cx, started.window, version_id(2));
+        let (_, view) = &only_window::<DiffWindow>(cx);
+        assert_eq!(side(cx, view, Side::Left), (String::new(), "a.txt (no file)".to_owned()));
+        assert_eq!(side(cx, view, Side::Right).0, "");
     }
 
     #[gpui_kit::test]
     fn a_version_copied_back_and_saved_restores_it_and_the_list_grows(cx: &mut TestAppContext) {
         let (fixture, ops) = edited();
         let started = start(cx, &fixture, None);
-        click(cx, started.window, version_id(1));
+        click(cx, started.window, compare_id(1));
         let (diff, _) = only_window::<DiffWindow>(cx);
         click(cx, diff, copy_id(RegionIx::new(0), Side::Right));
         press(cx, diff, "secondary-s");
@@ -195,7 +281,7 @@ mod jj {
         let started = start(cx, &fixture, None);
         let file = fixture.root().join("a.txt");
         std::fs::remove_file(&file).expect("a.txt is removed");
-        click(cx, started.window, version_id(1));
+        click(cx, started.window, compare_id(1));
         assert_eq!(windows::<DiffWindow>(cx).len(), 0);
         let said = note(cx, &started.view).expect("a note");
         let root = dunce::canonicalize(fixture.root()).expect("the root");
@@ -203,7 +289,7 @@ mod jj {
         assert!(said.starts_with(&format!("cannot find {}: ", missing.display())), "{said}");
         // The window is free to open another version.
         std::fs::write(&file, b"3\n").expect("a.txt is written");
-        click(cx, started.window, version_id(1));
+        click(cx, started.window, compare_id(1));
         assert_eq!(windows::<DiffWindow>(cx).len(), 1);
         assert_eq!(note(cx, &started.view), None);
     }
@@ -286,7 +372,7 @@ mod jj {
         press(cx, started.window, "enter");
         let (_, view) = &only_window::<DiffWindow>(cx);
         let title = format!("@ at operation {}", &first[..SHORT]);
-        assert_eq!(side(cx, view, Side::Left), ("1\n".to_owned(), title));
+        assert_eq!(side(cx, view, Side::Right), ("1\n".to_owned(), title));
     }
 
     #[gpui_kit::test]

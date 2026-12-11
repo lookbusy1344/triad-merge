@@ -457,6 +457,7 @@ mod tests {
             description: description.to_owned(),
             commit: vcs::CommitId::new("cccc".to_owned()),
             state,
+            previous: None,
         }
     }
 

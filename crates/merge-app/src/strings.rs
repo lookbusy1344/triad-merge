@@ -1258,6 +1258,28 @@ pub(crate) fn temporary_banner(tool: diff_tool::Tool) -> SharedString {
     t!("temporary-copy-banner", tool = tool).into()
 }
 
+/// The diff window's banner over the side titled `title`, whose text holds conflict markers.
+pub(crate) fn conflict_markers_side(title: &str) -> SharedString {
+    t!("conflict-markers-side", title = title).into()
+}
+
+/// The diff window's banner over the working-copy file `path`, conflicted now, beside an
+/// earlier version.
+pub(crate) fn conflict_markers_now(path: &str) -> SharedString {
+    t!("conflict-markers-now", path = path).into()
+}
+
+texts! {
+    /// The diff window's banner over a conflicted working-copy file.
+    conflict_markers_file = "conflict-markers-file";
+    /// The button beside it, which opens the merge window.
+    resolve_conflict = "resolve-conflict";
+    /// The button on a row of the history window.
+    history_compare = "history-compare";
+    /// Its accessible name and tooltip.
+    history_compare_current = "history-compare-current";
+}
+
 /// The diff window's banner after a save jj did not snapshot, and why.
 pub(crate) fn snapshot_failed(error: &str) -> SharedString {
     t!("snapshot-failed-banner", error = error).into()
@@ -1827,6 +1849,7 @@ mod tests {
             description: "snapshot working copy".to_owned(),
             commit: vcs::CommitId::new("cccc".to_owned()),
             state,
+            previous: None,
         }
     }
 

@@ -11,10 +11,12 @@ use merge_config::settings::Settings as Stored;
 use merge_content::ByteLimit;
 use merge_core::diff::DiffOptions;
 use merge_core::document::{MergeDocument, MergeOptions, OutputEnding};
+use merge_session::MergeRules;
 use merge_session::WindowForm;
 use merge_session::diff_tool::{self, Access, Tool, ToolPair, ToolSide};
 use merge_session::edit::Target;
 use merge_session::edit_tree::Tree;
+use merge_session::env::Env;
 use merge_session::invocation::{
     Absorb, DiffSince, Edit, Evolog, History, Resolve, Select, Stack, Window,
 };
@@ -29,7 +31,9 @@ use vcs::RepoKind;
 
 use crate::absorb_window::{self, AbsorbStart};
 use crate::assets::AppAssets;
-use crate::diff_window::{self, DiffFile, DiffLookup, DiffSettings, Origin};
+use crate::diff_window::{
+    self, ConflictHelp, DiffFile, DiffLookup, DiffSettings, Origin, Resolver,
+};
 use crate::dir_window::{self, DirStart, Source};
 use crate::evolog_window::{self, EvologStart};
 use crate::history_window::{self, HistoryStart};
@@ -575,6 +579,10 @@ pub(crate) fn diff_settings(
     repo: Option<RepoKind>,
 ) -> DiffSettings {
     DiffSettings {
+        conflict_help: origins
+            .as_ref()
+            .and_then(|lookup| Resolver::of(lookup, &base))
+            .map_or(ConflictHelp::None, |resolver| ConflictHelp::Resolve(Box::new(resolver))),
         working_copy: origins.as_ref().and_then(DiffLookup::working_copy),
         title,
         options,
@@ -665,6 +673,7 @@ fn window_settings(stored: &Stored) -> WindowSettings {
             marker_style: stored.conflict_style.map_or_else(Default::default, Into::into),
             ..MergeOptions::default()
         },
+        rules: MergeRules::new(stored.clone(), Env::from_process()),
         watch_output: Watching::On,
         notice: None,
         ..WindowSettings::default()

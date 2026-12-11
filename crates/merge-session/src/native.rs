@@ -7,10 +7,11 @@ use camino::{Utf8Path, Utf8PathBuf};
 use merge_content::ByteLimit;
 use merge_core::text::{DecodeError, Text};
 use vcs::{CommitId, EntryKind, RepoKind, Repository, RevSpec, TermContent, Tree, VcsError};
-use vcs_jj::{Interdiff, InterdiffSide, JjRepository};
+use vcs_jj::{FileVersion, Interdiff, InterdiffSide, JjRepository, SHORT_ID};
 
 use crate::backend::{self, BACKENDS};
 use crate::dir_diff::{self, Blob, Change, ChangedFile, Content, Difference};
+use crate::jj_native;
 use crate::repository::{Discovery, RunRepository};
 
 /// What `diff PATH` shows: a revision of the file on the left, the working copy on the right.
@@ -160,7 +161,7 @@ pub fn load(
 
 /// Load `path` against the working-copy commit at the jj operation `op` names (`diff
 /// --op`), from the run's repository. Also returns the commit, the revision the line
-/// origins read.
+/// origins read. A version jj records as a conflict shows with its markers.
 ///
 /// # Errors
 ///
@@ -172,17 +173,79 @@ pub fn load_at_operation(
     op: &str,
 ) -> Result<(NativeDiff, vcs::CommitId), NativeError> {
     let absolute = canonical_file(path)?;
-    let repo = repo.require()?;
-    if repo.kind() != RepoKind::Jj {
-        return Err(NativeError::NeedsJj("diff --op"));
-    }
+    let discovery = repo.discovery().clone();
+    let root = repo.require()?.root().as_std_path().to_owned();
+    let jj = jj_native::jj_at(&root, &discovery)?.ok_or(NativeError::NeedsJj("diff --op"))?;
     let relative = absolute
-        .strip_prefix(repo.root())
+        .strip_prefix(jj.root())
         .map_err(|_| VcsError::OutsideRepository(absolute.clone()))?;
-    let (short, commit) = JjRepository::discover(repo.root())?.working_copy_at(op)?;
-    let spec = RevSpec::Expr(commit.as_str().to_owned());
-    let diff = read_left(repo, relative, &spec, Revision::Operation(short), path)?;
-    Ok((diff, commit))
+    let (short, commit) = jj.working_copy_at(op)?;
+    let VersionSide { text: left, at: left_at } = version_side(&jj, relative, &short, &commit)?;
+    Ok((NativeDiff { left, left_at, right: path.to_owned() }, commit))
+}
+
+/// A file in the working-copy commit at a jj operation.
+#[derive(Debug)]
+pub struct VersionSide {
+    /// Empty when no file is there.
+    pub text: Text,
+    pub at: LeftAt,
+}
+
+/// What a version of a file changed: the version it replaced, none for the oldest in the
+/// operation log, and the version.
+#[derive(Debug)]
+pub struct VersionChange {
+    pub before: Option<VersionSide>,
+    pub after: VersionSide,
+}
+
+/// What `version` changed in `path`, relative to `root`, the jj repository's root. Both sides
+/// are read from commits, so the file on disk plays no part. A conflict shows with its
+/// markers.
+///
+/// # Errors
+///
+/// [`NativeError::NeedsJj`] when `root` holds no jj repository; [`NativeError::Vcs`] when
+/// `path` is not UTF-8 or a commit cannot be read; [`NativeError::Decode`] when a side is not text.
+pub fn load_version(
+    root: &Path,
+    path: &Path,
+    version: &FileVersion,
+    discovery: &Discovery,
+) -> Result<VersionChange, NativeError> {
+    let path = utf8(path)?;
+    let jj = jj_native::jj_at(root, discovery)?.ok_or(NativeError::NeedsJj("history"))?;
+    let side = |operation: &str, commit: &CommitId| version_side(&jj, path, operation, commit);
+    Ok(VersionChange {
+        before: version
+            .previous
+            .as_ref()
+            .map(|previous| side(&previous.operation, &previous.commit))
+            .transpose()?,
+        after: side(&version.operation, &version.commit)?,
+    })
+}
+
+/// `path` in `commit`, the working-copy commit at the operation of full ID `operation`.
+fn version_side(
+    jj: &JjRepository,
+    path: &Utf8Path,
+    operation: &str,
+    commit: &CommitId,
+) -> Result<VersionSide, NativeError> {
+    let found = match jj.version_content(path, commit)? {
+        InterdiffSide::File(bytes) => Some(bytes),
+        InterdiffSide::Absent | InterdiffSide::Other => None,
+    };
+    let short = operation.chars().take(SHORT_ID).collect();
+    let at = LeftAt { revision: Revision::Operation(short), exists: found.is_some() };
+    let text = Text::decode(found.unwrap_or_default()).map_err(|source| NativeError::Decode {
+        path: path.to_owned(),
+        rev: commit.to_string(),
+        source,
+    })?;
+    Ok(VersionSide { text, at })
 }
 
 /// A file `absorb` listed, as its hunks compare it.
@@ -373,9 +436,8 @@ pub fn interdiff(
     rev: Option<&str>,
     discovery: &Discovery,
 ) -> Result<InterdiffListing, NativeError> {
-    let mut repo =
-        crate::jj_native::jj_at(cwd, discovery)?.ok_or(NativeError::NeedsJj("diff --since"))?;
-    let interdiff = repo.interdiff(since, rev.unwrap_or(crate::jj_native::WORKING_COPY))?;
+    let mut repo = jj_native::jj_at(cwd, discovery)?.ok_or(NativeError::NeedsJj("diff --since"))?;
+    let interdiff = repo.interdiff(since, rev.unwrap_or(jj_native::WORKING_COPY))?;
     let side = |side: InterdiffSide| match side {
         InterdiffSide::Absent => Side::Absent,
         InterdiffSide::File(bytes) => Side::File(bytes),
@@ -419,8 +481,7 @@ pub fn load_interdiff(
     to: &Path,
     discovery: &Discovery,
 ) -> Result<[Option<Text>; 2], NativeError> {
-    let repo =
-        crate::jj_native::jj_at(root, discovery)?.ok_or(NativeError::NeedsJj("diff --since"))?;
+    let repo = jj_native::jj_at(root, discovery)?.ok_or(NativeError::NeedsJj("diff --since"))?;
     interdiff_texts(&repo, interdiff, utf8(from)?, utf8(to)?)
 }
 
@@ -468,14 +529,13 @@ pub fn interdiff_path(
     rev: Option<&str>,
     discovery: &Discovery,
 ) -> Result<InterdiffFile, NativeError> {
-    let mut repo =
-        crate::jj_native::jj_at(cwd, discovery)?.ok_or(NativeError::NeedsJj("diff --since"))?;
+    let mut repo = jj_native::jj_at(cwd, discovery)?.ok_or(NativeError::NeedsJj("diff --since"))?;
     let absolute = crate::resolve::absolute(&cwd.join(path))?;
     let relative = absolute
         .strip_prefix(repo.root())
         .map_err(|_| VcsError::OutsideRepository(absolute.clone()))?
         .to_owned();
-    let interdiff = repo.interdiff(since, rev.unwrap_or(crate::jj_native::WORKING_COPY))?;
+    let interdiff = repo.interdiff(since, rev.unwrap_or(jj_native::WORKING_COPY))?;
     let texts = interdiff_texts(&repo, &interdiff, &relative, &relative)?;
     Ok(InterdiffFile { interdiff, path: relative, texts })
 }

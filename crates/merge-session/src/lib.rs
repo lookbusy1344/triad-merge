@@ -30,6 +30,7 @@ pub mod stamp;
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::io::{WriteError, write_atomic, write_atomic_with};
 use camino::Utf8PathBuf;
@@ -45,7 +46,7 @@ use merge_syntax::language::Language;
 use vcs::VcsError;
 
 use crate::env::Env;
-use crate::invocation::{MergeFiles, SemanticsFlags, Window};
+use crate::invocation::{DiffFlags, MergeFiles, SemanticsFlags, Window};
 use crate::repository::RunRepository;
 use crate::resolve::Destination;
 use crate::semantics::{Caller, Mode, SemanticsError, choose};
@@ -187,6 +188,39 @@ pub fn apply_semantics(
     options.hunk_level = hunk_level;
     options.marker_style = choose_marker_style(semantics, settings, repo);
     Ok(())
+}
+
+/// What a window that opens a merge of its own settles it by: the run's settings and
+/// environment, as `resolve` takes them. Copies share the settings.
+#[derive(Debug, Clone, Default)]
+pub struct MergeRules {
+    settings: Arc<Settings>,
+    env: Env,
+}
+
+impl MergeRules {
+    #[must_use]
+    pub fn new(settings: Settings, env: Env) -> Self {
+        Self { settings: Arc::new(settings), env }
+    }
+
+    /// The options of `resolve FILE` run from `cwd`, without flags, in `repo`.
+    ///
+    /// # Errors
+    ///
+    /// As [`apply_semantics`].
+    pub fn options(
+        &self,
+        repo: &mut RunRepository,
+        cwd: &Path,
+        file: &Path,
+    ) -> Result<MergeOptions, SessionError> {
+        let settings = self.settings.as_ref();
+        let mut options = DiffFlags::default().merge_options(settings, &MergeOptions::default());
+        let flags = SemanticsFlags::default();
+        apply_semantics(&mut options, flags, settings, repo, Some(file), Some(cwd), &self.env)?;
+        Ok(options)
+    }
 }
 
 /// The markers of a merge under `semantics` ([`semantics::marker_style`]), with the style
