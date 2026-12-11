@@ -72,6 +72,51 @@ mod jj {
         assert_eq!(note(cx, &started.view), None);
     }
 
+    /// The accessible name of each row, newest first.
+    fn row_labels(cx: &mut TestAppContext, started: &Started) -> Vec<String> {
+        let rows = commits(cx, &started.view).len();
+        (0..rows).map(|v| label(cx, started.window, version_id(v))).collect()
+    }
+
+    #[gpui_kit::test]
+    fn a_version_that_differs_in_no_file_is_muted_after_the_check(cx: &mut TestAppContext) {
+        let fixture = Fixture::new();
+        let [child, _, edited] = edited_after_a_rebase(&fixture);
+        // A new description changes no file.
+        let _ = fixture.describe_without_git_export(&edited, "edited");
+        let started = start(cx, &fixture, &child.change_id);
+        let unchanged: Vec<bool> =
+            (0..4).map(|v| cx.read(|cx| started.view.read(cx).unchanged(v))).collect();
+        assert_eq!(unchanged, [false, true, false, false]);
+        let labels = row_labels(cx, &started);
+        let marked: Vec<bool> = labels.iter().map(|l| l.ends_with(" (no changes)")).collect();
+        assert_eq!(marked, [false, true, false, false], "{labels:?}");
+        // Opening it still says why nothing opens.
+        click(cx, started.window, version_id(1));
+        assert_eq!(windows::<DirWindow>(cx).len(), 0);
+        assert_eq!(
+            note(cx, &started.view).as_deref(),
+            Some("No difference from the current version.")
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_current_version_is_marked_current_or_at_for_the_working_copy(cx: &mut TestAppContext) {
+        let fixture = Fixture::new();
+        let [child, ..] = edited_after_a_rebase(&fixture);
+        let started = start(cx, &fixture, &child.change_id);
+        let labels = row_labels(cx, &started);
+        assert!(labels[0].starts_with("current "), "{labels:?}");
+        assert!(labels[1..].iter().all(|l| !l.starts_with("current ")), "{labels:?}");
+
+        fixture.check_out_to_disk();
+        std::fs::write(fixture.root().join("c.txt"), b"c\n").expect("c.txt is written");
+        let at = start(cx, &fixture, "@");
+        let labels = row_labels(cx, &at);
+        assert!(labels[0].starts_with("working copy "), "{labels:?}");
+        assert!(labels[1..].iter().all(|l| !l.starts_with("working copy ")), "{labels:?}");
+    }
+
     #[gpui_kit::test]
     fn a_version_opens_the_change_s_own_edits_since_it(cx: &mut TestAppContext) {
         let fixture = Fixture::new();

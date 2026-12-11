@@ -1,9 +1,12 @@
 //! The evolog window (spec §7.5.4): a jj change's versions across its evolog, newest first.
 //! A version opens `diff --since COMMIT -r REV` in the directory window: the files the change
 //! edited since that version, with a rebase taken out. A version that differs in nothing
-//! opens no window and says so. One directory window at a time. Closing the evolog window,
+//! opens no window and says so. The top row, the current version, carries jj's `@` when the
+//! change is the working copy's, else `current`. After each listing, a background check
+//! finds the versions that differ from it in no file; their rows go muted, `(no changes)`. One directory window at a time. Closing the evolog window,
 //! or Escape or Cancel, ends the run with 0.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use gpui_kit::component::ActiveTheme as _;
@@ -20,6 +23,7 @@ use merge_session::resolve::ResolveError;
 use crate::decorations::Fit;
 use crate::dir_window::{self, DirStart, DirWindow, Source};
 use crate::pick_list::{self, State};
+use crate::strings::Standing;
 use crate::tool_window::{self, Note};
 use crate::window::{OpenError, Opening, WindowSettings};
 use crate::{ExitCode, ignore_closed_view, strings};
@@ -72,6 +76,14 @@ pub struct EvologWindow {
     loading: bool,
     note: Option<Note>,
     selection: pick_list::Selection,
+    unchanged: Unchanged,
+}
+
+/// The versions that differ in no file from the current version `against`.
+#[derive(Default)]
+struct Unchanged {
+    against: Option<vcs::CommitId>,
+    commits: HashSet<vcs::CommitId>,
 }
 
 /// Open the evolog window on `start` and list the versions. `exit` ends the run.
@@ -99,6 +111,7 @@ pub fn start(
             loading: false,
             note: None,
             selection: pick_list::Selection::new(focus),
+            unchanged: Unchanged::default(),
         },
     );
     crate::window::then_update(opening, cx, move |view, cx| {
@@ -155,8 +168,57 @@ impl EvologWindow {
                 let len = evolog.versions.len();
                 self.selection.keep_within(len);
                 self.evolog = Some(evolog);
+                self.check_unchanged(cx);
             }
             Err(error) => self.note = Some(Note::failed(&error)),
+        }
+        cx.notify();
+    }
+
+    /// Whether `version` differs from the current version in no file, as far as the check
+    /// has found.
+    #[must_use]
+    pub fn unchanged(&self, version: usize) -> bool {
+        self.versions().get(version).is_some_and(|v| self.unchanged.commits.contains(&v.commit))
+    }
+
+    /// Find the versions that differ in no file from the current one, off the UI thread,
+    /// unless the current version is the one last checked against.
+    fn check_unchanged(&mut self, cx: &mut Context<Self>) {
+        let Some((current, earlier)) = self.versions().split_first() else {
+            return;
+        };
+        if self.unchanged.against.as_ref() == Some(&current.commit) {
+            return;
+        }
+        let current = current.commit.clone();
+        let earlier: Vec<_> = earlier.iter().map(|v| v.commit.clone()).collect();
+        self.unchanged = Unchanged { against: Some(current.clone()), commits: HashSet::new() };
+        let (cwd, discovery) = (self.start.cwd.clone(), self.start.discovery.clone());
+        let checked = cx.background_spawn(async move {
+            let same = merge_session::native::unchanged_since(&cwd, &earlier, &current, &discovery);
+            (current, same.map(|same| earlier.into_iter().zip(same)))
+        });
+        tool_window::receive(checked, Self::checked, cx);
+    }
+
+    fn checked(
+        &mut self,
+        (against, same): (
+            vcs::CommitId,
+            Result<impl Iterator<Item = (vcs::CommitId, bool)>, NativeError>,
+        ),
+        cx: &mut Context<Self>,
+    ) {
+        if self.unchanged.against.as_ref() != Some(&against) {
+            return;
+        }
+        match same {
+            Ok(same) => {
+                self.unchanged.commits = same.filter_map(|(c, same)| same.then_some(c)).collect();
+            }
+            // The rows stay as listed; Enter on one still says when it differs in nothing.
+            Err(error) => tracing::warn!(%error, "the versions could not be compared"),
         }
         cx.notify();
     }
@@ -285,14 +347,23 @@ impl EvologWindow {
     }
 
     fn render_versions(&self, cx: &mut Context<Self>) -> impl Iterator<Item = impl IntoElement> {
-        self.versions().iter().enumerate().map(|(v, version)| {
+        let working_copy = self.evolog.as_ref().is_some_and(|evolog| evolog.working_copy);
+        self.versions().iter().enumerate().map(move |(v, version)| {
             let state = State { selected: self.selection.is_selected(v), ..State::default() };
-            pick_list::row(version_id(v), &strings::evolog_version(version), state, cx).on_click(
-                cx.listener(move |this, _: &ClickEvent, _, cx| {
+            let standing = if v == 0 {
+                Standing::Current { working_copy }
+            } else if self.unchanged(v) {
+                Standing::Unchanged
+            } else {
+                Standing::Other
+            };
+            let row = strings::evolog_version(version, standing);
+            pick_list::row(version_id(v), &row, state, cx).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
                     this.selection.select(v);
                     this.open_version(v, cx);
-                }),
-            )
+                },
+            ))
         })
     }
 }

@@ -476,18 +476,45 @@ pub(crate) fn evolog_title(change: &str) -> String {
 
 /// A listed version of a change: the commit and the local time its operation ended, then the operation's description, and `(conflict)` when the version holds
 /// a conflict. A version without an operation shows `-`.
-pub(crate) fn evolog_version(version: &ChangeVersion) -> Row {
+/// Where a version in the evolog window stands against the change's current version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Standing {
+    /// The current version, the top row; `working_copy` when the change is jj's `@`.
+    Current { working_copy: bool },
+    /// It differs from the current version in no file.
+    Unchanged,
+    /// It differs, or the check has not landed.
+    Other,
+}
+
+pub(crate) fn evolog_version(version: &ChangeVersion, standing: Standing) -> Row {
     let commit =
         ShortId { text: version.short_commit().to_owned().into(), unique: Some(version.unique) };
     let (time, text) = match &version.operation {
         Some(op) => (Some(shown_time(op.time)), op.description.clone()),
         None => (None, NO_OPERATION.to_owned()),
     };
-    Row {
+    let unchanged = standing == Standing::Unchanged;
+    let trail = match (version.conflicted, unchanged) {
+        (true, true) => Some(t!("version-conflict-no-changes")),
+        (true, false) => Some(t!("version-conflict")),
+        (false, true) => Some(t!("version-no-changes")),
+        (false, false) => None,
+    };
+    let row = Row {
         lead: [Part::Id(IdKind::Commit, commit)].into_iter().chain(time).collect(),
         text: text.into(),
-        trail: version.conflicted.then(|| t!("version-conflict")),
+        trail,
+        quiet: unchanged,
         ..Row::default()
+    };
+    match standing {
+        Standing::Current { working_copy: true } => marked_working_copy(row),
+        Standing::Current { working_copy: false } => {
+            let label = format!("{} {}", t!("version-current"), row.label()).into();
+            Row { label: Some(label), mark: Some(t!("version-current")), ..row }
+        }
+        Standing::Unchanged | Standing::Other => row,
     }
 }
 
@@ -1899,8 +1926,9 @@ mod tests {
             time: OPERATION_TIME,
             description: "rebase commit".to_owned(),
         };
+        let other = Standing::Other;
         assert_eq!(
-            evolog_version(&version(Some(op), true)),
+            evolog_version(&version(Some(op.clone()), true), other),
             Row {
                 lead: vec![
                     Part::Id(IdKind::Commit, commit.clone()),
@@ -1912,13 +1940,30 @@ mod tests {
             }
         );
         assert_eq!(
-            evolog_version(&version(None, false)),
+            evolog_version(&version(None, false), other),
             Row {
                 lead: vec![Part::Id(IdKind::Commit, commit.clone())],
                 text: "-".into(),
                 ..Row::default()
             }
         );
+        let at = evolog_version(
+            &version(Some(op.clone()), false),
+            Standing::Current { working_copy: true },
+        );
+        assert_eq!((at.mark.as_deref(), at.quiet), (Some("@"), false));
+        assert_eq!(at.label().as_ref(), "working copy 01234567 2026-11-13 09:00:00 rebase commit");
+        let current =
+            evolog_version(&version(None, false), Standing::Current { working_copy: false });
+        assert_eq!(current.mark.as_deref(), Some("current"));
+        assert_eq!(current.label().as_ref(), "current 01234567 -");
+        let same = evolog_version(&version(Some(op.clone()), false), Standing::Unchanged);
+        assert_eq!(
+            (same.trail.as_deref(), same.quiet, same.mark),
+            (Some("(no changes)"), true, None)
+        );
+        let same = evolog_version(&version(Some(op), true), Standing::Unchanged);
+        assert_eq!(same.trail.as_deref(), Some("(conflict, no changes)"));
         assert_eq!(evolog_title("kxqpzmvw"), "Versions of kxqpzmvw");
         assert_eq!(interdiff_title("kxqpzmvw", "01234567"), "kxqpzmvw since 01234567");
         assert_eq!(interdiff_summary(1, "01234567"), "1 file since 01234567");

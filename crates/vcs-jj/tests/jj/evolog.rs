@@ -48,6 +48,7 @@ fn each_snapshot_of_the_working_copy_is_a_version_newest_first() {
         assert_eq!(log.versions.len(), 3, "{log:?}");
         assert_eq!(log.versions[2].commit.as_str(), first);
         assert_eq!(log.change_id, fixture.working_copy_commit().change_id);
+        assert!(log.working_copy, "the walk starts from @");
     }
 }
 
@@ -224,4 +225,15 @@ fn deleting_a_conflicted_file_is_no_resolution() {
     let deleted = fixture.amend(&conflicted, &[("b.txt", b"b\n")]);
     assert_eq!(fixture.held_in(&deleted, "a.txt"), vcs_jj::testing::Held::Absent);
     assert_eq!(resolutions(&fixture, &deleted.commit), []);
+}
+
+#[test]
+fn a_change_other_than_at_s_is_not_the_working_copy() {
+    let fixture = Fixture::new();
+    let one = fixture.commit("one", &[("a.txt", b"1\n")]);
+    fixture.check_out_to_disk();
+    let log = evolog(&fixture, &one.change_id, None);
+    assert_eq!(log.change_id, one.change_id);
+    assert!(!log.working_copy, "@ sits on top of one");
+    assert!(evolog(&fixture, "@", None).working_copy);
 }

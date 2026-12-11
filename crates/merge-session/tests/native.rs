@@ -592,6 +592,35 @@ mod jj {
     }
 
     #[test]
+    fn earlier_versions_that_differ_in_no_file_are_found() {
+        let fixture = Fixture::new();
+        let parent = fixture.commit_on(&[], "parent", &[("a.txt", b"1\n")]);
+        let child = fixture.commit_on(&[&parent], "child", &[("a.txt", b"1\n"), ("b.txt", b"x\n")]);
+        // Rebased: its own edit, b.txt, is the same.
+        fixture.amend(&parent, &[("a.txt", b"0\n")]);
+        let rebased = fixture.latest(&child);
+        let edited = fixture.amend(&rebased, &[("a.txt", b"0\n"), ("b.txt", b"y\n")]);
+        let described = fixture.describe_without_git_export(&edited, "edited");
+        let id = |c: &vcs_jj::testing::Committed| vcs::CommitId::new(c.commit.clone());
+        let found = native::unchanged_since(
+            fixture.root().as_std_path(),
+            &[id(&edited), id(&rebased), id(&child)],
+            &id(&described),
+            &Discovery::new(ConfigEnv::default()),
+        )
+        .expect("the versions compare");
+        assert_eq!(found, [true, false, false]);
+        let against_rebased = native::unchanged_since(
+            fixture.root().as_std_path(),
+            &[id(&child)],
+            &id(&rebased),
+            &Discovery::new(ConfigEnv::default()),
+        )
+        .expect("the versions compare");
+        assert_eq!(against_rebased, [true], "a rebase alone changes nothing of the change's own");
+    }
+
+    #[test]
     fn a_conflicted_operation_compares_by_its_markers() {
         let fixture = Fixture::new();
         fixture.three_way("a.txt", [b"a\n", b"left\n", b"right\n"]);

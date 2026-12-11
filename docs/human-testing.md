@@ -1035,7 +1035,7 @@ files: 1
 triad-merge evolog
 ```
 
-- [ ] A window lists the three versions, newest first, each marked `(conflict)`.
+- [ ] A window lists the three versions, newest first, each marked `(conflict)`. The top row carries `@` on the lime band. The middle row, which `jj describe` replaced, is muted and ends `(conflict, no changes)`.
 - [ ] Select the oldest, `4580eab1`, and press Enter: a directory window lists one file, `src/inventory.rs`.
 - [ ] Open it: the earlier version, with jj's conflict markers, on the left; the resolved file on the right. Both sides are read-only.
 - [ ] Select the newest version and press Enter: the window says `No difference from the current version.` and opens nothing.

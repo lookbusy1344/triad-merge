@@ -438,18 +438,7 @@ pub fn interdiff(
 ) -> Result<InterdiffListing, NativeError> {
     let mut repo = jj_native::jj_at(cwd, discovery)?.ok_or(NativeError::NeedsJj("diff --since"))?;
     let interdiff = repo.interdiff(since, rev.unwrap_or(jj_native::WORKING_COPY))?;
-    let side = |side: InterdiffSide| match side {
-        InterdiffSide::Absent => Side::Absent,
-        InterdiffSide::File(bytes) => Side::File(bytes),
-        InterdiffSide::Other => Side::Special,
-    };
-    let mut listed = Vec::new();
-    for path in repo.interdiff_paths(&interdiff)? {
-        let [old, new] = repo.interdiff_sides(&interdiff, &path)?;
-        if let Some((change, content, blob)) = compared(side(old), side(new))? {
-            listed.push((ChangedFile { path: path.into_std_path_buf(), change, content }, blob));
-        }
-    }
+    let listed = interdiff_changes(&repo, &interdiff)?;
     let files = dir_diff::with_rewrites(listed, discovery.limit(), |file| {
         let path =
             Utf8Path::from_path(&file.path).ok_or_else(|| VcsError::NotUtf8(file.path.clone()))?;
@@ -463,6 +452,51 @@ pub fn interdiff(
         }
     })?;
     Ok(InterdiffListing { root: repo.root().as_std_path().to_owned(), interdiff, files })
+}
+
+/// Which of `versions`, earlier commits of one change, differ in no file from its commit
+/// `current`, as [`interdiff`] lists them, in order: the evolog window mutes those
+/// (spec §7.5.4). The working copy is snapshotted once, first.
+///
+/// # Errors
+///
+/// As [`interdiff`].
+pub fn unchanged_since(
+    cwd: &Path,
+    versions: &[CommitId],
+    current: &CommitId,
+    discovery: &Discovery,
+) -> Result<Vec<bool>, NativeError> {
+    let mut repo = jj_native::jj_at(cwd, discovery)?.ok_or(NativeError::NeedsJj("evolog"))?;
+    repo.snapshot()?;
+    versions
+        .iter()
+        .map(|since| {
+            let interdiff = repo.interdiff_of(since, current)?;
+            Ok(interdiff_changes(&repo, &interdiff)?.is_empty())
+        })
+        .collect()
+}
+
+/// Each path whose value differs across `interdiff`, as [`interdiff`] lists it before
+/// renames pair, with its blob.
+fn interdiff_changes(
+    repo: &JjRepository,
+    interdiff: &Interdiff,
+) -> Result<Vec<dir_diff::Listed>, NativeError> {
+    let side = |side: InterdiffSide| match side {
+        InterdiffSide::Absent => Side::Absent,
+        InterdiffSide::File(bytes) => Side::File(bytes),
+        InterdiffSide::Other => Side::Special,
+    };
+    let mut listed = Vec::new();
+    for path in repo.interdiff_paths(interdiff)? {
+        let [old, new] = repo.interdiff_sides(interdiff, &path)?;
+        if let Some((change, content, blob)) = compared(side(old), side(new))? {
+            listed.push((ChangedFile { path: path.into_std_path_buf(), change, content }, blob));
+        }
+    }
+    Ok(listed)
 }
 
 /// The two sides of `from` and `to`, a file [`interdiff`] listed, relative to the

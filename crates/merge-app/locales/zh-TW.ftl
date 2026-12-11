@@ -136,6 +136,9 @@ interdiff-rebased = { $short } 時的 { $change }（已重定基底）
 interdiff-version = { $short } 時的 { $change }
 evolog-no-difference = 與目前版本沒有差異。
 version-absent = （不存在）
+version-current = 目前
+version-no-changes = （無變更）
+version-conflict-no-changes = （衝突，無變更）
 version-other = （其他）
 
 ## Absorb window

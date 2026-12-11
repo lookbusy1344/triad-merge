@@ -52,6 +52,8 @@ pub struct Evolog {
     pub change_id: String,
     /// The change ID as jj shows it: its shortest unique prefix, at least 8 characters.
     pub short_change_id: String,
+    /// The walk starts from the working-copy commit, jj's `@`.
+    pub working_copy: bool,
     pub versions: Vec<ChangeVersion>,
 }
 
@@ -94,7 +96,18 @@ impl JjRepository {
             .collect::<Result<_, VcsError>>()?;
         let short_change_id =
             self.change_info(&start)?.change_id.unwrap_or_else(|| start.change_id().reverse_hex());
-        Ok(Evolog { change_id: start.change_id().reverse_hex(), short_change_id, versions })
+        let working_copy = match self.working_copy_commit() {
+            Ok(commit) => commit.id() == start.id(),
+            // A repository without a workspace has no `@` to start from.
+            Err(VcsError::NoWorkingCopy(_)) => false,
+            Err(error) => return Err(error),
+        };
+        Ok(Evolog {
+            change_id: start.change_id().reverse_hex(),
+            short_change_id,
+            working_copy,
+            versions,
+        })
     }
 
     /// The earlier resolutions of the conflict at `path` in the evolog of the commit `id`,

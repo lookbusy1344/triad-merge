@@ -612,6 +612,7 @@ mod tests {
         let evolog = Evolog {
             change_id: "kxyz".to_owned(),
             short_change_id: "kxyz".to_owned(),
+            working_copy: true,
             versions: vec![
                 ChangeVersion {
                     commit: vcs::CommitId::new("0123456789abcdef".to_owned()),

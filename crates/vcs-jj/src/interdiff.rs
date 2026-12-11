@@ -57,11 +57,31 @@ impl JjRepository {
         self.snapshot()?;
         let old = self.one_commit(self.repo.as_ref(), since, &revsets)?;
         let new = self.one_commit(self.repo.as_ref(), rev, &revsets)?;
+        self.interdiff_between(&old, &new)
+    }
+
+    /// [`JjRepository::interdiff`] of two commits named by ID. Reads only: the caller has
+    /// snapshotted.
+    ///
+    /// # Errors
+    ///
+    /// [`VcsError::UnknownRevision`] when the repository holds either commit, and
+    /// [`VcsError::Backend`] when one cannot be read.
+    pub fn interdiff_of(
+        &self,
+        since: &vcs::CommitId,
+        current: &vcs::CommitId,
+    ) -> Result<Interdiff, VcsError> {
+        let (old, new) = (self.commit_by_id(since)?, self.commit_by_id(current)?);
+        self.interdiff_between(&old, &new)
+    }
+
+    fn interdiff_between(&self, old: &Commit, new: &Commit) -> Result<Interdiff, VcsError> {
         Ok(Interdiff {
             old: crate::commit_id(old.id()),
             new: crate::commit_id(new.id()),
-            old_info: self.change_info(&old)?,
-            new_info: self.change_info(&new)?,
+            old_info: self.change_info(old)?,
+            new_info: self.change_info(new)?,
             rebased: old.parent_ids() != new.parent_ids(),
         })
     }

@@ -136,6 +136,9 @@ interdiff-rebased = { $short } 시점의 { $change } (리베이스됨)
 interdiff-version = { $short } 시점의 { $change }
 evolog-no-difference = 현재 버전과 차이가 없습니다.
 version-absent = (없음)
+version-current = 현재
+version-no-changes = (변경 없음)
+version-conflict-no-changes = (충돌, 변경 없음)
 version-other = (기타)
 
 ## Absorb window

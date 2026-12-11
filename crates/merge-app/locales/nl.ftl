@@ -183,6 +183,9 @@ interdiff-rebased = { $change } op { $short }, gerebased
 interdiff-version = { $change } op { $short }
 evolog-no-difference = Geen verschil met de huidige versie.
 version-absent = (afwezig)
+version-current = huidig
+version-no-changes = (geen wijzigingen)
+version-conflict-no-changes = (conflict, geen wijzigingen)
 version-other = (anders)
 
 ## Absorb window

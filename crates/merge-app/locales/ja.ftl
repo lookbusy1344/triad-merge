@@ -136,6 +136,9 @@ interdiff-rebased = { $short } 時点の { $change }（リベース済み）
 interdiff-version = { $short } 時点の { $change }
 evolog-no-difference = 現在のバージョンとの差分はありません。
 version-absent = （なし）
+version-current = 現在
+version-no-changes = （変更なし）
+version-conflict-no-changes = （競合、変更なし）
 version-other = （その他）
 
 ## Absorb window
