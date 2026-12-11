@@ -84,25 +84,25 @@ Release build on a Mac M4 Pro, 120 Hz display, plain text. [Spec](docs/SPEC.md) 
 
 | Operation | 100k lines | Target | 1M lines | Target |
 |---|--:|--:|--:|--:|
-| Load and merge | 49–54 ms | 100 ms | 529–541 ms | 1 s |
-| Command to first frame | 175–211 ms | 300 ms | 717–844 ms | 1.5 s |
-| Scrolling, frame interval p95 | 8.4 ms | one refresh | 8.3 ms | one refresh |
-| Pick a side, max | 1.1 ms | 16 ms | 6.7 ms | 16 ms |
-| Keystroke, max | 0.7 ms | 8 ms | 5.3 ms | 8 ms |
-| Peak resident memory | 209 MB | 300 MB | 954 MB | 2 GB |
+| Load and merge | 50–53 ms | 100 ms | 525–544 ms | 1 s |
+| Command to first frame | 169–212 ms | 300 ms | 706–854 ms | 1.5 s |
+| Scrolling, frame interval p95 | 8.3 ms | one refresh | 8.4 ms | one refresh |
+| Pick a side, max | 0.7 ms | 16 ms | 7.4 ms | 16 ms |
+| Keystroke, max | 0.7 ms | 8 ms | 4.7 ms | 8 ms |
+| Peak resident memory | 216 MB | 300 MB | 955 MB | 2 GB |
 
 An idle window draws nothing.
 
 ### Against VS Code
 
-The same merges in VS Code 1.147's merge editor, with extensions off, on the same machine. Open time runs from launch until the app goes idle. Memory covers all of each app's processes.
+The same merges in VS Code 1.150's merge editor, with extensions off, on the same machine. Open time runs from launch until the app goes idle. Memory covers all of each app's processes.
 
 | | triad | VS Code |
 |---|--:|--:|
-| Open 100k lines, 261 conflicts | 0.4 s | 4.2–8.1 s |
-| Open 1M lines, 2537 conflicts | 1.3 s | 13–17 s |
-| Memory, 100k lines | 303–315 MB | 1.2 GB |
-| Memory, 1M lines | 889–891 MB | 2.2–2.3 GB |
+| Open 100k lines, 261 conflicts | 0.3–0.4 s | 4.1–7.5 s |
+| Open 1M lines, 2537 conflicts | 1.3 s | 13–14 s |
+| Memory, 100k lines | 294–299 MB | 1.2 GB |
+| Memory, 1M lines | 889 MB | 2.3 GB |
 
 At 1M lines VS Code turns off syntax highlighting to cope; triad keeps it on.
 

@@ -99,9 +99,9 @@ Region offsets live in a Fenwick tree of region byte lengths, and a second one o
 
 #### A4.7 Two-way diff (`merge_core::diff2`)
 
-`DiffDocument` holds two buffers, each a rope with its own history and read-only flag, and the regions with a version. `recompute` takes O(1) rope clones for a background diff. The diff reads each side as a `Text`, one string with a line index. Jobs alive at the same time on the same text share each side's `Text`; the first to need it builds it. The buffer holds the opened file's `Text` until the first job takes it, so the first marks job flattens neither side, and afterwards only a weak reference, so the `Text` drops with the last job that holds it. An idle window keeps one copy of each side, its rope, and a recompute after an edit flattens both sides again. A resident `Text` would spare the unchanged side's flattening and cost the file's bytes and 8 bytes a line per side. On the seeded generator's pairs on an M4 Pro, a recompute after one keystroke on the left (`diff-recompute`) against the same recompute with an earlier job still holding both texts (`diff-recompute-held`), median of 10 samples, each within ±1%: 10k lines, 0.58 MB a side, 1.06 ms against 0.92 ms; 100k lines, 6.0 MB, 12.7 ms against 10.3 ms; 1M lines, 62 MB, 220 ms against 198 ms. At 1M lines a resident `Text` would hold 70 MB a side to save 22 ms, 10%, on a recompute that runs after the edit debounce, so the buffer keeps a weak reference. `install` takes the result only when its version still matches, which gives spec §4.6's debounce. `copy_region` recomputes first when the regions lag the text.
+`DiffDocument` holds two buffers, each a rope with its own history and read-only flag, and the regions with a version. `recompute` takes O(1) rope clones for a background diff. The diff reads each side as a `Text`, one string with a line index. Jobs alive at the same time on the same text share each side's `Text`; the first to need it builds it. The buffer holds the opened file's `Text` until the first job takes it, so the first marks job flattens neither side, and afterwards only a weak reference, so the `Text` drops with the last job that holds it. An idle window keeps one copy of each side, its rope, and a recompute after an edit flattens both sides again. A resident `Text` would spare the unchanged side's flattening and cost the file's bytes and 8 bytes a line per side. On the seeded generator's pairs on an M4 Pro, a recompute after one keystroke on the left (`diff-recompute`) against the same recompute with an earlier job still holding both texts (`diff-recompute-held`), median of 10 samples, each within ±4%: 10k lines, 0.58 MB a side, 1.03 ms against 0.88 ms; 100k lines, 6.0 MB, 12.7 ms against 10.2 ms; 1M lines, 62 MB, 210 ms against 196 ms. At 1M lines a resident `Text` would hold 70 MB a side to save 15 ms, 7%, on a recompute that runs after the edit debounce, so the buffer keeps a weak reference. `install` takes the result only when its version still matches, which gives spec §4.6's debounce. `copy_region` recomputes first when the regions lag the text.
 
-The moves (spec §4.6) run with the regions in each recompute and install with them as one `Diffed`, so they never name regions of another version. `diff2::moves` keys every right line of a `Changed` region once, by `line_key`, into a map from key to its places. Each block checks only the places of its line with the fewest, shifted back by that line's offset and kept inside the region; a block that matches twice stops at the second. A block of lines that each repeat many times among the inserted lines still checks every place of the rarest. Anchoring on the first line instead is quadratic where many blocks start with `}` or a blank line: 4.3 s at 100k lines. The benchmark `diff-load-braced` (`testing::generate_braced_changes`) builds that case: every block starts with `}`. On an M4 Pro the search costs 1.2 ms at 100k lines and 24 ms at 1M, of a load of 6.0 ms and 78 ms; on the generated pair, 0.1 ms and 1.2 ms of 9.5 ms and 190 ms. Every split of git's histogram on the braced pair takes one run off its region's front (§B6). Places that overlap another block's, found by a sweep in order of start with the largest end so far, drop out. `suggest::carried_edit` keeps its own search: it compares bytes, inside one-side regions of a merge, and needs no map for one conflict.
+The moves (spec §4.6) run with the regions in each recompute and install with them as one `Diffed`, so they never name regions of another version. `diff2::moves` keys every right line of a `Changed` region once, by `line_key`, into a map from key to its places. Each block checks only the places of its line with the fewest, shifted back by that line's offset and kept inside the region; a block that matches twice stops at the second. A block of lines that each repeat many times among the inserted lines still checks every place of the rarest. Anchoring on the first line instead is quadratic where many blocks start with `}` or a blank line: 4.3 s at 100k lines. The benchmark `diff-load-braced` (`testing::generate_braced_changes`) builds that case: every block starts with `}`. On an M4 Pro the search costs 1.2 ms at 100k lines and 19 ms at 1M, of a load of 6.0 ms and 75 ms; on the generated pair, 0.1 ms and 1.1 ms of 9.3 ms and 173 ms. Every split of git's histogram on the braced pair takes one run off its region's front (§B6). Places that overlap another block's, found by a sweep in order of start with the largest end so far, drop out. `suggest::carried_edit` keeps its own search: it compares bytes, inside one-side regions of a merge, and needs no map for one conflict.
 
 The intra-line marks (spec §5) also run in each recompute and install with the regions in `Diffed`. `diff2::marks` pairs each changed region's lines outside the move ends in order, left with right, and gives each side the byte ranges `diff::intraline` finds, terminators left out. `diff::intraline` drops a pair under the `Similarity` floor: kept characters other than whitespace against those of the longer line, in integer thousandths, so `DiffOptions` stays `Eq`. Whitespace stays out of the count because indentation alone made unrelated lines look half alike. At 0.5 the floor clears pairs of unrelated code, which keep 6–50% of their characters, and keeps renames and edited arguments, which keep 58–95%. The floor lives in `DiffOptions` so it reaches both windows, `MergeDocument::options` and the journal without new plumbing; no comparison reads it. They cost about 1.3 µs per pair on an M4 Pro: 130 ms when all 100k lines differ, 1.3 s at 1M, against a diff of 20 ms and 480 ms. That breaks spec §9's load target, so `DiffDocument::new` leaves the marks empty and the window computes them off the UI thread from `DiffDocument::marking`; `install_marks` takes them only for the current version. `copy_region` while the regions lag runs a recompute, marks included, on the UI thread.
 
@@ -238,32 +238,32 @@ A change to the alignment options re-aligns the open merge while every region ke
 
 `merge_app::measure`: `TRIAD_MEASURE=open|scroll-rows|scroll-result|type|pick|syntax` makes the window act once a frame for 300 frames, reports frame intervals and each action's time on stderr, and exits with 2 without writing. `script/measure-app` runs every mode at 100k and 1M lines and fails on a missed spec §9 target. A window in the background gets 41.7 ms frames and keystrokes three to four times slower, from macOS; keep it frontmost. `script/ax-tree.swift` prints and presses the accessibility tree; GPUI builds it on the first query, so that query can return an empty window.
 
-`script/measure-app 120`, 2026-12-09. The 100k open mode takes 193 ms when run alone. The first launch in the batch takes 355 ms.
+`script/measure-app 120`, 2026-12-11:
 
 | Measure | 100k lines | 1M lines |
 |---|--:|--:|
-| Load and merge | 49–54 ms | 529–541 ms |
-| First frame | 175–211 ms | 717–844 ms |
-| Scroll the top panes, frame p95 | 8.4 ms | 8.3 ms |
-| Scroll the result, frame p95 | 8.4 ms | 8.3 ms |
-| Keystroke work, mean | 0.3 ms | 2.2 ms |
-| Keystroke work, max | 0.7 ms | 5.3 ms |
-| Pick work, mean | 0.5 ms | 5.0 ms |
-| Pick work, max | 1.1 ms | 6.7 ms |
-| Peak RSS | 209 MB | 954 MB |
+| Load and merge | 50–53 ms | 525–544 ms |
+| First frame | 169–212 ms | 706–854 ms |
+| Scroll the top panes, frame p95 | 8.3 ms | 8.3 ms |
+| Scroll the result, frame p95 | 8.3 ms | 8.4 ms |
+| Keystroke work, mean | 0.4 ms | 2.3 ms |
+| Keystroke work, max | 0.7 ms | 4.7 ms |
+| Pick work, mean | 0.5 ms | 4.9 ms |
+| Pick work, max | 0.7 ms | 7.4 ms |
+| Peak RSS | 216 MB | 955 MB |
 
-`script/check-bench`, 2026-11-24; `load` and `load-braced` 2026-12-04:
+`script/check-bench`, 2026-12-11:
 
 | Benchmark | 100k lines | 1M lines |
 |---|--:|--:|
-| `load` | 21 ms | 397 ms |
-| `load-braced`, git's histogram on `}` repeated in every other unit | 21 ms | 233 ms |
-| `load-jj` | 45 ms | 535 ms |
-| `load-word-small`, a one-line conflict every 20 lines | 56 ms | 668 ms |
-| `load-word-large`, one conflict over the whole file | 1.59 s | 16.0 s |
-| `load-word-small-rust-bounded` | 50 ms | 542 ms |
-| `load-deep-rust-bounded` | 48 ms | 503 ms |
-| `toggle` | 0.8 µs | 0.9 µs |
+| `load` | 21 ms | 375 ms |
+| `load-braced`, git's histogram on `}` repeated in every other unit | 20 ms | 229 ms |
+| `load-jj` | 41 ms | 507 ms |
+| `load-word-small`, a one-line conflict every 20 lines | 55 ms | 650 ms |
+| `load-word-large`, one conflict over the whole file | 1.57 s | 15.8 s |
+| `load-word-small-rust-bounded` | 49 ms | 534 ms |
+| `load-deep-rust-bounded` | 47 ms | 500 ms |
+| `toggle` | 0.7 µs | 0.9 µs |
 | `keystroke` | 0.8 µs | 0.9 µs |
 | Session heap, git | 32 MB | 363 MB |
 | Session heap, jj | 56 MB | 607 MB |
@@ -272,11 +272,11 @@ A change to the alignment options re-aligns the open merge while every region ke
 
 What sets these figures:
 
-- **First frame.** Interval 0 holds the editor's line layout; the editor reads the lines in one pass through `LinesFrom`. Interval 1 (44–53 ms) fills the glyph atlas and builds Metal pipelines, once.
+- **First frame.** Interval 0 holds the editor's line layout; the editor reads the lines in one pass through `LinesFrom`. Interval 1 (32–35 ms) fills the glyph atlas and builds Metal pipelines, once.
 - **Journal hashing** runs once per input on its own thread, so the window shows first.
 - **Incremental refresh.** The editor moves its decorations with each edit; `refresh` compares the new bands with the moved ranges (`marks::bands_unchanged`) and rebuilds only when a range or look differs. The keystroke maximum at 1M is the first key into a region, which changes its look. A pick always rebuilds. Bands, placeholders and status counts still scan every region per command.
 - **Ruler.** `ruler::painted` gives each whole pixel the style of the last mark on it and joins equal neighbours, so a long file paints no more runs than the strip has pixels. One quad per mark took a third of the main thread at 1M.
-- **Alignment** is 381 of load's 456 ms at 1M and grows faster than linear (17 ms at 100k): the first place to look if load nears 1 s.
+- **Alignment** is most of load. Benched alone (`align`) it takes 20 ms at 100k and 382 ms at 1M, which grows faster than linear: the first place to look if load nears 1 s.
 - **Known whole-text copies**, each a few milliseconds and one file's size at 1M: `Recompute::run` copies both diff texts twice; `MergeDocument::output` copies the rope to save; `Text` keeps an 8-byte line start per line where `u32` would do under 4 GiB.
 
 **Idle memory.** The caret's blink draws every 500 ms, which keeps the Metal driver's reclaimable blocks in use: a bare GPUI window takes 52 MB idle and 185 MB blinking. Triad sets the theme's `cursor_blink` to rest, shown, after 10 s without a key, click or focus. At rest the demo diff of `fixtures/demo/code_a.py` and `code_b.py` takes 98 MB of physical footprint (p4merge: 121 MB): 37 MB of drawables, 33 MB of heap, and the binary. GPUI counts a window losing the front as a blur, which stops the blink. GPUI's per-window path texture and the drawables remain.
@@ -561,16 +561,16 @@ A region's text, less surrounding whitespace, is its core; a cut is a byte offse
 
 | Measure | 100k lines | 1M lines |
 |---|--:|--:|
-| `align-jj` | 34 ms | 426 ms |
-| `load-word-small-rust`, boundaries off | 45 ms | 498 ms |
-| `load-word-small-rust`, bounded | 50 ms | 541 ms |
-| `load-deep-rust`, boundaries off | 43 ms | 458 ms |
-| `load-deep-rust`, bounded | 49 ms | 510 ms |
+| `align-jj` | 33 ms | 418 ms |
+| `load-word-small-rust`, boundaries off | 45 ms | 495 ms |
+| `load-word-small-rust`, bounded | 49 ms | 534 ms |
+| `load-deep-rust`, boundaries off | 42 ms | 454 ms |
+| `load-deep-rust`, bounded | 47 ms | 500 ms |
 
 - `load-word-large` is one call to jj-core's `ContentDiff::by_word`, about 16 µs per line, as jj's own word merge makes. Spec §9 exempts it (§B7, decision 5); `script/check-bench` holds it below 2 s at 100k and 20 s at 1M.
 - `cargo bench -p merge-syntax --bench boundaries` writes valid Rust: four-line functions with a conflict in every fifth. The deep case parses each conflict's window in both sides, about 9 µs a conflict on one core.
-- **Deep refinement on one core.** With `RAYON_NUM_THREADS=1`, `load-deep-rust` at 1M lines takes about 527 ms at `main` and 490 ms at the 2026-11-09 import (`5b918537`), on Rust 1.100.1; each figure is the fastest of three criterion runs. Move detection at load (`495a1d04`, change `pxptqqqy`, "find the blocks each side of a merge moved from base") costs 21 ms of the 37: 489 ms at its parent, 510 ms with it. Six other `merge-core` commits on the path each measure within 4 ms of their parent. The other 16 ms arrive after `f0b74514` (509 ms) and are not attributed. Single runs vary by up to 80 ms after a release build, so a bisect on a fixed threshold names the wrong commit. On all cores the case takes 458 ms; the gap is not pursued.
-- **git's histogram on regular input.** In the `deep` triple and the braced pair, the unchanged runs are all about one length and each region's anchor is its first run, so each split takes one run off the front and the recursion goes thousands of levels deep. git's `xhistogram.c` fills a table and scans the whole region at every level: `git merge-file` takes 1.27 s on the 100k-line `deep` triple. `histogram.rs` picks the same anchors at the cost of the lines each split drops. The larger part of a split runs next on the same occurrence table, narrowed by the lines it drops; the smaller part fills a table of its own. A scan stops once the best run holds a line unique in its region and no line left in the region can end a longer run. `RunBound` bounds a run ending on each line of `after` by the adjacent pairs of lines before it that also stand side by side in `before`, and a max tree finds the last line whose bound exceeds the best length. The headless merge of the 100k-line `deep` triple under git semantics takes 20 ms, 224 ms at 1M. The two-way diff runs the same code: `diff-load-braced` takes 6.0 ms at 100k lines and 78 ms at 1M. `load` on the generated triple takes 14% less than with git's full scan: 397 ms at 1M lines, against 462 ms. A property test checks every anchor against git's full scan, kept in the tests as the reference; the oracle corpora check the hunks against git.
+- **Deep refinement on one core.** With `RAYON_NUM_THREADS=1`, `load-deep-rust` at 1M lines takes about 527 ms at `main` and 490 ms at the 2026-11-09 import (`5b918537`), on Rust 1.100.1; each figure is the fastest of three criterion runs. Move detection at load (`495a1d04`, change `pxptqqqy`, "find the blocks each side of a merge moved from base") costs 21 ms of the 37: 489 ms at its parent, 510 ms with it. Six other `merge-core` commits on the path each measure within 4 ms of their parent. The other 16 ms arrive after `f0b74514` (509 ms) and are not attributed. Single runs vary by up to 80 ms after a release build, so a bisect on a fixed threshold names the wrong commit. On all cores the case takes 454 ms; the gap is not pursued.
+- **git's histogram on regular input.** In the `deep` triple and the braced pair, the unchanged runs are all about one length and each region's anchor is its first run, so each split takes one run off the front and the recursion goes thousands of levels deep. git's `xhistogram.c` fills a table and scans the whole region at every level: `git merge-file` takes 1.27 s on the 100k-line `deep` triple. `histogram.rs` picks the same anchors at the cost of the lines each split drops. The larger part of a split runs next on the same occurrence table, narrowed by the lines it drops; the smaller part fills a table of its own. A scan stops once the best run holds a line unique in its region and no line left in the region can end a longer run. `RunBound` bounds a run ending on each line of `after` by the adjacent pairs of lines before it that also stand side by side in `before`, and a max tree finds the last line whose bound exceeds the best length. The headless merge of the 100k-line `deep` triple under git semantics takes 20 ms, 224 ms at 1M. The two-way diff runs the same code: `diff-load-braced` takes 6.0 ms at 100k lines and 75 ms at 1M. `load` on the generated triple takes 14% less than with git's full scan: 397 ms at 1M lines, against 462 ms. A property test checks every anchor against git's full scan, kept in the tests as the reference; the oracle corpora check the hunks against git.
 
 ### B7 Decisions
 
@@ -620,12 +620,12 @@ Each input annotates in a background task; a failure is logged and leaves that i
 
 #### C5.5 Cost
 
-`cargo bench -p merge-cli --bench annotate`, 2026-10-29: one 100-line file whose line 0 comes from the first commit, so every annotation walks the whole history.
+`cargo bench -p merge-cli --bench annotate`, 2026-12-11: one 100-line file whose line 0 comes from the first commit, so every annotation walks the whole history.
 
 | Commits | git (gix-blame) | jj (jj-lib) |
 |---|---|---|
-| 1,000 | 213 ms | 78 ms |
-| 10,000 | 1.93 s | 890 ms |
+| 1,000 | 169 ms | 71 ms |
+| 10,000 | 1.80 s | 873 ms |
 
 Linear in the commits walked: about 0.2 ms each on git and 0.09 ms on jj. Spec §9 sets no target.
 
@@ -697,15 +697,15 @@ The repository is the working directory's, else PATH's. Inputs are the terms, si
 - In a colocated workspace, `take_snapshot` takes jj's `git_import_export.lock` in the repository directory before it loads the head operation, and `rewrite` takes it before its snapshot and holds it through the head load, the transaction, `reset_head`, the export, the commit and the checkout, passing it to `take_snapshot`, which then takes no lock of its own. jj-cli waits for the same lock before it loads, so a jj command and triad do not both build on one head and leave two. An internal workspace has no such lock in jj either: a jj command that commits between triad's load and triad's commit leaves two heads, which jj merges on its next command and triad refuses until then.
 - Snapshot options come from the user's jj config: `snapshot.auto-track` with the layers' `[fileset-aliases]`, `snapshot.max-new-file-size` (0 is no limit), and git's ignore files. `fsmonitor` is always `none`: triad's jj-lib has no watchman.
 
-`cargo bench -p merge-cli --bench resolve`, 2026-12-02:
+`cargo bench -p merge-cli --bench resolve`, 2026-12-11:
 
 | | 10k files | 100k files |
 |---|--:|--:|
-| jj: load a conflict | 14 ms | 110 ms |
-| jj: list conflicts | 12 ms | 98 ms |
-| jj: record a save | 19 ms | 132 ms |
-| git: load a conflict | 1.7 ms | 12 ms |
-| git: stage a save | 3.9 ms | 34 ms |
+| jj: load a conflict | 13 ms | 111 ms |
+| jj: list conflicts | 12 ms | 100 ms |
+| jj: record a save | 18 ms | 136 ms |
+| git: load a conflict | 1.7 ms | 11 ms |
+| git: stage a save | 3.8 ms | 33 ms |
 
 `jj util snapshot` on the same shape takes 108 ms unchanged and 176 ms after one edit: the cost is jj's scan, which `jj resolve` pays too. Saves, lists and loads run off the UI thread. `resolve::load` takes `Snapshot::Taken` to read at a snapshot the caller just took, so the queue makes two scans per file.
 
@@ -885,19 +885,19 @@ gpui-component's light comment colour `#007fff` is 3.83:1 on white and 2.8–3.4
 
 A full parse costs about 90 bytes per byte of text: one 3.2 MB file of real Rust takes about 290 MB, and full parses of three 100k-line inputs reached 1 GB. Colouring costs about 31 µs per generated line and 10 µs per line of real Rust, parse, query and paint together. Hence chunks on screen only (§F4) and whole-file editors only up to 20 000 lines (§F4.1).
 
-`script/measure-app 120 rs`, 2026-11-04. The `rs` run names the output `out.rs`, so all four texts parse as Rust; the generated lines parse with error nodes.
+`script/measure-app 120 rs`, 2026-12-11. The `rs` run names the output `out.rs`, so all four texts parse as Rust; the generated lines parse with error nodes.
 
 | Measure | 100k lines | 1M lines |
 |---|--:|--:|
-| First frame | 217–257 ms | 762–780 ms |
-| Scrolling the result, frame p95 | 8.4 ms | 8.5 ms |
-| Keystroke, max | 0.6 ms | 5.3 ms |
-| Pick, max | 0.5 ms | 5.2 ms |
-| Peak resident memory | 208–263 MB | 911–934 MB |
+| First frame | 197–229 ms | 761–901 ms |
+| Scrolling the result, frame p95 | 8.4 ms | 8.4 ms |
+| Keystroke, max | 0.6 ms | 5.1 ms |
+| Pick, max | 2.1 ms | 7.4 ms |
+| Peak resident memory | 211–248 MB | 869–961 MB |
 
 The editors parse inline Markdown as one text from the first range with markup to the last, so a block line between two, such as a link reference definition, takes inline colours from text a chunk of the top panes may not hold. There the two can differ; whole, they match.
 
-The rows on screen colour 110–185 ms after the first frame at any length; a chunk scrolled to parses in about 60 ms. Spans take about 12 bytes per capture run: the top panes stay within about 50 MB of plain text at 1M lines, the chunked result within 70 MB.
+The rows on screen colour about 67 ms after the first frame at either length; a chunk scrolled to parses in about 60 ms. Spans take about 12 bytes per capture run: the top panes stay within about 50 MB of plain text at 1M lines, the chunked result within 70 MB.
 
 ### F9 Decisions
 
