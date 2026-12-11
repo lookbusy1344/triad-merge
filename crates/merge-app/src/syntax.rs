@@ -122,9 +122,8 @@ impl Colouring {
 }
 
 /// Register the queries shared by triad's panes and the editors. gpui-component ships
-/// the same C# and Swift queries. Its Kotlin query names nodes its grammar lacks. Its
-/// C++ query holds only the lines C++ adds to C's. TSX takes TypeScript's whole query
-/// and injections. See `docs/gpui-kit-issues.md`.
+/// the same C# and Swift queries. Its C++ query holds only the lines C++ adds to C's. TSX
+/// takes TypeScript's whole query and injections (`docs/DESIGN.md` §F2).
 pub(crate) fn register_queries() {
     let registry = LanguageRegistry::singleton();
     for language in Language::ALL {
@@ -674,6 +673,22 @@ mod tests {
         assert_eq!(call[23..30], [style(&theme, "constant"); 7], "nullptr: {call:?}");
         let class = bytes(2, "class B {};".len());
         assert_eq!(class[0..5], [style(&theme, "keyword"); 5], "class: {class:?}");
+    }
+
+    #[test]
+    fn kotlin_colours_its_control_flow_and_imports_as_keywords() {
+        register_queries();
+        let theme = HighlightTheme::default_light();
+        let source = "import a.b\nfun c() {\n    for (d in e) if (d) f()\n}\n";
+        let syntax = chunked(Language::Kotlin, Source::Base(0), &text(source), syntax::CHUNK_LINES);
+        let bytes = |line: usize, length: usize| {
+            per_byte(length, &syntax.line(Source::Base(0), line, &theme))
+        };
+        let import = bytes(0, "import a.b".len());
+        assert_eq!(import[0..6], [style(&theme, "keyword"); 6], "import: {import:?}");
+        let body = bytes(2, "    for (d in e) if (d) f()".len());
+        assert_eq!(body[4..7], [style(&theme, "keyword"); 3], "for: {body:?}");
+        assert_eq!(body[17..19], [style(&theme, "keyword"); 2], "if: {body:?}");
     }
 
     #[test]

@@ -189,7 +189,6 @@ impl Language {
         match self {
             Self::CSharp => Some(Cow::Borrowed(tree_sitter_c_sharp::HIGHLIGHTS_QUERY)),
             Self::Swift => Some(Cow::Borrowed(tree_sitter_swift::HIGHLIGHTS_QUERY)),
-            Self::Kotlin => Some(Cow::Borrowed(tree_sitter_kotlin_sg::HIGHLIGHTS_QUERY)),
             Self::Cpp => Some(Cow::Owned(
                 [tree_sitter_c::HIGHLIGHT_QUERY, tree_sitter_cpp::HIGHLIGHT_QUERY].concat(),
             )),
@@ -206,6 +205,7 @@ impl Language {
             | Self::Css
             | Self::C
             | Self::Java
+            | Self::Kotlin
             | Self::Markdown
             | Self::Bash
             | Self::Zig => None,
@@ -614,7 +614,6 @@ mod tests {
         for (language, source) in [
             (Language::CSharp, include_str!("../../../fixtures/syntax/sample.cs")),
             (Language::Swift, include_str!("../../../fixtures/syntax/sample.swift")),
-            (Language::Kotlin, include_str!("../../../fixtures/syntax/sample.kt")),
             (Language::Cpp, include_str!("../../../fixtures/syntax/sample.cpp")),
         ] {
             let found = captures(language, source);
