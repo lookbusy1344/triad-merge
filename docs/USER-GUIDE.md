@@ -213,7 +213,7 @@ triad-merge diff src/lib.rs --op f5a69619   # one version against the working co
 
 `history` opens a window listing each version, under the operation where it first appeared. Click one, or select it with ↑ and ↓ and press Enter, to see what it changed: the version before it on the left, this one on the right, both read-only. Its Compare with Current button, or Space, opens it against the working-copy file instead: the version on the left, the file on the right. Copy lines back and save to restore them. If the file is in conflict now, its markers show on the right under a banner naming the `resolve` command; that conflict is separate from the version you opened. One diff window is open at a time. When it closes, the list loads again and a save shows as a new version at the top. Closing the history window, or Escape or ⌘W, exits 0.
 
-<img src="../images/history.png" width="521" alt="The history window: eight versions of src/upload.py, newest first, each with its operation, local time and description">
+<img src="../images/history.png" width="601" alt="The history window: seven versions of src/upload.py, newest first, each with its operation, local time, description and a Compare with Current button">
 
 The windows show times as `jj log` does: local time, `2026-11-13 15:35:02`. `--list` prints the same list with each time in its own offset:
 
@@ -243,7 +243,7 @@ triad-merge diff --since 0123abcd -r '@-'    # the change below @ since version 
 
 `evolog` opens a window that lists each version: its commit, the time and description of the operation that wrote it, and `(conflict)` when the version holds one. The top row is the current version, marked `@` when the change is the working copy's, else `current`. A version with no file change since, such as one a `jj describe` replaced, shows muted with `(no changes)` once triad has checked. Select a version, with a click or ↑ and ↓, and the lower half lists the files the change edited since it, as `diff --since COMMIT` does; a version that differs in nothing says `No difference from the current version.` there. Press Enter to move to the files, then Enter or a click opens one in the diff window, the earlier version on the left; Escape goes back to the versions. One diff window is open at a time; another file brings it forward. Closing the evolog window, or Escape or ⌘W, exits 0.
 
-<img src="../images/evolog.png" width="521" alt="The evolog window: six versions of a change, newest first, each with its commit, local time and the operation that wrote it">
+<img src="../images/evolog.png" width="521" alt="The evolog window: nine versions of a change, newest first, the top one marked @; below them the three files the change edited since the selected version">
 
 The directory window of `diff --since` is titled `CHANGE since SHORT`. A file opens in the diff window with the earlier version, rebased, on the left and the change on the right. Both sides are read-only: the comparison is of two commits, not of files on disk.
 
