@@ -4,7 +4,7 @@
 //! its muted directory, text that ends in an ellipsis, IDs and states muted, and a selection
 //! that ↑ and ↓ move and Enter opens.
 
-use crate::id_chip::id_chip;
+use crate::id_chip::{ShortId, id_chip};
 use crate::strings;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::ObservedElement;
@@ -201,7 +201,7 @@ pub(crate) enum Shown {
 pub(crate) enum Part {
     /// A revision's or an operation's ID, on its chip; an operation's is
     /// [`IdKind::Commit`].
-    Id(IdKind, SharedString),
+    Id(IdKind, ShortId),
     /// Anything else, such as a time or a hunk's number: muted.
     Plain(SharedString),
 }
@@ -209,14 +209,14 @@ pub(crate) enum Part {
 impl Part {
     const fn text(&self) -> &SharedString {
         match self {
-            Self::Id(_, text) | Self::Plain(text) => text,
+            Self::Id(_, ShortId { text, .. }) | Self::Plain(text) => text,
         }
     }
 
     fn element(&self, cx: &App) -> Div {
         let text = strings::visible(self.text());
         match self {
-            Self::Id(kind, _) => id_chip(text, *kind, cx),
+            Self::Id(kind, id) => id_chip(&ShortId { text, unique: id.unique }, *kind, cx),
             Self::Plain(_) => div().flex_none().text_color(cx.theme().muted_foreground).child(text),
         }
     }

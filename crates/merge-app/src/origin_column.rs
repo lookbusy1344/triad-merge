@@ -11,6 +11,7 @@ use merge_core::merge3::Source;
 use merge_view::origin::{OriginKey, Origins, hover_text, revision_heading, short_id};
 use vcs::{Annotation, IdKind, LineOrigin, VcsError};
 
+use crate::id_chip::ShortId;
 use crate::local_offset;
 
 /// The origin column's width.
@@ -56,7 +57,7 @@ pub struct OriginCell {
 /// The chip that names the commit a pane's input shows (spec §5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RevisionChip {
-    pub id: SharedString,
+    pub id: ShortId,
     /// Which ID `id` is: a commit's where the VCS has no change IDs.
     pub kind: IdKind,
     /// The hover card's text.
@@ -238,7 +239,7 @@ fn heading_text(revision: Option<&LineOrigin>, title: &SharedString, kind: IdKin
     HeadingText {
         title: shown,
         chip: Some(RevisionChip {
-            id: SharedString::new(heading.id),
+            id: ShortId { text: SharedString::new(heading.id), unique: origin.change.unique(kind) },
             kind: origin.change.change_id.as_ref().map_or(IdKind::Commit, |_| kind),
             hover: hover_text(origin, local_offset()).into(),
         }),
@@ -260,6 +261,7 @@ mod tests {
                 commit: "c0ffee".to_owned(),
                 change_id: Some(change.to_owned()),
                 summary: Some("fix".to_owned()),
+                unique: vcs::UniquePrefixes::default(),
             },
             author: "A".to_owned(),
             time: Timestamp { seconds: 0, offset_seconds: 0 },
@@ -308,11 +310,13 @@ mod tests {
     fn a_heading_takes_its_inputs_commit_and_others_stay_plain() {
         let mut c = column(Visibility::Hidden);
         let title = SharedString::from("a.rs");
-        c.described([LEFT, RIGHT], vec![Ok(Some(origin("kxyz"))), Ok(None)]);
+        let mut named = origin("kxyz");
+        named.change.unique = vcs::UniquePrefixes { change: Some(2), commit: Some(3) };
+        c.described([LEFT, RIGHT], vec![Ok(Some(named)), Ok(None)]);
         let left = c.heading(LEFT, &title);
         assert_eq!(
             left.chip.map(|chip| (chip.id, chip.kind)),
-            Some(("kxyz".into(), IdKind::Change))
+            Some((ShortId { text: "kxyz".into(), unique: Some(2) }, IdKind::Change))
         );
         assert_eq!(c.heading(RIGHT, &title), HeadingText::plain(&title));
     }

@@ -2,7 +2,7 @@
 # test-jj-repos — build each script/gen-jj-repo scenario and check triad's jj-enabled commands
 # in it through the built binary, end to end: `stack --list`, `resolve -r` with a dry run and
 # a write, a save of a three-sided conflict, `history --list`, `absorb --list` and
-# `--apply`, and the changed files of `diff --inspect`, natively and from `jj diff --tool`. Expected output comes from each scenario's design (docs/test-repos.md);
+# `--apply`, the ID prefixes `jj log` highlights as revisions, and the changed files of `diff --inspect`, natively and from `jj diff --tool`. Expected output comes from each scenario's design (docs/test-repos.md);
 # jj's CLI reads back what triad wrote. Change and commit IDs come from jj, by bookmark.
 #
 # Needs the pinned jj on PATH and a built binary: `cargo build --workspace` first.
@@ -74,7 +74,8 @@ ops_since() {
 }
 # Run triad in the repository; sets `out` and `code`.
 triad() { code=0; out=$(cd "$repo" && "$TRIAD" "$@" 2>&1) || code=$?; }
-build() { repo="$work/$1"; "$ROOT/script/gen-jj-repo" "$1" "$repo" >/dev/null; }
+# Build scenario $1 in the directory $2, the scenario's name by default.
+build() { repo="$work/${2:-$1}"; "$ROOT/script/gen-jj-repo" "$1" "$repo" >/dev/null; }
 
 test_stack() {
   build stack
@@ -270,8 +271,35 @@ files: 12"
   same "jj diff --tool" "$want" "$got"
 }
 
+# triad accepts each prefix `jj log` highlights, and not one character fewer, so it looks IDs up
+# among the commits jj does.
+test_prefixes() {
+  build stack prefixes
+  # Commits outside `jj log`'s: more than an ID has letters, so some start as a listed one does.
+  local extra=20 n
+  jjr new 'root()'
+  for ((n = 0; n < extra; n++)); do jjr commit -m "old $n"; done
+  jjr tag set old -r @-
+  jjr new stack-3
+  local full change_prefix commit_prefix whole id prefix scoped=0
+  while read -r full change_prefix commit_prefix whole; do
+    for prefix in "$change_prefix" "$commit_prefix"; do
+      triad evolog -r "$prefix" --json
+      same "evolog -r $prefix" "$full" "$(jq -r .change_id <<<"$out")"
+      id=${prefix%?}
+      [[ -z "$id" ]] && continue
+      triad evolog -r "$id" --json
+      same "evolog -r $id exit" 3 "$code"
+    done
+    [[ ${#change_prefix} -lt $whole ]] && scoped=$((scoped + 1))
+  done < <(paste -d' ' \
+    <(jjr log --no-graph -r 'mutable()' -T 'change_id ++ " " ++ change_id.shortest().prefix() ++ " " ++ commit_id.shortest().prefix() ++ "\n"') \
+    <(jjr log --no-graph -r 'mutable()' --config 'revsets.short-prefixes=""' -T 'change_id.shortest().prefix().len() ++ "\n"'))
+  [[ $scoped -gt 0 ]] || fail "no prefix is shorter among jj log's commits than in the repository"
+}
+
 scenarios=("$@")
-[[ ${#scenarios[@]} -gt 0 ]] || scenarios=(stack sides history absorb dirs)
+[[ ${#scenarios[@]} -gt 0 ]] || scenarios=(stack sides history absorb dirs prefixes)
 for current in "${scenarios[@]}"; do
   declare -F "test_$current" >/dev/null || { echo "error: unknown scenario $current" >&2; exit 2; }
   before=$failures

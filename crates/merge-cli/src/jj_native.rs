@@ -222,7 +222,7 @@ pub fn evolog_report(evolog: &Evolog, json: bool) -> Result<String, serde_json::
     }
     let mut text = String::new();
     for v in &evolog.versions {
-        let commit: String = v.commit.as_str().chars().take(SHORT_ID).collect();
+        let commit = v.short_commit();
         let mark = if v.conflicted { " (conflict)" } else { "" };
         match &v.operation {
             Some(op) => {
@@ -348,6 +348,7 @@ mod tests {
             commit: format!("c-{change_id}"),
             change_id: Some(change_id.to_owned()),
             summary: summary.map(str::to_owned),
+            unique: vcs::UniquePrefixes::default(),
         }
     }
 
@@ -612,6 +613,7 @@ mod tests {
             versions: vec![
                 ChangeVersion {
                     commit: vcs::CommitId::new("0123456789abcdef".to_owned()),
+                    unique: 2,
                     operation: Some(VersionOperation {
                         id: "fedcba9876543210".to_owned(),
                         time: vcs::Timestamp { seconds: 1_795_338_000, offset_seconds: 3600 },
@@ -621,6 +623,7 @@ mod tests {
                 },
                 ChangeVersion {
                     commit: vcs::CommitId::new("aaaabbbbccccdddd".to_owned()),
+                    unique: 2,
                     operation: None,
                     conflicted: false,
                 },

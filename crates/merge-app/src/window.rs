@@ -3206,7 +3206,7 @@ pub(crate) fn revision_chip_element(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let RevisionChip { id: revision, kind, hover } = chip;
-    id_chip(revision, kind, cx)
+    id_chip(&revision, kind, cx)
         .id(id)
         .text_size(text_size * CHIP_TEXT_SCALE)
         .tooltip(crate::tooltip::build(hover))

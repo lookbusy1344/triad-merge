@@ -2,17 +2,19 @@
 //! operation ID on another, from the `color-change-id` and `color-commit-id` settings
 //! (`docs/STYLE.md` § Controls).
 
+use std::ops::Range;
+
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    App, Div, FontWeight, Global, Hsla, ParentElement as _, Pixels, SharedString, Styled as _, div,
-    px, rgb,
+    App, Div, FontWeight, Global, HighlightStyle, Hsla, ParentElement as _, Pixels, SharedString,
+    Styled as _, StyledText, div, px, rgb,
 };
 use merge_config::settings::{Colour, Colours, DEFAULT_COLOURS, Themed};
-use vcs::IdKind;
+use vcs::{ChangeInfo, IdKind};
 
-/// The ID's text size in a list: a px under the chrome's 12 px, as a monospace font looks larger
-/// than the UI font beside it. A pane heading sets its own.
-const TEXT_SIZE: Pixels = px(11.);
+/// The ID's text size in a list: two px under the chrome's 12 px, as a monospace font looks
+/// larger than the UI font beside it. A pane heading sets its own.
+const TEXT_SIZE: Pixels = px(10.);
 /// The space either side of the ID.
 const PADDING: Pixels = px(4.);
 /// A background at least this light takes dark text, a darker one light text.
@@ -20,6 +22,32 @@ const LIGHT_FILL: f32 = 0.5;
 /// The lightness of the text, in the background's hue, on a light and on a dark background.
 const DARK_TEXT: f32 = 0.25;
 const LIGHT_TEXT: f32 = 0.85;
+/// The lightness of the prefix that names the commit alone, further from the background.
+const DARK_PREFIX: f32 = 0.12;
+const LIGHT_PREFIX: f32 = 0.97;
+
+/// An ID as a window shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShortId {
+    pub text: SharedString,
+    /// How many leading characters name the commit alone, as jj highlights them; none for an
+    /// operation's ID and for git's.
+    pub unique: Option<usize>,
+}
+
+impl<T: Into<SharedString>> From<T> for ShortId {
+    /// An ID without a highlighted prefix.
+    fn from(text: T) -> Self {
+        Self { text: text.into(), unique: None }
+    }
+}
+
+impl ShortId {
+    /// The ID of `kind` that `change` shows.
+    pub(crate) fn of(change: &ChangeInfo, kind: IdKind) -> Self {
+        Self { text: change.id(kind).to_owned().into(), unique: change.unique(kind) }
+    }
+}
 
 /// The chips' backgrounds in each theme, held for the app as the theme is.
 #[derive(Debug, Clone, Copy)]
@@ -50,8 +78,24 @@ fn text_on(fill: Hsla) -> Hsla {
     Hsla { l: if fill.l >= LIGHT_FILL { DARK_TEXT } else { LIGHT_TEXT }, ..fill }
 }
 
+/// How the unique prefix stands out on `fill`, as `jj log` sets it apart: bold, and further
+/// from the background than the rest.
+fn prefix_on(fill: Hsla) -> HighlightStyle {
+    let l = if fill.l >= LIGHT_FILL { DARK_PREFIX } else { LIGHT_PREFIX };
+    HighlightStyle {
+        color: Some(Hsla { l, ..fill }),
+        font_weight: Some(FontWeight::BOLD),
+        ..HighlightStyle::default()
+    }
+}
+
+/// The range of `id`'s text to highlight.
+fn prefix(id: &ShortId) -> Option<Range<usize>> {
+    id.unique.filter(|&len| len > 0).map(|len| 0..len.min(id.text.len()))
+}
+
 /// `id`, an ID of `kind`, on its chip. An operation's ID is drawn as a commit's, as jj does.
-pub(crate) fn id_chip(id: SharedString, kind: IdKind, cx: &App) -> Div {
+pub(crate) fn id_chip(id: &ShortId, kind: IdKind, cx: &App) -> Div {
     let theme = cx.theme();
     let fills = Fills::of(cx);
     let fill = match kind {
@@ -68,7 +112,10 @@ pub(crate) fn id_chip(id: SharedString, kind: IdKind, cx: &App) -> Div {
         .font_family(theme.mono_font_family.clone())
         .font_weight(FontWeight::NORMAL)
         .text_size(TEXT_SIZE)
-        .child(id)
+        .child(
+            StyledText::new(id.text.clone())
+                .with_highlights(prefix(id).map(|range| (range, prefix_on(fill)))),
+        )
 }
 
 #[cfg(test)]
@@ -97,7 +144,18 @@ mod tests {
             let fill = fill_of(hex);
             let ratio = contrast(text_on(fill).into(), fill.into());
             assert!(ratio >= READABLE, "#{hex:06x}: {ratio:.2}");
+            let prefix = prefix_on(fill).color.expect("the prefix has a colour of its own");
+            let stronger = contrast(prefix.into(), fill.into());
+            assert!(stronger > ratio, "#{hex:06x}: {stronger:.2} against {ratio:.2}");
         }
+    }
+
+    #[test]
+    fn the_unique_prefix_alone_is_highlighted() {
+        let id = |unique| ShortId { text: "qpvuntsm".into(), unique };
+        assert_eq!(prefix(&id(Some(2))), Some(0..2));
+        assert_eq!(prefix(&id(Some(8))), Some(0..8));
+        assert_eq!(prefix(&id(None)), None, "git's IDs and an operation's");
     }
 
     #[gpui_kit::test]
@@ -111,7 +169,7 @@ mod tests {
         };
         let fills = |cx: &App| {
             [IdKind::Change, IdKind::Commit]
-                .map(|kind| id_chip("a".into(), kind, cx).style().background.clone())
+                .map(|kind| id_chip(&"a".into(), kind, cx).style().background.clone())
         };
         let want = |hexes: [u32; 2]| hexes.map(|hex| Some(fill_of(hex).into()));
         cx.update(|cx| {

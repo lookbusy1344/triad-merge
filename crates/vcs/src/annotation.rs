@@ -94,6 +94,7 @@ mod tests {
                 commit: format!("c-{summary}"),
                 change_id: None,
                 summary: Some(summary.to_owned()),
+                unique: crate::UniquePrefixes::default(),
             },
             author: "triad".to_owned(),
             time: Timestamp { seconds: 0, offset_seconds: 0 },

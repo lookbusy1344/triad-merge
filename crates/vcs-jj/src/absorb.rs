@@ -203,8 +203,11 @@ impl JjRepository {
             // An immutable commit is no destination; the lines it wrote are outside the
             // domain, as a commit outside `--into` is.
             let expr = format!("({into}) & mutable() & ::({})", parents.join(" | "));
-            let destinations = this.evaluate(repo, &expr, &revsets)?;
-            let domain = this.resolve_expression(repo, &expr, &revsets)?.into_inner().0;
+            let destinations = this.evaluate_named(repo, &expr, &revsets)?;
+            let domain = this
+                .resolve_expression(repo, &expr, &revsets, Some(this.prefixes()))?
+                .into_inner()
+                .0;
             let parent_tree = source
                 .parent_tree(repo.index())
                 .block_on()

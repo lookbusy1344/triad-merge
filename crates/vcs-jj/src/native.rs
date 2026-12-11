@@ -10,6 +10,7 @@ use jj_lib::backend::{
     ChangeId, CommitId, CopyId, MergedTreeValue, MergedTreeValueExt as _, TreeValue,
 };
 use jj_lib::commit::Commit;
+use jj_lib::config::ConfigGetResultExt as _;
 use jj_lib::conflict_labels::ConflictLabels;
 use jj_lib::conflicts::{resolve_file_executable, update_from_content};
 use jj_lib::merge::Merge;
@@ -26,8 +27,7 @@ use vcs::{ChangeInfo, VcsError};
 use crate::{JjError, JjRepository, Revsets, backend, colocated_git, config, sync_git};
 use jj_lib::workspace::WorkingCopyFreshness;
 
-/// jj's default revset aliases, as jj's own config sets them, less `builtin_log()`, which
-/// only `jj log` reads. The user's `revset-aliases` replace any of them.
+/// jj's default revset aliases, as jj's own config sets them. The user's `revset-aliases` replace any of them.
 /// `fixtures/oracle/jj-cli-aliases.json` holds jj's set.
 pub const DEFAULT_ALIASES: &[(&str, &str)] = &[
     (
@@ -47,6 +47,7 @@ pub const DEFAULT_ALIASES: &[(&str, &str)] = &[
         "trunk() | tags() | untracked_remote_bookmarks() | untracked_remote_tags()",
     ),
     ("immutable_heads()", "builtin_immutable_heads()"),
+    ("builtin_log()", "present(@) | ancestors(immutable_heads().., 2) | trunk()"),
     ("immutable()", "::(immutable_heads() | root())"),
     ("mutable()", "~immutable()"),
     ("visible()", "::visible_heads()"),
@@ -54,6 +55,10 @@ pub const DEFAULT_ALIASES: &[(&str, &str)] = &[
 ];
 /// The config table that holds the user's revset aliases.
 const ALIASES_TABLE: &str = "revset-aliases";
+/// The settings that name the commits among which jj looks up an ID prefix first, the first
+/// one set, and jj's default of the second.
+const SCOPE_SETTINGS: [[&str; 2]; 2] = [["revsets", "short-prefixes"], ["revsets", "log"]];
+const DEFAULT_SCOPE: &str = "builtin_log()";
 /// `stack` without a revset: every commit jj would let the user resolve in.
 pub const DEFAULT_STACK: &str = "conflicts() & mutable()";
 
@@ -275,7 +280,7 @@ impl JjRepository {
             .finish(repo.op_id().clone())
             .block_on()
             .map_err(backend("saving the working copy's state"))?;
-        self.repo = repo;
+        self.set_repo(repo);
         Ok(Freshness::Updated)
     }
 }
@@ -334,7 +339,7 @@ impl JjRepository {
         vcs::Repository::snapshot(self)?;
         let working_copy = self.repo.view().get_wc_commit_id(&self.workspace).cloned();
         let conflicted: Vec<Commit> = self
-            .evaluate(self.repo.as_ref(), revset.unwrap_or(DEFAULT_STACK), &revsets)?
+            .evaluate_named(self.repo.as_ref(), revset.unwrap_or(DEFAULT_STACK), &revsets)?
             .into_iter()
             .filter(Commit::has_conflict)
             .collect();
@@ -410,7 +415,7 @@ impl JjRepository {
         revset: &str,
         revsets: &Revsets,
     ) -> Result<Commit, VcsError> {
-        match <[Commit; 1]>::try_from(self.evaluate(repo, revset, revsets)?) {
+        match <[Commit; 1]>::try_from(self.evaluate_named(repo, revset, revsets)?) {
             Ok([commit]) => Ok(commit),
             Err(found) if found.is_empty() => Err(VcsError::UnknownRevision(revset.to_owned())),
             Err(_) => Err(VcsError::AmbiguousRevision(revset.to_owned())),
@@ -693,7 +698,7 @@ impl JjRepository {
         let git_lock = colocated.then(|| crate::lock_git_import_export(&workspace)).transpose()?;
         self.take_snapshot(crate::SNAPSHOT_DESCRIPTION, true, None, git_lock.as_ref())?;
         // One store for the whole rewrite: the checkout compares trees by their store.
-        self.repo = crate::head_repo(&workspace)?;
+        self.set_repo(crate::head_repo(&workspace)?);
         let repo = std::sync::Arc::clone(&self.repo);
         let operation = repo.op_id().hex();
         let old_wc = self.working_copy_commit()?;
@@ -791,7 +796,7 @@ impl JjRepository {
                 })
                 .is_err()
         });
-        self.repo = after;
+        self.set_repo(after);
         Ok(report(stale))
     }
 }
@@ -830,7 +835,20 @@ pub(crate) fn revsets_from(settings: &UserSettings) -> Result<Revsets, VcsError>
             config.get([ALIASES_TABLE, decl]).map_err(backend("reading a revset alias"))?;
         aliases.insert(decl, defn, None).map_err(backend("declaring a revset alias"))?;
     }
-    Ok(Revsets { aliases, user_email: settings.user_email().to_owned() })
+    let mut short_prefixes = None;
+    for name in SCOPE_SETTINGS {
+        if short_prefixes.is_none() {
+            short_prefixes = config
+                .get::<String>(name)
+                .optional()
+                .map_err(backend("reading revsets.short-prefixes"))?;
+        }
+    }
+    Ok(Revsets {
+        aliases,
+        user_email: settings.user_email().to_owned(),
+        short_prefixes: short_prefixes.unwrap_or_else(|| DEFAULT_SCOPE.to_owned()),
+    })
 }
 
 /// The visible commits of `change_id` in `repo`.
@@ -1025,6 +1043,7 @@ mod tests {
                 commit: name.to_owned(),
                 change_id: Some(name.to_owned()),
                 summary: None,
+                unique: vcs::UniquePrefixes::default(),
             },
             divergent: false,
             description: String::new(),

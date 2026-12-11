@@ -115,5 +115,6 @@ Expected output comes from each scenario's design, written by hand; change and c
 | history | `history --list` gives nine versions in order with their marks; jj, at each listed operation, shows the text the list implies |
 | absorb | `absorb --list` text, and `--apply`: the report, the text of `A` and `B`, what `@` keeps, no conflicted commit, one operation, `absorb in triad` |
 | dirs | `diff --inspect` text and exit 1, with and without `--rev base`; the renames and copy `jj diff --summary` names; `jj diff --tool` in dir mode with triad's `diff --inspect` as the tool prints the same list |
+| prefixes | The `stack` scenario with 20 more commits outside `jj log`'s: `evolog -r` takes each change and commit prefix `jj log` highlights, and exits 3 on one character fewer |
 
 The Rust tests cover the same features through jj-lib, case by case (`DESIGN.md` part I). These scripts add the built binary, its argument parsing and report text, and jj's own CLI reading the result.

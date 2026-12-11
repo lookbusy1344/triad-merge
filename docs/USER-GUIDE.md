@@ -519,6 +519,8 @@ triad-merge show-config --default --docs   # every key, its default and what it 
 triad-merge show-config                    # the settings in effect
 ```
 
+The bold letters that start a jj change or commit ID are enough to name it: `triad-merge evolog -r xy`. They are the ones `jj log` highlights, set by jj's `revsets.short-prefixes`.
+
 `color-change-id` and `color-commit-id` set the backgrounds behind IDs in the windows, one colour or a pair: `color-change-id = light:#fff3b0,dark:#4d4000`.
 
 Bind a key with `keybind = CHORD=ACTION`, for example `keybind = cmd+j=next-conflict`.

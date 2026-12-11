@@ -25,7 +25,7 @@ readonly watched=(
     "cli/src/merge_tools/external.rs|merge tool exit codes, \$name interpolation, diff dirs (merge-session)"
     "cli/src/cli_util.rs|WorkspaceOperationRunner: snapshot, git HEAD and refs import/export, transaction end, stale recovery (vcs-jj lib.rs, native.rs)"
     "frontend/src/runner.rs|runner events, errors and options; the runner itself once jj publishes it (PLAN.md §3.3)"
-    "frontend/src/workspace_env.rs|git import/export lock (vcs-jj lib.rs)"
+    "frontend/src/workspace_env.rs|git import/export lock (vcs-jj lib.rs), ID prefix scope (vcs-jj prefix.rs)"
     "cli/src/git_util.rs|load_git_import_options (vcs-jj lib.rs)"
     "cli/src/commands/absorb.rs|absorb (vcs-jj absorb.rs)"
     "lib/src/absorb.rs|absorb hunk split (vcs-jj absorb.rs)"

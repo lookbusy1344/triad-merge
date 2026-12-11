@@ -678,7 +678,7 @@ fn merge_chips(
 fn chip_parts(chip: RevisionChip) -> (String, String) {
     let RevisionChip { id, hover, .. } = chip;
     let summary = hover.lines().last().expect("the hover has lines").to_owned();
-    (id.into(), summary)
+    (id.text.into(), summary)
 }
 
 #[gpui_kit::test]
@@ -744,8 +744,9 @@ fn a_git_diff_names_heads_commit_and_none_for_the_working_tree(cx: &mut TestAppC
     assert!(id.len() >= GIT_SHORT_ID && head.starts_with(&id), "{id} shortens {head}");
     assert_eq!(summary, "two");
     assert_eq!(diff_chip(cx, &d, Side::Right), None);
-    let kind = cx.read(|cx| d.view.read(cx).revision_chip(Side::Left)).map(|chip| chip.kind);
-    assert_eq!(kind, Some(IdKind::Commit), "git has no change IDs, whatever `revision-id` says");
+    let chip = cx.read(|cx| d.view.read(cx).revision_chip(Side::Left)).expect("HEAD is a commit");
+    assert_eq!(chip.kind, IdKind::Commit, "git has no change IDs, whatever `revision-id` says");
+    assert_eq!(chip.id.unique, None, "git highlights no prefix");
 }
 
 // The diff window without origins (spec §7.3).

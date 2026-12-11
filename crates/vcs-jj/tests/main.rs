@@ -19,6 +19,8 @@ mod interdiff;
 mod interdiff_oracle;
 #[path = "jj/oracle.rs"]
 mod oracle;
+#[path = "jj/prefix.rs"]
+mod prefix;
 #[path = "jj/snapshot.rs"]
 mod snapshot;
 #[path = "jj/stack.rs"]

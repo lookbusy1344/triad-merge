@@ -34,6 +34,7 @@ use vcs::{ChangeInfo, IdKind, RepoKind};
 
 use crate::choice::{Choice, MenuAction};
 use crate::i18n::{self, Locale, t};
+use crate::id_chip::ShortId;
 use crate::local_offset;
 use crate::open_dialog::{Mode, Slot};
 use crate::pick_list::{self, Part, Row, Shown};
@@ -258,7 +259,7 @@ texts! {
 /// The IDs that name a change's commit in a window: the change's, which a rewrite keeps, and
 /// the commit's too when the change is `divergent`.
 fn change_ids(change: &ChangeInfo, divergent: bool) -> Vec<Part> {
-    let part = |kind| Part::Id(kind, change.id(kind).to_owned().into());
+    let part = |kind| Part::Id(kind, ShortId::of(change, kind));
     [IdKind::Change].into_iter().chain(divergent.then_some(IdKind::Commit)).map(part).collect()
 }
 
@@ -470,13 +471,14 @@ pub(crate) fn evolog_title(change: &str) -> String {
 /// A listed version of a change: the commit and the local time its operation ended, then the operation's description, and `(conflict)` when the version holds
 /// a conflict. A version without an operation shows `-`.
 pub(crate) fn evolog_version(version: &ChangeVersion) -> Row {
-    let commit: String = version.commit.as_str().chars().take(SHORT_ID).collect();
+    let commit =
+        ShortId { text: version.short_commit().to_owned().into(), unique: Some(version.unique) };
     let (time, text) = match &version.operation {
         Some(op) => (Some(shown_time(op.time)), op.description.clone()),
         None => (None, NO_OPERATION.to_owned()),
     };
     Row {
-        lead: [Part::Id(IdKind::Commit, commit.into())].into_iter().chain(time).collect(),
+        lead: [Part::Id(IdKind::Commit, commit)].into_iter().chain(time).collect(),
         text: text.into(),
         trail: version.conflicted.then(|| t!("version-conflict")),
         ..Row::default()
@@ -1555,6 +1557,7 @@ mod tests {
             commit: format!("c-{id}"),
             change_id: Some(id.to_owned()),
             summary: summary.map(str::to_owned),
+            unique: vcs::UniquePrefixes::default(),
         }
     }
 
@@ -1602,11 +1605,16 @@ mod tests {
         );
         let goes = absorb_hunk(&kept, Some(&target)).goes;
         assert_eq!(goes, [Part::Id(IdKind::Change, "kkkk".into())]);
-        // Two commits share the change's ID, so the row names this one too.
-        let copy = Destination { divergent: true, ..target.clone() };
+        // Two commits share the change's ID, so the row names this one too. Each ID carries
+        // its own unique prefix.
+        let mut copy = Destination { divergent: true, ..target.clone() };
+        copy.change.unique = vcs::UniquePrefixes { change: Some(1), commit: Some(3) };
         let goes = absorb_hunk(&kept, Some(&copy)).goes;
-        let ids = [(IdKind::Change, "kkkk"), (IdKind::Commit, "c-kkkk")];
-        assert_eq!(goes, ids.map(|(kind, id)| Part::Id(kind, id.into())));
+        let ids = [(IdKind::Change, "kkkk", 1), (IdKind::Commit, "c-kkkk", 3)];
+        let part = |(kind, id, len): (_, &'static str, _)| {
+            Part::Id(kind, ShortId { text: id.into(), unique: Some(len) })
+        };
+        assert_eq!(goes, ids.map(part));
         // A hunk the listing moved, kept in the working copy by a choice in the window.
         let moved = hunk(2, Goes::Into(target.change.clone()));
         assert_eq!(absorb_hunk(&moved, None).label(), "2 a.txt left 2..3 right 2..4 stays: kept");
@@ -1787,9 +1795,11 @@ mod tests {
         use merge_session::jj_native::VersionOperation;
         let version = |operation: Option<VersionOperation>, conflicted| ChangeVersion {
             commit: vcs::CommitId::new("0123456789abcdef".to_owned()),
+            unique: 3,
             operation,
             conflicted,
         };
+        let commit = ShortId { text: "01234567".into(), unique: Some(3) };
         let op = VersionOperation {
             id: "fedcba".to_owned(),
             time: OPERATION_TIME,
@@ -1799,7 +1809,7 @@ mod tests {
             evolog_version(&version(Some(op), true)),
             Row {
                 lead: vec![
-                    Part::Id(IdKind::Commit, "01234567".into()),
+                    Part::Id(IdKind::Commit, commit.clone()),
                     Part::Plain("2026-11-13 09:00:00".into())
                 ],
                 text: "rebase commit".into(),
@@ -1810,7 +1820,7 @@ mod tests {
         assert_eq!(
             evolog_version(&version(None, false)),
             Row {
-                lead: vec![Part::Id(IdKind::Commit, "01234567".into())],
+                lead: vec![Part::Id(IdKind::Commit, commit.clone())],
                 text: "-".into(),
                 ..Row::default()
             }
@@ -2103,6 +2113,7 @@ mod tests {
                 commit: "c0ffee12".to_owned(),
                 change_id: Some(change.to_owned()),
                 summary: None,
+                unique: vcs::UniquePrefixes::default(),
             },
             before: paths(before),
             after: paths(after),
@@ -2134,6 +2145,7 @@ mod tests {
                 commit: "1a2b3c4d".to_owned(),
                 change_id: Some("qpvuntsm".to_owned()),
                 summary: None,
+                unique: vcs::UniquePrefixes::default(),
             },
             resolved,
             sides: None,
@@ -2167,6 +2179,7 @@ mod tests {
                 commit: "1a2b3c4d".to_owned(),
                 change_id: Some("qpvuntsm".to_owned()),
                 summary: Some("merge".to_owned()),
+                unique: vcs::UniquePrefixes::default(),
             },
             divergent: false,
             description: "merge\n\nThe body.\n".to_owned(),

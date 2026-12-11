@@ -277,6 +277,7 @@ fn commit_term(id: gix::ObjectId, summary: &str) -> Term {
             commit: id.to_string()[..SHORT].to_owned(),
             change_id: None,
             summary: Some(summary.to_owned()),
+            unique: vcs::UniquePrefixes::default(),
         }),
     }
 }

@@ -371,6 +371,7 @@ mod tests {
             commit: "c-kkkk".to_owned(),
             change_id: Some("kkkk".to_owned()),
             summary: None,
+            unique: vcs::UniquePrefixes::default(),
         };
         assert_eq!(stays(&Stay::NoCommit), "stays: no one commit in --into wrote its lines");
         assert_eq!(stays(&Stay::WouldConflict(change)), "stays: would conflict in kkkk");

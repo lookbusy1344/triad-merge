@@ -8,6 +8,7 @@ mod evolog;
 mod history;
 mod interdiff;
 mod native;
+mod prefix;
 #[cfg(feature = "testing")]
 pub mod testing;
 pub mod tool_config;
@@ -22,7 +23,7 @@ pub use native::{
 
 use std::collections::HashMap;
 use std::error::Error;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use futures::{AsyncReadExt as _, StreamExt as _, TryStreamExt as _};
@@ -36,6 +37,7 @@ use jj_lib::default_backend_factories::{
 };
 use jj_lib::fileset::FilesetAliasesMap;
 use jj_lib::git::{GitImportOptions, REMOTE_NAME_FOR_LOCAL_GIT_REPO};
+use jj_lib::id_prefix::IdPrefixContext;
 use jj_lib::local_working_copy::LocalWorkingCopy;
 use jj_lib::matchers::EverythingMatcher;
 use jj_lib::merged_tree::MergedTree;
@@ -47,7 +49,7 @@ use jj_lib::repo_path::{RepoPath, RepoPathBuf};
 use jj_lib::revset::{
     self, ResolvedRevsetExpression, RevsetAliasesMap, RevsetDiagnostics, RevsetExtensions,
     RevsetParseContext, RevsetResolutionError, RevsetStreamExt as _, RevsetWorkspaceContext,
-    SymbolResolver, SymbolResolverExtension,
+    SymbolResolver, SymbolResolverExtension, UserRevsetExpression,
 };
 use jj_lib::rewrite::RebaseOptions;
 use jj_lib::settings::UserSettings;
@@ -137,6 +139,8 @@ pub enum JjError {
 pub(crate) struct Revsets {
     pub aliases: RevsetAliasesMap,
     pub user_email: String,
+    /// The commits among which an ID prefix is looked up first; empty for the whole repository.
+    pub short_prefixes: String,
 }
 
 /// A jj workspace, read through jj-lib at its head operation.
@@ -148,6 +152,8 @@ pub struct JjRepository {
     config: Option<config::ConfigEnv>,
     /// The most bytes a file read from the store may hold.
     limit: ByteLimit,
+    /// Where ID prefixes are looked up first in `repo` ([`JjRepository::prefixes`]).
+    prefixes: OnceLock<IdPrefixContext>,
 }
 
 fn backend<E: Error + Send + Sync + 'static>(context: &'static str) -> impl FnOnce(E) -> VcsError {
@@ -184,6 +190,12 @@ fn load_workspace(root: &std::path::Path) -> Result<Workspace, VcsError> {
 }
 
 impl JjRepository {
+    /// Read at `repo`'s operation from here on.
+    fn set_repo(&mut self, repo: Arc<ReadonlyRepo>) {
+        self.repo = repo;
+        self.prefixes = OnceLock::new();
+    }
+
     /// The workspace at the root, loaded afresh for its working copy's state.
     fn workspace(&self) -> Result<Workspace, VcsError> {
         load_workspace(self.root.as_std_path())
@@ -212,7 +224,14 @@ impl JjRepository {
         if repo.view().get_wc_commit_id(&workspace).is_none() {
             return Err(VcsError::NoWorkingCopy(root));
         }
-        Ok(Self { repo, workspace, root, config: None, limit: ByteLimit::DEFAULT })
+        Ok(Self {
+            repo,
+            workspace,
+            root,
+            config: None,
+            limit: ByteLimit::DEFAULT,
+            prefixes: OnceLock::new(),
+        })
     }
 
     /// `tree`, a snapshot of `wc_commit`, with `restore`'s conflict back at its path, when
@@ -264,7 +283,7 @@ impl JjRepository {
     /// The repository, taking the user's jj config for its snapshots from `config`.
     #[must_use]
     pub fn with_config(self, config: config::ConfigEnv) -> Self {
-        Self { config: Some(config), ..self }
+        Self { config: Some(config), prefixes: OnceLock::new(), ..self }
     }
 
     /// The repository reading at most `limit` bytes of a file from the store.
@@ -372,7 +391,7 @@ impl JjRepository {
         if colocated {
             repo = self.import_export_git_refs(&mut workspace, repo, &settings, &revsets)?;
         }
-        self.repo = repo;
+        self.set_repo(repo);
         Ok(())
     }
 
@@ -425,7 +444,8 @@ impl JjRepository {
         }
         // Immutable as the repository was before the import: git may rewrite immutable
         // commits, whose immutable descendants stay where they are.
-        let immutable = self.resolve_expression(repo.as_ref(), IMMUTABLE, revsets)?.into_inner().0;
+        let immutable =
+            self.resolve_expression(repo.as_ref(), IMMUTABLE, revsets, None)?.into_inner().0;
         tx.repo_mut()
             .rebase_descendants_with_options(&immutable, &RebaseOptions::default(), |_, _| {})
             .block_on()
@@ -492,22 +512,44 @@ impl JjRepository {
     /// The commits `expr` names, in jj's revset syntax with the user's revset aliases; at
     /// least one.
     fn resolve(&self, expr: &str) -> Result<Vec<Commit>, VcsError> {
-        let commits = self.evaluate(self.repo.as_ref(), expr, &self.revsets()?)?;
+        let commits = self.evaluate_named(self.repo.as_ref(), expr, &self.revsets()?)?;
         if commits.is_empty() {
             return Err(VcsError::UnknownRevision(expr.to_owned()));
         }
         Ok(commits)
     }
 
+    /// The commits the user's `expr` names in `repo`, as [`JjRepository::evaluate`] gives
+    /// them; an ID prefix names a commit jj's `revsets.short-prefixes` holds before another.
+    fn evaluate_named(
+        &self,
+        repo: &dyn jj_lib::repo::Repo,
+        expr: &str,
+        revsets: &Revsets,
+    ) -> Result<Vec<Commit>, VcsError> {
+        Self::commits_of(
+            repo,
+            &self.resolve_expression(repo, expr, revsets, Some(self.prefixes()))?,
+        )
+    }
+
     /// The commits `expr` names in `repo`, children before parents, with `revsets`; possibly
-    /// none.
+    /// none. ID prefixes are looked up in the whole repository, as jj looks them up in
+    /// `immutable_heads()`.
     fn evaluate(
         &self,
         repo: &dyn jj_lib::repo::Repo,
         expr: &str,
         revsets: &Revsets,
     ) -> Result<Vec<Commit>, VcsError> {
-        self.resolve_expression(repo, expr, revsets)?
+        Self::commits_of(repo, &self.resolve_expression(repo, expr, revsets, None)?)
+    }
+
+    fn commits_of(
+        repo: &dyn jj_lib::repo::Repo,
+        revset: &jj_lib::revset::ResolvedRevset<'_>,
+    ) -> Result<Vec<Commit>, VcsError> {
+        revset
             .evaluate()
             .map_err(backend("evaluating a revision"))?
             .stream()
@@ -517,13 +559,32 @@ impl JjRepository {
             .map_err(backend("reading a revision's commits"))
     }
 
-    /// `expr` parsed with `revsets` and resolved in `repo`, unevaluated.
+    /// `expr` parsed with `revsets` and resolved in `repo`, unevaluated. `prefixes` says where
+    /// ID prefixes are looked up first; none for the whole repository.
     fn resolve_expression<'a>(
         &self,
         repo: &'a dyn jj_lib::repo::Repo,
         expr: &str,
         revsets: &Revsets,
+        prefixes: Option<&IdPrefixContext>,
     ) -> Result<jj_lib::revset::ResolvedRevset<'a>, VcsError> {
+        let expression = self.parse(expr, revsets)?;
+        let no_extensions: [Box<dyn SymbolResolverExtension>; 0] = [];
+        // The scope is the one `self.repo` showed its prefixes in, whichever repository
+        // `repo` is: a transaction looks up what the user read.
+        let resolver = SymbolResolver::new(self.repo.as_ref(), &no_extensions);
+        let resolver = match prefixes {
+            Some(prefixes) => resolver.with_id_prefix_context(prefixes),
+            None => resolver,
+        };
+        expression
+            .resolve_user_expression(repo, &resolver)
+            .block_on()
+            .map_err(|error| resolution_error(expr, error))
+    }
+
+    /// `expr` parsed with `revsets`.
+    fn parse(&self, expr: &str, revsets: &Revsets) -> Result<Arc<UserRevsetExpression>, VcsError> {
         let path_converter = RepoPathUiConverter::Fs {
             cwd: self.root.clone().into(),
             base: self.root.clone().into(),
@@ -543,14 +604,8 @@ impl JjRepository {
                 workspace_name: &self.workspace,
             }),
         };
-        let expression = revset::parse(&mut RevsetDiagnostics::new(), expr, &context)
-            .map_err(backend("parsing a revision"))?;
-        let no_extensions: [Box<dyn SymbolResolverExtension>; 0] = [];
-        let resolver = SymbolResolver::new(repo, &no_extensions);
-        expression
-            .resolve_user_expression(repo, &resolver)
-            .block_on()
-            .map_err(|error| resolution_error(expr, error))
+        revset::parse(&mut RevsetDiagnostics::new(), expr, &context)
+            .map_err(backend("parsing a revision"))
     }
 
     fn read_file(&self, path: &RepoPath, id: &FileId) -> Result<Vec<u8>, VcsError> {
@@ -658,30 +713,18 @@ impl JjRepository {
     }
 
     fn change_info(&self, commit: &Commit) -> Result<ChangeInfo, VcsError> {
-        let change_len = self
-            .repo
-            .shortest_unique_change_id_prefix_len(commit.change_id())
-            .block_on()
-            .map_err(backend("shortening a change ID"))?;
-        let commit_len = self
-            .repo
-            .index()
-            .shortest_unique_commit_id_prefix_len(commit.id())
-            .block_on()
-            .map_err(backend("shortening a commit ID"))?;
-        let short = |mut hex: String, len: usize| {
-            hex.truncate(len.max(SHORT_ID));
-            hex
-        };
+        let unique = self.unique_prefixes(commit)?;
+        let id = |hex, unique: Option<usize>| prefix::short(hex, unique.unwrap_or_default());
         Ok(ChangeInfo {
-            commit: short(commit.id().hex(), commit_len),
-            change_id: Some(short(commit.change_id().reverse_hex(), change_len)),
+            commit: id(commit.id().hex(), unique.commit),
+            change_id: Some(id(commit.change_id().reverse_hex(), unique.change)),
             summary: commit
                 .description()
                 .lines()
                 .next()
                 .filter(|line| !line.is_empty())
                 .map(str::to_owned),
+            unique,
         })
     }
 }
@@ -966,7 +1009,7 @@ impl Repository for JjRepository {
     }
 
     fn refresh(&mut self) -> Result<(), VcsError> {
-        self.repo = head_repo(&self.workspace()?)?;
+        self.set_repo(head_repo(&self.workspace()?)?);
         Ok(())
     }
 

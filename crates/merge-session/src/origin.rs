@@ -565,6 +565,7 @@ mod carry_tests {
                 commit: commit.to_owned(),
                 change_id: None,
                 summary: Some(format!("summary of {commit}")),
+                unique: vcs::UniquePrefixes::default(),
             },
             author: "Ada".to_owned(),
             time: Timestamp { seconds: 0, offset_seconds: 0 },
