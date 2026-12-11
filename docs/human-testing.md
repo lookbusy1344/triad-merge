@@ -824,16 +824,16 @@ jj resolve --list
 ```
 
 ```
-@      kmkuslsw fixture@example.invalid 2026-01-01 12:00:00 90c7c593 (conflict)
-├─┬─╮  (empty) merge one, two and three
-│ │ ○  yostqsxw fixture@example.invalid 2026-01-01 12:00:00 three 417c035f
-│ │ │  three: change s2
-│ ○ │  royxmykx fixture@example.invalid 2026-01-01 12:00:00 two 3d16be97
-│ ├─╯  two: change s2 and s7
-○ │  kkmpptxz fixture@example.invalid 2026-01-01 12:00:00 one 2366a5f6
-├─╯  one: change s2 and s7
-○  oxmtprsl fixture@example.invalid 2026-01-01 12:00:00 base bec36941
-│  base: one file
+@      kmkuslsw fixture@example.invalid 2026-01-01 12:00:00 59f80491 (conflict)
+├─┬─╮  (empty) Merge the pricing branches
+│ │ ○  yostqsxw fixture@example.invalid 2026-01-01 12:00:00 three 3c1006d8
+│ │ │  Drop discontinued products
+│ ○ │  royxmykx fixture@example.invalid 2026-01-01 12:00:00 two 23b7a2a0
+│ ├─╯  Include VAT in prices
+○ │  kkmpptxz fixture@example.invalid 2026-01-01 12:00:00 one 97e23cca
+├─╯  Round prices to whole pence
+○  oxmtprsl fixture@example.invalid 2026-01-01 12:00:00 base 597aca62
+│  Add the price list
 ◆  zzzzzzzz root() 00000000
 s.txt    3-sided conflict
 ```
@@ -846,14 +846,14 @@ sed -n '18,28p' s.txt
 
 ```
 <<<<<<< conflict 2 of 2
-%%%%%%% diff from: oxmtprsl bec36941 "base: one file"
-\\\\\\\        to: kkmpptxz 2366a5f6 "one: change s2 and s7"
+%%%%%%% diff from: oxmtprsl 597aca62 "Add the price list"
+\\\\\\\        to: kkmpptxz 97e23cca "Round prices to whole pence"
 -s7
 +s7 one
-+++++++ royxmykx 3d16be97 "two: change s2 and s7"
++++++++ royxmykx 23b7a2a0 "Include VAT in prices"
 s7 two
-%%%%%%% diff from: oxmtprsl bec36941 "base: one file"
-\\\\\\\        to: yostqsxw 417c035f "three: change s2"
+%%%%%%% diff from: oxmtprsl 597aca62 "Add the price list"
+\\\\\\\        to: yostqsxw 3c1006d8 "Drop discontinued products"
  s7
 >>>>>>> conflict 2 of 2 ends
 ```
@@ -878,15 +878,15 @@ jj st
 1
 s1
 <<<<<<< conflict
-+++++++ kkmpptxz 2366a5f6 "one: change s2 and s7"
++++++++ kkmpptxz 97e23cca "Round prices to whole pence"
 s2 one
-------- oxmtprsl bec36941 "base: one file"
+------- oxmtprsl 597aca62 "Add the price list"
 s2
-+++++++ royxmykx 3d16be97 "two: change s2 and s7"
++++++++ royxmykx 23b7a2a0 "Include VAT in prices"
 s2 two
-------- oxmtprsl bec36941 "base: one file"
+------- oxmtprsl 597aca62 "Add the price list"
 s2
-+++++++ yostqsxw 417c035f "three: change s2"
++++++++ yostqsxw 3c1006d8 "Drop discontinued products"
 s2 three
 >>>>>>> conflict ends
 The working copy has no changes.
@@ -894,7 +894,7 @@ The working copy has no changes.
 s.txt    3-sided conflict
 ```
 
-jj reads the markers back as the same conflict: `@` keeps commit `90c7c593` and no operation is written.
+jj reads the markers back as the same conflict: `@` keeps commit `59f80491` and no operation is written.
 
 ## 11. File history from the operation log
 
@@ -907,27 +907,27 @@ jj op log --no-graph -T 'description ++ "\n"'
 ```
 
 ```
-@    kpqxywon fixture@example.invalid 2026-01-01 12:00:00 1ca32cca (conflict)
-├─╮  (empty) merge four and other
-│ ○  vruxwmqv fixture@example.invalid 2026-01-01 12:00:00 other f1bed228
-│ │  notes other
-○ │  qpvuntsm fixture@example.invalid 2026-01-01 12:00:00 four 6b524a82
-├─╯  notes v4
-○  oxmtprsl fixture@example.invalid 2026-01-01 12:00:00 one 157de4d7
-│  notes v1
+@    kpqxywon fixture@example.invalid 2026-01-01 12:00:00 77a31d47 (conflict)
+├─╮  (empty) Merge both versions of the release notes
+│ ○  vruxwmqv fixture@example.invalid 2026-01-01 12:00:00 other 9daa589c
+│ │  Shorten the release notes
+○ │  qpvuntsm fixture@example.invalid 2026-01-01 12:00:00 four 632323ab
+├─╯  Finish the release notes
+○  oxmtprsl fixture@example.invalid 2026-01-01 12:00:00 one ef655bed
+│  Draft the release notes
 ◆  zzzzzzzz root() 00000000
 new empty commit
-create bookmark other pointing to commit f1bed228b4355d1cf9d30961b5bc909f396b4694
-commit 5a91ca175362ac659161a3221e07f4b452440cc6
+create bookmark other pointing to commit 9daa589cc9ee047e53059ff99b826b2db499b7b6
+commit 910f096262ef9a8cc9eac15b6b3505e844381199
 snapshot working copy
 new empty commit
-create bookmark four pointing to commit 6b524a8245c6d1478fa234dc0e7f4f1b4b8d6b6e
-commit ec7789444507674d62efa239b73369f246176aed
+create bookmark four pointing to commit 632323abd51af120e834334bb7f13694eea1574a
+commit 25a8d34101863454ac5b049bce5d99d53cf1dac8
 snapshot working copy
 snapshot working copy
 snapshot working copy
 snapshot working copy
-create bookmark one pointing to commit 157de4d7e6c5cba9a99d2a8ea8773ee5e9f8dbc4
+create bookmark one pointing to commit ef655bed01b4d2f1832fd8f184544628cd9e9bab
 commit b69732a69ecb9a763bf0bfead86101e109f090cd
 snapshot working copy
 add workspace 'default'
@@ -1084,18 +1084,18 @@ jj log
 ```
 
 ```
-@  znkkpsqq fixture@example.invalid 2026-01-01 12:00:00 6ee6492a (conflict)
+@  znkkpsqq fixture@example.invalid 2026-01-01 12:00:00 c440ccc7 (conflict)
 │  (empty) (no description set)
-×  vruxwmqv fixture@example.invalid 2026-01-01 12:00:00 stack-3 89650120 (conflict)
-│  stack 3: change b5
-×  royxmykx fixture@example.invalid 2026-01-01 12:00:00 stack-2 68398786 (conflict)
-│  stack 2: change c2 and a7
-×  mzvwutvl fixture@example.invalid 2026-01-01 12:00:00 stack-1 1196b4fb (conflict)
-│  stack 1: change a3
-○  qpvuntsm fixture@example.invalid 2026-01-01 12:00:00 left bcee393c
-│  left: change a3, a7 and b5
-○  oxmtprsl fixture@example.invalid 2026-01-01 12:00:00 base 3dfa7d65
-│  base: three files
+×  vruxwmqv fixture@example.invalid 2026-01-01 12:00:00 stack-3 332c193f (conflict)
+│  Log each failed upload
+×  royxmykx fixture@example.invalid 2026-01-01 12:00:00 stack-2 9fd9a489 (conflict)
+│  Retry uploads after a timeout
+×  mzvwutvl fixture@example.invalid 2026-01-01 12:00:00 stack-1 a7d8c394 (conflict)
+│  Raise the request timeout
+○  qpvuntsm fixture@example.invalid 2026-01-01 12:00:00 left 7efc6837
+│  Lower the default limits
+○  oxmtprsl fixture@example.invalid 2026-01-01 12:00:00 base 1bbd4173
+│  Add the upload client
 ◆  zzzzzzzz root() 00000000
 ```
 
@@ -1112,11 +1112,11 @@ b.txt    2-sided conflict
 a1
 a2
 <<<<<<< conflict 1 of 1
-%%%%%%% diff from: oxmtprsl 3dfa7d65 "base: three files" (parents of rebased revision)
-\\\\\\\        to: qpvuntsm bcee393c "left: change a3, a7 and b5" (rebase destination)
+%%%%%%% diff from: oxmtprsl 1bbd4173 "Add the upload client" (parents of rebased revision)
+\\\\\\\        to: qpvuntsm 7efc6837 "Lower the default limits" (rebase destination)
 -a3
 +a3 left
-+++++++ mzvwutvl e7a082bf "stack 1: change a3" (rebased revision)
++++++++ mzvwutvl b8359361 "Raise the request timeout" (rebased revision)
 a3 stack
 >>>>>>> conflict 1 of 1 ends
 a4
@@ -1135,15 +1135,15 @@ triad-merge stack --list; echo $?
 ```
 
 ```
-znkkpsqq 6ee6492a
+znkkpsqq c440ccc7
   a.txt (inherited)
   b.txt (inherited)
-vruxwmqv 89650120 stack 3: change b5
+vruxwmqv 332c193f Log each failed upload
   a.txt (inherited)
   b.txt
-royxmykx 68398786 stack 2: change c2 and a7
+royxmykx 9fd9a489 Retry uploads after a timeout
   a.txt (inherited)
-mzvwutvl 1196b4fb stack 1: change a3
+mzvwutvl a7d8c394 Raise the request timeout
   a.txt
 1
 ```
@@ -1199,25 +1199,25 @@ triad-merge stack --list; echo $?
 @  znkkpsqq fixture@example.invalid … (conflict)
 │  (empty) (no description set)
 ×  vruxwmqv fixture@example.invalid … stack-3 … (conflict)
-│  stack 3: change b5
+│  Log each failed upload
 ×  royxmykx fixture@example.invalid … stack-2 … (conflict)
-│  stack 2: change c2 and a7
+│  Retry uploads after a timeout
 ○  mzvwutvl fixture@example.invalid … stack-1 …
-│  (empty) stack 1: change a3
-○  qpvuntsm fixture@example.invalid 2026-01-01 12:00:00 left bcee393c
-│  left: change a3, a7 and b5
-○  oxmtprsl fixture@example.invalid 2026-01-01 12:00:00 base 3dfa7d65
-│  base: three files
+│  (empty) Raise the request timeout
+○  qpvuntsm fixture@example.invalid 2026-01-01 12:00:00 left 7efc6837
+│  Lower the default limits
+○  oxmtprsl fixture@example.invalid 2026-01-01 12:00:00 base 1bbd4173
+│  Add the upload client
 ◆  zzzzzzzz root() 00000000
 resolve a.txt in mzvwutvl in triad
 a1 a2 a3 left a4 a5 a6 a7 left a8
 znkkpsqq …
   a.txt (inherited)
   b.txt (inherited)
-vruxwmqv … stack 3: change b5
+vruxwmqv … Log each failed upload
   a.txt (inherited)
   b.txt
-royxmykx … stack 2: change c2 and a7
+royxmykx … Retry uploads after a timeout
   a.txt
 1
 ```
@@ -1249,7 +1249,7 @@ resolved a.txt in royxmykx
 a1 a2 a3 left a4 a5 a6 a7 stack a8
 znkkpsqq …
   b.txt (inherited)
-vruxwmqv … stack 3: change b5
+vruxwmqv … Log each failed upload
   b.txt
 1
 resolved b.txt in vruxwmqv
@@ -1286,12 +1286,12 @@ triad-merge stack
 
 - [ ] The window lists the four commits of §14.1, newest first. `znkkpsqq` carries `@` on lime. Each path shows `(inherited)` as in the list.
 - [ ] Hover `mzvwutvl`: a tooltip shows the full change and commit IDs, the date and the description.
-- [ ] Open `a.txt` under `stack 2: change c2 and a7`. A banner names `mzvwutvl` as the commit where a conflict arises. The a3 conflict shows greyed side colours and an `inherited` pill; the a7 conflict shows the side colours. Close it with ⌘W.
-- [ ] Open `a.txt` under `stack 1: change a3`: left `a3 left`, right `a3 stack`. Pick left, then Preview Save. It shows the three descendants of §14.2 and writes nothing.
+- [ ] Open `a.txt` under `Retry uploads after a timeout`. A banner names `mzvwutvl` as the commit where a conflict arises. The a3 conflict shows greyed side colours and an `inherited` pill; the a7 conflict shows the side colours. Close it with ⌘W.
+- [ ] Open `a.txt` under `Raise the request timeout`: left `a3 left`, right `a3 stack`. Pick left, then Preview Save. It shows the three descendants of §14.2 and writes nothing.
 - [ ] Save & Exit. No descendant's conflicted paths change, so it saves without asking. The list reloads: `royxmykx`'s `a.txt` is no longer inherited.
-- [ ] Open `a.txt` under `stack 2: change c2 and a7`, pick right at the a7 conflict, Save & Exit. Saving changes `vruxwmqv`'s and `znkkpsqq`'s conflicts, so a prompt lists `vruxwmqv: a.txt, b.txt -> b.txt` and `znkkpsqq: a.txt, b.txt -> b.txt`, with Save and Keep Editing. Keep Editing writes nothing; then Save & Exit again and choose Save.
+- [ ] Open `a.txt` under `Retry uploads after a timeout`, pick right at the a7 conflict, Save & Exit. Saving changes `vruxwmqv`'s and `znkkpsqq`'s conflicts, so a prompt lists `vruxwmqv: a.txt, b.txt -> b.txt` and `znkkpsqq: a.txt, b.txt -> b.txt`, with Save and Keep Editing. Keep Editing writes nothing; then Save & Exit again and choose Save.
 - [ ] The list reloads with two commits, `znkkpsqq` and `vruxwmqv`, each holding `b.txt`.
-- [ ] Open `b.txt` under `stack 3: change b5`, pick right (`b5 stack`), Save & Exit. The prompt lists `znkkpsqq: b.txt -> none`; choose Save.
+- [ ] Open `b.txt` under `Log each failed upload`, pick right (`b5 stack`), Save & Exit. The prompt lists `znkkpsqq: b.txt -> none`; choose Save.
 - [ ] The window says no conflicted commit is left. Close it: the shell prints `0`.
 - [ ] `jj log -r 'conflicts()'` prints nothing. `jj file show -r @ b.txt` shows `b5 stack` on line 5.
 
@@ -1307,16 +1307,16 @@ jj log
 ```
 
 ```
-@  vruxwmqv fixture@example.invalid 2026-01-01 12:00:00 9a9a1023
+@  vruxwmqv fixture@example.invalid 2026-01-01 12:00:00 ae1a5f76
 │  (no description set)
-○  royxmykx fixture@example.invalid 2026-01-01 12:00:00 C d6973528
-│  C: change f13
-○  zsuskuln fixture@example.invalid 2026-01-01 12:00:00 B baf45b58
-│  B: change f9
-○  qpvuntsm fixture@example.invalid 2026-01-01 12:00:00 A b87f6a05
-│  A: change f3, f6 and f12
-◆  oxmtprsl fixture@example.invalid 2026-01-01 12:00:00 base 03bc82e7
-│  base: one file
+○  royxmykx fixture@example.invalid 2026-01-01 12:00:00 C 32050aaa
+│  Report the line of a parse error
+○  zsuskuln fixture@example.invalid 2026-01-01 12:00:00 B f2e7571e
+│  Skip blank lines
+○  qpvuntsm fixture@example.invalid 2026-01-01 12:00:00 A 41b0ed9a
+│  Parse quoted values
+◆  oxmtprsl fixture@example.invalid 2026-01-01 12:00:00 base e4000543
+│  Add the config parser
 ◆  zzzzzzzz root() 00000000
 ```
 
@@ -1374,9 +1374,9 @@ triad-merge absorb --list; echo $?
 ```
 at operation <op>
 1 f.txt left 0..1 right 0..1 stays: no one commit in --into wrote its lines
-2 f.txt left 2..3 right 2..3 -> qpvuntsm b87f6a05
-3 f.txt left 5..6 right 5..6 -> qpvuntsm b87f6a05
-4 f.txt left 8..9 right 8..9 -> zsuskuln baf45b58
+2 f.txt left 2..3 right 2..3 -> qpvuntsm 41b0ed9a
+3 f.txt left 5..6 right 5..6 -> qpvuntsm 41b0ed9a
+4 f.txt left 8..9 right 8..9 -> zsuskuln f2e7571e
 5 f.txt left 11..12 right 11..12 stays: would conflict in qpvuntsm
 0
 ```
@@ -1405,9 +1405,9 @@ triad-merge absorb --apply; echo $?
 
 ```
 1 f.txt left 0..1 right 0..1 stays: no one commit in --into wrote its lines
-2 f.txt left 2..3 right 2..3 -> qpvuntsm b87f6a05
-3 f.txt left 5..6 right 5..6 -> qpvuntsm b87f6a05
-4 f.txt left 8..9 right 8..9 -> zsuskuln baf45b58
+2 f.txt left 2..3 right 2..3 -> qpvuntsm 41b0ed9a
+3 f.txt left 5..6 right 5..6 -> qpvuntsm 41b0ed9a
+4 f.txt left 8..9 right 8..9 -> zsuskuln f2e7571e
 5 f.txt left 11..12 right 11..12 stays: would conflict in qpvuntsm
 absorbed 3 hunks into 2 commits
   qpvuntsm: none -> none
@@ -1456,10 +1456,10 @@ jj log -r 'conflicts()' --no-graph -T 'change_id.short(8) ++ " " ++ bookmarks ++
 
 ```
 1 f.txt left 0..1 right 0..1 stays: no one commit in --into wrote its lines
-2 f.txt left 2..3 right 2..3 -> qpvuntsm b87f6a05
-3 f.txt left 5..6 right 5..6 -> qpvuntsm b87f6a05
-4 f.txt left 8..9 right 8..9 -> zsuskuln baf45b58
-5 f.txt left 11..12 right 11..12 -> qpvuntsm b87f6a05
+2 f.txt left 2..3 right 2..3 -> qpvuntsm 41b0ed9a
+3 f.txt left 5..6 right 5..6 -> qpvuntsm 41b0ed9a
+4 f.txt left 8..9 right 8..9 -> zsuskuln f2e7571e
+5 f.txt left 11..12 right 11..12 -> qpvuntsm 41b0ed9a
 absorbed 4 hunks into 2 commits
   qpvuntsm: none -> f.txt
   zsuskuln: none -> f.txt
@@ -1493,8 +1493,8 @@ jj absorb
 
 ```
 Absorbed changes into 2 revisions:
-  zsuskuln … B* | (conflict) B: change f9
-  qpvuntsm … A* | (conflict) A: change f3, f6 and f12
+  zsuskuln … B* | (conflict) Skip blank lines
+  qpvuntsm … A* | (conflict) Parse quoted values
 Rebased 2 descendant commits.
 …
 New conflicts appeared in 2 commits:

@@ -76,7 +76,7 @@ Each has a form for scripts: `--list`, `--json` or `--headless`.
 
 The stack window lists each conflicted commit and its conflicted files; an inherited conflict comes from an ancestor.
 
-<img src="images/stack.png" width="532" alt="The triad stack window: four conflicted commits, each with its conflicted files">
+<img src="images/stack.png" width="421" alt="The triad stack window: four conflicted commits, each with its conflicted files">
 
 ## Performance
 

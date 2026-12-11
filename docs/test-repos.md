@@ -34,12 +34,12 @@ Bookmarks name every commit but `@`. In each repository, `jj log` shows the hist
 ### stack: conflicts across a stack
 
 ```
-@        (no description)          a.txt, b.txt inherited
-○  stack-3  change b5               a.txt inherited, b.txt its own
-○  stack-2  change c2 and a7        a.txt: a3 inherited, a7 its own
-×  stack-1  change a3               a.txt
-○  left     change a3, a7 and b5
-○  base     a.txt, b.txt, c.txt
+@           (no description)               a.txt, b.txt inherited
+×  stack-3  Log each failed upload         changes b5: a.txt inherited, b.txt its own
+×  stack-2  Retry uploads after a timeout  changes c2 and a7: a3 inherited, a7 its own
+×  stack-1  Raise the request timeout      changes a3: a.txt
+○  left     Lower the default limits       changes a3, a7 and b5
+○  base     Add the upload client          a.txt, b.txt, c.txt
 ```
 
 `stack-1` to `stack-3` were written on `base` and rebased onto `left`, so `stack-1` conflicts with `left` at a3, `stack-2` at a7 in the same file, and `stack-3` at b5. Try:
@@ -52,13 +52,13 @@ Bookmarks name every commit but `@`. In each repository, `jj log` shows the hist
 ### sides: a three-sided conflict
 
 ```
-@        merge one, two and three   s.txt, 3-sided conflict
+@      Merge the pricing branches          s.txt, 3-sided conflict
 ├─┬─╮
-│ │ ○  three  change s2
-│ ○ │  two    change s2 and s7
-○ │ │  one    change s2 and s7
+│ │ ○  three  Drop discontinued products   changes s2
+│ ○ │  two    Include VAT in prices        changes s2 and s7
+○ │ │  one    Round prices to whole pence  changes s2 and s7
 ├─┴─╯
-○  base   s.txt, lines s1 to s9
+○  base  Add the price list                s.txt, lines s1 to s9
 ```
 
 Line s2 differs on all three sides. Line s7 differs on `one` and `two`; `three` keeps base, so jj cancels that side. Try `triad-merge resolve s.txt`: one top pane per side, and a conflict badge of `3 of 3 sides` on the first conflict and `2 of 3 sides` on the second.
@@ -73,11 +73,11 @@ Line s2 differs on all three sides. Line s7 differs on `one` and `two`; `three` 
 ### absorb: working-copy fixes over a stack
 
 ```
-@        (no description)           fixes in f.txt, new.txt added
-○  C     change f13
-○  B     change f9
-○  A     change f3, f6 and f12
-◆  base  f.txt, lines f1 to f14     immutable
+@        (no description)                  fixes in f.txt, new.txt added
+○  C     Report the line of a parse error  changes f13
+○  B     Skip blank lines                  changes f9
+○  A     Parse quoted values               changes f3, f6 and f12
+◆  base  Add the config parser             f.txt, lines f1 to f14; immutable
 ```
 
 The repository's config makes `base` immutable (`revset-aliases."immutable_heads()"`). The working copy changes f1, f3, f6, f9 and f12, and adds `new.txt`. Try `triad-merge absorb`:

@@ -114,25 +114,25 @@ gen_stack() {
   seq_lines a 8 >"$dest/a.txt"
   seq_lines b 8 >"$dest/b.txt"
   seq_lines c 4 >"$dest/c.txt"
-  jj_ commit -m "base: three files"
+  jj_ commit -m "Add the upload client"
   jj_ bookmark create base -r @-
 
   set_line a.txt 3 "a3 left"
   set_line a.txt 7 "a7 left"
   set_line b.txt 5 "b5 left"
-  jj_ commit -m "left: change a3, a7 and b5"
+  jj_ commit -m "Lower the default limits"
   jj_ bookmark create left -r @-
 
   jj_ new base
   set_line a.txt 3 "a3 stack"
-  jj_ commit -m "stack 1: change a3"
+  jj_ commit -m "Raise the request timeout"
   jj_ bookmark create stack-1 -r @-
   set_line c.txt 2 "c2 stack"
   set_line a.txt 7 "a7 stack"
-  jj_ commit -m "stack 2: change c2 and a7"
+  jj_ commit -m "Retry uploads after a timeout"
   jj_ bookmark create stack-2 -r @-
   set_line b.txt 5 "b5 stack"
-  jj_ commit -m "stack 3: change b5"
+  jj_ commit -m "Log each failed upload"
   jj_ bookmark create stack-3 -r @-
 
   jj_ rebase -s stack-1 -d left
@@ -146,21 +146,22 @@ gen_stack() {
 # A three-sided conflict: s2 differs on all three sides; s7 on two, the third keeps base.
 gen_sides() {
   seq_lines s 9 >"$dest/s.txt"
-  jj_ commit -m "base: one file"
+  jj_ commit -m "Add the price list"
   jj_ bookmark create base -r @-
-  local side
+  local side message
   for side in one two three; do
     jj_ new base
     set_line s.txt 2 "s2 $side"
-    local changed="s2"
-    if [[ "$side" != three ]]; then
-      set_line s.txt 7 "s7 $side"
-      changed="s2 and s7"
-    fi
-    jj_ commit -m "$side: change $changed"
+    [[ "$side" == three ]] || set_line s.txt 7 "s7 $side"
+    case "$side" in
+      one) message="Round prices to whole pence" ;;
+      two) message="Include VAT in prices" ;;
+      three) message="Drop discontinued products" ;;
+    esac
+    jj_ commit -m "$message"
     jj_ bookmark create "$side" -r @-
   done
-  jj_ new one two three -m "merge one, two and three"
+  jj_ new one two three -m "Merge the pricing branches"
 
   expect_conflicts @ "s.txt"
   local listed
@@ -173,7 +174,7 @@ gen_sides() {
 # merge where notes.txt conflicts. `jj status` snapshots each step.
 gen_history() {
   put notes.txt "notes" "v1"
-  jj_ commit -m "notes v1"
+  jj_ commit -m "Draft the release notes"
   jj_ bookmark create one -r @-
   put notes.txt "notes" "v2"
   jj_ status >/dev/null
@@ -182,13 +183,13 @@ gen_history() {
   rm "$dest/notes.txt"
   jj_ status >/dev/null
   put notes.txt "notes" "v4"
-  jj_ commit -m "notes v4"
+  jj_ commit -m "Finish the release notes"
   jj_ bookmark create four -r @-
   jj_ new one
   put notes.txt "notes" "other"
-  jj_ commit -m "notes other"
+  jj_ commit -m "Shorten the release notes"
   jj_ bookmark create other -r @-
-  jj_ new four other -m "merge four and other"
+  jj_ new four other -m "Merge both versions of the release notes"
 
   expect_conflicts @ "notes.txt"
 }
@@ -202,20 +203,20 @@ gen_history() {
 #   new.txt, a new file                             -> stays
 gen_absorb() {
   seq_lines f 14 >"$dest/f.txt"
-  jj_ commit -m "base: one file"
+  jj_ commit -m "Add the config parser"
   jj_ bookmark create base -r @-
   jj_ config set --repo 'revset-aliases."immutable_heads()"' base
 
   set_line f.txt 3 "f3 A"
   set_line f.txt 6 "f6 A"
   set_line f.txt 12 "f12 A"
-  jj_ commit -m "A: change f3, f6 and f12"
+  jj_ commit -m "Parse quoted values"
   jj_ bookmark create A -r @-
   set_line f.txt 9 "f9 B"
-  jj_ commit -m "B: change f9"
+  jj_ commit -m "Skip blank lines"
   jj_ bookmark create B -r @-
   set_line f.txt 13 "f13 C"
-  jj_ commit -m "C: change f13"
+  jj_ commit -m "Report the line of a parse error"
   jj_ bookmark create C -r @-
 
   set_line f.txt 1 "f1 fixed"
@@ -228,7 +229,7 @@ gen_absorb() {
 
   local mutable
   mutable=$(cd "$dest" && jj --quiet log --no-graph -r 'mutable() & ::@-' -T 'description.first_line() ++ "\n"' | sort | paste -sd, -)
-  [[ "$mutable" == "A: change f3, f6 and f12,B: change f9,C: change f13" ]] ||
+  [[ "$mutable" == "Parse quoted values,Report the line of a parse error,Skip blank lines" ]] ||
     fail "expected A, B and C mutable and base immutable, got: $mutable"
 }
 
