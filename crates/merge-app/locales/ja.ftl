@@ -141,6 +141,7 @@ version-other = （その他）
 absorb-title = 吸収
 absorb-empty = 吸収するものはありません。
 absorb-apply = 適用
+absorb-open-diff = 比較ウィンドウで開く
 absorb-note = { $hunks } を { $commits } に吸収しました。
 working-copy-stale = 作業コピーが古くなっています: jj workspace update-stale を実行してください。
 index-left-alone = triad の外で競合が変わりました: git のインデックスはそのままです。

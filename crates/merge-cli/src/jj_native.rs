@@ -503,6 +503,7 @@ mod tests {
         };
         Absorbed {
             operation: "0123456789abcdef0123".to_owned(),
+            at: vcs::CommitId::new("c-at".to_owned()),
             hunks: vec![
                 hunk(1, Goes::Into(change("kkkk", None))),
                 hunk(2, Goes::Stays(Stay::NoCommit)),

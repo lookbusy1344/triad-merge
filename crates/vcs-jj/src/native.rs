@@ -690,6 +690,17 @@ impl JjRepository {
         dry_run: bool,
         mutate: impl FnOnce(&Self, &mut MutableRepo) -> Result<Mutated, VcsError>,
     ) -> Result<Rewrite, VcsError> {
+        let mutate = |this: &Self, repo: &mut MutableRepo| Ok((mutate(this, repo)?, ()));
+        self.rewrite_with(revsets, dry_run, mutate).map(|(rewrite, ())| rewrite)
+    }
+
+    /// [`JjRepository::rewrite`], which also gives back what `mutate` found.
+    pub(crate) fn rewrite_with<T>(
+        &mut self,
+        revsets: &Revsets,
+        dry_run: bool,
+        mutate: impl FnOnce(&Self, &mut MutableRepo) -> Result<(Mutated, T), VcsError>,
+    ) -> Result<(Rewrite, T), VcsError> {
         let env = self.config.clone().unwrap_or_else(config::ConfigEnv::from_process);
         let config::JjConfig { mut workspace, .. } =
             config::load(&env, self.root.as_std_path()).map_err(backend("reading jj's config"))?;
@@ -704,7 +715,7 @@ impl JjRepository {
         let old_wc = self.working_copy_commit()?;
         let mut tx = repo.start_transaction();
         tx.set_workspace_name(&self.workspace);
-        let Mutated { target, path, roots, description } = mutate(self, tx.repo_mut())?;
+        let (Mutated { target, path, roots, description }, found) = mutate(self, tx.repo_mut())?;
         self.check_mutable(&roots, revsets)?;
         let before = self.affected(repo.as_ref(), &roots, &target)?;
         tx.repo_mut()
@@ -783,7 +794,7 @@ impl JjRepository {
             operation,
         };
         if !written {
-            return Ok(report(false));
+            return Ok((report(false), found));
         }
         // The operation is published: a failed checkout leaves the rewrite in place, and
         // the working copy stale until `jj workspace update-stale`.
@@ -797,7 +808,7 @@ impl JjRepository {
                 .is_err()
         });
         self.set_repo(after);
-        Ok(report(stale))
+        Ok((report(stale), found))
     }
 }
 

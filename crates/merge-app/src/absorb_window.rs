@@ -3,28 +3,47 @@
 //! commit or `@`, the working copy, to send it there or keep it; the next hunk is then selected.
 //! From the keys: ↑ and ↓ select a hunk, Enter moves to the commits, on the one the hunk
 //! goes into; there ↑ and ↓ move, Enter sends the hunk and comes back, Escape comes back.
+//! A hunk's button, a double click on it or Space opens its file in the diff window on that
+//! hunk, both sides read-only; the choices stay.
 //! Apply writes the choices as `absorb --apply --listed-at` does and lists the hunks
 //! again. Escape in the hunks, Cancel or closing the window ends the run with 0.
 
+use std::ops::Range;
 use std::path::PathBuf;
 
 use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::{
-    App, AppContext as _, ClickEvent, Context, ElementId, FocusHandle, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Render, ScrollHandle, Styled as _,
-    TestSupportExt as _, Window, div, px,
+    AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId, Entity,
+    FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, KeyContext, ParentElement as _,
+    Pixels, Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Window, actions, div, px,
 };
+use merge_core::diff::DiffOptions;
+use merge_core::text::Text;
 use merge_session::jj_native::{AbsorbHunk, Absorbed, Destination, HunkChoice};
-use merge_session::repository::Discovery;
+use merge_session::native::{AbsorbedFile, NativeError};
+use merge_session::repository::{Discovery, Handoff, RunRepository};
 use merge_session::resolve::ResolveError;
 use merge_view::diff::tone;
+use vcs::RepoKind;
 
 use crate::decorations::Fit;
+use crate::diff_window::{self, DiffFile, DiffLookup, DiffSettings, DiffWindow};
 use crate::pick_list::{self, Activate, Leave, SelectNext, SelectPrevious, State};
 use crate::tones::Palette;
 use crate::tool_window::{self, Note};
-use crate::window::{Opening, WindowSettings};
-use crate::{ExitCode, Typography, strings};
+use crate::window::{OpenError, Opening, WindowSettings};
+use crate::{ExitCode, Typography, button, strings, tooltip};
+
+actions!(absorb_window, [OpenDiff]);
+
+/// The key context of the hunks, beside a list's own.
+const HUNKS_CONTEXT: &str = "AbsorbHunks";
+
+/// Bind the hunks' own key: Space opens the selected hunk in the diff window.
+pub(crate) fn init(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new("space", OpenDiff, Some(HUNKS_CONTEXT))]);
+}
 
 /// The element ids tests look up.
 pub const APPLY_ID: &str = "absorb-apply";
@@ -56,11 +75,31 @@ pub fn lines_id(hunk: usize) -> ElementId {
     ElementId::Name(format!("absorb-lines-{hunk}").into())
 }
 
+/// The id of the button that opens hunk `hunk`, counted from 0, in the diff window.
+#[must_use]
+pub fn diff_id(hunk: usize) -> ElementId {
+    ElementId::Name(format!("absorb-diff-{hunk}").into())
+}
+
+/// The titles of the diff window's sides: the parents of `@`, and `@`.
+const PARENTS_TITLE: &str = "@-";
+const AT_TITLE: &str = "@";
+/// The clicks of a double click.
+const DOUBLE_CLICK: usize = 2;
+
 /// The window's size: hunks and their lines beside the commits.
 const WINDOW_WIDTH: Pixels = px(900.);
 const WINDOW_HEIGHT: Pixels = px(600.);
 /// The commits' column, beside the hunks.
 const COMMITS_WIDTH: Pixels = px(300.);
+
+/// The hunks' key context: a list's, and their own.
+fn hunks_context() -> KeyContext {
+    let mut context = KeyContext::default();
+    context.add(pick_list::CONTEXT);
+    context.add(HUNKS_CONTEXT);
+    context
+}
 
 /// A listing handed to the window is a listing, not an apply.
 const LISTED: bool = false;
@@ -101,9 +140,25 @@ pub struct AbsorbWindow {
     /// The commit row the keys are on while the commits hold the focus: an index into the
     /// destinations, or one past them for `@`.
     highlighted: Option<usize>,
+    /// The diff window open on a hunk.
+    open: Option<AnyWindowHandle>,
+    /// A hunk's file is loading for its diff window, or the window is opening.
+    loading: bool,
 }
 
-/// Open the absorb window on `start` and list the hunks. `exit` ends the run.
+/// A hunk's file for the diff window, loaded off the UI thread, and the repository its line
+/// origins read.
+struct Loaded {
+    file: AbsorbedFile,
+    repo: RunRepository,
+    /// The file's path from the repository's root.
+    shown: String,
+    /// The hunk's lines in the parents and in `@`.
+    lines: [Range<usize>; 2],
+}
+
+/// Open the absorb window on `start`, take over the app's [`crate::Finish`] so each diff
+/// window it opens comes back to it, and list the hunks. `exit` ends the run.
 ///
 /// The task fails when the platform refuses the window.
 pub fn start(
@@ -138,10 +193,13 @@ pub fn start(
                 hunks_scroll: ScrollHandle::new(),
                 commits_scroll: ScrollHandle::new(),
                 highlighted: None,
+                open: None,
+                loading: false,
             }
         },
     );
     crate::window::then_update(opening, cx, move |view, cx| {
+        tool_window::on_finish(view, |view, _, cx| AbsorbWindow::compared(view, cx), cx);
         view.update(cx, |this, cx| match this.start.listed.take() {
             Some(listed) => this.ran(Ok(listed), LISTED, cx),
             None => this.refresh(cx),
@@ -245,7 +303,7 @@ impl AbsorbWindow {
 
     fn ran(&mut self, ran: Result<Absorbed, ResolveError>, applied: bool, cx: &mut Context<Self>) {
         self.busy = false;
-        if self.close.finish_if_ready(self.busy, ExitCode::Resolved, cx) {
+        if self.end_if_closing(cx) {
             if let Err(error) = &ran {
                 tracing::warn!(%error, "absorb failed as the window closed; the run ends anyway");
             }
@@ -297,9 +355,150 @@ impl AbsorbWindow {
         cx.notify();
     }
 
-    /// Closing ends the run with 0.
+    /// Open hunk `hunk`'s file in the diff window, loaded off the UI thread. While a diff
+    /// window is open, bring it forward instead.
+    fn open_diff(&mut self, hunk: usize, cx: &mut Context<Self>) {
+        if tool_window::raise(self.open, cx) || self.loading {
+            return;
+        }
+        let Some((listed, hunk)) =
+            self.listed.as_ref().and_then(|listed| Some((listed, listed.hunks.get(hunk)?)))
+        else {
+            return;
+        };
+        self.loading = true;
+        let (at, path) = (listed.at.clone(), hunk.path.clone());
+        let lines = [hunk.left.clone(), hunk.right.clone()];
+        let (cwd, discovery) = (self.start.cwd.clone(), self.start.discovery.clone());
+        let loaded = cx.background_spawn(async move {
+            let mut repo = discovery.find([cwd.as_path()]);
+            let file = merge_session::native::load_absorbed(&mut repo, &at, &path)?;
+            Ok::<_, NativeError>(Loaded { file, repo, shown: path.into_string(), lines })
+        });
+        tool_window::receive(loaded, Self::arrived, cx);
+        cx.notify();
+    }
+
+    fn arrived(&mut self, loaded: Result<Loaded, NativeError>, cx: &mut Context<Self>) {
+        self.loading = false;
+        if self.end_if_closing(cx) {
+            if let Err(error) = &loaded {
+                tracing::warn!(%error, "a hunk's file failed to load as the window closed");
+            }
+            return;
+        }
+        let Loaded { file, repo, shown, lines } = match loaded {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                self.note = Some(Note::failed(&error));
+                return cx.notify();
+            }
+        };
+        let AbsorbedFile { parents, at, path, current } = file;
+        let left = DiffFile::revision(parents, PARENTS_TITLE);
+        let right = match at {
+            Some(text) => DiffFile::revision(text, AT_TITLE),
+            None => DiffFile::revision(Text::from_utf8(String::new()), strings::no_file(AT_TITLE)),
+        };
+        // The lookup describes the working copy's commit, so it fits the listed one only
+        // while they are the same.
+        let origins =
+            current.then(|| DiffLookup::Native { path, rev: None, repo: Handoff::new(repo) });
+        let base = self.start.settings.clone();
+        // Absorb compares lines whole: a setting that ignores whitespace would hide a hunk.
+        let options = DiffOptions {
+            algorithm: base.diff_options.algorithm,
+            intraline: base.diff_options.intraline,
+            ..DiffOptions::default()
+        };
+        let settings = DiffSettings {
+            watch: false,
+            open_at: Some(lines),
+            ..crate::run::diff_settings(Some(shown), options, base, origins, Some(RepoKind::Jj))
+        };
+        self.loading = true;
+        let opening = diff_window::open(left, right, settings, cx);
+        tool_window::receive(opening, Self::opened, cx);
+        cx.notify();
+    }
+
+    /// The diff window opened, or did not. While this window closes, the diff window closes
+    /// with it.
+    fn opened(
+        &mut self,
+        opened: Result<(AnyWindowHandle, Entity<DiffWindow>), OpenError>,
+        cx: &mut Context<Self>,
+    ) {
+        self.loading = false;
+        let Some(opened) = self.close.settle_child(opened, self.busy(), ExitCode::Resolved, cx)
+        else {
+            return;
+        };
+        match opened {
+            Ok((window, _)) => {
+                self.open = Some(window);
+                self.note = None;
+            }
+            Err(error) => self.note = Some(Note::failed(&error)),
+        }
+        cx.notify();
+    }
+
+    /// The open diff window finished: close it. It wrote nothing, so the list and the
+    /// choices stay.
+    fn compared(&mut self, cx: &mut Context<Self>) {
+        if let Some(window) = self.open.take() {
+            tool_window::remove(window, cx);
+        }
+    }
+
+    /// Whether the window may close: not while a diff window is open, which comes forward
+    /// instead. Closing ends the run with 0.
     fn close_requested(&mut self, cx: &mut Context<Self>) -> bool {
-        self.close.request(None, self.busy, ExitCode::Resolved, cx)
+        self.close.request(self.open, self.busy(), ExitCode::Resolved, cx)
+    }
+
+    /// A listing, Apply or a load runs off the UI thread.
+    fn busy(&self) -> bool {
+        self.busy || self.loading
+    }
+
+    /// End the run when a close waits and no job runs.
+    fn end_if_closing(&self, cx: &mut App) -> bool {
+        self.close.finish_if_ready(self.busy(), ExitCode::Resolved, cx)
+    }
+
+    /// A click on hunk `hunk` selects it; a double click also opens it.
+    fn clicked(&mut self, hunk: usize, event: &ClickEvent, cx: &mut Context<Self>) {
+        self.select(hunk, cx);
+        if event.click_count() == DOUBLE_CLICK {
+            self.open_diff(hunk, cx);
+        }
+    }
+
+    fn open_selected(&mut self, _: &OpenDiff, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(hunk) = self.selected {
+            self.open_diff(hunk, cx);
+        }
+    }
+
+    /// The button that opens hunk `hunk` in the diff window.
+    fn diff_button(hunk: usize, cx: &Context<Self>) -> AnyElement {
+        let button = button::outlined(diff_id(hunk), strings::absorb_diff(), cx)
+            .accessibility_label(strings::absorb_open_diff())
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                // The row would take the click too.
+                cx.stop_propagation();
+                this.hunks_focus.focus(window, cx);
+                this.select(hunk, cx);
+                this.open_diff(hunk, cx);
+            }));
+        let tip = tooltip::build_with_action(
+            strings::absorb_open_diff(),
+            Box::new(OpenDiff),
+            HUNKS_CONTEXT,
+        );
+        tooltip::wrap(diff_id(hunk), button, tip).into_any_element()
     }
 
     /// The commit rows: each destination, then `@`.
@@ -395,10 +594,18 @@ impl AbsorbWindow {
             v_flex()
                 .pb_2()
                 .child(
-                    pick_list::row(hunk_id(h), &strings::absorb_hunk(hunk, target), state, cx)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.select(h, cx);
-                        })),
+                    pick_list::row_with(
+                        hunk_id(h),
+                        &strings::absorb_hunk(hunk, target),
+                        state,
+                        Some(Self::diff_button(h, cx)),
+                        cx,
+                    )
+                    .on_click(cx.listener(
+                        move |this, event: &ClickEvent, _, cx| {
+                            this.clicked(h, event, cx);
+                        },
+                    )),
                 )
                 .child(
                     div()
@@ -407,6 +614,9 @@ impl AbsorbWindow {
                         .font_family(font.clone())
                         .text_size(size)
                         .line_height(line_height)
+                        .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                            this.clicked(h, event, cx);
+                        }))
                         .children(lines),
                 )
         })
@@ -470,11 +680,13 @@ impl Render for AbsorbWindow {
             tool_window::body()
                 .child(
                     pick_list::list(HUNKS_ID, &self.hunks_focus, &self.hunks_scroll)
+                        .key_context(hunks_context())
                         .flex_1()
                         .min_w_0()
                         .on_action(cx.listener(Self::select_next_hunk))
                         .on_action(cx.listener(Self::select_previous_hunk))
                         .on_action(cx.listener(Self::enter_commits))
+                        .on_action(cx.listener(Self::open_selected))
                         .children(self.render_hunks(cx))
                         .children(empty)
                         .children(skipped),

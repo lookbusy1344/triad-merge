@@ -520,6 +520,10 @@ texts! {
     absorb_title = "absorb-title";
     absorb_empty = "absorb-empty";
     absorb_apply = "absorb-apply";
+    /// What a hunk's button does: its tooltip and accessible name.
+    absorb_open_diff = "absorb-open-diff";
+    /// The button that opens a hunk in the diff window.
+    absorb_diff = "mode-diff";
 }
 
 /// A listed hunk, as `absorb --list` prints it, with the commit chosen for it now: the
@@ -1667,6 +1671,7 @@ mod tests {
     fn the_apply_note_counts_moved_hunks_and_distinct_commits() {
         let absorbed = |hunks| Absorbed {
             operation: String::new(),
+            at: vcs::CommitId::new(String::new()),
             hunks,
             destinations: Vec::new(),
             skipped: Vec::new(),
@@ -1716,6 +1721,7 @@ mod tests {
         };
         let absorbed = Absorbed {
             operation: String::new(),
+            at: vcs::CommitId::new(String::new()),
             hunks: vec![hunk(1, Goes::Into(change("kkkk", None)))],
             destinations: Vec::new(),
             skipped: Vec::new(),
@@ -1740,6 +1746,7 @@ mod tests {
     fn the_apply_note_says_how_to_update_a_stale_working_copy() {
         let absorbed = Absorbed {
             operation: String::new(),
+            at: vcs::CommitId::new(String::new()),
             hunks: vec![hunk(1, Goes::Into(change("kkkk", None)))],
             destinations: Vec::new(),
             skipped: Vec::new(),

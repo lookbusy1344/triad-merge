@@ -215,6 +215,18 @@ pub fn first_change(doc: &DiffDocument) -> Option<RegionIx> {
     doc.regions().iter().position(|r| r.kind == Kind2::Changed).map(RegionIx::new)
 }
 
+/// The first changed region that holds any of `lines`, the left's and the right's.
+#[must_use]
+pub fn change_holding(doc: &DiffDocument, lines: &[Range<usize>; 2]) -> Option<RegionIx> {
+    let holds = |region: &Region2| {
+        [Side::Left, Side::Right].into_iter().zip(lines).any(|(side, lines)| {
+            let held = region.lines(side);
+            held.start < lines.end && lines.start < held.end
+        })
+    };
+    doc.regions().iter().position(|r| r.kind == Kind2::Changed && holds(r)).map(RegionIx::new)
+}
+
 /// The first changed region after `from`.
 #[must_use]
 pub fn next_change(doc: &DiffDocument, from: RegionIx) -> Option<RegionIx> {
@@ -473,6 +485,19 @@ mod tests {
         assert_eq!(region_bytes(&d, Side::Left, RegionIx::new(3)), 6..8);
         assert_eq!(region_bytes(&d, Side::Right, RegionIx::new(3)), 6..6);
         assert_eq!(region_bytes(&d, Side::Right, RegionIx::new(4)), 6..8);
+    }
+
+    #[test]
+    fn a_change_is_found_by_the_lines_it_holds_on_either_side() {
+        // Regions: a; b to B; c; d deleted; e; f inserted.
+        let d = doc("a\nb\nc\nd\ne\n", "a\nB\nc\ne\nf\n");
+        let at = |left, right| change_holding(&d, &[left, right]).map(RegionIx::get);
+        assert_eq!(at(1..2, 1..2), Some(1));
+        assert_eq!(at(3..4, 3..3), Some(3), "a deletion, by its left lines");
+        assert_eq!(at(5..5, 4..5), Some(5), "an insertion, by its right lines");
+        assert_eq!(at(0..1, 0..1), None, "unchanged lines");
+        assert_eq!(at(2..3, 2..3), None, "touching a change is not holding it");
+        assert_eq!(at(0..5, 0..5), Some(1), "the first of several");
     }
 
     #[test]

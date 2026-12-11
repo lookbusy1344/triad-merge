@@ -189,6 +189,7 @@ version-other = (autre)
 absorb-title = Absorber
 absorb-empty = Rien à absorber.
 absorb-apply = Appliquer
+absorb-open-diff = Ouvrir dans la fenêtre de comparaison
 absorb-note = Absorption de { $hunks } dans { $commits }.
 working-copy-stale = La copie de travail est périmée : lancez jj workspace update-stale.
 index-left-alone = Le conflit a changé hors de triad : l’index de git reste tel quel.

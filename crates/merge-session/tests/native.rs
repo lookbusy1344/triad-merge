@@ -541,6 +541,71 @@ mod jj {
         );
     }
 
+    /// `one` writes `a.txt`; the working copy sits on it, checked out to disk.
+    fn on_one() -> Fixture {
+        let fixture = Fixture::new();
+        fixture.commit("one", &[("a.txt", b"one\n")]);
+        fixture.check_out_to_disk();
+        fixture
+    }
+
+    /// `a.txt` in the `@` that `absorb` lists now, read after `then` runs.
+    fn absorbed(
+        fixture: &Fixture,
+        then: impl FnOnce(),
+    ) -> Result<native::AbsorbedFile, native::NativeError> {
+        const LIST_ONLY: bool = false;
+        let root = fixture.root().as_std_path();
+        let discovery = Discovery::default();
+        let listed =
+            merge_session::jj_native::absorb(root, &[], None, &[], LIST_ONLY, None, &discovery)
+                .expect("the hunks list");
+        then();
+        native::load_absorbed(&mut discovery.find([root]), &listed.at, "a.txt".into())
+    }
+
+    fn content(text: &merge_core::text::Text) -> &str {
+        text.content()
+    }
+
+    #[test]
+    fn an_absorbed_file_is_read_as_listed_after_the_working_copy_moves_on() {
+        let fixture = on_one();
+        fixture.write("a.txt", b"two\n");
+        let file = absorbed(&fixture, || {
+            snapshot(&fixture, b"three\n");
+        })
+        .expect("the file loads");
+        assert_eq!(content(&file.parents), "one\n");
+        assert_eq!(file.at.as_ref().map(content), Some("two\n"));
+        let root = dunce::canonicalize(fixture.root()).expect("the root");
+        assert_eq!(file.path, root.join("a.txt"));
+        assert!(!file.current, "a new commit is the working copy's");
+    }
+
+    #[test]
+    fn an_absorbed_file_that_at_deletes_has_no_text_there() {
+        let fixture = on_one();
+        std::fs::remove_file(fixture.root().join("a.txt")).expect("a.txt is removed");
+        let file = absorbed(&fixture, || {}).expect("the file loads");
+        assert_eq!(content(&file.parents), "one\n");
+        assert!(file.at.is_none(), "{:?}", file.at);
+        assert!(file.current, "nothing moved on");
+    }
+
+    #[test]
+    fn an_absorbed_file_that_is_not_text_says_which_side() {
+        let fixture = on_one();
+        fixture.write("a.txt", b"\0\x01\x02\n");
+        let error = absorbed(&fixture, || {}).expect_err("a binary file is refused");
+        let commit = fixture.working_copy_id();
+        assert!(
+            matches!(&error, native::NativeError::Decode { path, rev, .. }
+                if path == "a.txt" && *rev == commit),
+            "{error:?}"
+        );
+    }
+
     #[test]
     fn rev_takes_a_revset() {
         let fixture = Fixture::new();

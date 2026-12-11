@@ -118,6 +118,8 @@ pub struct Absorbed {
     /// The full ID of the operation the hunks were read at, after the snapshot. `--apply`
     /// with choices names it, so the hunk numbers mean what the listing showed.
     pub operation: String,
+    /// The full ID of the `@` whose changes the hunks are, after the snapshot.
+    pub at: vcs::CommitId,
     pub hunks: Vec<AbsorbHunk>,
     /// The commits a hunk may go into: the mutable ancestors of the working copy's parents
     /// that `--into` names, children first.
@@ -188,8 +190,7 @@ impl JjRepository {
             .collect::<Result<Vec<_>, _>>()?;
         let into = into.unwrap_or(DEFAULT_INTO);
         let revsets = self.revsets()?;
-        let mut found = None;
-        let rewrite = self.rewrite(&revsets, !apply, |this, repo| {
+        let (rewrite, listed) = self.rewrite_with(&revsets, !apply, |this, repo| {
             if let Some(op) = listed_at {
                 this.check_at_operation(
                     op,
@@ -239,27 +240,7 @@ impl JjRepository {
             if apply {
                 write_hunks(repo, &source, &parent_tree, &files, &planned)?;
             }
-            let hunks = planned
-                .iter()
-                .enumerate()
-                .map(|(index, hunk)| {
-                    let file = &files[hunk.file];
-                    let goes = hunk.goes.clone().named(|id| {
-                        let commit =
-                            repo.store().get_commit(&id).map_err(backend("reading a commit"))?;
-                        this.change_info(&commit)
-                    })?;
-                    Ok(AbsorbHunk {
-                        number: index + 1,
-                        path: Utf8PathBuf::from(hunk.path.as_internal_file_string()),
-                        left: lines(&file.left, &hunk.left),
-                        right: lines(&file.right, &hunk.right),
-                        goes,
-                        before: file.left[hunk.left.clone()].to_vec(),
-                        after: file.right[hunk.right.clone()].to_vec(),
-                    })
-                })
-                .collect::<Result<Vec<_>, VcsError>>()?;
+            let hunks = this.describe(repo, &files, &planned)?;
             let destinations = destinations
                 .iter()
                 .map(|commit| {
@@ -270,16 +251,47 @@ impl JjRepository {
                     })
                 })
                 .collect::<Result<Vec<_>, VcsError>>()?;
-            found = Some((operation, hunks, destinations, skipped));
-            Ok(Mutated {
+            let at = crate::commit_id(source.id());
+            let mutated = Mutated {
                 description: "absorb in triad".to_owned(),
                 target: source,
                 path: None,
                 roots,
-            })
+            };
+            Ok((mutated, (operation, at, hunks, destinations, skipped)))
         })?;
-        let (operation, hunks, destinations, skipped) = found.unwrap_or_default();
-        Ok(Absorbed { operation, hunks, destinations, skipped, rewrite })
+        let (operation, at, hunks, destinations, skipped) = listed;
+        Ok(Absorbed { operation, at, hunks, destinations, skipped, rewrite })
+    }
+
+    /// `planned`'s hunks of `files` as a listing names them, numbered from 1.
+    fn describe(
+        &self,
+        repo: &MutableRepo,
+        files: &[ChangedFile],
+        planned: &[Planned],
+    ) -> Result<Vec<AbsorbHunk>, VcsError> {
+        planned
+            .iter()
+            .enumerate()
+            .map(|(index, hunk)| {
+                let file = &files[hunk.file];
+                let goes = hunk.goes.clone().named(|id| {
+                    let commit =
+                        repo.store().get_commit(&id).map_err(backend("reading a commit"))?;
+                    self.change_info(&commit)
+                })?;
+                Ok(AbsorbHunk {
+                    number: index + 1,
+                    path: Utf8PathBuf::from(hunk.path.as_internal_file_string()),
+                    left: lines(&file.left, &hunk.left),
+                    right: lines(&file.right, &hunk.right),
+                    goes,
+                    before: file.left[hunk.left.clone()].to_vec(),
+                    after: file.right[hunk.right.clone()].to_vec(),
+                })
+            })
+            .collect()
     }
 
     /// The hunk `choice` names and where it now goes.

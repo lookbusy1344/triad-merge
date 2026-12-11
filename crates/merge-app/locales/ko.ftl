@@ -141,6 +141,7 @@ version-other = (기타)
 absorb-title = 흡수
 absorb-empty = 흡수할 것이 없습니다.
 absorb-apply = 적용
+absorb-open-diff = 비교 창에서 열기
 absorb-note = { $hunks }을(를) { $commits }에 흡수했습니다.
 working-copy-stale = 작업 사본이 오래되었습니다: jj workspace update-stale을 실행하세요.
 index-left-alone = triad 밖에서 충돌이 바뀌었습니다: git 인덱스는 그대로입니다.

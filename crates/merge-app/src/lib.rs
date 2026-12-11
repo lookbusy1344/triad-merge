@@ -305,6 +305,7 @@ pub fn init_with(bindings: &KeyBindings, cx: &mut App) {
     menu_button::init(cx);
     pick_list::init(cx);
     file_list::init(cx);
+    absorb_window::init(cx);
     cx.on_action(|_: &OpenSettings, cx| settings_file::open(cx));
     cx.on_action(|_: &About, cx| about::show(cx));
     cx.set_menus(menus(ViewTicks::default()));

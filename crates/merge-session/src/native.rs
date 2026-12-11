@@ -185,6 +185,56 @@ pub fn load_at_operation(
     Ok((diff, commit))
 }
 
+/// A file `absorb` listed, as its hunks compare it.
+#[derive(Debug)]
+pub struct AbsorbedFile {
+    /// The file in the parents of the listed `@`.
+    pub parents: Text,
+    /// The file in the listed `@`; none when `@` deletes it.
+    pub at: Option<Text>,
+    /// The file's path in the working copy, whether or not it exists.
+    pub path: PathBuf,
+    /// The listed `@` is still the working copy's commit.
+    pub current: bool,
+}
+
+/// `path`, relative to the root of the run's repository, in `at`, the `@` whose hunks
+/// `absorb` listed, and in its parents. Both are read from the commits, so the hunks'
+/// lines hold whatever the working copy has become since.
+///
+/// # Errors
+///
+/// [`NativeError::NeedsJj`] outside a jj repository; [`NativeError::Vcs`] when either commit
+/// cannot be read; [`NativeError::Decode`] when a side is not text.
+pub fn load_absorbed(
+    repo: &mut RunRepository,
+    at: &CommitId,
+    path: &Utf8Path,
+) -> Result<AbsorbedFile, NativeError> {
+    let repo = repo.require()?;
+    if repo.kind() != RepoKind::Jj {
+        return Err(NativeError::NeedsJj("absorb"));
+    }
+    let text = |rev: &RevSpec| {
+        let decode = |bytes| {
+            Text::decode(bytes).map_err(|source| NativeError::Decode {
+                path: path.to_owned(),
+                rev: rev.to_string(),
+                source,
+            })
+        };
+        repo.file_at(path, rev)?.map(decode).transpose()
+    };
+    let parents = RevSpec::Expr(format!("parents({at})"));
+    Ok(AbsorbedFile {
+        // `absorb` lists only files the parents hold.
+        parents: text(&parents)?.unwrap_or_else(|| Text::from_utf8(String::new())),
+        at: text(&RevSpec::Commit(at.clone()))?,
+        path: repo.root().join(path).into_std_path_buf(),
+        current: repo.working_copy_id()?.as_ref() == Some(at),
+    })
+}
+
 /// `relative` at `spec` on the left, shown as `revision`, against the working-copy file
 /// `path`.
 fn read_left(

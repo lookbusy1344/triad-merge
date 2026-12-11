@@ -141,6 +141,7 @@ version-other = （其他）
 absorb-title = 吸收
 absorb-empty = 没有可吸收的内容。
 absorb-apply = 应用
+absorb-open-diff = 在对比窗口中打开
 absorb-note = 已将 { $hunks } 吸收到 { $commits } 中。
 working-copy-stale = 工作副本已过时：请运行 jj workspace update-stale。
 index-left-alone = 冲突在 triad 之外发生了变化：git 索引保持不变。

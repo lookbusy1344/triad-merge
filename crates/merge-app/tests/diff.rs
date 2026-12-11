@@ -26,7 +26,7 @@ use merge_app::diff_window::{
 use merge_app::toolbar::Tool;
 use merge_app::window::TOOLBAR_ID;
 use merge_config::keybind::{KeyBindings, Keybind, Platform};
-use merge_config::settings::Collapsing;
+use merge_config::settings::{Collapsing, DiffLayout};
 use merge_content::ByteLimit;
 use merge_core::diff2::{Kind2, Region2, Side};
 use merge_core::testing::patch_headers;
@@ -3714,10 +3714,7 @@ fn the_unified_panes_current_difference_takes_an_edge_bar(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn the_diff_layout_setting_opens_the_unified_pane(cx: &mut TestAppContext) {
     let files = Files::new("a\n", "b\n");
-    let settings = DiffSettings {
-        layout: merge_config::settings::DiffLayout::Unified,
-        ..DiffSettings::default()
-    };
+    let settings = DiffSettings { layout: DiffLayout::Unified, ..DiffSettings::default() };
     let o = open_files_with(
         cx,
         files.file(Side::Left, false),
@@ -3726,6 +3723,66 @@ fn the_diff_layout_setting_opens_the_unified_pane(cx: &mut TestAppContext) {
     );
     assert_eq!(unified_text(cx, &o).as_deref(), Some("a\nb\n"));
     assert_eq!(unified_labels(cx, &o), ["  1    ", "      1"]);
+}
+
+/// Two changes, at lines 1 and 6 of each side.
+const TWO_LEFT: &str = "1\n2\n3\n4\n5\n6\n7\n";
+const TWO_RIGHT: &str = "1\ntwo\n3\n4\n5\n6\nseven\n";
+
+/// A window on [`TWO_LEFT`] and [`TWO_RIGHT`] told to open at `lines`.
+fn open_at(cx: &mut TestAppContext, lines: [Range<usize>; 2], layout: DiffLayout) -> Opened {
+    let files = Files::new(TWO_LEFT, TWO_RIGHT);
+    let settings = DiffSettings { open_at: Some(lines), layout, ..DiffSettings::default() };
+    let [left, right] = [Side::Left, Side::Right].map(|side| files.file(side, true));
+    open_files_with(cx, left, right, &settings)
+}
+
+#[gpui_kit::test]
+fn the_window_opens_on_the_difference_that_holds_the_lines_asked_for(cx: &mut TestAppContext) {
+    let o = open_at(cx, [6..7, 6..7], DiffLayout::SideBySide);
+    // The left's line 6 starts at byte 12; the right's at 2 + 4 + 4 × 2 = 14, for 6 bytes.
+    assert_eq!(edge_bars(cx, &o.view), [Some(12..14), Some(14..20)]);
+}
+
+#[gpui_kit::test]
+fn a_difference_far_down_is_in_view_when_the_window_opens_on_it(cx: &mut TestAppContext) {
+    const LINES: usize = 400;
+    const FAR: usize = 300;
+    let left = numbered_lines(LINES);
+    let mut right = left.clone();
+    for line in [1, FAR] {
+        "changed\n".clone_into(&mut right[line]);
+    }
+    let files = Files::new(&left.concat(), &right.concat());
+    for layout in [DiffLayout::SideBySide, DiffLayout::Unified] {
+        let lines = [FAR..FAR + 1, FAR..FAR + 1];
+        let settings = DiffSettings { open_at: Some(lines), layout, ..DiffSettings::default() };
+        let [left, right] = [Side::Left, Side::Right].map(|side| files.file(side, true));
+        let o = open_files_with(cx, left, right, &settings);
+        settle_scroll(cx, o.window);
+        // The first change adds a unified line above this one.
+        let row = if layout == DiffLayout::Unified { FAR + 1 } else { FAR };
+        let scrolled = cx.read(|cx| {
+            let view = o.view.read(cx);
+            let editor = view.unified_editor().unwrap_or_else(|| view.editor(Side::Left));
+            -editor.read(cx).scroll_offset().y
+        });
+        let top = row_height(row) - scrolled;
+        assert!(top >= Pixels::ZERO && top < viewport_height(cx, &o), "{layout:?}: {top:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn the_window_opens_on_the_first_difference_when_none_holds_the_lines(cx: &mut TestAppContext) {
+    let o = open_at(cx, [3..4, 3..4], DiffLayout::SideBySide);
+    assert_eq!(edge_bars(cx, &o.view), [Some(2..4), Some(2..6)]);
+}
+
+#[gpui_kit::test]
+fn the_unified_pane_opens_on_the_difference_that_holds_the_lines(cx: &mut TestAppContext) {
+    let o = open_at(cx, [6..7, 6..7], DiffLayout::Unified);
+    // Unified line 7, `7`, starts at byte 2 + 2 + 4 + 4 × 2 = 16.
+    assert_eq!(unified_caret(cx, &o), 16);
 }
 
 #[gpui_kit::test]

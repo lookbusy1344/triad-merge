@@ -11,10 +11,10 @@ use gpui_kit::base::ObservedElement;
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, Theme};
 use gpui_kit::{
-    App, Context, Div, ElementId, FocusHandle, FontWeight, Hsla, InteractiveElement as _,
-    KeyBinding, ParentElement as _, Pixels, Role, ScrollHandle, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, actions, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, Div, ElementId, FocusHandle, FontWeight, Hsla,
+    InteractiveElement as _, KeyBinding, ParentElement as _, Pixels, Role, ScrollHandle,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    Window, actions, div, prelude::FluentBuilder as _, px,
 };
 use vcs::IdKind;
 
@@ -310,6 +310,17 @@ fn marked(mark: &SharedString, theme: &Theme) -> Div {
 
 /// A row across the list, 24 px tall.
 pub(crate) fn row(id: impl Into<ElementId>, content: &Row, state: State, cx: &App) -> ListItem {
+    row_with(id, content, state, None, cx)
+}
+
+/// [`row`] with a `button` of its own after its parts.
+pub(crate) fn row_with(
+    id: impl Into<ElementId>,
+    content: &Row,
+    state: State,
+    button: Option<AnyElement>,
+    cx: &App,
+) -> ListItem {
     let theme = cx.theme();
     let muted = theme.muted_foreground;
     let part =
@@ -354,7 +365,8 @@ pub(crate) fn row(id: impl Into<ElementId>, content: &Row, state: State, cx: &Ap
                     main_text(content, muted)
                 })
                 .children(content.trail.as_ref().map(part))
-                .children(content.goes.iter().map(|part| part.element(cx))),
+                .children(content.goes.iter().map(|part| part.element(cx)))
+                .children(button),
         )
 }
 

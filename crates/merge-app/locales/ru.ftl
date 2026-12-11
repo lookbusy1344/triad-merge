@@ -196,6 +196,7 @@ version-other = (другое)
 absorb-title = Поглощение
 absorb-empty = Нечего поглощать.
 absorb-apply = Применить
+absorb-open-diff = Открыть в окне сравнения
 absorb-note = Поглощено: { $hunks } в { $commits }.
 working-copy-stale = Рабочая копия устарела: выполните jj workspace update-stale.
 index-left-alone = Конфликт изменился вне triad: индекс git оставлен как есть.

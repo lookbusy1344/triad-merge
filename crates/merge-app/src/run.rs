@@ -586,6 +586,7 @@ pub(crate) fn diff_settings(
         scrollbars: base.scrollbars,
         cwd: base.cwd,
         temporary: None,
+        open_at: None,
     }
 }
 

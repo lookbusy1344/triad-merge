@@ -50,8 +50,8 @@ use merge_session::origin::carry;
 use merge_session::repository::{Handoff, WorkingCopy};
 use merge_syntax::language::Language;
 use merge_view::diff::{
-    self, MOVE_MARK, Pin, differences, first_change, held_region, move_ends, move_target,
-    next_change, previous_change, region_bytes, region_spacers_by, spacers, tone,
+    self, MOVE_MARK, Pin, change_holding, differences, first_change, held_region, move_ends,
+    move_target, next_change, previous_change, region_bytes, region_spacers_by, spacers, tone,
 };
 use merge_view::fold::{self, FillerNote, Fold, FoldRow, Opened};
 use merge_view::scroll::{Follow, ScrollSync, TopAnchor};
@@ -285,6 +285,9 @@ pub struct DiffSettings {
     /// The jj working copy each save snapshots: in triad's own runs in a jj repository
     /// (spec §6.1). None when jj or git ran triad as its tool, since the run is theirs.
     pub working_copy: Option<WorkingCopy>,
+    /// The lines, left then right, whose difference the window opens on; the first
+    /// difference without them, or when no difference holds them.
+    pub open_at: Option<[Range<usize>; 2]>,
 }
 
 impl Default for DiffSettings {
@@ -312,6 +315,7 @@ impl Default for DiffSettings {
             cwd: None,
             temporary: None,
             working_copy: None,
+            open_at: None,
         }
     }
 }
@@ -602,9 +606,19 @@ pub fn open(
         view.update(cx, |this, cx| {
             // Also records each pane's filler rows, which the edge bar marks.
             this.set_spacers(cx);
-            this.open_on_first_difference(window, cx);
+            let wanted = settings
+                .open_at
+                .as_ref()
+                .and_then(|lines| change_holding(this.session.document(), lines));
+            if let Some(region) = wanted.or_else(|| first_change(this.session.document())) {
+                // The focus stays where it was set above.
+                this.go_to(region, Side::Left, window, cx);
+            }
             if this.layout == DiffLayout::Unified {
                 this.show_unified(window, cx);
+                if let Some(region) = wanted {
+                    this.go_to_unified(region, window, cx);
+                }
             }
         });
         let this = view.downgrade();
@@ -1516,11 +1530,7 @@ impl DiffWindow {
                 .then_some(from)
         });
         match (to, &self.unified) {
-            (Some(region), Some(pane)) => {
-                if let Some(line) = pane.view().first_line(region) {
-                    pane.go_to_line(line, window, cx);
-                }
-            }
+            (Some(region), Some(_)) => self.go_to_unified(region, window, cx),
             (Some(region), None) => {
                 self.go_to(region, side, window, cx);
                 self.start_flash(region, cx);
@@ -1529,10 +1539,12 @@ impl DiffWindow {
         }
     }
 
-    /// Put both carets on the first difference, with the focus left where `open` set it.
-    fn open_on_first_difference(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(region) = first_change(self.session.document()) {
-            self.go_to(region, Side::Left, window, cx);
+    /// Move the unified pane's caret to the start of `region`, while the pane shows.
+    fn go_to_unified(&self, region: RegionIx, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pane) = &self.unified
+            && let Some(line) = pane.view().first_line(region)
+        {
+            pane.go_to_line(line, window, cx);
         }
     }
 
