@@ -289,7 +289,7 @@ mod jj {
         assert_eq!(apply.size.height, BUTTON_HEIGHT);
         assert!(bounds(cx, started.window, REFRESH_ID).right() < apply.left());
         assert_eq!((hunk.left(), hunk.top(), hunk.size.height), (LIST_INSET, LIST_TOP, ROW_HEIGHT));
-        let commit = bounds(cx, started.window, destination_id(0));
+        let commit = bounds(cx, started.window, KEEP_ID);
         assert_eq!(commit.top(), hunk.top());
         assert_eq!(commit.right(), width - LIST_INSET);
         assert_eq!(commit.size.height, ROW_HEIGHT);
@@ -347,13 +347,50 @@ mod jj {
     }
 
     #[gpui_kit::test]
-    fn down_past_the_commits_reaches_the_working_copy(cx: &mut TestAppContext) {
+    fn the_working_copy_tops_the_commits_newest_first(cx: &mut TestAppContext) {
+        let (fixture, ..) = stack();
+        let started = start(cx, &fixture);
+        // `@` sits on `two`, which sits on `one`.
+        let [at, two, one] = [KEEP_ID.into(), destination_id(0), destination_id(1)]
+            .map(|id: gpui_kit::ElementId| bounds(cx, started.window, id));
+        assert_eq!((two.top(), one.top()), (at.bottom(), two.bottom()));
+    }
+
+    /// Whether `@`, `two` and `one` are each marked as where the selected hunk goes.
+    fn marked(cx: &mut TestAppContext, started: &Started) -> [bool; 3] {
+        act(cx, started.window, TestWindowExt::render_frame);
+        [KEEP_ID.into(), destination_id(0), destination_id(1)].map(|id: gpui_kit::ElementId| {
+            act(cx, started.window, |window, _| window.find(id).checked() == Some(true))
+        })
+    }
+
+    #[gpui_kit::test]
+    fn the_commit_the_selected_hunk_goes_into_is_marked(cx: &mut TestAppContext) {
+        let (fixture, ..) = stack();
+        let started = start(cx, &fixture);
+        assert_eq!(marked(cx, &started), [false; 3], "no hunk is selected");
+        click(cx, started.window, hunk_id(0));
+        assert_eq!(marked(cx, &started), [false, false, true], "a.txt's goes into `one`");
+        // Keep it: the next hunk, which goes into `two`, is then selected.
+        click(cx, started.window, KEEP_ID);
+        assert_eq!(marked(cx, &started), [false, true, false]);
+        click(cx, started.window, hunk_id(0));
+        assert_eq!(marked(cx, &started), [true, false, false], "kept");
+        // The keys move off the mark, which stays until Enter.
+        press(cx, started.window, "enter");
+        press(cx, started.window, "down");
+        assert!(is_selected(cx, started.window, destination_id(0)));
+        assert_eq!(marked(cx, &started), [true, false, false], "the choice stands");
+    }
+
+    #[gpui_kit::test]
+    fn up_past_the_commits_reaches_the_working_copy(cx: &mut TestAppContext) {
         let (fixture, ..) = stack();
         let started = start(cx, &fixture);
         press(cx, started.window, "down");
         press(cx, started.window, "enter");
         for _ in 0..3 {
-            press(cx, started.window, "down");
+            press(cx, started.window, "up");
         }
         assert!(is_selected(cx, started.window, KEEP_ID));
         press(cx, started.window, "enter");

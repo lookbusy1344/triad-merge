@@ -1,6 +1,7 @@
 //! The absorb window (spec §7.5.3): the working copy's hunks against its parents, each with
 //! the commit it goes into, beside the commits a hunk may go into. Click a hunk, then a
 //! commit or `@`, the working copy, to send it there or keep it; the next hunk is then selected.
+//! An outline marks the commit the selected hunk goes into.
 //! From the keys: ↑ and ↓ select a hunk, Enter moves to the commits, on the one the hunk
 //! goes into; there ↑ and ↓ move, Enter sends the hunk and comes back, Escape comes back.
 //! A hunk's button, a double click on it or Space opens its file in the diff window on that
@@ -101,6 +102,19 @@ fn hunks_context() -> KeyContext {
     context
 }
 
+/// The row of `@` among the commits, newest first.
+const KEEP_ROW: usize = 0;
+
+/// The row of a choice among the commits: `@`, then each destination, children first.
+fn commit_row(chosen: Option<usize>) -> usize {
+    chosen.map_or(KEEP_ROW, |destination| KEEP_ROW + 1 + destination)
+}
+
+/// The choice on commit row `row`: a destination, or none for `@`.
+fn choice_on(row: usize) -> Option<usize> {
+    row.checked_sub(KEEP_ROW + 1)
+}
+
 /// A listing handed to the window is a listing, not an apply.
 const LISTED: bool = false;
 
@@ -137,8 +151,7 @@ pub struct AbsorbWindow {
     commits_focus: FocusHandle,
     hunks_scroll: ScrollHandle,
     commits_scroll: ScrollHandle,
-    /// The commit row the keys are on while the commits hold the focus: an index into the
-    /// destinations, or one past them for `@`.
+    /// The commit row the keys are on while the commits hold the focus ([`commit_row`]).
     highlighted: Option<usize>,
     /// The diff window open on a hunk.
     open: Option<AnyWindowHandle>,
@@ -501,7 +514,7 @@ impl AbsorbWindow {
         tooltip::wrap(diff_id(hunk), button, tip).into_any_element()
     }
 
-    /// The commit rows: each destination, then `@`.
+    /// The commit rows: `@`, then each destination.
     fn commit_rows(&self) -> usize {
         self.destinations().len() + 1
     }
@@ -531,7 +544,7 @@ impl AbsorbWindow {
         let Some(chosen) = self.selected.and_then(|hunk| self.chosen.get(hunk)) else {
             return;
         };
-        let row = chosen.unwrap_or(self.destinations().len());
+        let row = commit_row(*chosen);
         self.highlighted = Some(row);
         self.commits_scroll.scroll_to_item(row);
         self.commits_focus.focus(window, cx);
@@ -568,8 +581,7 @@ impl AbsorbWindow {
         let Some(row) = self.highlighted else {
             return;
         };
-        let destination = (row < self.destinations().len()).then_some(row);
-        self.choose(destination, cx);
+        self.choose(choice_on(row), cx);
         self.leave_commits(&Leave, window, cx);
     }
 
@@ -625,25 +637,31 @@ impl AbsorbWindow {
     fn render_commits(&self, cx: &mut Context<Self>) -> impl Iterator<Item = impl IntoElement> {
         let disabled = self.selected.is_none();
         let highlighted = self.highlighted;
-        let state =
-            move |row| State { selected: highlighted == Some(row), disabled, ..State::default() };
+        // Where the selected hunk goes now.
+        let current = self.selected.and_then(|hunk| self.chosen.get(hunk)).copied();
+        let state = move |choice| State {
+            selected: highlighted == Some(commit_row(choice)),
+            disabled,
+            ..State::default()
+        };
         let counts = |d: Option<usize>| self.chosen.iter().filter(|c| **c == d).count();
-        let keep_row = self.destinations().len();
         // A listing rewrites nothing, so its target is the working-copy commit as it stands.
         let keep = self.listed.as_ref().map(|listed| {
             let content = strings::absorb_keep(&listed.rewrite.target, counts(None));
-            pick_list::row(KEEP_ID, &content, state(keep_row), cx)
+            let row = pick_list::row(KEEP_ID, &content, state(None), cx);
+            pick_list::choice(row, current == Some(None), cx)
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.choose(None, cx)))
         });
         let rows = self.destinations().iter().enumerate().map(move |(d, destination)| {
             let content = strings::absorb_destination(destination, counts(Some(d)));
-            pick_list::row(destination_id(d), &content, state(d), cx).on_click(cx.listener(
+            let row = pick_list::row(destination_id(d), &content, state(Some(d)), cx);
+            pick_list::choice(row, current == Some(Some(d)), cx).on_click(cx.listener(
                 move |this, _: &ClickEvent, _, cx| {
                     this.choose(Some(d), cx);
                 },
             ))
         });
-        rows.chain(keep)
+        keep.into_iter().chain(rows)
     }
 }
 

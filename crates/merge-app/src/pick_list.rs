@@ -9,12 +9,12 @@ use crate::strings;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::ObservedElement;
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, Theme};
+use gpui_kit::component::{ActiveTheme as _, Colorize as _, Icon, Sizable as _, Theme};
 use gpui_kit::{
     AnyElement, App, Context, Div, ElementId, FocusHandle, FontWeight, Hsla,
     InteractiveElement as _, KeyBinding, ParentElement as _, Pixels, Role, ScrollHandle,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
-    Window, actions, div, prelude::FluentBuilder as _, px,
+    Toggled, Window, actions, div, prelude::FluentBuilder as _, px,
 };
 use vcs::IdKind;
 
@@ -35,6 +35,11 @@ pub(crate) const MARKED_BAND: Hsla = Hsla { h: 83. / 360., s: 0.78, l: 0.55, a: 
 /// The strength of a selected row's fill in a dark theme, over the list's background
 /// (`docs/STYLE.md`).
 const DARK_SELECTED_STRENGTH: f32 = 0.5;
+/// The outline of the chosen row.
+const CHOSEN_OUTLINE: Pixels = px(1.);
+/// The theme's share of that outline's colour; the rest is the text's, since the light
+/// theme's blue alone falls short of a mark's 3:1.
+const CHOSEN_BLUE: f32 = 0.75;
 /// The extra left padding of a row under a heading, as Zed's `ListItem` indents a level.
 const INDENT: Pixels = px(12.);
 /// The space between the list's edge and its rows, so a selected row's corners show.
@@ -303,6 +308,21 @@ fn selected_fill(theme: &Theme) -> Hsla {
     }
 }
 
+/// The colour of the chosen row's outline.
+fn chosen_outline(theme: &Theme) -> Hsla {
+    theme.list_active_border.mix_oklab(theme.foreground, CHOSEN_BLUE)
+}
+
+/// `row`, one of the choices for another list's selected row: outlined and read as checked
+/// when it is the standing choice, whether or not the keys are on it.
+pub(crate) fn choice(row: ListItem, chosen: bool, cx: &App) -> ListItem {
+    // The outline takes its width from the padding, so the text stays put.
+    let inner = ROW_PADDING - CHOSEN_OUTLINE;
+    row.aria_toggled(if chosen { Toggled::True } else { Toggled::False }).when(chosen, |row| {
+        row.border(CHOSEN_OUTLINE).border_color(chosen_outline(cx.theme())).px(inner)
+    })
+}
+
 /// A row's or heading's mark, on its band.
 fn marked(mark: &SharedString, theme: &Theme) -> Div {
     div().flex_none().px(MARK_PADDING).bg(MARKED_BAND).rounded(theme.radius).child(mark.clone())
@@ -506,6 +526,22 @@ mod tests {
                 assert!(ratio >= READABLE, "{name}: {ratio:.2}");
             }
         });
+    }
+
+    #[gpui_kit::test]
+    fn the_chosen_row_s_outline_shows_in_both_themes(cx: &mut TestAppContext) {
+        /// WCAG's least contrast for a mark.
+        const MARK: f32 = 3.;
+        cx.update(gpui_kit::init);
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            cx.update(|cx| {
+                Theme::change(mode, None, cx);
+                let theme = cx.theme();
+                let background = theme.background.into();
+                let ratio = contrast(over(chosen_outline(theme), background), background);
+                assert!(ratio >= MARK, "{mode:?}: {ratio:.2}");
+            });
+        }
     }
 
     #[test]
