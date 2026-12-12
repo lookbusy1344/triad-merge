@@ -873,6 +873,9 @@ fn a_file_opened_from_its_markers_alone_has_no_record() {
 
 mod jj {
     use super::*;
+    use merge_core::document::Output;
+    use merge_core::text::Text;
+    use merge_session::resolve::{ConflictPair, ResolvedMerge};
     use vcs_jj::testing::{Held, Op};
 
     const SNAPSHOT: &str = "snapshot working copy";
@@ -1266,6 +1269,112 @@ mod jj {
         fixture.amend(&parent, &[("a.txt", b"5\n")]);
         fixture.check_out_to_disk();
         resolved.commit
+    }
+
+    /// The merge of the conflict in `pair`'s conflicted version with the resolutions its
+    /// resolved version holds.
+    fn resolved_merge(
+        fixture: &vcs_jj::testing::Fixture,
+        pair: &ConflictPair,
+    ) -> Result<ResolvedMerge, ResolveError> {
+        resolve::load_resolved(
+            fixture.root().as_std_path(),
+            Utf8Path::new("a.txt"),
+            pair,
+            merge_core::document::MergeOptions::default(),
+            &Discovery::new(ConfigEnv::default()),
+        )
+    }
+
+    /// `a.txt` conflicted in the working-copy commit, a merge of `left` and `right` over
+    /// `base`, one conflict between unchanged first and last lines; and a commit on the same
+    /// parents holding `resolved` there, or no file without it.
+    fn conflict_and_resolution(
+        fixture: &vcs_jj::testing::Fixture,
+        resolved: Option<&[u8]>,
+    ) -> ConflictPair {
+        let [_, left, right] =
+            fixture.three_way("a.txt", [b"a\nb\nc\n", b"a\nL\nc\n", b"a\nR\nc\n"]);
+        let conflicted = vcs::CommitId::new(fixture.working_copy_id());
+        let files: Vec<(&str, &[u8])> = resolved.map(|text| ("a.txt", text)).into_iter().collect();
+        let resolved = fixture.commit_on(&[&left, &right], "resolved", &files);
+        ConflictPair::Commits { conflicted, resolved: vcs::CommitId::new(resolved.commit) }
+    }
+
+    #[test]
+    fn a_conflicted_version_merges_with_the_resolution_the_next_version_holds() {
+        let fixture = vcs_jj::testing::Fixture::new();
+        let pair = conflict_and_resolution(&fixture, Some(b"a\nLR\nc\n"));
+        let merged = resolved_merge(&fixture, &pair).expect("it loads");
+        assert_eq!(merged.doc.output(), Output::Resolved("a\nLR\nc\n".to_owned()));
+        assert_eq!(merged.doc.unresolved(), 0);
+    }
+
+    #[test]
+    fn a_conflict_whose_neighbour_the_resolution_changed_stays_unresolved() {
+        let fixture = vcs_jj::testing::Fixture::new();
+        let pair = conflict_and_resolution(&fixture, Some(b"A\nLR\nc\n"));
+        let merged = resolved_merge(&fixture, &pair).expect("it loads");
+        assert_eq!(merged.doc.unresolved(), 1);
+        assert!(matches!(merged.doc.output(), Output::Conflicted(_)));
+    }
+
+    #[test]
+    fn the_conflict_a_rebase_leaves_on_an_interdiff_s_old_side_merges_with_the_new_file() {
+        let fixture = vcs_jj::testing::Fixture::new();
+        let parent = fixture.commit_on(&[], "parent", &[("a.txt", b"1\n")]);
+        let child = fixture.commit_on(&[&parent], "child", &[("a.txt", b"2\n")]);
+        fixture.amend(&parent, &[("a.txt", b"3\n")]);
+        let resolved = fixture.amend(&fixture.latest(&child), &[("a.txt", b"4\n")]);
+        let mut repo = fixture.open().with_config(ConfigEnv::default());
+        let interdiff = repo.interdiff(&child.commit, &resolved.commit).expect("the interdiff");
+        let merged = resolved_merge(&fixture, &ConflictPair::Interdiff(Box::new(interdiff)))
+            .expect("it loads");
+        let sides: Vec<_> = merged.doc.inputs().sides().iter().map(Text::content).collect();
+        assert_eq!(sides, ["3\n", "2\n"], "the rebased old side's conflict");
+        assert_eq!(merged.doc.output(), Output::Resolved("4\n".to_owned()));
+    }
+
+    #[test]
+    fn a_version_with_no_conflict_at_the_path_is_refused() {
+        let fixture = vcs_jj::testing::Fixture::new();
+        let ConflictPair::Commits { resolved, .. } =
+            conflict_and_resolution(&fixture, Some(b"a\nLR\nc\n"))
+        else {
+            panic!("a pair of commits");
+        };
+        let pair = ConflictPair::Commits { conflicted: resolved.clone(), resolved };
+        let refused = resolved_merge(&fixture, &pair);
+        assert!(
+            matches!(&refused, Err(ResolveError::NotConflicted(path)) if path == "a.txt"),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn a_later_version_still_conflicted_is_refused() {
+        let fixture = vcs_jj::testing::Fixture::new();
+        let ConflictPair::Commits { conflicted, .. } = conflict_and_resolution(&fixture, None)
+        else {
+            panic!("a pair of commits");
+        };
+        let pair = ConflictPair::Commits { conflicted: conflicted.clone(), resolved: conflicted };
+        let refused = resolved_merge(&fixture, &pair);
+        assert!(
+            matches!(&refused, Err(ResolveError::StillConflicted(path)) if path == "a.txt"),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn a_later_version_without_the_file_is_refused() {
+        let fixture = vcs_jj::testing::Fixture::new();
+        let pair = conflict_and_resolution(&fixture, None);
+        let refused = resolved_merge(&fixture, &pair);
+        assert!(
+            matches!(&refused, Err(ResolveError::NoResolvedFile(path)) if path == "a.txt"),
+            "{refused:?}"
+        );
     }
 
     #[test]

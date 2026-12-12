@@ -167,7 +167,7 @@ The jj-native API (`DESIGN.md` part I) sits on `JjRepository` outside the trait:
 - `native`: `stack(revset)` lists conflicted commits and their paths; `conflict_at`, `parent_conflicts_at` read a conflict in any commit; `write_conflict` writes a resolution into a commit in one transaction and rebases its descendants. `CommitEffect` reports what a write would do to each descendant, for the stack window's preview.
 - `history`: a file's versions in the working-copy commit across the operation log, each with the version it replaced; `version_content`, a version's text, conflicts written with jj's markers in the `Markers` style the caller picks; and `working_copy_at(op)`.
 - `evolog`: the versions of a change across the operations that rewrote it, and the earlier resolutions of a conflict among them.
-- `interdiff`: an earlier version of a change rebased onto the change's parents, by revset or by commit ID (`interdiff_of`), as `jj interdiff` builds it; the paths that differ and what each side holds, conflicts written with jj's markers.
+- `interdiff`: an earlier version of a change rebased onto the change's parents, by revset or by commit ID (`interdiff_of`), as `jj interdiff` builds it; the paths that differ and what each side holds, conflicts written with jj's markers; `interdiff_conflict`, the conflict on the old side as terms.
 - `absorb`: the working copy's hunks against its parents, each with the ancestor it goes into, and the moves the user chose.
 - `undo`: the undo of the absorb triad wrote last, as `jj undo` writes it.
 
@@ -287,7 +287,7 @@ The layer under both front ends. It owns everything a merge does outside the eng
 ### 8.3 Loading
 
 - `load` reads a merge's files into `Inputs` and builds the `MergeDocument`.
-- `resolve::load` reads a conflict for `resolve`: from the repository through `read_conflict`, or else from the file's conflict markers (`merge_core::markers`). `load_at_commit` reads one in another jj commit for the stack window.
+- `resolve::load` reads a conflict for `resolve`: from the repository through `read_conflict`, or else from the file's conflict markers (`merge_core::markers`). `load_at_commit` reads one in another jj commit for the stack window. `load_resolved` merges the conflict in one version of a jj change, from a commit or an interdiff's old side, with the resolutions a later version holds, through `merge_core::earlier`, for the read-only merge the history and evolog windows open.
 - `native` loads the inputs of `diff PATH` (the working-copy file and its parent revision, or a jj operation's version) and of one history version against the one it replaced (`load_version`), and lists changed files for `diff [--rev]` and `diff --since`; `unchanged_since` finds the evolog versions that differ in no file from the current one.
 - `dir_diff` lists the files that differ between two directories.
 - `edit_tree` is `edit` on three directories (`DESIGN.md` §H7): `Tree::read` pairs the trees into entries, each an `edit::Target`; `document` opens one; `write` puts the selection into OUTPUT. `replay::apply_tree_file` applies a command file to it.

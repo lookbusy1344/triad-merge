@@ -137,6 +137,23 @@ impl JjRepository {
 }
 
 impl JjRepository {
+    /// The conflict at `path` in the rebased old tree, as [`JjRepository::conflict_at`] reads
+    /// a commit's; none where the path is resolved there.
+    ///
+    /// # Errors
+    ///
+    /// As [`JjRepository::interdiff_sides`].
+    pub fn interdiff_conflict(
+        &self,
+        interdiff: &Interdiff,
+        path: &Utf8Path,
+    ) -> Result<Option<vcs::Conflict>, VcsError> {
+        let [old, _] = self.interdiff_trees(interdiff)?;
+        self.conflict_in_tree(&old, path)
+    }
+}
+
+impl JjRepository {
     /// The old tree rebased onto the new commit's parents, and the new commit's tree.
     fn interdiff_trees(&self, interdiff: &Interdiff) -> Result<[MergedTree; 2], VcsError> {
         let old: Commit = self.commit_by_id(&interdiff.old)?;

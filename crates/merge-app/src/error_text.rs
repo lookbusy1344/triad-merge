@@ -336,6 +336,10 @@ impl Namer {
         match error {
             ResolveError::Vcs(error) => self.vcs(error),
             ResolveError::NotConflicted(path) => self.about("err-not-conflicted", path.as_str()),
+            ResolveError::StillConflicted(path) => {
+                self.about("err-still-conflicted", path.as_str())
+            }
+            ResolveError::NoResolvedFile(path) => self.about("err-no-resolved-file", path.as_str()),
             ResolveError::NotText { path, term, source } => {
                 let detail = self.name(source);
                 self.say(
@@ -389,8 +393,9 @@ impl Namer {
             ResolveError::MarkerLimit { path, source } => {
                 self.about_with("err-in", path.as_str(), source)
             }
-            // Labels that do not fit are a bug in triad, named as the code names them.
-            ResolveError::Labels(_) => error.to_string(),
+            // Labels that do not fit, and resolutions of a conflict's own regions that do not
+            // apply, are bugs in triad, named as the code names them.
+            ResolveError::Labels(_) | ResolveError::Take(_) => error.to_string(),
             ResolveError::NeedsJj(command) => self.needs_jj(command),
         }
     }

@@ -135,3 +135,34 @@ fn an_earlier_version_naming_no_commit_is_refused() {
         other => panic!("expected an unknown revision, got {other:?}"),
     }
 }
+
+/// The content of each of `terms`, as text.
+fn term_texts(terms: &[vcs::ConflictTerm]) -> Vec<&str> {
+    terms
+        .iter()
+        .map(|term| match &term.content {
+            vcs::TermContent::File { bytes, .. } => std::str::from_utf8(bytes).expect("UTF-8"),
+            other => panic!("a file, got {other:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn the_conflict_a_rebase_leaves_reads_as_its_terms_on_the_old_side() {
+    let fixture = Fixture::new();
+    let parent = fixture.commit_on(&[], "parent", &[("a.txt", b"1\n"), ("b.txt", b"b\n")]);
+    let old = fixture.commit_on(&[&parent], "child", &[("a.txt", b"2\n"), ("b.txt", b"b\n")]);
+    fixture.amend(&parent, &[("a.txt", b"3\n"), ("b.txt", b"b\n")]);
+    let conflicted = fixture.latest(&old);
+    let new = fixture.amend(&conflicted, &[("a.txt", b"4\n"), ("b.txt", b"b\n")]);
+    let (repo, interdiff) = interdiff(&fixture, &old.commit, &new.commit);
+    let conflict = repo
+        .interdiff_conflict(&interdiff, "a.txt".into())
+        .expect("it reads")
+        .expect("a conflict on the old side");
+    // Side 1 is the new parent's file, the base the old parent's, side 2 the old change's.
+    assert_eq!(term_texts(&conflict.sides), ["3\n", "2\n"]);
+    assert_eq!(term_texts(&conflict.bases), ["1\n"]);
+    let resolved = repo.interdiff_conflict(&interdiff, "b.txt".into()).expect("it reads");
+    assert_eq!(resolved, None, "b.txt holds a file on the old side");
+}
