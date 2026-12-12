@@ -2,6 +2,9 @@
 # Builds target/<profile>/triad.app, whose bundle gives the Dock its icon: a bare binary shows the
 # generic one. Tools run the binary inside: triad.app/Contents/MacOS/triad-merge.
 #
+# actool, from Xcode, compiles images/triad.icon into the icon's light, dark and tinted appearances.
+# Without Xcode the local build falls back to the light images/triad.icns; dist requires actool.
+#
 #   script/macos-app          target/release/triad.app, the fast local build
 #   script/macos-app dist     target/dist/triad.app, with fat LTO, as the release workflow builds,
 #                             with LICENSE and the dependencies' notices (script/notices)
@@ -10,6 +13,7 @@ set -euo pipefail
 readonly bin=triad-merge
 readonly identifier=dev.triad.merge
 readonly icon=images/triad.icns
+readonly icon_source=images/triad.icon
 readonly min_macos=27.0
 readonly profile=${1:-release}
 
@@ -28,7 +32,21 @@ cargo build --profile "$profile" --locked -p "$bin"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m 755 "$out/$bin" "$app/Contents/MacOS/$bin"
-cp "$icon" "$app/Contents/Resources/triad.icns"
+if actool=$(xcrun --find actool 2>/dev/null); then
+    # actool resolves relative paths against its daemon's directory, not this one.
+    resources=$(realpath "$app/Contents/Resources")
+    "$actool" "$(realpath "$icon_source")" --compile "$resources" --platform macosx \
+        --minimum-deployment-target "$min_macos" --app-icon triad \
+        --output-partial-info-plist "$(realpath "$out")/triad-icon.plist" \
+        --output-format human-readable-text --errors --warnings >&2
+    [[ -f $resources/Assets.car ]] || { echo "script/macos-app: actool failed" >&2; exit 1; }
+elif [[ $profile == dist ]]; then
+    echo "script/macos-app: dist needs actool from Xcode for the dark and tinted icons" >&2
+    exit 1
+else
+    echo "script/macos-app: no actool; the icon has no dark or tinted appearance" >&2
+    cp "$icon" "$app/Contents/Resources/triad.icns"
+fi
 if [[ $profile == dist ]]; then
     cp LICENSE "$app/Contents/Resources/"
     script/notices "$app/Contents/Resources/THIRD-PARTY-NOTICES.txt"
@@ -49,6 +67,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleAllowMixedLocalizations</key><true/>
   <key>CFBundleExecutable</key><string>$bin</string>
   <key>CFBundleIconFile</key><string>triad</string>
+  <key>CFBundleIconName</key><string>triad</string>
   <key>CFBundleIdentifier</key><string>$identifier</string>
   <key>CFBundleName</key><string>triad</string>
   <key>CFBundlePackageType</key><string>APPL</string>

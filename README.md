@@ -120,7 +120,7 @@ Download the archive for your platform from [Releases](https://github.com/lookbu
 
 ### From source (macOS)
 
-You need an Apple Silicon Mac on macOS 27 or later, the Xcode Command Line Tools and `rustup`. From the repository root:
+You need an Apple Silicon Mac on macOS 27 or later, the Xcode Command Line Tools and `rustup`. With Xcode itself the app icon also follows dark mode and icon tinting. From the repository root:
 
 ```sh
 script/macos-app                                                   # builds target/release/triad.app

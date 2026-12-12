@@ -16,6 +16,8 @@ let grid: CGFloat = 256
 let cornerStroke: CGFloat = 10
 let plateRadius: CGFloat = 56
 let plateColour = "#F7F7F9"
+/// The plate of the macOS icon in dark mode.
+let darkPlateColour = "#1F2430"
 /// The mark's share of a plate.
 let markScale: CGFloat = 0.8
 /// Apple's icon grid: the plate fills 824 of 1024 units.
@@ -218,6 +220,58 @@ func ico(sizes: [Int]) -> Data {
     return frames.reduce(out, +)
 }
 
+/// The light and dark colour of a piece or the plate, as Icon Composer writes it.
+func fill(_ light: String, _ dark: String) -> [[String: Any]] {
+    func solid(_ hex: String) -> [String: String] {
+        let value = Int(hex.dropFirst(), radix: 16)!
+        let channels = [16, 8, 0].map { String(format: "%.5f", Double((value >> $0) & 0xFF) / 255) }
+        return ["solid": "srgb:\(channels.joined(separator: ",")),1.00000"]
+    }
+    return [["value": solid(light)], ["appearance": "dark", "value": solid(dark)]]
+}
+
+/// The macOS icon as an Icon Composer file, which `script/macos-app` compiles with actool: a plate
+/// and one flat layer per piece, each with a light and a dark colour. macOS derives the tinted
+/// appearance from the layers. The macOS icon grid and mask come from the system.
+func iconComposer() throws {
+    let bundle = "\(outDir)/triad.icon"
+    try? FileManager.default.removeItem(atPath: bundle)
+    try FileManager.default.createDirectory(atPath: "\(bundle)/Assets", withIntermediateDirectories: true)
+    let canvasPoints = 1024
+    let offset = grid * (1 - markScale) / 2
+    let pieces = [
+        ("stem", stem, onLight.stem, onDark.stem), ("right", rightArm, onLight.right, onDark.right),
+        ("left", leftArm, onLight.left, onDark.left),
+    ]
+    for (name, d, _, _) in pieces {
+        let body = """
+            <g transform="translate(\(offset) \(offset)) scale(\(markScale))">
+                <path stroke="#000" stroke-width="\(Int(cornerStroke))" stroke-linejoin="round" d="\(d)"/>
+              </g>
+            """
+        let file = svg(viewBox: "0 0 \(Int(grid)) \(Int(grid))", body).replacingOccurrences(
+            of: "<svg ", with: "<svg width=\"\(canvasPoints)\" height=\"\(canvasPoints)\" ")
+        try Data(file.utf8).write(to: URL(fileURLWithPath: "\(bundle)/Assets/\(name).svg"))
+    }
+    let layers = pieces.map { name, _, light, dark in
+        ["name": name, "image-name": "\(name).svg", "glass": false, "fill-specializations": fill(light, dark)]
+            as [String: Any]
+    }
+    let document: [String: Any] = [
+        "fill-specializations": fill(plateColour, darkPlateColour),
+        "groups": [
+            [
+                "layers": layers,
+                "shadow": ["kind": "none", "opacity": 0],
+                "translucency": ["enabled": false, "value": 0],
+            ]
+        ],
+        "supported-platforms": ["squares": ["macOS"]],
+    ]
+    let json = try JSONSerialization.data(withJSONObject: document, options: [.prettyPrinted, .sortedKeys])
+    try (json + Data("\n".utf8)).write(to: URL(fileURLWithPath: "\(bundle)/icon.json"))
+}
+
 func icns() throws {
     let iconset = NSTemporaryDirectory() + "triad-\(ProcessInfo.processInfo.processIdentifier).iconset"
     try FileManager.default.createDirectory(atPath: iconset, withIntermediateDirectories: true)
@@ -251,3 +305,4 @@ try write("triad-logo.png", png(logo(onLight, height: logoPixels)))
 try write("triad-logo-dark.png", png(logo(onDark, height: logoPixels)))
 try write("triad.ico", ico(sizes: [16, 24, 32, 48, 64, 128, 256]))
 try icns()
+try iconComposer()

@@ -1,6 +1,6 @@
 # The mark: colours and geometry
 
-The mark is a T in three pieces: the left arm, the right arm and the stem. The two arms are the inputs to a merge, and the stem is its result. The mark has one set of colours for light backgrounds and one for dark backgrounds. The icon's plate is `#F7F7F9`. The wordmark is `#1F2430` on light and `#F2F3F5` on dark.
+The mark is a T in three pieces: the left arm, the right arm and the stem. The two arms are the inputs to a merge, and the stem is its result. The mark has one set of colours for light backgrounds and one for dark backgrounds. The icon's plate is `#F7F7F9`, and `#1F2430` in the macOS icon's dark appearance. The wordmark is `#1F2430` on light and `#F2F3F5` on dark.
 
 `script/gen-images.swift` holds these colours, as `onLight` and `onDark`, and writes every image from them: `swift script/gen-images.swift`.
 
@@ -23,7 +23,7 @@ The mark sits on a 256-unit grid. Each piece is filled and stroked in its own co
 | Right arm | `M224 42H138V130L224 84Z` |
 | Stem | `M98 142L128 158L158 142V214H98Z` |
 
-The ink, stroke included, spans x 27–229 and y 37–219. The icon puts the mark at 80% scale, centred on a 256-unit plate with corner radius 56. The macOS icon follows Apple's grid: the plate fills 824 of 1024 units with corner radius 185.4.
+The ink, stroke included, spans x 27–229 and y 37–219. The icon puts the mark at 80% scale, centred on a 256-unit plate with corner radius 56. The macOS icon follows Apple's grid: the plate fills 824 of 1024 units with corner radius 185.4. `images/triad.icon`, in Icon Composer's format, holds the macOS icon's light and dark appearances: one flat layer per piece, each with its light and its dark colour, on the plate. macOS derives the tinted appearance from the layers. `triad.icns` holds the light icon alone.
 
 The name is always lowercase `triad`, in the wordmark and wherever the logo shows it. The wordmark is Schibsted Grotesk SemiBold (600), letter spacing −0.02 em, kerned and outlined at 284 units so no file needs the font. Its outline, origin on the baseline at the left edge, 596 units wide:
 
