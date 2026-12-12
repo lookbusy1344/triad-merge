@@ -4,7 +4,9 @@
 use std::path::Path;
 
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
-use merge_app::diff_window::{DiffWindow, RESOLVE_FAILED_ID, RESOLVE_ID, markers_banner_id};
+use merge_app::diff_window::{
+    DiffWindow, RESOLVE_FAILED_ID, RESOLVE_ID, SHOW_MERGE_ID, markers_banner_id,
+};
 use merge_app::dir_window::{self, DirStart, DirWindow, Source, file_id};
 use merge_app::window::pick_id;
 use merge_app::{ExitCode, MergeWindow, WindowSettings};
@@ -175,5 +177,75 @@ mod jj {
         resolve_left(cx, root, Some(base.commit), Semantics::Jj);
         let held = vcs_jj::JjRepository::discover(fixture.root()).expect("the repository");
         assert_eq!(vcs::Repository::conflicts(&held).expect("the conflicts"), [""; 0]);
+    }
+
+    /// A merge working copy whose parents conflict at `a.txt`, one conflict between
+    /// unchanged lines, the file on disk resolved as `a\nLR\nc\n`; the diff window on it
+    /// from the listing against the parents.
+    fn resolved_on_disk(
+        cx: &mut TestAppContext,
+        fixture: &Fixture,
+    ) -> (Started<DirWindow>, AnyWindowHandle, Entity<DiffWindow>) {
+        fixture.three_way("a.txt", [b"a\nb\nc\n", b"a\nL\nc\n", b"a\nR\nc\n"]);
+        fixture.check_out_to_disk();
+        fixture.write("a.txt", b"a\nLR\nc\n");
+        open(cx, fixture.root().as_std_path(), None)
+    }
+
+    fn merged_text(cx: &mut TestAppContext) -> (AnyWindowHandle, String) {
+        let (merge, view) = only_window::<MergeWindow>(cx);
+        let text = cx.read(|cx| view.read(cx).document().text());
+        (merge, text)
+    }
+
+    #[gpui_kit::test]
+    fn a_conflict_at_the_revision_shows_as_a_merge_of_the_working_copy_file(
+        cx: &mut TestAppContext,
+    ) {
+        let fixture = Fixture::new();
+        let (started, diff, view) = resolved_on_disk(cx, &fixture);
+        let titles =
+            cx.read(|cx| [Side::Left, Side::Right].map(|s| view.read(cx).title(s).clone()));
+        assert!(!shows(cx, diff, RESOLVE_ID), "the right side holds no markers");
+        click(cx, diff, SHOW_MERGE_ID);
+        let (merge, text) = merged_text(cx);
+        assert_eq!(text, "a\nLR\nc\n");
+        assert_eq!(
+            label(cx, merge, merge_app::window::NOTICE_BANNER_ID),
+            format!("Read-only: the conflict in {}, as {} resolved it.", titles[0], titles[1])
+        );
+        press(cx, merge, "secondary-w");
+        assert_eq!(windows::<MergeWindow>(cx).len(), 0);
+        assert_eq!(right_text(cx, &view), "a\nLR\nc\n");
+        assert_eq!(started.finished.codes(), []);
+    }
+
+    #[gpui_kit::test]
+    fn show_as_merge_takes_the_right_pane_s_unsaved_edits(cx: &mut TestAppContext) {
+        let fixture = Fixture::new();
+        let (_started, diff, view) = resolved_on_disk(cx, &fixture);
+        act(cx, diff, |window, cx| {
+            view.read(cx).editor(Side::Right).clone().update(cx, |state, cx| {
+                state.focus(window, cx);
+                state.set_search_query("LR", false, cx);
+                state.replace_all_search_matches("MINE", window, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(right_text(cx, &view), "a\nMINE\nc\n");
+        click(cx, diff, SHOW_MERGE_ID);
+        assert_eq!(merged_text(cx).1, "a\nMINE\nc\n");
+        assert_eq!(std::fs::read(fixture.root().join("a.txt")).expect("a.txt"), b"a\nLR\nc\n");
+    }
+
+    #[gpui_kit::test]
+    fn a_file_at_the_revision_offers_no_merge_though_it_holds_markers(cx: &mut TestAppContext) {
+        let fixture = Fixture::new();
+        fixture.commit("markers", &[("a.txt", MARKERS)]);
+        fixture.check_out_to_disk();
+        fixture.write("a.txt", b"resolved\n");
+        let (_started, diff, _) = open(cx, fixture.root().as_std_path(), None);
+        assert!(shows(cx, diff, markers_banner_id(Side::Left)), "the left side holds markers");
+        assert!(!shows(cx, diff, SHOW_MERGE_ID), "they are text, not a conflict jj stores");
     }
 }

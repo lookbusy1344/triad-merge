@@ -186,6 +186,8 @@ triad-merge diff --rev 'trunk()'   # the changed files against trunk()
 
 When `@` is a merge, the left side is the file in the merge of the parents' trees, as `jj diff` shows it.
 
+When the left side holds a conflict jj stores and the working-copy file has none, the banner over the conflict offers **Show as merge**. It opens the conflict in a read-only merge window, each region filled as the file resolves it, unsaved edits included. This holds for `diff PATH`, `--rev`, `--op` and the list.
+
 ### Diff against older revisions
 
 `--rev` takes any revset, with your revset aliases. A revset of several commits reads from the merge of their trees.

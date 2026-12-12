@@ -23,7 +23,7 @@ use merge_session::repository::{Discovery, Handoff};
 
 use crate::decorations::Fit;
 use crate::diff_window::{
-    self, DiffFile, DiffLookup, DiffSettings, DiffWindow, MergeSource, ShowMerge,
+    self, DiffFile, DiffLookup, DiffSettings, DiffWindow, MergeSource, Pairing, ShowMerge,
 };
 use crate::load_error::LoadError;
 use crate::pick_list::{self, State};
@@ -202,9 +202,8 @@ pub(crate) fn load_interdiff(
     let texts = native::load_interdiff(root, interdiff, from, &file.path, discovery)?;
     // Show as merge reads the conflict and its resolution at one path.
     let show_merge = (from == &file.path).then(|| MergeSource {
-        root: root.to_owned(),
-        path: file.path.clone(),
-        pair: ConflictPair::Interdiff(Box::new(interdiff.clone())),
+        file: root.join(&file.path),
+        pair: Pairing::Versions(ConflictPair::Interdiff(Box::new(interdiff.clone()))),
         discovery: discovery.clone(),
     });
     Ok(interdiff_diff(interdiff, texts, file.display_path(), show_merge))
@@ -281,8 +280,11 @@ fn load_changed(
         Change::Renamed { from } | Change::Copied { from } => from,
         Change::Added | Change::Deleted | Change::Modified => &file.path,
     };
-    let loaded = native::load_listed(&mut repo, against, from, &file.path)?;
+    let mut loaded = native::load_listed(&mut repo, against, from, &file.path)?;
     let path = loaded.right.clone();
+    // Show as merge reads the conflict and its resolution at one path, and needs a file.
+    let conflict = loaded.conflict.take().filter(|_| file.change == Change::Modified);
+    let show_merge = MergeSource::beside_right(path.clone(), conflict, discovery);
     let (left, right) = match file.change {
         Change::Deleted => {
             let empty = Text::from_utf8(String::new());
@@ -303,7 +305,7 @@ fn load_changed(
         kind,
         title: Some(shown),
         temporary: None,
-        show_merge: None,
+        show_merge,
     })
 }
 

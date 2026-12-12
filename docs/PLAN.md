@@ -28,8 +28,7 @@ Build profiles and their sizes are in `DESIGN.md` §A13.8. CI tests Linux, macOS
 
 ## 2. Next steps
 
-1. Show a stored jj conflict as a merge, not as markers, where a diff side holds one. Diff sides write a conflict in jj's `snapshot` style (`DESIGN.md` §A7.1). Show as merge opens a conflicted version beside the version that resolved it, in the evolog and history windows and `diff --since` (spec §7.5.4). Next: a conflicted side at a revision in `diff PATH --rev` and the `diff` listing, a **Show as merge** button in the side's banner.
-2. Prepare 1.0.
+1. Prepare 1.0.
 
 Dependency upgrades follow `jj-upgrade.md` and `gpui-kit-upgrade.md`. `script/check-pins` checks the jj-lib and gpui-kit pins against crates.io. Optional work in §3.3 enters this queue only for a reported need, a reproducing bug or a measured cost. VoiceOver and part J remain deferred at the owner's request.
 

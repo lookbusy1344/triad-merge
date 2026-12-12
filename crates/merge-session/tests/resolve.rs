@@ -1278,8 +1278,7 @@ mod jj {
         pair: &ConflictPair,
     ) -> Result<ResolvedMerge, ResolveError> {
         resolve::load_resolved(
-            fixture.root().as_std_path(),
-            Path::new("a.txt"),
+            fixture.root().join("a.txt").as_std_path(),
             pair,
             merge_core::document::MergeOptions::default(),
             &Discovery::new(ConfigEnv::default()),
@@ -1333,6 +1332,48 @@ mod jj {
         let sides: Vec<_> = merged.doc.inputs().sides().iter().map(Text::content).collect();
         assert_eq!(sides, ["3\n", "2\n"], "the rebased old side's conflict");
         assert_eq!(merged.doc.output(), Output::Resolved("4\n".to_owned()));
+    }
+
+    /// `diff a.txt` on [`conflict_and_resolution`]'s working copy, whose left side, the
+    /// parents' merge, holds the conflict.
+    fn conflict_beside_the_working_copy(fixture: &vcs_jj::testing::Fixture) -> vcs::RevSpec {
+        fixture.three_way("a.txt", [b"a\nb\nc\n", b"a\nL\nc\n", b"a\nR\nc\n"]);
+        fixture.check_out_to_disk();
+        let path = fixture.root().join("a.txt");
+        let diff = merge_session::native::load(
+            &mut RunRepository::of_file(path.as_std_path()),
+            path.as_std_path(),
+            None,
+        )
+        .expect("the sides load");
+        diff.conflict.expect("the left side is the parents' conflict")
+    }
+
+    #[test]
+    fn a_conflict_at_a_revision_merges_with_the_text_the_right_side_holds() {
+        let fixture = vcs_jj::testing::Fixture::new();
+        let conflicted = conflict_beside_the_working_copy(&fixture);
+        let resolved = merge_core::text::Text::from_utf8("a\nLR\nc\n".to_owned());
+        let pair = ConflictPair::Text { conflicted, resolved };
+        let merged = resolved_merge(&fixture, &pair).expect("it loads");
+        assert_eq!(merged.doc.output(), Output::Resolved("a\nLR\nc\n".to_owned()));
+    }
+
+    #[test]
+    fn a_revision_without_a_conflict_at_the_path_is_refused() {
+        let fixture = vcs_jj::testing::Fixture::new();
+        conflict_beside_the_working_copy(&fixture);
+        fixture.write("a.txt", b"a\nLR\nc\n");
+        fixture.commit("resolved", &[("a.txt", b"a\nLR\nc\n")]);
+        let pair = ConflictPair::Text {
+            conflicted: vcs::RevSpec::Expr("@-".to_owned()),
+            resolved: merge_core::text::Text::from_utf8("a\nLR\nc\n".to_owned()),
+        };
+        let refused = resolved_merge(&fixture, &pair);
+        assert!(
+            matches!(&refused, Err(ResolveError::NotConflicted(path)) if path == "a.txt"),
+            "{refused:?}"
+        );
     }
 
     #[test]

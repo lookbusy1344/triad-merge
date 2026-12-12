@@ -24,7 +24,8 @@ use vcs::RepoKind;
 
 use crate::decorations::Fit;
 use crate::diff_window::{
-    self, ConflictHelp, DiffFile, DiffLookup, DiffSettings, DiffWindow, MergeSource, ShowMerge,
+    self, ConflictHelp, DiffFile, DiffLookup, DiffSettings, DiffWindow, MergeSource, Pairing,
+    ShowMerge,
 };
 use crate::load_error::LoadError;
 use crate::pick_list::{self, State};
@@ -148,12 +149,11 @@ fn load(
                 side,
             );
             let show_merge = version.previous.as_ref().map(|previous| MergeSource {
-                root: file.root.clone(),
-                path: file.path.clone(),
-                pair: ConflictPair::Commits {
+                file: file.root.join(&file.path),
+                pair: Pairing::Versions(ConflictPair::Commits {
                     conflicted: previous.commit.clone(),
                     resolved: version.commit.clone(),
-                },
+                }),
                 discovery: discovery.clone(),
             });
             Ok(Loaded {
@@ -167,12 +167,14 @@ fn load(
         Against::Current => {
             let path = file.root.join(&file.path);
             let mut repo = discovery.find([cwd]);
-            let (native, commit) =
+            let (mut native, commit) =
                 merge_session::native::load_at_operation(&mut repo, &path, &version.operation)?;
+            let show_merge =
+                MergeSource::beside_right(path.clone(), native.conflict.take(), discovery);
             let (left, right) = crate::run::native_sides(native, repo.discovery().limit())?;
             let rev = Some(commit.as_str().to_owned());
             let origins = DiffLookup::Native { path, rev, repo: Handoff::new(repo) };
-            Ok(Loaded { left, right, title: None, origins: Some(origins), show_merge: None })
+            Ok(Loaded { left, right, title: None, origins: Some(origins), show_merge })
         }
     }
 }

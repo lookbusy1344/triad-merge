@@ -22,6 +22,9 @@ pub struct NativeDiff {
     /// The revision the left side shows, which the caller names in its own words.
     pub left_at: LeftAt,
     pub right: PathBuf,
+    /// The revision whose conflict jj stores at the path and the left side shows as its
+    /// markers, which Show as merge opens (spec §6.1); none for a file.
+    pub conflict: Option<RevSpec>,
 }
 
 /// The revision a [`NativeDiff`]'s left side shows, and whether the file exists there.
@@ -184,7 +187,8 @@ pub fn load_at_operation(
     let (short, commit) = jj.working_copy_at(op)?;
     let VersionSide { text: left, at: left_at } =
         version_side(&jj, relative, &short, &commit, Markers::OnDisk)?;
-    Ok((NativeDiff { left, left_at, right: path.to_owned() }, commit))
+    let conflict = jj.conflict_at(&commit, relative)?.map(|_| RevSpec::Commit(commit.clone()));
+    Ok((NativeDiff { left, left_at, right: path.to_owned(), conflict }, commit))
 }
 
 /// A file in the working-copy commit at a jj operation.
@@ -315,11 +319,12 @@ fn read_left(
     revision: Revision,
     path: &Path,
 ) -> Result<NativeDiff, NativeError> {
-    let found = match repo.file_at(relative, spec) {
+    let (found, conflict) = match repo.file_at(relative, spec) {
         Err(conflicted @ VcsError::Conflicted { .. }) => {
-            Some(conflict_markers(repo, discovery, relative, spec)?.ok_or(conflicted)?)
+            let markers = conflict_markers(repo, discovery, relative, spec)?.ok_or(conflicted)?;
+            (Some(markers), Some(spec.clone()))
         }
-        found => found?,
+        found => (found?, None),
     };
     let left_at = LeftAt { revision, exists: found.is_some() };
     let bytes = found.unwrap_or_default();
@@ -328,7 +333,7 @@ fn read_left(
         rev: spec.to_string(),
         source,
     })?;
-    Ok(NativeDiff { left, left_at, right: path.to_owned() })
+    Ok(NativeDiff { left, left_at, right: path.to_owned(), conflict })
 }
 
 /// `relative` at `spec`, conflicted there, written with jj's markers; `None` for a conflict

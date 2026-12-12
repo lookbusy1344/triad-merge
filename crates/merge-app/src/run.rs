@@ -32,7 +32,7 @@ use vcs::RepoKind;
 use crate::absorb_window::{self, AbsorbStart};
 use crate::assets::AppAssets;
 use crate::diff_window::{
-    self, ConflictHelp, DiffFile, DiffLookup, DiffSettings, MergeSource, Origin, Resolver,
+    self, ConflictHelp, DiffFile, DiffLookup, DiffSettings, MergeSource, Origin, Pairing, Resolver,
     ShowMerge,
 };
 use crate::dir_window::{self, DirStart, Source};
@@ -265,9 +265,8 @@ fn run_diff_since(
         };
         let shown = path.to_string();
         let source = MergeSource {
-            root,
-            path: path.into_std_path_buf(),
-            pair: ConflictPair::Interdiff(Box::new(interdiff.clone())),
+            file: root.join(path.as_std_path()),
+            pair: Pairing::Versions(ConflictPair::Interdiff(Box::new(interdiff.clone()))),
             discovery: repo.discovery().clone(),
         };
         let ToolDiff { left, right, origins, kind, title: shown, temporary: _, show_merge } =
@@ -483,17 +482,21 @@ fn run_native_diff(
             .map(|(native, commit)| (native, Some(commit.as_str().to_owned()))),
         None => merge_session::native::load(&mut repo, &path, rev.as_deref()).map(|n| (n, rev)),
     };
-    let (native, rev) = match loaded {
+    let (mut native, rev) = match loaded {
         Ok(loaded) => loaded,
         Err(error) => return report(&error.to_string()),
     };
-    let origins =
-        DiffLookup::Native { path: working_dir(dir).join(&path), rev, repo: Handoff::new(repo) };
+    let file = working_dir(dir).join(&path);
+    let show_merge =
+        MergeSource::beside_right(file.clone(), native.conflict.take(), repo.discovery())
+            .map(|source| Box::new(ShowMerge::new(source, base.clone())));
+    let origins = DiffLookup::Native { path: file, rev, repo: Handoff::new(repo) };
     let (left, right) = match native_sides(native, base.limit) {
         Ok(sides) => sides,
         Err(error) => return report(&error.to_string()),
     };
-    let settings = diff_settings(title, diff, base, Some(origins), kind);
+    let settings =
+        DiffSettings { show_merge, ..diff_settings(title, diff, base, Some(origins), kind) };
     launch_diff(left, right, settings, errors, bindings)
 }
 

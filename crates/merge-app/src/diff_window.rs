@@ -90,8 +90,8 @@ use crate::{
 };
 
 pub use resolving::{
-    ConflictHelp, MergeSource, RESOLVE_FAILED_ID, RESOLVE_ID, Resolver, SHOW_MERGE_ID, ShowMerge,
-    markers_banner_id,
+    ConflictHelp, MergeSource, Pairing, RESOLVE_FAILED_ID, RESOLVE_ID, Resolver, SHOW_MERGE_ID,
+    ShowMerge, markers_banner_id,
 };
 use resolving::{Resolving, held_markers};
 

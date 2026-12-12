@@ -245,6 +245,23 @@ mod jj {
     }
 
     #[gpui_kit::test]
+    fn a_conflicted_version_compared_with_the_file_shows_as_a_merge_of_it(cx: &mut TestAppContext) {
+        let fixture = conflict_then(b"a\nLR\nc\n");
+        let started = start(cx, &fixture, None);
+        let states: Vec<VersionState> =
+            listed(cx, &started.view).into_iter().map(|v| v.1).collect();
+        assert_eq!(states[..2], [VersionState::File, VersionState::Conflict]);
+        click(cx, started.window, compare_id(1));
+        let (diff, _) = only_window::<DiffWindow>(cx);
+        click(cx, diff, SHOW_MERGE_ID);
+        let (_, merging) = only_window::<MergeWindow>(cx);
+        assert_eq!(
+            crate::common::texts(cx, &merging),
+            ("a\nLR\nc\n".to_owned(), "a\nLR\nc\n".to_owned())
+        );
+    }
+
+    #[gpui_kit::test]
     fn a_conflict_whose_neighbour_the_resolution_changed_stays_marked_and_says_why(
         cx: &mut TestAppContext,
     ) {

@@ -386,6 +386,9 @@ fn aligned(
 /// a file there.
 #[derive(Debug, Clone)]
 pub enum ConflictPair {
+    /// The conflict at the revision `conflicted`, the file as `resolved` holds it: the
+    /// working-copy file a diff window shows, with its unsaved edits (`diff PATH`, spec §6.1).
+    Text { conflicted: RevSpec, resolved: Text },
     /// The conflict in the commit `conflicted`, the file in the commit `resolved`.
     Commits { conflicted: CommitId, resolved: CommitId },
     /// The conflict on the interdiff's rebased old side, the file in its new commit
@@ -398,55 +401,54 @@ pub enum ConflictPair {
 #[derive(Debug)]
 pub struct ResolvedMerge {
     pub doc: MergeDocument,
+    /// The file's path, relative to the repository's root.
+    pub path: Utf8PathBuf,
 }
 
-/// The conflict at `path`, relative to `root`, in `pair`'s conflicted version, aligned with
+/// The conflict at `file`, in the jj repository holding it, in `pair`'s conflicted version,
+/// aligned with
 /// `options`, with every conflict region the later version resolved taken as an earlier
 /// resolution is (spec §7.5.5): the lines the file holds between the region's neighbours. A
 /// region whose neighbours the later version changed stays unresolved. Reads only.
 ///
 /// # Errors
 ///
-/// [`ResolveError::NeedsJj`] outside a jj repository; [`ResolveError::Vcs`] for a path that
-/// is not UTF-8; [`ResolveError::NotConflicted`] when the
-/// conflicted version holds no conflict at `path`; [`ResolveError::StillConflicted`] and
+/// [`ResolveError::NeedsJj`] outside a jj repository; [`ResolveError::Vcs`] for a path outside
+/// it or not UTF-8; [`ResolveError::NotConflicted`] when the
+/// conflicted version holds no conflict at `file`; [`ResolveError::StillConflicted`] and
 /// [`ResolveError::NoResolvedFile`] when the later version holds a conflict or no file there;
 /// [`ResolveError::Take`] when the resolutions do not apply; and the term and alignment errors
 /// of [`load_at_commit`].
 pub fn load_resolved(
-    root: &Path,
-    path: &Path,
+    file: &Path,
     pair: &ConflictPair,
     options: MergeOptions,
     discovery: &Discovery,
 ) -> Result<ResolvedMerge, ResolveError> {
-    let path = Utf8Path::from_path(path).ok_or_else(|| VcsError::NotUtf8(path.to_owned()))?;
+    let absolute = absolute(file)?;
     let command = match pair {
+        ConflictPair::Text { .. } => "diff",
         ConflictPair::Commits { .. } => "history",
         ConflictPair::Interdiff(_) => "diff --since",
     };
-    let repo = crate::jj_native::open(root, discovery, command)?;
+    let dir = absolute.parent().unwrap_or(&absolute);
+    let repo = crate::jj_native::open(dir.as_std_path(), discovery, command)?;
+    let path = absolute
+        .strip_prefix(repo.root())
+        .map_err(|_| VcsError::OutsideRepository(absolute.clone()))?;
     let (conflict, resolved) = match pair {
+        ConflictPair::Text { conflicted, resolved } => {
+            // A clone of `Text` shares its bytes.
+            (repo.conflict_at_rev(path, conflicted)?, resolved.clone())
+        }
         ConflictPair::Commits { conflicted, resolved } => {
-            (repo.conflict_at(conflicted, path)?, resolved)
+            (repo.conflict_at(conflicted, path)?, file_in(&repo, path, resolved)?)
         }
         ConflictPair::Interdiff(interdiff) => {
-            (repo.interdiff_conflict(interdiff, path)?, &interdiff.new)
+            (repo.interdiff_conflict(interdiff, path)?, file_in(&repo, path, &interdiff.new)?)
         }
     };
     let conflict = conflict.ok_or_else(|| ResolveError::NotConflicted(path.to_owned()))?;
-    let resolved = match repo.file_at(path, &RevSpec::Commit(resolved.clone())) {
-        Ok(Some(bytes)) => Text::decode(bytes).map_err(|source| ResolveError::NotText {
-            path: path.to_owned(),
-            term: format!("the file at {resolved}"),
-            source,
-        })?,
-        Ok(None) => return Err(ResolveError::NoResolvedFile(path.to_owned())),
-        Err(VcsError::Conflicted { .. }) => {
-            return Err(ResolveError::StillConflicted(path.to_owned()));
-        }
-        Err(error) => return Err(error.into()),
-    };
     let (sides, side_labels) = decode(path, "side", conflict.sides)?;
     let (bases, base_labels) = decode(path, "base", conflict.bases)?;
     let inputs = Inputs::new(sides, bases)
@@ -461,7 +463,27 @@ pub fn load_resolved(
     if let Some((take, _)) = take {
         doc.apply(take).map_err(ResolveError::Take)?;
     }
-    Ok(ResolvedMerge { doc })
+    Ok(ResolvedMerge { doc, path: path.to_owned() })
+}
+
+/// The file at `path` in the commit `id`, as text.
+///
+/// # Errors
+///
+/// [`ResolveError::NoResolvedFile`] when the commit holds none there,
+/// [`ResolveError::StillConflicted`] when it holds a conflict, [`ResolveError::NotText`] when
+/// the file does not decode, and the commit's read errors.
+fn file_in(repo: &JjRepository, path: &Utf8Path, id: &CommitId) -> Result<Text, ResolveError> {
+    match repo.file_at(path, &RevSpec::Commit(id.clone())) {
+        Ok(Some(bytes)) => Text::decode(bytes).map_err(|source| ResolveError::NotText {
+            path: path.to_owned(),
+            term: format!("the file at {id}"),
+            source,
+        }),
+        Ok(None) => Err(ResolveError::NoResolvedFile(path.to_owned())),
+        Err(VcsError::Conflicted { .. }) => Err(ResolveError::StillConflicted(path.to_owned())),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// The conflicted paths of a repository.

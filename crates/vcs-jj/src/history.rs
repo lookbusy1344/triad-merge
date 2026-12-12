@@ -168,6 +168,20 @@ impl JjRepository {
         self.side(&tree, &repo_path, &self.materialize_options(Markers::OnDisk)?)
     }
 
+    /// The conflict at `path` in `rev`, the merge of its commits' trees when it names
+    /// several; none where the path is resolved.
+    ///
+    /// # Errors
+    ///
+    /// As [`JjRepository::content_at`].
+    pub fn conflict_at_rev(
+        &self,
+        path: &Utf8Path,
+        rev: &vcs::RevSpec,
+    ) -> Result<Option<vcs::Conflict>, VcsError> {
+        self.conflict_in_tree(&self.tree_at(rev)?, path)
+    }
+
     /// The working-copy commit at the operation `op` names, as jj resolves an operation:
     /// an ID prefix, `@`, `@-`. Its short ID and the commit.
     ///

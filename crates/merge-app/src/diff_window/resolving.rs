@@ -21,7 +21,8 @@ use merge_core::markers::has_conflict_start;
 use merge_core::text::Text;
 use merge_session::repository::Discovery;
 use merge_session::resolve::{ConflictPair, Snapshot};
-use vcs::RepoKind;
+use ropey::Rope;
+use vcs::{RepoKind, RevSpec};
 
 use super::{DiffLookup, DiffSettings, DiffWindow, Origin, SIDES, index};
 use crate::load_error::LoadError;
@@ -81,16 +82,40 @@ impl Resolver {
     }
 }
 
-/// Where a diff's sides are a version of a jj change that holds a conflict at a path and a
-/// later version that holds a file there (spec §7.5.4).
+/// Where a diff's left side is a conflict jj stores at a file, and where its right side's
+/// resolution comes from (spec §6.1, §7.5.4).
 #[derive(Debug, Clone)]
 pub struct MergeSource {
-    /// The jj repository's root.
-    pub root: PathBuf,
-    /// Relative to `root`.
-    pub path: PathBuf,
-    pub pair: ConflictPair,
+    /// The file in the working copy, though the sides may be other versions of it.
+    pub file: PathBuf,
+    pub pair: Pairing,
     pub discovery: Discovery,
+}
+
+impl MergeSource {
+    /// Show as merge for a `diff PATH` window on `file`, when its left side is the conflict
+    /// jj stores at the revision `conflict`.
+    pub(crate) fn beside_right(
+        file: PathBuf,
+        conflict: Option<RevSpec>,
+        discovery: &Discovery,
+    ) -> Option<Self> {
+        conflict.map(|rev| Self {
+            file,
+            pair: Pairing::RightPane(rev),
+            discovery: discovery.clone(),
+        })
+    }
+}
+
+/// Where Show as merge reads a conflict and its resolution.
+#[derive(Debug, Clone)]
+pub enum Pairing {
+    /// Both from the repository: two versions of a jj change.
+    Versions(ConflictPair),
+    /// The conflict at a revision; the resolution, the right pane's text when Show as merge
+    /// runs (`diff PATH`, `--rev`, `--op` and the `diff` listing).
+    RightPane(RevSpec),
 }
 
 /// What Show as merge opens (spec §7.5.4): the conflict the left side shows, in a version of
@@ -108,20 +133,30 @@ impl ShowMerge {
         Self { source, settings }
     }
 
-    /// Read the conflict, take the later version's resolutions, and give the read-only
-    /// window's settings, its banner naming the versions by `titles`, conflicted then
-    /// resolved. Blocks on the repository.
-    fn load(self, titles: [SharedString; 2]) -> Result<(MergeDocument, WindowSettings), LoadError> {
-        let Self { source: MergeSource { root, path, pair, discovery }, settings } = self;
-        let file = root.join(&path);
-        let options = settings.rules.options(&mut discovery.of_file(&file), &root, &file)?;
-        let merged =
-            merge_session::resolve::load_resolved(&root, &path, &pair, options, &discovery)?;
+    /// Read the conflict, take the resolutions of the later version or of `right`, the right
+    /// pane's text, and give the read-only window's settings, its banner naming the sides by
+    /// `titles`, conflicted then resolved. Blocks on the repository.
+    fn load(
+        self,
+        titles: [SharedString; 2],
+        right: &Rope,
+    ) -> Result<(MergeDocument, WindowSettings), LoadError> {
+        let Self { source: MergeSource { file, pair, discovery }, settings } = self;
+        let pair = match pair {
+            Pairing::Versions(pair) => pair,
+            Pairing::RightPane(conflicted) => {
+                ConflictPair::Text { conflicted, resolved: Text::from_utf8(right.to_string()) }
+            }
+        };
+        let dir = file.parent().unwrap_or(&file);
+        let options = settings.rules.options(&mut discovery.of_file(&file), dir, &file)?;
+        let merged = merge_session::resolve::load_resolved(&file, &pair, options, &discovery)?;
+        let path = merged.path;
         let [conflicted, resolved] = titles;
         let unmatched = merged.doc.unresolved() > 0;
         let settings = WindowSettings {
             editing: Editing::ReadOnly,
-            title: Some(path.display().to_string()),
+            title: Some(path.into_string()),
             notice: Some(strings::resolved_merge(&conflicted, &resolved, unmatched)),
             repo: Some(RepoKind::Jj),
             destination: None,
@@ -258,7 +293,8 @@ impl DiffWindow {
         };
         let titles =
             [Side::Left, Side::Right].map(|side| SharedString::from(self.pane(side).origin.name()));
-        self.open_merge(move || show.load(titles), MergeEnds::Keep, window, cx);
+        let right = self.document().snapshot(Side::Right);
+        self.open_merge(move || show.load(titles, &right), MergeEnds::Keep, window, cx);
     }
 
     /// Open the merge window on what `load` reads off the UI thread, unless one is open,
