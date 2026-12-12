@@ -14,6 +14,8 @@
 #   run links one binary per crate and no test file is left out of the build (DESIGN.md §A13.5).
 # - Every file under script/ with a #! line is executable. Windows has no executable bit, so
 #   a script added there needs `jj file chmod x`; macOS and Linux check it.
+# - about.toml accepts the licences deny.toml allows, no more and no fewer: cargo-deny passes
+#   a crate that script/notices then rejects in the release's package jobs.
 set -euo pipefail
 shopt -s nullglob
 cd "$(dirname "$0")/.."
@@ -80,6 +82,25 @@ done
 if cargo tree --locked --workspace -e no-dev,features -i jj-local-util --prefix none \
   | grep -q '^jj-local-util feature "skip-sync"'; then
   echo "error: a non-dev dependency turns on jj-local-util/skip-sync; release builds would not flush jj's writes" >&2
+  status=1
+fi
+
+licence_errors=$(python3 -I - <<'PYTHON'
+import tomllib
+
+with open("deny.toml", "rb") as f:
+    allowed = set(tomllib.load(f)["licenses"]["allow"])
+with open("about.toml", "rb") as f:
+    accepted = set(tomllib.load(f)["accepted"])
+if missing := sorted(allowed - accepted):
+    print(f"error: about.toml does not accept {', '.join(missing)}, which deny.toml allows:"
+          " script/notices fails on a crate under them")
+if extra := sorted(accepted - allowed):
+    print(f"error: about.toml accepts {', '.join(extra)}, which deny.toml does not allow")
+PYTHON
+)
+if [[ -n $licence_errors ]]; then
+  echo "$licence_errors" >&2
   status=1
 fi
 

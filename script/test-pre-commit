@@ -83,6 +83,7 @@ pre_commit_passes_slash_paths() {
   expect_checks_args fixtures/core/case/base.txt $'--quick\nfixtures/core/case/base.txt'
   expect_checks_args crates/x/Cargo.toml $'--quick\ncrates/x/Cargo.toml'
   expect_checks_args crates/x/src/lib.rs $'--quick\ncrates/x/src/lib.rs'
+  expect_checks_args about.toml $'--quick\nabout.toml'
 }
 
 # A change only to docs runs no checks.
@@ -163,6 +164,7 @@ check_workspace_names_a_script_without_the_executable_bit() {
   mkdir -p "$dir/script/linux" "$dir/bin"
   cd "$dir"
   cp "$ROOT/script/check-workspace" "$ROOT/script/platform.sh" script/
+  write_licence_lists '"MIT"' '"MIT"'
   printf '#!/usr/bin/env bash\n' >script/linux/tool
   chmod -x script/linux/tool
   printf '# sourced, no #! line\n' >script/lib.sh
@@ -187,11 +189,53 @@ EOF
   expect "${stderr}" ''
 }
 
+# Write deny.toml with allowed licences $1 and about.toml with accepted licences $2, each the
+# body of a TOML array, such as '"MIT", "ISC"'.
+write_licence_lists() {
+  printf '[licenses]\nallow = [%s]\n' "$1" >deny.toml
+  printf 'accepted = [%s]\n' "$2" >about.toml
+}
+
+# check-workspace fails when about.toml's accepted licences differ from deny.toml's allowed
+# ones: cargo-deny passes a crate under a licence that script/notices rejects, and the release
+# fails in its package jobs.
+check_workspace_names_licences_the_two_lists_disagree_on() {
+  local dir="$work/licences"
+  mkdir -p "$dir/script" "$dir/bin"
+  cd "$dir"
+  cp "$ROOT/script/check-workspace" "$ROOT/script/platform.sh" script/
+  cat >bin/cargo <<'EOF'
+#!/usr/bin/env bash
+[[ $1 == metadata ]] && echo '{"packages": [], "workspace_members": []}'
+exit 0
+EOF
+  chmod +x bin/cargo
+
+  local status=0 stderr
+  write_licence_lists '"MIT", "BSL-1.0", "ISC"' '"MIT"'
+  stderr=$(PATH="$dir/bin:$PATH" script/check-workspace 2>&1 >/dev/null) || status=$?
+  expect "${status}" 1
+  expect "${stderr}" 'error: about.toml does not accept BSL-1.0, ISC, which deny.toml allows: script/notices fails on a crate under them'
+
+  status=0
+  write_licence_lists '"MIT"' '"MIT", "Zlib"'
+  stderr=$(PATH="$dir/bin:$PATH" script/check-workspace 2>&1 >/dev/null) || status=$?
+  expect "${status}" 1
+  expect "${stderr}" 'error: about.toml accepts Zlib, which deny.toml does not allow'
+
+  status=0
+  write_licence_lists '"MIT", "BSL-1.0"' '"BSL-1.0", "MIT"'
+  stderr=$(PATH="$dir/bin:$PATH" script/check-workspace 2>&1 >/dev/null) || status=$?
+  expect "${status}" 0
+  expect "${stderr}" ''
+}
+
 run_case pre_commit_passes_slash_paths
 run_case pre_commit_skips_docs
 run_case checks_filters_changed_crate_and_dependents
 run_case checks_quick_skips_both_slow_wrap_sweeps
 run_case check_workspace_names_a_script_without_the_executable_bit
+run_case check_workspace_names_licences_the_two_lists_disagree_on
 
 if [[ $failures -gt 0 ]]; then
   echo "$failures case(s) failed" >&2
