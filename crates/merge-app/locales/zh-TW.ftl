@@ -352,10 +352,8 @@ diff-pane-unified = 統一檢視：{ $left } 對比 { $right }
 
 repo-vcs = { $vcs } 儲存庫
 repo-none = 無儲存庫
-mode-git = git 合併
-mode-jj = jj 合併
-mode-git-word = git 逐詞合併
-mode-jj-word = jj 逐詞合併
+mode = { $vcs } 合併
+mode-word = { $vcs } 逐詞合併
 encoding-utf8-bom = UTF-8 含 BOM
 encoding-utf16le-bom = UTF-16 LE 含 BOM
 encoding-utf16be-bom = UTF-16 BE 含 BOM
@@ -377,16 +375,12 @@ case-ignored = 忽略大小寫
 patterns-ignored = 忽略模式
 blank-lines-ignored = 忽略空行
 diverge-whitespace-jj = 空白比較方式與 jj 不同
-diverge-case-git = 忽略大小寫，與 git 不同
-diverge-case-jj = 忽略大小寫，與 jj 不同
-diverge-patterns-git = 忽略模式，與 git 不同
-diverge-patterns-jj = 忽略模式，與 jj 不同
+diverge-case = 忽略大小寫，與 { $vcs } 不同
+diverge-patterns = 忽略模式，與 { $vcs } 不同
 diverge-same-change-git = 保留相同變更，與 git 不同
 diverge-word-git = 逐詞合併，與 git 不同
-diverge-deep-git = 衝突內部拆分，與 git 不同
-diverge-deep-jj = 衝突內部拆分，與 jj 不同
-diverge-syntax-git = 保留語法邊界，與 git 不同
-diverge-syntax-jj = 保留語法邊界，與 jj 不同
+diverge-deep = 衝突內部拆分，與 { $vcs } 不同
+diverge-syntax = 保留語法邊界，與 { $vcs } 不同
 copy-saved =
     { $count ->
         [0] 副本已儲存，已解決

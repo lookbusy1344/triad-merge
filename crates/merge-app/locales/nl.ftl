@@ -416,10 +416,8 @@ diff-pane-unified = Samengevoegd: { $left } tegen { $right }
 
 repo-vcs = { $vcs }-repo
 repo-none = geen repo
-mode-git = git-samenvoeging
-mode-jj = jj-samenvoeging
-mode-git-word = git-samenvoeging per woord
-mode-jj-word = jj-samenvoeging per woord
+mode = { $vcs }-samenvoeging
+mode-word = { $vcs }-samenvoeging per woord
 encoding-utf8-bom = UTF-8 met BOM
 encoding-utf16le-bom = UTF-16 LE met BOM
 encoding-utf16be-bom = UTF-16 BE met BOM
@@ -441,16 +439,12 @@ case-ignored = hoofdletterongevoelig
 patterns-ignored = patronen genegeerd
 blank-lines-ignored = lege regels genegeerd
 diverge-whitespace-jj = witruimte anders vergeleken dan jj
-diverge-case-git = hoofdletterongevoelig, anders dan git
-diverge-case-jj = hoofdletterongevoelig, anders dan jj
-diverge-patterns-git = patronen genegeerd, anders dan git
-diverge-patterns-jj = patronen genegeerd, anders dan jj
+diverge-case = hoofdletterongevoelig, anders dan { $vcs }
+diverge-patterns = patronen genegeerd, anders dan { $vcs }
 diverge-same-change-git = gelijke wijzigingen behouden, anders dan git
 diverge-word-git = woorden samengevoegd, anders dan git
-diverge-deep-git = conflicten binnenin gesplitst, anders dan git
-diverge-deep-jj = conflicten binnenin gesplitst, anders dan jj
-diverge-syntax-git = syntaxisgrenzen behouden, anders dan git
-diverge-syntax-jj = syntaxisgrenzen behouden, anders dan jj
+diverge-deep = conflicten binnenin gesplitst, anders dan { $vcs }
+diverge-syntax = syntaxisgrenzen behouden, anders dan { $vcs }
 copy-saved =
     { $count ->
         [0] Kopie opgeslagen, opgelost

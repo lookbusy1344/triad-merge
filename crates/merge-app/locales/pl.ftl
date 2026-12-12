@@ -430,10 +430,8 @@ diff-pane-unified = Ujednolicony: { $left } względem { $right }
 
 repo-vcs = repozytorium { $vcs }
 repo-none = brak repo
-mode-git = scalanie git
-mode-jj = scalanie jj
-mode-git-word = scalanie git po słowach
-mode-jj-word = scalanie jj po słowach
+mode = scalanie { $vcs }
+mode-word = scalanie { $vcs } po słowach
 encoding-utf8-bom = UTF-8 z BOM
 encoding-utf16le-bom = UTF-16 LE z BOM
 encoding-utf16be-bom = UTF-16 BE z BOM
@@ -455,16 +453,12 @@ case-ignored = wielkość liter pomijana
 patterns-ignored = wzorce pomijane
 blank-lines-ignored = puste wiersze pomijane
 diverge-whitespace-jj = białe znaki porównywane inaczej niż w jj
-diverge-case-git = wielkość liter pomijana, inaczej niż w git
-diverge-case-jj = wielkość liter pomijana, inaczej niż w jj
-diverge-patterns-git = wzorce pomijane, inaczej niż w git
-diverge-patterns-jj = wzorce pomijane, inaczej niż w jj
+diverge-case = wielkość liter pomijana, inaczej niż w { $vcs }
+diverge-patterns = wzorce pomijane, inaczej niż w { $vcs }
 diverge-same-change-git = takie same zmiany zachowane, inaczej niż w git
 diverge-word-git = słowa scalone, inaczej niż w git
-diverge-deep-git = konflikty podzielone wewnątrz, inaczej niż w git
-diverge-deep-jj = konflikty podzielone wewnątrz, inaczej niż w jj
-diverge-syntax-git = granice składni zachowane, inaczej niż w git
-diverge-syntax-jj = granice składni zachowane, inaczej niż w jj
+diverge-deep = konflikty podzielone wewnątrz, inaczej niż w { $vcs }
+diverge-syntax = granice składni zachowane, inaczej niż w { $vcs }
 copy-saved =
     { $count ->
         [0] Kopia zapisana, rozwiązana

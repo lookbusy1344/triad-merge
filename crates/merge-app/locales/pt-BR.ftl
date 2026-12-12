@@ -417,10 +417,8 @@ diff-pane-unified = Unificada: { $left } contra { $right }
 
 repo-vcs = repo { $vcs }
 repo-none = sem repo
-mode-git = mesclagem git
-mode-jj = mesclagem jj
-mode-git-word = mesclagem git por palavra
-mode-jj-word = mesclagem jj por palavra
+mode = mesclagem { $vcs }
+mode-word = mesclagem { $vcs } por palavra
 encoding-utf8-bom = UTF-8 com BOM
 encoding-utf16le-bom = UTF-16 LE com BOM
 encoding-utf16be-bom = UTF-16 BE com BOM
@@ -450,16 +448,12 @@ case-ignored = sem distinção de caixa
 patterns-ignored = padrões ignorados
 blank-lines-ignored = linhas em branco ignoradas
 diverge-whitespace-jj = comparação de espaços difere do jj
-diverge-case-git = sem distinção de caixa, ao contrário do git
-diverge-case-jj = sem distinção de caixa, ao contrário do jj
-diverge-patterns-git = padrões ignorados, ao contrário do git
-diverge-patterns-jj = padrões ignorados, ao contrário do jj
+diverge-case = sem distinção de caixa, ao contrário do { $vcs }
+diverge-patterns = padrões ignorados, ao contrário do { $vcs }
 diverge-same-change-git = alterações iguais mantidas, ao contrário do git
 diverge-word-git = palavras mescladas, ao contrário do git
-diverge-deep-git = conflitos divididos por dentro, ao contrário do git
-diverge-deep-jj = conflitos divididos por dentro, ao contrário do jj
-diverge-syntax-git = limites de sintaxe mantidos, ao contrário do git
-diverge-syntax-jj = limites de sintaxe mantidos, ao contrário do jj
+diverge-deep = conflitos divididos por dentro, ao contrário do { $vcs }
+diverge-syntax = limites de sintaxe mantidos, ao contrário do { $vcs }
 copy-saved =
     { $count ->
         [0] Cópia salva, resolvida

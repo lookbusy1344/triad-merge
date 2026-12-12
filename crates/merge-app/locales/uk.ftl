@@ -430,10 +430,8 @@ diff-pane-unified = Єдиний вигляд: { $left } проти { $right }
 
 repo-vcs = репозиторій { $vcs }
 repo-none = без репо
-mode-git = злиття git
-mode-jj = злиття jj
-mode-git-word = злиття git за словами
-mode-jj-word = злиття jj за словами
+mode = злиття { $vcs }
+mode-word = злиття { $vcs } за словами
 encoding-utf8-bom = UTF-8 з BOM
 encoding-utf16le-bom = UTF-16 LE з BOM
 encoding-utf16be-bom = UTF-16 BE з BOM
@@ -455,16 +453,12 @@ case-ignored = регістр ігнорується
 patterns-ignored = шаблони ігноруються
 blank-lines-ignored = порожні рядки ігноруються
 diverge-whitespace-jj = пробільні символи порівнюються інакше, ніж у jj
-diverge-case-git = регістр ігнорується, на відміну від git
-diverge-case-jj = регістр ігнорується, на відміну від jj
-diverge-patterns-git = шаблони ігноруються, на відміну від git
-diverge-patterns-jj = шаблони ігноруються, на відміну від jj
+diverge-case = регістр ігнорується, на відміну від { $vcs }
+diverge-patterns = шаблони ігноруються, на відміну від { $vcs }
 diverge-same-change-git = однакові зміни збережено, на відміну від git
 diverge-word-git = слова злито, на відміну від git
-diverge-deep-git = конфлікти розділено всередині, на відміну від git
-diverge-deep-jj = конфлікти розділено всередині, на відміну від jj
-diverge-syntax-git = межі синтаксису дотримано, на відміну від git
-diverge-syntax-jj = межі синтаксису дотримано, на відміну від jj
+diverge-deep = конфлікти розділено всередині, на відміну від { $vcs }
+diverge-syntax = межі синтаксису дотримано, на відміну від { $vcs }
 copy-saved =
     { $count ->
         [0] Копію збережено, усе розв’язано

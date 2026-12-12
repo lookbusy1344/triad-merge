@@ -416,10 +416,8 @@ diff-pane-unified = Einheitlich: { $left } gegen { $right }
 
 repo-vcs = { $vcs }-Repo
 repo-none = kein Repo
-mode-git = git-Merge
-mode-jj = jj-Merge
-mode-git-word = git-Merge nach Wörtern
-mode-jj-word = jj-Merge nach Wörtern
+mode = { $vcs }-Merge
+mode-word = { $vcs }-Merge nach Wörtern
 encoding-utf8-bom = UTF-8 mit BOM
 encoding-utf16le-bom = UTF-16 LE mit BOM
 encoding-utf16be-bom = UTF-16 BE mit BOM
@@ -441,16 +439,12 @@ case-ignored = Groß-/Kleinschreibung ignoriert
 patterns-ignored = Muster ignoriert
 blank-lines-ignored = Leerzeilen ignoriert
 diverge-whitespace-jj = Leerraum anders als in jj verglichen
-diverge-case-git = Groß-/Kleinschreibung ignoriert, anders als git
-diverge-case-jj = Groß-/Kleinschreibung ignoriert, anders als jj
-diverge-patterns-git = Muster ignoriert, anders als git
-diverge-patterns-jj = Muster ignoriert, anders als jj
+diverge-case = Groß-/Kleinschreibung ignoriert, anders als { $vcs }
+diverge-patterns = Muster ignoriert, anders als { $vcs }
 diverge-same-change-git = gleiche Änderungen behalten, anders als git
 diverge-word-git = Wörter gemergt, anders als git
-diverge-deep-git = Konflikte innen geteilt, anders als git
-diverge-deep-jj = Konflikte innen geteilt, anders als jj
-diverge-syntax-git = Syntaxgrenzen eingehalten, anders als git
-diverge-syntax-jj = Syntaxgrenzen eingehalten, anders als jj
+diverge-deep = Konflikte innen geteilt, anders als { $vcs }
+diverge-syntax = Syntaxgrenzen eingehalten, anders als { $vcs }
 copy-saved =
     { $count ->
         [0] Kopie gespeichert, gelöst

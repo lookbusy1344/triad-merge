@@ -786,6 +786,7 @@ The windows' text lives in Project Fluent catalogues, one per language: `crates/
 - English stays where text is read by scripts or matches the command line: CLI output, `inspect` JSON, config errors, and the absorb trail, which prints as `absorb --list` does.
 - Times do not vary with the language: `merge_view::local_time::LocalOffset` formats each as `jj log` does (spec §6.5). Like the language, the offset belongs to the process: `run::run` fixes it once from the system, and tests, which never set it, show UTC. The backends hand over a `vcs::Timestamp`; `merge-cli` prints the same value as RFC 3339.
 - A path or slot name quoted in a message takes the quotation marks its catalogue uses.
+- A status bar message that names git or jj and has the same words for both is one message with a `$vcs` argument: the merge mode and the divergences of case, patterns, deep refining and syntax boundaries. Korean picks its particle with a selector on `$vcs`: 과 after git, 와 after jj. Messages that name the working copy keep a message for each VCS, since jj's text calls it `@`.
 
 Adding a language: copy `en.ftl` to `<tag>.ftl` and translate it, add the tag to `Locale` in `i18n.rs` and to `UiLanguage` in `merge_config::settings`, add the language subtag to `Locale::of_system`, and add Apple's name for it to `CFBundleLocalizations` in `script/macos-app`. The catalogue tests then check it.
 

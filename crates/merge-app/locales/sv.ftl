@@ -416,10 +416,8 @@ diff-pane-unified = Sammanslagen: { $left } mot { $right }
 
 repo-vcs = { $vcs }-förråd
 repo-none = inget förråd
-mode-git = git-sammanslagning
-mode-jj = jj-sammanslagning
-mode-git-word = git-sammanslagning per ord
-mode-jj-word = jj-sammanslagning per ord
+mode = { $vcs }-sammanslagning
+mode-word = { $vcs }-sammanslagning per ord
 encoding-utf8-bom = UTF-8 med BOM
 encoding-utf16le-bom = UTF-16 LE med BOM
 encoding-utf16be-bom = UTF-16 BE med BOM
@@ -441,16 +439,12 @@ case-ignored = skiftläge ignoreras
 patterns-ignored = mönster ignoreras
 blank-lines-ignored = tomma rader ignoreras
 diverge-whitespace-jj = blanktecken jämförs annorlunda än jj
-diverge-case-git = skiftläge ignoreras, till skillnad från git
-diverge-case-jj = skiftläge ignoreras, till skillnad från jj
-diverge-patterns-git = mönster ignoreras, till skillnad från git
-diverge-patterns-jj = mönster ignoreras, till skillnad från jj
+diverge-case = skiftläge ignoreras, till skillnad från { $vcs }
+diverge-patterns = mönster ignoreras, till skillnad från { $vcs }
 diverge-same-change-git = samma ändringar behålls, till skillnad från git
 diverge-word-git = ord sammanslagna, till skillnad från git
-diverge-deep-git = konflikter delade inuti, till skillnad från git
-diverge-deep-jj = konflikter delade inuti, till skillnad från jj
-diverge-syntax-git = syntaxgränser behållna, till skillnad från git
-diverge-syntax-jj = syntaxgränser behållna, till skillnad från jj
+diverge-deep = konflikter delade inuti, till skillnad från { $vcs }
+diverge-syntax = syntaxgränser behållna, till skillnad från { $vcs }
 copy-saved =
     { $count ->
         [0] Kopia sparad, löst

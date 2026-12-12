@@ -352,10 +352,8 @@ diff-pane-unified = 統合表示: { $left } と { $right }
 
 repo-vcs = { $vcs } リポジトリ
 repo-none = リポジトリなし
-mode-git = git マージ
-mode-jj = jj マージ
-mode-git-word = git 単語単位マージ
-mode-jj-word = jj 単語単位マージ
+mode = { $vcs } マージ
+mode-word = { $vcs } 単語単位マージ
 encoding-utf8-bom = UTF-8 BOM 付き
 encoding-utf16le-bom = UTF-16 LE BOM 付き
 encoding-utf16be-bom = UTF-16 BE BOM 付き
@@ -377,16 +375,12 @@ case-ignored = 大文字小文字を無視
 patterns-ignored = パターンを無視
 blank-lines-ignored = 空行を無視
 diverge-whitespace-jj = 空白の比較が jj と異なる
-diverge-case-git = 大文字小文字を無視（git と異なる）
-diverge-case-jj = 大文字小文字を無視（jj と異なる）
-diverge-patterns-git = パターンを無視（git と異なる）
-diverge-patterns-jj = パターンを無視（jj と異なる）
+diverge-case = 大文字小文字を無視（{ $vcs } と異なる）
+diverge-patterns = パターンを無視（{ $vcs } と異なる）
 diverge-same-change-git = 同じ変更を保持（git と異なる）
 diverge-word-git = 単語単位でマージ（git と異なる）
-diverge-deep-git = 競合を内部で分割（git と異なる）
-diverge-deep-jj = 競合を内部で分割（jj と異なる）
-diverge-syntax-git = 構文の境界を維持（git と異なる）
-diverge-syntax-jj = 構文の境界を維持（jj と異なる）
+diverge-deep = 競合を内部で分割（{ $vcs } と異なる）
+diverge-syntax = 構文の境界を維持（{ $vcs } と異なる）
 copy-saved =
     { $count ->
         [0] コピーを保存しました（解決済み）

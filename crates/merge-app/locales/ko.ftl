@@ -352,10 +352,8 @@ diff-pane-unified = 통합 보기: { $left } 대 { $right }
 
 repo-vcs = { $vcs } 저장소
 repo-none = 저장소 없음
-mode-git = git 병합
-mode-jj = jj 병합
-mode-git-word = git 단어 단위 병합
-mode-jj-word = jj 단어 단위 병합
+mode = { $vcs } 병합
+mode-word = { $vcs } 단어 단위 병합
 encoding-utf8-bom = UTF-8 BOM 포함
 encoding-utf16le-bom = UTF-16 LE BOM 포함
 encoding-utf16be-bom = UTF-16 BE BOM 포함
@@ -377,16 +375,24 @@ case-ignored = 대소문자 무시
 patterns-ignored = 패턴 무시
 blank-lines-ignored = 빈 줄 무시
 diverge-whitespace-jj = 공백 비교가 jj와 다름
-diverge-case-git = 대소문자 무시, git과 다름
-diverge-case-jj = 대소문자 무시, jj와 다름
-diverge-patterns-git = 패턴 무시, git과 다름
-diverge-patterns-jj = 패턴 무시, jj와 다름
+diverge-case = 대소문자 무시, { $vcs }{ $vcs ->
+        [git] 과
+       *[other] 와
+    } 다름
+diverge-patterns = 패턴 무시, { $vcs }{ $vcs ->
+        [git] 과
+       *[other] 와
+    } 다름
 diverge-same-change-git = 같은 변경 유지, git과 다름
 diverge-word-git = 단어 단위 병합, git과 다름
-diverge-deep-git = 충돌 내부 분할, git과 다름
-diverge-deep-jj = 충돌 내부 분할, jj와 다름
-diverge-syntax-git = 구문 경계 유지, git과 다름
-diverge-syntax-jj = 구문 경계 유지, jj와 다름
+diverge-deep = 충돌 내부 분할, { $vcs }{ $vcs ->
+        [git] 과
+       *[other] 와
+    } 다름
+diverge-syntax = 구문 경계 유지, { $vcs }{ $vcs ->
+        [git] 과
+       *[other] 와
+    } 다름
 copy-saved =
     { $count ->
         [0] 사본 저장됨, 해결됨

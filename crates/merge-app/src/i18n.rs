@@ -607,6 +607,17 @@ mod tests {
     }
 
     #[test]
+    fn korean_picks_the_particle_that_follows_the_vcs_name() {
+        // 과 follows a final consonant (git), 와 a final vowel (jj).
+        let unlike = |vcs| format_in(Locale::Ko, "diverge-case", &[("vcs", Arg::Text(vcs))]);
+        assert_eq!(unlike("git"), "대소문자 무시, git과 다름");
+        assert_eq!(unlike("jj"), "대소문자 무시, jj와 다름");
+        let split = |vcs| format_in(Locale::Ko, "diverge-deep", &[("vcs", Arg::Text(vcs))]);
+        assert_eq!(split("git"), "충돌 내부 분할, git과 다름");
+        assert_eq!(split("jj"), "충돌 내부 분할, jj와 다름");
+    }
+
+    #[test]
     fn a_message_without_arguments_borrows_from_its_catalogue() {
         assert!(matches!(format_in(Locale::Ja, "close", &[]), Cow::Borrowed("閉じる")));
         assert!(matches!(format_in(Locale::Es, "menu-save", &[]), Cow::Borrowed("Guardar")));

@@ -421,10 +421,8 @@ diff-pane-unified = Unified: { $left } against { $right }
 
 repo-vcs = { $vcs } repo
 repo-none = no repo
-mode-git = git merge
-mode-jj = jj merge
-mode-git-word = git merge by word
-mode-jj-word = jj merge by word
+mode = { $vcs } merge
+mode-word = { $vcs } merge by word
 encoding-utf8-bom = UTF-8 with BOM
 encoding-utf16le-bom = UTF-16 LE with BOM
 encoding-utf16be-bom = UTF-16 BE with BOM
@@ -446,16 +444,12 @@ case-ignored = case ignored
 patterns-ignored = patterns ignored
 blank-lines-ignored = blank lines ignored
 diverge-whitespace-jj = whitespace compared unlike jj
-diverge-case-git = case ignored, unlike git
-diverge-case-jj = case ignored, unlike jj
-diverge-patterns-git = patterns ignored, unlike git
-diverge-patterns-jj = patterns ignored, unlike jj
+diverge-case = case ignored, unlike { $vcs }
+diverge-patterns = patterns ignored, unlike { $vcs }
 diverge-same-change-git = same changes kept, unlike git
 diverge-word-git = words merged, unlike git
-diverge-deep-git = conflicts split inside, unlike git
-diverge-deep-jj = conflicts split inside, unlike jj
-diverge-syntax-git = syntax boundaries kept, unlike git
-diverge-syntax-jj = syntax boundaries kept, unlike jj
+diverge-deep = conflicts split inside, unlike { $vcs }
+diverge-syntax = syntax boundaries kept, unlike { $vcs }
 copy-saved =
     { $count ->
         [0] Copy saved, resolved

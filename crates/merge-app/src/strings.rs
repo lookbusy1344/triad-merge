@@ -1197,27 +1197,36 @@ pub(crate) fn diff_status(kind: Option<RepoKind>, differences: usize, comparison
 
 /// The status bar's item after the repository: whose merge, and whether it merges words.
 fn mode(status: &Status) -> SharedString {
-    match (status.semantics, status.hunk_level) {
-        (Semantics::Git, HunkLevel::Line) => t!("mode-git"),
-        (Semantics::Jj, HunkLevel::Line) => t!("mode-jj"),
-        (Semantics::Git, HunkLevel::Word) => t!("mode-git-word"),
-        (Semantics::Jj, HunkLevel::Word) => t!("mode-jj-word"),
+    let vcs = vcs_name(status.semantics);
+    match status.hunk_level {
+        HunkLevel::Line => t!("mode", vcs = vcs),
+        HunkLevel::Word => t!("mode-word", vcs = vcs),
+    }
+    .into()
+}
+
+/// The VCS names the status bar gives a merge's semantics.
+const GIT: &str = "git";
+const JJ: &str = "jj";
+
+/// The VCS whose merge `semantics` follows, as the status bar names it.
+fn vcs_name(semantics: Semantics) -> &'static str {
+    match semantics {
+        Semantics::Git => GIT,
+        Semantics::Jj => JJ,
     }
 }
 
 fn divergence(divergence: Divergence, semantics: Semantics) -> SharedString {
-    match (divergence, semantics) {
-        (Divergence::Whitespace, _) => t!("diverge-whitespace-jj"),
-        (Divergence::Case, Semantics::Git) => t!("diverge-case-git"),
-        (Divergence::Case, Semantics::Jj) => t!("diverge-case-jj"),
-        (Divergence::Patterns, Semantics::Git) => t!("diverge-patterns-git"),
-        (Divergence::Patterns, Semantics::Jj) => t!("diverge-patterns-jj"),
-        (Divergence::SameChangeKept, _) => t!("diverge-same-change-git"),
-        (Divergence::WordLevel, _) => t!("diverge-word-git"),
-        (Divergence::DeepRefine, Semantics::Git) => t!("diverge-deep-git"),
-        (Divergence::DeepRefine, Semantics::Jj) => t!("diverge-deep-jj"),
-        (Divergence::SyntaxBoundaries, Semantics::Git) => t!("diverge-syntax-git"),
-        (Divergence::SyntaxBoundaries, Semantics::Jj) => t!("diverge-syntax-jj"),
+    let vcs = vcs_name(semantics);
+    match divergence {
+        Divergence::Whitespace => t!("diverge-whitespace-jj"),
+        Divergence::SameChangeKept => t!("diverge-same-change-git"),
+        Divergence::WordLevel => t!("diverge-word-git"),
+        Divergence::Case => t!("diverge-case", vcs = vcs).into(),
+        Divergence::Patterns => t!("diverge-patterns", vcs = vcs).into(),
+        Divergence::DeepRefine => t!("diverge-deep", vcs = vcs).into(),
+        Divergence::SyntaxBoundaries => t!("diverge-syntax", vcs = vcs).into(),
     }
 }
 
