@@ -15,10 +15,12 @@ mod jj {
     };
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{App, Entity, TestAppContext, VisualTestContext};
+    use merge_app::MergeWindow;
     use merge_app::diff_window::{DiffWindow, RESOLVE_ID, copy_id, markers_banner_id};
     use merge_app::history_window::{
         self, EMPTY_ID, HistoryStart, HistoryWindow, REFRESH_ID, SUMMARY_ID, compare_id, version_id,
     };
+    use merge_app::window::{NOTICE_BANNER_ID, SHOW_DIFF_ID};
     use merge_app::{ExitCode, WindowSettings};
     use merge_core::diff2::Side;
     use merge_core::index::RegionIx;
@@ -202,31 +204,154 @@ mod jj {
         assert_eq!(side(cx, view, Side::Right).0, "3\n");
     }
 
+    /// `a.txt` conflicted in the working copy, one conflict between unchanged lines, then
+    /// snapshotted as `resolved`.
+    fn conflict_then(resolved: &[u8]) -> Fixture {
+        let fixture = Fixture::new();
+        fixture.three_way("a.txt", [b"a\nb\nc\n", b"a\nL\nc\n", b"a\nR\nc\n"]);
+        fixture.check_out_to_disk();
+        std::fs::write(fixture.root().join("a.txt"), resolved).expect("a.txt is written");
+        let mut repo = vcs_jj::JjRepository::discover(fixture.root()).expect("the repository");
+        vcs::Repository::snapshot(&mut repo).expect("the snapshot");
+        fixture
+    }
+
+    /// The title of the version an operation wrote.
+    fn title(op: &str) -> String {
+        format!("@ at operation {}", &op[..SHORT])
+    }
+
     #[gpui_kit::test]
-    fn a_conflicted_version_opens_with_its_markers_under_a_banner(cx: &mut TestAppContext) {
+    fn a_conflict_beside_the_version_that_resolved_it_opens_as_a_read_only_merge(
+        cx: &mut TestAppContext,
+    ) {
+        let fixture = conflict_then(b"a\nLR\nc\n");
+        let started = start(cx, &fixture, None);
+        let ops: Vec<String> = listed(cx, &started.view).into_iter().map(|v| v.0).collect();
+        click(cx, started.window, version_id(0));
+        assert_eq!(windows::<DiffWindow>(cx).len(), 0, "the merge window stands for the diff");
+        let (merge, merging) = only_window::<MergeWindow>(cx);
+        assert_eq!(
+            crate::common::texts(cx, &merging),
+            ("a\nLR\nc\n".to_owned(), "a\nLR\nc\n".to_owned())
+        );
+        let (conflicted, resolved) = (title(&ops[1]), title(&ops[0]));
+        assert_eq!(
+            label(cx, merge, NOTICE_BANNER_ID),
+            format!("Read-only: the conflict in {conflicted}, as {resolved} resolved it.")
+        );
+        // It closes at once, back to the history window.
+        press(cx, merge, "secondary-w");
+        assert_eq!(windows::<MergeWindow>(cx).len() + windows::<DiffWindow>(cx).len(), 0);
+        assert_eq!(started.finished.codes(), []);
+        // The list comes back, and another version opens.
+        click(cx, started.window, version_id(0));
+        assert_eq!(windows::<MergeWindow>(cx).len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn a_conflicted_version_compared_with_the_file_opens_as_a_merge_of_it(cx: &mut TestAppContext) {
+        let fixture = conflict_then(b"a\nLR\nc\n");
+        let started = start(cx, &fixture, None);
+        let states: Vec<VersionState> =
+            listed(cx, &started.view).into_iter().map(|v| v.1).collect();
+        assert_eq!(states[..2], [VersionState::File, VersionState::Conflict]);
+        click(cx, started.window, compare_id(1));
+        assert_eq!(windows::<DiffWindow>(cx).len(), 0);
+        let (_, merging) = only_window::<MergeWindow>(cx);
+        assert_eq!(
+            crate::common::texts(cx, &merging),
+            ("a\nLR\nc\n".to_owned(), "a\nLR\nc\n".to_owned())
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_conflict_whose_neighbour_the_resolution_changed_stays_marked_and_says_why(
+        cx: &mut TestAppContext,
+    ) {
+        let fixture = conflict_then(b"A\nLR\nc\n");
+        let started = start(cx, &fixture, None);
+        let ops: Vec<String> = listed(cx, &started.view).into_iter().map(|v| v.0).collect();
+        click(cx, started.window, version_id(0));
+        let (merge, merging) = only_window::<MergeWindow>(cx);
+        assert_eq!(cx.read(|cx| merging.read(cx).document().unresolved()), 1);
+        let (conflicted, resolved) = (title(&ops[1]), title(&ops[0]));
+        assert_eq!(
+            label(cx, merge, NOTICE_BANNER_ID),
+            format!(
+                "Read-only: the conflict in {conflicted}, as {resolved} resolved it. A conflict \
+                 still marked here had the lines beside it changed in {resolved}, so its \
+                 resolution is not shown."
+            )
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_conflict_beside_a_later_conflict_opens_the_later_one(cx: &mut TestAppContext) {
+        let fixture = Fixture::new();
+        fixture.three_way("a.txt", [b"a\nb\nc\n", b"a\nL\nc\n", b"a\nR\nc\n"]);
+        fixture.check_out_to_disk();
+        // An edit inside the markers keeps the conflict, with another right side.
+        let path = fixture.root().join("a.txt");
+        let markers = std::fs::read_to_string(&path).expect("a.txt reads");
+        assert!(markers.contains("\nR\n"), "{markers}");
+        std::fs::write(&path, markers.replacen("\nR\n", "\nRR\n", 1)).expect("a.txt is written");
+        let mut repo = vcs_jj::JjRepository::discover(fixture.root()).expect("the repository");
+        vcs::Repository::snapshot(&mut repo).expect("the snapshot");
+        let started = start(cx, &fixture, None);
+        let listed = listed(cx, &started.view);
+        assert_eq!(
+            listed[..2].iter().map(|v| v.1).collect::<Vec<_>>(),
+            [VersionState::Conflict; 2]
+        );
+        click(cx, started.window, version_id(0));
+        assert_eq!(windows::<DiffWindow>(cx).len(), 0);
+        let (merge, merging) = only_window::<MergeWindow>(cx);
+        let sides: Vec<String> = cx.read(|cx| {
+            let doc = merging.read(cx).document();
+            doc.inputs().sides().iter().map(|side| side.content().to_owned()).collect()
+        });
+        assert_eq!(sides, ["a\nL\nc\n", "a\nRR\nc\n"], "the later version's conflict");
+        assert_eq!(cx.read(|cx| merging.read(cx).document().unresolved()), 1);
+        assert_eq!(
+            label(cx, merge, NOTICE_BANNER_ID),
+            format!("Read-only: the conflict in {}.", title(&listed[0].0))
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_conflicted_version_opens_as_a_merge_that_shows_its_diff(cx: &mut TestAppContext) {
         let fixture = Fixture::new();
         fixture.three_way("a.txt", [b"a\n", b"left\n", b"right\n"]);
         fixture.check_out_to_disk();
         let started = start(cx, &fixture, None);
         assert_eq!(listed(cx, &started.view)[0].1, VersionState::Conflict);
+        // The oldest version replaced none; it opens as a merge all the same.
         click(cx, started.window, version_id(0));
+        let (merge, _) = only_window::<MergeWindow>(cx);
+        click(cx, merge, SHOW_DIFF_ID);
         let (diff, view) = &only_window::<DiffWindow>(cx);
         let (text, title) = side(cx, view, Side::Right);
         assert!(text.starts_with("<<<<<<< "), "{text}");
         let banner = format!("{title} holds a conflict, shown here as its markers.");
         assert_eq!(label(cx, *diff, markers_banner_id(Side::Right)), banner);
         act(cx, *diff, |window, _| assert!(window.try_find(RESOLVE_ID).is_none()));
-        // Beside an old version, the file's conflict of today is named, with the command
-        // that resolves it and no button.
+        assert_eq!(*diff, merge, "the diff takes the merge's place");
+        // Closing the diff ends the version's window, back to the list.
         press(cx, *diff, "secondary-w");
+        assert_eq!(windows::<MergeWindow>(cx).len() + windows::<DiffWindow>(cx).len(), 0);
+        // Against the working-copy file, conflicted now, the merge window resolves it.
         click(cx, started.window, compare_id(0));
-        let (diff, _) = &only_window::<DiffWindow>(cx);
+        assert_eq!(windows::<DiffWindow>(cx).len(), 0);
+        let (merge, merging) = only_window::<MergeWindow>(cx);
+        let editable =
+            cx.read(|cx| !merging.read(cx).result_editor().read(cx).presentation().is_readonly());
+        assert!(editable, "the merge window resolves the file");
         assert_eq!(
-            label(cx, *diff, markers_banner_id(Side::Right)),
-            "a.txt is in conflict now, so its markers show here. Run triad-merge resolve a.txt to \
-             resolve it."
+            label(cx, merge, NOTICE_BANNER_ID),
+            "a.txt holds a conflict, so it opens here to resolve."
         );
-        act(cx, *diff, |window, _| assert!(window.try_find(RESOLVE_ID).is_none()));
+        assert_eq!(started.finished.codes(), []);
     }
 
     #[gpui_kit::test]

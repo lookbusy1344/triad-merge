@@ -7,7 +7,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use merge_content::ByteLimit;
 use merge_core::text::{DecodeError, Text};
 use vcs::{CommitId, EntryKind, RepoKind, Repository, RevSpec, TermContent, Tree, VcsError};
-use vcs_jj::{FileVersion, Interdiff, InterdiffSide, JjRepository, SHORT_ID};
+use vcs_jj::{FileVersion, Interdiff, InterdiffSide, JjRepository, Markers, SHORT_ID};
 
 use crate::backend::{self, BACKENDS};
 use crate::dir_diff::{self, Blob, Change, ChangedFile, Content, Difference};
@@ -22,6 +22,9 @@ pub struct NativeDiff {
     /// The revision the left side shows, which the caller names in its own words.
     pub left_at: LeftAt,
     pub right: PathBuf,
+    /// The revision whose conflict jj stores at the path and the left side shows as its
+    /// markers, which opens as a merge in its place (spec §7.5.4); none for a file.
+    pub conflict: Option<RevSpec>,
 }
 
 /// The revision a [`NativeDiff`]'s left side shows, and whether the file exists there.
@@ -162,7 +165,8 @@ pub fn load(
 
 /// Load `path` against the working-copy commit at the jj operation `op` names (`diff
 /// --op`), from the run's repository. Also returns the commit, the revision the line
-/// origins read. A version jj records as a conflict shows with its markers.
+/// origins read. A version jj records as a conflict shows with its markers in the style jj
+/// writes them to disk, so that they align with the working-copy file.
 ///
 /// # Errors
 ///
@@ -181,8 +185,10 @@ pub fn load_at_operation(
         .strip_prefix(jj.root())
         .map_err(|_| VcsError::OutsideRepository(absolute.clone()))?;
     let (short, commit) = jj.working_copy_at(op)?;
-    let VersionSide { text: left, at: left_at } = version_side(&jj, relative, &short, &commit)?;
-    Ok((NativeDiff { left, left_at, right: path.to_owned() }, commit))
+    let VersionSide { text: left, at: left_at } =
+        version_side(&jj, relative, &short, &commit, Markers::OnDisk)?;
+    let conflict = jj.conflict_at(&commit, relative)?.map(|_| RevSpec::Commit(commit.clone()));
+    Ok((NativeDiff { left, left_at, right: path.to_owned(), conflict }, commit))
 }
 
 /// A file in the working-copy commit at a jj operation.
@@ -202,8 +208,8 @@ pub struct VersionChange {
 }
 
 /// What `version` changed in `path`, relative to `root`, the jj repository's root. Both sides
-/// are read from commits, so the file on disk plays no part. A conflict shows with its
-/// markers.
+/// are read from commits, so the file on disk plays no part. A conflict shows with jj's
+/// `snapshot` markers.
 ///
 /// # Errors
 ///
@@ -217,7 +223,9 @@ pub fn load_version(
 ) -> Result<VersionChange, NativeError> {
     let path = utf8(path)?;
     let jj = jj_native::jj_at(root, discovery)?.ok_or(NativeError::NeedsJj("history"))?;
-    let side = |operation: &str, commit: &CommitId| version_side(&jj, path, operation, commit);
+    let side = |operation: &str, commit: &CommitId| {
+        version_side(&jj, path, operation, commit, Markers::Snapshot)
+    };
     Ok(VersionChange {
         before: version
             .previous
@@ -228,14 +236,16 @@ pub fn load_version(
     })
 }
 
-/// `path` in `commit`, the working-copy commit at the operation of full ID `operation`.
+/// `path` in `commit`, the working-copy commit at the operation of full ID `operation`, a
+/// conflict written in the `markers` style.
 fn version_side(
     jj: &JjRepository,
     path: &Utf8Path,
     operation: &str,
     commit: &CommitId,
+    markers: Markers,
 ) -> Result<VersionSide, NativeError> {
-    let found = match jj.version_content(path, commit)? {
+    let found = match jj.version_content(path, commit, markers)? {
         InterdiffSide::File(bytes) => Some(bytes),
         InterdiffSide::Absent | InterdiffSide::Other => None,
     };
@@ -309,11 +319,12 @@ fn read_left(
     revision: Revision,
     path: &Path,
 ) -> Result<NativeDiff, NativeError> {
-    let found = match repo.file_at(relative, spec) {
+    let (found, conflict) = match repo.file_at(relative, spec) {
         Err(conflicted @ VcsError::Conflicted { .. }) => {
-            Some(conflict_markers(repo, discovery, relative, spec)?.ok_or(conflicted)?)
+            let markers = conflict_markers(repo, discovery, relative, spec)?.ok_or(conflicted)?;
+            (Some(markers), Some(spec.clone()))
         }
-        found => found?,
+        found => (found?, None),
     };
     let left_at = LeftAt { revision, exists: found.is_some() };
     let bytes = found.unwrap_or_default();
@@ -322,7 +333,7 @@ fn read_left(
         rev: spec.to_string(),
         source,
     })?;
-    Ok(NativeDiff { left, left_at, right: path.to_owned() })
+    Ok(NativeDiff { left, left_at, right: path.to_owned(), conflict })
 }
 
 /// `relative` at `spec`, conflicted there, written with jj's markers; `None` for a conflict
@@ -574,6 +585,8 @@ fn interdiff_texts(
 /// as [`load_interdiff`] gives them.
 #[derive(Debug, Clone)]
 pub struct InterdiffFile {
+    /// The repository's root, which `path` is relative to.
+    pub root: PathBuf,
     pub interdiff: Interdiff,
     pub path: Utf8PathBuf,
     pub texts: [Option<Text>; 2],
@@ -600,7 +613,8 @@ pub fn interdiff_path(
         .to_owned();
     let interdiff = repo.interdiff(since, rev.unwrap_or(jj_native::WORKING_COPY))?;
     let texts = interdiff_texts(&repo, &interdiff, &relative, &relative)?;
-    Ok(InterdiffFile { interdiff, path: relative, texts })
+    let root = repo.root().as_std_path().to_owned();
+    Ok(InterdiffFile { root, interdiff, path: relative, texts })
 }
 
 /// Whether `working` holds a submodule at `path`. A conflict there holds none.

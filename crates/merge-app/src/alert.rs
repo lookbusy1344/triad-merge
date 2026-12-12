@@ -1,10 +1,11 @@
 //! The text of an error or a warning, alike in every window (`docs/STYLE.md` § Errors): 12 px
 //! chrome text on 16 px lines that wraps, in a status colour.
 
-use gpui_kit::component::{ActiveTheme as _, Theme};
+use gpui_kit::component::{ActiveTheme as _, Theme, h_flex};
 use gpui_kit::{
-    App, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Role,
-    SharedString, StatefulInteractiveElement as _, Styled, TestSupportExt as _, div, px,
+    AnyElement, App, ClickEvent, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled, TestSupportExt as _,
+    Window, div, px,
 };
 
 /// The height of a line of alert text: a tooltip's and the status bar's.
@@ -37,6 +38,36 @@ pub(crate) fn warning_banner(
         .aria_label(text.clone())
         .px_2()
         .child(text)
+}
+
+/// A warning across the window above its panes, with element id `id`, saying `text`, and
+/// the button `(button_id, label)` that runs `on_click`.
+pub(crate) fn warning_banner_with_button(
+    id: &'static str,
+    text: SharedString,
+    (button_id, label): (&'static str, SharedString),
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let (fill, foreground) = (theme.background, theme.foreground);
+    banner_style(h_flex(), theme.warning, theme)
+        .id(id)
+        .test_support()
+        .role(Role::Alert)
+        .aria_label(text.clone())
+        .w_full()
+        .px_2()
+        .py_1()
+        .gap_2()
+        .child(div().min_w_0().child(text))
+        .child(
+            crate::button::outlined(button_id, label, cx)
+                .bg(fill)
+                .text_color(foreground)
+                .on_click(on_click),
+        )
+        .into_any_element()
 }
 
 #[cfg(test)]

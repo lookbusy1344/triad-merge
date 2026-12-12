@@ -1,34 +1,38 @@
 //! Conflict markers in the diff window (spec §6.1): a banner names each side that holds
-//! them, and Resolve opens the working-copy file's conflict in the merge window.
+//! them, and Resolve opens the working-copy file's conflict in the merge window. Where a
+//! conflict opens in the merge window in place of the diff window, its sources live here
+//! (spec §7.5.4; `crate::conflict_view`).
 //!
-//! The diff window stays open under the merge window. While that one is open, it takes over
-//! the app's [`Finish`], so its end comes back here; the diff window then reads the file
-//! again. Until then a request to close the diff window brings the merge window forward.
+//! The diff window stays open under the merge window Resolve opens, a [`Child`]; its end
+//! comes back here, and the diff window then reads the file again. Until then a request to
+//! close the diff window brings the merge window forward.
 
 use std::path::PathBuf;
 
-use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Entity,
-    InteractiveElement as _, IntoElement as _, ParentElement as _, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
+    IntoElement as _, SharedString, Window,
 };
 use merge_core::diff2::Side;
 use merge_core::document::MergeDocument;
 use merge_core::markers::has_conflict_start;
 use merge_core::text::Text;
 use merge_session::repository::Discovery;
-use merge_session::resolve::Snapshot;
+use merge_session::resolve::{ConflictPair, Snapshot};
+use vcs::{CommitId, RevSpec};
 
-use super::{DiffLookup, DiffWindow, Origin, SIDES, index};
+use super::{DiffLookup, DiffSettings, DiffWindow, Origin, SIDES, index};
+use crate::child_window::Child;
 use crate::load_error::LoadError;
 use crate::window::{MergeWindow, WindowSettings};
-use crate::{ExitCode, Finish, alert, button, finish, ignore_closed_view, strings, tool_window};
+use crate::{ExitCode, alert, finish, ignore_closed_view, strings};
 
 /// The element id of the button that opens the merge window.
 pub const RESOLVE_ID: &str = "diff-resolve";
 /// The element id of the banner that says why Resolve opened nothing.
 pub const RESOLVE_FAILED_ID: &str = "diff-resolve-failed";
+/// The element id of the button that brings back the merge window a diff stands in for.
+pub const SHOW_MERGE_ID: &str = "diff-show-merge";
 
 /// The element id of the banner over `side`'s conflict markers.
 #[must_use]
@@ -64,7 +68,7 @@ impl Resolver {
 
     /// Read the conflict and align it under the rules `resolve` takes. Blocks on the
     /// repository.
-    fn load(self) -> Result<(MergeDocument, WindowSettings), LoadError> {
+    pub(crate) fn load(self) -> Result<(MergeDocument, WindowSettings), LoadError> {
         let Self { file, discovery, settings } = self;
         let cwd = crate::run::working_dir(settings.cwd.as_deref());
         let mut repo = discovery.of_file(&file);
@@ -72,6 +76,80 @@ impl Resolver {
         let opened =
             merge_session::resolve::load(&mut repo, &cwd, &file, Snapshot::Take)?.open(options)?;
         Ok(crate::resolve_queue::window_settings(opened, &cwd, repo, settings))
+    }
+}
+
+/// Where the conflicts a diff's sides hold are stored, so that they open in the merge window
+/// (spec §6.1, §7.5.4).
+#[derive(Debug, Clone)]
+pub struct MergeSource {
+    /// The file in the working copy, though the sides may be other versions of it.
+    pub file: PathBuf,
+    pub discovery: Discovery,
+    /// Where the left side's stored conflict, and the right side's resolution of it, come
+    /// from; none when the left side is no stored conflict.
+    pub left: Option<Pairing>,
+    /// The commit the right side is a version in, whose stored conflict opens; none for the
+    /// working-copy file.
+    pub right: Option<CommitId>,
+}
+
+impl MergeSource {
+    /// The source of a `diff PATH` window on `file`, whose left side is the conflict jj
+    /// stores at the revision `conflict`; none when it holds none.
+    pub(crate) fn beside_right(
+        file: PathBuf,
+        conflict: Option<RevSpec>,
+        discovery: &Discovery,
+    ) -> Option<Self> {
+        conflict.map(|rev| Self {
+            file,
+            discovery: discovery.clone(),
+            left: Some(Pairing::RightPane(rev)),
+            right: None,
+        })
+    }
+
+    /// The source of a diff of two versions of a jj change: `pair` on the left, the later
+    /// version `later` on the right.
+    pub(crate) fn versions(
+        file: PathBuf,
+        pair: Option<ConflictPair>,
+        later: CommitId,
+        discovery: &Discovery,
+    ) -> Self {
+        Self {
+            file,
+            discovery: discovery.clone(),
+            left: pair.map(Pairing::Versions),
+            right: Some(later),
+        }
+    }
+}
+
+/// Where a stored conflict on the left side, and its resolution, come from.
+#[derive(Debug, Clone)]
+pub enum Pairing {
+    /// Both from the repository: two versions of a jj change.
+    Versions(ConflictPair),
+    /// The conflict at a revision; the resolution, the right side's text (`diff PATH`,
+    /// `--rev`, `--op` and the `diff` listing).
+    RightPane(RevSpec),
+}
+
+/// A diff's stored conflicts, and the settings of the merge window they open in (spec
+/// §7.5.4).
+#[derive(Debug, Clone)]
+pub struct ConflictMerge {
+    pub(crate) source: MergeSource,
+    pub(crate) settings: WindowSettings,
+}
+
+impl ConflictMerge {
+    /// The conflicts at `source`, opening in a merge window built from `settings`.
+    #[must_use]
+    pub fn new(source: MergeSource, settings: WindowSettings) -> Self {
+        Self { source, settings }
     }
 }
 
@@ -83,21 +161,6 @@ pub enum ConflictHelp {
     None,
     /// A button that opens the conflict in the merge window.
     Resolve(Box<Resolver>),
-    /// The `resolve` command for this path, where the diff is about another version of the
-    /// file and not its conflict.
-    Command(String),
-}
-
-/// The merge window Resolve opened.
-enum Merging {
-    Idle,
-    /// The conflict is loading, or its window is opening.
-    Opening,
-    Open {
-        window: AnyWindowHandle,
-        /// What finishes the diff window, put back once the merge window ends.
-        outer: Option<Finish>,
-    },
 }
 
 /// The diff window's conflict markers and the merge window that resolves them.
@@ -105,14 +168,25 @@ pub(super) struct Resolving {
     help: ConflictHelp,
     /// Whether each side holds conflict markers, left then right.
     markers: [bool; 2],
-    merging: Merging,
-    /// Why the last Resolve opened nothing.
+    /// The merge window Resolve opened.
+    merging: Child,
+    /// Why the last Resolve, or the merge window this diff window stands in for, opened
+    /// nothing.
     failed: Option<SharedString>,
+    /// The merge window this diff stands in for, which Show as merge brings back; its end
+    /// is this window's end (spec §7.5.4).
+    merge_view: Option<Entity<MergeWindow>>,
 }
 
 impl Resolving {
-    pub(super) fn new(help: ConflictHelp, texts: [&Text; 2]) -> Self {
-        Self { help, markers: held_markers(texts), merging: Merging::Idle, failed: None }
+    pub(super) fn new(settings: &DiffSettings, texts: [&Text; 2]) -> Self {
+        Self {
+            help: settings.conflict_help.clone(),
+            markers: held_markers(texts),
+            merging: Child::Idle,
+            failed: settings.failed.clone(),
+            merge_view: None,
+        }
     }
 
     /// Take the markers of the text a recompute installed.
@@ -125,7 +199,7 @@ impl Resolving {
 }
 
 /// Whether each of `texts` holds a conflict's first marker.
-pub(super) fn held_markers(texts: [&Text; 2]) -> [bool; 2] {
+pub(crate) fn held_markers(texts: [&Text; 2]) -> [bool; 2] {
     texts.map(|text| has_conflict_start(text.content()))
 }
 
@@ -142,11 +216,32 @@ impl DiffWindow {
     /// Bring the merge window Resolve opened forward; true while there is one, or one is on
     /// its way.
     pub(super) fn raise_merge(&self, cx: &mut App) -> bool {
-        match &self.resolving.merging {
-            Merging::Idle => false,
-            Merging::Opening => true,
-            Merging::Open { window, .. } => tool_window::raise(Some(*window), cx),
-        }
+        self.resolving.merging.raise(cx)
+    }
+
+    /// Stand in for `merge`, which Show as merge brings back in this window.
+    pub(crate) fn stand_for(&mut self, merge: Entity<MergeWindow>) {
+        self.resolving.merge_view = Some(merge);
+    }
+
+    /// Show the merge window this diff stands in for, in its place in this window.
+    fn show_merge(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(merge) = self.resolving.merge_view.clone() else {
+            return;
+        };
+        crate::conflict_view::swap(&merge, window, cx);
+        crate::window::show(&merge, window, cx);
+    }
+
+    /// Give a request to end this diff to the merge window it stands in for, which decides:
+    /// its end is this window's end. False when it stands in for none.
+    pub(super) fn hand_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(merge) = self.resolving.merge_view.clone() else {
+            return false;
+        };
+        self.show_merge(window, cx);
+        merge.update(cx, |merge, cx| merge.cancel(window, cx));
+        true
     }
 
     /// End the diff window with 0, unless a merge window is open, which comes forward.
@@ -156,15 +251,16 @@ impl DiffWindow {
         }
     }
 
-    /// Open the conflict in the merge window, loaded off the UI thread.
+    /// Open the conflict in the merge window, loaded off the UI thread, unless one is open,
+    /// which comes forward.
     fn resolve(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.raise_merge(cx) {
-            return;
-        }
         let ConflictHelp::Resolve(resolver) = self.resolving.help.clone() else {
             return;
         };
-        self.resolving.merging = Merging::Opening;
+        if self.raise_merge(cx) {
+            return;
+        }
+        self.resolving.merging = Child::Opening;
         self.resolving.failed = None;
         cx.notify();
         let loaded = cx.background_spawn(async move { (*resolver).load() });
@@ -186,7 +282,7 @@ impl DiffWindow {
         .detach();
     }
 
-    /// Take over the app's [`Finish`] for the merge window that opened, or say why none did.
+    /// Take the merge window that opened as a [`Child`], or say why none did.
     fn merge_opened(
         &mut self,
         opened: Result<(AnyWindowHandle, Entity<MergeWindow>), LoadError>,
@@ -194,23 +290,10 @@ impl DiffWindow {
         cx: &mut Context<Self>,
     ) {
         match opened {
-            Ok((merge, _)) => {
-                let outer = cx.try_global::<Finish>().cloned();
-                self.resolving.merging = Merging::Open { window: merge, outer };
-                let (this, here) = (cx.weak_entity(), window.window_handle());
-                cx.set_global(Finish::new(move |_, cx| {
-                    let this = this.clone();
-                    // The finishing window is still borrowed; close it once that ends.
-                    cx.defer(move |cx| {
-                        ignore_closed_view(here.update(cx, |_, window, cx| {
-                            ignore_closed_view(this.update(cx, |this, cx| this.merged(window, cx)));
-                        }));
-                    });
-                }));
-            }
+            Ok((merge, _)) => self.resolving.merging.opened(merge, window, cx, Self::merged),
             Err(error) => {
                 tracing::warn!(%error, "the conflict did not open");
-                self.resolving.merging = Merging::Idle;
+                self.resolving.merging = Child::Idle;
                 self.resolving.failed = Some(crate::error_text::describe(&error).into());
             }
         }
@@ -219,14 +302,9 @@ impl DiffWindow {
 
     /// The merge window finished, whether or not it saved: close it, and read the file again.
     fn merged(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let merging = std::mem::replace(&mut self.resolving.merging, Merging::Idle);
-        let Merging::Open { window: merge, outer } = merging else {
+        if !self.resolving.merging.ended(cx) {
             return;
-        };
-        if let Some(outer) = outer {
-            cx.set_global(outer);
         }
-        tool_window::remove(merge, cx);
         window.activate_window();
         self.disk_changed(Side::Right, window, cx);
         cx.notify();
@@ -235,12 +313,32 @@ impl DiffWindow {
     /// The banners over the sides that hold conflict markers, and why Resolve failed.
     pub(super) fn render_markers(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let sides = SIDES.into_iter().filter(|side| self.resolving.markers[index(*side)]);
+        // The first banner holds Show as merge, where this diff stands in for a merge window.
+        let toggle = self.resolving.merge_view.as_ref().and(sides.clone().next());
         let mut banners: Vec<_> = sides
             .map(|side| {
                 let id = markers_banner_id(side);
+                if toggle == Some(side) {
+                    let show = cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.show_merge(window, cx);
+                    });
+                    let text = strings::conflict_markers_side(&self.pane(side).origin.name());
+                    let button = (SHOW_MERGE_ID, strings::show_merge());
+                    return alert::warning_banner_with_button(id, text, button, show, cx);
+                }
                 let text = match self.conflict_help(side) {
-                    ConflictHelp::Resolve(_) => return Self::render_resolve(id, cx),
-                    ConflictHelp::Command(path) => strings::conflict_markers_now(path),
+                    ConflictHelp::Resolve(_) => {
+                        let resolve = cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.resolve(window, cx);
+                        });
+                        return alert::warning_banner_with_button(
+                            id,
+                            strings::conflict_markers_file(),
+                            (RESOLVE_ID, strings::resolve_conflict()),
+                            resolve,
+                            cx,
+                        );
+                    }
                     ConflictHelp::None => {
                         strings::conflict_markers_side(&self.pane(side).origin.name())
                     }
@@ -255,33 +353,5 @@ impl DiffWindow {
                 .map(|text| alert::warning_banner(RESOLVE_FAILED_ID, text, cx).into_any_element()),
         );
         banners
-    }
-
-    /// The banner over a conflicted working-copy file, with the button that resolves it.
-    fn render_resolve(id: &'static str, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let text = strings::conflict_markers_file();
-        let banner = alert::banner_style(h_flex(), theme.warning, theme);
-        let fill = theme.background;
-        let label = theme.foreground;
-        banner
-            .id(id)
-            .test_support()
-            .role(Role::Alert)
-            .aria_label(text.clone())
-            .w_full()
-            .px_2()
-            .py_1()
-            .gap_2()
-            .child(div().min_w_0().child(text))
-            .child(
-                button::outlined(RESOLVE_ID, strings::resolve_conflict(), cx)
-                    .bg(fill)
-                    .text_color(label)
-                    .on_click(
-                        cx.listener(|this, _: &ClickEvent, window, cx| this.resolve(window, cx)),
-                    ),
-            )
-            .into_any_element()
     }
 }

@@ -159,8 +159,17 @@ fn interdiff(dir: &Path, config: &Path, id: String, input: &Input) -> Case {
         jj.run(&["describe", "-m", description(input, index)]);
         changes.push(jj.run(&["log", "--no-graph", "-r", "@", "-T", "change_id"]));
     }
-    let patch =
-        jj.run(&["interdiff", "--from", &changes[input.old], "--to", &changes[input.new], "--git"]);
+    // triad shows a conflict as a diff side in `snapshot` style, whatever the user's style.
+    let patch = jj.run(&[
+        "interdiff",
+        "--config",
+        "ui.conflict-marker-style=\"snapshot\"",
+        "--from",
+        &changes[input.old],
+        "--to",
+        &changes[input.new],
+        "--git",
+    ]);
     let conflicted = patch
         .lines()
         .any(|line| line.get(1..).is_some_and(|text| text.starts_with(CONFLICT_START)));

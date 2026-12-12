@@ -34,10 +34,22 @@ pub struct Interdiff {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InterdiffSide {
     Absent,
-    /// A file's bytes; a conflict of files written with jj's markers.
+    /// A file's bytes; a conflict of files written with jj's markers in a [`Markers`] style.
     File(Vec<u8>),
     /// A symlink, a submodule, or a conflict that is not of files alone.
     Other,
+}
+
+/// How a conflict shown as one side of a diff is written, chosen by what the other side is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Markers {
+    /// jj's `snapshot` style, each term whole under its own marker, for a diff against
+    /// another version from the store. In `diff` style a side holds a diff from the base
+    /// inside the diff, whose lines align with nothing on the other side.
+    Snapshot,
+    /// The user's `ui.conflict-marker-style`, as jj writes the conflict to disk, for a diff
+    /// against the working-copy file.
+    OnDisk,
 }
 
 /// The config key jj reads for the markers it writes.
@@ -105,8 +117,7 @@ impl JjRepository {
     }
 
     /// What `path` holds in the rebased old tree and in the new one. A conflict of files is
-    /// written with jj's markers in the user's `ui.conflict-marker-style`, as `jj diff`
-    /// shows it.
+    /// written with jj's markers in [`Markers::Snapshot`] style.
     ///
     /// # Errors
     ///
@@ -119,9 +130,26 @@ impl JjRepository {
     ) -> Result<[InterdiffSide; 2], VcsError> {
         let repo_path = RepoPathBuf::from_relative_path(path)
             .map_err(|_| VcsError::OutsideRepository(path.to_owned()))?;
-        let options = self.materialize_options()?;
+        let options = self.materialize_options(Markers::Snapshot)?;
         let [old, new] = self.interdiff_trees(interdiff)?;
         Ok([self.side(&old, &repo_path, &options)?, self.side(&new, &repo_path, &options)?])
+    }
+}
+
+impl JjRepository {
+    /// The conflict at `path` in the rebased old tree, as [`JjRepository::conflict_at`] reads
+    /// a commit's; none where the path is resolved there.
+    ///
+    /// # Errors
+    ///
+    /// As [`JjRepository::interdiff_sides`].
+    pub fn interdiff_conflict(
+        &self,
+        interdiff: &Interdiff,
+        path: &Utf8Path,
+    ) -> Result<Option<vcs::Conflict>, VcsError> {
+        let [old, _] = self.interdiff_trees(interdiff)?;
+        self.conflict_in_tree(&old, path)
     }
 }
 
@@ -136,14 +164,23 @@ impl JjRepository {
         Ok([rebased, new.tree()])
     }
 
-    pub(crate) fn materialize_options(&self) -> Result<ConflictMaterializeOptions, VcsError> {
-        let env = self.config.clone().unwrap_or_else(config::ConfigEnv::from_process);
-        let loaded =
-            config::load(&env, self.root.as_std_path()).map_err(backend("reading jj's config"))?;
-        let marker_style: ConflictMarkerStyle = loaded
-            .settings
-            .get(MARKER_STYLE_KEY)
-            .map_err(backend("reading jj's conflict marker style"))?;
+    /// How a conflict is written in the `markers` style; [`Markers::OnDisk`] reads jj's
+    /// config.
+    pub(crate) fn materialize_options(
+        &self,
+        markers: Markers,
+    ) -> Result<ConflictMaterializeOptions, VcsError> {
+        let marker_style = match markers {
+            Markers::Snapshot => ConflictMarkerStyle::Snapshot,
+            Markers::OnDisk => {
+                let env = self.config.clone().unwrap_or_else(config::ConfigEnv::from_process);
+                config::load(&env, self.root.as_std_path())
+                    .map_err(backend("reading jj's config"))?
+                    .settings
+                    .get(MARKER_STYLE_KEY)
+                    .map_err(backend("reading jj's conflict marker style"))?
+            }
+        };
         Ok(ConflictMaterializeOptions {
             marker_style,
             marker_len: None,

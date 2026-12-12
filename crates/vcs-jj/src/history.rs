@@ -12,7 +12,7 @@ use jj_lib::repo_path::RepoPathBuf;
 use pollster::FutureExt as _;
 use vcs::{Repository as _, Timestamp, VcsError};
 
-use crate::{InterdiffSide, JjError, JjRepository, SHORT_ID, backend};
+use crate::{InterdiffSide, JjError, JjRepository, Markers, SHORT_ID, backend};
 
 /// What a version of the file is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,26 +131,28 @@ impl JjRepository {
     }
 
     /// What `path` holds in `commit`, a version's working-copy commit. A conflict of files is
-    /// written with jj's markers in the user's `ui.conflict-marker-style`, as jj shows it.
+    /// written with jj's markers in the `markers` style.
     ///
     /// # Errors
     ///
     /// [`VcsError::OutsideRepository`] for a path outside the root; [`VcsError::Backend`]
-    /// when the commit, the file or jj's config cannot be read.
+    /// when the commit, the file or, for [`Markers::OnDisk`], jj's config cannot be read.
     pub fn version_content(
         &self,
         path: &Utf8Path,
         commit: &vcs::CommitId,
+        markers: Markers,
     ) -> Result<InterdiffSide, VcsError> {
         let repo_path = RepoPathBuf::from_relative_path(path)
             .map_err(|_| VcsError::OutsideRepository(path.to_owned()))?;
         let tree = self.commit_by_id(commit)?.tree();
-        self.side(&tree, &repo_path, &self.materialize_options()?)
+        self.side(&tree, &repo_path, &self.materialize_options(markers)?)
     }
 
-    /// `path` at `rev`, the merge of its commits' trees when it names several, as `jj diff`
-    /// shows it: a conflict of files written with jj's markers in the user's
-    /// `ui.conflict-marker-style`. [`vcs::Repository::file_at`] refuses such a conflict.
+    /// `path` at `rev`, the merge of its commits' trees when it names several, for a diff
+    /// against the working-copy file: a conflict of files written with jj's markers in
+    /// [`Markers::OnDisk`] style, as `jj diff` shows it. [`vcs::Repository::file_at`] refuses
+    /// such a conflict.
     ///
     /// # Errors
     ///
@@ -163,7 +165,21 @@ impl JjRepository {
         let repo_path = RepoPathBuf::from_relative_path(path)
             .map_err(|_| VcsError::OutsideRepository(path.to_owned()))?;
         let tree = self.tree_at(rev)?;
-        self.side(&tree, &repo_path, &self.materialize_options()?)
+        self.side(&tree, &repo_path, &self.materialize_options(Markers::OnDisk)?)
+    }
+
+    /// The conflict at `path` in `rev`, the merge of its commits' trees when it names
+    /// several; none where the path is resolved.
+    ///
+    /// # Errors
+    ///
+    /// As [`JjRepository::content_at`].
+    pub fn conflict_at_rev(
+        &self,
+        path: &Utf8Path,
+        rev: &vcs::RevSpec,
+    ) -> Result<Option<vcs::Conflict>, VcsError> {
+        self.conflict_in_tree(&self.tree_at(rev)?, path)
     }
 
     /// The working-copy commit at the operation `op` names, as jj resolves an operation:

@@ -186,6 +186,8 @@ triad-merge diff --rev 'trunk()'   # the changed files against trunk()
 
 When `@` is a merge, the left side is the file in the merge of the parents' trees, as `jj diff` shows it.
 
+A conflicted file opens in the merge window, never as conflict markers. When the working-copy file holds the conflict, the merge window resolves it, as `triad-merge resolve` does. When the left side holds a conflict jj stores and the working-copy file has none, a read-only merge window shows the conflict, each region filled as the file resolves it. This holds for `diff PATH`, `--rev`, `--op` and the list. **Show as diff** in the merge window's banner shows the diff it stands in for, markers included, in the same window; **Show as merge** switches back. Each view keeps its place, and the merge keeps your picks.
+
 ### Diff against older revisions
 
 `--rev` takes any revset, with your revset aliases. A revset of several commits reads from the merge of their trees.
@@ -247,6 +249,8 @@ triad-merge diff --since 0123abcd -r '@-'    # the change below @ since version 
 
 The directory window of `diff --since` is titled `CHANGE since SHORT`. A file opens in the diff window with the earlier version, rebased, on the left and the change on the right. Both sides are read-only: the comparison is of two commits, not of files on disk.
 
+A conflicted version opens in a read-only merge window, in the evolog, `diff --since` or `history`. When the later version holds the conflict, the window shows it unresolved. When the earlier version holds it and the later one resolved it, each region is filled as the later version resolved it; a region whose surrounding lines the later version also changed stays marked, and the banner says so. **Show as diff** and **Show as merge** switch the window between the merge and the diff of the two versions; ⌘W in either returns to the list.
+
 `evolog --list` prints the same list, one line per version, with the operation's ID after the commit and each time in its own offset:
 
 ```
@@ -254,7 +258,7 @@ The directory window of `diff --since` is titled `CHANGE since SHORT`. A file op
 0123abcd 3a9c55e1 2026-11-22T09:58:40+01:00 snapshot working copy
 ```
 
-The `--inspect` listing exits 0 when nothing differs, as after a rebase alone, and 1 when files differ. A file the rebase leaves conflicted shows with jj's conflict markers.
+The `--inspect` listing exits 0 when nothing differs, as after a rebase alone, and 1 when files differ. A file the rebase leaves conflicted shows with jj's conflict markers in `snapshot` style, each side whole, whatever `ui.conflict-marker-style` says.
 
 ### Reuse an earlier resolution (jj-enabled)
 

@@ -11,7 +11,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId, Entity,
+    AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId,
     InteractiveElement as _, IntoElement, KeyBinding, KeyContext, ParentElement as _, Pixels,
     Render, Window, actions, px,
 };
@@ -22,14 +22,16 @@ use merge_session::repository::{Discovery, Handoff};
 use merge_session::resolve::ResolveError;
 use vcs::RepoKind;
 
+use crate::conflict_view::{self, Opened};
 use crate::decorations::Fit;
-use crate::diff_window::{self, ConflictHelp, DiffFile, DiffLookup, DiffSettings, DiffWindow};
+use crate::diff_window::{ConflictMerge, DiffFile, DiffLookup, DiffSettings, MergeSource};
 use crate::load_error::LoadError;
 use crate::pick_list::{self, State};
 use crate::tool_window::{self, Note};
 use crate::window::{OpenError, Opening, WindowSettings};
 use crate::{ExitCode, ignore_closed_view, strings, tooltip};
 use gpui_kit::SharedString;
+use merge_session::resolve::ConflictPair;
 
 actions!(history_window, [CompareCurrent]);
 
@@ -117,6 +119,9 @@ struct Loaded {
     title: Option<String>,
     /// None for two versions, which no file on disk holds.
     origins: Option<DiffLookup>,
+    /// Where the sides' stored conflicts come from, which open in the merge window (spec
+    /// §7.5.4).
+    merge: Option<MergeSource>,
 }
 
 /// `version` of `file` against `against`. Blocks on the repository.
@@ -141,17 +146,30 @@ fn load(
                 },
                 side,
             );
-            Ok(Loaded { left: before, right: side(after), title: Some(shown), origins: None })
+            let pair = version.previous.as_ref().map(|previous| ConflictPair::Commits {
+                conflicted: previous.commit.clone(),
+                resolved: version.commit.clone(),
+            });
+            let file = file.root.join(&file.path);
+            let merge = MergeSource::versions(file, pair, version.commit.clone(), discovery);
+            Ok(Loaded {
+                left: before,
+                right: side(after),
+                title: Some(shown),
+                origins: None,
+                merge: Some(merge),
+            })
         }
         Against::Current => {
             let path = file.root.join(&file.path);
             let mut repo = discovery.find([cwd]);
-            let (native, commit) =
+            let (mut native, commit) =
                 merge_session::native::load_at_operation(&mut repo, &path, &version.operation)?;
+            let merge = MergeSource::beside_right(path.clone(), native.conflict.take(), discovery);
             let (left, right) = crate::run::native_sides(native, repo.discovery().limit())?;
             let rev = Some(commit.as_str().to_owned());
             let origins = DiffLookup::Native { path, rev, repo: Handoff::new(repo) };
-            Ok(Loaded { left, right, title: None, origins: Some(origins) })
+            Ok(Loaded { left, right, title: None, origins: Some(origins), merge })
         }
     }
 }
@@ -299,7 +317,7 @@ impl HistoryWindow {
             }
             return;
         }
-        let Loaded { left, right, title, origins } = match loaded {
+        let Loaded { left, right, title, origins, merge } = match loaded {
             Ok(loaded) => loaded,
             Err(error) => {
                 self.note = Some(Note::failed(&error));
@@ -310,12 +328,11 @@ impl HistoryWindow {
         let options = base.diff_options.clone();
         let settings = DiffSettings {
             watch: self.start.watch,
-            // The window is about the version, not the file's conflict of today.
-            conflict_help: ConflictHelp::Command(self.start.path.display().to_string()),
+            merge: merge.map(|source| Box::new(ConflictMerge::new(source, base.clone()))),
             ..crate::run::diff_settings(title, options, base, origins, Some(RepoKind::Jj))
         };
         self.loading = true;
-        let opening = diff_window::open(left, right, settings, cx);
+        let opening = conflict_view::open(left, right, settings, cx);
         tool_window::receive(opening, Self::opened, cx);
         cx.notify();
     }
@@ -324,7 +341,7 @@ impl HistoryWindow {
     /// with it.
     fn opened(
         &mut self,
-        opened: Result<(AnyWindowHandle, Entity<DiffWindow>), OpenError>,
+        opened: Result<(AnyWindowHandle, Opened), OpenError>,
         cx: &mut Context<Self>,
     ) {
         self.loading = false;

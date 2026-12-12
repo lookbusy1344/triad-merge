@@ -5,7 +5,6 @@
 //! them to the core and applies the core's corrections. Picks, undo and redo come from the
 //! core as patches, which the window applies to the editor with recording muted.
 
-use std::borrow::Cow;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -42,7 +41,7 @@ use merge_core::journal::RestoreError;
 use merge_core::merge3::{Inputs, Kind, LEFT, RIGHT, Source};
 use merge_core::suggest::{self, EditSuggestion};
 use merge_core::text::Text;
-use merge_core::unusual::{Unusual, escaped};
+use merge_core::unusual::Unusual;
 use merge_session::MergeRules;
 use merge_session::ending::{Closing, SaveFailed, Undone, UnresolvedSave};
 use merge_session::origin::{self, find_merge};
@@ -70,9 +69,12 @@ use merge_view::tabs::{Drawing, Mark};
 use merge_view::{scroll, status};
 use vcs::{IdKind, RepoKind, VcsError};
 
+use crate::ExitCode;
 use crate::alert;
 use crate::blink::{self, EdgeBar, Flash, SearchSteps};
 use crate::choice::{self, Choice, MenuChoice};
+use crate::conflict_view::StandIn;
+use crate::diff_window::DiffWindow;
 use crate::editor_sync::{self, Caret};
 use crate::id_chip::{Named, id_chip};
 use crate::input_find::{self};
@@ -97,7 +99,7 @@ use crate::strings::prompt;
 use crate::syntax::{self, Colouring, InputSyntax};
 use crate::tones::{Palette, Tones};
 use crate::toolbar::{
-    self, Badge, EXECUTABLE_GROUPS, GROUPS, Labels, PICKS, SELECTION_GROUPS, Tool,
+    self, Badge, EXECUTABLE_GROUPS, GROUPS, Labels, PICKS, READ_ONLY_GROUPS, SELECTION_GROUPS, Tool,
 };
 use crate::wrap::Wrap;
 use crate::{
@@ -228,6 +230,9 @@ pub const RESULT_ID: &str = "result";
 /// The banner after another program changed OUTPUT (spec §6.3).
 pub const OUTPUT_BANNER_ID: &str = "output-banner";
 pub const NOTICE_BANNER_ID: &str = "notice-banner";
+/// The button in the notice banner that opens the diff a merge window stands in for (spec
+/// §7.5.4).
+pub const SHOW_DIFF_ID: &str = "show-diff";
 /// The overview ruler beside the result.
 pub const RULER_ID: &str = "ruler";
 pub const ROWS_ID: &str = "rows";
@@ -457,6 +462,11 @@ pub struct WindowSettings {
     /// A warning the window shows above its panes while it is open, such as the stack
     /// window's word that a path's conflict arises in another commit.
     pub notice: Option<SharedString>,
+    /// Whether the window changes the merge (spec §7.5.4).
+    pub editing: Editing,
+    /// The diff this window opened in place of, which Show as diff opens; the window then
+    /// ends as that diff would (spec §7.5.4).
+    pub stands_for: Option<Box<StandIn>>,
     /// The conflicts each parent commit holds at the merged path (spec §7.5.1): the window
     /// draws the conflicts they share with the merge in the inherited tone.
     pub parents: Vec<Inputs>,
@@ -469,6 +479,16 @@ pub enum Watching {
     #[default]
     Off,
     On,
+}
+
+/// Whether a merge window changes the merge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Editing {
+    #[default]
+    Allowed,
+    /// The window shows the merge and changes nothing: no pick, edit, undo or save, no
+    /// journal, and Close ends it at once (spec §7.5.4).
+    ReadOnly,
 }
 
 impl WindowSettings {
@@ -520,6 +540,8 @@ impl Default for WindowSettings {
             cwd: None,
             watch_output: Watching::Off,
             notice: None,
+            editing: Editing::Allowed,
+            stands_for: None,
             parents: Vec::new(),
         }
     }
@@ -588,6 +610,7 @@ fn log_refused(refused: &Refused, what: &str) {
     match refused {
         Refused::Saving => tracing::debug!(what, "refused while a save runs"),
         Refused::Ended => tracing::debug!(what, "refused after the session ended"),
+        Refused::ReadOnly => tracing::debug!(what, "refused: the merge is read-only"),
         Refused::Core(error) => tracing::error!(%error, what, "the core refused"),
     }
 }
@@ -681,6 +704,11 @@ pub struct MergeWindow {
     limit: ByteLimit,
     /// The opener's warning, which a banner shows while the window is open.
     notice: Option<SharedString>,
+    /// The window's title while this view shows.
+    window_title: SharedString,
+    /// The diff this window stands in for, and its view once Show as diff built it.
+    stands_for: Option<Box<StandIn>>,
+    diff_view: Option<Entity<DiffWindow>>,
     /// The conflicts a parent commit holds too, drawn in the inherited tone.
     inherited: Inherited,
     /// What the last Save or Save Copy As wrote, until the merge next changes.
@@ -772,27 +800,29 @@ pub fn open(doc: MergeDocument, settings: WindowSettings, cx: &mut App) -> Openi
         window_bounds: Some(crate::window_bounds(settings.window_size, cx)),
         ..crate::menu_bar::window_options()
     };
-    let title = SharedString::from(
-        settings.title.as_deref().map_or(Cow::Borrowed(strings::APP_NAME), escaped).into_owned(),
-    );
     open_window(options, cx, move |window, cx| {
-        window.set_window_title(&title);
         let view = cx.new(|cx| MergeWindow::new(doc, panes, rows, &settings, window, cx));
-        // Keys reach the window only through a focused element.
-        let result = view.read(cx).result.clone();
-        result.update(cx, |state, cx| state.focus(window, cx));
+        show(&view, window, cx);
         // A measured run starts at the top, so runs compare with the ones in DESIGN.md §A6.7.
         if settings.measure.is_none() {
             view.update(cx, |this, cx| this.open_on_first_target(window, cx));
         }
-        // Closing the window is Cancel, which decides whether and how the session ends.
-        let this = view.downgrade();
-        window.on_window_should_close(cx, move |window, cx| {
-            ignore_closed_view(this.update(cx, |this, cx| this.cancel(window, cx)));
-            false
-        });
         view
     })
+}
+
+/// Make `view` the one `window` shows: its title, its focus and its close.
+pub(crate) fn show(view: &Entity<MergeWindow>, window: &mut Window, cx: &mut App) {
+    window.set_window_title(&view.read(cx).window_title);
+    // Keys reach the window only through a focused element.
+    let result = view.read(cx).result.clone();
+    result.update(cx, |state, cx| state.focus(window, cx));
+    // Closing the window is Cancel, which decides whether and how the session ends.
+    let this = view.downgrade();
+    window.on_window_should_close(cx, move |window, cx| {
+        ignore_closed_view(this.update(cx, |this, cx| this.cancel(window, cx)));
+        false
+    });
 }
 
 /// Where `settings` say Save & Exit writes, and how.
@@ -902,7 +932,10 @@ impl MergeWindow {
         let counts = status::status(&doc, settings.line_ending);
         let ruler = merge_view::ruler::marks(&doc, &inherited).collect();
         let (scrollbar_mode, ruler_feed) = install_scrollbars(&result, settings.scrollbars, cx);
-        let recovery = Self::journaling(&doc, settings, window, cx);
+        let recovery = match settings.editing {
+            Editing::Allowed => Self::journaling(&doc, settings, window, cx),
+            Editing::ReadOnly => None,
+        };
         let mut this = Self {
             // Before `doc` and `rows` move into the window.
             move_ends: moves::move_ends(&doc, &rows),
@@ -926,7 +959,10 @@ impl MergeWindow {
             result_heading: result_heading(&doc, settings),
             file_names: settings.file_names.clone(),
             journal: JournalTasks::default(),
-            session: Session::new(doc, save_target(settings), recovery),
+            session: match settings.editing {
+                Editing::Allowed => Session::new(doc, save_target(settings), recovery),
+                Editing::ReadOnly => Session::read_only(doc, save_target(settings)),
+            },
             panes,
             scroll: PaneScroll::new(rows.row_count(), wrap, settings.scroll_sync),
             collapse: Collapse::new(settings.collapsing),
@@ -950,6 +986,9 @@ impl MergeWindow {
             settings_errors: None,
             limit: settings.limit,
             notice: settings.notice.clone(),
+            window_title: crate::diff_window::window_title(settings.title.as_deref()),
+            stands_for: settings.stands_for.clone(),
+            diff_view: None,
             inherited,
             save_note: None,
             copying: None,
@@ -1677,6 +1716,28 @@ impl MergeWindow {
         self.go_to(region, window, cx);
     }
 
+    /// Bind the commands that change the merge or save it: side and merge picks (unless
+    /// `selecting`), the executable bit (with `executable`), undo, redo, and outside a page,
+    /// whose host saves every file at once, the saves.
+    fn on_change_actions(
+        &self,
+        root: Div,
+        selecting: bool,
+        executable: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        Self::on_side_actions(root, cx)
+            .when(!selecting, |root| Self::on_merge_actions(root, cx))
+            .when(executable, |root| root.on_action(cx.listener(Self::toggle_executable)))
+            .on_action(cx.listener(Self::undo))
+            .on_action(cx.listener(Self::redo))
+            .when(self.page.is_none(), |root| {
+                root.on_action(cx.listener(Self::save))
+                    .on_action(cx.listener(Self::save_and_exit))
+                    .on_action(cx.listener(Self::save_copy_as))
+            })
+    }
+
     /// Bind the Merge menu's commands that choose one side on `root`.
     fn on_side_actions(root: Div, cx: &mut Context<Self>) -> Div {
         root.on_action(cx.listener(|this, _: &PickSelectedLines, window, cx| {
@@ -1740,6 +1801,9 @@ impl MergeWindow {
 
     /// The right-click menu's choices for the current region.
     fn menu_choices(&self, cx: &App) -> Vec<MenuChoice> {
+        if self.session.is_read_only() {
+            return Vec::new();
+        }
         let (doc, region) = (self.session.document(), self.current_region(cx));
         let resolution = doc.resolution(region);
         let current = Choice::of(resolution);
@@ -1868,7 +1932,11 @@ impl MergeWindow {
                         // The element sets the state's read-only flag each frame.
                         Editor::new(&self.result)
                             .aria_label(strings::result_title())
-                            .readonly(self.session.saving() || self.asking_output)
+                            .readonly(
+                                self.session.is_read_only()
+                                    || self.session.saving()
+                                    || self.asking_output,
+                            )
                             .context_menu(move |menu, _, cx| {
                                 let items = this
                                     .upgrade()
@@ -2003,10 +2071,11 @@ impl MergeWindow {
             .collect();
         toolbar::bar(
             strings::toolbar(),
-            match (selecting(doc), ticks.executable) {
-                (false, _) => &GROUPS,
-                (true, None) => &SELECTION_GROUPS,
-                (true, Some(_)) => &EXECUTABLE_GROUPS,
+            match (self.session.is_read_only(), selecting(doc), ticks.executable) {
+                (true, _, _) => &READ_ONLY_GROUPS,
+                (false, false, _) => &GROUPS,
+                (false, true, None) => &SELECTION_GROUPS,
+                (false, true, Some(_)) => &EXECUTABLE_GROUPS,
             },
             WINDOW_CONTEXT,
             cx.theme(),
@@ -2337,6 +2406,7 @@ impl MergeWindow {
         let first = self.rows.first_row(region) == index;
         let pickable =
             head && first && self.session.document().region(region).kind != Kind::Unchanged;
+        let read_only = self.session.is_read_only();
         // Before the spans, which borrow the highlight cache.
         let mut origins = self.row_origins(&row.cells);
         let mut pills = self.row_pills(index, head, row.cells.len(), cx).into_iter();
@@ -2397,11 +2467,12 @@ impl MergeWindow {
                         row: index,
                         region,
                         source,
+                        active: !read_only,
                     };
                     pick_target(target, label, cx)
                 });
                 let line_pick = line
-                    .filter(|_| head)
+                    .filter(|_| head && !read_only)
                     .and_then(|n| Some((n, line_pick::line_target(doc, source, n)?)))
                     .map(|(n, target)| {
                         let picked = line_pick::is_picked(&selection, source, target.lines.start);
@@ -2846,6 +2917,8 @@ struct PickTarget {
     row: RowIx,
     region: RegionIx,
     source: Source,
+    /// A click picks; false in a read-only merge, where the target only shows the pick.
+    active: bool,
 }
 
 /// The fixed-width slot at a pane's left edge: a gap, a strip `bar` coloured on the
@@ -2924,7 +2997,7 @@ fn pick_target(
     label: String,
     cx: &mut Context<MergeWindow>,
 ) -> impl IntoElement + use<> {
-    let PickTarget { state, shown, pane, row, region, source } = target;
+    let PickTarget { state, shown, pane, row, region, source, active } = target;
     div()
         .id(pick_id(pane, row))
         .test_support()
@@ -2937,16 +3010,17 @@ fn pick_target(
         .w(PICK_WIDTH)
         .pl(PICK_GLYPH_GAP)
         .flex_none()
-        .cursor_pointer()
         .when(state == PickState::Shown, |d| d.text_color(shown))
         .child(div().id(pick_glyph_id(pane, row)).test_support().child(match state {
             PickState::On => KEPT_WHOLE,
             PickState::Off => NOT_KEPT,
             PickState::Shown | PickState::Part => KEPT_IN_PART,
         }))
-        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-            this.pick(region, Some(source), window, cx);
-        }))
+        .when(active, |d| {
+            d.cursor_pointer().on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.pick(region, Some(source), window, cx);
+            }))
+        })
 }
 
 /// How a cell paints its marks and matches, and how it draws its line.
@@ -3452,16 +3526,14 @@ impl Render for MergeWindow {
                 .child(result_heading)
                 .child(self.render_result(cx)),
         };
-        Self::on_side_actions(v_flex(), cx)
-            .when(!selecting, |root| Self::on_merge_actions(root, cx))
-            .when(ticks.executable.is_some(), |root| {
-                root.on_action(cx.listener(Self::toggle_executable))
+        // A read-only merge binds no command that changes it, so macOS greys their items.
+        v_flex()
+            .when(!self.session.is_read_only(), |root| {
+                self.on_change_actions(root, selecting, ticks.executable.is_some(), cx)
             })
             .size_full()
             .child(self.fit.probe(Pixels::ZERO))
             .key_context(WINDOW_CONTEXT)
-            .on_action(cx.listener(Self::undo))
-            .on_action(cx.listener(Self::redo))
             .on_action(cx.listener(|this, _: &NextDifference, window, cx| {
                 this.navigate(nav::next, Target::Difference, window, cx);
             }))
@@ -3492,12 +3564,8 @@ impl Render for MergeWindow {
             })
             .on_action(cx.listener(Self::find))
             .on_action(cx.listener(Self::open_go_to_line))
-            // A page leaves these to its host, which saves every file at once.
             .when(self.page.is_none(), |root| {
-                root.on_action(cx.listener(Self::save))
-                    .on_action(cx.listener(Self::save_and_exit))
-                    .on_action(cx.listener(Self::save_copy_as))
-                    .on_action(cx.listener(|this, _: &Cancel, window, cx| this.cancel(window, cx)))
+                root.on_action(cx.listener(|this, _: &Cancel, window, cx| this.cancel(window, cx)))
             })
             .font_family(ui_font)
             .text_size(self.typography.size)
@@ -3508,14 +3576,54 @@ impl Render for MergeWindow {
                 window.is_fullscreen(),
             ))
             .children(render_banner(self.settings_errors.as_ref(), |v| &mut v.settings_errors, cx))
-            .children(
-                self.notice.clone().map(|text| alert::warning_banner(NOTICE_BANNER_ID, text, cx)),
-            )
+            .children(self.render_notice(cx))
             .children(
                 self.output_banner().map(|text| alert::warning_banner(OUTPUT_BANNER_ID, text, cx)),
             )
             .child(div().flex().flex_1().min_h_0().w_full().children(sidebar).child(body))
             .child(status)
+    }
+}
+
+impl MergeWindow {
+    /// The opener's warning, with Show as diff when the window stands in for a diff.
+    fn render_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let text = self.notice.clone()?;
+        if self.stands_for.is_none() {
+            return Some(alert::warning_banner(NOTICE_BANNER_ID, text, cx).into_any_element());
+        }
+        let show = cx.listener(|this, _: &ClickEvent, window, cx| this.show_diff(window, cx));
+        let button = (SHOW_DIFF_ID, strings::show_diff());
+        Some(alert::warning_banner_with_button(NOTICE_BANNER_ID, text, button, show, cx))
+    }
+
+    /// Show the diff this window stands in for, in its place in this window.
+    fn show_diff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(stand_in) = self.stands_for.as_deref() else {
+            return;
+        };
+        let diff = self.diff_view.get_or_insert_with(|| stand_in.build(window, cx)).clone();
+        let this = cx.entity();
+        diff.update(cx, |diff, _| diff.stand_for(this));
+        crate::conflict_view::swap(&diff, window, cx);
+        crate::diff_window::show(&diff, window, cx);
+    }
+
+    /// The code the window ends with: `code`, or the diff's 0 when it stands in for one and
+    /// did not fail. The diff view goes with it.
+    pub(crate) fn ending(&mut self, code: ExitCode) -> ExitCode {
+        // The diff view holds this one; dropping it here frees both.
+        self.diff_view = None;
+        match code {
+            ExitCode::Resolved | ExitCode::Conflicts | ExitCode::Cancelled
+                if self.stands_for.is_some() =>
+            {
+                ExitCode::Resolved
+            }
+            ExitCode::Resolved | ExitCode::Conflicts | ExitCode::Cancelled | ExitCode::Error => {
+                code
+            }
+        }
     }
 }
 

@@ -575,6 +575,24 @@ mod jj {
     }
 
     #[test]
+    fn a_conflicted_version_loads_as_snapshot_markers_beside_the_version_that_resolved_it() {
+        let fixture = Fixture::new();
+        fixture.three_way("a.txt", [b"base\n", b"left\n", b"right\n"]);
+        fixture.check_out_to_disk();
+        snapshot(&fixture, b"resolved\n");
+        let changes = changes(&fixture);
+        let (Some((before, _)), (after, _)) = &changes[0] else {
+            panic!("the resolution replaced a version, got {changes:?}");
+        };
+        // jj's `snapshot` style, whatever style wrote the file to disk.
+        assert_eq!(
+            vcs_jj::testing::without_conflict_labels(before),
+            "<<<<<<<\n+++++++\nleft\n-------\nbase\n+++++++\nright\n>>>>>>>\n"
+        );
+        assert_eq!(after, "resolved\n");
+    }
+
+    #[test]
     fn a_version_loads_with_the_one_it_replaced_and_not_the_file_on_disk() {
         let fixture = Fixture::new();
         let one = snapshot(&fixture, b"one\n");
@@ -931,6 +949,33 @@ mod jj {
         let (fixture, markers) = conflicted_at_parent();
         let diff = load(&fixture.root().join("a.txt"), Some("@-"));
         assert_eq!((diff.left.content(), diff.left_at), (markers.as_str(), named("@-")));
+    }
+
+    #[test]
+    fn a_conflict_at_the_revision_names_where_jj_stores_it() {
+        let (fixture, _) = conflicted_at_parent();
+        let path = fixture.root().join("a.txt");
+        assert_eq!(load(&path, Some("@-")).conflict, Some(vcs::RevSpec::Expr("@-".to_owned())));
+    }
+
+    #[test]
+    fn a_file_at_the_revision_names_no_conflict() {
+        let fixture = on_one();
+        fixture.write("a.txt", b"edited\n");
+        assert_eq!(load(&fixture.root().join("a.txt"), Some("@-")).conflict, None);
+    }
+
+    #[test]
+    fn a_conflicted_operation_names_its_working_copy_commit() {
+        let fixture = Fixture::new();
+        fixture.three_way("a.txt", [b"a\n", b"left\n", b"right\n"]);
+        fixture.check_out_to_disk();
+        let path = fixture.root().join("a.txt");
+        let conflicted = fixture.operation_ids()[0].clone();
+        let mut repo = RunRepository::of_file(path.as_std_path());
+        let (diff, commit) = native::load_at_operation(&mut repo, path.as_std_path(), &conflicted)
+            .expect("the inputs load");
+        assert_eq!(diff.conflict, Some(vcs::RevSpec::Commit(commit)));
     }
 
     /// A merge working copy whose parents conflict at `a.txt`, left before right, though jj

@@ -207,6 +207,7 @@ impl MergeWindow {
 
     /// Finish with `code` once the copies being written have landed.
     pub(super) fn exit(&mut self, code: ExitCode, window: &mut Window, cx: &mut Context<Self>) {
+        let code = self.ending(code);
         let Some(copying) = self.copying.take() else {
             finish(code, cx);
             return;
@@ -235,7 +236,7 @@ impl MergeWindow {
         let job = match self.session.start_save(after) {
             Ok(job) => job,
             Err(CannotSave::NoOutput) => return Self::fail(&prompt::no_output(), window, cx),
-            Err(CannotSave::Saving | CannotSave::Ended) => return,
+            Err(CannotSave::Saving | CannotSave::Ended | CannotSave::ReadOnly) => return,
         };
         self.set_saving(true, cx);
         self.save_task = Some(cx.spawn_in(window, async move |this, cx| {
@@ -520,7 +521,7 @@ impl MergeWindow {
     /// Close the window (spec §6.2). With nothing changed since the last Save, finish at
     /// once: with that Save's code, or with 2 before any. After a change, ask: Save & Exit,
     /// Discard (finish as before, writing nothing) or Keep Editing.
-    pub(super) fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.session.saving() {
             self.send_edits(window, cx);
         }

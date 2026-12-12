@@ -9,6 +9,7 @@ mod jj {
         click_and_wait as click, label, only_window, press_and_wait as press, windows,
     };
     use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+    use merge_app::MergeWindow;
     use merge_app::diff_window::DiffWindow;
     use merge_app::dir_window::DirWindow;
     use merge_app::evolog_window::{
@@ -179,6 +180,38 @@ mod jj {
         // A second file, or the same, brings it forward.
         click(cx, started.window, file_id(0));
         assert_eq!(windows::<DiffWindow>(cx).len(), 1);
+    }
+
+    /// `parent` holding `a.txt` as `1\n`, `child` on it as `2\n`; `parent` rewritten as
+    /// `3\n`, which leaves `child` conflicted; the conflict resolved as `4\n`. Gives the
+    /// child's versions, oldest first.
+    fn resolved_after_a_rebase(fixture: &Fixture) -> [Committed; 3] {
+        let parent = fixture.commit_on(&[], "parent", &[("a.txt", b"1\n")]);
+        let child = fixture.commit_on(&[&parent], "child", &[("a.txt", b"2\n")]);
+        fixture.amend(&parent, &[("a.txt", b"3\n")]);
+        let conflicted = fixture.latest(&child);
+        let resolved = fixture.amend(&conflicted, &[("a.txt", b"4\n")]);
+        [child, conflicted, resolved]
+    }
+
+    #[gpui_kit::test]
+    fn a_conflicted_version_opens_as_a_read_only_merge_of_its_resolution(cx: &mut TestAppContext) {
+        let fixture = Fixture::new();
+        let [child, ..] = resolved_after_a_rebase(&fixture);
+        let started = start(cx, &fixture, &child.change_id);
+        click(cx, started.window, version_id(1));
+        click(cx, started.window, file_id(0));
+        assert_eq!(windows::<DiffWindow>(cx).len(), 0, "the merge window stands for the diff");
+        let (merge, merging) = only_window::<MergeWindow>(cx);
+        let sides: Vec<String> = cx.read(|cx| {
+            let doc = merging.read(cx).document();
+            doc.inputs().sides().iter().map(|side| side.content().to_owned()).collect()
+        });
+        assert_eq!(sides, ["3\n", "2\n"], "the conflict's sides");
+        assert_eq!(crate::common::texts(cx, &merging), ("4\n".to_owned(), "4\n".to_owned()));
+        press(cx, merge, "secondary-w");
+        assert_eq!(windows::<MergeWindow>(cx).len() + windows::<DiffWindow>(cx).len(), 0);
+        assert_eq!(started.finished.codes(), [], "the run goes on");
     }
 
     #[gpui_kit::test]

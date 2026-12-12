@@ -165,9 +165,9 @@ Each reads and writes what a repository holds through the library's own abstract
 The jj-native API (`DESIGN.md` part I) sits on `JjRepository` outside the trait:
 
 - `native`: `stack(revset)` lists conflicted commits and their paths; `conflict_at`, `parent_conflicts_at` read a conflict in any commit; `write_conflict` writes a resolution into a commit in one transaction and rebases its descendants. `CommitEffect` reports what a write would do to each descendant, for the stack window's preview.
-- `history`: a file's versions in the working-copy commit across the operation log, each with the version it replaced; `version_content`, a version's text, conflicts written with jj's markers; and `working_copy_at(op)`.
+- `history`: a file's versions in the working-copy commit across the operation log, each with the version it replaced; `version_content`, a version's text, conflicts written with jj's markers in the `Markers` style the caller picks; and `working_copy_at(op)`.
 - `evolog`: the versions of a change across the operations that rewrote it, and the earlier resolutions of a conflict among them.
-- `interdiff`: an earlier version of a change rebased onto the change's parents, by revset or by commit ID (`interdiff_of`), as `jj interdiff` builds it; the paths that differ and what each side holds, conflicts written with jj's markers.
+- `interdiff`: an earlier version of a change rebased onto the change's parents, by revset or by commit ID (`interdiff_of`), as `jj interdiff` builds it; the paths that differ and what each side holds, conflicts written with jj's markers; `interdiff_conflict`, the conflict on the old side as terms.
 - `absorb`: the working copy's hunks against its parents, each with the ancestor it goes into, and the moves the user chose.
 - `undo`: the undo of the absorb triad wrote last, as `jj undo` writes it.
 
@@ -287,7 +287,7 @@ The layer under both front ends. It owns everything a merge does outside the eng
 ### 8.3 Loading
 
 - `load` reads a merge's files into `Inputs` and builds the `MergeDocument`.
-- `resolve::load` reads a conflict for `resolve`: from the repository through `read_conflict`, or else from the file's conflict markers (`merge_core::markers`). `load_at_commit` reads one in another jj commit for the stack window.
+- `resolve::load` reads a conflict for `resolve`: from the repository through `read_conflict`, or else from the file's conflict markers (`merge_core::markers`). `load_at_commit` reads one in another jj commit for the stack window. `load_resolved` merges a conflict jj stores, in a commit, an interdiff's old side or a revision, with the resolutions a later version or a given text holds, through `merge_core::earlier`; `load_stored` reads a commit's conflict alone. Both feed the read-only merge a conflicted diff opens as (spec §7.5.4).
 - `native` loads the inputs of `diff PATH` (the working-copy file and its parent revision, or a jj operation's version) and of one history version against the one it replaced (`load_version`), and lists changed files for `diff [--rev]` and `diff --since`; `unchanged_since` finds the evolog versions that differ in no file from the current one.
 - `dir_diff` lists the files that differ between two directories.
 - `edit_tree` is `edit` on three directories (`DESIGN.md` §H7): `Tree::read` pairs the trees into entries, each an `edit::Target`; `document` opens one; `write` puts the selection into OUTPUT. `replay::apply_tree_file` applies a command file to it.
@@ -296,7 +296,7 @@ The layer under both front ends. It owns everything a merge does outside the eng
 
 ### 8.4 Saving and ending
 
-`session::Session` holds one merge window's state below the UI: the `MergeDocument`, its `Recovery`, the `SaveTarget`, whether a save runs, and the last save's outcome. A save becomes a `SaveJob` with no borrow of the session, which the window runs on a background thread; `Session::saved` takes back the result. A commit save previews that job while the session stays locked through confirmation and write. `Session::cancel_save` returns its journal and unlocks the session when the user keeps editing. `Session::finish` ends the session, which then takes no command or save, and hands the journal's last write or removal to a `JournalEnd`, which the window runs on a background thread before it exits.
+`session::Session` holds one merge window's state below the UI: the `MergeDocument`, its `Recovery`, the `SaveTarget`, whether a save runs, and the last save's outcome. A save becomes a `SaveJob` with no borrow of the session, which the window runs on a background thread; `Session::saved` takes back the result. A commit save previews that job while the session stays locked through confirmation and write. `Session::cancel_save` returns its journal and unlocks the session when the user keeps editing. `Session::read_only` builds a session with no recovery that refuses every command and save with `ReadOnly` and closes at once. `Session::finish` ends the session, which then takes no command or save, and hands the journal's last write or removal to a `JournalEnd`, which the window runs on a background thread before it exits.
 
 `ending` decides each step of Save, Save & Exit and Close as pure functions: they take what the window knows and return a `Next` that says what to ask, write or finish. The window does the asking. This keeps the decision table under unit tests and the GPUI code thin.
 
@@ -352,7 +352,9 @@ The top panes are rows, not editors: `pane_scroll`, `row_wrap` and `sideways` sc
 
 ### 10.3 Other windows
 
-- `diff_window`: the two-way diff, two editable panes over a `DiffDocument`, with region recomputation debounced off the UI thread; `unified_pane` for the unified layout. `diff_window/resolving.rs` holds the conflict-marker banners and Resolve, which opens a merge window over the diff and takes over the app's `Finish` until it ends.
+- `diff_window`: the two-way diff, two editable panes over a `DiffDocument`, with region recomputation debounced off the UI thread; `unified_pane` for the unified layout. `diff_window/resolving.rs` holds the conflict-marker banners and Resolve, which opens a merge window over the diff as a `child_window::Child`, and the `MergeSource` and `ConflictMerge` types: where a diff's stored conflicts come from, which the history and evolog windows, `diff PATH`, `diff --since` and the `diff` listing hand over through `DiffSettings::merge`.
+- `conflict_view`: opens triad's own diffs. A side whose conflict opens as a merge (spec §7.5.4) opens the merge window in place of the diff window, carrying a `StandIn`, the diff that Show as diff swaps in as the window's root view; any other diff opens `diff_window`.
+- `child_window`: a window one window opens over itself and waits on, as Resolve's merge window over the diff. The parent takes over the app's `Finish` while the child is open and gives it back when the child ends.
 - `dir_window`, `stack_window`, `history_window`, `absorb_window`, `whole_window`: tool windows. `whole_window` keeps or drops a path `edit` offers whole. The directory window lists two directories, the working copy's changes, or a jj change's edits since an earlier version (`diff --since`).
 - `tree_window`: `edit` on three directories, and git's `stage`, `unstage` and `discard` (`git_start`). It hosts a merge window per file as a page (`window/page.rs`) and saves and closes for them all; `file_list` is the list beside the panes.
 - `evolog_window`: a jj change's versions over the change's edits since the selected one; a file opens in `diff_window` through `dir_window`'s loader.

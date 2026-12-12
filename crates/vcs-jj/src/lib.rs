@@ -17,7 +17,7 @@ mod undo;
 pub use absorb::{AbsorbHunk, Absorbed, DEFAULT_INTO, Destination, Goes, HunkChoice, Stay};
 pub use evolog::{ChangeVersion, Evolog, ResolvedPair, VersionOperation};
 pub use history::{FileVersion, PreviousVersion, VersionState};
-pub use interdiff::{Interdiff, InterdiffSide};
+pub use interdiff::{Interdiff, InterdiffSide, Markers};
 pub use native::{
     CommitEffect, DEFAULT_ALIASES, Freshness, Origin, Rewrite, StackCommit, StackPath,
 };
@@ -698,9 +698,17 @@ impl JjRepository {
     /// The conflict at `path` in `commit`'s tree: its adds are the sides and its removes the
     /// bases, in jj's order, each labelled from the tree. None when the path is resolved.
     fn conflict_in(&self, commit: &Commit, path: &Utf8Path) -> Result<Option<Conflict>, VcsError> {
+        self.conflict_in_tree(&commit.tree(), path)
+    }
+
+    /// The conflict at `path` in `tree`; none where the path is resolved.
+    pub(crate) fn conflict_in_tree(
+        &self,
+        tree: &MergedTree,
+        path: &Utf8Path,
+    ) -> Result<Option<Conflict>, VcsError> {
         let repo_path = RepoPathBuf::from_relative_path(path)
             .map_err(|_| VcsError::OutsideRepository(path.to_owned()))?;
-        let tree = commit.tree();
         let value =
             tree.path_value(&repo_path).block_on().map_err(backend("finding a path in a tree"))?;
         if value.is_resolved() {
