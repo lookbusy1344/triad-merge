@@ -7,7 +7,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use merge_content::ByteLimit;
 use merge_core::text::{DecodeError, Text};
 use vcs::{CommitId, EntryKind, RepoKind, Repository, RevSpec, TermContent, Tree, VcsError};
-use vcs_jj::{FileVersion, Interdiff, InterdiffSide, JjRepository, SHORT_ID};
+use vcs_jj::{FileVersion, Interdiff, InterdiffSide, JjRepository, Markers, SHORT_ID};
 
 use crate::backend::{self, BACKENDS};
 use crate::dir_diff::{self, Blob, Change, ChangedFile, Content, Difference};
@@ -162,7 +162,8 @@ pub fn load(
 
 /// Load `path` against the working-copy commit at the jj operation `op` names (`diff
 /// --op`), from the run's repository. Also returns the commit, the revision the line
-/// origins read. A version jj records as a conflict shows with its markers.
+/// origins read. A version jj records as a conflict shows with its markers in the style jj
+/// writes them to disk, so that they align with the working-copy file.
 ///
 /// # Errors
 ///
@@ -181,7 +182,8 @@ pub fn load_at_operation(
         .strip_prefix(jj.root())
         .map_err(|_| VcsError::OutsideRepository(absolute.clone()))?;
     let (short, commit) = jj.working_copy_at(op)?;
-    let VersionSide { text: left, at: left_at } = version_side(&jj, relative, &short, &commit)?;
+    let VersionSide { text: left, at: left_at } =
+        version_side(&jj, relative, &short, &commit, Markers::OnDisk)?;
     Ok((NativeDiff { left, left_at, right: path.to_owned() }, commit))
 }
 
@@ -202,8 +204,8 @@ pub struct VersionChange {
 }
 
 /// What `version` changed in `path`, relative to `root`, the jj repository's root. Both sides
-/// are read from commits, so the file on disk plays no part. A conflict shows with its
-/// markers.
+/// are read from commits, so the file on disk plays no part. A conflict shows with jj's
+/// `snapshot` markers.
 ///
 /// # Errors
 ///
@@ -217,7 +219,9 @@ pub fn load_version(
 ) -> Result<VersionChange, NativeError> {
     let path = utf8(path)?;
     let jj = jj_native::jj_at(root, discovery)?.ok_or(NativeError::NeedsJj("history"))?;
-    let side = |operation: &str, commit: &CommitId| version_side(&jj, path, operation, commit);
+    let side = |operation: &str, commit: &CommitId| {
+        version_side(&jj, path, operation, commit, Markers::Snapshot)
+    };
     Ok(VersionChange {
         before: version
             .previous
@@ -228,14 +232,16 @@ pub fn load_version(
     })
 }
 
-/// `path` in `commit`, the working-copy commit at the operation of full ID `operation`.
+/// `path` in `commit`, the working-copy commit at the operation of full ID `operation`, a
+/// conflict written in the `markers` style.
 fn version_side(
     jj: &JjRepository,
     path: &Utf8Path,
     operation: &str,
     commit: &CommitId,
+    markers: Markers,
 ) -> Result<VersionSide, NativeError> {
-    let found = match jj.version_content(path, commit)? {
+    let found = match jj.version_content(path, commit, markers)? {
         InterdiffSide::File(bytes) => Some(bytes),
         InterdiffSide::Absent | InterdiffSide::Other => None,
     };

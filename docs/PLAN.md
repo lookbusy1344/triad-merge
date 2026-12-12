@@ -28,7 +28,10 @@ Build profiles and their sizes are in `DESIGN.md` §A13.8. CI tests Linux, macOS
 
 ## 2. Next steps
 
-1. Prepare 1.0.
+1. Show a stored jj conflict as a merge, not as markers, where a diff side holds one. Diff sides write a conflict in jj's `snapshot` style (`DESIGN.md` §A7.1).
+   1. A conflicted version against the resolved version after it, in the evolog and history windows and `diff --since`: the merge window, read-only, on the older version's terms, with the newer file in the result pane. `JjRepository::earlier_resolutions` already pairs conflict regions with their resolutions (spec §7.5.4).
+   2. A conflicted side at a revision in `diff PATH --rev` and the `diff` listing: a **Show as merge** button in the side's banner.
+2. Prepare 1.0.
 
 Dependency upgrades follow `jj-upgrade.md` and `gpui-kit-upgrade.md`. `script/check-pins` checks the jj-lib and gpui-kit pins against crates.io. Optional work in §3.3 enters this queue only for a reported need, a reproducing bug or a measured cost. VoiceOver and part J remain deferred at the owner's request.
 
@@ -63,6 +66,7 @@ Unordered. An item moves to §2 when a user need, a reproducing bug or a measure
 | gpui-kit upgrade or relocation of the editor patch | A needed dependency fix; relocation and upstream submissions need the owner | `gpui-kit-issues.md`; `vendor/gpui-base/PATCHES.md` |
 | Adopt jj's `WorkspaceOperationRunner` for snapshot, import/export, transaction end and stale recovery | The runner becomes public in `jj-frontend`; check at each jj upgrade | `jj-upgrade.md` §5; `DESIGN.md` part I |
 | `diff --since` with several revisions on each side, as `jj interdiff` 0.48 takes them | A workflow that compares a rewritten stack | spec §7.5.4; `DESIGN.md` §I6 |
+| Term-by-term diff of two conflicted versions; they show as `snapshot` markers | A workflow where the marker diff hides which term changed | spec §6.1; `DESIGN.md` §A7.1 |
 | git resolve-undo records | A gix writer that preserves and writes `REUC` | `gix-issues.md` |
 
 Performance tuning follows a measured failure. Error-type cleanup follows work in the affected path. Neither needs a separate project-wide task.

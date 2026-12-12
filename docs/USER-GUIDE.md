@@ -254,7 +254,7 @@ The directory window of `diff --since` is titled `CHANGE since SHORT`. A file op
 0123abcd 3a9c55e1 2026-11-22T09:58:40+01:00 snapshot working copy
 ```
 
-The `--inspect` listing exits 0 when nothing differs, as after a rebase alone, and 1 when files differ. A file the rebase leaves conflicted shows with jj's conflict markers.
+The `--inspect` listing exits 0 when nothing differs, as after a rebase alone, and 1 when files differ. A file the rebase leaves conflicted shows with jj's conflict markers in `snapshot` style, each side whole, whatever `ui.conflict-marker-style` says.
 
 ### Reuse an earlier resolution (jj-enabled)
 

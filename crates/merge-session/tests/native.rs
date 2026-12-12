@@ -575,6 +575,24 @@ mod jj {
     }
 
     #[test]
+    fn a_conflicted_version_loads_as_snapshot_markers_beside_the_version_that_resolved_it() {
+        let fixture = Fixture::new();
+        fixture.three_way("a.txt", [b"base\n", b"left\n", b"right\n"]);
+        fixture.check_out_to_disk();
+        snapshot(&fixture, b"resolved\n");
+        let changes = changes(&fixture);
+        let (Some((before, _)), (after, _)) = &changes[0] else {
+            panic!("the resolution replaced a version, got {changes:?}");
+        };
+        // jj's `snapshot` style, whatever style wrote the file to disk.
+        assert_eq!(
+            vcs_jj::testing::without_conflict_labels(before),
+            "<<<<<<<\n+++++++\nleft\n-------\nbase\n+++++++\nright\n>>>>>>>\n"
+        );
+        assert_eq!(after, "resolved\n");
+    }
+
+    #[test]
     fn a_version_loads_with_the_one_it_replaced_and_not_the_file_on_disk() {
         let fixture = Fixture::new();
         let one = snapshot(&fixture, b"one\n");

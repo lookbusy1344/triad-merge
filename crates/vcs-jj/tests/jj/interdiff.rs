@@ -1,6 +1,8 @@
 //! `interdiff` on jj: a change against an earlier version of itself, rebased onto the
 //! change's parents (spec §7.5.4).
 
+use std::collections::HashMap;
+
 use camino::Utf8PathBuf;
 use vcs::VcsError;
 use vcs_jj::config::ConfigEnv;
@@ -84,23 +86,44 @@ fn a_file_one_version_lacks_is_absent_on_that_side() {
     assert_eq!(sides(&repo, &interdiff, "c.txt"), [InterdiffSide::Absent, file(b"c\n")]);
 }
 
-#[test]
-fn a_conflict_the_rebase_leaves_shows_as_jjs_markers() {
-    let fixture = Fixture::new();
+/// jj's `snapshot` markers of the conflict a rebase leaves in `a.txt`: side 1 is the new
+/// parent's file, the base the old parent's, side 2 the old change's.
+const REBASE_CONFLICT_SNAPSHOT: &str = "<<<<<<<\n+++++++\n3\n-------\n1\n+++++++\n2\n>>>>>>>\n";
+
+/// The old side of the interdiff across a rebase that leaves a conflict in `a.txt`, read
+/// under jj's `config`, without its conflict labels; and the new side, which resolves it.
+fn rebase_conflict_sides(fixture: &Fixture, config: ConfigEnv) -> (String, InterdiffSide) {
     let parent = fixture.commit_on(&[], "parent", &[("a.txt", b"1\n")]);
     let old = fixture.commit_on(&[&parent], "child", &[("a.txt", b"2\n")]);
     fixture.amend(&parent, &[("a.txt", b"3\n")]);
     let conflicted = fixture.latest(&old);
     let new = fixture.amend(&conflicted, &[("a.txt", b"4\n")]);
-    let (repo, interdiff) = interdiff(&fixture, &old.commit, &new.commit);
+    let mut repo = fixture.open().with_config(config);
+    let interdiff = repo.interdiff(&old.commit, &new.commit).expect("the interdiff");
     let [left, right] = sides(&repo, &interdiff, "a.txt");
     let InterdiffSide::File(left) = left else { panic!("a file on the left, got {left:?}") };
-    // jj's default `diff` style: side 1 is the new parent's file, side 2 the old change's.
-    assert_eq!(
-        without_conflict_labels(&String::from_utf8(left).expect("UTF-8")),
-        "<<<<<<<\n%%%%%%%\n\\\\\\\\\\\\\\\n-1\n+3\n+++++++\n2\n>>>>>>>\n"
-    );
+    (without_conflict_labels(&String::from_utf8(left).expect("UTF-8")), right)
+}
+
+#[test]
+fn a_conflict_the_rebase_leaves_shows_as_jjs_snapshot_markers() {
+    let fixture = Fixture::new();
+    let (left, right) = rebase_conflict_sides(&fixture, ConfigEnv::default());
+    assert_eq!(left, REBASE_CONFLICT_SNAPSHOT);
     assert_eq!(right, file(b"4\n"));
+}
+
+#[test]
+fn a_conflict_shows_as_snapshot_markers_whatever_marker_style_the_user_sets() {
+    let fixture = Fixture::new();
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, "[ui]\nconflict-marker-style = \"diff\"\n").expect("the config");
+    let environment =
+        HashMap::from([("JJ_CONFIG".to_owned(), path.to_str().expect("UTF-8").to_owned())]);
+    let config = ConfigEnv { environment, ..ConfigEnv::default() };
+    let (left, _) = rebase_conflict_sides(&fixture, config);
+    assert_eq!(left, REBASE_CONFLICT_SNAPSHOT);
 }
 
 #[test]

@@ -1,10 +1,12 @@
 //! `history` and `working_copy_at` on jj: a file's versions in the working-copy commit
 //! across the operation log (spec §7.5.2).
 
+use std::collections::HashMap;
+
 use vcs::{Repository as _, VcsError};
 use vcs_jj::config::ConfigEnv;
-use vcs_jj::testing::Fixture;
-use vcs_jj::{InterdiffSide, JjError, JjRepository, SHORT_ID, VersionState};
+use vcs_jj::testing::{Fixture, without_conflict_labels};
+use vcs_jj::{InterdiffSide, JjError, JjRepository, Markers, SHORT_ID, VersionState};
 
 fn open(fixture: &Fixture) -> JjRepository {
     fixture.open().with_config(ConfigEnv::default())
@@ -167,18 +169,41 @@ fn the_oldest_version_under_a_limit_still_names_the_one_it_replaced() {
     assert_eq!((previous.operation, previous.commit.as_str()), (one, commit_then.as_str()));
 }
 
-#[test]
-fn a_conflicted_version_reads_with_its_markers() {
-    let fixture = Fixture::new();
+/// `a.txt` conflicted in the working-copy commit, read with `markers` under jj's `config`,
+/// without its conflict labels.
+fn conflicted_version(fixture: &Fixture, config: ConfigEnv, markers: Markers) -> String {
     fixture.three_way("a.txt", [b"base\n", b"left\n", b"right\n"]);
     let commit = vcs::CommitId::new(fixture.working_copy_id());
-    let content = open(&fixture).version_content("a.txt".into(), &commit).expect("it reads");
+    let repo = fixture.open().with_config(config);
+    let content = repo.version_content("a.txt".into(), &commit, markers).expect("it reads");
     let InterdiffSide::File(bytes) = content else { panic!("a file, got {content:?}") };
-    let text = String::from_utf8(bytes).expect("UTF-8");
-    let lines: Vec<_> = text.lines().collect();
-    assert!(lines[0].starts_with("<<<<<<< "), "{text}");
-    assert!(lines.contains(&"right"), "{text}");
-    assert!(lines.last().is_some_and(|line| line.starts_with(">>>>>>> ")), "{text}");
-    let absent = open(&fixture).version_content("b.txt".into(), &commit).expect("it reads");
-    assert_eq!(absent, InterdiffSide::Absent);
+    without_conflict_labels(&String::from_utf8(bytes).expect("UTF-8"))
+}
+
+#[test]
+fn a_conflicted_version_reads_with_snapshot_markers() {
+    let fixture = Fixture::new();
+    // Side 1 is the merge's first parent, side 2 its second.
+    assert_eq!(
+        conflicted_version(&fixture, ConfigEnv::default(), Markers::Snapshot),
+        "<<<<<<<\n+++++++\nleft\n-------\nbase\n+++++++\nright\n>>>>>>>\n"
+    );
+    let commit = vcs::CommitId::new(fixture.working_copy_id());
+    let absent = open(&fixture).version_content("b.txt".into(), &commit, Markers::Snapshot);
+    assert_eq!(absent.expect("it reads"), InterdiffSide::Absent);
+}
+
+#[test]
+fn a_conflicted_version_read_as_on_disk_takes_the_user_s_marker_style() {
+    let fixture = Fixture::new();
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, "[ui]\nconflict-marker-style = \"git\"\n").expect("the config");
+    let environment =
+        HashMap::from([("JJ_CONFIG".to_owned(), path.to_str().expect("UTF-8").to_owned())]);
+    let config = ConfigEnv { environment, ..ConfigEnv::default() };
+    assert_eq!(
+        conflicted_version(&fixture, config, Markers::OnDisk),
+        "<<<<<<<\nleft\n|||||||\nbase\n=======\nright\n>>>>>>>\n"
+    );
 }
