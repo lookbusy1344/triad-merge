@@ -1515,7 +1515,7 @@ triad-merge absorb
 ```
 
 - [ ] The left list holds hunks 1–5 with their lines and targets, as in §15.1. The right list holds `@`, `C`, `B` and `A`, newest first, each with its change ID and a count of hunks going there: `A` 2, `B` 1.
-- [ ] Click hunk 3's Diff button. The diff window opens on the f6 hunk, `@-` on the left and `@` on the right; typing in either changes nothing. ⌘W returns to the list. Space on the selected hunk and a double click on its lines do the same. Open one again and click another hunk's Diff button: the open window comes forward.
+- [ ] Click hunk 3's diff button, the icon at the row's end. The diff window opens on the f6 hunk, `@-` on the left and `@` on the right; typing in either changes nothing. ⌘W returns to the list. Space on the selected hunk and a double click on its lines do the same. Open one again and click another hunk's Diff button: the open window comes forward.
 - [ ] Click each hunk in turn. An outline on the right marks where it goes: `@` for hunks 1 and 5, `A` for 2 and 3, `B` for 4.
 - [ ] Select hunk 5 with ↓, press Enter, pick `A` with ↑ or ↓ and press Enter. `A`'s count becomes 3.
 - [ ] Select hunk 3, Enter, pick `@`, Enter: `A` drops to 2.

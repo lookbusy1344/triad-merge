@@ -33,6 +33,7 @@ icon_assets!(
         SquareMinus,
         Terminal,
         GitCompare,
+        FileDiff,
     ]
 );
 
@@ -76,9 +77,9 @@ mod tests {
     const COMPONENT_ICONS: usize = 106;
     /// Icons outside the component set: the 19 tools' but chevron-up, chevron-down, undo-2,
     /// redo-2 and search, the More button's square-menu, and the tool windows' square-plus
-    /// and square-minus, and the history window's git-compare; their other status icons are
-    /// the tools' or the component set's.
-    const EXTRA_TOOL_ICONS: usize = 18;
+    /// and square-minus, the history window's git-compare and absorb's file-diff; their other
+    /// status icons are the tools' or the component set's.
+    const EXTRA_TOOL_ICONS: usize = 19;
 
     #[test]
     fn every_tool_icon_loads() {
@@ -100,10 +101,17 @@ mod tests {
     }
 
     #[test]
-    fn the_history_compare_icon_loads() {
-        let path = crate::history_window::COMPARE_ICON.path();
-        let bytes = AppAssets.load(&path).unwrap().unwrap_or_else(|| panic!("no asset at {path}"));
-        assert!(bytes.starts_with(SVG_START), "{path} is not an SVG");
+    fn the_row_and_header_icons_load() {
+        for icon in [
+            crate::history_window::COMPARE_ICON,
+            crate::absorb_window::DIFF_ICON,
+            crate::tool_window::REFRESH_ICON,
+        ] {
+            let path = icon.path();
+            let bytes =
+                AppAssets.load(&path).unwrap().unwrap_or_else(|| panic!("no asset at {path}"));
+            assert!(bytes.starts_with(SVG_START), "{path} is not an SVG");
+        }
     }
 
     #[test]

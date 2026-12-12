@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::common::tool_window::{LIST_TOP, UNDER_HEADER, assert_frame};
+use crate::common::tool_window::{Kind, LIST_TOP, UNDER_HEADER, assert_frame, assert_refresh};
 use crate::common::{
     act, bounds, click_and_wait as click, is_selected, label, only_window, press_and_wait as press,
     windows,
@@ -411,7 +411,8 @@ fn the_window_stays_open_while_its_diff_window_is(cx: &mut TestAppContext) {
 fn the_window_has_the_tool_window_frame(cx: &mut TestAppContext) {
     let dirs = mixed();
     let started = open(cx, dirs.start());
-    assert_frame(cx, started.window, SUMMARY_ID, REFRESH_ID, file_id(0));
+    assert_frame(cx, started.window, SUMMARY_ID, (REFRESH_ID, Kind::Icon), file_id(0));
+    assert_refresh(cx, started.window, REFRESH_ID);
     let [first, second] = [0, 1].map(|ix| bounds(cx, started.window, file_id(ix)));
     assert_eq!(second.top(), first.bottom());
 }

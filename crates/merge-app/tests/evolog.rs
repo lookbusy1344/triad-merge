@@ -4,7 +4,7 @@
 
 mod jj {
 
-    use crate::common::tool_window::assert_frame;
+    use crate::common::tool_window::{Kind, assert_frame, assert_refresh};
     use crate::common::{
         click_and_wait as click, label, only_window, press_and_wait as press, windows,
     };
@@ -277,6 +277,7 @@ mod jj {
         let fixture = Fixture::new();
         let [child, ..] = edited_after_a_rebase(&fixture);
         let started = start(cx, &fixture, &child.change_id);
-        assert_frame(cx, started.window, SUMMARY_ID, REFRESH_ID, version_id(0));
+        assert_frame(cx, started.window, SUMMARY_ID, (REFRESH_ID, Kind::Icon), version_id(0));
+        assert_refresh(cx, started.window, REFRESH_ID);
     }
 }

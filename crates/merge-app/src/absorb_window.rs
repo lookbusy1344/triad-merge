@@ -14,7 +14,9 @@
 use std::ops::Range;
 use std::path::PathBuf;
 
-use gpui_kit::component::{ActiveTheme as _, v_flex};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, v_flex};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId, Entity,
     FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, KeyContext, ParentElement as _,
@@ -36,7 +38,7 @@ use crate::pick_list::{self, Activate, Leave, SelectNext, SelectPrevious, State}
 use crate::tones::Palette;
 use crate::tool_window::{self, Note};
 use crate::window::{OpenError, Opening, WindowSettings};
-use crate::{ExitCode, Typography, button, strings, tooltip};
+use crate::{ExitCode, Typography, strings, tooltip};
 
 actions!(absorb_window, [OpenDiff]);
 
@@ -78,6 +80,9 @@ pub fn destination_id(destination: usize) -> ElementId {
 pub fn lines_id(hunk: usize) -> ElementId {
     ElementId::Name(format!("absorb-lines-{hunk}").into())
 }
+
+/// The icon on each hunk's button that opens it in the diff window.
+pub(crate) const DIFF_ICON: IconName = IconName::FileDiff;
 
 /// The id of the button that opens hunk `hunk`, counted from 0, in the diff window.
 #[must_use]
@@ -567,9 +572,12 @@ impl AbsorbWindow {
         }
     }
 
-    /// The button that opens hunk `hunk` in the diff window.
+    /// The icon button that opens hunk `hunk` in the diff window.
     fn diff_button(hunk: usize, cx: &Context<Self>) -> AnyElement {
-        let button = button::outlined(diff_id(hunk), strings::absorb_diff(), cx)
+        let button = Button::new(diff_id(hunk))
+            .ghost()
+            .small()
+            .icon(DIFF_ICON)
             .accessibility_label(strings::absorb_open_diff())
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 // The row would take the click too.
@@ -751,8 +759,11 @@ impl Render for AbsorbWindow {
                 pick_list::note(id, strings::absorb_skipped(path.as_str(), reason), muted)
             },
         );
-        let refresh = tool_window::refresh_button(REFRESH_ID, self.busy, cx)
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx)));
+        let refresh = tool_window::refresh_button(
+            REFRESH_ID,
+            self.busy,
+            cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx)),
+        );
         let apply =
             tool_window::write_button(APPLY_ID, strings::absorb_apply(), !self.can_apply(), cx)
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.apply(cx)));
@@ -760,7 +771,10 @@ impl Render for AbsorbWindow {
             tool_window::button(UNDO_ID, strings::absorb_undo(), self.busy, cx)
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.undo(cx)))
         });
-        let buttons = std::iter::once(refresh).chain(undo).chain([apply]).collect::<Vec<_>>();
+        let buttons = std::iter::once(refresh.into_any_element())
+            .chain(undo.map(IntoElement::into_any_element))
+            .chain([apply.into_any_element()])
+            .collect::<Vec<_>>();
         let this = cx.entity().downgrade();
         tool_window::frame(&self.fit, strings::absorb_title(), window, cx, move |_, cx| {
             this.update(cx, AbsorbWindow::close_requested).unwrap_or(true)

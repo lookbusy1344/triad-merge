@@ -554,10 +554,8 @@ texts! {
     absorb_apply = "absorb-apply";
     /// The button that undoes an absorb that left something to see to.
     absorb_undo = "absorb-undo";
-    /// What a hunk's button does: its tooltip and accessible name.
+    /// What a hunk's icon button does: its tooltip and accessible name.
     absorb_open_diff = "absorb-open-diff";
-    /// The button that opens a hunk in the diff window.
-    absorb_diff = "mode-diff";
 }
 
 /// A listed hunk, as `absorb --list` prints it, with the commit chosen for it now: the

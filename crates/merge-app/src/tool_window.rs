@@ -9,9 +9,10 @@ use std::rc::Rc;
 use crate::decorations::{self, Fit};
 use crate::window::{OpenError, Opening};
 use crate::{ExitCode, Finish, alert, ignore_closed_view};
+use gpui_kit::assets::IconName;
 use gpui_kit::base::ObservedElement;
-use gpui_kit::component::button::Button;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, h_flex};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Div, ElementId, Entity, FocusHandle,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role, SharedString,
@@ -217,9 +218,24 @@ pub(crate) fn header(
     )
 }
 
-/// The header's button that lists again.
-pub(crate) fn refresh_button(id: &'static str, disabled: bool, cx: &gpui_kit::App) -> Button {
-    button(id, crate::strings::refresh(), disabled, cx)
+/// The icon on the header's button that lists again.
+pub(crate) const REFRESH_ICON: IconName = IconName::RefreshCw;
+
+/// The header's button that lists again: an icon button whose tooltip, `Refresh`, is also its
+/// accessible name.
+pub(crate) fn refresh_button(
+    id: &'static str,
+    disabled: bool,
+    on_click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let button = Button::new(id)
+        .ghost()
+        .small()
+        .icon(REFRESH_ICON)
+        .accessibility_label(crate::strings::refresh())
+        .disabled(disabled)
+        .on_click(on_click);
+    crate::tooltip::wrap(id, button, crate::tooltip::build(crate::strings::refresh()))
 }
 
 /// A header button that changes nothing.

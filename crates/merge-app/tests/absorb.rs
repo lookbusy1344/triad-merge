@@ -3,7 +3,10 @@
 
 mod jj {
 
-    use crate::common::tool_window::{BUTTON_HEIGHT, LIST_INSET, LIST_TOP, ROW_HEIGHT, SIDE};
+    use crate::common::tool_window::{
+        BUTTON_HEIGHT, LIST_INSET, LIST_TOP, ROW_HEIGHT, SIDE, assert_refresh,
+        assert_row_icon_button,
+    };
     use crate::common::{
         act, bounds, click_and_wait as click, is_selected, label, only_window,
         press_and_wait as press, viewport_width, windows,
@@ -429,6 +432,7 @@ mod jj {
         assert_eq!(apply.right(), width - SIDE);
         assert_eq!(apply.size.height, BUTTON_HEIGHT);
         assert!(bounds(cx, started.window, REFRESH_ID).right() < apply.left());
+        assert_refresh(cx, started.window, REFRESH_ID);
         assert_eq!((hunk.left(), hunk.top(), hunk.size.height), (LIST_INSET, LIST_TOP, ROW_HEIGHT));
         let commit = bounds(cx, started.window, KEEP_ID);
         assert_eq!(commit.top(), hunk.top());
@@ -741,8 +745,7 @@ mod jj {
     }
 
     #[gpui_kit::test]
-    fn the_diff_button_ends_at_the_row_s_padding_under_a_long_path(cx: &mut TestAppContext) {
-        const PADDING: gpui_kit::Pixels = gpui_kit::px(8.);
+    fn the_diff_button_is_an_icon_at_the_row_end_under_a_long_path(cx: &mut TestAppContext) {
         let fixture = Fixture::new();
         let path = format!("{}/a.txt", "directory".repeat(20));
         let one = fixture.commit_on(&[], "one", &[(path.as_str(), A_BEFORE)]);
@@ -750,11 +753,8 @@ mod jj {
         fixture.check_out_to_disk();
         std::fs::write(fixture.root().join(&path), A_AFTER).expect("the file is written");
         let started = start(cx, &fixture);
-        let [row, button] = [hunk_id(0), diff_id(0)].map(|id| bounds(cx, started.window, id));
-        assert_eq!(button.right(), row.right() - PADDING);
-        assert_eq!(button.size.height, BUTTON_HEIGHT);
-        assert_eq!(row.size.height, ROW_HEIGHT);
-        assert_eq!(button.center().y, row.center().y);
-        assert_eq!(label(cx, started.window, diff_id(0)), "Open in the diff window");
+        assert_eq!(bounds(cx, started.window, hunk_id(0)).size.height, ROW_HEIGHT);
+        let name = "Open in the diff window";
+        assert_row_icon_button(cx, started.window, hunk_id(0), diff_id(0), name);
     }
 }

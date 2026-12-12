@@ -430,8 +430,11 @@ impl Render for HistoryWindow {
         let summary = listed.then(|| strings::history_summary(self.versions.len()).into());
         let empty = (self.versions.is_empty() && listed)
             .then(|| pick_list::note(EMPTY_ID, strings::history_empty(), muted));
-        let refresh = tool_window::refresh_button(REFRESH_ID, self.listing, cx)
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx)));
+        let refresh = tool_window::refresh_button(
+            REFRESH_ID,
+            self.listing,
+            cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx)),
+        );
         let this = cx.entity().downgrade();
         tool_window::frame(&self.fit, self.title.clone(), window, cx, move |_, cx| {
             this.update(cx, HistoryWindow::close_requested).unwrap_or(true)

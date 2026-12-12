@@ -3,7 +3,9 @@
 
 mod jj {
 
-    use crate::common::tool_window::{LIST_INSET, LIST_TOP, ROW_HEIGHT, assert_frame};
+    use crate::common::tool_window::{
+        Kind, LIST_INSET, LIST_TOP, ROW_HEIGHT, assert_frame, assert_refresh,
+    };
     use crate::common::{
         act, bounds, click_and_wait as click, is_selected, label, press_and_wait as press, stacked,
         viewport_width,
@@ -414,7 +416,8 @@ mod jj {
     fn the_window_has_the_tool_window_frame(cx: &mut TestAppContext) {
         let (fixture, ..) = stacked();
         let started = start(cx, &fixture);
-        assert_frame(cx, started.window, SUMMARY_ID, PREVIEW_ID, commit_id(0));
+        assert_frame(cx, started.window, SUMMARY_ID, (PREVIEW_ID, Kind::Text), commit_id(0));
+        assert_refresh(cx, started.window, REFRESH_ID);
         let refresh = bounds(cx, started.window, REFRESH_ID);
         assert!(refresh.right() < bounds(cx, started.window, PREVIEW_ID).left());
     }

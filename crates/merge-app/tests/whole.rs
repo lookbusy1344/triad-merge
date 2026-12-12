@@ -16,7 +16,7 @@ use merge_session::edit;
 use merge_session::invocation::Edit;
 use tempfile::TempDir;
 
-use crate::common::tool_window::assert_frame;
+use crate::common::tool_window::{Kind, assert_frame};
 use crate::common::{click_and_wait as click, is_selected, label, press_and_wait as press};
 
 const BEFORE: &[u8] = b"a\0b";
@@ -66,7 +66,7 @@ fn opened(cx: &mut TestAppContext, left: Option<&[u8]>, right: &[u8]) -> Opened 
 fn the_window_names_the_path_and_its_two_versions_with_the_change_kept(cx: &mut TestAppContext) {
     let opened = opened(cx, Some(BEFORE), AFTER);
     let window = opened.started.window;
-    assert_frame(cx, window, SUMMARY_ID, SAVE_ID, version_id(LEFT));
+    assert_frame(cx, window, SUMMARY_ID, (SAVE_ID, Kind::Text), version_id(LEFT));
     assert_eq!(label(cx, window, SUMMARY_ID), "img/a.png");
     assert_eq!(label(cx, window, version_id(LEFT)), "Parent Binary file 3 bytes");
     assert_eq!(label(cx, window, version_id(RIGHT)), "Change Binary file 5 bytes");

@@ -234,7 +234,7 @@ impl Finished {
 pub mod tool_window {
     use gpui_kit::{AnyWindowHandle, ElementId, Pixels, TestAppContext, px};
 
-    use super::{bounds, viewport_width};
+    use super::{bounds, label, viewport_width};
 
     pub const HEADER_HEIGHT: Pixels = px(32.);
     /// Where the header's border ends and what follows it starts.
@@ -253,13 +253,23 @@ pub mod tool_window {
     /// STYLE.md: chrome text and errors take 12 px on 16 px lines.
     pub const TEXT_LINE_HEIGHT: Pixels = px(16.);
 
-    /// Check the frame of a tool window: `summary` at the header's left, `last_button` at its
-    /// right, both centred in the header, and `first_row` across the list at its top.
+    /// What a button shows, which sets its size (STYLE.md § Controls).
+    #[derive(Debug, Clone, Copy)]
+    pub enum Kind {
+        /// A text button: 22 px tall.
+        Text,
+        /// An icon button: 24 px square.
+        Icon,
+    }
+
+    /// Check the frame of a tool window: `summary` at the header's left, `last_button`, of
+    /// `kind`, at its right, both centred in the header, and `first_row` across the list at
+    /// its top.
     pub fn assert_frame(
         cx: &mut TestAppContext,
         window: AnyWindowHandle,
         summary: impl Into<ElementId>,
-        last_button: impl Into<ElementId>,
+        (last_button, kind): (impl Into<ElementId>, Kind),
         first_row: impl Into<ElementId>,
     ) {
         let width = viewport_width(cx, window);
@@ -269,7 +279,12 @@ pub mod tool_window {
         assert_eq!(summary.center().y, middle, "summary centred in the header");
         let button = bounds(cx, window, last_button);
         assert_eq!(button.right(), width - SIDE, "last button at the header's right");
-        assert_eq!(button.size.height, BUTTON_HEIGHT);
+        match kind {
+            Kind::Text => assert_eq!(button.size.height, BUTTON_HEIGHT),
+            Kind::Icon => {
+                assert_eq!((button.size.width, button.size.height), (ICON_BUTTON, ICON_BUTTON));
+            }
+        }
         assert_eq!(button.center().y, middle, "button centred in the header");
         let row = bounds(cx, window, first_row);
         assert_eq!((row.left(), row.top()), (LIST_INSET, LIST_TOP), "first row's corner");
@@ -277,6 +292,31 @@ pub mod tool_window {
             (row.size.width, row.size.height),
             (width - LIST_INSET - LIST_INSET, ROW_HEIGHT)
         );
+    }
+
+    /// Check a header's Refresh: an icon button centred in the header, named `Refresh`.
+    pub fn assert_refresh(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) {
+        let button = bounds(cx, window, id);
+        assert_eq!((button.size.width, button.size.height), (ICON_BUTTON, ICON_BUTTON));
+        assert_eq!(button.center().y, HEADER_HEIGHT / 2., "Refresh centred in the header");
+        assert_eq!(label(cx, window, id), "Refresh");
+    }
+
+    /// Check a row's own icon button: square, at the row's end inside its padding, centred
+    /// in the row, and named `name`, its tooltip's text.
+    pub fn assert_row_icon_button(
+        cx: &mut TestAppContext,
+        window: AnyWindowHandle,
+        row: impl Into<ElementId>,
+        button: impl Into<ElementId> + Clone,
+        name: &str,
+    ) {
+        let row = bounds(cx, window, row);
+        let bounds = bounds(cx, window, button.clone());
+        assert_eq!((bounds.size.width, bounds.size.height), (ICON_BUTTON, ICON_BUTTON));
+        assert_eq!(bounds.right(), row.right() - ROW_PADDING, "inside the row's padding");
+        assert_eq!(bounds.center().y, row.center().y, "centred in the row");
+        assert_eq!(label(cx, window, button), name);
     }
 }
 

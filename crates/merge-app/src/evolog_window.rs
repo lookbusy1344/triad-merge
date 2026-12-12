@@ -530,8 +530,11 @@ impl Render for EvologWindow {
         let summary = listed.then(|| strings::history_summary(self.versions().len()).into());
         let empty = (self.versions().is_empty() && listed)
             .then(|| pick_list::note(EMPTY_ID, strings::history_empty(), muted));
-        let refresh = tool_window::refresh_button(REFRESH_ID, self.listing, cx)
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx)));
+        let refresh = tool_window::refresh_button(
+            REFRESH_ID,
+            self.listing,
+            cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx)),
+        );
         let (files_header, files_note) = self.files_header(cx);
         let files_note = files_note.map(|text| pick_list::note(FILES_NOTE_ID, text, muted));
         let files = pick_list::list(FILES_ID, &self.files_focus, self.file_selection.scroll())

@@ -442,8 +442,11 @@ impl Render for StackWindow {
         let summary = (!self.listing).then(|| strings::stack_summary(self.commits.len()).into());
         let empty = (self.commits.is_empty() && !self.listing)
             .then(|| pick_list::note(EMPTY_ID, strings::stack_empty(), muted));
-        let refresh = tool_window::refresh_button(REFRESH_ID, self.listing, cx)
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx)));
+        let refresh = tool_window::refresh_button(
+            REFRESH_ID,
+            self.listing,
+            cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx)),
+        );
         // Preview writes nothing, so it is not the window's primary button.
         let preview = tool_window::button(
             PREVIEW_ID,
@@ -456,7 +459,12 @@ impl Render for StackWindow {
         tool_window::frame(&self.fit, strings::stack_title(), window, cx, move |_, cx| {
             this.update(cx, StackWindow::close_requested).unwrap_or(true)
         })
-        .child(tool_window::header(SUMMARY_ID, summary, vec![refresh, preview], cx))
+        .child(tool_window::header(
+            SUMMARY_ID,
+            summary,
+            [refresh.into_any_element(), preview.into_any_element()],
+            cx,
+        ))
         .children(tool_window::status(NOTE_ID, self.note.as_ref(), cx))
         .child(
             tool_window::body().child(
