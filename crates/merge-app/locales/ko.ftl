@@ -126,7 +126,6 @@ no-file = { $name } (파일 없음)
 
 history-title = ‘{ $path }’ 기록
 history-empty = 버전이 없습니다.
-history-compare = 현재와 비교
 history-compare-current = 현재 파일과 비교
 version-conflict = (충돌)
 evolog-title = { $change }의 버전

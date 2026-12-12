@@ -181,7 +181,6 @@ no-file = { $name } (немає файлу)
 
 history-title = Історія «{ $path }»
 history-empty = Немає версій.
-history-compare = Порівняти з поточним
 history-compare-current = Порівняти з поточним файлом
 version-conflict = (конфлікт)
 evolog-title = Версії { $change }

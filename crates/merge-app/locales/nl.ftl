@@ -173,7 +173,6 @@ no-file = { $name } (geen bestand)
 
 history-title = Geschiedenis van ‘{ $path }’
 history-empty = Geen versies.
-history-compare = Vergelijken met huidige
 history-compare-current = Vergelijken met het huidige bestand
 version-conflict = (conflict)
 evolog-title = Versies van { $change }

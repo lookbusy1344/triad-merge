@@ -211,9 +211,9 @@ triad-merge history src/lib.rs --list           # print the list instead
 triad-merge diff src/lib.rs --op f5a69619   # one version against the working copy
 ```
 
-`history` opens a window listing each version, under the operation where it first appeared. Click one, or select it with ↑ and ↓ and press Enter, to see what it changed: the version before it on the left, this one on the right, both read-only. Its Compare with Current button, or Space, opens it against the working-copy file instead: the version on the left, the file on the right. Copy lines back and save to restore them. If the file is in conflict now, its markers show on the right under a banner naming the `resolve` command; that conflict is separate from the version you opened. One diff window is open at a time. When it closes, the list loads again and a save shows as a new version at the top. Closing the history window, or Escape or ⌘W, exits 0.
+`history` opens a window listing each version, under the operation where it first appeared. Click one, or select it with ↑ and ↓ and press Enter, to see what it changed: the version before it on the left, this one on the right, both read-only. Its compare button at the row's end, or Space, opens it against the working-copy file instead: the version on the left, the file on the right. Copy lines back and save to restore them. If the file is in conflict now, its markers show on the right under a banner naming the `resolve` command; that conflict is separate from the version you opened. One diff window is open at a time. When it closes, the list loads again and a save shows as a new version at the top. Closing the history window, or Escape or ⌘W, exits 0.
 
-<img src="../images/history.png" width="601" alt="The history window: seven versions of src/upload.py, newest first, each with its operation, local time, description and a Compare with Current button">
+<img src="../images/history.png" width="601" alt="The history window: seven versions of src/upload.py, newest first, each with its operation, local time, description and a compare icon button">
 
 The windows show times as `jj log` does: local time, `2026-11-13 15:35:02`. `--list` prints the same list with each time in its own offset:
 

@@ -985,7 +985,7 @@ triad-merge history notes.txt
 - [ ] A window lists the nine versions newest first, each under its operation. Rows 5 and 9 are marked absent, row 1 conflict.
 - [ ] Select row 7 (`v2`) with ↓ and press Enter: the diff window opens on what `v2` changed, `v1` on the left and `v2` on the right, both read-only. Close it.
 - [ ] Click row 1, the conflict: the version before it on the left, jj's markers on the right under a banner with no button. Close it.
-- [ ] Select row 7 again and press Space, or click its Compare with Current button: `notes` / `v2` on the left, read-only, and the working-copy file with its conflict markers on the right, under a banner that names `triad-merge resolve notes.txt` and has no button.
+- [ ] Select row 7 again and press Space, or click its compare button (tooltip `Compare with the current file`): `notes` / `v2` on the left, read-only, and the working-copy file with its conflict markers on the right, under a banner that names `triad-merge resolve notes.txt` and has no button.
 - [ ] Copy `v2` across, ⌘S: the banner goes. Close the diff window. The list loads again with a new version at the top.
 - [ ] Escape closes the window; the shell prints `0`.
 

@@ -244,6 +244,10 @@ pub mod tool_window {
     /// A text button, as Zed's `ButtonSize::Default`.
     pub const BUTTON_HEIGHT: Pixels = px(22.);
     pub const ROW_HEIGHT: Pixels = px(24.);
+    /// STYLE.md § Controls: an icon button is 24 px square.
+    pub const ICON_BUTTON: Pixels = px(24.);
+    /// STYLE.md § Tool windows: a row's side padding.
+    pub const ROW_PADDING: Pixels = px(8.);
     /// Where a tool window's list starts: under the header, its border and the list's inset.
     pub const LIST_TOP: Pixels = px(32. + 1. + 4.);
     /// STYLE.md: chrome text and errors take 12 px on 16 px lines.

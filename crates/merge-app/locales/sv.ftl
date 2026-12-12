@@ -173,7 +173,6 @@ no-file = { $name } (ingen fil)
 
 history-title = Historik för ”{ $path }”
 history-empty = Inga versioner.
-history-compare = Jämför med aktuell
 history-compare-current = Jämför med den aktuella filen
 version-conflict = (konflikt)
 evolog-title = Versioner av { $change }

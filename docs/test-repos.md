@@ -76,7 +76,7 @@ Line s2 differs on all three sides. Line s7 differs on `one` and `two`; `three` 
 
 `notes.txt` goes through these states in the working-copy commit, oldest first, each step snapshotted by a jj command: absent; `v1`, committed as `one`; `v2`; `v3`; deleted; `v4`, committed as `four`; `v1` again, as `@` moves onto `one`; `other`, committed as `other`; conflicted, as `@` becomes the merge of `four` and `other`. Try:
 
-- `triad-merge history notes.txt`: nine versions, newest first, the deletion and the start marked `(absent)` and the merge `(conflict)`. Click `v2` to see what it changed; open it against the working copy with Compare with Current or Space and copy a line back.
+- `triad-merge history notes.txt`: nine versions, newest first, the deletion and the start marked `(absent)` and the merge `(conflict)`. Click `v2` to see what it changed; open it against the working copy with its compare button or Space and copy a line back.
 - `triad-merge diff notes.txt --op OP`, with an ID from `history --list`.
 
 ### absorb: working-copy fixes over a stack

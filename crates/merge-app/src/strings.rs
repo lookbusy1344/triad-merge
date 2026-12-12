@@ -1306,9 +1306,7 @@ texts! {
     conflict_markers_file = "conflict-markers-file";
     /// The button beside it, which opens the merge window.
     resolve_conflict = "resolve-conflict";
-    /// The button on a row of the history window.
-    history_compare = "history-compare";
-    /// Its accessible name and tooltip.
+    /// The accessible name and tooltip of the icon button on a row of the history window.
     history_compare_current = "history-compare-current";
 }
 

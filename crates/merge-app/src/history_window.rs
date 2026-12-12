@@ -1,13 +1,15 @@
 //! The history window (spec §7.5.2): a file's versions in the working-copy commit across
 //! jj's operation log, newest first. A version opens in the diff window on what it changed:
 //! the version it replaced on the left, the version on the right, both read-only. Its
-//! Compare button, or Space, opens it as `diff PATH --op OP` does: the version on the left,
+//! compare button, or Space, opens it as `diff PATH --op OP` does: the version on the left,
 //! the working-copy file on the right, where lines copied back save. One diff window at a
 //! time; closing it lists the versions again. Closing the history window, or Escape or Cancel, ends the run with 0.
 
 use std::path::{Path, PathBuf};
 
-use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId, Entity,
     InteractiveElement as _, IntoElement, KeyBinding, KeyContext, ParentElement as _, Pixels,
@@ -26,7 +28,7 @@ use crate::load_error::LoadError;
 use crate::pick_list::{self, State};
 use crate::tool_window::{self, Note};
 use crate::window::{OpenError, Opening, WindowSettings};
-use crate::{ExitCode, button, ignore_closed_view, strings, tooltip};
+use crate::{ExitCode, ignore_closed_view, strings, tooltip};
 use gpui_kit::SharedString;
 
 actions!(history_window, [CompareCurrent]);
@@ -67,8 +69,11 @@ pub fn compare_id(version: usize) -> ElementId {
     ElementId::Name(format!("history-compare-{version}").into())
 }
 
+/// The icon on each row's button that compares the version with the working-copy file.
+pub(crate) const COMPARE_ICON: IconName = IconName::GitCompare;
+
 /// The window's size: a list beside the diff window, not over it, wide enough for a row's
-/// description beside its Compare with Current button (STYLE.md § Window sizes).
+/// description beside its compare button (STYLE.md § Window sizes).
 const WINDOW_WIDTH: Pixels = px(600.);
 const WINDOW_HEIGHT: Pixels = px(560.);
 
@@ -383,7 +388,10 @@ impl HistoryWindow {
 
     /// The button on version `version`'s row that compares it with the working-copy file.
     fn compare_button(version: usize, cx: &Context<Self>) -> AnyElement {
-        let button = button::outlined(compare_id(version), strings::history_compare(), cx)
+        let button = Button::new(compare_id(version))
+            .ghost()
+            .small()
+            .icon(COMPARE_ICON)
             .accessibility_label(strings::history_compare_current())
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 // The row would take the click too.

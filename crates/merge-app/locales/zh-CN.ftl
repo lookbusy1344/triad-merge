@@ -126,7 +126,6 @@ no-file = { $name }（无文件）
 
 history-title = “{ $path }”的历史
 history-empty = 没有版本。
-history-compare = 与当前比较
 history-compare-current = 与当前文件比较
 version-conflict = （冲突）
 evolog-title = { $change } 的版本

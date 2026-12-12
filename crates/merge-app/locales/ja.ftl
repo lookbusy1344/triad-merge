@@ -126,7 +126,6 @@ no-file = { $name }（ファイルなし）
 
 history-title = 「{ $path }」の履歴
 history-empty = バージョンはありません。
-history-compare = 現在と比較
 history-compare-current = 現在のファイルと比較
 version-conflict = （競合）
 evolog-title = { $change } のバージョン

@@ -5,7 +5,9 @@
 
 mod jj {
 
-    use crate::common::tool_window::{LIST_INSET, LIST_TOP, ROW_HEIGHT, assert_frame};
+    use crate::common::tool_window::{
+        ICON_BUTTON, LIST_INSET, LIST_TOP, ROW_HEIGHT, ROW_PADDING, assert_frame,
+    };
     use crate::common::{
         act, bounds, click_and_wait as click, is_selected, label, only_window,
         press_and_wait as press, viewport_width, windows,
@@ -359,6 +361,18 @@ mod jj {
         let [first, second] = [0, 1].map(|v| bounds(cx, started.window, version_id(v)));
         assert_eq!((first.size.width, first.size.height), (width, ROW_HEIGHT));
         assert_eq!(second.top(), first.bottom());
+    }
+
+    #[gpui_kit::test]
+    fn the_compare_button_is_an_icon_at_the_row_end_named_as_its_tooltip(cx: &mut TestAppContext) {
+        let (fixture, _) = edited();
+        let started = start(cx, &fixture, None);
+        let row = bounds(cx, started.window, version_id(0));
+        let button = bounds(cx, started.window, compare_id(0));
+        assert_eq!((button.size.width, button.size.height), (ICON_BUTTON, ICON_BUTTON));
+        assert_eq!(button.right(), row.right() - ROW_PADDING, "inside the row's padding");
+        assert_eq!(button.center().y, row.center().y, "centred in the row");
+        assert_eq!(label(cx, started.window, compare_id(0)), "Compare with the current file");
     }
 
     #[gpui_kit::test]

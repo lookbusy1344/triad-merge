@@ -6,7 +6,7 @@ What changed for users in each release, newest first. [docs/release.md](docs/rel
 
 - `triad-merge edit` is a diff editor: jj's `split`, `squash -i`, `commit -i`, `restore -i` and `diffedit` choose changes in the merge window, down to single lines, across every file of a change in one window. `install --jj --diff-editor` makes triad jj's default.
 - `stage`, `unstage` and `discard` choose what git stages, unstages and discards, down to single lines, in a window or headless.
-- The history window opens a version on what it changed; Compare with Current, or Space, opens it against the working-copy file.
+- The history window opens a version on what it changed; its compare button, or Space, opens it against the working-copy file.
 - The evolog window lists the selected version's files below the versions, marks the current version with `@`, and mutes versions with no changes.
 - The absorb window opens a hunk in the diff window, lists `@` first and marks where the selected hunk goes. Apply closes the window, or warns and offers Undo when it leaves a new conflict or a stale working copy.
 - The diff window shows a banner over conflict markers. Over a working-copy file, its Resolve button opens the conflict in the merge window.
