@@ -580,6 +580,8 @@ fn interdiff_texts(
 /// as [`load_interdiff`] gives them.
 #[derive(Debug, Clone)]
 pub struct InterdiffFile {
+    /// The repository's root, which `path` is relative to.
+    pub root: PathBuf,
     pub interdiff: Interdiff,
     pub path: Utf8PathBuf,
     pub texts: [Option<Text>; 2],
@@ -606,7 +608,8 @@ pub fn interdiff_path(
         .to_owned();
     let interdiff = repo.interdiff(since, rev.unwrap_or(jj_native::WORKING_COPY))?;
     let texts = interdiff_texts(&repo, &interdiff, &relative, &relative)?;
-    Ok(InterdiffFile { interdiff, path: relative, texts })
+    let root = repo.root().as_std_path().to_owned();
+    Ok(InterdiffFile { root, interdiff, path: relative, texts })
 }
 
 /// Whether `working` holds a submodule at `path`. A conflict there holds none.

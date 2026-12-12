@@ -178,6 +178,7 @@ impl Namer {
         match error {
             Refused::Saving => self.say("err-save-writing", &[]),
             Refused::Ended => self.say("err-session-ended", &[]),
+            Refused::ReadOnly => self.say("err-read-only", &[]),
             Refused::Core(_) => error.to_string(),
         }
     }
@@ -187,6 +188,7 @@ impl Namer {
             CannotSave::NoOutput => self.say("err-no-output", &[]),
             CannotSave::Saving => self.say("err-save-running", &[]),
             CannotSave::Ended => self.say("err-session-ended", &[]),
+            CannotSave::ReadOnly => self.say("err-read-only", &[]),
         }
     }
 

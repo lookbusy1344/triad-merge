@@ -1308,11 +1308,25 @@ pub(crate) fn conflict_markers_now(path: &str) -> SharedString {
     t!("conflict-markers-now", path = path).into()
 }
 
+/// The read-only merge window's banner (spec §7.5.4): the conflict in the version titled
+/// `conflicted`, as the version titled `resolved` resolved it. With `unmatched`, a conflict
+/// shows unresolved, since `resolved` changed the lines beside it.
+pub(crate) fn resolved_merge(conflicted: &str, resolved: &str, unmatched: bool) -> SharedString {
+    if unmatched {
+        t!("resolved-merge-unmatched", conflicted = conflicted, resolved = resolved).into()
+    } else {
+        t!("resolved-merge", conflicted = conflicted, resolved = resolved).into()
+    }
+}
+
 texts! {
     /// The diff window's banner over a conflicted working-copy file.
     conflict_markers_file = "conflict-markers-file";
     /// The button beside it, which opens the merge window.
     resolve_conflict = "resolve-conflict";
+    /// The button beside the banner over a version's conflict, beside the later version that
+    /// resolved it, which opens the read-only merge window (spec §7.5.4).
+    show_merge = "show-merge";
     /// The accessible name and tooltip of the icon button on a row of the history window.
     history_compare_current = "history-compare-current";
 }

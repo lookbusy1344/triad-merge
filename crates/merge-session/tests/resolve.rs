@@ -1279,7 +1279,7 @@ mod jj {
     ) -> Result<ResolvedMerge, ResolveError> {
         resolve::load_resolved(
             fixture.root().as_std_path(),
-            Utf8Path::new("a.txt"),
+            Path::new("a.txt"),
             pair,
             merge_core::document::MergeOptions::default(),
             &Discovery::new(ConfigEnv::default()),

@@ -23,13 +23,16 @@ use merge_session::resolve::ResolveError;
 use vcs::RepoKind;
 
 use crate::decorations::Fit;
-use crate::diff_window::{self, ConflictHelp, DiffFile, DiffLookup, DiffSettings, DiffWindow};
+use crate::diff_window::{
+    self, ConflictHelp, DiffFile, DiffLookup, DiffSettings, DiffWindow, MergeSource, ShowMerge,
+};
 use crate::load_error::LoadError;
 use crate::pick_list::{self, State};
 use crate::tool_window::{self, Note};
 use crate::window::{OpenError, Opening, WindowSettings};
 use crate::{ExitCode, ignore_closed_view, strings, tooltip};
 use gpui_kit::SharedString;
+use merge_session::resolve::ConflictPair;
 
 actions!(history_window, [CompareCurrent]);
 
@@ -117,6 +120,9 @@ struct Loaded {
     title: Option<String>,
     /// None for two versions, which no file on disk holds.
     origins: Option<DiffLookup>,
+    /// The two versions, whose conflict Show as merge opens; none against the working-copy
+    /// file (spec §7.5.4).
+    show_merge: Option<MergeSource>,
 }
 
 /// `version` of `file` against `against`. Blocks on the repository.
@@ -141,7 +147,22 @@ fn load(
                 },
                 side,
             );
-            Ok(Loaded { left: before, right: side(after), title: Some(shown), origins: None })
+            let show_merge = version.previous.as_ref().map(|previous| MergeSource {
+                root: file.root.clone(),
+                path: file.path.clone(),
+                pair: ConflictPair::Commits {
+                    conflicted: previous.commit.clone(),
+                    resolved: version.commit.clone(),
+                },
+                discovery: discovery.clone(),
+            });
+            Ok(Loaded {
+                left: before,
+                right: side(after),
+                title: Some(shown),
+                origins: None,
+                show_merge,
+            })
         }
         Against::Current => {
             let path = file.root.join(&file.path);
@@ -151,7 +172,7 @@ fn load(
             let (left, right) = crate::run::native_sides(native, repo.discovery().limit())?;
             let rev = Some(commit.as_str().to_owned());
             let origins = DiffLookup::Native { path, rev, repo: Handoff::new(repo) };
-            Ok(Loaded { left, right, title: None, origins: Some(origins) })
+            Ok(Loaded { left, right, title: None, origins: Some(origins), show_merge: None })
         }
     }
 }
@@ -299,7 +320,7 @@ impl HistoryWindow {
             }
             return;
         }
-        let Loaded { left, right, title, origins } = match loaded {
+        let Loaded { left, right, title, origins, show_merge } = match loaded {
             Ok(loaded) => loaded,
             Err(error) => {
                 self.note = Some(Note::failed(&error));
@@ -312,6 +333,7 @@ impl HistoryWindow {
             watch: self.start.watch,
             // The window is about the version, not the file's conflict of today.
             conflict_help: ConflictHelp::Command(self.start.path.display().to_string()),
+            show_merge: show_merge.map(|source| Box::new(ShowMerge::new(source, base.clone()))),
             ..crate::run::diff_settings(title, options, base, origins, Some(RepoKind::Jj))
         };
         self.loading = true;

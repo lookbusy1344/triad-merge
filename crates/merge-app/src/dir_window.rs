@@ -22,7 +22,9 @@ use merge_session::native::{self, Against, InterdiffListing, Listing};
 use merge_session::repository::{Discovery, Handoff};
 
 use crate::decorations::Fit;
-use crate::diff_window::{self, DiffFile, DiffLookup, DiffSettings, DiffWindow};
+use crate::diff_window::{
+    self, DiffFile, DiffLookup, DiffSettings, DiffWindow, MergeSource, ShowMerge,
+};
 use crate::load_error::LoadError;
 use crate::pick_list::{self, State};
 use crate::run::ToolDiff;
@@ -31,6 +33,7 @@ use crate::window::{OpenError, Opening, WindowSettings};
 use crate::{ExitCode, ignore_closed_view, strings};
 use gpui_kit::SharedString;
 use merge_session::diff_tool::ToolPair;
+use merge_session::resolve::ConflictPair;
 
 /// The element ids tests look up.
 pub const REFRESH_ID: &str = "dirs-refresh";
@@ -197,7 +200,14 @@ pub(crate) fn load_interdiff(
         Change::Added | Change::Deleted | Change::Modified => &file.path,
     };
     let texts = native::load_interdiff(root, interdiff, from, &file.path, discovery)?;
-    Ok(interdiff_diff(interdiff, texts, file.display_path()))
+    // Show as merge reads the conflict and its resolution at one path.
+    let show_merge = (from == &file.path).then(|| MergeSource {
+        root: root.to_owned(),
+        path: file.path.clone(),
+        pair: ConflictPair::Interdiff(Box::new(interdiff.clone())),
+        discovery: discovery.clone(),
+    });
+    Ok(interdiff_diff(interdiff, texts, file.display_path(), show_merge))
 }
 
 /// The change both versions belong to, as titles name it.
@@ -211,12 +221,13 @@ pub(crate) fn interdiff_title(interdiff: &Interdiff) -> String {
 }
 
 /// A `diff --since` diff window's sides (spec §7.5.4): the file in the earlier version,
-/// rebased, on the left and in the change on the right, both read-only. A side without the
-/// file opens empty.
+/// rebased, on the left and in the change on the right, both read-only, with Show as merge
+/// on `show_merge`. A side without the file opens empty.
 pub(crate) fn interdiff_diff(
     interdiff: &Interdiff,
     [old, new]: [Option<Text>; 2],
     shown: String,
+    show_merge: Option<MergeSource>,
 ) -> ToolDiff {
     let change = change_of(interdiff);
     let side = |text: Option<Text>, title: String| match text {
@@ -233,6 +244,7 @@ pub(crate) fn interdiff_diff(
         kind: Some(vcs::RepoKind::Jj),
         title: Some(shown),
         temporary: None,
+        show_merge,
     }
 }
 
@@ -245,10 +257,11 @@ pub(crate) fn open_diff(
     watch: bool,
     cx: &mut App,
 ) -> Opening<DiffWindow> {
-    let ToolDiff { left, right, origins, kind, title, temporary } = loaded;
+    let ToolDiff { left, right, origins, kind, title, temporary, show_merge } = loaded;
     let settings = DiffSettings {
         watch,
         temporary,
+        show_merge: show_merge.map(|source| Box::new(ShowMerge::new(source, base.clone()))),
         ..crate::run::diff_settings(title, diff, base, origins, kind)
     };
     diff_window::open(left, right, settings, cx)
@@ -283,7 +296,15 @@ fn load_changed(
     let kind = repo.kind();
     let rev = against.pinned().map(str::to_owned);
     let origins = DiffLookup::Native { path, rev, repo: Handoff::new(repo) };
-    Ok(ToolDiff { left, right, origins: Some(origins), kind, title: Some(shown), temporary: None })
+    Ok(ToolDiff {
+        left,
+        right,
+        origins: Some(origins),
+        kind,
+        title: Some(shown),
+        temporary: None,
+        show_merge: None,
+    })
 }
 
 /// The diff window's sides for `file`, below `start`'s directories. A side without the file

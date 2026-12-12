@@ -235,7 +235,7 @@ impl MergeWindow {
         let job = match self.session.start_save(after) {
             Ok(job) => job,
             Err(CannotSave::NoOutput) => return Self::fail(&prompt::no_output(), window, cx),
-            Err(CannotSave::Saving | CannotSave::Ended) => return,
+            Err(CannotSave::Saving | CannotSave::Ended | CannotSave::ReadOnly) => return,
         };
         self.set_saving(true, cx);
         self.save_task = Some(cx.spawn_in(window, async move |this, cx| {

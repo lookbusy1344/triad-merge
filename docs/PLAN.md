@@ -13,7 +13,7 @@ The merge and diff tool is built and stable in regular use. v0.6.0, the workspac
 | Engine and front ends | Headless CLI, merge and diff windows, directory diff, native saves, recovery, file watches and bounded reads built | Parts A, B, D |
 | Review tools | Folding, comparison filters, line picks, unified diff, patch export, moved blocks and duplicate suggestions built | §A4, §A6; spec §4–§6 |
 | Line origins and syntax | Revision chips and 20 highlighted languages built | Parts C, F |
-| jj-native tools | Stack resolution, operation history, absorb, evolog, interdiff and headless resolution reuse built | Part I |
+| jj-native tools | Stack resolution, operation history, absorb, evolog, interdiff, headless resolution reuse and Show as merge built | Part I |
 | Platforms | macOS, Linux and Windows builds; GNOME Wayland checked in a software-rendered VM; Windows x64 windows and tool integration checked on hardware | §E7 |
 | Accessibility and languages | Labelled controls and 14 UI languages. Catalogues share the English message IDs and arguments. Merge menus distinguish region picks, unresolved conflicts and whole-file picks. The release checklist calls for native-speaker review. Spoken screen-reader checks are deferred. | §A6.6, §E3.6, part J below |
 | Release checks | Routine checks live in `release-checklist.md`. VoiceOver work is deferred by the owner | §A7 |
@@ -28,9 +28,7 @@ Build profiles and their sizes are in `DESIGN.md` §A13.8. CI tests Linux, macOS
 
 ## 2. Next steps
 
-1. Show a stored jj conflict as a merge, not as markers, where a diff side holds one. Diff sides write a conflict in jj's `snapshot` style (`DESIGN.md` §A7.1).
-   1. A conflicted version against the resolved version after it, in the evolog and history windows and `diff --since`: the merge window, read-only, on the older version's terms, with the newer file in the result pane. `JjRepository::earlier_resolutions` already pairs conflict regions with their resolutions (spec §7.5.4).
-   2. A conflicted side at a revision in `diff PATH --rev` and the `diff` listing: a **Show as merge** button in the side's banner.
+1. Show a stored jj conflict as a merge, not as markers, where a diff side holds one. Diff sides write a conflict in jj's `snapshot` style (`DESIGN.md` §A7.1). Show as merge opens a conflicted version beside the version that resolved it, in the evolog and history windows and `diff --since` (spec §7.5.4). Next: a conflicted side at a revision in `diff PATH --rev` and the `diff` listing, a **Show as merge** button in the side's banner.
 2. Prepare 1.0.
 
 Dependency upgrades follow `jj-upgrade.md` and `gpui-kit-upgrade.md`. `script/check-pins` checks the jj-lib and gpui-kit pins against crates.io. Optional work in §3.3 enters this queue only for a reported need, a reproducing bug or a measured cost. VoiceOver and part J remain deferred at the owner's request.

@@ -89,7 +89,10 @@ use crate::{
     ignore_closed_view,
 };
 
-pub use resolving::{ConflictHelp, RESOLVE_FAILED_ID, RESOLVE_ID, Resolver, markers_banner_id};
+pub use resolving::{
+    ConflictHelp, MergeSource, RESOLVE_FAILED_ID, RESOLVE_ID, Resolver, SHOW_MERGE_ID, ShowMerge,
+    markers_banner_id,
+};
 use resolving::{Resolving, held_markers};
 
 /// How long edits must pause before the regions are recomputed (spec §4.6).
@@ -295,6 +298,9 @@ pub struct DiffSettings {
     pub open_at: Option<[Range<usize>; 2]>,
     /// What the banner over the right side's conflict markers offers (spec §6.1).
     pub conflict_help: ConflictHelp,
+    /// What the left side's banner offers when the left side is a version's conflict and
+    /// the right side a later version that resolved it (spec §7.5.4).
+    pub show_merge: Option<Box<ShowMerge>>,
 }
 
 impl Default for DiffSettings {
@@ -324,6 +330,7 @@ impl Default for DiffSettings {
             working_copy: None,
             open_at: None,
             conflict_help: ConflictHelp::None,
+            show_merge: None,
         }
     }
 }
@@ -710,7 +717,7 @@ impl DiffWindow {
             tones,
             chunked: colouring.chunked_factory(left.text.line_count().max(right.text.line_count())),
         };
-        let resolving = Resolving::new(settings.conflict_help.clone(), [&left.text, &right.text]);
+        let resolving = Resolving::new(settings, [&left.text, &right.text]);
         let mut subscriptions = Vec::with_capacity(SIDES.len());
         let sides = files.each_ref().map(|file| DiffSide {
             path: file.origin.path().map(Path::to_path_buf),

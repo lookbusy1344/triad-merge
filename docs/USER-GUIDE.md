@@ -247,6 +247,8 @@ triad-merge diff --since 0123abcd -r '@-'    # the change below @ since version 
 
 The directory window of `diff --since` is titled `CHANGE since SHORT`. A file opens in the diff window with the earlier version, rebased, on the left and the change on the right. Both sides are read-only: the comparison is of two commits, not of files on disk.
 
+When the earlier version holds a conflict and the later one resolved it, in the evolog, `diff --since` or `history`, the banner over the conflict offers **Show as merge**. It opens the conflict in a read-only merge window, with each region filled as the later version resolved it. A region whose surrounding lines the later version also changed stays marked, and the banner says so. ⌘W returns to the diff.
+
 `evolog --list` prints the same list, one line per version, with the operation's ID after the commit and each time in its own offset:
 
 ```

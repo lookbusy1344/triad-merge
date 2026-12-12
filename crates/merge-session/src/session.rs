@@ -26,6 +26,9 @@ pub enum Refused {
     /// The session has ended.
     #[error("the merge has ended")]
     Ended,
+    /// The merge shows a version's resolution and takes no change (spec §7.5.4).
+    #[error("the merge is read-only")]
+    ReadOnly,
     #[error(transparent)]
     Core(#[from] CommandError),
 }
@@ -39,6 +42,8 @@ pub enum CannotSave {
     Saving,
     #[error("the merge has ended")]
     Ended,
+    #[error("the merge is read-only")]
+    ReadOnly,
 }
 
 /// Why a preview of a save into a jj commit gave no report.
@@ -101,6 +106,8 @@ pub struct Session {
     saving: bool,
     /// The session has ended: it takes no command and starts no save.
     ended: bool,
+    /// The session takes no command and starts no save, and closes at once.
+    read_only: bool,
     /// Commands applied and restores, which mark a change since the last Save.
     changes: u64,
     /// The last Save that wrote and recorded the output; none before any.
@@ -247,9 +254,18 @@ impl Session {
             target,
             saving: false,
             ended: false,
+            read_only: false,
             changes: 0,
             last_saved: None,
         }
+    }
+
+    /// A session that shows `doc` and changes nothing: it takes no command, starts no save
+    /// and closes at once with [`ExitCode::Cancelled`], however `doc` came to differ from
+    /// its automatic merge (spec §7.5.4).
+    #[must_use]
+    pub fn read_only(doc: MergeDocument, target: SaveTarget) -> Self {
+        Self { read_only: true, ..Self::new(doc, target, None) }
     }
 
     #[must_use]
@@ -269,6 +285,12 @@ impl Session {
         self.target.line_ending
     }
 
+    /// Whether the session shows its merge and changes nothing ([`Session::read_only`]).
+    #[must_use]
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
     /// Whether a save is writing the merge.
     #[must_use]
     pub fn saving(&self) -> bool {
@@ -279,10 +301,13 @@ impl Session {
     ///
     /// # Errors
     ///
-    /// [`Refused::Saving`] while a save runs.
+    /// [`Refused::Saving`] while a save runs, [`Refused::Ended`] once the session has ended,
+    /// and [`Refused::ReadOnly`] for a read-only session.
     pub fn accepts(&self) -> Result<(), Refused> {
         if self.ended {
             Err(Refused::Ended)
+        } else if self.read_only {
+            Err(Refused::ReadOnly)
         } else if self.saving {
             Err(Refused::Saving)
         } else {
@@ -305,8 +330,8 @@ impl Session {
     ///
     /// # Errors
     ///
-    /// [`Refused::Saving`] while a save runs, [`Refused::Ended`] once the session has ended,
-    /// and [`Refused::Core`] for a command the document refuses. The document and the journal are then unchanged.
+    /// As [`Session::accepts`], and [`Refused::Core`] for a command the document refuses.
+    /// The document and the journal are then unchanged.
     pub fn apply(&mut self, command: Command) -> Result<Applied, Refused> {
         self.accepts()?;
         // The journal keeps its own copy. An edit's batch is usually one keystroke.
@@ -397,12 +422,18 @@ impl Session {
     /// What Save & Exit does now (spec §6.2).
     #[must_use]
     pub fn save_requested(&self) -> Next {
+        if self.read_only {
+            return Next::Stay;
+        }
         ending::save_requested(self.busy(), self.doc.unresolved(), self.target.unresolved_save)
     }
 
     /// What Save does now (spec §6.2).
     #[must_use]
     pub fn save_in_place_requested(&self) -> Next {
+        if self.read_only {
+            return Next::Stay;
+        }
         ending::save_in_place_requested(self.busy(), self.target.destination.is_some())
     }
 
@@ -411,6 +442,7 @@ impl Session {
     #[must_use]
     pub fn close_requested(&self) -> Next {
         let changed = match self.last_saved {
+            _ if self.read_only => false,
             Some(last) => last.changes != self.changes,
             None => self.doc.changed(),
         };
@@ -438,9 +470,9 @@ impl Session {
     ///
     /// # Errors
     ///
-    /// [`CannotSave::NoOutput`] without an output, and [`CannotSave::Saving`] while a save
-    /// runs. The session is then unchanged. An output the encoding cannot hold fails in the
-    /// job, with [`SaveError::Encode`].
+    /// [`CannotSave::ReadOnly`] for a read-only session, [`CannotSave::NoOutput`] without an
+    /// output, and [`CannotSave::Saving`] while a save runs. The session is then unchanged.
+    /// An output the encoding cannot hold fails in the job, with [`SaveError::Encode`].
     pub fn start_save(&mut self, after: After) -> Result<SaveJob, CannotSave> {
         self.can_save()?;
         let destination = self.target.destination.clone().ok_or(CannotSave::NoOutput)?;
@@ -459,6 +491,8 @@ impl Session {
     fn can_save(&self) -> Result<(), CannotSave> {
         if self.ended {
             Err(CannotSave::Ended)
+        } else if self.read_only {
+            Err(CannotSave::ReadOnly)
         } else if self.saving {
             Err(CannotSave::Saving)
         } else {
@@ -542,10 +576,13 @@ impl Session {
     /// # Errors
     ///
     /// [`CannotSave::Ended`] once the session has ended: its exit waits only for the copies
-    /// already being written.
+    /// already being written. [`CannotSave::ReadOnly`] for a read-only session.
     pub fn copy(&self) -> Result<(PendingOutput, usize), CannotSave> {
         if self.ended {
             return Err(CannotSave::Ended);
+        }
+        if self.read_only {
+            return Err(CannotSave::ReadOnly);
         }
         Ok((self.pending_output(), self.doc.unresolved()))
     }
@@ -890,6 +927,36 @@ mod tests {
         assert!(matches!(session.saved(saved), Next::Failed { after: After::Stay, .. }));
         let conflicts = Next::Finish { code: ExitCode::Conflicts, journal: Journal::Remove };
         assert_eq!(session.close_answered(Some(ending::Closing::Discard)), conflicts);
+    }
+
+    #[test]
+    fn a_read_only_session_takes_no_command_and_starts_no_save() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let output = dir.path().join("out");
+        let target = target(Some(output.clone()), UnresolvedSave::Write);
+        let mut session = Session::read_only(conflict(), target);
+        assert!(matches!(session.apply(pick_left()), Err(Refused::ReadOnly)));
+        assert!(matches!(session.apply(Command::Undo), Err(Refused::ReadOnly)));
+        assert!(matches!(session.accepts(), Err(Refused::ReadOnly)));
+        assert!(matches!(session.start_save(After::Exit), Err(CannotSave::ReadOnly)));
+        assert!(matches!(
+            session.start_record(ExitCode::Resolved, After::Exit),
+            Err(CannotSave::ReadOnly)
+        ));
+        assert!(matches!(session.copy(), Err(CannotSave::ReadOnly)));
+        assert_eq!(session.save_requested(), Next::Stay);
+        assert_eq!(session.save_in_place_requested(), Next::Stay);
+        assert_eq!(session.document().resolutions()[1], Resolution::Unresolved);
+        assert!(!output.exists());
+    }
+
+    #[test]
+    fn a_read_only_session_closes_at_once_though_it_opened_on_a_changed_merge() {
+        let mut doc = conflict();
+        doc.apply(pick_left()).expect("applies");
+        let session = Session::read_only(doc, SaveTarget::default());
+        let cancel = Next::Finish { code: ExitCode::Cancelled, journal: Journal::Remove };
+        assert_eq!(session.close_requested(), cancel);
     }
 
     #[test]

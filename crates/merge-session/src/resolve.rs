@@ -407,18 +407,20 @@ pub struct ResolvedMerge {
 ///
 /// # Errors
 ///
-/// [`ResolveError::NeedsJj`] outside a jj repository; [`ResolveError::NotConflicted`] when the
+/// [`ResolveError::NeedsJj`] outside a jj repository; [`ResolveError::Vcs`] for a path that
+/// is not UTF-8; [`ResolveError::NotConflicted`] when the
 /// conflicted version holds no conflict at `path`; [`ResolveError::StillConflicted`] and
 /// [`ResolveError::NoResolvedFile`] when the later version holds a conflict or no file there;
 /// [`ResolveError::Take`] when the resolutions do not apply; and the term and alignment errors
 /// of [`load_at_commit`].
 pub fn load_resolved(
     root: &Path,
-    path: &Utf8Path,
+    path: &Path,
     pair: &ConflictPair,
     options: MergeOptions,
     discovery: &Discovery,
 ) -> Result<ResolvedMerge, ResolveError> {
+    let path = Utf8Path::from_path(path).ok_or_else(|| VcsError::NotUtf8(path.to_owned()))?;
     let command = match pair {
         ConflictPair::Commits { .. } => "history",
         ConflictPair::Interdiff(_) => "diff --since",

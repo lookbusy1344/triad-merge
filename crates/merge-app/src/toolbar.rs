@@ -213,6 +213,10 @@ pub(crate) const EXECUTABLE_GROUPS: [&[Control]; 4] = [
     SELECTION_GROUPS[3],
 ];
 
+/// The read-only merge window's controls (spec §7.5.4): navigation and views, no picks or
+/// undo.
+pub(crate) const READ_ONLY_GROUPS: [&[Control]; 2] = [GROUPS[0], GROUPS[3]];
+
 /// The diff window's controls, in groups, from left to right. It has no merge regions.
 pub(crate) const DIFF_GROUPS: [&[Control]; 4] = [
     &[Control::Pair(Tool::PreviousDifference, Tool::NextDifference)],
