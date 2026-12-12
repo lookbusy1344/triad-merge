@@ -6,7 +6,7 @@
 
 As of 2026-12-12.
 
-The merge and diff tool is built and stable in regular use. v0.5.0 is the latest release. v0.6.0, the workspace version, is unreleased and its tag withdrawn: `about.toml` lacked deny.toml's `BSL-1.0`, so the licence notices failed in every package job. main writes the notices again and is ready to tag. No open work blocks 1.0.
+The merge and diff tool is built and stable in regular use. v0.5.0 is the latest release. v0.6.0, the workspace version, is unreleased and its tag withdrawn: its package jobs failed on the licence notices, then the Linux ARM64 runner was killed in the fat-LTO link. main fixes both: `about.toml` accepts `BSL-1.0`, and `script/package` builds the one binary the Linux packages ship. No open work blocks 1.0.
 
 | Area | State | Design |
 |---|---|---|

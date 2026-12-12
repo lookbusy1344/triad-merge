@@ -37,7 +37,9 @@ version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
 readonly name=$bin-$version-$target
 stage=$(mktemp -d)
 
-cargo build --profile dist --locked -p "$bin"
+# The packages ship $bin alone. Building triad-merge-gui too would run a second fat-LTO link
+# beside it and double the peak memory on the 16 GB ARM64 runner.
+cargo build --profile dist --locked -p "$bin" --bin "$bin"
 mkdir -p "$dist"
 rm -f "$dist/$bin"-*
 
