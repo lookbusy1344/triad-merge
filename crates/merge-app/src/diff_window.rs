@@ -89,11 +89,12 @@ use crate::{
     ignore_closed_view,
 };
 
+use resolving::Resolving;
+pub(crate) use resolving::held_markers;
 pub use resolving::{
-    ConflictHelp, MergeSource, Pairing, RESOLVE_FAILED_ID, RESOLVE_ID, Resolver, SHOW_MERGE_ID,
-    ShowMerge, markers_banner_id,
+    ConflictHelp, ConflictMerge, MergeSource, Pairing, RESOLVE_FAILED_ID, RESOLVE_ID, Resolver,
+    SHOW_MERGE_ID, markers_banner_id,
 };
-use resolving::{Resolving, held_markers};
 
 /// How long edits must pause before the regions are recomputed (spec §4.6).
 pub const DIFF_DEBOUNCE: Duration = Duration::from_millis(100);
@@ -176,7 +177,7 @@ impl Origin {
         }
     }
 
-    fn name(&self) -> Cow<'_, str> {
+    pub(crate) fn name(&self) -> Cow<'_, str> {
         match self {
             Self::File(path) => path.to_string_lossy(),
             Self::Revision { title } => Cow::Borrowed(title),
@@ -298,9 +299,11 @@ pub struct DiffSettings {
     pub open_at: Option<[Range<usize>; 2]>,
     /// What the banner over the right side's conflict markers offers (spec §6.1).
     pub conflict_help: ConflictHelp,
-    /// What the left side's banner offers when the left side is a version's conflict and
-    /// the right side a later version that resolved it (spec §7.5.4).
-    pub show_merge: Option<Box<ShowMerge>>,
+    /// Where the sides' stored conflicts come from, which open in the merge window in place
+    /// of this one (spec §7.5.4).
+    pub merge: Option<Box<ConflictMerge>>,
+    /// Why the conflict that would have opened in the merge window did not.
+    pub failed: Option<SharedString>,
 }
 
 impl Default for DiffSettings {
@@ -330,7 +333,8 @@ impl Default for DiffSettings {
             working_copy: None,
             open_at: None,
             conflict_help: ConflictHelp::None,
-            show_merge: None,
+            merge: None,
+            failed: None,
         }
     }
 }
@@ -459,6 +463,8 @@ impl ScrollTarget {
 
 pub struct DiffWindow {
     menu_bar: crate::menu_bar::WindowMenu,
+    /// The window's title while this view shows.
+    window_title: SharedString,
     /// Keeps the window at `window_size` across a frame triad draws.
     fit: crate::decorations::Fit,
     /// The document, each side's file and its unsaved edits: the source of truth.
@@ -611,40 +617,58 @@ pub fn open(
         window_bounds: Some(crate::window_bounds(settings.window_size, cx)),
         ..crate::menu_bar::window_options()
     };
-    let title = SharedString::from(
-        settings.title.as_deref().map_or(Cow::Borrowed(strings::APP_NAME), escaped).into_owned(),
-    );
     crate::window::open_window(options, cx, move |window, cx| {
-        window.set_window_title(&title);
-        let view = cx.new(|cx| DiffWindow::new([left, right], &settings, window, cx));
-        // Keys reach the window only through a focused element.
-        let left = view.read(cx).panes[0].editor.clone();
-        left.update(cx, |state, cx| state.focus(window, cx));
-        view.update(cx, |this, cx| {
-            // Also records each pane's filler rows, which the edge bar marks.
-            this.set_spacers(cx);
-            let wanted = settings
-                .open_at
-                .as_ref()
-                .and_then(|lines| change_holding(this.session.document(), lines));
-            if let Some(region) = wanted.or_else(|| first_change(this.session.document())) {
-                // The focus stays where it was set above.
-                this.go_to(region, Side::Left, window, cx);
-            }
-            if this.layout == DiffLayout::Unified {
-                this.show_unified(window, cx);
-                if let Some(region) = wanted {
-                    this.go_to_unified(region, window, cx);
-                }
-            }
-        });
-        let this = view.downgrade();
-        window.on_window_should_close(cx, move |window, cx| {
-            ignore_closed_view(this.update(cx, |this, cx| this.close(window, cx)));
-            false
-        });
+        let view = build(left, right, &settings, window, cx);
+        show(&view, window, cx);
         view
     })
+}
+
+/// The diff window's view on `left` and `right`, built in `window`, on its first difference.
+pub(crate) fn build(
+    left: DiffFile,
+    right: DiffFile,
+    settings: &DiffSettings,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<DiffWindow> {
+    let view = cx.new(|cx| DiffWindow::new([left, right], settings, window, cx));
+    view.update(cx, |this, cx| {
+        // Also records each pane's filler rows, which the edge bar marks.
+        this.set_spacers(cx);
+        let wanted = settings
+            .open_at
+            .as_ref()
+            .and_then(|lines| change_holding(this.session.document(), lines));
+        if let Some(region) = wanted.or_else(|| first_change(this.session.document())) {
+            this.go_to(region, Side::Left, window, cx);
+        }
+        if this.layout == DiffLayout::Unified {
+            this.show_unified(window, cx);
+            if let Some(region) = wanted {
+                this.go_to_unified(region, window, cx);
+            }
+        }
+    });
+    view
+}
+
+/// Make `view` the one `window` shows: its title, its focus and its close.
+pub(crate) fn show(view: &Entity<DiffWindow>, window: &mut Window, cx: &mut App) {
+    window.set_window_title(&view.read(cx).window_title);
+    // Keys reach the window only through a focused element.
+    let editor = view.read(cx).panes[0].editor.clone();
+    editor.update(cx, |state, cx| state.focus(window, cx));
+    let this = view.downgrade();
+    window.on_window_should_close(cx, move |window, cx| {
+        ignore_closed_view(this.update(cx, |this, cx| this.close(window, cx)));
+        false
+    });
+}
+
+/// A window's title: `title` escaped, or the app's name without one.
+pub(crate) fn window_title(title: Option<&str>) -> SharedString {
+    title.map_or(Cow::Borrowed(strings::APP_NAME), escaped).into_owned().into()
 }
 
 impl DiffWindow {
@@ -696,7 +720,6 @@ impl DiffWindow {
             Self::load_origins(lookup, [left.text.clone(), right.text.clone()], window, cx);
         }
         let palette = Palette::new(&settings.colours);
-        let tones = palette.tones(cx.theme().is_dark());
         let names = [left.origin.path(), right.origin.path()].into_iter().flatten();
         let language = Language::of_run(names, None, settings.title.as_deref())
             .or_else(|| Language::of_scripts([left, right].map(|file| file.text.content())));
@@ -714,7 +737,7 @@ impl DiffWindow {
             },
             scrollbars: scrollbars::mode(settings.scrollbars),
             ruler_feed: &ruler_feed,
-            tones,
+            tones: palette.tones(cx.theme().is_dark()),
             chunked: colouring.chunked_factory(left.text.line_count().max(right.text.line_count())),
         };
         let resolving = Resolving::new(settings, [&left.text, &right.text]);
@@ -765,6 +788,7 @@ impl DiffWindow {
             found: Flash::default(),
             banner: settings.temporary.map(strings::temporary_banner),
             resolving,
+            window_title: window_title(settings.title.as_deref()),
             snapshot_failed: None,
             settings_errors: None,
             synced: [Pixels::ZERO; 2],
@@ -1764,7 +1788,7 @@ impl DiffWindow {
     /// failed snapshot leaves the file written and a banner says why. With `AfterSave::Exit`
     /// the window exits once the last save running lands with every side saved.
     fn save(&mut self, after: AfterSave, window: &mut Window, cx: &mut Context<Self>) {
-        if after == AfterSave::Exit && self.raise_merge(cx) {
+        if after == AfterSave::Exit && (self.hand_back(window, cx) || self.raise_merge(cx)) {
             return;
         }
         for side in SIDES {
@@ -1852,7 +1876,7 @@ impl DiffWindow {
 
     /// Close the window, asking first when a side has unsaved edits. The window exits with 0.
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.raise_merge(cx) {
+        if self.hand_back(window, cx) || self.raise_merge(cx) {
             return;
         }
         for side in SIDES {

@@ -13,7 +13,7 @@ The merge and diff tool is built and stable in regular use. v0.6.0, the workspac
 | Engine and front ends | Headless CLI, merge and diff windows, directory diff, native saves, recovery, file watches and bounded reads built | Parts A, B, D |
 | Review tools | Folding, comparison filters, line picks, unified diff, patch export, moved blocks and duplicate suggestions built | §A4, §A6; spec §4–§6 |
 | Line origins and syntax | Revision chips and 20 highlighted languages built | Parts C, F |
-| jj-native tools | Stack resolution, operation history, absorb, evolog, interdiff, headless resolution reuse and Show as merge built | Part I |
+| jj-native tools | Stack resolution, operation history, absorb, evolog, interdiff and headless resolution reuse built; conflicts in diffs open as merges | Part I |
 | Platforms | macOS, Linux and Windows builds; GNOME Wayland checked in a software-rendered VM; Windows x64 windows and tool integration checked on hardware | §E7 |
 | Accessibility and languages | Labelled controls and 14 UI languages. Catalogues share the English message IDs and arguments. Merge menus distinguish region picks, unresolved conflicts and whole-file picks. The release checklist calls for native-speaker review. Spoken screen-reader checks are deferred. | §A6.6, §E3.6, part J below |
 | Release checks | Routine checks live in `release-checklist.md`. VoiceOver work is deferred by the owner | §A7 |
@@ -63,9 +63,8 @@ Unordered. An item moves to §2 when a user need, a reproducing bug or a measure
 | gpui-kit upgrade or relocation of the editor patch | A needed dependency fix; relocation and upstream submissions need the owner | `gpui-kit-issues.md`; `vendor/gpui-base/PATCHES.md` |
 | Adopt jj's `WorkspaceOperationRunner` for snapshot, import/export, transaction end and stale recovery | The runner becomes public in `jj-frontend`; check at each jj upgrade | `jj-upgrade.md` §5; `DESIGN.md` part I |
 | `diff --since` with several revisions on each side, as `jj interdiff` 0.48 takes them | A workflow that compares a rewritten stack | spec §7.5.4; `DESIGN.md` §I6 |
-| Term-by-term diff of two conflicted versions; they show as `snapshot` markers | A workflow where the marker diff hides which term changed | spec §6.1; `DESIGN.md` §A7.1 |
-| A conflict on the right side of a diff, beside a file on the left, as a read-only merge; it shows as markers under the banner | A workflow that compares a resolved version with a later conflicted one | spec §7.5.4; `DESIGN.md` §I6 |
-| A region state of its own for a resolution Show as merge takes; it shows as edited (`E`) | A reader who takes the mark for an edit of their own | spec §7.5.4; `DESIGN.md` §I6 |
+| Term-by-term diff of two conflicted versions; the later one opens as a merge, and Show as diff shows `snapshot` markers | A workflow where the marker diff hides which term changed | spec §6.1, §7.5.4; `DESIGN.md` §A7.1 |
+| A region state of its own for a resolution a read-only merge takes from a later version; it shows as edited (`E`) | A reader who takes the mark for an edit of their own | spec §7.5.4; `DESIGN.md` §I6 |
 | git resolve-undo records | A gix writer that preserves and writes `REUC` | `gix-issues.md` |
 
 Performance tuning follows a measured failure. Error-type cleanup follows work in the affected path. Neither needs a separate project-wide task.

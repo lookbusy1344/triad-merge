@@ -11,9 +11,9 @@ use std::path::PathBuf;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity,
-    FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
-    Styled as _, Window, div, px,
+    AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Div, ElementId, FocusHandle,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Styled as _, Window,
+    div, px,
 };
 use merge_core::diff::DiffOptions;
 use merge_session::jj_native::{ChangeVersion, Evolog};
@@ -22,8 +22,8 @@ use merge_session::repository::Discovery;
 use merge_session::resolve::ResolveError;
 use vcs::CommitId;
 
+use crate::conflict_view::Opened;
 use crate::decorations::Fit;
-use crate::diff_window::DiffWindow;
 use crate::dir_window;
 use crate::load_error::LoadError;
 use crate::pick_list::{self, Activate, Leave, SelectNext, SelectPrevious, State};
@@ -374,7 +374,7 @@ impl EvologWindow {
     /// with it.
     fn opened(
         &mut self,
-        opened: Result<(AnyWindowHandle, Entity<DiffWindow>), OpenError>,
+        opened: Result<(AnyWindowHandle, Opened), OpenError>,
         cx: &mut Context<Self>,
     ) {
         self.loading = false;

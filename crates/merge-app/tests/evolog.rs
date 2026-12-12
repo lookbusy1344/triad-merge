@@ -10,7 +10,7 @@ mod jj {
     };
     use gpui_kit::{Entity, TestAppContext, VisualTestContext};
     use merge_app::MergeWindow;
-    use merge_app::diff_window::{DiffWindow, SHOW_MERGE_ID};
+    use merge_app::diff_window::DiffWindow;
     use merge_app::dir_window::DirWindow;
     use merge_app::evolog_window::{
         self, EvologStart, EvologWindow, FILES_NOTE_ID, FILES_SUMMARY_ID, REFRESH_ID, SUMMARY_ID,
@@ -195,14 +195,13 @@ mod jj {
     }
 
     #[gpui_kit::test]
-    fn a_conflicted_version_shows_as_a_read_only_merge_of_its_resolution(cx: &mut TestAppContext) {
+    fn a_conflicted_version_opens_as_a_read_only_merge_of_its_resolution(cx: &mut TestAppContext) {
         let fixture = Fixture::new();
         let [child, ..] = resolved_after_a_rebase(&fixture);
         let started = start(cx, &fixture, &child.change_id);
         click(cx, started.window, version_id(1));
         click(cx, started.window, file_id(0));
-        let (diff, _) = only_window::<DiffWindow>(cx);
-        click(cx, diff, SHOW_MERGE_ID);
+        assert_eq!(windows::<DiffWindow>(cx).len(), 0, "the merge window stands for the diff");
         let (merge, merging) = only_window::<MergeWindow>(cx);
         let sides: Vec<String> = cx.read(|cx| {
             let doc = merging.read(cx).document();
@@ -211,8 +210,8 @@ mod jj {
         assert_eq!(sides, ["3\n", "2\n"], "the conflict's sides");
         assert_eq!(crate::common::texts(cx, &merging), ("4\n".to_owned(), "4\n".to_owned()));
         press(cx, merge, "secondary-w");
-        assert_eq!(windows::<MergeWindow>(cx).len(), 0);
-        assert_eq!(windows::<DiffWindow>(cx).len(), 1);
+        assert_eq!(windows::<MergeWindow>(cx).len() + windows::<DiffWindow>(cx).len(), 0);
+        assert_eq!(started.finished.codes(), [], "the run goes on");
     }
 
     #[gpui_kit::test]

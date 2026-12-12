@@ -3,6 +3,8 @@
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+use merge_app::conflict_view::StandIn;
+use merge_app::diff_window::{DiffFile, DiffSettings};
 use merge_app::toolbar::{MORE_ID, Tool};
 use merge_app::window::{Editing, pick_id};
 use merge_app::{ExitCode, MergeWindow, WindowSettings};
@@ -91,4 +93,39 @@ fn the_toolbar_holds_no_picks_or_undo_and_keeps_navigation(cx: &mut TestAppConte
             .collect::<Vec<_>>()
     });
     assert_eq!(present, [false, false, false, false, false, true, true]);
+}
+
+/// A stand-in for a diff of two versions, as conflicts open in place of the diff window.
+fn stand_in() -> Box<StandIn> {
+    let side = |text: &str, title: &str| {
+        DiffFile::revision(merge_core::text::Text::from_utf8(text.to_owned()), title)
+    };
+    Box::new(StandIn::new(side("a\n", "before"), side("b\n", "after"), DiffSettings::default()))
+}
+
+#[gpui_kit::test]
+fn a_read_only_merge_that_stands_for_a_diff_ends_as_the_diff_would(cx: &mut TestAppContext) {
+    let settings = WindowSettings {
+        editing: Editing::ReadOnly,
+        stands_for: Some(stand_in()),
+        ..WindowSettings::default()
+    };
+    let (window, _, finished) = common::open_with(cx, resolved(), &settings);
+    press(cx, window, "secondary-w");
+    assert_eq!(finished.codes(), [ExitCode::Resolved]);
+}
+
+#[gpui_kit::test]
+fn a_merge_that_stands_for_a_diff_ends_with_0_though_cancelled(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let settings = WindowSettings {
+        destination: Some(merge_session::resolve::Destination::file_at(dir.path().join("out"))),
+        stands_for: Some(stand_in()),
+        ..WindowSettings::default()
+    };
+    let unchanged = common::doc("a\nb\nc\n", "a\nL\nc\n", "a\nR\nc\n");
+    let (window, _, finished) = common::open_with(cx, unchanged, &settings);
+    press(cx, window, "secondary-w");
+    assert!(!cx.has_pending_prompt(), "nothing changed since it opened");
+    assert_eq!(finished.codes(), [ExitCode::Resolved]);
 }

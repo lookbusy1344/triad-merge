@@ -1302,10 +1302,16 @@ pub(crate) fn conflict_markers_side(title: &str) -> SharedString {
     t!("conflict-markers-side", title = title).into()
 }
 
-/// The diff window's banner over the working-copy file `path`, conflicted now, beside an
-/// earlier version.
-pub(crate) fn conflict_markers_now(path: &str) -> SharedString {
-    t!("conflict-markers-now", path = path).into()
+/// The banner of the merge window a working-copy file's conflict opens in, from a diff
+/// window of `path` (spec §7.5.4).
+pub(crate) fn resolve_here(path: &str) -> SharedString {
+    t!("resolve-here", path = path).into()
+}
+
+/// The read-only merge window's banner over the conflict the version titled `title` stores
+/// (spec §7.5.4).
+pub(crate) fn stored_merge(title: &str) -> SharedString {
+    t!("stored-merge", title = title).into()
 }
 
 /// The read-only merge window's banner (spec §7.5.4): the conflict in the version titled
@@ -1324,8 +1330,11 @@ texts! {
     conflict_markers_file = "conflict-markers-file";
     /// The button beside it, which opens the merge window.
     resolve_conflict = "resolve-conflict";
-    /// The button beside the banner over a version's conflict, beside the later version that
-    /// resolved it, which opens the read-only merge window (spec §7.5.4).
+    /// The button in a merge window's banner that opens the diff it stands in for (spec
+    /// §7.5.4).
+    show_diff = "show-diff";
+    /// The button in a diff's markers banner that brings back the merge window the diff
+    /// stands in for (spec §7.5.4).
     show_merge = "show-merge";
     /// The accessible name and tooltip of the icon button on a row of the history window.
     history_compare_current = "history-compare-current";

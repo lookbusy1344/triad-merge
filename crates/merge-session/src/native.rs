@@ -23,7 +23,7 @@ pub struct NativeDiff {
     pub left_at: LeftAt,
     pub right: PathBuf,
     /// The revision whose conflict jj stores at the path and the left side shows as its
-    /// markers, which Show as merge opens (spec §6.1); none for a file.
+    /// markers, which opens as a merge in its place (spec §7.5.4); none for a file.
     pub conflict: Option<RevSpec>,
 }
 

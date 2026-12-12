@@ -6,7 +6,9 @@ mod alert;
 mod assets;
 mod blink;
 mod button;
+mod child_window;
 mod choice;
+pub mod conflict_view;
 #[cfg(test)]
 mod contrast;
 mod corners;

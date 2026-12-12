@@ -5,7 +5,6 @@
 //! them to the core and applies the core's corrections. Picks, undo and redo come from the
 //! core as patches, which the window applies to the editor with recording muted.
 
-use std::borrow::Cow;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -42,7 +41,7 @@ use merge_core::journal::RestoreError;
 use merge_core::merge3::{Inputs, Kind, LEFT, RIGHT, Source};
 use merge_core::suggest::{self, EditSuggestion};
 use merge_core::text::Text;
-use merge_core::unusual::{Unusual, escaped};
+use merge_core::unusual::Unusual;
 use merge_session::MergeRules;
 use merge_session::ending::{Closing, SaveFailed, Undone, UnresolvedSave};
 use merge_session::origin::{self, find_merge};
@@ -70,9 +69,12 @@ use merge_view::tabs::{Drawing, Mark};
 use merge_view::{scroll, status};
 use vcs::{IdKind, RepoKind, VcsError};
 
+use crate::ExitCode;
 use crate::alert;
 use crate::blink::{self, EdgeBar, Flash, SearchSteps};
 use crate::choice::{self, Choice, MenuChoice};
+use crate::conflict_view::StandIn;
+use crate::diff_window::DiffWindow;
 use crate::editor_sync::{self, Caret};
 use crate::id_chip::{Named, id_chip};
 use crate::input_find::{self};
@@ -228,6 +230,9 @@ pub const RESULT_ID: &str = "result";
 /// The banner after another program changed OUTPUT (spec §6.3).
 pub const OUTPUT_BANNER_ID: &str = "output-banner";
 pub const NOTICE_BANNER_ID: &str = "notice-banner";
+/// The button in the notice banner that opens the diff a merge window stands in for (spec
+/// §7.5.4).
+pub const SHOW_DIFF_ID: &str = "show-diff";
 /// The overview ruler beside the result.
 pub const RULER_ID: &str = "ruler";
 pub const ROWS_ID: &str = "rows";
@@ -459,6 +464,9 @@ pub struct WindowSettings {
     pub notice: Option<SharedString>,
     /// Whether the window changes the merge (spec §7.5.4).
     pub editing: Editing,
+    /// The diff this window opened in place of, which Show as diff opens; the window then
+    /// ends as that diff would (spec §7.5.4).
+    pub stands_for: Option<Box<StandIn>>,
     /// The conflicts each parent commit holds at the merged path (spec §7.5.1): the window
     /// draws the conflicts they share with the merge in the inherited tone.
     pub parents: Vec<Inputs>,
@@ -533,6 +541,7 @@ impl Default for WindowSettings {
             watch_output: Watching::Off,
             notice: None,
             editing: Editing::Allowed,
+            stands_for: None,
             parents: Vec::new(),
         }
     }
@@ -695,6 +704,11 @@ pub struct MergeWindow {
     limit: ByteLimit,
     /// The opener's warning, which a banner shows while the window is open.
     notice: Option<SharedString>,
+    /// The window's title while this view shows.
+    window_title: SharedString,
+    /// The diff this window stands in for, and its view once Show as diff built it.
+    stands_for: Option<Box<StandIn>>,
+    diff_view: Option<Entity<DiffWindow>>,
     /// The conflicts a parent commit holds too, drawn in the inherited tone.
     inherited: Inherited,
     /// What the last Save or Save Copy As wrote, until the merge next changes.
@@ -786,27 +800,29 @@ pub fn open(doc: MergeDocument, settings: WindowSettings, cx: &mut App) -> Openi
         window_bounds: Some(crate::window_bounds(settings.window_size, cx)),
         ..crate::menu_bar::window_options()
     };
-    let title = SharedString::from(
-        settings.title.as_deref().map_or(Cow::Borrowed(strings::APP_NAME), escaped).into_owned(),
-    );
     open_window(options, cx, move |window, cx| {
-        window.set_window_title(&title);
         let view = cx.new(|cx| MergeWindow::new(doc, panes, rows, &settings, window, cx));
-        // Keys reach the window only through a focused element.
-        let result = view.read(cx).result.clone();
-        result.update(cx, |state, cx| state.focus(window, cx));
+        show(&view, window, cx);
         // A measured run starts at the top, so runs compare with the ones in DESIGN.md §A6.7.
         if settings.measure.is_none() {
             view.update(cx, |this, cx| this.open_on_first_target(window, cx));
         }
-        // Closing the window is Cancel, which decides whether and how the session ends.
-        let this = view.downgrade();
-        window.on_window_should_close(cx, move |window, cx| {
-            ignore_closed_view(this.update(cx, |this, cx| this.cancel(window, cx)));
-            false
-        });
         view
     })
+}
+
+/// Make `view` the one `window` shows: its title, its focus and its close.
+pub(crate) fn show(view: &Entity<MergeWindow>, window: &mut Window, cx: &mut App) {
+    window.set_window_title(&view.read(cx).window_title);
+    // Keys reach the window only through a focused element.
+    let result = view.read(cx).result.clone();
+    result.update(cx, |state, cx| state.focus(window, cx));
+    // Closing the window is Cancel, which decides whether and how the session ends.
+    let this = view.downgrade();
+    window.on_window_should_close(cx, move |window, cx| {
+        ignore_closed_view(this.update(cx, |this, cx| this.cancel(window, cx)));
+        false
+    });
 }
 
 /// Where `settings` say Save & Exit writes, and how.
@@ -970,6 +986,9 @@ impl MergeWindow {
             settings_errors: None,
             limit: settings.limit,
             notice: settings.notice.clone(),
+            window_title: crate::diff_window::window_title(settings.title.as_deref()),
+            stands_for: settings.stands_for.clone(),
+            diff_view: None,
             inherited,
             save_note: None,
             copying: None,
@@ -3557,14 +3576,54 @@ impl Render for MergeWindow {
                 window.is_fullscreen(),
             ))
             .children(render_banner(self.settings_errors.as_ref(), |v| &mut v.settings_errors, cx))
-            .children(
-                self.notice.clone().map(|text| alert::warning_banner(NOTICE_BANNER_ID, text, cx)),
-            )
+            .children(self.render_notice(cx))
             .children(
                 self.output_banner().map(|text| alert::warning_banner(OUTPUT_BANNER_ID, text, cx)),
             )
             .child(div().flex().flex_1().min_h_0().w_full().children(sidebar).child(body))
             .child(status)
+    }
+}
+
+impl MergeWindow {
+    /// The opener's warning, with Show as diff when the window stands in for a diff.
+    fn render_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let text = self.notice.clone()?;
+        if self.stands_for.is_none() {
+            return Some(alert::warning_banner(NOTICE_BANNER_ID, text, cx).into_any_element());
+        }
+        let show = cx.listener(|this, _: &ClickEvent, window, cx| this.show_diff(window, cx));
+        let button = (SHOW_DIFF_ID, strings::show_diff());
+        Some(alert::warning_banner_with_button(NOTICE_BANNER_ID, text, button, show, cx))
+    }
+
+    /// Show the diff this window stands in for, in its place in this window.
+    fn show_diff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(stand_in) = self.stands_for.as_deref() else {
+            return;
+        };
+        let diff = self.diff_view.get_or_insert_with(|| stand_in.build(window, cx)).clone();
+        let this = cx.entity();
+        diff.update(cx, |diff, _| diff.stand_for(this));
+        crate::conflict_view::swap(&diff, window, cx);
+        crate::diff_window::show(&diff, window, cx);
+    }
+
+    /// The code the window ends with: `code`, or the diff's 0 when it stands in for one and
+    /// did not fail. The diff view goes with it.
+    pub(crate) fn ending(&mut self, code: ExitCode) -> ExitCode {
+        // The diff view holds this one; dropping it here frees both.
+        self.diff_view = None;
+        match code {
+            ExitCode::Resolved | ExitCode::Conflicts | ExitCode::Cancelled
+                if self.stands_for.is_some() =>
+            {
+                ExitCode::Resolved
+            }
+            ExitCode::Resolved | ExitCode::Conflicts | ExitCode::Cancelled | ExitCode::Error => {
+                code
+            }
+        }
     }
 }
 

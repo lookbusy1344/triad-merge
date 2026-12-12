@@ -23,7 +23,7 @@ use merge_session::invocation::{
 use merge_session::jj_native::Listing;
 use merge_session::native::InterdiffFile;
 use merge_session::repository::{Handoff, RunRepository};
-use merge_session::resolve::{ConflictPair, Destination, Snapshot};
+use merge_session::resolve::{Destination, Snapshot};
 use merge_session::semantics::Caller;
 use merge_view::local_time::LocalOffset;
 use merge_view::status::FileNames;
@@ -31,9 +31,9 @@ use vcs::RepoKind;
 
 use crate::absorb_window::{self, AbsorbStart};
 use crate::assets::AppAssets;
+use crate::conflict_view::Opened;
 use crate::diff_window::{
-    self, ConflictHelp, DiffFile, DiffLookup, DiffSettings, MergeSource, Origin, Pairing, Resolver,
-    ShowMerge,
+    ConflictHelp, ConflictMerge, DiffFile, DiffLookup, DiffSettings, MergeSource, Origin, Resolver,
 };
 use crate::dir_window::{self, DirStart, Source};
 use crate::evolog_window::{self, EvologStart};
@@ -115,7 +115,7 @@ pub fn run(form: WindowForm) -> ExitCode {
                 absent: [None, None],
                 readonly: [diff.readonly_left, diff.readonly_right],
             };
-            let ToolDiff { left, right, origins, kind, title, temporary, show_merge: _ } =
+            let ToolDiff { left, right, origins, kind, title, temporary, merge: _ } =
                 match tool_diff(pair, diff.title, repo, working_dir(dir)) {
                     Ok(loaded) => loaded,
                     Err(error) => return report(&error.to_string()),
@@ -264,15 +264,12 @@ fn run_diff_since(
             return report("diff --since has no file to open");
         };
         let shown = path.to_string();
-        let source = MergeSource {
-            file: root.join(path.as_std_path()),
-            pair: Pairing::Versions(ConflictPair::Interdiff(Box::new(interdiff.clone()))),
-            discovery: repo.discovery().clone(),
-        };
-        let ToolDiff { left, right, origins, kind, title: shown, temporary: _, show_merge } =
+        let file = root.join(path.as_std_path());
+        let source = dir_window::interdiff_source(file, &interdiff, repo.discovery());
+        let ToolDiff { left, right, origins, kind, title: shown, temporary: _, merge } =
             dir_window::interdiff_diff(&interdiff, texts, shown, Some(source));
         let settings = DiffSettings {
-            show_merge: show_merge.map(|source| Box::new(ShowMerge::new(source, base.clone()))),
+            merge: merge.map(|source| Box::new(ConflictMerge::new(source, base.clone()))),
             ..diff_settings(title.or(shown), diff, base, origins, kind)
         };
         return launch_diff(left, right, settings, errors, bindings);
@@ -417,8 +414,9 @@ pub(crate) struct ToolDiff {
     pub title: Option<String>,
     /// The tool whose temporary copy a side is, opened read-only (spec §7.1).
     pub temporary: Option<Tool>,
-    /// The versions of a jj change whose conflict Show as merge opens (spec §7.5.4).
-    pub show_merge: Option<MergeSource>,
+    /// Where the sides' stored conflicts come from, which open in the merge window (spec
+    /// §7.5.4).
+    pub merge: Option<MergeSource>,
 }
 
 /// Load `pair` from the working directory `cwd`, in the run's repository `repo`, as
@@ -443,7 +441,7 @@ pub(crate) fn tool_diff(
     let kind = repo.kind();
     let origins =
         DiffLookup::Tool { paths: pair.paths, title: title.clone(), cwd, repo: Handoff::new(repo) };
-    Ok(ToolDiff { left, right, origins: Some(origins), kind, title, temporary, show_merge: None })
+    Ok(ToolDiff { left, right, origins: Some(origins), kind, title, temporary, merge: None })
 }
 
 /// The pane a tool diff's side opens.
@@ -487,16 +485,14 @@ fn run_native_diff(
         Err(error) => return report(&error.to_string()),
     };
     let file = working_dir(dir).join(&path);
-    let show_merge =
-        MergeSource::beside_right(file.clone(), native.conflict.take(), repo.discovery())
-            .map(|source| Box::new(ShowMerge::new(source, base.clone())));
+    let merge = MergeSource::beside_right(file.clone(), native.conflict.take(), repo.discovery())
+        .map(|source| Box::new(ConflictMerge::new(source, base.clone())));
     let origins = DiffLookup::Native { path: file, rev, repo: Handoff::new(repo) };
     let (left, right) = match native_sides(native, base.limit) {
         Ok(sides) => sides,
         Err(error) => return report(&error.to_string()),
     };
-    let settings =
-        DiffSettings { show_merge, ..diff_settings(title, diff, base, Some(origins), kind) };
+    let settings = DiffSettings { merge, ..diff_settings(title, diff, base, Some(origins), kind) };
     launch_diff(left, right, settings, errors, bindings)
 }
 
@@ -577,11 +573,19 @@ fn launch_diff(
     bindings: KeyBindings,
 ) -> ExitCode {
     launch(bindings, move |cx| {
-        let opening = diff_window::open(left, right, settings, cx);
-        let opening = crate::window::then_update(opening, cx, move |view, cx| {
-            view.update(cx, |view, cx| view.set_settings_errors(&errors, cx));
-        });
-        opened(opening, cx)
+        let opening = crate::conflict_view::open(left, right, settings, cx);
+        cx.spawn(async move |cx| {
+            let (_, view) = opening.await?;
+            cx.update(|cx| match view {
+                Opened::Diff(view) => {
+                    view.update(cx, |view, cx| view.set_settings_errors(&errors, cx));
+                }
+                Opened::Merge(view) => {
+                    view.update(cx, |view, cx| view.set_settings_errors(&errors, cx));
+                }
+            });
+            Ok(())
+        })
     })
 }
 
@@ -622,7 +626,8 @@ pub(crate) fn diff_settings(
         cwd: base.cwd,
         temporary: None,
         open_at: None,
-        show_merge: None,
+        merge: None,
+        failed: None,
     }
 }
 

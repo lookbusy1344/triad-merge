@@ -1,5 +1,7 @@
-//! Headless tests of conflict markers in the diff window (spec §6.1): the banners, and
-//! Resolve, which opens the working-copy file's conflict in the merge window and comes back.
+//! Headless tests of conflicts in triad's own diff windows (spec §6.1, §7.5.4): a file whose
+//! conflict the working copy holds opens in the merge window in place of the diff window,
+//! Show as diff opens the diff it stands for, and a conflict that cannot open falls back to
+//! the diff window with its markers and the reason.
 
 use std::path::Path;
 
@@ -8,7 +10,7 @@ use merge_app::diff_window::{
     DiffWindow, RESOLVE_FAILED_ID, RESOLVE_ID, SHOW_MERGE_ID, markers_banner_id,
 };
 use merge_app::dir_window::{self, DirStart, DirWindow, Source, file_id};
-use merge_app::window::pick_id;
+use merge_app::window::{NOTICE_BANNER_ID, SHOW_DIFF_ID, pick_id};
 use merge_app::{ExitCode, MergeWindow, WindowSettings};
 use merge_core::diff::DiffOptions;
 use merge_core::diff2::Side;
@@ -27,8 +29,8 @@ const BASE: &[u8] = b"a\n";
 const LEFT: &[u8] = b"left\n";
 const RIGHT: &[u8] = b"right\n";
 const MARKERS: &[u8] = b"<<<<<<< ours\nleft\n||||||| base\na\n=======\nright\n>>>>>>> theirs\n";
-const FILE_BANNER: &str =
-    "This file holds conflict markers. Resolve opens its sides in the merge window.";
+const RESOLVE_HERE: &str = "a.txt holds a conflict, so it opens here to resolve.";
+const SIDE_BANNER: &str = " holds a conflict, shown here as its markers.";
 const LEFT_PANE: usize = 0;
 const FIRST_ROW: RowIx = RowIx::new(0);
 
@@ -45,13 +47,9 @@ fn stopped() -> vcs_git::testing::Fixture {
     fixture
 }
 
-/// The directory window on the changes against `rev` in the repository at `root`, with its
-/// one file open in the diff window.
-fn open(
-    cx: &mut TestAppContext,
-    root: &Path,
-    rev: Option<String>,
-) -> (Started<DirWindow>, AnyWindowHandle, Entity<DiffWindow>) {
+/// The directory window on the changes against `rev` in the repository at `root`, its one
+/// file clicked.
+fn open(cx: &mut TestAppContext, root: &Path, rev: Option<String>) -> Started<DirWindow> {
     let start = DirStart {
         cwd: root.to_owned(),
         source: Source::Changes { rev },
@@ -64,8 +62,7 @@ fn open(
     };
     let started = crate::common::start_tool(cx, start, dir_window::start);
     click(cx, started.window, file_id(0));
-    let (diff, view) = only_window::<DiffWindow>(cx);
-    (started, diff, view)
+    started
 }
 
 fn shows(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) -> bool {
@@ -75,91 +72,134 @@ fn shows(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) -> 
     })
 }
 
-fn right_text(cx: &mut TestAppContext, view: &Entity<DiffWindow>) -> String {
-    cx.read(|cx| view.read(cx).document().text(Side::Right).to_string())
+fn text(cx: &mut TestAppContext, view: &Entity<DiffWindow>, side: Side) -> String {
+    cx.read(|cx| view.read(cx).document().text(side).to_string())
 }
 
-/// Resolve the conflict of `root`'s one changed file for the left, from the diff window, and
-/// check what each step leaves.
-fn resolve_left(cx: &mut TestAppContext, root: &Path, rev: Option<String>, semantics: Semantics) {
-    let (started, diff, view) = open(cx, root, rev);
-    let banner = markers_banner_id(Side::Right);
-    assert_eq!(label(cx, diff, banner), FILE_BANNER);
-    assert!(!shows(cx, diff, markers_banner_id(Side::Left)), "the left side is whole");
+fn read_only(cx: &mut TestAppContext, view: &Entity<DiffWindow>) -> [bool; 2] {
+    [Side::Left, Side::Right]
+        .map(|side| cx.read(|cx| view.read(cx).editor(side).read(cx).presentation().is_readonly()))
+}
 
-    click(cx, diff, RESOLVE_ID);
+/// Open `root`'s one changed file, which the working copy holds conflicted, from the
+/// listing: it opens in the merge window, under `semantics`, with no diff window. Resolve it
+/// for the left and check what each step leaves.
+fn resolve_left(cx: &mut TestAppContext, root: &Path, rev: Option<String>, semantics: Semantics) {
+    let started = open(cx, root, rev);
+    assert_eq!(windows::<DiffWindow>(cx).len(), 0, "the merge window stands for the diff");
     let (merge, merging) = only_window::<MergeWindow>(cx);
     let found = cx.read(|cx| merging.read(cx).document().options().semantics);
     assert_eq!(found, semantics);
-    // Neither key ends the diff window while the merge window is open.
-    press(cx, diff, "secondary-w");
-    press(cx, diff, "secondary-q");
-    assert_eq!(windows::<DiffWindow>(cx).len(), 1);
-    assert_eq!(windows::<MergeWindow>(cx).len(), 1);
+    assert_eq!(label(cx, merge, NOTICE_BANNER_ID), RESOLVE_HERE);
 
     click(cx, merge, pick_id(LEFT_PANE, FIRST_ROW));
     press(cx, merge, "secondary-q");
-    crate::common::wait(cx, merge_app::diff_window::DIFF_DEBOUNCE);
     assert_eq!(std::fs::read(root.join("a.txt")).expect("a.txt reads"), LEFT);
     assert_eq!(windows::<MergeWindow>(cx).len(), 0);
-    assert_eq!(right_text(cx, &view), "left\n", "the diff window reads the result");
-    assert!(!shows(cx, diff, banner), "no conflict is left");
-
-    // The diff window's own end goes to the directory window again.
-    press(cx, diff, "secondary-w");
-    assert_eq!(windows::<DiffWindow>(cx).len(), 0);
+    // The merge window's end goes to the directory window, as the diff window's would.
     assert_eq!(started.finished.codes(), []);
     press(cx, started.window, "escape");
     assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
 }
 
 #[gpui_kit::test]
-fn resolve_opens_git_s_conflict_and_comes_back_to_the_diff(cx: &mut TestAppContext) {
+fn git_s_conflict_opens_in_the_merge_window_and_saves(cx: &mut TestAppContext) {
     let fixture = stopped();
     resolve_left(cx, fixture.root().as_std_path(), None, Semantics::Git);
 }
 
 #[gpui_kit::test]
-fn a_cancelled_merge_leaves_the_conflict_and_its_banner(cx: &mut TestAppContext) {
+fn a_cancelled_merge_leaves_the_conflict_and_goes_back_to_the_list(cx: &mut TestAppContext) {
     let fixture = stopped();
-    let (_started, diff, view) = open(cx, fixture.root().as_std_path(), None);
-    click(cx, diff, RESOLVE_ID);
+    let root = fixture.root().as_std_path();
+    let started = open(cx, root, None);
     let (merge, _) = only_window::<MergeWindow>(cx);
     press(cx, merge, "secondary-w");
-    assert_eq!(windows::<MergeWindow>(cx).len(), 0);
-    assert_eq!(right_text(cx, &view).as_bytes(), MARKERS);
-    assert!(shows(cx, diff, markers_banner_id(Side::Right)));
+    assert_eq!(windows::<MergeWindow>(cx).len() + windows::<DiffWindow>(cx).len(), 0);
+    assert_eq!(std::fs::read(root.join("a.txt")).expect("a.txt reads"), MARKERS);
+    assert_eq!(started.finished.codes(), []);
     // It opens again.
-    click(cx, diff, RESOLVE_ID);
+    click(cx, started.window, file_id(0));
     assert_eq!(windows::<MergeWindow>(cx).len(), 1);
 }
 
 #[gpui_kit::test]
-fn a_conflict_that_cannot_open_says_why_in_the_diff_window(cx: &mut TestAppContext) {
+fn show_as_diff_and_show_as_merge_swap_the_views_in_one_window(cx: &mut TestAppContext) {
     let fixture = stopped();
-    let root = fixture.root().as_std_path();
-    let (_started, diff, _) = open(cx, root, None);
-    // Another program resolved it since.
-    std::fs::write(root.join("a.txt"), LEFT).expect("a.txt is written");
-    click(cx, diff, RESOLVE_ID);
-    assert_eq!(windows::<MergeWindow>(cx).len(), 0);
-    assert_eq!(
-        label(cx, diff, RESOLVE_FAILED_ID),
-        "a.txt has no conflict markers left in the working tree, so it looks resolved; mark it \
-         resolved, or put its markers back to merge it again"
-    );
-    // The diff window still closes.
-    press(cx, diff, "secondary-w");
+    let started = open(cx, fixture.root().as_std_path(), None);
+    let (merge, _) = only_window::<MergeWindow>(cx);
+    click(cx, merge, SHOW_DIFF_ID);
+    assert_eq!(windows::<MergeWindow>(cx).len(), 0, "the diff takes the merge's place");
+    let (diff, view) = only_window::<DiffWindow>(cx);
+    assert_eq!(diff, merge, "one window");
+    assert_eq!(text(cx, &view, Side::Right).as_bytes(), MARKERS);
+    assert_eq!(read_only(cx, &view), [true, true], "the merge view owns the file");
+    let title = cx.read(|cx| view.read(cx).title(Side::Right).clone());
+    assert_eq!(label(cx, diff, markers_banner_id(Side::Right)), format!("{title}{SIDE_BANNER}"));
+    assert!(!shows(cx, diff, RESOLVE_ID), "the merge view resolves it");
+
+    click(cx, diff, SHOW_MERGE_ID);
     assert_eq!(windows::<DiffWindow>(cx).len(), 0);
+    let (back, _) = only_window::<MergeWindow>(cx);
+    assert_eq!(back, merge);
+    assert_eq!(label(cx, merge, NOTICE_BANNER_ID), RESOLVE_HERE);
+    // Each swap keeps the other view: the diff comes back as it was.
+    click(cx, merge, SHOW_DIFF_ID);
+    assert_eq!(only_window::<DiffWindow>(cx).1, view);
+    assert_eq!(started.finished.codes(), []);
 }
 
 #[gpui_kit::test]
-fn a_file_without_markers_shows_no_banner(cx: &mut TestAppContext) {
+fn closing_the_diff_closes_the_window_as_the_merge_view_would(cx: &mut TestAppContext) {
+    let fixture = stopped();
+    let root = fixture.root().as_std_path();
+    let started = open(cx, root, None);
+    let (merge, _) = only_window::<MergeWindow>(cx);
+    click(cx, merge, SHOW_DIFF_ID);
+    press(cx, merge, "secondary-w");
+    assert_eq!(windows::<MergeWindow>(cx).len() + windows::<DiffWindow>(cx).len(), 0);
+    assert_eq!(std::fs::read(root.join("a.txt")).expect("a.txt reads"), MARKERS);
+    assert_eq!(started.finished.codes(), [], "the list window comes back");
+}
+
+#[gpui_kit::test]
+fn closing_the_diff_over_unsaved_picks_asks_in_the_merge_view(cx: &mut TestAppContext) {
+    let fixture = stopped();
+    open(cx, fixture.root().as_std_path(), None);
+    let (merge, _) = only_window::<MergeWindow>(cx);
+    click(cx, merge, pick_id(LEFT_PANE, FIRST_ROW));
+    click(cx, merge, SHOW_DIFF_ID);
+    press(cx, merge, "secondary-w");
+    assert!(cx.has_pending_prompt(), "the pick is unsaved");
+    assert_eq!(windows::<DiffWindow>(cx).len(), 0, "the merge view asks");
+    assert_eq!(windows::<MergeWindow>(cx).len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_conflict_that_cannot_open_shows_its_markers_and_says_why(cx: &mut TestAppContext) {
+    let fixture = vcs_git::testing::Fixture::new();
+    fixture.commit("one", &[("a.txt", BASE)]);
+    // Markers that git holds no stages for, and that do not parse.
+    fixture.write("a.txt", b"<<<<<<< ours\nleft\n");
+    let started = open(cx, fixture.root().as_std_path(), None);
+    assert_eq!(windows::<MergeWindow>(cx).len(), 0);
+    let (diff, _) = only_window::<DiffWindow>(cx);
+    assert_eq!(label(cx, diff, RESOLVE_FAILED_ID), "a.txt: line 1: the conflict is not closed");
+    assert!(shows(cx, diff, RESOLVE_ID), "Resolve tries again");
+    press(cx, diff, "secondary-w");
+    assert_eq!(windows::<DiffWindow>(cx).len(), 0);
+    assert_eq!(started.finished.codes(), []);
+}
+
+#[gpui_kit::test]
+fn a_file_without_markers_opens_in_the_diff_window(cx: &mut TestAppContext) {
     let fixture = vcs_git::testing::Fixture::new();
     fixture.commit("one", &[("a.txt", BASE)]);
     fixture.stage(&[("a.txt", BASE)]);
     fixture.write("a.txt", LEFT);
-    let (_started, diff, _) = open(cx, fixture.root().as_std_path(), None);
+    open(cx, fixture.root().as_std_path(), None);
+    assert_eq!(windows::<MergeWindow>(cx).len(), 0);
+    let (diff, _) = only_window::<DiffWindow>(cx);
     assert!(!shows(cx, diff, markers_banner_id(Side::Right)));
     assert!(!shows(cx, diff, RESOLVE_ID));
 }
@@ -169,7 +209,7 @@ mod jj {
     use vcs_jj::testing::Fixture;
 
     #[gpui_kit::test]
-    fn resolve_opens_jj_s_conflict_and_comes_back_to_the_diff(cx: &mut TestAppContext) {
+    fn jj_s_conflict_opens_in_the_merge_window_and_saves(cx: &mut TestAppContext) {
         let fixture = Fixture::new();
         let [base, _, _] = fixture.three_way("a.txt", [BASE, LEFT, RIGHT]);
         fixture.check_out_to_disk();
@@ -180,72 +220,53 @@ mod jj {
     }
 
     /// A merge working copy whose parents conflict at `a.txt`, one conflict between
-    /// unchanged lines, the file on disk resolved as `a\nLR\nc\n`; the diff window on it
-    /// from the listing against the parents.
-    fn resolved_on_disk(
-        cx: &mut TestAppContext,
-        fixture: &Fixture,
-    ) -> (Started<DirWindow>, AnyWindowHandle, Entity<DiffWindow>) {
+    /// unchanged lines, the file on disk resolved as `a\nLR\nc\n`; the listing against the
+    /// parents, its file clicked.
+    fn resolved_on_disk(cx: &mut TestAppContext, fixture: &Fixture) -> Started<DirWindow> {
         fixture.three_way("a.txt", [b"a\nb\nc\n", b"a\nL\nc\n", b"a\nR\nc\n"]);
         fixture.check_out_to_disk();
         fixture.write("a.txt", b"a\nLR\nc\n");
         open(cx, fixture.root().as_std_path(), None)
     }
 
-    fn merged_text(cx: &mut TestAppContext) -> (AnyWindowHandle, String) {
-        let (merge, view) = only_window::<MergeWindow>(cx);
-        let text = cx.read(|cx| view.read(cx).document().text());
-        (merge, text)
-    }
-
     #[gpui_kit::test]
-    fn a_conflict_at_the_revision_shows_as_a_merge_of_the_working_copy_file(
+    fn a_conflict_at_the_revision_opens_as_a_merge_of_the_working_copy_file(
         cx: &mut TestAppContext,
     ) {
         let fixture = Fixture::new();
-        let (started, diff, view) = resolved_on_disk(cx, &fixture);
+        let started = resolved_on_disk(cx, &fixture);
+        assert_eq!(windows::<DiffWindow>(cx).len(), 0);
+        let (merge, merging) = only_window::<MergeWindow>(cx);
+        assert_eq!(
+            crate::common::texts(cx, &merging),
+            ("a\nLR\nc\n".to_owned(), "a\nLR\nc\n".to_owned())
+        );
+        // The diff it stands for names the sides.
+        click(cx, merge, SHOW_DIFF_ID);
+        let (diff, view) = only_window::<DiffWindow>(cx);
         let titles =
             cx.read(|cx| [Side::Left, Side::Right].map(|s| view.read(cx).title(s).clone()));
-        assert!(!shows(cx, diff, RESOLVE_ID), "the right side holds no markers");
+        assert_eq!(read_only(cx, &view), [true, true]);
         click(cx, diff, SHOW_MERGE_ID);
-        let (merge, text) = merged_text(cx);
-        assert_eq!(text, "a\nLR\nc\n");
         assert_eq!(
-            label(cx, merge, merge_app::window::NOTICE_BANNER_ID),
+            label(cx, merge, NOTICE_BANNER_ID),
             format!("Read-only: the conflict in {}, as {} resolved it.", titles[0], titles[1])
         );
         press(cx, merge, "secondary-w");
         assert_eq!(windows::<MergeWindow>(cx).len(), 0);
-        assert_eq!(right_text(cx, &view), "a\nLR\nc\n");
+        assert_eq!(std::fs::read(fixture.root().join("a.txt")).expect("a.txt"), b"a\nLR\nc\n");
         assert_eq!(started.finished.codes(), []);
     }
 
     #[gpui_kit::test]
-    fn show_as_merge_takes_the_right_pane_s_unsaved_edits(cx: &mut TestAppContext) {
-        let fixture = Fixture::new();
-        let (_started, diff, view) = resolved_on_disk(cx, &fixture);
-        act(cx, diff, |window, cx| {
-            view.read(cx).editor(Side::Right).clone().update(cx, |state, cx| {
-                state.focus(window, cx);
-                state.set_search_query("LR", false, cx);
-                state.replace_all_search_matches("MINE", window, cx);
-            });
-        });
-        cx.run_until_parked();
-        assert_eq!(right_text(cx, &view), "a\nMINE\nc\n");
-        click(cx, diff, SHOW_MERGE_ID);
-        assert_eq!(merged_text(cx).1, "a\nMINE\nc\n");
-        assert_eq!(std::fs::read(fixture.root().join("a.txt")).expect("a.txt"), b"a\nLR\nc\n");
-    }
-
-    #[gpui_kit::test]
-    fn a_file_at_the_revision_offers_no_merge_though_it_holds_markers(cx: &mut TestAppContext) {
+    fn markers_committed_as_text_open_in_the_diff_window(cx: &mut TestAppContext) {
         let fixture = Fixture::new();
         fixture.commit("markers", &[("a.txt", MARKERS)]);
         fixture.check_out_to_disk();
         fixture.write("a.txt", b"resolved\n");
-        let (_started, diff, _) = open(cx, fixture.root().as_std_path(), None);
+        open(cx, fixture.root().as_std_path(), None);
+        assert_eq!(windows::<MergeWindow>(cx).len(), 0, "they are text, not a conflict jj stores");
+        let (diff, _) = only_window::<DiffWindow>(cx);
         assert!(shows(cx, diff, markers_banner_id(Side::Left)), "the left side holds markers");
-        assert!(!shows(cx, diff, SHOW_MERGE_ID), "they are text, not a conflict jj stores");
     }
 }

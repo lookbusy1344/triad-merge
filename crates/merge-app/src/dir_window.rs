@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId, Entity, IntoElement,
+    AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId, IntoElement,
     ParentElement as _, Pixels, Render, Window, px,
 };
 use merge_core::diff::DiffOptions;
@@ -21,10 +21,9 @@ use merge_session::jj_native::Interdiff;
 use merge_session::native::{self, Against, InterdiffListing, Listing};
 use merge_session::repository::{Discovery, Handoff};
 
+use crate::conflict_view::{self, Opened};
 use crate::decorations::Fit;
-use crate::diff_window::{
-    self, DiffFile, DiffLookup, DiffSettings, DiffWindow, MergeSource, Pairing, ShowMerge,
-};
+use crate::diff_window::{ConflictMerge, DiffFile, DiffLookup, DiffSettings, MergeSource};
 use crate::load_error::LoadError;
 use crate::pick_list::{self, State};
 use crate::run::ToolDiff;
@@ -200,13 +199,21 @@ pub(crate) fn load_interdiff(
         Change::Added | Change::Deleted | Change::Modified => &file.path,
     };
     let texts = native::load_interdiff(root, interdiff, from, &file.path, discovery)?;
-    // Show as merge reads the conflict and its resolution at one path.
-    let show_merge = (from == &file.path).then(|| MergeSource {
-        file: root.join(&file.path),
-        pair: Pairing::Versions(ConflictPair::Interdiff(Box::new(interdiff.clone()))),
-        discovery: discovery.clone(),
-    });
-    Ok(interdiff_diff(interdiff, texts, file.display_path(), show_merge))
+    // A conflict opens as a merge only where it and its resolution sit at one path.
+    let merge =
+        (from == &file.path).then(|| interdiff_source(root.join(&file.path), interdiff, discovery));
+    Ok(interdiff_diff(interdiff, texts, file.display_path(), merge))
+}
+
+/// Where the stored conflicts of a `diff --since` diff of `file` come from (spec §7.5.4).
+pub(crate) fn interdiff_source(
+    file: PathBuf,
+    interdiff: &Interdiff,
+    discovery: &Discovery,
+) -> MergeSource {
+    let later = interdiff.new.clone();
+    let pair = ConflictPair::Interdiff(Box::new(interdiff.clone()));
+    MergeSource::versions(file, Some(pair), later, discovery)
 }
 
 /// The change both versions belong to, as titles name it.
@@ -220,13 +227,13 @@ pub(crate) fn interdiff_title(interdiff: &Interdiff) -> String {
 }
 
 /// A `diff --since` diff window's sides (spec §7.5.4): the file in the earlier version,
-/// rebased, on the left and in the change on the right, both read-only, with Show as merge
-/// on `show_merge`. A side without the file opens empty.
+/// rebased, on the left and in the change on the right, both read-only, their conflicts
+/// opening as a merge from `merge`. A side without the file opens empty.
 pub(crate) fn interdiff_diff(
     interdiff: &Interdiff,
     [old, new]: [Option<Text>; 2],
     shown: String,
-    show_merge: Option<MergeSource>,
+    merge: Option<MergeSource>,
 ) -> ToolDiff {
     let change = change_of(interdiff);
     let side = |text: Option<Text>, title: String| match text {
@@ -243,7 +250,7 @@ pub(crate) fn interdiff_diff(
         kind: Some(vcs::RepoKind::Jj),
         title: Some(shown),
         temporary: None,
-        show_merge,
+        merge,
     }
 }
 
@@ -255,15 +262,15 @@ pub(crate) fn open_diff(
     base: WindowSettings,
     watch: bool,
     cx: &mut App,
-) -> Opening<DiffWindow> {
-    let ToolDiff { left, right, origins, kind, title, temporary, show_merge } = loaded;
+) -> conflict_view::Opening {
+    let ToolDiff { left, right, origins, kind, title, temporary, merge } = loaded;
     let settings = DiffSettings {
         watch,
         temporary,
-        show_merge: show_merge.map(|source| Box::new(ShowMerge::new(source, base.clone()))),
+        merge: merge.map(|source| Box::new(ConflictMerge::new(source, base.clone()))),
         ..crate::run::diff_settings(title, diff, base, origins, kind)
     };
-    diff_window::open(left, right, settings, cx)
+    conflict_view::open(left, right, settings, cx)
 }
 
 /// The diff window's sides for `file` of a [`Source::Changes`] listing: the file at the
@@ -282,9 +289,9 @@ fn load_changed(
     };
     let mut loaded = native::load_listed(&mut repo, against, from, &file.path)?;
     let path = loaded.right.clone();
-    // Show as merge reads the conflict and its resolution at one path, and needs a file.
+    // A conflict opens as a merge only where it and its resolution sit at one path, in a file.
     let conflict = loaded.conflict.take().filter(|_| file.change == Change::Modified);
-    let show_merge = MergeSource::beside_right(path.clone(), conflict, discovery);
+    let merge = MergeSource::beside_right(path.clone(), conflict, discovery);
     let (left, right) = match file.change {
         Change::Deleted => {
             let empty = Text::from_utf8(String::new());
@@ -305,7 +312,7 @@ fn load_changed(
         kind,
         title: Some(shown),
         temporary: None,
-        show_merge,
+        merge,
     })
 }
 
@@ -465,7 +472,7 @@ impl DirWindow {
     /// with it.
     fn opened(
         &mut self,
-        opened: Result<(AnyWindowHandle, Entity<DiffWindow>), OpenError>,
+        opened: Result<(AnyWindowHandle, Opened), OpenError>,
         cx: &mut Context<Self>,
     ) {
         self.loading = false;
