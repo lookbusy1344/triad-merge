@@ -64,6 +64,8 @@ Unordered. An item moves to §2 when a user need, a reproducing bug or a measure
 | Adopt jj's `WorkspaceOperationRunner` for snapshot, import/export, transaction end and stale recovery | The runner becomes public in `jj-frontend`; check at each jj upgrade | `jj-upgrade.md` §5; `DESIGN.md` part I |
 | `diff --since` with several revisions on each side, as `jj interdiff` 0.48 takes them | A workflow that compares a rewritten stack | spec §7.5.4; `DESIGN.md` §I6 |
 | Term-by-term diff of two conflicted versions; they show as `snapshot` markers | A workflow where the marker diff hides which term changed | spec §6.1; `DESIGN.md` §A7.1 |
+| A conflict on the right side of a diff, beside a file on the left, as a read-only merge; it shows as markers under the banner | A workflow that compares a resolved version with a later conflicted one | spec §7.5.4; `DESIGN.md` §I6 |
+| A region state of its own for a resolution Show as merge takes; it shows as edited (`E`) | A reader who takes the mark for an edit of their own | spec §7.5.4; `DESIGN.md` §I6 |
 | git resolve-undo records | A gix writer that preserves and writes `REUC` | `gix-issues.md` |
 
 Performance tuning follows a measured failure. Error-type cleanup follows work in the affected path. Neither needs a separate project-wide task.
