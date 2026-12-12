@@ -2,7 +2,7 @@
 
 What changed for users in each release, newest first. [docs/release.md](docs/release.md) says how to write a section.
 
-## 0.6.0 — 2026-12-11
+## 0.6.0 — 2026-12-12
 
 - `triad-merge edit` is a diff editor: jj's `split`, `squash -i`, `commit -i`, `restore -i` and `diffedit` choose changes in the merge window, down to single lines, across every file of a change in one window. `install --jj --diff-editor` makes triad jj's default.
 - `stage`, `unstage` and `discard` choose what git stages, unstages and discards, down to single lines, in a window or headless.

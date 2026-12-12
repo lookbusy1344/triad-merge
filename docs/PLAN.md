@@ -6,7 +6,7 @@
 
 As of 2026-12-12.
 
-The merge and diff tool is built and stable in regular use. v0.5.0 is the latest release. v0.6.0, the workspace version, is unreleased and its tag withdrawn: its package jobs failed on the licence notices, then the Linux ARM64 runner was killed in the fat-LTO link. main fixes both: `about.toml` accepts `BSL-1.0`, and `script/package` builds the one binary the Linux packages ship. No open work blocks 1.0.
+The merge and diff tool is built and stable in regular use. v0.6.0, the workspace version, is the latest release. No open work blocks 1.0.
 
 | Area | State | Design |
 |---|---|---|
@@ -28,8 +28,7 @@ Build profiles and their sizes are in `DESIGN.md` §A13.8. CI tests Linux, macOS
 
 ## 2. Next steps
 
-1. Tag v0.6.0 again (`release.md` §5).
-2. Prepare 1.0.
+1. Prepare 1.0.
 
 Dependency upgrades follow `jj-upgrade.md` and `gpui-kit-upgrade.md`. `script/check-pins` checks the jj-lib and gpui-kit pins against crates.io. Optional work in §3.3 enters this queue only for a reported need, a reproducing bug or a measured cost. VoiceOver and part J remain deferred at the owner's request.
 
