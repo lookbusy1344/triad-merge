@@ -406,10 +406,10 @@ pub struct ResolvedMerge {
 }
 
 /// The conflict at `file`, in the jj repository holding it, in `pair`'s conflicted version,
-/// aligned with
-/// `options`, with every conflict region the later version resolved taken as an earlier
-/// resolution is (spec §7.5.5): the lines the file holds between the region's neighbours. A
-/// region whose neighbours the later version changed stays unresolved. Reads only.
+/// aligned with `options`, with every conflict region the later version resolved taken as an
+/// earlier resolution is (spec §7.5.5): the lines the file holds between the region's
+/// neighbours. A region whose neighbours the later version changed stays unresolved. Reads
+/// only.
 ///
 /// # Errors
 ///
@@ -425,29 +425,70 @@ pub fn load_resolved(
     options: MergeOptions,
     discovery: &Discovery,
 ) -> Result<ResolvedMerge, ResolveError> {
-    let absolute = absolute(file)?;
     let command = match pair {
         ConflictPair::Text { .. } => "diff",
         ConflictPair::Commits { .. } => "history",
         ConflictPair::Interdiff(_) => "diff --since",
     };
+    let (mut merged, resolved) =
+        stored_conflict(file, command, options, discovery, |repo, path| match pair {
+            ConflictPair::Text { conflicted, resolved } => {
+                // A clone of `Text` shares its bytes.
+                Ok((repo.conflict_at_rev(path, conflicted)?, resolved.clone()))
+            }
+            ConflictPair::Commits { conflicted, resolved } => {
+                Ok((repo.conflict_at(conflicted, path)?, file_in(repo, path, resolved)?))
+            }
+            ConflictPair::Interdiff(interdiff) => Ok((
+                repo.interdiff_conflict(interdiff, path)?,
+                file_in(repo, path, &interdiff.new)?,
+            )),
+        })?;
+    let doc = &mut merged.doc;
+    let take = Earlier::find(doc, [(doc.inputs(), &resolved)]).take_all(doc);
+    if let Some((take, _)) = take {
+        doc.apply(take).map_err(ResolveError::Take)?;
+    }
+    Ok(merged)
+}
+
+/// The conflict the commit `commit` stores at `file`, in the jj repository holding it,
+/// aligned with `options`, every conflict region unresolved (spec §7.5.4). Reads only.
+///
+/// # Errors
+///
+/// [`ResolveError::NeedsJj`] outside a jj repository; [`ResolveError::Vcs`] for a path outside
+/// it or not UTF-8; [`ResolveError::NotConflicted`] when the commit holds no conflict at
+/// `file`; and the term and alignment errors of [`load_at_commit`].
+pub fn load_stored(
+    file: &Path,
+    commit: &CommitId,
+    options: MergeOptions,
+    discovery: &Discovery,
+) -> Result<ResolvedMerge, ResolveError> {
+    let (merged, ()) = stored_conflict(file, "history", options, discovery, |repo, path| {
+        Ok((repo.conflict_at(commit, path)?, ()))
+    })?;
+    Ok(merged)
+}
+
+/// The conflict `read` finds at `file`, in the jj repository holding it, aligned with
+/// `options`, with what else `read` gives. `command` names the command a git repository
+/// refuses.
+fn stored_conflict<R>(
+    file: &Path,
+    command: &'static str,
+    options: MergeOptions,
+    discovery: &Discovery,
+    read: impl FnOnce(&JjRepository, &Utf8Path) -> Result<(Option<vcs::Conflict>, R), ResolveError>,
+) -> Result<(ResolvedMerge, R), ResolveError> {
+    let absolute = absolute(file)?;
     let dir = absolute.parent().unwrap_or(&absolute);
     let repo = crate::jj_native::open(dir.as_std_path(), discovery, command)?;
     let path = absolute
         .strip_prefix(repo.root())
         .map_err(|_| VcsError::OutsideRepository(absolute.clone()))?;
-    let (conflict, resolved) = match pair {
-        ConflictPair::Text { conflicted, resolved } => {
-            // A clone of `Text` shares its bytes.
-            (repo.conflict_at_rev(path, conflicted)?, resolved.clone())
-        }
-        ConflictPair::Commits { conflicted, resolved } => {
-            (repo.conflict_at(conflicted, path)?, file_in(&repo, path, resolved)?)
-        }
-        ConflictPair::Interdiff(interdiff) => {
-            (repo.interdiff_conflict(interdiff, path)?, file_in(&repo, path, &interdiff.new)?)
-        }
-    };
+    let (conflict, extra) = read(&repo, path)?;
     let conflict = conflict.ok_or_else(|| ResolveError::NotConflicted(path.to_owned()))?;
     let (sides, side_labels) = decode(path, "side", conflict.sides)?;
     let (bases, base_labels) = decode(path, "base", conflict.bases)?;
@@ -458,12 +499,8 @@ pub fn load_resolved(
         ..options
     };
     let labels = Labels::new(side_labels, base_labels);
-    let mut doc = aligned(path, inputs, options, labels, discovery.limit())?;
-    let take = Earlier::find(&doc, [(doc.inputs(), &resolved)]).take_all(&doc);
-    if let Some((take, _)) = take {
-        doc.apply(take).map_err(ResolveError::Take)?;
-    }
-    Ok(ResolvedMerge { doc, path: path.to_owned() })
+    let doc = aligned(path, inputs, options, labels, discovery.limit())?;
+    Ok((ResolvedMerge { doc, path: path.to_owned() }, extra))
 }
 
 /// The file at `path` in the commit `id`, as text.

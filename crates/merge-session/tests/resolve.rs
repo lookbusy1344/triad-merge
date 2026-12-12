@@ -1418,6 +1418,50 @@ mod jj {
         );
     }
 
+    /// The conflict `commit` stores at `a.txt`, on its own.
+    fn stored_merge(
+        fixture: &vcs_jj::testing::Fixture,
+        commit: &vcs::CommitId,
+    ) -> Result<ResolvedMerge, ResolveError> {
+        resolve::load_stored(
+            fixture.root().join("a.txt").as_std_path(),
+            commit,
+            merge_core::document::MergeOptions::default(),
+            &Discovery::new(ConfigEnv::default()),
+        )
+    }
+
+    #[test]
+    fn a_stored_conflict_opens_on_its_own_with_every_region_unresolved() {
+        let fixture = vcs_jj::testing::Fixture::new();
+        let ConflictPair::Commits { conflicted, .. } = conflict_and_resolution(&fixture, None)
+        else {
+            panic!("a pair of commits");
+        };
+        let merged = stored_merge(&fixture, &conflicted).expect("it loads");
+        let sides: Vec<_> = merged.doc.inputs().sides().iter().map(Text::content).collect();
+        assert_eq!(sides, ["a\nL\nc\n", "a\nR\nc\n"]);
+        let bases: Vec<_> = merged.doc.inputs().bases().iter().map(Text::content).collect();
+        assert_eq!(bases, ["a\nb\nc\n"]);
+        assert_eq!(merged.doc.unresolved(), 1);
+        assert_eq!(merged.path, "a.txt");
+    }
+
+    #[test]
+    fn a_commit_without_a_stored_conflict_at_the_path_is_refused() {
+        let fixture = vcs_jj::testing::Fixture::new();
+        let ConflictPair::Commits { resolved, .. } =
+            conflict_and_resolution(&fixture, Some(b"a\nLR\nc\n"))
+        else {
+            panic!("a pair of commits");
+        };
+        let refused = stored_merge(&fixture, &resolved);
+        assert!(
+            matches!(&refused, Err(ResolveError::NotConflicted(path)) if path == "a.txt"),
+            "{refused:?}"
+        );
+    }
+
     #[test]
     fn a_working_copy_conflict_finds_its_earlier_resolutions_in_the_working_copy_s_evolog() {
         let fixture = vcs_jj::testing::Fixture::new();
