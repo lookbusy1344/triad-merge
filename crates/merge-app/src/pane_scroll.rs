@@ -104,30 +104,24 @@ impl PaneScroll {
         self.compose();
     }
 
-    /// Show every row on one display row, apart from the folds. Whether the heights changed.
-    pub(crate) fn unwrap(&mut self, rows: usize) -> bool {
-        let changed = self.row_wrap.unwrap(rows);
-        if changed {
-            self.compose();
-        }
-        changed
+    /// Show every row on one display row, apart from the folds. The heights before, when
+    /// they changed.
+    pub(crate) fn unwrap(&mut self, rows: usize) -> Option<Heights> {
+        self.row_wrap.unwrap(rows).then(|| self.compose())
     }
 
-    /// Wrap the rows for `fit`, as [`RowWrap::fit`] does. Whether the heights changed.
+    /// Wrap the rows for `fit`, as [`RowWrap::fit`] does. The heights before, when they
+    /// changed.
     pub(crate) fn fit<'a, C>(
         &mut self,
         fit: Fit,
         cells: impl Fn(usize) -> C,
         breaks: impl FnMut(&str, Pixels) -> Vec<usize>,
-    ) -> bool
+    ) -> Option<Heights>
     where
         C: IntoIterator<Item = Option<std::borrow::Cow<'a, str>>>,
     {
-        let changed = self.row_wrap.fit(fit, cells, breaks);
-        if changed {
-            self.compose();
-        }
-        changed
+        self.row_wrap.fit(fit, cells, breaks).then(|| self.compose())
     }
 
     /// Collapse `folds`, ranges of aligned rows, each to one display row. The rows keep the
@@ -136,18 +130,18 @@ impl PaneScroll {
         if folds == self.folds {
             return;
         }
-        let old = self.heights.clone();
         let old_top = f32::from(self.top());
         self.folds = folds;
-        self.compose();
+        let old = self.compose();
         self.set_top(self.heights.keep_top(&old, old_top, row_h));
         if let Some(syncs) = &mut self.syncs {
             syncs.down.bring_result();
         }
     }
 
-    fn compose(&mut self) {
-        self.heights = self.row_wrap.heights().clone().fold(&self.folds);
+    /// Fold the wrapped heights into the shown ones. The heights before.
+    fn compose(&mut self) -> Heights {
+        std::mem::replace(&mut self.heights, self.row_wrap.heights().clone().fold(&self.folds))
     }
 
     pub(crate) fn wrap(&self) -> Wrap {
@@ -453,7 +447,7 @@ mod tests {
         assert_eq!(scroll.heights(), &Heights::Uniform(4).fold(&[1..3]));
         scroll.rows_changed(4);
         assert_eq!(scroll.heights().rows(), 3);
-        assert!(!scroll.unwrap(4), "already one row each");
+        assert_eq!(scroll.unwrap(4), None, "already one row each");
         assert_eq!(scroll.heights().rows(), 3);
     }
 

@@ -127,13 +127,13 @@ impl MergeWindow {
     pub(super) fn fit_rows(&mut self, window: &mut Window, cx: &App) {
         let font = gpui_kit::font(self.typography.editor_font(cx.theme()));
         self.scroll.sideways_mut().measure(&font, self.typography.size, window);
-        let old = self.scroll.heights().clone();
-        let changed = if self.scroll.wrap().wraps() {
+        let old = if self.scroll.wrap().wraps() {
             self.wrap_rows(font, cx)
         } else {
             self.scroll.unwrap(self.rows.row_count())
         };
-        if changed {
+        let changed = old.is_some();
+        if let Some(old) = old {
             let result_top = f32::from(-self.result.read(cx).scroll_offset().y);
             self.scroll.keep_place(&old, f32::from(self.typography.line_height()), result_top);
         }
@@ -144,13 +144,13 @@ impl MergeWindow {
     }
 
     /// Wrap the top panes' rows to the widths their text laid out at in the last frame.
-    /// Whether their heights changed.
-    pub(super) fn wrap_rows(&mut self, font: gpui_kit::Font, cx: &App) -> bool {
+    /// The heights before, when they changed.
+    pub(super) fn wrap_rows(&mut self, font: gpui_kit::Font, cx: &App) -> Option<Heights> {
         let panes = self.panes.sources().len();
         let Some(widths) = self.scroll.sideways().views().get(..panes).map(<[Pixels]>::to_vec)
         else {
             // Not laid out yet.
-            return false;
+            return None;
         };
         let fit = Fit {
             widths,
