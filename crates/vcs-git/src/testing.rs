@@ -175,6 +175,19 @@ impl Fixture {
             .id
     }
 
+    /// Commit `files` and a submodule at `path` on `commit` as the whole tree on `HEAD`, and
+    /// make the index hold the same, as `git submodule add` and a commit leave them.
+    pub fn track_submodule(&self, files: &[(&str, &[u8])], path: &str, commit: gix::ObjectId) {
+        let mut editor = self.repo.edit_tree(self.tree(files)).expect("a tree editor");
+        editor.upsert(path, EntryKind::Commit, commit).expect("an entry");
+        let tree = editor.write().expect("a tree").detach();
+        let parents: Vec<gix::ObjectId> =
+            self.repo.head_id().map(gix::Id::detach).into_iter().collect();
+        self.commit_tree(&parents, "add the submodule", tree);
+        let mut index = self.repo.index_from_tree(&tree).expect("an index");
+        index.write(gix::index::write::Options::default()).expect("the index is written");
+    }
+
     /// Make the index hold `files` as its whole content.
     pub fn stage(&self, files: &[(&str, &[u8])]) {
         self.stage_entries(&Entry::files(files));

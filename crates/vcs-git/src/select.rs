@@ -219,8 +219,10 @@ impl GitRepository {
         } else {
             None
         };
+        // A submodule checked out at another commit than the index records is listed, to be
+        // named as skipped. Its own files' changes are no change of this repository's.
         let submodules = gix::status::Submodule::Given {
-            ignore: gix::submodule::config::Ignore::All,
+            ignore: gix::submodule::config::Ignore::Dirty,
             check_dirty: false,
         };
         let submodules = BuiltinSubmoduleStatus::new(repo.clone().into_sync(), submodules)
