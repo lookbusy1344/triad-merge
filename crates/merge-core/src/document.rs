@@ -375,11 +375,12 @@ struct Slot {
     len: usize,
 }
 
-/// Regions `at..at + before.len()` become `after`.
+/// Regions `at..at + before` become `after`. Running a splice moves the regions it replaces
+/// into its inverse, so history keeps each region state once.
 #[derive(Debug, Clone)]
 struct Splice {
     at: usize,
-    before: Vec<Slot>,
+    before: usize,
     after: Vec<Slot>,
 }
 
@@ -394,21 +395,13 @@ struct Step {
     file: Option<usize>,
 }
 
-impl Step {
-    /// The step that takes the text, regions and file side after this one back to `text`, the
-    /// regions it splices and `file`.
-    fn inverse(&self, text: &Rope, file: usize) -> Step {
-        let patches = inverse(&self.patches, text);
-        let ats =
-            starts_after(self.splices.iter().map(|s| (s.at..s.at + s.before.len(), s.after.len())));
-        let splices = self
-            .splices
-            .iter()
-            .zip(ats)
-            .map(|(s, at)| Splice { at, before: s.after.clone(), after: s.before.clone() })
-            .collect();
-        Step { patches, splices, file: self.file.map(|_| file) }
-    }
+/// What running a step did.
+struct Ran {
+    /// The step that takes the text, regions and file side back.
+    inverse: Step,
+    /// The step's own patches.
+    patches: Vec<TextPatch>,
+    regions_changed: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -861,17 +854,14 @@ impl MergeDocument {
                 let after =
                     Slot { region: self.regions[region].clone(), resolution, len: text.len() };
                 let patch = TextPatch { range: self.bytes_of(region), text };
-                let splice =
-                    Splice { at: region, before: vec![self.slot(region)], after: vec![after] };
+                let splice = Splice { at: region, before: 1, after: vec![after] };
                 (patch, splice)
             })
             .unzip();
         if splices.is_empty() && file.is_none() {
             return Applied::default();
         }
-        let step = Step { patches, splices, file };
-        let regions_changed = self.commit(&step, false);
-        Applied { patches: step.patches, regions_changed }
+        self.commit(Step { patches, splices, file }, false)
     }
 
     /// Fold an edit the editor has made into the regions (spec §4.5). Newlines in inserted text
@@ -885,10 +875,8 @@ impl MergeDocument {
             patches: prepared.patches,
             file: None,
         };
-        Ok(Applied {
-            patches: prepared.corrections,
-            regions_changed: self.commit(&step, prepared.typing),
-        })
+        let regions_changed = self.commit(step, prepared.typing).regions_changed;
+        Ok(Applied { patches: prepared.corrections, regions_changed })
     }
 
     /// One splice for each run of regions the patches touch, turning it into one edited region.
@@ -911,7 +899,7 @@ impl MergeDocument {
                 let bytes = self.bytes_of(run.start).start..self.bytes_of(run.end - 1).end;
                 Splice {
                     at: run.start,
-                    before: run.clone().map(|r| self.slot(r)).collect(),
+                    before: run.len(),
                     after: vec![Slot {
                         region: merged(&self.regions[run]),
                         resolution: Resolution::Edited,
@@ -946,26 +934,17 @@ impl MergeDocument {
         if empty_here { next } else { self.region_of(offset) }
     }
 
-    fn slot(&self, region: usize) -> Slot {
-        Slot {
-            region: self.regions[region].clone(),
-            resolution: self.resolutions[region].clone(),
-            len: self.lengths.len(region),
-        }
-    }
-
     /// Make a new step and record its inverse for undo. Typing on at the end of typed text
-    /// joins the step before. Returns whether regions merged or split.
-    fn commit(&mut self, step: &Step, typing: bool) -> bool {
-        let undo = step.inverse(&self.result, self.file);
-        let regions_changed = self.run(step);
+    /// joins the step before.
+    fn commit(&mut self, step: Step, typing: bool) -> Applied {
+        let start = step.patches.first().map(|p| p.range.start);
+        let Ran { inverse: undo, patches, regions_changed } = self.run(step);
         self.redo.clear();
         let joined = match self.undo.last_mut() {
             Some(top) if typing && self.typing => {
-                let caret = caret_after(&top.patches);
-                (caret == Some(step.patches[0].range.start)).then(|| {
+                (start.is_some() && caret_after(&top.patches) == start).then(|| {
                     top.patches[0].range.end = undo.patches[0].range.end;
-                    top.splices[0].before.clone_from(&undo.splices[0].before);
+                    top.splices[0].before = undo.splices[0].before;
                 })
             }
             _ => None,
@@ -974,7 +953,7 @@ impl MergeDocument {
             self.undo.push(undo);
         }
         self.typing = typing;
-        regions_changed
+        Applied { patches, regions_changed }
     }
 
     /// Undo or redo one step, recording its inverse on the other stack.
@@ -987,22 +966,25 @@ impl MergeDocument {
         let Some(step) = from.pop() else {
             return Applied::default();
         };
-        let inverse = step.inverse(&self.result, self.file);
-        let regions_changed = self.run(&step);
+        let Ran { inverse, patches, regions_changed } = self.run(step);
         match direction {
             History::Undo => self.redo.push(inverse),
             History::Redo => self.undo.push(inverse),
         }
-        Applied { patches: step.patches, regions_changed }
+        Applied { patches, regions_changed }
     }
 
-    /// Patch the text and splice the regions. Returns whether regions merged or split.
-    fn run(&mut self, step: &Step) -> bool {
-        self.file = step.file.unwrap_or(self.file);
+    /// Patch the text and splice the regions, moving the regions each splice replaces into
+    /// the inverse step.
+    fn run(&mut self, step: Step) -> Ran {
+        let Step { patches, splices, file } = step;
+        let inverse_patches = inverse(&patches, &self.result);
+        let inverse_file = file.map(|_| self.file);
+        self.file = file.unwrap_or(self.file);
         // Last patch first, so each one's offsets hold. A patch changes the endings of the
         // newlines it removes and inserts, and of the newline just after it, whose `\r` it
         // may add or take away.
-        for patch in step.patches.iter().rev() {
+        for patch in patches.iter().rev() {
             let reach = |end: usize, text: &Rope| (end + 1).min(text.len_bytes());
             let before =
                 endings_in(&self.result, patch.range.start..reach(patch.range.end, &self.result));
@@ -1012,33 +994,65 @@ impl MergeDocument {
             self.endings.lf = self.endings.lf - before.lf + after.lf;
             self.endings.crlf = self.endings.crlf - before.crlf + after.crlf;
         }
+        // Each splice's start and region counts before and after it.
+        let shapes: Vec<(usize, usize, usize)> =
+            splices.iter().map(|s| (s.at, s.before, s.after.len())).collect();
         let mut regions_changed = false;
-        for s in step.splices.iter().rev() {
-            let range = s.at..s.at + s.before.len();
-            self.regions.splice(range.clone(), s.after.iter().map(|x| x.region.clone()));
-            self.resolutions.splice(range.clone(), s.after.iter().map(|x| x.resolution.clone()));
-            if s.before.len() == s.after.len() {
-                for (region, slot) in range.zip(&s.after) {
-                    self.lengths.set(region, slot.len);
+        let mut replaced = Vec::with_capacity(splices.len());
+        for Splice { at, before, after } in splices.into_iter().rev() {
+            let range = at..at + before;
+            let lens: Vec<usize> = after.iter().map(|x| x.len).collect();
+            let (regions, resolutions): (Vec<_>, Vec<_>) =
+                after.into_iter().map(|x| (x.region, x.resolution)).unzip();
+            let out: Vec<Slot> = self
+                .regions
+                .splice(range.clone(), regions)
+                .zip(self.resolutions.splice(range.clone(), resolutions))
+                .zip(range.clone())
+                .map(|((region, resolution), r)| Slot {
+                    region,
+                    resolution,
+                    len: self.lengths.len(r),
+                })
+                .collect();
+            replaced.push(out);
+            if before == lens.len() {
+                for (region, len) in range.zip(lens) {
+                    self.lengths.set(region, len);
                 }
             } else {
                 regions_changed = true;
-                self.lengths.splice(range.clone(), s.after.iter().map(|x| x.len));
-                self.lines.splice(range, s.after.iter().map(|_| LineCount::default()));
+                self.lines.splice(range.clone(), lens.iter().map(|_| LineCount::default()));
+                self.lengths.splice(range, lens);
             }
         }
         // Count the lines of each region the splices wrote, now that every length holds. A
         // splice's regions move by the count change of the splices before it.
         let mut shift = 0_isize;
-        for s in &step.splices {
-            let start = s.at.strict_add_signed(shift);
-            for region in start..start + s.after.len() {
+        for &(at, before, after) in &shapes {
+            let start = at.strict_add_signed(shift);
+            for region in start..start + after {
                 let bytes = self.bytes_of(region);
                 self.lines.set(region, LineCount::in_rope(&self.result, bytes));
             }
-            shift += s.after.len().cast_signed() - s.before.len().cast_signed();
+            shift += after.cast_signed() - before.cast_signed();
         }
-        regions_changed
+        let ats = starts_after(shapes.iter().map(|&(at, before, after)| (at..at + before, after)));
+        let inverse_splices = shapes
+            .iter()
+            .zip(ats)
+            .zip(replaced.into_iter().rev())
+            .map(|((&(_, _, after), at), out)| Splice { at, before: after, after: out })
+            .collect();
+        Ran {
+            inverse: Step {
+                patches: inverse_patches,
+                splices: inverse_splices,
+                file: inverse_file,
+            },
+            patches,
+            regions_changed,
+        }
     }
 
     fn region_text(&self, region: usize) -> String {
