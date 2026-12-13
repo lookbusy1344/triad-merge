@@ -2,11 +2,11 @@
 
 Inputs: [SPEC.md](SPEC.md), [PLAN.md](PLAN.md), [DESIGN.md](DESIGN.md). Rules for changes: `AGENTS.md`.
 
-This file holds the open sections of part H. §H3–§H9 are built: spec §6.1, §7.1 and §7.6, `DESIGN.md` §H3–§H9. Cite it by part and section: §H4 is section 4 here; §A–§F are in DESIGN.md. [PLAN.md](PLAN.md) §1–§3 carry its status and next steps. Each section is one or more commits, lands with its spec change, and follows the ground rules of §A1.
+This file holds the open sections of part H. §H3–§H9 are built: spec §6.1, §7.1 and §7.6, `DESIGN.md` §H3–§H9. Cite it by part and section. §H4 is section 4 here. §A–§F are in DESIGN.md. [PLAN.md](PLAN.md) §1–§3 hold its status and next steps. Each section is one or more commits and includes its spec change. Apply the rules in §A1.
 
 ## H1 Goal
 
-triad becomes jj's diff editor: the tool `jj split`, `jj squash -i`, `jj commit -i`, `jj restore -i` and `jj diffedit` run to choose which changes go where. git gets the same feature as native commands that write the index (§H9).
+triad becomes the diff editor of jj. `jj split`, `jj squash -i`, `jj commit -i`, `jj restore -i` and `jj diffedit` run this tool to choose the destination of each change. git gets the same feature as native commands that write the index (§H9).
 
 | Command | Support | Proposed scope |
 |---|---|---|
@@ -15,21 +15,21 @@ triad becomes jj's diff editor: the tool `jj split`, `jj squash -i`, `jj commit 
 | `jj split`, `jj squash -i`, `jj commit -i`, `jj restore -i`, `jj diffedit` | Done: every changed path, in one window | — |
 | `git add -p`, `git reset -p`, `git restore -p` | Done: `triad-merge stage`, `unstage`, `discard` | — |
 
-The selection is the core of the feature: per change, per line, and per file, with undo, in triad's merge window.
+The selection is the core of the feature: for each change, each line and each file, with undo, in the merge window of triad.
 
 ## H2 jj's diff editor contract
 
-From jj's source at 0.48.0 (`cli/src/merge_tools/external.rs`, `diff_working_copies.rs`) and `docs/config.md`.
+This section comes from the source of jj at 0.48.0 (`cli/src/merge_tools/external.rs`, `diff_working_copies.rs`) and from `docs/config.md`.
 
-- jj names the tool in `ui.diff-editor`, or in `--tool` on the command. It runs `program` with `merge-tools.<tool>.edit-args`, in the user's working directory, with absolute paths. The default is `["$left", "$right"]`. `edit-args = []` refuses the tool for diff editing.
-- jj checks out the two trees into a temporary directory named `jj-diff-<random>`: `left` holds the tree before, `right` the tree after. Only the changed paths are checked out, through sparse patterns. Each tree gets a `<name>_state` directory beside it.
-- With `$output` in `edit-args` jj also checks out `output`, a copy of `right`. This is the three-pane form. jj makes every file in `left` read-only, and in the three-pane form every file in `right` too. Directories stay writable.
-- jj reads the result back from `output`, else from `right`, with a working-copy snapshot: content, added and deleted files, the executable bit, symlinks. Ignored files count by the repository's ignore rules.
-- Conflicted files are checked out with conflict markers in the configured style. The snapshot parses markers back in a file that was a conflict.
-- `edit-invocation-mode`: `dir` (default) runs the tool once with the three directories. `file-by-file` runs it once per checked-out path, with `$left`, `$right` and `$output` naming that path in each tree. A path absent from a tree names a file that does not exist.
-- A non-zero exit aborts the jj command and discards the result. In `file-by-file`, the first non-zero exit stops the loop.
-- `JJ-INSTRUCTIONS` is written into `output`, else `right`, unless `ui.diff-instructions = false`. In the three-pane form `right` gets one too. Its text names the command and the commits, such as "You are moving changes from: X into commit: Y". jj deletes the file before the snapshot, so edits to it are lost. It is not a checked-out path, so `file-by-file` never passes it.
-- jj gives the tool no labels and no command name beyond that text.
+- jj names the tool in `ui.diff-editor`, or in `--tool` on the command. It runs `program` with `merge-tools.<tool>.edit-args`, in the working directory of the user, with absolute paths. The default is `["$left", "$right"]`. With `edit-args = []`, jj does not use the tool as a diff editor.
+- jj checks out the two trees into a temporary directory with the name `jj-diff-<random>`. `left` holds the tree before the change, and `right` holds the tree after it. jj checks out only the changed paths, through sparse patterns. Each tree gets a `<name>_state` directory next to it.
+- If `edit-args` contains `$output`, jj also checks out `output`, a copy of `right`. This is the three-pane form. jj makes all files in `left` read-only. In the three-pane form, it also makes all files in `right` read-only. Directories stay writable.
+- jj reads the result from `output`, or from `right` if there is no `output`. It reads it with a working-copy snapshot: content, added and deleted files, the executable bit and symlinks. The ignore rules of the repository apply to ignored files.
+- jj checks out files with conflicts with conflict markers in the configured style. The snapshot parses the markers in a file that was a conflict.
+- `edit-invocation-mode`: `dir` (the default) runs the tool one time with the three directories. `file-by-file` runs it one time for each checked-out path. `$left`, `$right` and `$output` then name that path in each tree. If a tree does not have the path, the name is of a file that does not exist.
+- A non-zero exit stops the jj command and discards the result. In `file-by-file`, the first non-zero exit stops the loop.
+- jj writes `JJ-INSTRUCTIONS` into `output`, or into `right` if there is no `output`. It does not write it if `ui.diff-instructions = false`. In the three-pane form, `right` also gets one. Its text names the command and the commits, such as "You are moving changes from: X into commit: Y". jj deletes the file before the snapshot, so edits to it are lost. It is not a checked-out path, so `file-by-file` never gives it to the tool.
+- jj gives the tool no labels. It gives no command name other than in that text.
 
 ## H3 Selection as a merge
 
@@ -41,7 +41,7 @@ Built: spec §6.1 and §7.1, `DESIGN.md` §H4.
 
 ## H5 Step 2: whole-file entries
 
-Built: spec §6.1, `DESIGN.md` §H5. Open: in `file-by-file` mode a file that a directory replaced cannot come back, since jj passes the directory's files after it. `dir` mode has no such limit (`DESIGN.md` §H7).
+Built: spec §6.1, `DESIGN.md` §H5. Open: in `file-by-file` mode, a file that a directory replaced cannot return, because jj gives the files of the directory after it. `dir` mode does not have this limit (`DESIGN.md` §H7).
 
 ## H6 Step 3: line selection
 
@@ -63,16 +63,16 @@ Built: spec §7.6, `DESIGN.md` §H9.
 
 ## H10 Step 7, optional: directory diff view
 
-The directory window of §H7 without a result pane: two panes and the file list, for `jj diff --tool`, `jj interdiff --tool` and `git difftool --dir-diff` with `diff-invocation-mode = "dir"`. Edits follow spec §7.1's rules for where they land. This replaces §G6's list window, which opens one diff window per file, with one window per diff. It waits until §H7 has been used.
+This is the directory window of §H7 without a result pane. It has two panes and the file list. It is for `jj diff --tool`, `jj interdiff --tool` and `git difftool --dir-diff` with `diff-invocation-mode = "dir"`. The rules of spec §7.1 tell where the edits go. The list window of §G6 opens one diff window for each file. This step replaces it with one window for each diff. It waits until users have used §H7.
 
 ## H11 Tests
 
-- `merge-core`: §H3's mapping gives `RightOnly` regions whose automatic output is right; dropping every region gives left; §H6's line rule.
-- `merge-session`: tree pairing from directories laid out as jj lays them out: `jj-diff-<random>/{left,right,output}`, read-only files, `JJ-INSTRUCTIONS`, `_state` directories. Symlinks, modes and binary files as §H5 lists.
-- `merge-cli`: `edit --headless --commands` for each §H5 entry kind, with output bytes, modes and exit codes; Cancel leaves OUTPUT as it was.
-- `merge-app`: the selection layout's titles, counts and pick targets; the file list's states and keyboard; save with a failing write.
-- Conformance: a fixture builds the commit in jj, internal jj and git repositories through jj-lib and gix, checks out the trees as jj does, runs `edit --headless`, and checks the tree jj would snapshot. The test never runs the jj executable.
-- Release checklist: `jj split`, `jj squash -i`, `jj commit -i`, `jj restore -i` and `jj diffedit` with triad as `ui.diff-editor`, by hand, in a jj repository, file by file and in `dir` mode; `stage`, `unstage` and `discard` in a git repository.
+- `merge-core`: the mapping of §H3 gives `RightOnly` regions with right as their automatic output. A drop of all regions gives left. The line rule of §H6.
+- `merge-session`: the pairs of trees from directories in the layout of jj: `jj-diff-<random>/{left,right,output}`, read-only files, `JJ-INSTRUCTIONS`, `_state` directories. Symlinks, modes and binary files, as §H5 lists them.
+- `merge-cli`: `edit --headless --commands` for each kind of §H5 entry, with output bytes, modes and exit codes. Cancel does not change OUTPUT.
+- `merge-app`: the titles, counts and pick targets of the selection layout. The states and keyboard of the file list. A save when the write fails.
+- Conformance: a fixture builds the commit in jj, internal jj and git repositories through jj-lib and gix. It checks out the trees as jj does, and runs `edit --headless`. Then it checks the tree that jj makes a snapshot of. The test never runs the jj executable.
+- Release checklist: by hand, in a jj repository, file by file and in `dir` mode: `jj split`, `jj squash -i`, `jj commit -i`, `jj restore -i` and `jj diffedit` with triad as `ui.diff-editor`. In a git repository: `stage`, `unstage` and `discard`.
 
 ## H12 Order
 
@@ -81,15 +81,15 @@ The directory window of §H7 without a result pane: two panes and the file list,
 3. §H6: line selection: built.
 4. §H7: built.
 5. §H9: built.
-6. §H10, if wanted.
+6. §H10, if the owner wants it.
 
 ## H13 Open points
 
-- Pane titles. jj passes no labels. Parent and Change fit `split`, `squash -i` and `commit -i`; `restore -i` and `diffedit` read slightly off. Reading command names out of `JJ-INSTRUCTIONS` would be fragile, so the instructions show as text and the titles stay fixed.
-- Whether §H6's line rule needs a mode that keeps a dropped removal beside its replacement, for a replaced line pair split one way and the other. git gui and jj's built-in editor use the rule above.
+- Pane titles. jj gives no labels. Parent and Change are correct for `split`, `squash -i` and `commit -i`. For `restore -i` and `diffedit`, they are not fully correct. To read command names from `JJ-INSTRUCTIONS` is fragile. Thus the instructions show as text, and the titles do not change.
+- The line rule of §H6 possibly must have a mode that keeps a dropped removal next to its replacement. This is for a replaced line pair that the user splits in two directions. git gui and the built-in editor of jj use the rule above.
 
 ## H14 Out of scope
 
-- Selecting inside a binary file or a symlink target.
-- Rename detection. jj and git hand over paths; a rename is a delete and an add.
-- Resolving the conflicts inside a conflicted file during a diff edit; `resolve` does that.
+- A selection in a binary file or in a symlink target.
+- Rename detection. jj and git give paths. A rename is a delete and an add.
+- Resolution of the conflicts in a file with conflicts during a diff edit. `resolve` does that.

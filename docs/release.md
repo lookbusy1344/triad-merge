@@ -1,10 +1,12 @@
 # Release procedure
 
-The steps to cut a release vX.Y.Z. A release happens only on the owner's request. The gates do the checking: the commit gate (`script/pre-commit`) runs before each commit, and the push hook runs `script/pre-push`, the full suite, on the push. Run neither by hand on top of that. [release-checklist.md](release-checklist.md) holds the manual checks on the machine; run the parts a release's changes touch.
+These are the steps to make a release vX.Y.Z. Make a release only when the owner asks for it.
+
+The gates do the checks. The commit gate (`script/pre-commit`) runs before each commit. The push hook runs `script/pre-push`, the full suite, on the push. Do not also run them by hand. [release-checklist.md](release-checklist.md) holds the checks to do by hand on the machine. Do the parts that the changes of the release touch.
 
 ## Version numbers
 
-The version lives once, in `[workspace.package]` of the root `Cargo.toml`; every crate takes it from there. Before 1.0, a release with new features bumps the minor version (0.1.0 → 0.2.0) and one with fixes alone bumps the patch (0.1.0 → 0.1.1). `release.yml` fails when the tag does not match the version.
+The version is in one location: `[workspace.package]` of the root `Cargo.toml`. All crates take it from there. Before 1.0, a release with new features increases the minor version (0.1.0 → 0.2.0). A release with only fixes increases the patch version (0.1.0 → 0.1.1). `release.yml` fails when the tag is not the same as the version.
 
 ## 1. Start from main
 
@@ -14,7 +16,7 @@ jj new main
 gh run list --workflow triad.yml --branch main --limit 1    # the last CI run on main passed
 ```
 
-CI covers Linux, macOS and Windows; a local gate covers only the platform it runs on.
+CI covers Linux, macOS and Windows. A local gate covers only the platform that it runs on.
 
 ## 2. Update dependencies
 
@@ -22,7 +24,16 @@ CI covers Linux, macOS and Windows; a local gate covers only the platform it run
 cargo update
 ```
 
-`.cargo/config.toml` takes only versions at least three days old. Exact pins stay put: jj-lib, jj-core and gix move only through [jj-upgrade.md](jj-upgrade.md); gpui-kit through [gpui-kit-upgrade.md](gpui-kit-upgrade.md). Each brings a vendored crate with triad's patch. `cargo update --verbose` lists each tree-sitter pin a newer release has passed. Move one that gpui-component's requirement allows (`gpui-kit-upgrade.md` §2): set its version in `Cargo.toml`, run `cargo update -p` on it, then the syntax tests.
+`.cargo/config.toml` accepts only versions that are at least three days old. Exact pins do not change:
+
+- jj-lib, jj-core and gix change only through [jj-upgrade.md](jj-upgrade.md).
+- gpui-kit changes only through [gpui-kit-upgrade.md](gpui-kit-upgrade.md).
+
+Each of them brings a vendored crate with the triad patch. `cargo update --verbose` lists each tree-sitter pin that is older than a new release. If the requirement of gpui-component lets you change a pin (`gpui-kit-upgrade.md` §2), do these steps:
+
+1. Set its version in `Cargo.toml`.
+2. Run `cargo update -p` on it.
+3. Run the syntax tests.
 
 Then compare those pins with crates.io:
 
@@ -30,12 +41,19 @@ Then compare those pins with crates.io:
 script/check-pins
 ```
 
-It names each pin a newer stable release has passed, and the document that moves it. It changes nothing. Each pin carries a vendored crate with triad's patch: jj-lib carries `vendor/jj-local-util`, gpui-kit carries `vendor/gpui-base`.
+It names each pin that is older than a new stable release, and the document that changes the pin. It changes nothing. Each pin brings a vendored crate with the triad patch. jj-lib brings `vendor/jj-local-util`, and gpui-kit brings `vendor/gpui-base`.
 
-When a pin lags, the release stops here. Ask the owner, for each lagging pin, whether to upgrade it before the release: name the crate, the pinned and the newest version, the vendored crate it carries, and whether it also lagged at the last release (`PLAN.md` §2). Go on only on a plain yes or no; take no other answer, and no silence, as either.
+If a pin is old, the release stops here. For each old pin, ask the owner if you must upgrade it before the release. Give this data:
 
-- Yes: upgrade through the document `check-pins` names, as its own commit, then start this step again.
-- No: record the pin in `PLAN.md` §2 and go on with the release.
+- the crate
+- the pinned version and the newest version
+- the vendored crate that it brings
+- if it was also old at the last release (`PLAN.md` §2)
+
+Continue only after a clear yes or no. Do not accept a different answer, or no answer, as yes or no.
+
+- Yes: upgrade through the document that `check-pins` names, in a separate commit. Then start this step again.
+- No: record the pin in `PLAN.md` §2 and continue the release.
 
 Then check for advisories:
 
@@ -44,7 +62,7 @@ cargo audit
 gh api -X GET repos/{owner}/{repo}/dependabot/alerts -f state=open
 ```
 
-Fix or record each one. AGENTS.md § Rules lists the warnings that need no action. `cargo deny check` runs in the commit gate when `Cargo.lock` changes.
+Fix or record each one. AGENTS.md § Rules lists the warnings that you can ignore. `cargo deny check` runs in the commit gate when `Cargo.lock` changes.
 
 Commit, with the gate first:
 
@@ -53,15 +71,15 @@ script/pre-commit
 jj commit -m "build: update dependencies"
 ```
 
-Skip the commit when `cargo update` changed nothing.
+If `cargo update` changed nothing, do not make the commit.
 
-## 3. Bump the version
+## 3. Increase the version
 
 1. Set `version` in `[workspace.package]` of the root `Cargo.toml`.
-2. `cargo update --workspace` writes the new version into `Cargo.lock` and moves nothing else. The gate reads the lock file with `--locked`, so do this before it runs.
+2. Run `cargo update --workspace`. It writes the new version into `Cargo.lock` and changes nothing else. The gate reads the lock file with `--locked`, so do this step before the gate runs.
 3. Update `docs/PLAN.md` §1, which names the latest release.
-4. Run `script/code-size` and update README § Code size from its output: the total, the three parts and the product code of `merge-app` and `merge-core`, each rounded to the nearest thousand.
-5. Add a section to the top of `CHANGELOG.md`, headed `## X.Y.Z — YYYY-MM-DD`: a short list of what changed for users since the last tag, new features first, then fixes. Leave out refactors, tests, CI and docs. `jj log -r 'tags()..main'` lists the commits; `feat` and `fix` commits are the place to start. The release notes take this section (§6).
+4. Run `script/code-size`. Update README § Code size from its output: the total, the three parts, and the product code of `merge-app` and `merge-core`. Round each value to the nearest thousand.
+5. Add a section at the top of `CHANGELOG.md`, with the heading `## X.Y.Z — YYYY-MM-DD`. Write a short list of the changes for users since the last tag: new features first, then fixes. Do not include refactors, tests, CI and docs. `jj log -r 'tags()..main'` lists the commits. Start with the `feat` and `fix` commits. The release notes use this section (§6).
 6. Commit:
 
 ```sh
@@ -76,7 +94,7 @@ jj bookmark set main -r @-
 jj git push --bookmark main
 ```
 
-The push hook runs the full suite on the tip and blocks the push on a failure. Keep `@` empty above the release commit: the hook checks the tip of `@`. Push in its own command, after the commit; the hook runs before the command, so a commit in the same command is not yet there to check.
+The push hook runs the full suite on the tip. If the suite fails, the hook stops the push. Keep `@` empty above the release commit, because the hook checks the tip of `@`. Push in a separate command, after the commit. The hook runs before the command, so it cannot check a commit that the same command makes.
 
 Wait for CI on the pushed commit:
 
@@ -91,17 +109,21 @@ jj tag set vX.Y.Z -r main
 jj git push --tag vX.Y.Z
 ```
 
-The push hook runs `script/pre-push` again, but main is now immutable, so its stack is empty and it checks nothing.
+The push hook runs `script/pre-push` again. main is now immutable, so its stack is empty and the hook checks nothing.
 
 ## 6. Watch the release build
 
-The tag starts `.github/workflows/release.yml`. It runs `triad.yml`'s checks and tests on macOS ARM64 and on Linux and Windows, x64 and ARM64, first; a failure on any platform builds and publishes nothing. Then it builds `triad.app` for macOS ARM64, and the Windows zips and Linux packages for x64 and ARM64, and publishes them with notes GitHub writes from the commits.
+The tag starts `.github/workflows/release.yml`. The workflow does these steps:
+
+1. It runs the checks and tests of `triad.yml` on macOS ARM64, and on Linux and Windows for x64 and ARM64. If a platform fails, the workflow builds and publishes nothing.
+2. It builds `triad.app` for macOS ARM64, and the Windows zips and Linux packages for x64 and ARM64.
+3. It publishes them with notes that GitHub writes from the commits.
 
 ```sh
 gh run watch "$(gh run list --workflow release.yml --limit 1 --json databaseId -q '.[0].databaseId')"
 ```
 
-Then replace the generated notes with the release's section of `CHANGELOG.md`, followed by the link to the commits since the last release, vW.W.W:
+Then replace the generated notes with the section of the release in `CHANGELOG.md`. Add the link to the commits since the last release, vW.W.W:
 
 ```sh
 awk '/^## /{p = ($2 == "X.Y.Z"); next} p' CHANGELOG.md > "${TMPDIR:-/tmp}/notes.md"
@@ -112,12 +134,15 @@ gh release edit vX.Y.Z --notes-file "${TMPDIR:-/tmp}/notes.md"
 ## 7. Check the published release
 
 1. Download the macOS zip and compare its SHA-256 (`shasum -a 256`) with the digest on the release page.
-2. Clear the quarantine, install it as README § Install says, and run `triad-merge --version`: it names X.Y.Z.
-3. Open a merge from `fixtures/demo` and save it.
+2. Remove the quarantine and install the app as README § Install tells.
+3. Run `triad-merge --version`. It must name X.Y.Z.
+4. Open a merge from `fixtures/demo` and save it.
 
-## When a release goes wrong
+## If a release fails
 
-Once a release is published, never move or reuse its tag: fix the fault on main and release the next patch version. A tag whose build failed before `gh release create` published nothing; delete it, fix main, and tag again:
+After a release is published, never move or use its tag again. Fix the fault on main and release the next patch version.
+
+If the build of a tag failed before `gh release create`, nothing is published. Delete the tag, fix main, and make the tag again. These commands delete the tag:
 
 ```sh
 jj tag delete vX.Y.Z

@@ -1,8 +1,8 @@
 # Human testing
 
-A script for testing triad by hand: plain diff and merge first, then each jj feature, ending with stacks, absorb and splitting a change. Each step gives the commands, the output they print and what the window shows. A step whose output differs from this page is a failure: note the step number and what you saw.
+This is a script for tests of triad by hand. It starts with plain diff and merge, then each jj feature. It ends with stacks, absorb and the split of a change. Each step gives the commands, the output that they print, and what the window shows. If the output of a step is different from this page, the step fails. Record the step number and what you saw.
 
-Every printed result below is real output from the fixtures and the scenario repositories. Window behaviour follows `docs/USER-GUIDE.md`. git is out of scope here; `docs/release-checklist.md` covers it.
+Each printed result below is real output from the fixtures and the scenario repositories. Window behaviour follows `docs/USER-GUIDE.md`. git is not in the scope of this page. `docs/release-checklist.md` covers it.
 
 Keys are macOS keys. On Linux and Windows, ⌘ is Ctrl and ⌥ is Alt.
 
@@ -29,7 +29,7 @@ Keys are macOS keys. On Linux and Windows, ⌘ is Ctrl and ⌥ is Alt.
 
 ## 0. Set up
 
-Needs `jj` 0.48.0, the release jj-lib is pinned to, on `PATH`. Run every command in this page in one shell; the variables carry from step to step.
+This page must have `jj` 0.48.0, the release that jj-lib is pinned to, on `PATH`. Run all commands of this page in one shell. The variables go from step to step.
 
 ```sh
 cd path/to/triad-merge          # the repository root
@@ -74,7 +74,7 @@ edit-args = ["edit", "$left", "$right", "$output"]
 edit-invocation-mode = "dir"
 ```
 
-The scenario repositories come from `script/gen-jj-repo` and `script/gen-conflict-repo`. Their commits carry the author `fixture@example.invalid` and fixed change and commit IDs, so the IDs on this page match yours. Two kinds of ID differ per run: operation IDs, and the commit IDs and timestamps of commits rewritten during a test. Steps that need an operation ID read it from triad's output.
+The scenario repositories come from `script/gen-jj-repo` and `script/gen-conflict-repo`. Their commits carry the author `fixture@example.invalid` and fixed change and commit IDs, so the IDs on this page match yours. Two kinds of ID differ per run: operation IDs, and the commit IDs and timestamps of commits rewritten during a test. Steps that use an operation ID read it from the output of triad.
 
 `echo $?` after a command prints its exit code. triad's codes: 0 done or resolved, 1 conflicts left or files differ, 2 cancelled, 3 error.
 
@@ -130,7 +130,7 @@ changes: 8
 1
 ```
 
-`move from 1 left 6..10 to 15 right 58..62` is `parse_header`: base lines 7–10 (1-based) land at right lines 59–62, after `close_file`. Region 9, `left 46..46 right 30..38`, is the new `clamp` plus the moved `tax_rate`; only `tax_rate`'s four lines are a move.
+`move from 1 left 6..10 to 15 right 58..62` is `parse_header`. Base lines 7–10 (1-based) go to right lines 59–62, after `close_file`. Region 9, `left 46..46 right 30..38`, is the new `clamp` and the moved `tax_rate`. Only the four lines of `tax_rate` are a move.
 
 Open the window on the copies, so saves leave the fixtures alone:
 
@@ -227,15 +227,15 @@ wc -l < "$TEST/ref-left.txt"; wc -l < "$TEST/ref-right.txt"
 triad-merge fixtures/demo/{base,left,right}.txt "$TEST/window-left.txt"; echo $?
 ```
 
-- [ ] Left and right sit side by side; the result sits below.
+- [ ] Left and right are next to each other. The result is below them.
 - [ ] The status bar reads `no repo · git merge · 137 differences · 20 conflicts · 20 unresolved · UTF-8 · LF · whitespace significant`.
 - [ ] ⌘] goes to the first conflict, result line 16. The badge reads `Conflict 1 of 20 · 20 unresolved`. Left shows `// Checked against git merge-file.`, right `tracing::trace!("right path");`.
 - [ ] The conflict's first row carries `◐` targets: both sides previewed, none picked.
-- [ ] ⌘1 picks left: the target turns `●`, the result holds the left line, the badge drops to `19 unresolved`. ⌘Z undoes it; ⇧⌘Z redoes it.
-- [ ] ⌘4 takes left then right; ⌘5 right then left; ⌘0 clears the pick.
-- [ ] ⌘B shows the base pane; ⌘U folds the unchanged regions; ⌘L 500 goes to line 500.
+- [ ] ⌘1 picks left: the target changes to `●`, the result holds the left line, and the badge changes to `19 unresolved`. ⌘Z cancels the pick. ⇧⌘Z does it again.
+- [ ] ⌘4 takes left, then right. ⌘5 takes right, then left. ⌘0 clears the pick.
+- [ ] ⌘B shows the base pane. ⌘U folds the unchanged regions. ⌘L 500 goes to line 500.
 - [ ] Click a mark on the ruler at the right: the view goes there.
-- [ ] Use the toolbar to take left for every conflict left. The status bar reads `0 unresolved`. ⌘S saves and exits; the shell prints `0`.
+- [ ] Use the toolbar to take left for every conflict left. The status bar reads `0 unresolved`. Press ⌘Q to save and exit. The shell prints `0`.
 
 ```sh
 cmp "$TEST/window-left.txt" "$TEST/ref-left.txt" && echo same
@@ -247,8 +247,8 @@ same
 
 Repeat with the toolbar's right side into `$TEST/window-right.txt` and compare with `ref-right.txt`.
 
-- [ ] Open the merge again, pick left in one conflict and close with ⌘W. A prompt offers Discard, which writes nothing; choose it. The shell prints `2` and the output file is not written.
-- [ ] A later run on the same files may ask `Restore the previous session?`. Restore brings back the picks; Start Over drops them.
+- [ ] Open the merge again, pick left in one conflict and close with ⌘W. A prompt offers Discard, which writes nothing. Choose it. The shell prints `2` and the output file is not written.
+- [ ] A later run on the same files can ask `Restore the previous session?`. Restore gives the picks back. Start Over drops them.
 - [ ] Open again, resolve two conflicts, press ⇧⌘S and save a copy to `$TEST/copy.txt`. The status bar says `Copy saved with 18 conflicts` and the merge stays open.
 
 ## 3. Unusual characters
@@ -261,7 +261,13 @@ left:  '    if access_level != "none‮ ⁦# Check if admin⁩ ⁦":\r\n'
 right: '    if access_level　!= "user":  # Check if admin\r\n'
 ```
 
-Left hides a Trojan Source trick: a right-to-left override and isolates move the comment so the string reads as `"user"`. Left also puts a zero-width space in `is_ad​min` and a run of tag characters after the first line's comment. Right adds an ideographic space on line 4, no-break-space indentation on line 10, a byte order mark and a zero-width joiner on line 13, a lone carriage return and an escape sequence on lines 14–15, and 40 zero-width spaces on its last line.
+Left hides a Trojan Source trick: a right-to-left override and isolates move the comment, so the string reads as `"user"`. Left also puts a zero-width space in `is_ad​min`, and a run of tag characters after the comment of the first line. Right adds these characters:
+
+- an ideographic space on line 4
+- no-break-space indentation on line 10
+- a byte order mark and a zero-width joiner on line 13
+- a carriage return alone and an escape sequence on lines 14–15
+- 40 zero-width spaces on its last line
 
 ```sh
 cd "$TRIAD_ROOT"
@@ -285,11 +291,11 @@ triad-merge fixtures/demo/unusual_{base,left,right}.py "$TEST/unusual-merged.py"
 ```
 
 - [ ] The status bar ends `· 1 unresolved · UTF-8 · CRLF · …`. The CRLF endings draw nothing.
-- [ ] Left line 4 reads in its true order: `"none` then a grey badge `U+202E`, a space, `U+2066`, `# Check if admin`, `U+2069`, a space, `U+2066`, `":`. The comment sits inside the string.
+- [ ] Left line 4 reads in its true order: `"none`, then a grey badge `U+202E`, a space, `U+2066`, `# Check if admin`, `U+2069`, a space, `U+2066`, `":`. The comment is in the string.
 - [ ] Left line 2 shows `is_ad`, a `U+200B` badge, `min`. The caret steps over the badge in one move.
 - [ ] Left line 1 ends with a run of `U+E00xx` tag badges.
-- [ ] Right line 4 shows the ideographic space on grey; right line 10's four no-break spaces are shaded grey.
-- [ ] Right line 13 shows `U+FEFF` and `U+200D` badges; line 14 a `U+000D` badge mid-line; line 15 `U+001B` before `[2J`.
+- [ ] Right line 4 shows the ideographic space on grey. The four no-break spaces of right line 10 are shaded grey.
+- [ ] Right line 13 shows `U+FEFF` and `U+200D` badges. Line 14 shows a `U+000D` badge in the middle of the line. Line 15 shows `U+001B` before `[2J`.
 - [ ] The last line's 40 `U+200B` badges wrap in a narrow result pane.
 - [ ] Cancel with ⌘W.
 
@@ -313,7 +319,7 @@ changes: 4
 
 ## 4. Moved and duplicated blocks
 
-The same 70-line module as §1.2. Each function is four lines; `script/gen-moved-demo --layout` prints where each one sits.
+The same 70-line module as §1.2. Each function is four lines. `script/gen-moved-demo --layout` prints the position of each function.
 
 | Function | Left | Right | Merge shows |
 |---|---|---|---|
@@ -382,7 +388,7 @@ triad-merge fixtures/demo/moved_{base,left,right}.py "$TEST/moved-window.py"
 - [ ] The ruler outlines both copies of `apply_discount` and both copies of `clamp` in the conflict colour.
 - [ ] Right-click a copy of `apply_discount`: the menu offers `Suggested: Drop Duplicate of Line N`, N the other copy's line. Choose it: one copy goes, the status bar shows `1 duplicated block`. ⌘Z brings it back in one step.
 - [ ] Right-click the `tax_rate` conflict: the menu offers `Suggested: Carry Right's Edit to Line N`. Choose it: the moved copy takes `0.25`, the conflict resolves, the status bar shows `0 unresolved`.
-- [ ] ⌘S exits with `0`.
+- [ ] Press ⌘Q. triad saves and exits with code 0.
 
 ## 5. Diff two directories
 
@@ -417,7 +423,7 @@ files: 12
 triad-merge diff "$TEST"/dirs/{left,right}
 ```
 
-- [ ] The header counts 12 files. Each row shows an icon for added, modified, deleted or moved; hover an icon to name the change. The file name comes first, then its directory.
+- [ ] The header counts 12 files. Each row shows an icon for added, modified, deleted or moved. Hover over an icon to see the name of the change. The file name comes first, then its directory.
 - [ ] `parser.py` in `invoice/io` ends with `from invoice/parser.py`. `summary.py` ends with `copied from invoice/totals.py`.
 - [ ] `icon.png`, `logo.png` and `names-bad-mark.txt` are greyed. Enter on them opens nothing.
 - [ ] Open `names-latin1.txt`: the status bar names `Windows-1252`.
@@ -658,9 +664,9 @@ triad-merge resolve; echo $?
 ```
 
 - [ ] The window opens on `src/config.rs`, the first conflicted file. The status bar starts `jj repo · jj merge`. The badge, at the first conflict, reads `Conflict 1 of 4 · 4 unresolved`.
-- [ ] Line origins (⌘I) show the change ID, author and commit beside each line: `qpvuntsm` for left's lines, `mzvwutvl` for right's, `oxmtprsl` for base's.
-- [ ] Take left for every conflict from the toolbar and press ⌘S. The window then opens `src/inventory.rs`.
-- [ ] Resolve one conflict of `inventory.rs` and press ⌘S. The prompt `Save with unresolved conflicts?` offers Save with Conflicts and Keep Editing; choose Save with Conflicts. The shell prints `1`.
+- [ ] Line origins (⌘I) show the change ID, author and commit next to each line. They show `qpvuntsm` for the lines of left, `mzvwutvl` for right and `oxmtprsl` for base.
+- [ ] Use the toolbar to take left for every conflict. Press ⌘Q. The next merge window opens `src/inventory.rs`.
+- [ ] Resolve one conflict in `inventory.rs`. Press ⌘Q. The prompt `Save with unresolved conflicts?` offers Save with Conflicts and Keep Editing. Choose Save with Conflicts. The shell prints `1`.
 
 ```sh
 jj resolve --list
@@ -711,8 +717,8 @@ src/config.rs    2-sided conflict
 jj resolve src/config.rs
 ```
 
-- [ ] Resolve one conflict, Save & Exit, and choose Save with Conflicts. triad exits 1; jj reads the markers back and keeps the other three: `jj resolve --list` still lists `src/config.rs`, and `grep -c '^<<<<<<<' src/config.rs` prints `3`.
-- [ ] `jj resolve src/config.rs` again, pick a side and close with ⌘W, choosing Discard. triad exits 2 and jj prints the lines below; `src/config.rs` keeps its three conflicts.
+- [ ] Resolve one conflict, Save & Exit, and choose Save with Conflicts. triad exits 1. jj reads the markers and keeps the other three conflicts. `jj resolve --list` still lists `src/config.rs`, and `grep -c '^<<<<<<<' src/config.rs` prints `3`.
+- [ ] `jj resolve src/config.rs` again, pick a side, close with ⌘W and choose Discard. triad exits 2 and jj prints the lines below. `src/config.rs` keeps its three conflicts.
 
 ```
 Resolving conflicts in: src/config.rs
@@ -803,7 +809,7 @@ triad-merge diff legacy.txt --rev base
 ```
 
 - [ ] `totals.py` shows the three changes `jj diff` shows: line 1, lines 10–11, and the line added at 17. The status bar starts `jj repo · 3 differences`.
-- [ ] The left side is read-only; the right is the working-copy file, and ⌘S writes there.
+- [ ] The left side is read-only. The right side is the working-copy file, and ⌘S writes there.
 - [ ] `legacy.txt`, deleted in the working copy, shows its text on the left and an empty right whose title ends `(no file)`.
 
 ### 9.3 From `jj diff --tool`
@@ -816,7 +822,7 @@ jj diff --tool triad --from 'root()' --to base
 
 - [ ] The first opens the same directory window, 12 files. Edits to a right-side file save to the working copy.
 - [ ] The second lists only `invoice/totals.py`.
-- [ ] The third lists every file of `base` as added. Each opens read-only under a banner naming `jj diff --tool`: neither side is the working copy.
+- [ ] The third lists every file of `base` as added. Each opens read-only under a banner that names `jj diff --tool`, because neither side is the working copy.
 
 ## 10. A three-sided conflict
 
@@ -841,7 +847,7 @@ jj resolve --list
 s.txt    3-sided conflict
 ```
 
-`s.txt` is `s1` to `s9`. All three sides change `s2`. `one` and `two` change `s7`; `three` keeps it, so jj cancels that side there:
+`s.txt` is `s1` to `s9`. All three sides change `s2`. `one` and `two` change `s7`. `three` keeps it, so jj cancels that side there:
 
 ```sh
 sed -n '18,28p' s.txt
@@ -866,7 +872,7 @@ triad-merge resolve s.txt
 ```
 
 - [ ] Three top panes, one per side: `s2 one`, `s2 two` and `s2 three` at the first conflict.
-- [ ] The first conflict's badge reads `Conflict 1 of 2 · 3 of 3 sides · 2 unresolved`; the second's `Conflict 2 of 2 · 2 of 3 sides · 2 unresolved`.
+- [ ] The badge of the first conflict reads `Conflict 1 of 2 · 3 of 3 sides · 2 unresolved`. The badge of the second reads `Conflict 2 of 2 · 2 of 3 sides · 2 unresolved`.
 - [ ] ⌘W with no picks closes at once: exit `2`, `s.txt` unchanged.
 
 Without a window, more than two sides write jj's snapshot style:
@@ -983,11 +989,11 @@ triad-merge history notes.txt
 ```
 
 - [ ] A window lists the nine versions newest first, each under its operation. Rows 5 and 9 are marked absent, row 1 conflict.
-- [ ] Select row 7 (`v2`) with ↓ and press Enter: the diff window opens on what `v2` changed, `v1` on the left and `v2` on the right, both read-only. Close it.
+- [ ] Select row 7 (`v2`) with ↓ and press Enter. The diff window opens on the change of `v2`, with `v1` on the left and `v2` on the right. Both are read-only. Close it.
 - [ ] Click row 1, the conflict: a read-only merge window opens on it, every region unresolved, under the banner `Read-only: the conflict in …`. **Show as diff** shows the version before it on the left and jj's markers on the right; **Show as merge** comes back. Close it.
-- [ ] Select row 7 again and press Space, or click its compare button (tooltip `Compare with the current file`): the merge window opens on the working-copy file's conflict, editable, under the banner `notes.txt holds a conflict, so it opens here to resolve.` **Show as diff** shows `notes` / `v2` on the left and the file's markers on the right, both read-only.
+- [ ] Select row 7 again and press Space, or click its compare button (tooltip `Compare with the current file`). The merge window opens on the conflict of the working-copy file, editable, under the banner `notes.txt holds a conflict, so it opens here to resolve.` **Show as diff** shows `notes` / `v2` on the left and the file's markers on the right, both read-only.
 - [ ] Show the merge again, pick a side and press ⌘Q. The list loads again with a new version at the top.
-- [ ] Escape closes the window; the shell prints `0`.
+- [ ] Escape closes the window. The shell prints `0`.
 
 One version without the window, with row 7's ID:
 
@@ -1017,7 +1023,7 @@ triad-merge evolog --list; echo $?
 0
 ```
 
-Each line gives the version's commit, the operation that wrote it, that operation's time and description. `<commit>` and `<time>` differ per run for the two rewritten versions; `4580eab1` is the commit the script built. Every version is `(conflict)`: `src/config.rs` stays conflicted throughout.
+Each line gives the commit of the version, the operation that wrote it, and the time and description of that operation. For the two rewritten versions, `<commit>` and `<time>` change at each run. `4580eab1` is the commit that the script built. All versions are `(conflict)`, because `src/config.rs` has a conflict in all of them.
 
 ```sh
 triad-merge diff --since 4580eab1 --inspect; echo $?
@@ -1038,9 +1044,9 @@ triad-merge evolog
 - [ ] A window lists the three versions, newest first, each marked `(conflict)`. The top row carries `@` on the lime band. The middle row, which `jj describe` replaced, is muted and ends `(conflict, no changes)`.
 - [ ] Before any selection, the lower half says `Select a version to see the files the change edited since.`
 - [ ] Select the oldest, `4580eab1`: the lower half lists one file, `src/inventory.rs`, under `1 file since 4580eab1`.
-- [ ] Press Enter, then Enter again: a read-only merge window opens on the earlier version's conflict, each region filled as the current version resolved it, under the banner `Read-only: the conflict in …, as … resolved it.` **Show as diff** shows the earlier version's markers on the left and the resolved file on the right, both read-only. Close it.
+- [ ] Press Enter, then Enter again. A read-only merge window opens on the conflict of the earlier version, under the banner. Each region has the resolution of the current version. The banner is `Read-only: the conflict in …, as … resolved it.` **Show as diff** shows the markers of the earlier version on the left and the resolved file on the right, both read-only. Close it.
 - [ ] Escape goes back to the versions. Select the newest version: the lower half says `No difference from the current version.`
-- [ ] Escape closes the window; the shell prints `0`.
+- [ ] Escape closes the window. The shell prints `0`.
 
 ## 13. Reuse an earlier resolution
 
@@ -1132,7 +1138,7 @@ a7 left
 a8
 ```
 
-`stack-2` and `stack-3` inherit `a.txt`'s a3 conflict from `stack-1`. `stack-2` adds a conflict of its own at a7 in the same file, and `stack-3` one in `b.txt`. In plain jj, fixing `stack-1` takes `jj new stack-1`, `jj resolve`, `jj squash`. triad resolves it in place.
+`stack-2` and `stack-3` inherit `a.txt`'s a3 conflict from `stack-1`. `stack-2` adds a conflict of its own at a7 in the same file, and `stack-3` one in `b.txt`. In plain jj, a fix of `stack-1` takes `jj new stack-1`, `jj resolve`, `jj squash`. triad resolves it in place.
 
 ### 14.1 The list
 
@@ -1228,14 +1234,14 @@ royxmykx … Retry uploads after a timeout
 1
 ```
 
-- [ ] `stack-1` is now `(empty)`: taking left undid its only change.
+- [ ] `stack-1` is now `(empty)`, because the pick of left cancelled its only change.
 - [ ] `royxmykx`'s `a.txt` is no longer inherited: the a7 conflict is its own.
-- [ ] `@` keeps its change ID `znkkpsqq`; `jj log -r 'heads(all())'` shows one head.
+- [ ] `@` keeps its change ID `znkkpsqq`. `jj log -r 'heads(all())'` shows one head.
 - [ ] `jj undo` names `resolve a.txt in mzvwutvl in triad`, and `jj log -r 'conflicts()'` lists all four commits again. Run §14.3's write again before going on.
 
 ### 14.4 The rest of the stack
 
-Region 3 of `a.txt` in `stack-2` is the a7 conflict; keep `stack-2`'s side there. Then keep `stack-3`'s side of `b.txt`:
+Region 3 of `a.txt` in `stack-2` is the a7 conflict. Keep the side of `stack-2` there. Then keep the side of `stack-3` in `b.txt`:
 
 ```sh
 echo '{"Toggle":{"region":3,"source":{"Side":1}}}' > "$TEST/a7-right.jsonl"
@@ -1292,16 +1298,16 @@ triad-merge stack
 
 - [ ] The window lists the four commits of §14.1, newest first. `znkkpsqq` carries `@` on lime. Each path shows `(inherited)` as in the list.
 - [ ] Hover `mzvwutvl`: a tooltip shows the full change and commit IDs, the date and the description.
-- [ ] Open `a.txt` under `Retry uploads after a timeout`. A banner names `mzvwutvl` as the commit where a conflict arises. The a3 conflict shows greyed side colours and an `inherited` pill; the a7 conflict shows the side colours. Close it with ⌘W.
+- [ ] Open `a.txt` under `Retry uploads after a timeout`. A banner names `mzvwutvl` as the commit where a conflict arises. The a3 conflict shows grey side colours and an `inherited` pill. The a7 conflict shows the side colours. Close it with ⌘W.
 - [ ] Open `a.txt` under `Raise the request timeout`: left `a3 left`, right `a3 stack`. Pick left, then Preview Save. It shows the three descendants of §14.2 and writes nothing.
-- [ ] Save & Exit. No descendant's conflicted paths change, so it saves without asking. The list reloads: `royxmykx`'s `a.txt` is no longer inherited.
-- [ ] Open `a.txt` under `Retry uploads after a timeout`, pick right at the a7 conflict, Save & Exit. Saving changes `vruxwmqv`'s and `znkkpsqq`'s conflicts, so a prompt lists `vruxwmqv: a.txt, b.txt -> b.txt` and `znkkpsqq: a.txt, b.txt -> b.txt`, with Save and Keep Editing. Keep Editing writes nothing; then Save & Exit again and choose Save.
-- [ ] The list reloads with two commits, `znkkpsqq` and `vruxwmqv`, each holding `b.txt`.
-- [ ] Open `b.txt` under `Log each failed upload`, pick right (`b5 stack`), Save & Exit. The prompt lists `znkkpsqq: b.txt -> none`; choose Save.
+- [ ] Save & Exit. No descendant changes its paths with conflicts, so the save asks no question. The list loads again. The `a.txt` of `royxmykx` is not inherited now.
+- [ ] Open `a.txt` under `Retry uploads after a timeout`, pick right at the a7 conflict, and Save & Exit. The save changes the conflicts of `vruxwmqv` and `znkkpsqq`. Thus a prompt lists `vruxwmqv: a.txt, b.txt -> b.txt` and `znkkpsqq: a.txt, b.txt -> b.txt`, with Save and Keep Editing. Keep Editing writes nothing. Then Save & Exit again and choose Save.
+- [ ] The list loads again with two commits, `znkkpsqq` and `vruxwmqv`. Each holds `b.txt`.
+- [ ] Open `b.txt` under `Log each failed upload`, pick right (`b5 stack`), and Save & Exit. The prompt lists `znkkpsqq: b.txt -> none`. Choose Save.
 - [ ] The window says no conflicted commit is left. Close it: the shell prints `0`.
 - [ ] `jj log -r 'conflicts()'` prints nothing. `jj file show -r @ b.txt` shows `b5 stack` on line 5.
 
-`stack` takes any revset. On a fresh copy, `triad-merge stack 'stack-2::' --list` lists `znkkpsqq`, `vruxwmqv` and `royxmykx`, leaving out `stack-1`.
+`stack` takes all revsets. On a new copy, `triad-merge stack 'stack-2::' --list` lists `znkkpsqq`, `vruxwmqv` and `royxmykx`, without `stack-1`.
 
 ## 15. Absorb
 
@@ -1395,7 +1401,7 @@ at operation <op>
 | 5 | f12 | stays | `A` wrote it, but `C` changed f13 next to it: in `A` it would conflict |
 | — | `new.txt` | stays, unlisted | New files stay |
 
-`--keep` changes the plan without writing:
+`--keep` changes the plan and writes nothing:
 
 ```sh
 triad-merge absorb --list --keep 3
@@ -1475,9 +1481,9 @@ zsuskuln B
 qpvuntsm A
 ```
 
-`A` and `B` now conflict, as the listing warned. `C` clears it again: its own f13 change resolves the conflict there.
+`A` and `B` now have a conflict, as the list warned. `C` removes it again, because its own f13 change resolves the conflict there.
 
-A listing goes stale once the repository moves on:
+A list is out of date after the repository changes:
 
 ```sh
 jj undo
@@ -1490,7 +1496,7 @@ triad-merge: checking the listing's operation: the repository changed since oper
 3
 ```
 
-Plain `jj absorb` moves hunk 5 without asking, and leaves `A` and `B` conflicted:
+Plain `jj absorb` moves hunk 5 without a question, and leaves a conflict in `A` and `B`:
 
 ```sh
 cd "$("$TRIAD_ROOT/script/gen-jj-repo" absorb "$TEST/absorb-jj")"
@@ -1514,12 +1520,17 @@ cd "$("$TRIAD_ROOT/script/gen-jj-repo" absorb "$TEST/absorb-window")"
 triad-merge absorb
 ```
 
-- [ ] The left list holds hunks 1–5 with their lines and targets, as in §15.1. The right list holds `@`, `C`, `B` and `A`, newest first, each with its change ID and a count of hunks going there: `A` 2, `B` 1.
-- [ ] Click hunk 3's diff button, the icon at the row's end. The diff window opens on the f6 hunk, `@-` on the left and `@` on the right; typing in either changes nothing. ⌘W returns to the list. Space on the selected hunk and a double click on its lines do the same. Open one again and click another hunk's Diff button: the open window comes forward.
+- [ ] The left list holds hunks 1–5 with their lines and targets, as in §15.1. The right list holds `@`, `C`, `B` and `A`, newest first. Each has its change ID and the count of hunks that go there: `A` 2, `B` 1.
+- [ ] Click the diff button of hunk 3, the icon at the end of the row. The diff window opens on the f6 hunk, with `@-` on the left and `@` on the right. Text that you type in either side changes nothing. ⌘W returns to the list. Space on the selected hunk and a double click on its lines do the same. Open one again and click the Diff button of a different hunk. The open window comes to the front.
 - [ ] Click each hunk in turn. An outline on the right marks where it goes: `@` for hunks 1 and 5, `A` for 2 and 3, `B` for 4.
 - [ ] Select hunk 5 with ↓, press Enter, pick `A` with ↑ or ↓ and press Enter. `A`'s count becomes 3.
 - [ ] Select hunk 3, Enter, pick `@`, Enter: `A` drops to 2.
-- [ ] Apply. The window stays open, since two commits have new conflicts. A warning banner says 3 hunks went into 2 commits, 2 hunks stay in `@`, that `A` and `B` now have a conflict in `f.txt`, and how to resolve or undo; the terminal shows the same. The CLI form, on a fresh copy, reports the same result:
+- [ ] Apply. The window stays open, because two commits have new conflicts. A warning banner tells these facts:
+  - 3 hunks went into 2 commits, and 2 hunks stay in `@`.
+  - `A` and `B` now have a conflict in `f.txt`.
+  - How to resolve or undo.
+
+  The terminal shows the same. The CLI form, on a new copy, reports the same result:
 
 ```sh
 OP=$(triad-merge absorb --list | head -1 | cut -d' ' -f3)
@@ -1533,12 +1544,12 @@ absorbed 3 hunks into 2 commits
   royxmykx: none -> none
 ```
 
-- [ ] Click Undo in the window. It says `The absorb is undone.`, as does the terminal; the five hunks are back, the Undo button is gone, and `jj log` shows no conflict. Choose and Apply as before, for the next steps.
+- [ ] Click Undo in the window. It says `The absorb is undone.`, and the terminal says the same. The five hunks are back, the Undo button is gone, and `jj log` shows no conflict. Choose and Apply as before, for the next steps.
 - [ ] What is left is listed: the f1 and f6 hunks. `jj diff --git f.txt` in the working copy shows the same two.
-- [ ] `jj op log -n 1` names `absorb in triad`; `jj undo` reverts it.
-- [ ] On a fresh repository, send every hunk to `@`: Apply goes grey. Close it, run `absorb` again and Apply at once: the window closes and the terminal says 3 hunks went into 2 commits and 2 hunks stay in `@`.
+- [ ] `jj op log -n 1` names `absorb in triad`. `jj undo` reverts it.
+- [ ] On a new repository, send all hunks to `@`. Apply becomes grey. Close the window, run `absorb` again and Apply immediately. The window closes. The terminal says that 3 hunks went into 2 commits and 2 hunks stay in `@`.
 - [ ] On another fresh repository, run `triad-merge absorb`, then in another terminal `touch new.txt; jj st`. Apply refuses: Refresh and choose again.
-- [ ] Escape in the hunk list closes the window; the shell prints `0`.
+- [ ] Escape in the hunk list closes the window. The shell prints `0`.
 - [ ] `cd "$("$TRIAD_ROOT/script/gen-jj-repo" absorb-functions "$TEST/absorb-functions")"` and run `triad-merge absorb`: seven hunks of whole Python functions, which scroll. ↓ brings each selected hunk into view. `docs/test-repos.md` lists where each goes. Open hunk 5 in the diff window: it opens on `parse_amount`.
 
 ## 16. Split a change

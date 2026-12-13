@@ -1,85 +1,85 @@
 # triad — plan
 
-[SPEC.md](SPEC.md) sets the behaviour. [DESIGN.md](DESIGN.md) holds the built design and measurements. This file holds the remaining work. [PLAN-diff-editor.md](PLAN-diff-editor.md) holds the open sections of the diff editor, part H. Part and section numbers stay stable where other documents cite them. jj holds the history.
+[SPEC.md](SPEC.md) sets the behaviour. [DESIGN.md](DESIGN.md) holds the built design and the measurements. This file holds the work that is not done. [PLAN-diff-editor.md](PLAN-diff-editor.md) holds the open sections of the diff editor, part H. Part and section numbers do not change where other documents cite them. jj holds the history.
 
 ## 1. Status
 
-As of 2026-12-13.
+At 2026-12-13.
 
-The merge and diff tool is built and stable in regular use. v0.6.0, the workspace version, is the latest release. No open work blocks 1.0.
+The merge and diff tool is built and stable in regular use. v0.6.0, the workspace version, is the latest release. No open work prevents 1.0.
 
 | Area | State | Design |
 |---|---|---|
-| Engine and front ends | Headless CLI, merge and diff windows, directory diff, native saves, recovery, file watches and bounded reads built | Parts A, B, D |
-| Review tools | Folding, comparison filters, line picks, unified diff, patch export, moved blocks and duplicate suggestions built | §A4, §A6; spec §4–§6 |
-| Line origins and syntax | Revision chips and 20 highlighted languages built | Parts C, F |
-| jj-native tools | Stack resolution, operation history, absorb, evolog, interdiff and headless resolution reuse built; conflicts in diffs open as merges | Part I |
-| Platforms | macOS, Linux and Windows builds; GNOME Wayland checked in a software-rendered VM; Windows x64 windows and tool integration checked on hardware | §E7 |
-| Accessibility and languages | Labelled controls and 14 UI languages. Catalogues share the English message IDs and arguments. Merge menus distinguish region picks, unresolved conflicts and whole-file picks. The release checklist calls for native-speaker review. Spoken screen-reader checks are deferred. | §A6.6, §E3.6, part J below |
-| Release checks | Routine checks live in `release-checklist.md`. VoiceOver work is deferred by the owner | §A7 |
+| Engine and front ends | Built: headless CLI, merge and diff windows, directory diff, native saves, recovery, file watches and bounded reads | Parts A, B, D |
+| Review tools | Built: folds, comparison filters, line picks, unified diff, patch export, moved blocks and duplicate suggestions | §A4, §A6. Spec §4–§6 |
+| Line origins and syntax | Built: revision chips and 20 highlighted languages | Parts C, F |
+| jj-native tools | Built: stack resolution, operation history, absorb, evolog, interdiff and headless reuse of resolutions. Conflicts in diffs open as merges | Part I |
+| Platforms | macOS, Linux and Windows builds. GNOME Wayland checked in a software-rendered VM. Windows x64 windows and tool integration checked on hardware | §E7 |
+| Accessibility and languages | Labelled controls and 14 UI languages. The catalogues share the English message IDs and arguments. Merge menus show the difference between region picks, unresolved conflicts and whole-file picks. The release checklist asks for a review by native speakers. Spoken screen-reader checks are postponed. | §A6.6, §E3.6, part J below |
+| Release checks | Routine checks are in `release-checklist.md`. The owner postponed the VoiceOver work | §A7 |
 | Beta, macOS | Open: testers install `triad.app` from a release, or build it with `script/macos-app` | §A7.4 |
-| Diff editor | `edit` chooses changes across files down to single lines and keeps the original inputs across saves when an input tree is OUTPUT. `install --jj` configures jj's directory mode, and `--diff-editor` makes it the default. `stage`, `unstage` and `discard` choose changes for git's index and working tree. Scoped commands check the named paths, and discard checks each replacement before it lands. The read-only directory view (§H10) is optional | `DESIGN.md` part H; §2 |
+| Diff editor | `edit` chooses changes in many files, down to single lines. When an input tree is OUTPUT, it keeps the original inputs through saves. `install --jj` configures the directory mode of jj, and `--diff-editor` makes it the default. `stage`, `unstage` and `discard` choose changes for the index and working tree of git. Scoped commands check the named paths. discard checks each replacement before it writes it. The read-only directory view (§H10) is optional | `DESIGN.md` part H. §2 |
 
-The conformance suite covers git, jj and internal jj repositories, with six checks on jj's experimental simple store. Recorded measurements meet spec §9 on the macOS reference machine (`DESIGN.md` §A6.7); Linux and Windows reference-machine measurements run from `release-checklist.md`.
+The conformance suite covers git, jj and internal jj repositories, with six checks on the experimental simple store of jj. The recorded measurements meet spec §9 on the macOS reference machine (`DESIGN.md` §A6.7). The measurements on the Linux and Windows reference machines run from `release-checklist.md`.
 
-Toolchain: stable Rust 1.100, `rust-version` 1.100. Dependencies: jj-lib and jj-core 0.48.0, gix 0.90, gpui-kit 0.13.0. The vendored `gpui-base` editor patch and test-only `jj-local-util` flush patch are documented in their `PATCHES.md` files. Dependency issues live in `gpui-kit-issues.md` and `gix-issues.md`.
+Toolchain: stable Rust 1.100, `rust-version` 1.100. Dependencies: jj-lib and jj-core 0.48.0, gix 0.90, gpui-kit 0.13.0. Their `PATCHES.md` files document the vendored `gpui-base` editor patch and the test-only `jj-local-util` flush patch. Dependency issues are in `gpui-kit-issues.md` and `gix-issues.md`.
 
-Build profiles and their sizes are in `DESIGN.md` §A13.8. CI tests Linux, macOS and Windows. Release checks include Linux and Windows ARM64. Weekly workflows run benchmarks and security audits. The recorded full suite takes 19 s on macOS and 89 s on CI's Windows runner (`DESIGN.md` §A13.5). CI results and release history belong in GitHub and jj.
+`DESIGN.md` §A13.8 gives the build profiles and their sizes. CI tests Linux, macOS and Windows. The release checks include Linux and Windows ARM64. Weekly workflows run benchmarks and security audits. The recorded full suite takes 19 s on macOS and 89 s on the Windows runner of CI (`DESIGN.md` §A13.5). CI results and the release history are in GitHub and jj.
 
 ## 2. Next steps
 
 1. Prepare 1.0.
 
-Dependency upgrades follow `jj-upgrade.md` and `gpui-kit-upgrade.md`. `script/check-pins` checks the jj-lib and gpui-kit pins against crates.io. Optional work in §3.3 enters this queue only for a reported need, a reproducing bug or a measured cost. VoiceOver and part J remain deferred at the owner's request.
+Dependency upgrades follow `jj-upgrade.md` and `gpui-kit-upgrade.md`. `script/check-pins` compares the jj-lib and gpui-kit pins with crates.io. Optional work in §3.3 goes into this list only for a reported need, a bug that a test shows, or a measured cost. At the request of the owner, VoiceOver and part J stay postponed.
 
 ## 3. Outstanding work
 
 ### 3.1 Reliability and validation
 
-Discovery refuses two operation heads and leaves them unchanged in jj and internal jj repositories (`vcs-jj/tests/main.rs`, `DESIGN.md` §A7.1).
+Discovery refuses two operation heads and does not change them in jj and internal jj repositories (`vcs-jj/tests/main.rs`, `DESIGN.md` §A7.1).
 
 ### 3.2 Release checks and packaging
 
-Routine release checks live in `release-checklist.md` and `test-repos.md`. They guide checks when a release or an affected change calls for them. They are not a separate 1.0 backlog.
+Routine release checks are in `release-checklist.md` and `test-repos.md`. They tell which checks to do for a release or for a change that affects them. They are not a separate list of work for 1.0.
 
-ARM64 runs in release CI. Per-push ARM64 CI is optional. Spoken screen-reader work remains deferred under part J; MSI, signing and winget are optional distribution work (§3.3).
+ARM64 runs in release CI. ARM64 CI for each push is optional. Spoken screen-reader work stays postponed under part J. MSI, signing and winget are optional distribution work (§3.3).
 
-### 3.3 Deferred work
+### 3.3 Postponed work
 
-Unordered. An item moves to §2 when a user need, a reproducing bug or a measurement calls for it.
+The items have no sequence. An item moves to §2 when a user need, a bug that a test shows, or a measurement asks for it.
 
 | Work | Trigger or constraint | Where |
 |---|---|---|
-| File list beside the panes of `diff` on two directories | The owner's word, once the diff editor's window has seen use | `PLAN-diff-editor.md` §H10 |
-| Restore of choices made after Save in `stage`, `unstage` and `discard` | A reported need. The limit is accepted and documented | spec §7.6; `DESIGN.md` §H9 |
-| Line-level absorb | After the diff editor's line selection (§H6), whose model it can share | `PLAN-diff-editor.md` |
-| Review conveniences: alignment points, swap sides, merge-input reload, stdin/clipboard inputs, fold navigation and a top-pane horizontal scrollbar | A workflow or navigation problem that needs them | §G2, §G7, §G12–§G14; `DESIGN.md` §E4.4 |
-| Blank-line filtering in a merge; edited moves; aligned intra-line pairing | Define the merge/filter semantics or supply a bad pairing. Output bytes remain invariant. Whole-file indentation changes can use `ignore-whitespace = amount` | §G4, §G5; `DESIGN.md` §A4.7 |
-| Ruby, PHP, SQL; Razor | Requested language; Razor needs a grammar for code blocks | `DESIGN.md` §F1, §F9 |
-| Refresh the jj annotate benchmark | Fresh annotation figures are needed. Its 10k-commit fixture takes over 25 minutes to build; check git export per fixture commit first. The recorded figures date from 2026-10-29; spec §9 sets no annotation target | `DESIGN.md` §C5.5 |
-| Broader mutation testing or fuzzing | A weakly tested change or an escaped bug identifies a target; use the stable toolchain | spec §8; `script/checks` |
-| Windows-1252 opt-out; confusable-letter warnings; restrictions on OUTPUT symlink targets | A reported need and a defined policy | §G17; `DESIGN.md` §A6.8; `merge-session::io` |
-| Windows MSI, signing and winget distribution | Demand for an installer; certificate and permission to install `cargo-wix` | `DESIGN.md` §E7.2 |
-| gpui-kit upgrade or relocation of the editor patch | A needed dependency fix; relocation and upstream submissions need the owner | `gpui-kit-issues.md`; `vendor/gpui-base/PATCHES.md` |
-| Adopt jj's `WorkspaceOperationRunner` for snapshot, import/export, transaction end and stale recovery | The runner becomes public in `jj-frontend`; check at each jj upgrade | `jj-upgrade.md` §5; `DESIGN.md` part I |
-| `diff --since` with several revisions on each side, as `jj interdiff` 0.48 takes them | A workflow that compares a rewritten stack | spec §7.5.4; `DESIGN.md` §I6 |
-| Term-by-term diff of two conflicted versions; the later one opens as a merge, and Show as diff shows `snapshot` markers | A workflow where the marker diff hides which term changed | spec §6.1, §7.5.4; `DESIGN.md` §A7.1 |
-| A region state of its own for a resolution a read-only merge takes from a later version; it shows as edited (`E`) | A reader who takes the mark for an edit of their own | spec §7.5.4; `DESIGN.md` §I6 |
-| git resolve-undo records | A gix writer that preserves and writes `REUC` | `gix-issues.md` |
+| File list next to the panes of `diff` on two directories | The decision of the owner, after users have used the window of the diff editor | `PLAN-diff-editor.md` §H10 |
+| Restore of choices made after Save in `stage`, `unstage` and `discard` | A reported need. The limit is accepted and documented | spec §7.6. `DESIGN.md` §H9 |
+| Line-level absorb | After the line selection of the diff editor (§H6). It can share its model | `PLAN-diff-editor.md` |
+| Review conveniences: alignment points, swap sides, reload of merge inputs, stdin and clipboard inputs, fold navigation, and a horizontal scrollbar in the top panes | A workflow or navigation problem that they solve | §G2, §G7, §G12–§G14. `DESIGN.md` §E4.4 |
+| Blank-line filter in a merge. Edited moves. Aligned intra-line pairs | Define the semantics of the merge and filter, or supply a bad pair. Output bytes do not change. For indentation changes in a whole file, use `ignore-whitespace = amount` | §G4, §G5. `DESIGN.md` §A4.7 |
+| Ruby, PHP, SQL. Razor | A request for the language. Razor must have a grammar for code blocks | `DESIGN.md` §F1, §F9 |
+| Refresh the jj annotate benchmark | New annotation figures are necessary. Its 10k-commit fixture takes more than 25 minutes to build. First examine the git export for each fixture commit. The recorded figures are from 2026-10-29. Spec §9 sets no annotation target | `DESIGN.md` §C5.5 |
+| More mutation tests or fuzz tests | A change with weak tests or a bug that got through identifies a target. Use the stable toolchain | spec §8. `script/checks` |
+| Windows-1252 opt-out. Warnings for letters that look the same. Limits on the targets of OUTPUT symlinks | A reported need and a defined policy | §G17. `DESIGN.md` §A6.8. `merge-session::io` |
+| Windows MSI, signing and winget distribution | Requests for an installer. A certificate, and permission to install `cargo-wix` | `DESIGN.md` §E7.2 |
+| gpui-kit upgrade, or a new location for the editor patch | A dependency fix that is necessary. A new location and upstream submissions must have the approval of the owner | `gpui-kit-issues.md`. `vendor/gpui-base/PATCHES.md` |
+| Use the `WorkspaceOperationRunner` of jj for snapshot, import and export, transaction end and stale recovery | The runner becomes public in `jj-frontend`. Check at each jj upgrade | `jj-upgrade.md` §5. `DESIGN.md` part I |
+| `diff --since` with more than one revision on each side, as `jj interdiff` 0.48 takes them | A workflow that compares a rewritten stack | spec §7.5.4. `DESIGN.md` §I6 |
+| A diff of two versions with conflicts, one term at a time. The later version opens as a merge, and Show as diff shows `snapshot` markers | A workflow where the marker diff hides which term changed | spec §6.1, §7.5.4. `DESIGN.md` §A7.1 |
+| A separate region state for a resolution that a read-only merge takes from a later version. It shows as edited (`E`) | A reader who thinks that the mark shows their own edit | spec §7.5.4. `DESIGN.md` §I6 |
+| git resolve-undo records | A gix writer that keeps and writes `REUC` | `gix-issues.md` |
 
-Performance tuning follows a measured failure. Error-type cleanup follows work in the affected path. Neither needs a separate project-wide task.
+Performance work starts only after a measured failure. Error-type cleanup occurs together with work in the affected path. Neither is a separate task for the whole project.
 
 ## 4. Maintenance
 
-Reported bugs get reproducing tests. Dependency upgrades run the gate, the version-pinned oracles and the relevant platform checks. `jj-upgrade.md` covers jj and `gpui-kit-upgrade.md` gpui-kit; the dependency issue files and vendored patches record the other known constraints. Gate limits and timings are in `DESIGN.md` §A13.5.
+Each reported bug gets a test that makes it occur. Dependency upgrades run the gate, the version-pinned oracles and the related platform checks. `jj-upgrade.md` covers jj, and `gpui-kit-upgrade.md` covers gpui-kit. The dependency issue files and the vendored patches record the other known constraints. `DESIGN.md` §A13.5 gives the gate limits and times.
 
 ## G. Review and diff features
 
-Built behaviour belongs in the spec and design. These stable sections point to it and retain only the open scope. All open features are deferred under §3.3.
+The spec and the design describe the built behaviour. These stable sections point to them and keep only the open scope. All open features are postponed under §3.3.
 
 ### G2 Collapse unchanged regions
 
-Built: spec §5, `DESIGN.md` §A6.5. Open: a key to open the fold by the caret; ruler marks in display rows; folding untouched lines in an edited unchanged region.
+Built: spec §5, `DESIGN.md` §A6.5. Open: a key that opens the fold at the caret. Ruler marks in display rows. Folds of untouched lines in an edited unchanged region.
 
 ### G3 Bulk resolution
 
@@ -87,23 +87,23 @@ Built: spec §6.3, `DESIGN.md` §A4.4.
 
 ### G4 Comparison filters
 
-Built: spec §4.2, §4.6. Blank-line filtering in a merge needs a design: it changes which hunks touch and conflict. Filters preserve output bytes.
+Built: spec §4.2, §4.6. A blank-line filter in a merge must have a design, because it changes which hunks touch and have conflicts. Filters do not change output bytes.
 
 ### G5 Moved code in the two-way diff
 
-Built: spec §4.6, `DESIGN.md` §A4.7, §A6.5. Open: near matches and moved blocks with edits.
+Built: spec §4.6, `DESIGN.md` §A4.7, §A6.5. Open: near matches, and moved blocks with edits.
 
 ### G6 Directory diff
 
-Built: spec §6.1, §7.1, `DESIGN.md` §A6.9. Folder merges stay outside the release-1 scope.
+Built: spec §6.1, §7.1, `DESIGN.md` §A6.9. Folder merges are not in the scope of release 1.
 
 ### G7 Alignment points
 
-Proposal: session-local links between lines constrain the diff. Refuse crossing links; journal and undo links. Merge links alter conflict boundaries and need the same semantic warning as comparison filters.
+Proposal: links between lines, for one session only, constrain the diff. Refuse links that cross. Put links in the journal and in undo. Merge links change conflict boundaries. Thus they must have the same semantic warning as comparison filters.
 
 ### G8 Line picks inside a conflict
 
-Built: spec §4.4, §5, `DESIGN.md` §A4.4, §A6.2. Line picks retain source origins and follow pick order.
+Built: spec §4.4, §5, `DESIGN.md` §A4.4, §A6.2. Line picks keep their source origins and follow the pick sequence.
 
 ### G9 Unified view in the diff window
 
@@ -111,69 +111,80 @@ Built: spec §5, `DESIGN.md` §A6.11.
 
 ### G10 Visible whitespace
 
-Built: spec §5, `DESIGN.md` §A6.10. Screen checks are in `release-checklist.md`.
+Built: spec §5, `DESIGN.md` §A6.10. The screen checks are in `release-checklist.md`.
 
 ### G11 Patch export
 
-Built: spec §6.1, `DESIGN.md` §A4.7. Patch bytes and hunk choices are checked against every pair in git's patch corpus.
+Built: spec §6.1, `DESIGN.md` §A4.7. The patch bytes and hunk choices are checked against each pair in the patch corpus of git.
 
 ### G12 Swap sides
 
-Proposal: swap the diff panes, read-only flags, titles and undo histories. Merge sides retain their VCS roles.
+Proposal: swap the diff panes, the read-only flags, the titles and the undo histories. Merge sides keep their VCS roles.
 
 ### G13 Merge window reload
 
-Proposal: watch merge inputs and offer Keep Mine or Reload. Reload drops resolutions. OUTPUT watching is built (spec §6.2).
+Proposal: watch the merge inputs and offer Keep Mine or Reload. Reload drops the resolutions. The watch of OUTPUT is built (spec §6.2).
 
 ### G14 Standard input
 
-Proposal: `diff - FILE` reads a read-only side from stdin; the open dialog accepts clipboard text.
+Proposal: `diff - FILE` reads a read-only side from stdin. The open dialog accepts clipboard text.
 
 ### G16 Moved code in the merge window
 
-Built: spec §4.3, §5, `DESIGN.md` §A4.4, §A6.2. Move pills, duplicate marks and Drop Duplicate suggestions share the move matcher.
+Built: spec §4.3, §5, `DESIGN.md` §A4.4, §A6.2. Move pills, duplicate marks and Drop Duplicate suggestions use the same move matcher.
 
 ### G17 Windows-1252 fallback
 
-Built: spec §4.1, §6.2, `DESIGN.md` §A4.2. An opt-out setting waits for someone who needs it.
+Built: spec §4.1, §6.2, `DESIGN.md` §A4.2. An opt-out setting waits for a user who asks for it.
 
 ### G15 Decisions
 
-Shipped rules are in spec §4–§6; the decisions and their reasons are in `DESIGN.md` §A11. The open semantic choice is blank-line filtering in a merge (§G4).
+Spec §4–§6 gives the released rules. `DESIGN.md` §A11 gives the decisions and their reasons. The open semantic choice is the blank-line filter in a merge (§G4).
 
 ## J. Screen-reader support
 
-triad gives every control a role and a label (spec §6.5, `DESIGN.md` §A6.6). The gaps are in `docs/gpui-kit-issues.md`. None needs a change to GPUI except §J5: `A11ySubtreeBuilder::parent_node` hands an element's raw `accesskit::Node` to `a11y_synthetic_children`, so triad can set any AccessKit property, and `Window::on_a11y_action` takes any AccessKit action. Zed's GPUI has the same API and no more; Zed's editor exposes nothing to a screen reader, so it gives triad no pattern for its panes.
+triad gives each control a role and a label (spec §6.5, `DESIGN.md` §A6.6). `docs/gpui-kit-issues.md` lists the gaps. Only §J5 must have a change to GPUI:
 
-Deferred by the owner. Start with §J1 when this work resumes.
+- `A11ySubtreeBuilder::parent_node` gives the raw `accesskit::Node` of an element to `a11y_synthetic_children`. Thus triad can set all AccessKit properties.
+- `Window::on_a11y_action` takes all AccessKit actions.
+
+The GPUI of Zed has the same API and no more. The editor of Zed exposes nothing to a screen reader, so it gives triad no pattern for its panes.
+
+The owner postponed this work. Start with §J1 when the work starts again.
 
 ### J1 Baseline
 
-Run the spoken VoiceOver steps of `docs/release-checklist.md` before any accessibility change. Record what VoiceOver reads for the status bar, a conflict in the result, and the row table past the visible rows.
+Do the spoken VoiceOver steps of `docs/release-checklist.md` before an accessibility change. Record what VoiceOver reads for the status bar, for a conflict in the result, and for the row table past the visible rows.
 
 ### J2 Status announcements
 
-The status bars and the conflict badge take `Live::Polite`; the temporary-copy banner and the open dialog's error take `Live::Assertive`. AccessKit's macOS adapter (`accesskit_macos` 0.26.3, `src/event.rs`) announces a live node when it is added with a value or when its value changes; a change of label alone is silent. These nodes therefore carry their text as value as well as label. Tests: the node's `live` and `value` after a pick, a save and an error. Check by ear on macOS; check AT-SPI and UIA on the platform machines (`release-checklist.md`).
+The status bars and the conflict badge take `Live::Polite`. The temporary-copy banner and the error of the open dialog take `Live::Assertive`. The macOS adapter of AccessKit (`accesskit_macos` 0.26.3, `src/event.rs`) announces a live node when the node is added with a value, or when its value changes. It does not announce a change of label alone. Thus these nodes have their text as value and as label.
+
+Tests: the `live` and `value` of the node after a pick, a save and an error. Check by ear on macOS. Check AT-SPI and UIA on the platform machines (`release-checklist.md`).
 
 ### J3 Conflict regions in the result
 
-The result pane adds one synthetic node per region: its kind, its number ("region 2 of 3") and its state (resolved, unresolved, edited), with the line range. Its gutter letters follow from the same node. The diff window's change bands get the same treatment. Next and previous conflict move the screen reader's focus to the region's node. Tests: node count, names and order for `fixtures/demo`; names after a pick and after an undo.
+The result pane adds one synthetic node for each region. The node has the kind of the region, its number ("region 2 of 3"), its state (resolved, unresolved, edited) and the line range. The gutter letters come from the same node. The change bands of the diff window get the same nodes. Next and previous conflict move the focus of the screen reader to the node of the region.
 
-### J4 Scrolling the row table
+Tests: the count, names and sequence of the nodes for `fixtures/demo`. The names after a pick and after an undo.
 
-`uniform_list` builds only the rows on screen. The row table answers `ScrollDown`, `ScrollUp` and `ScrollIntoView` through `on_a11y_action`, and moves the merge window's scroll as a key would. Row and column indices stay in whole-file terms. Tests: dispatch each action and check the first visible row and the indices.
+### J4 Scroll of the row table
+
+`uniform_list` builds only the rows on the screen. The row table answers `ScrollDown`, `ScrollUp` and `ScrollIntoView` through `on_a11y_action`. It moves the scroll of the merge window as a key does. Row and column indices stay in the terms of the whole file.
+
+Tests: send each action, and check the first visible row and the indices.
 
 ### J5 The tree in headless tests
 
-GPUI's test window never turns accessibility on, so `Window::debug_a11y_tree_json` stays empty and tests read `test_support()` records. A patch to the test platform that turns it on lets `tests/a11y.rs` check the real tree, `live`, values and synthetic nodes included. Optional: §J2–§J4 can test through `test_support()` and a captured node, as `vendor/gpui-base/src/button.rs` does.
+The test window of GPUI never sets accessibility on. Thus `Window::debug_a11y_tree_json` stays empty, and tests read `test_support()` records. A patch to the test platform that sets accessibility on lets `tests/a11y.rs` check the real tree, with `live`, values and synthetic nodes. Optional: §J2–§J4 can test through `test_support()` and a captured node, as `vendor/gpui-base/src/button.rs` does.
 
 ### J6 Keyboard and contrast audit
 
-Every action reachable without the mouse in each window: merge, diff, open dialog, stack, history, absorb, settings banner. Region colours and gutter letters against WCAG 2.2 AA contrast (4.5:1 text, 3:1 non-text) in both themes. Findings become rows in §3.
+Make sure that each action in each window operates without the mouse: merge, diff, open dialog, stack, history, absorb, settings banner. Check the region colours and gutter letters against WCAG 2.2 AA contrast (4.5:1 for text, 3:1 for other elements) in both themes. Each problem that you find becomes a row in §3.
 
 ### J7 Order
 
-J1, J2, J3, J4, J6; J5 when a test of J2–J4 needs the real tree.
+J1, J2, J3, J4, J6. Then J5, when a test of J2–J4 must have the real tree.
 
 ## K. Evolog features
 
@@ -185,11 +196,11 @@ Built: `DESIGN.md` §I6.
 
 ### K2 Interdiff on the command line
 
-Built: `DESIGN.md` §I6; checked against `jj interdiff --git` (§I5).
+Built: `DESIGN.md` §I6. Checked against `jj interdiff --git` (§I5).
 
 ### K3 Interdiff in the windows
 
-Built: `DESIGN.md` §I6. Manual window checks are in `release-checklist.md`.
+Built: `DESIGN.md` §I6. The window checks to do by hand are in `release-checklist.md`.
 
 ### K4 The resolution index
 
@@ -197,4 +208,4 @@ Built: `DESIGN.md` §I7.
 
 ### K5 Reuse
 
-Headless reuse is built (`DESIGN.md` §I7). GUI reuse is out of scope: matching conflicts mainly arise when a change returns to a conflicted version.
+Headless reuse is built (`DESIGN.md` §I7). Reuse in the GUI is not in scope: matching conflicts occur mainly when a change goes back to a version with conflicts.

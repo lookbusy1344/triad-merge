@@ -1,15 +1,15 @@
 # gix issues
 
-Known problems in `gix` 0.90 (`gix-index` 0.58) that affect triad, and triad's answer to each.
+This file lists the known problems in `gix` 0.90 (`gix-index` 0.58) that affect triad. It gives the answer of triad to each problem.
 
 ## The index writer keeps only three extensions
 
-`gix_index::State::write_to` writes the tree cache, the sparse-index marker and the end-of-index entry. It writes no resolve-undo (`REUC`), untracked cache (`UNTR`) or file system monitor (`FSMN`) extension, and offers no hook to add one. A split index is read whole and written whole, without its `link`.
+`gix_index::State::write_to` writes the tree cache, the sparse-index marker and the end-of-index entry. It does not write the resolve-undo (`REUC`), untracked cache (`UNTR`) or file system monitor (`FSMN`) extensions. It has no hook to add one. gix reads and writes a split index as one whole index, without its `link`.
 
-A resolved `resolve` save in git (spec §7.4) rewrites the index through gix, so:
+In git, a `resolve` save with all conflicts resolved (spec §7.4) writes the index again through gix. The results are:
 
 - The resolved path gets no resolve-undo record. `git checkout -m PATH` cannot recreate its conflict, as it can after `git add`.
-- Resolve-undo records of other paths, from earlier `git add`s, are dropped.
-- git rebuilds the untracked cache and the file system monitor data on its next run.
+- The save removes the resolve-undo records of other paths, from earlier `git add` commands.
+- git builds the untracked cache and the file system monitor data again when it runs next.
 
-triad leaves it. Writing `REUC` itself would mean splicing an extension into gix's output and recomputing the end-of-index entry and the checksum.
+triad accepts these results. To write `REUC` itself, triad must splice an extension into the output of gix. It must then calculate the end-of-index entry and the checksum again.

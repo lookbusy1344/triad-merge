@@ -1,5 +1,10 @@
 # merge-config
 
-triad's configuration: the config file's format, the settings it holds, the key bindings and the names of their values (spec §6.4). No repository and no argument parsing.
+The configuration of triad: the format of the config file, its settings, the key bindings and the names of their values (spec §6.4). It has no repository and no argument parser.
 
-Public API: `config::parse`, which reads `key = value` lines and their includes; `settings::{Settings, load, render, template, write_template}`, with the type of each setting's value; `keybind::{KeyBindings, Keybind, Chord, KeyAction}`; and `named::Named`, the names of a setting's values, which the command line's flags share.
+Public API:
+
+- `config::parse`: reads `key = value` lines and their includes.
+- `settings::{Settings, load, render, template, write_template}`, with the value type of each setting.
+- `keybind::{KeyBindings, Keybind, Chord, KeyAction}`.
+- `named::Named`: the names of the values of a setting. The flags of the command line use the same names.
