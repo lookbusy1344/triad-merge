@@ -156,6 +156,22 @@ mod jj {
         assert_eq!(note(cx, &started.view), None);
     }
 
+    /// The rows' marks are against the version listed on top, and the files must be too.
+    #[gpui_kit::test]
+    fn a_version_s_files_are_against_the_listed_current_version_after_it_moves(
+        cx: &mut TestAppContext,
+    ) {
+        let fixture = Fixture::new();
+        let [child, _, edited] = edited_after_a_rebase(&fixture);
+        let started = start(cx, &fixture, &child.change_id);
+        fixture.amend(&edited, &[("a.txt", b"0\n"), ("b.txt", b"y\n"), ("c.txt", b"c\n")]);
+        click(cx, started.window, version_id(2));
+        assert_eq!(
+            files(cx, &started.view),
+            [("b.txt".to_owned(), Change::Modified, Content::Text)]
+        );
+    }
+
     #[gpui_kit::test]
     fn the_current_version_lists_no_files_and_says_so(cx: &mut TestAppContext) {
         let fixture = Fixture::new();

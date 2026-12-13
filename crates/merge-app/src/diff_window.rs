@@ -656,8 +656,11 @@ pub(crate) fn build(
 /// Make `view` the one `window` shows: its title, its focus and its close.
 pub(crate) fn show(view: &Entity<DiffWindow>, window: &mut Window, cx: &mut App) {
     window.set_window_title(&view.read(cx).window_title);
-    // Keys reach the window only through a focused element.
-    let editor = view.read(cx).panes[0].editor.clone();
+    // Keys reach the window only through a focused element: the unified pane when it shows.
+    // While it waits on a recompute, the recompute gives it the focus.
+    let view_ref = view.read(cx);
+    let editor =
+        view_ref.unified.as_ref().map_or(&view_ref.panes[0].editor, UnifiedPane::editor).clone();
     editor.update(cx, |state, cx| state.focus(window, cx));
     let this = view.downgrade();
     window.on_window_should_close(cx, move |window, cx| {

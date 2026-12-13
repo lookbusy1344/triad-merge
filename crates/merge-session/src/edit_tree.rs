@@ -339,7 +339,7 @@ impl Tree {
     pub fn document(&self, ix: usize, limit: ByteLimit) -> Result<MergeDocument, SessionError> {
         let Entry { path, target } = &self.entries[ix];
         let edit = below(&self.roots, path);
-        let (target, lines) = read_entry(&edit, path, target.bits(), limit)?;
+        let (target, lines) = target.reread(&edit, limit)?;
         edit::document(&edit, &target, lines, self.labels.clone(), limit)
     }
 

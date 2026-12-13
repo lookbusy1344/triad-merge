@@ -188,6 +188,142 @@ fn jjs_command_note_is_used_when_right_is_output() {
     }
 }
 
+/// When RIGHT is OUTPUT, a save that drops a change replaces RIGHT's only copy. A later save
+/// that keeps the change writes it back.
+fn keeps_right_after_a_save_that_dropped_it(output: impl FnOnce(&Trees) -> PathBuf) {
+    const BEFORE: &[u8] = b"\0before";
+    const AFTER: &[u8] = b"\0after";
+    let trees = Trees::new(&[("t", "1\n")], &[("t", "2\n")]);
+    for side in ["left", "right"] {
+        let bytes = if side == "left" { BEFORE } else { AFTER };
+        fs::write(trees.root(side).join("b"), bytes).expect("written");
+    }
+    let roots = Edit {
+        left: trees.root("left"),
+        right: trees.root("right"),
+        output: output(&trees),
+        title: None,
+    };
+    let tree = Tree::read(roots, ByteLimit::default()).expect("reads");
+    let paths: Vec<_> = tree.entries().iter().map(|e| (e.path(), e.whole())).collect();
+    assert_eq!(paths, [(Path::new("b"), true), (Path::new("t"), false)]);
+    let all = |side| BTreeMap::from([(0, Chosen::Side(side)), (1, Chosen::Side(side))]);
+    let held = || ["b", "t"].map(|name| fs::read(trees.root("right").join(name)).expect("read"));
+    tree.write(&all(LEFT)).expect("drops");
+    assert_eq!(held(), [BEFORE, b"1\n"]);
+    tree.write(&all(RIGHT)).expect("keeps");
+    assert_eq!(held(), [AFTER, b"2\n"]);
+}
+
+#[test]
+fn a_change_dropped_from_right_as_output_is_kept_again() {
+    keeps_right_after_a_save_that_dropped_it(|trees| trees.root("right"));
+}
+
+/// OUTPUT names RIGHT by another path.
+#[cfg(unix)]
+#[test]
+fn a_change_dropped_from_right_through_a_link_is_kept_again() {
+    keeps_right_after_a_save_that_dropped_it(|trees| {
+        let link = trees.0.path().join("link");
+        std::os::unix::fs::symlink(trees.root("right"), &link).expect("linked");
+        link
+    });
+}
+
+/// A file dropped whole from the list and saved still opens on its change, when RIGHT is
+/// OUTPUT: its lines stay to pick.
+#[test]
+fn a_file_dropped_and_saved_into_right_as_output_opens_on_its_change() {
+    let trees = Trees::new(&[("t", "1\n")], &[("t", "2\n")]);
+    let right = trees.root("right");
+    let roots = Edit { left: trees.root("left"), output: right.clone(), right, title: None };
+    let tree = Tree::read(roots, ByteLimit::default()).expect("reads");
+    tree.write(&BTreeMap::from([(0, Chosen::Side(LEFT))])).expect("drops");
+    assert_eq!(fs::read_to_string(trees.root("right").join("t")).expect("read"), "1\n");
+    let document = tree.document(0, ByteLimit::default()).expect("opens");
+    let sides: Vec<&str> =
+        document.inputs().sides().iter().map(merge_core::text::Text::content).collect();
+    assert_eq!(sides, ["1\n", "2\n"]);
+}
+
+/// A deletion dropped and saved into RIGHT as OUTPUT still opens as a deletion.
+fn opens_a_dropped_deletion(path: &Path, output: impl FnOnce(&Trees) -> PathBuf) {
+    let trees = Trees::new(&[], &[]);
+    let left = trees.root("left");
+    let file = left.join(path);
+    fs::create_dir_all(file.parent().expect("parent")).expect("made");
+    fs::write(file, "1\n").expect("written");
+    let roots = Edit { left, right: trees.root("right"), output: output(&trees), title: None };
+    let tree = Tree::read(roots, ByteLimit::default()).expect("reads");
+    tree.write(&BTreeMap::from([(0, Chosen::Side(LEFT))])).expect("drops");
+    assert_eq!(fs::read_to_string(trees.root("right").join(path)).expect("read"), "1\n");
+    let document = tree.document(0, ByteLimit::default()).expect("opens");
+    let sides: Vec<&str> =
+        document.inputs().sides().iter().map(merge_core::text::Text::content).collect();
+    assert_eq!(sides, ["1\n", ""]);
+}
+
+#[test]
+fn a_deletion_dropped_and_saved_into_right_as_output_opens_as_a_deletion() {
+    opens_a_dropped_deletion(Path::new("t"), |trees| trees.root("right"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_deletion_dropped_and_saved_into_right_through_a_link_opens_as_a_deletion() {
+    opens_a_dropped_deletion(Path::new("t"), |trees| {
+        let link = trees.0.path().join("link");
+        std::os::unix::fs::symlink(trees.root("right"), &link).expect("linked");
+        link
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn a_deletion_below_missing_directories_opens_as_a_deletion_through_a_link() {
+    let path = Path::new("dir").join("nested").join("t");
+    opens_a_dropped_deletion(&path, |trees| {
+        let link = trees.0.path().join("link");
+        std::os::unix::fs::symlink(trees.root("right"), &link).expect("linked");
+        link
+    });
+}
+
+/// A read would wait for a writer.
+#[cfg(unix)]
+#[test]
+fn a_file_replaced_by_a_named_pipe_after_the_listing_is_refused_unread() {
+    let trees = Trees::new(&[("t", "1\n")], &[("t", "2\n")]);
+    let tree = trees.read();
+    let pipe = trees.root("left").join("t");
+    fs::remove_file(&pipe).expect("removed");
+    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().expect("runs").success());
+    let Err(error) = tree.document(0, ByteLimit::default()) else { panic!("refused") };
+    assert_eq!(error.to_string(), format!("cannot read {}: it is no regular file", pipe.display()));
+}
+
+/// Its bytes could not be kept for a later save that keeps the change again.
+#[test]
+fn a_file_of_right_as_output_past_the_limit_is_refused() {
+    const MIB: usize = 1 << 20;
+    let trees = Trees::new(&[("b", "1\n")], &[]);
+    let big = trees.root("right").join("b");
+    fs::write(&big, vec![b'x'; MIB + 1]).expect("written");
+    let right = trees.root("right");
+    let roots = Edit { left: trees.root("left"), output: right.clone(), right, title: None };
+    let limit = ByteLimit::from_mib(1).expect("a limit");
+    let Err(error) = Tree::read(roots, limit) else { panic!("refused") };
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "cannot read {}: the file holds 1048577 bytes or more, past the 1 MiB limit \
+             (max-file-size-mib)",
+            big.display()
+        )
+    );
+}
+
 /// jj 0.48 writes a note into RIGHT too when it passes three directories, and not the same one.
 #[test]
 fn jjs_notes_in_both_trees_are_no_entry() {

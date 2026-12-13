@@ -324,6 +324,26 @@ fn a_conflict_and_a_submodule_are_skipped_by_name() {
     }
 }
 
+/// git's status shows such a submodule as modified; each command names it as skipped.
+#[test]
+fn a_submodule_checked_out_at_another_commit_is_skipped_by_name() {
+    let fixture = Fixture::new();
+    let inner = Fixture::new_in(fixture.root());
+    let recorded = inner.commit("one", &[("i.txt", b"1\n")]);
+    inner.commit("two", &[("i.txt", b"2\n")]);
+    let name = inner.root().file_name().expect("a directory name").to_owned();
+    let gitmodules = format!("[submodule \"{name}\"]\n\tpath = {name}\n\turl = ./{name}\n");
+    fixture.track_submodule(&[(".gitmodules", gitmodules.as_bytes())], &name, recorded);
+    fixture.write(".gitmodules", gitmodules.as_bytes());
+    for action in [Action::Stage, Action::Discard] {
+        assert_eq!(
+            listed(&fixture, action, &[]),
+            [(name.clone(), Versions::Skipped(Skipped::Submodule))],
+            "{action:?}"
+        );
+    }
+}
+
 #[test]
 fn a_file_past_the_limit_is_skipped_and_the_rest_listed() {
     let fixture = changed();
