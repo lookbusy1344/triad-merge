@@ -2,7 +2,7 @@
 //! the change's edits since the selected version, each opening in the diff window, and the
 //! exit code.
 
-mod jj {
+mod jj_repo {
 
     use crate::common::tool_window::{Kind, assert_frame, assert_refresh};
     use crate::common::{

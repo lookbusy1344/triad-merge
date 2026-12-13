@@ -346,7 +346,7 @@ fn a_git_save_of_one_of_three_conflicts_reopens_with_the_two_left() {
     assert_eq!(staged(&fixture, "a.txt"), ALL_TAKEN);
 }
 
-mod jj {
+mod jj_repo {
     use super::*;
     use vcs_jj::testing::{Held, Op, ToolOutcome};
 

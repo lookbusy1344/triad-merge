@@ -871,7 +871,7 @@ fn a_file_opened_from_its_markers_alone_has_no_record() {
     assert!(loaded.destination.record().is_none(), "{:?}", loaded.destination);
 }
 
-mod jj {
+mod jj_repo {
     use super::*;
     use merge_core::document::Output;
     use merge_core::text::Text;

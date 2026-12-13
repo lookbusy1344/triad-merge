@@ -3,7 +3,7 @@
 //! working-copy file, a refresh
 //! after the diff window closes, and the exit code.
 
-mod jj {
+mod jj_repo {
 
     use crate::common::tool_window::{
         Kind, LIST_INSET, LIST_TOP, ROW_HEIGHT, assert_frame, assert_refresh,

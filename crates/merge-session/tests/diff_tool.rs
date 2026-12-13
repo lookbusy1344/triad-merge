@@ -298,7 +298,7 @@ fn git_has_no_jj_working_copy() {
 }
 
 /// Tests that build a jj repository. `script/pre-commit` leaves them out (`.config/nextest.toml`).
-mod jj {
+mod jj_repo {
     use super::*;
     use vcs_jj::testing::Fixture;
 

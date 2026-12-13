@@ -834,7 +834,7 @@ fn a_diff_takes_blame_only_once_its_origins_load(cx: &mut TestAppContext) {
     assert!(blame_available(cx, d.window));
 }
 
-mod jj {
+mod jj_repo {
     use super::*;
 
     /// jj shows IDs with at least this many characters.

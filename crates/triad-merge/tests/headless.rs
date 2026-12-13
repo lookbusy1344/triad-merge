@@ -663,7 +663,7 @@ fn a_missing_command_file_fails_with_3_and_writes_nothing() {
     assert!(!output.exists());
 }
 
-mod jj {
+mod jj_repo {
     use super::*;
 
     #[cfg(not(windows))]

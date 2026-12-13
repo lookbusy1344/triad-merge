@@ -1,7 +1,7 @@
 //! Headless tests of the stack window (spec §7.5.1): the conflicted jj commits, each path
 //! opening in the merge window, a refresh after each save, the preview, and the exit code.
 
-mod jj {
+mod jj_repo {
 
     use crate::common::tool_window::{
         Kind, LIST_INSET, LIST_TOP, ROW_HEIGHT, assert_frame, assert_refresh,

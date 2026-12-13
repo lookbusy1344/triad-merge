@@ -477,7 +477,7 @@ fn a_restore_behind_a_link_leaves_the_links_target() {
     assert!(outside.path().join("a").is_dir());
 }
 
-mod jj {
+mod jj_repo {
     use super::*;
 
     #[test]

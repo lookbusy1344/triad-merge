@@ -429,58 +429,11 @@ mod tests {
     }
 
     #[test]
-    fn the_first_directory_in_a_repository_wins() {
-        let git = vcs_git::testing::Fixture::new();
-        let jj = vcs_jj::testing::Fixture::new();
-        let outside = tempfile::tempdir().unwrap();
-        let mut run = RunRepository::find([jj.root().as_std_path(), git.root().as_std_path()]);
-        assert_eq!(run.kind(), Some(RepoKind::Jj));
-        assert_eq!(root(run.require().unwrap()), canonical(jj.root()));
-        let mut run = RunRepository::find([outside.path(), git.root().as_std_path()]);
-        assert_eq!(run.kind(), Some(RepoKind::Git));
-        assert_eq!(root(run.require().unwrap()), canonical(git.root()));
-    }
-
-    #[test]
-    fn a_merge_takes_the_working_directorys_repository_else_the_outputs() {
-        let git = vcs_git::testing::Fixture::new();
-        let jj = vcs_jj::testing::Fixture::new();
-        let output = jj.root().join("out.txt");
-        let mut run =
-            RunRepository::of_merge(Some(git.root().as_std_path()), Some(output.as_std_path()));
-        assert_eq!(root(run.require().unwrap()), canonical(git.root()));
-        let outside = tempfile::tempdir().unwrap();
-        let mut run = RunRepository::of_merge(Some(outside.path()), Some(output.as_std_path()));
-        assert_eq!(root(run.require().unwrap()), canonical(jj.root()));
-        // A relative output lies under the working directory.
-        let mut run =
-            RunRepository::of_merge(Some(jj.root().as_std_path()), Some(Path::new("sub/out.txt")));
-        assert_eq!(root(run.require().unwrap()), canonical(jj.root()));
-    }
-
-    #[test]
     fn a_file_takes_its_own_repository() {
         let git = vcs_git::testing::Fixture::new();
         let file = git.write("src/a.txt", b"a\n");
         let mut run = RunRepository::of_file(file.as_std_path());
         assert_eq!(root(run.require().unwrap()), canonical(git.root()));
-    }
-
-    #[test]
-    fn resolve_takes_the_working_directorys_repository_else_the_files() {
-        let git = vcs_git::testing::Fixture::new();
-        let jj = vcs_jj::testing::Fixture::new();
-        let outside = tempfile::tempdir().unwrap();
-        let mut run = RunRepository::of_resolve(jj.root().as_std_path(), Some(Path::new("a.txt")));
-        assert_eq!(root(run.require().unwrap()), canonical(jj.root()));
-        // A file deleted in the working tree lies in the directory that holds it.
-        let deleted = git.root().join("gone/deeper/a.txt");
-        let mut run = RunRepository::of_resolve(outside.path(), Some(deleted.as_std_path()));
-        assert_eq!(run.kind(), Some(RepoKind::Git));
-        assert_eq!(root(run.require().unwrap()), canonical(git.root()));
-        // Without a path, only the working directory counts.
-        let mut run = RunRepository::of_resolve(outside.path(), None);
-        assert!(run.open().unwrap().is_none());
     }
 
     #[test]
@@ -510,18 +463,6 @@ mod tests {
     }
 
     #[test]
-    fn a_handoff_found_again_reads_the_runs_jj_config() {
-        let jj = vcs_jj::testing::Fixture::new();
-        let config =
-            ConfigEnv { hostname: Some("handoff-host".to_owned()), ..ConfigEnv::default() };
-        let run = Discovery::new(config).find([jj.root().as_std_path()]);
-        let handoff = Handoff::new(run);
-        let host = |run: &RunRepository| run.discovery().jj_config().hostname;
-        assert_eq!(host(&handoff.take()).as_deref(), Some("handoff-host"), "the run itself");
-        assert_eq!(host(&handoff.take()).as_deref(), Some("handoff-host"), "found again");
-    }
-
-    #[test]
     fn outside_every_repository_there_is_none() {
         let outside = tempfile::tempdir().unwrap();
         let missing = outside.path().join("missing");
@@ -547,17 +488,83 @@ mod tests {
         assert!(alone.open().unwrap().is_none());
     }
 
-    #[test]
-    fn a_git_entry_git_cannot_open_is_not_found_before_any_step_opens() {
-        let broken = tempfile::tempdir().unwrap();
-        std::fs::write(broken.path().join(".git"), "not a gitdir line\n").unwrap();
-        let jj = vcs_jj::testing::Fixture::new();
-        let mut run = RunRepository::find([broken.path(), jj.root().as_std_path()]);
-        // The kind and root the semantics and journal read agree with the one that opens.
-        assert_eq!(run.kind(), Some(RepoKind::Jj));
-        assert_eq!(run.found().map(|repo| repo.root.clone()), Some(canonical(jj.root())));
-        assert_eq!(root(run.require().unwrap()), canonical(jj.root()));
-        assert_eq!(run.kind(), Some(RepoKind::Jj), "unchanged by opening");
-        assert_eq!(RunRepository::find([broken.path()]).kind(), None);
+    mod jj_repo {
+        use super::*;
+
+        #[test]
+        fn the_first_directory_in_a_repository_wins() {
+            let git = vcs_git::testing::Fixture::new();
+            let jj = vcs_jj::testing::Fixture::new();
+            let outside = tempfile::tempdir().unwrap();
+            let mut run = RunRepository::find([jj.root().as_std_path(), git.root().as_std_path()]);
+            assert_eq!(run.kind(), Some(RepoKind::Jj));
+            assert_eq!(root(run.require().unwrap()), canonical(jj.root()));
+            let mut run = RunRepository::find([outside.path(), git.root().as_std_path()]);
+            assert_eq!(run.kind(), Some(RepoKind::Git));
+            assert_eq!(root(run.require().unwrap()), canonical(git.root()));
+        }
+
+        #[test]
+        fn a_merge_takes_the_working_directorys_repository_else_the_outputs() {
+            let git = vcs_git::testing::Fixture::new();
+            let jj = vcs_jj::testing::Fixture::new();
+            let output = jj.root().join("out.txt");
+            let mut run =
+                RunRepository::of_merge(Some(git.root().as_std_path()), Some(output.as_std_path()));
+            assert_eq!(root(run.require().unwrap()), canonical(git.root()));
+            let outside = tempfile::tempdir().unwrap();
+            let mut run = RunRepository::of_merge(Some(outside.path()), Some(output.as_std_path()));
+            assert_eq!(root(run.require().unwrap()), canonical(jj.root()));
+            // A relative output lies under the working directory.
+            let mut run = RunRepository::of_merge(
+                Some(jj.root().as_std_path()),
+                Some(Path::new("sub/out.txt")),
+            );
+            assert_eq!(root(run.require().unwrap()), canonical(jj.root()));
+        }
+
+        #[test]
+        fn resolve_takes_the_working_directorys_repository_else_the_files() {
+            let git = vcs_git::testing::Fixture::new();
+            let jj = vcs_jj::testing::Fixture::new();
+            let outside = tempfile::tempdir().unwrap();
+            let mut run =
+                RunRepository::of_resolve(jj.root().as_std_path(), Some(Path::new("a.txt")));
+            assert_eq!(root(run.require().unwrap()), canonical(jj.root()));
+            // A file deleted in the working tree lies in the directory that holds it.
+            let deleted = git.root().join("gone/deeper/a.txt");
+            let mut run = RunRepository::of_resolve(outside.path(), Some(deleted.as_std_path()));
+            assert_eq!(run.kind(), Some(RepoKind::Git));
+            assert_eq!(root(run.require().unwrap()), canonical(git.root()));
+            // Without a path, only the working directory counts.
+            let mut run = RunRepository::of_resolve(outside.path(), None);
+            assert!(run.open().unwrap().is_none());
+        }
+
+        #[test]
+        fn a_handoff_found_again_reads_the_runs_jj_config() {
+            let jj = vcs_jj::testing::Fixture::new();
+            let config =
+                ConfigEnv { hostname: Some("handoff-host".to_owned()), ..ConfigEnv::default() };
+            let run = Discovery::new(config).find([jj.root().as_std_path()]);
+            let handoff = Handoff::new(run);
+            let host = |run: &RunRepository| run.discovery().jj_config().hostname;
+            assert_eq!(host(&handoff.take()).as_deref(), Some("handoff-host"), "the run itself");
+            assert_eq!(host(&handoff.take()).as_deref(), Some("handoff-host"), "found again");
+        }
+
+        #[test]
+        fn a_git_entry_git_cannot_open_is_not_found_before_any_step_opens() {
+            let broken = tempfile::tempdir().unwrap();
+            std::fs::write(broken.path().join(".git"), "not a gitdir line\n").unwrap();
+            let jj = vcs_jj::testing::Fixture::new();
+            let mut run = RunRepository::find([broken.path(), jj.root().as_std_path()]);
+            // The kind and root the semantics and journal read agree with the one that opens.
+            assert_eq!(run.kind(), Some(RepoKind::Jj));
+            assert_eq!(run.found().map(|repo| repo.root.clone()), Some(canonical(jj.root())));
+            assert_eq!(root(run.require().unwrap()), canonical(jj.root()));
+            assert_eq!(run.kind(), Some(RepoKind::Jj), "unchanged by opening");
+            assert_eq!(RunRepository::find([broken.path()]).kind(), None);
+        }
     }
 }

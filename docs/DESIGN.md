@@ -409,7 +409,7 @@ On Windows the gate has no time limit. Each test process takes 57 ms to start, e
 - **Optimised dependencies.** `[profile.dev.package."*"] opt-level = 1`: merge-app's tests take 75 s of CPU against 130 s at 0; the highlighter comparison 1.3 s against 4.6 s. A change to the setting rebuilds every dependency, 84 s cold.
 - **One integration-test binary per crate**, `tests/main.rs`; `script/check-workspace` fails on any other.
 - **No serial tests in the quick profile.** A test with `threads-required = "num-test-threads"` holds every thread; the six highlighter comparisons cost 10 s of 20.
-- **jj tests in `jj` modules**, which the quick profile drops by path.
+- **jj repository tests in `jj_repo` modules**, which the quick profile drops by name.
 - **Scoped checks.** `script/checks --quick` tests the changed crates and their dependents, and runs `cargo deny` and the vendored tests only when their inputs changed.
 
 #### A13.6 VCS boundary
