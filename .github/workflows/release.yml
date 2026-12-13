@@ -56,11 +56,14 @@ jobs:
   macos:
     name: macOS ARM64
     needs: [ version, test ]
-    runs-on: macos-latest
+    # The Xcode 27 image, ARM64: script/macos-app dist needs actool from Xcode 27 to compile
+    # images/triad.icon. macos-latest carries Xcode 26.
+    runs-on: xcode-27
     env:
       NAME: triad-merge-${{ needs.version.outputs.version }}-aarch64-apple-darwin
     steps:
       - uses: actions/checkout@v7
+      - run: xcodebuild -version
       - run: rustup update --no-self-update stable && rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:

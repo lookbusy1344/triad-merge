@@ -345,7 +345,7 @@ jj makes markers four longer than the longest marker-like line, counting `+ - % 
 
 #### A7.4 Local install on macOS
 
-Release 1 is for local use: no Developer ID signing, notarisation or Homebrew cask (owner, 2026-10-27). `script/macos-app` builds `triad.app` and signs it ad hoc; only the bundle gives the Dock its icon, since `setApplicationIconImage` is unsafe in `objc2-app-kit`. README § Install gives the commands.
+Release 1 is for local use: no Developer ID signing, notarisation or Homebrew cask (owner, 2026-10-27). `script/macos-app` builds `triad.app` and signs it ad hoc; only the bundle gives the Dock its icon, since `setApplicationIconImage` is unsafe in `objc2-app-kit`. actool from Xcode 27 or later compiles `images/triad.icon` into the bundle's `Assets.car`, with light, dark and tinted appearances; an older actool may not target macOS 27. Without it, the `release` build carries the light `triad.icns` and `dist` fails, so a release never ships the light icon alone. `release.yml` builds on the `xcode-27` runner image, since `macos-latest` carries Xcode 26. README § Install gives the commands.
 
 #### A7.5 Licence notices
 

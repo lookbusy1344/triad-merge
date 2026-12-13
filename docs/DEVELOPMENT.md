@@ -14,6 +14,8 @@ script/macos-app dist                                                  # target/
 script/windows-app.ps1 dist                                            # target\dist\triad-merge*.exe, the same on Windows, in PowerShell
 ```
 
+`script/macos-app` compiles the app icon with actool from Xcode 27 or later, which gives it dark and tinted appearances. Without that actool, the `release` build falls back to the light icon and `dist` fails. `release.yml` builds on GitHub's `xcode-27` image for this.
+
 `script/gen-conflict-repo` and `script/gen-jj-repo SCENARIO` build disposable jj repositories to try triad in; `script/test-jj-repos` checks triad in each (`docs/test-repos.md`). `docs/release.md` gives the steps of a release.
 
 ## Windows

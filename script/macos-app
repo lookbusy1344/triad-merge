@@ -3,7 +3,8 @@
 # generic one. Tools run the binary inside: triad.app/Contents/MacOS/triad-merge.
 #
 # actool, from Xcode, compiles images/triad.icon into the icon's light, dark and tinted appearances.
-# Without Xcode the local build falls back to the light images/triad.icns; dist requires actool.
+# It must come from the Xcode whose major version matches min_macos, or a later one.
+# Without it the local build falls back to the light images/triad.icns; dist requires it.
 #
 #   script/macos-app          target/release/triad.app, the fast local build
 #   script/macos-app dist     target/dist/triad.app, with fat LTO, as the release workflow builds,
@@ -32,7 +33,20 @@ cargo build --profile "$profile" --locked -p "$bin"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m 755 "$out/$bin" "$app/Contents/MacOS/$bin"
-if actool=$(xcrun --find actool 2>/dev/null); then
+# Prints the path of an actool that can target min_macos, or fails.
+find_actool() {
+    local path version
+    path=$(xcrun --find actool 2>/dev/null) || return 1
+    version=$("$path" --version | plutil -extract 'com\.apple\.actool\.version.short-bundle-version' raw -o - -) \
+        || return 1
+    (( ${version%%.*} >= ${min_macos%%.*} )) || {
+        echo "script/macos-app: actool $version is older than Xcode ${min_macos%%.*}" >&2
+        return 1
+    }
+    echo "$path"
+}
+
+if actool=$(find_actool); then
     # actool resolves relative paths against its daemon's directory, not this one.
     resources=$(realpath "$app/Contents/Resources")
     "$actool" "$(realpath "$icon_source")" --compile "$resources" --platform macosx \
@@ -41,7 +55,7 @@ if actool=$(xcrun --find actool 2>/dev/null); then
         --output-format human-readable-text --errors --warnings >&2
     [[ -f $resources/Assets.car ]] || { echo "script/macos-app: actool failed" >&2; exit 1; }
 elif [[ $profile == dist ]]; then
-    echo "script/macos-app: dist needs actool from Xcode for the dark and tinted icons" >&2
+    echo "script/macos-app: dist needs actool from Xcode ${min_macos%%.*} or later for the dark and tinted icons" >&2
     exit 1
 else
     echo "script/macos-app: no actool; the icon has no dark or tinted appearance" >&2
