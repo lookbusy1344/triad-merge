@@ -42,6 +42,7 @@ const SAVE: &str = "Save";
 const DISCARD: &str = "Discard";
 const KEEP_EDITING: &str = "Keep Editing";
 const MODIFIED: &str = " ●";
+const CANNOT_SAVE: &str = "Cannot save the file";
 const SIDES_OF_TEST: [Side; 2] = [Side::Left, Side::Right];
 const RELOAD: &str = "Reload";
 const KEEP_MINE: &str = "Keep Mine";
@@ -413,6 +414,15 @@ fn save_keeps_a_utf16_file_utf16(cx: &mut TestAppContext) {
     assert_eq!(std::fs::read(files.path(Side::Right)).expect("readable"), utf16("xb\n"));
 }
 
+/// Make sure that the alert shown tells that the write of `path` failed.
+fn assert_cannot_save(cx: &TestAppContext, path: &Path) {
+    let (message, detail) = cx.pending_prompt().expect("an alert");
+    assert_eq!(message, CANNOT_SAVE);
+    // The rest of the detail is the operating system's own text.
+    let start = format!("cannot write {}: ", path.display());
+    assert!(detail.starts_with(&start), "{detail}");
+}
+
 #[gpui_kit::test]
 fn a_failed_save_says_why_and_keeps_the_edits(cx: &mut TestAppContext) {
     let files = Files::new("a\n", "b\n");
@@ -422,10 +432,11 @@ fn a_failed_save_says_why_and_keeps_the_edits(cx: &mut TestAppContext) {
     std::fs::remove_file(files.path(Side::Right)).expect("removed");
     std::fs::create_dir(files.path(Side::Right)).expect("a directory");
     save(cx, &o);
-    assert!(cx.has_pending_prompt(), "an alert says why");
+    assert_cannot_save(cx, &files.path(Side::Right));
     cx.simulate_prompt_answer("OK");
     cx.run_until_parked();
     assert_eq!(o.finished.codes(), []);
+    assert_eq!(texts(cx, &o.view, Side::Right).0, "xb\n");
     let expected = files.path(Side::Right).display().to_string() + MODIFIED;
     assert_eq!(title(cx, &o.view, Side::Right), expected);
 }
@@ -440,10 +451,11 @@ fn a_failed_save_on_closing_keeps_the_window_open(cx: &mut TestAppContext) {
     press(cx, &o, "secondary-w");
     cx.simulate_prompt_answer(SAVE);
     cx.run_until_parked();
-    assert!(cx.has_pending_prompt(), "an alert says why");
+    assert_cannot_save(cx, &files.path(Side::Right));
     cx.simulate_prompt_answer("OK");
     cx.run_until_parked();
     assert_eq!(o.finished.codes(), []);
+    assert_eq!(texts(cx, &o.view, Side::Right).0, "xb\n");
 }
 
 #[gpui_kit::test]
