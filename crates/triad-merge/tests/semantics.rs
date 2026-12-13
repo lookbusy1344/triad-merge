@@ -239,7 +239,7 @@ fn the_setting_applies_outside_any_repository() {
     assert_eq!(fs::read_to_string(&out).expect("written"), MERGE_MARKERS);
 }
 
-mod jj {
+mod jj_repo {
     use super::*;
 
     #[test]

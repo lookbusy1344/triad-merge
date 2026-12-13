@@ -92,7 +92,7 @@ fn listing_outside_a_repository_is_an_error() {
     );
 }
 
-mod jj {
+mod jj_repo {
     use super::*;
 
     #[test]

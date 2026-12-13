@@ -456,7 +456,7 @@ fn a_git_repository_has_no_working_copy_to_snapshot() {
     assert!(RunRepository::none().working_copy().is_none());
 }
 
-mod jj {
+mod jj_repo {
     use std::path::Path;
 
     use super::{

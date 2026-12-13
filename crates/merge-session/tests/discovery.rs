@@ -65,7 +65,7 @@ fn a_git_directory_git_cannot_open_is_an_error_not_the_outer_repository() {
 }
 
 /// Tests that build a jj repository. `script/pre-commit` leaves them out (`.config/nextest.toml`).
-mod jj {
+mod jj_repo {
     use super::*;
 
     #[test]

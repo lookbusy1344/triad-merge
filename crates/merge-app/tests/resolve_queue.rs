@@ -453,7 +453,7 @@ fn cancel_ends_the_run_with_2(cx: &mut TestAppContext) {
     );
 }
 
-mod jj {
+mod jj_repo {
     use super::*;
 
     #[gpui_kit::test]

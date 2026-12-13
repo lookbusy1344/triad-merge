@@ -557,7 +557,7 @@ fn an_unknown_revision_says_why(cx: &mut TestAppContext) {
     assert_eq!(note(cx, &started.view), Some("unknown revision nope".to_owned()));
 }
 
-mod jj {
+mod jj_repo {
     use super::*;
     use vcs_jj::testing::Fixture;
 

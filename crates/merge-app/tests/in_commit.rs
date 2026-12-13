@@ -1,7 +1,7 @@
 //! Headless tests of a save into a jj commit from the merge window: the save asks first when
 //! it changes the conflicts of a descendant (spec §7.5.1).
 
-mod jj {
+mod jj_repo {
     use std::path::Path;
 
     use crate::common::{self, act, press_and_wait as press, stacked};

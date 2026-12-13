@@ -1,7 +1,7 @@
 //! Headless tests of the absorb window (spec §7.5.3): the working copy's hunks, each with
 //! the commit it goes into, sent elsewhere or kept by a click, and written by Apply.
 
-mod jj {
+mod jj_repo {
 
     use crate::common::tool_window::{
         BUTTON_HEIGHT, LIST_INSET, LIST_TOP, ROW_HEIGHT, SIDE, assert_refresh,

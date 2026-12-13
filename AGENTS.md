@@ -83,7 +83,7 @@ Rules for the gate:
 
 - Zero warnings. If the format check fails, run `cargo fmt --all` and run the gate again.
 - If only `docs/` or root Markdown changed, no tests run. A vendored crate runs the tests of the crates that use it (`gpui-kit` for `vendor/gpui-base`, `jj-lib` for `vendor/jj-local-util`) and their dependents. All other paths outside `crates/` run the whole profile.
-- The `quick` profile (`.config/nextest.toml`) does not include the tests that build jj repositories (they are in `jj` modules), the scroll tests and the serial highlighter comparisons. After a change to `vcs-jj`, jj behaviour, scroll or syntax highlights, run the full suite before the commit: `script/checks`.
+- The `quick` profile (`.config/nextest.toml`) does not include the tests that build jj repositories (put each in a `jj_repo` module, which the filter drops by name), the scroll tests and the serial highlighter comparisons. After a change to `vcs-jj`, jj behaviour, scroll or syntax highlights, run the full suite before the commit: `script/checks`.
 - Each crate with integration tests links one binary, `tests/main.rs` (`autotests = false`). A new test file is a module of it.
 - Windows: the gate and `script/pre-push` run under Git Bash with `jq`, `cargo-deny` and Python 3 on `PATH`. The time limits do not apply.
 

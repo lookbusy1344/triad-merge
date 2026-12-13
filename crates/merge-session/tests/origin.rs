@@ -665,7 +665,7 @@ fn git_difftool_shows_the_commit_a_copy_holds_and_none_for_the_working_tree_or_i
 }
 
 /// Tests that build a jj repository. `script/pre-commit` leaves them out (`.config/nextest.toml`).
-mod jj {
+mod jj_repo {
     use super::*;
 
     #[test]

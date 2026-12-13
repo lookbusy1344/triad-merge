@@ -204,7 +204,7 @@ fn a_file_without_markers_opens_in_the_diff_window(cx: &mut TestAppContext) {
     assert!(!shows(cx, diff, RESOLVE_ID));
 }
 
-mod jj {
+mod jj_repo {
     use super::*;
     use vcs_jj::testing::Fixture;
 

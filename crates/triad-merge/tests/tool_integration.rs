@@ -43,7 +43,7 @@ fn parsed(args: impl IntoIterator<Item = OsString>) -> Invocation {
         .expect("the tool's command line parses")
 }
 
-mod jj {
+mod jj_repo {
     use super::*;
 
     /// The `[merge-tools.triad]` table `install --jj` writes.

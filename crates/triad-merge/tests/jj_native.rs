@@ -90,7 +90,7 @@ fn a_jj_native_command_in_a_git_repository_says_it_needs_jj() {
     }
 }
 
-mod jj {
+mod jj_repo {
     use vcs_jj::testing::{Committed, Fixture, Held};
 
     use super::*;
