@@ -1,6 +1,6 @@
 # Upgrading gpui-kit
 
-The steps to take triad to a new gpui-kit release. triad pins `gpui-kit` exactly and vendors `gpui-base`, its editor crate, with triad's patch (`vendor/gpui-base/PATCHES.md`, `DESIGN.md` §A6.1). gpui-kit, gpui-component and gpui-base share one version number. Upstream releases about once a week; `script/check-pins` names a lagging pin at each release (`release.md` §2).
+The steps to take triad to a new gpui-kit release. triad pins `gpui-kit` exactly and vendors `gpui-base`, its editor crate, with triad's patch (`vendor/gpui-base/PATCHES.md`, `DESIGN.md` §A6.1). gpui-kit, gpui-component and gpui-base share one version number. Upstream releases about once a week; `script/check-pins` names a lagging pin at each release, and the release stops until the owner decides whether to upgrade (`release.md` §2).
 
 The upgrade is one task in one or more commits. The first holds the version bump, the rebased patch, the API fixes and the docs, so the full suite passes on it. A patch hunk that upstream makes redundant leaves in that commit; a change in triad's behaviour that the release calls for goes in a commit of its own after it, with its test.
 

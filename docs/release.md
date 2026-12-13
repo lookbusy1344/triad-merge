@@ -30,7 +30,12 @@ Then compare those pins with crates.io:
 script/check-pins
 ```
 
-It names each pin a newer stable release has passed, and the document that moves it. It changes nothing. A lagging pin does not hold the release: record it in `PLAN.md` §2 and upgrade after the release, as its own task. A pin that lags at two releases in a row moves before the next one.
+It names each pin a newer stable release has passed, and the document that moves it. It changes nothing. Each pin carries a vendored crate with triad's patch: jj-lib carries `vendor/jj-local-util`, gpui-kit carries `vendor/gpui-base`.
+
+When a pin lags, the release stops here. Ask the owner, for each lagging pin, whether to upgrade it before the release: name the crate, the pinned and the newest version, the vendored crate it carries, and whether it also lagged at the last release (`PLAN.md` §2). Go on only on a plain yes or no; take no other answer, and no silence, as either.
+
+- Yes: upgrade through the document `check-pins` names, as its own commit, then start this step again.
+- No: record the pin in `PLAN.md` §2 and go on with the release.
 
 Then check for advisories:
 
