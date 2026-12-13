@@ -16,7 +16,8 @@ use std::time::Duration;
 use common::{Finished, act, named, settle_scroll, wait};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    AnyWindowHandle, Entity, Pixels, Role, ScrollDelta, Size, TestAppContext, point, px, size,
+    AnyWindowHandle, Entity, Focusable, Pixels, Role, ScrollDelta, Size, TestAppContext, point, px,
+    size,
 };
 use merge_app::ExitCode;
 use merge_app::diff_window::{
@@ -3723,6 +3724,26 @@ fn the_diff_layout_setting_opens_the_unified_pane(cx: &mut TestAppContext) {
     );
     assert_eq!(unified_text(cx, &o).as_deref(), Some("a\nb\n"));
     assert_eq!(unified_labels(cx, &o), ["  1    ", "      1"]);
+}
+
+/// The hidden side-by-side panes would take the keys, and Cancel would not close.
+#[gpui_kit::test]
+fn a_window_opened_unified_has_the_keys_in_the_unified_pane(cx: &mut TestAppContext) {
+    let files = Files::new("a\n", "b\n");
+    let settings = DiffSettings { layout: DiffLayout::Unified, ..DiffSettings::default() };
+    let o = open_files_with(
+        cx,
+        files.file(Side::Left, false),
+        files.file(Side::Right, false),
+        &settings,
+    );
+    let focused = act(cx, o.window, |window, cx| {
+        let editor = o.view.read(cx).unified_editor().expect("shown").read(cx);
+        editor.focus_handle(cx).is_focused(window)
+    });
+    assert!(focused, "the unified pane has the focus");
+    press(cx, &o, "secondary-w");
+    assert_eq!(o.finished.codes(), [ExitCode::Resolved]);
 }
 
 /// Two changes, at lines 1 and 6 of each side.
