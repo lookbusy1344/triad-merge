@@ -365,6 +365,7 @@ enum Command {
     Edit(EditCli),
     /// Choose which changes in the working tree go into the index, down to single lines
     /// (git only).
+    #[command(mut_arg("paths", |paths| paths.help(STAGE_PATHS_HELP)))]
     Stage(SelectCli),
     /// Choose which staged changes stay in the index (git only).
     Unstage(SelectCli),
@@ -432,9 +433,13 @@ impl EditCli {
     }
 }
 
+/// `stage`'s help for its paths, which also list the untracked files there.
+const STAGE_PATHS_HELP: &str =
+    "Only the changes at or below these paths, and the untracked files there";
+
 #[derive(Debug, clap::Args)]
 struct SelectCli {
-    /// Only the changes at or below these paths. `stage` also lists the untracked files there.
+    /// Only the changes at or below these paths.
     #[arg(value_name = "PATH")]
     paths: Vec<PathBuf>,
     /// Keep every change without opening a window.
@@ -1329,6 +1334,28 @@ mod tests {
             "word",
         ] {
             assert!(text.contains(listed), "{listed} in {text}");
+        }
+    }
+
+    #[test]
+    fn only_stage_says_its_paths_list_untracked_files() {
+        let help = |command: &str| {
+            let ParseError::Clap(help) = parsed(&[command, "--help"]).expect_err("help") else {
+                panic!("clap prints help");
+            };
+            help.render().to_string()
+        };
+        assert!(
+            help("stage").contains(
+                "Only the changes at or below these paths, and the untracked files there"
+            ),
+            "{}",
+            help("stage")
+        );
+        for command in ["unstage", "discard"] {
+            let text = help(command);
+            assert!(text.contains("Only the changes at or below these paths"), "{text}");
+            assert!(!text.contains("untracked"), "{text}");
         }
     }
 
