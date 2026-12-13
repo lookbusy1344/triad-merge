@@ -984,9 +984,9 @@ triad-merge history notes.txt
 
 - [ ] A window lists the nine versions newest first, each under its operation. Rows 5 and 9 are marked absent, row 1 conflict.
 - [ ] Select row 7 (`v2`) with ↓ and press Enter: the diff window opens on what `v2` changed, `v1` on the left and `v2` on the right, both read-only. Close it.
-- [ ] Click row 1, the conflict: the version before it on the left, jj's markers on the right under a banner with no button. Close it.
-- [ ] Select row 7 again and press Space, or click its compare button (tooltip `Compare with the current file`): `notes` / `v2` on the left, read-only, and the working-copy file with its conflict markers on the right, under a banner that names `triad-merge resolve notes.txt` and has no button.
-- [ ] Copy `v2` across, ⌘S: the banner goes. Close the diff window. The list loads again with a new version at the top.
+- [ ] Click row 1, the conflict: a read-only merge window opens on it, every region unresolved, under the banner `Read-only: the conflict in …`. **Show as diff** shows the version before it on the left and jj's markers on the right; **Show as merge** comes back. Close it.
+- [ ] Select row 7 again and press Space, or click its compare button (tooltip `Compare with the current file`): the merge window opens on the working-copy file's conflict, editable, under the banner `notes.txt holds a conflict, so it opens here to resolve.` **Show as diff** shows `notes` / `v2` on the left and the file's markers on the right, both read-only.
+- [ ] Show the merge again, pick a side and press ⌘Q. The list loads again with a new version at the top.
 - [ ] Escape closes the window; the shell prints `0`.
 
 One version without the window, with row 7's ID:
@@ -1038,7 +1038,7 @@ triad-merge evolog
 - [ ] A window lists the three versions, newest first, each marked `(conflict)`. The top row carries `@` on the lime band. The middle row, which `jj describe` replaced, is muted and ends `(conflict, no changes)`.
 - [ ] Before any selection, the lower half says `Select a version to see the files the change edited since.`
 - [ ] Select the oldest, `4580eab1`: the lower half lists one file, `src/inventory.rs`, under `1 file since 4580eab1`.
-- [ ] Press Enter, then Enter again: the diff window opens on the earlier version, with jj's conflict markers under a banner, on the left and the resolved file on the right. Both sides are read-only. Close it.
+- [ ] Press Enter, then Enter again: a read-only merge window opens on the earlier version's conflict, each region filled as the current version resolved it, under the banner `Read-only: the conflict in …, as … resolved it.` **Show as diff** shows the earlier version's markers on the left and the resolved file on the right, both read-only. Close it.
 - [ ] Escape goes back to the versions. Select the newest version: the lower half says `No difference from the current version.`
 - [ ] Escape closes the window; the shell prints `0`.
 

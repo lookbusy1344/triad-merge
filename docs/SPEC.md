@@ -57,10 +57,10 @@ Later:
 
 | Platform | Rust target | Minimum OS | GPUI renderer | Package |
 |---|---|---|---|---|
-| macOS, Apple Silicon | `aarch64-apple-darwin` | macOS 27 | Metal | None: a local build, `cargo install --path crates/triad-merge`, or `script/macos-app` for a local `triad.app` with the Dock icon. Release 1 is for local use; a signed package comes later |
+| macOS, Apple Silicon | `aarch64-apple-darwin` | macOS 27 | Metal | `triad.app` in a `.zip`, from `script/macos-app dist`, signed ad hoc and not notarised. A Developer ID signature and notarisation come later |
 | Linux x64 | `x86_64-unknown-linux-gnu` | glibc 2.35 (Ubuntu 22.04 era); Wayland and X11 | Vulkan | AppImage and `.tar.gz`; Flatpak later |
 | Linux ARM64 | `aarch64-unknown-linux-gnu` | Same as x64 | Vulkan | Same as x64 |
-| Windows x64 | `x86_64-pc-windows-msvc` | Windows 11 | DirectX 11 | Authenticode-signed MSI and winget manifest |
+| Windows x64 | `x86_64-pc-windows-msvc` | Windows 11 | DirectX 11 | `.zip` of `triad-merge.exe` and `triad-merge-gui.exe`, unsigned. An Authenticode-signed MSI and a winget manifest come later |
 | Windows ARM64 | `aarch64-pc-windows-msvc` | Windows 11 | DirectX 11 | Same as x64 |
 
 macOS is outside the App Store. The App Store sandbox blocks access to the arbitrary paths a merge tool receives.
@@ -1016,7 +1016,7 @@ An idle window draws nothing. The caret blinks for 10 s after the last key, clic
 ## 10. Agent-friendly practices
 
 - triad is its own repository and Cargo workspace, with the repository root as the workspace root. All commands and paths in this spec are relative to it.
-- `cargo build` and `cargo nextest run` are the only build and test commands. `script/package <target>` builds the package for one Linux or Windows target, and `script/sign <target>` signs it (M4b). macOS has no package in release 1.
+- `cargo build` and `cargo nextest run` are the only build and test commands. `script/package <target>` builds the packages for one Linux target, `script/macos-app dist` the macOS app and `script/windows-app.ps1 dist` the Windows binaries; `release.yml` archives them.
 - `triad-merge inspect --json` exposes the merge model, so agents and tests can check behaviour without a GUI.
 - Each crate has a short README stating its role and public API. `AGENTS.md` lists commands, conventions and test layout.
 - Logs use `tracing`, with `TRIAD_LOG` setting the filter (default `warn`), and go to stderr and a daily file in the platform cache directory, of which the last seven are kept. `TRIAD_LOG_DIR` puts the files elsewhere. A bad filter or an unusable directory gives one warning, and logging goes on without it.

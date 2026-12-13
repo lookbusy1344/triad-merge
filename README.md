@@ -34,7 +34,7 @@ triad is a **fast** native 3-way merge and 2-way diff tool, written in Rust and 
 
 **Moved and duplicated code.** A block a side moved shows teal at both ends, with a pill that jumps to the other end. When both sides add the same block in different places, the merge holds it twice without a conflict; triad counts and outlines both copies and offers to drop one.
 
-**File diff.** Two editable, aligned panes with copy to the other side. Moved blocks show at both ends. `triad-merge diff PATH` compares a working-copy file with its parent revision and saves edits to the working copy.
+**File diff.** Two editable, aligned panes with copy to the other side. Moved blocks show at both ends. `triad-merge diff PATH` compares a working-copy file with its parent revision and saves edits to the working copy. A conflicted file opens in the merge window instead.
 
 ![The triad diff window: two Python files side by side, with moved code in teal and a pill naming the line of its other end](images/diff.png)
 
@@ -176,7 +176,7 @@ Exit codes: 0 all conflicts resolved, 1 conflicts left, 2 cancelled, 3 error.
 
 ## Code size
 
-About 118,000 lines of Rust in `crates/`, blank lines and comments excluded, as `script/code-size` counts them. Tests make up more than half.
+About 119,000 lines of Rust in `crates/`, blank lines and comments excluded, as `script/code-size` counts them. Tests make up more than half.
 
 | Part | Lines |
 |---|---|
@@ -184,7 +184,7 @@ About 118,000 lines of Rust in `crates/`, blank lines and comments excluded, as 
 | Tests: `tests/`, `#[cfg(test)]` modules and test-support modules | 68,000 |
 | Benchmarks and examples | 2,000 |
 
-The GPUI shell, `merge-app`, holds 20,000 lines of product code; `merge-core` holds 6,000. `vendor/` is left out.
+The GPUI shell, `merge-app`, holds 21,000 lines of product code; `merge-core` holds 6,500. `vendor/` is left out.
 
 ## Documents
 

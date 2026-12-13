@@ -234,8 +234,9 @@ fn named<T: Named + Send + Sync>() -> impl TypedValueParser<Value = T> {
 }
 
 /// The help text's note on the config file.
-const SETTINGS_HELP: &str = "Every setting, these options among them, is in the config file. \
-`triad-merge show-config --docs` lists them.";
+const SETTINGS_HELP: &str = "--diff-algorithm, --ignore-whitespace, --merge-semantics, \
+--same-change, --hunk-level and --max-file-size-mib override the config file for one run. \
+`triad-merge show-config --docs` lists every setting.";
 
 #[derive(Debug, Parser)]
 #[command(
@@ -1337,9 +1338,10 @@ mod tests {
             panic!("clap prints help");
         };
         assert!(
-            help.render()
-                .to_string()
-                .contains("Every setting, these options among them, is in the config file."),
+            help.render().to_string().contains(
+                "--diff-algorithm, --ignore-whitespace, --merge-semantics, --same-change, \
+--hunk-level and --max-file-size-mib override the config file for one run."
+            ),
             "{}",
             help.render()
         );
