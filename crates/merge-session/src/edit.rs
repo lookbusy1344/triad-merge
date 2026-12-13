@@ -53,9 +53,29 @@ struct Found {
     version: Version,
     /// Its text, when it has one within the limit.
     text: Option<Text>,
-    /// The bytes of a pipe or an open file, which give them once: a save that takes the version
-    /// whole needs them.
+    /// The bytes of a pipe or an open file, which give them once, and of OUTPUT itself, which
+    /// a save replaces: a save that takes the version whole needs them.
     kept: Option<Arc<[u8]>>,
+}
+
+impl Found {
+    /// `version`, which is at `path`, as read before, with the bytes kept of it: its text
+    /// when they are within `limit`. A version without bytes has no text: no file, or a link.
+    fn stored(
+        version: Version,
+        kept: Option<&Arc<[u8]>>,
+        path: &Path,
+        limit: ByteLimit,
+    ) -> Result<Self, SessionError> {
+        let Some(bytes) = kept else {
+            return Ok(version.into());
+        };
+        limit.check(bytes.len() as u64).map_err(|error| SessionError::Read {
+            path: path.to_owned(),
+            source: std::io::Error::new(std::io::ErrorKind::InvalidData, error),
+        })?;
+        Ok(Self { version, text: Text::decode(bytes.to_vec()).ok(), kept: Some(Arc::clone(bytes)) })
+    }
 }
 
 impl From<Version> for Found {
@@ -68,13 +88,14 @@ impl From<Version> for Found {
 impl Version {
     /// What is at `path`, `depth` directories below its tree's root, and its text when it has
     /// one within `limit`, executable or not to `reader`. Behind a link in the tree there is
-    /// nothing: the link is the tree's entry. A pipe or an open file ([`is_open_file`]) past
-    /// `limit` is an error, since its bytes cannot be kept.
+    /// nothing: the link is the tree's entry. A pipe or an open file ([`is_open_file`]), or
+    /// OUTPUT itself (`is_output`), past `limit` is an error, since its bytes cannot be kept.
     fn read(
         path: &Path,
         depth: usize,
         reader: ModeReader,
         limit: ByteLimit,
+        is_output: bool,
     ) -> Result<Found, SessionError> {
         let fail = |source| SessionError::Read { path: path.to_owned(), source };
         let open_file = is_open_file(path);
@@ -89,7 +110,7 @@ impl Version {
         if metadata.is_symlink() {
             return Ok(Self::Link(std::fs::read_link(path).map_err(fail)?.into()).into());
         }
-        let read_once = open_file || !metadata.is_file();
+        let read_once = open_file || !metadata.is_file() || is_output;
         let file = |content, bytes| Self::File {
             content,
             bytes,
@@ -226,6 +247,24 @@ fn empty() -> Text {
     Text::from_utf8(String::new())
 }
 
+/// Whether `side` is `output` by another name.
+fn same_path(side: &Path, output: &Path) -> bool {
+    side == output || resolved(side).is_some_and(|side| resolved(output).as_ref() == Some(&side))
+}
+
+/// `path` with its links resolved through the nearest ancestor that exists.
+fn resolved(path: &Path) -> Option<PathBuf> {
+    dunce::canonicalize(path).ok().or_else(|| {
+        path.ancestors().skip(1).find_map(|ancestor| {
+            // A bare name's directory is the empty path, which names the working directory.
+            let dir = if ancestor.as_os_str().is_empty() { Path::new(".") } else { ancestor };
+            let resolved = dunce::canonicalize(dir).ok()?;
+            let suffix = path.strip_prefix(ancestor).ok()?;
+            Some(resolved.join(suffix))
+        })
+    })
+}
+
 /// Whether a read failed because the file passes the [`ByteLimit`].
 fn is_limit(error: &std::io::Error) -> bool {
     error.get_ref().is_some_and(<dyn std::error::Error + Send + Sync>::is::<LimitError>)
@@ -258,6 +297,8 @@ pub struct Target {
     versions: [Version; 2],
     /// The bytes of each version that can be read only once.
     kept: [Option<Arc<[u8]>>; 2],
+    /// Whether each version is OUTPUT itself, which a save replaces.
+    outputs: [bool; 2],
     bits: Bits,
     output: PathBuf,
     /// How many directories OUTPUT is below its tree's root, as far as that is known.
@@ -286,10 +327,45 @@ impl Target {
         bits: Bits,
         limit: ByteLimit,
     ) -> Result<(Self, Lines), SessionError> {
-        let Found { version: mut left, text: before, kept: kept_left } =
-            Version::read(&edit.left, depth, bits.reader(), limit)?;
-        let Found { version: mut right, text: after, kept: kept_right } =
-            Version::read(&edit.right, depth, bits.reader(), limit)?;
+        let outputs = [&edit.left, &edit.right].map(|side| same_path(side, &edit.output));
+        let read =
+            |side: &Path, is_output| Version::read(side, depth, bits.reader(), limit, is_output);
+        let found = [read(&edit.left, outputs[0])?, read(&edit.right, outputs[1])?];
+        Ok(Self::of(edit, depth, bits, found, outputs))
+    }
+
+    /// Read the texts of `edit`, the versions this target was read from, again within `limit`.
+    /// A side that is OUTPUT, or whose bytes are kept, is as read before: a save may have
+    /// replaced it since. Another side that is no longer a file or link is an error, unread.
+    pub(crate) fn reread(
+        &self,
+        edit: &Edit,
+        limit: ByteLimit,
+    ) -> Result<(Self, Lines), SessionError> {
+        let read = |side: usize, path: &Path| {
+            let kept = self.kept[side].as_ref();
+            if self.outputs[side] || kept.is_some() {
+                return Found::stored(self.versions[side].clone(), kept, path, limit);
+            }
+            check_kind(path, self.depth)?;
+            Version::read(path, self.depth, self.bits.reader(), limit, false)
+        };
+        let found = [read(0, &edit.left)?, read(1, &edit.right)?];
+        Ok(Self::of(edit, self.depth, self.bits, found, self.outputs))
+    }
+
+    /// The target of `edit`'s two versions as `found`, and their lines to choose from.
+    fn of(
+        edit: &Edit,
+        depth: usize,
+        bits: Bits,
+        found: [Found; 2],
+        outputs: [bool; 2],
+    ) -> (Self, Lines) {
+        let [
+            Found { version: mut left, text: before, kept: kept_left },
+            Found { version: mut right, text: after, kept: kept_right },
+        ] = found;
         if let Bits::Recorded(recorded) = bits {
             for (version, bit) in [&mut left, &mut right].into_iter().zip(recorded) {
                 if let Version::File { executable, .. } = version {
@@ -317,12 +393,13 @@ impl Target {
             paths: [edit.left.clone(), edit.right.clone()],
             versions: [left, right],
             kept: [kept_left, kept_right],
+            outputs,
             bits,
             output: edit.output.clone(),
             depth,
             change,
         };
-        Ok((target, lines))
+        (target, lines)
     }
 
     /// Whether the two versions differ.
@@ -430,10 +507,6 @@ impl Target {
             Chosen::Side(side) => self.write_whole_checked(*side, before_replace),
             Chosen::Edited(encoded) => self.write_checked(encoded, before_replace),
         }
-    }
-
-    pub(crate) fn bits(&self) -> Bits {
-        self.bits
     }
 
     #[must_use]
@@ -682,6 +755,16 @@ mod tests {
 
     fn cwd() -> PathBuf {
         PathBuf::from(if cfg!(windows) { r"C:\w" } else { "/w" })
+    }
+
+    /// `edit old ./new new`, where RIGHT is a deletion: `new` is absent, and its directory is
+    /// the working directory, which a bare name gives as an empty path.
+    #[test]
+    fn an_absent_bare_name_is_the_same_path_as_its_dotted_form() {
+        let name = "no-such-file-in-the-crate";
+        assert!(same_path(Path::new(name), &Path::new(".").join(name)));
+        assert!(same_path(&Path::new(".").join(name), Path::new(name)));
+        assert!(!same_path(Path::new(name), &Path::new(".").join("another-missing-file")));
     }
 
     #[test]
