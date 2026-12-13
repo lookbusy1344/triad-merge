@@ -279,21 +279,21 @@ impl EvologWindow {
     }
 
     /// List the selected version's files off the UI thread, unless they have listed or are
-    /// listing.
+    /// listing. They are against the version listed on top, as the rows' marks are, though
+    /// the change has moved on since.
     fn list_files(&mut self, cx: &mut Context<Self>) {
-        let Some(since) = self.shown().cloned() else {
+        let (Some(since), Some(current)) = (self.shown(), self.versions().first()) else {
             return;
         };
-        if self.files.contains_key(&since) {
+        if self.files.contains_key(since) {
             return;
         }
+        let (since, current) = (since.clone(), current.commit.clone());
         self.files.insert(since.clone(), Files::Listing);
-        let EvologStart { cwd, rev, discovery, .. } = &self.start;
-        let (cwd, rev, discovery) = (cwd.clone(), rev.clone(), discovery.clone());
+        let (cwd, discovery) = (self.start.cwd.clone(), self.start.discovery.clone());
         let listed = cx.background_spawn(async move {
-            let listing =
-                merge_session::native::interdiff(&cwd, since.as_str(), rev.as_deref(), &discovery);
-            (since, listing)
+            let listing = merge_session::native::interdiff_of(&cwd, &since, &current, &discovery);
+            (since, current, listing)
         });
         tool_window::receive(listed, Self::files_listed, cx);
         cx.notify();
@@ -301,10 +301,13 @@ impl EvologWindow {
 
     fn files_listed(
         &mut self,
-        (since, listing): (CommitId, Result<InterdiffListing, NativeError>),
+        (since, current, listing): (CommitId, CommitId, Result<InterdiffListing, NativeError>),
         cx: &mut Context<Self>,
     ) {
-        // A new listing of the versions dropped what this version's files were against.
+        // A new listing of the versions may have moved what this version's files are against.
+        if self.versions().first().map(|v| &v.commit) != Some(&current) {
+            return;
+        }
         let Some(files) = self.files.get_mut(&since) else {
             return;
         };

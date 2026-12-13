@@ -478,7 +478,34 @@ pub fn interdiff(
 ) -> Result<InterdiffListing, NativeError> {
     let mut repo = jj_native::jj_at(cwd, discovery)?.ok_or(NativeError::NeedsJj("diff --since"))?;
     let interdiff = repo.interdiff(since, rev.unwrap_or(jj_native::WORKING_COPY))?;
-    let listed = interdiff_changes(&repo, &interdiff)?;
+    interdiff_listing(&repo, interdiff, discovery)
+}
+
+/// [`interdiff`] of two commits of one change named by ID: `since` against `current`. Reads
+/// only, so a window that listed `current` lists against it while the change moves on.
+///
+/// # Errors
+///
+/// As [`interdiff`], and [`NativeError::Vcs`] when the repository holds either commit no
+/// longer.
+pub fn interdiff_of(
+    cwd: &Path,
+    since: &CommitId,
+    current: &CommitId,
+    discovery: &Discovery,
+) -> Result<InterdiffListing, NativeError> {
+    let repo = jj_native::jj_at(cwd, discovery)?.ok_or(NativeError::NeedsJj("evolog"))?;
+    let interdiff = repo.interdiff_of(since, current)?;
+    interdiff_listing(&repo, interdiff, discovery)
+}
+
+/// The files `interdiff` changes, with renames and copies paired.
+fn interdiff_listing(
+    repo: &JjRepository,
+    interdiff: Interdiff,
+    discovery: &Discovery,
+) -> Result<InterdiffListing, NativeError> {
+    let listed = interdiff_changes(repo, &interdiff)?;
     let files = dir_diff::with_rewrites(listed, discovery.limit(), |file| {
         let path =
             Utf8Path::from_path(&file.path).ok_or_else(|| VcsError::NotUtf8(file.path.clone()))?;
