@@ -210,6 +210,32 @@ working-copy-stale = A cópia de trabalho está desatualizada: execute jj worksp
 index-left-alone = O conflito mudou fora do triad: o índice do git fica como estava.
 absorb-skipped = { $path } ignorado: { $reason }
 
+## Split window
+
+count-changes =
+    { $count ->
+        [one] { $count } alteração
+       *[other] { $count } alterações
+    }
+split-title = Dividir { $change }
+split-write = Concluído
+split-add = Adicionar um commit para dividir as alterações
+split-save = Salvar os commits e continuar
+split-file-to = Enviar o arquivo para o commit { $commit }
+split-file-keep = Manter o arquivo em @
+split-change-to = Enviar para o commit { $commit }
+split-change-keep = Manter em @
+split-remove = Remover commit
+split-under = Sob @
+split-parallel = Em paralelo
+split-commit = Commit { $number }
+split-description = Descrição do commit { $number }
+split-note = Divisão de { $changes } em { $commits }.
+split-dot-commit = A alteração { $number } vai para o commit { $commit }
+split-dot-stays = A alteração { $number } fica em @
+split-blocked-change = O commit { $commit } não tem alteração
+split-blocked-description = O commit { $commit } não tem descrição
+
 ## Open dialog
 
 open-title-merge = Abrir uma mesclagem

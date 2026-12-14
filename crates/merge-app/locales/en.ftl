@@ -214,6 +214,32 @@ working-copy-stale = The working copy is stale: run jj workspace update-stale.
 index-left-alone = The conflict changed outside triad: git's index is left as it is.
 absorb-skipped = Skipped { $path }: { $reason }
 
+## Split window
+
+count-changes =
+    { $count ->
+        [one] { $count } change
+       *[other] { $count } changes
+    }
+split-title = Split { $change }
+split-write = Done
+split-add = Add a commit to split the changes into
+split-save = Save the commits and continue
+split-file-to = Send the file to commit { $commit }
+split-file-keep = Keep the file in @
+split-change-to = Send to commit { $commit }
+split-change-keep = Keep in @
+split-remove = Remove commit
+split-under = Under @
+split-parallel = Parallel
+split-commit = Commit { $number }
+split-description = Description of commit { $number }
+split-note = Split { $changes } into { $commits }.
+split-dot-commit = Change { $number } goes to commit { $commit }
+split-dot-stays = Change { $number } stays in @
+split-blocked-change = Commit { $commit } has no change
+split-blocked-description = Commit { $commit } has no description
+
 ## Open dialog
 
 open-title-merge = Open a merge

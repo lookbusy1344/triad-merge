@@ -158,6 +158,28 @@ working-copy-stale = 作業コピーが古くなっています: jj workspace up
 index-left-alone = triad の外で競合が変わりました: git のインデックスはそのままです。
 absorb-skipped = { $path } をスキップ: { $reason }
 
+## Split window
+
+count-changes = { $count } 件の変更
+split-title = { $change } を分割
+split-write = 完了
+split-add = 変更の分割先となるコミットを追加
+split-save = コミットを保存して続行
+split-file-to = ファイルをコミット { $commit } に送る
+split-file-keep = ファイルを @ に残す
+split-change-to = コミット { $commit } に送る
+split-change-keep = @ に残す
+split-remove = コミットを削除
+split-under = @ の下
+split-parallel = 並列
+split-commit = コミット { $number }
+split-description = コミット { $number } の説明
+split-note = { $changes } を { $commits } に分割しました。
+split-dot-commit = 変更 { $number } はコミット { $commit } へ
+split-dot-stays = 変更 { $number } は @ に残る
+split-blocked-change = コミット { $commit } に変更がありません
+split-blocked-description = コミット { $commit } に説明がありません
+
 ## Open dialog
 
 open-title-merge = マージを開く

@@ -138,6 +138,8 @@ pub struct GutterMark {
     label: SharedString,
     color: Hsla,
     clickable: bool,
+    badge: Option<Hsla>,
+    strip: bool,
 }
 
 impl GutterMark {
@@ -147,7 +149,33 @@ impl GutterMark {
             label: label.into(),
             color,
             clickable: false,
+            badge: None,
+            strip: true,
         }
+    }
+
+    /// Triad: draw the label in `label_color` on a rounded fill of the mark's
+    /// color, so it reads apart from the line numbers beside it.
+    pub fn with_badge(mut self, label_color: Hsla) -> Self {
+        self.badge = Some(label_color);
+        self
+    }
+
+    /// The label's color on its badge, when the mark has one.
+    pub fn badge(&self) -> Option<Hsla> {
+        self.badge
+    }
+
+    /// Triad: draw no strip, and give the label the whole mark column. For a
+    /// range whose band already shows its rows.
+    pub fn without_strip(mut self) -> Self {
+        self.strip = false;
+        self
+    }
+
+    /// Whether the mark draws its strip beside its rows.
+    pub fn has_strip(&self) -> bool {
+        self.strip
     }
 
     /// Show a pointing hand over the mark on a range decoration's rows: a press

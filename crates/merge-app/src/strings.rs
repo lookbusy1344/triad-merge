@@ -23,8 +23,8 @@ use merge_session::edit;
 use merge_session::edit_tree;
 use merge_session::git_select::{Action, Left, Skipped};
 use merge_session::jj_native::{
-    AbsorbHunk, Absorbed, ChangeVersion, CommitEffect, Destination, FileVersion, Goes, Rewrite,
-    SHORT_ID, StackCommit, StackPath, Stay, VersionState, stays,
+    AbsorbHunk, Absorbed, ChangeKind, ChangeVersion, CommitEffect, Destination, FileVersion, Goes,
+    Placement, Rewrite, SHORT_ID, SplitChange, StackCommit, StackPath, Stay, VersionState, stays,
 };
 use merge_session::native::{LeftAt, Revision};
 use merge_session::recovery::Off;
@@ -592,13 +592,19 @@ pub(crate) fn absorb_summary(hunks: usize) -> String {
 /// A hunk's lines, each with the side it is on: those it replaces, each after `- `, on the
 /// left, then those it holds, after `+ `, on the right.
 pub(crate) fn absorb_lines(hunk: &AbsorbHunk) -> Vec<(Side, String)> {
+    hunk_lines(&hunk.before, &hunk.after)
+}
+
+/// The lines `before` replaces, each after `- `, on the left, then the lines `after` holds,
+/// after `+ `, on the right.
+fn hunk_lines(before: &[u8], after: &[u8]) -> Vec<(Side, String)> {
     let marked = |bytes: &[u8], side: Side, mark: &'static str| {
         String::from_utf8_lossy(bytes)
             .lines()
             .map(|line| (side, format!("{mark}{line}")))
             .collect::<Vec<_>>()
     };
-    [marked(&hunk.before, Side::Left, "- "), marked(&hunk.after, Side::Right, "+ ")].concat()
+    [marked(before, Side::Left, "- "), marked(after, Side::Right, "+ ")].concat()
 }
 
 /// A commit a hunk may go into, with the number of hunks going there when any.
@@ -671,6 +677,177 @@ pub(crate) fn absorb_undone(stale: bool) -> String {
 /// A path absorb cannot split, and why.
 pub(crate) fn absorb_skipped(path: &str, reason: &str) -> String {
     t!("absorb-skipped", path = path, reason = reason)
+}
+
+texts! {
+    /// The button that writes the split.
+    split_write = "split-write";
+    /// The tooltip and accessible name of the icon button that adds a commit.
+    split_add = "split-add";
+    /// What the button on the last commit does while it takes no change.
+    split_remove = "split-remove";
+}
+
+/// The split window's title: `@` by its change ID, as jj shows it.
+pub(crate) fn split_title(at: Option<&ChangeInfo>) -> SharedString {
+    let change = at.map_or("", |at| at.id(IdKind::Change));
+    t!("split-title", change = change).trim().to_owned().into()
+}
+
+/// The split window's summary: the changes listed.
+pub(crate) fn split_summary(changes: usize) -> String {
+    t!("count-changes", count = changes)
+}
+
+/// Where the new commits go, as the placement button names it.
+pub(crate) fn split_placement(placement: Placement) -> SharedString {
+    match placement {
+        Placement::UnderWorkingCopy => t!("split-under"),
+        Placement::Parallel => t!("split-parallel"),
+    }
+}
+
+/// A listed change, as `split --list` prints it, with the commit chosen for it now. The
+/// trail is the command line's text, so it reads the same in every language.
+pub(crate) fn split_change(change: &SplitChange, to: Option<usize>) -> Row {
+    let what = match (change.kind, &change.left, &change.right) {
+        (ChangeKind::Hunk, Some(left), Some(right)) => {
+            format!("left {}..{} right {}..{}", left.start, left.end, right.start, right.end)
+        }
+        (kind, ..) => kind.name().to_owned(),
+    };
+    let goes = to.map_or_else(|| "stays".to_owned(), |commit| format!("-> {commit}"));
+    Row {
+        lead: vec![Part::Plain(change.number.to_string().into())],
+        text: change.path.to_string().into(),
+        shown: Shown::Path,
+        trail: Some(format!("{what} {goes}").into()),
+        ..Row::default()
+    }
+}
+
+/// A file `split` lists, with the icon of what `@` does to it: `kinds` are its changes.
+pub(crate) fn split_file(path: &str, kinds: impl IntoIterator<Item = ChangeKind>) -> Row {
+    let (status, change, shown) = match kinds.into_iter().next() {
+        Some(ChangeKind::Added) => (pick_list::Status::Added, t!("file-added"), Shown::Path),
+        Some(ChangeKind::Deleted) => {
+            (pick_list::Status::Deleted, t!("file-deleted"), Shown::Deleted)
+        }
+        _ => (pick_list::Status::Modified, t!("file-modified"), Shown::Path),
+    };
+    Row {
+        status: Some(status),
+        label: Some(t!("file-label", path = path, change = &change).into()),
+        text: path.to_owned().into(),
+        shown,
+        ..Row::default()
+    }
+}
+
+/// The accessible name of change `number`'s dot: the commit it goes to, or none for `@`.
+pub(crate) fn split_dot(number: usize, to: Option<usize>) -> SharedString {
+    match to {
+        Some(commit) => t!("split-dot-commit", number = number, commit = commit),
+        None => t!("split-dot-stays", number = number),
+    }
+    .into()
+}
+
+/// Why Split is off: `commit` takes no change, or has no description.
+pub(crate) fn split_blocked(commit: usize, reason: SplitBlock) -> SharedString {
+    match reason {
+        SplitBlock::NoChange => t!("split-blocked-change", commit = commit),
+        SplitBlock::NoDescription => t!("split-blocked-description", commit = commit),
+    }
+    .into()
+}
+
+/// What a new commit lacks before Split can write it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SplitBlock {
+    NoChange,
+    NoDescription,
+}
+
+/// A new commit, from 1, with the number of changes going there when any.
+pub(crate) fn split_commit(number: usize, changes: usize) -> Row {
+    Row {
+        text: t!("split-commit", number = number).into(),
+        trail: (changes > 0).then(|| format!("· {}", t!("count-changes", count = changes)).into()),
+        ..Row::default()
+    }
+}
+
+/// The item of a file's menu that sends all its changes to commit `commit`, from 1.
+pub(crate) fn split_file_to(commit: usize) -> SharedString {
+    t!("split-file-to", commit = commit).into()
+}
+
+/// The item of a file's menu that keeps all its changes in `@`.
+pub(crate) fn split_file_keep() -> SharedString {
+    t!("split-file-keep")
+}
+
+/// The item of a change's menu that sends the change to new commit `commit`.
+pub(crate) fn split_change_to(commit: usize) -> SharedString {
+    t!("split-change-to", commit = commit).into()
+}
+
+/// The item of a change's menu that keeps the change in `@`.
+pub(crate) fn split_change_keep() -> SharedString {
+    t!("split-change-keep")
+}
+
+/// The tooltip and accessible name of the button that writes the commits and keeps the window.
+pub(crate) fn split_save() -> SharedString {
+    t!("split-save")
+}
+
+/// A commit that Save wrote: its change ID, its description and the number of its changes.
+pub(crate) fn split_saved(commit: &ChangeInfo, changes: usize) -> Row {
+    let trail = Some(format!("· {}", t!("count-changes", count = changes)).into());
+    Row { trail, ..described(commit, false) }
+}
+
+/// The accessible name of a new commit's description field.
+pub(crate) fn split_description(number: usize) -> SharedString {
+    t!("split-description", number = number).into()
+}
+
+/// `@` as a choice, with the number of changes that stay when any.
+pub(crate) fn split_keep(at: &ChangeInfo, changes: usize) -> Row {
+    let trail = (changes > 0).then(|| format!("· {}", t!("count-changes", count = changes)).into());
+    marked_working_copy(Row { trail, ..described(at, false) })
+}
+
+/// What Split did: the changes moved and the commits that hold them, and what to do about a
+/// `stale` working copy.
+pub(crate) fn split_note(changes: usize, commits: usize, stale: bool) -> String {
+    let note = t!(
+        "split-note",
+        changes = &t!("count-changes", count = changes),
+        commits = &t!("count-commits", count = commits),
+    );
+    if stale { format!("{note}\n{}", t!("working-copy-stale")) } else { note }
+}
+
+/// The result of the split, newest first: under `@`, `@` on each commit in turn; in
+/// parallel, `@` and each commit on the parents of `@`.
+pub(crate) fn split_result(placement: Placement, commits: usize, parents: &[ChangeInfo]) -> String {
+    let parents =
+        parents.iter().map(|parent| parent.id(IdKind::Change)).collect::<Vec<_>>().join(", ");
+    let numbers = (1..=commits).map(|commit| commit.to_string());
+    match placement {
+        Placement::UnderWorkingCopy => std::iter::once(WORKING_COPY_MARK.to_owned())
+            .chain(numbers.rev())
+            .chain([parents])
+            .collect::<Vec<_>>()
+            .join(" ← "),
+        Placement::Parallel => {
+            let tops = std::iter::once(WORKING_COPY_MARK.to_owned()).chain(numbers);
+            format!("{} ← {parents}", tops.collect::<Vec<_>>().join(", "))
+        }
+    }
 }
 
 /// The open dialog's window title on `mode`'s tab.

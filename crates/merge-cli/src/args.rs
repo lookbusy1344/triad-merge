@@ -18,7 +18,7 @@ use merge_session::git_select::Action;
 use merge_session::install::DiffEditor;
 use merge_session::invocation::{
     Absorb, Diff, DiffFlags, DiffSince, Edit, Evolog as EvologForm, History, Merge, MergeFiles,
-    Resolve, Select, SemanticsFlags, Stack, Window,
+    Resolve, Select, SemanticsFlags, Split, Stack, Window,
 };
 use merge_session::jj_native::{HunkChoice, Placement};
 
@@ -383,7 +383,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// The changes of `@`, listed, and with --apply divided between new commits (jj only).
+    /// Divide the changes of `@` between new commits, in a window or with --apply (jj only).
     Split {
         /// Only the changes under these paths.
         #[arg(value_name = "PATH")]
@@ -397,10 +397,10 @@ enum Command {
         /// Put each new commit beside `@`, on its parents, in place of under it.
         #[arg(long, requires = "apply")]
         parallel: bool,
-        /// Write the commits; without it, only list the changes.
+        /// Write the commits without a window.
         #[arg(long)]
         apply: bool,
-        /// Print the list.
+        /// Print the list in place of the window.
         #[arg(long)]
         list: bool,
         /// The operation the listing printed: --apply refuses when the repository has moved
@@ -748,17 +748,19 @@ impl Cli {
                     json,
                 })))
             }
-            // The window comes with part L3; until then a bare `split` lists, as `--list` does.
             Some(Command::Split {
                 paths,
                 messages,
                 to,
                 parallel,
                 apply,
-                list: _,
+                list,
                 listed_at,
                 json,
             }) => {
+                if !(list || json || apply) && messages.is_empty() && to.is_empty() {
+                    return Ok(Invocation::Window(Window::Split(Split { paths })));
+                }
                 if apply && messages.is_empty() {
                     return Err(UsageError::SplitWithoutCommits);
                 }
@@ -1749,6 +1751,11 @@ mod tests {
             UsageError::ToWithoutListing
         );
         assert_eq!(usage(&["split", "--apply"]), UsageError::SplitWithoutCommits);
+        assert_eq!(ok(&["split"]), Invocation::Window(Window::Split(Split { paths: vec![] })));
+        assert_eq!(
+            ok(&["split", "a.txt"]),
+            Invocation::Window(Window::Split(Split { paths: vec!["a.txt".into()] }))
+        );
         for bare in [&["split", "--parallel"][..], &["split", "--listed-at", "abc"]] {
             assert_eq!(clap_kind(bare), ErrorKind::MissingRequiredArgument, "{bare:?}");
         }

@@ -158,6 +158,28 @@ working-copy-stale = 工作副本已過時：請執行 jj workspace update-stale
 index-left-alone = 衝突在 triad 之外發生了變化：git 索引維持不變。
 absorb-skipped = 已略過 { $path }：{ $reason }
 
+## Split window
+
+count-changes = { $count } 處變更
+split-title = 拆分 { $change }
+split-write = 完成
+split-add = 新增一個用於拆分變更的提交
+split-save = 儲存提交並繼續
+split-file-to = 將檔案傳送到提交 { $commit }
+split-file-keep = 將檔案保留在 @
+split-change-to = 傳送到提交 { $commit }
+split-change-keep = 保留在 @
+split-remove = 移除提交
+split-under = @ 之下
+split-parallel = 並列
+split-commit = 提交 { $number }
+split-description = 提交 { $number } 的描述
+split-note = 已將 { $changes } 拆分為 { $commits }。
+split-dot-commit = 變更 { $number } 進入提交 { $commit }
+split-dot-stays = 變更 { $number } 留在 @
+split-blocked-change = 提交 { $commit } 沒有變更
+split-blocked-description = 提交 { $commit } 沒有描述
+
 ## Open dialog
 
 open-title-merge = 開啟合併

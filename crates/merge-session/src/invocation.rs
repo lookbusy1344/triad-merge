@@ -51,6 +51,8 @@ pub enum Window {
     History(History),
     /// `absorb [PATH...]`: the working copy's hunks, each sent to a commit or kept.
     Absorb(Absorb),
+    /// `split [PATH...]`: the changes of `@`, each sent to a new commit or kept in `@`.
+    Split(Split),
     /// `diff [PATH] --since OLD [-r REV]`: a jj change against an earlier version of
     /// itself, rebased onto the change's parents; without a path, its files in a list.
     DiffSince(DiffSince),
@@ -87,6 +89,13 @@ pub struct Absorb {
     pub paths: Vec<PathBuf>,
     /// The commits a hunk may go into; none for `mutable()`.
     pub into: Option<String>,
+}
+
+/// `split [PATH...]` in a window (spec §7.5.6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Split {
+    /// Only the changes under these paths; none for every path.
+    pub paths: Vec<PathBuf>,
 }
 
 /// `history PATH` in a window (spec §7.5.2).

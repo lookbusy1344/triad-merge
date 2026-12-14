@@ -28,13 +28,14 @@ use gpui_kit::component::input::{
     Editor, EditorState, InputEvent, RangeDecoration, RangeDecorationCollection,
     RangeDecorationStyle, RopeExt as _,
 };
+use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::{
     App, AppContext as _, Bounds, ClickEvent, ClipboardItem, Context, Div, ElementId, Entity,
-    Focusable as _, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    PromptButton, PromptLevel, Render, Role, SharedString, Size, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, TestSupportExt as _, Window, WindowOptions, canvas, div,
-    point, prelude::FluentBuilder as _, px,
+    EventEmitter, Focusable as _, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, PromptButton, PromptLevel, Render, Role, SharedString, Size,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _, Window,
+    WindowOptions, canvas, div, point, prelude::FluentBuilder as _, px,
 };
 use merge_config::settings::{Collapsing, Colours, DEFAULT_COLOURS, DiffLayout, Scrollbars};
 use merge_content::ByteLimit;
@@ -131,6 +132,61 @@ pub const STATUS_TEXT_ID: &str = "diff-status-text";
 pub const DIFF_RULER_ID: &str = "diff-ruler";
 /// The column of copy buttons between the panes.
 pub const DIFF_GUTTER_ID: &str = "diff-gutter";
+
+/// Whether the view draws a window's chrome or only its panes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Chrome {
+    /// The menu bar, the toolbar, the banners and the status bar round the panes.
+    #[default]
+    Window,
+    /// The panes alone, inside a view of another window that owns the keys of a window.
+    Embedded,
+}
+
+/// A mark in a pane's gutter beside some of its lines: `label` in `colour` on the first row.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LineMark {
+    /// The pane's lines, from 0, end excluded. An empty range shows no mark.
+    pub lines: Range<usize>,
+    pub label: SharedString,
+    pub colour: Hsla,
+    /// Whether the lines take `colour` for their band and changed characters, in place of
+    /// their side's tone.
+    pub tint: bool,
+    /// Whether the label stands on a badge of `colour`, apart from the line numbers.
+    pub badge: bool,
+}
+
+/// In embedded chrome, a click that puts a changed region in hand: the caret in its lines,
+/// or a click on its filler rows. `lines` are its lines, left then right.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangePicked {
+    /// The pane of the caret or the click.
+    pub side: Side,
+    pub lines: [Range<usize>; 2],
+}
+
+/// The builder of the right-click menu of one pane, which a host sets in embedded chrome.
+pub type PaneMenu = Rc<dyn Fn(NativeMenu, &mut Window, &mut App) -> NativeMenu>;
+
+/// What a host of the view sets and reads in embedded chrome.
+#[derive(Default)]
+struct Host {
+    /// The host's right-click menu and the pane it shows in.
+    pane_menu: Option<(Side, PaneMenu)>,
+    /// The changed region the last [`ChangePicked`] named.
+    picked: Option<RegionIx>,
+    /// The side and caret the last caret pick read: a redraw with the caret in place picks
+    /// nothing.
+    picked_at: Option<(Side, usize)>,
+}
+
+/// A press on a gutter mark that is not the end of a move: the pane and the line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MarkClicked {
+    pub side: Side,
+    pub line: usize,
+}
 
 /// The element id of `side`'s pane, also used by tests.
 #[must_use]
@@ -304,6 +360,7 @@ pub struct DiffSettings {
     pub merge: Option<Box<ConflictMerge>>,
     /// Why the conflict that would have opened in the merge window did not.
     pub failed: Option<SharedString>,
+    pub chrome: Chrome,
 }
 
 impl Default for DiffSettings {
@@ -335,6 +392,7 @@ impl Default for DiffSettings {
             conflict_help: ConflictHelp::None,
             merge: None,
             failed: None,
+            chrome: Chrome::Window,
         }
     }
 }
@@ -359,11 +417,27 @@ struct FillerMark {
     framed: bool,
 }
 
+/// A [`LineMark`] with no lines on its side: it marks the filler rows above `line`.
+struct GapMark {
+    line: usize,
+    mark: GutterMark,
+    fill: Option<Hsla>,
+}
+
 struct Pane {
     origin: Origin,
     editor: Entity<EditorState>,
     recorded: Recorded,
     bands: RangeDecorationCollection,
+    /// The host's marks beside the pane's lines.
+    line_marks: RangeDecorationCollection,
+    /// The bytes of the tinted marks and their colours: bands and changed characters that
+    /// start in them take the colour.
+    tints: Vec<(Range<usize>, Hsla)>,
+    /// The host's marks on the filler rows above a line, for changes with no lines here.
+    gaps: Vec<GapMark>,
+    /// The bytes and colours of the bands last set in `bands`.
+    painted: Vec<(Range<usize>, Hsla)>,
     /// The characters that differ from the paired line in the other pane (spec §5).
     marks: RangeDecorationCollection,
     /// The frame a jump blinks around its region.
@@ -462,6 +536,8 @@ impl ScrollTarget {
 }
 
 pub struct DiffWindow {
+    chrome: Chrome,
+    host: Host,
     menu_bar: crate::menu_bar::WindowMenu,
     /// The window's title while this view shows.
     window_title: SharedString,
@@ -686,9 +762,20 @@ impl DiffWindow {
             cx.subscribe_in(editor, window, move |this, _, event: &InputEvent, window, cx| {
                 match event {
                     InputEvent::Change => this.send_edits(side, window, cx),
-                    InputEvent::SpacerClick { line } => this.open_fold_above(side, *line, cx),
+                    InputEvent::SpacerClick { line } => {
+                        this.open_fold_above(side, *line, cx);
+                        this.pick_filler(side, *line, cx);
+                        // A click on a gap does what a click on its mark does.
+                        if this.pane(side).gaps.iter().any(|gap| gap.line == *line) {
+                            cx.emit(MarkClicked { side, line: *line });
+                        }
+                    }
                     InputEvent::GutterMarkClick { line } => {
-                        this.go_to_other_end(side, *line, window, cx);
+                        if move_target(this.session.document(), side, *line).is_some() {
+                            this.go_to_other_end(side, *line, window, cx);
+                        } else {
+                            cx.emit(MarkClicked { side, line: *line });
+                        }
                     }
                     InputEvent::Focus => {
                         this.active = side;
@@ -762,12 +849,10 @@ impl DiffWindow {
             cx.notify();
         }));
         let comparison = strings::diff_comparison(&settings.options);
-        // Without a working directory, a relative path stays relative.
-        let cwd = settings.cwd.as_deref().unwrap_or(Path::new(""));
-        let watch = settings
-            .watch
-            .then(|| watch(&panes.each_ref().map(|p| p.origin.path()), cwd, window, cx));
+        let watch = settings.watch.then(|| watch_panes(&panes, settings, window, cx));
         Self {
+            chrome: settings.chrome,
+            host: Host::default(),
             menu_bar: crate::menu_bar::WindowMenu::new(cx),
             fit: crate::decorations::Fit::default(),
             colouring,
@@ -824,10 +909,96 @@ impl DiffWindow {
         self.session.document()
     }
 
+    /// Show `menu` on a right-click in the pane of `side`, in place of the editor's own menu.
+    pub fn set_pane_menu(&mut self, side: Side, menu: PaneMenu) {
+        self.host.pane_menu = Some((side, menu));
+    }
+
+    /// The lines of the changed region at the caret of `side`, left then right.
+    #[must_use]
+    pub fn changed_lines_at_caret(&self, side: Side, cx: &App) -> Option<[Range<usize>; 2]> {
+        let region = self.current(side, cx);
+        let r = self.session.document().regions().get(region.get())?;
+        (r.kind == Kind2::Changed).then(|| [r.lines(Side::Left), r.lines(Side::Right)])
+    }
+
+    /// Show `marks` beside each pane's lines, left then right, in place of the marks before.
+    pub fn set_line_marks(&mut self, marks: [Vec<LineMark>; 2], cx: &mut Context<Self>) {
+        let tones = self.palette.tones(cx.theme().is_dark()).clone();
+        let muted = cx.theme().muted_foreground;
+        for (side, marks) in SIDES.into_iter().zip(marks) {
+            let text = self.pane(side).editor.read(cx).text().clone();
+            let (gaps, marks): (Vec<_>, Vec<_>) =
+                marks.into_iter().partition(|mark| mark.lines.is_empty());
+            let gaps = gaps
+                .into_iter()
+                .map(|mark| GapMark {
+                    line: mark.lines.start,
+                    fill: mark.tint.then(|| tones.translucent(mark.colour)),
+                    mark: gutter_mark(&mark),
+                })
+                .collect();
+            let placed: Vec<_> = marks
+                .into_iter()
+                .filter(|mark| !mark.lines.is_empty() && mark.lines.start < text.lines_len())
+                .map(|mark| {
+                    let last = mark.lines.end.min(text.lines_len()) - 1;
+                    (text.line_start_offset(mark.lines.start)..text.line_end_offset(last), mark)
+                })
+                .collect();
+            let tints = placed
+                .iter()
+                .filter(|(_, mark)| mark.tint)
+                .map(|(bytes, mark)| (bytes.clone(), mark.colour))
+                .collect();
+            let decorations = placed
+                .into_iter()
+                .map(|(bytes, mark)| {
+                    // A full-line range without a fill paints nothing but its mark.
+                    RangeDecoration::new(bytes)
+                        .with_style(RangeDecorationStyle::FullLine)
+                        .with_color(gpui_kit::transparent_black())
+                        .with_gutter_mark(gutter_mark(&mark).clickable())
+                })
+                .collect();
+            let pane = self.pane_mut(side);
+            pane.tints = tints;
+            pane.gaps = gaps;
+            let notes = filler_notes(pane, muted);
+            pane.line_marks.set(decorations, cx);
+            pane.editor.update(cx, |state, cx| state.set_spacer_notes(notes, cx));
+            self.refresh_bands(side, cx);
+            self.refresh_marks(side, cx);
+        }
+        cx.notify();
+    }
+
+    /// Make the difference that holds `lines`, left then right, current, and bring it into
+    /// view. Lines that no difference holds do nothing.
+    pub fn go_to_lines(
+        &mut self,
+        lines: &[Range<usize>; 2],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(region) = change_holding(self.session.document(), lines) {
+            self.go_to(region, Side::Right, window, cx);
+            self.mark_current(cx);
+        }
+    }
+
     /// Whether the panes colour a chunk at a time, past `syntax-whole-file-max-lines`.
     #[must_use]
     pub fn chunked(&self) -> bool {
         self.chunked
+    }
+
+    /// The colour of the band behind `line`, from 0, in `side`'s pane, if one lies there.
+    #[must_use]
+    pub fn band_at(&self, side: Side, line: usize, cx: &App) -> Option<Hsla> {
+        let text = self.pane(side).editor.read(cx).text();
+        let byte = (line < text.lines_len()).then(|| text.line_start_offset(line))?;
+        tint_at(&self.pane(side).painted, byte)
     }
 
     #[must_use]
@@ -1394,9 +1565,11 @@ impl DiffWindow {
         window.refresh();
     }
 
-    fn refresh_bands(&self, side: Side, cx: &mut Context<Self>) {
-        let bands = bands(self.session.document(), side, self.palette.tones(cx.theme().is_dark()));
-        let pane = self.pane(side);
+    fn refresh_bands(&mut self, side: Side, cx: &mut Context<Self>) {
+        let tones = self.palette.tones(cx.theme().is_dark());
+        let bands = bands(self.session.document(), side, tones, &self.pane(side).tints);
+        let pane = self.pane_mut(side);
+        pane.painted = painted(&bands);
         pane.bands.clear(cx);
         pane.bands.append(bands, cx);
     }
@@ -1407,12 +1580,13 @@ impl DiffWindow {
         if !self.session.document().regions_current() {
             return;
         }
-        let colour =
-            self.palette.tones(cx.theme().is_dark()).mark(tone(side)).opacity(INTRALINE_ALPHA);
+        let colour = self.palette.tones(cx.theme().is_dark()).mark(tone(side));
+        let tints = &self.pane(side).tints;
         let marks = self.session.document().marks().side(side).iter().map(|bytes| {
+            let colour = tint_at(tints, bytes.start).unwrap_or(colour);
             RangeDecoration::new(bytes.clone())
                 .with_style(RangeDecorationStyle::Fill)
-                .with_color(colour)
+                .with_color(colour.opacity(INTRALINE_ALPHA))
         });
         self.pane(side).marks.set(marks.collect(), cx);
     }
@@ -1676,6 +1850,35 @@ impl DiffWindow {
     /// else in each pane where the difference has lines. The bar shows at rest and blinks
     /// with a jump's frame. While the regions lag the text the bar stays where it is, as the
     /// bands do, until the recompute lands.
+    /// In embedded chrome, tell the host of a changed region now in hand, once.
+    fn pick(&mut self, side: Side, region: Option<RegionIx>, cx: &mut Context<Self>) {
+        if self.chrome != Chrome::Embedded || region == self.host.picked {
+            return;
+        }
+        self.host.picked = region;
+        if let Some(r) =
+            region.and_then(|region| self.session.document().regions().get(region.get()))
+        {
+            let lines = [r.lines(Side::Left), r.lines(Side::Right)];
+            cx.emit(ChangePicked { side, lines });
+        }
+    }
+
+    /// A click on the filler rows above `line` of `side` puts their changed region in hand.
+    fn pick_filler(&mut self, side: Side, line: usize, cx: &mut Context<Self>) {
+        let doc = self.session.document();
+        let region = self.pane(side).fillers.iter().find_map(|filler| {
+            let changed =
+                doc.regions().get(filler.region.get()).is_some_and(|r| r.kind == Kind2::Changed);
+            (filler.spacer.line == line && changed).then_some(filler.region)
+        });
+        if region.is_some() {
+            // A second click on the same gap puts it in hand again.
+            self.host.picked = None;
+            self.pick(side, region, cx);
+        }
+    }
+
     fn mark_current(&mut self, cx: &mut Context<Self>) {
         if !self.session.document().regions_current() {
             return;
@@ -1688,6 +1891,12 @@ impl DiffWindow {
         let region = self.current(self.active, cx);
         let doc = self.session.document();
         let changed = doc.regions().get(region.get()).is_some_and(|r| r.kind == Kind2::Changed);
+        let caret = (self.active, self.pane(self.active).editor.read(cx).cursor());
+        if self.host.picked_at != Some(caret) {
+            self.host.picked_at = Some(caret);
+            self.pick(self.active, changed.then_some(region), cx);
+        }
+        let doc = self.session.document();
         let shown = changed && (!self.flash.running() || self.flash.lit().is_some());
         let framed = self.flash.lit() == Some(region);
         let muted = cx.theme().muted_foreground;
@@ -2431,6 +2640,12 @@ impl DiffWindow {
         let theme = cx.theme();
         let pane = self.pane(side);
         let HeadingText { title, chip } = self.heading_text(side);
+        let menu = self
+            .host
+            .pane_menu
+            .as_ref()
+            .filter(|(at, _)| *at == side)
+            .map(|(_, menu)| Rc::clone(menu));
         v_flex()
             .flex_1()
             .min_w_0()
@@ -2477,11 +2692,27 @@ impl DiffWindow {
                             .text_size(self.typography.size)
                             .line_height(gpui_kit::relative(self.typography.spacing))
                             .bordered(false)
-                            .h(gpui_kit::relative(1.)),
+                            .h(gpui_kit::relative(1.))
+                            .when_some(menu, |editor, menu| {
+                                editor
+                                    .context_menu(move |items, window, cx| menu(items, window, cx))
+                            }),
                     )
                     .children(pills),
             )
     }
+}
+
+/// Watch the files of `panes`, from the run's working directory.
+fn watch_panes(
+    panes: &[Pane; 2],
+    settings: &DiffSettings,
+    window: &mut Window,
+    cx: &mut Context<DiffWindow>,
+) -> Watch {
+    // Without a working directory, a relative path stays relative.
+    let cwd = settings.cwd.as_deref().unwrap_or(Path::new(""));
+    watch(&panes.each_ref().map(|p| p.origin.path()), cwd, window, cx)
 }
 
 /// Watch both sides' files; a change reaches [`DiffWindow::disk_changed`].
@@ -2528,10 +2759,21 @@ struct Look<'a> {
 /// Blank notes hold the rows above them.
 fn filler_notes(pane: &Pane, colour: Hsla) -> Vec<SpacerNote> {
     let current = pane.filler_mark.map(|mark| mark.region);
-    fold::filler_runs(&pane.fillers, &pane.fold_rows, current)
+    let marked: Vec<_> = pane.gaps.iter().map(|gap| gap.line).collect();
+    fold::filler_runs(&pane.fillers, &pane.fold_rows, current, &marked)
         .into_iter()
         .map(|run| {
             let note = SpacerNote::new(run.line, "", colour).with_rows(run.rows);
+            let note = match pane.gaps.iter().find(|gap| gap.line == run.line) {
+                Some(gap) => {
+                    let note = note.with_gutter_mark(gap.mark.clone());
+                    match gap.fill {
+                        Some(fill) => note.with_fill(fill),
+                        None => note,
+                    }
+                }
+                None => note,
+            };
             match (run.note, pane.filler_mark) {
                 (FillerNote::Fold { hidden }, _) => {
                     SpacerNote::new(run.line, strings::unchanged_lines(hidden), colour)
@@ -2555,7 +2797,8 @@ fn new_pane(
     cx: &mut Context<DiffWindow>,
 ) -> Pane {
     let recorded = Recorded::default();
-    let decorations = bands(doc, side, look.tones);
+    let decorations = bands(doc, side, look.tones, &[]);
+    let first_painted = painted(&decorations);
     // The editor needs its own copy of the starting text.
     let text = doc.text(side).to_string();
     let editor = cx.new(|cx| {
@@ -2572,9 +2815,10 @@ fn new_pane(
         state
     });
     // Collections paint in the order they are made: a search fill lies over the marks.
-    let (bands, marks, flash, found, edge) = editor.update(cx, |state, cx| {
+    let (bands, line_marks, marks, flash, found, edge) = editor.update(cx, |state, cx| {
         (
             state.create_range_decorations_collection(decorations, cx),
+            state.create_range_decorations_collection(Vec::new(), cx),
             state.create_range_decorations_collection(Vec::new(), cx),
             state.create_range_decorations_collection(Vec::new(), cx),
             state.create_range_decorations_collection(Vec::new(), cx),
@@ -2587,6 +2831,10 @@ fn new_pane(
         editor,
         recorded,
         bands,
+        line_marks,
+        tints: Vec::new(),
+        gaps: Vec::new(),
+        painted: first_painted,
         marks,
         flash,
         found,
@@ -2612,13 +2860,20 @@ fn carried(origins: &[Option<Carried>; 2], texts: [&Text; 2]) -> [Option<Annotat
 
 /// A full-line band over each of `side`'s changed regions, with each end of a move in the
 /// move tone and the move mark.
-fn bands(doc: &DiffDocument, side: Side, tones: &Tones) -> Vec<RangeDecoration> {
+fn bands(
+    doc: &DiffDocument,
+    side: Side,
+    tones: &Tones,
+    tints: &[(Range<usize>, Hsla)],
+) -> Vec<RangeDecoration> {
     diff::bands(doc, side)
         .into_iter()
         .map(|band| {
+            let colour = tint_at(tints, band.bytes.start)
+                .map_or_else(|| tones.band(band.tone), |tint| tones.translucent(tint));
             let decoration = RangeDecoration::new(band.bytes)
                 .with_style(RangeDecorationStyle::FullLine)
-                .with_color(tones.band(band.tone));
+                .with_color(colour);
             match band.other_end {
                 Some(_) => decoration.with_gutter_mark(
                     GutterMark::new(MOVE_MARK.label, tones.mark(MOVE_MARK.tone)).clickable(),
@@ -2627,6 +2882,27 @@ fn bands(doc: &DiffDocument, side: Side, tones: &Tones) -> Vec<RangeDecoration> 
             }
         })
         .collect()
+}
+
+/// The label colour of a badge: the colours a host marks with are of middle lightness in
+/// both themes, and white reads on each.
+const BADGE_LABEL: Hsla = Hsla { h: 0., s: 0., l: 1., a: 1. };
+
+/// The gutter mark of `mark`. Its lines always have a band, which shows them, so the mark
+/// draws no strip and its label takes the whole mark column.
+fn gutter_mark(mark: &LineMark) -> GutterMark {
+    let gutter = GutterMark::new(mark.label.clone(), mark.colour).without_strip();
+    if mark.badge { gutter.with_badge(BADGE_LABEL) } else { gutter }
+}
+
+/// The bytes and colours of `bands`.
+fn painted(bands: &[RangeDecoration]) -> Vec<(Range<usize>, Hsla)> {
+    bands.iter().filter_map(|band| Some((band.range().clone(), band.color()?))).collect()
+}
+
+/// The colour of the tint that holds `byte`, if any.
+fn tint_at(tints: &[(Range<usize>, Hsla)], byte: usize) -> Option<Hsla> {
+    tints.iter().find(|(bytes, _)| bytes.contains(&byte)).map(|(_, colour)| *colour)
 }
 
 impl DiffWindow {
@@ -2732,8 +3008,21 @@ impl DiffWindow {
     }
 }
 
+impl EventEmitter<ChangePicked> for DiffWindow {}
+
+impl EventEmitter<MarkClicked> for DiffWindow {}
+
 impl Render for DiffWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.chrome == Chrome::Embedded {
+            // The host owns the keys: Next Difference and the rest reach it from the panes.
+            return v_flex()
+                .size_full()
+                .font_family(cx.theme().font_family.clone())
+                .text_size(self.typography.size)
+                .child(self.render_panes(window, cx))
+                .into_any_element();
+        }
         let ticks = self.view_ticks();
         self.menu_bar.show(ticks, window, cx);
         let theme = cx.theme();
@@ -2793,6 +3082,7 @@ impl Render for DiffWindow {
                 None => self.render_panes(window, cx).into_any_element(),
             })
             .child(status)
+            .into_any_element()
     }
 }
 

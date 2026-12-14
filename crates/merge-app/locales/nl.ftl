@@ -209,6 +209,32 @@ working-copy-stale = De werkkopie is verouderd: voer jj workspace update-stale u
 index-left-alone = Het conflict is buiten triad veranderd: de git-index blijft zoals hij is.
 absorb-skipped = { $path } overgeslagen: { $reason }
 
+## Split window
+
+count-changes =
+    { $count ->
+        [one] { $count } wijziging
+       *[other] { $count } wijzigingen
+    }
+split-title = { $change } splitsen
+split-write = Klaar
+split-add = Een commit toevoegen om de wijzigingen in te splitsen
+split-save = De commits opslaan en doorgaan
+split-file-to = Het bestand naar commit { $commit } sturen
+split-file-keep = Het bestand in @ houden
+split-change-to = Naar commit { $commit } sturen
+split-change-keep = In @ houden
+split-remove = Commit verwijderen
+split-under = Onder @
+split-parallel = Parallel
+split-commit = Commit { $number }
+split-description = Beschrijving van commit { $number }
+split-note = { $changes } gesplitst in { $commits }.
+split-dot-commit = Wijziging { $number } gaat naar commit { $commit }
+split-dot-stays = Wijziging { $number } blijft in @
+split-blocked-change = Commit { $commit } heeft geen wijziging
+split-blocked-description = Commit { $commit } heeft geen beschrijving
+
 ## Open dialog
 
 open-title-merge = Een samenvoeging openen

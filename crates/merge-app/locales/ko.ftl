@@ -158,6 +158,28 @@ working-copy-stale = 작업 사본이 오래되었습니다: jj workspace update
 index-left-alone = triad 밖에서 충돌이 바뀌었습니다: git 인덱스는 그대로입니다.
 absorb-skipped = { $path } 건너뜀: { $reason }
 
+## Split window
+
+count-changes = 변경 { $count }개
+split-title = { $change } 분할
+split-write = 완료
+split-add = 변경을 나눌 커밋 추가
+split-save = 커밋을 저장하고 계속
+split-file-to = 파일을 커밋 { $commit }(으)로 보내기
+split-file-keep = 파일을 @에 유지
+split-change-to = 커밋 { $commit }(으)로 보내기
+split-change-keep = @에 유지
+split-remove = 커밋 제거
+split-under = @ 아래
+split-parallel = 병렬
+split-commit = 커밋 { $number }
+split-description = 커밋 { $number } 설명
+split-note = { $changes }을(를) { $commits }(으)로 분할했습니다.
+split-dot-commit = 변경 { $number }은(는) 커밋 { $commit }(으)로 이동
+split-dot-stays = 변경 { $number }은(는) @에 남음
+split-blocked-change = 커밋 { $commit }에 변경이 없습니다
+split-blocked-description = 커밋 { $commit }에 설명이 없습니다
+
 ## Open dialog
 
 open-title-merge = 병합 열기

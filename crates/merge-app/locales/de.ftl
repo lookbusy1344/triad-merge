@@ -209,6 +209,32 @@ working-copy-stale = Die Arbeitskopie ist veraltet: jj workspace update-stale au
 index-left-alone = Der Konflikt hat sich außerhalb von triad geändert: Der Git-Index bleibt unverändert.
 absorb-skipped = { $path } übersprungen: { $reason }
 
+## Split window
+
+count-changes =
+    { $count ->
+        [one] { $count } Änderung
+       *[other] { $count } Änderungen
+    }
+split-title = { $change } aufteilen
+split-write = Fertig
+split-add = Einen Commit hinzufügen, in den Änderungen aufgeteilt werden
+split-save = Die Commits speichern und weitermachen
+split-file-to = Die Datei an Commit { $commit } senden
+split-file-keep = Die Datei in @ behalten
+split-change-to = An Commit { $commit } senden
+split-change-keep = In @ behalten
+split-remove = Commit entfernen
+split-under = Unter @
+split-parallel = Parallel
+split-commit = Commit { $number }
+split-description = Beschreibung von Commit { $number }
+split-note = { $changes } in { $commits } aufgeteilt.
+split-dot-commit = Änderung { $number } geht in Commit { $commit }
+split-dot-stays = Änderung { $number } bleibt in @
+split-blocked-change = Commit { $commit } hat keine Änderung
+split-blocked-description = Commit { $commit } hat keine Beschreibung
+
 ## Open dialog
 
 open-title-merge = Merge öffnen

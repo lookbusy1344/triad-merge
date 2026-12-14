@@ -301,14 +301,16 @@ pub struct FillerRun {
 }
 
 /// The spacer runs an editor needs notes for, in the order it stacks them above each line:
-/// the lines holding a fold row or the filler rows of `current`, each with every run above
-/// it. `fillers` are each region's spacer rows as `fold_spacers` placed them, in region
-/// order; a line's fold row sits under its fillers. One sort and one pass over the runs.
+/// the lines holding a fold row, the filler rows of `current`, or a line in `marked`, each
+/// with every run above it. `fillers` are each region's spacer rows as `fold_spacers` placed
+/// them, in region order; a line's fold row sits under its fillers. `marked` holds the lines
+/// whose filler rows carry a mark of the host. One sort and one pass over the runs.
 #[must_use]
 pub fn filler_runs(
     fillers: &[RegionSpacer],
     fold_rows: &[FoldRow],
     current: Option<RegionIx>,
+    marked: &[usize],
 ) -> Vec<FillerRun> {
     let mut runs: Vec<FillerRun> = fillers
         .iter()
@@ -326,7 +328,9 @@ pub fn filler_runs(
     // Stable: a line's fillers keep their region order, and its fold row goes under them.
     runs.sort_by_key(|run| (run.line, matches!(run.note, FillerNote::Fold { .. })));
     runs.chunk_by(|a, b| a.line == b.line)
-        .filter(|line| line.iter().any(|run| run.note != FillerNote::Blank))
+        .filter(|line| {
+            marked.contains(&line[0].line) || line.iter().any(|run| run.note != FillerNote::Blank)
+        })
         .flatten()
         .copied()
         .collect()
@@ -657,12 +661,20 @@ mod tests {
         // Regions 1 and 3 both level above line 5; region 7 above line 9.
         let fillers = [filler(1, 5, 2), filler(3, 5, 1), filler(7, 9, 4)];
         assert_eq!(
-            filler_runs(&fillers, &[], Some(r(3))),
+            filler_runs(&fillers, &[], Some(r(3)), &[]),
             [run(5, 2, FillerNote::Blank), run(5, 1, FillerNote::Current)]
         );
-        assert_eq!(filler_runs(&fillers, &[], Some(r(7))), [run(9, 4, FillerNote::Current)]);
-        assert_eq!(filler_runs(&fillers, &[], Some(r(2))), [], "no fillers, no notes");
-        assert_eq!(filler_runs(&fillers, &[], None), []);
+        assert_eq!(filler_runs(&fillers, &[], Some(r(7)), &[]), [run(9, 4, FillerNote::Current)]);
+        assert_eq!(filler_runs(&fillers, &[], Some(r(2)), &[]), [], "no fillers, no notes");
+        assert_eq!(filler_runs(&fillers, &[], None, &[]), []);
+    }
+
+    #[test]
+    fn a_marked_line_keeps_its_blank_fillers() {
+        // Region 7 levels above line 9, and the host marks line 9: its rows need a note.
+        let fillers = [filler(1, 5, 2), filler(7, 9, 4)];
+        assert_eq!(filler_runs(&fillers, &[], None, &[9]), [run(9, 4, FillerNote::Blank)]);
+        assert_eq!(filler_runs(&fillers, &[], None, &[6]), [], "no fillers above line 6");
     }
 
     #[test]
@@ -671,11 +683,11 @@ mod tests {
         let fillers = [filler(1, 5, 2), filler(4, 12, 1)];
         let folds = [FoldRow { line: 5, before: 2, hidden: 6 }];
         assert_eq!(
-            filler_runs(&fillers, &folds, None),
+            filler_runs(&fillers, &folds, None, &[]),
             [run(5, 2, FillerNote::Blank), run(5, 1, FillerNote::Fold { hidden: 6 })]
         );
         assert_eq!(
-            filler_runs(&fillers, &folds, Some(r(4))),
+            filler_runs(&fillers, &folds, Some(r(4)), &[]),
             [
                 run(5, 2, FillerNote::Blank),
                 run(5, 1, FillerNote::Fold { hidden: 6 }),
@@ -683,7 +695,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            filler_runs(&fillers, &folds, Some(r(1))),
+            filler_runs(&fillers, &folds, Some(r(1)), &[]),
             [run(5, 2, FillerNote::Current), run(5, 1, FillerNote::Fold { hidden: 6 })]
         );
     }
@@ -710,7 +722,7 @@ mod tests {
         let folds =
             [FoldRow { line: 3, before: 1, hidden: 4 }, FoldRow { line: 11, before: 0, hidden: 2 }];
         assert_eq!(
-            filler_runs(&fillers, &folds, Some(r(5))),
+            filler_runs(&fillers, &folds, Some(r(5)), &[]),
             [
                 run(3, 1, FillerNote::Blank),
                 run(3, FOLD_ROWS, FillerNote::Fold { hidden: 4 }),

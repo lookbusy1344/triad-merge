@@ -11,7 +11,7 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, App, Bounds, CursorStyle, ElementId, Half as _, Hitbox, HitboxBehavior, Hsla,
+    AnyElement, App, Bounds, Corners, CursorStyle, ElementId, Half as _, Hitbox, HitboxBehavior, Hsla,
     InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, Point, SharedString,
     ShapedLine, Styled as _, TextAlign, TextRun, TextStyle, Window, fill, point, px, size,
 };
@@ -35,6 +35,12 @@ pub(super) const SPACER_NOTE_BORDER_WIDTH: Pixels = px(1.);
 pub(super) const GUTTER_MARK_LABEL_WIDTH: Pixels = px(12.);
 pub(super) const GUTTER_MARK_STRIP_WIDTH: Pixels = px(3.);
 pub(super) const GUTTER_MARK_WIDTH: Pixels = px(15.);
+/// A badge's inset from the top and bottom of its row, and its corner radius,
+/// as a char mark's badge takes them.
+const GUTTER_BADGE_INSET: Pixels = px(1.);
+const GUTTER_BADGE_RADIUS: Pixels = px(3.);
+/// A badge's shift to the right, apart from the line numbers at its left.
+const GUTTER_BADGE_SHIFT: Pixels = px(2.);
 /// An edge strip at the gutter's outer edge, then a gap before the next column.
 pub(super) const EDGE_STRIP_WIDTH: Pixels = px(3.);
 pub(super) const EDGE_STRIP_RESERVE: Pixels = px(9.);
@@ -139,9 +145,15 @@ pub(super) struct NoteLayout {
 pub(super) struct MarkLayout {
     /// The mark column over the mark's rows, when a press there acts.
     pub(super) click_area: Option<Bounds<Pixels>>,
-    pub(super) strip: Bounds<Pixels>,
+    /// The strip beside the mark's rows, for a mark that draws one.
+    pub(super) strip: Option<Bounds<Pixels>>,
     pub(super) color: Hsla,
+    /// The rounded fill behind the label, in `color`, for a badge mark.
+    pub(super) badge: Option<Bounds<Pixels>>,
     pub(super) label: ShapedLine,
+    /// The label's colour, which the shaped label holds out of the tests' reach.
+    #[cfg(test)]
+    pub(super) label_color: Hsla,
     pub(super) label_origin: Point<Pixels>,
 }
 
@@ -225,17 +237,37 @@ pub(super) fn layout<M: InputModeKind>(
     let edges_shown = edge_strips_shown(state);
     let mark_layout = |mark: &GutterMark, rows: Bounds<Pixels>, clickable: bool| {
         let left = frame.mark_column_left(state);
-        let label = shape(mark.label().clone(), text_size, text_style, mark.color(), window);
+        let label_color = mark.badge().unwrap_or(mark.color());
+        let label = shape(mark.label().clone(), text_size, text_style, label_color, window);
+        // A mark without a strip gives the label the strip's width too.
+        let label_width = if mark.has_strip() {
+            GUTTER_MARK_LABEL_WIDTH
+        } else {
+            GUTTER_MARK_WIDTH
+        };
+        // A badge moves right, apart from the line numbers, and its label with it.
+        let label_left = left + if mark.badge().is_some() { GUTTER_BADGE_SHIFT } else { px(0.) };
+        let badge = mark.badge().map(|_| {
+            Bounds::new(
+                point(label_left, rows.top() + GUTTER_BADGE_INSET),
+                size(label_width, last_layout.line_height - GUTTER_BADGE_INSET * 2.),
+            )
+        });
         MarkLayout {
             click_area: (clickable && mark.is_clickable()).then(|| {
                 Bounds::new(point(left, rows.top()), size(GUTTER_MARK_WIDTH, rows.size.height))
             }),
-            strip: Bounds::new(
-                point(left + GUTTER_MARK_LABEL_WIDTH, rows.top()),
-                size(GUTTER_MARK_STRIP_WIDTH, rows.size.height),
-            ),
+            strip: mark.has_strip().then(|| {
+                Bounds::new(
+                    point(left + GUTTER_MARK_LABEL_WIDTH, rows.top()),
+                    size(GUTTER_MARK_STRIP_WIDTH, rows.size.height),
+                )
+            }),
             color: mark.color(),
-            label_origin: point(left + (GUTTER_MARK_LABEL_WIDTH - label.width).half(), rows.top()),
+            badge,
+            #[cfg(test)]
+            label_color,
+            label_origin: point(label_left + (label_width - label.width).half(), rows.top()),
             label,
         }
     };
@@ -547,7 +579,12 @@ pub(super) fn paint_gutter(
         window.paint_quad(fill(*strip, *color));
     }
     for mark in &layout.gutter_marks {
-        window.paint_quad(fill(mark.strip, mark.color));
+        if let Some(strip) = mark.strip {
+            window.paint_quad(fill(strip, mark.color));
+        }
+        if let Some(badge) = mark.badge {
+            window.paint_quad(fill(badge, mark.color).corner_radii(Corners::all(GUTTER_BADGE_RADIUS)));
+        }
         _ = mark
             .label
             .paint(mark.label_origin, line_height, TextAlign::Left, None, window, cx);

@@ -33,7 +33,7 @@ cd "$(script/gen-jj-repo stack)"     # build one and enter it
 | `absorb-functions` | The same over a small Python project: whole functions rewritten, one added and one deleted | `triad-merge absorb`: seven hunks of up to 10 lines on each side. Two of them stay |
 | `dirs` | The change of the directory demo: `base` holds `fixtures/demo/dirs/left`, and the working copy holds `right` | `triad-merge diff`. `jj diff --tool triad` after `triad-merge install --jj` |
 | `split` | One change with no description, to six files: separate changes in one file, an added file, a deleted file, a binary file, and an executable bit | `jj split --tool triad -m first`. `jj squash -i --tool triad` |
-| `split-functions` | One change with no description, to a small Python project: a parser rewrite mixed with discount text, a table layout and a new command line file | `jj split --tool triad -m "Validate invoice rows"`. `triad-merge split --list` |
+| `split-functions` | One change with no description, to a small Python project: a parser rewrite mixed with discount text, a table layout and a new command line file | `jj split --tool triad -m "Validate invoice rows"`. `triad-merge split` |
 
 `test-jj-repos` must have the jj release that jj-lib is pinned to. It takes about 7 s.
 

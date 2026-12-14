@@ -23,9 +23,11 @@ use merge_session::edit_tree::{self, Tree, TreeError};
 use merge_session::env::Env;
 use merge_session::git_select::{self, Selection};
 use merge_session::invocation::{
-    Absorb, Diff, DiffSince, Edit, Merge, Resolve, Select, SemanticsFlags, Window,
+    Absorb, Diff, DiffSince, Edit, Merge, Resolve, Select, SemanticsFlags, Split, Window,
 };
-use merge_session::jj_native::{Absorbed, Listing, file_history, stacked};
+use merge_session::jj_native::{
+    Absorbed, Listing, Placement, Split as SplitListed, SplitRequest, file_history, stacked,
+};
 use merge_session::repository::{Discovery, RunRepository};
 use merge_session::resolve::Destination;
 use merge_session::{
@@ -371,6 +373,18 @@ fn prepare_window(
                 listing: Some(Listing::Absorb(listed)),
             }
         }
+        Window::Split(split) => {
+            let cwd = need_cwd()?;
+            let listed = split_list(&split, cwd, run.discovery)?;
+            if listed.changes.is_empty() {
+                return Ok(None);
+            }
+            Prepared {
+                window: Window::Split(split),
+                repo: run.discovery.of_resolve(cwd, None),
+                listing: Some(Listing::Split(listed)),
+            }
+        }
         Window::Stack(mut stack) => {
             let cwd = need_cwd()?;
             let listed = stacked(cwd, stack.revset.as_deref(), run.discovery)?;
@@ -625,6 +639,23 @@ fn absorb_list(absorb: &Absorb, cwd: &Path, discovery: &Discovery) -> Result<Abs
     const LIST_ONLY: bool = false;
     let into = absorb.into.as_deref();
     Ok(merge_session::jj_native::absorb(cwd, &absorb.paths, into, &[], LIST_ONLY, None, discovery)?)
+}
+
+/// `split`'s changes, listed once before its window opens, which shows them first.
+///
+/// # Errors
+///
+/// [`CliError`] outside a jj repository or for a path outside it.
+fn split_list(split: &Split, cwd: &Path, discovery: &Discovery) -> Result<SplitListed, CliError> {
+    let request = SplitRequest {
+        paths: &[],
+        commits: &[],
+        to: &[],
+        placement: Placement::default(),
+        apply: false,
+        listed_at: None,
+    };
+    Ok(merge_session::jj_native::split(cwd, &split.paths, &request, discovery)?)
 }
 
 /// `resolve -r REV PATH --headless`: the automatic merge of the conflict in `rev`'s commit,

@@ -109,7 +109,8 @@ impl Tones {
         if resolved { self.translucent(self.resolved) } else { self.band(Tone::Conflict) }
     }
 
-    const fn translucent(&self, colour: Hsla) -> Hsla {
+    /// `colour` at the band opacity, as a tone's band takes its mark.
+    pub(crate) const fn translucent(&self, colour: Hsla) -> Hsla {
         Hsla { a: self.band_opacity, ..colour }
     }
 }

@@ -218,6 +218,33 @@ working-copy-stale = Робоча копія застаріла: виконай�
 index-left-alone = Конфлікт змінився поза triad: індекс git залишено як є.
 absorb-skipped = Пропущено { $path }: { $reason }
 
+## Split window
+
+count-changes =
+    { $count ->
+        [one] { $count } зміна
+        [few] { $count } зміни
+       *[many] { $count } змін
+    }
+split-title = Розділити { $change }
+split-write = Готово
+split-add = Додати коміт, у який розділити зміни
+split-save = Зберегти коміти й продовжити
+split-file-to = Надіслати файл у коміт { $commit }
+split-file-keep = Залишити файл у @
+split-change-to = Надіслати в коміт { $commit }
+split-change-keep = Залишити в @
+split-remove = Видалити коміт
+split-under = Під @
+split-parallel = Паралельно
+split-commit = Коміт { $number }
+split-description = Опис коміту { $number }
+split-note = Розділено: { $changes } на { $commits }.
+split-dot-commit = Зміна { $number } іде в коміт { $commit }
+split-dot-stays = Зміна { $number } лишається в @
+split-blocked-change = Коміт { $commit } не має змін
+split-blocked-description = Коміт { $commit } не має опису
+
 ## Open dialog
 
 open-title-merge = Відкрити злиття

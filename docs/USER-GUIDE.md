@@ -466,6 +466,7 @@ The list shows conflicted paths as `skipped`. With `--apply`, each target gets i
 Divide the work in `@` between new commits, for example one commit for each task. The changes of a commit can be hunks of a file or whole files. `@` keeps its change ID and its description, and gets the changes that you do not send.
 
 ```sh
+triad-merge split                                 # open the split window
 triad-merge split --list                          # number each change of @
 triad-merge split src/ --list                     # only the changes under src/
 triad-merge split -m "Validate rows" -m "Format the output" \
@@ -474,7 +475,12 @@ triad-merge split -m "Validate rows" -m "Format the output" \
 
 Each line of the list gives the number and the path of a change. A hunk then gives its lines, and a whole file gives its kind: `added`, `deleted`, `binary`, `mode` or `other`. `--to N=K` sends change N into commit K. The first `-m` is commit 1. Changes without `--to` stay in `@`.
 
+<img src="../images/split.png" width="1200" alt="The split window: four files with a dot for each change, the panes of discounts.py with a rewritten function going to commit 2 on an orange band, and the two new commits with their descriptions at the right">
+
+In the window, the files are at the left, the current file is in the panes, and the commits are at the right. Each change starts in `@`, beside one new commit. A dot for each change in the file list, and a mark beside it in the panes, show its commit by colour. ⌘↓ and ⌘↑ go from change to change, also across files. A click in a change in the `@` pane makes it the current change. A deleted block shows its mark and colour in the gap it leaves on the `@` side. A click on the gap sends it to the next commit, as a click on its mark does. Press 1 to 9 to send the current change to that commit, or 0 to keep it in `@`. You can also right-click the change in the `@` pane and pick a commit, or `Keep in @`. To send a whole file, right-click its row in the file list, or press ⇧1 to ⇧9, or ⇧0 to keep it. A click on a commit puts the caret in its description. A click on a dot or a mark sends its change to the next commit. Type a description for each commit. The `+` button in the header adds a commit to split the changes into, up to 9. The placement button changes between `Under @` and `Parallel`. The line under the window shows the result. Each commit has a colour. The `@` pane shows each change in the colour of its commit, with its mark in the gutter. With one new commit, `●` marks a change in the commit and `○` a change that stays in `@`. With more commits, the mark is the number of the commit on a badge of its colour, or `@`. A change that stays in `@` shows green. The `@-` pane shows the lines that `@` changes in grey, and a click there routes nothing. Done, or Enter in the files or panes, writes the commits and closes the window. Save, the disk icon before Done, writes the commits and keeps the window open. The commits then show under the new commits with their change IDs. `@` keeps the changes that you did not send, and you can send them to new commits. When nothing more goes to a commit, Done closes the window. Done is off while a commit has no change or no description. Its tooltip then tells which commit and what it lacks.
+
 By default, commit 1 goes on the parents of `@`, commit 2 on commit 1, and `@` on the last commit. With `--parallel`, each commit goes on the parents of `@`, and `@` keeps only the changes that stay. `--apply` needs `--listed-at` with the operation that the list printed. If the repository changed after the list, the command refuses. List again. `jj undo` reverts a split.
+
 ### Merge semantics
 
 In a jj repository, triad merges as jj does. It uses the jj diff, and `merge.same-change` and `merge.hunk-level` from your jj config. triad refuses `--merge-semantics git` there.

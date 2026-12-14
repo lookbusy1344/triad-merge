@@ -1,24 +1,27 @@
-//! The list of changed files beside the panes of `edit` on two trees (spec §6.1), after Zed's
-//! git panel: one row per file, with what the change does to it and how much of it is kept.
-//! It holds what the rows show. Its host shows the files and changes what is kept.
+//! The list of changed files beside the panes, after Zed's git panel: one row per file, with
+//! what the change does to it. Beside `edit` on two trees (spec §6.1) a mark tells how much of
+//! the file is kept. Beside `split` (spec §7.5.6) a dot for each change of the file has the
+//! colour of the commit it goes to. The list holds what the rows show. Its host shows the
+//! files and changes what is kept or where a change goes.
 
 use std::ops::Range;
 use std::sync::Arc;
 
 use gpui_kit::base::ObservedElement;
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::{
-    App, ClickEvent, Context, Div, ElementId, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels, Render, Role,
-    ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, Toggled, UniformListScrollHandle, Window, actions, div,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, EventEmitter, FocusHandle, Focusable,
+    Hsla, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels, Render,
+    Role, ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Toggled, UniformListScrollHandle, WeakEntity, Window, actions, div,
     prelude::FluentBuilder as _, px, uniform_list,
 };
 use merge_core::document::Kept;
 use merge_session::edit_tree::Tree;
 
-use crate::pick_list::{self, Activate, Leave, SelectNext, SelectPrevious, State};
+use crate::pick_list::{self, Activate, Leave, Row, SelectNext, SelectPrevious, State};
 use crate::strings;
 use crate::tool_window;
 use crate::window::{KEPT_IN_PART, KEPT_WHOLE, NOT_KEPT};
@@ -42,12 +45,21 @@ pub fn keep_id(ix: usize) -> ElementId {
     ElementId::NamedInteger("file-keep".into(), ix as u64)
 }
 
+/// The dot of change `change` on row `ix`, both from 0.
+#[must_use]
+pub fn dot_id(ix: usize, change: usize) -> ElementId {
+    ElementId::Name(format!("file-dot-{ix}-{change}").into())
+}
+
 /// The list's width (`docs/STYLE.md`).
 const WIDTH: Pixels = px(260.);
 /// The column of the marks that keep or drop a file.
 const MARK_WIDTH: Pixels = px(16.);
 /// Between a row's path and its mark, as between the parts of a row.
 const MARK_GAP: Pixels = px(8.);
+/// A change's dot, and the space between dots.
+const DOT_SIZE: Pixels = px(8.);
+const DOT_GAP: Pixels = px(4.);
 /// The most of jj's note that shows at once; the rest scrolls.
 const INSTRUCTIONS_MAX_HEIGHT: Pixels = px(160.);
 
@@ -70,12 +82,39 @@ pub(crate) enum FileEvent {
     Toggle(usize),
     /// Keep every file, or drop them all when they are kept.
     ToggleAll,
+    /// Send change `change` of row `file`, both from 0, to its next commit.
+    Route { file: usize, change: usize },
+    /// Send every change of row `file`, from 0, to commit `to`, from 1; none keeps them in `@`.
+    RouteFile { file: usize, to: Option<usize> },
+}
+
+/// One change of a routed file: the colour of its commit, and its accessible name.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Dot {
+    pub colour: Hsla,
+    pub name: SharedString,
+}
+
+/// What the rows show.
+enum Content {
+    /// The files of a tree, each with how much of it is kept.
+    Kept { tree: Arc<Tree>, kept: Vec<Kept> },
+    /// Each file's row, a dot for each of its changes, and the number of commits that a file's
+    /// menu offers.
+    Routed { rows: Vec<Row>, dots: Vec<Vec<Dot>>, commits: usize },
+}
+
+impl Content {
+    fn len(&self) -> usize {
+        match self {
+            Self::Kept { kept, .. } => kept.len(),
+            Self::Routed { rows, .. } => rows.len(),
+        }
+    }
 }
 
 pub(crate) struct FileList {
-    tree: Arc<Tree>,
-    /// How much of each file is kept, by entry.
-    kept: Vec<Kept>,
+    content: Content,
     selected: usize,
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
@@ -93,9 +132,23 @@ impl Focusable for FileList {
 
 impl FileList {
     pub(crate) fn new(tree: Arc<Tree>, cx: &mut Context<Self>) -> Self {
+        let kept = vec![Kept::All; tree.entries().len()];
+        Self::with(Content::Kept { tree, kept }, cx)
+    }
+
+    /// A list of `rows`, each with the dots of its changes.
+    pub(crate) fn routed(
+        rows: Vec<Row>,
+        dots: Vec<Vec<Dot>>,
+        commits: usize,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::with(Content::Routed { rows, dots, commits }, cx)
+    }
+
+    fn with(content: Content, cx: &mut Context<Self>) -> Self {
         Self {
-            kept: vec![Kept::All; tree.entries().len()],
-            tree,
+            content,
             selected: 0,
             focus: cx.focus_handle(),
             scroll: UniformListScrollHandle::new(),
@@ -103,13 +156,21 @@ impl FileList {
         }
     }
 
+    /// How much of each file is kept; none in a routed list.
+    fn kept_files(&self) -> &[Kept] {
+        match &self.content {
+            Content::Kept { kept, .. } => kept,
+            Content::Routed { .. } => &[],
+        }
+    }
+
     pub(crate) fn kept(&self, ix: usize) -> Kept {
-        self.kept[ix]
+        self.kept_files()[ix]
     }
 
     /// How much of the whole change is kept.
     pub(crate) fn kept_of_all(&self) -> Kept {
-        let all = |kept| self.kept.iter().all(|&of| of == kept);
+        let all = |kept| self.kept_files().iter().all(|&of| of == kept);
         if all(Kept::All) {
             Kept::All
         } else if all(Kept::Nothing) {
@@ -120,8 +181,19 @@ impl FileList {
     }
 
     pub(crate) fn set_kept(&mut self, ix: usize, kept: Kept, cx: &mut Context<Self>) {
-        if self.kept[ix] != kept {
-            self.kept[ix] = kept;
+        if let Content::Kept { kept: files, .. } = &mut self.content
+            && files[ix] != kept
+        {
+            files[ix] = kept;
+            cx.notify();
+        }
+    }
+
+    /// Show `dots` for the changes of each row of a routed list, whose menus offer `commits`.
+    pub(crate) fn set_dots(&mut self, dots: Vec<Vec<Dot>>, commits: usize, cx: &mut Context<Self>) {
+        if let Content::Routed { dots: shown, commits: offered, .. } = &mut self.content {
+            *shown = dots;
+            *offered = commits;
             cx.notify();
         }
     }
@@ -134,43 +206,74 @@ impl FileList {
     }
 
     fn step(&mut self, step: pick_list::Step, cx: &mut Context<Self>) {
-        if let Some(ix) = step(Some(self.selected), self.kept.len())
+        if let Some(ix) = step(Some(self.selected), self.content.len())
             && ix != self.selected
         {
             cx.emit(FileEvent::Show(ix));
         }
     }
 
-    fn render_file(&self, ix: usize, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let entry = &self.tree.entries()[ix];
-        let kept = self.kept[ix];
+    fn render_file(&self, ix: usize, cx: &Context<Self>) -> AnyElement {
         let state = State { selected: ix == self.selected, ..State::default() };
-        let name = strings::keep_file(entry.path());
-        let row = pick_list::row(file_id(ix), &strings::tree_entry(entry, kept), state, cx)
+        let (content, marks, width) = match &self.content {
+            Content::Kept { tree, kept } => {
+                let entry = &tree.entries()[ix];
+                let name = strings::keep_file(entry.path());
+                let mark = mark(keep_id(ix), kept[ix], &name, cx).on_click(cx.listener(
+                    move |_, _: &ClickEvent, _, cx| {
+                        // The row under the mark would show the file.
+                        cx.stop_propagation();
+                        cx.emit(FileEvent::Toggle(ix));
+                    },
+                ));
+                (strings::tree_entry(entry, kept[ix]), vec![mark.into_any_element()], MARK_WIDTH)
+            }
+            Content::Routed { rows, dots, .. } => {
+                let dots = dots.get(ix).map_or(&[][..], Vec::as_slice);
+                #[expect(clippy::cast_precision_loss, reason = "a file has few changes")]
+                let width = (DOT_SIZE + DOT_GAP) * dots.len() as f32;
+                (rows[ix].clone(), render_dots(ix, dots, cx), width)
+            }
+        };
+        let row = pick_list::row(file_id(ix), &content, state, cx)
             .w_full()
-            .pr(pick_list::ROW_PADDING + MARK_WIDTH + MARK_GAP)
+            .pr(pick_list::ROW_PADDING + width + MARK_GAP)
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.focus.focus(window, cx);
                 cx.emit(FileEvent::Show(ix));
             }));
-        let mark = mark(keep_id(ix), kept, &name, cx).on_click(cx.listener(
-            move |_, _: &ClickEvent, _, cx| {
-                // The row under the mark would show the file.
-                cx.stop_propagation();
-                cx.emit(FileEvent::Toggle(ix));
-            },
-        ));
         // Over the row: a `ListItem`'s own suffix moves out of it when the path is long.
-        let column =
-            h_flex().absolute().top_0().right(pick_list::ROW_PADDING).h(pick_list::ROW_HEIGHT);
-        div().relative().w_full().child(row).child(column.child(mark))
+        let column = h_flex()
+            .absolute()
+            .top_0()
+            .right(pick_list::ROW_PADDING)
+            .h(pick_list::ROW_HEIGHT)
+            .gap(DOT_GAP);
+        let commits = match self.content {
+            Content::Routed { commits, .. } => Some(commits),
+            Content::Kept { .. } => None,
+        };
+        let file = div()
+            .id(ElementId::NamedInteger("file-row".into(), ix as u64))
+            .relative()
+            .w_full()
+            .child(row)
+            .child(column.children(marks));
+        match commits {
+            Some(commits) => {
+                let list = cx.entity().downgrade();
+                file.context_menu(move |menu, _, _| route_menu(menu, &list, ix, commits))
+                    .into_any_element()
+            }
+            None => file.into_any_element(),
+        }
     }
 
     /// jj's note: its first paragraph, which names the command and the commits, or after a
     /// click the whole of it.
     fn render_instructions(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         let theme = cx.theme();
-        let whole = self.tree.instructions()?;
+        let whole = self.instructions()?;
         let first = whole.split("\n\n").next().unwrap_or(whole);
         let shown = strings::visible_lines(if self.instructions_open { whole } else { first });
         Some(
@@ -198,12 +301,70 @@ impl FileList {
     }
 
     fn render_header(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let all = mark(KEEP_ALL_ID, self.kept_of_all(), &strings::keep_all_files(), cx)
-            .tooltip(crate::tooltip::build(strings::keep_all_files()))
-            .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(FileEvent::ToggleAll)));
-        let count = strings::count_files(self.kept.len());
-        tool_window::header(COUNT_ID, Some(count), [all], cx)
+        let all = matches!(self.content, Content::Kept { .. }).then(|| {
+            mark(KEEP_ALL_ID, self.kept_of_all(), &strings::keep_all_files(), cx)
+                .tooltip(crate::tooltip::build(strings::keep_all_files()))
+                .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(FileEvent::ToggleAll)))
+        });
+        let count = strings::count_files(self.content.len());
+        tool_window::header(COUNT_ID, Some(count), all, cx)
     }
+
+    /// jj's note, which only a tree carries.
+    fn instructions(&self) -> Option<&str> {
+        match &self.content {
+            Content::Kept { tree, .. } => tree.instructions(),
+            Content::Routed { .. } => None,
+        }
+    }
+}
+
+/// The menu of routed row `file`: send all its changes to each of `commits`, or keep them in
+/// `@`.
+fn route_menu(
+    menu: PopupMenu,
+    list: &WeakEntity<FileList>,
+    file: usize,
+    commits: usize,
+) -> PopupMenu {
+    let item = |label: SharedString, to: Option<usize>| {
+        let list = list.clone();
+        PopupMenuItem::new(label).on_click(move |_, _, cx| {
+            if let Err(error) = list.update(cx, |_, cx| cx.emit(FileEvent::RouteFile { file, to })) {
+                tracing::debug!(%error, "the file list closed with its menu open; nothing to route");
+            }
+        })
+    };
+    (1..=commits)
+        .fold(menu, |menu, commit| menu.item(item(strings::split_file_to(commit), Some(commit))))
+        .separator()
+        .item(item(strings::split_file_keep(), None))
+}
+
+/// The dots of row `ix`'s changes. A click on one sends its change to the next commit.
+fn render_dots(ix: usize, dots: &[Dot], cx: &Context<FileList>) -> Vec<AnyElement> {
+    dots.iter()
+        .enumerate()
+        .map(|(change, dot)| {
+            div()
+                .id(dot_id(ix, change))
+                .test_support()
+                .role(Role::Button)
+                .aria_label(dot.name.clone())
+                .flex_none()
+                .size(DOT_SIZE)
+                .rounded_full()
+                .bg(dot.colour)
+                .cursor_pointer()
+                .tooltip(crate::tooltip::build(dot.name.clone()))
+                .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                    // The row under the dot would show the file.
+                    cx.stop_propagation();
+                    cx.emit(FileEvent::Route { file: ix, change });
+                }))
+                .into_any_element()
+        })
+        .collect()
 }
 
 /// The mark that says how much is kept, and keeps or drops the whole on a click. Its name
@@ -238,7 +399,7 @@ impl Render for FileList {
         let theme = cx.theme();
         let rows = uniform_list(
             "files",
-            self.kept.len(),
+            self.content.len(),
             cx.processor(|this, range: Range<usize>, _, cx| {
                 range.map(|ix| this.render_file(ix, cx).into_any_element()).collect::<Vec<_>>()
             }),

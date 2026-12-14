@@ -210,6 +210,32 @@ working-copy-stale = La copie de travail est périmée : lancez jj workspace upd
 index-left-alone = Le conflit a changé hors de triad : l’index de git reste tel quel.
 absorb-skipped = { $path } ignoré : { $reason }
 
+## Split window
+
+count-changes =
+    { $count ->
+        [one] { $count } modification
+       *[other] { $count } modifications
+    }
+split-title = Diviser { $change }
+split-write = Terminé
+split-add = Ajouter un commit où répartir les modifications
+split-save = Enregistrer les commits et continuer
+split-file-to = Envoyer le fichier vers le commit { $commit }
+split-file-keep = Garder le fichier dans @
+split-change-to = Envoyer vers le commit { $commit }
+split-change-keep = Garder dans @
+split-remove = Retirer le commit
+split-under = Sous @
+split-parallel = En parallèle
+split-commit = Commit { $number }
+split-description = Description du commit { $number }
+split-note = Division de { $changes } en { $commits }.
+split-dot-commit = La modification { $number } va dans le commit { $commit }
+split-dot-stays = La modification { $number } reste dans @
+split-blocked-change = Le commit { $commit } n’a aucune modification
+split-blocked-description = Le commit { $commit } n’a pas de description
+
 ## Open dialog
 
 open-title-merge = Ouvrir une fusion

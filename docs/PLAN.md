@@ -13,7 +13,7 @@ The merge and diff tool is built and stable in regular use. v0.6.0, the workspac
 | Engine and front ends | Built: headless CLI, merge and diff windows, directory diff, native saves, recovery, file watches and bounded reads | Parts A, B, D |
 | Review tools | Built: folds, comparison filters, line picks, unified diff, patch export, moved blocks and duplicate suggestions | §A4, §A6. Spec §4–§6 |
 | Line origins and syntax | Built: revision chips and 20 highlighted languages | Parts C, F |
-| jj-native tools | Built: stack resolution, operation history, absorb, evolog, interdiff and headless reuse of resolutions. Conflicts in diffs open as merges | Part I |
+| jj-native tools | Built: stack resolution, operation history, absorb, split into commits, evolog, interdiff and headless reuse of resolutions. Conflicts in diffs open as merges | Part I |
 | Platforms | macOS, Linux and Windows builds. GNOME Wayland checked in a software-rendered VM. Windows x64 windows and tool integration checked on hardware | §E7 |
 | Accessibility and languages | Labelled controls and 14 UI languages. The catalogues share the English message IDs and arguments. Merge menus show the difference between region picks, unresolved conflicts and whole-file picks. The release checklist asks for a review by native speakers. Spoken screen-reader checks are postponed. | §A6.6, §E3.6, part J below |
 | Release checks | Routine checks are in `release-checklist.md`. The owner postponed the VoiceOver work | §A7 |
@@ -28,8 +28,7 @@ Toolchain: stable Rust 1.100, `rust-version` 1.100. Dependencies: jj-lib and jj-
 
 ## 2. Next steps
 
-1. Split into commits (part L): L3.
-2. Prepare 1.0.
+1. Prepare 1.0.
 
 Dependency upgrades follow `jj-upgrade.md` and `gpui-kit-upgrade.md`. `script/check-pins` compares the jj-lib and gpui-kit pins with crates.io. Optional work in §3.3 goes into this list only for a reported need, a bug that a test shows, or a measured cost. At the request of the owner, VoiceOver and part J stay postponed.
 
@@ -221,11 +220,11 @@ Built: `JjRepository::split`, `DESIGN.md` §I8. Tests in `vcs-jj/tests/jj/split.
 
 ### L2 Command line
 
-Built: `split --list`, `--json` and `--apply`, with `-m`, `--to`, `--parallel` and `--listed-at`. `script/test-jj-repos split-functions` checks it. Until L3, `split` without `--list`, `--json` or `--apply` prints the list.
+Built: `split --list`, `--json` and `--apply`, with `-m`, `--to`, `--parallel` and `--listed-at`. `script/test-jj-repos split-functions` checks it.
 
 ### L3 Window
 
-`merge-app::split_window`, as spec §7.5.6 gives it. The mockup is the reference for the layout.
+Built: `merge-app::split_window`: the file list with a dot for each change, the embedded panes of the diff window with a gutter mark for each change, and the commits. Tests in `merge-app/tests/split.rs`.
 
 ### L4 Later
 

@@ -11209,14 +11209,14 @@ mod tests {
             let both = marks.iter().find(|mark| mark.label.text == "B").unwrap();
             let rows = layout.visible_buffer_lines.len();
             assert_eq!(left.color, red);
-            assert_eq!(left.strip, strip(0, rows));
-            assert_eq!(left.label_origin.y, left.strip.top());
+            assert_eq!(left.strip, Some(strip(0, rows)));
+            assert_eq!(left.label_origin.y, left.strip.unwrap().top());
             assert_eq!(
                 left.label_origin.x,
                 column_left + (GUTTER_MARK_LABEL_WIDTH - left.label.width).half()
             );
             assert_eq!(both.color, blue);
-            assert_eq!(both.strip, strip(42 - first_line, 1));
+            assert_eq!(both.strip, Some(strip(42 - first_line, 1)));
             // A frame decoration with a mark adds no fill.
             assert_same_fills(
                 &lines.fills,
@@ -11224,6 +11224,71 @@ mod tests {
                     band(input, layout, px(0.), 0, rows),
                     state.editor_style.foreground.opacity(DEFAULT_FILL_OPACITY),
                 )],
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn a_badge_mark_puts_its_label_on_a_fill_of_its_colour(cx: &mut TestAppContext) {
+        let (red, white) = (gpui::red(), gpui::white());
+        let mut editor = triad_editor(cx, "one\ntwo\nthree", false, |state| state.gutter_marks(true));
+        editor.update(|state, cx| {
+            state.create_range_decorations_collection(
+                vec![
+                    full_line(0..7).with_gutter_mark(GutterMark::new("1", red).with_badge(white)),
+                    full_line(8..13).with_gutter_mark(GutterMark::new("L", red)),
+                ],
+                cx,
+            );
+        });
+        editor.layout(|_, layout, input, lines| {
+            let column_left = mark_column_left(input, layout);
+            let badged = lines.gutter_marks.iter().find(|mark| mark.label.text == "1").unwrap();
+            let plain = lines.gutter_marks.iter().find(|mark| mark.label.text == "L").unwrap();
+            // The badge fills the label column of the first row, 1 px in from its top and
+            // bottom, and the label takes the badge's text colour.
+            assert_eq!(
+                badged.badge,
+                Some(Bounds::new(
+                    point(column_left + px(2.), input.top() + layout.visible_top + px(1.)),
+                    size(GUTTER_MARK_LABEL_WIDTH, layout.line_height - px(2.)),
+                ))
+            );
+            assert_eq!(badged.label_color, white);
+            assert_eq!(badged.color, red, "the strip keeps the mark's colour");
+            assert_eq!((plain.badge, plain.label_color), (None, red));
+        });
+    }
+
+    #[gpui::test]
+    fn a_mark_without_a_strip_gives_its_badge_the_whole_column(cx: &mut TestAppContext) {
+        let (red, white) = (gpui::red(), gpui::white());
+        let mut editor = triad_editor(cx, "one\ntwo", false, |state| state.gutter_marks(true));
+        editor.update(|state, cx| {
+            state.create_range_decorations_collection(
+                vec![full_line(0..7).with_gutter_mark(
+                    GutterMark::new("1", red).with_badge(white).without_strip(),
+                )],
+                cx,
+            );
+        });
+        editor.layout(|_, layout, input, lines| {
+            let column_left = mark_column_left(input, layout);
+            let [mark] = lines.gutter_marks.as_slice() else {
+                panic!("one mark");
+            };
+            assert_eq!(mark.strip, None);
+            assert_eq!(
+                mark.badge,
+                Some(Bounds::new(
+                    // 2 px apart from the line numbers at its left.
+                    point(column_left + px(2.), input.top() + layout.visible_top + px(1.)),
+                    size(GUTTER_MARK_WIDTH, layout.line_height - px(2.)),
+                ))
+            );
+            assert_eq!(
+                mark.label_origin.x,
+                column_left + px(2.) + (GUTTER_MARK_WIDTH - mark.label.width).half()
             );
         });
     }
@@ -11518,8 +11583,8 @@ mod tests {
                     (
                         mark.label.text.to_string(),
                         mark.color,
-                        mark.strip.top(),
-                        mark.strip.size.height,
+                        mark.strip.unwrap().top(),
+                        mark.strip.unwrap().size.height,
                     )
                 })
                 .collect();

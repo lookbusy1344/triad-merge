@@ -23,6 +23,7 @@ use crate::resolve::ResolveError;
 pub enum Listing {
     Stack(Stacked),
     Absorb(Absorbed),
+    Split(Split),
     History(FileHistory),
     Evolog(Evolog),
     Interdiff(crate::native::InterdiffListing),
@@ -46,6 +47,15 @@ impl Listing {
     pub fn absorb(self) -> Option<Absorbed> {
         match self {
             Self::Absorb(listed) => Some(listed),
+            _ => None,
+        }
+    }
+
+    /// The split window's listing; none for another form's.
+    #[must_use]
+    pub fn split(self) -> Option<Split> {
+        match self {
+            Self::Split(listed) => Some(listed),
             _ => None,
         }
     }
