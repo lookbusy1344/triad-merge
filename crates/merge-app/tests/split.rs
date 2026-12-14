@@ -718,7 +718,7 @@ mod jj_repo {
     fn the_menu_of_a_pane_routes_the_change_under_the_pointer_inside_a_selection(
         cx: &mut TestAppContext,
     ) {
-        use gpui_kit::{Modifiers, MouseButton, VisualTestContext};
+        use gpui_kit::{Focusable as _, Modifiers, MouseButton, VisualTestContext};
         // In "1\nTWO\n3\n4\n5\nSIX\n7\n", TWO is bytes 2..5 and SIX starts at 12.
         let (fixture, _) = working_copy();
         let (started, _) = start(cx, &fixture);
@@ -735,7 +735,13 @@ mod jj_repo {
         visual.run_until_parked();
         assert_eq!(current(cx, &started.view), Some(0));
         assert_eq!(cx.read(|cx| right.read(cx).selected_range()), 1..14);
-        // The editor's menu is native, so its action goes by its key.
+        // A test cannot pick from the native menu of macOS and Windows, so the digit key stands
+        // in for its item. The drawn menu of Linux takes focus, and closing it gives the focus
+        // back to the pane.
+        crate::common::act(cx, started.window, |window, cx| {
+            right.read(cx).focus_handle(cx).focus(window, cx);
+        });
+        assert_eq!(current(cx, &started.view), Some(0));
         press(cx, started.window, "1");
         assert_eq!(targets(cx, &started.view), [Some(1), None, None]);
     }
