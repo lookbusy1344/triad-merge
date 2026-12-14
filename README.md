@@ -14,82 +14,76 @@
 [![CodeQL](https://github.com/lookbusy1344/triad-merge/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/lookbusy1344/triad-merge/actions/workflows/github-code-scanning/codeql)
 [![Cargo audit](https://github.com/lookbusy1344/triad-merge/actions/workflows/audit.yml/badge.svg)](https://github.com/lookbusy1344/triad-merge/actions/workflows/audit.yml)
 
-triad is a **fast** native 3-way merge and 2-way diff tool. It is written in Rust and GPUI. It is made for [Jujutsu](https://www.jj-vcs.dev/latest/) and has full Git support. It runs on macOS, Linux and Windows. It opens a merge of one million lines x10 faster than VS Code. It merges as your VCS does, and it resolves conflicts in the repository. The binary is `triad-merge`.
+triad is a fast native merge and diff tool for [Jujutsu](https://www.jj-vcs.dev/latest/). It also has windows for jj operations: resolve a conflict in a commit below `@`, split `@` into commits, absorb edits into a stack, and read the history of a file from the operation log. It is written in Rust and GPUI, and runs on macOS, Linux and Windows. It has full git support for merges and diffs. It opens a merge of one million lines x10 faster than VS Code. The binary is `triad-merge`.
 
 ![The triad merge window: left and right inputs above, the result below, with conflict 2 of 20 selected](images/merge.png)
 
 ## Why triad
 
-- **Jujutsu first.** In a Jujutsu (jj) repository, triad merges with the rules of jj. It resolves conflicts in mutable commits. It shows the versions of a file from the operation log. It compares a change with its earlier versions and can reuse earlier resolutions. It absorbs edits into the commits that wrote the lines (§ Jujutsu-enabled features).
+- **Made for jj.** In a jj repository, triad merges with the rules of jj. It reads and writes conflicts in commits, the operation log and the evolog.
 - **Fast.** A merge of 1M lines opens in 1.3 s. VS Code takes 13–17 s. triad uses less than half of the memory, with syntax highlighting on and smooth scroll (§ Performance).
 - **Git parity.** In a git repository, triad merges as `git merge-file` does, byte for byte. Each feature that git can support operates in both.
 - **Checked semantics.** Two oracle corpora lock the behaviour of the engine: approximately 1,970 merges from jj-lib and 1,950 triples from `git merge-file`.
 - **No jj or git binaries.** triad reads and writes repositories in its own process, through jj-lib and gix.
-- **Scriptable.** A headless mode and `--json` output give the merge model to scripts, tests and agents.
+- **Scriptable.** Each window has a form for scripts and agents: `--list`, `--json` or `--headless`.
 - **No unsafe code.** The workspace forbids it.
 
-## Features
+## Jujutsu features
 
-**3-way merge.** The left and right panes are side by side. Each pane shows the changes of its side from the base. The result pane is below them, and you can edit it. triad applies a change on one side automatically. It also applies a change that is the same on both sides. You can resolve each conflict in these ways:
+These features use data that only jj records. In a git repository, each command exits with code 3. §3 of [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md) gives each command.
 
-- Pick sources in order: left, base, right, or more than one.
-- Click the `!` of a block in the gutter of the result. triad keeps only the side of that block.
-- Type in the result.
-- Take one side for all the conflicts that are left.
+### Resolve conflicts in mutable commits
 
-One undo history contains the picks and the edits.
+jj records conflicts in commits, so a rebase never stops. `triad-merge stack` shows the conflicted mutable commits and their conflicted files. Open a file to resolve it in its commit, without `jj edit`. A save rewrites the commit and rebases its descendants. If this changes the conflicts of a descendant, triad asks first. An inherited conflict comes from an ancestor, and the list tells you which commit to resolve first. ([Guide](docs/USER-GUIDE.md#resolve-conflicts-in-mutable-commits-jj-enabled))
 
-**Moved and duplicated code.** If a side moved a block, the block shows in teal at both ends. A pill at each end goes to the other end. If both sides add the same block at different locations, the merge contains it two times without a conflict. triad counts the two copies, shows an outline around them, and offers to delete one.
+<img src="images/stack.png" width="421" alt="The triad stack window: four conflicted commits, each with its conflicted files">
 
-**File diff.** The diff window has two editable, aligned panes. Each pane can copy text to the other side. Moved blocks show at both ends. `triad-merge diff PATH` compares a working-copy file with its parent revision, and saves edits to the working copy. A conflicted file opens in the merge window.
+### Split into commits
 
-![The triad diff window: two Python files side by side, with moved code in teal and a pill naming the line of its other end](images/diff.png)
+`triad-merge split` divides the work in `@` into up to nine new commits. Send each hunk or file to a commit with a key, and give each commit a description. Colours show the commit of each change. The new commits go in order below `@`, or in parallel on its parents. ([Guide](docs/USER-GUIDE.md#split-into-commits-jj-enabled))
 
-**Directory diff.** These inputs open a list of the files that are different: two directories, a revision against the working copy, `jj diff --tool` or `git difftool -d`. The list pairs renames and copies as jj pairs them. Each file opens in the diff window.
+![Split into commits: four files with a dot for each change, the panes of discounts.py with a rewritten function going to commit 2 on an orange band, and the two new commits with their descriptions at the right](images/split.png)
 
-**Resolve from the repository.** `triad-merge resolve` opens the conflicted files one after the other. In jj, the files come from the working-copy commit. In git, they come from the index. git stages a resolved save. jj records each save as a separate operation, which `jj undo` reverts.
+### Absorb
 
-**Select changes.** `jj split --tool triad` and other interactive jj commands open Select changes. Keep or drop each change, line or file. For `jj split`, jj makes two commits from your choice. To make more than two commits in one window, each with its description, use `triad-merge split` (§ Jujutsu-enabled features). `triad-merge stage`, `unstage` and `discard` use the same controls for the git index and working tree.
+`triad-merge absorb` sends each hunk in `@` to the commit that last changed its lines. The window shows the target of each hunk. You can send a hunk to a different commit, or keep it in `@`. A hunk that would conflict in its target stays, and the window gives the reason. `jj undo` reverts the absorb. ([Guide](docs/USER-GUIDE.md#absorb-working-copy-edits-into-the-commits-that-wrote-the-lines-jj-enabled))
+
+<img src="images/absorb.png" width="835" alt="The triad absorb window: a rewritten Python function and an added one, both going into the commit that wrote their file, beside @ and the commits, with the selected hunk's commit outlined">
+
+### File history from the operation log
+
+jj records a snapshot of the working copy at each jj command. `triad-merge history PATH` shows each version of a file across these snapshots. Thus code that you wrote over between two commits is still available. Open a version to see what it changed, or compare it with the file and copy back the lost text. ([Guide](docs/USER-GUIDE.md#diff-against-an-earlier-state-of-the-working-copy-jj-enabled))
+
+<img src="images/history.png" width="601" alt="The triad history window: seven versions of src/upload.py, newest first, each with its operation, local time, description and a compare icon button">
+
+### Earlier versions of a change
+
+`triad-merge evolog` shows each version of a change from the jj evolog. Select a version to see the files that the change edited since then. triad removes the effect of a rebase, as `jj interdiff` does. `diff --since OLD` does the same on the command line. ([Guide](docs/USER-GUIDE.md#compare-a-change-with-an-earlier-version-of-itself-jj-enabled))
+
+<img src="images/evolog.png" width="521" alt="The triad evolog window: nine versions of a change, newest first, the top one marked @; below them the three files the change edited since the selected version">
+
+### Reuse an earlier resolution
+
+A change can return to a conflict that it had before. `resolve PATH --reuse --headless` then applies the resolution that the evolog kept. ([Guide](docs/USER-GUIDE.md#reuse-an-earlier-resolution-jj-enabled))
+
+### Select changes
+
+`jj split --tool triad`, `jj squash -i` and the other interactive jj commands open Select changes. Keep or drop each file, change or line. `triad-merge stage`, `unstage` and `discard` use the same window for the git index and working tree. ([Guide](docs/USER-GUIDE.md#select-changes))
 
 ![Select changes under jj split: the changed files in a list, one of them kept in part, with the parent, the change and the selected result beside it](images/edit.png)
 
-**Line origins.** A blame column shows the commit, the author and the jj change that wrote each line.
+## Merge and diff
 
-**Merge refinements.** All refinements are optional, except the first:
+triad also has the usual functions of a merge and diff tool, in jj, git and for plain files. [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md) §2 shows each window.
 
-- Conflict refinement removes the lines that both sides share from the ends of a conflict, as `zdiff3` in git does.
-- Word-level merge tries each conflict again word by word, as `merge.hunk-level = "word"` in jj does.
-- Deep refinement removes shared blocks from the middle of a conflict.
-- Syntax boundaries prevent a refinement cut inside a syntax node.
-- Suggestions give resolutions for common shapes, but do not apply them. The shapes are inserts on both sides, sorted lists, a duplicated block, and a block that one side moved and the other side edited.
-
-**Editor.** triad has syntax highlighting for Rust, Go, C, C++, C#, Python, Swift, Java, Kotlin, HTML, JavaScript, TypeScript, TSX, JSON, YAML, TOML, CSS, Markdown, Bash and Zig. It selects the language from the file extension or from the `#!` line of a script. The editor also has these functions:
-
-- An overview ruler, search and replace, soft wrap and scroll sync.
-- Collapsed unchanged regions, and visible whitespace in all panes.
-- A comparison that ignores whitespace or case, ignore patterns and line-ending control.
-- Recovery journals and a plain-text config file.
-
-**14 languages.** The windows are available in English, Spanish, simplified Chinese, traditional Chinese, Japanese, Korean, German, French, Brazilian Portuguese, Ukrainian, Polish, Dutch, Swedish and Russian. They use the language of the system, or `ui-language` in the config file. The command line always uses English.
-
-**Text.** triad reads UTF-8 and UTF-16, each with or without a BOM. It reads all other text as Windows-1252, and saves it back byte for byte. Invisible and bidirectional characters show as badges with their code points. Thus a Trojan Source trick shows in its true order.
-
-## Jujutsu-enabled features
-
-These features use jj functions that git does not have. In a git repository, each command exits with code 3. §3 of [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md) shows each command.
-
-- **Conflicts in mutable commits.** `triad-merge stack` shows the conflicted mutable commits in a window. You can open each conflicted path from there. `resolve PATH -r REV` resolves in that commit without `jj edit`. A save rewrites the commit and rebases its descendants. If this changes the conflicts of a descendant, triad asks first.
-- **File history from the operation log.** `triad-merge history PATH` shows each version of a file across the jj snapshots. Open a version to see what it changed. Alternatively, compare it with the working copy, and copy back the text that you wrote over.
-- **Earlier versions of a change.** `triad-merge evolog` shows each version of a change from the jj evolog. Select a version to see the files that the change edited since then. triad removes the effect of a rebase, as `jj interdiff` does. `diff --since OLD` does the same on the command line.
-- **Reuse an earlier resolution.** A change can return to a conflict that it had before. Then `resolve PATH --reuse --headless` uses the resolution that the evolog kept.
-- **Absorb.** `triad-merge absorb` sends each working-copy hunk to the commit that last changed its lines. A window shows the target of each hunk. You can send a hunk to a different commit, or keep it. A hunk that would conflict in its target stays, and the window gives the reason.
-- **Split into commits.** `triad-merge split` opens Split into commits. Send each hunk or file from `@` to one of up to nine new commits and give each commit a description. The window shows the commit of each change by colour. Save writes the commits and keeps the window open. Done writes the commits and closes the window.
-
-Each feature has a form for scripts: `--list`, `--json` or `--headless`.
-
-By default, the stack window shows mutable commits with conflicts and their conflicted files. An inherited conflict comes from an ancestor.
-
-<img src="images/stack.png" width="421" alt="The triad stack window: four conflicted commits, each with its conflicted files">
+- **3-way merge** with an editable result, picks in order, one undo history for picks and edits, and optional refinements: `zdiff3`-style trim, word-level merge, syntax boundaries and suggested resolutions.
+- **Moved and duplicated blocks** show at both ends. A block that both sides add at different locations merges without a conflict.
+- **File and directory diff** with two editable panes. The directory list pairs renames and copies as jj does.
+- **Resolve from the repository** with `jj resolve`, `git mergetool` or `triad-merge resolve`.
+- **Line origins**: the commit, author and jj change of each line.
+- **Editor**: syntax highlighting for 20 languages, search and replace, soft wrap, scroll sync and recovery journals.
+- **Text**: UTF-8, UTF-16 and Windows-1252, saved back byte for byte. Invisible and bidirectional characters show as badges, so a Trojan Source trick shows in its true order.
+- **14 UI languages**, which follow the system or `ui-language` in the config file.
 
 ## Performance
 
