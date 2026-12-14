@@ -368,6 +368,31 @@ test_split-functions() {
   same "the second commit's files" "A invoice/cli.py,M invoice/discounts.py,M invoice/report.py" \
     "$(jjr diff --summary -r @ | slash_paths | paste -sd, -)"
   same "the tree after both commits" "" "$(jjr diff --summary --from "$wc_commit" --to @)"
+
+  # triad's own split: the parser's changes into one commit, the rest into a second, under @.
+  build split-functions split-native
+  local wc_change listing operation parser rest args=()
+  wc_change=$(change @)
+  wc_commit=$(jjr log --no-graph -r @ -T commit_id)
+  triad split --json
+  same "split --json exit" 0 "$code"
+  listing=$out
+  operation=$(jq -r .operation <<<"$listing")
+  parser=$(jq -r '.changes[] | select(.path == "invoice/parser.py") | .change' <<<"$listing")
+  rest=$(jq -r '.changes[] | select(.path != "invoice/parser.py") | .change' <<<"$listing")
+  for n in $parser; do args+=(--to "$n=1"); done
+  for n in $rest; do args+=(--to "$n=2"); done
+  triad split -m "Validate invoice rows" -m "Format the invoice" "${args[@]}" --apply --listed-at "$operation"
+  same "split --apply exit" 0 "$code"
+  [[ $code -eq 0 ]] || { printf '%s\n' "$out"; return 0; }
+  same "the first commit's files" "M invoice/parser.py" "$(jjr diff --summary -r @-- | slash_paths | paste -sd, -)"
+  same "the second commit's files" "A invoice/cli.py,M invoice/discounts.py,M invoice/report.py" \
+    "$(jjr diff --summary -r @- | slash_paths | paste -sd, -)"
+  same "the descriptions" "Validate invoice rows,Format the invoice" \
+    "$(jjr log --no-graph -r '@-- | @-' --reversed -T 'description.first_line() ++ "\n"' | paste -sd, -)"
+  same "@ keeps its change" "$wc_change" "$(change @)"
+  same "@ is empty" "" "$(jjr diff --summary)"
+  same "@ keeps its tree" "" "$(jjr diff --summary --from "$wc_commit" --to @)"
 }
 
 # triad accepts each prefix `jj log` highlights, and not one character fewer, so it looks IDs up

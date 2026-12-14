@@ -565,6 +565,18 @@ fn jj_native_batch(
             let text = jj_native::absorb_report(&absorbed, apply, json)?;
             show(stdout, &text, ExitCode::Resolved)
         }
+        JjBatch::Split { paths, commits, to, placement, apply, listed_at, json } => {
+            let request = merge_session::jj_native::SplitRequest {
+                paths: &[],
+                commits: &commits,
+                to: &to,
+                placement,
+                apply,
+                listed_at: listed_at.as_deref(),
+            };
+            let split = merge_session::jj_native::split(cwd, &paths, &request, discovery)?;
+            show(stdout, &jj_native::split_report(&split, json)?, ExitCode::Resolved)
+        }
     }
 }
 

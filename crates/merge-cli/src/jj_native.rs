@@ -5,8 +5,8 @@ use std::fmt::Write as _;
 use camino::Utf8Path;
 use merge_session::jj_native::stays;
 use merge_session::jj_native::{
-    AbsorbHunk, Absorbed, CommitEffect, Evolog, FileVersion, Goes, Origin, Rewrite, SHORT_ID,
-    StackCommit, Stay, VersionState,
+    AbsorbHunk, Absorbed, ChangeKind, CommitEffect, Evolog, FileVersion, Goes, Origin, Rewrite,
+    SHORT_ID, Split, SplitChange, StackCommit, Stay, VersionState,
 };
 use serde_json::json;
 use vcs::IdKind;
@@ -317,6 +317,97 @@ pub fn absorb_report(
     Ok(text)
 }
 
+/// `split`'s report (spec §7.5.6): a listing first names the operation it read; then one
+/// line per change, its number, path, line ranges or kind, and `-> K` or `stays`; then each
+/// skipped path; after a write, a count, each new commit and `@`. Or as JSON.
+///
+/// # Errors
+///
+/// [`serde_json::Error`] when the JSON cannot be written.
+pub fn split_report(split: &Split, json: bool) -> Result<String, serde_json::Error> {
+    let range = |r: &std::ops::Range<usize>| [r.start, r.end];
+    let at = split.written_at.as_ref().unwrap_or(&split.at);
+    if json {
+        let changes: Vec<_> = split
+            .changes
+            .iter()
+            .map(|c| {
+                json!({
+                    "change": c.number,
+                    "path": c.path.as_str(),
+                    "kind": c.kind.name(),
+                    "left": c.left.as_ref().map(range),
+                    "right": c.right.as_ref().map(range),
+                    "to": c.to,
+                })
+            })
+            .collect();
+        let skipped: Vec<_> = split
+            .skipped
+            .iter()
+            .map(|(path, reason)| json!({"path": path.as_str(), "reason": reason}))
+            .collect();
+        let commits: Vec<_> = split
+            .commits
+            .iter()
+            .map(
+                |c| json!({"commit": c.commit, "change_id": c.change_id, "description": c.summary}),
+            )
+            .collect();
+        let value = json!({
+            "operation": split.operation,
+            "changes": changes,
+            "skipped": skipped,
+            "commits": commits,
+            "at": {"commit": at.commit, "change_id": at.change_id},
+            "written": split.rewrite.written,
+            "stale": split.rewrite.stale,
+        });
+        return Ok(format!("{}\n", serde_json::to_string_pretty(&value)?));
+    }
+    let mut text = String::new();
+    if !split.rewrite.written {
+        let short: String = split.operation.chars().take(SHORT_ID).collect();
+        line(&mut text, format_args!("at operation {short}"));
+    }
+    for change in &split.changes {
+        line(&mut text, format_args!("{}", change_line(change)));
+    }
+    for (path, reason) in &split.skipped {
+        line(&mut text, format_args!("skipped {path}: {reason}"));
+    }
+    if split.rewrite.written {
+        let moved = split.changes.iter().filter(|c| c.to.is_some()).count();
+        line(&mut text, format_args!("split {moved} changes into {} commits", split.commits.len()));
+        for commit in &split.commits {
+            line(
+                &mut text,
+                format_args!(
+                    "{} {} {}",
+                    commit.id(IdKind::Change),
+                    commit.id(IdKind::Commit),
+                    commit.summary.as_deref().unwrap_or_default()
+                ),
+            );
+        }
+        line(&mut text, format_args!("@ {} {}", at.id(IdKind::Change), at.id(IdKind::Commit)));
+        stale_line(&mut text, &split.rewrite);
+    }
+    Ok(text)
+}
+
+/// One change of `split`'s listing, without its line end.
+fn change_line(change: &SplitChange) -> String {
+    let what = match (change.kind, &change.left, &change.right) {
+        (ChangeKind::Hunk, Some(left), Some(right)) => {
+            format!("left {}..{} right {}..{}", left.start, left.end, right.start, right.end)
+        }
+        (kind, ..) => kind.name().to_owned(),
+    };
+    let to = change.to.map_or_else(|| "stays".to_owned(), |commit| format!("-> {commit}"));
+    format!("{} {} {what} {to}", change.number, change.path)
+}
+
 /// Why a hunk stays, as `absorb --json` gives it; null for a hunk that moves.
 fn stays_json(goes: &Goes) -> serde_json::Value {
     let commit = |c: &vcs::ChangeInfo| json!({"commit": c.commit, "change_id": c.change_id});
@@ -516,6 +607,103 @@ mod tests {
             skipped: vec![("b.bin".into(), "conflicted in the parents".to_owned())],
             rewrite: rewrite(true, true),
         }
+    }
+
+    fn split() -> Split {
+        let item = |number, path: &str, kind, lines: Option<[usize; 2]>, to| SplitChange {
+            number,
+            path: path.into(),
+            kind,
+            left: lines.map(|[start, end]| start..end),
+            right: lines.map(|[start, end]| start..end + 1),
+            before: Vec::new(),
+            after: Vec::new(),
+            to,
+        };
+        Split {
+            operation: "0123456789abcdef0123".to_owned(),
+            at: change("mmmm", Some("work")),
+            at_id: vcs::CommitId::new("c-mmmm".to_owned()),
+            parents: vec![change("pppp", Some("base"))],
+            has_children: false,
+            changes: vec![
+                item(1, "a.txt", ChangeKind::Hunk, Some([1, 2]), Some(1)),
+                item(2, "a.txt", ChangeKind::Hunk, Some([7, 8]), None),
+                item(3, "new.txt", ChangeKind::Added, None, Some(2)),
+                item(4, "run.sh", ChangeKind::Mode, None, None),
+            ],
+            skipped: vec![("c.txt".into(), "conflicted in the parents".to_owned())],
+            commits: Vec::new(),
+            written_at: None,
+            rewrite: rewrite(false, false),
+        }
+    }
+
+    #[test]
+    fn split_lists_each_change_with_its_commit_then_the_skipped_paths() {
+        assert_eq!(
+            split_report(&split(), false).expect("a report"),
+            "at operation 01234567\n\
+             1 a.txt left 1..2 right 1..3 -> 1\n\
+             2 a.txt left 7..8 right 7..9 stays\n\
+             3 new.txt added -> 2\n\
+             4 run.sh mode stays\n\
+             skipped c.txt: conflicted in the parents\n"
+        );
+        let value: serde_json::Value =
+            serde_json::from_str(&split_report(&split(), true).expect("a report")).expect("JSON");
+        assert_eq!(
+            value["changes"][0],
+            json!({"change": 1, "path": "a.txt", "kind": "hunk", "left": [1, 2], "right": [1, 3], "to": 1})
+        );
+        assert_eq!(
+            value["changes"][2],
+            json!({"change": 3, "path": "new.txt", "kind": "added", "left": null, "right": null, "to": 2})
+        );
+        assert_eq!(value["changes"][3]["to"], serde_json::Value::Null);
+        assert_eq!(
+            value["skipped"][0],
+            json!({"path": "c.txt", "reason": "conflicted in the parents"})
+        );
+        assert_eq!(value["commits"], json!([]));
+        assert_eq!(value["at"], json!({"commit": "c-mmmm", "change_id": "mmmm"}));
+        assert_eq!(value["written"], false);
+        assert_eq!(value["operation"], "0123456789abcdef0123");
+    }
+
+    #[test]
+    fn a_written_split_names_each_new_commit_then_at() {
+        let written = Split {
+            commits: vec![change("kkkk", Some("first")), change("llll", Some("second"))],
+            written_at: Some(change("mmmm", Some("work"))),
+            rewrite: Rewrite { written: true, rewritten: Vec::new(), ..rewrite(true, true) },
+            ..split()
+        };
+        let text = split_report(&written, false).expect("a report");
+        assert_eq!(
+            text.lines().collect::<Vec<_>>(),
+            [
+                "1 a.txt left 1..2 right 1..3 -> 1",
+                "2 a.txt left 7..8 right 7..9 stays",
+                "3 new.txt added -> 2",
+                "4 run.sh mode stays",
+                "skipped c.txt: conflicted in the parents",
+                "split 2 changes into 2 commits",
+                "kkkk c-kkkk first",
+                "llll c-llll second",
+                "@ mmmm c-mmmm",
+            ]
+        );
+        let value: serde_json::Value =
+            serde_json::from_str(&split_report(&written, true).expect("a report")).expect("JSON");
+        assert_eq!(
+            value["commits"],
+            json!([
+                {"commit": "c-kkkk", "change_id": "kkkk", "description": "first"},
+                {"commit": "c-llll", "change_id": "llll", "description": "second"},
+            ])
+        );
+        assert_eq!(value["written"], true);
     }
 
     #[test]

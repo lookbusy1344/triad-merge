@@ -460,6 +460,21 @@ For the fifth condition, triad is different from `jj absorb`. `jj absorb` moves 
 
 The list shows conflicted paths as `skipped`. With `--apply`, each target gets its hunks, the descendants rebase, and the working copy keeps the other hunks. If the working copy is empty and has no description, triad replaces it with a new one. All of this is one operation, `absorb in triad`, which `jj undo` reverts.
 
+
+### Split the changes of @ into new commits (jj-enabled)
+
+Divide the work in `@` between new commits, for example one commit for each task. The changes of a commit can be hunks of a file or whole files. `@` keeps its change ID and its description, and gets the changes that you do not send.
+
+```sh
+triad-merge split --list                          # number each change of @
+triad-merge split src/ --list                     # only the changes under src/
+triad-merge split -m "Validate rows" -m "Format the output" \
+  --to 1=1 --to 2=1 --to 3=2 --apply --listed-at OP   # changes 1 and 2 into commit 1, change 3 into commit 2
+```
+
+Each line of the list gives the number and the path of a change. A hunk then gives its lines, and a whole file gives its kind: `added`, `deleted`, `binary`, `mode` or `other`. `--to N=K` sends change N into commit K. The first `-m` is commit 1. Changes without `--to` stay in `@`.
+
+By default, commit 1 goes on the parents of `@`, commit 2 on commit 1, and `@` on the last commit. With `--parallel`, each commit goes on the parents of `@`, and `@` keeps only the changes that stay. `--apply` needs `--listed-at` with the operation that the list printed. If the repository changed after the list, the command refuses. List again. `jj undo` reverts a split.
 ### Merge semantics
 
 In a jj repository, triad merges as jj does. It uses the jj diff, and `merge.same-change` and `merge.hunk-level` from your jj config. triad refuses `--merge-semantics git` there.
@@ -613,6 +628,8 @@ triad-merge evolog --list
 triad-merge evolog --json
 triad-merge absorb --list
 triad-merge absorb --json
+triad-merge split --list
+triad-merge split --json
 ```
 
 `--commands` accepts JSON Lines, with one command on each line. Each command identifies a region by its index in the output of `inspect`. `docs/json-schema.md` defines the commands and all JSON output.

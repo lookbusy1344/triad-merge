@@ -369,6 +369,87 @@ mod jj_repo {
     }
 
     #[test]
+    fn split_lists_then_writes_the_changes_into_new_commits_under_at() {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[("a.txt", b"1\n2\n3\n"), ("b.txt", b"x\n")]);
+        fixture.check_out(&[&base]);
+        fixture.check_out_to_disk();
+        std::fs::write(fixture.root().join("a.txt"), b"1\nTWO\n3\n").expect("written");
+        std::fs::write(fixture.root().join("b.txt"), b"X\n").expect("written");
+        let (code, out, err) = outcome(&triad(fixture.root(), &["split", "--list"]));
+        assert_eq!((code, err.as_str()), (Some(RESOLVED), ""), "{out}");
+        let operation = fixture.operation_ids()[0][..vcs_jj::SHORT_ID].to_owned();
+        assert_eq!(
+            out,
+            format!(
+                "at operation {operation}\n\
+                 1 a.txt left 1..2 right 1..2 stays\n\
+                 2 b.txt left 0..1 right 0..1 stays\n"
+            )
+        );
+        let at = fixture.working_copy_commit();
+        let args =
+            ["split", "-m", "Spell out two", "--to", "1=1", "--apply", "--listed-at", &operation];
+        let (code, out, err) = outcome(&triad(fixture.root(), &args));
+        assert_eq!((code, err.as_str()), (Some(RESOLVED), ""), "{out}");
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(
+            lines[..3],
+            [
+                "1 a.txt left 1..2 right 1..2 -> 1",
+                "2 b.txt left 0..1 right 0..1 stays",
+                "split 1 changes into 1 commits"
+            ]
+        );
+        let first = fixture
+            .visible_commits()
+            .into_iter()
+            .find(|v| v.description == "Spell out two")
+            .expect("the new commit");
+        assert_eq!(first.parents, std::slice::from_ref(&base.commit));
+        assert_eq!(fixture.held_in(&first.commit, "a.txt"), Held::File(b"1\nTWO\n3\n".to_vec()));
+        assert_eq!(fixture.held_in(&first.commit, "b.txt"), Held::File(b"x\n".to_vec()));
+        let now = fixture.working_copy_commit();
+        assert_eq!(now.change_id, at.change_id);
+        assert_eq!(fixture.parents_of(&now), std::slice::from_ref(&first.commit.commit));
+        assert_eq!(
+            lines[3],
+            format!(
+                "{} {} Spell out two",
+                short(&first.commit.change_id),
+                short(&first.commit.commit)
+            )
+        );
+        assert_eq!(lines[4], format!("@ {} {}", short(&now.change_id), short(&now.commit)));
+        // The write moved the repository on: the listing's numbers no longer hold.
+        let (code, out, err) = outcome(&triad(fixture.root(), &args));
+        assert_eq!(
+            (code, out.as_str(), err.as_str()),
+            (
+                Some(ERROR),
+                "",
+                format!(
+                    "triad-merge: checking the listing's operation: the repository changed since \
+                     operation {operation}; list the hunks again\n"
+                )
+                .as_str()
+            )
+        );
+    }
+
+    #[test]
+    fn split_refuses_a_commit_that_takes_no_change() {
+        let fixture = Fixture::new();
+        fixture.check_out_to_disk();
+        std::fs::write(fixture.root().join("a.txt"), b"a\n").expect("written");
+        let (code, out, err) = outcome(&triad(fixture.root(), &["split", "-m", "one", "--apply"]));
+        assert_eq!(
+            (code, out.as_str(), err.as_str()),
+            (Some(ERROR), "", "triad-merge: choosing the changes: commit 1 takes no change\n")
+        );
+    }
+
+    #[test]
     fn absorb_with_nothing_to_absorb_opens_no_window_and_exits_0() {
         let fixture = Fixture::new();
         fixture.commit("one", &[("a.txt", b"a\n")]);

@@ -28,7 +28,7 @@ Toolchain: stable Rust 1.100, `rust-version` 1.100. Dependencies: jj-lib and jj-
 
 ## 2. Next steps
 
-1. Split into commits (part L): L2, then L3.
+1. Split into commits (part L): L3.
 2. Prepare 1.0.
 
 Dependency upgrades follow `jj-upgrade.md` and `gpui-kit-upgrade.md`. `script/check-pins` compares the jj-lib and gpui-kit pins with crates.io. Optional work in §3.3 goes into this list only for a reported need, a bug that a test shows, or a measured cost. At the request of the owner, VoiceOver and part J stay postponed.
@@ -221,7 +221,7 @@ Built: `JjRepository::split`, `DESIGN.md` §I8. Tests in `vcs-jj/tests/jj/split.
 
 ### L2 Command line
 
-`merge-cli` and `merge-session`: `split --list`, `--json` and `--apply`, with `-m`, `--to`, `--parallel` and `--listed-at`. A `split-functions` check in `script/test-jj-repos`.
+Built: `split --list`, `--json` and `--apply`, with `-m`, `--to`, `--parallel` and `--listed-at`. `script/test-jj-repos split-functions` checks it. Until L3, `split` without `--list`, `--json` or `--apply` prints the list.
 
 ### L3 Window
 

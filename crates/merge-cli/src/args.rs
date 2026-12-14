@@ -20,7 +20,7 @@ use merge_session::invocation::{
     Absorb, Diff, DiffFlags, DiffSince, Edit, Evolog as EvologForm, History, Merge, MergeFiles,
     Resolve, Select, SemanticsFlags, Stack, Window,
 };
-use merge_session::jj_native::HunkChoice;
+use merge_session::jj_native::{HunkChoice, Placement};
 
 /// What the command line asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +91,19 @@ pub enum JjBatch {
         listed_at: Option<String>,
         json: bool,
     },
+    /// The changes of `@`, listed, and with `apply` written into new commits.
+    Split {
+        paths: Vec<PathBuf>,
+        /// The description of each new commit, commit 1 first.
+        commits: Vec<String>,
+        /// Each `(change, commit)`, both from 1.
+        to: Vec<(usize, usize)>,
+        placement: Placement,
+        apply: bool,
+        /// The operation the listing read; `apply` with `to` needs it.
+        listed_at: Option<String>,
+        json: bool,
+    },
 }
 
 /// A command line that parses but asks for no valid form.
@@ -124,6 +137,10 @@ pub enum UsageError {
         "--move and --keep with --apply need --listed-at OP, the operation the listing printed"
     )]
     ChoicesWithoutListing,
+    #[error("--to with --apply needs --listed-at OP, the operation the listing printed")]
+    ToWithoutListing,
+    #[error("split --apply needs one -m MESSAGE or more, one for each new commit")]
+    SplitWithoutCommits,
 }
 
 /// Parse the arguments, program name first, over the default settings.
@@ -198,6 +215,13 @@ fn hunk_move(value: &str) -> Result<(usize, String), String> {
     }
     let hunk = hunk.parse::<usize>().map_err(|error| error.to_string())?;
     Ok((hunk, rev.to_owned()))
+}
+
+/// `split --to N=K`: change N into commit K.
+fn change_to(value: &str) -> Result<(usize, usize), String> {
+    let expected = || "expected N=K, two numbers".to_owned();
+    let (change, commit) = value.split_once('=').ok_or_else(expected)?;
+    Ok((change.parse().map_err(|_| expected())?, commit.parse().map_err(|_| expected())?))
 }
 
 /// `--max-file-size-mib`: a whole number of MiB from 1.
@@ -354,6 +378,33 @@ enum Command {
         list: bool,
         /// The operation the listing printed: --apply refuses when the repository has moved
         /// past it, so hunk numbers mean what the listing showed.
+        #[arg(long, value_name = "OP", requires = "apply")]
+        listed_at: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// The changes of `@`, listed, and with --apply divided between new commits (jj only).
+    Split {
+        /// Only the changes under these paths.
+        #[arg(value_name = "PATH")]
+        paths: Vec<PathBuf>,
+        /// The description of a new commit: the first -m is commit 1, the next commit 2.
+        #[arg(short = 'm', long = "message", value_name = "MESSAGE")]
+        messages: Vec<String>,
+        /// Send change N into commit K.
+        #[arg(long = "to", value_name = "N=K", value_parser = change_to)]
+        to: Vec<(usize, usize)>,
+        /// Put each new commit beside `@`, on its parents, in place of under it.
+        #[arg(long, requires = "apply")]
+        parallel: bool,
+        /// Write the commits; without it, only list the changes.
+        #[arg(long)]
+        apply: bool,
+        /// Print the list.
+        #[arg(long)]
+        list: bool,
+        /// The operation the listing printed: --apply refuses when the repository has moved
+        /// past it, so change numbers mean what the listing showed.
         #[arg(long, value_name = "OP", requires = "apply")]
         listed_at: Option<String>,
         #[arg(long)]
@@ -692,6 +743,35 @@ impl Cli {
                     paths,
                     into,
                     choices,
+                    apply,
+                    listed_at,
+                    json,
+                })))
+            }
+            // The window comes with part L3; until then a bare `split` lists, as `--list` does.
+            Some(Command::Split {
+                paths,
+                messages,
+                to,
+                parallel,
+                apply,
+                list: _,
+                listed_at,
+                json,
+            }) => {
+                if apply && messages.is_empty() {
+                    return Err(UsageError::SplitWithoutCommits);
+                }
+                if apply && listed_at.is_none() && !to.is_empty() {
+                    return Err(UsageError::ToWithoutListing);
+                }
+                let placement =
+                    if parallel { Placement::Parallel } else { Placement::UnderWorkingCopy };
+                Ok(Invocation::Batch(Batch::Jj(JjBatch::Split {
+                    paths,
+                    commits: messages,
+                    to,
+                    placement,
                     apply,
                     listed_at,
                     json,
@@ -1619,6 +1699,61 @@ mod tests {
         );
         for bad in ["1", "x=kx", "1="] {
             assert_eq!(clap_kind(&["absorb", "--move", bad]), ErrorKind::ValueValidation, "{bad}");
+        }
+    }
+
+    #[test]
+    fn split_takes_paths_descriptions_and_choices() {
+        assert_eq!(
+            ok(&[
+                "split",
+                "a.txt",
+                "-m",
+                "one",
+                "--message",
+                "two",
+                "--to",
+                "1=1",
+                "--to",
+                "3=2",
+                "--parallel",
+                "--apply",
+                "--listed-at",
+                "abc",
+                "--json"
+            ]),
+            Invocation::Batch(Batch::Jj(JjBatch::Split {
+                paths: vec!["a.txt".into()],
+                commits: vec!["one".to_owned(), "two".to_owned()],
+                to: vec![(1, 1), (3, 2)],
+                placement: Placement::Parallel,
+                apply: true,
+                listed_at: Some("abc".to_owned()),
+                json: true,
+            }))
+        );
+        assert_eq!(
+            ok(&["split", "--list"]),
+            Invocation::Batch(Batch::Jj(JjBatch::Split {
+                paths: vec![],
+                commits: vec![],
+                to: vec![],
+                placement: Placement::UnderWorkingCopy,
+                apply: false,
+                listed_at: None,
+                json: false,
+            }))
+        );
+        assert_eq!(
+            usage(&["split", "-m", "one", "--to", "1=1", "--apply"]),
+            UsageError::ToWithoutListing
+        );
+        assert_eq!(usage(&["split", "--apply"]), UsageError::SplitWithoutCommits);
+        for bare in [&["split", "--parallel"][..], &["split", "--listed-at", "abc"]] {
+            assert_eq!(clap_kind(bare), ErrorKind::MissingRequiredArgument, "{bare:?}");
+        }
+        for bad in ["1", "x=1", "1=x", "1=", "=1"] {
+            assert_eq!(clap_kind(&["split", "--to", bad]), ErrorKind::ValueValidation, "{bad}");
         }
     }
 
