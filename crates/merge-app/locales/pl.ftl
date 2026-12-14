@@ -218,6 +218,33 @@ working-copy-stale = Kopia robocza jest nieaktualna: uruchom jj workspace update
 index-left-alone = Konflikt zmienił się poza triad: indeks gita pozostaje bez zmian.
 absorb-skipped = Pominięto { $path }: { $reason }
 
+## Split window
+
+count-changes =
+    { $count ->
+        [one] { $count } zmiana
+        [few] { $count } zmiany
+       *[many] { $count } zmian
+    }
+split-title = Podziel { $change }
+split-write = Gotowe
+split-add = Dodaj commit, do którego trafią podzielone zmiany
+split-save = Zapisz commity i kontynuuj
+split-file-to = Wyślij plik do commita { $commit }
+split-file-keep = Zostaw plik w @
+split-change-to = Wyślij do commita { $commit }
+split-change-keep = Zostaw w @
+split-remove = Usuń commit
+split-under = Pod @
+split-parallel = Równolegle
+split-commit = Commit { $number }
+split-description = Opis commitu { $number }
+split-note = Podzielono { $changes } na { $commits }.
+split-dot-commit = Zmiana { $number } trafia do commitu { $commit }
+split-dot-stays = Zmiana { $number } zostaje w @
+split-blocked-change = Commit { $commit } nie ma żadnej zmiany
+split-blocked-description = Commit { $commit } nie ma opisu
+
 ## Open dialog
 
 open-title-merge = Otwórz scalanie
@@ -536,6 +563,11 @@ err-unknown-operation = brak operacji { $op }: { $reason }
 err-no-working-copy-at = obszar roboczy nie ma @ w operacji { $op }
 err-no-hunk = brak fragmentu { $hunk }; liczba fragmentów: { $count }
 err-not-a-destination = { $rev } nie jest zmiennym przodkiem @ w --into
+err-no-change = brak zmiany { $change }; liczba zmian: { $count }
+err-no-commit = brak commita { $commit }; liczba commitów: { $count }
+err-empty-commit = commit { $commit } nie dostaje żadnej zmiany
+err-parallel-with-children = @ ma potomków; --parallel dzieli tylko commit bez potomków
+err-dragged-path = { $path } też by się zmienił: przenieś razem plik i katalog, który go zastępuje
 err-repository-moved = repozytorium zmieniło się od operacji { $op }; wyświetl fragmenty ponownie
 err-changed-since-absorb = repozytorium zmieniło się od wchłonięcia, które nie zostaje cofnięte; zobacz jj op log
 err-changed-since-preview = repozytorium zmieniło się od podglądu przy operacji { $op }; nic nie zapisano. Zapisz ponownie, aby zobaczyć nowy podgląd

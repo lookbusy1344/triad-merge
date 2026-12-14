@@ -209,6 +209,32 @@ working-copy-stale = La copia de trabajo está desactualizada: ejecuta jj worksp
 index-left-alone = El conflicto cambió fuera de triad: el índice de git queda como estaba.
 absorb-skipped = Se omitió { $path }: { $reason }
 
+## Split window
+
+count-changes =
+    { $count ->
+        [one] { $count } cambio
+       *[other] { $count } cambios
+    }
+split-title = Dividir { $change }
+split-write = Hecho
+split-add = Añadir un commit al que dividir los cambios
+split-save = Guardar los commits y continuar
+split-file-to = Enviar el archivo al commit { $commit }
+split-file-keep = Mantener el archivo en @
+split-change-to = Enviar al commit { $commit }
+split-change-keep = Mantener en @
+split-remove = Quitar commit
+split-under = Bajo @
+split-parallel = En paralelo
+split-commit = Commit { $number }
+split-description = Descripción del commit { $number }
+split-note = Se dividieron { $changes } en { $commits }.
+split-dot-commit = El cambio { $number } va al commit { $commit }
+split-dot-stays = El cambio { $number } se queda en @
+split-blocked-change = El commit { $commit } no tiene ningún cambio
+split-blocked-description = El commit { $commit } no tiene descripción
+
 ## Open dialog
 
 open-title-merge = Abrir una fusión
@@ -522,6 +548,11 @@ err-unknown-operation = no existe la operación { $op }: { $reason }
 err-no-working-copy-at = el espacio de trabajo no tiene @ en la operación { $op }
 err-no-hunk = no existe el bloque { $hunk }; hay { $count }
 err-not-a-destination = { $rev } no es un ancestro mutable de @ en --into
+err-no-change = no existe el cambio { $change }; hay { $count }
+err-no-commit = no existe el commit { $commit }; hay { $count }
+err-empty-commit = el commit { $commit } no recibe ningún cambio
+err-parallel-with-children = @ tiene hijos; --parallel solo divide un commit sin hijos
+err-dragged-path = { $path } también cambiaría: mueva juntos un archivo y el directorio que lo sustituye
 err-repository-moved = el repositorio cambió desde la operación { $op }; vuelva a listar los bloques
 err-changed-since-absorb = el repositorio cambió desde la absorción, que no se deshace; consulte jj op log
 err-changed-since-preview = el repositorio cambió desde la vista previa en la operación { $op }; no se escribió nada. Guarde de nuevo para obtener una vista previa nueva

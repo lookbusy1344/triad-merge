@@ -343,6 +343,8 @@ impl TreeWindow {
                     self.take_side(ix, side, window, cx);
                 }
             }
+            // A tree's list shows no dots.
+            FileEvent::Route { .. } | FileEvent::RouteFile { .. } => {}
         }
     }
 

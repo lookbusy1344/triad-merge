@@ -9,6 +9,7 @@ mod history;
 mod interdiff;
 mod native;
 mod prefix;
+mod split;
 #[cfg(feature = "testing")]
 pub mod testing;
 pub mod tool_config;
@@ -21,6 +22,7 @@ pub use interdiff::{Interdiff, InterdiffSide, Markers};
 pub use native::{
     CommitEffect, DEFAULT_ALIASES, Freshness, Origin, Rewrite, StackCommit, StackPath,
 };
+pub use split::{ChangeKind, Placement, Split, SplitChange, SplitRequest};
 pub use undo::Undone;
 
 use std::collections::HashMap;
@@ -110,6 +112,22 @@ pub enum JjError {
     /// `absorb --move` to a commit outside the ones a hunk may go into.
     #[error("{0} is not a mutable ancestor of @ in --into")]
     NotADestination(String),
+    /// `split --to` of a change that does not exist.
+    #[error("no change {change}; there are {count}")]
+    NoChange { change: usize, count: usize },
+    /// `split --to` into a commit that no `-m` names.
+    #[error("no commit {commit}; there are {count}")]
+    NoCommit { commit: usize, count: usize },
+    /// `split --apply` with a new commit that no change goes into.
+    #[error("commit {0} takes no change")]
+    EmptyCommit(usize),
+    /// `split --parallel` of a `@` with children, which would lose the changes it moves.
+    #[error("@ has children; --parallel splits only a commit without children")]
+    ParallelWithChildren,
+    /// `split --apply` that would change a path it does not move: a file and the directory
+    /// that replaces it cannot part.
+    #[error("{0} would change too: move a file and the directory that replaces it together")]
+    DraggedPath(camino::Utf8PathBuf),
     /// `absorb --apply` at an operation the repository has moved past: the hunk numbers may
     /// name other hunks now.
     #[error("the repository changed since operation {0}; list the hunks again")]

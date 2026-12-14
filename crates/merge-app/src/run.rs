@@ -18,7 +18,7 @@ use merge_session::edit::Target;
 use merge_session::edit_tree::Tree;
 use merge_session::env::Env;
 use merge_session::invocation::{
-    Absorb, DiffSince, Edit, Evolog, History, Resolve, Select, Stack, Window,
+    Absorb, DiffSince, Edit, Evolog, History, Resolve, Select, Split, Stack, Window,
 };
 use merge_session::jj_native::Listing;
 use merge_session::native::InterdiffFile;
@@ -33,13 +33,15 @@ use crate::absorb_window::{self, AbsorbStart};
 use crate::assets::AppAssets;
 use crate::conflict_view::Opened;
 use crate::diff_window::{
-    ConflictHelp, ConflictMerge, DiffFile, DiffLookup, DiffSettings, MergeSource, Origin, Resolver,
+    Chrome, ConflictHelp, ConflictMerge, DiffFile, DiffLookup, DiffSettings, MergeSource, Origin,
+    Resolver,
 };
 use crate::dir_window::{self, DirStart, Source};
 use crate::evolog_window::{self, EvologStart};
 use crate::history_window::{self, HistoryStart};
 use crate::measure::{self, Measure};
 use crate::resolve_queue::{self, Queue};
+use crate::split_window::{self, SplitStart};
 use crate::stack_window::{self, StackStart};
 use crate::tree_window::{self, TreeStart};
 use crate::whole_window::{self, WholeStart};
@@ -150,6 +152,7 @@ pub fn run(form: WindowForm) -> ExitCode {
         Window::Absorb(absorb) => {
             run_absorb(absorb, listing, &repo, working_dir(dir), base, bindings)
         }
+        Window::Split(split) => run_split(split, listing, &repo, working_dir(dir), base, bindings),
     }
 }
 
@@ -372,6 +375,28 @@ fn run_absorb(
     };
     launch(bindings, move |cx| {
         opened(absorb_window::start(start, print_report, |code, _| exit(code), cx), cx)
+    })
+}
+
+/// The split window on `split`'s paths, from the working directory `cwd`, whose changes'
+/// lines take `settings`' font and colours, showing `listing` first when it is the changes'.
+fn run_split(
+    split: Split,
+    listing: Option<Listing>,
+    repo: &RunRepository,
+    cwd: PathBuf,
+    settings: WindowSettings,
+    bindings: KeyBindings,
+) -> ExitCode {
+    let start = SplitStart {
+        cwd,
+        paths: split.paths,
+        listed: listing.and_then(Listing::split),
+        settings,
+        discovery: repo.discovery().clone(),
+    };
+    launch(bindings, move |cx| {
+        opened(split_window::start(start, print_report, |code, _| exit(code), cx), cx)
     })
 }
 
@@ -628,6 +653,7 @@ pub(crate) fn diff_settings(
         open_at: None,
         merge: None,
         failed: None,
+        chrome: Chrome::Window,
     }
 }
 

@@ -209,6 +209,32 @@ working-copy-stale = Arbetskopian är inaktuell: kör jj workspace update-stale.
 index-left-alone = Konflikten har ändrats utanför triad: gits index lämnas som det är.
 absorb-skipped = { $path } hoppades över: { $reason }
 
+## Split window
+
+count-changes =
+    { $count ->
+        [one] { $count } ändring
+       *[other] { $count } ändringar
+    }
+split-title = Dela { $change }
+split-write = Klar
+split-add = Lägg till en commit att dela ändringarna i
+split-save = Spara commitarna och fortsätt
+split-file-to = Skicka filen till commit { $commit }
+split-file-keep = Behåll filen i @
+split-change-to = Skicka till commit { $commit }
+split-change-keep = Behåll i @
+split-remove = Ta bort commit
+split-under = Under @
+split-parallel = Parallellt
+split-commit = Commit { $number }
+split-description = Beskrivning av commit { $number }
+split-note = { $changes } delade i { $commits }.
+split-dot-commit = Ändring { $number } går till commit { $commit }
+split-dot-stays = Ändring { $number } stannar i @
+split-blocked-change = Commit { $commit } har ingen ändring
+split-blocked-description = Commit { $commit } har ingen beskrivning
+
 ## Open dialog
 
 open-title-merge = Öppna en sammanslagning
@@ -522,6 +548,11 @@ err-unknown-operation = ingen operation { $op }: { $reason }
 err-no-working-copy-at = arbetsytan har inget @ vid operation { $op }
 err-no-hunk = inget stycke { $hunk }; det finns { $count }
 err-not-a-destination = { $rev } är ingen föränderlig förfader till @ i --into
+err-no-change = ingen ändring { $change }; det finns { $count }
+err-no-commit = ingen commit { $commit }; det finns { $count }
+err-empty-commit = commit { $commit } får ingen ändring
+err-parallel-with-children = @ har barn; --parallel delar bara en commit utan barn
+err-dragged-path = { $path } skulle också ändras: flytta en fil och katalogen som ersätter den tillsammans
 err-repository-moved = förrådet har ändrats sedan operation { $op }; lista styckena igen
 err-changed-since-absorb = lagret har ändrats sedan absorberingen, som inte ångras; se jj op log
 err-changed-since-preview = förrådet har ändrats sedan förhandsvisningen vid operation { $op }; inget skrevs. Spara igen för en ny förhandsvisning

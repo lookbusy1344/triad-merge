@@ -1079,7 +1079,7 @@
 +                    triad_mark_column: None,
                      ghost_lines: None,
                      spacer_rows: Vec::new(),
-@@ -10515,4 +10649,1313 @@
+@@ -10515,4 +10649,1378 @@
          assert_eq!(selected, offset..offset);
          cx.update(|_, cx| assert_eq!(editor.read(cx).context_menu_offset(), Some(offset)));
 +    }
@@ -1643,14 +1643,14 @@
 +            let both = marks.iter().find(|mark| mark.label.text == "B").unwrap();
 +            let rows = layout.visible_buffer_lines.len();
 +            assert_eq!(left.color, red);
-+            assert_eq!(left.strip, strip(0, rows));
-+            assert_eq!(left.label_origin.y, left.strip.top());
++            assert_eq!(left.strip, Some(strip(0, rows)));
++            assert_eq!(left.label_origin.y, left.strip.unwrap().top());
 +            assert_eq!(
 +                left.label_origin.x,
 +                column_left + (GUTTER_MARK_LABEL_WIDTH - left.label.width).half()
 +            );
 +            assert_eq!(both.color, blue);
-+            assert_eq!(both.strip, strip(42 - first_line, 1));
++            assert_eq!(both.strip, Some(strip(42 - first_line, 1)));
 +            // A frame decoration with a mark adds no fill.
 +            assert_same_fills(
 +                &lines.fills,
@@ -1658,6 +1658,71 @@
 +                    band(input, layout, px(0.), 0, rows),
 +                    state.editor_style.foreground.opacity(DEFAULT_FILL_OPACITY),
 +                )],
++            );
++        });
++    }
++
++    #[gpui::test]
++    fn a_badge_mark_puts_its_label_on_a_fill_of_its_colour(cx: &mut TestAppContext) {
++        let (red, white) = (gpui::red(), gpui::white());
++        let mut editor = triad_editor(cx, "one\ntwo\nthree", false, |state| state.gutter_marks(true));
++        editor.update(|state, cx| {
++            state.create_range_decorations_collection(
++                vec![
++                    full_line(0..7).with_gutter_mark(GutterMark::new("1", red).with_badge(white)),
++                    full_line(8..13).with_gutter_mark(GutterMark::new("L", red)),
++                ],
++                cx,
++            );
++        });
++        editor.layout(|_, layout, input, lines| {
++            let column_left = mark_column_left(input, layout);
++            let badged = lines.gutter_marks.iter().find(|mark| mark.label.text == "1").unwrap();
++            let plain = lines.gutter_marks.iter().find(|mark| mark.label.text == "L").unwrap();
++            // The badge fills the label column of the first row, 1 px in from its top and
++            // bottom, and the label takes the badge's text colour.
++            assert_eq!(
++                badged.badge,
++                Some(Bounds::new(
++                    point(column_left + px(2.), input.top() + layout.visible_top + px(1.)),
++                    size(GUTTER_MARK_LABEL_WIDTH, layout.line_height - px(2.)),
++                ))
++            );
++            assert_eq!(badged.label_color, white);
++            assert_eq!(badged.color, red, "the strip keeps the mark's colour");
++            assert_eq!((plain.badge, plain.label_color), (None, red));
++        });
++    }
++
++    #[gpui::test]
++    fn a_mark_without_a_strip_gives_its_badge_the_whole_column(cx: &mut TestAppContext) {
++        let (red, white) = (gpui::red(), gpui::white());
++        let mut editor = triad_editor(cx, "one\ntwo", false, |state| state.gutter_marks(true));
++        editor.update(|state, cx| {
++            state.create_range_decorations_collection(
++                vec![full_line(0..7).with_gutter_mark(
++                    GutterMark::new("1", red).with_badge(white).without_strip(),
++                )],
++                cx,
++            );
++        });
++        editor.layout(|_, layout, input, lines| {
++            let column_left = mark_column_left(input, layout);
++            let [mark] = lines.gutter_marks.as_slice() else {
++                panic!("one mark");
++            };
++            assert_eq!(mark.strip, None);
++            assert_eq!(
++                mark.badge,
++                Some(Bounds::new(
++                    // 2 px apart from the line numbers at its left.
++                    point(column_left + px(2.), input.top() + layout.visible_top + px(1.)),
++                    size(GUTTER_MARK_WIDTH, layout.line_height - px(2.)),
++                ))
++            );
++            assert_eq!(
++                mark.label_origin.x,
++                column_left + px(2.) + (GUTTER_MARK_WIDTH - mark.label.width).half()
 +            );
 +        });
 +    }
@@ -1952,8 +2017,8 @@
 +                    (
 +                        mark.label.text.to_string(),
 +                        mark.color,
-+                        mark.strip.top(),
-+                        mark.strip.size.height,
++                        mark.strip.unwrap().top(),
++                        mark.strip.unwrap().size.height,
 +                    )
 +                })
 +                .collect();
@@ -3260,7 +3325,7 @@
  
 --- a/src/input/base/triad_decorations.rs
 +++ b/src/input/base/triad_decorations.rs
-@@ -0,0 +1,558 @@
+@@ -0,0 +1,595 @@
 +// Triad: new file. The decorations that span the editor's width or sit in triad's
 +// gutter columns: full-line bands and their borders, hatching and notes on spacer
 +// rows, gutter marks, edge strips, line labels and the gutter's pointers. See
@@ -3274,7 +3339,7 @@
 +use std::ops::Range;
 +
 +use gpui::{
-+    AnyElement, App, Bounds, CursorStyle, ElementId, Half as _, Hitbox, HitboxBehavior, Hsla,
++    AnyElement, App, Bounds, Corners, CursorStyle, ElementId, Half as _, Hitbox, HitboxBehavior, Hsla,
 +    InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, Point, SharedString,
 +    ShapedLine, Styled as _, TextAlign, TextRun, TextStyle, Window, fill, point, px, size,
 +};
@@ -3298,6 +3363,12 @@
 +pub(super) const GUTTER_MARK_LABEL_WIDTH: Pixels = px(12.);
 +pub(super) const GUTTER_MARK_STRIP_WIDTH: Pixels = px(3.);
 +pub(super) const GUTTER_MARK_WIDTH: Pixels = px(15.);
++/// A badge's inset from the top and bottom of its row, and its corner radius,
++/// as a char mark's badge takes them.
++const GUTTER_BADGE_INSET: Pixels = px(1.);
++const GUTTER_BADGE_RADIUS: Pixels = px(3.);
++/// A badge's shift to the right, apart from the line numbers at its left.
++const GUTTER_BADGE_SHIFT: Pixels = px(2.);
 +/// An edge strip at the gutter's outer edge, then a gap before the next column.
 +pub(super) const EDGE_STRIP_WIDTH: Pixels = px(3.);
 +pub(super) const EDGE_STRIP_RESERVE: Pixels = px(9.);
@@ -3402,9 +3473,15 @@
 +pub(super) struct MarkLayout {
 +    /// The mark column over the mark's rows, when a press there acts.
 +    pub(super) click_area: Option<Bounds<Pixels>>,
-+    pub(super) strip: Bounds<Pixels>,
++    /// The strip beside the mark's rows, for a mark that draws one.
++    pub(super) strip: Option<Bounds<Pixels>>,
 +    pub(super) color: Hsla,
++    /// The rounded fill behind the label, in `color`, for a badge mark.
++    pub(super) badge: Option<Bounds<Pixels>>,
 +    pub(super) label: ShapedLine,
++    /// The label's colour, which the shaped label holds out of the tests' reach.
++    #[cfg(test)]
++    pub(super) label_color: Hsla,
 +    pub(super) label_origin: Point<Pixels>,
 +}
 +
@@ -3488,17 +3565,37 @@
 +    let edges_shown = edge_strips_shown(state);
 +    let mark_layout = |mark: &GutterMark, rows: Bounds<Pixels>, clickable: bool| {
 +        let left = frame.mark_column_left(state);
-+        let label = shape(mark.label().clone(), text_size, text_style, mark.color(), window);
++        let label_color = mark.badge().unwrap_or(mark.color());
++        let label = shape(mark.label().clone(), text_size, text_style, label_color, window);
++        // A mark without a strip gives the label the strip's width too.
++        let label_width = if mark.has_strip() {
++            GUTTER_MARK_LABEL_WIDTH
++        } else {
++            GUTTER_MARK_WIDTH
++        };
++        // A badge moves right, apart from the line numbers, and its label with it.
++        let label_left = left + if mark.badge().is_some() { GUTTER_BADGE_SHIFT } else { px(0.) };
++        let badge = mark.badge().map(|_| {
++            Bounds::new(
++                point(label_left, rows.top() + GUTTER_BADGE_INSET),
++                size(label_width, last_layout.line_height - GUTTER_BADGE_INSET * 2.),
++            )
++        });
 +        MarkLayout {
 +            click_area: (clickable && mark.is_clickable()).then(|| {
 +                Bounds::new(point(left, rows.top()), size(GUTTER_MARK_WIDTH, rows.size.height))
 +            }),
-+            strip: Bounds::new(
-+                point(left + GUTTER_MARK_LABEL_WIDTH, rows.top()),
-+                size(GUTTER_MARK_STRIP_WIDTH, rows.size.height),
-+            ),
++            strip: mark.has_strip().then(|| {
++                Bounds::new(
++                    point(left + GUTTER_MARK_LABEL_WIDTH, rows.top()),
++                    size(GUTTER_MARK_STRIP_WIDTH, rows.size.height),
++                )
++            }),
 +            color: mark.color(),
-+            label_origin: point(left + (GUTTER_MARK_LABEL_WIDTH - label.width).half(), rows.top()),
++            badge,
++            #[cfg(test)]
++            label_color,
++            label_origin: point(label_left + (label_width - label.width).half(), rows.top()),
 +            label,
 +        }
 +    };
@@ -3810,7 +3907,12 @@
 +        window.paint_quad(fill(*strip, *color));
 +    }
 +    for mark in &layout.gutter_marks {
-+        window.paint_quad(fill(mark.strip, mark.color));
++        if let Some(strip) = mark.strip {
++            window.paint_quad(fill(strip, mark.color));
++        }
++        if let Some(badge) = mark.badge {
++            window.paint_quad(fill(badge, mark.color).corner_radii(Corners::all(GUTTER_BADGE_RADIUS)));
++        }
 +        _ = mark
 +            .label
 +            .paint(mark.label_origin, line_height, TextAlign::Left, None, window, cx);
@@ -3836,7 +3938,7 @@
 +};
  use ropey::Rope;
  use sum_tree::Bias;
-@@ -17,6 +23,290 @@
+@@ -17,6 +23,318 @@
      #[default]
      Frame,
 +    /// Fill every visual row the range touches across the full text width,
@@ -3955,6 +4057,8 @@
 +    label: SharedString,
 +    color: Hsla,
 +    clickable: bool,
++    badge: Option<Hsla>,
++    strip: bool,
 +}
 +
 +impl GutterMark {
@@ -3964,7 +4068,33 @@
 +            label: label.into(),
 +            color,
 +            clickable: false,
++            badge: None,
++            strip: true,
 +        }
++    }
++
++    /// Triad: draw the label in `label_color` on a rounded fill of the mark's
++    /// color, so it reads apart from the line numbers beside it.
++    pub fn with_badge(mut self, label_color: Hsla) -> Self {
++        self.badge = Some(label_color);
++        self
++    }
++
++    /// The label's color on its badge, when the mark has one.
++    pub fn badge(&self) -> Option<Hsla> {
++        self.badge
++    }
++
++    /// Triad: draw no strip, and give the label the whole mark column. For a
++    /// range whose band already shows its rows.
++    pub fn without_strip(mut self) -> Self {
++        self.strip = false;
++        self
++    }
++
++    /// Whether the mark draws its strip beside its rows.
++    pub fn has_strip(&self) -> bool {
++        self.strip
 +    }
 +
 +    /// Show a pointing hand over the mark on a range decoration's rows: a press
@@ -4127,7 +4257,7 @@
 +
  /// A geometric decoration over a UTF-8 byte range.
  #[derive(Clone, Debug, PartialEq)]
-@@ -25,6 +315,13 @@
+@@ -25,6 +343,13 @@
      style: RangeDecorationStyle,
      color: Option<Hsla>,
 +    gutter_mark: Option<GutterMark>,
@@ -4141,7 +4271,7 @@
 +
  impl RangeDecoration {
      /// Create a frame using the editor foreground color.
-@@ -34,4 +331,8 @@
+@@ -34,4 +359,8 @@
              style: RangeDecorationStyle::default(),
              color: None,
 +            gutter_mark: None,
@@ -4150,7 +4280,7 @@
 +            edge: None,
          }
      }
-@@ -61,4 +362,52 @@
+@@ -61,4 +390,52 @@
      pub fn with_color(mut self, color: Hsla) -> Self {
          self.color = Some(color);
 +        self

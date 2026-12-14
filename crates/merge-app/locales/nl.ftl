@@ -209,6 +209,32 @@ working-copy-stale = De werkkopie is verouderd: voer jj workspace update-stale u
 index-left-alone = Het conflict is buiten triad veranderd: de git-index blijft zoals hij is.
 absorb-skipped = { $path } overgeslagen: { $reason }
 
+## Split window
+
+count-changes =
+    { $count ->
+        [one] { $count } wijziging
+       *[other] { $count } wijzigingen
+    }
+split-title = { $change } splitsen
+split-write = Klaar
+split-add = Een commit toevoegen om de wijzigingen in te splitsen
+split-save = De commits opslaan en doorgaan
+split-file-to = Het bestand naar commit { $commit } sturen
+split-file-keep = Het bestand in @ houden
+split-change-to = Naar commit { $commit } sturen
+split-change-keep = In @ houden
+split-remove = Commit verwijderen
+split-under = Onder @
+split-parallel = Parallel
+split-commit = Commit { $number }
+split-description = Beschrijving van commit { $number }
+split-note = { $changes } gesplitst in { $commits }.
+split-dot-commit = Wijziging { $number } gaat naar commit { $commit }
+split-dot-stays = Wijziging { $number } blijft in @
+split-blocked-change = Commit { $commit } heeft geen wijziging
+split-blocked-description = Commit { $commit } heeft geen beschrijving
+
 ## Open dialog
 
 open-title-merge = Een samenvoeging openen
@@ -522,6 +548,11 @@ err-unknown-operation = geen bewerking { $op }: { $reason }
 err-no-working-copy-at = de workspace heeft geen @ bij bewerking { $op }
 err-no-hunk = geen blok { $hunk }; er zijn er { $count }
 err-not-a-destination = { $rev } is geen wijzigbare voorouder van @ in --into
+err-no-change = geen wijziging { $change }; er zijn er { $count }
+err-no-commit = geen commit { $commit }; er zijn er { $count }
+err-empty-commit = commit { $commit } krijgt geen wijziging
+err-parallel-with-children = @ heeft kinderen; --parallel splitst alleen een commit zonder kinderen
+err-dragged-path = { $path } zou ook veranderen: verplaats een bestand en de map die het vervangt samen
 err-repository-moved = de repository is gewijzigd sinds bewerking { $op }; toon de blokken opnieuw
 err-changed-since-absorb = de repository is gewijzigd sinds het absorberen, dat niet ongedaan wordt gemaakt; zie jj op log
 err-changed-since-preview = de repository is gewijzigd sinds de voorvertoning bij bewerking { $op }; er is niets geschreven. Sla opnieuw op voor een nieuwe voorvertoning

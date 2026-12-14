@@ -11,6 +11,7 @@
 #   absorb-functions  the same with whole Python functions, rewritten, added and deleted
 #   dirs     the demo directories as a commit and the working copy: `diff`, `jj diff --tool`
 #   split    one undescribed change to six files, to divide: `jj split --tool`, `jj squash -i`
+#   split-functions  the same with Python functions: two tasks mixed in one change
 #
 # Identity, timestamps and change IDs are fixed, so every run gives the same commit and
 # change IDs. The script ignores the user's jj config. Each scenario checks the state it built
@@ -20,7 +21,7 @@
 #   dest  a directory that does not exist or is empty (default: a new temp directory)
 set -euo pipefail
 
-SCENARIOS="stack sides history absorb absorb-functions dirs split"
+SCENARIOS="stack sides history absorb absorb-functions dirs split split-functions"
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=platform.sh
 source "$ROOT/script/platform.sh"
@@ -312,6 +313,24 @@ gen_split() {
     fail "expected changes to six files, jj lists: $summary"
   modes=$(cd "$dest" && jj --quiet diff --git run.sh | grep ' mode ' | paste -sd, -)
   [[ "$modes" == "old mode 100644,new mode 100755" ]] || fail "expected run.sh to become executable, got: $modes"
+}
+
+# The fixtures/demo/absorb project as one commit, then its fixes in the working copy: a parser
+# rewrite mixed with discount text, a table layout and a command line entry point.
+gen_split-functions() {
+  local demo="$ROOT/fixtures/demo/absorb" layer
+  for layer in base A B C; do
+    cp -R "$demo/$layer/." "$dest/"
+  done
+  jj_ commit -m "Print an invoice with its totals"
+  jj_ bookmark create base -r @-
+  cp -R "$demo/fixes/." "$dest/"
+  jj_ status >/dev/null
+
+  local summary
+  summary=$(cd "$dest" && jj --quiet diff --summary | slash_paths | paste -sd, -)
+  [[ "$summary" == "A invoice/cli.py,M invoice/discounts.py,M invoice/parser.py,M invoice/report.py" ]] ||
+    fail "expected three files changed and one added, jj lists: $summary"
 }
 
 "gen_$scenario"

@@ -210,6 +210,32 @@ working-copy-stale = La copie de travail est périmée : lancez jj workspace upd
 index-left-alone = Le conflit a changé hors de triad : l’index de git reste tel quel.
 absorb-skipped = { $path } ignoré : { $reason }
 
+## Split window
+
+count-changes =
+    { $count ->
+        [one] { $count } modification
+       *[other] { $count } modifications
+    }
+split-title = Diviser { $change }
+split-write = Terminé
+split-add = Ajouter un commit où répartir les modifications
+split-save = Enregistrer les commits et continuer
+split-file-to = Envoyer le fichier vers le commit { $commit }
+split-file-keep = Garder le fichier dans @
+split-change-to = Envoyer vers le commit { $commit }
+split-change-keep = Garder dans @
+split-remove = Retirer le commit
+split-under = Sous @
+split-parallel = En parallèle
+split-commit = Commit { $number }
+split-description = Description du commit { $number }
+split-note = Division de { $changes } en { $commits }.
+split-dot-commit = La modification { $number } va dans le commit { $commit }
+split-dot-stays = La modification { $number } reste dans @
+split-blocked-change = Le commit { $commit } n’a aucune modification
+split-blocked-description = Le commit { $commit } n’a pas de description
+
 ## Open dialog
 
 open-title-merge = Ouvrir une fusion
@@ -535,6 +561,11 @@ err-unknown-operation = aucune opération { $op } : { $reason }
 err-no-working-copy-at = l’espace de travail n’a pas de @ à l’opération { $op }
 err-no-hunk = aucun bloc { $hunk } ; il y en a { $count }
 err-not-a-destination = { $rev } n’est pas un ancêtre modifiable de @ dans --into
+err-no-change = aucune modification { $change } ; il y en a { $count }
+err-no-commit = aucun commit { $commit } ; il y en a { $count }
+err-empty-commit = le commit { $commit } ne reçoit aucune modification
+err-parallel-with-children = @ a des enfants ; --parallel ne divise qu’un commit sans enfants
+err-dragged-path = { $path } changerait aussi : déplacez ensemble un fichier et le répertoire qui le remplace
 err-repository-moved = le dépôt a changé depuis l’opération { $op } ; listez de nouveau les blocs
 err-changed-since-absorb = le dépôt a changé depuis l’absorption, qui n’est pas annulée ; voir jj op log
 err-changed-since-preview = le dépôt a changé depuis l’aperçu à l’opération { $op } ; rien n’est écrit. Enregistrez de nouveau pour un nouvel aperçu

@@ -12,6 +12,7 @@ pub use vcs_jj::{
     HunkChoice, Interdiff, JjError, Origin, Rewrite, SHORT_ID, StackCommit, StackPath, Stay,
     Undone, VersionOperation, VersionState,
 };
+pub use vcs_jj::{ChangeKind, Placement, Split, SplitChange, SplitRequest};
 
 use crate::repository::Discovery;
 use crate::resolve::ResolveError;
@@ -22,6 +23,7 @@ use crate::resolve::ResolveError;
 pub enum Listing {
     Stack(Stacked),
     Absorb(Absorbed),
+    Split(Split),
     History(FileHistory),
     Evolog(Evolog),
     Interdiff(crate::native::InterdiffListing),
@@ -45,6 +47,15 @@ impl Listing {
     pub fn absorb(self) -> Option<Absorbed> {
         match self {
             Self::Absorb(listed) => Some(listed),
+            _ => None,
+        }
+    }
+
+    /// The split window's listing; none for another form's.
+    #[must_use]
+    pub fn split(self) -> Option<Split> {
+        match self {
+            Self::Split(listed) => Some(listed),
             _ => None,
         }
     }
@@ -242,6 +253,33 @@ pub fn absorb(
         })
         .collect::<Result<Vec<_>, VcsError>>()?;
     Ok(repo.absorb(&relative, into, choices, apply, listed_at)?)
+}
+
+/// The changes of the working copy of the jj repository holding `cwd`, under `paths`
+/// relative to `cwd`, listed and with `request.apply` written into new commits (spec
+/// §7.5.6). `request.paths` is ignored: `paths` takes its place.
+///
+/// # Errors
+///
+/// As [`open`]; [`ResolveError::Vcs`] for a path outside the repository and as
+/// [`JjRepository::split`] fails.
+pub fn split(
+    cwd: &Path,
+    paths: &[std::path::PathBuf],
+    request: &SplitRequest<'_>,
+    discovery: &Discovery,
+) -> Result<Split, ResolveError> {
+    let mut repo = open(cwd, discovery, "split")?;
+    let relative = paths
+        .iter()
+        .map(|path| {
+            let file = crate::resolve::absolute(&cwd.join(path))?;
+            file.strip_prefix(repo.root())
+                .map(Utf8Path::to_owned)
+                .map_err(|_| VcsError::OutsideRepository(file.clone()))
+        })
+        .collect::<Result<Vec<_>, VcsError>>()?;
+    Ok(repo.split(&SplitRequest { paths: &relative, ..*request })?)
 }
 
 /// Undo the absorb applied at operation `applied_at` in the jj repository holding `cwd`.

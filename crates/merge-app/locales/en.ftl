@@ -214,6 +214,32 @@ working-copy-stale = The working copy is stale: run jj workspace update-stale.
 index-left-alone = The conflict changed outside triad: git's index is left as it is.
 absorb-skipped = Skipped { $path }: { $reason }
 
+## Split window
+
+count-changes =
+    { $count ->
+        [one] { $count } change
+       *[other] { $count } changes
+    }
+split-title = Split { $change }
+split-write = Done
+split-add = Add a commit to split the changes into
+split-save = Save the commits and continue
+split-file-to = Send the file to commit { $commit }
+split-file-keep = Keep the file in @
+split-change-to = Send to commit { $commit }
+split-change-keep = Keep in @
+split-remove = Remove commit
+split-under = Under @
+split-parallel = Parallel
+split-commit = Commit { $number }
+split-description = Description of commit { $number }
+split-note = Split { $changes } into { $commits }.
+split-dot-commit = Change { $number } goes to commit { $commit }
+split-dot-stays = Change { $number } stays in @
+split-blocked-change = Commit { $commit } has no change
+split-blocked-description = Commit { $commit } has no description
+
 ## Open dialog
 
 open-title-merge = Open a merge
@@ -529,6 +555,11 @@ err-unknown-operation = no operation { $op }: { $reason }
 err-no-working-copy-at = the workspace has no @ at operation { $op }
 err-no-hunk = no hunk { $hunk }; there are { $count }
 err-not-a-destination = { $rev } is not a mutable ancestor of @ in --into
+err-no-change = no change { $change }; there are { $count }
+err-no-commit = no commit { $commit }; there are { $count }
+err-empty-commit = commit { $commit } takes no change
+err-parallel-with-children = @ has children; --parallel splits only a commit without children
+err-dragged-path = { $path } would change too: move a file and the directory that replaces it together
 err-repository-moved = the repository changed since operation { $op }; list the hunks again
 err-changed-since-absorb = the repository changed since the absorb, which is not undone; see jj op log
 err-changed-since-preview = the repository changed since the preview at operation { $op }; nothing is written. Save again to preview it afresh

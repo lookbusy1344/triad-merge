@@ -158,6 +158,28 @@ working-copy-stale = 作業コピーが古くなっています: jj workspace up
 index-left-alone = triad の外で競合が変わりました: git のインデックスはそのままです。
 absorb-skipped = { $path } をスキップ: { $reason }
 
+## Split window
+
+count-changes = { $count } 件の変更
+split-title = { $change } を分割
+split-write = 完了
+split-add = 変更の分割先となるコミットを追加
+split-save = コミットを保存して続行
+split-file-to = ファイルをコミット { $commit } に送る
+split-file-keep = ファイルを @ に残す
+split-change-to = コミット { $commit } に送る
+split-change-keep = @ に残す
+split-remove = コミットを削除
+split-under = @ の下
+split-parallel = 並列
+split-commit = コミット { $number }
+split-description = コミット { $number } の説明
+split-note = { $changes } を { $commits } に分割しました。
+split-dot-commit = 変更 { $number } はコミット { $commit } へ
+split-dot-stays = 変更 { $number } は @ に残る
+split-blocked-change = コミット { $commit } に変更がありません
+split-blocked-description = コミット { $commit } に説明がありません
+
 ## Open dialog
 
 open-title-merge = マージを開く
@@ -456,6 +478,11 @@ err-unknown-operation = 操作 { $op } はありません: { $reason }
 err-no-working-copy-at = 操作 { $op } の時点でワークスペースに @ がありません
 err-no-hunk = ハンク { $hunk } はありません。ハンクは { $count } 件です
 err-not-a-destination = --into の { $rev } は @ の変更可能な祖先ではありません
+err-no-change = 変更 { $change } はありません。変更は { $count } 件です
+err-no-commit = コミット { $commit } はありません。コミットは { $count } 件です
+err-empty-commit = コミット { $commit } に入る変更がありません
+err-parallel-with-children = @ に子があります。--parallel は子のないコミットだけを分割します
+err-dragged-path = { $path } も変更されます。ファイルとそれを置き換えるディレクトリは一緒に移動してください
 err-repository-moved = 操作 { $op } 以降にリポジトリが変更されました。ハンクを一覧し直してください
 err-changed-since-absorb = 吸収のあとにリポジトリが変わったため、元に戻しません。jj op log を参照してください
 err-changed-since-preview = 操作 { $op } でのプレビュー以降にリポジトリが変更されました。何も書き込まれていません。もう一度保存すると新しくプレビューします

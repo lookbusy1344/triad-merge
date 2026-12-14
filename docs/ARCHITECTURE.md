@@ -204,6 +204,7 @@ The jj-native API (`DESIGN.md` part I) is on `JjRepository`, outside the trait:
 - `evolog`: the versions of a change through the operations that rewrote it, and the earlier resolutions of a conflict among them.
 - `interdiff`: an earlier version of a change, rebased onto the parents of the change, by revset or by commit ID (`interdiff_of`), as `jj interdiff` builds it. It gives the paths that are different and what each side holds, with conflicts written with the markers of jj. `interdiff_conflict` gives the conflict on the old side as terms.
 - `absorb`: the hunks of the working copy against its parents, each with the ancestor that it goes into, and the moves that the user chose.
+- `split`: the changes of the working copy against its parents, hunks and whole paths, written into new commits under `@` or beside it.
 - `undo`: the undo of the last absorb that triad wrote, as `jj undo` writes it.
 
 Each write follows the sequence of jj: snapshot, rewrite in one transaction, rebase descendants, check out a moved working-copy commit.
@@ -464,8 +465,8 @@ The top panes are rows, not editors. `pane_scroll`, `row_wrap` and `sideways` sc
   - the `MergeSource` and `ConflictMerge` types, which tell where the stored conflicts of a diff come from. The history and evolog windows, `diff PATH`, `diff --since` and the `diff` list give them through `DiffSettings::merge`.
 - `conflict_view`: opens the diffs of triad. If the conflict of a side opens as a merge (spec §7.5.4), it opens the merge window in place of the diff window. That window holds a `StandIn`, the diff that Show as diff puts in as the root view of the window. All other diffs open `diff_window`.
 - `child_window`: a window that a window opens over itself and waits on, such as the merge window of Resolve over the diff. The parent takes the `Finish` of the app while the child is open, and gives it back when the child ends.
-- `dir_window`, `stack_window`, `history_window`, `absorb_window`, `whole_window`: tool windows. `whole_window` keeps or drops a path that `edit` offers whole. The directory window lists two directories, the changes of the working copy, or the edits of a jj change since an earlier version (`diff --since`).
-- `tree_window`: `edit` on three directories, and `stage`, `unstage` and `discard` of git (`git_start`). It holds a merge window for each file as a page (`window/page.rs`), and saves and closes for all of them. `file_list` is the list next to the panes.
+- `dir_window`, `stack_window`, `history_window`, `absorb_window`, `split_window`, `whole_window`: tool windows. `whole_window` keeps or drops a path that `edit` offers whole. The directory window lists two directories, the changes of the working copy, or the edits of a jj change since an earlier version (`diff --since`).
+- `tree_window`: `edit` on three directories, and `stage`, `unstage` and `discard` of git (`git_start`). It holds a merge window for each file as a page (`window/page.rs`), and saves and closes for all of them. `file_list` is the list next to the panes. `split_window` also uses it, with a dot for each change, next to a `DiffWindow` in `Chrome::Embedded`, which draws only its panes.
 - `evolog_window`: the versions of a jj change over the edits of the change since the selected version. A file opens in `diff_window` through the loader of `dir_window`.
 - `tool_window` opens all five tools under the `theme` setting and frames them. It gives the results of job and child-window tasks to the tool. It postpones a close until the tasks finish. `pick_list` draws the lists, and handles selection, keyboard navigation and scroll for the tools with one list.
 - `open_dialog`, `about`, `prompt_view` (Linux alerts), `menu_bar` (menus in the window on Linux and Windows).

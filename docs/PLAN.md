@@ -13,7 +13,7 @@ The merge and diff tool is built and stable in regular use. v0.6.0, the workspac
 | Engine and front ends | Built: headless CLI, merge and diff windows, directory diff, native saves, recovery, file watches and bounded reads | Parts A, B, D |
 | Review tools | Built: folds, comparison filters, line picks, unified diff, patch export, moved blocks and duplicate suggestions | §A4, §A6. Spec §4–§6 |
 | Line origins and syntax | Built: revision chips and 20 highlighted languages | Parts C, F |
-| jj-native tools | Built: stack resolution, operation history, absorb, evolog, interdiff and headless reuse of resolutions. Conflicts in diffs open as merges | Part I |
+| jj-native tools | Built: stack resolution, operation history, absorb, split into commits, evolog, interdiff and headless reuse of resolutions. Conflicts in diffs open as merges | Part I |
 | Platforms | macOS, Linux and Windows builds. GNOME Wayland checked in a software-rendered VM. Windows x64 windows and tool integration checked on hardware | §E7 |
 | Accessibility and languages | Labelled controls and 14 UI languages. The catalogues share the English message IDs and arguments. Merge menus show the difference between region picks, unresolved conflicts and whole-file picks. The release checklist asks for a review by native speakers. Spoken screen-reader checks are postponed. | §A6.6, §E3.6, part J below |
 | Release checks | Routine checks are in `release-checklist.md`. The owner postponed the VoiceOver work | §A7 |
@@ -209,3 +209,23 @@ Built: `DESIGN.md` §I7.
 ### K5 Reuse
 
 Headless reuse is built (`DESIGN.md` §I7). Reuse in the GUI is not in scope: matching conflicts occur mainly when a change goes back to a version with conflicts.
+
+## L. Split into commits
+
+Spec §7.5.6. `split` divides the changes of `@` between new commits, in one window. It routes hunks and whole paths. The change ID stays with `@`.
+
+### L1 Backend
+
+Built: `JjRepository::split`, `DESIGN.md` §I8. Tests in `vcs-jj/tests/jj/split.rs`.
+
+### L2 Command line
+
+Built: `split --list`, `--json` and `--apply`, with `-m`, `--to`, `--parallel` and `--listed-at`. `script/test-jj-repos split-functions` checks it.
+
+### L3 Window
+
+Built: `merge-app::split_window`: the file list with a dot for each change, the embedded panes of the diff window with a gutter mark for each change, and the commits. Tests in `merge-app/tests/split.rs`.
+
+### L4 Later
+
+Line-level routing, with the line model of part H. Placement onto, before and after a revision, which rebases and can conflict. `-r REV` for a commit other than `@`.

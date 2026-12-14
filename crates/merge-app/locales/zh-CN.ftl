@@ -158,6 +158,28 @@ working-copy-stale = 工作副本已过时：请运行 jj workspace update-stale
 index-left-alone = 冲突在 triad 之外发生了变化：git 索引保持不变。
 absorb-skipped = 已跳过 { $path }：{ $reason }
 
+## Split window
+
+count-changes = { $count } 处更改
+split-title = 拆分 { $change }
+split-write = 完成
+split-add = 添加一个用于拆分更改的提交
+split-save = 保存提交并继续
+split-file-to = 将文件发送到提交 { $commit }
+split-file-keep = 将文件保留在 @
+split-change-to = 发送到提交 { $commit }
+split-change-keep = 保留在 @
+split-remove = 移除提交
+split-under = @ 之下
+split-parallel = 并列
+split-commit = 提交 { $number }
+split-description = 提交 { $number } 的描述
+split-note = 已将 { $changes } 拆分为 { $commits }。
+split-dot-commit = 更改 { $number } 进入提交 { $commit }
+split-dot-stays = 更改 { $number } 留在 @
+split-blocked-change = 提交 { $commit } 没有更改
+split-blocked-description = 提交 { $commit } 没有描述
+
 ## Open dialog
 
 open-title-merge = 打开合并
@@ -456,6 +478,11 @@ err-unknown-operation = 没有操作 { $op }：{ $reason }
 err-no-working-copy-at = 工作区在操作 { $op } 时没有 @
 err-no-hunk = 没有差异块 { $hunk }；共有 { $count } 个
 err-not-a-destination = --into 中的 { $rev } 不是 @ 的可变祖先
+err-no-change = 没有变更 { $change }；共有 { $count } 个
+err-no-commit = 没有提交 { $commit }；共有 { $count } 个
+err-empty-commit = 提交 { $commit } 没有分到任何变更
+err-parallel-with-children = @ 有子提交；--parallel 只拆分没有子提交的提交
+err-dragged-path = { $path } 也会改变：请将文件和替换它的目录一起移动
 err-repository-moved = 自操作 { $op } 以来仓库已变更；请重新列出差异块
 err-changed-since-absorb = 吸收之后仓库已更改，因此未撤销；请查看 jj op log
 err-changed-since-preview = 自操作 { $op } 的预览以来仓库已变更；未写入任何内容。请再次保存以重新预览

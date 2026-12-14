@@ -158,6 +158,28 @@ working-copy-stale = 작업 사본이 오래되었습니다: jj workspace update
 index-left-alone = triad 밖에서 충돌이 바뀌었습니다: git 인덱스는 그대로입니다.
 absorb-skipped = { $path } 건너뜀: { $reason }
 
+## Split window
+
+count-changes = 변경 { $count }개
+split-title = { $change } 분할
+split-write = 완료
+split-add = 변경을 나눌 커밋 추가
+split-save = 커밋을 저장하고 계속
+split-file-to = 파일을 커밋 { $commit }(으)로 보내기
+split-file-keep = 파일을 @에 유지
+split-change-to = 커밋 { $commit }(으)로 보내기
+split-change-keep = @에 유지
+split-remove = 커밋 제거
+split-under = @ 아래
+split-parallel = 병렬
+split-commit = 커밋 { $number }
+split-description = 커밋 { $number } 설명
+split-note = { $changes }을(를) { $commits }(으)로 분할했습니다.
+split-dot-commit = 변경 { $number }은(는) 커밋 { $commit }(으)로 이동
+split-dot-stays = 변경 { $number }은(는) @에 남음
+split-blocked-change = 커밋 { $commit }에 변경이 없습니다
+split-blocked-description = 커밋 { $commit }에 설명이 없습니다
+
 ## Open dialog
 
 open-title-merge = 병합 열기
@@ -468,6 +490,11 @@ err-unknown-operation = 작업 { $op }이(가) 없습니다: { $reason }
 err-no-working-copy-at = 작업 { $op } 시점에 작업 공간에 @이(가) 없습니다
 err-no-hunk = 헝크 { $hunk }이(가) 없습니다. 헝크는 { $count }개입니다
 err-not-a-destination = --into의 { $rev }은(는) @의 변경 가능한 조상이 아닙니다
+err-no-change = 변경 { $change }이(가) 없습니다. 변경은 { $count }개입니다
+err-no-commit = 커밋 { $commit }이(가) 없습니다. 커밋은 { $count }개입니다
+err-empty-commit = 커밋 { $commit }에 들어가는 변경이 없습니다
+err-parallel-with-children = @에 자식이 있습니다. --parallel은 자식이 없는 커밋만 나눕니다
+err-dragged-path = { $path }도 변경됩니다. 파일과 그 파일을 대체하는 디렉터리를 함께 옮기세요
 err-repository-moved = 작업 { $op } 이후 저장소가 바뀌었습니다. 헝크를 다시 나열하세요
 err-changed-since-absorb = 흡수 이후 저장소가 바뀌어 되돌리지 않습니다. jj op log를 확인하세요
 err-changed-since-preview = 작업 { $op }에서 미리 본 이후 저장소가 바뀌었습니다. 아무것도 쓰지 않았습니다. 다시 저장하면 새로 미리 봅니다

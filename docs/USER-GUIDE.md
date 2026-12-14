@@ -179,6 +179,8 @@ triad-merge install --jj --diff-editor      # use triad without --tool
 
 Without `--diff-editor`, `install --jj` does not change `ui.diff-editor`. To use the editor of jj again, run `jj config unset --user ui.diff-editor`.
 
+jj opens this window and makes the commits. `jj split` makes two commits from your choice: the kept changes and the dropped changes. To divide `@` into more than two commits, each with its description, use the split window ([Split the changes of @ into new commits](#split-the-changes-of--into-new-commits-jj-enabled)).
+
 One window opens for all of the change. The changed files are in a list on the left. At the start, all changes are kept. The note above the list tells you what jj does with your choice. Click the note to read all of it.
 
 ![The window under jj split: the changed files in a list, one of them kept in part, with the parent, the change and the selected result beside it](../images/edit.png)
@@ -199,6 +201,8 @@ Some files have no lines that you can choose: a binary file, a symbolic link, an
 A file that contains conflict markers opens below a banner. jj reads the markers back. Thus you must keep or drop each conflict whole.
 
 To see only some files, give their names: `jj split --tool triad src/a.rs src/b.rs`. If a directory replaced a file, drop the files of the directory to bring back the file.
+
+To try this on a disposable repository, run `cd "$(script/gen-jj-repo split-functions)"` from the triad source (`docs/test-repos.md`).
 
 The `triad-merge` commands below do the same work and more, without the `jj` binary.
 
@@ -458,6 +462,29 @@ For the fifth condition, triad is different from `jj absorb`. `jj absorb` moves 
 
 The list shows conflicted paths as `skipped`. With `--apply`, each target gets its hunks, the descendants rebase, and the working copy keeps the other hunks. If the working copy is empty and has no description, triad replaces it with a new one. All of this is one operation, `absorb in triad`, which `jj undo` reverts.
 
+
+### Split the changes of @ into new commits (jj-enabled)
+
+Divide the work in `@` between new commits, for example one commit for each task. The changes of a commit can be hunks of a file or whole files. `@` keeps its change ID and its description, and gets the changes that you do not send.
+
+triad opens this window and writes the commits itself. Use it for more than two commits, or to write the descriptions in the same window. For one cut with line-by-line choices, `jj split --tool triad` opens the diff editor ([Choose which changes go where](#choose-which-changes-go-where)).
+
+```sh
+triad-merge split                                 # open the split window
+triad-merge split --list                          # number each change of @
+triad-merge split src/ --list                     # only the changes under src/
+triad-merge split -m "Validate rows" -m "Format the output" \
+  --to 1=1 --to 2=1 --to 3=2 --apply --listed-at OP   # changes 1 and 2 into commit 1, change 3 into commit 2
+```
+
+Each line of the list gives the number and the path of a change. A hunk then gives its lines, and a whole file gives its kind: `added`, `deleted`, `binary`, `mode` or `other`. `--to N=K` sends change N into commit K. The first `-m` is commit 1. Changes without `--to` stay in `@`.
+
+<img src="../images/split.png" width="1200" alt="The split window: four files with a dot for each change, the panes of discounts.py with a rewritten function going to commit 2 on an orange band, and the two new commits with their descriptions at the right">
+
+In the window, the files are at the left, the current file is in the panes, and the commits are at the right. Each change starts in `@`, beside one new commit. A dot for each change in the file list, and a mark beside it in the panes, show its commit by colour. ⌘↓ and ⌘↑ go from change to change, also across files. A click in a change in the `@` pane makes it the current change. A deleted block shows its mark and colour in the gap it leaves on the `@` side. A click on the gap sends it to the next commit, as a click on its mark does. Press 1 to 9 to send the current change to that commit, or 0 to keep it in `@`. You can also right-click the change in the `@` pane and pick a commit, or `Keep in @`. To send a whole file, right-click its row in the file list, or press ⇧1 to ⇧9, or ⇧0 to keep it. A click on a commit puts the caret in its description. A click on a dot or a mark sends its change to the next commit. Type a description for each commit. The `+` button in the header adds a commit to split the changes into, up to 9. The placement button changes between `Under @` and `Parallel`. The line under the window shows the result. Each commit has a colour. The `@` pane shows each change in the colour of its commit, with its mark in the gutter. With one new commit, `●` marks a change in the commit and `○` a change that stays in `@`. With more commits, the mark is the number of the commit on a badge of its colour, or `@`. A change that stays in `@` shows green. The `@-` pane shows the lines that `@` changes in grey, and a click there routes nothing. Done, or Enter in the files or panes, writes the commits and closes the window. Save, the disk icon before Done, writes the commits and keeps the window open. The commits then show under the new commits with their change IDs. `@` keeps the changes that you did not send, and you can send them to new commits. When nothing more goes to a commit, Done closes the window. Done is off while a commit has no change or no description. Its tooltip then tells which commit and what it lacks.
+
+By default, commit 1 goes on the parents of `@`, commit 2 on commit 1, and `@` on the last commit. With `--parallel`, each commit goes on the parents of `@`, and `@` keeps only the changes that stay. `--apply` needs `--listed-at` with the operation that the list printed. If the repository changed after the list, the command refuses. List again. `jj undo` reverts a split.
+
 ### Merge semantics
 
 In a jj repository, triad merges as jj does. It uses the jj diff, and `merge.same-change` and `merge.hunk-level` from your jj config. triad refuses `--merge-semantics git` there.
@@ -611,6 +638,8 @@ triad-merge evolog --list
 triad-merge evolog --json
 triad-merge absorb --list
 triad-merge absorb --json
+triad-merge split --list
+triad-merge split --json
 ```
 
 `--commands` accepts JSON Lines, with one command on each line. Each command identifies a region by its index in the output of `inspect`. `docs/json-schema.md` defines the commands and all JSON output.

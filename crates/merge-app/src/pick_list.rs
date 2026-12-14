@@ -324,11 +324,15 @@ fn chosen_outline(theme: &Theme) -> Hsla {
 /// `row`, one of the choices for another list's selected row: outlined and read as checked
 /// when it is the standing choice, whether or not the keys are on it.
 pub(crate) fn choice(row: ListItem, chosen: bool, cx: &App) -> ListItem {
+    choice_in(row, chosen, chosen_outline(cx.theme()))
+}
+
+/// [`choice`] with its outline in `colour`, for a choice that has a colour of its own.
+pub(crate) fn choice_in(row: ListItem, chosen: bool, colour: Hsla) -> ListItem {
     // The outline takes its width from the padding, so the text stays put.
     let inner = ROW_PADDING - CHOSEN_OUTLINE;
-    row.aria_toggled(if chosen { Toggled::True } else { Toggled::False }).when(chosen, |row| {
-        row.border(CHOSEN_OUTLINE).border_color(chosen_outline(cx.theme())).px(inner)
-    })
+    row.aria_toggled(if chosen { Toggled::True } else { Toggled::False })
+        .when(chosen, |row| row.border(CHOSEN_OUTLINE).border_color(colour).px(inner))
 }
 
 /// A row's or heading's mark, on its band.

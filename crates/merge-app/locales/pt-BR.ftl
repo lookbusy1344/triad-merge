@@ -210,6 +210,32 @@ working-copy-stale = A cópia de trabalho está desatualizada: execute jj worksp
 index-left-alone = O conflito mudou fora do triad: o índice do git fica como estava.
 absorb-skipped = { $path } ignorado: { $reason }
 
+## Split window
+
+count-changes =
+    { $count ->
+        [one] { $count } alteração
+       *[other] { $count } alterações
+    }
+split-title = Dividir { $change }
+split-write = Concluído
+split-add = Adicionar um commit para dividir as alterações
+split-save = Salvar os commits e continuar
+split-file-to = Enviar o arquivo para o commit { $commit }
+split-file-keep = Manter o arquivo em @
+split-change-to = Enviar para o commit { $commit }
+split-change-keep = Manter em @
+split-remove = Remover commit
+split-under = Sob @
+split-parallel = Em paralelo
+split-commit = Commit { $number }
+split-description = Descrição do commit { $number }
+split-note = Divisão de { $changes } em { $commits }.
+split-dot-commit = A alteração { $number } vai para o commit { $commit }
+split-dot-stays = A alteração { $number } fica em @
+split-blocked-change = O commit { $commit } não tem alteração
+split-blocked-description = O commit { $commit } não tem descrição
+
 ## Open dialog
 
 open-title-merge = Abrir uma mesclagem
@@ -531,6 +557,11 @@ err-unknown-operation = nenhuma operação { $op }: { $reason }
 err-no-working-copy-at = o workspace não tem @ na operação { $op }
 err-no-hunk = nenhum bloco { $hunk }; há { $count }
 err-not-a-destination = { $rev } não é um ancestral mutável de @ em --into
+err-no-change = nenhuma alteração { $change }; há { $count }
+err-no-commit = nenhum commit { $commit }; há { $count }
+err-empty-commit = o commit { $commit } não recebe nenhuma alteração
+err-parallel-with-children = @ tem filhos; --parallel divide apenas um commit sem filhos
+err-dragged-path = { $path } também mudaria: mova juntos um arquivo e o diretório que o substitui
 err-repository-moved = o repositório mudou desde a operação { $op }; liste os blocos novamente
 err-changed-since-absorb = o repositório mudou desde a absorção, que não é desfeita; consulte jj op log
 err-changed-since-preview = o repositório mudou desde a prévia na operação { $op }; nada foi gravado. Salve de novo para ver uma nova prévia

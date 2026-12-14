@@ -209,6 +209,32 @@ working-copy-stale = Die Arbeitskopie ist veraltet: jj workspace update-stale au
 index-left-alone = Der Konflikt hat sich außerhalb von triad geändert: Der Git-Index bleibt unverändert.
 absorb-skipped = { $path } übersprungen: { $reason }
 
+## Split window
+
+count-changes =
+    { $count ->
+        [one] { $count } Änderung
+       *[other] { $count } Änderungen
+    }
+split-title = { $change } aufteilen
+split-write = Fertig
+split-add = Einen Commit hinzufügen, in den Änderungen aufgeteilt werden
+split-save = Die Commits speichern und weitermachen
+split-file-to = Die Datei an Commit { $commit } senden
+split-file-keep = Die Datei in @ behalten
+split-change-to = An Commit { $commit } senden
+split-change-keep = In @ behalten
+split-remove = Commit entfernen
+split-under = Unter @
+split-parallel = Parallel
+split-commit = Commit { $number }
+split-description = Beschreibung von Commit { $number }
+split-note = { $changes } in { $commits } aufgeteilt.
+split-dot-commit = Änderung { $number } geht in Commit { $commit }
+split-dot-stays = Änderung { $number } bleibt in @
+split-blocked-change = Commit { $commit } hat keine Änderung
+split-blocked-description = Commit { $commit } hat keine Beschreibung
+
 ## Open dialog
 
 open-title-merge = Merge öffnen
@@ -522,6 +548,11 @@ err-unknown-operation = keine Operation { $op }: { $reason }
 err-no-working-copy-at = der Workspace hat bei Operation { $op } kein @
 err-no-hunk = kein Hunk { $hunk }; es gibt { $count }
 err-not-a-destination = { $rev } ist in --into kein veränderlicher Vorfahre von @
+err-no-change = keine Änderung { $change }; es gibt { $count }
+err-no-commit = kein Commit { $commit }; es gibt { $count }
+err-empty-commit = Commit { $commit } erhält keine Änderung
+err-parallel-with-children = @ hat Kinder; --parallel teilt nur einen Commit ohne Kinder
+err-dragged-path = { $path } würde sich auch ändern: Datei und ersetzendes Verzeichnis gemeinsam verschieben
 err-repository-moved = das Repository hat sich seit Operation { $op } geändert; Hunks erneut auflisten
 err-changed-since-absorb = das Repository hat sich seit dem Absorbieren geändert, das nicht widerrufen wird; siehe jj op log
 err-changed-since-preview = das Repository hat sich seit der Vorschau bei Operation { $op } geändert; nichts wurde geschrieben. Erneut speichern, um eine neue Vorschau zu erhalten
