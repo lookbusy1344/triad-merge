@@ -124,6 +124,10 @@ pub enum JjError {
     /// `split --parallel` of a `@` with children, which would lose the changes it moves.
     #[error("@ has children; --parallel splits only a commit without children")]
     ParallelWithChildren,
+    /// `split --apply` that would change a path it does not move: a file and the directory
+    /// that replaces it cannot part.
+    #[error("{0} would change too: move a file and the directory that replaces it together")]
+    DraggedPath(camino::Utf8PathBuf),
     /// `absorb --apply` at an operation the repository has moved past: the hunk numbers may
     /// name other hunks now.
     #[error("the repository changed since operation {0}; list the hunks again")]

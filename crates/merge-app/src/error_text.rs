@@ -261,6 +261,9 @@ impl Namer {
                 self.say("err-empty-commit", &[("commit", (*commit).into())])
             }
             JjError::ParallelWithChildren => self.say("err-parallel-with-children", &[]),
+            JjError::DraggedPath(path) => {
+                self.say("err-dragged-path", &[("path", path.as_str().into())])
+            }
             JjError::RepositoryMoved(op) => self.say("err-repository-moved", &[("op", op.into())]),
             JjError::ChangedSinceAbsorb => self.say("err-changed-since-absorb", &[]),
             JjError::EditedWhileStale => self.say("err-edited-while-stale", &[]),

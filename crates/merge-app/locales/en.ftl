@@ -559,6 +559,7 @@ err-no-change = no change { $change }; there are { $count }
 err-no-commit = no commit { $commit }; there are { $count }
 err-empty-commit = commit { $commit } takes no change
 err-parallel-with-children = @ has children; --parallel splits only a commit without children
+err-dragged-path = { $path } would change too: move a file and the directory that replaces it together
 err-repository-moved = the repository changed since operation { $op }; list the hunks again
 err-changed-since-absorb = the repository changed since the absorb, which is not undone; see jj op log
 err-changed-since-preview = the repository changed since the preview at operation { $op }; nothing is written. Save again to preview it afresh

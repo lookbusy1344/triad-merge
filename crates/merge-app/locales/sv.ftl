@@ -552,6 +552,7 @@ err-no-change = ingen ändring { $change }; det finns { $count }
 err-no-commit = ingen commit { $commit }; det finns { $count }
 err-empty-commit = commit { $commit } får ingen ändring
 err-parallel-with-children = @ har barn; --parallel delar bara en commit utan barn
+err-dragged-path = { $path } skulle också ändras: flytta en fil och katalogen som ersätter den tillsammans
 err-repository-moved = förrådet har ändrats sedan operation { $op }; lista styckena igen
 err-changed-since-absorb = lagret har ändrats sedan absorberingen, som inte ångras; se jj op log
 err-changed-since-preview = förrådet har ändrats sedan förhandsvisningen vid operation { $op }; inget skrevs. Spara igen för en ny förhandsvisning

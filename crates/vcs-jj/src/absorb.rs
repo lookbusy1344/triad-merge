@@ -270,11 +270,17 @@ impl JjRepository {
         files: &[ChangedFile],
         planned: &[Planned],
     ) -> Result<Vec<AbsorbHunk>, VcsError> {
+        // The hunks of a file are in text order.
+        let mut counters: Vec<[LineCounter<'_>; 2]> = files
+            .iter()
+            .map(|file| [LineCounter::new(&file.left), LineCounter::new(&file.right)])
+            .collect();
         planned
             .iter()
             .enumerate()
             .map(|(index, hunk)| {
                 let file = &files[hunk.file];
+                let [left, right] = &mut counters[hunk.file];
                 let goes = hunk.goes.clone().named(|id| {
                     let commit =
                         repo.store().get_commit(&id).map_err(backend("reading a commit"))?;
@@ -283,8 +289,8 @@ impl JjRepository {
                 Ok(AbsorbHunk {
                     number: index + 1,
                     path: Utf8PathBuf::from(hunk.path.as_internal_file_string()),
-                    left: lines(&file.left, &hunk.left),
-                    right: lines(&file.right, &hunk.right),
+                    left: left.lines(&hunk.left),
+                    right: right.lines(&hunk.right),
                     goes,
                     before: file.left[hunk.left.clone()].to_vec(),
                     after: file.right[hunk.right.clone()].to_vec(),
@@ -559,24 +565,48 @@ pub(crate) fn combine(left: &[u8], right: &[u8], ranges: &[RangePair]) -> Vec<u8
     text
 }
 
-/// The line range, from 0, of the byte range `bytes` of `text`, which starts and ends at
-/// line starts or at the end of `text`. A last line without a newline counts as a line.
-#[expect(
-    clippy::naive_bytecount,
-    reason = "once per hunk in the report, over one file; not worth a dependency"
-)]
-pub(crate) fn lines(text: &[u8], bytes: &Range<usize>) -> Range<usize> {
-    let line = |end: usize| {
-        let newlines = text[..end].iter().filter(|&&byte| byte == b'\n').count();
-        let unterminated = end == text.len() && text.last().is_some_and(|&byte| byte != b'\n');
-        newlines + usize::from(unterminated)
-    };
-    line(bytes.start)..line(bytes.end)
+/// Gives the lines of byte ranges of one text that come in text order, in one pass over it.
+pub(crate) struct LineCounter<'a> {
+    text: &'a [u8],
+    /// The bytes counted, and the newlines in them.
+    at: usize,
+    newlines: usize,
+}
+
+impl<'a> LineCounter<'a> {
+    pub(crate) fn new(text: &'a [u8]) -> Self {
+        Self { text, at: 0, newlines: 0 }
+    }
+
+    /// The line range, from 0, of the byte range `bytes`, which starts and ends at line
+    /// starts or at the end of the text. A last line without a newline counts as a line.
+    /// `bytes` does not start before the end of the range before it.
+    pub(crate) fn lines(&mut self, bytes: &Range<usize>) -> Range<usize> {
+        self.line(bytes.start)..self.line(bytes.end)
+    }
+
+    #[expect(clippy::naive_bytecount, reason = "one pass over each file; not worth a dependency")]
+    fn line(&mut self, end: usize) -> usize {
+        self.newlines += self.text[self.at..end].iter().filter(|&&byte| byte == b'\n').count();
+        self.at = end;
+        let unterminated =
+            end == self.text.len() && self.text.last().is_some_and(|&byte| byte != b'\n');
+        self.newlines + usize::from(unterminated)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_counter_gives_the_lines_of_ranges_in_text_order() {
+        let mut counter = LineCounter::new(b"a\nb\nc\nd");
+        assert_eq!(counter.lines(&(0..2)), 0..1);
+        assert_eq!(counter.lines(&(2..2)), 1..1);
+        assert_eq!(counter.lines(&(4..7)), 2..4);
+        assert_eq!(counter.lines(&(7..7)), 4..4);
+    }
 
     fn id(byte: u8) -> CommitId {
         CommitId::new(vec![byte])
@@ -608,16 +638,16 @@ mod tests {
 
     #[test]
     fn lines_count_newlines_before_each_end() {
-        assert_eq!(lines(b"a\nb\nc\n", &(2..4)), 1..2);
-        assert_eq!(lines(b"a\nb\nc\n", &(6..6)), 3..3);
+        assert_eq!(LineCounter::new(b"a\nb\nc\n").lines(&(2..4)), 1..2);
+        assert_eq!(LineCounter::new(b"a\nb\nc\n").lines(&(6..6)), 3..3);
     }
 
     #[test]
     fn lines_count_a_last_line_without_a_newline() {
-        assert_eq!(lines(b"a\nb\nc", &(4..5)), 2..3);
-        assert_eq!(lines(b"a\nb\nc", &(0..5)), 0..3);
-        assert_eq!(lines(b"a\nb\nc", &(5..5)), 3..3);
-        assert_eq!(lines(b"c", &(0..1)), 0..1);
-        assert_eq!(lines(b"", &(0..0)), 0..0);
+        assert_eq!(LineCounter::new(b"a\nb\nc").lines(&(4..5)), 2..3);
+        assert_eq!(LineCounter::new(b"a\nb\nc").lines(&(0..5)), 0..3);
+        assert_eq!(LineCounter::new(b"a\nb\nc").lines(&(5..5)), 3..3);
+        assert_eq!(LineCounter::new(b"c").lines(&(0..1)), 0..1);
+        assert_eq!(LineCounter::new(b"").lines(&(0..0)), 0..0);
     }
 }

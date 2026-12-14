@@ -482,6 +482,7 @@ err-no-change = 没有变更 { $change }；共有 { $count } 个
 err-no-commit = 没有提交 { $commit }；共有 { $count } 个
 err-empty-commit = 提交 { $commit } 没有分到任何变更
 err-parallel-with-children = @ 有子提交；--parallel 只拆分没有子提交的提交
+err-dragged-path = { $path } 也会改变：请将文件和替换它的目录一起移动
 err-repository-moved = 自操作 { $op } 以来仓库已变更；请重新列出差异块
 err-changed-since-absorb = 吸收之后仓库已更改，因此未撤销；请查看 jj op log
 err-changed-since-preview = 自操作 { $op } 的预览以来仓库已变更；未写入任何内容。请再次保存以重新预览

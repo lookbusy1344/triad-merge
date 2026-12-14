@@ -565,6 +565,7 @@ err-no-change = aucune modification { $change } ; il y en a { $count }
 err-no-commit = aucun commit { $commit } ; il y en a { $count }
 err-empty-commit = le commit { $commit } ne reçoit aucune modification
 err-parallel-with-children = @ a des enfants ; --parallel ne divise qu’un commit sans enfants
+err-dragged-path = { $path } changerait aussi : déplacez ensemble un fichier et le répertoire qui le remplace
 err-repository-moved = le dépôt a changé depuis l’opération { $op } ; listez de nouveau les blocs
 err-changed-since-absorb = le dépôt a changé depuis l’absorption, qui n’est pas annulée ; voir jj op log
 err-changed-since-preview = le dépôt a changé depuis l’aperçu à l’opération { $op } ; rien n’est écrit. Enregistrez de nouveau pour un nouvel aperçu

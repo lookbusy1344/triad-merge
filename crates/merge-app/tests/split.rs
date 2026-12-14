@@ -647,6 +647,24 @@ mod jj_repo {
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 
+    // The seeds order the old load after the new listing in some runs.
+    #[gpui_kit::test(iterations = 40)]
+    fn a_load_that_a_refresh_replaced_never_shows(cx: &mut TestAppContext) {
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        send(cx, &started, "1");
+        crate::common::click_rendered(cx, started.window, REFRESH_ID);
+        // The new listing sends every change back to `@`, and starts the load of a.txt.
+        while targets(cx, &started.view).iter().any(Option::is_some) {
+            assert!(cx.executor().tick(), "the listing lands");
+        }
+        let newer = b"1\nNEW\n3\n4\n5\n6\n7\n";
+        std::fs::write(fixture.root().join("a.txt"), newer).expect("a.txt is written");
+        crate::common::click_rendered(cx, started.window, REFRESH_ID);
+        cx.run_until_parked();
+        assert_eq!(panes(cx, &started.view), Some([text(A_BEFORE), text(newer)]));
+    }
+
     /// Open the context menu of `id` and let it render.
     fn right_click(cx: &mut TestAppContext, started: &Started, id: impl Into<gpui_kit::ElementId>) {
         use gpui_kit::test::TestWindowExt as _;
@@ -658,6 +676,32 @@ mod jj_repo {
     /// Item `ix`, from 0, of the open context menu; a separator takes an index too.
     fn menu_item(ix: usize) -> gpui_kit::ElementId {
         gpui_kit::ElementId::Integer(ix as u64)
+    }
+
+    #[gpui_kit::test]
+    fn the_menu_of_a_pane_routes_the_change_under_the_pointer_inside_a_selection(
+        cx: &mut TestAppContext,
+    ) {
+        use gpui_kit::{Modifiers, MouseButton, VisualTestContext};
+        // In "1\nTWO\n3\n4\n5\nSIX\n7\n", TWO is bytes 2..5 and SIX starts at 12.
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        let right = editor(cx, &started, Side::Right);
+        // A selection over both changes, its caret in the second.
+        right.update(cx, |state, cx| state.set_selected_range(1..14, cx));
+        cx.run_until_parked();
+        assert_eq!(current(cx, &started.view), Some(1));
+        let two = cx.read(|cx| right.read(cx).range_to_bounds(&(2..5))).expect("TWO is drawn");
+        assert_eq!(cx.read(|cx| right.read(cx).selected_range()), 1..14);
+        let mut visual = VisualTestContext::from_window(started.window, cx);
+        visual.simulate_mouse_down(two.center(), MouseButton::Right, Modifiers::default());
+        visual.simulate_mouse_up(two.center(), MouseButton::Right, Modifiers::default());
+        visual.run_until_parked();
+        assert_eq!(current(cx, &started.view), Some(0));
+        assert_eq!(cx.read(|cx| right.read(cx).selected_range()), 1..14);
+        // The editor's menu is native, so its action goes by its key.
+        press(cx, started.window, "1");
+        assert_eq!(targets(cx, &started.view), [Some(1), None, None]);
     }
 
     #[gpui_kit::test]

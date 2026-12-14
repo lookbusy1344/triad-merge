@@ -552,6 +552,7 @@ err-no-change = keine Änderung { $change }; es gibt { $count }
 err-no-commit = kein Commit { $commit }; es gibt { $count }
 err-empty-commit = Commit { $commit } erhält keine Änderung
 err-parallel-with-children = @ hat Kinder; --parallel teilt nur einen Commit ohne Kinder
+err-dragged-path = { $path } würde sich auch ändern: Datei und ersetzendes Verzeichnis gemeinsam verschieben
 err-repository-moved = das Repository hat sich seit Operation { $op } geändert; Hunks erneut auflisten
 err-changed-since-absorb = das Repository hat sich seit dem Absorbieren geändert, das nicht widerrufen wird; siehe jj op log
 err-changed-since-preview = das Repository hat sich seit der Vorschau bei Operation { $op } geändert; nichts wurde geschrieben. Erneut speichern, um eine neue Vorschau zu erhalten

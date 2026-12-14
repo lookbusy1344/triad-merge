@@ -552,6 +552,7 @@ err-no-change = geen wijziging { $change }; er zijn er { $count }
 err-no-commit = geen commit { $commit }; er zijn er { $count }
 err-empty-commit = commit { $commit } krijgt geen wijziging
 err-parallel-with-children = @ heeft kinderen; --parallel splitst alleen een commit zonder kinderen
+err-dragged-path = { $path } zou ook veranderen: verplaats een bestand en de map die het vervangt samen
 err-repository-moved = de repository is gewijzigd sinds bewerking { $op }; toon de blokken opnieuw
 err-changed-since-absorb = de repository is gewijzigd sinds het absorberen, dat niet ongedaan wordt gemaakt; zie jj op log
 err-changed-since-preview = de repository is gewijzigd sinds de voorvertoning bij bewerking { $op }; er is niets geschreven. Sla opnieuw op voor een nieuwe voorvertoning

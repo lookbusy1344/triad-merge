@@ -285,6 +285,180 @@ mod jj_repo {
     }
 
     #[test]
+    fn a_parallel_split_of_some_paths_keeps_the_other_changes_in_at() {
+        let (fixture, _) = working_copy();
+        let before = fixture.tree_entries(&fixture.working_copy_commit());
+        let paths = [Utf8PathBuf::from("b.txt")];
+        let one = ["one".to_owned()];
+        split(
+            &fixture,
+            &SplitRequest {
+                paths: &paths,
+                placement: Placement::Parallel,
+                apply: true,
+                ..request(&one, &[(1, 1)])
+            },
+        )
+        .expect("the split is written");
+        let mut expected = before;
+        expected.insert("b.txt".to_owned(), file("x\ny\nz\n"));
+        assert_eq!(fixture.tree_entries(&fixture.working_copy_commit()), expected);
+    }
+
+    #[test]
+    fn a_parallel_split_keeps_the_resolution_of_a_skipped_path() {
+        let fixture = Fixture::new();
+        fixture.three_way("c.txt", [b"base\n", b"left\n", b"right\n"]);
+        fixture.check_out_to_disk();
+        std::fs::write(fixture.root().join("c.txt"), b"resolved\n").expect("c.txt is written");
+        std::fs::write(fixture.root().join("d.txt"), b"d\n").expect("d.txt is written");
+        applied(&fixture, &["one"], &[(1, 1)], Placement::Parallel);
+        let at = fixture.tree_entries(&fixture.working_copy_commit());
+        assert_eq!(at["c.txt"], file("resolved\n"));
+        assert!(!at.contains_key("d.txt"));
+    }
+
+    /// `base` holds the file `node` and `dir/child`. `@` puts a directory in place of the
+    /// first and a file in place of the directory `dir`.
+    fn replaced_paths() -> Fixture {
+        let fixture = Fixture::new();
+        let base = fixture.commit_entries_on(
+            &[],
+            "base",
+            &[("node", Entry::File(b"file\n")), ("dir/child", Entry::File(b"child\n"))],
+        );
+        let wc = fixture.commit_over(
+            &[&base],
+            "work in progress",
+            &[
+                ("node", None),
+                ("node/child", Some(Entry::File(b"new child\n"))),
+                ("dir/child", None),
+                ("dir", Some(Entry::File(b"new file\n"))),
+            ],
+        );
+        fixture.edit(&wc);
+        fixture.check_out_to_disk();
+        fixture
+    }
+
+    fn refused(
+        fixture: &Fixture,
+        paths: &[Utf8PathBuf],
+        commits: &[&str],
+        to: &[(usize, usize)],
+        placement: Placement,
+    ) -> String {
+        let commits: Vec<String> = commits.iter().map(|&c| c.to_owned()).collect();
+        let before = fixture.working_copy_id();
+        let request = SplitRequest { paths, placement, apply: true, ..request(&commits, to) };
+        let message = error(split(fixture, &request));
+        assert_eq!(fixture.working_copy_id(), before);
+        message
+    }
+
+    fn dragged(path: &str) -> String {
+        format!("{path} would change too: move a file and the directory that replaces it together")
+    }
+
+    #[test]
+    fn a_file_and_the_directory_in_its_place_are_listed_as_two_changes() {
+        let listed: Vec<_> =
+            rows(&listed(&replaced_paths())).into_iter().map(|row| (row.0, row.1, row.2)).collect();
+        assert_eq!(
+            listed,
+            [
+                (1, "dir".into(), ChangeKind::Added),
+                (2, "dir/child".into(), ChangeKind::Deleted),
+                (3, "node".into(), ChangeKind::Deleted),
+                (4, "node/child".into(), ChangeKind::Added),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_addition_cannot_leave_behind_the_deletion_that_makes_room_for_it() {
+        let fixture = replaced_paths();
+        for placement in [Placement::UnderWorkingCopy, Placement::Parallel] {
+            let one = |to| refused(&fixture, &[], &["one"], &[(to, 1)], placement);
+            assert_eq!(one(4), dragged("node"));
+            assert_eq!(one(1), dragged("dir/child"));
+        }
+    }
+
+    #[test]
+    fn in_parallel_a_deletion_cannot_leave_its_replacement_in_at() {
+        let fixture = replaced_paths();
+        let one = |to| refused(&fixture, &[], &["one"], &[(to, 1)], Placement::Parallel);
+        assert_eq!(one(3), dragged("node/child"));
+        assert_eq!(one(2), dragged("dir"));
+    }
+
+    #[test]
+    fn a_chain_takes_the_deletion_below_its_replacement_and_never_above() {
+        let fixture = replaced_paths();
+        assert_eq!(
+            refused(&fixture, &[], &["one", "two"], &[(4, 1), (3, 2)], Placement::UnderWorkingCopy),
+            dragged("node")
+        );
+        applied(&fixture, &["one", "two"], &[(3, 1), (4, 2)], Placement::UnderWorkingCopy);
+        let entries = |name: &str| {
+            let commit = fixture
+                .visible_commits()
+                .into_iter()
+                .find(|v| v.description == name)
+                .expect("the commit");
+            fixture.tree_entries(&commit.commit)
+        };
+        assert_eq!(entries("one").keys().collect::<Vec<_>>(), ["dir/child"]);
+        assert_eq!(entries("two")["node/child"], file("new child\n"));
+    }
+
+    #[test]
+    fn a_replacement_moves_as_one_in_parallel() {
+        let fixture = replaced_paths();
+        applied(&fixture, &["one"], &[(3, 1), (4, 1)], Placement::Parallel);
+        let at = fixture.tree_entries(&fixture.working_copy_commit());
+        assert_eq!(at.keys().collect::<Vec<_>>(), ["dir", "node"]);
+        assert_eq!(at["node"], file("file\n"));
+    }
+
+    #[test]
+    fn a_path_filter_cannot_part_a_replacement() {
+        let fixture = replaced_paths();
+        let paths = [Utf8PathBuf::from("node/child")];
+        assert_eq!(
+            refused(&fixture, &paths, &["one"], &[(1, 1)], Placement::UnderWorkingCopy),
+            dragged("node")
+        );
+    }
+
+    #[test]
+    fn a_change_of_the_executable_bit_alone_is_one_mode_change() {
+        let fixture = Fixture::new();
+        let base = fixture.commit_entries_on(&[], "base", &[("run.sh", Entry::File(b"go\n"))]);
+        let wc = fixture.commit_over(
+            &[&base],
+            "work in progress",
+            &[("run.sh", Some(Entry::Executable(b"go\n")))],
+        );
+        fixture.edit(&wc);
+        fixture.check_out_to_disk();
+        assert_eq!(rows(&listed(&fixture)), [(1, "run.sh".into(), ChangeKind::Mode, None, None)]);
+        applied(&fixture, &["bit"], &[(1, 1)], Placement::Parallel);
+        let commit = fixture
+            .visible_commits()
+            .into_iter()
+            .find(|v| v.description == "bit")
+            .expect("the new commit");
+        assert_eq!(
+            fixture.tree_entries(&commit.commit)["run.sh"],
+            Stored::Executable("go\n".to_owned())
+        );
+        assert_eq!(fixture.tree_entries(&fixture.working_copy_commit())["run.sh"], file("go\n"));
+    }
+
+    #[test]
     fn choices_that_name_nothing_are_refused_before_anything_is_written() {
         let (fixture, _) = working_copy();
         let one = ["one".to_owned()];

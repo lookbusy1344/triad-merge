@@ -567,6 +567,7 @@ err-no-change = brak zmiany { $change }; liczba zmian: { $count }
 err-no-commit = brak commita { $commit }; liczba commitów: { $count }
 err-empty-commit = commit { $commit } nie dostaje żadnej zmiany
 err-parallel-with-children = @ ma potomków; --parallel dzieli tylko commit bez potomków
+err-dragged-path = { $path } też by się zmienił: przenieś razem plik i katalog, który go zastępuje
 err-repository-moved = repozytorium zmieniło się od operacji { $op }; wyświetl fragmenty ponownie
 err-changed-since-absorb = repozytorium zmieniło się od wchłonięcia, które nie zostaje cofnięte; zobacz jj op log
 err-changed-since-preview = repozytorium zmieniło się od podglądu przy operacji { $op }; nic nie zapisano. Zapisz ponownie, aby zobaczyć nowy podgląd

@@ -494,6 +494,7 @@ err-no-change = 변경 { $change }이(가) 없습니다. 변경은 { $count }개
 err-no-commit = 커밋 { $commit }이(가) 없습니다. 커밋은 { $count }개입니다
 err-empty-commit = 커밋 { $commit }에 들어가는 변경이 없습니다
 err-parallel-with-children = @에 자식이 있습니다. --parallel은 자식이 없는 커밋만 나눕니다
+err-dragged-path = { $path }도 변경됩니다. 파일과 그 파일을 대체하는 디렉터리를 함께 옮기세요
 err-repository-moved = 작업 { $op } 이후 저장소가 바뀌었습니다. 헝크를 다시 나열하세요
 err-changed-since-absorb = 흡수 이후 저장소가 바뀌어 되돌리지 않습니다. jj op log를 확인하세요
 err-changed-since-preview = 작업 { $op }에서 미리 본 이후 저장소가 바뀌었습니다. 아무것도 쓰지 않았습니다. 다시 저장하면 새로 미리 봅니다

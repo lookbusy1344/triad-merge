@@ -30,8 +30,8 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, v_fl
 use gpui_kit::{
     Action, AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity, FocusHandle,
     Focusable as _, Hsla, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _,
-    Pixels, Render, ScrollHandle, SharedString, Styled as _, Subscription, Window, actions, div,
-    hsla, px,
+    Pixels, Render, ScrollHandle, SharedString, Styled as _, Subscription, Task, Window, actions,
+    div, hsla, px,
 };
 use merge_config::settings::{Colour, Colours, Themed};
 use merge_core::diff::DiffOptions;
@@ -237,7 +237,10 @@ struct File {
 /// The panes of one file.
 enum Panes {
     Unloaded,
-    Loading,
+    /// The load in flight. A new listing drops it, so it cannot land on another file.
+    Loading {
+        _load: Task<()>,
+    },
     Shown {
         diff: Entity<DiffWindow>,
         _clicks: [Subscription; 2],
@@ -684,7 +687,6 @@ impl SplitWindow {
         let Some(listed) = &self.listed else {
             return;
         };
-        self.panes[file] = Panes::Loading;
         let at = listed.at_id.clone();
         let path = listed.changes[self.files[file].changes.start].path.clone();
         let (cwd, discovery) = (self.start.cwd.clone(), self.start.discovery.clone());
@@ -692,13 +694,13 @@ impl SplitWindow {
             let mut repo = discovery.find([cwd.as_path()]);
             merge_session::native::load_absorbed(&mut repo, &at, &path)
         });
-        cx.spawn_in(window, async move |this, cx| {
+        let landing = cx.spawn_in(window, async move |this, cx| {
             let loaded = loaded.await;
             crate::ignore_closed_view(
                 this.update_in(cx, |this, window, cx| this.loaded(file, loaded, window, cx)),
             );
-        })
-        .detach();
+        });
+        self.panes[file] = Panes::Loading { _load: landing };
     }
 
     fn loaded(
@@ -708,10 +710,6 @@ impl SplitWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !matches!(self.panes.get(file), Some(Panes::Loading)) {
-            // A new listing replaced the files meanwhile.
-            return;
-        }
         let AbsorbedFile { parents, at, .. } = match loaded {
             Ok(loaded) => loaded,
             Err(error) => {
@@ -753,7 +751,7 @@ impl SplitWindow {
         });
         let this = cx.weak_entity();
         let menu: diff_window::PaneMenu = Rc::new(move |menu, _, cx| match this.upgrade() {
-            Some(view) => view.read(cx).change_menu(file, menu, cx),
+            Some(view) => view.update(cx, |view, cx| view.change_menu(file, menu, cx)),
             None => menu,
         });
         diff.update(cx, |diff, _| diff.set_pane_menu(Side::Right, menu));
@@ -818,18 +816,21 @@ impl SplitWindow {
         commits.chain([keep]).collect()
     }
 
-    /// The menu of a right-click in the `@` pane of `file`: empty outside a change.
-    fn change_menu(&self, file: usize, menu: NativeMenu, cx: &App) -> NativeMenu {
+    /// The menu of a right-click in the `@` pane of `file`: empty outside a change. The change
+    /// under the pointer becomes current, so the menu's actions route it.
+    fn change_menu(&mut self, file: usize, menu: NativeMenu, cx: &mut Context<Self>) -> NativeMenu {
         let Some(Panes::Shown { diff, .. }) = self.panes.get(file) else {
             return menu;
         };
         let change = diff
             .read(cx)
-            .changed_lines_at_caret(Side::Right, cx)
+            .changed_lines_at_menu(Side::Right, cx)
             .and_then(|lines| self.change_at(file, &lines, cx));
         let Some(change) = change else {
             return menu;
         };
+        self.current = Some(change);
+        cx.notify();
         let choices = self.choices_for(change);
         let last = choices.len() - 1;
         choices.into_iter().enumerate().fold(menu, |menu, (ix, choice)| {
@@ -841,8 +842,8 @@ impl SplitWindow {
     fn change_picked(&mut self, file: usize, lines: &[Range<usize>; 2], cx: &mut Context<Self>) {
         let change = self.change_at(file, lines, cx);
         if change.is_some() && change != self.current {
+            // No reveal: the change is on screen, and a reveal moves the caret off a selection.
             self.current = change;
-            self.reveal_due = true;
             cx.notify();
         }
     }

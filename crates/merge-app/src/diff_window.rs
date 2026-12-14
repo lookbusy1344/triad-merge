@@ -914,10 +914,13 @@ impl DiffWindow {
         self.host.pane_menu = Some((side, menu));
     }
 
-    /// The lines of the changed region at the caret of `side`, left then right.
+    /// The lines of the changed region under the pointer at the last right-click in the pane
+    /// of `side`, left then right. Without one, the region at the caret.
     #[must_use]
-    pub fn changed_lines_at_caret(&self, side: Side, cx: &App) -> Option<[Range<usize>; 2]> {
-        let region = self.current(side, cx);
+    pub fn changed_lines_at_menu(&self, side: Side, cx: &App) -> Option<[Range<usize>; 2]> {
+        let editor = self.pane(side).editor.read(cx);
+        let at = editor.context_menu_offset().unwrap_or_else(|| editor.cursor());
+        let region = held_region(self.session.document(), self.pinned, side, at);
         let r = self.session.document().regions().get(region.get())?;
         (r.kind == Kind2::Changed).then(|| [r.lines(Side::Left), r.lines(Side::Right)])
     }

@@ -482,6 +482,7 @@ err-no-change = 変更 { $change } はありません。変更は { $count } 件
 err-no-commit = コミット { $commit } はありません。コミットは { $count } 件です
 err-empty-commit = コミット { $commit } に入る変更がありません
 err-parallel-with-children = @ に子があります。--parallel は子のないコミットだけを分割します
+err-dragged-path = { $path } も変更されます。ファイルとそれを置き換えるディレクトリは一緒に移動してください
 err-repository-moved = 操作 { $op } 以降にリポジトリが変更されました。ハンクを一覧し直してください
 err-changed-since-absorb = 吸収のあとにリポジトリが変わったため、元に戻しません。jj op log を参照してください
 err-changed-since-preview = 操作 { $op } でのプレビュー以降にリポジトリが変更されました。何も書き込まれていません。もう一度保存すると新しくプレビューします
