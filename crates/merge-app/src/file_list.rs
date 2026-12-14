@@ -15,7 +15,7 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, EventEmitter, FocusHandle, Focusable,
     Hsla, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels, Render,
-    Role, ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    Role, ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled,
     TestSupportExt as _, Toggled, UniformListScrollHandle, WeakEntity, Window, actions, div,
     prelude::FluentBuilder as _, px, uniform_list,
 };
@@ -417,12 +417,13 @@ impl Render for FileList {
         )
         .track_scroll(&self.scroll)
         .size_full();
+        // A routed list fills the column of its window, which holds the border.
+        let routed = matches!(self.content, Content::Routed { .. });
         v_flex()
             .flex_none()
-            .w(WIDTH)
+            .when(routed, Styled::w_full)
+            .when(!routed, |list| list.w(WIDTH).border_r_1().border_color(theme.border))
             .h_full()
-            .border_r_1()
-            .border_color(theme.border)
             .bg(theme.background)
             .text_color(theme.foreground)
             .font_family(theme.font_family.clone())

@@ -1,5 +1,6 @@
 //! Changes routed to targets, shared by the split window (spec §7.5.6) and the absorb window
-//! (spec §7.5.3): the files of `@` at the left, and the diff panes of the current file. A
+//! (spec §7.5.3): a column at the left with the files of `@` over the host's commits, and the
+//! diff panes of the current file. Each list of the column scrolls on its own. A
 //! target is a commit that a change can go into. A change with no target stays in `@`.
 //! Each change has a mark in the panes' gutter and a dot in the file list, in the colour of
 //! its target. A click on a dot or a mark sends its change to the next target, and from the
@@ -19,8 +20,9 @@ use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::{
     Action, AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle,
-    Hsla, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, SharedString,
-    Styled as _, Subscription, Task, Window, actions, div, hsla,
+    Hsla, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels,
+    ScrollHandle, SharedString, Styled as _, Subscription, Task, TestSupportExt as _, Window,
+    actions, div, hsla, px,
 };
 use merge_config::settings::{Colour, Colours, Themed};
 use merge_core::diff::DiffOptions;
@@ -37,7 +39,7 @@ use crate::diff_window::{
 use crate::file_list::{Dot, FileEvent, FileList};
 use crate::pick_list::{self, State};
 use crate::strings;
-use crate::tool_window::Note;
+use crate::tool_window::{self, Note};
 use crate::window::WindowSettings;
 use crate::{NextDifference, PreviousDifference};
 
@@ -70,6 +72,15 @@ actions!(
 
 /// The key context of the files and the panes, where the keys route the current change.
 pub(crate) const CHANGES_CONTEXT: &str = "RoutedChanges";
+
+/// The lower half of the column: the heading and the list of the host's commits.
+pub const COMMITS_ID: &str = "route-commits";
+/// The list of the host's commits, under their heading.
+const COMMIT_LIST_ID: &str = "route-commit-list";
+/// The heading of the commits, which counts them as changes, by the change IDs they show.
+pub const COMMITS_COUNT_ID: &str = "route-commits-count";
+/// The left column: the files over the commits (`docs/STYLE.md` § File list).
+const COLUMN_WIDTH: Pixels = px(320.);
 
 const ENTER: &str = "enter";
 const CHANGES_LIST_CONTEXT: &str = "RoutedChanges > PickList";
@@ -117,16 +128,17 @@ pub(crate) const KEYED_TARGETS: usize = 9;
 /// The colour of each target, target 1 first, on its marks, dots and row. Target 10 takes
 /// the colour of target 1 again. The theme has no series of nine colours, so these are fixed
 /// hues at one saturation and lightness, each 3:1 or more against white and against the dark
-/// theme's background.
+/// theme's background. Each hue is 25° or more from the default change-ID chip, so a chip
+/// stands out on the band of its row.
 pub const COMMIT_COLOURS: [Hsla; KEYED_TARGETS] = [
-    hsla(220. / 360., 0.70, 0.50, 1.),
+    hsla(215. / 360., 0.70, 0.50, 1.),
     hsla(25. / 360., 0.85, 0.48, 1.),
-    hsla(270. / 360., 0.60, 0.55, 1.),
+    hsla(245. / 360., 0.60, 0.55, 1.),
     hsla(175. / 360., 0.70, 0.36, 1.),
     hsla(330. / 360., 0.65, 0.50, 1.),
     hsla(70. / 360., 0.60, 0.35, 1.),
     hsla(45. / 360., 0.85, 0.40, 1.),
-    hsla(300. / 360., 0.55, 0.45, 1.),
+    hsla(310. / 360., 0.55, 0.45, 1.),
     hsla(195. / 360., 0.80, 0.40, 1.),
 ];
 
@@ -750,26 +762,72 @@ pub(crate) fn current_row(id: &'static str, row: &pick_list::Row, cx: &App) -> i
         .child(pick_list::row(id, row, State::default(), cx))
 }
 
-/// The files and the panes of `view`, under the focus `focus`, with `current` over the panes.
-/// The keys there route the current change. The host handles [`WriteChoices`].
+/// The commit list of a host: the targets it counts, the buttons of its heading, its focus,
+/// its scroll and its rows.
+pub(crate) struct Commits<'a> {
+    pub targets: usize,
+    pub buttons: Vec<AnyElement>,
+    pub focus: &'a FocusHandle,
+    pub scroll: &'a ScrollHandle,
+    pub rows: Vec<AnyElement>,
+}
+
+/// The column of the files over `commits`, and the panes with `current` over them. The files
+/// and the panes take the keys that route the current change. The commits are outside that
+/// key context, so a digit typed in a commit's field stays text. The host adds the handler
+/// of `WriteChoices`.
 pub(crate) fn changes_area(
     view: &Entity<RouteView>,
     focus: &FocusHandle,
     current: Option<AnyElement>,
+    commits: Commits<'_>,
     cx: &App,
 ) -> Div {
     let routing = view.read(cx);
-    let middle =
-        v_flex().flex_1().min_w_0().h_full().children(current).child(routing.render_panes(cx));
-    on_route_actions(div(), view)
+    let files = div().key_context(CHANGES_CONTEXT).size_full().child(routing.file_list.clone());
+    let middle = v_flex()
         .key_context(CHANGES_CONTEXT)
         .track_focus(focus)
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .children(current)
+        .child(routing.render_panes(cx));
+    on_route_actions(div(), view)
         .flex()
         .flex_1()
         .min_w_0()
         .h_full()
-        .child(routing.file_list.clone())
+        .child(column(files, commits, cx))
         .child(middle)
+}
+
+/// The left column: `files` over `commits`, each in half of it, each with its own scroll.
+pub(crate) fn column(files: impl IntoElement, commits: Commits<'_>, cx: &App) -> Div {
+    let border = cx.theme().border;
+    // Each half is a box without padding, so the list's inset stays inside its half.
+    let heading = strings::commits_summary(commits.targets).into();
+    let list = pick_list::list(COMMIT_LIST_ID, commits.focus, commits.scroll)
+        .flex_1()
+        .min_h_0()
+        .children(commits.rows);
+    let commits = v_flex()
+        .id(COMMITS_ID)
+        .test_support()
+        .flex_1()
+        .min_h_0()
+        .border_t_1()
+        .border_color(border)
+        .child(tool_window::header(COMMITS_COUNT_ID, Some(heading), commits.buttons, cx))
+        .child(list);
+    v_flex()
+        .flex_none()
+        .w(COLUMN_WIDTH)
+        .h_full()
+        .border_r_1()
+        .border_color(border)
+        .child(div().flex_1().min_h_0().child(files))
+        .child(commits)
 }
 
 /// Bind on `root` the keys that step through the changes of `view` and route the current one.
@@ -839,4 +897,34 @@ fn on_route_actions(root: Div, view: &Entity<RouteView>) -> Div {
         SendFileTo8 => Some(8),
         SendFileTo9 => Some(9),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{Hsla, rgb};
+    use merge_config::settings::DEFAULT_COLOURS;
+
+    use super::COMMIT_COLOURS;
+
+    /// The least distance, in degrees of hue, between a commit's band and the change-ID chip
+    /// on it, so the chip stands out from the band.
+    const LEAST_HUE_GAP: f32 = 25.;
+    const FULL_TURN: f32 = 360.;
+
+    fn hue_gap(a: f32, b: f32) -> f32 {
+        let gap = (a - b).abs() * FULL_TURN;
+        gap.min(FULL_TURN - gap)
+    }
+
+    #[test]
+    fn no_commit_band_takes_the_hue_of_the_change_id_chips_on_it() {
+        let chips = [DEFAULT_COLOURS.change_id.light, DEFAULT_COLOURS.change_id.dark]
+            .map(|colour| Hsla::from(rgb(colour.hex())).h);
+        for (ix, commit) in COMMIT_COLOURS.iter().enumerate() {
+            for chip in chips {
+                let gap = hue_gap(commit.h, chip);
+                assert!(gap >= LEAST_HUE_GAP, "commit {} is {gap}° from the chip", ix + 1);
+            }
+        }
+    }
 }

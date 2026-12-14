@@ -334,6 +334,12 @@ pub(crate) fn stack_inherited(path: &str, change: &str, origin: &str) -> String 
     t!("stack-inherited", path = path, change = change, origin = origin)
 }
 
+/// The heading of the commits under the files of the split and absorb windows. It names
+/// them changes, as the rows show their change IDs.
+pub(crate) fn commits_summary(commits: usize) -> String {
+    t!("count-changes", count = commits)
+}
+
 /// The stack window's summary: the conflicted commits listed.
 pub(crate) fn stack_summary(commits: usize) -> String {
     t!("count-commits", count = commits)
@@ -703,9 +709,9 @@ pub(crate) fn split_title(at: Option<&ChangeInfo>) -> SharedString {
     }
 }
 
-/// The split window's summary: the changes listed.
+/// The split window's summary: the changes listed, as hunks. A whole file counts as one.
 pub(crate) fn split_summary(changes: usize) -> String {
-    t!("count-changes", count = changes)
+    t!("count-hunks", count = changes)
 }
 
 /// Where the new commits go, as the placement button names it.
@@ -782,7 +788,7 @@ pub(crate) enum SplitBlock {
 pub(crate) fn split_commit(number: usize, changes: usize) -> Row {
     Row {
         text: t!("split-commit", number = number).into(),
-        trail: (changes > 0).then(|| format!("· {}", t!("count-changes", count = changes)).into()),
+        trail: (changes > 0).then(|| format!("· {}", t!("count-hunks", count = changes)).into()),
         ..Row::default()
     }
 }
@@ -804,7 +810,7 @@ pub(crate) fn split_save() -> SharedString {
 
 /// A commit that Save wrote: its change ID, its description and the number of its changes.
 pub(crate) fn split_saved(commit: &ChangeInfo, changes: usize) -> Row {
-    let trail = Some(format!("· {}", t!("count-changes", count = changes)).into());
+    let trail = Some(format!("· {}", t!("count-hunks", count = changes)).into());
     Row { trail, ..described(commit, false) }
 }
 
@@ -815,7 +821,7 @@ pub(crate) fn split_description(number: usize) -> SharedString {
 
 /// `@` as a choice, with the number of changes that stay when any.
 pub(crate) fn split_keep(at: &ChangeInfo, changes: usize) -> Row {
-    let trail = (changes > 0).then(|| format!("· {}", t!("count-changes", count = changes)).into());
+    let trail = (changes > 0).then(|| format!("· {}", t!("count-hunks", count = changes)).into());
     marked_working_copy(Row { trail, ..described(at, false) })
 }
 

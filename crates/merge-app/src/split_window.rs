@@ -1,5 +1,5 @@
-//! The split window (spec §7.5.6): the files of `@` at the left, the diff panes of the current
-//! file in the middle, and `@` with the new commits at the right. At the start every change
+//! The split window (spec §7.5.6): a column at the left with the files of `@` over `@` and the
+//! new commits, and the diff panes of the current file. At the start every change
 //! stays in `@`, and there is one new commit.
 //! Each change of the file has a mark in the panes' gutter and a dot in the file list, in the
 //! colour of its commit, and the outline of the commit column marks the commit of the current
@@ -45,7 +45,9 @@ use crate::tool_window::{self, Note};
 use crate::window::{Opening, WindowSettings};
 use crate::{ExitCode, strings, tooltip};
 
-pub use crate::route_view::{COMMIT_COLOURS, ChangeChoice, PANES_NOTE_ID};
+pub use crate::route_view::{
+    COMMIT_COLOURS, COMMITS_COUNT_ID, COMMITS_ID, ChangeChoice, PANES_NOTE_ID,
+};
 
 /// The element ids tests look up.
 pub const SPLIT_ID: &str = "split-write";
@@ -59,7 +61,6 @@ pub const SUMMARY_ID: &str = "split-summary";
 pub const RESULT_ID: &str = "split-result";
 pub const REMOVE_ID: &str = "split-remove";
 pub const CURRENT_ID: &str = "split-current";
-const COMMITS_ID: &str = "split-commits";
 
 /// The id of the row of the commit that Save wrote `index`th, counted from 0, newest first.
 #[must_use]
@@ -85,8 +86,6 @@ pub fn description_id(commit: usize) -> ElementId {
 /// The window's size: the file list, two panes of the diff window and the commits.
 const WINDOW_WIDTH: Pixels = px(1280.);
 const WINDOW_HEIGHT: Pixels = px(800.);
-/// The commits' column, beside the panes.
-const COMMITS_WIDTH: Pixels = px(300.);
 /// The most new commits: one for each digit key.
 const MOST_COMMITS: usize = route_view::KEYED_TARGETS;
 /// The space under a commit's row round its description field.
@@ -535,13 +534,24 @@ impl SplitWindow {
     }
 
     /// The files and the panes, with the current change over the panes.
-    fn render_changes(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_changes(
+        &self,
+        buttons: Vec<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let view = self.routing()?;
         let current = self.current(cx).map(|change| {
             let row = strings::split_change(&self.changes()[change], self.targets(cx)[change]);
             route_view::current_row(CURRENT_ID, &row, cx).into_any_element()
         });
-        let area = route_view::changes_area(view, &self.changes_focus, current, cx)
+        let commits = route_view::Commits {
+            targets: self.commits,
+            buttons,
+            focus: &self.commits_focus,
+            scroll: &self.commits_scroll,
+            rows: self.render_commits(cx),
+        };
+        let area = route_view::changes_area(view, &self.changes_focus, current, commits, cx)
             .on_action(cx.listener(|this, _: &WriteChoices, _, cx| this.split(true, cx)));
         Some(area.into_any_element())
     }
@@ -559,7 +569,6 @@ fn pane_titles(listed: &Split) -> [String; 2] {
 impl Render for SplitWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.prepare(window, cx);
-        let border = cx.theme().border;
         let summary =
             self.listed.is_some().then(|| strings::split_summary(self.changes().len()).into());
         let refresh = tool_window::refresh_button(
@@ -604,13 +613,9 @@ impl Render for SplitWindow {
             }
             None => split.into_any_element(),
         };
-        let buttons = vec![
-            refresh.into_any_element(),
-            placement.into_any_element(),
-            add.into_any_element(),
-            save.into_any_element(),
-            split,
-        ];
+        let buttons = vec![refresh.into_any_element(), save.into_any_element(), split];
+        // The buttons that add or place the new commits stand over them.
+        let commit_buttons = vec![placement.into_any_element(), add.into_any_element()];
         let result = self.listed.as_ref().map(|listed| {
             let text = strings::split_result(self.placement, self.commits, &listed.parents);
             tool_window::footer(RESULT_ID, text.into(), cx)
@@ -618,7 +623,7 @@ impl Render for SplitWindow {
         let title = strings::split_title(self.listed.as_ref().map(|listed| &listed.at));
         // Before the first listing, the area still holds the focus the window opens on.
         let changes = self
-            .render_changes(cx)
+            .render_changes(commit_buttons, cx)
             .unwrap_or_else(|| div().track_focus(&self.changes_focus).flex_1().into_any_element());
         let this = cx.entity().downgrade();
         tool_window::frame(&self.fit, title, window, cx, move |_, cx| {
@@ -626,16 +631,7 @@ impl Render for SplitWindow {
         })
         .child(tool_window::header(SUMMARY_ID, summary, buttons, cx))
         .children(tool_window::status(NOTE_ID, self.note.as_ref(), cx))
-        .child(
-            tool_window::body().child(changes).child(
-                pick_list::list(COMMITS_ID, &self.commits_focus, &self.commits_scroll)
-                    .w(COMMITS_WIDTH)
-                    .flex_none()
-                    .border_l_1()
-                    .border_color(border)
-                    .children(self.render_commits(cx)),
-            ),
-        )
+        .child(tool_window::body().child(changes))
         .children(result)
     }
 }

@@ -1,5 +1,5 @@
-//! The absorb window (spec §7.5.3): the files of `@` at the left, the diff panes of the
-//! current hunk's file in the middle, and `@` with the commits a hunk may go into at the right.
+//! The absorb window (spec §7.5.3): a column at the left with the files of `@` over `@` and
+//! the commits a hunk may go into, and the diff panes of the current hunk's file.
 //! Each hunk starts in the commit that wrote its lines, or in `@` when it stays. The files,
 //! the panes and the keys that route a hunk are in [`crate::route_view`]. The commits are its
 //! targets, children first, so the digit 1 sends a hunk into the child of `@`. A click on a
@@ -34,7 +34,9 @@ use crate::tool_window::{self, Note};
 use crate::window::{Opening, WindowSettings};
 use crate::{ExitCode, strings};
 
-pub use crate::route_view::{COMMIT_COLOURS, ChangeChoice, PANES_NOTE_ID};
+pub use crate::route_view::{
+    COMMIT_COLOURS, COMMITS_COUNT_ID, COMMITS_ID, ChangeChoice, PANES_NOTE_ID,
+};
 
 /// The element ids tests look up.
 pub const APPLY_ID: &str = "absorb-apply";
@@ -46,7 +48,6 @@ pub const EMPTY_ID: &str = "absorb-empty";
 pub const SUMMARY_ID: &str = "absorb-summary";
 pub const CURRENT_ID: &str = "absorb-current";
 pub const SKIPPED_ID: &str = "absorb-skipped";
-const COMMITS_ID: &str = "absorb-commits";
 
 /// The id of the row of destination `destination`, counted from 0, children first.
 #[must_use]
@@ -58,8 +59,6 @@ pub fn destination_id(destination: usize) -> ElementId {
 /// split window has them.
 const WINDOW_WIDTH: Pixels = px(1280.);
 const WINDOW_HEIGHT: Pixels = px(800.);
-/// The commits' column, beside the panes.
-const COMMITS_WIDTH: Pixels = px(300.);
 /// The titles of the panes: the parents of `@`, and `@`.
 const PARENTS_TITLE: &str = "@-";
 const AT_TITLE: &str = "@";
@@ -430,6 +429,16 @@ impl AbsorbWindow {
         keep.into_iter().chain(rows).collect()
     }
 
+    fn commits(&self, cx: &mut Context<Self>) -> route_view::Commits<'_> {
+        route_view::Commits {
+            targets: self.destinations().len(),
+            buttons: Vec::new(),
+            focus: &self.commits_focus,
+            scroll: &self.commits_scroll,
+            rows: self.render_commits(cx),
+        }
+    }
+
     /// The files and the panes, with the current hunk over the panes; or that there is no
     /// hunk.
     fn render_changes(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -440,14 +449,22 @@ impl AbsorbWindow {
                 .listed
                 .is_some()
                 .then(|| pick_list::note(EMPTY_ID, strings::absorb_empty(), muted));
-            return focused.p(pick_list::LIST_INSET).children(empty).into_any_element();
+            let files = div().p(pick_list::LIST_INSET).children(empty);
+            let commits = self.commits(cx);
+            return div()
+                .flex()
+                .flex_1()
+                .h_full()
+                .child(route_view::column(files, commits, cx))
+                .child(focused)
+                .into_any_element();
         };
         let current = self.current(cx).map(|hunk| {
             let target = self.chosen(cx)[hunk].and_then(|to| self.destination(to));
             let row = strings::absorb_hunk(&self.hunks()[hunk], target);
             route_view::current_row(CURRENT_ID, &row, cx).into_any_element()
         });
-        route_view::changes_area(view, &self.changes_focus, current, cx)
+        route_view::changes_area(view, &self.changes_focus, current, self.commits(cx), cx)
             .on_action(cx.listener(|this, _: &WriteChoices, _, cx| this.apply(cx)))
             .into_any_element()
     }
@@ -464,7 +481,6 @@ impl Render for AbsorbWindow {
         if let Some(view) = self.routing().cloned() {
             view.update(cx, |view, cx| view.prepare(window, cx));
         }
-        let border = cx.theme().border;
         let summary =
             self.listed.is_some().then(|| strings::absorb_summary(self.hunks().len()).into());
         let refresh = tool_window::refresh_button(
@@ -498,16 +514,7 @@ impl Render for AbsorbWindow {
         })
         .child(tool_window::header(SUMMARY_ID, summary, buttons, cx))
         .children(tool_window::status(NOTE_ID, self.note.as_ref(), cx))
-        .child(
-            tool_window::body().child(changes).child(
-                pick_list::list(COMMITS_ID, &self.commits_focus, &self.commits_scroll)
-                    .w(COMMITS_WIDTH)
-                    .flex_none()
-                    .border_l_1()
-                    .border_color(border)
-                    .children(self.render_commits(cx)),
-            ),
-        )
+        .child(tool_window::body().child(changes))
         .children(skipped)
     }
 }

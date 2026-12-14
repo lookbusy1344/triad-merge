@@ -397,7 +397,7 @@ triad-merge absorb src/ --into @-   # only these paths, only these commits
 triad-merge absorb --list           # print the list
 ```
 
-`absorb` opens a window with the same layout as [Split into commits](#split-into-commits-jj-enabled). The files of `@` are at the left, with a dot for each hunk. The panes of the current file are in the middle. `@` and the commits that a hunk can go into are at the right, newest first. Each hunk starts in the commit that last changed its lines. A hunk that stays in `@` has a grey dot, and the row over the panes gives the reason. Each commit has a colour and a number, and shows the number of hunks that go into it. The outline shows the commit of the current hunk.
+`absorb` opens a window with the same layout as [Split into commits](#split-into-commits-jj-enabled). A column at the left holds the files of `@`, with a dot for each hunk. Under the files are `@` and the commits that a hunk can go into, newest first. The panes of the current file are at the right. Each hunk starts in the commit that last changed its lines. A hunk that stays in `@` has a grey dot, and the row over the panes gives the reason. Each commit has a colour and a number, and shows the number of hunks that go into it. The outline shows the commit of the current hunk.
 
 - **Assign a hunk.** Press 1 to 9 to send the current hunk to that commit. Press 0 to keep it in `@`. triad then goes to the next hunk. A click on a commit changes nothing. Use ⌘↓ and ⌘↑ to move between hunks across files.
 - **Assign a file.** Press ⇧1 to ⇧9 to send all its hunks to a commit. Press ⇧0 to keep them in `@`. The context menus in the file list and `@` pane offer the same commands for a file or a hunk.
@@ -407,7 +407,19 @@ Apply writes the choices and closes the window. In the terminal, it then prints 
 
 Undo is available until something else changes the repository or its files. `jj undo` in the terminal also reverts the last absorb. If the repository changed after the list, Apply refuses. Click Refresh and choose again. Enter in the files or panes also takes Apply. To exit with code 0, close the window or press ⌘W. If there is nothing to absorb, `absorb` opens no window and exits with code 0.
 
-<img src="../images/absorb.png" width="1200" alt="The absorb window: three files with a dot for each hunk, the panes of discounts.py with a rewritten function going to commit 2 on an orange band, and @ with the three commits at the right">
+
+Absorb and Split into commits share the layout, the dots, the gutter marks, the keys and the menus. They are different in these ways:
+
+| | Absorb | Split into commits |
+|---|---|---|
+| Targets | Mutable commits that exist, newest first | New commits, commit 1 first, up to nine |
+| Start | Each hunk is in the commit that last changed its lines | Each change is in `@` |
+| Items | Hunks of text files | Hunks, and whole files: added, deleted, binary, mode |
+| Commit rows | Change ID and description. A click changes nothing | `Commit K` and a description field. A click puts the caret in the field |
+| Buttons | Refresh, then Apply. Undo after an apply that leaves a conflict | Refresh, Save, Done. Placement and **Add commit** over the commits |
+| Write | Apply writes and closes the window | Done writes and closes. Save writes and keeps the window open |
+
+<img src="../images/absorb.png" width="1200" alt="The absorb window: a column with three files over @ and the three commits, and the panes of discounts.py with a rewritten function going to commit 2 on an orange band">
 
 `absorb --list` prints the list. It writes only with `--apply`:
 
@@ -469,14 +481,14 @@ triad-merge split -m "Validate rows" -m "Format the output" \
 
 Each line of the list gives the number and the path of a change. A hunk then gives its lines, and a whole file gives its kind: `added`, `deleted`, `binary`, `mode` or `other`. `--to N=K` sends change N into commit K. The first `-m` is commit 1. Changes without `--to` stay in `@`.
 
-<img src="../images/split.png" width="1200" alt="Split into commits: four files with a dot for each change, the panes of discounts.py with a rewritten function going to commit 2 on an orange band, and the two new commits with their descriptions at the right">
+<img src="../images/split.png" width="1200" alt="Split into commits: a column with four files over @ and two new commits with their descriptions, and the panes of discounts.py with a rewritten function going to commit 2 on an orange band">
 
-Each change starts in `@`. Use **Add commit** (+) to add up to nine new commits and give each one a description.
+A column at the left holds the files of `@`, with `@` and the new commits under them. The panes of the current file are at the right. Each change starts in `@`. Use **Add commit** (+), over the commits, to add up to nine new commits and give each one a description.
 
 - **Assign a change.** Select it in the `@` pane, then press 1 to 9 to send it to a commit. Press 0 to keep it in `@`. A click on its dot, gutter mark or deletion gap sends it to the next commit. Use ⌘↓ and ⌘↑ to move between changes across files.
 - **Assign a file.** Press ⇧1 to ⇧9 to send all its changes to a commit. Press ⇧0 to keep them in `@`. The context menus in the file list and `@` pane offer the same commands for a file or a change.
 - **Read the marks.** The dots and gutter marks show the commit colours. With one new commit, the marks are `●` for that commit and `○` for `@`. With more commits, the marks show a commit number or `@`. The `@-` pane shows the original lines in grey.
-- **Set the placement.** **Under @** puts the new commits in order between `@` and its parents. **Parallel** puts each new commit on the parents of `@`. The footer shows the result.
+- **Set the placement.** The button next to **Add commit** sets the placement. **Under @** puts the new commits in order between `@` and its parents. **Parallel** puts each new commit on the parents of `@`. The footer shows the result.
 - **Write the commits.** **Done** or Enter in the files or panes writes the commits and closes the window. **Save** writes the commits, lists them with their change IDs and keeps the window open. You can then assign the changes that stay in `@`. Each new commit must have a change and a description. The tooltip names the first commit that lacks one.
 
 By default, commit 1 goes on the parents of `@`, commit 2 goes on commit 1, and `@` goes on the last commit. With `--parallel`, each commit goes on the parents of `@`, and `@` keeps only the changes that stay. `--parallel` refuses a `@` that has children.

@@ -5,17 +5,19 @@
 mod jj_repo {
 
     use crate::common::tool_window::{
-        BUTTON_HEIGHT, ICON_BUTTON, LIST_INSET, LIST_TOP, ROW_HEIGHT, SIDE, assert_refresh,
+        BUTTON_HEIGHT, ICON_BUTTON, ROUTE_COLUMN, ROW_HEIGHT, SIDE, UNDER_HEADER, assert_refresh,
+        assert_route_column,
     };
     use crate::common::{
         bounds, click_and_wait as click, label, press_and_wait as press, type_text, viewport_width,
     };
     use gpui_kit::base::input::EditorState;
     use gpui_kit::{Entity, TestAppContext};
-    use merge_app::file_list::{dot_id, file_id};
+    use merge_app::file_list::{LIST_ID, dot_id, file_id};
     use merge_app::split_window::{
-        self, ADD_ID, KEEP_ID, PLACEMENT_ID, REFRESH_ID, REMOVE_ID, SAVE_ID, SPLIT_ID, SUMMARY_ID,
-        SplitStart, SplitWindow, commit_id, description_id, saved_id,
+        self, ADD_ID, COMMITS_COUNT_ID, COMMITS_ID, CURRENT_ID, KEEP_ID, PLACEMENT_ID, REFRESH_ID,
+        REMOVE_ID, SAVE_ID, SPLIT_ID, SUMMARY_ID, SplitStart, SplitWindow, commit_id,
+        description_id, saved_id,
     };
     use merge_app::{ExitCode, WindowSettings};
     use merge_core::diff2::Side;
@@ -166,20 +168,61 @@ mod jj_repo {
         assert_eq!(label(cx, started.window, SPLIT_ID), "Done");
         assert!(bounds(cx, started.window, REFRESH_ID).right() < split.left());
         assert_refresh(cx, started.window, REFRESH_ID);
-        // An icon, so it does not read as a commit of the work.
-        let add = bounds(cx, started.window, ADD_ID);
-        assert_eq!((add.size.width, add.size.height), (ICON_BUTTON, ICON_BUTTON));
-        assert_eq!(label(cx, started.window, ADD_ID), "Add commit");
-        // Save is an icon button too, between the add button and Split.
+        // Save is an icon button, so it does not read as the end of the work.
         let save = bounds(cx, started.window, SAVE_ID);
         assert_eq!((save.size.width, save.size.height), (ICON_BUTTON, ICON_BUTTON));
-        assert!(add.right() <= save.left() && save.right() <= split.left());
+        assert!(save.right() <= split.left());
         assert_eq!(label(cx, started.window, SAVE_ID), "Save commits and continue");
-        let file = bounds(cx, started.window, file_id(0));
-        assert_eq!((file.left(), file.size.height), (LIST_INSET, ROW_HEIGHT));
-        let keep = bounds(cx, started.window, KEEP_ID);
-        assert_eq!((keep.top(), keep.right()), (LIST_TOP, width - LIST_INSET));
-        assert_eq!(keep.size.height, ROW_HEIGHT);
+        // The buttons that add commits or place them stand in the heading of the commits, at
+        // the column's right: the placement, then the add icon at the end.
+        let heading = bounds(cx, started.window, COMMITS_COUNT_ID);
+        let add = bounds(cx, started.window, ADD_ID);
+        assert_eq!((add.size.width, add.size.height), (ICON_BUTTON, ICON_BUTTON));
+        assert_eq!(add.right(), ROUTE_COLUMN - gpui_kit::px(1.) - SIDE);
+        assert_eq!(add.center().y, heading.center().y);
+        assert_eq!(label(cx, started.window, ADD_ID), "Add commit");
+        let placement = bounds(cx, started.window, PLACEMENT_ID);
+        assert_eq!(placement.size.height, BUTTON_HEIGHT);
+        assert_eq!(placement.center().y, heading.center().y);
+        assert!(heading.right() <= placement.left() && placement.right() <= add.left());
+        assert_eq!(bounds(cx, started.window, file_id(0)).size.height, ROW_HEIGHT);
+        assert_route_column(cx, started.window, file_id(0), COMMITS_COUNT_ID, KEEP_ID, CURRENT_ID);
+    }
+
+    #[gpui_kit::test]
+    fn the_files_and_the_commits_each_take_half_the_column_and_scroll_on_their_own(
+        cx: &mut TestAppContext,
+    ) {
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        // The column runs from under the header to the top of the result footer.
+        let bottom = bounds(cx, started.window, split_window::RESULT_ID).top();
+        // The halves share the space past the 1 px divider, which tops the commits' half.
+        let divider = gpui_kit::px(1.);
+        let half = (bottom - UNDER_HEADER - divider) / 2. + divider;
+        // Layout snaps each edge to the device grid of the test window: 0.5 px.
+        let snap = gpui_kit::px(0.5);
+        let assert_halves = |cx: &mut TestAppContext| {
+            let files = bounds(cx, started.window, LIST_ID);
+            let commits = bounds(cx, started.window, COMMITS_ID);
+            assert_eq!(commits.bottom(), bottom);
+            assert!(files.bottom() <= commits.top(), "the files stand over the commits");
+            assert!(
+                (commits.size.height - half).abs() <= snap,
+                "the commits take half the column: {:?} for {half:?}",
+                commits.size.height
+            );
+        };
+        assert_halves(cx);
+        assert_eq!(label(cx, started.window, COMMITS_COUNT_ID), "1 change");
+        for _ in 1..9 {
+            click(cx, started.window, ADD_ID);
+        }
+        assert_halves(cx);
+        assert_eq!(label(cx, started.window, COMMITS_COUNT_ID), "9 changes");
+        let last = bounds(cx, started.window, commit_id(9));
+        let commits = bounds(cx, started.window, COMMITS_ID);
+        assert!(last.top() >= commits.bottom(), "commit 9 is past the end, so the list scrolls");
     }
 
     #[gpui_kit::test]
@@ -188,7 +231,7 @@ mod jj_repo {
         let (started, _) = start(cx, &fixture);
         let mut visual = gpui_kit::VisualTestContext::from_window(started.window, cx);
         assert_eq!(visual.window_title().as_deref(), Some("Split into commits"));
-        assert_eq!(label(cx, started.window, SUMMARY_ID), "3 changes");
+        assert_eq!(label(cx, started.window, SUMMARY_ID), "3 hunks");
         assert_eq!(targets(cx, &started.view), [None, None, None]);
         assert_eq!(current(cx, &started.view), Some(0));
         assert_eq!(panes(cx, &started.view), Some([text(A_BEFORE), text(A_AFTER)]));
@@ -247,7 +290,7 @@ mod jj_repo {
         assert_eq!(targets(cx, &started.view), [Some(1), None, None]);
         assert_eq!(current(cx, &started.view), Some(1));
         assert_eq!(label(cx, started.window, dot_id(0, 0)), "Change 1 goes to commit 1");
-        assert_eq!(label(cx, started.window, commit_id(1)), "Commit 1 · 1 change");
+        assert_eq!(label(cx, started.window, commit_id(1)), "Commit 1 · 1 hunk");
     }
 
     /// The choices of the menu of a change in the `@` pane: each label, and whether the
@@ -662,14 +705,11 @@ mod jj_repo {
         assert_eq!(*reports.borrow(), ["Split 1 change into 1 commit."]);
         // The window stays open on the two changes left in @, each in @, and one empty commit.
         assert_eq!(started.finished.codes(), []);
-        assert_eq!(label(cx, started.window, SUMMARY_ID), "2 changes");
+        assert_eq!(label(cx, started.window, SUMMARY_ID), "2 hunks");
         assert_eq!(targets(cx, &started.view), [None, None]);
         // The saved commit shows its change ID.
         let id = &first.commit.change_id[..SHORT];
-        assert_eq!(
-            label(cx, started.window, saved_id(0)),
-            format!("{id} Spell out two · 1 change")
-        );
+        assert_eq!(label(cx, started.window, saved_id(0)), format!("{id} Spell out two · 1 hunk"));
         // A second round goes between the saved commit and @. Its field starts empty: the
         // description is the typed text alone.
         send(cx, &started, "1");

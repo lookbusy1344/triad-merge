@@ -294,6 +294,40 @@ pub mod tool_window {
         );
     }
 
+    /// STYLE.md § File list: the column of the split and absorb windows, with its 1 px
+    /// border at the right.
+    pub const ROUTE_COLUMN: Pixels = px(320.);
+    const BORDER: Pixels = px(1.);
+
+    /// Check the left column of a window that routes changes: the files at its top, the
+    /// commits under them with their heading `commits_count` and `keep`, their first row, and
+    /// the panes from `current`, the row over them, to the window's right. Each row stands at
+    /// the list inset. Each heading is a header: its text 12 px in, over a 1 px border.
+    pub fn assert_route_column(
+        cx: &mut TestAppContext,
+        window: AnyWindowHandle,
+        first_file: impl Into<ElementId>,
+        commits_count: impl Into<ElementId>,
+        keep: impl Into<ElementId>,
+        current: impl Into<ElementId>,
+    ) {
+        let width = viewport_width(cx, window);
+        let row_right = ROUTE_COLUMN - BORDER - LIST_INSET;
+        let file = bounds(cx, window, first_file);
+        assert_eq!((file.left(), file.right()), (LIST_INSET, row_right), "file row");
+        let keep = bounds(cx, window, keep);
+        assert_eq!((keep.left(), keep.right()), (LIST_INSET, row_right), "commit row");
+        assert_eq!(keep.size.height, ROW_HEIGHT);
+        assert!(keep.top() > file.bottom(), "the commits stand under the files");
+        let heading = bounds(cx, window, commits_count);
+        assert_eq!(heading.left(), SIDE, "the commits' heading, as the files' heading");
+        assert_eq!(heading.center().y + HEADER_HEIGHT / 2. + BORDER + LIST_INSET, keep.top());
+        assert!(heading.top() > file.bottom(), "the heading stands under the files");
+        let current = bounds(cx, window, current);
+        let inset = (ROUTE_COLUMN + LIST_INSET, width - LIST_INSET);
+        assert_eq!((current.left(), current.right()), inset, "panes' row, at the list inset");
+    }
+
     /// Check a header's Refresh: an icon button centred in the header, named `Refresh`.
     pub fn assert_refresh(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) {
         let button = bounds(cx, window, id);

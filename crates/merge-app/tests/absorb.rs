@@ -6,7 +6,7 @@
 mod jj_repo {
 
     use crate::common::tool_window::{
-        BUTTON_HEIGHT, LIST_INSET, LIST_TOP, ROW_HEIGHT, SIDE, assert_refresh,
+        BUTTON_HEIGHT, ROW_HEIGHT, SIDE, assert_refresh, assert_route_column,
     };
     use crate::common::{
         act, bounds, click_and_wait as click, label, press_and_wait as press, viewport_width,
@@ -14,8 +14,8 @@ mod jj_repo {
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{App, Entity, TestAppContext, VisualTestContext};
     use merge_app::absorb_window::{
-        self, APPLY_ID, AbsorbStart, AbsorbWindow, CURRENT_ID, KEEP_ID, REFRESH_ID, SKIPPED_ID,
-        SUMMARY_ID, UNDO_ID, destination_id,
+        self, APPLY_ID, AbsorbStart, AbsorbWindow, COMMITS_COUNT_ID, CURRENT_ID, KEEP_ID,
+        REFRESH_ID, SKIPPED_ID, SUMMARY_ID, UNDO_ID, destination_id,
     };
     use merge_app::file_list::{dot_id, file_id};
     use merge_app::{ExitCode, WindowSettings};
@@ -651,11 +651,10 @@ mod jj_repo {
         assert_eq!(apply.size.height, BUTTON_HEIGHT);
         assert!(bounds(cx, started.window, REFRESH_ID).right() < apply.left());
         assert_refresh(cx, started.window, REFRESH_ID);
-        let file = bounds(cx, started.window, file_id(0));
-        assert_eq!((file.left(), file.size.height), (LIST_INSET, ROW_HEIGHT));
-        let keep = bounds(cx, started.window, KEEP_ID);
-        assert_eq!((keep.top(), keep.right()), (LIST_TOP, width - LIST_INSET));
-        assert_eq!(keep.size.height, ROW_HEIGHT);
+        assert_eq!(bounds(cx, started.window, file_id(0)).size.height, ROW_HEIGHT);
+        assert_route_column(cx, started.window, file_id(0), COMMITS_COUNT_ID, KEEP_ID, CURRENT_ID);
+        // The commits a hunk may go into: `two` and `one`, without `@`.
+        assert_eq!(label(cx, started.window, COMMITS_COUNT_ID), "2 changes");
     }
 
     #[gpui_kit::test]
