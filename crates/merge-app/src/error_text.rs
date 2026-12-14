@@ -253,6 +253,14 @@ impl Namer {
             JjError::NotADestination(rev) => {
                 self.say("err-not-a-destination", &[("rev", rev.into())])
             }
+            JjError::NoChange { change, count } => self
+                .say("err-no-change", &[("change", (*change).into()), ("count", (*count).into())]),
+            JjError::NoCommit { commit, count } => self
+                .say("err-no-commit", &[("commit", (*commit).into()), ("count", (*count).into())]),
+            JjError::EmptyCommit(commit) => {
+                self.say("err-empty-commit", &[("commit", (*commit).into())])
+            }
+            JjError::ParallelWithChildren => self.say("err-parallel-with-children", &[]),
             JjError::RepositoryMoved(op) => self.say("err-repository-moved", &[("op", op.into())]),
             JjError::ChangedSinceAbsorb => self.say("err-changed-since-absorb", &[]),
             JjError::EditedWhileStale => self.say("err-edited-while-stale", &[]),

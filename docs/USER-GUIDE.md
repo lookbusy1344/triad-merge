@@ -200,6 +200,8 @@ A file that contains conflict markers opens below a banner. jj reads the markers
 
 To see only some files, give their names: `jj split --tool triad src/a.rs src/b.rs`. If a directory replaced a file, drop the files of the directory to bring back the file.
 
+To try this on a disposable repository, run `cd "$(script/gen-jj-repo split-functions)"` from the triad source (`docs/test-repos.md`).
+
 The `triad-merge` commands below do the same work and more, without the `jj` binary.
 
 ### Resolve conflicts in the working copy

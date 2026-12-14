@@ -5,7 +5,7 @@ Some scripts build disposable jj repositories for tests of triad by hand. A diff
 | Script | Builds or checks |
 |---|---|
 | `script/gen-conflict-repo [dest]` | A merge with conflicts in two Rust files in the working copy (`fixtures/conflict-repo/README.md`) |
-| `script/gen-jj-repo SCENARIO [dest]` | One repository for each feature: `stack`, `sides`, `history`, `absorb`, `absorb-functions`, `dirs`, `split` |
+| `script/gen-jj-repo SCENARIO [dest]` | One repository for each feature: `stack`, `sides`, `history`, `absorb`, `absorb-functions`, `dirs`, `split`, `split-functions` |
 | `script/test-jj-repos [SCENARIO...]` | Builds each `gen-jj-repo` scenario in a temporary directory and runs the triad commands in it |
 
 Each generator prints the path of the new repository. Without `dest`, the path is in `$TMPDIR`. The generator fails when jj does not see the state that the generator must build. The repositories stay until you delete them (`docs/residue.md`).
@@ -33,6 +33,7 @@ cd "$(script/gen-jj-repo stack)"     # build one and enter it
 | `absorb-functions` | The same over a small Python project: whole functions rewritten, one added and one deleted | `triad-merge absorb`: seven hunks of up to 10 lines on each side. Two of them stay |
 | `dirs` | The change of the directory demo: `base` holds `fixtures/demo/dirs/left`, and the working copy holds `right` | `triad-merge diff`. `jj diff --tool triad` after `triad-merge install --jj` |
 | `split` | One change with no description, to six files: separate changes in one file, an added file, a deleted file, a binary file, and an executable bit | `jj split --tool triad -m first`. `jj squash -i --tool triad` |
+| `split-functions` | One change with no description, to a small Python project: a parser rewrite mixed with discount text, a table layout and a new command line file | `jj split --tool triad -m "Validate invoice rows"` |
 
 `test-jj-repos` must have the jj release that jj-lib is pinned to. It takes about 7 s.
 
@@ -177,6 +178,22 @@ All changes start as kept. Try these. After each one, use `jj undo` to start aga
 - Cancel the window. jj reports that the tool failed, and changes nothing.
 
 In a jj repository, `triad-merge stage`, `unstage` and `discard` exit with 3. They name the jj command to use.
+
+### split-functions: two tasks in one change
+
+```
+@        (no description)                  four files changed
+○  base  Print an invoice with its totals  the invoice project
+```
+
+| File | Change | Task |
+|---|---|---|
+| `invoice/parser.py` | `read_rows`, `parse_amount` and `parse_row` rewritten, `is_comment` deleted | Input checks |
+| `invoice/discounts.py` | `discount_rate` rewritten, `describe_discount` added | Output |
+| `invoice/report.py` | `render` rewritten | Output |
+| `invoice/cli.py` | Added | Output |
+
+`jj split --tool triad -m "Validate invoice rows"`: keep `invoice/parser.py`, and drop the other three files with their circles. Save & Exit. `jj diff -r @-` holds the parser, and `jj diff` holds the rest.
 
 ## What test-jj-repos checks
 

@@ -351,6 +351,25 @@ EOF
   same "the tree after both commits" "" "$(jjr diff --summary --from "$wc_commit" --to @)"
 }
 
+# Keep the parser rewrite for the first commit; the discounts, the table and the CLI stay.
+test_split-functions() {
+  build split-functions
+  local wc_commit
+  wc_commit=$(jjr log --no-graph -r @ -T commit_id)
+  local path
+  for path in invoice/cli.py invoice/discounts.py invoice/report.py; do
+    printf '{"path":"%s","command":{"PickAll":{"scope":"All","sources":[{"Side":0}]}}}\n' "$path"
+  done >"$work/split-functions.jsonl"
+  split_with ../split-functions.jsonl
+  same "jj split exit" 0 "$code"
+  [[ $code -eq 0 ]] || { printf '%s\n' "$out"; return 0; }
+  same "the first commit's files" "M invoice/parser.py" \
+    "$(jjr diff --summary -r @- | slash_paths | paste -sd, -)"
+  same "the second commit's files" "A invoice/cli.py,M invoice/discounts.py,M invoice/report.py" \
+    "$(jjr diff --summary -r @ | slash_paths | paste -sd, -)"
+  same "the tree after both commits" "" "$(jjr diff --summary --from "$wc_commit" --to @)"
+}
+
 # triad accepts each prefix `jj log` highlights, and not one character fewer, so it looks IDs up
 # among the commits jj does.
 test_prefixes() {
@@ -379,7 +398,7 @@ test_prefixes() {
 }
 
 scenarios=("$@")
-[[ ${#scenarios[@]} -gt 0 ]] || scenarios=(stack sides history absorb absorb-functions dirs split prefixes)
+[[ ${#scenarios[@]} -gt 0 ]] || scenarios=(stack sides history absorb absorb-functions dirs split split-functions prefixes)
 for current in "${scenarios[@]}"; do
   declare -F "test_$current" >/dev/null || { echo "error: unknown scenario $current" >&2; exit 2; }
   before=$failures

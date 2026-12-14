@@ -28,7 +28,8 @@ Toolchain: stable Rust 1.100, `rust-version` 1.100. Dependencies: jj-lib and jj-
 
 ## 2. Next steps
 
-1. Prepare 1.0.
+1. Split into commits (part L): L2, then L3.
+2. Prepare 1.0.
 
 Dependency upgrades follow `jj-upgrade.md` and `gpui-kit-upgrade.md`. `script/check-pins` compares the jj-lib and gpui-kit pins with crates.io. Optional work in §3.3 goes into this list only for a reported need, a bug that a test shows, or a measured cost. At the request of the owner, VoiceOver and part J stay postponed.
 
@@ -209,3 +210,23 @@ Built: `DESIGN.md` §I7.
 ### K5 Reuse
 
 Headless reuse is built (`DESIGN.md` §I7). Reuse in the GUI is not in scope: matching conflicts occur mainly when a change goes back to a version with conflicts.
+
+## L. Split into commits
+
+Spec §7.5.6. `split` divides the changes of `@` between new commits, in one window. It routes hunks and whole paths. The change ID stays with `@`.
+
+### L1 Backend
+
+Built: `JjRepository::split`, `DESIGN.md` §I8. Tests in `vcs-jj/tests/jj/split.rs`.
+
+### L2 Command line
+
+`merge-cli` and `merge-session`: `split --list`, `--json` and `--apply`, with `-m`, `--to`, `--parallel` and `--listed-at`. A `split-functions` check in `script/test-jj-repos`.
+
+### L3 Window
+
+`merge-app::split_window`, as spec §7.5.6 gives it. The mockup is the reference for the layout.
+
+### L4 Later
+
+Line-level routing, with the line model of part H. Placement onto, before and after a revision, which rebases and can conflict. `-r REV` for a commit other than `@`.

@@ -137,7 +137,7 @@ pub(crate) const DESCRIPTION: &str = "absorb in triad";
 type Skipped = Vec<(Utf8PathBuf, String)>;
 
 /// A hunk's byte range in the parents' file and in the working copy's.
-type RangePair = (Range<usize>, Range<usize>);
+pub(crate) type RangePair = (Range<usize>, Range<usize>);
 
 /// A hunk with what it takes to write it.
 struct Planned {
@@ -547,7 +547,7 @@ fn target(ranges: &[(CommitId, Range<usize>)], left: &Range<usize>) -> Option<Co
 }
 
 /// `left` with each `(left, right)` byte range pair replaced by `right`'s bytes.
-fn combine(left: &[u8], right: &[u8], ranges: &[RangePair]) -> Vec<u8> {
+pub(crate) fn combine(left: &[u8], right: &[u8], ranges: &[RangePair]) -> Vec<u8> {
     let mut text = Vec::with_capacity(right.len());
     let mut at = 0;
     for (from, to) in ranges {
@@ -565,7 +565,7 @@ fn combine(left: &[u8], right: &[u8], ranges: &[RangePair]) -> Vec<u8> {
     clippy::naive_bytecount,
     reason = "once per hunk in the report, over one file; not worth a dependency"
 )]
-fn lines(text: &[u8], bytes: &Range<usize>) -> Range<usize> {
+pub(crate) fn lines(text: &[u8], bytes: &Range<usize>) -> Range<usize> {
     let line = |end: usize| {
         let newlines = text[..end].iter().filter(|&&byte| byte == b'\n').count();
         let unterminated = end == text.len() && text.last().is_some_and(|&byte| byte != b'\n');

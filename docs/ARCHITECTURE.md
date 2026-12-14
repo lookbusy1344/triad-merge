@@ -204,6 +204,7 @@ The jj-native API (`DESIGN.md` part I) is on `JjRepository`, outside the trait:
 - `evolog`: the versions of a change through the operations that rewrote it, and the earlier resolutions of a conflict among them.
 - `interdiff`: an earlier version of a change, rebased onto the parents of the change, by revset or by commit ID (`interdiff_of`), as `jj interdiff` builds it. It gives the paths that are different and what each side holds, with conflicts written with the markers of jj. `interdiff_conflict` gives the conflict on the old side as terms.
 - `absorb`: the hunks of the working copy against its parents, each with the ancestor that it goes into, and the moves that the user chose.
+- `split`: the changes of the working copy against its parents, hunks and whole paths, written into new commits under `@` or beside it.
 - `undo`: the undo of the last absorb that triad wrote, as `jj undo` writes it.
 
 Each write follows the sequence of jj: snapshot, rewrite in one transaction, rebase descendants, check out a moved working-copy commit.

@@ -23,6 +23,8 @@ mod oracle;
 mod prefix;
 #[path = "jj/snapshot.rs"]
 mod snapshot;
+#[path = "jj/split.rs"]
+mod split;
 #[path = "jj/stack.rs"]
 mod stack;
 
