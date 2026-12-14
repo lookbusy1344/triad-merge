@@ -179,6 +179,8 @@ triad-merge install --jj --diff-editor      # use triad without --tool
 
 Without `--diff-editor`, `install --jj` does not change `ui.diff-editor`. To use the editor of jj again, run `jj config unset --user ui.diff-editor`.
 
+jj opens this window and makes the commits. `jj split` makes two commits from your choice: the kept changes and the dropped changes. To divide `@` into more than two commits, each with its description, use the split window ([Split the changes of @ into new commits](#split-the-changes-of--into-new-commits-jj-enabled)).
+
 One window opens for all of the change. The changed files are in a list on the left. At the start, all changes are kept. The note above the list tells you what jj does with your choice. Click the note to read all of it.
 
 ![The window under jj split: the changed files in a list, one of them kept in part, with the parent, the change and the selected result beside it](../images/edit.png)
@@ -464,6 +466,8 @@ The list shows conflicted paths as `skipped`. With `--apply`, each target gets i
 ### Split the changes of @ into new commits (jj-enabled)
 
 Divide the work in `@` between new commits, for example one commit for each task. The changes of a commit can be hunks of a file or whole files. `@` keeps its change ID and its description, and gets the changes that you do not send.
+
+triad opens this window and writes the commits itself. Use it for more than two commits, or to write the descriptions in the same window. For one cut with line-by-line choices, `jj split --tool triad` opens the diff editor ([Choose which changes go where](#choose-which-changes-go-where)).
 
 ```sh
 triad-merge split                                 # open the split window

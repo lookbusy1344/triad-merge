@@ -49,7 +49,7 @@ One undo history contains the picks and the edits.
 
 **Resolve from the repository.** `triad-merge resolve` opens the conflicted files one after the other. In jj, the files come from the working-copy commit. In git, they come from the index. git stages a resolved save. jj records each save as a separate operation, which `jj undo` reverts.
 
-**Choose changes.** `jj split --tool triad` and the other interactive jj commands open all changed files in one window. There, you keep or drop each change, line or file. `triad-merge stage`, `unstage` and `discard` do the same for the git index and working tree.
+**Choose changes.** `jj split --tool triad` and the other interactive jj commands open all changed files in one window. There, you keep or drop each change, line or file. For `jj split`, jj then makes two commits from your choice. To make more commits in one window, use `triad-merge split` (§ Jujutsu-enabled features). `triad-merge stage`, `unstage` and `discard` do the same for the git index and working tree.
 
 ![The triad window under jj split: the changed files in a list, one of them kept in part, with the parent, the change and the selected result beside it](images/edit.png)
 
@@ -83,6 +83,7 @@ These features use jj functions that git does not have. In a git repository, eac
 - **Earlier versions of a change.** `triad-merge evolog` shows each version of a change from the jj evolog. Select a version to see the files that the change edited since then. triad removes the effect of a rebase, as `jj interdiff` does. `diff --since OLD` does the same on the command line.
 - **Reuse an earlier resolution.** A change can return to a conflict that it had before. Then `resolve PATH --reuse --headless` uses the resolution that the evolog kept.
 - **Absorb.** `triad-merge absorb` sends each working-copy hunk to the commit that last changed its lines. A window shows the target of each hunk. You can send a hunk to a different commit, or keep it. A hunk that would conflict in its target stays, and the window gives the reason.
+- **Split into many commits.** `triad-merge split` sends each change of `@` to one of up to 9 new commits, each with its description. The window shows the commit of each change by colour. Save writes the commits and keeps the window open, and Done writes them and closes it. `jj split --tool triad` makes two commits only.
 
 Each feature has a form for scripts: `--list`, `--json` or `--headless`.
 
