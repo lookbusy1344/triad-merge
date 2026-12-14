@@ -19,6 +19,7 @@ mod jj_repo {
     };
     use merge_app::{ExitCode, WindowSettings};
     use merge_core::diff2::Side;
+    use merge_session::jj_native::{Placement, SplitRequest};
     use vcs_jj::config::ConfigEnv;
     use vcs_jj::testing::{Committed, Fixture, Held};
 
@@ -60,6 +61,39 @@ mod jj_repo {
             split_window::start(start, report, exit, cx)
         });
         (started, reports)
+    }
+
+    #[gpui_kit::test]
+    fn a_listing_made_before_the_window_opens_puts_the_change_id_of_at_in_the_title(
+        cx: &mut TestAppContext,
+    ) {
+        let (fixture, _) = working_copy();
+        let root = fixture.root().as_std_path();
+        let discovery = merge_session::repository::Discovery::new(ConfigEnv::default());
+        let request = SplitRequest {
+            paths: &[],
+            commits: &[],
+            to: &[],
+            placement: Placement::default(),
+            apply: false,
+            listed_at: None,
+        };
+        let listed = merge_session::jj_native::split(root, &[], &request, &discovery)
+            .expect("the changes of @ list");
+        let start = SplitStart {
+            cwd: root.to_owned(),
+            paths: Vec::new(),
+            listed: Some(listed),
+            settings: WindowSettings::default(),
+            discovery,
+        };
+        let started = crate::common::start_tool(cx, start, |start, exit, cx| {
+            split_window::start(start, |_| {}, exit, cx)
+        });
+        let at = fixture.working_copy_commit().change_id;
+        let expected = format!("Split into commits · {}", &at[..vcs_jj::SHORT_ID]);
+        let mut visual = gpui_kit::VisualTestContext::from_window(started.window, cx);
+        assert_eq!(visual.window_title(), Some(expected));
     }
 
     /// The band behind `line`, from 0, of the shown file's `side` pane.
@@ -135,12 +169,12 @@ mod jj_repo {
         // An icon, so it does not read as a commit of the work.
         let add = bounds(cx, started.window, ADD_ID);
         assert_eq!((add.size.width, add.size.height), (ICON_BUTTON, ICON_BUTTON));
-        assert_eq!(label(cx, started.window, ADD_ID), "Add a commit to split the changes into");
+        assert_eq!(label(cx, started.window, ADD_ID), "Add commit");
         // Save is an icon button too, between the add button and Split.
         let save = bounds(cx, started.window, SAVE_ID);
         assert_eq!((save.size.width, save.size.height), (ICON_BUTTON, ICON_BUTTON));
         assert!(add.right() <= save.left() && save.right() <= split.left());
-        assert_eq!(label(cx, started.window, SAVE_ID), "Save the commits and continue");
+        assert_eq!(label(cx, started.window, SAVE_ID), "Save commits and continue");
         let file = bounds(cx, started.window, file_id(0));
         assert_eq!((file.left(), file.size.height), (LIST_INSET, ROW_HEIGHT));
         let keep = bounds(cx, started.window, KEEP_ID);
@@ -152,6 +186,8 @@ mod jj_repo {
     fn the_window_opens_on_the_first_change_with_its_file_in_the_panes(cx: &mut TestAppContext) {
         let (fixture, _) = working_copy();
         let (started, _) = start(cx, &fixture);
+        let mut visual = gpui_kit::VisualTestContext::from_window(started.window, cx);
+        assert_eq!(visual.window_title().as_deref(), Some("Split into commits"));
         assert_eq!(label(cx, started.window, SUMMARY_ID), "3 changes");
         assert_eq!(targets(cx, &started.view), [None, None, None]);
         assert_eq!(current(cx, &started.view), Some(0));
@@ -711,8 +747,8 @@ mod jj_repo {
         click(cx, started.window, ADD_ID);
         right_click(cx, &started, file_id(0));
         // Commit 1, commit 2, a separator, then @.
-        assert_eq!(label(cx, started.window, menu_item(1)), "Send the file to commit 2");
-        assert_eq!(label(cx, started.window, menu_item(3)), "Keep the file in @");
+        assert_eq!(label(cx, started.window, menu_item(1)), "Send to commit 2");
+        assert_eq!(label(cx, started.window, menu_item(3)), "Keep in @");
         click(cx, started.window, menu_item(1));
         assert_eq!(targets(cx, &started.view), [Some(2), Some(2), None]);
         right_click(cx, &started, file_id(0));

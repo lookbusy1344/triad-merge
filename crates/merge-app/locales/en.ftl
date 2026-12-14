@@ -221,14 +221,12 @@ count-changes =
         [one] { $count } change
        *[other] { $count } changes
     }
-split-title = Split { $change }
+split-title = Split into commits
 split-write = Done
-split-add = Add a commit to split the changes into
-split-save = Save the commits and continue
-split-file-to = Send the file to commit { $commit }
-split-file-keep = Keep the file in @
-split-change-to = Send to commit { $commit }
-split-change-keep = Keep in @
+split-add = Add commit
+split-save = Save commits and continue
+split-send-to = Send to commit { $commit }
+split-keep-in-working-copy = Keep in @
 split-remove = Remove commit
 split-under = Under @
 split-parallel = Parallel
@@ -367,6 +365,7 @@ role-parent = Parent
 role-change = Change
 role-selected = Selected
 selection-markers = This file holds conflict markers. jj reads them back, so keep or drop each conflict whole.
+select-title = Select changes
 select-title-stage = Stage changes
 select-title-unstage = Unstage changes
 select-title-discard = Discard changes

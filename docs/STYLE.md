@@ -148,6 +148,8 @@ The merge and diff windows draw their own title bar, the `TitleBar` of gpui-comp
 
 The other windows keep the title bar of the system where the system draws one. On Linux under client-side decorations, as GNOME on Wayland, the system does not draw one. Those windows then get a title bar with the same parts. It holds the title of the window and its controls. Its close button runs the close check of the window (`decorations::title_bar`).
 
+Select changes and the windows of `stage`, `unstage` and `discard` use the title bar of the merge window, which holds the toolbar. So the file-list header shows the window title beside the file count.
+
 ## Window sizes
 
 Where the system draws the frame, a window opens at the size of its content:

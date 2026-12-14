@@ -216,14 +216,12 @@ count-changes =
         [one] { $count } ändring
        *[other] { $count } ändringar
     }
-split-title = Dela { $change }
+split-title = Dela upp i commits
 split-write = Klar
-split-add = Lägg till en commit att dela ändringarna i
+split-add = Lägg till en commit
 split-save = Spara commitarna och fortsätt
-split-file-to = Skicka filen till commit { $commit }
-split-file-keep = Behåll filen i @
-split-change-to = Skicka till commit { $commit }
-split-change-keep = Behåll i @
+split-send-to = Skicka till commit { $commit }
+split-keep-in-working-copy = Behåll i @
 split-remove = Ta bort commit
 split-under = Under @
 split-parallel = Parallellt
@@ -362,6 +360,7 @@ role-parent = Förälder
 role-change = Ändring
 role-selected = Urval
 selection-markers = Filen innehåller konfliktmarkeringar. jj läser tillbaka dem, så behåll eller släpp varje konflikt i sin helhet.
+select-title = Välj ändringar
 select-title-stage = Köa ändringar
 select-title-unstage = Avköa ändringar
 select-title-discard = Kasta ändringar

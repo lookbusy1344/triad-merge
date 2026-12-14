@@ -115,6 +115,7 @@ impl Content {
 
 pub(crate) struct FileList {
     content: Content,
+    heading: Option<SharedString>,
     selected: usize,
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
@@ -131,9 +132,10 @@ impl Focusable for FileList {
 }
 
 impl FileList {
-    pub(crate) fn new(tree: Arc<Tree>, cx: &mut Context<Self>) -> Self {
+    /// A list of `tree`'s files, every change kept, under `heading` and the file count.
+    pub(crate) fn new(tree: Arc<Tree>, heading: SharedString, cx: &mut Context<Self>) -> Self {
         let kept = vec![Kept::All; tree.entries().len()];
-        Self::with(Content::Kept { tree, kept }, cx)
+        Self::with(Content::Kept { tree, kept }, Some(heading), cx)
     }
 
     /// A list of `rows`, each with the dots of its changes.
@@ -143,12 +145,13 @@ impl FileList {
         commits: usize,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::with(Content::Routed { rows, dots, commits }, cx)
+        Self::with(Content::Routed { rows, dots, commits }, None, cx)
     }
 
-    fn with(content: Content, cx: &mut Context<Self>) -> Self {
+    fn with(content: Content, heading: Option<SharedString>, cx: &mut Context<Self>) -> Self {
         Self {
             content,
+            heading,
             selected: 0,
             focus: cx.focus_handle(),
             scroll: UniformListScrollHandle::new(),
@@ -306,8 +309,8 @@ impl FileList {
                 .tooltip(crate::tooltip::build(strings::keep_all_files()))
                 .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(FileEvent::ToggleAll)))
         });
-        let count = strings::count_files(self.content.len());
-        tool_window::header(COUNT_ID, Some(count), all, cx)
+        let summary = strings::file_summary(self.heading.as_deref(), self.content.len());
+        tool_window::header(COUNT_ID, Some(summary), all, cx)
     }
 
     /// jj's note, which only a tree carries.
@@ -336,9 +339,9 @@ fn route_menu(
         })
     };
     (1..=commits)
-        .fold(menu, |menu, commit| menu.item(item(strings::split_file_to(commit), Some(commit))))
+        .fold(menu, |menu, commit| menu.item(item(strings::split_send_to(commit), Some(commit))))
         .separator()
-        .item(item(strings::split_file_keep(), None))
+        .item(item(strings::split_keep_in_working_copy(), None))
 }
 
 /// The dots of row `ix`'s changes. A click on one sends its change to the next commit.

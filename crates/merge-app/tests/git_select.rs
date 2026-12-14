@@ -90,7 +90,7 @@ fn titles(cx: &mut TestAppContext, opened: &Opened) -> Vec<String> {
 fn the_panes_carry_the_names_of_gits_versions(cx: &mut TestAppContext) {
     let fixture = changed();
     let opened = open(cx, &fixture, Action::Stage);
-    assert_eq!(label(cx, opened.window, COUNT_ID), "2 files");
+    assert_eq!(label(cx, opened.window, COUNT_ID), "Stage changes · 2 files");
     assert_eq!(label(cx, opened.window, INSTRUCTIONS_ID), STAGE_NOTE);
     assert_eq!(titles(cx, &opened), ["Index", "Working tree"]);
     click(cx, opened.window, file_id(BIN));

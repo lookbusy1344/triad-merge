@@ -217,14 +217,12 @@ count-changes =
         [one] { $count } modification
        *[other] { $count } modifications
     }
-split-title = Diviser { $change }
+split-title = Diviser en commits
 split-write = Terminé
-split-add = Ajouter un commit où répartir les modifications
+split-add = Ajouter un commit
 split-save = Enregistrer les commits et continuer
-split-file-to = Envoyer le fichier vers le commit { $commit }
-split-file-keep = Garder le fichier dans @
-split-change-to = Envoyer vers le commit { $commit }
-split-change-keep = Garder dans @
+split-send-to = Envoyer vers le commit { $commit }
+split-keep-in-working-copy = Garder dans @
 split-remove = Retirer le commit
 split-under = Sous @
 split-parallel = En parallèle
@@ -367,6 +365,7 @@ role-parent = Parent
 role-change = Modification
 role-selected = Sélection
 selection-markers = Ce fichier contient des marqueurs de conflit. jj les relit : gardez ou abandonnez chaque conflit en entier.
+select-title = Sélectionner les modifications
 select-title-stage = Indexer des modifications
 select-title-unstage = Désindexer des modifications
 select-title-discard = Abandonner des modifications

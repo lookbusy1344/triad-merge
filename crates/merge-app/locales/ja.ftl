@@ -161,14 +161,12 @@ absorb-skipped = { $path } をスキップ: { $reason }
 ## Split window
 
 count-changes = { $count } 件の変更
-split-title = { $change } を分割
+split-title = コミットに分割
 split-write = 完了
-split-add = 変更の分割先となるコミットを追加
+split-add = コミットを追加
 split-save = コミットを保存して続行
-split-file-to = ファイルをコミット { $commit } に送る
-split-file-keep = ファイルを @ に残す
-split-change-to = コミット { $commit } に送る
-split-change-keep = @ に残す
+split-send-to = コミット { $commit } に送る
+split-keep-in-working-copy = @ に残す
 split-remove = コミットを削除
 split-under = @ の下
 split-parallel = 並列
@@ -307,6 +305,7 @@ role-parent = 親
 role-change = 変更
 role-selected = 選択結果
 selection-markers = このファイルには競合マーカーがあります。jj が読み戻すため、競合は丸ごと残すか捨ててください。
+select-title = 変更を選択
 select-title-stage = 変更をステージ
 select-title-unstage = ステージを取り消す
 select-title-discard = 変更を破棄

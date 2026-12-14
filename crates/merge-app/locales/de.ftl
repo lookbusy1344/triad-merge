@@ -216,14 +216,12 @@ count-changes =
         [one] { $count } Änderung
        *[other] { $count } Änderungen
     }
-split-title = { $change } aufteilen
+split-title = In Commits aufteilen
 split-write = Fertig
-split-add = Einen Commit hinzufügen, in den Änderungen aufgeteilt werden
+split-add = Commit hinzufügen
 split-save = Die Commits speichern und weitermachen
-split-file-to = Die Datei an Commit { $commit } senden
-split-file-keep = Die Datei in @ behalten
-split-change-to = An Commit { $commit } senden
-split-change-keep = In @ behalten
+split-send-to = An Commit { $commit } senden
+split-keep-in-working-copy = In @ behalten
 split-remove = Commit entfernen
 split-under = Unter @
 split-parallel = Parallel
@@ -362,6 +360,7 @@ role-parent = Vorher
 role-change = Änderung
 role-selected = Auswahl
 selection-markers = Diese Datei enthält Konfliktmarkierungen. jj liest sie wieder ein; jeden Konflikt deshalb ganz behalten oder verwerfen.
+select-title = Änderungen auswählen
 select-title-stage = Änderungen vormerken
 select-title-unstage = Vormerkung aufheben
 select-title-discard = Änderungen verwerfen

@@ -216,14 +216,12 @@ count-changes =
         [one] { $count } wijziging
        *[other] { $count } wijzigingen
     }
-split-title = { $change } splitsen
+split-title = Splitsen in commits
 split-write = Klaar
-split-add = Een commit toevoegen om de wijzigingen in te splitsen
+split-add = Commit toevoegen
 split-save = De commits opslaan en doorgaan
-split-file-to = Het bestand naar commit { $commit } sturen
-split-file-keep = Het bestand in @ houden
-split-change-to = Naar commit { $commit } sturen
-split-change-keep = In @ houden
+split-send-to = Naar commit { $commit } sturen
+split-keep-in-working-copy = In @ houden
 split-remove = Commit verwijderen
 split-under = Onder @
 split-parallel = Parallel
@@ -362,6 +360,7 @@ role-parent = Ouder
 role-change = Wijziging
 role-selected = Selectie
 selection-markers = Dit bestand bevat conflictmarkeringen. jj leest ze terug: behoud elk conflict in zijn geheel of laat het vallen.
+select-title = Wijzigingen selecteren
 select-title-stage = Wijzigingen stagen
 select-title-unstage = Wijzigingen unstagen
 select-title-discard = Wijzigingen weggooien

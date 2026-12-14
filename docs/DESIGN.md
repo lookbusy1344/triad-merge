@@ -917,7 +917,7 @@ The rows on screen colour 24–71 ms after the first frame; a chunk scrolled to 
 
 ## H. Diff editor
 
-`triad-merge edit` chooses which changes of a file to keep (spec §6.1), as jj's diff editor (spec §7.1). Section numbers follow [PLAN-diff-editor.md](PLAN-diff-editor.md), which holds the open sections.
+`triad-merge edit` implements jj's diff editor (spec §6.1 and §7.1). On two files, it opens the merge window on the file. On two directories, it opens Select changes. Section numbers follow [PLAN-diff-editor.md](PLAN-diff-editor.md), which holds the open sections.
 
 ### H3 Selection as a merge
 
@@ -1049,6 +1049,8 @@ Each ships a command line with `--json`, `--headless` or `--inspect` for scripts
 - Listing and `--apply` run the same code inside `JjRepository::rewrite`: a listing is a dry run, which snapshots and drops the transaction. A listing builds no trees and writes no file to the store; only `--apply` does. The listing reports the head operation after its snapshot. `--listed-at OP` is checked inside the rewrite, after the snapshot, against the head: hunk numbers come from a diff of the working copy, so any operation since the listing, an edit snapshotted or a jj command, may renumber them. The command line asks for it whenever `--apply` carries choices; `--apply` alone recomputes the plan and needs none. An abandoned working copy leaves its change with no visible commit; the rewrite then counts the target as resolved.
 
 ### I8 Split into commits
+
+`triad-merge split` opens Split into commits. The title includes the change ID of `@`.
 
 - `JjRepository::split` (`vcs-jj::split`) diffs the tree of `@` against the merged tree of its parents and turns each changed path into items. A file that holds text on both sides gives one item for each `ContentDiff::by_line` hunk, as `absorb` cuts them, and one `mode` item when the executable bit changes. Every other change is one whole item: added, deleted, binary, or `other` for a symbolic link or a submodule on one side. A path conflicted on either side is skipped and stays in `@`.
 - A selection of items gives a tree: the parents' tree, and for each path with a selected item its new value. When all items of a path are selected, the value is the value in `@`. Otherwise the file is the parents' text with the selected hunks spliced in (`absorb::combine`), and the bit of `@` when the `mode` item is selected.

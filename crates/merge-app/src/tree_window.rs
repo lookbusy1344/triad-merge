@@ -231,7 +231,7 @@ pub fn start(start: TreeStart, cx: &mut App) -> Opening<TreeWindow> {
     let title: SharedString = settings
         .title
         .as_deref()
-        .map_or_else(|| strings::APP_NAME.into(), |title| escaped(title).into_owned().into());
+        .map_or_else(strings::select_changes_title, |title| escaped(title).into_owned().into());
     let settings = WindowSettings {
         repo,
         measure: None,
@@ -246,7 +246,7 @@ pub fn start(start: TreeStart, cx: &mut App) -> Opening<TreeWindow> {
     };
     open_window(options, cx, move |window, cx| {
         window.set_window_title(&title);
-        let view = cx.new(|cx| TreeWindow::new(Arc::new(tree), settings, first, window, cx));
+        let view = cx.new(|cx| TreeWindow::new(Arc::new(tree), settings, first, title, window, cx));
         view.update(cx, |this, cx| {
             this.page.update(cx, |page, cx| page.set_settings_errors(&errors, cx));
             this.files.focus_handle(cx).focus(window, cx);
@@ -265,10 +265,11 @@ impl TreeWindow {
         tree: Arc<Tree>,
         settings: WindowSettings,
         first: PageContent,
+        title: SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let files = cx.new(|cx| FileList::new(Arc::clone(&tree), cx));
+        let files = cx.new(|cx| FileList::new(Arc::clone(&tree), title, cx));
         let fit = Fit::default();
         let page = build_page(&tree, 0, first, &settings, &files, &fit, window, cx);
         let mut opened: Vec<Opened> = tree.entries().iter().map(|_| Opened::default()).collect();

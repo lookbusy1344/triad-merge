@@ -161,14 +161,12 @@ absorb-skipped = { $path } 건너뜀: { $reason }
 ## Split window
 
 count-changes = 변경 { $count }개
-split-title = { $change } 분할
+split-title = 커밋으로 분할
 split-write = 완료
-split-add = 변경을 나눌 커밋 추가
+split-add = 커밋 추가
 split-save = 커밋을 저장하고 계속
-split-file-to = 파일을 커밋 { $commit }(으)로 보내기
-split-file-keep = 파일을 @에 유지
-split-change-to = 커밋 { $commit }(으)로 보내기
-split-change-keep = @에 유지
+split-send-to = 커밋 { $commit }(으)로 보내기
+split-keep-in-working-copy = @에 유지
 split-remove = 커밋 제거
 split-under = @ 아래
 split-parallel = 병렬
@@ -307,6 +305,7 @@ role-parent = 부모
 role-change = 변경
 role-selected = 선택 결과
 selection-markers = 이 파일에는 충돌 표식이 있습니다. jj가 다시 읽으므로 각 충돌을 통째로 유지하거나 버리세요.
+select-title = 변경 사항 선택
 select-title-stage = 변경 사항 스테이징
 select-title-unstage = 스테이징 취소
 select-title-discard = 변경 사항 버리기

@@ -143,7 +143,9 @@ fn answer(cx: &mut TestAppContext, button: &str) {
 fn the_list_names_each_file_its_change_and_that_it_is_kept(cx: &mut TestAppContext) {
     let opened = opened(cx);
     let window = opened.window;
-    assert_eq!(label(cx, window, COUNT_ID), "4 files");
+    assert_eq!(label(cx, window, COUNT_ID), "Select changes · 4 files");
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    assert_eq!(visual.window_title().as_deref(), Some("Select changes"));
     let rows = FILES.map(|ix| label(cx, window, file_id(ix)));
     assert_eq!(
         rows,

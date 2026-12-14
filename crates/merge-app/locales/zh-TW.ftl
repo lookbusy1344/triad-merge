@@ -161,14 +161,12 @@ absorb-skipped = 已略過 { $path }：{ $reason }
 ## Split window
 
 count-changes = { $count } 處變更
-split-title = 拆分 { $change }
+split-title = 拆分成多個提交
 split-write = 完成
-split-add = 新增一個用於拆分變更的提交
+split-add = 新增提交
 split-save = 儲存提交並繼續
-split-file-to = 將檔案傳送到提交 { $commit }
-split-file-keep = 將檔案保留在 @
-split-change-to = 傳送到提交 { $commit }
-split-change-keep = 保留在 @
+split-send-to = 傳送到提交 { $commit }
+split-keep-in-working-copy = 保留在 @
 split-remove = 移除提交
 split-under = @ 之下
 split-parallel = 並列
@@ -307,6 +305,7 @@ role-parent = 父版本
 role-change = 變更
 role-selected = 所選
 selection-markers = 此檔案含有衝突標記。jj 會重新讀取它們，請整體保留或放棄每個衝突。
+select-title = 選取變更
 select-title-stage = 暫存變更
 select-title-unstage = 取消暫存變更
 select-title-discard = 捨棄變更

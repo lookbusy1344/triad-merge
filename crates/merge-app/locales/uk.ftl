@@ -226,14 +226,12 @@ count-changes =
         [few] { $count } зміни
        *[many] { $count } змін
     }
-split-title = Розділити { $change }
+split-title = Розділити на коміти
 split-write = Готово
-split-add = Додати коміт, у який розділити зміни
+split-add = Додати коміт
 split-save = Зберегти коміти й продовжити
-split-file-to = Надіслати файл у коміт { $commit }
-split-file-keep = Залишити файл у @
-split-change-to = Надіслати в коміт { $commit }
-split-change-keep = Залишити в @
+split-send-to = Надіслати в коміт { $commit }
+split-keep-in-working-copy = Залишити в @
 split-remove = Видалити коміт
 split-under = Під @
 split-parallel = Паралельно
@@ -372,6 +370,7 @@ role-parent = Батьківська
 role-change = Зміна
 role-selected = Вибране
 selection-markers = Цей файл містить маркери конфлікту. jj прочитає їх знову, тож залишайте або відкидайте кожен конфлікт цілком.
+select-title = Вибрати зміни
 select-title-stage = Додати зміни до індексу
 select-title-unstage = Прибрати зміни з індексу
 select-title-discard = Відкинути зміни

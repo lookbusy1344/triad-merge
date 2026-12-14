@@ -167,9 +167,9 @@ Under `jj resolve`, a save with conflicts left exits with code 1. jj reads the s
 
 All other copies open read-only, below a banner, because jj deletes them after the diff. To edit a file, run `triad-merge diff PATH`. This function must have `diff-do-chdir = false`, which `install --jj` writes.
 
-### Choose which changes go where
+### Select changes
 
-`jj split`, `jj squash -i`, `jj commit -i`, `jj restore -i` and `jj diffedit` run a diff editor. You use the diff editor to choose changes. After `install --jj`, the option `--tool triad` selects triad:
+`jj split`, `jj squash -i`, `jj commit -i`, `jj restore -i` and `jj diffedit` run a diff editor. After `install --jj`, use `--tool triad` to open Select changes.
 
 ```sh
 jj split --tool triad               # the kept changes stay in this commit, the dropped changes go into a new commit
@@ -179,11 +179,11 @@ triad-merge install --jj --diff-editor      # use triad without --tool
 
 Without `--diff-editor`, `install --jj` does not change `ui.diff-editor`. To use the editor of jj again, run `jj config unset --user ui.diff-editor`.
 
-jj opens this window and makes the commits. `jj split` makes two commits from your choice: the kept changes and the dropped changes. To divide `@` into more than two commits, each with its description, use the split window ([Split the changes of @ into new commits](#split-the-changes-of--into-new-commits-jj-enabled)).
+With `jj split`, jj puts the changes you keep and the changes you drop into two commits. To assign changes from `@` to several commits in one pass, use [Split into commits](#split-into-commits-jj-enabled).
 
 One window opens for all of the change. The changed files are in a list on the left. At the start, all changes are kept. The note above the list tells you what jj does with your choice. Click the note to read all of it.
 
-![The window under jj split: the changed files in a list, one of them kept in part, with the parent, the change and the selected result beside it](../images/edit.png)
+![Select changes under jj split: the changed files in a list, one of them kept in part, with the parent, the change and the selected result beside it](../images/edit.png)
 
 - To drop a change, click the circle adjacent to it in the Parent pane (⌘1). To keep it again, click its circle in the Change pane (⌘3). The Selected pane shows the file that jj gets. You can edit that pane.
 - The circle adjacent to a file drops all of the file or keeps all of it. The circle above the list does this for all files. A circle is full if all of the file is kept. It is half full if part of the file is kept. It is empty if the file is dropped.
@@ -463,14 +463,14 @@ For the fifth condition, triad is different from `jj absorb`. `jj absorb` moves 
 The list shows conflicted paths as `skipped`. With `--apply`, each target gets its hunks, the descendants rebase, and the working copy keeps the other hunks. If the working copy is empty and has no description, triad replaces it with a new one. All of this is one operation, `absorb in triad`, which `jj undo` reverts.
 
 
-### Split the changes of @ into new commits (jj-enabled)
+### Split into commits (jj-enabled)
 
 Divide the work in `@` between new commits, for example one commit for each task. The changes of a commit can be hunks of a file or whole files. `@` keeps its change ID and its description, and gets the changes that you do not send.
 
-triad opens this window and writes the commits itself. Use it for more than two commits, or to write the descriptions in the same window. For one cut with line-by-line choices, `jj split --tool triad` opens the diff editor ([Choose which changes go where](#choose-which-changes-go-where)).
+Triad writes the commits and their descriptions. For a split with line-by-line choices, use `jj split --tool triad` to open [Select changes](#select-changes).
 
 ```sh
-triad-merge split                                 # open the split window
+triad-merge split                                 # open Split into commits
 triad-merge split --list                          # number each change of @
 triad-merge split src/ --list                     # only the changes under src/
 triad-merge split -m "Validate rows" -m "Format the output" \
@@ -479,11 +479,19 @@ triad-merge split -m "Validate rows" -m "Format the output" \
 
 Each line of the list gives the number and the path of a change. A hunk then gives its lines, and a whole file gives its kind: `added`, `deleted`, `binary`, `mode` or `other`. `--to N=K` sends change N into commit K. The first `-m` is commit 1. Changes without `--to` stay in `@`.
 
-<img src="../images/split.png" width="1200" alt="The split window: four files with a dot for each change, the panes of discounts.py with a rewritten function going to commit 2 on an orange band, and the two new commits with their descriptions at the right">
+<img src="../images/split.png" width="1200" alt="Split into commits: four files with a dot for each change, the panes of discounts.py with a rewritten function going to commit 2 on an orange band, and the two new commits with their descriptions at the right">
 
-In the window, the files are at the left, the current file is in the panes, and the commits are at the right. Each change starts in `@`, beside one new commit. A dot for each change in the file list, and a mark beside it in the panes, show its commit by colour. ⌘↓ and ⌘↑ go from change to change, also across files. A click in a change in the `@` pane makes it the current change. A deleted block shows its mark and colour in the gap it leaves on the `@` side. A click on the gap sends it to the next commit, as a click on its mark does. Press 1 to 9 to send the current change to that commit, or 0 to keep it in `@`. You can also right-click the change in the `@` pane and pick a commit, or `Keep in @`. To send a whole file, right-click its row in the file list, or press ⇧1 to ⇧9, or ⇧0 to keep it. A click on a commit puts the caret in its description. A click on a dot or a mark sends its change to the next commit. Type a description for each commit. The `+` button in the header adds a commit to split the changes into, up to 9. The placement button changes between `Under @` and `Parallel`. The line under the window shows the result. Each commit has a colour. The `@` pane shows each change in the colour of its commit, with its mark in the gutter. With one new commit, `●` marks a change in the commit and `○` a change that stays in `@`. With more commits, the mark is the number of the commit on a badge of its colour, or `@`. A change that stays in `@` shows green. The `@-` pane shows the lines that `@` changes in grey, and a click there routes nothing. Done, or Enter in the files or panes, writes the commits and closes the window. Save, the disk icon before Done, writes the commits and keeps the window open. The commits then show under the new commits with their change IDs. `@` keeps the changes that you did not send, and you can send them to new commits. When nothing more goes to a commit, Done closes the window. Done is off while a commit has no change or no description. Its tooltip then tells which commit and what it lacks.
+Each change starts in `@`. Use **Add commit** (+) to add up to nine new commits and give each one a description.
 
-By default, commit 1 goes on the parents of `@`, commit 2 on commit 1, and `@` on the last commit. With `--parallel`, each commit goes on the parents of `@`, and `@` keeps only the changes that stay. `--apply` needs `--listed-at` with the operation that the list printed. If the repository changed after the list, the command refuses. List again. `jj undo` reverts a split.
+- **Assign a change.** Select it in the `@` pane, then press 1 to 9 to send it to a commit. Press 0 to keep it in `@`. A click on its dot, gutter mark or deletion gap sends it to the next commit. Use ⌘↓ and ⌘↑ to move between changes across files.
+- **Assign a file.** Press ⇧1 to ⇧9 to send all its changes to a commit. Press ⇧0 to keep them in `@`. The context menus in the file list and `@` pane offer the same commands for a file or a change.
+- **Read the marks.** The dots and gutter marks show the commit colours. With one new commit, the marks are `●` for that commit and `○` for `@`. With more commits, the marks show a commit number or `@`. The `@-` pane shows the original lines in grey.
+- **Set the placement.** **Under @** puts the new commits in order between `@` and its parents. **Parallel** puts each new commit on the parents of `@`. The footer shows the result.
+- **Write the commits.** **Done** or Enter in the files or panes writes the commits and closes the window. **Save** writes the commits, lists them with their change IDs and keeps the window open. You can then assign the changes that stay in `@`. Each new commit must have a change and a description. The tooltip names the first commit that lacks one.
+
+By default, commit 1 goes on the parents of `@`, commit 2 goes on commit 1, and `@` goes on the last commit. With `--parallel`, each commit goes on the parents of `@`, and `@` keeps only the changes that stay. `--parallel` refuses a `@` that has children.
+
+For `--apply`, give `--listed-at` the operation from the list. If the repository changes after the list, list the changes again before you apply them. Use `jj undo` to revert a split.
 
 ### Merge semantics
 
@@ -548,7 +556,7 @@ triad-merge unstage                # choose what stays in the index
 triad-merge discard                # choose what stays in your files
 ```
 
-These commands do the work of `git add -p`, `git reset -p` and `git restore -p`. They use the window of [Choose which changes go where](#choose-which-changes-go-where). The window has the changed files in a list, circles to keep or drop a change or a file, and line numbers for single lines. At the start, all changes are kept.
+These commands do the work of `git add -p`, `git reset -p` and `git restore -p`. They use the controls of [Select changes](#select-changes). The window has a file list, circles for changes and files, and line numbers for single lines. At the start, all changes are kept.
 
 - `stage` puts the kept changes into the index. Your files do not change.
 - `unstage` keeps the kept changes in the index, and removes the dropped changes from the index. Your files do not change.
@@ -595,7 +603,7 @@ triad-merge edit LEFT RIGHT OUTPUT                # choose which changes of RIGH
 triad-merge edit LEFT_DIR RIGHT_DIR OUTPUT_DIR    # the same for each file that is different; OUTPUT_DIR must exist
 ```
 
-`edit` opens the window of [Choose which changes go where](#choose-which-changes-go-where). OUTPUT gets RIGHT without the changes that you drop.
+On two files, `edit` opens the merge window, with the panes Parent, Change and Selected. On two directories, it opens [Select changes](#select-changes). OUTPUT gets RIGHT without the changes that you drop.
 
 `fixtures/demo` contains inputs that you can try (`fixtures/demo/README.md`):
 

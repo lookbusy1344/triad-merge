@@ -803,13 +803,13 @@ impl SplitWindow {
         let target = self.targets.get(change).copied().flatten();
         let commits = (1..=self.commits).filter_map(|commit| {
             Some(ChangeChoice {
-                label: strings::split_change_to(commit),
+                label: strings::split_send_to(commit),
                 checked: target == Some(commit),
                 action: send_action(commit)?,
             })
         });
         let keep = ChangeChoice {
-            label: strings::split_change_keep(),
+            label: strings::split_keep_in_working_copy(),
             checked: target.is_none(),
             action: Box::new(KeepChange),
         };
@@ -1169,23 +1169,25 @@ impl Render for SplitWindow {
             cx,
         )
         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_placement(cx)));
+        let add_label = strings::split_add();
         let add = Button::new(ADD_ID)
             .ghost()
             .small()
             .icon(IconName::Plus)
-            .accessibility_label(strings::split_add())
+            .accessibility_label(add_label.clone())
             .disabled(self.busy || self.commits == MOST_COMMITS)
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.add_commit(cx)));
-        let add = tooltip::wrap(ADD_ID, add, tooltip::build(strings::split_add()));
+        let add = tooltip::wrap(ADD_ID, add, tooltip::build(add_label));
         let blocked = self.split_blocked(cx);
+        let save_label = strings::split_save();
         let save = Button::new(SAVE_ID)
             .ghost()
             .small()
             .icon(SAVE_ICON)
-            .accessibility_label(strings::split_save())
+            .accessibility_label(save_label.clone())
             .disabled(!self.can_split(cx))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.split(false, cx)));
-        let save_tip = blocked.clone().unwrap_or_else(strings::split_save);
+        let save_tip = blocked.clone().unwrap_or(save_label);
         let save = tooltip::wrap(SAVE_ID, save, tooltip::build(save_tip));
         let split =
             tool_window::write_button(SPLIT_ID, strings::split_write(), !self.can_finish(cx), cx)

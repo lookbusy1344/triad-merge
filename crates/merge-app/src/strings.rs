@@ -680,6 +680,7 @@ pub(crate) fn absorb_skipped(path: &str, reason: &str) -> String {
 }
 
 texts! {
+    split_heading = "split-title";
     /// The button that writes the split.
     split_write = "split-write";
     /// The tooltip and accessible name of the icon button that adds a commit.
@@ -690,8 +691,11 @@ texts! {
 
 /// The split window's title: `@` by its change ID, as jj shows it.
 pub(crate) fn split_title(at: Option<&ChangeInfo>) -> SharedString {
-    let change = at.map_or("", |at| at.id(IdKind::Change));
-    t!("split-title", change = change).trim().to_owned().into()
+    let heading = split_heading();
+    match at {
+        Some(at) => format!("{heading}{ITEMS}{}", at.id(IdKind::Change)).into(),
+        None => heading,
+    }
 }
 
 /// The split window's summary: the changes listed.
@@ -778,24 +782,14 @@ pub(crate) fn split_commit(number: usize, changes: usize) -> Row {
     }
 }
 
-/// The item of a file's menu that sends all its changes to commit `commit`, from 1.
-pub(crate) fn split_file_to(commit: usize) -> SharedString {
-    t!("split-file-to", commit = commit).into()
+/// The menu item that sends the changes to new commit `commit`.
+pub(crate) fn split_send_to(commit: usize) -> SharedString {
+    t!("split-send-to", commit = commit).into()
 }
 
-/// The item of a file's menu that keeps all its changes in `@`.
-pub(crate) fn split_file_keep() -> SharedString {
-    t!("split-file-keep")
-}
-
-/// The item of a change's menu that sends the change to new commit `commit`.
-pub(crate) fn split_change_to(commit: usize) -> SharedString {
-    t!("split-change-to", commit = commit).into()
-}
-
-/// The item of a change's menu that keeps the change in `@`.
-pub(crate) fn split_change_keep() -> SharedString {
-    t!("split-change-keep")
+/// The menu item that keeps the changes in `@`.
+pub(crate) fn split_keep_in_working_copy() -> SharedString {
+    t!("split-keep-in-working-copy")
 }
 
 /// The tooltip and accessible name of the button that writes the commits and keeps the window.
@@ -1582,10 +1576,15 @@ texts! {
     /// The name of the list of files a change holds (spec §6.1).
     files_list = "files-list";
     keep_all_files = "keep-all-files";
+    select_changes_title = "select-title";
 }
 
-pub(crate) fn count_files(files: usize) -> SharedString {
-    t!("count-files", count = files).into()
+pub(crate) fn file_summary(heading: Option<&str>, files: usize) -> SharedString {
+    let count = t!("count-files", count = files);
+    match heading {
+        Some(heading) => format!("{heading}{ITEMS}{count}").into(),
+        None => count.into(),
+    }
 }
 
 /// The name of the mark that keeps the file at `path`.
