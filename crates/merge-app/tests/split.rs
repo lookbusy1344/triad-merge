@@ -105,22 +105,22 @@ mod jj_repo {
     ) -> Option<gpui_kit::Hsla> {
         cx.read(|cx| {
             let view = started.view.read(cx);
-            view.shown_diff().expect("a file shows").read(cx).band_at(side, line, cx)
+            view.shown_diff(cx).expect("a file shows").read(cx).band_at(side, line, cx)
         })
     }
 
     fn targets(cx: &mut TestAppContext, view: &Entity<SplitWindow>) -> Vec<Option<usize>> {
-        cx.read(|cx| view.read(cx).targets().to_vec())
+        cx.read(|cx| view.read(cx).targets(cx).to_vec())
     }
 
     fn current(cx: &mut TestAppContext, view: &Entity<SplitWindow>) -> Option<usize> {
-        cx.read(|cx| view.read(cx).current())
+        cx.read(|cx| view.read(cx).current(cx))
     }
 
     /// The text of each pane of the file the window shows, left then right.
     fn panes(cx: &mut TestAppContext, view: &Entity<SplitWindow>) -> Option<[String; 2]> {
         cx.read(|cx| {
-            let diff = view.read(cx).shown_diff()?;
+            let diff = view.read(cx).shown_diff(cx)?;
             let doc = diff.read(cx).document();
             Some([Side::Left, Side::Right].map(|side| doc.text(side).to_string()))
         })
@@ -254,7 +254,7 @@ mod jj_repo {
     /// current change goes there.
     fn change_choices(cx: &mut TestAppContext, started: &Started) -> Vec<(String, bool)> {
         cx.read(|cx| {
-            let choices = started.view.read(cx).change_choices();
+            let choices = started.view.read(cx).change_choices(cx);
             choices.into_iter().map(|choice| (choice.label.to_string(), choice.checked)).collect()
         })
     }
@@ -424,7 +424,7 @@ mod jj_repo {
     fn click_mark(cx: &mut TestAppContext, started: &Started, side: Side, line: usize) {
         let editor = cx.read(|cx| {
             let view = started.view.read(cx);
-            view.shown_diff().expect("a file shows").read(cx).editor(side).clone()
+            view.shown_diff(cx).expect("a file shows").read(cx).editor(side).clone()
         });
         editor.update(cx, |_, cx| {
             cx.emit(gpui_kit::component::input::InputEvent::GutterMarkClick { line });
@@ -450,7 +450,7 @@ mod jj_repo {
         // @- keeps the colour of what @ removes, and its gutter routes nothing.
         let left = cx.read(|cx| {
             let view = started.view.read(cx);
-            view.shown_diff().expect("a file shows").read(cx).band_at(Side::Left, 1, cx)
+            view.shown_diff(cx).expect("a file shows").read(cx).band_at(Side::Left, 1, cx)
         });
         assert_ne!(left.map(|colour| colour.h), Some(split_window::COMMIT_COLOURS[0].h));
         click_mark(cx, &started, Side::Left, 2);
@@ -477,7 +477,7 @@ mod jj_repo {
     fn editor(cx: &mut TestAppContext, started: &Started, side: Side) -> Entity<EditorState> {
         cx.read(|cx| {
             let view = started.view.read(cx);
-            view.shown_diff().expect("a file shows").read(cx).editor(side).clone()
+            view.shown_diff(cx).expect("a file shows").read(cx).editor(side).clone()
         })
     }
 
@@ -491,7 +491,7 @@ mod jj_repo {
         let title = |cx: &mut TestAppContext, side| {
             cx.read(|cx| {
                 let view = started.view.read(cx);
-                let diff = view.shown_diff().expect("a file shows").read(cx);
+                let diff = view.shown_diff(cx).expect("a file shows").read(cx);
                 diff.heading_text(side).title.to_string()
             })
         };

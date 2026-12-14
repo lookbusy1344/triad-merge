@@ -17,6 +17,8 @@ workspace = true
 merge-content.workspace = true
 anyhow.workspace = true
 async-channel.workspace = true
+# The paths of the changes that the split and absorb windows route.
+camino.workspace = true
 fluent-bundle.workspace = true
 rust-i18n.workspace = true
 # The grammars of the languages `merge_syntax::language` names.

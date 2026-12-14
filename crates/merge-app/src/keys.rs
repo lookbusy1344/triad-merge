@@ -34,9 +34,9 @@ impl Contexts {
             KeyAction::OpenSettings | KeyAction::About => vec![None],
             // Inside an editor, the editor's own ⌘F opens its search.
             KeyAction::Find => vec![Some(window::WINDOW_CONTEXT), Some(diff_window::DIFF_CONTEXT)],
-            // The split window steps through its changes with the diff window's keys.
+            // The split and absorb windows step through their changes with the diff window's keys.
             KeyAction::NextDifference | KeyAction::PreviousDifference if windows.diff => {
-                self.windows(windows).chain([Some(crate::split_window::CHANGES_CONTEXT)]).collect()
+                self.windows(windows).chain([Some(crate::route_view::CHANGES_CONTEXT)]).collect()
             }
             // The tool windows close on Cancel and Save & Exit, having nothing to save.
             KeyAction::Cancel | KeyAction::SaveAndExit => {
