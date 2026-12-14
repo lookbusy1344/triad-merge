@@ -38,6 +38,7 @@ use crate::id_chip::ShortId;
 use crate::local_offset;
 use crate::open_dialog::{Mode, Slot};
 use crate::pick_list::{self, Part, Row, Shown};
+use crate::route_view;
 use crate::toolbar::Tool;
 
 /// One function per message without arguments, named for it.
@@ -554,8 +555,6 @@ texts! {
     absorb_apply = "absorb-apply";
     /// The button that undoes an absorb that left something to see to.
     absorb_undo = "absorb-undo";
-    /// What a hunk's icon button does: its tooltip and accessible name.
-    absorb_open_diff = "absorb-open-diff";
 }
 
 /// A listed hunk, as `absorb --list` prints it, with the commit chosen for it now: the
@@ -589,33 +588,39 @@ pub(crate) fn absorb_summary(hunks: usize) -> String {
     t!("count-hunks", count = hunks)
 }
 
-/// A hunk's lines, each with the side it is on: those it replaces, each after `- `, on the
-/// left, then those it holds, after `+ `, on the right.
-pub(crate) fn absorb_lines(hunk: &AbsorbHunk) -> Vec<(Side, String)> {
-    hunk_lines(&hunk.before, &hunk.after)
-}
-
-/// The lines `before` replaces, each after `- `, on the left, then the lines `after` holds,
-/// after `+ `, on the right.
-fn hunk_lines(before: &[u8], after: &[u8]) -> Vec<(Side, String)> {
-    let marked = |bytes: &[u8], side: Side, mark: &'static str| {
-        String::from_utf8_lossy(bytes)
-            .lines()
-            .map(|line| (side, format!("{mark}{line}")))
-            .collect::<Vec<_>>()
-    };
-    [marked(before, Side::Left, "- "), marked(after, Side::Right, "+ ")].concat()
-}
-
-/// A commit a hunk may go into, with the number of hunks going there when any.
-pub(crate) fn absorb_destination(destination: &Destination, hunks: usize) -> Row {
+/// A commit a hunk may go into, as target `target` from 1, with the number of hunks going
+/// there when any. The row starts with the digit key that sends a hunk there, for 1 to 9.
+pub(crate) fn absorb_destination(destination: &Destination, target: usize, hunks: usize) -> Row {
     let Destination { change, divergent, .. } = destination;
+    let key = (target <= route_view::KEYED_TARGETS).then(|| Part::Plain(target.to_string().into()));
     Row {
-        lead: change_ids(change, *divergent),
+        lead: key.into_iter().chain(change_ids(change, *divergent)).collect(),
         text: change.summary.clone().unwrap_or_default().into(),
         trail: with_hunks(hunks),
         ..Row::default()
     }
+}
+
+/// A commit a hunk may go into, by its IDs as its row shows them.
+fn absorb_name(destination: &Destination) -> String {
+    let ids = change_ids(&destination.change, destination.divergent);
+    ids.iter().map(|part| part.text().as_ref()).collect::<Vec<&str>>().join(" ")
+}
+
+/// The menu item that sends hunks into `destination`.
+pub(crate) fn absorb_send_to(destination: &Destination) -> SharedString {
+    t!("absorb-send-to", change = &absorb_name(destination)).into()
+}
+
+/// The accessible name of hunk `number`'s dot: the commit it goes into, or none for `@`.
+pub(crate) fn absorb_dot(number: usize, to: Option<&Destination>) -> SharedString {
+    match to {
+        Some(destination) => {
+            t!("absorb-dot-commit", number = number, change = &absorb_name(destination))
+        }
+        None => t!("absorb-dot-stays", number = number),
+    }
+    .into()
 }
 
 /// The working-copy commit `at` as a choice, with the number of hunks kept when any. `@`
@@ -1912,31 +1917,39 @@ mod tests {
         // A hunk the listing moved, kept in the working copy by a choice in the window.
         let moved = hunk(2, Goes::Into(target.change.clone()));
         assert_eq!(absorb_hunk(&moved, None).label(), "2 a.txt left 2..3 right 2..4 stays: kept");
-        let line = |side, text: &str| (side, text.to_owned());
-        assert_eq!(
-            absorb_lines(&kept),
-            [line(Side::Left, "- c"), line(Side::Right, "+ C"), line(Side::Right, "+ D")]
-        );
     }
 
     #[test]
     fn a_choice_counts_the_hunks_going_there() {
         let target = destination("kkkk", Some("fix the parser"));
-        assert_eq!(absorb_destination(&target, 0).label(), "kkkk fix the parser");
-        assert_eq!(absorb_destination(&target, 1).label(), "kkkk fix the parser · 1 hunk");
-        assert_eq!(absorb_destination(&destination("mmmm", None), 2).label(), "mmmm · 2 hunks");
+        assert_eq!(absorb_destination(&target, 1, 0).label(), "1 kkkk fix the parser");
+        assert_eq!(absorb_destination(&target, 9, 1).label(), "9 kkkk fix the parser · 1 hunk");
+        // Past 9, no digit key reaches the commit: the row shows none.
+        assert_eq!(absorb_destination(&destination("mmmm", None), 10, 2).label(), "mmmm · 2 hunks");
         let copy = Destination { divergent: true, ..target.clone() };
-        assert_eq!(absorb_destination(&copy, 0).label(), "kkkk c-kkkk fix the parser");
+        assert_eq!(absorb_destination(&copy, 2, 0).label(), "2 kkkk c-kkkk fix the parser");
         assert_eq!(
-            absorb_destination(&target, 1),
+            absorb_destination(&target, 1, 1),
             Row {
-                lead: vec![Part::Id(IdKind::Change, "kkkk".into())],
+                lead: vec![Part::Plain("1".into()), Part::Id(IdKind::Change, "kkkk".into())],
                 text: "fix the parser".into(),
                 trail: Some("· 1 hunk".into()),
                 ..Row::default()
             }
         );
         assert_eq!(absorb_skipped("b.bin", "not a file"), "Skipped b.bin: not a file");
+    }
+
+    #[test]
+    fn a_hunk_s_dot_and_menu_name_the_commit_by_its_ids() {
+        let target = destination("kkkk", Some("fix the parser"));
+        assert_eq!(absorb_send_to(&target), "Send to kkkk");
+        assert_eq!(absorb_dot(3, Some(&target)), "Hunk 3 goes into kkkk");
+        assert_eq!(absorb_dot(3, None), "Hunk 3 stays in @");
+        // Two commits share the change's ID, so the names carry the commit's ID too.
+        let copy = Destination { divergent: true, ..target };
+        assert_eq!(absorb_send_to(&copy), "Send to kkkk c-kkkk");
+        assert_eq!(absorb_dot(1, Some(&copy)), "Hunk 1 goes into kkkk c-kkkk");
     }
 
     #[test]

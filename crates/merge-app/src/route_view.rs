@@ -2,7 +2,8 @@
 //! (spec §7.5.3): the files of `@` at the left, and the diff panes of the current file. A
 //! target is a commit that a change can go into. A change with no target stays in `@`.
 //! Each change has a mark in the panes' gutter and a dot in the file list, in the colour of
-//! its target. The menu of a change in the `@` pane sends it to a target or keeps it. From
+//! its target. A click on a dot or a mark sends its change to the next target, and from the
+//! last target back to `@`. The menu of a change in the `@` pane sends it to a target or keeps it. From
 //! the keys: Next and Previous Difference go to the next and previous change, across files.
 //! 1 to 9 send the current change to that target and go to the next change. 0 keeps it in
 //! `@`. With Shift, the digits route every change of the current file. The menu of a file row
@@ -214,13 +215,6 @@ impl Targets {
     }
 }
 
-/// What a click on a dot or a mark does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MarkClick {
-    /// Send the change to the target after its own, and from the last target back to `@`.
-    Cycle,
-}
-
 /// An item of the menu of a change: a target or `@`, and whether the change goes there.
 pub struct ChangeChoice {
     pub label: SharedString,
@@ -262,7 +256,6 @@ pub(crate) struct RouteView {
     /// The panes bring the current change into view once its file has its panes.
     reveal_due: bool,
     names: Targets,
-    click: MarkClick,
 }
 
 impl EventEmitter<Routed> for RouteView {}
@@ -283,7 +276,6 @@ impl RouteView {
         changes: Vec<RoutedChange>,
         targets: Vec<Option<usize>>,
         names: Targets,
-        click: MarkClick,
         cx: &mut Context<Self>,
     ) -> Self {
         let files = files(&changes);
@@ -309,7 +301,6 @@ impl RouteView {
             targets,
             reveal_due: true,
             names,
-            click,
         }
     }
 
@@ -617,14 +608,7 @@ impl RouteView {
             })
         });
         if let Some(change) = change {
-            self.clicked(change, cx);
-        }
-    }
-
-    /// A click on `change`'s dot or mark.
-    fn clicked(&mut self, change: usize, cx: &mut Context<Self>) {
-        match self.click {
-            MarkClick::Cycle => self.cycle(change, cx),
+            self.cycle(change, cx);
         }
     }
 
@@ -637,7 +621,7 @@ impl RouteView {
             }
             FileEvent::Route { file, change } => {
                 if let Some(change) = self.files.get(file).map(|file| file.start + change) {
-                    self.clicked(change, cx);
+                    self.cycle(change, cx);
                 }
             }
             FileEvent::RouteFile { file, to } => self.route_file(file, to, cx),

@@ -200,7 +200,9 @@ absorb-empty = Nothing to absorb.
 absorb-apply = Apply
 absorb-undo = Undo
 absorb-undone = The absorb is undone.
-absorb-open-diff = Open in the diff window
+absorb-send-to = Send to { $change }
+absorb-dot-commit = Hunk { $number } goes into { $change }
+absorb-dot-stays = Hunk { $number } stays in @
 absorb-note = Absorbed { $hunks } into { $commits }.
 absorb-kept =
     { $count ->

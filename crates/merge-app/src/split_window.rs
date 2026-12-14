@@ -39,9 +39,7 @@ use vcs::ChangeInfo;
 use crate::decorations::Fit;
 use crate::diff_window::DiffWindow;
 use crate::pick_list::{self, State};
-use crate::route_view::{
-    self, MarkClick, RouteView, Routed, RoutedChange, Source, Targets, WriteChoices,
-};
+use crate::route_view::{self, RouteView, Routed, RoutedChange, Source, Targets, WriteChoices};
 use crate::strings::SplitBlock;
 use crate::tool_window::{self, Note};
 use crate::window::{Opening, WindowSettings};
@@ -413,8 +411,7 @@ impl SplitWindow {
         };
         let targets = vec![None; listed.changes.len()];
         let names = commit_names(self.commits);
-        let view =
-            cx.new(|cx| RouteView::new(source, changes, targets, names, MarkClick::Cycle, cx));
+        let view = cx.new(|cx| RouteView::new(source, changes, targets, names, cx));
         let subscription = cx.subscribe(&view, |_, _, _: &Routed, cx| cx.notify());
         self.routing = Some((view, subscription));
         self.listed = Some(listed);

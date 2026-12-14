@@ -203,7 +203,9 @@ absorb-empty = Нечего поглощать.
 absorb-apply = Применить
 absorb-undo = Отменить поглощение
 absorb-undone = Поглощение отменено.
-absorb-open-diff = Открыть в окне сравнения
+absorb-send-to = Отправить в { $change }
+absorb-dot-commit = Фрагмент { $number } уходит в { $change }
+absorb-dot-stays = Фрагмент { $number } остаётся в @
 absorb-note = Поглощено: { $hunks } в { $commits }.
 absorb-kept =
     { $count ->

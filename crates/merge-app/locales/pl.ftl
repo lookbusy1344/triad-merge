@@ -203,7 +203,9 @@ absorb-empty = Nie ma czego wchłonąć.
 absorb-apply = Zastosuj
 absorb-undo = Cofnij
 absorb-undone = Wchłonięcie zostało cofnięte.
-absorb-open-diff = Otwórz w oknie porównania
+absorb-send-to = Wyślij do { $change }
+absorb-dot-commit = Fragment { $number } trafia do { $change }
+absorb-dot-stays = Fragment { $number } zostaje w @
 absorb-note = Wchłonięto { $hunks } do { $commits }.
 absorb-kept =
     { $count ->

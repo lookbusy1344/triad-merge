@@ -195,7 +195,9 @@ absorb-empty = Inget att absorbera.
 absorb-apply = Verkställ
 absorb-undo = Ångra
 absorb-undone = Absorberingen är ångrad.
-absorb-open-diff = Öppna i jämförelsefönstret
+absorb-send-to = Skicka till { $change }
+absorb-dot-commit = Hunk { $number } går till { $change }
+absorb-dot-stays = Hunk { $number } stannar i @
 absorb-note = { $hunks } absorberade i { $commits }.
 absorb-kept =
     { $count ->

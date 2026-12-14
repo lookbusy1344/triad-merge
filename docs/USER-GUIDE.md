@@ -397,27 +397,17 @@ triad-merge absorb src/ --into @-   # only these paths, only these commits
 triad-merge absorb --list           # print the list
 ```
 
-`absorb` opens a window with a list of the hunks. Each row shows the lines of the hunk, and the commit that it goes into or the reason why it stays. Adjacent to the list are `@` and the commits that a hunk can go into, newest first. Each commit shows the number of hunks that go into it.
+`absorb` opens a window with the same layout as [Split into commits](#split-into-commits-jj-enabled). The files of `@` are at the left, with a dot for each hunk. The panes of the current file are in the middle. `@` and the commits that a hunk can go into are at the right, newest first. Each hunk starts in the commit that last changed its lines. A hunk that stays in `@` has a grey dot, and the row over the panes gives the reason. Each commit has a colour and a number, and shows the number of hunks that go into it. The outline shows the commit of the current hunk.
 
-To change the target of a hunk with the mouse:
-
-1. Click a hunk. An outline shows the commit that it goes into now.
-2. Click a different commit to send the hunk there, or click `@` to keep it. triad then selects the next hunk.
-
-To change the target of a hunk with the keyboard:
-
-1. Select a hunk with ↑ and ↓.
-2. Press Enter to move to the commits.
-3. Select a commit with ↑ and ↓.
-4. Press Enter to send the hunk there. Alternatively, press Escape to go back without a change.
-
-To see a hunk in its file, click the diff icon at the end of its row. Alternatively, double-click the row or press Space. The diff window opens at that hunk. The file in `@-` is on the left, and the file in `@` is on the right. The two sides are read-only. Close the diff window to go back. Your choices do not change.
+- **Assign a hunk.** Press 1 to 9 to send the current hunk to that commit. Press 0 to keep it in `@`. triad then goes to the next hunk. A click on a commit changes nothing. Use ⌘↓ and ⌘↑ to move between hunks across files.
+- **Assign a file.** Press ⇧1 to ⇧9 to send all its hunks to a commit. Press ⇧0 to keep them in `@`. The context menus in the file list and `@` pane offer the same commands for a file or a hunk.
+- **Change a hunk with the mouse.** Click its dot or its gutter mark to send it to the next commit. After the last commit it goes back to `@`. Click its lines in the `@` pane to make it the current hunk. The `@-` pane shows the parents' file in grey and is read-only, as is the `@` pane.
 
 Apply writes the choices and closes the window. In the terminal, it then prints how many hunks went into how many commits, and how many stay in `@`. If this gives a commit a new conflict, the window stays open. It shows a warning that gives the commit and its files, and it shows what is left. Resolve the conflict with `triad-merge stack`. Alternatively, click Undo to put all hunks back in `@`, and choose again.
 
-Undo is available until something else changes the repository or its files. `jj undo` in the terminal also reverts the last absorb. If the repository changed after the list, Apply refuses. Click Refresh and choose again. To exit with code 0, close the window, press ⌘W, or press Escape in the hunks. If there is nothing to absorb, `absorb` opens no window and exits with code 0.
+Undo is available until something else changes the repository or its files. `jj undo` in the terminal also reverts the last absorb. If the repository changed after the list, Apply refuses. Click Refresh and choose again. Enter in the files or panes also takes Apply. To exit with code 0, close the window or press ⌘W. If there is nothing to absorb, `absorb` opens no window and exits with code 0.
 
-<img src="../images/absorb.png" width="835" alt="The absorb window: a rewritten Python function and an added one, both going into the commit that wrote their file, beside @ and the commits, with the selected hunk's commit outlined">
+<img src="../images/absorb.png" width="1200" alt="The absorb window: three files with a dot for each hunk, the panes of discounts.py with a rewritten function going to commit 2 on an orange band, and @ with the three commits at the right">
 
 `absorb --list` prints the list. It writes only with `--apply`:
 

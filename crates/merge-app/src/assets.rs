@@ -33,7 +33,6 @@ icon_assets!(
         SquareMinus,
         Terminal,
         GitCompare,
-        FileDiff,
         Save,
     ]
 );
@@ -78,9 +77,9 @@ mod tests {
     const COMPONENT_ICONS: usize = 106;
     /// Icons outside the component set: the 19 tools' but chevron-up, chevron-down, undo-2,
     /// redo-2 and search, the More button's square-menu, and the tool windows' square-plus
-    /// and square-minus, the history window's git-compare, absorb's file-diff and split's save;
+    /// and square-minus, the history window's git-compare and split's save;
     /// their other status icons are the tools' or the component set's.
-    const EXTRA_TOOL_ICONS: usize = 20;
+    const EXTRA_TOOL_ICONS: usize = 19;
 
     #[test]
     fn every_tool_icon_loads() {
@@ -105,7 +104,6 @@ mod tests {
     fn the_row_and_header_icons_load() {
         for icon in [
             crate::history_window::COMPARE_ICON,
-            crate::absorb_window::DIFF_ICON,
             crate::split_window::SAVE_ICON,
             crate::tool_window::REFRESH_ICON,
         ] {

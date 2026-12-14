@@ -1,54 +1,40 @@
-//! The absorb window (spec §7.5.3): the working copy's hunks against its parents, each with
-//! the commit it goes into, beside the commits a hunk may go into. Click a hunk, then a
-//! commit or `@`, the working copy, to send it there or keep it; the next hunk is then selected.
-//! An outline marks the commit the selected hunk goes into.
-//! From the keys: ↑ and ↓ select a hunk, Enter moves to the commits, on the one the hunk
-//! goes into; there ↑ and ↓ move, Enter sends the hunk and comes back, Escape comes back.
-//! A hunk's button, a double click on it or Space opens its file in the diff window on that
-//! hunk, both sides read-only; the choices stay.
+//! The absorb window (spec §7.5.3): the files of `@` at the left, the diff panes of the
+//! current hunk's file in the middle, and `@` with the commits a hunk may go into at the right.
+//! Each hunk starts in the commit that wrote its lines, or in `@` when it stays. The files,
+//! the panes and the keys that route a hunk are in [`crate::route_view`]. The commits are its
+//! targets, children first, so the digit 1 sends a hunk into the child of `@`. A click on a
+//! dot or a mark sends its hunk to the next commit, and from the last back to `@`. The commit
+//! rows route nothing.
 //! Apply writes the choices as `absorb --apply --listed-at` does, reports them and ends the
 //! run. When it leaves a commit with a new conflict or the working copy stale, the window
 //! stays, says so and lists the hunks again; Undo then puts the repository back as it was
-//! before Apply. Escape in the hunks, Cancel or closing the window ends the run with 0.
+//! before Apply. Cancel or closing the window ends the run with 0.
 
-use std::ops::Range;
 use std::path::PathBuf;
+use std::rc::Rc;
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, v_flex};
+use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId, Entity,
-    FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, KeyContext, ParentElement as _,
-    Pixels, Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, Window, actions, div, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity, FocusHandle,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
+    SharedString, Styled as _, Subscription, Window, div, px,
 };
-use merge_core::diff::DiffOptions;
-use merge_core::text::Text;
-use merge_session::jj_native::{AbsorbHunk, Absorbed, Destination, HunkChoice, Rewrite, Undone};
-use merge_session::native::{AbsorbedFile, NativeError};
-use merge_session::repository::{Discovery, Handoff, RunRepository};
+use merge_session::jj_native::{
+    AbsorbHunk, Absorbed, ChangeKind, Destination, HunkChoice, Rewrite, Undone,
+};
+use merge_session::repository::Discovery;
 use merge_session::resolve::ResolveError;
-use merge_view::diff::tone;
-use vcs::RepoKind;
+use vcs::ChangeInfo;
 
 use crate::decorations::Fit;
-use crate::diff_window::{self, DiffFile, DiffLookup, DiffSettings, DiffWindow};
-use crate::pick_list::{self, Activate, Leave, SelectNext, SelectPrevious, State};
-use crate::tones::Palette;
+use crate::diff_window::DiffWindow;
+use crate::pick_list::{self, State};
+use crate::route_view::{self, RouteView, Routed, RoutedChange, Source, Targets, WriteChoices};
 use crate::tool_window::{self, Note};
-use crate::window::{OpenError, Opening, WindowSettings};
-use crate::{ExitCode, Typography, strings, tooltip};
+use crate::window::{Opening, WindowSettings};
+use crate::{ExitCode, strings};
 
-actions!(absorb_window, [OpenDiff]);
-
-/// The key context of the hunks, beside a list's own.
-const HUNKS_CONTEXT: &str = "AbsorbHunks";
-
-/// Bind the hunks' own key: Space opens the selected hunk in the diff window.
-pub(crate) fn init(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("space", OpenDiff, Some(HUNKS_CONTEXT))]);
-}
+pub use crate::route_view::{COMMIT_COLOURS, ChangeChoice, PANES_NOTE_ID};
 
 /// The element ids tests look up.
 pub const APPLY_ID: &str = "absorb-apply";
@@ -58,70 +44,25 @@ pub const KEEP_ID: &str = "absorb-keep";
 pub const NOTE_ID: &str = "absorb-note";
 pub const EMPTY_ID: &str = "absorb-empty";
 pub const SUMMARY_ID: &str = "absorb-summary";
-const SKIPPED_ID: &str = "absorb-skipped";
-const HUNKS_ID: &str = "absorb-hunks";
+pub const CURRENT_ID: &str = "absorb-current";
+pub const SKIPPED_ID: &str = "absorb-skipped";
 const COMMITS_ID: &str = "absorb-commits";
 
-/// The id of the button that selects hunk `hunk`, counted from 0.
-#[must_use]
-pub fn hunk_id(hunk: usize) -> ElementId {
-    ElementId::Name(format!("absorb-hunk-{hunk}").into())
-}
-
-/// The id of the button that sends the selected hunk into destination `destination`,
-/// counted from 0, children first.
+/// The id of the row of destination `destination`, counted from 0, children first.
 #[must_use]
 pub fn destination_id(destination: usize) -> ElementId {
     ElementId::Name(format!("absorb-destination-{destination}").into())
 }
 
-/// The id of hunk `hunk`'s lines, counted from 0.
-#[must_use]
-pub fn lines_id(hunk: usize) -> ElementId {
-    ElementId::Name(format!("absorb-lines-{hunk}").into())
-}
-
-/// The icon on each hunk's button that opens it in the diff window.
-pub(crate) const DIFF_ICON: IconName = IconName::FileDiff;
-
-/// The id of the button that opens hunk `hunk`, counted from 0, in the diff window.
-#[must_use]
-pub fn diff_id(hunk: usize) -> ElementId {
-    ElementId::Name(format!("absorb-diff-{hunk}").into())
-}
-
-/// The titles of the diff window's sides: the parents of `@`, and `@`.
+/// The window's size: the file list, two panes of the diff window and the commits, as the
+/// split window has them.
+const WINDOW_WIDTH: Pixels = px(1280.);
+const WINDOW_HEIGHT: Pixels = px(800.);
+/// The commits' column, beside the panes.
+const COMMITS_WIDTH: Pixels = px(300.);
+/// The titles of the panes: the parents of `@`, and `@`.
 const PARENTS_TITLE: &str = "@-";
 const AT_TITLE: &str = "@";
-/// The clicks of a double click.
-const DOUBLE_CLICK: usize = 2;
-
-/// The window's size: hunks and their lines beside the commits.
-const WINDOW_WIDTH: Pixels = px(900.);
-const WINDOW_HEIGHT: Pixels = px(600.);
-/// The commits' column, beside the hunks.
-const COMMITS_WIDTH: Pixels = px(300.);
-
-/// The hunks' key context: a list's, and their own.
-fn hunks_context() -> KeyContext {
-    let mut context = KeyContext::default();
-    context.add(pick_list::CONTEXT);
-    context.add(HUNKS_CONTEXT);
-    context
-}
-
-/// The row of `@` among the commits, newest first.
-const KEEP_ROW: usize = 0;
-
-/// The row of a choice among the commits: `@`, then each destination, children first.
-fn commit_row(chosen: Option<usize>) -> usize {
-    chosen.map_or(KEEP_ROW, |destination| KEEP_ROW + 1 + destination)
-}
-
-/// The choice on commit row `row`: a destination, or none for `@`.
-fn choice_on(row: usize) -> Option<usize> {
-    row.checked_sub(KEEP_ROW + 1)
-}
 
 /// Whether an apply left something to see to: a commit with a conflict it did not have, or
 /// a stale working copy.
@@ -132,8 +73,8 @@ fn needs_attention(rewrite: &Rewrite) -> bool {
 /// A listing handed to the window is a listing, not an apply.
 const LISTED: bool = false;
 
-/// What the absorb window opens with: the paths and `--into` it lists with, the settings
-/// whose font and colours show the hunks' lines, and the user's jj config.
+/// What the absorb window opens with: the paths and `--into` it lists with, the settings of
+/// its panes, and the user's jj config.
 pub struct AbsorbStart {
     pub cwd: PathBuf,
     pub paths: Vec<PathBuf>,
@@ -152,44 +93,21 @@ pub struct AbsorbWindow {
     fit: Fit,
     /// The last listing; none before the first lands.
     listed: Option<Absorbed>,
-    /// Each hunk's destination, by index into the listing's destinations; none to keep it.
-    chosen: Vec<Option<usize>>,
-    selected: Option<usize>,
+    /// The files and panes of the listing, and where each hunk goes: destination `d` is
+    /// target `d + 1`.
+    routing: Option<(Entity<RouteView>, Subscription)>,
     /// The list is loading, or Apply is writing.
     busy: bool,
     /// What happened last: an apply, an undo, or an error.
     note: Option<Note>,
     /// The operation Apply last wrote on, for Undo; none once undone.
     applied_at: Option<String>,
-    /// The hunks' lines: their font, and their tones by side.
-    typography: Typography,
-    palette: Palette,
-    /// The focus of the hunks' list and the commits', which each take the list keys.
-    hunks_focus: FocusHandle,
+    changes_focus: FocusHandle,
     commits_focus: FocusHandle,
-    hunks_scroll: ScrollHandle,
     commits_scroll: ScrollHandle,
-    /// The commit row the keys are on while the commits hold the focus ([`commit_row`]).
-    highlighted: Option<usize>,
-    /// The diff window open on a hunk.
-    open: Option<AnyWindowHandle>,
-    /// A hunk's file is loading for its diff window, or the window is opening.
-    loading: bool,
 }
 
-/// A hunk's file for the diff window, loaded off the UI thread, and the repository its line
-/// origins read.
-struct Loaded {
-    file: AbsorbedFile,
-    repo: RunRepository,
-    /// The file's path from the repository's root.
-    shown: String,
-    /// The hunk's lines in the parents and in `@`.
-    lines: [Range<usize>; 2],
-}
-
-/// Open the absorb window on `start`, take over the app's [`crate::Finish`] so each diff
-/// window it opens comes back to it, and list the hunks. `report` takes what Apply and Undo
+/// Open the absorb window on `start` and list the hunks. `report` takes what Apply and Undo
 /// did, for the terminal, and `exit` ends the run.
 ///
 /// The task fails when the platform refuses the window.
@@ -207,39 +125,51 @@ pub fn start(
         Some(title),
         AbsorbWindow::close_requested,
         cx,
-        move |hunks_focus, cx| {
-            let typography = start.settings.typography.clone();
-            let palette = Palette::new(&start.settings.colours);
-            AbsorbWindow {
-                start,
-                report: Box::new(report),
-                close: tool_window::Close::new(exit),
-                fit: Fit::default(),
-                listed: None,
-                chosen: Vec::new(),
-                selected: None,
-                busy: false,
-                note: None,
-                applied_at: None,
-                typography,
-                palette,
-                hunks_focus,
-                commits_focus: cx.focus_handle(),
-                hunks_scroll: ScrollHandle::new(),
-                commits_scroll: ScrollHandle::new(),
-                highlighted: None,
-                open: None,
-                loading: false,
-            }
+        move |changes_focus, cx| AbsorbWindow {
+            start,
+            report: Box::new(report),
+            close: tool_window::Close::new(exit),
+            fit: Fit::default(),
+            listed: None,
+            routing: None,
+            busy: false,
+            note: None,
+            applied_at: None,
+            changes_focus,
+            commits_focus: cx.focus_handle(),
+            commits_scroll: ScrollHandle::new(),
         },
     );
     crate::window::then_update(opening, cx, move |view, cx| {
-        tool_window::on_finish(view, |view, _, cx| AbsorbWindow::compared(view, cx), cx);
         view.update(cx, |this, cx| match this.start.listed.take() {
             Some(listed) => this.ran(Ok(listed), LISTED, cx),
             None => this.refresh(cx),
         });
     })
+}
+
+/// The target of each listed hunk: the destination it goes into, from 1, or none when it
+/// stays.
+fn listed_targets(listed: &Absorbed) -> Vec<Option<usize>> {
+    listed
+        .hunks
+        .iter()
+        .map(|hunk| {
+            let target = hunk.target()?;
+            listed.destinations.iter().position(|d| &d.change == target).map(|d| d + 1)
+        })
+        .collect()
+}
+
+/// The names of `destinations` as targets.
+fn destination_names(destinations: &[Destination]) -> Targets {
+    let named: Rc<[Destination]> = destinations.into();
+    Targets {
+        send_to: destinations.iter().map(strings::absorb_send_to).collect::<Rc<[_]>>(),
+        dot: Box::new(move |number, to| {
+            strings::absorb_dot(number, to.and_then(|target| named.get(target - 1)))
+        }),
+    }
 }
 
 impl AbsorbWindow {
@@ -255,19 +185,51 @@ impl AbsorbWindow {
         self.listed.as_ref().map_or(&[], |listed| &listed.destinations)
     }
 
+    fn routing(&self) -> Option<&Entity<RouteView>> {
+        self.routing.as_ref().map(|(view, _)| view)
+    }
+
+    /// Each hunk's target, from 1; none where it stays in `@`.
+    fn chosen<'a>(&self, cx: &'a App) -> &'a [Option<usize>] {
+        self.routing().map_or(&[], |view| view.read(cx).targets())
+    }
+
+    /// The destination of target `target`, from 1.
+    fn destination(&self, target: usize) -> Option<&Destination> {
+        self.destinations().get(target.checked_sub(1)?)
+    }
+
     /// Each hunk's chosen commit, by full ID; none where it stays in the working copy.
     #[must_use]
-    pub fn targets(&self) -> Vec<Option<&str>> {
-        let destinations = self.destinations();
-        self.chosen
+    pub fn targets(&self, cx: &App) -> Vec<Option<&str>> {
+        self.chosen(cx)
             .iter()
-            .map(|d| d.and_then(|d| destinations.get(d)).map(|d| d.id.as_str()))
+            .map(|to| to.and_then(|to| self.destination(to)).map(|d| d.id.as_str()))
             .collect()
     }
 
+    /// The hunk the keys route, from 0.
     #[must_use]
-    pub fn selected(&self) -> Option<usize> {
-        self.selected
+    pub fn current(&self, cx: &App) -> Option<usize> {
+        self.routing().and_then(|view| view.read(cx).current())
+    }
+
+    /// The diff view of the file the panes show, once it has loaded.
+    #[must_use]
+    pub fn shown_diff<'a>(&self, cx: &'a App) -> Option<&'a Entity<DiffWindow>> {
+        self.routing().and_then(|view| view.read(cx).shown_diff())
+    }
+
+    /// The items of the menu of the current hunk.
+    #[must_use]
+    pub fn change_choices(&self, cx: &App) -> Vec<ChangeChoice> {
+        self.routing().map_or_default(|view| view.read(cx).change_choices())
+    }
+
+    /// The focus of the files and the panes, where the keys route the current hunk.
+    #[must_use]
+    pub fn changes_focus_handle(&self) -> FocusHandle {
+        self.changes_focus.clone()
     }
 
     #[must_use]
@@ -277,15 +239,14 @@ impl AbsorbWindow {
 
     /// List the hunks again, off the UI thread; the choices start over from the listing.
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        if self.busy {
-            return;
+        if !self.busy {
+            self.run(Vec::new(), false, None, cx);
         }
-        self.run(Vec::new(), false, None, cx);
     }
 
     /// Whether Apply has a hunk to move, and no listing or write runs.
-    fn can_apply(&self) -> bool {
-        !self.busy && self.chosen.iter().any(Option::is_some)
+    fn can_apply(&self, cx: &App) -> bool {
+        !self.busy && self.chosen(cx).iter().any(Option::is_some)
     }
 
     /// Write each hunk's choice, checked against the listing's operation, off the UI thread.
@@ -293,17 +254,17 @@ impl AbsorbWindow {
         let Some(listed) = &self.listed else {
             return;
         };
-        if !self.can_apply() {
+        if !self.can_apply(cx) {
             return;
         }
         let operation = listed.operation.clone();
         let choices = self
-            .chosen
+            .chosen(cx)
             .iter()
             .enumerate()
-            .map(|(index, chosen)| {
+            .map(|(index, to)| {
                 let hunk = index + 1;
-                match chosen.and_then(|d| listed.destinations.get(d)) {
+                match to.and_then(|to| self.destination(to)) {
                     Some(destination) => {
                         HunkChoice::Move { hunk, rev: destination.id.as_str().to_owned() }
                     }
@@ -354,29 +315,46 @@ impl AbsorbWindow {
             return;
         }
         match (ran, applied) {
-            (Ok(absorbed), Some(_)) if !needs_attention(&absorbed.rewrite) => self.finish(cx),
+            (Ok(absorbed), Some(_)) if !needs_attention(&absorbed.rewrite) => {
+                self.close_requested(cx);
+                return;
+            }
             (Ok(absorbed), Some(note)) => {
                 self.applied_at = Some(absorbed.rewrite.operation);
                 self.note = Some(Note::Warning(note.into()));
                 // The working copy lost the moved hunks: list what is left.
                 self.refresh(cx);
             }
-            (Ok(listed), None) => {
-                self.chosen = listed
-                    .hunks
-                    .iter()
-                    .map(|hunk| {
-                        let target = hunk.target()?;
-                        listed.destinations.iter().position(|d| &d.change == target)
-                    })
-                    .collect();
-                self.selected = None;
-                self.highlighted = None;
-                self.listed = Some(listed);
-            }
+            (Ok(listed), None) => self.listed(listed, cx),
             (Err(error), _) => self.note = Some(Note::failed(&error)),
         }
         cx.notify();
+    }
+
+    /// Show `listed`: each hunk going where the listing sends it, on the first hunk.
+    fn listed(&mut self, listed: Absorbed, cx: &mut Context<Self>) {
+        let changes = listed
+            .hunks
+            .iter()
+            .map(|hunk| RoutedChange {
+                path: hunk.path.clone(),
+                kind: ChangeKind::Hunk,
+                lines: Some([hunk.left.clone(), hunk.right.clone()]),
+            })
+            .collect();
+        let source = Source {
+            cwd: self.start.cwd.clone(),
+            discovery: self.start.discovery.clone(),
+            at: listed.at.clone(),
+            titles: pane_titles(&listed.rewrite.target),
+            settings: self.start.settings.clone(),
+        };
+        let targets = listed_targets(&listed);
+        let names = destination_names(&listed.destinations);
+        let view = cx.new(|cx| RouteView::new(source, changes, targets, names, cx));
+        let subscription = cx.subscribe(&view, |_, _, _: &Routed, cx| cx.notify());
+        self.routing = Some((view, subscription));
+        self.listed = Some(listed);
     }
 
     /// Undo the last Apply, off the UI thread; refused when anything followed it.
@@ -415,357 +393,87 @@ impl AbsorbWindow {
         cx.notify();
     }
 
-    /// Apply is done: end the run, with the diff window open on a hunk.
-    fn finish(&mut self, cx: &mut Context<Self>) {
-        if let Some(window) = self.open.take() {
-            tool_window::remove(window, cx);
-        }
-        self.close_requested(cx);
-    }
-
-    fn select(&mut self, hunk: usize, cx: &mut Context<Self>) {
-        self.selected = Some(hunk);
-        self.highlighted = None;
-        cx.notify();
-    }
-
-    /// Send the selected hunk into `destination`, or keep it with none; then select the
-    /// next hunk.
-    fn choose(&mut self, destination: Option<usize>, cx: &mut Context<Self>) {
-        let Some(hunk) = self.selected else {
-            return;
-        };
-        let Some(chosen) = self.chosen.get_mut(hunk) else {
-            return;
-        };
-        *chosen = destination;
-        if hunk + 1 < self.chosen.len() {
-            self.selected = Some(hunk + 1);
-        }
-        cx.notify();
-    }
-
-    /// Open hunk `hunk`'s file in the diff window, loaded off the UI thread. While a diff
-    /// window is open, bring it forward instead.
-    fn open_diff(&mut self, hunk: usize, cx: &mut Context<Self>) {
-        if tool_window::raise(self.open, cx) || self.loading {
-            return;
-        }
-        let Some((listed, hunk)) =
-            self.listed.as_ref().and_then(|listed| Some((listed, listed.hunks.get(hunk)?)))
-        else {
-            return;
-        };
-        self.loading = true;
-        let (at, path) = (listed.at.clone(), hunk.path.clone());
-        let lines = [hunk.left.clone(), hunk.right.clone()];
-        let (cwd, discovery) = (self.start.cwd.clone(), self.start.discovery.clone());
-        let loaded = cx.background_spawn(async move {
-            let mut repo = discovery.find([cwd.as_path()]);
-            let file = merge_session::native::load_absorbed(&mut repo, &at, &path)?;
-            Ok::<_, NativeError>(Loaded { file, repo, shown: path.into_string(), lines })
-        });
-        tool_window::receive(loaded, Self::arrived, cx);
-        cx.notify();
-    }
-
-    fn arrived(&mut self, loaded: Result<Loaded, NativeError>, cx: &mut Context<Self>) {
-        self.loading = false;
-        if self.end_if_closing(cx) {
-            if let Err(error) = &loaded {
-                tracing::warn!(%error, "a hunk's file failed to load as the window closed");
-            }
-            return;
-        }
-        let Loaded { file, repo, shown, lines } = match loaded {
-            Ok(loaded) => loaded,
-            Err(error) => {
-                self.note = Some(Note::failed(&error));
-                return cx.notify();
-            }
-        };
-        let AbsorbedFile { parents, at, path, current } = file;
-        let left = DiffFile::revision(parents, PARENTS_TITLE);
-        let right = match at {
-            Some(text) => DiffFile::revision(text, AT_TITLE),
-            None => DiffFile::revision(Text::from_utf8(String::new()), strings::no_file(AT_TITLE)),
-        };
-        // The lookup describes the working copy's commit, so it fits the listed one only
-        // while they are the same.
-        let origins =
-            current.then(|| DiffLookup::Native { path, rev: None, repo: Handoff::new(repo) });
-        let base = self.start.settings.clone();
-        // Absorb compares lines whole: a setting that ignores whitespace would hide a hunk.
-        let options = DiffOptions {
-            algorithm: base.diff_options.algorithm,
-            intraline: base.diff_options.intraline,
-            ..DiffOptions::default()
-        };
-        let settings = DiffSettings {
-            watch: false,
-            open_at: Some(lines),
-            ..crate::run::diff_settings(Some(shown), options, base, origins, Some(RepoKind::Jj))
-        };
-        self.loading = true;
-        let opening = diff_window::open(left, right, settings, cx);
-        tool_window::receive(opening, Self::opened, cx);
-        cx.notify();
-    }
-
-    /// The diff window opened, or did not. While this window closes, the diff window closes
-    /// with it.
-    fn opened(
-        &mut self,
-        opened: Result<(AnyWindowHandle, Entity<DiffWindow>), OpenError>,
-        cx: &mut Context<Self>,
-    ) {
-        self.loading = false;
-        let Some(opened) = self.close.settle_child(opened, self.busy(), ExitCode::Resolved, cx)
-        else {
-            return;
-        };
-        match opened {
-            Ok((window, _)) => {
-                self.open = Some(window);
-                self.note = None;
-            }
-            Err(error) => self.note = Some(Note::failed(&error)),
-        }
-        cx.notify();
-    }
-
-    /// The open diff window finished: close it. It wrote nothing, so the list and the
-    /// choices stay.
-    fn compared(&mut self, cx: &mut Context<Self>) {
-        if let Some(window) = self.open.take() {
-            tool_window::remove(window, cx);
-        }
-    }
-
-    /// Whether the window may close: not while a diff window is open, which comes forward
-    /// instead. Closing ends the run with 0.
+    /// Whether the window may close. Closing ends the run with 0.
     fn close_requested(&mut self, cx: &mut Context<Self>) -> bool {
-        self.close.request(self.open, self.busy(), ExitCode::Resolved, cx)
-    }
-
-    /// A listing, Apply or a load runs off the UI thread.
-    fn busy(&self) -> bool {
-        self.busy || self.loading
+        self.close.request(None, self.busy, ExitCode::Resolved, cx)
     }
 
     /// End the run when a close waits and no job runs.
     fn end_if_closing(&self, cx: &mut App) -> bool {
-        self.close.finish_if_ready(self.busy(), ExitCode::Resolved, cx)
+        self.close.finish_if_ready(self.busy, ExitCode::Resolved, cx)
     }
 
-    /// A click on hunk `hunk` selects it; a double click also opens it.
-    fn clicked(&mut self, hunk: usize, event: &ClickEvent, cx: &mut Context<Self>) {
-        self.select(hunk, cx);
-        if event.click_count() == DOUBLE_CLICK {
-            self.open_diff(hunk, cx);
-        }
-    }
-
-    fn open_selected(&mut self, _: &OpenDiff, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(hunk) = self.selected {
-            self.open_diff(hunk, cx);
-        }
-    }
-
-    /// The icon button that opens hunk `hunk` in the diff window.
-    fn diff_button(hunk: usize, cx: &Context<Self>) -> AnyElement {
-        let button = Button::new(diff_id(hunk))
-            .ghost()
-            .small()
-            .icon(DIFF_ICON)
-            .accessibility_label(strings::absorb_open_diff())
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                // The row would take the click too.
-                cx.stop_propagation();
-                this.hunks_focus.focus(window, cx);
-                this.select(hunk, cx);
-                this.open_diff(hunk, cx);
-            }));
-        let tip = tooltip::build_with_action(
-            strings::absorb_open_diff(),
-            Box::new(OpenDiff),
-            HUNKS_CONTEXT,
-        );
-        tooltip::wrap(diff_id(hunk), button, tip).into_any_element()
-    }
-
-    /// The commit rows: `@`, then each destination.
-    fn commit_rows(&self) -> usize {
-        self.destinations().len() + 1
-    }
-
-    fn select_next_hunk(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
-        self.step_hunk(pick_list::next, cx);
-    }
-
-    fn select_previous_hunk(&mut self, _: &SelectPrevious, _: &mut Window, cx: &mut Context<Self>) {
-        self.step_hunk(pick_list::previous, cx);
-    }
-
-    fn step_hunk(
-        &mut self,
-        step: fn(Option<usize>, usize) -> Option<usize>,
-        cx: &mut Context<Self>,
-    ) {
-        self.selected = step(self.selected, self.hunks().len());
-        if let Some(hunk) = self.selected {
-            self.hunks_scroll.scroll_to_item(hunk);
-        }
-        cx.notify();
-    }
-
-    /// Move to the commits, on the row of the selected hunk's choice.
-    fn enter_commits(&mut self, _: &Activate, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(chosen) = self.selected.and_then(|hunk| self.chosen.get(hunk)) else {
-            return;
-        };
-        let row = commit_row(*chosen);
-        self.highlighted = Some(row);
-        self.commits_scroll.scroll_to_item(row);
-        self.commits_focus.focus(window, cx);
-        cx.notify();
-    }
-
-    fn select_next_commit(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
-        self.step_commit(pick_list::next, cx);
-    }
-
-    fn select_previous_commit(
-        &mut self,
-        _: &SelectPrevious,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.step_commit(pick_list::previous, cx);
-    }
-
-    fn step_commit(
-        &mut self,
-        step: fn(Option<usize>, usize) -> Option<usize>,
-        cx: &mut Context<Self>,
-    ) {
-        self.highlighted = step(self.highlighted, self.commit_rows());
-        if let Some(row) = self.highlighted {
-            self.commits_scroll.scroll_to_item(row);
-        }
-        cx.notify();
-    }
-
-    /// Send the selected hunk to the highlighted row and go back to the hunks.
-    fn choose_highlighted(&mut self, _: &Activate, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(row) = self.highlighted else {
-            return;
-        };
-        self.choose(choice_on(row), cx);
-        self.leave_commits(&Leave, window, cx);
-    }
-
-    fn leave_commits(&mut self, _: &Leave, window: &mut Window, cx: &mut Context<Self>) {
-        self.highlighted = None;
-        self.hunks_focus.focus(window, cx);
-        cx.notify();
-    }
-
-    fn render_hunks(&self, cx: &mut Context<Self>) -> impl Iterator<Item = impl IntoElement> {
-        let theme = cx.theme();
-        let font = self.typography.font.clone().unwrap_or_else(|| theme.mono_font_family.clone());
-        let tones = self.palette.tones(theme.is_dark());
-        let (size, line_height) = (self.typography.size, self.typography.line_height());
-        let destinations = self.destinations();
-        self.hunks().iter().zip(&self.chosen).enumerate().map(move |(h, (hunk, chosen))| {
-            let target = chosen.and_then(|d| destinations.get(d));
-            let state = State { selected: self.selected == Some(h), ..State::default() };
-            let lines = strings::absorb_lines(hunk)
-                .into_iter()
-                .map(|(side, line)| div().px_2().bg(tones.band(tone(side))).truncate().child(line));
-            v_flex()
-                .pb_2()
-                .child(
-                    pick_list::row_with(
-                        hunk_id(h),
-                        &strings::absorb_hunk(hunk, target),
-                        state,
-                        Some(Self::diff_button(h, cx)),
-                        cx,
-                    )
-                    .on_click(cx.listener(
-                        move |this, event: &ClickEvent, _, cx| {
-                            this.clicked(h, event, cx);
-                        },
-                    )),
-                )
-                .child(
-                    div()
-                        .id(lines_id(h))
-                        .test_support()
-                        .font_family(font.clone())
-                        .text_size(size)
-                        .line_height(line_height)
-                        .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                            this.clicked(h, event, cx);
-                        }))
-                        .children(lines),
-                )
-        })
-    }
-
-    fn render_commits(&self, cx: &mut Context<Self>) -> impl Iterator<Item = impl IntoElement> {
-        let disabled = self.selected.is_none();
-        let highlighted = self.highlighted;
-        // Where the selected hunk goes now.
-        let current = self.selected.and_then(|hunk| self.chosen.get(hunk)).copied();
-        let state = move |choice| State {
-            selected: highlighted == Some(commit_row(choice)),
-            disabled,
-            ..State::default()
-        };
-        let counts = |d: Option<usize>| self.chosen.iter().filter(|c| **c == d).count();
+    /// `@`, then each destination on a band of its colour. The rows show where hunks go and
+    /// route nothing: the keys and the menus of a hunk route it.
+    fn render_commits(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let current = self.current(cx);
+        let state = State { disabled: current.is_none(), ..State::default() };
+        // A copy, so the rows can take listeners: one small entry for each hunk.
+        let chosen = self.chosen(cx).to_vec();
+        let current = current.and_then(|hunk| chosen.get(hunk)).copied();
+        let count = |to: Option<usize>| chosen.iter().filter(|c| **c == to).count();
         // A listing rewrites nothing, so its target is the working-copy commit as it stands.
         let keep = self.listed.as_ref().map(|listed| {
-            let content = strings::absorb_keep(&listed.rewrite.target, counts(None));
-            let row = pick_list::row(KEEP_ID, &content, state(None), cx);
-            pick_list::choice(row, current == Some(None), cx)
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.choose(None, cx)))
+            let content = strings::absorb_keep(&listed.rewrite.target, count(None));
+            let row = pick_list::row(KEEP_ID, &content, state, cx);
+            pick_list::choice(row, current == Some(None), cx).into_any_element()
         });
-        let rows = self.destinations().iter().enumerate().map(move |(d, destination)| {
-            let content = strings::absorb_destination(destination, counts(Some(d)));
-            let row = pick_list::row(destination_id(d), &content, state(Some(d)), cx);
-            pick_list::choice(row, current == Some(Some(d)), cx).on_click(cx.listener(
-                move |this, _: &ClickEvent, _, cx| {
-                    this.choose(Some(d), cx);
-                },
-            ))
+        let band_opacity = self.start.settings.colours.band_opacity.get(cx.theme().is_dark());
+        let rows = self.destinations().iter().enumerate().map(|(d, destination)| {
+            let target = d + 1;
+            let colour = route_view::target_colour(target);
+            let content = strings::absorb_destination(destination, target, count(Some(target)));
+            let row = pick_list::row(destination_id(d), &content, state, cx);
+            let row = pick_list::choice_in(row, current == Some(Some(target)), colour);
+            v_flex().bg(colour.opacity(band_opacity)).child(row).into_any_element()
         });
-        keep.into_iter().chain(rows)
+        keep.into_iter().chain(rows).collect()
     }
+
+    /// The files and the panes, with the current hunk over the panes; or that there is no
+    /// hunk.
+    fn render_changes(&self, cx: &mut Context<Self>) -> AnyElement {
+        let focused = div().track_focus(&self.changes_focus).flex_1().min_w_0();
+        let Some(view) = self.routing().filter(|_| !self.hunks().is_empty()) else {
+            let muted = cx.theme().muted_foreground;
+            let empty = self
+                .listed
+                .is_some()
+                .then(|| pick_list::note(EMPTY_ID, strings::absorb_empty(), muted));
+            return focused.p(pick_list::LIST_INSET).children(empty).into_any_element();
+        };
+        let current = self.current(cx).map(|hunk| {
+            let target = self.chosen(cx)[hunk].and_then(|to| self.destination(to));
+            let row = strings::absorb_hunk(&self.hunks()[hunk], target);
+            route_view::current_row(CURRENT_ID, &row, cx).into_any_element()
+        });
+        route_view::changes_area(view, &self.changes_focus, current, cx)
+            .on_action(cx.listener(|this, _: &WriteChoices, _, cx| this.apply(cx)))
+            .into_any_element()
+    }
+}
+
+/// The panes' titles: `@-`, and `@` with the change ID of the listed `at`.
+fn pane_titles(at: &ChangeInfo) -> [String; 2] {
+    let id = at.change_id.as_deref().unwrap_or(&at.commit);
+    [PARENTS_TITLE.to_owned(), format!("{AT_TITLE} {id}")]
 }
 
 impl Render for AbsorbWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let (muted, border) = (theme.muted_foreground, theme.border);
+        if let Some(view) = self.routing().cloned() {
+            view.update(cx, |view, cx| view.prepare(window, cx));
+        }
+        let border = cx.theme().border;
         let summary =
             self.listed.is_some().then(|| strings::absorb_summary(self.hunks().len()).into());
-        let empty = (self.hunks().is_empty() && self.listed.is_some())
-            .then(|| pick_list::note(EMPTY_ID, strings::absorb_empty(), muted));
-        let skipped = self.listed.iter().flat_map(|listed| &listed.skipped).enumerate().map(
-            |(ix, (path, reason))| {
-                let id = ElementId::Name(format!("{SKIPPED_ID}-{ix}").into());
-                pick_list::note(id, strings::absorb_skipped(path.as_str(), reason), muted)
-            },
-        );
         let refresh = tool_window::refresh_button(
             REFRESH_ID,
             self.busy,
             cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx)),
         );
         let apply =
-            tool_window::write_button(APPLY_ID, strings::absorb_apply(), !self.can_apply(), cx)
+            tool_window::write_button(APPLY_ID, strings::absorb_apply(), !self.can_apply(cx), cx)
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.apply(cx)));
         let undo = self.applied_at.is_some().then(|| {
             tool_window::button(UNDO_ID, strings::absorb_undo(), self.busy, cx)
@@ -775,6 +483,15 @@ impl Render for AbsorbWindow {
             .chain(undo.map(IntoElement::into_any_element))
             .chain([apply.into_any_element()])
             .collect::<Vec<_>>();
+        let skipped = self.listed.as_ref().map(|listed| &listed.skipped).filter(|s| !s.is_empty());
+        let skipped = skipped.map(|skipped| {
+            let lines = skipped
+                .iter()
+                .map(|(path, reason)| strings::absorb_skipped(path.as_str(), reason))
+                .collect::<Vec<_>>();
+            tool_window::footer(SKIPPED_ID, SharedString::from(lines.join("\n")), cx)
+        });
+        let changes = self.render_changes(cx);
         let this = cx.entity().downgrade();
         tool_window::frame(&self.fit, strings::absorb_title(), window, cx, move |_, cx| {
             this.update(cx, AbsorbWindow::close_requested).unwrap_or(true)
@@ -782,31 +499,15 @@ impl Render for AbsorbWindow {
         .child(tool_window::header(SUMMARY_ID, summary, buttons, cx))
         .children(tool_window::status(NOTE_ID, self.note.as_ref(), cx))
         .child(
-            tool_window::body()
-                .child(
-                    pick_list::list(HUNKS_ID, &self.hunks_focus, &self.hunks_scroll)
-                        .key_context(hunks_context())
-                        .flex_1()
-                        .min_w_0()
-                        .on_action(cx.listener(Self::select_next_hunk))
-                        .on_action(cx.listener(Self::select_previous_hunk))
-                        .on_action(cx.listener(Self::enter_commits))
-                        .on_action(cx.listener(Self::open_selected))
-                        .children(self.render_hunks(cx))
-                        .children(empty)
-                        .children(skipped),
-                )
-                .child(
-                    pick_list::list(COMMITS_ID, &self.commits_focus, &self.commits_scroll)
-                        .w(COMMITS_WIDTH)
-                        .border_l_1()
-                        .border_color(border)
-                        .on_action(cx.listener(Self::select_next_commit))
-                        .on_action(cx.listener(Self::select_previous_commit))
-                        .on_action(cx.listener(Self::choose_highlighted))
-                        .on_action(cx.listener(Self::leave_commits))
-                        .children(self.render_commits(cx)),
-                ),
+            tool_window::body().child(changes).child(
+                pick_list::list(COMMITS_ID, &self.commits_focus, &self.commits_scroll)
+                    .w(COMMITS_WIDTH)
+                    .flex_none()
+                    .border_l_1()
+                    .border_color(border)
+                    .children(self.render_commits(cx)),
+            ),
         )
+        .children(skipped)
     }
 }

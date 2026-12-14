@@ -224,7 +224,7 @@ pub(crate) enum Part {
 }
 
 impl Part {
-    const fn text(&self) -> &SharedString {
+    pub(crate) const fn text(&self) -> &SharedString {
         match self {
             Self::Id(_, ShortId { text, .. }) | Self::Operation(text) | Self::Plain(text) => text,
         }

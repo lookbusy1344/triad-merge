@@ -195,7 +195,9 @@ absorb-empty = Nichts zu absorbieren.
 absorb-apply = Anwenden
 absorb-undo = Widerrufen
 absorb-undone = Das Absorbieren ist widerrufen.
-absorb-open-diff = Im Vergleichsfenster öffnen
+absorb-send-to = An { $change } senden
+absorb-dot-commit = Hunk { $number } geht in { $change }
+absorb-dot-stays = Hunk { $number } bleibt in @
 absorb-note = { $hunks } in { $commits } absorbiert.
 absorb-kept =
     { $count ->
