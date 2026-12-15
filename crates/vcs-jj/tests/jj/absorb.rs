@@ -751,6 +751,112 @@ fn choices_of_new_commits_that_name_nothing_are_refused_before_any_write() {
 }
 
 #[test]
+fn a_new_commit_cannot_take_a_directory_without_the_deletion_of_the_file_it_replaces() {
+    // @ deletes the file `node`, a hunk that `base` wrote, and adds `node/child` in its place,
+    // a whole path.
+    let fixture = Fixture::new();
+    let base = fixture.commit_entries_on(&[], "base", &[("node", Entry::File(b"file\n"))]);
+    let wc = fixture.commit_over(
+        &[&base],
+        "work",
+        &[("node", None), ("node/child", Some(Entry::File(b"child\n")))],
+    );
+    fixture.edit(&wc);
+    fixture.check_out_to_disk();
+    let listing = listed(&fixture, &[], false);
+    assert_eq!(
+        kinds(&listing),
+        [
+            (1, "node", ChangeKind::Hunk, into(&base)),
+            (2, "node/child", ChangeKind::Added, WHOLE_PATH.to_owned()),
+        ]
+    );
+    let commits = ["child".to_owned()];
+    let before = fixture.working_copy_id();
+    let operations = fixture.operation_count();
+    let child_alone = [HunkChoice::Keep(1), HunkChoice::New { hunk: 2, commit: 1 }];
+    assert_eq!(
+        refusal(open(&fixture).absorb(&written(&child_alone, &commits, &listing.operation))),
+        "node would change too: move a file and the directory that replaces it together"
+    );
+    assert_eq!(fixture.working_copy_id(), before);
+    assert_eq!(fixture.operation_count(), operations);
+    // The deletion and the directory go into a new commit together.
+    let both = [HunkChoice::New { hunk: 1, commit: 1 }, HunkChoice::New { hunk: 2, commit: 1 }];
+    open(&fixture)
+        .absorb(&written(&both, &commits, &listing.operation))
+        .expect("the replacement is written");
+    let child = fixture
+        .visible_commits()
+        .into_iter()
+        .find(|v| v.description == "child")
+        .expect("the new commit");
+    assert_eq!(fixture.tree_entries(&child.commit).keys().collect::<Vec<_>>(), ["node/child"]);
+}
+
+#[test]
+fn a_directory_cannot_go_on_a_file_that_keeps_some_of_its_lines() {
+    // @ deletes the three lines of `node`, one hunk, and adds `node/child` in its place.
+    let fixture = Fixture::new();
+    let base = fixture.commit_entries_on(&[], "base", &[("node", Entry::File(b"1\n2\n3\n"))]);
+    let wc = fixture.commit_over(
+        &[&base],
+        "work",
+        &[("node", None), ("node/child", Some(Entry::File(b"child\n")))],
+    );
+    fixture.edit(&wc);
+    fixture.check_out_to_disk();
+    let listing = listed(&fixture, &[], false);
+    let commits = ["one".to_owned(), "two".to_owned()];
+    let before = fixture.working_copy_id();
+    let operations = fixture.operation_count();
+    // Commit 1 takes line 1 of `node`, so commit 2 holds `node` with lines 2 and 3.
+    let first_line = [LineTo { change: 1, side: LineSide::Removed, lines: 0..1, commit: 1 }];
+    let choices = [HunkChoice::Keep(1), HunkChoice::New { hunk: 2, commit: 2 }];
+    let request =
+        AbsorbRequest { lines: &first_line, ..written(&choices, &commits, &listing.operation) };
+    assert_eq!(
+        refusal(open(&fixture).absorb(&request)),
+        "node would change too: move a file and the directory that replaces it together"
+    );
+    assert_eq!(fixture.working_copy_id(), before);
+    assert_eq!(fixture.operation_count(), operations);
+    // With all three lines in commit 1, commit 2 takes the directory.
+    let all_lines = [LineTo { change: 1, side: LineSide::Removed, lines: 0..3, commit: 1 }];
+    let request =
+        AbsorbRequest { lines: &all_lines, ..written(&choices, &commits, &listing.operation) };
+    open(&fixture).absorb(&request).expect("the replacement is written");
+    assert_eq!(fixture.tree_entries(&described(&fixture, "one")).len(), 0);
+    let two = fixture.tree_entries(&described(&fixture, "two"));
+    assert_eq!(two.keys().collect::<Vec<_>>(), ["node/child"]);
+}
+
+#[test]
+fn a_new_commit_takes_the_deletion_of_a_file_without_the_directory_in_its_place() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_entries_on(&[], "base", &[("node", Entry::File(b"file\n"))]);
+    let wc = fixture.commit_over(
+        &[&base],
+        "work",
+        &[("node", None), ("node/child", Some(Entry::File(b"child\n")))],
+    );
+    fixture.edit(&wc);
+    fixture.check_out_to_disk();
+    let listing = listed(&fixture, &[], false);
+    let commits = ["gone".to_owned()];
+    let deletion = [HunkChoice::New { hunk: 1, commit: 1 }];
+    open(&fixture)
+        .absorb(&written(&deletion, &commits, &listing.operation))
+        .expect("the deletion is written");
+    let gone =
+        fixture.visible_commits().into_iter().find(|v| v.description == "gone").expect("written");
+    assert_eq!(fixture.held_in(&gone.commit, "node"), Held::Absent);
+    assert_eq!(fixture.held_in(&gone.commit, "node/child"), Held::Absent);
+    let wc = fixture.working_copy_commit();
+    assert_eq!(fixture.held_in(&wc, "node/child"), Held::File(b"child\n".to_vec()));
+}
+
+#[test]
 fn a_forced_move_and_a_new_commit_share_a_file() {
     // A and C come from `one`; `two` wrote B between them. A would conflict in `one`, but
     // --move forces it there. C goes into a new commit, which holds the whole file of @.

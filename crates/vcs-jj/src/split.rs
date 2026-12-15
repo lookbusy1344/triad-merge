@@ -371,6 +371,16 @@ fn check_confined(
         .filter(|item| item.held(rewritten) != Held::None)
         .map(|item| paths[item.path].path.as_ref())
         .collect();
+    confined(base, tree, &chosen)
+}
+
+/// Refuse a `tree` that differs from `base` at a path outside `chosen`, as a file that a
+/// write of a directory at its path removes.
+pub(crate) fn confined(
+    base: &MergedTree,
+    tree: &MergedTree,
+    chosen: &HashSet<&RepoPath>,
+) -> Result<(), VcsError> {
     let mut stream = base.diff(tree, &EverythingMatcher);
     while let Some(entry) = stream.next().block_on() {
         if !chosen.contains(entry.path.as_ref()) {

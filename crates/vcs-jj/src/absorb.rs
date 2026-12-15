@@ -673,19 +673,31 @@ impl JjRepository {
         let paths: BTreeSet<&RepoPathBuf> =
             planned.iter().filter(|change| change.feeds_new()).map(|change| &change.path).collect();
         let with = |taken: &dyn Fn(&Goes<CommitId>) -> bool| -> Result<MergedTree, VcsError> {
+            let values = paths
+                .iter()
+                .map(|path| Ok((*path, path_value(repo, changed, planned, path, taken)?)))
+                .collect::<Result<BTreeMap<_, _>, VcsError>>()?;
             let mut builder = MergedTreeBuilder::new(parent.clone());
-            for path in &paths {
-                builder.set_or_remove(
-                    (*path).clone(),
-                    path_value(repo, changed, planned, path, taken)?,
-                );
+            for (path, value) in &values {
+                builder.set_or_remove((*path).clone(), value.clone());
             }
-            builder.write_tree().block_on().map_err(backend("writing a tree"))
+            let tree = builder.write_tree().block_on().map_err(backend("writing a tree"))?;
+            check_written(&tree, &values)?;
+            Ok(tree)
         };
         let moved = with(&|_| false)?;
         let taken = (1..=commits.len())
             .map(|commit| with(&|goes| matches!(goes, Goes::New(k) if *k <= commit)))
             .collect::<Result<Vec<_>, _>>()?;
+        // Every tree is checked before the first commit, so a refusal writes no commit.
+        for (index, tree) in taken.iter().enumerate() {
+            let chosen = planned
+                .iter()
+                .filter(|change| (1..=index + 1).any(|commit| change.feeds(commit)))
+                .map(|change| change.path.as_ref())
+                .collect();
+            crate::split::confined(&moved, tree, &chosen)?;
+        }
         let mut written: Vec<CommitId> = Vec::with_capacity(commits.len());
         for ((index, description), taken) in commits.iter().enumerate().zip(taken) {
             let commit = index + 1;
@@ -716,6 +728,34 @@ impl JjRepository {
         }
         Ok(written)
     }
+}
+
+/// Refuse a `tree` that lost one of the `values` written into it. A tree holds a file or a
+/// directory at one path, so a file that keeps lines and the directory that replaces it
+/// cannot both go into a commit. The refusal names the file.
+fn check_written(
+    tree: &MergedTree,
+    values: &BTreeMap<&RepoPathBuf, Option<TreeValue>>,
+) -> Result<(), VcsError> {
+    for (path, value) in values {
+        let held = tree.path_value(path).block_on().map_err(backend("reading a tree"))?;
+        // A removed file can give its path to a directory.
+        let kept = match (held.as_resolved(), value) {
+            (Some(Some(TreeValue::Tree(_))), None) => true,
+            (held, value) => held == Some(value),
+        };
+        if !kept {
+            // A lost entry under a file that keeps lines names that file.
+            let file = path
+                .ancestors()
+                .skip(1)
+                .find(|at| values.iter().any(|(set, value)| set.as_ref() == *at && value.is_some()))
+                .unwrap_or(path.as_ref());
+            let file = Utf8PathBuf::from(file.as_internal_file_string());
+            return Err(backend("choosing the changes")(SplitError::DraggedPath(file)));
+        }
+    }
+    Ok(())
 }
 
 /// The conflict labels of a new commit's tree merge: the parents of `@` after the moves, the
