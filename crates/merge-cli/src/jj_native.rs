@@ -6,7 +6,7 @@ use camino::Utf8Path;
 use merge_session::jj_native::stays;
 use merge_session::jj_native::{
     AbsorbHunk, Absorbed, ChangeKind, CommitEffect, Evolog, FileVersion, Goes, LineSide, LineTo,
-    Origin, Rewrite, SHORT_ID, Split, SplitChange, StackCommit, Stay, VersionState,
+    Origin, Rewrite, SHORT_ID, Split, SplitChange, SplitState, StackCommit, Stay, VersionState,
 };
 use serde_json::json;
 use vcs::IdKind;
@@ -373,13 +373,13 @@ pub fn split_report(split: &Split, json: bool) -> Result<String, serde_json::Err
                 "change_id": source.change_id,
                 "working_copy": split.working_copy,
             },
-            "written": split.rewrite.written,
-            "stale": split.rewrite.stale,
+            "written": split.state.is_written(),
+            "stale": split.state == SplitState::Stale,
         });
         return Ok(format!("{}\n", serde_json::to_string_pretty(&value)?));
     }
     let mut text = String::new();
-    if !split.rewrite.written {
+    if !split.state.is_written() {
         let short: String = split.operation.chars().take(SHORT_ID).collect();
         line(&mut text, format_args!("at operation {short}"));
     }
@@ -392,14 +392,16 @@ pub fn split_report(split: &Split, json: bool) -> Result<String, serde_json::Err
     for (path, reason) in &split.skipped {
         line(&mut text, format_args!("skipped {path}: {reason}"));
     }
-    if split.rewrite.written {
+    if split.state.is_written() {
         let moved = split.changes.iter().filter(|c| c.to.is_some() || !c.lines.is_empty()).count();
         line(&mut text, format_args!("split {moved} changes into {} commits", split.commits.len()));
         new_commit_lines(&mut text, &split.commits);
         let name = if split.working_copy { SPLIT_WORKING_COPY } else { SPLIT_SOURCE };
         let (change, commit) = (source.id(IdKind::Change), source.id(IdKind::Commit));
         line(&mut text, format_args!("{name} {change} {commit}"));
-        stale_line(&mut text, &split.rewrite);
+        if split.state == SplitState::Stale {
+            line(&mut text, format_args!("{STALE_WORKING_COPY}"));
+        }
     }
     Ok(text)
 }
@@ -734,7 +736,7 @@ mod tests {
             skipped: vec![("c.txt".into(), "conflicted in the parents".to_owned())],
             commits: Vec::new(),
             written_source: None,
-            rewrite: rewrite(false, false),
+            state: SplitState::Listed,
         }
     }
 
@@ -778,7 +780,7 @@ mod tests {
         let written = Split {
             commits: vec![change("kkkk", Some("first")), change("llll", Some("second"))],
             written_source: Some(change("mmmm", Some("work"))),
-            rewrite: Rewrite { written: true, rewritten: Vec::new(), ..rewrite(true, true) },
+            state: SplitState::Written,
             ..split()
         };
         let text = split_report(&written, false).expect("a report");
@@ -813,7 +815,7 @@ mod tests {
         let mut written = Split {
             commits: vec![change("kkkk", Some("first")), change("llll", Some("second"))],
             written_source: Some(change("mmmm", Some("work"))),
-            rewrite: Rewrite { written: true, rewritten: Vec::new(), ..rewrite(true, true) },
+            state: SplitState::Written,
             ..split()
         };
         written.changes[1].lines = vec![
@@ -851,7 +853,7 @@ mod tests {
             working_copy: false,
             commits: vec![change("kkkk", Some("first"))],
             written_source: Some(change("mmmm", Some("work"))),
-            rewrite: Rewrite { written: true, rewritten: Vec::new(), ..rewrite(true, true) },
+            state: SplitState::Written,
             ..split()
         };
         let text = split_report(&written, false).expect("a report");

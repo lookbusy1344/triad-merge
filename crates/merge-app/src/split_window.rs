@@ -33,7 +33,7 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
     SharedString, Styled as _, Subscription, Window, div, px,
 };
-use merge_session::jj_native::{LineTo, Placement, Split, SplitChange, SplitRequest};
+use merge_session::jj_native::{LineTo, Placement, Split, SplitChange, SplitRequest, SplitState};
 use merge_session::repository::Discovery;
 use merge_session::resolve::ResolveError;
 use vcs::{ChangeInfo, IdKind};
@@ -358,7 +358,7 @@ impl SplitWindow {
                 .iter()
                 .filter(|change| change.to.is_some() || !change.lines.is_empty())
                 .count();
-            strings::split_note(moved, split.commits.len(), split.rewrite.stale)
+            strings::split_note(moved, split.commits.len(), split.state == SplitState::Stale)
         });
         if let Some(note) = &written {
             (self.report)(note);

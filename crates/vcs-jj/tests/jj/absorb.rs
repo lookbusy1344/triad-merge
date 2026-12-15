@@ -8,7 +8,7 @@ use vcs_jj::config::ConfigEnv;
 use vcs_jj::testing::{Committed, Fixture, Held, Stored};
 use vcs_jj::{
     AbsorbHunk, AbsorbRequest, Absorbed, ChangeKind, Goes, HunkChoice, JjError, JjRepository,
-    LineSide, LineTo, Stay,
+    LineSide, LineTo, SplitError, Stay,
 };
 
 fn open(fixture: &Fixture) -> JjRepository {
@@ -402,9 +402,13 @@ fn an_immutable_commit_in_into_takes_no_hunk() {
 
 fn refusal(result: Result<Absorbed, VcsError>) -> String {
     match result {
-        Err(VcsError::Backend { source, .. }) => source
-            .downcast_ref::<JjError>()
-            .map_or_else(|| format!("not a JjError: {source}"), ToString::to_string),
+        Err(VcsError::Backend { source, .. }) => {
+            match (source.downcast_ref::<JjError>(), source.downcast_ref::<SplitError>()) {
+                (Some(error), _) => error.to_string(),
+                (_, Some(error)) => error.to_string(),
+                _ => format!("not a JjError or a SplitError: {source}"),
+            }
+        }
         other => panic!("expected a refusal, got {other:?}"),
     }
 }

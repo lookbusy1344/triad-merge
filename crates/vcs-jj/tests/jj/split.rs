@@ -6,7 +6,9 @@ use vcs::testing::Entry;
 use vcs::{IdKind, VcsError};
 use vcs_jj::config::ConfigEnv;
 use vcs_jj::testing::{Committed, Fixture, Stored};
-use vcs_jj::{ChangeKind, JjError, LineSide, LineTo, Placement, SHORT_ID, Split, SplitRequest};
+use vcs_jj::{
+    ChangeKind, JjError, LineSide, LineTo, Placement, SHORT_ID, Split, SplitError, SplitRequest,
+};
 
 const BASE_TEXT: &[u8] = b"1\n2\n3\n4\n5\n6\n7\n8\n9\n";
 /// `BASE_TEXT` with line 2 and line 8 changed: two hunks.
@@ -102,10 +104,13 @@ fn rows(split: &Split) -> Vec<Row> {
 
 fn error(result: Result<Split, VcsError>) -> String {
     match result {
-        Err(VcsError::Backend { source, .. }) => match source.downcast_ref::<JjError>() {
-            Some(error) => error.to_string(),
-            None => panic!("a JjError, got {source}"),
-        },
+        Err(VcsError::Backend { source, .. }) => {
+            match (source.downcast_ref::<JjError>(), source.downcast_ref::<SplitError>()) {
+                (Some(error), _) => error.to_string(),
+                (_, Some(error)) => error.to_string(),
+                _ => panic!("a JjError or a SplitError, got {source}"),
+            }
+        }
         Err(other) => panic!("a backend error, got {other}"),
         Ok(_) => panic!("a refusal, got a split"),
     }
@@ -340,7 +345,7 @@ mod jj_repo {
                 (8, "run.sh".into(), ChangeKind::Mode, None, None),
             ]
         );
-        assert!(!split.rewrite.written);
+        assert!(!split.state.is_written());
         assert!(!split.has_children);
     }
 
@@ -388,7 +393,7 @@ mod jj_repo {
             &[(1, 1), (6, 1), (2, 2), (4, 2)],
             Placement::UnderWorkingCopy,
         );
-        assert!(split.rewrite.written);
+        assert!(split.state.is_written());
         assert_eq!(
             chain(&fixture),
             [

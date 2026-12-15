@@ -155,6 +155,8 @@ The types follow the model of jj (spec §1.2). A `Conflict` has n `sides` and n 
 
 `RevSpec` names a revision as the user typed it. It is one commit by ID, or more than one by ID as a merge in a set sequence (`Merge`, only for jj). `CommitId` wraps a hex ID. `VcsError` covers a missing repository, a path outside it, paths that are not UTF-8, a missing working copy, and `Backend { context, source }` for all errors that the library returns.
 
+`vcs::split` holds the model of `split` that both backends share: `SplitRequest`, the `Item` of each change, the choices (`choose`, `assign_lines`), the listing (`describe`), the text of a file with a part of its changes (`text_with`) and `SplitError`. A backend lists the changes and writes the trees and commits.
+
 `merge-session` chooses the backend through its registry, `backend::BACKENDS` (§8.1, `DESIGN.md` §A13.6).
 
 A jj-native feature is a feature that git cannot have. It is not part of the trait. It is in the own API of `vcs-jj`, and the front ends get to it through `merge-session` (§4.2).

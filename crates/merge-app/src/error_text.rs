@@ -23,6 +23,7 @@ use merge_session::resolve::ResolveError;
 use merge_session::semantics::SemanticsError;
 use merge_session::session::{CannotSave, PreviewError, Refused};
 use merge_session::{MarkerLimitError, SaveError, SessionError};
+use vcs::split::SplitError;
 use vcs::{EntryKind, VcsError};
 
 use crate::i18n::{self, Arg, Locale};
@@ -88,6 +89,7 @@ impl Namer {
             Refused => refused,
             PreviewError => preview,
             VcsError => vcs,
+            SplitError => split,
             JjError => jj,
             ConfigError => jj_config,
             NativeError => native,
@@ -235,6 +237,31 @@ impl Namer {
         }
     }
 
+    fn split(&self, error: &SplitError) -> String {
+        match error {
+            SplitError::NotAHunk(change) => {
+                self.say("err-not-a-hunk", &[("change", (*change).into())])
+            }
+            SplitError::NoLine { change, side, line } => self.say(
+                "err-no-line",
+                &[("change", (*change).into()), ("side", (*side).into()), ("line", (*line).into())],
+            ),
+            SplitError::NoLines { change, side } => {
+                self.say("err-no-lines", &[("change", (*change).into()), ("side", (*side).into())])
+            }
+            SplitError::NoChange { change, count } => self
+                .say("err-no-change", &[("change", (*change).into()), ("count", (*count).into())]),
+            SplitError::NoCommit { commit, count } => self
+                .say("err-no-commit", &[("commit", (*commit).into()), ("count", (*count).into())]),
+            SplitError::EmptyCommit(commit) => {
+                self.say("err-empty-commit", &[("commit", (*commit).into())])
+            }
+            SplitError::DraggedPath(path) => {
+                self.say("err-dragged-path", &[("path", path.as_str().into())])
+            }
+        }
+    }
+
     fn jj(&self, error: &JjError) -> String {
         match error {
             JjError::ConcurrentOperations(count) => {
@@ -259,28 +286,8 @@ impl Namer {
             JjError::LinesIntoExisting(change) => {
                 self.say("err-lines-into-existing", &[("change", (*change).into())])
             }
-            JjError::NotAHunk(change) => {
-                self.say("err-not-a-hunk", &[("change", (*change).into())])
-            }
-            JjError::NoLine { change, side, line } => self.say(
-                "err-no-line",
-                &[("change", (*change).into()), ("side", (*side).into()), ("line", (*line).into())],
-            ),
-            JjError::NoLines { change, side } => {
-                self.say("err-no-lines", &[("change", (*change).into()), ("side", (*side).into())])
-            }
-            JjError::NoChange { change, count } => self
-                .say("err-no-change", &[("change", (*change).into()), ("count", (*count).into())]),
-            JjError::NoCommit { commit, count } => self
-                .say("err-no-commit", &[("commit", (*commit).into()), ("count", (*count).into())]),
-            JjError::EmptyCommit(commit) => {
-                self.say("err-empty-commit", &[("commit", (*commit).into())])
-            }
             JjError::ParallelWithChildren(commit) => {
                 self.say("err-parallel-with-children", &[("commit", commit.as_str().into())])
-            }
-            JjError::DraggedPath(path) => {
-                self.say("err-dragged-path", &[("path", path.as_str().into())])
             }
             JjError::RepositoryMoved(op) => self.say("err-repository-moved", &[("op", op.into())]),
             JjError::ChangedSinceAbsorb => self.say("err-changed-since-absorb", &[]),

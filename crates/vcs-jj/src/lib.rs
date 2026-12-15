@@ -24,8 +24,11 @@ pub use interdiff::{Interdiff, InterdiffSide, Markers};
 pub use native::{
     CommitEffect, DEFAULT_ALIASES, Freshness, Origin, Rewrite, StackCommit, StackPath,
 };
-pub use split::{ChangeKind, LineSide, LineTo, Placement, Split, SplitChange, SplitRequest};
 pub use undo::Undone;
+pub use vcs::split::{
+    ChangeKind, LineSide, LineTo, Placement, Split, SplitChange, SplitError, SplitRequest,
+    SplitState,
+};
 
 use std::collections::HashMap;
 use std::error::Error;
@@ -117,37 +120,15 @@ pub enum JjError {
     /// `absorb --move` of a whole path, which only a new commit takes.
     #[error("change {0} is a whole path; only a new commit takes it")]
     WholePathMove(usize),
-    /// `split --to` of a change that does not exist.
-    #[error("no change {change}; there are {count}")]
-    NoChange { change: usize, count: usize },
-    /// `split --to` into a commit that no `-m` names.
-    #[error("no commit {commit}; there are {count}")]
-    NoCommit { commit: usize, count: usize },
     /// Line choices of a hunk that goes into an existing commit.
     #[error(
         "change {0} goes into an existing commit; a hunk with line choices stays or goes into a new commit"
     )]
     LinesIntoExisting(usize),
-    /// `split --to N:+A-B=K` of a change that is not a hunk.
-    #[error("change {0} is not a hunk; only a hunk has lines")]
-    NotAHunk(usize),
-    /// `split --to N:+A-B=K` of a line outside the hunk, by its line number from 1.
-    #[error("change {change} holds no {side} line {line}")]
-    NoLine { change: usize, side: &'static str, line: usize },
-    /// A line choice with no line in its range.
-    #[error("change {change}: the range of {side} lines is empty")]
-    NoLines { change: usize, side: &'static str },
-    /// `split --apply` with a new commit that no change goes into.
-    #[error("commit {0} takes no change")]
-    EmptyCommit(usize),
     /// `split --parallel` of a commit with children, which would lose the changes it moves:
     /// `@`, or the change ID of the commit `-r` names.
     #[error("{0} has children; --parallel splits only a commit without children")]
     ParallelWithChildren(String),
-    /// `split --apply` that would change a path it does not move: a file and the directory
-    /// that replaces it cannot part.
-    #[error("{0} would change too: move a file and the directory that replaces it together")]
-    DraggedPath(camino::Utf8PathBuf),
     /// `absorb --apply` at an operation the repository has moved past: the hunk numbers may
     /// name other hunks now.
     #[error("the repository changed since operation {0}; list the hunks again")]

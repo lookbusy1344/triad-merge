@@ -25,8 +25,10 @@ use pollster::FutureExt as _;
 use vcs::{ChangeInfo, VcsError};
 
 use crate::native::{Mutated, Rewrite};
-use crate::split::{ChangeKind, LineTargets, LineTo, assign_lines, push_hunk};
 use crate::{JjError, JjRepository, backend};
+use vcs::split::{
+    ChangeKind, LineCounter, LineTargets, LineTo, RangePair, SplitError, assign_lines, push_hunk,
+};
 
 /// The commits a hunk may go into without `--into`: the mutable ancestors of the working
 /// copy's parents.
@@ -173,9 +175,6 @@ pub(crate) const DESCRIPTION: &str = "absorb in triad";
 
 /// Paths `absorb` cannot split, each with the reason.
 type Skipped = Vec<(Utf8PathBuf, String)>;
-
-/// A hunk's byte range in the parents' file and in the working copy's.
-pub(crate) type RangePair = (Range<usize>, Range<usize>);
 
 /// A change with what it takes to write it.
 struct Planned {
@@ -340,7 +339,7 @@ impl JjRepository {
                 && let Some(empty) = (1..=request.commits.len())
                     .find(|k| !planned.iter().any(|change| change.feeds(*k)))
             {
-                return Err(backend("choosing a hunk")(JjError::EmptyCommit(empty)));
+                return Err(backend("choosing a hunk")(SplitError::EmptyCommit(empty)));
             }
             let targets: BTreeSet<&CommitId> =
                 planned.iter().filter_map(|change| destination(&change.goes)).collect();
@@ -446,7 +445,10 @@ impl JjRepository {
             HunkChoice::New { hunk, commit } => {
                 let count = request.commits.len();
                 if !(1..=count).contains(commit) {
-                    return Err(refuse(JjError::NoCommit { commit: *commit, count }));
+                    return Err(backend("choosing a hunk")(SplitError::NoCommit {
+                        commit: *commit,
+                        count,
+                    }));
                 }
                 (*hunk, Goes::New(*commit))
             }
@@ -816,7 +818,6 @@ fn choose_lines(
     planned: &mut [Planned],
     request: &AbsorbRequest<'_>,
 ) -> Result<(), VcsError> {
-    let refuse = |error| backend("choosing lines")(error);
     if request.lines.is_empty() {
         return Ok(());
     }
@@ -827,12 +828,14 @@ fn choose_lines(
         let index = hunk
             .checked_sub(1)
             .filter(|index| *index < count)
-            .ok_or_else(|| refuse(JjError::NoHunk { hunk, count }))?;
+            .ok_or_else(|| backend("choosing lines")(JjError::NoHunk { hunk, count }))?;
         let change = &mut planned[index];
         let to = match change.goes {
             Goes::New(commit) => Some(commit),
             Goes::Stays(_) => None,
-            Goes::Into(_) => return Err(refuse(JjError::LinesIntoExisting(hunk))),
+            Goes::Into(_) => {
+                return Err(backend("choosing lines")(JjError::LinesIntoExisting(hunk)));
+            }
         };
         assign_lines(
             choice,
@@ -841,7 +844,7 @@ fn choose_lines(
             &mut change.line_to,
             request.commits.len(),
         )
-        .map_err(refuse)?;
+        .map_err(backend("choosing lines"))?;
     }
     Ok(())
 }
@@ -956,48 +959,9 @@ pub(crate) fn combine(left: &[u8], right: &[u8], ranges: &[RangePair]) -> Vec<u8
     text
 }
 
-/// Gives the lines of byte ranges of one text that come in text order, in one pass over it.
-pub(crate) struct LineCounter<'a> {
-    text: &'a [u8],
-    /// The bytes counted, and the newlines in them.
-    at: usize,
-    newlines: usize,
-}
-
-impl<'a> LineCounter<'a> {
-    pub(crate) fn new(text: &'a [u8]) -> Self {
-        Self { text, at: 0, newlines: 0 }
-    }
-
-    /// The line range, from 0, of the byte range `bytes`, which starts and ends at line
-    /// starts or at the end of the text. A last line without a newline counts as a line.
-    /// `bytes` does not start before the end of the range before it.
-    pub(crate) fn lines(&mut self, bytes: &Range<usize>) -> Range<usize> {
-        self.line(bytes.start)..self.line(bytes.end)
-    }
-
-    #[expect(clippy::naive_bytecount, reason = "one pass over each file; not worth a dependency")]
-    fn line(&mut self, end: usize) -> usize {
-        self.newlines += self.text[self.at..end].iter().filter(|&&byte| byte == b'\n').count();
-        self.at = end;
-        let unterminated =
-            end == self.text.len() && self.text.last().is_some_and(|&byte| byte != b'\n');
-        self.newlines + usize::from(unterminated)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn one_counter_gives_the_lines_of_ranges_in_text_order() {
-        let mut counter = LineCounter::new(b"a\nb\nc\nd");
-        assert_eq!(counter.lines(&(0..2)), 0..1);
-        assert_eq!(counter.lines(&(2..2)), 1..1);
-        assert_eq!(counter.lines(&(4..7)), 2..4);
-        assert_eq!(counter.lines(&(7..7)), 4..4);
-    }
 
     fn id(byte: u8) -> CommitId {
         CommitId::new(vec![byte])
@@ -1025,20 +989,5 @@ mod tests {
         assert_eq!(combine(b"abcdef", b"aXcdYf", &[(1..2, 1..2), (4..5, 4..5)]), b"aXcdYf");
         assert_eq!(combine(b"abcdef", b"aXcdYf", &[(4..5, 4..5)]), b"abcdYf");
         assert_eq!(combine(b"ab", b"aZZb", &[(1..1, 1..3)]), b"aZZb");
-    }
-
-    #[test]
-    fn lines_count_newlines_before_each_end() {
-        assert_eq!(LineCounter::new(b"a\nb\nc\n").lines(&(2..4)), 1..2);
-        assert_eq!(LineCounter::new(b"a\nb\nc\n").lines(&(6..6)), 3..3);
-    }
-
-    #[test]
-    fn lines_count_a_last_line_without_a_newline() {
-        assert_eq!(LineCounter::new(b"a\nb\nc").lines(&(4..5)), 2..3);
-        assert_eq!(LineCounter::new(b"a\nb\nc").lines(&(0..5)), 0..3);
-        assert_eq!(LineCounter::new(b"a\nb\nc").lines(&(5..5)), 3..3);
-        assert_eq!(LineCounter::new(b"c").lines(&(0..1)), 0..1);
-        assert_eq!(LineCounter::new(b"").lines(&(0..0)), 0..0);
     }
 }

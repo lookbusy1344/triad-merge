@@ -1,6 +1,7 @@
 //! The `Repository` trait and the types shared by the git and jj backends. Types follow jj's model: n sides, n − 1 bases, an optional label per term.
 
 mod annotation;
+pub mod split;
 #[cfg(feature = "testing")]
 pub mod testing;
 
