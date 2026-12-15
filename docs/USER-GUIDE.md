@@ -475,6 +475,7 @@ Triad writes the commits and their descriptions. For a split with line-by-line c
 triad-merge split                                 # open Split into commits
 triad-merge split --list                          # number each change of @
 triad-merge split src/ --list                     # only the changes under src/
+triad-merge split -r @-                           # split the parent of @
 triad-merge split -m "Validate rows" -m "Format the output" \
   --to 1=1 --to 2=1 --to 3=2 --apply --listed-at OP   # changes 1 and 2 into commit 1, change 3 into commit 2
 ```
@@ -494,6 +495,8 @@ A column at the left holds the files of `@`, with `@` and the new commits under 
 By default, commit 1 goes on the parents of `@`, commit 2 goes on commit 1, and `@` goes on the last commit. With `--parallel`, each commit goes on the parents of `@`, and `@` keeps only the changes that stay. `--parallel` refuses a `@` that has children.
 
 For `--apply`, give `--listed-at` the operation from the list. If the repository changes after the list, list the changes again before you apply them. Use `jj undo` to revert a split.
+
+To split a different mutable commit, give `-r REV`. The text above then applies to that commit in place of `@`. The new commits go between the commit and its parents. The descendants of the commit, `@` among them, rebase onto it and keep their files. The window shows the change ID of the commit where it shows `@`. A change that stays has the mark `○`. In the report, the last line starts with `source` in place of `@`. triad refuses an immutable commit. `--parallel` refuses a commit that has children.
 
 ### Merge semantics
 

@@ -438,6 +438,67 @@ mod jj_repo {
     }
 
     #[test]
+    fn split_r_writes_the_changes_of_a_commit_under_at_and_names_it_the_source() {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[("a.txt", b"1\n2\n3\n")]);
+        let work = fixture.commit_on(&[&base], "work", &[("a.txt", b"ONE\n2\nTHREE\n")]);
+        fixture.check_out(&[&work]);
+        fixture.check_out_to_disk();
+        let (code, out, err) = outcome(&triad(fixture.root(), &["split", "-r", "@-", "--list"]));
+        assert_eq!((code, err.as_str()), (Some(RESOLVED), ""), "{out}");
+        let operation = fixture.operation_ids()[0][..vcs_jj::SHORT_ID].to_owned();
+        assert_eq!(
+            out,
+            format!(
+                "at operation {operation}\n\
+                 1 a.txt left 0..1 right 0..1 stays\n\
+                 2 a.txt left 2..3 right 2..3 stays\n"
+            )
+        );
+        let args = [
+            "split",
+            "-r",
+            "@-",
+            "-m",
+            "Spell out one",
+            "--to",
+            "1=1",
+            "--apply",
+            "--listed-at",
+            &operation,
+        ];
+        let (code, out, err) = outcome(&triad(fixture.root(), &args));
+        assert_eq!((code, err.as_str()), (Some(RESOLVED), ""), "{out}");
+        let first = fixture
+            .visible_commits()
+            .into_iter()
+            .find(|v| v.description == "Spell out one")
+            .expect("the new commit");
+        assert_eq!(first.parents, std::slice::from_ref(&base.commit));
+        assert_eq!(fixture.held_in(&first.commit, "a.txt"), Held::File(b"ONE\n2\n3\n".to_vec()));
+        let source = fixture
+            .visible_commits()
+            .into_iter()
+            .find(|v| v.description == "work")
+            .expect("the source");
+        assert_eq!(source.commit.change_id, work.change_id);
+        assert_eq!(source.parents, std::slice::from_ref(&first.commit.commit));
+        let at = fixture.working_copy_commit();
+        assert_eq!(fixture.parents_of(&at), std::slice::from_ref(&source.commit.commit));
+        assert_eq!(
+            out.lines().last(),
+            Some(
+                format!(
+                    "source {} {}",
+                    short(&source.commit.change_id),
+                    short(&source.commit.commit)
+                )
+                .as_str()
+            )
+        );
+    }
+
+    #[test]
     fn split_refuses_a_commit_that_takes_no_change() {
         let fixture = Fixture::new();
         fixture.check_out_to_disk();

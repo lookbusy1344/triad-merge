@@ -1,6 +1,7 @@
-//! The split window (spec §7.5.6): a column at the left with the files of `@` over `@` and the
-//! new commits, and the diff panes of the current file. At the start every change
-//! stays in `@`, and there is one new commit.
+//! The split window (spec §7.5.6): a column at the left with the files of the source over the
+//! source and the new commits, and the diff panes of the current file. The source is `@`, or
+//! the commit `-r` names, which the window then names by its change ID wherever `@` would
+//! show. At the start every change stays in the source, and there is one new commit.
 //! Each change of the file has a mark in the panes' gutter and a dot in the file list, in the
 //! colour of its commit, and the outline of the commit column marks the commit of the current
 //! change. A click on a commit puts the caret in its description. A click on a dot or a mark
@@ -9,10 +10,11 @@
 //! Difference go to the next and previous change, across files. 1 to 9 send the current change
 //! to that commit and go to the next change. 0 keeps it in `@`. With Shift, the digits route
 //! every change of the current file. The menu of a file row does the same for that file.
-//! The placement button puts the new commits under `@`, in a chain, or beside it on its
+//! The placement button puts the new commits under the source, in a chain, or beside it on its
 //! parents. The footer shows the result. Done writes the choices as `split --apply
 //! --listed-at` does, reports them and ends the run. Save writes them the same way, then lists
-//! the changes that stay in `@` again, with one empty new commit. The commits it wrote show
+//! the changes that stay in the source again, with one empty new commit. A source that `-r`
+//! names lists again by its change ID, which a write keeps. The commits it wrote show
 //! under the new commits, with their change IDs, and take no more changes. Done and Save are
 //! off while a commit takes no change or has no description. After a Save, with no change sent
 //! to a commit, Done ends the run and writes nothing. Cancel or closing the window ends the
@@ -34,10 +36,11 @@ use gpui_kit::{
 use merge_session::jj_native::{Placement, Split, SplitChange, SplitRequest};
 use merge_session::repository::Discovery;
 use merge_session::resolve::ResolveError;
-use vcs::ChangeInfo;
+use vcs::{ChangeInfo, IdKind};
 
 use crate::decorations::Fit;
 use crate::diff_window::DiffWindow;
+use crate::file_list::RouteMenu;
 use crate::pick_list::{self, State};
 use crate::route_view::{self, RouteView, Routed, RoutedChange, Source, Targets, WriteChoices};
 use crate::strings::SplitBlock;
@@ -90,9 +93,8 @@ const WINDOW_HEIGHT: Pixels = px(800.);
 const MOST_COMMITS: usize = route_view::KEYED_TARGETS;
 /// The space under a commit's row round its description field.
 const FIELD_INSET: Pixels = px(8.);
-/// The titles of the panes: the parents of `@`, and `@`.
+/// The title of the left pane when the source has no parent to name: the parents of `@`.
 const PARENTS_TITLE: &str = "@-";
-const AT_TITLE: &str = "@";
 
 /// A listing handed to the window is a listing, not a write.
 const LISTED: bool = false;
@@ -101,6 +103,8 @@ const LISTED: bool = false;
 /// user's jj config.
 pub struct SplitStart {
     pub cwd: PathBuf,
+    /// The revset of the commit to split; none for `@`.
+    pub rev: Option<String>,
     pub paths: Vec<PathBuf>,
     /// The changes listed before the window opened, shown first; none to list them.
     pub listed: Option<Split>,
@@ -146,7 +150,7 @@ pub fn start(
     exit: impl Fn(ExitCode, &mut App) + 'static,
     cx: &mut App,
 ) -> Opening<SplitWindow> {
-    let title = strings::split_title(start.listed.as_ref().map(|listed| &listed.at));
+    let title = strings::split_title(start.listed.as_ref().map(|listed| &listed.source));
     let opening = tool_window::open(
         start.settings.theme,
         start.settings.colours,
@@ -181,11 +185,17 @@ pub fn start(
     })
 }
 
-/// The names of `commits` new commits.
-fn commit_names(commits: usize) -> Targets {
+/// The names of `commits` new commits, and of the source, as `source` names it.
+fn commit_names(commits: usize, source: SharedString, working_copy: bool) -> Targets {
+    let stays_mark =
+        if working_copy { route_view::STAYS_IN_WORKING_COPY } else { route_view::UNCHOSEN_MARK };
     Targets {
-        send_to: (1..=commits).map(strings::split_send_to).collect::<Rc<[_]>>(),
-        dot: Box::new(strings::split_dot),
+        menu: RouteMenu {
+            send_to: (1..=commits).map(strings::split_send_to).collect::<Rc<[_]>>(),
+            keep: strings::split_keep_in(&source),
+        },
+        stays_mark: stays_mark.into(),
+        dot: Box::new(move |number, to| strings::split_dot(number, to, &source)),
     }
 }
 
@@ -324,11 +334,13 @@ impl SplitWindow {
         cx: &mut Context<Self>,
     ) {
         self.busy = true;
-        let SplitStart { cwd, paths, discovery, .. } = &self.start;
-        let (cwd, paths, discovery) = (cwd.clone(), paths.clone(), discovery.clone());
+        let SplitStart { cwd, rev, paths, discovery, .. } = &self.start;
+        let (cwd, rev, paths, discovery) =
+            (cwd.clone(), rev.clone(), paths.clone(), discovery.clone());
         let placement = self.placement;
         let ran = cx.background_spawn(async move {
             let request = SplitRequest {
+                rev: rev.as_deref(),
                 paths: &[],
                 commits: &commits,
                 to: &to,
@@ -387,10 +399,15 @@ impl SplitWindow {
         self.name_commits(cx);
     }
 
-    /// Show `listed`: every change in `@`, on the first change.
+    /// Show `listed`: every change in the source, on the first change. A source that `-r`
+    /// names lists again by its change ID, so a write that rewrites it, or a move of `@`,
+    /// keeps the window on it.
     fn listed(&mut self, listed: Split, cx: &mut Context<Self>) {
         if listed.has_children {
             self.placement = Placement::UnderWorkingCopy;
+        }
+        if self.start.rev.is_some() {
+            self.start.rev = Some(listed.source.id(IdKind::Change).to_owned());
         }
         let changes = listed
             .changes
@@ -404,22 +421,28 @@ impl SplitWindow {
         let source = Source {
             cwd: self.start.cwd.clone(),
             discovery: self.start.discovery.clone(),
-            at: listed.at_id.clone(),
+            at: listed.source_id.clone(),
             titles: pane_titles(&listed),
             settings: self.start.settings.clone(),
         };
         let targets = vec![None; listed.changes.len()];
-        let names = commit_names(self.commits);
+        let names = self.names(&listed);
         let view = cx.new(|cx| RouteView::new(source, changes, targets, names, cx));
         let subscription = cx.subscribe(&view, |_, _, _: &Routed, cx| cx.notify());
         self.routing = Some((view, subscription));
         self.listed = Some(listed);
     }
 
+    /// The names of the new commits and of the source of `listed`.
+    fn names(&self, listed: &Split) -> Targets {
+        let source = strings::split_source(&listed.source, listed.working_copy);
+        commit_names(self.commits, source, listed.working_copy)
+    }
+
     /// Give the routing the names of the new commits, after their number changed.
     fn name_commits(&self, cx: &mut Context<Self>) {
-        if let Some(view) = self.routing() {
-            let names = commit_names(self.commits);
+        if let (Some(view), Some(listed)) = (self.routing(), &self.listed) {
+            let names = self.names(listed);
             view.update(cx, |view, cx| view.set_names(names, cx));
         }
     }
@@ -495,7 +518,7 @@ impl SplitWindow {
         let keep = self.listed.as_ref().map(|listed| {
             let row = pick_list::row(
                 KEEP_ID,
-                &strings::split_keep(&listed.at, self.count(None, cx)),
+                &strings::split_keep(&listed.source, listed.working_copy, self.count(None, cx)),
                 state,
                 cx,
             );
@@ -557,13 +580,19 @@ impl SplitWindow {
     }
 }
 
-/// The panes' titles: the change IDs of the parents, and `@` with its change ID.
+/// The panes' titles: the change IDs of the parents, and the source's change ID, after `@`
+/// when the source is the working-copy commit.
 fn pane_titles(listed: &Split) -> [String; 2] {
-    let id =
-        |change: &ChangeInfo| change.change_id.clone().unwrap_or_else(|| change.commit.clone());
+    let id = |change: &ChangeInfo| change.id(IdKind::Change).to_owned();
     let parents = listed.parents.iter().map(id).collect::<Vec<_>>().join(", ");
     let parents = if parents.is_empty() { PARENTS_TITLE.to_owned() } else { parents };
-    [parents, format!("{AT_TITLE} {}", id(&listed.at))]
+    let source = id(&listed.source);
+    let source = if listed.working_copy {
+        format!("{} {source}", route_view::STAYS_IN_WORKING_COPY)
+    } else {
+        source
+    };
+    [parents, source]
 }
 
 impl Render for SplitWindow {
@@ -617,10 +646,12 @@ impl Render for SplitWindow {
         // The buttons that add or place the new commits stand over them.
         let commit_buttons = vec![placement.into_any_element(), add.into_any_element()];
         let result = self.listed.as_ref().map(|listed| {
-            let text = strings::split_result(self.placement, self.commits, &listed.parents);
+            let source = strings::split_source(&listed.source, listed.working_copy);
+            let text =
+                strings::split_result(self.placement, self.commits, &listed.parents, &source);
             tool_window::footer(RESULT_ID, text.into(), cx)
         });
-        let title = strings::split_title(self.listed.as_ref().map(|listed| &listed.at));
+        let title = strings::split_title(self.listed.as_ref().map(|listed| &listed.source));
         // Before the first listing, the area still holds the focus the window opens on.
         let changes = self
             .render_changes(commit_buttons, cx)

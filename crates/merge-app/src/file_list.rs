@@ -100,9 +100,16 @@ pub(crate) struct Dot {
 enum Content {
     /// The files of a tree, each with how much of it is kept.
     Kept { tree: Arc<Tree>, kept: Vec<Kept> },
-    /// Each file's row, a dot for each of its changes, and the menu item of each target that
-    /// a file's menu offers.
-    Routed { rows: Vec<Row>, dots: Vec<Vec<Dot>>, send_to: Rc<[SharedString]> },
+    /// Each file's row, a dot for each of its changes, and the items a file's menu offers.
+    Routed { rows: Vec<Row>, dots: Vec<Vec<Dot>>, menu: RouteMenu },
+}
+
+/// The items of the menu of a routed row: one for each target, then the item that keeps the
+/// changes in the source.
+#[derive(Clone)]
+pub(crate) struct RouteMenu {
+    pub send_to: Rc<[SharedString]>,
+    pub keep: SharedString,
 }
 
 impl Content {
@@ -143,10 +150,10 @@ impl FileList {
     pub(crate) fn routed(
         rows: Vec<Row>,
         dots: Vec<Vec<Dot>>,
-        send_to: Rc<[SharedString]>,
+        menu: RouteMenu,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::with(Content::Routed { rows, dots, send_to }, None, cx)
+        Self::with(Content::Routed { rows, dots, menu }, None, cx)
     }
 
     fn with(content: Content, heading: Option<SharedString>, cx: &mut Context<Self>) -> Self {
@@ -193,16 +200,16 @@ impl FileList {
         }
     }
 
-    /// Show `dots` for the changes of each row of a routed list, whose menus offer `send_to`.
+    /// Show `dots` for the changes of each row of a routed list, whose menus offer `menu`.
     pub(crate) fn set_dots(
         &mut self,
         dots: Vec<Vec<Dot>>,
-        send_to: Rc<[SharedString]>,
+        menu: RouteMenu,
         cx: &mut Context<Self>,
     ) {
-        if let Content::Routed { dots: shown, send_to: offered, .. } = &mut self.content {
+        if let Content::Routed { dots: shown, menu: offered, .. } = &mut self.content {
             *shown = dots;
-            *offered = send_to;
+            *offered = menu;
             cx.notify();
         }
     }
@@ -258,8 +265,8 @@ impl FileList {
             .right(pick_list::ROW_PADDING)
             .h(pick_list::ROW_HEIGHT)
             .gap(DOT_GAP);
-        let send_to = match &self.content {
-            Content::Routed { send_to, .. } => Some(Rc::clone(send_to)),
+        let menu = match &self.content {
+            Content::Routed { menu, .. } => Some(menu.clone()),
             Content::Kept { .. } => None,
         };
         let file = div()
@@ -268,10 +275,10 @@ impl FileList {
             .w_full()
             .child(row)
             .child(column.children(marks));
-        match send_to {
-            Some(send_to) => {
+        match menu {
+            Some(items) => {
                 let list = cx.entity().downgrade();
-                file.context_menu(move |menu, _, _| route_menu(menu, &list, ix, &send_to))
+                file.context_menu(move |menu, _, _| route_menu(menu, &list, ix, &items))
                     .into_any_element()
             }
             None => file.into_any_element(),
@@ -329,12 +336,12 @@ impl FileList {
 }
 
 /// The menu of routed row `file`: send all its changes to each target, by its item in
-/// `send_to`, or keep them in `@`.
+/// `items`, or keep them in the source.
 fn route_menu(
     menu: PopupMenu,
     list: &WeakEntity<FileList>,
     file: usize,
-    send_to: &[SharedString],
+    items: &RouteMenu,
 ) -> PopupMenu {
     let item = |label: SharedString, to: Option<usize>| {
         let list = list.clone();
@@ -344,12 +351,13 @@ fn route_menu(
             }
         })
     };
-    send_to
+    items
+        .send_to
         .iter()
         .enumerate()
         .fold(menu, |menu, (ix, label)| menu.item(item(label.clone(), Some(ix + 1))))
         .separator()
-        .item(item(strings::split_keep_in_working_copy(), None))
+        .item(item(items.keep.clone(), None))
 }
 
 /// The dots of row `ix`'s changes. The host decides what a click on one does.

@@ -260,7 +260,9 @@ impl Namer {
             JjError::EmptyCommit(commit) => {
                 self.say("err-empty-commit", &[("commit", (*commit).into())])
             }
-            JjError::ParallelWithChildren => self.say("err-parallel-with-children", &[]),
+            JjError::ParallelWithChildren(commit) => {
+                self.say("err-parallel-with-children", &[("commit", commit.as_str().into())])
+            }
             JjError::DraggedPath(path) => {
                 self.say("err-dragged-path", &[("path", path.as_str().into())])
             }

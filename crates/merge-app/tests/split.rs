@@ -49,8 +49,18 @@ mod jj_repo {
     /// The split window at `fixture`'s root, once its list and first file have landed,
     /// recording the codes it exits with and its reports.
     fn start(cx: &mut TestAppContext, fixture: &Fixture) -> (Started, Reports) {
+        start_on(cx, fixture, None)
+    }
+
+    /// The split window on the commit `rev` names, `@` without it.
+    fn start_on(
+        cx: &mut TestAppContext,
+        fixture: &Fixture,
+        rev: Option<&str>,
+    ) -> (Started, Reports) {
         let start = SplitStart {
             cwd: fixture.root().as_std_path().to_owned(),
+            rev: rev.map(str::to_owned),
             paths: Vec::new(),
             listed: None,
             settings: WindowSettings::default(),
@@ -73,6 +83,7 @@ mod jj_repo {
         let root = fixture.root().as_std_path();
         let discovery = merge_session::repository::Discovery::new(ConfigEnv::default());
         let request = SplitRequest {
+            rev: None,
             paths: &[],
             commits: &[],
             to: &[],
@@ -84,6 +95,7 @@ mod jj_repo {
             .expect("the changes of @ list");
         let start = SplitStart {
             cwd: root.to_owned(),
+            rev: None,
             paths: Vec::new(),
             listed: Some(listed),
             settings: WindowSettings::default(),
@@ -867,5 +879,89 @@ mod jj_repo {
         let six = b"1\n2\n3\n4\n5\nSIX\n7\n";
         assert_eq!(fixture.held_in(&at, "a.txt"), Held::File(six.to_vec()));
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    /// `base` holds `a.txt` and `c.txt`. `work` on it changes line 2 of `a.txt` and deletes
+    /// lines 2 and 3 of `c.txt`: changes 1 and 2. `@` on `work` adds `top.txt`.
+    fn stack() -> (Fixture, Committed, Committed) {
+        let fixture = Fixture::new();
+        let c_before: &[u8] = b"keep\nold 1\nold 2\nend\n";
+        let base = fixture.commit_on(&[], "base", &[("a.txt", A_BEFORE), ("c.txt", c_before)]);
+        let a_work: &[u8] = b"1\nTWO\n3\n4\n5\n6\n7\n";
+        let work =
+            fixture.commit_on(&[&base], "work", &[("a.txt", a_work), ("c.txt", b"keep\nend\n")]);
+        let top = fixture.commit_on(&[&work], "top", &[("top.txt", b"t\n")]);
+        fixture.edit(&top);
+        fixture.check_out_to_disk();
+        (fixture, base, work)
+    }
+
+    #[gpui_kit::test]
+    fn a_revision_names_its_change_where_at_would_show(cx: &mut TestAppContext) {
+        const SHORT: usize = vcs_jj::SHORT_ID;
+        let (fixture, base, work) = stack();
+        let (started, _) = start_on(cx, &fixture, Some("@-"));
+        let id = &work.change_id[..SHORT];
+        assert_eq!(label(cx, started.window, SUMMARY_ID), "2 hunks");
+        let title = cx.read(|cx| {
+            let view = started.view.read(cx);
+            let diff = view.shown_diff(cx).expect("a file shows").read(cx);
+            diff.heading_text(Side::Right).title.to_string()
+        });
+        assert_eq!(title, id);
+        assert_eq!(label(cx, started.window, KEEP_ID), format!("{id} work · 2 hunks"));
+        assert_eq!(label(cx, started.window, dot_id(0, 0)), format!("Change 1 stays in {id}"));
+        let keep = (format!("Keep in {id}"), true);
+        assert_eq!(change_choices(cx, &started), [("Send to commit 1".to_owned(), false), keep]);
+        let base_id = &base.change_id[..SHORT];
+        assert_eq!(
+            label(cx, started.window, split_window::RESULT_ID),
+            format!("{id} ← 1 ← {base_id}")
+        );
+        // With two commits, a change that stays takes jj's mark of a commit, not @.
+        click(cx, started.window, ADD_ID);
+        click(cx, started.window, file_id(1));
+        assert_eq!(gap_marks(cx, &started, Side::Right), [("○".to_owned(), None)]);
+    }
+
+    #[gpui_kit::test]
+    fn done_on_a_revision_writes_under_it_and_at_follows(cx: &mut TestAppContext) {
+        let (fixture, base, work) = stack();
+        let (started, reports) = start_on(cx, &fixture, Some("@-"));
+        let at = fixture.working_copy_commit();
+        send(cx, &started, "1");
+        describe(cx, &started, 1, "Spell out two");
+        click(cx, started.window, SPLIT_ID);
+        let first = named(&fixture, "Spell out two");
+        assert_eq!(first.parents, std::slice::from_ref(&base.commit));
+        let source = named(&fixture, "work");
+        assert_eq!(source.commit.change_id, work.change_id);
+        assert_eq!(source.parents, std::slice::from_ref(&first.commit.commit));
+        let now = fixture.working_copy_commit();
+        assert_eq!(now.change_id, at.change_id);
+        assert_eq!(fixture.parents_of(&now), std::slice::from_ref(&source.commit.commit));
+        assert_eq!(*reports.borrow(), ["Split 1 change into 1 commit."]);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn save_on_a_revision_lists_what_stays_in_it_and_not_in_at(cx: &mut TestAppContext) {
+        let (fixture, base, work) = stack();
+        let (started, _) = start_on(cx, &fixture, Some("@-"));
+        send(cx, &started, "1");
+        describe(cx, &started, 1, "Spell out two");
+        click(cx, started.window, SAVE_ID);
+        // @ is still top, on work: the listing follows work's change, not @-.
+        assert_eq!(label(cx, started.window, SUMMARY_ID), "1 hunk");
+        let id = &work.change_id[..vcs_jj::SHORT_ID];
+        assert_eq!(label(cx, started.window, KEEP_ID), format!("{id} work · 1 hunk"));
+        // @- now names base: a refresh still lists work.
+        fixture.check_out(&[&base]);
+        fixture.check_out_to_disk();
+        click(cx, started.window, REFRESH_ID);
+        let note = cx.read(|cx| started.view.read(cx).note().map(str::to_owned));
+        assert_eq!(note.as_deref(), Some("Split 1 change into 1 commit."), "the refresh lists");
+        assert_eq!(label(cx, started.window, KEEP_ID), format!("{id} work · 1 hunk"));
+        assert_eq!(started.finished.codes(), []);
     }
 }

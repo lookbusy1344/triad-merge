@@ -91,8 +91,10 @@ pub enum JjBatch {
         listed_at: Option<String>,
         json: bool,
     },
-    /// The changes of `@`, listed, and with `apply` written into new commits.
+    /// The changes of the commit `rev` names, `@` without it, listed, and with `apply`
+    /// written into new commits.
     Split {
+        rev: Option<String>,
         paths: Vec<PathBuf>,
         /// The description of each new commit, commit 1 first.
         commits: Vec<String>,
@@ -383,18 +385,22 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Divide the changes of `@` between new commits, in a window or with --apply (jj only).
+    /// Divide the changes of a commit between new commits, in a window or with --apply (jj
+    /// only).
     Split {
         /// Only the changes under these paths.
         #[arg(value_name = "PATH")]
         paths: Vec<PathBuf>,
+        /// The commit to split; default `@`.
+        #[arg(short = 'r', long = "revision", value_name = "REV")]
+        rev: Option<String>,
         /// The description of a new commit: the first -m is commit 1, the next commit 2.
         #[arg(short = 'm', long = "message", value_name = "MESSAGE")]
         messages: Vec<String>,
         /// Send change N into commit K.
         #[arg(long = "to", value_name = "N=K", value_parser = change_to)]
         to: Vec<(usize, usize)>,
-        /// Put each new commit beside `@`, on its parents, in place of under it.
+        /// Put each new commit beside the commit split, on its parents, in place of under it.
         #[arg(long, requires = "apply")]
         parallel: bool,
         /// Write the commits without a window.
@@ -750,6 +756,7 @@ impl Cli {
             }
             Some(Command::Split {
                 paths,
+                rev,
                 messages,
                 to,
                 parallel,
@@ -759,7 +766,7 @@ impl Cli {
                 json,
             }) => {
                 if !(list || json || apply) && messages.is_empty() && to.is_empty() {
-                    return Ok(Invocation::Window(Window::Split(Split { paths })));
+                    return Ok(Invocation::Window(Window::Split(Split { rev, paths })));
                 }
                 if apply && messages.is_empty() {
                     return Err(UsageError::SplitWithoutCommits);
@@ -770,6 +777,7 @@ impl Cli {
                 let placement =
                     if parallel { Placement::Parallel } else { Placement::UnderWorkingCopy };
                 Ok(Invocation::Batch(Batch::Jj(JjBatch::Split {
+                    rev,
                     paths,
                     commits: messages,
                     to,
@@ -1710,6 +1718,8 @@ mod tests {
             ok(&[
                 "split",
                 "a.txt",
+                "-r",
+                "@-",
                 "-m",
                 "one",
                 "--message",
@@ -1725,6 +1735,7 @@ mod tests {
                 "--json"
             ]),
             Invocation::Batch(Batch::Jj(JjBatch::Split {
+                rev: Some("@-".to_owned()),
                 paths: vec!["a.txt".into()],
                 commits: vec!["one".to_owned(), "two".to_owned()],
                 to: vec![(1, 1), (3, 2)],
@@ -1737,6 +1748,7 @@ mod tests {
         assert_eq!(
             ok(&["split", "--list"]),
             Invocation::Batch(Batch::Jj(JjBatch::Split {
+                rev: None,
                 paths: vec![],
                 commits: vec![],
                 to: vec![],
@@ -1751,10 +1763,16 @@ mod tests {
             UsageError::ToWithoutListing
         );
         assert_eq!(usage(&["split", "--apply"]), UsageError::SplitWithoutCommits);
-        assert_eq!(ok(&["split"]), Invocation::Window(Window::Split(Split { paths: vec![] })));
         assert_eq!(
-            ok(&["split", "a.txt"]),
-            Invocation::Window(Window::Split(Split { paths: vec!["a.txt".into()] }))
+            ok(&["split"]),
+            Invocation::Window(Window::Split(Split { rev: None, paths: vec![] }))
+        );
+        assert_eq!(
+            ok(&["split", "a.txt", "--revision", "xyz"]),
+            Invocation::Window(Window::Split(Split {
+                rev: Some("xyz".to_owned()),
+                paths: vec!["a.txt".into()]
+            }))
         );
         for bare in [&["split", "--parallel"][..], &["split", "--listed-at", "abc"]] {
             assert_eq!(clap_kind(bare), ErrorKind::MissingRequiredArgument, "{bare:?}");

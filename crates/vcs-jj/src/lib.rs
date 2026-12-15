@@ -121,9 +121,10 @@ pub enum JjError {
     /// `split --apply` with a new commit that no change goes into.
     #[error("commit {0} takes no change")]
     EmptyCommit(usize),
-    /// `split --parallel` of a `@` with children, which would lose the changes it moves.
-    #[error("@ has children; --parallel splits only a commit without children")]
-    ParallelWithChildren,
+    /// `split --parallel` of a commit with children, which would lose the changes it moves:
+    /// `@`, or the change ID of the commit `-r` names.
+    #[error("{0} has children; --parallel splits only a commit without children")]
+    ParallelWithChildren(String),
     /// `split --apply` that would change a path it does not move: a file and the directory
     /// that replaces it cannot part.
     #[error("{0} would change too: move a file and the directory that replaces it together")]

@@ -319,14 +319,15 @@ pub fn absorb_report(
 
 /// `split`'s report (spec §7.5.6): a listing first names the operation it read; then one
 /// line per change, its number, path, line ranges or kind, and `-> K` or `stays`; then each
-/// skipped path; after a write, a count, each new commit and `@`. Or as JSON.
+/// skipped path; after a write, a count, each new commit and the commit split, as `@` or
+/// `source`. Or as JSON.
 ///
 /// # Errors
 ///
 /// [`serde_json::Error`] when the JSON cannot be written.
 pub fn split_report(split: &Split, json: bool) -> Result<String, serde_json::Error> {
     let range = |r: &std::ops::Range<usize>| [r.start, r.end];
-    let at = split.written_at.as_ref().unwrap_or(&split.at);
+    let source = split.written_source.as_ref().unwrap_or(&split.source);
     if json {
         let changes: Vec<_> = split
             .changes
@@ -359,7 +360,11 @@ pub fn split_report(split: &Split, json: bool) -> Result<String, serde_json::Err
             "changes": changes,
             "skipped": skipped,
             "commits": commits,
-            "at": {"commit": at.commit, "change_id": at.change_id},
+            "source": {
+                "commit": source.commit,
+                "change_id": source.change_id,
+                "working_copy": split.working_copy,
+            },
             "written": split.rewrite.written,
             "stale": split.rewrite.stale,
         });
@@ -390,11 +395,18 @@ pub fn split_report(split: &Split, json: bool) -> Result<String, serde_json::Err
                 ),
             );
         }
-        line(&mut text, format_args!("@ {} {}", at.id(IdKind::Change), at.id(IdKind::Commit)));
+        let name = if split.working_copy { SPLIT_WORKING_COPY } else { SPLIT_SOURCE };
+        let (change, commit) = (source.id(IdKind::Change), source.id(IdKind::Commit));
+        line(&mut text, format_args!("{name} {change} {commit}"));
         stale_line(&mut text, &split.rewrite);
     }
     Ok(text)
 }
+
+/// How `split`'s report names the commit it split: `@`, as jj names the working-copy commit,
+/// or `source` for the commit `-r` names.
+const SPLIT_WORKING_COPY: &str = "@";
+const SPLIT_SOURCE: &str = "source";
 
 /// One change of `split`'s listing, without its line end.
 fn change_line(change: &SplitChange) -> String {
@@ -622,8 +634,9 @@ mod tests {
         };
         Split {
             operation: "0123456789abcdef0123".to_owned(),
-            at: change("mmmm", Some("work")),
-            at_id: vcs::CommitId::new("c-mmmm".to_owned()),
+            source: change("mmmm", Some("work")),
+            source_id: vcs::CommitId::new("c-mmmm".to_owned()),
+            working_copy: true,
             parents: vec![change("pppp", Some("base"))],
             has_children: false,
             changes: vec![
@@ -634,7 +647,7 @@ mod tests {
             ],
             skipped: vec![("c.txt".into(), "conflicted in the parents".to_owned())],
             commits: Vec::new(),
-            written_at: None,
+            written_source: None,
             rewrite: rewrite(false, false),
         }
     }
@@ -666,7 +679,10 @@ mod tests {
             json!({"path": "c.txt", "reason": "conflicted in the parents"})
         );
         assert_eq!(value["commits"], json!([]));
-        assert_eq!(value["at"], json!({"commit": "c-mmmm", "change_id": "mmmm"}));
+        assert_eq!(
+            value["source"],
+            json!({"commit": "c-mmmm", "change_id": "mmmm", "working_copy": true})
+        );
         assert_eq!(value["written"], false);
         assert_eq!(value["operation"], "0123456789abcdef0123");
     }
@@ -675,7 +691,7 @@ mod tests {
     fn a_written_split_names_each_new_commit_then_at() {
         let written = Split {
             commits: vec![change("kkkk", Some("first")), change("llll", Some("second"))],
-            written_at: Some(change("mmmm", Some("work"))),
+            written_source: Some(change("mmmm", Some("work"))),
             rewrite: Rewrite { written: true, rewritten: Vec::new(), ..rewrite(true, true) },
             ..split()
         };
@@ -704,6 +720,25 @@ mod tests {
             ])
         );
         assert_eq!(value["written"], true);
+    }
+
+    #[test]
+    fn a_written_split_of_another_commit_names_it_as_the_source() {
+        let written = Split {
+            working_copy: false,
+            commits: vec![change("kkkk", Some("first"))],
+            written_source: Some(change("mmmm", Some("work"))),
+            rewrite: Rewrite { written: true, rewritten: Vec::new(), ..rewrite(true, true) },
+            ..split()
+        };
+        let text = split_report(&written, false).expect("a report");
+        assert_eq!(text.lines().last(), Some("source mmmm c-mmmm"));
+        let value: serde_json::Value =
+            serde_json::from_str(&split_report(&written, true).expect("a report")).expect("JSON");
+        assert_eq!(
+            value["source"],
+            json!({"commit": "c-mmmm", "change_id": "mmmm", "working_copy": false})
+        );
     }
 
     #[test]

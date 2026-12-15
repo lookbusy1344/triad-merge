@@ -28,6 +28,7 @@ use vcs::ChangeInfo;
 
 use crate::decorations::Fit;
 use crate::diff_window::DiffWindow;
+use crate::file_list::RouteMenu;
 use crate::pick_list::{self, State};
 use crate::route_view::{self, RouteView, Routed, RoutedChange, Source, Targets, WriteChoices};
 use crate::tool_window::{self, Note};
@@ -164,7 +165,11 @@ fn listed_targets(listed: &Absorbed) -> Vec<Option<usize>> {
 fn destination_names(destinations: &[Destination]) -> Targets {
     let named: Rc<[Destination]> = destinations.into();
     Targets {
-        send_to: destinations.iter().map(strings::absorb_send_to).collect::<Rc<[_]>>(),
+        menu: RouteMenu {
+            send_to: destinations.iter().map(strings::absorb_send_to).collect::<Rc<[_]>>(),
+            keep: strings::split_keep_in(route_view::STAYS_IN_WORKING_COPY),
+        },
+        stays_mark: route_view::STAYS_IN_WORKING_COPY.into(),
         dot: Box::new(move |number, to| {
             strings::absorb_dot(number, to.and_then(|target| named.get(target - 1)))
         }),

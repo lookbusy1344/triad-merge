@@ -579,8 +579,9 @@ fn jj_native_batch(
             let text = jj_native::absorb_report(&absorbed, apply, json)?;
             show(stdout, &text, ExitCode::Resolved)
         }
-        JjBatch::Split { paths, commits, to, placement, apply, listed_at, json } => {
+        JjBatch::Split { rev, paths, commits, to, placement, apply, listed_at, json } => {
             let request = merge_session::jj_native::SplitRequest {
+                rev: rev.as_deref(),
                 paths: &[],
                 commits: &commits,
                 to: &to,
@@ -648,6 +649,7 @@ fn absorb_list(absorb: &Absorb, cwd: &Path, discovery: &Discovery) -> Result<Abs
 /// [`CliError`] outside a jj repository or for a path outside it.
 fn split_list(split: &Split, cwd: &Path, discovery: &Discovery) -> Result<SplitListed, CliError> {
     let request = SplitRequest {
+        rev: split.rev.as_deref(),
         paths: &[],
         commits: &[],
         to: &[],

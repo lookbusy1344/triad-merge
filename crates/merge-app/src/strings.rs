@@ -759,13 +759,23 @@ pub(crate) fn split_file(path: &str, kinds: impl IntoIterator<Item = ChangeKind>
     }
 }
 
-/// The accessible name of change `number`'s dot: the commit it goes to, or none for `@`.
-pub(crate) fn split_dot(number: usize, to: Option<usize>) -> SharedString {
+/// The accessible name of change `number`'s dot: the commit it goes to, or none for the
+/// source, which `source` names.
+pub(crate) fn split_dot(number: usize, to: Option<usize>, source: &str) -> SharedString {
     match to {
         Some(commit) => t!("split-dot-commit", number = number, commit = commit),
-        None => t!("split-dot-stays", number = number),
+        None => t!("split-dot-stays", number = number, change = source),
     }
     .into()
+}
+
+/// How the split window names the commit it splits: `@`, or its change ID.
+pub(crate) fn split_source(source: &ChangeInfo, working_copy: bool) -> SharedString {
+    if working_copy {
+        SharedString::new_static(WORKING_COPY_MARK)
+    } else {
+        source.id(IdKind::Change).to_owned().into()
+    }
 }
 
 /// Why Split is off: `commit` takes no change, or has no description.
@@ -798,9 +808,9 @@ pub(crate) fn split_send_to(commit: usize) -> SharedString {
     t!("split-send-to", commit = commit).into()
 }
 
-/// The menu item that keeps the changes in `@`.
-pub(crate) fn split_keep_in_working_copy() -> SharedString {
-    t!("split-keep-in-working-copy")
+/// The menu item that keeps the changes in the source, which `source` names.
+pub(crate) fn split_keep_in(source: &str) -> SharedString {
+    t!("split-keep-in", change = source).into()
 }
 
 /// The tooltip and accessible name of the button that writes the commits and keeps the window.
@@ -819,10 +829,12 @@ pub(crate) fn split_description(number: usize) -> SharedString {
     t!("split-description", number = number).into()
 }
 
-/// `@` as a choice, with the number of changes that stay when any.
-pub(crate) fn split_keep(at: &ChangeInfo, changes: usize) -> Row {
+/// The source as a choice, with the number of changes that stay when any. The working-copy
+/// commit takes jj's `@`.
+pub(crate) fn split_keep(source: &ChangeInfo, working_copy: bool, changes: usize) -> Row {
     let trail = (changes > 0).then(|| format!("· {}", t!("count-hunks", count = changes)).into());
-    marked_working_copy(Row { trail, ..described(at, false) })
+    let row = Row { trail, ..described(source, false) };
+    if working_copy { marked_working_copy(row) } else { row }
 }
 
 /// What Split did: the changes moved and the commits that hold them, and what to do about a
@@ -836,20 +848,25 @@ pub(crate) fn split_note(changes: usize, commits: usize, stale: bool) -> String 
     if stale { format!("{note}\n{}", t!("working-copy-stale")) } else { note }
 }
 
-/// The result of the split, newest first: under `@`, `@` on each commit in turn; in
-/// parallel, `@` and each commit on the parents of `@`.
-pub(crate) fn split_result(placement: Placement, commits: usize, parents: &[ChangeInfo]) -> String {
+/// The result of the split, newest first: under the source, which `source` names, the source
+/// on each commit in turn; in parallel, the source and each commit on its parents.
+pub(crate) fn split_result(
+    placement: Placement,
+    commits: usize,
+    parents: &[ChangeInfo],
+    source: &str,
+) -> String {
     let parents =
         parents.iter().map(|parent| parent.id(IdKind::Change)).collect::<Vec<_>>().join(", ");
     let numbers = (1..=commits).map(|commit| commit.to_string());
     match placement {
-        Placement::UnderWorkingCopy => std::iter::once(WORKING_COPY_MARK.to_owned())
+        Placement::UnderWorkingCopy => std::iter::once(source.to_owned())
             .chain(numbers.rev())
             .chain([parents])
             .collect::<Vec<_>>()
             .join(" ← "),
         Placement::Parallel => {
-            let tops = std::iter::once(WORKING_COPY_MARK.to_owned()).chain(numbers);
+            let tops = std::iter::once(source.to_owned()).chain(numbers);
             format!("{} ← {parents}", tops.collect::<Vec<_>>().join(", "))
         }
     }

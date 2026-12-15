@@ -1,7 +1,8 @@
 //! Changes routed to targets, shared by the split window (spec §7.5.6) and the absorb window
-//! (spec §7.5.3): a column at the left with the files of `@` over the host's commits, and the
-//! diff panes of the current file. Each list of the column scrolls on its own. A
-//! target is a commit that a change can go into. A change with no target stays in `@`.
+//! (spec §7.5.3): a column at the left with the files of the source over the host's commits,
+//! and the diff panes of the current file. Each list of the column scrolls on its own. The
+//! source is `@`, or the commit `split -r` names. A target is a commit that a change can go
+//! into. A change with no target stays in the source.
 //! Each change has a mark in the panes' gutter and a dot in the file list, in the colour of
 //! its target. A click on a dot or a mark sends its change to the next target, and from the
 //! last target back to `@`. The menu of a change in the `@` pane sends it to a target or keeps it. From
@@ -36,7 +37,7 @@ use vcs::{CommitId, RepoKind};
 use crate::diff_window::{
     self, ChangePicked, Chrome, DiffFile, DiffSettings, DiffWindow, LineMark, MarkClicked,
 };
-use crate::file_list::{Dot, FileEvent, FileList};
+use crate::file_list::{Dot, FileEvent, FileList, RouteMenu};
 use crate::pick_list::{self, State};
 use crate::strings;
 use crate::tool_window::{self, Note};
@@ -142,12 +143,13 @@ pub const COMMIT_COLOURS: [Hsla; KEYED_TARGETS] = [
     hsla(195. / 360., 0.80, 0.40, 1.),
 ];
 
-/// The label of a mark of a change that stays in `@`.
-const STAYS_MARK: &str = "@";
+/// The label of a mark of a change that stays in `@`, as jj marks the working-copy commit.
+pub(crate) const STAYS_IN_WORKING_COPY: &str = "@";
 /// With one target, the marks are a toggle: a change in the target is filled, one that stays
-/// in `@` is hollow, as jj marks a commit.
+/// in the source is hollow, as jj marks a commit. A change that stays in a source other than
+/// `@` takes the hollow mark with more targets too.
 const CHOSEN_MARK: &str = "●";
-const UNCHOSEN_MARK: &str = "○";
+pub(crate) const UNCHOSEN_MARK: &str = "○";
 
 /// The colour of the `@-` pane: grey at the lightness of the tones (spec §6.4), so the side
 /// that holds no choice reads as neutral beside the colours of the `@` side.
@@ -212,18 +214,22 @@ pub(crate) struct Source {
     pub settings: WindowSettings,
 }
 
-/// The names that the targets show by.
+/// The names that the targets and the source show by.
 pub(crate) struct Targets {
-    /// The menu item of each target, target 1 first: `Send to commit 1`.
-    pub send_to: Rc<[SharedString]>,
+    /// The menu items of each target, target 1 first, `Send to commit 1`, then the item that
+    /// keeps a change in the source.
+    pub menu: RouteMenu,
+    /// The gutter mark of a change that stays in the source, while there is more than one
+    /// target.
+    pub stays_mark: SharedString,
     /// The accessible name of change `number`'s dot, from 1: the target it goes to, from 1,
-    /// or none for `@`.
+    /// or none for the source.
     pub dot: Box<dyn Fn(usize, Option<usize>) -> SharedString>,
 }
 
 impl Targets {
     fn len(&self) -> usize {
-        self.send_to.len()
+        self.menu.send_to.len()
     }
 }
 
@@ -299,8 +305,8 @@ impl RouteView {
             })
             .collect();
         let dots = dots(&files, &targets, &names, cx);
-        let send_to = Rc::clone(&names.send_to);
-        let file_list = cx.new(|cx| FileList::routed(rows, dots, send_to, cx));
+        let menu = names.menu.clone();
+        let file_list = cx.new(|cx| FileList::routed(rows, dots, menu, cx));
         let file_events = cx.subscribe(&file_list, Self::file_event);
         Self {
             source,
@@ -359,8 +365,8 @@ impl RouteView {
     /// Show where each change goes: its dot, and its marks in the shown file's panes.
     fn show_targets(&self, cx: &mut Context<Self>) {
         let dots = dots(&self.files, &self.targets, &self.names, cx);
-        let send_to = Rc::clone(&self.names.send_to);
-        self.file_list.update(cx, |list, cx| list.set_dots(dots, send_to, cx));
+        let menu = self.names.menu.clone();
+        self.file_list.update(cx, |list, cx| list.set_dots(dots, menu, cx));
         if let Some(file) = self.shown()
             && let Some(Panes::Shown { diff, .. }) = self.panes.get(file)
         {
@@ -379,7 +385,7 @@ impl RouteView {
             let to = self.targets[change];
             let label: SharedString = match to {
                 None if single => UNCHOSEN_MARK.into(),
-                None => STAYS_MARK.into(),
+                None => self.names.stays_mark.clone(),
                 Some(_) if single => CHOSEN_MARK.into(),
                 Some(target) => target.to_string().into(),
             };
@@ -553,7 +559,7 @@ impl RouteView {
     /// actions route the current change, which a right-click on `change` makes current.
     fn choices_for(&self, change: usize) -> Vec<ChangeChoice> {
         let target = self.targets.get(change).copied().flatten();
-        let targets = self.names.send_to.iter().enumerate().filter_map(|(ix, label)| {
+        let targets = self.names.menu.send_to.iter().enumerate().filter_map(|(ix, label)| {
             Some(ChangeChoice {
                 label: label.clone(),
                 checked: target == Some(ix + 1),
@@ -561,7 +567,7 @@ impl RouteView {
             })
         });
         let keep = ChangeChoice {
-            label: strings::split_keep_in_working_copy(),
+            label: self.names.menu.keep.clone(),
             checked: target.is_none(),
             action: Box::new(KeepChange),
         };

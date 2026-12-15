@@ -6,7 +6,7 @@ use vcs::testing::Entry;
 use vcs::{IdKind, VcsError};
 use vcs_jj::config::ConfigEnv;
 use vcs_jj::testing::{Committed, Fixture, Stored};
-use vcs_jj::{ChangeKind, JjError, Placement, Split, SplitRequest};
+use vcs_jj::{ChangeKind, JjError, Placement, SHORT_ID, Split, SplitRequest};
 
 const BASE_TEXT: &[u8] = b"1\n2\n3\n4\n5\n6\n7\n8\n9\n";
 /// `BASE_TEXT` with line 2 and line 8 changed: two hunks.
@@ -49,6 +49,7 @@ fn working_copy() -> (Fixture, Committed) {
 
 fn request<'a>(commits: &'a [String], to: &'a [(usize, usize)]) -> SplitRequest<'a> {
     SplitRequest {
+        rev: None,
         paths: &[],
         commits,
         to,
@@ -107,6 +108,28 @@ fn error(result: Result<Split, VcsError>) -> String {
         Err(other) => panic!("a backend error, got {other}"),
         Ok(_) => panic!("a refusal, got a split"),
     }
+}
+
+/// `base` holds `a.txt`. `work` on it changes `a.txt` in two places and adds `w.txt`. `@`,
+/// `top` on `work`, adds `top.txt`. The files are on disk.
+struct Stack {
+    fixture: Fixture,
+    work: Committed,
+    top: Committed,
+}
+
+fn stack() -> Stack {
+    let fixture = Fixture::new();
+    let base = fixture.commit_entries_on(&[], "base", &[("a.txt", Entry::File(BASE_TEXT))]);
+    let work = fixture.commit_over(
+        &[&base],
+        "work",
+        &[("a.txt", Some(Entry::File(TWO_HUNKS))), ("w.txt", Some(Entry::File(b"w\n")))],
+    );
+    let top = fixture.commit_over(&[&work], "top", &[("top.txt", Some(Entry::File(b"t\n")))]);
+    fixture.edit(&top);
+    fixture.check_out_to_disk();
+    Stack { fixture, work, top }
 }
 
 fn file(text: &str) -> Stored {
@@ -524,10 +547,136 @@ mod jj_repo {
         std::fs::write(fixture.root().join("c.txt"), b"resolved\n").expect("c.txt is written");
         std::fs::write(fixture.root().join("d.txt"), b"d\n").expect("d.txt is written");
         let split = listed(&fixture);
+        assert!(split.working_copy);
         assert_eq!(
             split.skipped,
             [(Utf8PathBuf::from("c.txt"), "conflicted in the parents".to_owned())]
         );
         assert_eq!(rows(&split), [(1, "d.txt".into(), ChangeKind::Added, None, None)]);
+    }
+
+    #[test]
+    fn a_revision_lists_its_own_changes_against_its_parents() {
+        let Stack { fixture, work, .. } = stack();
+        let split = split(&fixture, &SplitRequest { rev: Some("@-"), ..request(&[], &[]) })
+            .expect("the changes of @- are listed");
+        assert!(!split.working_copy);
+        assert_eq!(split.source.change_id.as_deref(), Some(&work.change_id[..SHORT_ID]));
+        assert_eq!(
+            rows(&split),
+            [
+                (1, "a.txt".into(), ChangeKind::Hunk, Some([1, 2, 1, 2]), None),
+                (2, "a.txt".into(), ChangeKind::Hunk, Some([7, 8, 7, 8]), None),
+                (3, "w.txt".into(), ChangeKind::Added, None, None),
+            ]
+        );
+        assert_eq!(split.written_source, None);
+    }
+
+    #[test]
+    fn a_revision_under_the_working_copy_splits_under_itself_and_its_descendants_follow() {
+        let Stack { fixture, work, top } = stack();
+        let tree_of_work = fixture.tree_entries(&work);
+        let tree_of_top = fixture.tree_entries(&top);
+        let commits = ["first".to_owned()];
+        let operation = listed(&fixture).operation;
+        let split = split(
+            &fixture,
+            &SplitRequest {
+                rev: Some(&work.commit),
+                apply: true,
+                listed_at: Some(&operation),
+                ..request(&commits, &[(2, 1), (3, 1)])
+            },
+        )
+        .expect("the split of work is written");
+        assert_eq!(
+            chain(&fixture),
+            [
+                ("base".to_owned(), vec!["root".to_owned()]),
+                ("first".to_owned(), vec!["base".to_owned()]),
+                ("top".to_owned(), vec!["work".to_owned()]),
+                ("work".to_owned(), vec!["first".to_owned()]),
+            ]
+        );
+        let visible = fixture.visible_commits();
+        let named = |description: &str| {
+            visible.iter().find(|v| v.description == description).expect("a visible commit")
+        };
+        let first = fixture.tree_entries(&named("first").commit);
+        assert_eq!(first["a.txt"], file("1\n2\n3\n4\n5\n6\n7\nEIGHT\n9\n"));
+        assert_eq!(first["w.txt"], file("w\n"));
+        // work keeps its tree and change ID; top keeps its tree and stays @.
+        let new_work = &named("work").commit;
+        assert_eq!(new_work.change_id, work.change_id);
+        assert_ne!(new_work.commit, work.commit);
+        assert_eq!(fixture.tree_entries(new_work), tree_of_work);
+        let wc = fixture.working_copy_commit();
+        assert_eq!(wc.change_id, top.change_id);
+        assert_eq!(fixture.tree_entries(&wc), tree_of_top);
+        let written = split.written_source.expect("the rewritten source");
+        assert!(new_work.commit.starts_with(&written.commit), "{written:?}");
+        assert_eq!(fixture.operations()[0].description, "split in triad");
+    }
+
+    #[test]
+    fn a_revision_that_names_no_commit_or_several_is_refused() {
+        let Stack { fixture, .. } = stack();
+        let with = |rev| split(&fixture, &SplitRequest { rev: Some(rev), ..request(&[], &[]) });
+        assert!(matches!(with("none()"), Err(VcsError::UnknownRevision(rev)) if rev == "none()"),);
+        assert!(matches!(with("all()"), Err(VcsError::AmbiguousRevision(rev)) if rev == "all()"),);
+    }
+
+    #[test]
+    fn an_immutable_revision_is_refused_and_nothing_is_written() {
+        let Stack { fixture, work, .. } = stack();
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let config = dir.path().join("config.toml");
+        let toml = format!("[revset-aliases]\n\"immutable_heads()\" = \"{}\"\n", work.commit);
+        std::fs::write(&config, toml).expect("the config is written");
+        let environment = std::collections::HashMap::from([(
+            "JJ_CONFIG".to_owned(),
+            config.to_str().expect("UTF-8").to_owned(),
+        )]);
+        let mut repo =
+            fixture.open().with_config(ConfigEnv { environment, ..ConfigEnv::default() });
+        let operation = listed(&fixture).operation;
+        let commits = ["first".to_owned()];
+        let refused = repo.split(&SplitRequest {
+            rev: Some("@-"),
+            apply: true,
+            listed_at: Some(&operation),
+            ..request(&commits, &[(1, 1)])
+        });
+        assert!(
+            matches!(&refused, Err(VcsError::Immutable(commit)) if work.commit.starts_with(commit.as_str())),
+            "{refused:?}"
+        );
+        assert!(fixture.visible_commits().iter().any(|v| v.commit.commit == work.commit));
+    }
+
+    #[test]
+    fn parallel_refuses_a_revision_with_children_by_its_change_id() {
+        let Stack { fixture, work, .. } = stack();
+        let commits = ["one".to_owned()];
+        let operation = listed(&fixture).operation;
+        let result = split(
+            &fixture,
+            &SplitRequest {
+                rev: Some("@-"),
+                placement: Placement::Parallel,
+                apply: true,
+                listed_at: Some(&operation),
+                ..request(&commits, &[(1, 1)])
+            },
+        );
+        assert_eq!(
+            error(result),
+            format!(
+                "{} has children; --parallel splits only a commit without children",
+                &work.change_id[..SHORT_ID]
+            )
+        );
+        assert!(fixture.visible_commits().iter().any(|v| v.commit.commit == work.commit));
     }
 }

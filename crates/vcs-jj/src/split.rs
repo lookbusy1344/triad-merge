@@ -1,5 +1,5 @@
-//! `split`: the changes of the working-copy commit, divided between new commits under it or
-//! beside it (spec §7.5.6, `DESIGN.md` §I8).
+//! `split`: the changes of a mutable commit, `@` by default, divided between new commits
+//! under it or beside it (spec §7.5.6, `DESIGN.md` §I8).
 
 use std::collections::HashSet;
 use std::ops::Range;
@@ -24,6 +24,9 @@ use crate::{JjError, JjRepository, Revsets, backend};
 
 /// The operation a write records.
 pub(crate) const DESCRIPTION: &str = "split in triad";
+
+/// How a refusal names the working-copy commit, as jj does.
+const WORKING_COPY: &str = "@";
 
 /// git's binary rule: a NUL byte within this many leading bytes makes a file binary.
 const BINARY_SNIFF_BYTES: usize = 8000;
@@ -61,16 +64,18 @@ impl ChangeKind {
 /// Where the new commits go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Placement {
-    /// A chain on the parents of `@`, with `@` on the last commit.
+    /// A chain on the parents of the source, with the source on the last commit.
     #[default]
     UnderWorkingCopy,
-    /// Each commit on the parents of `@`, beside it.
+    /// Each commit on the parents of the source, beside it.
     Parallel,
 }
 
 /// What a `split` call lists and writes.
 #[derive(Debug, Clone, Copy)]
 pub struct SplitRequest<'a> {
+    /// The revset of the one commit to split; `@` without one.
+    pub rev: Option<&'a str>,
     /// The paths to list; all without any.
     pub paths: &'a [Utf8PathBuf],
     /// The description of each new commit, commit 1 first.
@@ -83,7 +88,7 @@ pub struct SplitRequest<'a> {
     pub listed_at: Option<&'a str>,
 }
 
-/// One change of the working-copy commit against its parents.
+/// One change of the source commit against its parents.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SplitChange {
     /// From 1, in path order then line order.
@@ -92,13 +97,13 @@ pub struct SplitChange {
     pub kind: ChangeKind,
     /// For a hunk: the lines it replaces in the parents' file, from 0, end excluded.
     pub left: Option<Range<usize>>,
-    /// For a hunk: the lines it holds in the working copy's file.
+    /// For a hunk: the lines it holds in the source's file.
     pub right: Option<Range<usize>>,
     /// For a hunk: its lines as the parents' file holds them. Empty for a whole path.
     pub before: Vec<u8>,
-    /// For a hunk: its lines as the working copy's file holds them.
+    /// For a hunk: its lines as the source's file holds them.
     pub after: Vec<u8>,
-    /// The commit it goes into, from 1; none when it stays in `@`.
+    /// The commit it goes into, from 1; none when it stays in the source.
     pub to: Option<usize>,
 }
 
@@ -107,20 +112,22 @@ pub struct SplitChange {
 pub struct Split {
     /// The full ID of the operation the changes were read at, after the snapshot.
     pub operation: String,
-    /// `@` as the listing read it.
-    pub at: ChangeInfo,
-    pub at_id: vcs::CommitId,
-    /// The parents of `@`, first parent first.
+    /// The commit split, as the listing read it.
+    pub source: ChangeInfo,
+    pub source_id: vcs::CommitId,
+    /// The source is the working-copy commit.
+    pub working_copy: bool,
+    /// The parents of the source, first parent first.
     pub parents: Vec<ChangeInfo>,
-    /// `@` has children, so `--parallel` refuses.
+    /// The source has children, so `--parallel` refuses.
     pub has_children: bool,
     pub changes: Vec<SplitChange>,
     /// Paths it cannot divide, with the reason.
     pub skipped: Vec<(Utf8PathBuf, String)>,
     /// The new commits, commit 1 first; empty before a write.
     pub commits: Vec<ChangeInfo>,
-    /// `@` after a write; none before it.
-    pub written_at: Option<ChangeInfo>,
+    /// The source after a write; none before it.
+    pub written_source: Option<ChangeInfo>,
     pub rewrite: Rewrite,
 }
 
@@ -129,7 +136,7 @@ struct PathChange {
     path: RepoPathBuf,
     /// The value in the parents' tree; none for an addition.
     before: Option<TreeValue>,
-    /// The value in `@`; none for a deletion.
+    /// The value in the source; none for a deletion.
     after: Option<TreeValue>,
     text: Option<TextFile>,
 }
@@ -154,10 +161,11 @@ struct Item {
 type Listing = (Vec<PathChange>, Vec<Item>, Vec<(Utf8PathBuf, String)>);
 
 impl JjRepository {
-    /// List the changes of the working-copy commit to `request.paths` against its parents.
-    /// With `request.apply`, write each `request.commits` entry as a new commit holding the
-    /// changes `request.to` sends there, placed as `request.placement` says, in one
-    /// operation; `@` keeps its change ID and description.
+    /// List the changes of the commit `request.rev` names, `@` without it, to
+    /// `request.paths` against its parents. With `request.apply`, write each
+    /// `request.commits` entry as a new commit holding the changes `request.to` sends there,
+    /// placed as `request.placement` says, in one operation. The source keeps its change ID
+    /// and description, and its descendants rebase onto it.
     ///
     /// # Errors
     ///
@@ -165,7 +173,9 @@ impl JjRepository {
     /// [`JjError::EmptyCommit`] or [`JjError::ParallelWithChildren`] for a choice that names
     /// nothing, [`JjError::DraggedPath`] for a choice that parts a file from the directory
     /// that replaces it, [`JjError::RepositoryMoved`] when the repository has moved past
-    /// `request.listed_at`; [`VcsError::Immutable`]; and the errors of a write.
+    /// `request.listed_at`; [`VcsError::UnknownRevision`] or [`VcsError::AmbiguousRevision`]
+    /// when `request.rev` names no commit or several; [`VcsError::Immutable`]; and the errors
+    /// of a write.
     pub fn split(&mut self, request: &SplitRequest<'_>) -> Result<Split, VcsError> {
         let repo_paths = request
             .paths
@@ -185,7 +195,12 @@ impl JjRepository {
                 )?;
             }
             let operation = this.repo.op_id().hex();
-            let source = this.working_copy_commit_in(repo)?;
+            let working_copy = this.working_copy_commit_in(repo)?;
+            let source = match request.rev {
+                Some(rev) => this.one_commit(repo, rev, &revsets)?,
+                None => working_copy.clone(),
+            };
+            let is_working_copy = source.id() == working_copy.id();
             let children = this.evaluate(
                 repo,
                 &format!("children({})", source.id().hex()),
@@ -204,7 +219,12 @@ impl JjRepository {
                 this.changes(&parent_tree, &source.tree(), matcher.as_ref())?;
             choose(&mut items, request)?;
             if request.apply && request.placement == Placement::Parallel && !children.is_empty() {
-                return Err(backend("splitting in parallel")(JjError::ParallelWithChildren));
+                let name = if is_working_copy {
+                    WORKING_COPY.to_owned()
+                } else {
+                    this.change_info(&source)?.id(vcs::IdKind::Change).to_owned()
+                };
+                return Err(backend("splitting in parallel")(JjError::ParallelWithChildren(name)));
             }
             let mut written = Vec::new();
             if request.apply {
@@ -217,9 +237,10 @@ impl JjRepository {
                 path: None,
                 roots: vec![source.clone()],
             };
-            Ok((mutated, (operation, source, children, changes, skipped, written)))
+            let found = (operation, source, is_working_copy, children, changes, skipped, written);
+            Ok((mutated, found))
         })?;
-        let (operation, source, children, changes, skipped, written) = found;
+        let (operation, source, working_copy, children, changes, skipped, written) = found;
         let parents = source
             .parent_ids()
             .iter()
@@ -237,21 +258,21 @@ impl JjRepository {
                 self.change_info(&commit)
             })
             .collect::<Result<Vec<_>, VcsError>>()?;
-        let written_at = if rewrite.written {
-            Some(self.change_info(&self.working_copy_commit()?)?)
-        } else {
-            None
+        let written_source = match &rewrite.latest {
+            Some(latest) if rewrite.written => Some(self.change_info(&self.commit_by_id(latest)?)?),
+            _ => None,
         };
         Ok(Split {
             operation,
-            at: self.change_info(&source)?,
-            at_id: crate::commit_id(source.id()),
+            source: self.change_info(&source)?,
+            source_id: crate::commit_id(source.id()),
+            working_copy,
             parents,
             has_children: !children.is_empty(),
             changes,
             skipped,
             commits,
-            written_at,
+            written_source,
             rewrite,
         })
     }
@@ -401,8 +422,8 @@ fn describe(paths: &[PathChange], items: &[Item]) -> Vec<SplitChange> {
         .collect()
 }
 
-/// Write the new commits and `@` as `request.placement` says; the new commits' IDs, commit 1
-/// first.
+/// Write the new commits and the source as `request.placement` says; the new commits' IDs,
+/// commit 1 first.
 fn write(
     repo: &mut MutableRepo,
     source: &Commit,
@@ -435,7 +456,7 @@ fn write(
     }
     let staying = match request.placement {
         Placement::UnderWorkingCopy => None,
-        // From the tree of `@`, so that a path outside the listing keeps its value.
+        // From the tree of the source, so that a path outside the listing keeps its value.
         Placement::Parallel => {
             let moved = |item: &Item| item.to.is_some();
             let stays = |item: &Item| item.to.is_none();
@@ -444,16 +465,16 @@ fn write(
             Some(tree)
         }
     };
-    let mut at = repo.rewrite_commit(source).block_on();
+    let mut rewritten = repo.rewrite_commit(source).block_on();
     if let Some(tree) = staying {
-        at = at.set_tree(tree);
+        rewritten = rewritten.set_tree(tree);
     }
     if request.placement == Placement::UnderWorkingCopy
         && let Some(last) = written.last()
     {
-        at = at.set_parents(vec![last.clone()]);
+        rewritten = rewritten.set_parents(vec![last.clone()]);
     }
-    at.write().block_on().map_err(backend("rewriting @"))?;
+    rewritten.write().block_on().map_err(backend("rewriting the source"))?;
     Ok(written)
 }
 
