@@ -579,6 +579,7 @@ err-no-working-copy-at = obszar roboczy nie ma @ w operacji { $op }
 err-no-hunk = brak fragmentu { $hunk }; liczba fragmentów: { $count }
 err-not-a-destination = { $rev } nie jest zmiennym przodkiem @ w --into
 err-whole-path-move = zmiana { $change } to cała ścieżka; przyjmuje ją tylko nowy commit
+err-lines-into-existing = zmiana { $change } trafia do istniejącego commita; fragment z wybranymi wierszami zostaje albo trafia do nowego commita
 err-not-a-hunk = zmiana { $change } nie jest fragmentem; tylko fragment ma wiersze
 err-no-line = zmiana { $change } nie ma { $side ->
         [removed] usuniętego

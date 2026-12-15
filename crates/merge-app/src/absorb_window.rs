@@ -25,7 +25,7 @@ use gpui_kit::{
     SharedString, Styled as _, Subscription, Window, div, px,
 };
 use merge_session::jj_native::{
-    AbsorbHunk, AbsorbRequest, Absorbed, Destination, HunkChoice, Rewrite, Undone,
+    AbsorbHunk, AbsorbRequest, Absorbed, Destination, HunkChoice, LineTo, Rewrite, Undone,
 };
 use merge_session::repository::Discovery;
 use merge_session::resolve::ResolveError;
@@ -220,8 +220,7 @@ fn target_names(destinations: &[Destination], new_commits: usize) -> Targets {
         dot: Box::new(move |number, to| {
             strings::absorb_dot(number, to.and_then(|target| absorb_to(&named, target)))
         }),
-        whole_paths_from: destinations.len() + 1,
-        lines: false,
+        new_from: destinations.len() + 1,
     }
 }
 
@@ -294,14 +293,18 @@ impl AbsorbWindow {
     /// List the hunks again, off the UI thread; the choices start over from the listing.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         if !self.busy {
-            self.run(Vec::new(), Vec::new(), false, None, cx);
+            self.run((Vec::new(), Vec::new()), Vec::new(), false, None, cx);
         }
     }
 
     /// Whether Done has a hunk to move, each new commit has a change and a description, and
     /// no listing or write runs.
     fn can_apply(&self, cx: &App) -> bool {
-        !self.busy && self.chosen(cx).iter().any(Option::is_some) && self.blocker(cx).is_none()
+        let moves = self.routing().is_some_and(|view| {
+            let (to, lines) = view.read(cx).choices();
+            !(to.is_empty() && lines.is_empty())
+        });
+        !self.busy && moves && self.blocker(cx).is_none()
     }
 
     /// The descriptions typed, new commit 1 first, without the space at their ends.
@@ -313,9 +316,9 @@ impl AbsorbWindow {
             .collect()
     }
 
-    /// The number of hunks that go into target `to`, or stay in `@` for none.
+    /// The number of hunks with a part that goes into target `to`, or stays in `@` for none.
     fn count(&self, to: Option<usize>, cx: &App) -> usize {
-        self.chosen(cx).iter().filter(|chosen| **chosen == to).count()
+        self.routing().map_or(0, |view| view.read(cx).count(to))
     }
 
     /// The target of new commit `commit`, from 1.
@@ -378,30 +381,32 @@ impl AbsorbWindow {
             return;
         }
         let operation = listed.operation.clone();
-        let choices = self
-            .chosen(cx)
-            .iter()
-            .enumerate()
-            .map(|(index, to)| {
-                let hunk = index + 1;
-                match to.and_then(|to| absorb_to(self.destinations(), to)) {
-                    Some(AbsorbTo::Commit(destination)) => {
-                        HunkChoice::Move { hunk, rev: destination.id.as_str().to_owned() }
-                    }
-                    Some(AbsorbTo::New(commit)) => HunkChoice::New { hunk, commit },
-                    None => HunkChoice::Keep(hunk),
+        let Some((to, lines)) = self.routing().map(|view| view.read(cx).choices()) else {
+            return;
+        };
+        // A hunk with no target of its own, a divided one included, stays in @.
+        let mut choices: Vec<HunkChoice> = (1..=self.hunks().len()).map(HunkChoice::Keep).collect();
+        for (hunk, target) in to {
+            choices[hunk - 1] = match absorb_to(self.destinations(), target) {
+                Some(AbsorbTo::Commit(destination)) => {
+                    HunkChoice::Move { hunk, rev: destination.id.as_str().to_owned() }
                 }
-            })
-            .collect();
+                Some(AbsorbTo::New(commit)) => HunkChoice::New { hunk, commit },
+                None => HunkChoice::Keep(hunk),
+            };
+        }
+        // Only a new commit takes lines: the view sends no lines to an existing commit.
+        let new = self.destinations().len();
+        let lines = lines.into_iter().map(|line| LineTo { commit: line.commit - new, ..line });
         let commits = self.typed(cx);
-        self.run(choices, commits, true, Some(operation), cx);
+        self.run((choices, lines.collect()), commits, true, Some(operation), cx);
     }
 
     /// `absorb` with `choices` and the new commits `commits` describes, writing when `apply`
     /// holds, then [`Self::ran`].
     fn run(
         &mut self,
-        choices: Vec<HunkChoice>,
+        (choices, lines): (Vec<HunkChoice>, Vec<LineTo>),
         commits: Vec<String>,
         apply: bool,
         listed_at: Option<String>,
@@ -416,6 +421,7 @@ impl AbsorbWindow {
                 into: into.as_deref(),
                 choices: &choices,
                 commits: &commits,
+                lines: &lines,
                 apply,
                 listed_at: listed_at.as_deref(),
                 ..AbsorbRequest::default()
@@ -536,9 +542,12 @@ impl AbsorbWindow {
         let current = self.current(cx);
         let state = State { disabled: current.is_none(), ..State::default() };
         // A copy, so the rows can take listeners: one small entry for each hunk.
-        let chosen = self.chosen(cx).to_vec();
-        let current = current.and_then(|hunk| chosen.get(hunk)).copied();
-        let count = |to: Option<usize>| chosen.iter().filter(|c| **c == to).count();
+        let current = current.and_then(|hunk| self.chosen(cx).get(hunk)).copied();
+        let counts: Vec<usize> = std::iter::once(None)
+            .chain((1..=self.destinations().len() + self.new_commits).map(Some))
+            .map(|to| self.count(to, cx))
+            .collect();
+        let count = |to: Option<usize>| counts[to.unwrap_or(0)];
         // A listing rewrites nothing, so its target is the working-copy commit as it stands.
         let keep = self.listed.as_ref().map(|listed| {
             let content = strings::absorb_keep(&listed.rewrite.target, count(None));

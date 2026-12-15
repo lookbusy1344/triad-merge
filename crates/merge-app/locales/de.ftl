@@ -563,6 +563,7 @@ err-no-working-copy-at = der Workspace hat bei Operation { $op } kein @
 err-no-hunk = kein Hunk { $hunk }; es gibt { $count }
 err-not-a-destination = { $rev } ist in --into kein veränderlicher Vorfahre von @
 err-whole-path-move = Änderung { $change } ist ein ganzer Pfad; nur ein neuer Commit nimmt ihn auf
+err-lines-into-existing = Änderung { $change } geht in einen bestehenden Commit; ein Hunk mit Zeilenwahl bleibt oder geht in einen neuen Commit
 err-not-a-hunk = Änderung { $change } ist kein Hunk; nur ein Hunk hat Zeilen
 err-no-line = Änderung { $change } hat keine { $side ->
         [removed] entfernte

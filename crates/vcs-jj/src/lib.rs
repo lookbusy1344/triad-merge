@@ -123,6 +123,11 @@ pub enum JjError {
     /// `split --to` into a commit that no `-m` names.
     #[error("no commit {commit}; there are {count}")]
     NoCommit { commit: usize, count: usize },
+    /// Line choices of a hunk that goes into an existing commit.
+    #[error(
+        "change {0} goes into an existing commit; a hunk with line choices stays or goes into a new commit"
+    )]
+    LinesIntoExisting(usize),
     /// `split --to N:+A-B=K` of a change that is not a hunk.
     #[error("change {0} is not a hunk; only a hunk has lines")]
     NotAHunk(usize),

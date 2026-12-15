@@ -230,10 +230,9 @@ pub(crate) struct Targets {
     /// The accessible name of change `number`'s dot, from 1: the target it goes to, from 1,
     /// or none for the source.
     pub dot: Box<dyn Fn(usize, Option<usize>) -> SharedString>,
-    /// The first target that takes a whole path, from 1. A target before it takes only hunks.
-    pub whole_paths_from: usize,
-    /// A digit on a selection in a pane sends only the lines of the hunk it touches.
-    pub lines: bool,
+    /// The first target that is a new commit, from 1. Only a new commit, or the source,
+    /// takes a whole path or the lines of a hunk. A target before it takes only whole hunks.
+    pub new_from: usize,
 }
 
 /// The target of each line of a hunk divided by its lines: its removed lines, then its added
@@ -315,12 +314,16 @@ fn files(changes: &[RoutedChange]) -> Vec<Range<usize>> {
 }
 
 impl RouteView {
+    /// Whether `target` takes lines of a hunk: the source, with none, or a new commit.
+    fn takes_lines(&self, target: Option<usize>) -> bool {
+        target.is_none_or(|target| target >= self.names.new_from)
+    }
+
     /// Whether `change` can go to `target`, or stay in the source with none.
     fn allows(&self, change: usize, target: Option<usize>) -> bool {
         target.is_none_or(|target| {
             target <= self.names.len()
-                && (self.changes[change].kind == ChangeKind::Hunk
-                    || target >= self.names.whole_paths_from)
+                && (self.changes[change].kind == ChangeKind::Hunk || target >= self.names.new_from)
         })
     }
 
@@ -804,8 +807,9 @@ impl RouteView {
     }
 
     /// Send to `target` the lines of hunk `change` that the selection in the focused pane
-    /// touches, when it holds part of the hunk's lines on its side. Whether it did. The hunk
-    /// stays current, for the next part of its lines.
+    /// touches, when it holds part of the hunk's lines on its side and `target` takes lines.
+    /// Whether it did. The other lines keep the hunk's target when it takes lines, else they
+    /// stay in the source. The hunk stays current, for the next part of its lines.
     fn choose_lines(
         &mut self,
         change: usize,
@@ -814,7 +818,9 @@ impl RouteView {
         cx: &mut Context<Self>,
     ) -> bool {
         let hunk = match &self.changes[change] {
-            RoutedChange { kind: ChangeKind::Hunk, lines: Some(lines), .. } if self.names.lines => {
+            RoutedChange { kind: ChangeKind::Hunk, lines: Some(lines), .. }
+                if self.takes_lines(target) =>
+            {
                 lines.clone()
             }
             _ => return false,
@@ -831,7 +837,8 @@ impl RouteView {
         let Some((side, lines)) = picked else {
             return false;
         };
-        let whole = self.targets[change];
+        let whole = self.targets[change].filter(|_| self.takes_lines(self.targets[change]));
+        self.targets[change] = whole;
         let sides = self.line_targets[change]
             .get_or_insert_with(|| hunk.clone().map(|held| vec![whole; held.len()]));
         let start = lines.start - hunk[side].start;

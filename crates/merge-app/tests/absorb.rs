@@ -509,24 +509,70 @@ mod jj_repo {
         (fixture, one)
     }
 
-    #[gpui_kit::test]
-    fn a_digit_on_a_selection_routes_the_whole_hunk(cx: &mut TestAppContext) {
+    /// Select `bytes` in the `side` pane, then press `key`.
+    fn press_on_selection(
+        cx: &mut TestAppContext,
+        started: &Started,
+        side: Side,
+        bytes: std::ops::Range<usize>,
+        key: &str,
+    ) {
         use gpui_kit::Focusable as _;
-        // One hunk: 2 becomes A and B. In @, A is bytes 2..4.
-        let (fixture, one) = edited(b"1\n2\n3\n", b"1\nA\nB\n3\n");
-        let started = start(cx, &fixture);
-        assert_eq!(targets(cx, &started.view), [("a.txt".to_owned(), Some(one.commit.clone()))]);
         let pane = cx.read(|cx| {
             let view = started.view.read(cx);
-            view.shown_diff(cx).expect("a file shows").read(cx).editor(Side::Right).clone()
+            view.shown_diff(cx).expect("a file shows").read(cx).editor(side).clone()
         });
         crate::common::act(cx, started.window, |window, cx| {
             pane.read(cx).focus_handle(cx).focus(window, cx);
         });
-        pane.update(cx, |state, cx| state.set_selected_range(2..3, cx));
+        pane.update(cx, |state, cx| state.set_selected_range(bytes, cx));
         cx.run_until_parked();
-        press(cx, started.window, "0");
+        press(cx, started.window, key);
+    }
+
+    #[gpui_kit::test]
+    fn a_digit_of_an_existing_commit_on_a_selection_routes_the_whole_hunk(cx: &mut TestAppContext) {
+        // One hunk: 2 becomes A and B. In @, A is bytes 2..4.
+        let (fixture, one) = edited(b"1\n2\n3\n", b"1\nA\nB\n3\n");
+        let started = start(cx, &fixture);
+        // 0 keeps the selected line A in @. The other lines cannot stay with `one`, which
+        // takes only whole hunks, so the whole hunk stays.
+        press_on_selection(cx, &started, Side::Right, 2..3, "0");
         assert_eq!(targets(cx, &started.view), [("a.txt".to_owned(), None)]);
+        press_on_selection(cx, &started, Side::Right, 2..3, "1");
+        assert_eq!(targets(cx, &started.view), [("a.txt".to_owned(), Some(one.commit.clone()))]);
+        assert_eq!(apply_blocked(cx, &started), None, "no hunk is divided");
+    }
+
+    #[gpui_kit::test]
+    fn a_digit_of_a_new_commit_sends_the_selected_lines_and_the_rest_stays(
+        cx: &mut TestAppContext,
+    ) {
+        // One hunk that `one` wrote: 2 becomes A and B. In @, A is bytes 2..4, B 4..6.
+        let (fixture, one) = edited(b"1\n2\n3\n", b"1\nA\nB\n3\n");
+        let started = start(cx, &fixture);
+        click(cx, started.window, ADD_ID);
+        // New commit 1 is target 2. It takes B; A and the removed 2 stay in @.
+        press_on_selection(cx, &started, Side::Right, 4..5, "2");
+        assert_eq!(current(cx, &started.view), Some(0), "the hunk stays current");
+        assert_eq!(targets(cx, &started.view), [("a.txt".to_owned(), None)]);
+        click(cx, started.window, new_description_id(1));
+        type_text(cx, started.window, "Just B");
+        cx.run_until_parked();
+        click(cx, started.window, DONE_ID);
+        let added = fixture
+            .visible_commits()
+            .into_iter()
+            .find(|v| v.description == "Just B")
+            .expect("the new commit");
+        assert_eq!(fixture.held_in(&added.commit, "a.txt"), Held::File(b"1\n2\nB\n3\n".to_vec()));
+        assert_eq!(
+            fixture.held_in(&fixture.latest(&one), "a.txt"),
+            Held::File(b"1\n2\n3\n".to_vec())
+        );
+        let at = fixture.working_copy_commit();
+        assert_eq!(fixture.held_in(&at, "a.txt"), Held::File(b"1\nA\nB\n3\n".to_vec()));
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 
     #[gpui_kit::test]

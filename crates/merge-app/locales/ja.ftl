@@ -489,6 +489,7 @@ err-no-working-copy-at = 操作 { $op } の時点でワークスペースに @ �
 err-no-hunk = ハンク { $hunk } はありません。ハンクは { $count } 件です
 err-not-a-destination = --into の { $rev } は @ の変更可能な祖先ではありません
 err-whole-path-move = 変更 { $change } はパス全体です。新しいコミットだけが受け取れます
+err-lines-into-existing = 変更 { $change } は既存のコミットに入ります。行を選んだハンクは残るか、新しいコミットに入ります
 err-not-a-hunk = 変更 { $change } はハンクではありません。行を持つのはハンクだけです
 err-no-line = 変更 { $change } に{ $side ->
         [removed] 削除された

@@ -570,6 +570,7 @@ err-no-working-copy-at = the workspace has no @ at operation { $op }
 err-no-hunk = no hunk { $hunk }; there are { $count }
 err-not-a-destination = { $rev } is not a mutable ancestor of @ in --into
 err-whole-path-move = change { $change } is a whole path; only a new commit takes it
+err-lines-into-existing = change { $change } goes into an existing commit; a hunk with line choices stays or goes into a new commit
 err-not-a-hunk = change { $change } is not a hunk; only a hunk has lines
 err-no-line = change { $change } holds no { $side ->
         [removed] removed

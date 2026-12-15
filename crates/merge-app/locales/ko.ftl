@@ -501,6 +501,7 @@ err-no-working-copy-at = 작업 { $op } 시점에 작업 공간에 @이(가) 없
 err-no-hunk = 헝크 { $hunk }이(가) 없습니다. 헝크는 { $count }개입니다
 err-not-a-destination = --into의 { $rev }은(는) @의 변경 가능한 조상이 아닙니다
 err-whole-path-move = 변경 { $change }은(는) 경로 전체입니다. 새 커밋만 받을 수 있습니다
+err-lines-into-existing = 변경 { $change }은(는) 기존 커밋으로 갑니다. 줄을 고른 헝크는 남거나 새 커밋으로 갑니다
 err-not-a-hunk = 변경 { $change }은(는) 헝크가 아닙니다. 헝크만 줄을 가집니다
 err-no-line = 변경 { $change }에 { $side ->
         [removed] 제거된

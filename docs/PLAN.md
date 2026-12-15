@@ -52,7 +52,7 @@ The items have no sequence. An item moves to §2 when a user need, a bug that a 
 |---|---|---|
 | File list next to the panes of `diff` on two directories | The decision of the owner, after users have used the window of the diff editor | `PLAN-diff-editor.md` §H10 |
 | Restore of choices made after Save in `stage`, `unstage` and `discard` | A reported need. The limit is accepted and documented | spec §7.6. `DESIGN.md` §H9 |
-| Line-level absorb | After the line selection of the diff editor (§H6). It can share its model | `PLAN-diff-editor.md` |
+| Lines of a hunk into an existing commit in absorb | jj has no rule for it. Lines into new commits are built (§L6) | `DESIGN.md` §I4 |
 | The files beside embedded panes in the evolog and directory windows, as in split and absorb | The embedded diff view must keep the toolbar, the status line and the merge view of a conflict. The directory window must also own the save of an editable side | spec §7.5.4. `DESIGN.md` §I6, §I8 |
 | Review conveniences: alignment points, swap sides, reload of merge inputs, stdin and clipboard inputs, fold navigation, and a horizontal scrollbar in the top panes | A workflow or navigation problem that they solve | §G2, §G7, §G12–§G14. `DESIGN.md` §E4.4 |
 | Blank-line filter in a merge. Edited moves. Aligned intra-line pairs | Define the semantics of the merge and filter, or supply a bad pair. Output bytes do not change. For indentation changes in a whole file, use `ignore-whitespace = amount` | §G4, §G5. `DESIGN.md` §A4.7 |
@@ -240,3 +240,11 @@ Open: placement onto, before and after a revision, which rebases and can conflic
 ### L5 New commits in absorb
 
 Built: `absorb -m` and `--to` send hunks and whole paths into new commits under `@`, in the operation of the absorb. The absorb listing has whole paths. The absorb window adds new commits after the existing commits, with a description field each. Spec §7.5.3, `DESIGN.md` §I4.
+
+### L6 Lines in absorb
+
+Built: `absorb --to N:+A-B=K` and `N:-A-B=K` send lines of a hunk that stays or goes into a new commit (`DESIGN.md` §I4).
+
+The absorb window routes the lines of a selection into its new commits.
+
+Open: lines of a hunk into an existing commit. jj has no rule for it, and the rebase of the commits above can conflict where absorb's trial merge does not look.

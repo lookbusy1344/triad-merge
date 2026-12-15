@@ -256,6 +256,9 @@ impl Namer {
             JjError::WholePathMove(change) => {
                 self.say("err-whole-path-move", &[("change", (*change).into())])
             }
+            JjError::LinesIntoExisting(change) => {
+                self.say("err-lines-into-existing", &[("change", (*change).into())])
+            }
             JjError::NotAHunk(change) => {
                 self.say("err-not-a-hunk", &[("change", (*change).into())])
             }

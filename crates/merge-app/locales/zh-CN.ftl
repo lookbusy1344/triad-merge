@@ -489,6 +489,7 @@ err-no-working-copy-at = 工作区在操作 { $op } 时没有 @
 err-no-hunk = 没有差异块 { $hunk }；共有 { $count } 个
 err-not-a-destination = --into 中的 { $rev } 不是 @ 的可变祖先
 err-whole-path-move = 变更 { $change } 是整个路径；只有新提交能接收它
+err-lines-into-existing = 变更 { $change } 进入已有提交；选了行的差异块留下或进入新提交
 err-not-a-hunk = 变更 { $change } 不是差异块；只有差异块有行
 err-no-line = 变更 { $change } 没有{ $side ->
         [removed] 删除的

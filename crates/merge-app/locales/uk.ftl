@@ -579,6 +579,7 @@ err-no-working-copy-at = робоча область не має @ в опера
 err-no-hunk = немає фрагмента { $hunk }; усього фрагментів: { $count }
 err-not-a-destination = { $rev } — не змінний предок @ в --into
 err-whole-path-move = зміна { $change } — це цілий шлях; її приймає лише новий коміт
+err-lines-into-existing = зміна { $change } іде в наявний коміт; фрагмент із вибраними рядками лишається або йде в новий коміт
 err-not-a-hunk = зміна { $change } — не фрагмент; рядки має лише фрагмент
 err-no-line = у зміні { $change } немає { $side ->
         [removed] вилученого

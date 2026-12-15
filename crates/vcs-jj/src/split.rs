@@ -197,7 +197,7 @@ struct Item {
     lines: Option<[Range<usize>; 2]>,
     to: Option<usize>,
     /// For a hunk with line choices: the commit of each line, removed lines then added lines.
-    line_to: Option<[Vec<Option<usize>>; 2]>,
+    line_to: Option<LineTargets>,
 }
 
 impl Item {
@@ -467,32 +467,12 @@ fn choose(items: &mut [Item], request: &SplitRequest<'_>) -> Result<(), VcsError
     }
     for choice in request.lines {
         let change = choice.change;
-        let side = choice.side.name();
         let item = change
             .checked_sub(1)
             .and_then(|index| items.get_mut(index))
             .ok_or_else(|| refuse(JjError::NoChange { change, count: changes }))?;
-        let Some(hunk) = &item.lines else {
-            return Err(refuse(JjError::NotAHunk(change)));
-        };
-        let held = &hunk[usize::from(choice.side == LineSide::Added)];
-        if choice.lines.is_empty() {
-            return Err(refuse(JjError::NoLines { change, side }));
-        }
-        if let Some(line) =
-            [choice.lines.start, choice.lines.end - 1].into_iter().find(|line| !held.contains(line))
-        {
-            return Err(refuse(JjError::NoLine { change, side, line: line + 1 }));
-        }
-        if !(1..=commits).contains(&choice.commit) {
-            return Err(refuse(JjError::NoCommit { commit: choice.commit, count: commits }));
-        }
-        let to = item.to;
-        let sides =
-            item.line_to.get_or_insert_with(|| hunk.clone().map(|lines| vec![to; lines.len()]));
-        let start = choice.lines.start - held.start;
-        sides[usize::from(choice.side == LineSide::Added)][start..start + choice.lines.len()]
-            .fill(Some(choice.commit));
+        assign_lines(choice, item.lines.as_ref(), item.to, &mut item.line_to, commits)
+            .map_err(refuse)?;
     }
     if request.apply
         && let Some(empty) =
@@ -500,6 +480,41 @@ fn choose(items: &mut [Item], request: &SplitRequest<'_>) -> Result<(), VcsError
     {
         return Err(refuse(JjError::EmptyCommit(empty)));
     }
+    Ok(())
+}
+
+/// The commit of each line of a hunk, removed lines then added lines: none for a line that
+/// stays in the source.
+pub(crate) type LineTargets = [Vec<Option<usize>>; 2];
+
+/// Check `choice` against the line ranges of its change, `hunk` (none for a change that is
+/// not a hunk), and the `commits` new commits. Then send its lines into its commit in
+/// `line_to`, which starts with each line of the hunk at `to`.
+pub(crate) fn assign_lines(
+    choice: &LineTo,
+    hunk: Option<&[Range<usize>; 2]>,
+    to: Option<usize>,
+    line_to: &mut Option<LineTargets>,
+    commits: usize,
+) -> Result<(), JjError> {
+    let (change, side) = (choice.change, choice.side.name());
+    let hunk = hunk.ok_or(JjError::NotAHunk(change))?;
+    let index = usize::from(choice.side == LineSide::Added);
+    let held = &hunk[index];
+    if choice.lines.is_empty() {
+        return Err(JjError::NoLines { change, side });
+    }
+    if let Some(line) =
+        [choice.lines.start, choice.lines.end - 1].into_iter().find(|line| !held.contains(line))
+    {
+        return Err(JjError::NoLine { change, side, line: line + 1 });
+    }
+    if !(1..=commits).contains(&choice.commit) {
+        return Err(JjError::NoCommit { commit: choice.commit, count: commits });
+    }
+    let sides = line_to.get_or_insert_with(|| hunk.clone().map(|lines| vec![to; lines.len()]));
+    let start = choice.lines.start - held.start;
+    sides[index][start..start + choice.lines.len()].fill(Some(choice.commit));
     Ok(())
 }
 
@@ -638,21 +653,31 @@ fn text_with(text: &TextFile, hunks: &[&Item], holds: &dyn Fn(Option<usize>) -> 
         let target = |side: usize, line: usize| {
             item.line_to.as_ref().map_or(item.to, |sides| sides[side][line])
         };
-        let kept = lines_of(&text.left[from.clone()])
-            .enumerate()
-            .filter(|(line, _)| !holds(target(0, *line)));
-        let taken = lines_of(&text.right[to.clone()])
-            .enumerate()
-            .filter(|(line, _)| holds(target(1, *line)));
-        for (_, line) in kept.chain(taken) {
-            if out.last().is_some_and(|&byte| byte != b'\n') {
-                out.push(b'\n');
-            }
-            out.extend_from_slice(line);
-        }
+        push_hunk(&mut out, [&text.left[from.clone()], &text.right[to.clone()]], &|side, line| {
+            holds(target(side, line))
+        });
     }
     out.extend_from_slice(&text.left[at..]);
     out
+}
+
+/// Add to `out` the text of one hunk, `[removed, added]`, with the lines that `taken` accepts
+/// by side (0 removed, 1 added) and line from 0: the removed lines it does not take, then the
+/// added lines it takes (`DESIGN.md` §H6). A last line without a newline gets one when a
+/// line follows it.
+pub(crate) fn push_hunk(
+    out: &mut Vec<u8>,
+    [removed, added]: [&[u8]; 2],
+    taken: &dyn Fn(usize, usize) -> bool,
+) {
+    let kept = lines_of(removed).enumerate().filter(|(line, _)| !taken(0, *line));
+    let added = lines_of(added).enumerate().filter(|(line, _)| taken(1, *line));
+    for (_, line) in kept.chain(added) {
+        if out.last().is_some_and(|&byte| byte != b'\n') {
+            out.push(b'\n');
+        }
+        out.extend_from_slice(line);
+    }
 }
 
 /// The lines of `bytes`, each with its newline.

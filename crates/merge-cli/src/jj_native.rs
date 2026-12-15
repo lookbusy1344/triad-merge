@@ -266,6 +266,7 @@ pub fn absorb_report(
                     "target": h.target().map(|t| json!({"commit": t.commit, "change_id": t.change_id})),
                     "new": match h.goes { Goes::New(commit) => Some(commit), _ => None },
                     "stays": stays_json(&h.goes),
+                    "lines": lines_json(&h.lines),
                 })
             })
             .collect();
@@ -297,6 +298,9 @@ pub fn absorb_report(
         };
         let what = lines_or_kind(h.kind, h.left.as_ref(), h.right.as_ref());
         line(&mut text, format_args!("{} {} {what} {goes}", h.number, h.path));
+        for choice in &h.lines {
+            line(&mut text, format_args!("  lines {} -> new {}", line_span(choice), choice.commit));
+        }
     }
     for (path, reason) in &absorbed.skipped {
         line(&mut text, format_args!("skipped {path}: {reason}"));
@@ -312,7 +316,11 @@ pub fn absorb_report(
             format_args!("absorbed {} hunks into {} commits", moved.len(), commits.len()),
         );
         if !absorbed.commits.is_empty() {
-            let sent = absorbed.hunks.iter().filter(|h| matches!(h.goes, Goes::New(_))).count();
+            let sent = absorbed
+                .hunks
+                .iter()
+                .filter(|h| matches!(h.goes, Goes::New(_)) || !h.lines.is_empty())
+                .count();
             let count = absorbed.commits.len();
             line(&mut text, format_args!("moved {sent} changes into {count} new commits"));
             new_commit_lines(&mut text, &absorbed.commits);
@@ -346,11 +354,7 @@ pub fn split_report(split: &Split, json: bool) -> Result<String, serde_json::Err
                     "left": c.left.as_ref().map(range),
                     "right": c.right.as_ref().map(range),
                     "to": c.to,
-                    "lines": c.lines.iter().map(|l| json!({
-                        "side": l.side.name(),
-                        "lines": range(&l.lines),
-                        "to": l.commit,
-                    })).collect::<Vec<_>>(),
+                    "lines": lines_json(&c.lines),
                 })
             })
             .collect();
@@ -410,6 +414,14 @@ fn change_line(change: &SplitChange) -> String {
     let what = lines_or_kind(change.kind, change.left.as_ref(), change.right.as_ref());
     let to = change.to.map_or_else(|| "stays".to_owned(), |commit| format!("-> {commit}"));
     format!("{} {} {what} {to}", change.number, change.path)
+}
+
+/// Line choices as JSON: each side, its lines from 0, end excluded, and its commit.
+fn lines_json(choices: &[LineTo]) -> Vec<serde_json::Value> {
+    choices
+        .iter()
+        .map(|l| json!({"side": l.side.name(), "lines": [l.lines.start, l.lines.end], "to": l.commit}))
+        .collect()
 }
 
 /// The lines of a line choice as `--to` takes them: `+A-B` or `-A` for one line, from 1.
@@ -645,6 +657,7 @@ mod tests {
             goes,
             before: b"c\n".to_vec(),
             after: b"C\nD\n".to_vec(),
+            lines: Vec::new(),
         };
         Absorbed {
             operation: "0123456789abcdef0123".to_owned(),
@@ -676,6 +689,7 @@ mod tests {
             goes: Goes::New(1),
             before: Vec::new(),
             after: Vec::new(),
+            lines: Vec::new(),
         });
         absorbed.hunks.push(merge_session::jj_native::AbsorbHunk {
             number: 7,
@@ -686,6 +700,7 @@ mod tests {
             goes: Goes::Stays(Stay::WholePath),
             before: Vec::new(),
             after: Vec::new(),
+            lines: Vec::new(),
         });
         absorbed.commits = vec![change("nnnn", Some("first"))];
         absorbed
@@ -911,6 +926,7 @@ mod tests {
         )
         .expect("JSON");
         assert_eq!(value["hunks"][1]["new"], 1);
+        assert_eq!(value["hunks"][1]["lines"], json!([]));
         assert_eq!(value["hunks"][1]["target"], serde_json::Value::Null);
         assert_eq!(value["hunks"][1]["stays"], serde_json::Value::Null);
         assert_eq!(value["hunks"][0]["new"], serde_json::Value::Null);
@@ -921,6 +937,26 @@ mod tests {
         assert_eq!(
             value["commits"],
             json!([{"commit": "c-nnnn", "change_id": "nnnn", "description": "first"}])
+        );
+    }
+
+    #[test]
+    fn absorb_names_the_lines_of_a_kept_hunk_that_go_into_a_new_commit() {
+        let mut absorbed = absorbed_with_a_new_commit();
+        absorbed.hunks[0].goes = Goes::Stays(Stay::Kept);
+        absorbed.hunks[0].lines =
+            vec![LineTo { change: 1, side: LineSide::Added, lines: 2..3, commit: 1 }];
+        let report = absorb_report(&absorbed, true, false).expect("a report");
+        let lines: Vec<&str> = report.lines().collect();
+        assert_eq!(lines[..2], ["1 a.txt left 2..3 right 2..4 stays: kept", "  lines +3 -> new 1"]);
+        // Hunk 1 with its lines, hunk 2 and new.txt.
+        assert_eq!(lines[10], "moved 3 changes into 1 new commits");
+        let value: serde_json::Value =
+            serde_json::from_str(&absorb_report(&absorbed, true, true).expect("a report"))
+                .expect("JSON");
+        assert_eq!(
+            value["hunks"][0]["lines"],
+            json!([{"side": "added", "lines": [2, 3], "to": 1}])
         );
     }
 

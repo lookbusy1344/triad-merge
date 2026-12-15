@@ -402,6 +402,7 @@ triad-merge absorb --list           # print the list
 - **Assign a hunk.** Press 1 to 9 to send the current hunk to that commit. Press 0 to keep it in `@`. triad then goes to the next hunk. A click on a commit changes nothing. Use ⌘↓ and ⌘↑ to move between hunks across files.
 - **Assign a file.** Press ⇧1 to ⇧9 to send all its hunks to a commit. Press ⇧0 to keep them in `@`. The context menus in the file list and `@` pane offer the same commands for a file or a hunk.
 - **Change a hunk with the mouse.** Click its dot or its gutter mark to send it to the next commit. After the last commit it goes back to `@`. Click its lines in the `@` pane to make it the current hunk. The `@-` pane shows the parents' file in grey and is read-only, as is the `@` pane.
+- **Assign lines.** Select lines of a hunk in the `@` pane, or removed lines in the `@-` pane, then press the number of a new commit, or 0 to keep them in `@`. Only those lines move. The other lines stay in `@`, or keep the new commit of the hunk. The number of an existing commit sends the whole hunk.
 
 Done writes the choices and closes the window. In the terminal, it then prints how many hunks went into how many commits, and how many stay in `@`. If this gives a commit a new conflict, the window stays open. It shows a warning that gives the commit and its files, and it shows what is left. Resolve the conflict with `triad-merge stack`. Alternatively, click Undo to put all hunks back in `@`, and choose again.
 
@@ -440,11 +441,12 @@ triad-merge absorb --keep 2                  # hunk 2 stays in @
 triad-merge absorb --move 1=xyz              # hunk 1 into xyz, a mutable ancestor
 triad-merge absorb --move 1='@--'            # hunk 1 into the grandparent of @
 triad-merge absorb -m 'Add the to-do list' --to 3=1 --to 4=1   # 3 and 4 into a new commit
+triad-merge absorb -m 'Fix a typo' --keep 2 --to 2:+5=1      # line 5 of hunk 2 into a new commit
 triad-merge absorb --apply                   # write, as listed
 triad-merge absorb --keep 2 --apply --listed-at 6c1e0e2b   # write with choices
 ```
 
-Each `-m` describes a new commit under `@`: the first `-m` is commit 1. `--to N=K` sends change N into new commit K. A hunk that stays, and a whole path, can go only into a new commit. A hunk that has a target can also go there. Commit 1 goes on the parents of `@`, each next commit on the one before, and `@` on the last. Each commit holds the changes of the commits under it and its own. `@` keeps its files.
+Each `-m` describes a new commit under `@`: the first `-m` is commit 1. `--to N=K` sends change N into new commit K. A hunk that stays, and a whole path, can go only into a new commit. A hunk that has a target can also go there. `--to N:+A-B=K` sends only the added lines A to B of hunk N, by their numbers in the file in `@`, and `--to N:-A-B=K` sends removed lines, as `split` does. The other lines of the hunk stay in `@`, or go into the new commit that its own `--to` names. A hunk with line choices must stay or go into a new commit, so give it `--keep N` or `--to N=K`. Commit 1 goes on the parents of `@`, each next commit on the one before, and `@` on the last. Each commit holds the changes of the commits under it and its own. `@` keeps its files.
 
 `--into` accepts all revsets. The `REV` of `--move` is a revset that gives one commit. The two options use your revset aliases. Change numbers are correct only for the list that printed them. With `--apply`, `--move`, `--keep` and `--to` must have `--listed-at`, the operation of the list. If the repository moved past that operation, triad refuses. An edit or a jj command after the list moves the repository. Make the list again, and choose again.
 

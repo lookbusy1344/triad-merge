@@ -25,7 +25,7 @@ use pollster::FutureExt as _;
 use vcs::{ChangeInfo, VcsError};
 
 use crate::native::{Mutated, Rewrite};
-use crate::split::ChangeKind;
+use crate::split::{ChangeKind, LineTargets, LineTo, assign_lines, push_hunk};
 use crate::{JjError, JjRepository, backend};
 
 /// The commits a hunk may go into without `--into`: the mutable ancestors of the working
@@ -52,6 +52,8 @@ pub struct AbsorbHunk {
     pub before: Vec<u8>,
     /// For a hunk: the lines it holds, as the working copy's file holds them.
     pub after: Vec<u8>,
+    /// For a hunk: the lines that go into a new commit in place of the hunk's own choice.
+    pub lines: Vec<LineTo>,
 }
 
 impl AbsorbHunk {
@@ -139,6 +141,9 @@ pub struct AbsorbRequest<'a> {
     pub choices: &'a [HunkChoice],
     /// The description of each new commit, commit 1 first.
     pub commits: &'a [String],
+    /// Lines of hunks that go into new commits, after `choices`. A hunk with lines here
+    /// stays or goes into a new commit.
+    pub lines: &'a [LineTo],
     pub apply: bool,
     /// The operation a listing read; the write refuses when the repository moved past it.
     pub listed_at: Option<&'a str>,
@@ -177,6 +182,35 @@ struct Planned {
     path: RepoPathBuf,
     part: Part,
     goes: Goes<CommitId>,
+    /// For a hunk with line choices: the new commit of each line, none for a line that stays.
+    line_to: Option<LineTargets>,
+}
+
+impl Planned {
+    /// Whether new commit `commit` takes a part of the change.
+    fn feeds(&self, commit: usize) -> bool {
+        match &self.line_to {
+            Some(sides) => sides.iter().flatten().any(|to| *to == Some(commit)),
+            None => self.goes == Goes::New(commit),
+        }
+    }
+
+    /// Whether a new commit takes a part of the change.
+    fn feeds_new(&self) -> bool {
+        match &self.line_to {
+            Some(sides) => sides.iter().flatten().any(Option::is_some),
+            None => matches!(self.goes, Goes::New(_)),
+        }
+    }
+
+    /// Whether the tree `taken` accepts holds line `line` of `side` (0 removed, 1 added). A
+    /// tree that holds the moves holds each hunk moved into an existing commit.
+    fn holds(&self, side: usize, line: usize, taken: &dyn Fn(&Goes<CommitId>) -> bool) -> bool {
+        match &self.line_to {
+            Some(sides) => sides[side][line].is_some_and(|commit| taken(&Goes::New(commit))),
+            None => destination(&self.goes).is_some() || taken(&self.goes),
+        }
+    }
 }
 
 /// What a planned change is, by the index of its path's entry.
@@ -301,9 +335,10 @@ impl JjRepository {
             for choice in request.choices {
                 this.choose(repo, choice, &destinations, &revsets, &mut planned, request)?;
             }
+            choose_lines(&changed, &mut planned, request)?;
             if request.apply
                 && let Some(empty) = (1..=request.commits.len())
-                    .find(|k| !planned.iter().any(|change| change.goes == Goes::New(*k)))
+                    .find(|k| !planned.iter().any(|change| change.feeds(*k)))
             {
                 return Err(backend("choosing a hunk")(JjError::EmptyCommit(empty)));
             }
@@ -325,7 +360,7 @@ impl JjRepository {
                     request.commits,
                 )?;
             }
-            let hunks = this.describe(repo, &changed, &planned)?;
+            let hunks = this.describe(repo, &changed, &planned, request.lines)?;
             let destinations = destinations
                 .iter()
                 .map(|commit| {
@@ -359,35 +394,26 @@ impl JjRepository {
         repo: &MutableRepo,
         changed: &Changed,
         planned: &[Planned],
+        lines: &[LineTo],
     ) -> Result<Vec<AbsorbHunk>, VcsError> {
-        // The hunks of a file are in text order.
-        let mut counters: Vec<[LineCounter<'_>; 2]> = changed
-            .files
-            .iter()
-            .map(|file| [LineCounter::new(&file.left), LineCounter::new(&file.right)])
-            .collect();
         planned
             .iter()
+            .zip(hunk_lines(changed, planned))
             .enumerate()
-            .map(|(index, change)| {
+            .map(|(index, (change, line_ranges))| {
                 let goes = change.goes.clone().named(|id| {
                     let commit =
                         repo.store().get_commit(&id).map_err(backend("reading a commit"))?;
                     self.change_info(&commit)
                 })?;
-                let (left, right, before, after) = match &change.part {
+                let (before, after) = match &change.part {
                     Part::Hunk { file, left, right } => {
                         let text = &changed.files[*file];
-                        let [left_lines, right_lines] = &mut counters[*file];
-                        (
-                            Some(left_lines.lines(left)),
-                            Some(right_lines.lines(right)),
-                            text.left[left.clone()].to_vec(),
-                            text.right[right.clone()].to_vec(),
-                        )
+                        (text.left[left.clone()].to_vec(), text.right[right.clone()].to_vec())
                     }
-                    Part::Mode { .. } | Part::Whole { .. } => (None, None, Vec::new(), Vec::new()),
+                    Part::Mode { .. } | Part::Whole { .. } => (Vec::new(), Vec::new()),
                 };
+                let (left, right) = line_ranges.map(|[left, right]| (left, right)).unzip();
                 Ok(AbsorbHunk {
                     number: index + 1,
                     path: Utf8PathBuf::from(change.path.as_internal_file_string()),
@@ -397,6 +423,7 @@ impl JjRepository {
                     goes,
                     before,
                     after,
+                    lines: lines.iter().filter(|line| line.change == index + 1).cloned().collect(),
                 })
             })
             .collect()
@@ -463,6 +490,7 @@ impl JjRepository {
                         path: changed.wholes[whole].path.clone(),
                         part: Part::Whole { whole },
                         goes: Goes::Stays(Stay::WholePath),
+                        line_to: None,
                     });
                     continue;
                 }
@@ -513,13 +541,14 @@ impl JjRepository {
                     None => Goes::Stays(Stay::NoCommit),
                 };
                 let part = Part::Hunk { file: index, left, right };
-                planned.push(Planned { path: file.path.clone(), part, goes });
+                planned.push(Planned { path: file.path.clone(), part, goes, line_to: None });
             }
             if !file.deleted && file.executable != file.right_executable {
                 planned.push(Planned {
                     path: file.path.clone(),
                     part: Part::Mode { file: index },
                     goes: Goes::Stays(Stay::WholePath),
+                    line_to: None,
                 });
             }
         }
@@ -639,11 +668,8 @@ impl JjRepository {
         let at = self.working_copy_in(repo)?;
         let rebased =
             at.parent_tree(repo.index()).block_on().map_err(backend("merging the parents"))?;
-        let paths: BTreeSet<&RepoPathBuf> = planned
-            .iter()
-            .filter(|change| matches!(change.goes, Goes::New(_)))
-            .map(|change| &change.path)
-            .collect();
+        let paths: BTreeSet<&RepoPathBuf> =
+            planned.iter().filter(|change| change.feeds_new()).map(|change| &change.path).collect();
         let with = |taken: &dyn Fn(&Goes<CommitId>) -> bool| -> Result<MergedTree, VcsError> {
             let mut builder = MergedTreeBuilder::new(parent.clone());
             for path in &paths {
@@ -696,8 +722,8 @@ const PARENTS_LABEL: &str = "parents of @";
 const MOVED_LABEL: &str = "parents with the absorbed hunks";
 const NEW_COMMIT_LABEL: &str = "new commit";
 
-/// The value of `path` with the hunks moved into existing commits and the changes that
-/// `taken` accepts: the value in `@` when that is every change of the path.
+/// The value of `path` with the hunks moved into existing commits and the parts of changes
+/// that `taken` accepts: the value in `@` when that is every change of the path.
 fn path_value(
     repo: &MutableRepo,
     changed: &Changed,
@@ -706,11 +732,8 @@ fn path_value(
     taken: &dyn Fn(&Goes<CommitId>) -> bool,
 ) -> Result<Option<TreeValue>, VcsError> {
     let mine: Vec<&Planned> = planned.iter().filter(|change| &change.path == path).collect();
-    let held: Vec<&Planned> = mine
-        .iter()
-        .copied()
-        .filter(|change| destination(&change.goes).is_some() || taken(&change.goes))
-        .collect();
+    // A change without line choices is held whole or not at all, by any of its lines.
+    let held = |change: &Planned| change.holds(0, 0, taken);
     let file = mine.iter().find_map(|change| match change.part {
         Part::Hunk { file, .. } | Part::Mode { file } => Some(&changed.files[file]),
         Part::Whole { .. } => None,
@@ -718,35 +741,109 @@ fn path_value(
     let Some(file) = file else {
         // A whole path is one change.
         let whole = mine.iter().find_map(|change| match change.part {
-            Part::Whole { whole } => Some(&changed.wholes[whole]),
+            Part::Whole { whole } => Some((&changed.wholes[whole], held(change))),
             Part::Hunk { .. } | Part::Mode { .. } => None,
         });
-        return Ok(whole.and_then(|whole| {
-            if held.is_empty() { whole.before.clone() } else { whole.after.clone() }
-        }));
+        return Ok(whole.and_then(
+            |(whole, held)| {
+                if held { whole.after.clone() } else { whole.before.clone() }
+            },
+        ));
     };
-    if held.len() == mine.len() && file.deleted {
+    let whole = |change: &Planned| match &change.line_to {
+        Some(sides) => sides
+            .iter()
+            .enumerate()
+            .all(|(side, lines)| (0..lines.len()).all(|line| change.holds(side, line, taken))),
+        None => held(change),
+    };
+    if file.deleted && mine.iter().all(|change| whole(change)) {
         return Ok(None);
     }
-    let ranges: Vec<RangePair> = held
-        .iter()
-        .filter_map(|change| match &change.part {
-            Part::Hunk { left, right, .. } => Some((left.clone(), right.clone())),
-            Part::Mode { .. } | Part::Whole { .. } => None,
-        })
-        .collect();
-    let executable = if held.iter().any(|change| matches!(change.part, Part::Mode { .. })) {
-        file.right_executable
-    } else {
-        file.executable
-    };
-    let bytes = combine(&file.left, &file.right, &ranges);
+    let executable =
+        if mine.iter().any(|change| matches!(change.part, Part::Mode { .. }) && held(change)) {
+            file.right_executable
+        } else {
+            file.executable
+        };
+    let mut bytes = Vec::with_capacity(file.right.len());
+    let mut at = 0;
+    for change in &mine {
+        if let Part::Hunk { left, right, .. } = &change.part {
+            bytes.extend_from_slice(&file.left[at..left.start]);
+            at = left.end;
+            push_hunk(
+                &mut bytes,
+                [&file.left[left.clone()], &file.right[right.clone()]],
+                &|side, line| change.holds(side, line, taken),
+            );
+        }
+    }
+    bytes.extend_from_slice(&file.left[at..]);
     let id = repo
         .store()
         .write_file(&file.path, &mut bytes.as_slice())
         .block_on()
         .map_err(backend("writing a file of a new commit"))?;
     Ok(Some(TreeValue::File { id, executable, copy_id: file.copy_id.clone() }))
+}
+
+/// The line ranges of each change of `planned` that is a hunk, from 0: in the parents' file,
+/// then in the working copy's file.
+fn hunk_lines(changed: &Changed, planned: &[Planned]) -> Vec<Option<[Range<usize>; 2]>> {
+    // The hunks of a file are in text order.
+    let mut counters: Vec<[LineCounter<'_>; 2]> = changed
+        .files
+        .iter()
+        .map(|file| [LineCounter::new(&file.left), LineCounter::new(&file.right)])
+        .collect();
+    planned
+        .iter()
+        .map(|change| match &change.part {
+            Part::Hunk { file, left, right } => {
+                let [left_lines, right_lines] = &mut counters[*file];
+                Some([left_lines.lines(left), right_lines.lines(right)])
+            }
+            Part::Mode { .. } | Part::Whole { .. } => None,
+        })
+        .collect()
+}
+
+/// Apply the line choices of `request` to `planned`, refusing one that names nothing, or
+/// that divides a hunk that goes into an existing commit.
+fn choose_lines(
+    changed: &Changed,
+    planned: &mut [Planned],
+    request: &AbsorbRequest<'_>,
+) -> Result<(), VcsError> {
+    let refuse = |error| backend("choosing lines")(error);
+    if request.lines.is_empty() {
+        return Ok(());
+    }
+    let ranges = hunk_lines(changed, planned);
+    let count = planned.len();
+    for choice in request.lines {
+        let hunk = choice.change;
+        let index = hunk
+            .checked_sub(1)
+            .filter(|index| *index < count)
+            .ok_or_else(|| refuse(JjError::NoHunk { hunk, count }))?;
+        let change = &mut planned[index];
+        let to = match change.goes {
+            Goes::New(commit) => Some(commit),
+            Goes::Stays(_) => None,
+            Goes::Into(_) => return Err(refuse(JjError::LinesIntoExisting(hunk))),
+        };
+        assign_lines(
+            choice,
+            ranges[index].as_ref(),
+            to,
+            &mut change.line_to,
+            request.commits.len(),
+        )
+        .map_err(refuse)?;
+    }
+    Ok(())
 }
 
 /// jj's merge takes the hunks `ranges`, each replacing its left range of `file`'s parents'

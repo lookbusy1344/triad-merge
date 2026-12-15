@@ -563,6 +563,7 @@ err-no-working-copy-at = arbetsytan har inget @ vid operation { $op }
 err-no-hunk = inget stycke { $hunk }; det finns { $count }
 err-not-a-destination = { $rev } är ingen föränderlig förfader till @ i --into
 err-whole-path-move = ändring { $change } är en hel sökväg; bara en ny commit tar emot den
+err-lines-into-existing = ändring { $change } går till en befintlig commit; ett stycke med valda rader stannar eller går till en ny commit
 err-not-a-hunk = ändring { $change } är inte ett stycke; bara ett stycke har rader
 err-no-line = ändring { $change } har ingen { $side ->
         [removed] borttagen

@@ -572,6 +572,7 @@ err-no-working-copy-at = o workspace não tem @ na operação { $op }
 err-no-hunk = nenhum bloco { $hunk }; há { $count }
 err-not-a-destination = { $rev } não é um ancestral mutável de @ em --into
 err-whole-path-move = a mudança { $change } é um caminho inteiro; só um commit novo a recebe
+err-lines-into-existing = a mudança { $change } vai para um commit existente; um bloco com linhas escolhidas fica ou vai para um commit novo
 err-not-a-hunk = a mudança { $change } não é um bloco; só um bloco tem linhas
 err-no-line = a mudança { $change } não tem a linha { $side ->
         [removed] removida

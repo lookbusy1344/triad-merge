@@ -476,6 +476,55 @@ mod jj_repo {
     }
 
     #[test]
+    fn absorb_to_sends_lines_of_a_kept_hunk_into_a_new_commit() {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[("a.txt", b"1\n2\n3\n")]);
+        fixture.check_out(&[&base]);
+        fixture.check_out_to_disk();
+        std::fs::write(fixture.root().join("a.txt"), b"1\nA\nB\n3\n").expect("written");
+        let (code, out, err) = outcome(&triad(fixture.root(), &["absorb", "--list"]));
+        assert_eq!((code, err.as_str()), (Some(RESOLVED), ""), "{out}");
+        let operation = fixture.operation_ids()[0][..vcs_jj::SHORT_ID].to_owned();
+        // Hunk 1 stays in @; the new commit takes B, line 3 of a.txt in @, and keeps 2.
+        let args = [
+            "absorb",
+            "-m",
+            "Just B",
+            "--keep",
+            "1",
+            "--to",
+            "1:+3=1",
+            "--apply",
+            "--listed-at",
+            &operation,
+        ];
+        let (code, out, err) = outcome(&triad(fixture.root(), &args));
+        assert_eq!((code, err.as_str()), (Some(RESOLVED), ""), "{out}");
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(
+            lines[..4],
+            [
+                "1 a.txt left 1..2 right 1..3 stays: kept",
+                "  lines +3 -> new 1",
+                "absorbed 0 hunks into 0 commits",
+                "moved 1 changes into 1 new commits",
+            ]
+        );
+        let first = fixture
+            .visible_commits()
+            .into_iter()
+            .find(|v| v.description == "Just B")
+            .expect("the new commit");
+        assert_eq!(fixture.held_in(&first.commit, "a.txt"), Held::File(b"1\n2\nB\n3\n".to_vec()));
+        assert_eq!(
+            fixture.held_in(&fixture.latest(&base), "a.txt"),
+            Held::File(b"1\n2\n3\n".to_vec())
+        );
+        let now = fixture.working_copy_commit();
+        assert_eq!(fixture.held_in(&now, "a.txt"), Held::File(b"1\nA\nB\n3\n".to_vec()));
+    }
+
+    #[test]
     fn split_r_writes_the_changes_of_a_commit_under_at_and_names_it_the_source() {
         let fixture = Fixture::new();
         let base = fixture.commit_on(&[], "base", &[("a.txt", b"1\n2\n3\n")]);

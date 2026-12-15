@@ -563,6 +563,7 @@ err-no-working-copy-at = el espacio de trabajo no tiene @ en la operación { $op
 err-no-hunk = no existe el bloque { $hunk }; hay { $count }
 err-not-a-destination = { $rev } no es un ancestro mutable de @ en --into
 err-whole-path-move = el cambio { $change } es una ruta completa; solo un commit nuevo la acepta
+err-lines-into-existing = el cambio { $change } va a un commit existente; un bloque con líneas elegidas se queda o va a un commit nuevo
 err-not-a-hunk = el cambio { $change } no es un bloque; solo un bloque tiene líneas
 err-no-line = el cambio { $change } no tiene la línea { $side ->
         [removed] eliminada

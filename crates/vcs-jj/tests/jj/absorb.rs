@@ -7,7 +7,8 @@ use vcs::{ChangeInfo, IdKind, VcsError};
 use vcs_jj::config::ConfigEnv;
 use vcs_jj::testing::{Committed, Fixture, Held, Stored};
 use vcs_jj::{
-    AbsorbHunk, AbsorbRequest, Absorbed, ChangeKind, Goes, HunkChoice, JjError, JjRepository, Stay,
+    AbsorbHunk, AbsorbRequest, Absorbed, ChangeKind, Goes, HunkChoice, JjError, JjRepository,
+    LineSide, LineTo, Stay,
 };
 
 fn open(fixture: &Fixture) -> JjRepository {
@@ -845,4 +846,85 @@ fn each_new_commit_takes_its_changes_and_those_of_the_commits_before_it() {
     let wc = fixture.working_copy_commit();
     assert_eq!(fixture.parents_of(&wc), std::slice::from_ref(&second.commit.commit));
     assert_eq!(fixture.tree_entries(&wc), tree_before);
+}
+
+/// `a.txt` with its line 2 replaced by `A` and `B`: one hunk that `one` wrote, lines 1..2 of
+/// the parents' file and 1..3 of `@`'s, from 0.
+const TWO_LINES: &[u8] = b"1\nA\nB\n3\n4\n5\n";
+
+fn added(lines: std::ops::Range<usize>, commit: usize) -> LineTo {
+    LineTo { change: 1, side: LineSide::Added, lines, commit }
+}
+
+/// The visible commit described `description`.
+fn described(fixture: &Fixture, description: &str) -> Committed {
+    fixture
+        .visible_commits()
+        .into_iter()
+        .find(|v| v.description == description)
+        .expect("the new commit")
+        .commit
+}
+
+#[test]
+fn lines_of_a_kept_hunk_go_into_a_new_commit() {
+    let (fixture, one, _) = stack(TWO_LINES, b"x\ny\nz\n");
+    let operation = listed(&fixture, &[], false).operation;
+    let commits = ["just A".to_owned()];
+    let lines = [added(1..2, 1)];
+    let request =
+        AbsorbRequest { lines: &lines, ..written(&[HunkChoice::Keep(1)], &commits, &operation) };
+    let applied = open(&fixture).absorb(&request).expect("the lines are written");
+    assert_eq!(applied.hunks[0].lines, lines);
+    let first = described(&fixture, "just A");
+    assert_eq!(fixture.held_in(&first, "a.txt"), Held::File(b"1\n2\nA\n3\n4\n5\n".to_vec()));
+    assert_eq!(
+        fixture.held_in(&fixture.latest(&one), "a.txt"),
+        Held::File(b"1\n2\n3\n4\n5\n".to_vec())
+    );
+    assert_eq!(
+        fixture.held_in(&fixture.working_copy_commit(), "a.txt"),
+        Held::File(TWO_LINES.to_vec())
+    );
+}
+
+#[test]
+fn lines_go_into_a_new_commit_below_the_one_their_hunk_goes_into() {
+    let (fixture, ..) = stack(TWO_LINES, b"x\ny\nz\n");
+    let operation = listed(&fixture, &[], false).operation;
+    let commits = ["just B".to_owned(), "the rest".to_owned()];
+    let lines = [added(2..3, 1)];
+    let choices = [HunkChoice::New { hunk: 1, commit: 2 }];
+    let request = AbsorbRequest { lines: &lines, ..written(&choices, &commits, &operation) };
+    open(&fixture).absorb(&request).expect("the lines are written");
+    let first = described(&fixture, "just B");
+    assert_eq!(fixture.held_in(&first, "a.txt"), Held::File(b"1\n2\nB\n3\n4\n5\n".to_vec()));
+    let second = described(&fixture, "the rest");
+    assert_eq!(fixture.held_in(&second, "a.txt"), Held::File(TWO_LINES.to_vec()));
+}
+
+#[test]
+fn line_choices_of_a_hunk_that_goes_into_an_existing_commit_are_refused() {
+    let (fixture, ..) = stack(TWO_LINES, b"x\ny\nz\n");
+    std::fs::write(fixture.root().join("aa.txt"), b"new\n").expect("aa.txt is written");
+    let operation = listed(&fixture, &[], false).operation;
+    let before = fixture.working_copy_commit().commit;
+    let commits = ["one".to_owned()];
+    let refuse = |choices: &[HunkChoice], lines: &[LineTo]| {
+        let request = AbsorbRequest { lines, ..written(choices, &commits, &operation) };
+        refusal(open(&fixture).absorb(&request))
+    };
+    assert_eq!(
+        refuse(&[], &[added(1..2, 1)]),
+        "change 1 goes into an existing commit; a hunk with line choices stays or goes into a new commit"
+    );
+    let keep = [HunkChoice::Keep(1)];
+    assert_eq!(
+        refuse(&keep, &[LineTo { change: 2, ..added(0..1, 1) }]),
+        "change 2 is not a hunk; only a hunk has lines"
+    );
+    assert_eq!(refuse(&keep, &[added(3..4, 1)]), "change 1 holds no added line 4");
+    assert_eq!(refuse(&keep, &[added(1..2, 2)]), "no commit 2; there are 1");
+    assert_eq!(refuse(&keep, &[]), "commit 1 takes no change");
+    assert_eq!(fixture.working_copy_commit().commit, before);
 }

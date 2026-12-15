@@ -88,6 +88,8 @@ pub enum JjBatch {
         choices: Vec<HunkChoice>,
         /// The description of each new commit, commit 1 first.
         commits: Vec<String>,
+        /// Lines of hunks that go into new commits.
+        lines: Vec<LineTo>,
         apply: bool,
         /// The operation the listing read; `apply` with `choices` needs it.
         listed_at: Option<String>,
@@ -230,7 +232,7 @@ struct AbsorbChoices {
     moves: Vec<(usize, String)>,
     keeps: Vec<usize>,
     messages: Vec<String>,
-    to: Vec<(usize, usize)>,
+    to: Vec<ToChoice>,
 }
 
 /// `absorb`: the window with nothing chosen and no `batch` flag, else the batch run.
@@ -243,6 +245,7 @@ fn absorb_invocation(
 ) -> Result<Invocation, UsageError> {
     let AbsorbChoices { paths, into, moves, keeps, messages, to } = choices;
     let chosen = !(moves.is_empty() && keeps.is_empty() && to.is_empty());
+    let (to, lines) = divide(to);
     if !(batch || chosen) && messages.is_empty() {
         return Ok(Invocation::Window(Window::Absorb(Absorb { paths, into })));
     }
@@ -260,6 +263,7 @@ fn absorb_invocation(
         into,
         choices,
         commits: messages,
+        lines,
         apply,
         listed_at,
         json,
@@ -273,21 +277,21 @@ fn change_to(value: &str) -> Result<(usize, usize), String> {
     Ok((change.parse().map_err(|_| expected())?, commit.parse().map_err(|_| expected())?))
 }
 
-/// One `split --to`: a change, or lines of a hunk.
+/// One `split --to` or `absorb --to`: a change, or lines of a hunk.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum SplitTo {
+enum ToChoice {
     Change(usize, usize),
     Lines(LineTo),
 }
 
-/// `split --to`'s choices of changes, then its choices of lines.
-fn divide(choices: Vec<SplitTo>) -> (Vec<(usize, usize)>, Vec<LineTo>) {
+/// The choices of changes of `--to`, then its choices of lines.
+fn divide(choices: Vec<ToChoice>) -> (Vec<(usize, usize)>, Vec<LineTo>) {
     let mut lines = Vec::new();
     let to = choices
         .into_iter()
         .filter_map(|choice| match choice {
-            SplitTo::Change(change, commit) => Some((change, commit)),
-            SplitTo::Lines(choice) => {
+            ToChoice::Change(change, commit) => Some((change, commit)),
+            ToChoice::Lines(choice) => {
                 lines.push(choice);
                 None
             }
@@ -296,11 +300,11 @@ fn divide(choices: Vec<SplitTo>) -> (Vec<(usize, usize)>, Vec<LineTo>) {
     (to, lines)
 }
 
-/// `split --to N=K`, `N:+A-B=K` or `N:-A-B=K`: lines from 1, `-B` optional.
-fn split_to(value: &str) -> Result<SplitTo, String> {
+/// `--to N=K`, `N:+A-B=K` or `N:-A-B=K`: lines from 1, `-B` optional.
+fn to_choice(value: &str) -> Result<ToChoice, String> {
     let expected = || "expected N=K, N:+A-B=K or N:-A-B=K, with lines from 1".to_owned();
     let Some((change, rest)) = value.split_once(':') else {
-        return change_to(value).map(|(change, commit)| SplitTo::Change(change, commit));
+        return change_to(value).map(|(change, commit)| ToChoice::Change(change, commit));
     };
     let (lines, commit) = rest.split_once('=').ok_or_else(expected)?;
     let number = |text: &str| text.parse::<usize>().ok().filter(|n| *n >= 1).ok_or_else(expected);
@@ -316,7 +320,7 @@ fn split_to(value: &str) -> Result<SplitTo, String> {
     if last < first {
         return Err(expected());
     }
-    Ok(SplitTo::Lines(LineTo {
+    Ok(ToChoice::Lines(LineTo {
         change: number(change)?,
         side,
         lines: first - 1..last,
@@ -474,9 +478,10 @@ enum Command {
         /// commit 2.
         #[arg(short = 'm', long = "message", value_name = "MESSAGE")]
         messages: Vec<String>,
-        /// Send change N into new commit K.
-        #[arg(long = "to", value_name = "N=K", value_parser = change_to)]
-        to: Vec<(usize, usize)>,
+        /// Send change N into new commit K, or with N:+A-B=K and N:-A-B=K lines A to B
+        /// of hunk N, added in `@` or removed from its parents, from 1.
+        #[arg(long = "to", value_name = "N=K", value_parser = to_choice)]
+        to: Vec<ToChoice>,
         /// Move the hunks; without it, only list them.
         #[arg(long)]
         apply: bool,
@@ -505,8 +510,8 @@ enum Command {
         /// Send change N into commit K. N:+A-B=K sends the added lines A to B of hunk N, by
         /// their line numbers in the source's file, and N:-A-B=K its removed lines, by their
         /// numbers in the parents' file. -B is optional.
-        #[arg(long = "to", value_name = "N=K", value_parser = split_to)]
-        to: Vec<SplitTo>,
+        #[arg(long = "to", value_name = "N=K", value_parser = to_choice)]
+        to: Vec<ToChoice>,
         /// Put each new commit beside the commit split, on its parents, in place of under it.
         #[arg(long, requires = "apply")]
         parallel: bool,
@@ -1745,6 +1750,30 @@ mod tests {
     }
 
     #[test]
+    fn absorb_to_takes_lines_of_a_hunk() {
+        assert_eq!(
+            ok(&["absorb", "-m", "A", "--keep", "1", "--to", "1:+2=1", "--to", "1:-1-2=1"]),
+            Invocation::Batch(Batch::Jj(JjBatch::Absorb {
+                paths: vec![],
+                into: None,
+                choices: vec![HunkChoice::Keep(1)],
+                commits: vec!["A".to_owned()],
+                lines: vec![
+                    LineTo { change: 1, side: LineSide::Added, lines: 1..2, commit: 1 },
+                    LineTo { change: 1, side: LineSide::Removed, lines: 0..2, commit: 1 },
+                ],
+                apply: false,
+                listed_at: None,
+                json: false,
+            }))
+        );
+        assert_eq!(
+            usage(&["absorb", "-m", "x", "--to", "1:+1=1", "--apply"]),
+            UsageError::ChoicesWithoutListing
+        );
+    }
+
+    #[test]
     fn absorb_takes_paths_a_revset_and_its_choices_moves_first() {
         assert_eq!(
             ok(&[
@@ -1770,6 +1799,7 @@ mod tests {
                     HunkChoice::Keep(3)
                 ],
                 commits: vec![],
+                lines: vec![],
                 apply: true,
                 listed_at: Some("abc".to_owned()),
                 json: true,
@@ -1790,6 +1820,7 @@ mod tests {
                     HunkChoice::New { hunk: 2, commit: 1 },
                 ],
                 commits: vec!["one".to_owned(), "two".to_owned()],
+                lines: vec![],
                 apply: false,
                 listed_at: None,
                 json: false,
@@ -1823,6 +1854,7 @@ mod tests {
                 into: None,
                 choices: vec![],
                 commits: vec![],
+                lines: vec![],
                 apply: false,
                 listed_at: None,
                 json: false

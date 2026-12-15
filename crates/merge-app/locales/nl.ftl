@@ -563,6 +563,7 @@ err-no-working-copy-at = de workspace heeft geen @ bij bewerking { $op }
 err-no-hunk = geen blok { $hunk }; er zijn er { $count }
 err-not-a-destination = { $rev } is geen wijzigbare voorouder van @ in --into
 err-whole-path-move = wijziging { $change } is een heel pad; alleen een nieuwe commit neemt het op
+err-lines-into-existing = wijziging { $change } gaat naar een bestaande commit; een blok met gekozen regels blijft of gaat naar een nieuwe commit
 err-not-a-hunk = wijziging { $change } is geen blok; alleen een blok heeft regels
 err-no-line = wijziging { $change } heeft geen { $side ->
         [removed] verwijderde

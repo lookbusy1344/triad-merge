@@ -194,8 +194,7 @@ fn commit_names(commits: usize, source: SharedString, working_copy: bool) -> Tar
         },
         stays_mark: stays_mark.into(),
         dot: Box::new(move |number, to| strings::split_dot(number, to, &source)),
-        whole_paths_from: route_view::FIRST_TARGET,
-        lines: true,
+        new_from: route_view::FIRST_TARGET,
     }
 }
 
