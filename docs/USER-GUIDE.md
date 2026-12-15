@@ -397,7 +397,7 @@ triad-merge absorb src/ --into @-   # only these paths, only these commits
 triad-merge absorb --list           # print the list
 ```
 
-`absorb` opens a window with the same layout as [Split into commits](#split-into-commits-jj-enabled). A column at the left holds the files of `@`, with a dot for each hunk. Under the files are `@` and the commits that a hunk can go into, newest first. The panes of the current file are at the right. Each hunk starts in the commit that last changed its lines. A hunk that stays in `@` has a grey dot, and the row over the panes gives the reason. Each commit has a colour and a number, and shows the number of hunks that go into it. The outline shows the commit of the current hunk.
+`absorb` opens a window with the same layout as [Split into commits](#split-into-commits-jj-enabled). A column at the left holds the files of `@`, with a dot for each hunk. Under the files are `@` and the commits that a hunk can go into, newest first. The panes of the current file are at the right. Each hunk starts in the commit that last changed its lines. A hunk that stays in `@` has a grey dot, and the row over the panes gives the reason. Each commit has a colour and a number, and shows the number of hunks that go into it. The outline shows the commit of the current hunk. Click `+` over the commits to add a new commit under `@`, and type its description in the field under its row. A new commit takes hunks that stay, and new files, which no other commit takes. Apply is off until each new commit has a hunk and a description.
 
 - **Assign a hunk.** Press 1 to 9 to send the current hunk to that commit. Press 0 to keep it in `@`. triad then goes to the next hunk. A click on a commit changes nothing. Use ⌘↓ and ⌘↑ to move between hunks across files.
 - **Assign a file.** Press ⇧1 to ⇧9 to send all its hunks to a commit. Press ⇧0 to keep them in `@`. The context menus in the file list and `@` pane offer the same commands for a file or a hunk.
@@ -412,11 +412,11 @@ Absorb and Split into commits share the layout, the dots, the gutter marks, the 
 
 | | Absorb | Split into commits |
 |---|---|---|
-| Targets | Mutable commits that exist, newest first | New commits, commit 1 first, up to nine |
+| Targets | Mutable commits that exist, newest first, then new commits, up to nine in all | New commits, commit 1 first, up to nine |
 | Start | Each hunk is in the commit that last changed its lines | Each change is in `@` |
-| Items | Hunks of text files | Hunks, and whole files: added, deleted, binary, mode |
-| Commit rows | Change ID and description. A click changes nothing | `Commit K` and a description field. A click puts the caret in the field |
-| Buttons | Refresh, then Apply. Undo after an apply that leaves a conflict | Refresh, Save, Done. Placement and **Add commit** over the commits |
+| Items | Hunks of text files, deleted files included. New files, mode changes and symlinks are whole paths, for new commits only | Hunks, and whole files: added, deleted, binary, mode |
+| Commit rows | Change ID and description. A click changes nothing. A new commit has `New commit K` and a description field | `Commit K` and a description field. A click puts the caret in the field |
+| Buttons | Refresh, then Apply. Undo after an apply that leaves a conflict. **Add commit** over the commits | Refresh, Save, Done. Placement and **Add commit** over the commits |
 | Write | Apply writes and closes the window | Done writes and closes. Save writes and keeps the window open |
 
 <img src="../images/absorb.png" width="1200" alt="The absorb window: a column with three files over @ and the three commits, and the panes of discounts.py with a rewritten function going to commit 2 on an orange band">
@@ -428,9 +428,10 @@ at operation 6c1e0e2b
 1 lib.rs left 0..1 right 0..1 -> womuzyvr 9843b8e4
 2 notes.txt left 2..3 right 2..3 -> qpnysvsn 14ede62f
 3 notes.txt left 9..10 right 9..11 stays: would conflict in qpnysvsn
+4 todo.md added stays: a whole path goes only into a new commit
 ```
 
-The first line gives the operation that the list read. Each subsequent line is a hunk. The line shows the number, the path, the lines that the hunk replaces and the lines that it has now. The ranges start at 0 and do not include the end. Then the line gives the target commit, or `stays:` and the reason. Change the targets, then apply:
+The first line gives the operation that the list read. Each subsequent line is a change. A hunk line shows the number, the path, the lines that the hunk replaces and the lines that it has now. The ranges start at 0 and do not include the end. A new file, a change of the executable bit (`mode`) and a symlink (`other`) are whole paths, with their kind in place of the lines. Then the line gives the target commit, `-> new K`, or `stays:` and the reason. Change the targets, then apply:
 
 ```sh
 triad-merge absorb src/                      # only these paths
@@ -438,18 +439,21 @@ triad-merge absorb --into 'trunk()..@'       # only these commits (default mutab
 triad-merge absorb --keep 2                  # hunk 2 stays in @
 triad-merge absorb --move 1=xyz              # hunk 1 into xyz, a mutable ancestor
 triad-merge absorb --move 1='@--'            # hunk 1 into the grandparent of @
+triad-merge absorb -m 'Add the to-do list' --to 3=1 --to 4=1   # 3 and 4 into a new commit
 triad-merge absorb --apply                   # write, as listed
 triad-merge absorb --keep 2 --apply --listed-at 6c1e0e2b   # write with choices
 ```
 
-`--into` accepts all revsets. The `REV` of `--move` is a revset that gives one commit. The two options use your revset aliases. Hunk numbers are correct only for the list that printed them. With `--apply`, `--move` and `--keep` must have `--listed-at`, the operation of the list. If the repository moved past that operation, triad refuses. An edit or a jj command after the list moves the repository. Make the list again, and choose again.
+Each `-m` describes a new commit under `@`: the first `-m` is commit 1. `--to N=K` sends change N into new commit K. A hunk that stays, and a whole path, can go only into a new commit. A hunk that has a target can also go there. Commit 1 goes on the parents of `@`, each next commit on the one before, and `@` on the last. Each commit holds the changes of the commits under it and its own. `@` keeps its files.
+
+`--into` accepts all revsets. The `REV` of `--move` is a revset that gives one commit. The two options use your revset aliases. Change numbers are correct only for the list that printed them. With `--apply`, `--move`, `--keep` and `--to` must have `--listed-at`, the operation of the list. If the repository moved past that operation, triad refuses. An edit or a jj command after the list moves the repository. Make the list again, and choose again.
 
 ```
 absorbed 1 hunks into 1 commits
   xyz: none -> none
 ```
 
-After the count, the report shows the commits that got hunks, and their descendants. Each commit has its conflicted paths before and after.
+After the count, the report shows the new commits, then the commits that got hunks, and their descendants. Each commit has its conflicted paths before and after.
 
 A hunk stays in `@` in these conditions:
 
@@ -458,11 +462,11 @@ A hunk stays in `@` in these conditions:
 - It is a deletion across the lines of two commits. `jj absorb` splits such a deletion, and leaves the two commits conflicted.
 - A commit outside `--into` wrote its lines.
 - It touches lines that a later commit wrote or removed. If triad sent it into its commit, with the hunks before it that go there, it would conflict there.
-- It is in a new file.
+- It is a whole path: a new file, a change of the executable bit, or a symlink.
 
 For the fifth condition, triad is different from `jj absorb`. `jj absorb` moves the hunk and leaves the commit conflicted. triad keeps the hunk and tells you: `stays: would conflict in CHANGE`. `--move N=CHANGE` sends the hunk, with its conflict.
 
-The list shows conflicted paths as `skipped`. With `--apply`, each target gets its hunks, the descendants rebase, and the working copy keeps the other hunks. If the working copy is empty and has no description, triad replaces it with a new one. All of this is one operation, `absorb in triad`, which `jj undo` reverts.
+The list shows conflicted paths as `skipped`. With `--apply`, each target gets its hunks, the descendants rebase, the new commits go under `@`, and the working copy keeps the other hunks. If the working copy is empty and has no description, triad replaces it with a new one. All of this is one operation, `absorb in triad`, which `jj undo` reverts.
 
 
 ### Split into commits (jj-enabled)

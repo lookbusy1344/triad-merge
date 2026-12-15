@@ -8,9 +8,9 @@ use vcs::{RepoKind, Repository as _, VcsError};
 use vcs_jj::JjRepository;
 /// The reports the front ends show.
 pub use vcs_jj::{
-    AbsorbHunk, Absorbed, ChangeVersion, CommitEffect, Destination, Evolog, FileVersion, Goes,
-    HunkChoice, Interdiff, JjError, Origin, Rewrite, SHORT_ID, StackCommit, StackPath, Stay,
-    Undone, VersionOperation, VersionState,
+    AbsorbHunk, AbsorbRequest, Absorbed, ChangeVersion, CommitEffect, Destination, Evolog,
+    FileVersion, Goes, HunkChoice, Interdiff, JjError, Origin, Rewrite, SHORT_ID, StackCommit,
+    StackPath, Stay, Undone, VersionOperation, VersionState,
 };
 pub use vcs_jj::{ChangeKind, Placement, Split, SplitChange, SplitRequest};
 
@@ -226,8 +226,10 @@ pub fn file_history(
 }
 
 /// The hunks of the working-copy commit of the jj repository holding `cwd`, under `paths`
-/// relative to `cwd`, each with the commit it goes into among `into`; with `apply`, moved
-/// there, at the operation `listed_at` names when given (`absorb`).
+/// relative to `cwd`, each with the commit it goes into among `request.into`; with
+/// `request.apply`, moved there and into the new commits `request.commits` describes, at the
+/// operation `request.listed_at` names when given (`absorb`). `request.paths` is ignored:
+/// `paths` takes its place.
 ///
 /// # Errors
 ///
@@ -236,10 +238,7 @@ pub fn file_history(
 pub fn absorb(
     cwd: &Path,
     paths: &[std::path::PathBuf],
-    into: Option<&str>,
-    choices: &[HunkChoice],
-    apply: bool,
-    listed_at: Option<&str>,
+    request: &AbsorbRequest<'_>,
     discovery: &Discovery,
 ) -> Result<Absorbed, ResolveError> {
     let mut repo = open(cwd, discovery, "absorb")?;
@@ -252,7 +251,7 @@ pub fn absorb(
                 .map_err(|_| VcsError::OutsideRepository(file.clone()))
         })
         .collect::<Result<Vec<_>, VcsError>>()?;
-    Ok(repo.absorb(&relative, into, choices, apply, listed_at)?)
+    Ok(repo.absorb(&AbsorbRequest { paths: &relative, ..*request })?)
 }
 
 /// The changes of the working copy of the jj repository holding `cwd`, under `paths`
@@ -305,6 +304,7 @@ pub fn stays(stay: &Stay) -> String {
             format!("stays: would conflict in {}", change.id(vcs::IdKind::Change))
         }
         Stay::Kept => "stays: kept".to_owned(),
+        Stay::WholePath => "stays: a whole path goes only into a new commit".to_owned(),
     }
 }
 

@@ -26,7 +26,8 @@ use merge_session::invocation::{
     Absorb, Diff, DiffSince, Edit, Merge, Resolve, Select, SemanticsFlags, Split, Window,
 };
 use merge_session::jj_native::{
-    Absorbed, Listing, Placement, Split as SplitListed, SplitRequest, file_history, stacked,
+    AbsorbRequest, Absorbed, Listing, Placement, Split as SplitListed, SplitRequest, file_history,
+    stacked,
 };
 use merge_session::repository::{Discovery, RunRepository};
 use merge_session::resolve::Destination;
@@ -566,16 +567,16 @@ fn jj_native_batch(
             let (text, code) = inspect::files_report("diff-changes", &listing.files, json)?;
             show(stdout, &text, code)
         }
-        JjBatch::Absorb { paths, into, choices, apply, listed_at, json } => {
-            let absorbed = merge_session::jj_native::absorb(
-                cwd,
-                &paths,
-                into.as_deref(),
-                &choices,
+        JjBatch::Absorb { paths, into, choices, commits, apply, listed_at, json } => {
+            let request = AbsorbRequest {
+                into: into.as_deref(),
+                choices: &choices,
+                commits: &commits,
                 apply,
-                listed_at.as_deref(),
-                discovery,
-            )?;
+                listed_at: listed_at.as_deref(),
+                ..AbsorbRequest::default()
+            };
+            let absorbed = merge_session::jj_native::absorb(cwd, &paths, &request, discovery)?;
             let text = jj_native::absorb_report(&absorbed, apply, json)?;
             show(stdout, &text, ExitCode::Resolved)
         }
@@ -637,9 +638,8 @@ fn resolve_prepare(
 /// [`CliError`] outside a jj repository, for a path outside it, or when `--into` does not
 /// resolve.
 fn absorb_list(absorb: &Absorb, cwd: &Path, discovery: &Discovery) -> Result<Absorbed, CliError> {
-    const LIST_ONLY: bool = false;
-    let into = absorb.into.as_deref();
-    Ok(merge_session::jj_native::absorb(cwd, &absorb.paths, into, &[], LIST_ONLY, None, discovery)?)
+    let request = AbsorbRequest { into: absorb.into.as_deref(), ..AbsorbRequest::default() };
+    Ok(merge_session::jj_native::absorb(cwd, &absorb.paths, &request, discovery)?)
 }
 
 /// `split`'s changes, listed once before its window opens, which shows them first.

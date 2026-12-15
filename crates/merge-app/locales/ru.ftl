@@ -206,6 +206,19 @@ absorb-undone = Поглощение отменено.
 absorb-send-to = Отправить в { $change }
 absorb-dot-commit = Фрагмент { $number } уходит в { $change }
 absorb-dot-stays = Фрагмент { $number } остаётся в @
+absorb-new-commit = Новый коммит { $commit }
+absorb-send-to-new = Отправить в новый коммит { $commit }
+absorb-dot-new = Фрагмент { $number } идёт в новый коммит { $commit }
+absorb-new-description = Описание нового коммита { $commit }
+absorb-blocked-change = В новом коммите { $commit } нет изменений
+absorb-blocked-description = У нового коммита { $commit } нет описания
+absorb-new-note = Перенесено { $changes } в { $commits }.
+count-new-commits =
+    { $count ->
+        [one] { $count } новый коммит
+        [few] { $count } новых коммита
+       *[many] { $count } новых коммитов
+    }
 absorb-note = Поглощено: { $hunks } в { $commits }.
 absorb-kept =
     { $count ->
@@ -564,6 +577,7 @@ err-unknown-operation = нет операции { $op }: { $reason }
 err-no-working-copy-at = у рабочей области нет @ в операции { $op }
 err-no-hunk = нет фрагмента { $hunk }; всего фрагментов: { $count }
 err-not-a-destination = { $rev } — не изменяемый предок @ в --into
+err-whole-path-move = изменение { $change } — это целый путь; его принимает только новый коммит
 err-no-change = нет изменения { $change }; всего изменений: { $count }
 err-no-commit = нет коммита { $commit }; всего коммитов: { $count }
 err-empty-commit = коммит { $commit } не получает ни одного изменения

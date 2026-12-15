@@ -238,9 +238,10 @@ pub fn evolog_report(evolog: &Evolog, json: bool) -> Result<String, serde_json::
     Ok(text)
 }
 
-/// `absorb`'s report: a listing first names the operation it read; then one line per hunk,
-/// its number, path, line ranges and the commit it goes into or `stays`; then each skipped
-/// path; with `apply`, a closing count and the rebased descendants. Or as JSON.
+/// `absorb`'s report: a listing first names the operation it read; then one line per change,
+/// its number, path, line ranges or kind, and the commit it goes into, `new K` or `stays`;
+/// then each skipped path; with `apply`, the counts, each new commit and the rebased
+/// descendants. Or as JSON.
 ///
 /// # Errors
 ///
@@ -259,9 +260,11 @@ pub fn absorb_report(
                 json!({
                     "hunk": h.number,
                     "path": h.path.as_str(),
-                    "left": range(&h.left),
-                    "right": range(&h.right),
+                    "kind": h.kind.name(),
+                    "left": h.left.as_ref().map(range),
+                    "right": h.right.as_ref().map(range),
                     "target": h.target().map(|t| json!({"commit": t.commit, "change_id": t.change_id})),
+                    "new": match h.goes { Goes::New(commit) => Some(commit), _ => None },
                     "stays": stays_json(&h.goes),
                 })
             })
@@ -275,6 +278,7 @@ pub fn absorb_report(
             "operation": absorbed.operation,
             "hunks": hunks,
             "skipped": skipped,
+            "commits": new_commits_json(&absorbed.commits),
             "written": absorbed.rewrite.written,
             "stale": absorbed.rewrite.stale,
         });
@@ -288,15 +292,11 @@ pub fn absorb_report(
     for h in &absorbed.hunks {
         let goes = match &h.goes {
             Goes::Into(t) => format!("-> {} {}", t.id(IdKind::Change), t.id(IdKind::Commit)),
+            Goes::New(commit) => format!("-> new {commit}"),
             Goes::Stays(stay) => stays(stay),
         };
-        line(
-            &mut text,
-            format_args!(
-                "{} {} left {}..{} right {}..{} {goes}",
-                h.number, h.path, h.left.start, h.left.end, h.right.start, h.right.end
-            ),
-        );
+        let what = lines_or_kind(h.kind, h.left.as_ref(), h.right.as_ref());
+        line(&mut text, format_args!("{} {} {what} {goes}", h.number, h.path));
     }
     for (path, reason) in &absorbed.skipped {
         line(&mut text, format_args!("skipped {path}: {reason}"));
@@ -311,6 +311,12 @@ pub fn absorb_report(
             &mut text,
             format_args!("absorbed {} hunks into {} commits", moved.len(), commits.len()),
         );
+        if !absorbed.commits.is_empty() {
+            let sent = absorbed.hunks.iter().filter(|h| matches!(h.goes, Goes::New(_))).count();
+            let count = absorbed.commits.len();
+            line(&mut text, format_args!("moved {sent} changes into {count} new commits"));
+            new_commit_lines(&mut text, &absorbed.commits);
+        }
         descendant_lines(&mut text, &absorbed.rewrite.rewritten);
         stale_line(&mut text, &absorbed.rewrite);
     }
@@ -348,18 +354,11 @@ pub fn split_report(split: &Split, json: bool) -> Result<String, serde_json::Err
             .iter()
             .map(|(path, reason)| json!({"path": path.as_str(), "reason": reason}))
             .collect();
-        let commits: Vec<_> = split
-            .commits
-            .iter()
-            .map(
-                |c| json!({"commit": c.commit, "change_id": c.change_id, "description": c.summary}),
-            )
-            .collect();
         let value = json!({
             "operation": split.operation,
             "changes": changes,
             "skipped": skipped,
-            "commits": commits,
+            "commits": new_commits_json(&split.commits),
             "source": {
                 "commit": source.commit,
                 "change_id": source.change_id,
@@ -384,17 +383,7 @@ pub fn split_report(split: &Split, json: bool) -> Result<String, serde_json::Err
     if split.rewrite.written {
         let moved = split.changes.iter().filter(|c| c.to.is_some()).count();
         line(&mut text, format_args!("split {moved} changes into {} commits", split.commits.len()));
-        for commit in &split.commits {
-            line(
-                &mut text,
-                format_args!(
-                    "{} {} {}",
-                    commit.id(IdKind::Change),
-                    commit.id(IdKind::Commit),
-                    commit.summary.as_deref().unwrap_or_default()
-                ),
-            );
-        }
+        new_commit_lines(&mut text, &split.commits);
         let name = if split.working_copy { SPLIT_WORKING_COPY } else { SPLIT_SOURCE };
         let (change, commit) = (source.id(IdKind::Change), source.id(IdKind::Commit));
         line(&mut text, format_args!("{name} {change} {commit}"));
@@ -410,26 +399,59 @@ const SPLIT_SOURCE: &str = "source";
 
 /// One change of `split`'s listing, without its line end.
 fn change_line(change: &SplitChange) -> String {
-    let what = match (change.kind, &change.left, &change.right) {
-        (ChangeKind::Hunk, Some(left), Some(right)) => {
-            format!("left {}..{} right {}..{}", left.start, left.end, right.start, right.end)
-        }
-        (kind, ..) => kind.name().to_owned(),
-    };
+    let what = lines_or_kind(change.kind, change.left.as_ref(), change.right.as_ref());
     let to = change.to.map_or_else(|| "stays".to_owned(), |commit| format!("-> {commit}"));
     format!("{} {} {what} {to}", change.number, change.path)
 }
 
-/// Why a hunk stays, as `absorb --json` gives it; null for a hunk that moves.
+/// A hunk's line ranges, `left A..B right C..D`, or the kind of a whole path.
+fn lines_or_kind(
+    kind: ChangeKind,
+    left: Option<&std::ops::Range<usize>>,
+    right: Option<&std::ops::Range<usize>>,
+) -> String {
+    match (kind, left, right) {
+        (ChangeKind::Hunk, Some(left), Some(right)) => {
+            format!("left {}..{} right {}..{}", left.start, left.end, right.start, right.end)
+        }
+        (kind, ..) => kind.name().to_owned(),
+    }
+}
+
+/// One line for each new commit: its change ID, commit ID and description.
+fn new_commit_lines(text: &mut String, commits: &[vcs::ChangeInfo]) {
+    for commit in commits {
+        line(
+            text,
+            format_args!(
+                "{} {} {}",
+                commit.id(IdKind::Change),
+                commit.id(IdKind::Commit),
+                commit.summary.as_deref().unwrap_or_default()
+            ),
+        );
+    }
+}
+
+/// The new commits as `--json` gives them.
+fn new_commits_json(commits: &[vcs::ChangeInfo]) -> Vec<serde_json::Value> {
+    commits
+        .iter()
+        .map(|c| json!({"commit": c.commit, "change_id": c.change_id, "description": c.summary}))
+        .collect()
+}
+
+/// Why a change stays, as `absorb --json` gives it; null for a change that moves.
 fn stays_json(goes: &Goes) -> serde_json::Value {
     let commit = |c: &vcs::ChangeInfo| json!({"commit": c.commit, "change_id": c.change_id});
     match goes {
-        Goes::Into(_) => serde_json::Value::Null,
+        Goes::Into(_) | Goes::New(_) => serde_json::Value::Null,
         Goes::Stays(Stay::NoCommit) => json!({"reason": "no-commit", "commit": null}),
         Goes::Stays(Stay::WouldConflict(c)) => {
             json!({"reason": "would-conflict", "commit": commit(c)})
         }
         Goes::Stays(Stay::Kept) => json!({"reason": "kept", "commit": null}),
+        Goes::Stays(Stay::WholePath) => json!({"reason": "whole-path", "commit": null}),
     }
 }
 
@@ -599,8 +621,9 @@ mod tests {
         let hunk = |number, goes| merge_session::jj_native::AbsorbHunk {
             number,
             path: "a.txt".into(),
-            left: 2..3,
-            right: 2..4,
+            kind: ChangeKind::Hunk,
+            left: Some(2..3),
+            right: Some(2..4),
             goes,
             before: b"c\n".to_vec(),
             after: b"C\nD\n".to_vec(),
@@ -617,8 +640,37 @@ mod tests {
             ],
             destinations: Vec::new(),
             skipped: vec![("b.bin".into(), "conflicted in the parents".to_owned())],
+            commits: Vec::new(),
             rewrite: rewrite(true, true),
         }
+    }
+
+    /// `absorbed` with hunk 2 and a new path sent into new commit 1, written.
+    fn absorbed_with_a_new_commit() -> Absorbed {
+        let mut absorbed = absorbed();
+        absorbed.hunks[1].goes = Goes::New(1);
+        absorbed.hunks.push(merge_session::jj_native::AbsorbHunk {
+            number: 6,
+            path: "new.txt".into(),
+            kind: ChangeKind::Added,
+            left: None,
+            right: None,
+            goes: Goes::New(1),
+            before: Vec::new(),
+            after: Vec::new(),
+        });
+        absorbed.hunks.push(merge_session::jj_native::AbsorbHunk {
+            number: 7,
+            path: "run.sh".into(),
+            kind: ChangeKind::Mode,
+            left: None,
+            right: None,
+            goes: Goes::Stays(Stay::WholePath),
+            before: Vec::new(),
+            after: Vec::new(),
+        });
+        absorbed.commits = vec![change("nnnn", Some("first"))];
+        absorbed
     }
 
     fn split() -> Split {
@@ -774,6 +826,46 @@ mod tests {
         assert_eq!(value["skipped"][0]["path"], "b.bin");
         assert_eq!(value["written"], true);
         assert_eq!(value["operation"], "0123456789abcdef0123");
+    }
+
+    #[test]
+    fn absorb_names_a_new_commit_by_its_number_and_lists_the_new_commits_after_a_write() {
+        let report = absorb_report(&absorbed_with_a_new_commit(), true, false).expect("a report");
+        let lines: Vec<&str> = report.lines().collect();
+        assert_eq!(lines[1], "2 a.txt left 2..3 right 2..4 -> new 1");
+        assert_eq!(
+            lines[5..8],
+            [
+                "6 new.txt added -> new 1",
+                "7 run.sh mode stays: a whole path goes only into a new commit",
+                "skipped b.bin: conflicted in the parents",
+            ]
+        );
+        assert_eq!(
+            lines[8..],
+            [
+                "absorbed 2 hunks into 1 commits",
+                "moved 2 changes into 1 new commits",
+                "nnnn c-nnnn first",
+                "  llll: a.txt, b.txt -> none",
+            ]
+        );
+        let value: serde_json::Value = serde_json::from_str(
+            &absorb_report(&absorbed_with_a_new_commit(), true, true).expect("a report"),
+        )
+        .expect("JSON");
+        assert_eq!(value["hunks"][1]["new"], 1);
+        assert_eq!(value["hunks"][1]["target"], serde_json::Value::Null);
+        assert_eq!(value["hunks"][1]["stays"], serde_json::Value::Null);
+        assert_eq!(value["hunks"][0]["new"], serde_json::Value::Null);
+        assert_eq!(value["hunks"][0]["kind"], "hunk");
+        assert_eq!(value["hunks"][5]["kind"], "added");
+        assert_eq!(value["hunks"][5]["left"], serde_json::Value::Null);
+        assert_eq!(value["hunks"][6]["stays"], json!({"reason": "whole-path", "commit": null}));
+        assert_eq!(
+            value["commits"],
+            json!([{"commit": "c-nnnn", "change_id": "nnnn", "description": "first"}])
+        );
     }
 
     #[test]

@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
+use vcs_jj::AbsorbRequest;
 use vcs_jj::config::ConfigEnv;
 use vcs_jj::testing::{Committed, Fixture, Held, locked_jj_lib_version, without_conflict_labels};
 
@@ -148,7 +149,11 @@ fn absorbed_by_triad(
     fixture
         .open()
         .with_config(ConfigEnv::default())
-        .absorb(&[], case.into.as_deref(), &[], true, None)
+        .absorb(&AbsorbRequest {
+            into: case.into.as_deref(),
+            apply: true,
+            ..AbsorbRequest::default()
+        })
         .expect("triad absorbs");
     let commits =
         stack.iter().map(|commit| held(fixture, &fixture.latest(commit), paths)).collect();

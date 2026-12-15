@@ -199,6 +199,18 @@ absorb-undone = A absorção foi desfeita.
 absorb-send-to = Enviar para { $change }
 absorb-dot-commit = O trecho { $number } vai para { $change }
 absorb-dot-stays = O trecho { $number } fica em @
+absorb-new-commit = Commit novo { $commit }
+absorb-send-to-new = Enviar para o commit novo { $commit }
+absorb-dot-new = O trecho { $number } vai para o commit novo { $commit }
+absorb-new-description = Descrição do commit novo { $commit }
+absorb-blocked-change = O commit novo { $commit } não tem mudanças
+absorb-blocked-description = O commit novo { $commit } não tem descrição
+absorb-new-note = { $changes } movidas para { $commits }.
+count-new-commits =
+    { $count ->
+        [one] { $count } commit novo
+       *[other] { $count } commits novos
+    }
 absorb-note = Absorção de { $hunks } em { $commits }.
 absorb-kept =
     { $count ->
@@ -558,6 +570,7 @@ err-unknown-operation = nenhuma operação { $op }: { $reason }
 err-no-working-copy-at = o workspace não tem @ na operação { $op }
 err-no-hunk = nenhum bloco { $hunk }; há { $count }
 err-not-a-destination = { $rev } não é um ancestral mutável de @ em --into
+err-whole-path-move = a mudança { $change } é um caminho inteiro; só um commit novo a recebe
 err-no-change = nenhuma alteração { $change }; há { $count }
 err-no-commit = nenhum commit { $commit }; há { $count }
 err-empty-commit = o commit { $commit } não recebe nenhuma alteração

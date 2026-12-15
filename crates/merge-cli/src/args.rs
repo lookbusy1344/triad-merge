@@ -86,6 +86,8 @@ pub enum JjBatch {
         paths: Vec<PathBuf>,
         into: Option<String>,
         choices: Vec<HunkChoice>,
+        /// The description of each new commit, commit 1 first.
+        commits: Vec<String>,
         apply: bool,
         /// The operation the listing read; `apply` with `choices` needs it.
         listed_at: Option<String>,
@@ -219,7 +221,50 @@ fn hunk_move(value: &str) -> Result<(usize, String), String> {
     Ok((hunk, rev.to_owned()))
 }
 
-/// `split --to N=K`: change N into commit K.
+/// What `absorb` names on its command line, before the choices are built.
+struct AbsorbChoices {
+    paths: Vec<PathBuf>,
+    into: Option<String>,
+    moves: Vec<(usize, String)>,
+    keeps: Vec<usize>,
+    messages: Vec<String>,
+    to: Vec<(usize, usize)>,
+}
+
+/// `absorb`: the window with nothing chosen and no `batch` flag, else the batch run.
+fn absorb_invocation(
+    choices: AbsorbChoices,
+    batch: bool,
+    apply: bool,
+    listed_at: Option<String>,
+    json: bool,
+) -> Result<Invocation, UsageError> {
+    let AbsorbChoices { paths, into, moves, keeps, messages, to } = choices;
+    let chosen = !(moves.is_empty() && keeps.is_empty() && to.is_empty());
+    if !(batch || chosen) && messages.is_empty() {
+        return Ok(Invocation::Window(Window::Absorb(Absorb { paths, into })));
+    }
+    if apply && listed_at.is_none() && chosen {
+        return Err(UsageError::ChoicesWithoutListing);
+    }
+    let choices = moves
+        .into_iter()
+        .map(|(hunk, rev)| HunkChoice::Move { hunk, rev })
+        .chain(to.into_iter().map(|(hunk, commit)| HunkChoice::New { hunk, commit }))
+        .chain(keeps.into_iter().map(HunkChoice::Keep))
+        .collect();
+    Ok(Invocation::Batch(Batch::Jj(JjBatch::Absorb {
+        paths,
+        into,
+        choices,
+        commits: messages,
+        apply,
+        listed_at,
+        json,
+    })))
+}
+
+/// `split --to N=K` and `absorb --to N=K`: change N into new commit K.
 fn change_to(value: &str) -> Result<(usize, usize), String> {
     let expected = || "expected N=K, two numbers".to_owned();
     let (change, commit) = value.split_once('=').ok_or_else(expected)?;
@@ -372,6 +417,13 @@ enum Command {
         /// Keep hunk N in `@`.
         #[arg(long = "keep", value_name = "N")]
         keeps: Vec<usize>,
+        /// The description of a new commit under `@`: the first -m is commit 1, the next
+        /// commit 2.
+        #[arg(short = 'm', long = "message", value_name = "MESSAGE")]
+        messages: Vec<String>,
+        /// Send change N into new commit K.
+        #[arg(long = "to", value_name = "N=K", value_parser = change_to)]
+        to: Vec<(usize, usize)>,
         /// Move the hunks; without it, only list them.
         #[arg(long)]
         apply: bool,
@@ -733,27 +785,24 @@ impl Cli {
                     DiffFlags::default().merge_options(settings, &MergeOptions::default());
                 Invocation::Window(Window::Stack(Stack { revset, options }))
             }),
-            Some(Command::Absorb { paths, into, moves, keeps, apply, list, listed_at, json }) => {
-                if !(list || json || apply) && moves.is_empty() && keeps.is_empty() {
-                    return Ok(Invocation::Window(Window::Absorb(Absorb { paths, into })));
-                }
-                if apply && listed_at.is_none() && !(moves.is_empty() && keeps.is_empty()) {
-                    return Err(UsageError::ChoicesWithoutListing);
-                }
-                let choices = moves
-                    .into_iter()
-                    .map(|(hunk, rev)| HunkChoice::Move { hunk, rev })
-                    .chain(keeps.into_iter().map(HunkChoice::Keep))
-                    .collect();
-                Ok(Invocation::Batch(Batch::Jj(JjBatch::Absorb {
-                    paths,
-                    into,
-                    choices,
-                    apply,
-                    listed_at,
-                    json,
-                })))
-            }
+            Some(Command::Absorb {
+                paths,
+                into,
+                moves,
+                keeps,
+                messages,
+                to,
+                apply,
+                list,
+                listed_at,
+                json,
+            }) => absorb_invocation(
+                AbsorbChoices { paths, into, moves, keeps, messages, to },
+                list || json || apply,
+                apply,
+                listed_at,
+                json,
+            ),
             Some(Command::Split {
                 paths,
                 rev,
@@ -1663,12 +1712,37 @@ mod tests {
                     HunkChoice::Move { hunk: 1, rev: "kx".to_owned() },
                     HunkChoice::Keep(3)
                 ],
+                commits: vec![],
                 apply: true,
                 listed_at: Some("abc".to_owned()),
                 json: true,
             }))
         );
         assert_eq!(usage(&["absorb", "--keep", "1", "--apply"]), UsageError::ChoicesWithoutListing);
+        assert_eq!(
+            usage(&["absorb", "-m", "x", "--to", "1=1", "--apply"]),
+            UsageError::ChoicesWithoutListing
+        );
+        assert_eq!(
+            ok(&["absorb", "-m", "one", "--message", "two", "--to", "2=1", "--move", "1=kx"]),
+            Invocation::Batch(Batch::Jj(JjBatch::Absorb {
+                paths: vec![],
+                into: None,
+                choices: vec![
+                    HunkChoice::Move { hunk: 1, rev: "kx".to_owned() },
+                    HunkChoice::New { hunk: 2, commit: 1 },
+                ],
+                commits: vec!["one".to_owned(), "two".to_owned()],
+                apply: false,
+                listed_at: None,
+                json: false,
+            }))
+        );
+        assert!(matches!(
+            ok(&["absorb", "-m", "one"]),
+            Invocation::Batch(Batch::Jj(JjBatch::Absorb { apply: false, .. }))
+        ));
+        assert_eq!(clap_kind(&["absorb", "--to", "1"]), ErrorKind::ValueValidation);
         assert_eq!(
             usage(&["absorb", "--move", "1=kx", "--apply"]),
             UsageError::ChoicesWithoutListing
@@ -1691,6 +1765,7 @@ mod tests {
                 paths: vec![],
                 into: None,
                 choices: vec![],
+                commits: vec![],
                 apply: false,
                 listed_at: None,
                 json: false

@@ -198,6 +198,18 @@ absorb-undone = Absorberingen är ångrad.
 absorb-send-to = Skicka till { $change }
 absorb-dot-commit = Hunk { $number } går till { $change }
 absorb-dot-stays = Hunk { $number } stannar i @
+absorb-new-commit = Ny commit { $commit }
+absorb-send-to-new = Skicka till ny commit { $commit }
+absorb-dot-new = Hunk { $number } går till ny commit { $commit }
+absorb-new-description = Beskrivning av ny commit { $commit }
+absorb-blocked-change = Ny commit { $commit } har ingen ändring
+absorb-blocked-description = Ny commit { $commit } har ingen beskrivning
+absorb-new-note = Flyttade { $changes } till { $commits }.
+count-new-commits =
+    { $count ->
+        [one] { $count } ny commit
+       *[other] { $count } nya commits
+    }
 absorb-note = { $hunks } absorberade i { $commits }.
 absorb-kept =
     { $count ->
@@ -549,6 +561,7 @@ err-unknown-operation = ingen operation { $op }: { $reason }
 err-no-working-copy-at = arbetsytan har inget @ vid operation { $op }
 err-no-hunk = inget stycke { $hunk }; det finns { $count }
 err-not-a-destination = { $rev } är ingen föränderlig förfader till @ i --into
+err-whole-path-move = ändring { $change } är en hel sökväg; bara en ny commit tar emot den
 err-no-change = ingen ändring { $change }; det finns { $count }
 err-no-commit = ingen commit { $commit }; det finns { $count }
 err-empty-commit = commit { $commit } får ingen ändring

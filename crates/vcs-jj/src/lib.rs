@@ -15,7 +15,9 @@ pub mod testing;
 pub mod tool_config;
 mod undo;
 
-pub use absorb::{AbsorbHunk, Absorbed, DEFAULT_INTO, Destination, Goes, HunkChoice, Stay};
+pub use absorb::{
+    AbsorbHunk, AbsorbRequest, Absorbed, DEFAULT_INTO, Destination, Goes, HunkChoice, Stay,
+};
 pub use evolog::{ChangeVersion, Evolog, ResolvedPair, VersionOperation};
 pub use history::{FileVersion, PreviousVersion, VersionState};
 pub use interdiff::{Interdiff, InterdiffSide, Markers};
@@ -112,6 +114,9 @@ pub enum JjError {
     /// `absorb --move` to a commit outside the ones a hunk may go into.
     #[error("{0} is not a mutable ancestor of @ in --into")]
     NotADestination(String),
+    /// `absorb --move` of a whole path, which only a new commit takes.
+    #[error("change {0} is a whole path; only a new commit takes it")]
+    WholePathMove(usize),
     /// `split --to` of a change that does not exist.
     #[error("no change {change}; there are {count}")]
     NoChange { change: usize, count: usize },

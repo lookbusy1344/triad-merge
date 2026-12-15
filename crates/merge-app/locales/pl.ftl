@@ -206,6 +206,19 @@ absorb-undone = Wchłonięcie zostało cofnięte.
 absorb-send-to = Wyślij do { $change }
 absorb-dot-commit = Fragment { $number } trafia do { $change }
 absorb-dot-stays = Fragment { $number } zostaje w @
+absorb-new-commit = Nowy commit { $commit }
+absorb-send-to-new = Wyślij do nowego commita { $commit }
+absorb-dot-new = Fragment { $number } trafia do nowego commita { $commit }
+absorb-new-description = Opis nowego commita { $commit }
+absorb-blocked-change = Nowy commit { $commit } nie ma zmian
+absorb-blocked-description = Nowy commit { $commit } nie ma opisu
+absorb-new-note = Przeniesiono { $changes } do { $commits }.
+count-new-commits =
+    { $count ->
+        [one] { $count } nowego commita
+        [few] { $count } nowe commity
+       *[many] { $count } nowych commitów
+    }
 absorb-note = Wchłonięto { $hunks } do { $commits }.
 absorb-kept =
     { $count ->
@@ -564,6 +577,7 @@ err-unknown-operation = brak operacji { $op }: { $reason }
 err-no-working-copy-at = obszar roboczy nie ma @ w operacji { $op }
 err-no-hunk = brak fragmentu { $hunk }; liczba fragmentów: { $count }
 err-not-a-destination = { $rev } nie jest zmiennym przodkiem @ w --into
+err-whole-path-move = zmiana { $change } to cała ścieżka; przyjmuje ją tylko nowy commit
 err-no-change = brak zmiany { $change }; liczba zmian: { $count }
 err-no-commit = brak commita { $commit }; liczba commitów: { $count }
 err-empty-commit = commit { $commit } nie dostaje żadnej zmiany

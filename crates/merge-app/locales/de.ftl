@@ -198,6 +198,18 @@ absorb-undone = Das Absorbieren ist widerrufen.
 absorb-send-to = An { $change } senden
 absorb-dot-commit = Hunk { $number } geht in { $change }
 absorb-dot-stays = Hunk { $number } bleibt in @
+absorb-new-commit = Neuer Commit { $commit }
+absorb-send-to-new = An neuen Commit { $commit } senden
+absorb-dot-new = Hunk { $number } geht in neuen Commit { $commit }
+absorb-new-description = Beschreibung von neuem Commit { $commit }
+absorb-blocked-change = Neuer Commit { $commit } hat keine Änderung
+absorb-blocked-description = Neuer Commit { $commit } hat keine Beschreibung
+absorb-new-note = { $changes } in { $commits } verschoben.
+count-new-commits =
+    { $count ->
+        [one] { $count } neuen Commit
+       *[other] { $count } neue Commits
+    }
 absorb-note = { $hunks } in { $commits } absorbiert.
 absorb-kept =
     { $count ->
@@ -549,6 +561,7 @@ err-unknown-operation = keine Operation { $op }: { $reason }
 err-no-working-copy-at = der Workspace hat bei Operation { $op } kein @
 err-no-hunk = kein Hunk { $hunk }; es gibt { $count }
 err-not-a-destination = { $rev } ist in --into kein veränderlicher Vorfahre von @
+err-whole-path-move = Änderung { $change } ist ein ganzer Pfad; nur ein neuer Commit nimmt ihn auf
 err-no-change = keine Änderung { $change }; es gibt { $count }
 err-no-commit = kein Commit { $commit }; es gibt { $count }
 err-empty-commit = Commit { $commit } erhält keine Änderung

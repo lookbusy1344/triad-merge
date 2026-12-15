@@ -198,6 +198,18 @@ absorb-undone = Het absorberen is ongedaan gemaakt.
 absorb-send-to = Naar { $change } sturen
 absorb-dot-commit = Hunk { $number } gaat naar { $change }
 absorb-dot-stays = Hunk { $number } blijft in @
+absorb-new-commit = Nieuwe commit { $commit }
+absorb-send-to-new = Naar nieuwe commit { $commit } sturen
+absorb-dot-new = Hunk { $number } gaat naar nieuwe commit { $commit }
+absorb-new-description = Beschrijving van nieuwe commit { $commit }
+absorb-blocked-change = Nieuwe commit { $commit } heeft geen wijziging
+absorb-blocked-description = Nieuwe commit { $commit } heeft geen beschrijving
+absorb-new-note = { $changes } verplaatst naar { $commits }.
+count-new-commits =
+    { $count ->
+        [one] { $count } nieuwe commit
+       *[other] { $count } nieuwe commits
+    }
 absorb-note = { $hunks } geabsorbeerd in { $commits }.
 absorb-kept =
     { $count ->
@@ -549,6 +561,7 @@ err-unknown-operation = geen bewerking { $op }: { $reason }
 err-no-working-copy-at = de workspace heeft geen @ bij bewerking { $op }
 err-no-hunk = geen blok { $hunk }; er zijn er { $count }
 err-not-a-destination = { $rev } is geen wijzigbare voorouder van @ in --into
+err-whole-path-move = wijziging { $change } is een heel pad; alleen een nieuwe commit neemt het op
 err-no-change = geen wijziging { $change }; er zijn er { $count }
 err-no-commit = geen commit { $commit }; er zijn er { $count }
 err-empty-commit = commit { $commit } krijgt geen wijziging

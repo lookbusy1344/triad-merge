@@ -253,6 +253,9 @@ impl Namer {
             JjError::NotADestination(rev) => {
                 self.say("err-not-a-destination", &[("rev", rev.into())])
             }
+            JjError::WholePathMove(change) => {
+                self.say("err-whole-path-move", &[("change", (*change).into())])
+            }
             JjError::NoChange { change, count } => self
                 .say("err-no-change", &[("change", (*change).into()), ("count", (*count).into())]),
             JjError::NoCommit { commit, count } => self

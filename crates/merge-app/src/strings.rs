@@ -563,27 +563,33 @@ texts! {
     absorb_undo = "absorb-undo";
 }
 
+/// Where the absorb window sends a hunk: an existing commit, or new commit K from 1.
+#[derive(Clone, Copy)]
+pub(crate) enum AbsorbTo<'a> {
+    Commit(&'a Destination),
+    New(usize),
+}
+
 /// A listed hunk, as `absorb --list` prints it, with the commit chosen for it now: the
 /// listing's reason when it stays as listed, `kept` when the choice keeps a hunk the listing
 /// moved. The trail is the command line's text, so it reads the same in every language.
-pub(crate) fn absorb_hunk(hunk: &AbsorbHunk, target: Option<&Destination>) -> Row {
-    let goes = match (target, &hunk.goes) {
-        (Some(_), _) => "->".to_owned(),
+pub(crate) fn absorb_hunk(hunk: &AbsorbHunk, to: Option<AbsorbTo<'_>>) -> Row {
+    let goes = match (to, &hunk.goes) {
+        (Some(AbsorbTo::Commit(_)), _) => "->".to_owned(),
+        (Some(AbsorbTo::New(commit)), _) => format!("-> new {commit}"),
         (None, Goes::Stays(stay)) => stays(stay),
-        (None, Goes::Into(_)) => stays(&Stay::Kept),
+        (None, Goes::Into(_) | Goes::New(_)) => stays(&Stay::Kept),
     };
-    let (left, right) = (&hunk.left, &hunk.right);
+    let target = match to {
+        Some(AbsorbTo::Commit(destination)) => Some(destination),
+        Some(AbsorbTo::New(_)) | None => None,
+    };
+    let what = lines_or_kind(hunk.kind, hunk.left.as_ref(), hunk.right.as_ref());
     Row {
         lead: vec![Part::Plain(hunk.number.to_string().into())],
         text: hunk.path.to_string().into(),
         shown: Shown::Path,
-        trail: Some(
-            format!(
-                "left {}..{} right {}..{} {goes}",
-                left.start, left.end, right.start, right.end
-            )
-            .into(),
-        ),
+        trail: Some(format!("{what} {goes}").into()),
         goes: target.map_or_default(|target| change_ids(&target.change, target.divergent)),
         ..Row::default()
     }
@@ -619,12 +625,44 @@ pub(crate) fn absorb_send_to(destination: &Destination) -> SharedString {
 }
 
 /// The accessible name of hunk `number`'s dot: the commit it goes into, or none for `@`.
-pub(crate) fn absorb_dot(number: usize, to: Option<&Destination>) -> SharedString {
+pub(crate) fn absorb_dot(number: usize, to: Option<AbsorbTo<'_>>) -> SharedString {
     match to {
-        Some(destination) => {
+        Some(AbsorbTo::Commit(destination)) => {
             t!("absorb-dot-commit", number = number, change = &absorb_name(destination))
         }
+        Some(AbsorbTo::New(commit)) => t!("absorb-dot-new", number = number, commit = commit),
         None => t!("absorb-dot-stays", number = number),
+    }
+    .into()
+}
+
+/// The menu item that sends hunks into new commit `commit`.
+pub(crate) fn absorb_send_to_new(commit: usize) -> SharedString {
+    t!("absorb-send-to-new", commit = commit).into()
+}
+
+/// New commit `commit`, as target `target` from 1, with the number of hunks going there when
+/// any. The row starts with the digit key that sends a hunk there, for 1 to 9.
+pub(crate) fn absorb_new_commit(target: usize, commit: usize, hunks: usize) -> Row {
+    let key = (target <= route_view::KEYED_TARGETS).then(|| Part::Plain(target.to_string().into()));
+    Row {
+        lead: key.into_iter().collect(),
+        text: t!("absorb-new-commit", commit = commit).into(),
+        trail: with_hunks(hunks),
+        ..Row::default()
+    }
+}
+
+/// The placeholder and accessible name of new commit `commit`'s description field.
+pub(crate) fn absorb_new_description(commit: usize) -> SharedString {
+    t!("absorb-new-description", commit = commit).into()
+}
+
+/// Why Apply is off: new commit `commit` lacks what `reason` names.
+pub(crate) fn absorb_blocked(commit: usize, reason: SplitBlock) -> SharedString {
+    match reason {
+        SplitBlock::NoChange => t!("absorb-blocked-change", commit = commit),
+        SplitBlock::NoDescription => t!("absorb-blocked-description", commit = commit),
     }
     .into()
 }
@@ -652,9 +690,17 @@ pub(crate) fn absorb_note(absorbed: &Absorbed) -> String {
         hunks = &t!("count-hunks", count = moved.len()),
         commits = &t!("count-commits", count = commits.len()),
     );
-    let kept = absorbed.hunks.len() - moved.len();
+    let kept = absorbed.hunks.iter().filter(|hunk| matches!(hunk.goes, Goes::Stays(_))).count();
     let summary =
         if kept == 0 { summary } else { format!("{summary} {}", t!("absorb-kept", count = kept)) };
+    let sent = absorbed.hunks.iter().filter(|hunk| matches!(hunk.goes, Goes::New(_))).count();
+    let new = (!absorbed.commits.is_empty()).then(|| {
+        t!(
+            "absorb-new-note",
+            changes = &t!("count-changes", count = sent),
+            commits = &t!("count-new-commits", count = absorbed.commits.len()),
+        )
+    });
     let effects = &absorbed.rewrite.rewritten;
     let changed = effects.iter().flat_map(|effect| {
         let change = effect.change.id(IdKind::Change);
@@ -671,7 +717,8 @@ pub(crate) fn absorb_note(absorbed: &Absorbed) -> String {
         .any(|effect| !effect.gained().is_empty())
         .then(|| t!("absorb-conflict-help"));
     let stale = absorbed.rewrite.stale.then(|| t!("working-copy-stale"));
-    std::iter::once(Some(summary))
+    [Some(summary), new]
+        .into_iter()
         .chain(changed)
         .chain([help, stale].map(|line| line.map(String::from)))
         .flatten()
@@ -725,12 +772,7 @@ pub(crate) fn split_placement(placement: Placement) -> SharedString {
 /// A listed change, as `split --list` prints it, with the commit chosen for it now. The
 /// trail is the command line's text, so it reads the same in every language.
 pub(crate) fn split_change(change: &SplitChange, to: Option<usize>) -> Row {
-    let what = match (change.kind, &change.left, &change.right) {
-        (ChangeKind::Hunk, Some(left), Some(right)) => {
-            format!("left {}..{} right {}..{}", left.start, left.end, right.start, right.end)
-        }
-        (kind, ..) => kind.name().to_owned(),
-    };
+    let what = lines_or_kind(change.kind, change.left.as_ref(), change.right.as_ref());
     let goes = to.map_or_else(|| "stays".to_owned(), |commit| format!("-> {commit}"));
     Row {
         lead: vec![Part::Plain(change.number.to_string().into())],
@@ -738,6 +780,20 @@ pub(crate) fn split_change(change: &SplitChange, to: Option<usize>) -> Row {
         shown: Shown::Path,
         trail: Some(format!("{what} {goes}").into()),
         ..Row::default()
+    }
+}
+
+/// A hunk's line ranges as the command line prints them, or the kind of a whole path.
+fn lines_or_kind(
+    kind: ChangeKind,
+    left: Option<&std::ops::Range<usize>>,
+    right: Option<&std::ops::Range<usize>>,
+) -> String {
+    match (kind, left, right) {
+        (ChangeKind::Hunk, Some(left), Some(right)) => {
+            format!("left {}..{} right {}..{}", left.start, left.end, right.start, right.end)
+        }
+        (kind, ..) => kind.name().to_owned(),
     }
 }
 
@@ -1895,12 +1951,27 @@ mod tests {
         AbsorbHunk {
             number,
             path: "a.txt".into(),
-            left: 2..3,
-            right: 2..4,
+            kind: ChangeKind::Hunk,
+            left: Some(2..3),
+            right: Some(2..4),
             goes,
             before: b"c\n".to_vec(),
             after: b"C\nD\n".to_vec(),
         }
+    }
+
+    #[test]
+    fn a_hunk_sent_to_a_new_commit_reads_as_absorb_lists_it() {
+        let listed = hunk(2, Goes::Stays(Stay::NoCommit));
+        let row = absorb_hunk(&listed, Some(AbsorbTo::New(1)));
+        assert_eq!(row.label(), "2 a.txt left 2..3 right 2..4 -> new 1");
+        assert_eq!(row.goes, []);
+        assert_eq!(absorb_dot(2, Some(AbsorbTo::New(1))), "Hunk 2 goes into new commit 1");
+        assert_eq!(absorb_send_to_new(2), "Send to new commit 2");
+        assert_eq!(absorb_new_commit(3, 1, 0).label(), "3 New commit 1");
+        assert_eq!(absorb_new_commit(10, 8, 2).label(), "New commit 8 · 2 hunks");
+        assert_eq!(absorb_blocked(1, SplitBlock::NoChange), "New commit 1 has no change");
+        assert_eq!(absorb_blocked(2, SplitBlock::NoDescription), "New commit 2 has no description");
     }
 
     #[test]
@@ -1922,16 +1993,16 @@ mod tests {
         );
         let target = destination("kkkk", None);
         assert_eq!(
-            absorb_hunk(&kept, Some(&target)).label(),
+            absorb_hunk(&kept, Some(AbsorbTo::Commit(&target))).label(),
             "1 a.txt left 2..3 right 2..4 -> kkkk"
         );
-        let goes = absorb_hunk(&kept, Some(&target)).goes;
+        let goes = absorb_hunk(&kept, Some(AbsorbTo::Commit(&target))).goes;
         assert_eq!(goes, [Part::Id(IdKind::Change, "kkkk".into())]);
         // Two commits share the change's ID, so the row names this one too. Each ID carries
         // its own unique prefix.
         let mut copy = Destination { divergent: true, ..target.clone() };
         copy.change.unique = vcs::UniquePrefixes { change: Some(1), commit: Some(3) };
-        let goes = absorb_hunk(&kept, Some(&copy)).goes;
+        let goes = absorb_hunk(&kept, Some(AbsorbTo::Commit(&copy))).goes;
         let ids = [(IdKind::Change, "kkkk", 1), (IdKind::Commit, "c-kkkk", 3)];
         let part = |(kind, id, len): (_, &'static str, _)| {
             Part::Id(kind, ShortId { text: id.into(), unique: Some(len) })
@@ -1967,12 +2038,12 @@ mod tests {
     fn a_hunk_s_dot_and_menu_name_the_commit_by_its_ids() {
         let target = destination("kkkk", Some("fix the parser"));
         assert_eq!(absorb_send_to(&target), "Send to kkkk");
-        assert_eq!(absorb_dot(3, Some(&target)), "Hunk 3 goes into kkkk");
+        assert_eq!(absorb_dot(3, Some(AbsorbTo::Commit(&target))), "Hunk 3 goes into kkkk");
         assert_eq!(absorb_dot(3, None), "Hunk 3 stays in @");
         // Two commits share the change's ID, so the names carry the commit's ID too.
         let copy = Destination { divergent: true, ..target };
         assert_eq!(absorb_send_to(&copy), "Send to kkkk c-kkkk");
-        assert_eq!(absorb_dot(1, Some(&copy)), "Hunk 1 goes into kkkk c-kkkk");
+        assert_eq!(absorb_dot(1, Some(AbsorbTo::Commit(&copy))), "Hunk 1 goes into kkkk c-kkkk");
     }
 
     #[test]
@@ -1994,6 +2065,7 @@ mod tests {
             hunks,
             destinations: Vec::new(),
             skipped: Vec::new(),
+            commits: Vec::new(),
             rewrite: Rewrite {
                 target: change("kkkk", None),
                 written: true,
@@ -2017,6 +2089,17 @@ mod tests {
         assert_eq!(
             note(vec![hunk(1, Goes::Into(change("kkkk", None)))]),
             "Absorbed 1 hunk into 1 commit."
+        );
+        let mut with_new = absorbed(vec![
+            hunk(1, Goes::Into(change("kkkk", None))),
+            hunk(2, Goes::New(1)),
+            hunk(3, Goes::New(2)),
+            hunk(4, Goes::Stays(Stay::NoCommit)),
+        ]);
+        with_new.commits = vec![change("nnnn", Some("one")), change("pppp", Some("two"))];
+        assert_eq!(
+            absorb_note(&with_new),
+            "Absorbed 1 hunk into 1 commit. 1 hunk stays in @.\nMoved 2 changes into 2 new commits."
         );
         assert_eq!(
             note(vec![
@@ -2048,6 +2131,7 @@ mod tests {
             hunks: vec![hunk(1, Goes::Into(change("kkkk", None)))],
             destinations: Vec::new(),
             skipped: Vec::new(),
+            commits: Vec::new(),
             rewrite: Rewrite {
                 target: change("wwww", None),
                 written: true,
@@ -2092,6 +2176,7 @@ mod tests {
             hunks: vec![hunk(1, Goes::Into(change("kkkk", None)))],
             destinations: Vec::new(),
             skipped: Vec::new(),
+            commits: Vec::new(),
             rewrite: Rewrite {
                 target: change("wwww", None),
                 written: true,

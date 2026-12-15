@@ -672,12 +672,11 @@ mod jj_repo {
         fixture: &Fixture,
         then: impl FnOnce(),
     ) -> Result<native::AbsorbedFile, native::NativeError> {
-        const LIST_ONLY: bool = false;
         let root = fixture.root().as_std_path();
         let discovery = Discovery::default();
-        let listed =
-            merge_session::jj_native::absorb(root, &[], None, &[], LIST_ONLY, None, &discovery)
-                .expect("the hunks list");
+        let request = merge_session::jj_native::AbsorbRequest::default();
+        let listed = merge_session::jj_native::absorb(root, &[], &request, &discovery)
+            .expect("the hunks list");
         then();
         native::load_absorbed(&mut discovery.find([root]), &listed.at, "a.txt".into())
     }

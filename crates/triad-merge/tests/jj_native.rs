@@ -499,6 +499,65 @@ mod jj_repo {
     }
 
     #[test]
+    fn absorb_m_sends_a_hunk_and_a_new_file_into_a_new_commit_under_at() {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[("a.txt", b"1\n2\n3\n")]);
+        fixture.check_out(&[&base]);
+        fixture.check_out_to_disk();
+        std::fs::write(fixture.root().join("a.txt"), b"ONE\n2\n3\n4\n").expect("a.txt");
+        std::fs::write(fixture.root().join("new.txt"), b"n\n").expect("new.txt");
+        let (code, out, err) = outcome(&triad(fixture.root(), &["absorb", "--list"]));
+        assert_eq!((code, err.as_str()), (Some(RESOLVED), ""), "{out}");
+        let operation = fixture.operation_ids()[0][..vcs_jj::SHORT_ID].to_owned();
+        let base_names = format!("{} {}", short(&base.change_id), short(&base.commit));
+        assert_eq!(
+            out,
+            format!(
+                "at operation {operation}\n\
+                 1 a.txt left 0..1 right 0..1 -> {base_names}\n\
+                 2 a.txt left 3..3 right 3..4 -> {base_names}\n\
+                 3 new.txt added stays: a whole path goes only into a new commit\n"
+            )
+        );
+        let args = [
+            "absorb",
+            "-m",
+            "Count to four",
+            "--to",
+            "2=1",
+            "--to",
+            "3=1",
+            "--apply",
+            "--listed-at",
+            &operation,
+        ];
+        let (code, out, err) = outcome(&triad(fixture.root(), &args));
+        assert_eq!((code, err.as_str()), (Some(RESOLVED), ""), "{out}");
+        let base = fixture.latest(&base);
+        assert_eq!(fixture.held_in(&base, "a.txt"), Held::File(b"ONE\n2\n3\n".to_vec()));
+        let first = fixture
+            .visible_commits()
+            .into_iter()
+            .find(|v| v.description == "Count to four")
+            .expect("the new commit");
+        assert_eq!(first.parents, std::slice::from_ref(&base.commit));
+        assert_eq!(fixture.held_in(&first.commit, "a.txt"), Held::File(b"ONE\n2\n3\n4\n".to_vec()));
+        assert_eq!(fixture.held_in(&first.commit, "new.txt"), Held::File(b"n\n".to_vec()));
+        let at = fixture.working_copy_commit();
+        assert_eq!(fixture.parents_of(&at), std::slice::from_ref(&first.commit.commit));
+        let tail: Vec<&str> = out.lines().skip(3).take(3).collect();
+        let first_line = format!(
+            "{} {} Count to four",
+            short(&first.commit.change_id),
+            short(&first.commit.commit)
+        );
+        assert_eq!(
+            tail,
+            ["absorbed 1 hunks into 1 commits", "moved 2 changes into 1 new commits", &first_line]
+        );
+    }
+
+    #[test]
     fn split_refuses_a_commit_that_takes_no_change() {
         let fixture = Fixture::new();
         fixture.check_out_to_disk();

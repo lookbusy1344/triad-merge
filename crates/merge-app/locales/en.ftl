@@ -203,6 +203,18 @@ absorb-undone = The absorb is undone.
 absorb-send-to = Send to { $change }
 absorb-dot-commit = Hunk { $number } goes into { $change }
 absorb-dot-stays = Hunk { $number } stays in @
+absorb-new-commit = New commit { $commit }
+absorb-send-to-new = Send to new commit { $commit }
+absorb-dot-new = Hunk { $number } goes into new commit { $commit }
+absorb-new-description = Description of new commit { $commit }
+absorb-blocked-change = New commit { $commit } has no change
+absorb-blocked-description = New commit { $commit } has no description
+absorb-new-note = Moved { $changes } into { $commits }.
+count-new-commits =
+    { $count ->
+        [one] { $count } new commit
+       *[other] { $count } new commits
+    }
 absorb-note = Absorbed { $hunks } into { $commits }.
 absorb-kept =
     { $count ->
@@ -556,6 +568,7 @@ err-unknown-operation = no operation { $op }: { $reason }
 err-no-working-copy-at = the workspace has no @ at operation { $op }
 err-no-hunk = no hunk { $hunk }; there are { $count }
 err-not-a-destination = { $rev } is not a mutable ancestor of @ in --into
+err-whole-path-move = change { $change } is a whole path; only a new commit takes it
 err-no-change = no change { $change }; there are { $count }
 err-no-commit = no commit { $commit }; there are { $count }
 err-empty-commit = commit { $commit } takes no change

@@ -214,6 +214,9 @@ pub(crate) struct Source {
     pub settings: WindowSettings,
 }
 
+/// The number of the first target.
+pub(crate) const FIRST_TARGET: usize = 1;
+
 /// The names that the targets and the source show by.
 pub(crate) struct Targets {
     /// The menu items of each target, target 1 first, `Send to commit 1`, then the item that
@@ -225,6 +228,8 @@ pub(crate) struct Targets {
     /// The accessible name of change `number`'s dot, from 1: the target it goes to, from 1,
     /// or none for the source.
     pub dot: Box<dyn Fn(usize, Option<usize>) -> SharedString>,
+    /// The first target that takes a whole path, from 1. A target before it takes only hunks.
+    pub whole_paths_from: usize,
 }
 
 impl Targets {
@@ -288,6 +293,15 @@ fn files(changes: &[RoutedChange]) -> Vec<Range<usize>> {
 }
 
 impl RouteView {
+    /// Whether `change` can go to `target`, or stay in the source with none.
+    fn allows(&self, change: usize, target: Option<usize>) -> bool {
+        target.is_none_or(|target| {
+            target <= self.names.len()
+                && (self.changes[change].kind == ChangeKind::Hunk
+                    || target >= self.names.whole_paths_from)
+        })
+    }
+
     /// The view of `changes`, each going to its target in `targets`, on the first change.
     pub(crate) fn new(
         source: Source,
@@ -560,6 +574,7 @@ impl RouteView {
     fn choices_for(&self, change: usize) -> Vec<ChangeChoice> {
         let target = self.targets.get(change).copied().flatten();
         let targets = self.names.menu.send_to.iter().enumerate().filter_map(|(ix, label)| {
+            self.allows(change, Some(ix + 1)).then_some(())?;
             Some(ChangeChoice {
                 label: label.clone(),
                 checked: target == Some(ix + 1),
@@ -647,22 +662,20 @@ impl RouteView {
         }
     }
 
-    /// Send `change` to the target after its own, and from the last target back to `@`.
+    /// Send `change` to the next target after its own that takes it, and from the last such
+    /// target back to `@`.
     fn cycle(&mut self, change: usize, cx: &mut Context<Self>) {
-        let last = self.names.len();
-        let Some(to) = self.targets.get_mut(change) else {
+        let Some(&to) = self.targets.get(change) else {
             return;
         };
-        *to = match *to {
-            None if last > 0 => Some(1),
-            Some(target) if target < last => Some(target + 1),
-            _ => None,
-        };
+        let after = to.map_or(1, |target| target + 1);
+        let next = (after..=self.names.len()).find(|&target| self.allows(change, Some(target)));
+        self.targets[change] = next;
         self.show_targets(cx);
     }
 
-    /// Send every change of row `file` to `target`, or keep them in `@` with none. A target
-    /// that does not exist takes nothing.
+    /// Send every change of row `file` that `target` takes to it, or keep them in `@` with
+    /// none. A target that does not exist takes nothing.
     fn route_file(&mut self, file: usize, target: Option<usize>, cx: &mut Context<Self>) {
         if target.is_some_and(|target| target > self.names.len()) {
             return;
@@ -670,7 +683,11 @@ impl RouteView {
         let Some(changes) = self.files.get(file).cloned() else {
             return;
         };
-        self.targets[changes].fill(target);
+        for change in changes {
+            if self.allows(change, target) {
+                self.targets[change] = target;
+            }
+        }
         self.show_targets(cx);
     }
 
@@ -682,17 +699,14 @@ impl RouteView {
     }
 
     /// Send the current change to `target`, or keep it in `@` with none; then go to the next
-    /// change. A target that does not exist takes nothing.
+    /// change. A target that does not exist or does not take the change takes nothing.
     pub(crate) fn choose(
         &mut self,
         target: Option<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if target.is_some_and(|target| target > self.names.len()) {
-            return;
-        }
-        let Some(change) = self.current else {
+        let Some(change) = self.current.filter(|&change| self.allows(change, target)) else {
             return;
         };
         self.targets[change] = target;
