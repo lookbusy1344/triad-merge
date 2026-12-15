@@ -818,6 +818,20 @@ fn a_criss_cross_has_no_single_merge_base(fixture: &dyn Fixture) {
     assert_eq!(repo.merge_base(&c1, &b2).expect("the base is found"), Some(c1.clone()));
 }
 
+fn a_commit_names_its_parents_in_order(fixture: &dyn Fixture) {
+    let [b1, c1, b2, c2] = fixture.criss_cross().map(CommitId::new);
+    let repo = fixture.open();
+    let parents = |id: &CommitId| repo.parents(id).expect("the parents are read");
+    assert_eq!(parents(&b2), [b1.clone(), c1.clone()]);
+    assert_eq!(parents(&c2), [c1.clone(), b1.clone()], "the first parent comes first");
+    assert_eq!(parents(&b1), parents(&c1));
+    let missing = CommitId::new(MISSING_COMMIT.to_owned());
+    match repo.parents(&missing) {
+        Err(VcsError::UnknownRevision(rev)) => assert_eq!(rev, MISSING_COMMIT),
+        other => panic!("expected UnknownRevision, got {other:?}"),
+    }
+}
+
 fn conflicts(repo: &dyn Repository) -> Vec<String> {
     repo.conflicts().expect("the conflicts are read").into_iter().map(String::from).collect()
 }
@@ -1086,6 +1100,7 @@ macro_rules! suite {
                 describing_a_missing_commit_names_it,
                 the_merge_base_is_where_two_lines_fork,
                 a_criss_cross_has_no_single_merge_base,
+                a_commit_names_its_parents_in_order,
                 a_clean_working_copy_has_no_conflicts,
                 a_conflicted_file_among_clean_ones_is_listed,
                 conflicts_come_in_path_order,

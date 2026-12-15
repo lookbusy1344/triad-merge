@@ -150,12 +150,12 @@ The types follow the model of jj (spec §1.2). A `Conflict` has n `sides` and n 
 - **Identity:** `kind() -> RepoKind`, `root()`.
 - **Tree reads:** `file_at(path, &RevSpec)`, `entry_at`, `tree(rev) -> Box<dyn Tree>`, `working_tree()`, `changed_paths(rev)`, `default_parent(path)`. Also `pin(rev)` and `default_base()`, which resolve a revision one time to a `Pinned` name and `RevSpec`.
 - **Conflicts:** `conflicts()` lists the paths with conflicts. `read_conflict(path)` gives the terms. `recorded(path)`. `conflict_style()` reads the marker style of the user.
-- **Line origins** (spec §7.3): `annotate(path, commit) -> Annotation`, `describe(commit) -> LineOrigin`, `merge_candidates()`, `copy_candidates()`, `working_copy_id()`, `index_base()`, `commits(revset)`, `merge_base`. Each backend tells which commits an input can come from. `merge-session` matches them by content.
+- **Line origins** (spec §7.3): `annotate(path, commit) -> Annotation`, `describe(commit) -> LineOrigin`, `merge_candidates()`, `copy_candidates()`, `working_copy_id()`, `index_base()`, `commits(revset)`, `merge_base`, `parents(commit)`. Each backend tells which commits an input can come from. `merge-session` matches them by content.
 - **Writes:** `snapshot()` takes the working copy in. `record_save(path, resolved)` records a save. `conflict_save(path)` returns an optional shared `ConflictSave`, which keeps the conflict that a resolved save removes. `refresh()` reads at the newest state after it saves.
 
 `RevSpec` names a revision as the user typed it. It is one commit by ID, or more than one by ID as a merge in a set sequence (`Merge`, only for jj). `CommitId` wraps a hex ID. `VcsError` covers a missing repository, a path outside it, paths that are not UTF-8, a missing working copy, and `Backend { context, source }` for all errors that the library returns.
 
-`vcs::split` holds the model of `split` that both backends share: `SplitRequest`, the `Item` of each change, the choices (`choose`, `assign_lines`), the listing (`describe`), the text of a file with a part of its changes (`text_with`) and `SplitError`. A backend lists the changes and writes the trees and commits.
+`vcs::split` holds the model of `split` that both backends share: `SplitRequest`, the `Item` of each change, the choices (`choose`, `assign_lines`), the listing (`describe`), the text of a file with a part of its changes (`text_with`) and `SplitError`. A backend lists the changes and writes the trees and commits: `JjRepository::split` in its jj-native API, and `GitRepository::split` (`vcs-git::split`), which divides the working tree against `HEAD` through a snapshot commit. `merge_session::jj_native::split` chooses the backend from the repository.
 
 `merge-session` chooses the backend through its registry, `backend::BACKENDS` (§8.1, `DESIGN.md` §A13.6).
 

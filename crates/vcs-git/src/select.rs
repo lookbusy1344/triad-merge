@@ -105,7 +105,7 @@ pub enum SelectError {
 }
 
 /// A stage-0 entry: its blob and mode.
-type Held = (gix::ObjectId, Mode);
+pub(crate) type Held = (gix::ObjectId, Mode);
 
 /// The paths an [`Action`] has a change for, over one reading of the index.
 pub struct Changes<'r> {
@@ -158,8 +158,24 @@ impl GitRepository {
         Ok(Changes { repo: self, action, index, head, paths: paths.into_iter().collect() })
     }
 
+    /// The paths where the files on disk differ from `HEAD`, in path order: those `HEAD` and
+    /// the index differ at, and those the index and the disk differ at, untracked files
+    /// included and ignored files left out. All of them, or those at or below one of
+    /// `within`. The changes read the files on disk as [`Action::Stage`] does.
+    pub(crate) fn working_changes(&self, within: &[Utf8PathBuf]) -> Result<Changes<'_>, VcsError> {
+        let index = self.repo.index_or_empty().map_err(backend("reading the index"))?;
+        let head = self.head_tree()?;
+        let mut paths = self.staged_paths(head.as_ref(), &index)?;
+        paths.extend(self.unstaged_paths(true, patterns(within, &index), &index)?);
+        if !within.is_empty() {
+            paths = narrowed(&paths, within, &index);
+        }
+        let paths = paths.into_iter().collect();
+        Ok(Changes { repo: self, action: Action::Stage, index, head, paths })
+    }
+
     /// `HEAD`'s tree; none before the first commit.
-    fn head_tree(&self) -> Result<Option<gix::Tree<'_>>, VcsError> {
+    pub(crate) fn head_tree(&self) -> Result<Option<gix::Tree<'_>>, VcsError> {
         self.head_commit()?.map(|commit| self.tree_of(commit.id)).transpose()
     }
 
@@ -309,18 +325,28 @@ fn narrowed(
 }
 
 /// A path git gives, whose directories end in `/`.
-fn utf8(path: &gix::bstr::BStr) -> Result<Utf8PathBuf, VcsError> {
+pub(crate) fn utf8(path: &gix::bstr::BStr) -> Result<Utf8PathBuf, VcsError> {
     let path = gix::path::from_bstr(path).map_err(backend("reading a status path"))?;
     Utf8PathBuf::from_path_buf(path.into_owned()).map_err(VcsError::NotUtf8)
 }
 
 /// A version, or why there is none to choose.
-type Found = Result<Version, Skipped>;
+pub(crate) type Found = Result<Version, Skipped>;
 
 impl Changes<'_> {
     #[must_use]
     pub fn paths(&self) -> &[Utf8PathBuf] {
         &self.paths
+    }
+
+    /// The index the changes read.
+    pub(crate) fn index(&self) -> &gix::index::State {
+        &self.index
+    }
+
+    /// `HEAD`'s tree; none before the first commit.
+    pub(crate) fn head(&self) -> Option<&gix::Tree<'_>> {
+        self.head.as_ref()
     }
 
     /// The versions of `path` the action chooses between.
@@ -382,7 +408,7 @@ impl Changes<'_> {
     }
 
     /// The version git stores as `entry`.
-    fn stored(&self, entry: Option<Held>) -> Result<Found, VcsError> {
+    pub(crate) fn stored(&self, entry: Option<Held>) -> Result<Found, VcsError> {
         let Some((id, mode)) = entry else {
             return Ok(Ok(Version::Absent));
         };
@@ -405,7 +431,7 @@ impl Changes<'_> {
     }
 
     /// The file on disk at `path` as `git add` would store it.
-    fn cleaned(&self, path: &Utf8Path, staged: Option<Held>) -> Result<Found, VcsError> {
+    pub(crate) fn cleaned(&self, path: &Utf8Path, staged: Option<Held>) -> Result<Found, VcsError> {
         let version = match self.on_disk(path)? {
             Ok(Version::File { bytes, executable }) => {
                 let executable = if self.repo.trusts_file_mode() {
@@ -593,7 +619,10 @@ cfg_select! {
 }
 
 /// The entry `head`, `HEAD`'s tree, has at `path`; none for a directory.
-fn committed(head: Option<&gix::Tree<'_>>, path: &Utf8Path) -> Result<Option<Held>, VcsError> {
+pub(crate) fn committed(
+    head: Option<&gix::Tree<'_>>,
+    path: &Utf8Path,
+) -> Result<Option<Held>, VcsError> {
     use gix::object::tree::EntryKind;
     let Some(tree) = head else {
         return Ok(None);
@@ -614,7 +643,7 @@ fn committed(head: Option<&gix::Tree<'_>>, path: &Utf8Path) -> Result<Option<Hel
 }
 
 /// The stage-0 entry at `path` with content; none for a name `git add -N` noted.
-fn held(index: &gix::index::State, path: &Utf8Path) -> Option<Held> {
+pub(crate) fn held(index: &gix::index::State, path: &Utf8Path) -> Option<Held> {
     index
         .entry_by_path_and_stage(git_path(path).as_ref(), Stage::Unconflicted)
         .filter(|entry| !entry.flags.contains(Flags::INTENT_TO_ADD))

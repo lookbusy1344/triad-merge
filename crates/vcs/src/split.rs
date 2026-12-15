@@ -131,13 +131,16 @@ pub struct SplitChange {
 /// What `split` found, and on `--apply` did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Split {
+    /// The repository the changes are in.
+    pub repo: crate::RepoKind,
     /// The state the changes were read at, which a write names to refuse a repository that
-    /// moved past it: in jj the full ID of the operation after the snapshot.
+    /// moved past it: in jj the full ID of the operation after the snapshot, in git the ID
+    /// of a commit of the files on disk on `HEAD`.
     pub operation: String,
     /// The commit split, as the listing read it.
     pub source: crate::ChangeInfo,
     pub source_id: crate::CommitId,
-    /// The source is the working-copy commit.
+    /// The source is the working-copy commit in jj, the files on disk in git.
     pub working_copy: bool,
     /// The parents of the source, first parent first.
     pub parents: Vec<crate::ChangeInfo>,

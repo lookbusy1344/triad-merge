@@ -36,7 +36,7 @@ use gpui_kit::{
 use merge_session::jj_native::{LineTo, Placement, Split, SplitChange, SplitRequest, SplitState};
 use merge_session::repository::Discovery;
 use merge_session::resolve::ResolveError;
-use vcs::{ChangeInfo, IdKind};
+use vcs::{ChangeInfo, IdKind, RepoKind};
 
 use crate::decorations::Fit;
 use crate::diff_window::DiffWindow;
@@ -148,7 +148,7 @@ pub fn start(
     exit: impl Fn(ExitCode, &mut App) + 'static,
     cx: &mut App,
 ) -> Opening<SplitWindow> {
-    let title = strings::split_title(start.listed.as_ref().map(|listed| &listed.source));
+    let title = strings::split_title(start.listed.as_ref());
     let opening = tool_window::open(
         start.settings.theme,
         start.settings.colours,
@@ -183,10 +183,11 @@ pub fn start(
     })
 }
 
-/// The names of `commits` new commits, and of the source, as `source` names it.
-fn commit_names(commits: usize, source: SharedString, working_copy: bool) -> Targets {
+/// The names of `commits` new commits, and of the source, as `source` names it. A change
+/// that stays shows jj's `@` with `at_mark`.
+fn commit_names(commits: usize, source: SharedString, at_mark: bool) -> Targets {
     let stays_mark =
-        if working_copy { route_view::STAYS_IN_WORKING_COPY } else { route_view::UNCHOSEN_MARK };
+        if at_mark { route_view::STAYS_IN_WORKING_COPY } else { route_view::UNCHOSEN_MARK };
     Targets {
         menu: RouteMenu {
             send_to: (1..=commits).map(strings::split_send_to).collect::<Rc<[_]>>(),
@@ -439,8 +440,8 @@ impl SplitWindow {
 
     /// The names of the new commits and of the source of `listed`.
     fn names(&self, listed: &Split) -> Targets {
-        let source = strings::split_source(&listed.source, listed.working_copy);
-        commit_names(self.commits, source, listed.working_copy)
+        let stays_mark = listed.working_copy && listed.repo == RepoKind::Jj;
+        commit_names(self.commits, strings::split_source(listed), stays_mark)
     }
 
     /// Give the routing the names of the new commits, after their number changed.
@@ -522,7 +523,7 @@ impl SplitWindow {
         let keep = self.listed.as_ref().map(|listed| {
             let row = pick_list::row(
                 KEEP_ID,
-                &strings::split_keep(&listed.source, listed.working_copy, self.count(None, cx)),
+                &strings::split_keep(listed, self.count(None, cx)),
                 state,
                 cx,
             );
@@ -572,11 +573,15 @@ impl SplitWindow {
 }
 
 /// The panes' titles: the change IDs of the parents, and the source's change ID, after `@`
-/// when the source is the working-copy commit.
+/// when the source is the working-copy commit. In git, the commit ID of `HEAD` and the
+/// working copy.
 fn pane_titles(listed: &Split) -> [String; 2] {
     let id = |change: &ChangeInfo| change.id(IdKind::Change).to_owned();
     let parents = listed.parents.iter().map(id).collect::<Vec<_>>().join(", ");
     let parents = if parents.is_empty() { PARENTS_TITLE.to_owned() } else { parents };
+    if listed.repo == RepoKind::Git {
+        return [parents, strings::split_source(listed).to_string()];
+    }
     let source = id(&listed.source);
     let source = if listed.working_copy {
         format!("{} {source}", route_view::STAYS_IN_WORKING_COPY)
@@ -597,6 +602,8 @@ impl Render for SplitWindow {
             cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx)),
         );
         let has_children = self.listed.as_ref().is_some_and(|listed| listed.has_children);
+        // git has no data to put the new commits beside one another (spec §1.2).
+        let in_git = self.listed.as_ref().is_some_and(|listed| listed.repo == RepoKind::Git);
         let placement = tool_window::button(
             PLACEMENT_ID,
             strings::split_placement(self.placement),
@@ -637,14 +644,18 @@ impl Render for SplitWindow {
         };
         let buttons = vec![refresh.into_any_element(), save.into_any_element(), split];
         // The buttons that add or place the new commits stand over them.
-        let commit_buttons = vec![placement.into_any_element(), add.into_any_element()];
+        let commit_buttons = (!in_git)
+            .then(|| placement.into_any_element())
+            .into_iter()
+            .chain([add.into_any_element()])
+            .collect();
         let result = self.listed.as_ref().map(|listed| {
-            let source = strings::split_source(&listed.source, listed.working_copy);
+            let source = strings::split_source(listed);
             let text =
                 strings::split_result(self.placement, self.commits, &listed.parents, &source);
             tool_window::footer(RESULT_ID, text.into(), cx)
         });
-        let title = strings::split_title(self.listed.as_ref().map(|listed| &listed.source));
+        let title = strings::split_title(self.listed.as_ref());
         // Before the first listing, the area still holds the focus the window opens on.
         let changes = self
             .render_changes(commit_buttons, cx)

@@ -153,6 +153,7 @@ impl JjRepository {
             _ => None,
         };
         Ok(Split {
+            repo: vcs::RepoKind::Jj,
             operation,
             source: self.change_info(&source)?,
             source_id: crate::commit_id(source.id()),

@@ -1072,3 +1072,122 @@ mod jj_repo {
         assert_eq!(started.finished.codes(), []);
     }
 }
+
+/// The split window in git: the changes of the files on disk against `HEAD`, which the window
+/// names the working copy, as git does (spec §7.5.6).
+mod git_repo {
+    use crate::common::{click_and_wait as click, label, press_and_wait as press, type_text};
+    use gpui_kit::TestAppContext;
+    use merge_app::split_window::{
+        self, KEEP_ID, PLACEMENT_ID, SPLIT_ID, SplitStart, SplitWindow, description_id,
+    };
+    use merge_app::{ExitCode, WindowSettings};
+    use merge_core::diff2::Side;
+    use merge_session::jj_native::{Placement, SplitRequest};
+    use vcs::Repository as _;
+    use vcs_git::testing::Fixture;
+    use vcs_jj::config::ConfigEnv;
+
+    const A_BEFORE: &[u8] = b"1\n2\n3\n";
+    const A_AFTER: &[u8] = b"1\nTWO\n3\n";
+    const B_BEFORE: &[u8] = b"x\n";
+    const B_AFTER: &[u8] = b"X\n";
+
+    type Started = crate::common::Started<SplitWindow>;
+
+    /// `HEAD` holds `a.txt` and `b.txt`, and the files on disk change each: changes 1 and 2.
+    /// The commit's ID in hex.
+    fn changed() -> (Fixture, String) {
+        let fixture = Fixture::new();
+        fixture.append_config("[user]\n\tname = triad\n\temail = triad@example.com\n");
+        let files: &[(&str, &[u8])] = &[("a.txt", A_BEFORE), ("b.txt", B_BEFORE)];
+        let base = fixture.commit("base", files);
+        fixture.stage(files);
+        fixture.write("a.txt", A_AFTER);
+        fixture.write("b.txt", B_AFTER);
+        (fixture, base.to_string())
+    }
+
+    /// The window on a listing made before it opens, as the command line makes it.
+    fn start(cx: &mut TestAppContext, fixture: &Fixture) -> Started {
+        let root = fixture.root().as_std_path();
+        let discovery = merge_session::repository::Discovery::new(ConfigEnv::default());
+        let request = SplitRequest {
+            rev: None,
+            paths: &[],
+            commits: &[],
+            to: &[],
+            lines: &[],
+            placement: Placement::default(),
+            apply: false,
+            listed_at: None,
+        };
+        let listed = merge_session::jj_native::split(root, &[], &request, &discovery)
+            .expect("the changes list");
+        let start = SplitStart {
+            cwd: root.to_owned(),
+            rev: None,
+            paths: Vec::new(),
+            listed: Some(listed),
+            settings: WindowSettings::default(),
+            discovery,
+        };
+        crate::common::start_tool(cx, start, |start, exit, cx| {
+            split_window::start(start, |_| {}, exit, cx)
+        })
+    }
+
+    fn send(cx: &mut TestAppContext, started: &Started, key: &str) {
+        let focus = cx.read(|cx| started.view.read(cx).changes_focus_handle());
+        crate::common::act(cx, started.window, |window, cx| window.focus(&focus, cx));
+        press(cx, started.window, key);
+    }
+
+    #[gpui_kit::test]
+    fn the_window_names_the_working_copy_and_head_by_its_commit(cx: &mut TestAppContext) {
+        // git shows a commit ID by its first 7 characters.
+        const SHORT: usize = 7;
+        let (fixture, base) = changed();
+        let started = start(cx, &fixture);
+        let mut visual = gpui_kit::VisualTestContext::from_window(started.window, cx);
+        assert_eq!(visual.window_title().as_deref(), Some("Split into commits"));
+        assert_eq!(label(cx, started.window, KEEP_ID), "working copy · 2 hunks");
+        let choices = cx.read(|cx| started.view.read(cx).change_choices(cx));
+        let choices: Vec<String> = choices.into_iter().map(|c| c.label.to_string()).collect();
+        assert_eq!(choices, ["Send to commit 1", "Keep in working copy"]);
+        let title = |cx: &mut TestAppContext, side| {
+            cx.read(|cx| {
+                let view = started.view.read(cx);
+                let diff = view.shown_diff(cx).expect("a file shows").read(cx);
+                diff.heading_text(side).title.to_string()
+            })
+        };
+        assert_eq!(title(cx, Side::Left), base[..SHORT]);
+        assert_eq!(title(cx, Side::Right), "working copy");
+        // git cannot put the new commits beside one another on HEAD's parents.
+        let placement = crate::common::act(cx, started.window, |window, _| {
+            gpui_kit::test::TestWindowExt::try_find(window, PLACEMENT_ID)
+        });
+        assert!(placement.is_none(), "no Parallel button");
+    }
+
+    #[gpui_kit::test]
+    fn done_writes_a_commit_on_head_and_keeps_the_files(cx: &mut TestAppContext) {
+        let (fixture, base) = changed();
+        let started = start(cx, &fixture);
+        send(cx, &started, "1");
+        click(cx, started.window, description_id(1));
+        type_text(cx, started.window, "Spell out two");
+        cx.run_until_parked();
+        click(cx, started.window, SPLIT_ID);
+        let repo = fixture.open();
+        let head = repo.commits("HEAD").expect("HEAD names a commit").remove(0);
+        let described = repo.describe(&head).expect("HEAD is described");
+        assert_eq!(described.change.summary.as_deref(), Some("Spell out two"));
+        let parents = repo.parents(&head).expect("the parents");
+        assert_eq!(parents, [vcs::CommitId::new(base)]);
+        let on_disk = |path| std::fs::read(fixture.root().join(path)).expect("the file");
+        assert_eq!((on_disk("a.txt"), on_disk("b.txt")), (A_AFTER.to_vec(), B_AFTER.to_vec()));
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+}

@@ -179,7 +179,7 @@ triad-merge install --jj --diff-editor      # use triad without --tool
 
 Without `--diff-editor`, `install --jj` does not change `ui.diff-editor`. To use the editor of jj again, run `jj config unset --user ui.diff-editor`.
 
-With `jj split`, jj puts the changes you keep and the changes you drop into two commits. To assign changes from `@` to several commits in one pass, use [Split into commits](#split-into-commits-jj-enabled).
+With `jj split`, jj puts the changes you keep and the changes you drop into two commits. To assign changes from `@` to several commits in one pass, use [Split into commits](#split-into-commits).
 
 One window opens for all of the change. The changed files are in a list on the left. At the start, all changes are kept. The note above the list tells you what jj does with your choice. Click the note to read all of it.
 
@@ -397,7 +397,7 @@ triad-merge absorb src/ --into @-   # only these paths, only these commits
 triad-merge absorb --list           # print the list
 ```
 
-`absorb` opens a window with the same layout as [Split into commits](#split-into-commits-jj-enabled). A column at the left holds the files of `@`, with a dot for each hunk. Under the files are `@` and the commits that a hunk can go into, newest first. The panes of the current file are at the right. Each hunk starts in the commit that last changed its lines. A hunk that stays in `@` has a grey dot, and the row over the panes gives the reason. Each commit has a colour and a number, and shows the number of hunks that go into it. The outline shows the commit of the current hunk. Click `+` over the commits to add a new commit under `@`, and type its description in the field under its row. A new commit takes hunks that stay, and new files, which no other commit takes. Done is off until each new commit has a hunk and a description.
+`absorb` opens a window with the same layout as [Split into commits](#split-into-commits). A column at the left holds the files of `@`, with a dot for each hunk. Under the files are `@` and the commits that a hunk can go into, newest first. The panes of the current file are at the right. Each hunk starts in the commit that last changed its lines. A hunk that stays in `@` has a grey dot, and the row over the panes gives the reason. Each commit has a colour and a number, and shows the number of hunks that go into it. The outline shows the commit of the current hunk. Click `+` over the commits to add a new commit under `@`, and type its description in the field under its row. A new commit takes hunks that stay, and new files, which no other commit takes. Done is off until each new commit has a hunk and a description.
 
 - **Assign a hunk.** Press 1 to 9 to send the current hunk to that commit. Press 0 to keep it in `@`. triad then goes to the next hunk. A click on a commit changes nothing. Use ⌘↓ and ⌘↑ to move between hunks across files.
 - **Assign a file.** Press ⇧1 to ⇧9 to send all its hunks to a commit. Press ⇧0 to keep them in `@`. The context menus in the file list and `@` pane offer the same commands for a file or a hunk.
@@ -419,6 +419,8 @@ Absorb and Split into commits share the layout, the dots, the gutter marks, the 
 | Commit rows | Change ID and description. A click changes nothing. A new commit has `New commit K` and a description field | `Commit K` and a description field. A click puts the caret in the field |
 | Buttons | Refresh, then Done. Undo after a write that leaves a conflict. **Add commit** over the commits | Refresh, Save, Done. Placement and **Add commit** over the commits |
 | Write | Done writes and closes the window | Done writes and closes. Save writes and keeps the window open |
+| Lines | Selected lines go into a new commit or stay in `@`. A digit of an existing commit sends the whole hunk | Selected lines go into any new commit or stay in `@` |
+| Repositories | jj | jj and git. In git, the window has no placement button and `-r` exits with code 3 |
 
 <img src="../images/absorb.png" width="1200" alt="The absorb window: a column with three files over @ and the three commits, and the panes of discounts.py with a rewritten function going to commit 2 on an orange band">
 
@@ -471,7 +473,7 @@ For the fifth condition, triad is different from `jj absorb`. `jj absorb` moves 
 The list shows conflicted paths as `skipped`. With `--apply`, each target gets its hunks, the descendants rebase, the new commits go under `@`, and the working copy keeps the other hunks. If the working copy is empty and has no description, triad replaces it with a new one. All of this is one operation, `absorb in triad`, which `jj undo` reverts.
 
 
-### Split into commits (jj-enabled)
+### Split into commits
 
 Divide the work in `@` between new commits, for example one commit for each task. The changes of a commit can be hunks of a file or whole files. `@` keeps its change ID and its description, and gets the changes that you do not send.
 
@@ -514,6 +516,22 @@ In a jj repository, triad merges as jj does. It uses the jj diff, and `merge.sam
 ## 4. git
 
 The jj-enabled features of §3 have no git equivalent. These features are conflicts in commits (`stack`, `resolve -r`), the operation log (`history`, `diff --op`), the evolog (`evolog`, `diff --since`, `resolve --reuse`) and `absorb`. In a git repository, each of these commands prints `COMMAND needs a jj repository` and exits with code 3. All other features operate the same in git.
+
+### Split the working copy into commits
+
+`split` also operates in git. It divides the changes of the files on disk against `HEAD` between new commits on `HEAD`, staged or not. The commands, keys and window of [Split into commits](#split-into-commits) are the same. The window and this text call the files the working copy, where jj shows `@`.
+
+```sh
+triad-merge split --list                          # number each change of the working copy
+triad-merge split -m "Validate rows" --to 1=1 --to 2=1 --apply --listed-at SNAPSHOT
+```
+
+- The list starts `at snapshot SNAPSHOT`. triad writes the files into the object store as a commit that no reference names, as `git stash create` does. Give that ID to `--listed-at`. If the files or `HEAD` change after the list, list the changes again.
+- Commit 1 goes on `HEAD`, and each further commit goes on the commit before it. `HEAD` and its branch move to the last commit.
+- The files on disk do not change. The index gets the files of the last commit, so the changes that stay show as unstaged.
+- git's hooks do not run. triad cannot sign a commit: it refuses when `commit.gpgsign` is on. A commit gets `user.name` and `user.email`.
+- triad refuses a split during a merge, rebase or cherry-pick that has not finished, and when the index has conflicts.
+- `-r` and `--parallel` must have jj. In git, they exit with code 3.
 
 ### From git's own commands
 

@@ -331,10 +331,10 @@ pub fn absorb_report(
     Ok(text)
 }
 
-/// `split`'s report (spec §7.5.6): a listing first names the operation it read; then one
-/// line per change, its number, path, line ranges or kind, and `-> K` or `stays`; then each
-/// skipped path; after a write, a count, each new commit and the commit split, as `@` or
-/// `source`. Or as JSON.
+/// `split`'s report (spec §7.5.6): a listing first names the state it read, a jj operation
+/// or a git snapshot; then one line per change, its number, path, line ranges or kind, and
+/// `-> K` or `stays`; then each skipped path; after a write, a count and each new commit. In
+/// jj the last line names the commit split, as `@` or `source`. Or as JSON.
 ///
 /// # Errors
 ///
@@ -363,7 +363,12 @@ pub fn split_report(split: &Split, json: bool) -> Result<String, serde_json::Err
             .iter()
             .map(|(path, reason)| json!({"path": path.as_str(), "reason": reason}))
             .collect();
+        let repo = match split.repo {
+            vcs::RepoKind::Jj => "jj",
+            vcs::RepoKind::Git => "git",
+        };
         let value = json!({
+            "repo": repo,
             "operation": split.operation,
             "changes": changes,
             "skipped": skipped,
@@ -381,7 +386,11 @@ pub fn split_report(split: &Split, json: bool) -> Result<String, serde_json::Err
     let mut text = String::new();
     if !split.state.is_written() {
         let short: String = split.operation.chars().take(SHORT_ID).collect();
-        line(&mut text, format_args!("at operation {short}"));
+        let state = match split.repo {
+            vcs::RepoKind::Jj => "operation",
+            vcs::RepoKind::Git => "snapshot",
+        };
+        line(&mut text, format_args!("at {state} {short}"));
     }
     for change in &split.changes {
         line(&mut text, format_args!("{}", change_line(change)));
@@ -396,9 +405,12 @@ pub fn split_report(split: &Split, json: bool) -> Result<String, serde_json::Err
         let moved = split.changes.iter().filter(|c| c.to.is_some() || !c.lines.is_empty()).count();
         line(&mut text, format_args!("split {moved} changes into {} commits", split.commits.len()));
         new_commit_lines(&mut text, &split.commits);
-        let name = if split.working_copy { SPLIT_WORKING_COPY } else { SPLIT_SOURCE };
-        let (change, commit) = (source.id(IdKind::Change), source.id(IdKind::Commit));
-        line(&mut text, format_args!("{name} {change} {commit}"));
+        // In git the files on disk stay as they were: no commit takes the place of the source.
+        if split.repo == vcs::RepoKind::Jj {
+            let name = if split.working_copy { SPLIT_WORKING_COPY } else { SPLIT_SOURCE };
+            let (change, commit) = (source.id(IdKind::Change), source.id(IdKind::Commit));
+            line(&mut text, format_args!("{name} {change} {commit}"));
+        }
         if split.state == SplitState::Stale {
             line(&mut text, format_args!("{STALE_WORKING_COPY}"));
         }
@@ -453,15 +465,11 @@ fn lines_or_kind(
 /// One line for each new commit: its change ID, commit ID and description.
 fn new_commit_lines(text: &mut String, commits: &[vcs::ChangeInfo]) {
     for commit in commits {
-        line(
-            text,
-            format_args!(
-                "{} {} {}",
-                commit.id(IdKind::Change),
-                commit.id(IdKind::Commit),
-                commit.summary.as_deref().unwrap_or_default()
-            ),
-        );
+        let summary = commit.summary.as_deref().unwrap_or_default();
+        match &commit.change_id {
+            Some(change) => line(text, format_args!("{change} {} {summary}", commit.commit)),
+            None => line(text, format_args!("{} {summary}", commit.commit)),
+        }
     }
 }
 
@@ -721,6 +729,7 @@ mod tests {
             lines: Vec::new(),
         };
         Split {
+            repo: vcs::RepoKind::Jj,
             operation: "0123456789abcdef0123".to_owned(),
             source: change("mmmm", Some("work")),
             source_id: vcs::CommitId::new("c-mmmm".to_owned()),
@@ -863,6 +872,33 @@ mod tests {
         assert_eq!(
             value["source"],
             json!({"commit": "c-mmmm", "change_id": "mmmm", "working_copy": false})
+        );
+    }
+
+    /// git has no change IDs and no working-copy commit: the report names the snapshot it
+    /// listed at and each new commit by its commit ID alone.
+    #[test]
+    fn a_split_in_git_names_the_snapshot_and_the_new_commits_by_commit_id() {
+        let git = |c: ChangeInfo| ChangeInfo { change_id: None, ..c };
+        let listed = Split { repo: vcs::RepoKind::Git, ..split() };
+        let text = split_report(&listed, false).expect("a report");
+        assert_eq!(text.lines().next(), Some("at snapshot 01234567"));
+        let written = Split {
+            commits: vec![git(change("kkkk", Some("first"))), git(change("llll", Some("second")))],
+            state: SplitState::Written,
+            ..listed
+        };
+        let text = split_report(&written, false).expect("a report");
+        assert_eq!(
+            text.lines().skip(5).collect::<Vec<_>>(),
+            ["split 2 changes into 2 commits", "c-kkkk first", "c-llll second"]
+        );
+        let value: serde_json::Value =
+            serde_json::from_str(&split_report(&written, true).expect("a report")).expect("JSON");
+        assert_eq!(value["repo"], "git");
+        assert_eq!(
+            value["commits"][0],
+            json!({"commit": "c-kkkk", "change_id": null, "description": "first"})
         );
     }
 

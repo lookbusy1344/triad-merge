@@ -24,7 +24,8 @@ use merge_session::edit_tree;
 use merge_session::git_select::{Action, Left, Skipped};
 use merge_session::jj_native::{
     AbsorbHunk, Absorbed, ChangeKind, ChangeVersion, CommitEffect, Destination, FileVersion, Goes,
-    Placement, Rewrite, SHORT_ID, SplitChange, StackCommit, StackPath, Stay, VersionState, stays,
+    Placement, Rewrite, SHORT_ID, Split, SplitChange, StackCommit, StackPath, Stay, VersionState,
+    stays,
 };
 use merge_session::native::{LeftAt, Revision};
 use merge_session::recovery::Off;
@@ -747,11 +748,11 @@ texts! {
     split_remove = "split-remove";
 }
 
-/// The split window's title: `@` by its change ID, as jj shows it.
-pub(crate) fn split_title(at: Option<&ChangeInfo>) -> SharedString {
+/// The split window's title: in jj, the commit split by its change ID, as jj shows it.
+pub(crate) fn split_title(listed: Option<&Split>) -> SharedString {
     let heading = split_heading();
-    match at {
-        Some(at) => format!("{heading}{ITEMS}{}", at.id(IdKind::Change)).into(),
+    match listed.filter(|listed| listed.repo == RepoKind::Jj) {
+        Some(listed) => format!("{heading}{ITEMS}{}", listed.source.id(IdKind::Change)).into(),
         None => heading,
     }
 }
@@ -831,12 +832,13 @@ pub(crate) fn route_dot_divided(number: usize) -> SharedString {
     t!("route-dot-divided", number = number).into()
 }
 
-/// How the split window names the commit it splits: `@`, or its change ID.
-pub(crate) fn split_source(source: &ChangeInfo, working_copy: bool) -> SharedString {
-    if working_copy {
-        SharedString::new_static(WORKING_COPY_MARK)
-    } else {
-        source.id(IdKind::Change).to_owned().into()
+/// How the split window names what it splits: in jj `@` or the commit's change ID, in git
+/// the working copy.
+pub(crate) fn split_source(listed: &Split) -> SharedString {
+    match listed.repo {
+        RepoKind::Git => t!("working-copy"),
+        RepoKind::Jj if listed.working_copy => SharedString::new_static(WORKING_COPY_MARK),
+        RepoKind::Jj => listed.source.id(IdKind::Change).to_owned().into(),
     }
 }
 
@@ -892,11 +894,16 @@ pub(crate) fn split_description(number: usize) -> SharedString {
 }
 
 /// The source as a choice, with the number of changes that stay when any. The working-copy
-/// commit takes jj's `@`.
-pub(crate) fn split_keep(source: &ChangeInfo, working_copy: bool, changes: usize) -> Row {
+/// commit takes jj's `@`. In git, the source is the working copy.
+pub(crate) fn split_keep(listed: &Split, changes: usize) -> Row {
     let trail = (changes > 0).then(|| format!("· {}", t!("count-hunks", count = changes)).into());
-    let row = Row { trail, ..described(source, false) };
-    if working_copy { marked_working_copy(row) } else { row }
+    match listed.repo {
+        RepoKind::Git => Row { text: t!("working-copy"), trail, ..Row::default() },
+        RepoKind::Jj => {
+            let row = Row { trail, ..described(&listed.source, false) };
+            if listed.working_copy { marked_working_copy(row) } else { row }
+        }
+    }
 }
 
 /// What Split did: the changes moved and the commits that hold them, and what to do about a

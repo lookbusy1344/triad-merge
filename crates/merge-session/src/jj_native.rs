@@ -5,6 +5,9 @@ use std::path::Path;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use vcs::{RepoKind, Repository as _, VcsError};
+use vcs_git::GitRepository;
+/// The refusals of `split` in git.
+pub use vcs_git::split::GitSplitError;
 use vcs_jj::JjRepository;
 /// The reports the front ends show.
 pub use vcs_jj::{
@@ -244,43 +247,60 @@ pub fn absorb(
     discovery: &Discovery,
 ) -> Result<Absorbed, ResolveError> {
     let mut repo = open(cwd, discovery, "absorb")?;
-    let relative = paths
-        .iter()
-        .map(|path| {
-            let file = crate::resolve::absolute(&cwd.join(path))?;
-            file.strip_prefix(repo.root())
-                .map(Utf8Path::to_owned)
-                .map_err(|_| VcsError::OutsideRepository(file.clone()))
-        })
-        .collect::<Result<Vec<_>, VcsError>>()?;
+    let relative = relative_to(repo.root(), cwd, paths)?;
     Ok(repo.absorb(&AbsorbRequest { paths: &relative, ..*request })?)
 }
 
-/// The changes of the working copy of the jj repository holding `cwd`, under `paths`
-/// relative to `cwd`, listed and with `request.apply` written into new commits (spec
-/// §7.5.6). `request.paths` is ignored: `paths` takes its place.
+/// The changes of the working copy of the repository holding `cwd`, under `paths` relative
+/// to `cwd`, listed and with `request.apply` written into new commits (spec §7.5.6): in jj,
+/// those of `@` or of `request.rev`; in git, those of the files on disk against `HEAD`.
+/// `request.paths` is ignored: `paths` takes its place.
 ///
 /// # Errors
 ///
-/// As [`open`]; [`ResolveError::Vcs`] for a path outside the repository and as
-/// [`JjRepository::split`] fails.
+/// [`ResolveError::NeedsJj`] for `request.rev` or [`Placement::Parallel`] in a git
+/// repository; [`ResolveError::Vcs`] outside any repository, for a path outside it, and as
+/// [`JjRepository::split`] or [`GitRepository::split`] fails.
 pub fn split(
     cwd: &Path,
     paths: &[std::path::PathBuf],
     request: &SplitRequest<'_>,
     discovery: &Discovery,
 ) -> Result<Split, ResolveError> {
-    let mut repo = open(cwd, discovery, "split")?;
-    let relative = paths
+    if let Some(mut repo) = jj_at(cwd, discovery)? {
+        let relative = relative_to(repo.root(), cwd, paths)?;
+        return Ok(repo.split(&SplitRequest { paths: &relative, ..*request })?);
+    }
+    if request.rev.is_some() {
+        return Err(ResolveError::NeedsJj("split -r"));
+    }
+    if request.placement == Placement::Parallel {
+        return Err(ResolveError::NeedsJj("split --parallel"));
+    }
+    let found = crate::native::find_from(cwd).ok_or_else(|| {
+        VcsError::NotARepository(Utf8PathBuf::from(cwd.to_string_lossy().into_owned()))
+    })?;
+    let root = Utf8PathBuf::from_path_buf(found.root).map_err(VcsError::NotUtf8)?;
+    let mut repo = GitRepository::open(&root)?.with_limit(discovery.limit());
+    let relative = relative_to(&root, cwd, paths)?;
+    Ok(repo.split(&SplitRequest { paths: &relative, ..*request })?)
+}
+
+/// Each of `paths`, relative to `cwd`, relative to `root`.
+fn relative_to(
+    root: &Utf8Path,
+    cwd: &Path,
+    paths: &[std::path::PathBuf],
+) -> Result<Vec<Utf8PathBuf>, VcsError> {
+    paths
         .iter()
         .map(|path| {
             let file = crate::resolve::absolute(&cwd.join(path))?;
-            file.strip_prefix(repo.root())
+            file.strip_prefix(root)
                 .map(Utf8Path::to_owned)
                 .map_err(|_| VcsError::OutsideRepository(file.clone()))
         })
-        .collect::<Result<Vec<_>, VcsError>>()?;
-    Ok(repo.split(&SplitRequest { paths: &relative, ..*request })?)
+        .collect()
 }
 
 /// Undo the absorb applied at operation `applied_at` in the jj repository holding `cwd`.

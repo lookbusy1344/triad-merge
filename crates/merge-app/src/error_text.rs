@@ -17,7 +17,7 @@ use merge_session::dir_diff::DirDiffError;
 use merge_session::edit_tree::TreeError;
 use merge_session::io::WriteError;
 use merge_session::jj_config::ConfigError;
-use merge_session::jj_native::JjError;
+use merge_session::jj_native::{GitSplitError, JjError};
 use merge_session::native::NativeError;
 use merge_session::resolve::ResolveError;
 use merge_session::semantics::SemanticsError;
@@ -90,6 +90,7 @@ impl Namer {
             PreviewError => preview,
             VcsError => vcs,
             SplitError => split,
+            GitSplitError => git_split,
             JjError => jj,
             ConfigError => jj_config,
             NativeError => native,
@@ -259,6 +260,19 @@ impl Namer {
             SplitError::DraggedPath(path) => {
                 self.say("err-dragged-path", &[("path", path.as_str().into())])
             }
+        }
+    }
+
+    fn git_split(&self, error: &GitSplitError) -> String {
+        match error {
+            GitSplitError::NeedsJj(command) => self.needs_jj(command),
+            GitSplitError::InProgress(command) => {
+                self.say("err-git-in-progress", &[("command", (*command).into())])
+            }
+            GitSplitError::Conflicted => self.say("err-index-conflicted", &[]),
+            GitSplitError::Moved(id) => self.say("err-working-copy-moved", &[("id", id.into())]),
+            GitSplitError::Signing => self.say("err-cannot-sign", &[]),
+            GitSplitError::NoIdentity => self.say("err-git-no-identity", &[]),
         }
     }
 

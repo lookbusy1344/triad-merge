@@ -213,7 +213,7 @@ Headless reuse is built (`DESIGN.md` §I7). Reuse in the GUI is not in scope: ma
 
 ## L. Split into commits
 
-Spec §7.5.6. `split` divides the changes of `@` between new commits, in one window. It routes hunks and whole paths. The change ID stays with `@`.
+Spec §7.5.6. `split` divides the changes of `@` between new commits, in one window. It routes hunks and whole paths. The change ID stays with `@`. In git, it divides the working tree against `HEAD`.
 
 ### L1 Backend
 
@@ -248,3 +248,7 @@ Built: `absorb --to N:+A-B=K` and `N:-A-B=K` send lines of a hunk that stays or 
 The absorb window routes the lines of a selection into its new commits.
 
 Open: lines of a hunk into an existing commit. jj has no rule for it, and the rebase of the commits above can conflict where absorb's trial merge does not look.
+
+### L7 Split in git
+
+Built: `GitRepository::split` (`vcs-git::split`) divides the files on disk against `HEAD` into commits on `HEAD`, through the command line and the window. `-r` and `--parallel` must have jj. Spec §7.5.6, `DESIGN.md` §I8. Tests in `vcs-git/tests/split.rs`.

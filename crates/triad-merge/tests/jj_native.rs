@@ -39,6 +39,80 @@ fn outcome(output: &Output) -> (Option<i32>, String, String) {
     (output.status.code(), text(&output.stdout), text(&output.stderr))
 }
 
+/// git's `split` divides the files on disk against `HEAD` into commits on `HEAD`; the
+/// files stay, and only jj has the data for `-r` and `--parallel` (spec §7.5.6).
+#[test]
+fn split_in_git_writes_commits_on_head_and_keeps_the_files() {
+    let fixture = vcs_git::testing::Fixture::new();
+    let base = fixture.commit("base", &[("a.txt", b"1\n2\n3\n"), ("b.txt", b"x\n")]);
+    fixture.stage(&[("a.txt", b"1\n2\n3\n"), ("b.txt", b"x\n")]);
+    fixture.write("a.txt", b"1\nTWO\n3\n");
+    fixture.write("b.txt", b"X\n");
+    let (code, out, err) = outcome(&triad(fixture.root(), &["split", "--list"]));
+    assert_eq!((code, err.as_str()), (Some(RESOLVED), ""), "{out}");
+    let mut lines = out.lines();
+    let snapshot = lines.next().and_then(|l| l.strip_prefix("at snapshot ")).expect("a state");
+    assert_eq!(
+        lines.collect::<Vec<_>>(),
+        ["1 a.txt left 1..2 right 1..2 stays", "2 b.txt left 0..1 right 0..1 stays"]
+    );
+    let args = ["split", "-m", "Spell out two", "--to", "1=1", "--apply", "--listed-at", snapshot];
+    assert_eq!(
+        outcome(&triad(fixture.root(), &args)),
+        (
+            Some(ERROR),
+            String::new(),
+            "triad-merge: splitting the working copy: user.name and user.email are not set; \
+             git needs them to commit\n"
+                .to_owned()
+        )
+    );
+    assert_eq!(gix::open(fixture.root()).expect("opened").head_id().expect("HEAD"), base);
+    fixture.append_config("[user]\n\tname = triad\n\temail = triad@example.com\n");
+    let (code, out, err) = outcome(&triad(fixture.root(), &args));
+    assert_eq!((code, err.as_str()), (Some(RESOLVED), ""), "{out}");
+    let repo = gix::open(fixture.root()).expect("the repository");
+    let head = repo.head_commit().expect("HEAD's commit");
+    assert_eq!(head.message_raw_sloppy(), "Spell out two");
+    assert_eq!(head.parent_ids().map(gix::Id::detach).collect::<Vec<_>>(), [base]);
+    let short = head.id().shorten().expect("a short ID").to_string();
+    assert_eq!(
+        out.lines().collect::<Vec<_>>(),
+        [
+            "1 a.txt left 1..2 right 1..2 -> 1",
+            "2 b.txt left 0..1 right 0..1 stays",
+            "split 1 changes into 1 commits",
+            &format!("{short} Spell out two"),
+        ]
+    );
+    let on_disk = |path| std::fs::read(fixture.root().join(path)).expect("the file");
+    assert_eq!((on_disk("a.txt"), on_disk("b.txt")), (b"1\nTWO\n3\n".to_vec(), b"X\n".to_vec()));
+    // HEAD moved: the listing's numbers no longer hold.
+    let (code, out, err) = outcome(&triad(fixture.root(), &args));
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (
+            Some(ERROR),
+            "",
+            format!(
+                "triad-merge: splitting the working copy: the working copy changed since \
+                 listing {}; list the changes again\n",
+                &snapshot[..vcs_git::split::SHORT_ID]
+            )
+            .as_str()
+        )
+    );
+    for (option, refusal) in [
+        (&["split", "-r", "HEAD", "--list"][..], "split -r"),
+        (&[&args[..], &["--parallel"]].concat()[..], "split --parallel"),
+    ] {
+        assert_eq!(
+            outcome(&triad(fixture.root(), option)),
+            (Some(ERROR), String::new(), format!("triad-merge: {refusal} needs a jj repository\n"))
+        );
+    }
+}
+
 #[test]
 fn a_jj_native_command_in_a_git_repository_says_it_needs_jj() {
     let fixture = vcs_git::testing::Fixture::new();

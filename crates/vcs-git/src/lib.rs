@@ -1,6 +1,7 @@
 //! `Repository` for git, through gix. Pinned to the gix version jj-lib uses, so the build holds one copy.
 
 pub mod select;
+pub mod split;
 #[cfg(feature = "testing")]
 pub mod testing;
 pub mod tool_config;
@@ -756,6 +757,12 @@ impl Repository for GitRepository {
             [base] => Some(vcs::CommitId::new(base.to_string())),
             _ => None,
         })
+    }
+
+    fn parents(&self, id: &CommitId) -> Result<Vec<vcs::CommitId>, VcsError> {
+        let commit =
+            self.repo.find_commit(self.commit_by_id(id)?).map_err(backend("reading a commit"))?;
+        Ok(commit.parent_ids().map(|parent| commit_id(&parent.detach())).collect())
     }
 
     fn conflicts(&self) -> Result<Vec<Utf8PathBuf>, VcsError> {

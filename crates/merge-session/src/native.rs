@@ -273,22 +273,26 @@ pub struct AbsorbedFile {
 }
 
 /// `path`, relative to the root of the run's repository, in `at`, the `@` whose hunks
-/// `absorb` listed, and in its parents. Both are read from the commits, so the hunks'
-/// lines hold whatever the working copy has become since.
+/// `absorb` or `split` listed, or git's snapshot that `split` listed, and in its parents.
+/// Both are read from the commits, so the hunks' lines hold whatever the working copy has
+/// become since.
 ///
 /// # Errors
 ///
-/// [`NativeError::NeedsJj`] outside a jj repository; [`NativeError::Vcs`] when either commit
-/// cannot be read; [`NativeError::Decode`] when a side is not text.
+/// [`NativeError::Vcs`] when either commit cannot be read; [`NativeError::Decode`] when a
+/// side is not text.
 pub fn load_absorbed(
     repo: &mut RunRepository,
     at: &CommitId,
     path: &Utf8Path,
 ) -> Result<AbsorbedFile, NativeError> {
     let repo = repo.require()?;
-    if repo.kind() != RepoKind::Jj {
-        return Err(NativeError::NeedsJj("absorb"));
-    }
+    let parents = match repo.kind() {
+        RepoKind::Jj => Some(RevSpec::Expr(format!("parents({at})"))),
+        // `at` is split's snapshot of the files on disk, on `HEAD`; it has no parent before
+        // the first commit.
+        RepoKind::Git => repo.parents(at)?.into_iter().next().map(RevSpec::Commit),
+    };
     let text = |rev: &RevSpec| {
         let decode = |bytes| {
             Text::decode(bytes).map_err(|source| NativeError::Decode {
@@ -299,10 +303,13 @@ pub fn load_absorbed(
         };
         repo.file_at(path, rev)?.map(decode).transpose()
     };
-    let parents = RevSpec::Expr(format!("parents({at})"));
+    let parents = match parents {
+        Some(parents) => text(&parents)?,
+        None => None,
+    };
     Ok(AbsorbedFile {
-        // `absorb` lists only files the parents hold.
-        parents: text(&parents)?.unwrap_or_else(|| Text::from_utf8(String::new())),
+        // `absorb` lists only files the parents hold; `split` lists added files too.
+        parents: parents.unwrap_or_else(|| Text::from_utf8(String::new())),
         at: text(&RevSpec::Commit(at.clone()))?,
         path: repo.root().join(path).into_std_path_buf(),
         current: repo.working_copy_id()?.as_ref() == Some(at),

@@ -893,6 +893,10 @@ impl Repository for JjRepository {
         Ok(self.single_merge_base(one.id(), two.id())?.map(|base| commit_id(&base)))
     }
 
+    fn parents(&self, id: &vcs::CommitId) -> Result<Vec<vcs::CommitId>, VcsError> {
+        Ok(self.commit_by_id(id)?.parent_ids().iter().map(commit_id).collect())
+    }
+
     fn conflicts(&self) -> Result<Vec<Utf8PathBuf>, VcsError> {
         // The tree walk gives paths in jj's order, component by component.
         self.working_copy_commit()?
