@@ -20,7 +20,7 @@ use merge_session::invocation::{
     Absorb, Diff, DiffFlags, DiffSince, Edit, Evolog as EvologForm, History, Merge, MergeFiles,
     Resolve, Select, SemanticsFlags, Split, Stack, Window,
 };
-use merge_session::jj_native::{HunkChoice, Placement};
+use merge_session::jj_native::{HunkChoice, LineSide, LineTo, Placement};
 
 /// What the command line asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,18 +86,26 @@ pub enum JjBatch {
         paths: Vec<PathBuf>,
         into: Option<String>,
         choices: Vec<HunkChoice>,
+        /// The description of each new commit, commit 1 first.
+        commits: Vec<String>,
+        /// Lines of hunks that go into new commits.
+        lines: Vec<LineTo>,
         apply: bool,
         /// The operation the listing read; `apply` with `choices` needs it.
         listed_at: Option<String>,
         json: bool,
     },
-    /// The changes of `@`, listed, and with `apply` written into new commits.
+    /// The changes of the commit `rev` names, `@` without it, listed, and with `apply`
+    /// written into new commits.
     Split {
+        rev: Option<String>,
         paths: Vec<PathBuf>,
         /// The description of each new commit, commit 1 first.
         commits: Vec<String>,
         /// Each `(change, commit)`, both from 1.
         to: Vec<(usize, usize)>,
+        /// Lines of hunks that go into a commit other than their hunk's.
+        lines: Vec<LineTo>,
         placement: Placement,
         apply: bool,
         /// The operation the listing read; `apply` with `to` needs it.
@@ -217,11 +225,107 @@ fn hunk_move(value: &str) -> Result<(usize, String), String> {
     Ok((hunk, rev.to_owned()))
 }
 
-/// `split --to N=K`: change N into commit K.
+/// What `absorb` names on its command line, before the choices are built.
+struct AbsorbChoices {
+    paths: Vec<PathBuf>,
+    into: Option<String>,
+    moves: Vec<(usize, String)>,
+    keeps: Vec<usize>,
+    messages: Vec<String>,
+    to: Vec<ToChoice>,
+}
+
+/// `absorb`: the window with nothing chosen and no `batch` flag, else the batch run.
+fn absorb_invocation(
+    choices: AbsorbChoices,
+    batch: bool,
+    apply: bool,
+    listed_at: Option<String>,
+    json: bool,
+) -> Result<Invocation, UsageError> {
+    let AbsorbChoices { paths, into, moves, keeps, messages, to } = choices;
+    let chosen = !(moves.is_empty() && keeps.is_empty() && to.is_empty());
+    let (to, lines) = divide(to);
+    if !(batch || chosen) && messages.is_empty() {
+        return Ok(Invocation::Window(Window::Absorb(Absorb { paths, into })));
+    }
+    if apply && listed_at.is_none() && chosen {
+        return Err(UsageError::ChoicesWithoutListing);
+    }
+    let choices = moves
+        .into_iter()
+        .map(|(hunk, rev)| HunkChoice::Move { hunk, rev })
+        .chain(to.into_iter().map(|(hunk, commit)| HunkChoice::New { hunk, commit }))
+        .chain(keeps.into_iter().map(HunkChoice::Keep))
+        .collect();
+    Ok(Invocation::Batch(Batch::Jj(JjBatch::Absorb {
+        paths,
+        into,
+        choices,
+        commits: messages,
+        lines,
+        apply,
+        listed_at,
+        json,
+    })))
+}
+
+/// `split --to N=K` and `absorb --to N=K`: change N into new commit K.
 fn change_to(value: &str) -> Result<(usize, usize), String> {
     let expected = || "expected N=K, two numbers".to_owned();
     let (change, commit) = value.split_once('=').ok_or_else(expected)?;
     Ok((change.parse().map_err(|_| expected())?, commit.parse().map_err(|_| expected())?))
+}
+
+/// One `split --to` or `absorb --to`: a change, or lines of a hunk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ToChoice {
+    Change(usize, usize),
+    Lines(LineTo),
+}
+
+/// The choices of changes of `--to`, then its choices of lines.
+fn divide(choices: Vec<ToChoice>) -> (Vec<(usize, usize)>, Vec<LineTo>) {
+    let mut lines = Vec::new();
+    let to = choices
+        .into_iter()
+        .filter_map(|choice| match choice {
+            ToChoice::Change(change, commit) => Some((change, commit)),
+            ToChoice::Lines(choice) => {
+                lines.push(choice);
+                None
+            }
+        })
+        .collect();
+    (to, lines)
+}
+
+/// `--to N=K`, `N:+A-B=K` or `N:-A-B=K`: lines from 1, `-B` optional.
+fn to_choice(value: &str) -> Result<ToChoice, String> {
+    let expected = || "expected N=K, N:+A-B=K or N:-A-B=K, with lines from 1".to_owned();
+    let Some((change, rest)) = value.split_once(':') else {
+        return change_to(value).map(|(change, commit)| ToChoice::Change(change, commit));
+    };
+    let (lines, commit) = rest.split_once('=').ok_or_else(expected)?;
+    let number = |text: &str| text.parse::<usize>().ok().filter(|n| *n >= 1).ok_or_else(expected);
+    let (side, lines) = match lines.split_at_checked(1).ok_or_else(expected)? {
+        ("+", lines) => (LineSide::Added, lines),
+        ("-", lines) => (LineSide::Removed, lines),
+        _ => return Err(expected()),
+    };
+    let (first, last) = match lines.split_once('-') {
+        Some((first, last)) => (number(first)?, number(last)?),
+        None => (number(lines)?, number(lines)?),
+    };
+    if last < first {
+        return Err(expected());
+    }
+    Ok(ToChoice::Lines(LineTo {
+        change: number(change)?,
+        side,
+        lines: first - 1..last,
+        commit: commit.parse().map_err(|_| expected())?,
+    }))
 }
 
 /// `--max-file-size-mib`: a whole number of MiB from 1.
@@ -370,6 +474,14 @@ enum Command {
         /// Keep hunk N in `@`.
         #[arg(long = "keep", value_name = "N")]
         keeps: Vec<usize>,
+        /// The description of a new commit under `@`: the first -m is commit 1, the next
+        /// commit 2.
+        #[arg(short = 'm', long = "message", value_name = "MESSAGE")]
+        messages: Vec<String>,
+        /// Send change N into new commit K, or with N:+A-B=K and N:-A-B=K lines A to B
+        /// of hunk N, added in `@` or removed from its parents, from 1.
+        #[arg(long = "to", value_name = "N=K", value_parser = to_choice)]
+        to: Vec<ToChoice>,
         /// Move the hunks; without it, only list them.
         #[arg(long)]
         apply: bool,
@@ -383,18 +495,24 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Divide the changes of `@` between new commits, in a window or with --apply (jj only).
+    /// Divide the changes of a commit between new commits, in a window or with --apply (jj
+    /// only).
     Split {
         /// Only the changes under these paths.
         #[arg(value_name = "PATH")]
         paths: Vec<PathBuf>,
+        /// The commit to split; default `@`.
+        #[arg(short = 'r', long = "revision", value_name = "REV")]
+        rev: Option<String>,
         /// The description of a new commit: the first -m is commit 1, the next commit 2.
         #[arg(short = 'm', long = "message", value_name = "MESSAGE")]
         messages: Vec<String>,
-        /// Send change N into commit K.
-        #[arg(long = "to", value_name = "N=K", value_parser = change_to)]
-        to: Vec<(usize, usize)>,
-        /// Put each new commit beside `@`, on its parents, in place of under it.
+        /// Send change N into commit K. N:+A-B=K sends the added lines A to B of hunk N, by
+        /// their line numbers in the source's file, and N:-A-B=K its removed lines, by their
+        /// numbers in the parents' file. -B is optional.
+        #[arg(long = "to", value_name = "N=K", value_parser = to_choice)]
+        to: Vec<ToChoice>,
+        /// Put each new commit beside the commit split, on its parents, in place of under it.
         #[arg(long, requires = "apply")]
         parallel: bool,
         /// Write the commits without a window.
@@ -727,29 +845,27 @@ impl Cli {
                     DiffFlags::default().merge_options(settings, &MergeOptions::default());
                 Invocation::Window(Window::Stack(Stack { revset, options }))
             }),
-            Some(Command::Absorb { paths, into, moves, keeps, apply, list, listed_at, json }) => {
-                if !(list || json || apply) && moves.is_empty() && keeps.is_empty() {
-                    return Ok(Invocation::Window(Window::Absorb(Absorb { paths, into })));
-                }
-                if apply && listed_at.is_none() && !(moves.is_empty() && keeps.is_empty()) {
-                    return Err(UsageError::ChoicesWithoutListing);
-                }
-                let choices = moves
-                    .into_iter()
-                    .map(|(hunk, rev)| HunkChoice::Move { hunk, rev })
-                    .chain(keeps.into_iter().map(HunkChoice::Keep))
-                    .collect();
-                Ok(Invocation::Batch(Batch::Jj(JjBatch::Absorb {
-                    paths,
-                    into,
-                    choices,
-                    apply,
-                    listed_at,
-                    json,
-                })))
-            }
+            Some(Command::Absorb {
+                paths,
+                into,
+                moves,
+                keeps,
+                messages,
+                to,
+                apply,
+                list,
+                listed_at,
+                json,
+            }) => absorb_invocation(
+                AbsorbChoices { paths, into, moves, keeps, messages, to },
+                list || json || apply,
+                apply,
+                listed_at,
+                json,
+            ),
             Some(Command::Split {
                 paths,
+                rev,
                 messages,
                 to,
                 parallel,
@@ -759,20 +875,23 @@ impl Cli {
                 json,
             }) => {
                 if !(list || json || apply) && messages.is_empty() && to.is_empty() {
-                    return Ok(Invocation::Window(Window::Split(Split { paths })));
+                    return Ok(Invocation::Window(Window::Split(Split { rev, paths })));
                 }
+                let (to, lines) = divide(to);
                 if apply && messages.is_empty() {
                     return Err(UsageError::SplitWithoutCommits);
                 }
-                if apply && listed_at.is_none() && !to.is_empty() {
+                if apply && listed_at.is_none() && !(to.is_empty() && lines.is_empty()) {
                     return Err(UsageError::ToWithoutListing);
                 }
                 let placement =
                     if parallel { Placement::Parallel } else { Placement::UnderWorkingCopy };
                 Ok(Invocation::Batch(Batch::Jj(JjBatch::Split {
+                    rev,
                     paths,
                     commits: messages,
                     to,
+                    lines,
                     placement,
                     apply,
                     listed_at,
@@ -1631,6 +1750,30 @@ mod tests {
     }
 
     #[test]
+    fn absorb_to_takes_lines_of_a_hunk() {
+        assert_eq!(
+            ok(&["absorb", "-m", "A", "--keep", "1", "--to", "1:+2=1", "--to", "1:-1-2=1"]),
+            Invocation::Batch(Batch::Jj(JjBatch::Absorb {
+                paths: vec![],
+                into: None,
+                choices: vec![HunkChoice::Keep(1)],
+                commits: vec!["A".to_owned()],
+                lines: vec![
+                    LineTo { change: 1, side: LineSide::Added, lines: 1..2, commit: 1 },
+                    LineTo { change: 1, side: LineSide::Removed, lines: 0..2, commit: 1 },
+                ],
+                apply: false,
+                listed_at: None,
+                json: false,
+            }))
+        );
+        assert_eq!(
+            usage(&["absorb", "-m", "x", "--to", "1:+1=1", "--apply"]),
+            UsageError::ChoicesWithoutListing
+        );
+    }
+
+    #[test]
     fn absorb_takes_paths_a_revset_and_its_choices_moves_first() {
         assert_eq!(
             ok(&[
@@ -1655,12 +1798,39 @@ mod tests {
                     HunkChoice::Move { hunk: 1, rev: "kx".to_owned() },
                     HunkChoice::Keep(3)
                 ],
+                commits: vec![],
+                lines: vec![],
                 apply: true,
                 listed_at: Some("abc".to_owned()),
                 json: true,
             }))
         );
         assert_eq!(usage(&["absorb", "--keep", "1", "--apply"]), UsageError::ChoicesWithoutListing);
+        assert_eq!(
+            usage(&["absorb", "-m", "x", "--to", "1=1", "--apply"]),
+            UsageError::ChoicesWithoutListing
+        );
+        assert_eq!(
+            ok(&["absorb", "-m", "one", "--message", "two", "--to", "2=1", "--move", "1=kx"]),
+            Invocation::Batch(Batch::Jj(JjBatch::Absorb {
+                paths: vec![],
+                into: None,
+                choices: vec![
+                    HunkChoice::Move { hunk: 1, rev: "kx".to_owned() },
+                    HunkChoice::New { hunk: 2, commit: 1 },
+                ],
+                commits: vec!["one".to_owned(), "two".to_owned()],
+                lines: vec![],
+                apply: false,
+                listed_at: None,
+                json: false,
+            }))
+        );
+        assert!(matches!(
+            ok(&["absorb", "-m", "one"]),
+            Invocation::Batch(Batch::Jj(JjBatch::Absorb { apply: false, .. }))
+        ));
+        assert_eq!(clap_kind(&["absorb", "--to", "1"]), ErrorKind::ValueValidation);
         assert_eq!(
             usage(&["absorb", "--move", "1=kx", "--apply"]),
             UsageError::ChoicesWithoutListing
@@ -1683,6 +1853,8 @@ mod tests {
                 paths: vec![],
                 into: None,
                 choices: vec![],
+                commits: vec![],
+                lines: vec![],
                 apply: false,
                 listed_at: None,
                 json: false
@@ -1710,6 +1882,8 @@ mod tests {
             ok(&[
                 "split",
                 "a.txt",
+                "-r",
+                "@-",
                 "-m",
                 "one",
                 "--message",
@@ -1718,6 +1892,10 @@ mod tests {
                 "1=1",
                 "--to",
                 "3=2",
+                "--to",
+                "2:+4-6=1",
+                "--to",
+                "2:-3=2",
                 "--parallel",
                 "--apply",
                 "--listed-at",
@@ -1725,9 +1903,14 @@ mod tests {
                 "--json"
             ]),
             Invocation::Batch(Batch::Jj(JjBatch::Split {
+                rev: Some("@-".to_owned()),
                 paths: vec!["a.txt".into()],
                 commits: vec!["one".to_owned(), "two".to_owned()],
                 to: vec![(1, 1), (3, 2)],
+                lines: vec![
+                    LineTo { change: 2, side: LineSide::Added, lines: 3..6, commit: 1 },
+                    LineTo { change: 2, side: LineSide::Removed, lines: 2..3, commit: 2 },
+                ],
                 placement: Placement::Parallel,
                 apply: true,
                 listed_at: Some("abc".to_owned()),
@@ -1737,9 +1920,11 @@ mod tests {
         assert_eq!(
             ok(&["split", "--list"]),
             Invocation::Batch(Batch::Jj(JjBatch::Split {
+                rev: None,
                 paths: vec![],
                 commits: vec![],
                 to: vec![],
+                lines: vec![],
                 placement: Placement::UnderWorkingCopy,
                 apply: false,
                 listed_at: None,
@@ -1750,16 +1935,29 @@ mod tests {
             usage(&["split", "-m", "one", "--to", "1=1", "--apply"]),
             UsageError::ToWithoutListing
         );
-        assert_eq!(usage(&["split", "--apply"]), UsageError::SplitWithoutCommits);
-        assert_eq!(ok(&["split"]), Invocation::Window(Window::Split(Split { paths: vec![] })));
         assert_eq!(
-            ok(&["split", "a.txt"]),
-            Invocation::Window(Window::Split(Split { paths: vec!["a.txt".into()] }))
+            usage(&["split", "-m", "one", "--to", "1:+2=1", "--apply"]),
+            UsageError::ToWithoutListing
+        );
+        assert_eq!(usage(&["split", "--apply"]), UsageError::SplitWithoutCommits);
+        assert_eq!(
+            ok(&["split"]),
+            Invocation::Window(Window::Split(Split { rev: None, paths: vec![] }))
+        );
+        assert_eq!(
+            ok(&["split", "a.txt", "--revision", "xyz"]),
+            Invocation::Window(Window::Split(Split {
+                rev: Some("xyz".to_owned()),
+                paths: vec!["a.txt".into()]
+            }))
         );
         for bare in [&["split", "--parallel"][..], &["split", "--listed-at", "abc"]] {
             assert_eq!(clap_kind(bare), ErrorKind::MissingRequiredArgument, "{bare:?}");
         }
-        for bad in ["1", "x=1", "1=x", "1=", "=1"] {
+        for bad in [
+            "1", "x=1", "1=x", "1=", "=1", "1:2=1", "1:+=1", "1:+0=1", "1:+3-2=1", "1:+2-=1",
+            "1:*2=1", "1:+x=1", ":+2=1",
+        ] {
             assert_eq!(clap_kind(&["split", "--to", bad]), ErrorKind::ValueValidation, "{bad}");
         }
     }

@@ -1,0 +1,508 @@
+//! `split` in git: the working tree's changes against `HEAD`, divided between new commits on
+//! `HEAD` (spec §7.5.6).
+
+use camino::Utf8PathBuf;
+use vcs::split::{ChangeKind, LineSide, LineTo, Placement, Split, SplitRequest, SplitState};
+use vcs::{RevSpec, VcsError};
+use vcs_git::split::GitSplitError;
+use vcs_git::testing::Fixture;
+
+const BASE: &[u8] = b"1\n2\n3\n";
+/// `BASE` with line 2 replaced by `A` and `B`: one hunk.
+const EDITED: &[u8] = b"1\nA\nB\n3\n";
+
+/// The author and committer of the commits a write makes.
+const IDENTITY: &str = "[user]\n\tname = triad\n\temail = triad@example.com\n";
+
+/// A repository on `base` with `files` committed, staged and on disk.
+fn checked_out(files: &[(&str, &[u8])]) -> Fixture {
+    let fixture = Fixture::new();
+    fixture.append_config(IDENTITY);
+    fixture.commit("base", files);
+    fixture.stage(files);
+    for (path, bytes) in files {
+        fixture.write(path, bytes);
+    }
+    fixture
+}
+
+fn listing(fixture: &Fixture) -> Split {
+    fixture.open().split(&SplitRequest { ..request(&[], &[], &[]) }).expect("listed")
+}
+
+fn request<'a>(
+    commits: &'a [String],
+    to: &'a [(usize, usize)],
+    lines: &'a [LineTo],
+) -> SplitRequest<'a> {
+    SplitRequest {
+        rev: None,
+        paths: &[],
+        commits,
+        to,
+        lines,
+        placement: Placement::UnderWorkingCopy,
+        apply: false,
+        listed_at: None,
+    }
+}
+
+/// Each change: its number, path, kind and line ranges.
+type Listed = (usize, String, ChangeKind, Option<[usize; 4]>);
+
+fn changes(split: &Split) -> Vec<Listed> {
+    split
+        .changes
+        .iter()
+        .map(|change| {
+            let lines = change
+                .left
+                .clone()
+                .zip(change.right.clone())
+                .map(|(l, r)| [l.start, l.end, r.start, r.end]);
+            (change.number, change.path.to_string(), change.kind, lines)
+        })
+        .collect()
+}
+
+fn refusal(result: Result<Split, VcsError>) -> String {
+    match result {
+        Err(VcsError::Backend { source, .. }) => {
+            match (
+                source.downcast_ref::<GitSplitError>(),
+                source.downcast_ref::<vcs::split::SplitError>(),
+            ) {
+                (Some(error), _) => error.to_string(),
+                (_, Some(error)) => error.to_string(),
+                _ => panic!("a GitSplitError or a SplitError, got {source}"),
+            }
+        }
+        other => panic!("a refusal, got {other:?}"),
+    }
+}
+
+fn git(fixture: &Fixture) -> gix::Repository {
+    gix::open(fixture.root()).expect("the repository opens")
+}
+
+fn head(fixture: &Fixture) -> gix::ObjectId {
+    git(fixture).head_id().expect("HEAD names a commit").detach()
+}
+
+/// The commit `id`'s parents and message.
+fn commit(fixture: &Fixture, id: gix::ObjectId) -> (Vec<gix::ObjectId>, String) {
+    let repo = git(fixture);
+    let commit = repo.find_commit(id).expect("the commit");
+    let parents = commit.parent_ids().map(gix::Id::detach).collect();
+    (parents, commit.message_raw_sloppy().to_string())
+}
+
+fn file_in(fixture: &Fixture, id: gix::ObjectId, path: &str) -> Option<Vec<u8>> {
+    use vcs::Repository as _;
+    let rev = RevSpec::Commit(vcs::CommitId::new(id.to_string()));
+    fixture.open().file_at(camino::Utf8Path::new(path), &rev).expect("read")
+}
+
+/// Each stage-0 entry of the index: its path and blob.
+fn index(fixture: &Fixture) -> Vec<(String, Vec<u8>)> {
+    let repo = git(fixture);
+    let index = repo.open_index().expect("the index");
+    index
+        .entries()
+        .iter()
+        .map(|entry| {
+            let blob = repo.find_blob(entry.id).expect("a blob").data.clone();
+            (entry.path(&index).to_string(), blob)
+        })
+        .collect()
+}
+
+#[test]
+fn the_listing_compares_the_files_on_disk_with_head() {
+    let fixture = checked_out(&[("a.txt", BASE), ("b.txt", BASE), (".gitignore", b"*.log\n")]);
+    fixture.write("a.txt", EDITED);
+    std::fs::remove_file(fixture.root().join("b.txt")).expect("b.txt is removed");
+    fixture.write("c.txt", b"new\n");
+    fixture.write("x.log", b"ignored\n");
+    // Staged, then put back on disk: the working tree holds HEAD's file.
+    fixture.stage(&[("a.txt", BASE), ("b.txt", BASE), (".gitignore", b"*.log\n"), ("d.txt", BASE)]);
+    let split = listing(&fixture);
+    assert_eq!(
+        changes(&split),
+        [
+            (1, "a.txt".to_owned(), ChangeKind::Hunk, Some([1, 2, 1, 3])),
+            (2, "b.txt".to_owned(), ChangeKind::Deleted, None),
+            (3, "c.txt".to_owned(), ChangeKind::Added, None),
+        ],
+        "d.txt is staged, but not on disk"
+    );
+    assert_eq!(split.changes[0].before, b"2\n");
+    assert_eq!(split.changes[0].after, b"A\nB\n");
+    assert_eq!(split.state, SplitState::Listed);
+    assert!(split.working_copy);
+    assert_eq!(split.parents.len(), 1);
+    assert_eq!(
+        split.parents[0].commit,
+        head(&fixture).to_string()[..split.parents[0].commit.len()]
+    );
+    // A listing moves nothing.
+    assert_eq!(commit(&fixture, head(&fixture)).1, "base");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_change_of_the_executable_bit_is_a_mode_change_after_the_hunks() {
+    let fixture = checked_out(&[("run.sh", BASE)]);
+    fixture.write("run.sh", EDITED);
+    let path = fixture.root().join("run.sh");
+    let mut permissions = std::fs::metadata(&path).expect("metadata").permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+    std::fs::set_permissions(&path, permissions).expect("the bit is set");
+    assert_eq!(
+        changes(&listing(&fixture)),
+        [
+            (1, "run.sh".to_owned(), ChangeKind::Hunk, Some([1, 2, 1, 3])),
+            (2, "run.sh".to_owned(), ChangeKind::Mode, None),
+        ]
+    );
+}
+
+#[test]
+fn a_write_puts_a_chain_on_head_moves_the_branch_and_keeps_the_files() {
+    let fixture = checked_out(&[("a.txt", BASE), ("b.txt", BASE)]);
+    let base = head(&fixture);
+    fixture.write("a.txt", EDITED);
+    fixture.write("b.txt", b"changed\n");
+    fixture.write("c.txt", b"new\n");
+    let listed = listing(&fixture);
+    // Commit 1 takes B, line 3 of a.txt on disk; commit 2 takes c.txt; b.txt stays.
+    let commits = ["Add B".to_owned(), "Add c".to_owned()];
+    let lines = [LineTo { change: 1, side: LineSide::Added, lines: 2..3, commit: 1 }];
+    let to = [(3, 2)];
+    let written = fixture
+        .open()
+        .split(&SplitRequest {
+            apply: true,
+            listed_at: Some(&listed.operation),
+            ..request(&commits, &to, &lines)
+        })
+        .expect("written");
+    assert_eq!(written.state, SplitState::Written);
+    assert_eq!(written.commits.len(), 2);
+    let second = head(&fixture);
+    let (parents, message) = commit(&fixture, second);
+    assert_eq!(message, "Add c");
+    let first = parents[0];
+    assert_eq!(commit(&fixture, first), (vec![base], "Add B".to_owned()));
+    assert_eq!(file_in(&fixture, first, "a.txt").as_deref(), Some(&b"1\n2\nB\n3\n"[..]));
+    assert_eq!(file_in(&fixture, first, "c.txt"), None);
+    assert_eq!(file_in(&fixture, second, "c.txt").as_deref(), Some(&b"new\n"[..]));
+    assert_eq!(file_in(&fixture, second, "b.txt").as_deref(), Some(BASE));
+    // The branch moved: HEAD still names it.
+    let repo = git(&fixture);
+    let branch = repo.head_name().expect("HEAD").expect("a branch");
+    assert_eq!(branch.as_bstr(), "refs/heads/main");
+    // The files stay; the index holds the last commit.
+    assert_eq!(std::fs::read(fixture.root().join("a.txt")).expect("a.txt"), EDITED);
+    assert_eq!(std::fs::read(fixture.root().join("b.txt")).expect("b.txt"), b"changed\n");
+    assert_eq!(
+        index(&fixture),
+        [
+            ("a.txt".to_owned(), b"1\n2\nB\n3\n".to_vec()),
+            ("b.txt".to_owned(), BASE.to_vec()),
+            ("c.txt".to_owned(), b"new\n".to_vec()),
+        ]
+    );
+    // What stays is the rest of the working tree.
+    assert_eq!(
+        changes(&listing(&fixture)),
+        [
+            (1, "a.txt".to_owned(), ChangeKind::Hunk, Some([1, 2, 1, 2])),
+            (2, "b.txt".to_owned(), ChangeKind::Hunk, Some([0, 3, 0, 1])),
+        ]
+    );
+}
+
+#[test]
+fn a_detached_head_moves_to_the_last_commit() {
+    let fixture = checked_out(&[("a.txt", BASE)]);
+    let base = head(&fixture);
+    std::fs::write(git(&fixture).path().join("HEAD"), format!("{base}\n")).expect("detached");
+    fixture.write("a.txt", EDITED);
+    let listed = listing(&fixture);
+    let commits = ["Edit".to_owned()];
+    fixture
+        .open()
+        .split(&SplitRequest {
+            apply: true,
+            listed_at: Some(&listed.operation),
+            ..request(&commits, &[(1, 1)], &[])
+        })
+        .expect("written");
+    let repo = git(&fixture);
+    assert_eq!(repo.head_name().expect("HEAD"), None, "HEAD stays detached");
+    assert_eq!(commit(&fixture, head(&fixture)), (vec![base], "Edit".to_owned()));
+    assert_eq!(repo.find_reference("refs/heads/main").expect("main").id().detach(), base);
+}
+
+#[test]
+fn a_repository_without_a_commit_gets_its_first() {
+    let fixture = Fixture::new();
+    fixture.append_config(IDENTITY);
+    fixture.write("a.txt", BASE);
+    let listed = listing(&fixture);
+    assert_eq!(changes(&listed), [(1, "a.txt".to_owned(), ChangeKind::Added, None)]);
+    assert_eq!(listed.parents, [] as [vcs::ChangeInfo; 0]);
+    let commits = ["First".to_owned()];
+    fixture
+        .open()
+        .split(&SplitRequest {
+            apply: true,
+            listed_at: Some(&listed.operation),
+            ..request(&commits, &[(1, 1)], &[])
+        })
+        .expect("written");
+    assert_eq!(commit(&fixture, head(&fixture)), (vec![], "First".to_owned()));
+    assert_eq!(file_in(&fixture, head(&fixture), "a.txt").as_deref(), Some(BASE));
+}
+
+#[test]
+fn a_write_after_the_files_change_is_refused_and_writes_nothing() {
+    let fixture = checked_out(&[("a.txt", BASE)]);
+    let base = head(&fixture);
+    fixture.write("a.txt", EDITED);
+    let listed = listing(&fixture);
+    assert_eq!(listing(&fixture).operation, listed.operation, "the same files list the same");
+    let short = &listed.operation[..vcs_git::split::SHORT_ID];
+    let commits = ["Edit".to_owned()];
+    let write = |listed_at| {
+        fixture.open().split(&SplitRequest {
+            listed_at: Some(listed_at),
+            ..request(&commits, &[(1, 1)], &[])
+        })
+    };
+    write(short).expect("the printed prefix names the listing");
+    assert_eq!(
+        refusal(write(&short[..vcs_git::split::SHORT_ID - 1])),
+        format!(
+            "the working copy changed since listing {}; list the changes again",
+            &short[..vcs_git::split::SHORT_ID - 1]
+        ),
+        "a shorter prefix could name another state"
+    );
+    fixture.write("a.txt", b"1\nC\n3\n");
+    let result = fixture.open().split(&SplitRequest {
+        apply: true,
+        listed_at: Some(&listed.operation),
+        ..request(&commits, &[(1, 1)], &[])
+    });
+    assert_eq!(
+        refusal(result),
+        format!(
+            "the working copy changed since listing {}; list the changes again",
+            &listed.operation[..vcs_git::split::SHORT_ID]
+        )
+    );
+    assert_eq!(head(&fixture), base);
+}
+
+#[test]
+fn a_split_during_a_merge_or_with_conflicts_or_with_jj_options_is_refused() {
+    let fixture = checked_out(&[("a.txt", BASE)]);
+    fixture.write("a.txt", EDITED);
+    let split = |request: &SplitRequest<'_>| refusal(fixture.open().split(request));
+    assert_eq!(
+        split(&SplitRequest { rev: Some("HEAD"), ..request(&[], &[], &[]) }),
+        "split -r needs a jj repository"
+    );
+    assert_eq!(
+        split(&SplitRequest { placement: Placement::Parallel, ..request(&[], &[], &[]) }),
+        "split --parallel needs a jj repository"
+    );
+    fixture.append_config("[commit]\n\tgpgsign = true\n");
+    let commits = ["Edit".to_owned()];
+    assert_eq!(
+        split(&SplitRequest { apply: true, ..request(&commits, &[(1, 1)], &[]) }),
+        "commit.gpgsign is on, and triad cannot sign commits"
+    );
+    fixture.write_pseudo_ref("MERGE_HEAD", head(&fixture));
+    assert_eq!(
+        split(&request(&[], &[], &[])),
+        "git merge has not finished; finish it or abort it first"
+    );
+    let conflicted = checked_out(&[("a.txt", BASE)]);
+    conflicted.stage_conflicts(
+        &[],
+        &[(
+            "a.txt",
+            [None, Some(vcs::testing::Entry::File(BASE)), Some(vcs::testing::Entry::File(EDITED))],
+        )],
+    );
+    assert_eq!(
+        refusal(conflicted.open().split(&request(&[], &[], &[]))),
+        "the index holds conflicts; resolve them first"
+    );
+}
+
+#[test]
+fn a_choice_that_names_nothing_is_refused() {
+    let fixture = checked_out(&[("a.txt", BASE)]);
+    fixture.write("a.txt", EDITED);
+    let commits = ["Edit".to_owned()];
+    assert_eq!(
+        refusal(fixture.open().split(&request(&commits, &[(2, 1)], &[]))),
+        "no change 2; there are 1"
+    );
+}
+
+#[test]
+fn paths_narrow_the_listing() {
+    let fixture = checked_out(&[("a.txt", BASE), ("dir/b.txt", BASE)]);
+    fixture.write("a.txt", EDITED);
+    fixture.write("dir/b.txt", EDITED);
+    let paths = [Utf8PathBuf::from("dir")];
+    let split = fixture
+        .open()
+        .split(&SplitRequest { paths: &paths, ..request(&[], &[], &[]) })
+        .expect("listed");
+    assert_eq!(
+        changes(&split),
+        [(1, "dir/b.txt".to_owned(), ChangeKind::Hunk, Some([1, 2, 1, 3]))]
+    );
+}
+
+/// Write `request`'s choices over a listing of `fixture`.
+fn write(fixture: &Fixture, commits: &[String], to: &[(usize, usize)]) -> Result<Split, VcsError> {
+    let listed = listing(fixture);
+    fixture.open().split(&SplitRequest {
+        apply: true,
+        listed_at: Some(&listed.operation),
+        ..request(commits, to, &[])
+    })
+}
+
+#[test]
+fn a_locked_index_is_an_error_and_head_and_the_index_stay() {
+    let fixture = checked_out(&[("a.txt", BASE)]);
+    let base = head(&fixture);
+    fixture.write("a.txt", EDITED);
+    let lock = fixture.write(".git/index.lock", b"");
+    let error = write(&fixture, &["Edit a".to_owned()], &[(1, 1)]).expect_err("locked");
+    assert!(
+        matches!(&error, VcsError::Backend { context, .. } if *context == "writing the index"),
+        "{error:?}"
+    );
+    assert!(lock.exists(), "another program's lock stays");
+    assert_eq!(head(&fixture), base);
+    assert_eq!(index(&fixture), [("a.txt".to_owned(), BASE.to_vec())]);
+    // The write succeeds once the lock goes.
+    std::fs::remove_file(lock).expect("the lock is removed");
+    write(&fixture, &["Edit a".to_owned()], &[(1, 1)]).expect("written");
+    assert_eq!(commit(&fixture, head(&fixture)), (vec![base], "Edit a".to_owned()));
+}
+
+/// Set or clear the immutable flag of `path`, which makes a rename onto it fail.
+#[cfg(target_os = "macos")]
+fn immutable(path: &camino::Utf8Path, on: bool) {
+    let flag = if on { "uchg" } else { "nouchg" };
+    let status =
+        std::process::Command::new("chflags").arg(flag).arg(path).status().expect("chflags");
+    assert!(status.success(), "chflags {flag}");
+}
+
+/// The index file is renamed into place after `HEAD` moves. When the rename fails, `HEAD`
+/// goes back, and the branch of a repository without a commit is not made.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_index_that_cannot_be_replaced_leaves_head_where_it_was() {
+    let with_commit = checked_out(&[("a.txt", BASE)]);
+    with_commit.write("a.txt", EDITED);
+    let unborn = Fixture::new();
+    unborn.append_config(IDENTITY);
+    unborn.stage(&[("a.txt", BASE)]);
+    unborn.write("a.txt", BASE);
+    for fixture in [with_commit, unborn] {
+        let repo = git(&fixture);
+        let before = repo.head_id().ok().map(gix::Id::detach);
+        let index_before = index(&fixture);
+        let index_path = fixture.root().join(".git/index");
+        immutable(&index_path, true);
+        let error = write(&fixture, &["Edit a".to_owned()], &[(1, 1)]).expect_err("refused");
+        immutable(&index_path, false);
+        assert!(
+            matches!(&error, VcsError::Backend { context, .. } if *context == "writing the index"),
+            "{error:?}"
+        );
+        assert_eq!(git(&fixture).head_id().ok().map(gix::Id::detach), before);
+        assert_eq!(git(&fixture).find_reference("refs/heads/main").is_ok(), before.is_some());
+        assert_eq!(index(&fixture), index_before);
+        write(&fixture, &["Edit a".to_owned()], &[(1, 1)]).expect("written");
+        assert_eq!(commit(&fixture, head(&fixture)).1, "Edit a");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_mode_change_goes_without_the_hunks_of_its_file() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let fixture = checked_out(&[("run.sh", BASE)]);
+    fixture.write("run.sh", EDITED);
+    let path = fixture.root().join("run.sh");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("the bit");
+    write(&fixture, &["Make it run".to_owned()], &[(2, 1)]).expect("written");
+    let repo = git(&fixture);
+    let tree = repo.head_commit().expect("HEAD").tree().expect("a tree");
+    let entry = tree.find_entry("run.sh").expect("run.sh");
+    assert_eq!(entry.mode().kind(), gix::object::tree::EntryKind::BlobExecutable);
+    assert_eq!(repo.find_blob(entry.object_id()).expect("a blob").data, BASE);
+}
+
+/// A tree holds `d` as a file or a directory: a commit cannot take `d/x` and leave `d`.
+#[test]
+fn a_directory_that_replaces_a_file_goes_with_it() {
+    let fixture = checked_out(&[("d", BASE), ("e.txt", BASE)]);
+    let base = head(&fixture);
+    std::fs::remove_file(fixture.root().join("d")).expect("d is removed");
+    fixture.write("d/x", BASE);
+    assert_eq!(
+        changes(&listing(&fixture)),
+        [
+            (1, "d".to_owned(), ChangeKind::Deleted, None),
+            (2, "d/x".to_owned(), ChangeKind::Added, None),
+        ]
+    );
+    let commits = ["Add x".to_owned()];
+    assert_eq!(
+        refusal(write(&fixture, &commits, &[(2, 1)])),
+        "d would change too: move a file and the directory that replaces it together"
+    );
+    assert_eq!(head(&fixture), base);
+    write(&fixture, &commits, &[(1, 1), (2, 1)]).expect("written");
+    assert_eq!(file_in(&fixture, head(&fixture), "d/x").as_deref(), Some(BASE));
+}
+
+/// The hunks are those `git diff` shows: the new block goes before the old one, which a
+/// line diff without git's heuristics puts across the old block's lines.
+#[test]
+fn the_hunks_are_the_ones_git_diff_shows() {
+    let before = b"if x {\n    a\n}\n";
+    let after = b"if x {\n    b\n}\nif x {\n    a\n}\n";
+    let fixture = checked_out(&[("f.rs", before)]);
+    fixture.write("f.rs", after);
+    assert_eq!(
+        changes(&listing(&fixture)),
+        [(1, "f.rs".to_owned(), ChangeKind::Hunk, Some([0, 0, 0, 3]))]
+    );
+}
+
+/// A change that `git add` staged is a change of the files on disk against `HEAD`.
+#[test]
+fn a_staged_change_is_listed() {
+    let fixture = checked_out(&[("a.txt", BASE)]);
+    fixture.write("a.txt", EDITED);
+    fixture.stage(&[("a.txt", EDITED)]);
+    assert_eq!(
+        changes(&listing(&fixture)),
+        [(1, "a.txt".to_owned(), ChangeKind::Hunk, Some([1, 2, 1, 3]))]
+    );
+}

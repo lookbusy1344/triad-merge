@@ -5,17 +5,19 @@
 mod jj_repo {
 
     use crate::common::tool_window::{
-        BUTTON_HEIGHT, ICON_BUTTON, LIST_INSET, LIST_TOP, ROW_HEIGHT, SIDE, assert_refresh,
+        BUTTON_HEIGHT, ICON_BUTTON, ROUTE_COLUMN, ROW_HEIGHT, SIDE, UNDER_HEADER, assert_refresh,
+        assert_route_column,
     };
     use crate::common::{
         bounds, click_and_wait as click, label, press_and_wait as press, type_text, viewport_width,
     };
     use gpui_kit::base::input::EditorState;
     use gpui_kit::{Entity, TestAppContext};
-    use merge_app::file_list::{dot_id, file_id};
+    use merge_app::file_list::{LIST_ID, dot_id, file_id};
     use merge_app::split_window::{
-        self, ADD_ID, KEEP_ID, PLACEMENT_ID, REFRESH_ID, REMOVE_ID, SAVE_ID, SPLIT_ID, SUMMARY_ID,
-        SplitStart, SplitWindow, commit_id, description_id, saved_id,
+        self, ADD_ID, COMMITS_COUNT_ID, COMMITS_ID, CURRENT_ID, KEEP_ID, PLACEMENT_ID, REFRESH_ID,
+        REMOVE_ID, SAVE_ID, SPLIT_ID, SUMMARY_ID, SplitStart, SplitWindow, commit_id,
+        description_id, saved_id,
     };
     use merge_app::{ExitCode, WindowSettings};
     use merge_core::diff2::Side;
@@ -47,8 +49,18 @@ mod jj_repo {
     /// The split window at `fixture`'s root, once its list and first file have landed,
     /// recording the codes it exits with and its reports.
     fn start(cx: &mut TestAppContext, fixture: &Fixture) -> (Started, Reports) {
+        start_on(cx, fixture, None)
+    }
+
+    /// The split window on the commit `rev` names, `@` without it.
+    fn start_on(
+        cx: &mut TestAppContext,
+        fixture: &Fixture,
+        rev: Option<&str>,
+    ) -> (Started, Reports) {
         let start = SplitStart {
             cwd: fixture.root().as_std_path().to_owned(),
+            rev: rev.map(str::to_owned),
             paths: Vec::new(),
             listed: None,
             settings: WindowSettings::default(),
@@ -71,9 +83,11 @@ mod jj_repo {
         let root = fixture.root().as_std_path();
         let discovery = merge_session::repository::Discovery::new(ConfigEnv::default());
         let request = SplitRequest {
+            rev: None,
             paths: &[],
             commits: &[],
             to: &[],
+            lines: &[],
             placement: Placement::default(),
             apply: false,
             listed_at: None,
@@ -82,6 +96,7 @@ mod jj_repo {
             .expect("the changes of @ list");
         let start = SplitStart {
             cwd: root.to_owned(),
+            rev: None,
             paths: Vec::new(),
             listed: Some(listed),
             settings: WindowSettings::default(),
@@ -105,22 +120,22 @@ mod jj_repo {
     ) -> Option<gpui_kit::Hsla> {
         cx.read(|cx| {
             let view = started.view.read(cx);
-            view.shown_diff().expect("a file shows").read(cx).band_at(side, line, cx)
+            view.shown_diff(cx).expect("a file shows").read(cx).band_at(side, line, cx)
         })
     }
 
     fn targets(cx: &mut TestAppContext, view: &Entity<SplitWindow>) -> Vec<Option<usize>> {
-        cx.read(|cx| view.read(cx).targets().to_vec())
+        cx.read(|cx| view.read(cx).targets(cx).to_vec())
     }
 
     fn current(cx: &mut TestAppContext, view: &Entity<SplitWindow>) -> Option<usize> {
-        cx.read(|cx| view.read(cx).current())
+        cx.read(|cx| view.read(cx).current(cx))
     }
 
     /// The text of each pane of the file the window shows, left then right.
     fn panes(cx: &mut TestAppContext, view: &Entity<SplitWindow>) -> Option<[String; 2]> {
         cx.read(|cx| {
-            let diff = view.read(cx).shown_diff()?;
+            let diff = view.read(cx).shown_diff(cx)?;
             let doc = diff.read(cx).document();
             Some([Side::Left, Side::Right].map(|side| doc.text(side).to_string()))
         })
@@ -166,20 +181,64 @@ mod jj_repo {
         assert_eq!(label(cx, started.window, SPLIT_ID), "Done");
         assert!(bounds(cx, started.window, REFRESH_ID).right() < split.left());
         assert_refresh(cx, started.window, REFRESH_ID);
-        // An icon, so it does not read as a commit of the work.
-        let add = bounds(cx, started.window, ADD_ID);
-        assert_eq!((add.size.width, add.size.height), (ICON_BUTTON, ICON_BUTTON));
-        assert_eq!(label(cx, started.window, ADD_ID), "Add commit");
-        // Save is an icon button too, between the add button and Split.
+        // Save is an icon button, so it does not read as the end of the work.
         let save = bounds(cx, started.window, SAVE_ID);
         assert_eq!((save.size.width, save.size.height), (ICON_BUTTON, ICON_BUTTON));
-        assert!(add.right() <= save.left() && save.right() <= split.left());
+        assert!(save.right() <= split.left());
         assert_eq!(label(cx, started.window, SAVE_ID), "Save commits and continue");
-        let file = bounds(cx, started.window, file_id(0));
-        assert_eq!((file.left(), file.size.height), (LIST_INSET, ROW_HEIGHT));
-        let keep = bounds(cx, started.window, KEEP_ID);
-        assert_eq!((keep.top(), keep.right()), (LIST_TOP, width - LIST_INSET));
-        assert_eq!(keep.size.height, ROW_HEIGHT);
+        // The buttons that add commits or place them stand in the heading of the commits, at
+        // the column's right: the placement, then the add icon at the end.
+        let heading = bounds(cx, started.window, COMMITS_COUNT_ID);
+        let add = bounds(cx, started.window, ADD_ID);
+        assert_eq!((add.size.width, add.size.height), (ICON_BUTTON, ICON_BUTTON));
+        assert_eq!(add.right(), ROUTE_COLUMN - gpui_kit::px(1.) - SIDE);
+        assert_eq!(add.center().y, heading.center().y);
+        assert_eq!(label(cx, started.window, ADD_ID), "Add commit");
+        let placement = bounds(cx, started.window, PLACEMENT_ID);
+        assert_eq!(placement.size.height, BUTTON_HEIGHT);
+        assert_eq!(placement.center().y, heading.center().y);
+        assert!(heading.right() <= placement.left() && placement.right() <= add.left());
+        assert_eq!(bounds(cx, started.window, file_id(0)).size.height, ROW_HEIGHT);
+        assert_route_column(cx, started.window, file_id(0), COMMITS_COUNT_ID, KEEP_ID, CURRENT_ID);
+    }
+
+    #[gpui_kit::test]
+    fn the_files_and_the_commits_each_take_half_the_column_and_scroll_on_their_own(
+        cx: &mut TestAppContext,
+    ) {
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        // The column runs from under the status line, which says why Done is off, to the top
+        // of the result footer.
+        let top = bounds(cx, started.window, split_window::NOTE_ID).bottom();
+        assert!(top > UNDER_HEADER, "the status line stands under the header");
+        let bottom = bounds(cx, started.window, split_window::RESULT_ID).top();
+        // The halves share the space past the 1 px divider, which tops the commits' half.
+        let divider = gpui_kit::px(1.);
+        let half = (bottom - top - divider) / 2. + divider;
+        // Layout snaps each edge to the device grid of the test window: 0.5 px.
+        let snap = gpui_kit::px(0.5);
+        let assert_halves = |cx: &mut TestAppContext| {
+            let files = bounds(cx, started.window, LIST_ID);
+            let commits = bounds(cx, started.window, COMMITS_ID);
+            assert_eq!(commits.bottom(), bottom);
+            assert!(files.bottom() <= commits.top(), "the files stand over the commits");
+            assert!(
+                (commits.size.height - half).abs() <= snap,
+                "the commits take half the column: {:?} for {half:?}",
+                commits.size.height
+            );
+        };
+        assert_halves(cx);
+        assert_eq!(label(cx, started.window, COMMITS_COUNT_ID), "1 change");
+        for _ in 1..9 {
+            click(cx, started.window, ADD_ID);
+        }
+        assert_halves(cx);
+        assert_eq!(label(cx, started.window, COMMITS_COUNT_ID), "9 changes");
+        let last = bounds(cx, started.window, commit_id(9));
+        let commits = bounds(cx, started.window, COMMITS_ID);
+        assert!(last.top() >= commits.bottom(), "commit 9 is past the end, so the list scrolls");
     }
 
     #[gpui_kit::test]
@@ -188,7 +247,7 @@ mod jj_repo {
         let (started, _) = start(cx, &fixture);
         let mut visual = gpui_kit::VisualTestContext::from_window(started.window, cx);
         assert_eq!(visual.window_title().as_deref(), Some("Split into commits"));
-        assert_eq!(label(cx, started.window, SUMMARY_ID), "3 changes");
+        assert_eq!(label(cx, started.window, SUMMARY_ID), "3 hunks");
         assert_eq!(targets(cx, &started.view), [None, None, None]);
         assert_eq!(current(cx, &started.view), Some(0));
         assert_eq!(panes(cx, &started.view), Some([text(A_BEFORE), text(A_AFTER)]));
@@ -247,14 +306,14 @@ mod jj_repo {
         assert_eq!(targets(cx, &started.view), [Some(1), None, None]);
         assert_eq!(current(cx, &started.view), Some(1));
         assert_eq!(label(cx, started.window, dot_id(0, 0)), "Change 1 goes to commit 1");
-        assert_eq!(label(cx, started.window, commit_id(1)), "Commit 1 · 1 change");
+        assert_eq!(label(cx, started.window, commit_id(1)), "Commit 1 · 1 hunk");
     }
 
     /// The choices of the menu of a change in the `@` pane: each label, and whether the
     /// current change goes there.
     fn change_choices(cx: &mut TestAppContext, started: &Started) -> Vec<(String, bool)> {
         cx.read(|cx| {
-            let choices = started.view.read(cx).change_choices();
+            let choices = started.view.read(cx).change_choices(cx);
             choices.into_iter().map(|choice| (choice.label.to_string(), choice.checked)).collect()
         })
     }
@@ -354,6 +413,8 @@ mod jj_repo {
             cx.read(|cx| started.view.read(cx).split_blocked(cx).map(|text| text.to_string()))
         };
         assert_eq!(blocked(cx).as_deref(), Some("Commit 1 has no change"));
+        // The status line says it too, as a tooltip shows only on hover.
+        assert_eq!(label(cx, started.window, split_window::NOTE_ID), "Commit 1 has no change");
         // Enter does nothing while Split is off.
         press(cx, started.window, "enter");
         assert_eq!(started.finished.codes(), []);
@@ -366,6 +427,7 @@ mod jj_repo {
         send(cx, &started, "0");
         send(cx, &started, "2");
         assert_eq!(blocked(cx).as_deref(), Some("Commit 2 has no description"));
+        assert_eq!(label(cx, started.window, split_window::NOTE_ID), "Commit 2 has no description");
         describe(cx, &started, 2, "Shout x");
         assert_eq!(blocked(cx), None);
         // Enter in the files writes the split, as the default action.
@@ -424,7 +486,7 @@ mod jj_repo {
     fn click_mark(cx: &mut TestAppContext, started: &Started, side: Side, line: usize) {
         let editor = cx.read(|cx| {
             let view = started.view.read(cx);
-            view.shown_diff().expect("a file shows").read(cx).editor(side).clone()
+            view.shown_diff(cx).expect("a file shows").read(cx).editor(side).clone()
         });
         editor.update(cx, |_, cx| {
             cx.emit(gpui_kit::component::input::InputEvent::GutterMarkClick { line });
@@ -450,7 +512,7 @@ mod jj_repo {
         // @- keeps the colour of what @ removes, and its gutter routes nothing.
         let left = cx.read(|cx| {
             let view = started.view.read(cx);
-            view.shown_diff().expect("a file shows").read(cx).band_at(Side::Left, 1, cx)
+            view.shown_diff(cx).expect("a file shows").read(cx).band_at(Side::Left, 1, cx)
         });
         assert_ne!(left.map(|colour| colour.h), Some(split_window::COMMIT_COLOURS[0].h));
         click_mark(cx, &started, Side::Left, 2);
@@ -477,7 +539,7 @@ mod jj_repo {
     fn editor(cx: &mut TestAppContext, started: &Started, side: Side) -> Entity<EditorState> {
         cx.read(|cx| {
             let view = started.view.read(cx);
-            view.shown_diff().expect("a file shows").read(cx).editor(side).clone()
+            view.shown_diff(cx).expect("a file shows").read(cx).editor(side).clone()
         })
     }
 
@@ -491,7 +553,7 @@ mod jj_repo {
         let title = |cx: &mut TestAppContext, side| {
             cx.read(|cx| {
                 let view = started.view.read(cx);
-                let diff = view.shown_diff().expect("a file shows").read(cx);
+                let diff = view.shown_diff(cx).expect("a file shows").read(cx);
                 diff.heading_text(side).title.to_string()
             })
         };
@@ -662,14 +724,11 @@ mod jj_repo {
         assert_eq!(*reports.borrow(), ["Split 1 change into 1 commit."]);
         // The window stays open on the two changes left in @, each in @, and one empty commit.
         assert_eq!(started.finished.codes(), []);
-        assert_eq!(label(cx, started.window, SUMMARY_ID), "2 changes");
+        assert_eq!(label(cx, started.window, SUMMARY_ID), "2 hunks");
         assert_eq!(targets(cx, &started.view), [None, None]);
         // The saved commit shows its change ID.
         let id = &first.commit.change_id[..SHORT];
-        assert_eq!(
-            label(cx, started.window, saved_id(0)),
-            format!("{id} Spell out two · 1 change")
-        );
+        assert_eq!(label(cx, started.window, saved_id(0)), format!("{id} Spell out two · 1 hunk"));
         // A second round goes between the saved commit and @. Its field starts empty: the
         // description is the typed text alone.
         send(cx, &started, "1");
@@ -746,6 +805,106 @@ mod jj_repo {
         assert_eq!(targets(cx, &started.view), [Some(1), None, None]);
     }
 
+    /// `base` holds `c.txt`; `@` on it changes the file on disk to `after`.
+    fn one_file(before: &[u8], after: &[u8]) -> Fixture {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[("c.txt", before)]);
+        fixture.check_out(&[&base]);
+        fixture.check_out_to_disk();
+        std::fs::write(fixture.root().join("c.txt"), after).expect("c.txt is written");
+        fixture
+    }
+
+    /// Select `bytes` in the shown file's `side` pane, with the pane focused, and press `key`.
+    fn press_on_selection(
+        cx: &mut TestAppContext,
+        started: &Started,
+        side: Side,
+        bytes: std::ops::Range<usize>,
+        key: &str,
+    ) {
+        use gpui_kit::Focusable as _;
+        let pane = editor(cx, started, side);
+        crate::common::act(cx, started.window, |window, cx| {
+            pane.read(cx).focus_handle(cx).focus(window, cx);
+        });
+        pane.update(cx, |state, cx| state.set_selected_range(bytes, cx));
+        cx.run_until_parked();
+        press(cx, started.window, key);
+    }
+
+    #[gpui_kit::test]
+    fn a_digit_sends_the_selected_added_lines_of_a_hunk_and_the_hunk_stays_current(
+        cx: &mut TestAppContext,
+    ) {
+        // One hunk: 2 becomes A, B and C. In @, "1\n" is bytes 0..2, A 2..4 and B 4..6.
+        let fixture = one_file(b"1\n2\n3\n", b"1\nA\nB\nC\n3\n");
+        let (started, reports) = start(cx, &fixture);
+        press_on_selection(cx, &started, Side::Right, 2..5, "1");
+        assert_eq!(current(cx, &started.view), Some(0));
+        let commit_one = cx.read(|cx| {
+            use gpui_kit::component::ActiveTheme as _;
+            let alpha = if cx.theme().is_dark() { 0.28 } else { 0.18 };
+            gpui_kit::Hsla { a: alpha, ..split_window::COMMIT_COLOURS[0] }
+        });
+        assert_eq!(band_at(cx, &started, Side::Right, 1), Some(commit_one), "A");
+        assert_eq!(band_at(cx, &started, Side::Right, 2), Some(commit_one), "B");
+        assert_ne!(band_at(cx, &started, Side::Right, 3), Some(commit_one), "C stays");
+        // Commit 1 takes only lines, and that is a change.
+        assert_eq!(label(cx, started.window, commit_id(1)), "Commit 1 · 1 hunk");
+        describe(cx, &started, 1, "A and B");
+        click(cx, started.window, SPLIT_ID);
+        let first = named(&fixture, "A and B");
+        assert_eq!(
+            fixture.held_in(&first.commit, "c.txt"),
+            Held::File(b"1\n2\nA\nB\n3\n".to_vec())
+        );
+        let at = fixture.working_copy_commit();
+        assert_eq!(fixture.held_in(&at, "c.txt"), Held::File(b"1\nA\nB\nC\n3\n".to_vec()));
+        assert_eq!(*reports.borrow(), ["Split 1 change into 1 commit."]);
+    }
+
+    #[gpui_kit::test]
+    fn a_digit_in_at_minus_sends_the_selected_removed_lines(cx: &mut TestAppContext) {
+        // One hunk: 2 and 3 become X. In @-, "1\n2\n" is bytes 0..4 and 3 is 4..6.
+        let fixture = one_file(b"1\n2\n3\n4\n", b"1\nX\n4\n");
+        let (started, _) = start(cx, &fixture);
+        press_on_selection(cx, &started, Side::Left, 4..5, "1");
+        let commit_one = cx.read(|cx| {
+            use gpui_kit::component::ActiveTheme as _;
+            let alpha = if cx.theme().is_dark() { 0.28 } else { 0.18 };
+            gpui_kit::Hsla { a: alpha, ..split_window::COMMIT_COLOURS[0] }
+        });
+        assert_eq!(band_at(cx, &started, Side::Left, 2), Some(commit_one), "3 goes");
+        assert_ne!(band_at(cx, &started, Side::Left, 1), Some(commit_one), "2 stays");
+        describe(cx, &started, 1, "Drop three");
+        click(cx, started.window, SPLIT_ID);
+        let first = named(&fixture, "Drop three");
+        assert_eq!(fixture.held_in(&first.commit, "c.txt"), Held::File(b"1\n2\n4\n".to_vec()));
+    }
+
+    #[gpui_kit::test]
+    fn a_digit_without_a_selection_sends_the_whole_hunk_again(cx: &mut TestAppContext) {
+        let fixture = one_file(b"1\n2\n3\n", b"1\nA\nB\nC\n3\n");
+        let (started, _) = start(cx, &fixture);
+        click(cx, started.window, ADD_ID);
+        press_on_selection(cx, &started, Side::Right, 2..5, "1");
+        // A caret is no selection: the whole hunk goes to commit 2.
+        press_on_selection(cx, &started, Side::Right, 6..6, "2");
+        assert_eq!(targets(cx, &started.view), [Some(2)]);
+        let commit_two = cx.read(|cx| {
+            use gpui_kit::component::ActiveTheme as _;
+            let alpha = if cx.theme().is_dark() { 0.28 } else { 0.18 };
+            gpui_kit::Hsla { a: alpha, ..split_window::COMMIT_COLOURS[1] }
+        });
+        for line in 1..4 {
+            assert_eq!(band_at(cx, &started, Side::Right, line), Some(commit_two), "{line}");
+        }
+        // Commit 1 has nothing left.
+        assert_eq!(label(cx, started.window, commit_id(1)), "Commit 1");
+        assert_eq!(label(cx, started.window, commit_id(2)), "Commit 2 · 1 hunk");
+    }
+
     #[gpui_kit::test]
     fn the_menu_of_a_file_sends_all_its_changes_to_a_commit_or_keeps_them(cx: &mut TestAppContext) {
         let (fixture, _) = working_copy();
@@ -791,6 +950,34 @@ mod jj_repo {
     }
 
     #[gpui_kit::test]
+    fn done_after_a_save_writes_the_lines_sent_to_a_commit(cx: &mut TestAppContext) {
+        // Two hunks: 2 becomes TWO, and 6 becomes A and B.
+        let after = b"1\nTWO\n3\n4\n5\nA\nB\n7\n";
+        let fixture = one_file(b"1\n2\n3\n4\n5\n6\n7\n", after);
+        let (started, reports) = start(cx, &fixture);
+        send(cx, &started, "1");
+        describe(cx, &started, 1, "Spell out two");
+        click(cx, started.window, SAVE_ID);
+        // In @, "1\nTWO\n3\n4\n5\n" is bytes 0..12 and A is 12..14.
+        press_on_selection(cx, &started, Side::Right, 12..13, "1");
+        describe(cx, &started, 1, "Add A");
+        click(cx, started.window, SPLIT_ID);
+        let second = named(&fixture, "Add A");
+        assert_eq!(
+            fixture.held_in(&second.commit, "c.txt"),
+            Held::File(b"1\nTWO\n3\n4\n5\n6\nA\n7\n".to_vec())
+        );
+        let at = fixture.working_copy_commit();
+        assert_eq!(fixture.parents_of(&at), std::slice::from_ref(&second.commit.commit));
+        assert_eq!(fixture.held_in(&at, "c.txt"), Held::File(after.to_vec()));
+        assert_eq!(
+            *reports.borrow(),
+            ["Split 1 change into 1 commit.", "Split 1 change into 1 commit."]
+        );
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
     fn after_a_save_done_waits_while_a_change_goes_to_a_commit_without_a_description(
         cx: &mut TestAppContext,
     ) {
@@ -826,6 +1013,209 @@ mod jj_repo {
         assert_eq!(fixture.parents_of(&at), std::slice::from_ref(&base.commit));
         let six = b"1\n2\n3\n4\n5\nSIX\n7\n";
         assert_eq!(fixture.held_in(&at, "a.txt"), Held::File(six.to_vec()));
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    /// `base` holds `a.txt` and `c.txt`. `work` on it changes line 2 of `a.txt` and deletes
+    /// lines 2 and 3 of `c.txt`: changes 1 and 2. `@` on `work` adds `top.txt`.
+    fn stack() -> (Fixture, Committed, Committed) {
+        let fixture = Fixture::new();
+        let c_before: &[u8] = b"keep\nold 1\nold 2\nend\n";
+        let base = fixture.commit_on(&[], "base", &[("a.txt", A_BEFORE), ("c.txt", c_before)]);
+        let a_work: &[u8] = b"1\nTWO\n3\n4\n5\n6\n7\n";
+        let work =
+            fixture.commit_on(&[&base], "work", &[("a.txt", a_work), ("c.txt", b"keep\nend\n")]);
+        let top = fixture.commit_on(&[&work], "top", &[("top.txt", b"t\n")]);
+        fixture.edit(&top);
+        fixture.check_out_to_disk();
+        (fixture, base, work)
+    }
+
+    #[gpui_kit::test]
+    fn a_revision_names_its_change_where_at_would_show(cx: &mut TestAppContext) {
+        const SHORT: usize = vcs_jj::SHORT_ID;
+        let (fixture, base, work) = stack();
+        let (started, _) = start_on(cx, &fixture, Some("@-"));
+        let id = &work.change_id[..SHORT];
+        assert_eq!(label(cx, started.window, SUMMARY_ID), "2 hunks");
+        let title = cx.read(|cx| {
+            let view = started.view.read(cx);
+            let diff = view.shown_diff(cx).expect("a file shows").read(cx);
+            diff.heading_text(Side::Right).title.to_string()
+        });
+        assert_eq!(title, id);
+        assert_eq!(label(cx, started.window, KEEP_ID), format!("{id} work · 2 hunks"));
+        assert_eq!(label(cx, started.window, dot_id(0, 0)), format!("Change 1 stays in {id}"));
+        let keep = (format!("Keep in {id}"), true);
+        assert_eq!(change_choices(cx, &started), [("Send to commit 1".to_owned(), false), keep]);
+        let base_id = &base.change_id[..SHORT];
+        assert_eq!(
+            label(cx, started.window, split_window::RESULT_ID),
+            format!("{id} ← 1 ← {base_id}")
+        );
+        // With two commits, a change that stays takes jj's mark of a commit, not @.
+        click(cx, started.window, ADD_ID);
+        click(cx, started.window, file_id(1));
+        assert_eq!(gap_marks(cx, &started, Side::Right), [("○".to_owned(), None)]);
+    }
+
+    #[gpui_kit::test]
+    fn done_on_a_revision_writes_under_it_and_at_follows(cx: &mut TestAppContext) {
+        let (fixture, base, work) = stack();
+        let (started, reports) = start_on(cx, &fixture, Some("@-"));
+        let at = fixture.working_copy_commit();
+        send(cx, &started, "1");
+        describe(cx, &started, 1, "Spell out two");
+        click(cx, started.window, SPLIT_ID);
+        let first = named(&fixture, "Spell out two");
+        assert_eq!(first.parents, std::slice::from_ref(&base.commit));
+        let source = named(&fixture, "work");
+        assert_eq!(source.commit.change_id, work.change_id);
+        assert_eq!(source.parents, std::slice::from_ref(&first.commit.commit));
+        let now = fixture.working_copy_commit();
+        assert_eq!(now.change_id, at.change_id);
+        assert_eq!(fixture.parents_of(&now), std::slice::from_ref(&source.commit.commit));
+        assert_eq!(*reports.borrow(), ["Split 1 change into 1 commit."]);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn save_on_a_revision_lists_what_stays_in_it_and_not_in_at(cx: &mut TestAppContext) {
+        let (fixture, base, work) = stack();
+        let (started, _) = start_on(cx, &fixture, Some("@-"));
+        send(cx, &started, "1");
+        describe(cx, &started, 1, "Spell out two");
+        click(cx, started.window, SAVE_ID);
+        // @ is still top, on work: the listing follows work's change, not @-.
+        assert_eq!(label(cx, started.window, SUMMARY_ID), "1 hunk");
+        let id = &work.change_id[..vcs_jj::SHORT_ID];
+        assert_eq!(label(cx, started.window, KEEP_ID), format!("{id} work · 1 hunk"));
+        // @- now names base: a refresh still lists work.
+        fixture.check_out(&[&base]);
+        fixture.check_out_to_disk();
+        click(cx, started.window, REFRESH_ID);
+        let note = cx.read(|cx| started.view.read(cx).note().map(str::to_owned));
+        assert_eq!(note.as_deref(), Some("Split 1 change into 1 commit."), "the refresh lists");
+        assert_eq!(label(cx, started.window, KEEP_ID), format!("{id} work · 1 hunk"));
+        assert_eq!(started.finished.codes(), []);
+    }
+}
+
+/// The split window in git: the changes of the files on disk against `HEAD`, which the window
+/// names the working copy, as git does (spec §7.5.6).
+mod git_repo {
+    use crate::common::{click_and_wait as click, label, press_and_wait as press, type_text};
+    use gpui_kit::TestAppContext;
+    use merge_app::split_window::{
+        self, KEEP_ID, PLACEMENT_ID, SPLIT_ID, SplitStart, SplitWindow, description_id,
+    };
+    use merge_app::{ExitCode, WindowSettings};
+    use merge_core::diff2::Side;
+    use merge_session::jj_native::{Placement, SplitRequest};
+    use vcs::Repository as _;
+    use vcs_git::testing::Fixture;
+    use vcs_jj::config::ConfigEnv;
+
+    const A_BEFORE: &[u8] = b"1\n2\n3\n";
+    const A_AFTER: &[u8] = b"1\nTWO\n3\n";
+    const B_BEFORE: &[u8] = b"x\n";
+    const B_AFTER: &[u8] = b"X\n";
+
+    type Started = crate::common::Started<SplitWindow>;
+
+    /// `HEAD` holds `a.txt` and `b.txt`, and the files on disk change each: changes 1 and 2.
+    /// The commit's ID in hex.
+    fn changed() -> (Fixture, String) {
+        let fixture = Fixture::new();
+        fixture.append_config("[user]\n\tname = triad\n\temail = triad@example.com\n");
+        let files: &[(&str, &[u8])] = &[("a.txt", A_BEFORE), ("b.txt", B_BEFORE)];
+        let base = fixture.commit("base", files);
+        fixture.stage(files);
+        fixture.write("a.txt", A_AFTER);
+        fixture.write("b.txt", B_AFTER);
+        (fixture, base.to_string())
+    }
+
+    /// The window on a listing made before it opens, as the command line makes it.
+    fn start(cx: &mut TestAppContext, fixture: &Fixture) -> Started {
+        let root = fixture.root().as_std_path();
+        let discovery = merge_session::repository::Discovery::new(ConfigEnv::default());
+        let request = SplitRequest {
+            rev: None,
+            paths: &[],
+            commits: &[],
+            to: &[],
+            lines: &[],
+            placement: Placement::default(),
+            apply: false,
+            listed_at: None,
+        };
+        let listed = merge_session::jj_native::split(root, &[], &request, &discovery)
+            .expect("the changes list");
+        let start = SplitStart {
+            cwd: root.to_owned(),
+            rev: None,
+            paths: Vec::new(),
+            listed: Some(listed),
+            settings: WindowSettings::default(),
+            discovery,
+        };
+        crate::common::start_tool(cx, start, |start, exit, cx| {
+            split_window::start(start, |_| {}, exit, cx)
+        })
+    }
+
+    fn send(cx: &mut TestAppContext, started: &Started, key: &str) {
+        let focus = cx.read(|cx| started.view.read(cx).changes_focus_handle());
+        crate::common::act(cx, started.window, |window, cx| window.focus(&focus, cx));
+        press(cx, started.window, key);
+    }
+
+    #[gpui_kit::test]
+    fn the_window_names_the_working_copy_and_head_by_its_commit(cx: &mut TestAppContext) {
+        // git shows a commit ID by its first 7 characters.
+        const SHORT: usize = 7;
+        let (fixture, base) = changed();
+        let started = start(cx, &fixture);
+        let mut visual = gpui_kit::VisualTestContext::from_window(started.window, cx);
+        assert_eq!(visual.window_title().as_deref(), Some("Split into commits"));
+        assert_eq!(label(cx, started.window, KEEP_ID), "working copy · 2 hunks");
+        let choices = cx.read(|cx| started.view.read(cx).change_choices(cx));
+        let choices: Vec<String> = choices.into_iter().map(|c| c.label.to_string()).collect();
+        assert_eq!(choices, ["Send to commit 1", "Keep in working copy"]);
+        let title = |cx: &mut TestAppContext, side| {
+            cx.read(|cx| {
+                let view = started.view.read(cx);
+                let diff = view.shown_diff(cx).expect("a file shows").read(cx);
+                diff.heading_text(side).title.to_string()
+            })
+        };
+        assert_eq!(title(cx, Side::Left), base[..SHORT]);
+        assert_eq!(title(cx, Side::Right), "working copy");
+        // git cannot put the new commits beside one another on HEAD's parents.
+        let placement = crate::common::act(cx, started.window, |window, _| {
+            gpui_kit::test::TestWindowExt::try_find(window, PLACEMENT_ID)
+        });
+        assert!(placement.is_none(), "no Parallel button");
+    }
+
+    #[gpui_kit::test]
+    fn done_writes_a_commit_on_head_and_keeps_the_files(cx: &mut TestAppContext) {
+        let (fixture, base) = changed();
+        let started = start(cx, &fixture);
+        send(cx, &started, "1");
+        click(cx, started.window, description_id(1));
+        type_text(cx, started.window, "Spell out two");
+        cx.run_until_parked();
+        click(cx, started.window, SPLIT_ID);
+        let repo = fixture.open();
+        let head = repo.commits("HEAD").expect("HEAD names a commit").remove(0);
+        let described = repo.describe(&head).expect("HEAD is described");
+        assert_eq!(described.change.summary.as_deref(), Some("Spell out two"));
+        let parents = repo.parents(&head).expect("the parents");
+        assert_eq!(parents, [vcs::CommitId::new(base)]);
+        let on_disk = |path| std::fs::read(fixture.root().join(path)).expect("the file");
+        assert_eq!((on_disk("a.txt"), on_disk("b.txt")), (A_AFTER.to_vec(), B_AFTER.to_vec()));
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 }

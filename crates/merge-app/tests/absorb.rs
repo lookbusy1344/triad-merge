@@ -1,26 +1,29 @@
-//! Headless tests of the absorb window (spec §7.5.3): the working copy's hunks, each with
-//! the commit it goes into, sent elsewhere or kept by a click, and written by Apply.
+//! Headless tests of the absorb window (spec §7.5.3): the files of `@` beside the panes of
+//! the current hunk's file and the commits. Each hunk goes into the commit that wrote its
+//! lines, or into another commit or `@` by a click, a key or a menu, and Done writes the
+//! choices.
 
 mod jj_repo {
 
     use crate::common::tool_window::{
-        BUTTON_HEIGHT, LIST_INSET, LIST_TOP, ROW_HEIGHT, SIDE, assert_refresh,
-        assert_row_icon_button,
+        BUTTON_HEIGHT, ROW_HEIGHT, SIDE, assert_refresh, assert_route_column,
     };
     use crate::common::{
-        act, bounds, click_and_wait as click, is_selected, label, only_window,
-        press_and_wait as press, viewport_width, windows,
+        act, bounds, click_and_wait as click, label, press_and_wait as press, type_text,
+        viewport_width,
     };
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{App, Entity, TestAppContext, VisualTestContext};
     use merge_app::absorb_window::{
-        self, APPLY_ID, AbsorbStart, AbsorbWindow, KEEP_ID, REFRESH_ID, SUMMARY_ID, UNDO_ID,
-        destination_id, diff_id, hunk_id, lines_id,
+        self, ADD_ID, AbsorbStart, AbsorbWindow, COMMITS_COUNT_ID, CURRENT_ID, DONE_ID, KEEP_ID,
+        REFRESH_ID, REMOVE_ID, SKIPPED_ID, SUMMARY_ID, UNDO_ID, destination_id, new_commit_id,
+        new_description_id,
     };
-    use merge_app::diff_window::DiffWindow;
-    use merge_app::{ExitCode, Typography, WindowSettings};
+    use merge_app::file_list::{dot_id, file_id};
+    use merge_app::{ExitCode, WindowSettings};
     use merge_core::diff::{DiffOptions, Whitespace};
     use merge_core::diff2::Side;
+    use merge_session::jj_native::AbsorbRequest;
     use vcs_jj::config::ConfigEnv;
     use vcs_jj::testing::{Committed, Fixture, Held};
 
@@ -45,7 +48,7 @@ mod jj_repo {
     type Started = crate::common::Started<AbsorbWindow>;
 
     /// The absorb window at `fixture`'s root over every path, recording the codes it exits
-    /// with, once its list has landed.
+    /// with, once its list and first file have landed.
     fn start(cx: &mut TestAppContext, fixture: &Fixture) -> Started {
         start_with(cx, fixture, WindowSettings::default())
     }
@@ -81,18 +84,22 @@ mod jj_repo {
         (started, reports)
     }
 
+    /// The short change ID of `commit`, as jj shows it (spec §6.5).
+    fn short(commit: &Committed) -> &str {
+        &commit.change_id[..vcs_jj::SHORT_ID]
+    }
+
     #[gpui_kit::test]
     fn a_listing_made_before_the_window_opens_shows_at_once_and_is_not_made_again(
         cx: &mut TestAppContext,
     ) {
-        const LIST_ONLY: bool = false;
         let (fixture, _, _) = stack();
         let discovery = merge_session::repository::Discovery::new(ConfigEnv::default());
         let root = fixture.root().as_std_path();
         // Narrower paths than the window's own, so a second listing would show.
         let only_a = [std::path::PathBuf::from("a.txt")];
         let listed =
-            merge_session::jj_native::absorb(root, &only_a, None, &[], LIST_ONLY, None, &discovery)
+            merge_session::jj_native::absorb(root, &only_a, &AbsorbRequest::default(), &discovery)
                 .expect("a.txt's hunk lists");
         assert_eq!(listed.hunks.len(), 1, "a.txt's hunk alone");
         let start = AbsorbStart {
@@ -123,7 +130,7 @@ mod jj_repo {
             let view = view.read(cx);
             view.hunks()
                 .iter()
-                .zip(view.targets())
+                .zip(view.targets(cx))
                 .map(|(hunk, target)| (hunk.path.to_string(), target.map(str::to_owned)))
                 .collect()
         })
@@ -133,8 +140,61 @@ mod jj_repo {
         cx.read(|cx| view.read(cx).note().map(str::to_owned))
     }
 
-    fn selected(cx: &mut TestAppContext, view: &Entity<AbsorbWindow>) -> Option<usize> {
-        cx.read(|cx| view.read(cx).selected())
+    fn current(cx: &mut TestAppContext, view: &Entity<AbsorbWindow>) -> Option<usize> {
+        cx.read(|cx| view.read(cx).current(cx))
+    }
+
+    /// The text and title of each pane of the file the window shows, left then right.
+    fn panes(
+        cx: &mut TestAppContext,
+        view: &Entity<AbsorbWindow>,
+    ) -> Option<[(String, String); 2]> {
+        cx.read(|cx| {
+            let diff = view.read(cx).shown_diff(cx)?.read(cx);
+            Some(
+                [Side::Left, Side::Right].map(|side| {
+                    (diff.document().text(side).to_string(), diff.title(side).to_string())
+                }),
+            )
+        })
+    }
+
+    fn text(bytes: &[u8]) -> String {
+        String::from_utf8(bytes.to_vec()).expect("UTF-8")
+    }
+
+    /// The band behind `line`, from 0, of the shown file's `side` pane.
+    fn band_at(
+        cx: &mut TestAppContext,
+        started: &Started,
+        side: Side,
+        line: usize,
+    ) -> Option<gpui_kit::Hsla> {
+        cx.read(|cx| {
+            let view = started.view.read(cx);
+            view.shown_diff(cx).expect("a file shows").read(cx).band_at(side, line, cx)
+        })
+    }
+
+    /// The colour of target `target`, from 1, at the band opacity of the theme.
+    fn target_band(cx: &mut TestAppContext, target: usize) -> gpui_kit::Hsla {
+        use gpui_kit::component::ActiveTheme as _;
+        let dark = cx.read(|cx| cx.theme().is_dark());
+        // The band opacities of the default colours (spec §6.4).
+        let alpha = if dark { 0.28 } else { 0.18 };
+        gpui_kit::Hsla { a: alpha, ..absorb_window::COMMIT_COLOURS[target - 1] }
+    }
+
+    /// A press on the gutter mark beside `line`, from 0, of the shown file's `side` pane.
+    fn click_mark(cx: &mut TestAppContext, started: &Started, side: Side, line: usize) {
+        let editor = cx.read(|cx| {
+            let view = started.view.read(cx);
+            view.shown_diff(cx).expect("a file shows").read(cx).editor(side).clone()
+        });
+        editor.update(cx, |_, cx| {
+            cx.emit(gpui_kit::component::input::InputEvent::GutterMarkClick { line });
+        });
+        cx.run_until_parked();
     }
 
     #[gpui_kit::test]
@@ -158,14 +218,49 @@ mod jj_repo {
             texts,
             [(b"3\n".to_vec(), b"THREE\n".to_vec()), (b"y\n".to_vec(), b"Y\n".to_vec())]
         );
-        assert_eq!(selected(cx, &started.view), None);
+        assert_eq!(current(cx, &started.view), Some(0), "the window opens on the first hunk");
+    }
+
+    #[gpui_kit::test]
+    fn the_panes_show_the_file_of_the_current_hunk_as_listed(cx: &mut TestAppContext) {
+        let (fixture, ..) = stack();
+        let started = start(cx, &fixture);
+        let at = format!("@ {}", &fixture.working_copy_commit().change_id[..vcs_jj::SHORT_ID]);
+        assert_eq!(
+            panes(cx, &started.view),
+            Some([(text(A_BEFORE), "@-".to_owned()), (text(A_AFTER), at.clone())])
+        );
+        assert_eq!(label(cx, started.window, file_id(0)), "a.txt modified");
+        // An edit after the listing does not show: the panes read the listed @.
+        std::fs::write(fixture.root().join("b.txt"), b"gone\n").expect("b.txt is written");
+        press(cx, started.window, "secondary-down");
+        assert_eq!(current(cx, &started.view), Some(1));
+        assert_eq!(
+            panes(cx, &started.view),
+            Some([(text(B_BEFORE), "@-".to_owned()), (text(B_AFTER), at)])
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_row_over_the_panes_names_the_current_hunk_and_its_commit(cx: &mut TestAppContext) {
+        let (fixture, one, _) = stack();
+        let started = start(cx, &fixture);
+        assert_eq!(
+            label(cx, started.window, CURRENT_ID),
+            format!("1 a.txt left 2..3 right 2..3 -> {}", short(&one))
+        );
+        press(cx, started.window, "0");
+        press(cx, started.window, "secondary-up");
+        assert_eq!(
+            label(cx, started.window, CURRENT_ID),
+            "1 a.txt left 2..3 right 2..3 stays: kept"
+        );
     }
 
     #[gpui_kit::test]
     fn the_working_copy_row_names_its_change_before_and_after_an_absorb(cx: &mut TestAppContext) {
         let (fixture, ..) = stack();
         let started = start(cx, &fixture);
-        // jj shows a change by its first 8 letters (spec §6.5).
         let change = |fixture: &Fixture| fixture.working_copy_commit().change_id[..8].to_owned();
         assert_eq!(
             label(cx, started.window, KEEP_ID),
@@ -173,7 +268,8 @@ mod jj_repo {
         );
         let discovery = merge_session::repository::Discovery::new(ConfigEnv::default());
         let root = fixture.root().as_std_path();
-        merge_session::jj_native::absorb(root, &[], None, &[], true, None, &discovery)
+        let apply = AbsorbRequest { apply: true, ..AbsorbRequest::default() };
+        merge_session::jj_native::absorb(root, &[], &apply, &discovery)
             .expect("another run absorbs the hunks");
         click(cx, started.window, REFRESH_ID);
         // It emptied the working copy, so a new change took its place.
@@ -184,17 +280,42 @@ mod jj_repo {
     }
 
     #[gpui_kit::test]
+    fn each_commit_row_starts_with_its_digit_and_counts_its_hunks(cx: &mut TestAppContext) {
+        let (fixture, one, two) = stack();
+        let started = start(cx, &fixture);
+        // Children first: `two`, then `one`.
+        assert_eq!(
+            label(cx, started.window, destination_id(0)),
+            format!("1 {} two · 1 hunk", short(&two))
+        );
+        assert_eq!(
+            label(cx, started.window, destination_id(1)),
+            format!("2 {} one · 1 hunk", short(&one))
+        );
+    }
+
+    #[gpui_kit::test]
     fn apply_sends_each_hunk_where_the_list_shows_and_ends_the_run(cx: &mut TestAppContext) {
         let (fixture, one, two) = stack();
         let (started, reports) = start_reporting(cx, &fixture, WindowSettings::default());
-        click(cx, started.window, APPLY_ID);
+        click(cx, started.window, DONE_ID);
         assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_AFTER.to_vec()));
         assert_eq!(fixture.held_in(&fixture.latest(&two), "b.txt"), Held::File(B_AFTER.to_vec()));
         assert_eq!(*reports.borrow(), ["Absorbed 2 hunks into 2 commits."]);
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 
-    /// A window whose Apply sent the one hunk of `a.txt` to commit `one`, which holds `2`
+    #[gpui_kit::test]
+    fn enter_in_the_files_or_the_panes_applies(cx: &mut TestAppContext) {
+        let (fixture, one, _) = stack();
+        let (started, reports) = start_reporting(cx, &fixture, WindowSettings::default());
+        press(cx, started.window, "enter");
+        assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_AFTER.to_vec()));
+        assert_eq!(*reports.borrow(), ["Absorbed 2 hunks into 2 commits."]);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    /// A window whose Done sent the one hunk of `a.txt` to commit `one`, which holds `2`
     /// where the hunk replaces `two`: a conflict there.
     fn conflicted(cx: &mut TestAppContext) -> (Fixture, Committed, Started, Reports) {
         let fixture = Fixture::new();
@@ -204,10 +325,10 @@ mod jj_repo {
         fixture.check_out_to_disk();
         std::fs::write(fixture.root().join("a.txt"), b"1\nTWO\n3\n").expect("written");
         let (started, reports) = start_reporting(cx, &fixture, WindowSettings::default());
-        assert!(!has_undo(cx, &started), "nothing to undo before Apply");
-        click(cx, started.window, hunk_id(0));
-        click(cx, started.window, destination_id(1));
-        click(cx, started.window, APPLY_ID);
+        assert!(!has_undo(cx, &started), "nothing to undo before Done");
+        assert_eq!(current(cx, &started.view), Some(0));
+        press(cx, started.window, "2");
+        click(cx, started.window, DONE_ID);
         (fixture, one, started, reports)
     }
 
@@ -227,14 +348,14 @@ mod jj_repo {
         let (fixture, one, started, reports) = conflicted(cx);
         assert_eq!(hunk_count(cx, &started), 0);
         let [refresh, undo, apply] =
-            [REFRESH_ID, UNDO_ID, APPLY_ID].map(|id| bounds(cx, started.window, id));
+            [REFRESH_ID, UNDO_ID, DONE_ID].map(|id| bounds(cx, started.window, id));
         assert!(refresh.right() < undo.left() && undo.right() < apply.left());
         click(cx, started.window, UNDO_ID);
         assert_eq!(fixture.latest(&one).commit, one.commit);
         assert_eq!(hunk_count(cx, &started), 1);
         assert_eq!(note(cx, &started.view).as_deref(), Some("The absorb is undone."));
         assert_eq!(reports.borrow()[1..], ["The absorb is undone."]);
-        assert!(!has_undo(cx, &started), "one undo for one Apply");
+        assert!(!has_undo(cx, &started), "one undo for one Done");
         assert_eq!(started.finished.codes(), [], "the run goes on");
     }
 
@@ -252,7 +373,7 @@ mod jj_repo {
                  undone; see jj op log"
             )
         );
-        assert_eq!(reports.borrow().len(), 1, "only Apply is reported");
+        assert_eq!(reports.borrow().len(), 1, "only Done is reported");
     }
 
     #[gpui_kit::test]
@@ -272,7 +393,7 @@ mod jj_repo {
     fn apply_that_leaves_a_new_conflict_says_so_and_stays_open(cx: &mut TestAppContext) {
         let (_fixture, one, started, reports) = conflicted(cx);
         let said = note(cx, &started.view).expect("a note");
-        let conflict = format!("{} now has a conflict in a.txt.", &one.change_id[..8]);
+        let conflict = format!("{} now has a conflict in a.txt.", short(&one));
         let lines: Vec<_> = said.lines().collect();
         assert_eq!(lines[..2], ["Absorbed 1 hunk into 1 commit.", conflict.as_str()]);
         assert_eq!(
@@ -291,31 +412,32 @@ mod jj_repo {
     fn apply_with_every_hunk_kept_does_nothing(cx: &mut TestAppContext) {
         let (fixture, ..) = stack();
         let (started, reports) = start_reporting(cx, &fixture, WindowSettings::default());
-        for hunk in [0, 1] {
-            click(cx, started.window, hunk_id(hunk));
-            click(cx, started.window, KEEP_ID);
-        }
+        // 0 keeps the current hunk and goes to the next.
+        press(cx, started.window, "0");
+        press(cx, started.window, "0");
+        assert_eq!(targets(cx, &started.view).iter().filter(|(_, t)| t.is_some()).count(), 0);
         let before = fixture.operation_ids();
-        click(cx, started.window, APPLY_ID);
+        click(cx, started.window, DONE_ID);
         assert_eq!(fixture.operation_ids(), before);
         assert_eq!(*reports.borrow(), [""; 0]);
         assert_eq!(started.finished.codes(), []);
-        // A hunk to move makes Apply work again.
-        click(cx, started.window, hunk_id(0));
-        click(cx, started.window, destination_id(1));
-        click(cx, started.window, APPLY_ID);
+        // A hunk to move makes Done work again.
+        press(cx, started.window, "secondary-up");
+        press(cx, started.window, "2");
+        click(cx, started.window, DONE_ID);
         assert_eq!(*reports.borrow(), ["Absorbed 1 hunk into 1 commit. 1 hunk stays in @."]);
     }
 
     #[gpui_kit::test]
-    fn apply_ends_the_run_with_a_hunk_s_diff_window_open(cx: &mut TestAppContext) {
+    fn a_click_on_a_commit_or_at_routes_nothing(cx: &mut TestAppContext) {
         let (fixture, ..) = stack();
         let started = start(cx, &fixture);
-        click(cx, started.window, diff_id(0));
-        assert_eq!(windows::<DiffWindow>(cx).len(), 1);
-        click(cx, started.window, APPLY_ID);
-        assert_eq!(windows::<DiffWindow>(cx).len(), 0);
-        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+        let before = targets(cx, &started.view);
+        for id in [destination_id(0), destination_id(1), KEEP_ID.into()] {
+            click(cx, started.window, id);
+        }
+        assert_eq!(targets(cx, &started.view), before);
+        assert_eq!(current(cx, &started.view), Some(0));
     }
 
     #[gpui_kit::test]
@@ -323,13 +445,10 @@ mod jj_repo {
         let (fixture, one, two) = stack();
         let (started, reports) = start_reporting(cx, &fixture, WindowSettings::default());
         // The destinations are children first: `two`, then `one`.
-        click(cx, started.window, hunk_id(0));
-        assert_eq!(selected(cx, &started.view), Some(0));
-        click(cx, started.window, destination_id(0));
+        press(cx, started.window, "1");
         assert_eq!(targets(cx, &started.view)[0].1.as_deref(), Some(two.commit.as_str()));
-        // The next hunk is selected for the next choice.
-        assert_eq!(selected(cx, &started.view), Some(1));
-        click(cx, started.window, APPLY_ID);
+        assert_eq!(current(cx, &started.view), Some(1));
+        click(cx, started.window, DONE_ID);
         assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_BEFORE.to_vec()));
         assert_eq!(fixture.held_in(&fixture.latest(&two), "a.txt"), Held::File(A_AFTER.to_vec()));
         assert_eq!(fixture.held_in(&fixture.latest(&two), "b.txt"), Held::File(B_AFTER.to_vec()));
@@ -340,12 +459,12 @@ mod jj_repo {
     fn a_kept_hunk_stays_in_the_working_copy(cx: &mut TestAppContext) {
         let (fixture, one, two) = stack();
         let (started, reports) = start_reporting(cx, &fixture, WindowSettings::default());
-        click(cx, started.window, hunk_id(1));
-        click(cx, started.window, KEEP_ID);
+        press(cx, started.window, "secondary-down");
+        press(cx, started.window, "0");
         assert_eq!(targets(cx, &started.view)[1].1, None);
-        // The last hunk has no next one: the selection stays.
-        assert_eq!(selected(cx, &started.view), Some(1));
-        click(cx, started.window, APPLY_ID);
+        // The last hunk has no next one: it stays current.
+        assert_eq!(current(cx, &started.view), Some(1));
+        click(cx, started.window, DONE_ID);
         assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_AFTER.to_vec()));
         assert_eq!(fixture.held_in(&fixture.latest(&two), "b.txt"), Held::File(B_BEFORE.to_vec()));
         assert_eq!(
@@ -360,13 +479,183 @@ mod jj_repo {
     }
 
     #[gpui_kit::test]
-    fn a_choice_without_a_selected_hunk_changes_nothing(cx: &mut TestAppContext) {
+    fn digit_keys_send_the_current_hunk_and_zero_keeps_it(cx: &mut TestAppContext) {
+        let (fixture, one, two) = stack();
+        let started = start(cx, &fixture);
+        press(cx, started.window, "1");
+        assert_eq!(targets(cx, &started.view)[0].1.as_deref(), Some(two.commit.as_str()));
+        assert_eq!(current(cx, &started.view), Some(1));
+        // There are two commits: 3 does nothing.
+        press(cx, started.window, "3");
+        assert_eq!(targets(cx, &started.view)[1].1.as_deref(), Some(two.commit.as_str()));
+        assert_eq!(current(cx, &started.view), Some(1));
+        press(cx, started.window, "2");
+        assert_eq!(targets(cx, &started.view)[1].1.as_deref(), Some(one.commit.as_str()));
+        press(cx, started.window, "0");
+        assert_eq!(targets(cx, &started.view)[1].1, None);
+    }
+
+    /// Ten lines with the second and the ninth changed: two hunks in one file.
+    const FAR_BEFORE: &[u8] = b"1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n";
+    const FAR_AFTER: &[u8] = b"1\nTWO\n3\n4\n5\n6\n7\n8\nNINE\n10\n";
+
+    /// One commit writes `a.txt` as `before`; the working copy on it holds `after`.
+    fn edited(before: &[u8], after: &[u8]) -> (Fixture, Committed) {
+        let fixture = Fixture::new();
+        let one = fixture.commit_on(&[], "one", &[("a.txt", before)]);
+        fixture.check_out(&[&one]);
+        fixture.check_out_to_disk();
+        std::fs::write(fixture.root().join("a.txt"), after).expect("a.txt is written");
+        (fixture, one)
+    }
+
+    /// Select `bytes` in the `side` pane, then press `key`.
+    fn press_on_selection(
+        cx: &mut TestAppContext,
+        started: &Started,
+        side: Side,
+        bytes: std::ops::Range<usize>,
+        key: &str,
+    ) {
+        use gpui_kit::Focusable as _;
+        let pane = cx.read(|cx| {
+            let view = started.view.read(cx);
+            view.shown_diff(cx).expect("a file shows").read(cx).editor(side).clone()
+        });
+        crate::common::act(cx, started.window, |window, cx| {
+            pane.read(cx).focus_handle(cx).focus(window, cx);
+        });
+        pane.update(cx, |state, cx| state.set_selected_range(bytes, cx));
+        cx.run_until_parked();
+        press(cx, started.window, key);
+    }
+
+    #[gpui_kit::test]
+    fn a_digit_of_an_existing_commit_on_a_selection_routes_the_whole_hunk(cx: &mut TestAppContext) {
+        // One hunk: 2 becomes A and B. In @, A is bytes 2..4.
+        let (fixture, one) = edited(b"1\n2\n3\n", b"1\nA\nB\n3\n");
+        let started = start(cx, &fixture);
+        // 0 keeps the selected line A in @. The other lines cannot stay with `one`, which
+        // takes only whole hunks, so the whole hunk stays.
+        press_on_selection(cx, &started, Side::Right, 2..3, "0");
+        assert_eq!(targets(cx, &started.view), [("a.txt".to_owned(), None)]);
+        press_on_selection(cx, &started, Side::Right, 2..3, "1");
+        assert_eq!(targets(cx, &started.view), [("a.txt".to_owned(), Some(one.commit.clone()))]);
+        assert_eq!(apply_blocked(cx, &started), None, "no hunk is divided");
+    }
+
+    #[gpui_kit::test]
+    fn a_digit_of_a_new_commit_sends_the_selected_lines_and_the_rest_stays(
+        cx: &mut TestAppContext,
+    ) {
+        // One hunk that `one` wrote: 2 becomes A and B. In @, A is bytes 2..4, B 4..6.
+        let (fixture, one) = edited(b"1\n2\n3\n", b"1\nA\nB\n3\n");
+        let started = start(cx, &fixture);
+        click(cx, started.window, ADD_ID);
+        // New commit 1 is target 2. It takes B; A and the removed 2 stay in @.
+        press_on_selection(cx, &started, Side::Right, 4..5, "2");
+        assert_eq!(current(cx, &started.view), Some(0), "the hunk stays current");
+        assert_eq!(targets(cx, &started.view), [("a.txt".to_owned(), None)]);
+        click(cx, started.window, new_description_id(1));
+        type_text(cx, started.window, "Just B");
+        cx.run_until_parked();
+        click(cx, started.window, DONE_ID);
+        let added = fixture
+            .visible_commits()
+            .into_iter()
+            .find(|v| v.description == "Just B")
+            .expect("the new commit");
+        assert_eq!(fixture.held_in(&added.commit, "a.txt"), Held::File(b"1\n2\nB\n3\n".to_vec()));
+        assert_eq!(
+            fixture.held_in(&fixture.latest(&one), "a.txt"),
+            Held::File(b"1\n2\n3\n".to_vec())
+        );
+        let at = fixture.working_copy_commit();
+        assert_eq!(fixture.held_in(&at, "a.txt"), Held::File(b"1\nA\nB\n3\n".to_vec()));
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn shifted_digits_route_every_hunk_of_the_current_file(cx: &mut TestAppContext) {
+        let (fixture, one) = edited(FAR_BEFORE, FAR_AFTER);
+        let started = start(cx, &fixture);
+        press(cx, started.window, "shift-0");
+        let kept = vec![("a.txt".to_owned(), None); 2];
+        assert_eq!(targets(cx, &started.view), kept);
+        assert_eq!(current(cx, &started.view), Some(0), "the current hunk stays");
+        press(cx, started.window, "shift-1");
+        let sent = vec![("a.txt".to_owned(), Some(one.commit.clone())); 2];
+        assert_eq!(targets(cx, &started.view), sent);
+    }
+
+    #[gpui_kit::test]
+    fn a_click_on_a_dot_or_a_mark_sends_its_hunk_to_the_next_commit_then_to_at(
+        cx: &mut TestAppContext,
+    ) {
+        let (fixture, one, two) = stack();
+        let started = start(cx, &fixture);
+        // a.txt's hunk goes into `one`, the last commit: the next is @, then `two`.
+        let target = |cx: &mut TestAppContext| targets(cx, &started.view)[0].1.clone();
+        click(cx, started.window, dot_id(0, 0));
+        assert_eq!(target(cx), None);
+        click(cx, started.window, dot_id(0, 0));
+        assert_eq!(target(cx), Some(two.commit.clone()));
+        // `THREE` is line 2 of @: its mark does the same.
+        click_mark(cx, &started, Side::Right, 2);
+        assert_eq!(target(cx), Some(one.commit.clone()));
+        assert_eq!(current(cx, &started.view), Some(0), "the current hunk stays");
+        // The marks stand on @ alone.
+        click_mark(cx, &started, Side::Left, 2);
+        assert_eq!(target(cx), Some(one.commit));
+    }
+
+    #[gpui_kit::test]
+    fn a_dot_names_where_its_hunk_goes(cx: &mut TestAppContext) {
+        let (fixture, one, _) = stack();
+        let started = start(cx, &fixture);
+        assert_eq!(
+            label(cx, started.window, dot_id(0, 0)),
+            format!("Hunk 1 goes into {}", short(&one))
+        );
+        press(cx, started.window, "0");
+        assert_eq!(label(cx, started.window, dot_id(0, 0)), "Hunk 1 stays in @");
+    }
+
+    #[gpui_kit::test]
+    fn a_hunk_takes_the_colour_of_its_commit_on_the_at_side(cx: &mut TestAppContext) {
         let (fixture, ..) = stack();
         let started = start(cx, &fixture);
-        let before = targets(cx, &started.view);
-        click(cx, started.window, KEEP_ID);
-        click(cx, started.window, destination_id(1));
-        assert_eq!(targets(cx, &started.view), before);
+        // a.txt's hunk goes into `one`, the second commit; `THREE` is line 2.
+        let second = Some(target_band(cx, 2));
+        assert_eq!(band_at(cx, &started, Side::Right, 2), second);
+        // 1 sends it into `two` and goes to b.txt's hunk; come back to a.txt.
+        press(cx, started.window, "1");
+        press(cx, started.window, "secondary-up");
+        let first = Some(target_band(cx, 1));
+        assert_eq!(band_at(cx, &started, Side::Right, 2), first);
+    }
+
+    /// The choices of the menu of the current hunk: each label, and whether it goes there.
+    fn change_choices(cx: &mut TestAppContext, started: &Started) -> Vec<(String, bool)> {
+        cx.read(|cx| {
+            let choices = started.view.read(cx).change_choices(cx);
+            choices.into_iter().map(|choice| (choice.label.to_string(), choice.checked)).collect()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn the_menu_of_a_hunk_offers_each_commit_and_at_with_its_own_checked(cx: &mut TestAppContext) {
+        let (fixture, one, two) = stack();
+        let started = start(cx, &fixture);
+        let choice = |label: String, checked| (label, checked);
+        assert_eq!(
+            change_choices(cx, &started),
+            [
+                choice(format!("Send to {}", short(&two)), false),
+                choice(format!("Send to {}", short(&one)), true),
+                choice("Keep in @".to_owned(), false),
+            ]
+        );
     }
 
     #[gpui_kit::test]
@@ -378,7 +667,7 @@ mod jj_repo {
         std::fs::write(fixture.root().join("a.txt"), b"ONE\n2\nTHREE\n4\n5\n").expect("written");
         let mut repo = vcs_jj::JjRepository::discover(fixture.root()).expect("the repository");
         vcs::Repository::snapshot(&mut repo).expect("the snapshot");
-        click(cx, started.window, APPLY_ID);
+        click(cx, started.window, DONE_ID);
         assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_BEFORE.to_vec()));
         let short = &operation[..vcs_jj::SHORT_ID];
         assert_eq!(
@@ -410,7 +699,7 @@ mod jj_repo {
         let (fixture, one, _) = stack();
         let (started, reports) = start_reporting(cx, &fixture, WindowSettings::default());
         act(cx, started.window, TestWindowExt::render_frame);
-        act(cx, started.window, |window, cx| window.click(APPLY_ID, cx));
+        act(cx, started.window, |window, cx| window.click(DONE_ID, cx));
         // The write runs off the UI thread: the window stays until it lands.
         assert!(!VisualTestContext::from_window(started.window, cx).simulate_close());
         assert_eq!(started.finished.codes(), []);
@@ -424,20 +713,17 @@ mod jj_repo {
     fn the_window_has_the_tool_window_frame(cx: &mut TestAppContext) {
         let (fixture, ..) = stack();
         let started = start(cx, &fixture);
-        let hunk = bounds(cx, started.window, hunk_id(0));
         let width = viewport_width(cx, started.window);
-        let summary = bounds(cx, started.window, SUMMARY_ID);
-        assert_eq!(summary.left(), SIDE);
-        let apply = bounds(cx, started.window, APPLY_ID);
+        assert_eq!(bounds(cx, started.window, SUMMARY_ID).left(), SIDE);
+        let apply = bounds(cx, started.window, DONE_ID);
         assert_eq!(apply.right(), width - SIDE);
         assert_eq!(apply.size.height, BUTTON_HEIGHT);
         assert!(bounds(cx, started.window, REFRESH_ID).right() < apply.left());
         assert_refresh(cx, started.window, REFRESH_ID);
-        assert_eq!((hunk.left(), hunk.top(), hunk.size.height), (LIST_INSET, LIST_TOP, ROW_HEIGHT));
-        let commit = bounds(cx, started.window, KEEP_ID);
-        assert_eq!(commit.top(), hunk.top());
-        assert_eq!(commit.right(), width - LIST_INSET);
-        assert_eq!(commit.size.height, ROW_HEIGHT);
+        assert_eq!(bounds(cx, started.window, file_id(0)).size.height, ROW_HEIGHT);
+        assert_route_column(cx, started.window, file_id(0), COMMITS_COUNT_ID, KEEP_ID, CURRENT_ID);
+        // The commits a hunk may go into: `two` and `one`, without `@`.
+        assert_eq!(label(cx, started.window, COMMITS_COUNT_ID), "2 changes");
     }
 
     #[gpui_kit::test]
@@ -448,60 +734,26 @@ mod jj_repo {
     }
 
     #[gpui_kit::test]
-    fn escape_in_the_hunks_closes_the_window_and_writes_nothing(cx: &mut TestAppContext) {
+    fn cancel_closes_the_window_and_writes_nothing(cx: &mut TestAppContext) {
         let (fixture, one, _) = stack();
         let started = start(cx, &fixture);
-        press(cx, started.window, "escape");
+        press(cx, started.window, "secondary-w");
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
         assert!(!cx.update(|cx| cx.windows().contains(&started.window)), "the window closed");
         assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_BEFORE.to_vec()));
     }
 
     #[gpui_kit::test]
-    fn a_hunks_lines_take_the_editor_line_height(cx: &mut TestAppContext) {
-        let (fixture, ..) = stack();
-        let typography = Typography { size: gpui_kit::px(20.), ..Typography::default() };
-        let line = typography.line_height();
-        let settings = WindowSettings { typography, ..WindowSettings::default() };
-        let started = start_with(cx, &fixture, settings);
-        // `- 3` and `+ THREE`.
-        assert_eq!(bounds(cx, started.window, lines_id(0)).size.height, line + line);
-    }
-
-    #[gpui_kit::test]
-    fn the_keys_select_a_hunk_and_send_it_to_a_commit(cx: &mut TestAppContext) {
-        let (fixture, one, two) = stack();
-        let started = start(cx, &fixture);
-        press(cx, started.window, "down");
-        assert_eq!(selected(cx, &started.view), Some(0));
-        assert!(is_selected(cx, started.window, hunk_id(0)));
-        // Enter moves to the commits, on the one the hunk goes into: `one`, the second.
-        press(cx, started.window, "enter");
-        assert!(is_selected(cx, started.window, destination_id(1)));
-        press(cx, started.window, "up");
-        assert!(is_selected(cx, started.window, destination_id(0)));
-        press(cx, started.window, "enter");
-        assert_eq!(targets(cx, &started.view)[0].1.as_deref(), Some(two.commit.as_str()));
-        assert_eq!(selected(cx, &started.view), Some(1));
-        assert!(!is_selected(cx, started.window, destination_id(0)));
-        // Back in the hunks: Up selects the first hunk again.
-        press(cx, started.window, "up");
-        assert_eq!(selected(cx, &started.view), Some(0));
-        assert_eq!(targets(cx, &started.view)[1].1.as_deref(), Some(two.commit.as_str()));
-        assert_ne!(one.commit, two.commit);
-    }
-
-    #[gpui_kit::test]
     fn the_working_copy_tops_the_commits_newest_first(cx: &mut TestAppContext) {
         let (fixture, ..) = stack();
         let started = start(cx, &fixture);
-        // `@` sits on `two`, which sits on `one`.
+        // `@` sits on `two`, which sits on `one`. Each commit's row stands on its band.
         let [at, two, one] = [KEEP_ID.into(), destination_id(0), destination_id(1)]
             .map(|id: gpui_kit::ElementId| bounds(cx, started.window, id));
         assert_eq!((two.top(), one.top()), (at.bottom(), two.bottom()));
     }
 
-    /// Whether `@`, `two` and `one` are each marked as where the selected hunk goes.
+    /// Whether `@`, `two` and `one` are each marked as where the current hunk goes.
     fn marked(cx: &mut TestAppContext, started: &Started) -> [bool; 3] {
         act(cx, started.window, TestWindowExt::render_frame);
         [KEEP_ID.into(), destination_id(0), destination_id(1)].map(|id: gpui_kit::ElementId| {
@@ -510,251 +762,194 @@ mod jj_repo {
     }
 
     #[gpui_kit::test]
-    fn the_commit_the_selected_hunk_goes_into_is_marked(cx: &mut TestAppContext) {
+    fn the_commit_the_current_hunk_goes_into_is_marked(cx: &mut TestAppContext) {
         let (fixture, ..) = stack();
         let started = start(cx, &fixture);
-        assert_eq!(marked(cx, &started), [false; 3], "no hunk is selected");
-        click(cx, started.window, hunk_id(0));
         assert_eq!(marked(cx, &started), [false, false, true], "a.txt's goes into `one`");
-        // Keep it: the next hunk, which goes into `two`, is then selected.
-        click(cx, started.window, KEEP_ID);
+        // Keep it: the next hunk, which goes into `two`, is then current.
+        press(cx, started.window, "0");
         assert_eq!(marked(cx, &started), [false, true, false]);
-        click(cx, started.window, hunk_id(0));
+        press(cx, started.window, "secondary-up");
         assert_eq!(marked(cx, &started), [true, false, false], "kept");
-        // The keys move off the mark, which stays until Enter.
-        press(cx, started.window, "enter");
-        press(cx, started.window, "down");
-        assert!(is_selected(cx, started.window, destination_id(0)));
-        assert_eq!(marked(cx, &started), [true, false, false], "the choice stands");
     }
 
     #[gpui_kit::test]
-    fn up_past_the_commits_reaches_the_working_copy(cx: &mut TestAppContext) {
-        let (fixture, ..) = stack();
-        let started = start(cx, &fixture);
-        press(cx, started.window, "down");
-        press(cx, started.window, "enter");
-        for _ in 0..3 {
-            press(cx, started.window, "up");
-        }
-        assert!(is_selected(cx, started.window, KEEP_ID));
-        press(cx, started.window, "enter");
-        assert_eq!(targets(cx, &started.view)[0].1, None);
-    }
-
-    #[gpui_kit::test]
-    fn escape_leaves_the_commits_and_changes_nothing(cx: &mut TestAppContext) {
-        let (fixture, ..) = stack();
-        let started = start(cx, &fixture);
-        let before = targets(cx, &started.view);
-        press(cx, started.window, "down");
-        press(cx, started.window, "enter");
-        press(cx, started.window, "up");
-        press(cx, started.window, "escape");
-        assert!(!is_selected(cx, started.window, destination_id(0)));
-        assert_eq!(started.finished.codes(), [], "the window stays open");
-        // The keys move through the hunks again.
-        press(cx, started.window, "down");
-        assert_eq!(selected(cx, &started.view), Some(1));
-        assert_eq!(targets(cx, &started.view), before);
-    }
-
-    /// Ten lines with the second and the ninth changed: two hunks in one file.
-    const FAR_BEFORE: &[u8] = b"1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n";
-    const FAR_AFTER: &[u8] = b"1\nTWO\n3\n4\n5\n6\n7\n8\nNINE\n10\n";
-
-    /// One commit writes `a.txt` as `before`; the working copy on it holds `after`.
-    fn edited(before: &[u8], after: &[u8]) -> Fixture {
-        let fixture = Fixture::new();
-        let one = fixture.commit_on(&[], "one", &[("a.txt", before)]);
-        fixture.check_out(&[&one]);
-        fixture.check_out_to_disk();
-        std::fs::write(fixture.root().join("a.txt"), after).expect("a.txt is written");
-        fixture
-    }
-
-    /// Each side's text and title in the one open diff window.
-    fn compared(cx: &mut TestAppContext) -> [(String, String); 2] {
-        let (_, view) = only_window::<DiffWindow>(cx);
-        cx.read(|cx| {
-            let view = view.read(cx);
-            [Side::Left, Side::Right]
-                .map(|side| (view.document().text(side).to_string(), view.title(side).to_string()))
-        })
-    }
-
-    /// The left pane's bytes beside which the one open diff window marks the current
-    /// difference.
-    fn current(cx: &mut TestAppContext) -> Option<std::ops::Range<usize>> {
-        let (window, view) = only_window::<DiffWindow>(cx);
-        act(cx, window, TestWindowExt::render_frame);
-        cx.run_until_parked();
-        let bars = cx.read(|cx| view.read(cx).edge_bars(Side::Left, cx));
-        assert!(bars.len() <= 1, "{bars:?}");
-        bars.into_iter().next()
-    }
-
-    #[gpui_kit::test]
-    fn a_hunk_s_button_opens_its_file_on_that_hunk(cx: &mut TestAppContext) {
-        let fixture = edited(FAR_BEFORE, FAR_AFTER);
-        let started = start(cx, &fixture);
-        click(cx, started.window, diff_id(1));
-        let sides = [(FAR_BEFORE, "@-"), (FAR_AFTER, "@")].map(|(text, title)| {
-            (String::from_utf8(text.to_vec()).expect("text"), title.to_owned())
-        });
-        assert_eq!(compared(cx), sides);
-        // `9` follows eight two-byte lines.
-        assert_eq!(current(cx), Some(16..18));
-        assert_eq!(selected(cx, &started.view), Some(1));
-    }
-
-    #[gpui_kit::test]
-    fn a_double_click_on_a_hunk_or_its_lines_opens_it(cx: &mut TestAppContext) {
-        for id in [hunk_id(1), lines_id(1)] {
-            let fixture = edited(FAR_BEFORE, FAR_AFTER);
-            let started = start(cx, &fixture);
-            click(cx, started.window, id.clone());
-            assert_eq!(selected(cx, &started.view), Some(1), "{id:?}");
-            assert_eq!(windows::<DiffWindow>(cx).len(), 0, "one click on {id:?} selects");
-            act(cx, started.window, |window, cx| window.double_click(id.clone(), cx));
-            cx.run_until_parked();
-            assert_eq!(current(cx), Some(16..18), "{id:?}");
-            let (diff, _) = only_window::<DiffWindow>(cx);
-            press(cx, diff, "secondary-w");
-        }
-    }
-
-    #[gpui_kit::test]
-    fn space_opens_the_selected_hunk_from_the_hunks_alone(cx: &mut TestAppContext) {
-        let fixture = edited(FAR_BEFORE, FAR_AFTER);
-        let started = start(cx, &fixture);
-        press(cx, started.window, "space");
-        assert_eq!(windows::<DiffWindow>(cx).len(), 0, "no hunk is selected");
-        press(cx, started.window, "down");
-        press(cx, started.window, "enter");
-        press(cx, started.window, "space");
-        assert_eq!(windows::<DiffWindow>(cx).len(), 0, "the commits hold the keys");
-        press(cx, started.window, "escape");
-        press(cx, started.window, "space");
-        // `2` follows one two-byte line.
-        assert_eq!(current(cx), Some(2..4));
-    }
-
-    #[gpui_kit::test]
-    fn both_sides_of_a_hunk_s_diff_are_read_only(cx: &mut TestAppContext) {
-        let fixture = edited(FAR_BEFORE, FAR_AFTER);
-        let started = start(cx, &fixture);
-        click(cx, started.window, diff_id(0));
-        let (diff, view) = only_window::<DiffWindow>(cx);
-        for side in [Side::Left, Side::Right] {
-            let before = compared(cx);
-            act(cx, diff, |window, cx| {
-                let editor = view.read(cx).editor(side).clone();
-                editor.update(cx, |state, cx| state.focus(window, cx));
-            });
-            press(cx, diff, "x");
-            assert_eq!(compared(cx), before, "{side:?}");
-        }
-    }
-
-    #[gpui_kit::test]
-    fn closing_the_diff_window_keeps_the_choices(cx: &mut TestAppContext) {
-        let (fixture, _, two) = stack();
-        let started = start(cx, &fixture);
-        click(cx, started.window, hunk_id(0));
-        click(cx, started.window, destination_id(0));
-        click(cx, started.window, diff_id(0));
-        let (diff, _) = only_window::<DiffWindow>(cx);
-        press(cx, diff, "secondary-w");
-        assert_eq!(windows::<DiffWindow>(cx).len(), 0);
-        assert_eq!(targets(cx, &started.view)[0].1.as_deref(), Some(two.commit.as_str()));
-        assert_eq!(selected(cx, &started.view), Some(0));
-        assert_eq!(started.finished.codes(), [], "the run goes on");
-        // The list takes the keys again, and another hunk opens.
-        press(cx, started.window, "down");
-        press(cx, started.window, "space");
-        assert_eq!(compared(cx)[1].0, "x\nY\nz\n");
-    }
-
-    #[gpui_kit::test]
-    fn one_diff_window_is_open_at_a_time_and_holds_the_absorb_window_open(cx: &mut TestAppContext) {
-        let (fixture, ..) = stack();
-        let started = start(cx, &fixture);
-        click(cx, started.window, diff_id(0));
-        let (first, _) = only_window::<DiffWindow>(cx);
-        click(cx, started.window, diff_id(1));
-        assert_eq!(only_window::<DiffWindow>(cx).0, first);
-        assert!(!VisualTestContext::from_window(started.window, cx).simulate_close());
-        cx.run_until_parked();
-        assert_eq!(started.finished.codes(), []);
-    }
-
-    #[gpui_kit::test]
-    fn closing_while_a_hunk_loads_ends_the_run_without_its_window(cx: &mut TestAppContext) {
-        let (fixture, ..) = stack();
-        let started = start(cx, &fixture);
-        act(cx, started.window, TestWindowExt::render_frame);
-        act(cx, started.window, |window, cx| window.click(diff_id(0), cx));
-        assert!(!VisualTestContext::from_window(started.window, cx).simulate_close());
-        assert_eq!(started.finished.codes(), []);
-        cx.run_until_parked();
-        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
-        assert_eq!(windows::<DiffWindow>(cx).len(), 0);
-    }
-
-    #[gpui_kit::test]
-    fn a_hunk_shows_as_listed_after_the_file_changes_on_disk(cx: &mut TestAppContext) {
-        let fixture = edited(FAR_BEFORE, FAR_AFTER);
-        let started = start(cx, &fixture);
-        std::fs::write(fixture.root().join("a.txt"), b"gone\n").expect("a.txt is written");
-        click(cx, started.window, diff_id(1));
-        assert_eq!(compared(cx)[1].0.as_bytes(), FAR_AFTER);
-        assert_eq!(current(cx), Some(16..18));
-    }
-
-    #[gpui_kit::test]
-    fn a_deleted_file_opens_with_an_empty_right_side(cx: &mut TestAppContext) {
-        let fixture = edited(A_BEFORE, A_AFTER);
+    fn a_deleted_file_shows_an_empty_right_pane(cx: &mut TestAppContext) {
+        let (fixture, _) = edited(A_BEFORE, A_AFTER);
         std::fs::remove_file(fixture.root().join("a.txt")).expect("a.txt is removed");
         let started = start(cx, &fixture);
-        click(cx, started.window, diff_id(0));
-        assert_eq!(compared(cx)[1], (String::new(), "@ (no file)".to_owned()));
+        let at = &fixture.working_copy_commit().change_id[..vcs_jj::SHORT_ID];
+        let right = panes(cx, &started.view).map(|[_, right]| right);
+        assert_eq!(right, Some((String::new(), format!("@ {at} (no file)"))));
     }
 
     #[gpui_kit::test]
     fn a_whitespace_hunk_shows_though_the_settings_ignore_whitespace(cx: &mut TestAppContext) {
-        let fixture = edited(b"1\n2\n3\n", b"1\n2 \n3\n");
+        let (fixture, _) = edited(b"1\n2\n3\n", b"1\n2 \n3\n");
         let diff_options = DiffOptions { whitespace: Whitespace::All, ..DiffOptions::default() };
         let settings = WindowSettings { diff_options, ..WindowSettings::default() };
         let started = start_with(cx, &fixture, settings);
-        click(cx, started.window, diff_id(0));
-        assert_eq!(current(cx), Some(2..4));
+        let first = Some(target_band(cx, 1));
+        assert_eq!(band_at(cx, &started, Side::Right, 1), first);
     }
 
     #[gpui_kit::test]
-    fn a_hunk_that_is_not_text_says_why_and_opens_nothing(cx: &mut TestAppContext) {
-        let fixture = edited(b"1\n2\n", b"1\n\0\x01\n");
+    fn a_file_that_is_not_text_says_why_in_place_of_the_panes(cx: &mut TestAppContext) {
+        let (fixture, _) = edited(b"1\n2\n", b"1\n\0\x01\n");
         let started = start(cx, &fixture);
-        click(cx, started.window, diff_id(0));
-        assert_eq!(windows::<DiffWindow>(cx).len(), 0);
-        let said = note(cx, &started.view).expect("a note");
+        assert_eq!(panes(cx, &started.view), None);
+        let said = label(cx, started.window, absorb_window::PANES_NOTE_ID);
         assert!(said.contains("a.txt"), "{said}");
         // The window is free to close.
-        press(cx, started.window, "escape");
+        press(cx, started.window, "secondary-w");
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 
     #[gpui_kit::test]
-    fn the_diff_button_is_an_icon_at_the_row_end_under_a_long_path(cx: &mut TestAppContext) {
+    fn a_skipped_path_shows_under_the_lists(cx: &mut TestAppContext) {
         let fixture = Fixture::new();
-        let path = format!("{}/a.txt", "directory".repeat(20));
-        let one = fixture.commit_on(&[], "one", &[(path.as_str(), A_BEFORE)]);
-        fixture.check_out(&[&one]);
+        // @ is a merge whose parents conflict at c.txt; the resolution on disk changes it.
+        fixture.three_way("c.txt", [b"base\n", b"left\n", b"right\n"]);
         fixture.check_out_to_disk();
-        std::fs::write(fixture.root().join(&path), A_AFTER).expect("the file is written");
+        std::fs::write(fixture.root().join("c.txt"), b"resolved\n").expect("c.txt is written");
         let started = start(cx, &fixture);
-        assert_eq!(bounds(cx, started.window, hunk_id(0)).size.height, ROW_HEIGHT);
-        let name = "Open in the diff window";
-        assert_row_icon_button(cx, started.window, hunk_id(0), diff_id(0), name);
+        assert_eq!(
+            label(cx, started.window, SKIPPED_ID),
+            "Skipped c.txt: conflicted in the parents"
+        );
+        assert_eq!(label(cx, started.window, absorb_window::EMPTY_ID), "Nothing to absorb.");
+    }
+
+    const NEW_FILE: &str = "c.txt";
+
+    /// [`stack`] with a new file, `c.txt`: hunk 1 of `a.txt` goes into `one`, hunk 2 of
+    /// `b.txt` into `two`, and the new file, change 3, stays.
+    fn with_new_file() -> (Fixture, Committed, Committed) {
+        let (fixture, one, two) = stack();
+        std::fs::write(fixture.root().join(NEW_FILE), b"new\n").expect("c.txt is written");
+        (fixture, one, two)
+    }
+
+    /// Press `key` with the files and panes focused, where the keys route the current hunk.
+    fn send(cx: &mut TestAppContext, started: &Started, key: &str) {
+        let focus = cx.read(|cx| started.view.read(cx).changes_focus_handle());
+        act(cx, started.window, |window, cx| window.focus(&focus, cx));
+        press(cx, started.window, key);
+    }
+
+    /// Make the new file current: 1 and 2 send the hunks before it where they go already.
+    fn to_new_file(cx: &mut TestAppContext, started: &Started) {
+        send(cx, started, "2");
+        send(cx, started, "1");
+        assert_eq!(current(cx, &started.view), Some(2));
+    }
+
+    fn apply_blocked(cx: &mut TestAppContext, started: &Started) -> Option<String> {
+        cx.read(|cx| started.view.read(cx).apply_blocked(cx).map(|text| text.to_string()))
+    }
+
+    #[gpui_kit::test]
+    fn a_new_commit_follows_the_commits_with_the_next_digit(cx: &mut TestAppContext) {
+        let (fixture, one, two) = stack();
+        let started = start(cx, &fixture);
+        assert_eq!(label(cx, started.window, ADD_ID), "Add commit");
+        click(cx, started.window, ADD_ID);
+        assert_eq!(label(cx, started.window, new_commit_id(1)), "3 New commit 1");
+        let choice = |label: String, checked| (label, checked);
+        assert_eq!(
+            change_choices(cx, &started),
+            [
+                choice(format!("Send to {}", short(&two)), false),
+                choice(format!("Send to {}", short(&one)), true),
+                choice("Send to new commit 1".to_owned(), false),
+                choice("Keep in @".to_owned(), false),
+            ]
+        );
+        send(cx, &started, "3");
+        assert_eq!(label(cx, started.window, dot_id(0, 0)), "Hunk 1 goes into new commit 1");
+        assert_eq!(label(cx, started.window, new_commit_id(1)), "3 New commit 1 · 1 hunk");
+    }
+
+    #[gpui_kit::test]
+    fn a_whole_path_goes_only_into_a_new_commit(cx: &mut TestAppContext) {
+        let (fixture, ..) = with_new_file();
+        let started = start(cx, &fixture);
+        to_new_file(cx, &started);
+        assert_eq!(change_choices(cx, &started), [("Keep in @".to_owned(), true)]);
+        send(cx, &started, "1");
+        assert_eq!(label(cx, started.window, dot_id(2, 0)), "Hunk 3 stays in @");
+        assert_eq!(current(cx, &started.view), Some(2), "a refused digit stays on the change");
+        send(cx, &started, "shift-1");
+        assert_eq!(label(cx, started.window, dot_id(2, 0)), "Hunk 3 stays in @");
+        // A click cycles past the commits it cannot go into.
+        click(cx, started.window, dot_id(2, 0));
+        assert_eq!(label(cx, started.window, dot_id(2, 0)), "Hunk 3 stays in @");
+        click(cx, started.window, ADD_ID);
+        click(cx, started.window, dot_id(2, 0));
+        assert_eq!(label(cx, started.window, dot_id(2, 0)), "Hunk 3 goes into new commit 1");
+        click(cx, started.window, dot_id(2, 0));
+        assert_eq!(label(cx, started.window, dot_id(2, 0)), "Hunk 3 stays in @");
+    }
+
+    #[gpui_kit::test]
+    fn apply_is_off_while_a_new_commit_has_no_change_or_no_description(cx: &mut TestAppContext) {
+        let (fixture, ..) = with_new_file();
+        let started = start(cx, &fixture);
+        click(cx, started.window, ADD_ID);
+        assert_eq!(apply_blocked(cx, &started).as_deref(), Some("New commit 1 has no change"));
+        to_new_file(cx, &started);
+        send(cx, &started, "3");
+        assert_eq!(apply_blocked(cx, &started).as_deref(), Some("New commit 1 has no description"));
+        assert_eq!(
+            label(cx, started.window, absorb_window::NOTE_ID),
+            "New commit 1 has no description"
+        );
+        click(cx, started.window, DONE_ID);
+        assert_eq!(started.finished.codes(), []);
+        assert_eq!(
+            fixture.held_in(&fixture.working_copy_commit(), NEW_FILE),
+            Held::File(b"new\n".to_vec())
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_new_commit_with_no_change_can_be_removed(cx: &mut TestAppContext) {
+        let (fixture, ..) = stack();
+        let started = start(cx, &fixture);
+        click(cx, started.window, ADD_ID);
+        click(cx, started.window, REMOVE_ID);
+        assert_eq!(apply_blocked(cx, &started), None);
+        assert_eq!(change_choices(cx, &started).len(), 3, "two commits and Keep in @");
+    }
+
+    #[gpui_kit::test]
+    fn apply_writes_the_new_commit_under_at_with_its_description(cx: &mut TestAppContext) {
+        let (fixture, one, two) = with_new_file();
+        let (started, reports) = start_reporting(cx, &fixture, WindowSettings::default());
+        click(cx, started.window, ADD_ID);
+        to_new_file(cx, &started);
+        send(cx, &started, "3");
+        click(cx, started.window, new_description_id(1));
+        type_text(cx, started.window, "Add c");
+        cx.run_until_parked();
+        click(cx, started.window, DONE_ID);
+        assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_AFTER.to_vec()));
+        let two = fixture.latest(&two);
+        assert_eq!(fixture.held_in(&two, "b.txt"), Held::File(B_AFTER.to_vec()));
+        assert_eq!(fixture.held_in(&two, NEW_FILE), Held::Absent);
+        let added = fixture
+            .visible_commits()
+            .into_iter()
+            .find(|v| v.description == "Add c")
+            .expect("the new commit");
+        assert_eq!(added.parents, std::slice::from_ref(&two.commit));
+        assert_eq!(fixture.held_in(&added.commit, NEW_FILE), Held::File(b"new\n".to_vec()));
+        let at = fixture.working_copy_commit();
+        assert_eq!(fixture.parents_of(&at), std::slice::from_ref(&added.commit.commit));
+        assert_eq!(
+            *reports.borrow(),
+            ["Absorbed 2 hunks into 2 commits.\nMoved 1 change into 1 new commit."]
+        );
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 }

@@ -456,6 +456,45 @@ fn a_git_repository_has_no_working_copy_to_snapshot() {
     assert!(RunRepository::none().working_copy().is_none());
 }
 
+/// The split window reads a file of git's listing from its snapshot of the files on disk and
+/// from `HEAD`, as the listing read them; before the first commit, the left side is empty.
+#[test]
+fn a_file_of_a_split_in_git_loads_as_listed() {
+    use merge_session::jj_native::{Placement, SplitRequest};
+    let request = SplitRequest {
+        rev: None,
+        paths: &[],
+        commits: &[],
+        to: &[],
+        lines: &[],
+        placement: Placement::default(),
+        apply: false,
+        listed_at: None,
+    };
+    let content = |text: &merge_core::text::Text| text.content().to_owned();
+    let fixture = Fixture::new();
+    let root = fixture.root().as_std_path();
+    let discovery = merge_session::repository::Discovery::default();
+    fixture.write("a.txt", b"one\n");
+    let listed = merge_session::jj_native::split(root, &[], &request, &discovery).expect("listed");
+    let file =
+        native::load_absorbed(&mut discovery.find([root]), &listed.source_id, "a.txt".into())
+            .expect("the file loads");
+    assert_eq!(
+        (content(&file.parents), file.at.as_ref().map(content)),
+        (String::new(), Some("one\n".to_owned()))
+    );
+    fixture.commit("one", &[("a.txt", b"one\n")]);
+    fixture.write("a.txt", b"two\n");
+    let listed = merge_session::jj_native::split(root, &[], &request, &discovery).expect("listed");
+    fixture.write("a.txt", b"three\n");
+    let file =
+        native::load_absorbed(&mut discovery.find([root]), &listed.source_id, "a.txt".into())
+            .expect("the file loads");
+    assert_eq!(content(&file.parents), "one\n");
+    assert_eq!(file.at.as_ref().map(content), Some("two\n".to_owned()));
+}
+
 mod jj_repo {
     use std::path::Path;
 
@@ -672,12 +711,11 @@ mod jj_repo {
         fixture: &Fixture,
         then: impl FnOnce(),
     ) -> Result<native::AbsorbedFile, native::NativeError> {
-        const LIST_ONLY: bool = false;
         let root = fixture.root().as_std_path();
         let discovery = Discovery::default();
-        let listed =
-            merge_session::jj_native::absorb(root, &[], None, &[], LIST_ONLY, None, &discovery)
-                .expect("the hunks list");
+        let request = merge_session::jj_native::AbsorbRequest::default();
+        let listed = merge_session::jj_native::absorb(root, &[], &request, &discovery)
+            .expect("the hunks list");
         then();
         native::load_absorbed(&mut discovery.find([root]), &listed.at, "a.txt".into())
     }

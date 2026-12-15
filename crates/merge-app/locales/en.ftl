@@ -197,10 +197,24 @@ version-other = (other)
 
 absorb-title = Absorb
 absorb-empty = Nothing to absorb.
-absorb-apply = Apply
+absorb-done = Done
 absorb-undo = Undo
 absorb-undone = The absorb is undone.
-absorb-open-diff = Open in the diff window
+absorb-send-to = Send to { $change }
+absorb-dot-commit = Hunk { $number } goes into { $change }
+absorb-dot-stays = Hunk { $number } stays in @
+absorb-new-commit = New commit { $commit }
+absorb-send-to-new = Send to new commit { $commit }
+absorb-dot-new = Hunk { $number } goes into new commit { $commit }
+absorb-new-description = Description of new commit { $commit }
+absorb-blocked-change = New commit { $commit } has no change
+absorb-blocked-description = New commit { $commit } has no description
+absorb-new-note = Moved { $changes } into { $commits }.
+count-new-commits =
+    { $count ->
+        [one] { $count } new commit
+       *[other] { $count } new commits
+    }
 absorb-note = Absorbed { $hunks } into { $commits }.
 absorb-kept =
     { $count ->
@@ -226,7 +240,7 @@ split-write = Done
 split-add = Add commit
 split-save = Save commits and continue
 split-send-to = Send to commit { $commit }
-split-keep-in-working-copy = Keep in @
+split-keep-in = Keep in { $change }
 split-remove = Remove commit
 split-under = Under @
 split-parallel = Parallel
@@ -234,7 +248,8 @@ split-commit = Commit { $number }
 split-description = Description of commit { $number }
 split-note = Split { $changes } into { $commits }.
 split-dot-commit = Change { $number } goes to commit { $commit }
-split-dot-stays = Change { $number } stays in @
+split-dot-stays = Change { $number } stays in { $change }
+route-dot-divided = Change { $number } is divided by its lines
 split-blocked-change = Commit { $commit } has no change
 split-blocked-description = Commit { $commit } has no description
 
@@ -554,12 +569,28 @@ err-unknown-operation = no operation { $op }: { $reason }
 err-no-working-copy-at = the workspace has no @ at operation { $op }
 err-no-hunk = no hunk { $hunk }; there are { $count }
 err-not-a-destination = { $rev } is not a mutable ancestor of @ in --into
+err-whole-path-move = change { $change } is a whole path; only a new commit takes it
+err-lines-into-existing = change { $change } goes into an existing commit; a hunk with line choices stays or goes into a new commit
+err-not-a-hunk = change { $change } is not a hunk; only a hunk has lines
+err-no-line = change { $change } holds no { $side ->
+        [removed] removed
+       *[added] added
+    } line { $line }
+err-no-lines = change { $change }: the range of { $side ->
+        [removed] removed
+       *[added] added
+    } lines is empty
 err-no-change = no change { $change }; there are { $count }
 err-no-commit = no commit { $commit }; there are { $count }
 err-empty-commit = commit { $commit } takes no change
-err-parallel-with-children = @ has children; --parallel splits only a commit without children
+err-parallel-with-children = { $commit } has children; --parallel splits only a commit without children
 err-dragged-path = { $path } would change too: move a file and the directory that replaces it together
 err-repository-moved = the repository changed since operation { $op }; list the hunks again
+err-git-in-progress = git { $command } has not finished; finish it or abort it first
+err-index-conflicted = the index holds conflicts; resolve them first
+err-working-copy-moved = the working copy changed since listing { $id }; list the changes again
+err-cannot-sign = commit.gpgsign is on, and triad cannot sign commits
+err-git-no-identity = user.name and user.email are not set; git needs them to commit
 err-changed-since-absorb = the repository changed since the absorb, which is not undone; see jj op log
 err-changed-since-preview = the repository changed since the preview at operation { $op }; nothing is written. Save again to preview it afresh
 err-same-file = cannot save { $path }: both sides are this file, with different edits

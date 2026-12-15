@@ -200,10 +200,25 @@ version-other = (inna)
 
 absorb-title = Wchłanianie
 absorb-empty = Nie ma czego wchłonąć.
-absorb-apply = Zastosuj
+absorb-done = Gotowe
 absorb-undo = Cofnij
 absorb-undone = Wchłonięcie zostało cofnięte.
-absorb-open-diff = Otwórz w oknie porównania
+absorb-send-to = Wyślij do { $change }
+absorb-dot-commit = Fragment { $number } trafia do { $change }
+absorb-dot-stays = Fragment { $number } zostaje w @
+absorb-new-commit = Nowy commit { $commit }
+absorb-send-to-new = Wyślij do nowego commita { $commit }
+absorb-dot-new = Fragment { $number } trafia do nowego commita { $commit }
+absorb-new-description = Opis nowego commita { $commit }
+absorb-blocked-change = Nowy commit { $commit } nie ma zmian
+absorb-blocked-description = Nowy commit { $commit } nie ma opisu
+absorb-new-note = Przeniesiono { $changes } do { $commits }.
+count-new-commits =
+    { $count ->
+        [one] { $count } nowego commita
+        [few] { $count } nowe commity
+       *[many] { $count } nowych commitów
+    }
 absorb-note = Wchłonięto { $hunks } do { $commits }.
 absorb-kept =
     { $count ->
@@ -231,7 +246,7 @@ split-write = Gotowe
 split-add = Dodaj commit
 split-save = Zapisz commity i kontynuuj
 split-send-to = Wyślij do commita { $commit }
-split-keep-in-working-copy = Zostaw w @
+split-keep-in = Zostaw w { $change }
 split-remove = Usuń commit
 split-under = Pod @
 split-parallel = Równolegle
@@ -239,7 +254,8 @@ split-commit = Commit { $number }
 split-description = Opis commitu { $number }
 split-note = Podzielono { $changes } na { $commits }.
 split-dot-commit = Zmiana { $number } trafia do commitu { $commit }
-split-dot-stays = Zmiana { $number } zostaje w @
+split-dot-stays = Zmiana { $number } zostaje w { $change }
+route-dot-divided = Zmiana { $number } jest podzielona na wiersze
 split-blocked-change = Commit { $commit } nie ma żadnej zmiany
 split-blocked-description = Commit { $commit } nie ma opisu
 
@@ -562,12 +578,28 @@ err-unknown-operation = brak operacji { $op }: { $reason }
 err-no-working-copy-at = obszar roboczy nie ma @ w operacji { $op }
 err-no-hunk = brak fragmentu { $hunk }; liczba fragmentów: { $count }
 err-not-a-destination = { $rev } nie jest zmiennym przodkiem @ w --into
+err-whole-path-move = zmiana { $change } to cała ścieżka; przyjmuje ją tylko nowy commit
+err-lines-into-existing = zmiana { $change } trafia do istniejącego commita; fragment z wybranymi wierszami zostaje albo trafia do nowego commita
+err-not-a-hunk = zmiana { $change } nie jest fragmentem; tylko fragment ma wiersze
+err-no-line = zmiana { $change } nie ma { $side ->
+        [removed] usuniętego
+       *[added] dodanego
+    } wiersza { $line }
+err-no-lines = zmiana { $change }: zakres { $side ->
+        [removed] usuniętych
+       *[added] dodanych
+    } wierszy jest pusty
 err-no-change = brak zmiany { $change }; liczba zmian: { $count }
 err-no-commit = brak commita { $commit }; liczba commitów: { $count }
 err-empty-commit = commit { $commit } nie dostaje żadnej zmiany
-err-parallel-with-children = @ ma potomków; --parallel dzieli tylko commit bez potomków
+err-parallel-with-children = { $commit } ma potomków; --parallel dzieli tylko commit bez potomków
 err-dragged-path = { $path } też by się zmienił: przenieś razem plik i katalog, który go zastępuje
 err-repository-moved = repozytorium zmieniło się od operacji { $op }; wyświetl fragmenty ponownie
+err-git-in-progress = git { $command } nie został ukończony; najpierw go ukończ lub przerwij
+err-index-conflicted = indeks zawiera konflikty; najpierw je rozwiąż
+err-working-copy-moved = kopia robocza zmieniła się od listy { $id }; wyświetl zmiany ponownie
+err-cannot-sign = commit.gpgsign jest włączone, a triad nie umie podpisywać commitów
+err-git-no-identity = user.name i user.email nie są ustawione; git potrzebuje ich do commitów
 err-changed-since-absorb = repozytorium zmieniło się od wchłonięcia, które nie zostaje cofnięte; zobacz jj op log
 err-changed-since-preview = repozytorium zmieniło się od podglądu przy operacji { $op }; nic nie zapisano. Zapisz ponownie, aby zobaczyć nowy podgląd
 err-same-file = nie można zapisać { $path }: obie strony to ten plik, z różnymi zmianami

@@ -192,10 +192,24 @@ version-other = (annan)
 
 absorb-title = Absorbera
 absorb-empty = Inget att absorbera.
-absorb-apply = Verkställ
+absorb-done = Klar
 absorb-undo = Ångra
 absorb-undone = Absorberingen är ångrad.
-absorb-open-diff = Öppna i jämförelsefönstret
+absorb-send-to = Skicka till { $change }
+absorb-dot-commit = Hunk { $number } går till { $change }
+absorb-dot-stays = Hunk { $number } stannar i @
+absorb-new-commit = Ny commit { $commit }
+absorb-send-to-new = Skicka till ny commit { $commit }
+absorb-dot-new = Hunk { $number } går till ny commit { $commit }
+absorb-new-description = Beskrivning av ny commit { $commit }
+absorb-blocked-change = Ny commit { $commit } har ingen ändring
+absorb-blocked-description = Ny commit { $commit } har ingen beskrivning
+absorb-new-note = Flyttade { $changes } till { $commits }.
+count-new-commits =
+    { $count ->
+        [one] { $count } ny commit
+       *[other] { $count } nya commits
+    }
 absorb-note = { $hunks } absorberade i { $commits }.
 absorb-kept =
     { $count ->
@@ -221,7 +235,7 @@ split-write = Klar
 split-add = Lägg till en commit
 split-save = Spara commitarna och fortsätt
 split-send-to = Skicka till commit { $commit }
-split-keep-in-working-copy = Behåll i @
+split-keep-in = Behåll i { $change }
 split-remove = Ta bort commit
 split-under = Under @
 split-parallel = Parallellt
@@ -229,7 +243,8 @@ split-commit = Commit { $number }
 split-description = Beskrivning av commit { $number }
 split-note = { $changes } delade i { $commits }.
 split-dot-commit = Ändring { $number } går till commit { $commit }
-split-dot-stays = Ändring { $number } stannar i @
+split-dot-stays = Ändring { $number } stannar i { $change }
+route-dot-divided = Ändring { $number } är uppdelad per rad
 split-blocked-change = Commit { $commit } har ingen ändring
 split-blocked-description = Commit { $commit } har ingen beskrivning
 
@@ -547,12 +562,28 @@ err-unknown-operation = ingen operation { $op }: { $reason }
 err-no-working-copy-at = arbetsytan har inget @ vid operation { $op }
 err-no-hunk = inget stycke { $hunk }; det finns { $count }
 err-not-a-destination = { $rev } är ingen föränderlig förfader till @ i --into
+err-whole-path-move = ändring { $change } är en hel sökväg; bara en ny commit tar emot den
+err-lines-into-existing = ändring { $change } går till en befintlig commit; ett stycke med valda rader stannar eller går till en ny commit
+err-not-a-hunk = ändring { $change } är inte ett stycke; bara ett stycke har rader
+err-no-line = ändring { $change } har ingen { $side ->
+        [removed] borttagen
+       *[added] tillagd
+    } rad { $line }
+err-no-lines = ändring { $change }: intervallet av { $side ->
+        [removed] borttagna
+       *[added] tillagda
+    } rader är tomt
 err-no-change = ingen ändring { $change }; det finns { $count }
 err-no-commit = ingen commit { $commit }; det finns { $count }
 err-empty-commit = commit { $commit } får ingen ändring
-err-parallel-with-children = @ har barn; --parallel delar bara en commit utan barn
+err-parallel-with-children = { $commit } har barn; --parallel delar bara en commit utan barn
 err-dragged-path = { $path } skulle också ändras: flytta en fil och katalogen som ersätter den tillsammans
 err-repository-moved = förrådet har ändrats sedan operation { $op }; lista styckena igen
+err-git-in-progress = git { $command } är inte klart; slutför eller avbryt det först
+err-index-conflicted = indexet innehåller konflikter; lös dem först
+err-working-copy-moved = arbetskopian har ändrats sedan lista { $id }; lista ändringarna igen
+err-cannot-sign = commit.gpgsign är på, och triad kan inte signera incheckningar
+err-git-no-identity = user.name och user.email är inte satta; git behöver dem för incheckningar
 err-changed-since-absorb = lagret har ändrats sedan absorberingen, som inte ångras; se jj op log
 err-changed-since-preview = förrådet har ändrats sedan förhandsvisningen vid operation { $op }; inget skrevs. Spara igen för en ny förhandsvisning
 err-same-file = kan inte spara { $path }: båda sidorna är den här filen, med olika ändringar

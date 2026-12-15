@@ -91,9 +91,11 @@ pub struct Absorb {
     pub into: Option<String>,
 }
 
-/// `split [PATH...]` in a window (spec §7.5.6).
+/// `split [PATH...] [-r REV]` in a window (spec §7.5.6).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Split {
+    /// The revset of the commit to split; none for `@`.
+    pub rev: Option<String>,
     /// Only the changes under these paths; none for every path.
     pub paths: Vec<PathBuf>,
 }

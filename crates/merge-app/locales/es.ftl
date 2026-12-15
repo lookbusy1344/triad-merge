@@ -192,10 +192,24 @@ version-other = (otro)
 
 absorb-title = Absorber
 absorb-empty = Nada que absorber.
-absorb-apply = Aplicar
+absorb-done = Hecho
 absorb-undo = Deshacer
 absorb-undone = La absorción se deshizo.
-absorb-open-diff = Abrir en la ventana de comparación
+absorb-send-to = Enviar a { $change }
+absorb-dot-commit = El fragmento { $number } va a { $change }
+absorb-dot-stays = El fragmento { $number } se queda en @
+absorb-new-commit = Commit nuevo { $commit }
+absorb-send-to-new = Enviar al commit nuevo { $commit }
+absorb-dot-new = El fragmento { $number } va al commit nuevo { $commit }
+absorb-new-description = Descripción del commit nuevo { $commit }
+absorb-blocked-change = El commit nuevo { $commit } no tiene cambios
+absorb-blocked-description = El commit nuevo { $commit } no tiene descripción
+absorb-new-note = Se movieron { $changes } a { $commits }.
+count-new-commits =
+    { $count ->
+        [one] { $count } commit nuevo
+       *[other] { $count } commits nuevos
+    }
 absorb-note = Se absorbieron { $hunks } en { $commits }.
 absorb-kept =
     { $count ->
@@ -221,7 +235,7 @@ split-write = Hecho
 split-add = Añadir commit
 split-save = Guardar los commits y continuar
 split-send-to = Enviar al commit { $commit }
-split-keep-in-working-copy = Mantener en @
+split-keep-in = Mantener en { $change }
 split-remove = Quitar commit
 split-under = Bajo @
 split-parallel = En paralelo
@@ -229,7 +243,8 @@ split-commit = Commit { $number }
 split-description = Descripción del commit { $number }
 split-note = Se dividieron { $changes } en { $commits }.
 split-dot-commit = El cambio { $number } va al commit { $commit }
-split-dot-stays = El cambio { $number } se queda en @
+split-dot-stays = El cambio { $number } se queda en { $change }
+route-dot-divided = El cambio { $number } está dividido por líneas
 split-blocked-change = El commit { $commit } no tiene ningún cambio
 split-blocked-description = El commit { $commit } no tiene descripción
 
@@ -547,12 +562,28 @@ err-unknown-operation = no existe la operación { $op }: { $reason }
 err-no-working-copy-at = el espacio de trabajo no tiene @ en la operación { $op }
 err-no-hunk = no existe el bloque { $hunk }; hay { $count }
 err-not-a-destination = { $rev } no es un ancestro mutable de @ en --into
+err-whole-path-move = el cambio { $change } es una ruta completa; solo un commit nuevo la acepta
+err-lines-into-existing = el cambio { $change } va a un commit existente; un bloque con líneas elegidas se queda o va a un commit nuevo
+err-not-a-hunk = el cambio { $change } no es un bloque; solo un bloque tiene líneas
+err-no-line = el cambio { $change } no tiene la línea { $side ->
+        [removed] eliminada
+       *[added] añadida
+    } { $line }
+err-no-lines = cambio { $change }: el rango de líneas { $side ->
+        [removed] eliminadas
+       *[added] añadidas
+    } está vacío
 err-no-change = no existe el cambio { $change }; hay { $count }
 err-no-commit = no existe el commit { $commit }; hay { $count }
 err-empty-commit = el commit { $commit } no recibe ningún cambio
-err-parallel-with-children = @ tiene hijos; --parallel solo divide un commit sin hijos
+err-parallel-with-children = { $commit } tiene hijos; --parallel solo divide un commit sin hijos
 err-dragged-path = { $path } también cambiaría: mueva juntos un archivo y el directorio que lo sustituye
 err-repository-moved = el repositorio cambió desde la operación { $op }; vuelva a listar los bloques
+err-git-in-progress = git { $command } no ha terminado; termínelo o cancélelo primero
+err-index-conflicted = el índice contiene conflictos; resuélvalos primero
+err-working-copy-moved = la copia de trabajo cambió desde la lista { $id }; vuelva a listar los cambios
+err-cannot-sign = commit.gpgsign está activo y triad no puede firmar commits
+err-git-no-identity = user.name y user.email no están definidos; git los necesita para hacer commits
 err-changed-since-absorb = el repositorio cambió desde la absorción, que no se deshace; consulte jj op log
 err-changed-since-preview = el repositorio cambió desde la vista previa en la operación { $op }; no se escribió nada. Guarde de nuevo para obtener una vista previa nueva
 err-same-file = no se puede guardar { $path }: ambos lados son este archivo, con cambios distintos

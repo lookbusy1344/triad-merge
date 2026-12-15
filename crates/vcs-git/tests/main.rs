@@ -4,8 +4,10 @@
     clippy::expect_used,
     reason = "test support: a failed setup fails the test, named by its message"
 )]
+#![expect(clippy::panic, reason = "test helpers outside `#[test]` panic on a failed check")]
 
 mod git;
 mod merge;
 mod select;
+mod split;
 mod stage;

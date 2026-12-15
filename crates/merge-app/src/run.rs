@@ -390,6 +390,7 @@ fn run_split(
 ) -> ExitCode {
     let start = SplitStart {
         cwd,
+        rev: split.rev,
         paths: split.paths,
         listed: listing.and_then(Listing::split),
         settings,

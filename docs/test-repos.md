@@ -30,7 +30,7 @@ cd "$(script/gen-jj-repo stack)"     # build one and enter it
 | `sides` | A three-sided conflict in the working copy | `triad-merge resolve s.txt`: one pane for each side. The badge shows `3 of 3 sides`, then `2 of 3 sides` |
 | `history` | `notes.txt` through nine operations, which include a deletion and a conflict | `triad-merge history notes.txt`. `triad-merge diff notes.txt --op OP` |
 | `absorb` | Working-copy fixes over commits A, B and C, on an immutable `base` | `triad-merge absorb`: hunks go to A or B, or stay. A hunk stays if `base` wrote the lines, if it is a new file, or if it causes a conflict in A |
-| `absorb-functions` | The same over a small Python project: whole functions rewritten, one added and one deleted | `triad-merge absorb`: seven hunks of up to 10 lines on each side. Two of them stay |
+| `absorb-functions` | The same over a small Python project: whole functions rewritten, one added and one deleted | `triad-merge absorb`: seven hunks of up to 10 lines on each side and one new file. Three of them stay |
 | `dirs` | The change of the directory demo: `base` holds `fixtures/demo/dirs/left`, and the working copy holds `right` | `triad-merge diff`. `jj diff --tool triad` after `triad-merge install --jj` |
 | `split` | One change with no description, to six files: separate changes in one file, an added file, a deleted file, a binary file, and an executable bit | `jj split --tool triad -m first`. `jj squash -i --tool triad` |
 | `split-functions` | One change with no description, to a small Python project: a parser rewrite mixed with discount text, a table layout and a new command line file | `jj split --tool triad -m "Validate invoice rows"`. `triad-merge split` |
@@ -113,9 +113,9 @@ The config of the repository makes `base` immutable (`revset-aliases."immutable_
 | f3, f6 | `A` | `A` wrote them |
 | f9 | `B` | `B` wrote it |
 | f12 | stays: it causes a conflict in `A` | `C` changed f13, next to it |
-| `new.txt` | stays, not listed | New files stay |
+| `new.txt` | stays, listed as change 6 | A whole path goes only into a new commit |
 
-Send f12 to `A` and Apply. `A` and its descendants then hold a conflict, and the report names them.
+Send f12 to `A` and take Done. `A` and its descendants then hold a conflict, and the report names them.
 
 ### absorb-functions: whole functions over a stack
 
@@ -131,16 +131,16 @@ The files come from `fixtures/demo/absorb`. It has one directory for each commit
 
 | Hunk | Function | Goes | Why |
 |---|---|---|---|
-| 1 | `discount_rate`, rewritten | `B` | `B` wrote it |
-| 2 | `describe_discount`, added at the end of the file | `B` | `B` wrote the line before it |
-| 3 | `read_rows`, rewritten | stays | `base` wrote it, and `base` is immutable |
-| 4 | `is_comment`, deleted | `A` | `A` wrote it |
-| 5 | `parse_amount`, rewritten | `A` | `A` wrote it |
-| 6 | `parse_row`, rewritten | stays: it causes a conflict in `A` | `C` changed its last line, next to the hunk |
-| 7 | `render`, rewritten | `C` | `C` wrote it |
-| | `cli.py` | stays, not listed | New files stay |
+| 1 | `cli.py`, added | stays | A whole path goes only into a new commit |
+| 2 | `discount_rate`, rewritten | `B` | `B` wrote it |
+| 3 | `describe_discount`, added at the end of the file | `B` | `B` wrote the line before it |
+| 4 | `read_rows`, rewritten | stays | `base` wrote it, and `base` is immutable |
+| 5 | `is_comment`, deleted | `A` | `A` wrote it |
+| 6 | `parse_amount`, rewritten | `A` | `A` wrote it |
+| 7 | `parse_row`, rewritten | stays: it causes a conflict in `A` | `C` changed its last line, next to the hunk |
+| 8 | `render`, rewritten | `C` | `C` wrote it |
 
-Apply the list as it is. The window closes and no commit has a conflict. Then send hunk 6 to `A` and Apply. The window stays open with a warning, and Undo puts all hunks back.
+Take Done with the list as it is. The window closes and no commit has a conflict. Then send hunk 7 to `A` and take Done. The window stays open with a warning, and Undo puts all hunks back.
 
 ### dirs: changed files against a commit
 

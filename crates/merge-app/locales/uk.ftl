@@ -200,10 +200,25 @@ version-other = (інше)
 
 absorb-title = Поглинання
 absorb-empty = Нічого поглинати.
-absorb-apply = Застосувати
+absorb-done = Готово
 absorb-undo = Скасувати поглинання
 absorb-undone = Поглинання скасовано.
-absorb-open-diff = Відкрити у вікні порівняння
+absorb-send-to = Надіслати в { $change }
+absorb-dot-commit = Фрагмент { $number } іде в { $change }
+absorb-dot-stays = Фрагмент { $number } лишається в @
+absorb-new-commit = Новий коміт { $commit }
+absorb-send-to-new = Надіслати в новий коміт { $commit }
+absorb-dot-new = Фрагмент { $number } іде в новий коміт { $commit }
+absorb-new-description = Опис нового коміту { $commit }
+absorb-blocked-change = У новому коміті { $commit } немає змін
+absorb-blocked-description = У нового коміту { $commit } немає опису
+absorb-new-note = Перенесено { $changes } у { $commits }.
+count-new-commits =
+    { $count ->
+        [one] { $count } новий коміт
+        [few] { $count } нові коміти
+       *[many] { $count } нових комітів
+    }
 absorb-note = Поглинуто: { $hunks } у { $commits }.
 absorb-kept =
     { $count ->
@@ -231,7 +246,7 @@ split-write = Готово
 split-add = Додати коміт
 split-save = Зберегти коміти й продовжити
 split-send-to = Надіслати в коміт { $commit }
-split-keep-in-working-copy = Залишити в @
+split-keep-in = Залишити в { $change }
 split-remove = Видалити коміт
 split-under = Під @
 split-parallel = Паралельно
@@ -239,7 +254,8 @@ split-commit = Коміт { $number }
 split-description = Опис коміту { $number }
 split-note = Розділено: { $changes } на { $commits }.
 split-dot-commit = Зміна { $number } іде в коміт { $commit }
-split-dot-stays = Зміна { $number } лишається в @
+split-dot-stays = Зміна { $number } лишається в { $change }
+route-dot-divided = Зміну { $number } поділено за рядками
 split-blocked-change = Коміт { $commit } не має змін
 split-blocked-description = Коміт { $commit } не має опису
 
@@ -562,12 +578,28 @@ err-unknown-operation = немає операції { $op }: { $reason }
 err-no-working-copy-at = робоча область не має @ в операції { $op }
 err-no-hunk = немає фрагмента { $hunk }; усього фрагментів: { $count }
 err-not-a-destination = { $rev } — не змінний предок @ в --into
+err-whole-path-move = зміна { $change } — це цілий шлях; її приймає лише новий коміт
+err-lines-into-existing = зміна { $change } іде в наявний коміт; фрагмент із вибраними рядками лишається або йде в новий коміт
+err-not-a-hunk = зміна { $change } — не фрагмент; рядки має лише фрагмент
+err-no-line = у зміні { $change } немає { $side ->
+        [removed] вилученого
+       *[added] доданого
+    } рядка { $line }
+err-no-lines = зміна { $change }: діапазон { $side ->
+        [removed] вилучених
+       *[added] доданих
+    } рядків порожній
 err-no-change = немає зміни { $change }; усього змін: { $count }
 err-no-commit = немає коміту { $commit }; усього комітів: { $count }
 err-empty-commit = коміт { $commit } не отримує жодної зміни
-err-parallel-with-children = @ має нащадків; --parallel ділить лише коміт без нащадків
+err-parallel-with-children = { $commit } має нащадків; --parallel ділить лише коміт без нащадків
 err-dragged-path = { $path } теж зміниться: переносьте файл і каталог, що його замінює, разом
 err-repository-moved = репозиторій змінився після операції { $op }; отримайте список фрагментів знову
+err-git-in-progress = git { $command } не завершено; спершу завершіть або перервіть його
+err-index-conflicted = індекс містить конфлікти; спершу розв’яжіть їх
+err-working-copy-moved = робоча копія змінилася після списку { $id }; отримайте список змін знову
+err-cannot-sign = commit.gpgsign увімкнено, а triad не вміє підписувати коміти
+err-git-no-identity = user.name і user.email не задано; git потребує їх для комітів
 err-changed-since-absorb = репозиторій змінився після поглинання, тому його не скасовано; див. jj op log
 err-changed-since-preview = репозиторій змінився після попереднього перегляду на операції { $op }; нічого не записано. Збережіть знову, щоб переглянути заново
 err-same-file = не вдається зберегти { $path }: обидві сторони — цей файл, з різними правками

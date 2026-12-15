@@ -193,10 +193,24 @@ version-other = (autre)
 
 absorb-title = Absorber
 absorb-empty = Rien à absorber.
-absorb-apply = Appliquer
+absorb-done = Terminé
 absorb-undo = Annuler l’absorption
 absorb-undone = L’absorption est annulée.
-absorb-open-diff = Ouvrir dans la fenêtre de comparaison
+absorb-send-to = Envoyer vers { $change }
+absorb-dot-commit = Le bloc { $number } va dans { $change }
+absorb-dot-stays = Le bloc { $number } reste dans @
+absorb-new-commit = Nouveau commit { $commit }
+absorb-send-to-new = Envoyer au nouveau commit { $commit }
+absorb-dot-new = Le bloc { $number } va dans le nouveau commit { $commit }
+absorb-new-description = Description du nouveau commit { $commit }
+absorb-blocked-change = Le nouveau commit { $commit } n’a aucun changement
+absorb-blocked-description = Le nouveau commit { $commit } n’a pas de description
+absorb-new-note = { $changes } déplacés dans { $commits }.
+count-new-commits =
+    { $count ->
+        [one] { $count } nouveau commit
+       *[other] { $count } nouveaux commits
+    }
 absorb-note = Absorption de { $hunks } dans { $commits }.
 absorb-kept =
     { $count ->
@@ -222,7 +236,7 @@ split-write = Terminé
 split-add = Ajouter un commit
 split-save = Enregistrer les commits et continuer
 split-send-to = Envoyer vers le commit { $commit }
-split-keep-in-working-copy = Garder dans @
+split-keep-in = Garder dans { $change }
 split-remove = Retirer le commit
 split-under = Sous @
 split-parallel = En parallèle
@@ -230,7 +244,8 @@ split-commit = Commit { $number }
 split-description = Description du commit { $number }
 split-note = Division de { $changes } en { $commits }.
 split-dot-commit = La modification { $number } va dans le commit { $commit }
-split-dot-stays = La modification { $number } reste dans @
+split-dot-stays = La modification { $number } reste dans { $change }
+route-dot-divided = Le changement { $number } est divisé par lignes
 split-blocked-change = Le commit { $commit } n’a aucune modification
 split-blocked-description = Le commit { $commit } n’a pas de description
 
@@ -560,12 +575,28 @@ err-unknown-operation = aucune opération { $op } : { $reason }
 err-no-working-copy-at = l’espace de travail n’a pas de @ à l’opération { $op }
 err-no-hunk = aucun bloc { $hunk } ; il y en a { $count }
 err-not-a-destination = { $rev } n’est pas un ancêtre modifiable de @ dans --into
+err-whole-path-move = le changement { $change } est un chemin entier ; seul un nouveau commit le prend
+err-lines-into-existing = le changement { $change } va dans un commit existant ; un bloc avec des lignes choisies reste ou va dans un nouveau commit
+err-not-a-hunk = le changement { $change } n’est pas un bloc ; seul un bloc a des lignes
+err-no-line = le changement { $change } n’a pas de ligne { $side ->
+        [removed] supprimée
+       *[added] ajoutée
+    } { $line }
+err-no-lines = changement { $change } : la plage de lignes { $side ->
+        [removed] supprimées
+       *[added] ajoutées
+    } est vide
 err-no-change = aucune modification { $change } ; il y en a { $count }
 err-no-commit = aucun commit { $commit } ; il y en a { $count }
 err-empty-commit = le commit { $commit } ne reçoit aucune modification
-err-parallel-with-children = @ a des enfants ; --parallel ne divise qu’un commit sans enfants
+err-parallel-with-children = { $commit } a des enfants ; --parallel ne divise qu’un commit sans enfants
 err-dragged-path = { $path } changerait aussi : déplacez ensemble un fichier et le répertoire qui le remplace
 err-repository-moved = le dépôt a changé depuis l’opération { $op } ; listez de nouveau les blocs
+err-git-in-progress = git { $command } n’est pas terminé ; terminez-le ou annulez-le d’abord
+err-index-conflicted = l’index contient des conflits ; résolvez-les d’abord
+err-working-copy-moved = la copie de travail a changé depuis la liste { $id } ; listez de nouveau les modifications
+err-cannot-sign = commit.gpgsign est actif, et triad ne peut pas signer les commits
+err-git-no-identity = user.name et user.email ne sont pas définis ; git en a besoin pour les commits
 err-changed-since-absorb = le dépôt a changé depuis l’absorption, qui n’est pas annulée ; voir jj op log
 err-changed-since-preview = le dépôt a changé depuis l’aperçu à l’opération { $op } ; rien n’est écrit. Enregistrez de nouveau pour un nouvel aperçu
 err-same-file = impossible d’enregistrer { $path } : les deux côtés sont ce fichier, avec des modifications différentes

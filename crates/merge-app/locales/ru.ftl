@@ -200,10 +200,25 @@ version-other = (другое)
 
 absorb-title = Поглощение
 absorb-empty = Нечего поглощать.
-absorb-apply = Применить
+absorb-done = Готово
 absorb-undo = Отменить поглощение
 absorb-undone = Поглощение отменено.
-absorb-open-diff = Открыть в окне сравнения
+absorb-send-to = Отправить в { $change }
+absorb-dot-commit = Фрагмент { $number } уходит в { $change }
+absorb-dot-stays = Фрагмент { $number } остаётся в @
+absorb-new-commit = Новый коммит { $commit }
+absorb-send-to-new = Отправить в новый коммит { $commit }
+absorb-dot-new = Фрагмент { $number } идёт в новый коммит { $commit }
+absorb-new-description = Описание нового коммита { $commit }
+absorb-blocked-change = В новом коммите { $commit } нет изменений
+absorb-blocked-description = У нового коммита { $commit } нет описания
+absorb-new-note = Перенесено { $changes } в { $commits }.
+count-new-commits =
+    { $count ->
+        [one] { $count } новый коммит
+        [few] { $count } новых коммита
+       *[many] { $count } новых коммитов
+    }
 absorb-note = Поглощено: { $hunks } в { $commits }.
 absorb-kept =
     { $count ->
@@ -231,7 +246,7 @@ split-write = Готово
 split-add = Добавить коммит
 split-save = Сохранить коммиты и продолжить
 split-send-to = Отправить в коммит { $commit }
-split-keep-in-working-copy = Оставить в @
+split-keep-in = Оставить в { $change }
 split-remove = Удалить коммит
 split-under = Под @
 split-parallel = Параллельно
@@ -239,7 +254,8 @@ split-commit = Коммит { $number }
 split-description = Описание коммита { $number }
 split-note = Разделено: { $changes } на { $commits }.
 split-dot-commit = Изменение { $number } уходит в коммит { $commit }
-split-dot-stays = Изменение { $number } остаётся в @
+split-dot-stays = Изменение { $number } остаётся в { $change }
+route-dot-divided = Изменение { $number } разделено по строкам
 split-blocked-change = Коммит { $commit } не содержит изменений
 split-blocked-description = У коммита { $commit } нет описания
 
@@ -562,12 +578,28 @@ err-unknown-operation = нет операции { $op }: { $reason }
 err-no-working-copy-at = у рабочей области нет @ в операции { $op }
 err-no-hunk = нет фрагмента { $hunk }; всего фрагментов: { $count }
 err-not-a-destination = { $rev } — не изменяемый предок @ в --into
+err-whole-path-move = изменение { $change } — это целый путь; его принимает только новый коммит
+err-lines-into-existing = изменение { $change } идёт в существующий коммит; фрагмент с выбранными строками остаётся или идёт в новый коммит
+err-not-a-hunk = изменение { $change } — не фрагмент; строки есть только у фрагмента
+err-no-line = в изменении { $change } нет { $side ->
+        [removed] удалённой
+       *[added] добавленной
+    } строки { $line }
+err-no-lines = изменение { $change }: диапазон { $side ->
+        [removed] удалённых
+       *[added] добавленных
+    } строк пуст
 err-no-change = нет изменения { $change }; всего изменений: { $count }
 err-no-commit = нет коммита { $commit }; всего коммитов: { $count }
 err-empty-commit = коммит { $commit } не получает ни одного изменения
-err-parallel-with-children = у @ есть потомки; --parallel делит только коммит без потомков
+err-parallel-with-children = у { $commit } есть потомки; --parallel делит только коммит без потомков
 err-dragged-path = { $path } тоже изменится: переносите файл и заменяющий его каталог вместе
 err-repository-moved = репозиторий изменился после операции { $op }; получите список фрагментов заново
+err-git-in-progress = git { $command } не завершён; сначала завершите или прервите его
+err-index-conflicted = индекс содержит конфликты; сначала разрешите их
+err-working-copy-moved = рабочая копия изменилась после списка { $id }; получите список изменений заново
+err-cannot-sign = commit.gpgsign включён, а triad не умеет подписывать коммиты
+err-git-no-identity = user.name и user.email не заданы; git нужны они для коммитов
 err-changed-since-absorb = репозиторий изменился после поглощения, поэтому оно не отменено; см. jj op log
 err-changed-since-preview = репозиторий изменился после предпросмотра на операции { $op }; ничего не записано. Сохраните снова, чтобы получить новый предпросмотр
 err-same-file = не удаётся сохранить { $path }: обе стороны — этот файл, с разными правками

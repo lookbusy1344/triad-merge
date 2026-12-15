@@ -192,10 +192,24 @@ version-other = (anders)
 
 absorb-title = Absorberen
 absorb-empty = Niets te absorberen.
-absorb-apply = Toepassen
+absorb-done = Klaar
 absorb-undo = Herstel
 absorb-undone = Het absorberen is ongedaan gemaakt.
-absorb-open-diff = Openen in het vergelijkingsvenster
+absorb-send-to = Naar { $change } sturen
+absorb-dot-commit = Hunk { $number } gaat naar { $change }
+absorb-dot-stays = Hunk { $number } blijft in @
+absorb-new-commit = Nieuwe commit { $commit }
+absorb-send-to-new = Naar nieuwe commit { $commit } sturen
+absorb-dot-new = Hunk { $number } gaat naar nieuwe commit { $commit }
+absorb-new-description = Beschrijving van nieuwe commit { $commit }
+absorb-blocked-change = Nieuwe commit { $commit } heeft geen wijziging
+absorb-blocked-description = Nieuwe commit { $commit } heeft geen beschrijving
+absorb-new-note = { $changes } verplaatst naar { $commits }.
+count-new-commits =
+    { $count ->
+        [one] { $count } nieuwe commit
+       *[other] { $count } nieuwe commits
+    }
 absorb-note = { $hunks } geabsorbeerd in { $commits }.
 absorb-kept =
     { $count ->
@@ -221,7 +235,7 @@ split-write = Klaar
 split-add = Commit toevoegen
 split-save = De commits opslaan en doorgaan
 split-send-to = Naar commit { $commit } sturen
-split-keep-in-working-copy = In @ houden
+split-keep-in = In { $change } houden
 split-remove = Commit verwijderen
 split-under = Onder @
 split-parallel = Parallel
@@ -229,7 +243,8 @@ split-commit = Commit { $number }
 split-description = Beschrijving van commit { $number }
 split-note = { $changes } gesplitst in { $commits }.
 split-dot-commit = Wijziging { $number } gaat naar commit { $commit }
-split-dot-stays = Wijziging { $number } blijft in @
+split-dot-stays = Wijziging { $number } blijft in { $change }
+route-dot-divided = Wijziging { $number } is per regel verdeeld
 split-blocked-change = Commit { $commit } heeft geen wijziging
 split-blocked-description = Commit { $commit } heeft geen beschrijving
 
@@ -547,12 +562,28 @@ err-unknown-operation = geen bewerking { $op }: { $reason }
 err-no-working-copy-at = de workspace heeft geen @ bij bewerking { $op }
 err-no-hunk = geen blok { $hunk }; er zijn er { $count }
 err-not-a-destination = { $rev } is geen wijzigbare voorouder van @ in --into
+err-whole-path-move = wijziging { $change } is een heel pad; alleen een nieuwe commit neemt het op
+err-lines-into-existing = wijziging { $change } gaat naar een bestaande commit; een blok met gekozen regels blijft of gaat naar een nieuwe commit
+err-not-a-hunk = wijziging { $change } is geen blok; alleen een blok heeft regels
+err-no-line = wijziging { $change } heeft geen { $side ->
+        [removed] verwijderde
+       *[added] toegevoegde
+    } regel { $line }
+err-no-lines = wijziging { $change }: het bereik van { $side ->
+        [removed] verwijderde
+       *[added] toegevoegde
+    } regels is leeg
 err-no-change = geen wijziging { $change }; er zijn er { $count }
 err-no-commit = geen commit { $commit }; er zijn er { $count }
 err-empty-commit = commit { $commit } krijgt geen wijziging
-err-parallel-with-children = @ heeft kinderen; --parallel splitst alleen een commit zonder kinderen
+err-parallel-with-children = { $commit } heeft kinderen; --parallel splitst alleen een commit zonder kinderen
 err-dragged-path = { $path } zou ook veranderen: verplaats een bestand en de map die het vervangt samen
 err-repository-moved = de repository is gewijzigd sinds bewerking { $op }; toon de blokken opnieuw
+err-git-in-progress = git { $command } is niet voltooid; voltooi of breek het eerst af
+err-index-conflicted = de index bevat conflicten; los ze eerst op
+err-working-copy-moved = de werkkopie is gewijzigd sinds lijst { $id }; toon de wijzigingen opnieuw
+err-cannot-sign = commit.gpgsign staat aan, en triad kan commits niet ondertekenen
+err-git-no-identity = user.name en user.email zijn niet ingesteld; git heeft ze nodig voor commits
 err-changed-since-absorb = de repository is gewijzigd sinds het absorberen, dat niet ongedaan wordt gemaakt; zie jj op log
 err-changed-since-preview = de repository is gewijzigd sinds de voorvertoning bij bewerking { $op }; er is niets geschreven. Sla opnieuw op voor een nieuwe voorvertoning
 err-same-file = kan { $path } niet opslaan: beide kanten zijn dit bestand, met verschillende wijzigingen

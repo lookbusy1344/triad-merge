@@ -145,10 +145,20 @@ version-other = （其他）
 
 absorb-title = 吸收
 absorb-empty = 没有可吸收的内容。
-absorb-apply = 应用
+absorb-done = 完成
 absorb-undo = 撤销
 absorb-undone = 已撤销吸收。
-absorb-open-diff = 在对比窗口中打开
+absorb-send-to = 发送到 { $change }
+absorb-dot-commit = 差异块 { $number } 进入 { $change }
+absorb-dot-stays = 差异块 { $number } 留在 @
+absorb-new-commit = 新提交 { $commit }
+absorb-send-to-new = 发送到新提交 { $commit }
+absorb-dot-new = 块 { $number } 进入新提交 { $commit }
+absorb-new-description = 新提交 { $commit } 的描述
+absorb-blocked-change = 新提交 { $commit } 没有变更
+absorb-blocked-description = 新提交 { $commit } 没有描述
+absorb-new-note = 已将 { $changes } 移入 { $commits }。
+count-new-commits = { $count } 个新提交
 absorb-note = 已将 { $hunks } 吸收到 { $commits } 中。
 absorb-kept = { $count } 个差异块留在 @ 中。
 absorb-conflict = { $change } 现在在 { $paths } 中有冲突。
@@ -166,7 +176,7 @@ split-write = 完成
 split-add = 添加提交
 split-save = 保存提交并继续
 split-send-to = 发送到提交 { $commit }
-split-keep-in-working-copy = 保留在 @
+split-keep-in = 保留在 { $change }
 split-remove = 移除提交
 split-under = @ 之下
 split-parallel = 并列
@@ -174,7 +184,8 @@ split-commit = 提交 { $number }
 split-description = 提交 { $number } 的描述
 split-note = 已将 { $changes } 拆分为 { $commits }。
 split-dot-commit = 更改 { $number } 进入提交 { $commit }
-split-dot-stays = 更改 { $number } 留在 @
+split-dot-stays = 更改 { $number } 留在 { $change }
+route-dot-divided = 变更 { $number } 按行拆分
 split-blocked-change = 提交 { $commit } 没有更改
 split-blocked-description = 提交 { $commit } 没有描述
 
@@ -477,12 +488,28 @@ err-unknown-operation = 没有操作 { $op }：{ $reason }
 err-no-working-copy-at = 工作区在操作 { $op } 时没有 @
 err-no-hunk = 没有差异块 { $hunk }；共有 { $count } 个
 err-not-a-destination = --into 中的 { $rev } 不是 @ 的可变祖先
+err-whole-path-move = 变更 { $change } 是整个路径；只有新提交能接收它
+err-lines-into-existing = 变更 { $change } 进入已有提交；选了行的差异块留下或进入新提交
+err-not-a-hunk = 变更 { $change } 不是差异块；只有差异块有行
+err-no-line = 变更 { $change } 没有{ $side ->
+        [removed] 删除的
+       *[added] 添加的
+    }第 { $line } 行
+err-no-lines = 变更 { $change }：{ $side ->
+        [removed] 删除的
+       *[added] 添加的
+    }行的范围为空
 err-no-change = 没有变更 { $change }；共有 { $count } 个
 err-no-commit = 没有提交 { $commit }；共有 { $count } 个
 err-empty-commit = 提交 { $commit } 没有分到任何变更
-err-parallel-with-children = @ 有子提交；--parallel 只拆分没有子提交的提交
+err-parallel-with-children = { $commit } 有子提交；--parallel 只拆分没有子提交的提交
 err-dragged-path = { $path } 也会改变：请将文件和替换它的目录一起移动
 err-repository-moved = 自操作 { $op } 以来仓库已变更；请重新列出差异块
+err-git-in-progress = git { $command } 尚未完成；请先完成或中止它
+err-index-conflicted = 索引中有冲突；请先解决
+err-working-copy-moved = 自列表 { $id } 以来工作副本已变更；请重新列出更改
+err-cannot-sign = commit.gpgsign 已开启，而 triad 无法为提交签名
+err-git-no-identity = 未设置 user.name 和 user.email；git 提交需要它们
 err-changed-since-absorb = 吸收之后仓库已更改，因此未撤销；请查看 jj op log
 err-changed-since-preview = 自操作 { $op } 的预览以来仓库已变更；未写入任何内容。请再次保存以重新预览
 err-same-file = 无法保存 { $path }：两侧是同一个文件，且编辑不同

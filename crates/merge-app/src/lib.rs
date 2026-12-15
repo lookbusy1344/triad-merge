@@ -45,6 +45,7 @@ mod prompt_view;
 mod recorder;
 mod recovery;
 pub mod resolve_queue;
+mod route_view;
 mod row_wrap;
 mod ruler;
 mod run;
@@ -308,8 +309,7 @@ pub fn init_with(bindings: &KeyBindings, cx: &mut App) {
     menu_button::init(cx);
     pick_list::init(cx);
     file_list::init(cx);
-    absorb_window::init(cx);
-    split_window::init(cx);
+    route_view::init(cx);
     history_window::init(cx);
     cx.on_action(|_: &OpenSettings, cx| settings_file::open(cx));
     cx.on_action(|_: &About, cx| about::show(cx));

@@ -1,6 +1,7 @@
 //! The `Repository` trait and the types shared by the git and jj backends. Types follow jj's model: n sides, n − 1 bases, an optional label per term.
 
 mod annotation;
+pub mod split;
 #[cfg(feature = "testing")]
 pub mod testing;
 
@@ -454,6 +455,15 @@ pub trait Repository: Send {
     /// [`VcsError::UnknownRevision`] when the repository holds no commit `one` or `two`, and
     /// [`VcsError::Backend`] when the history cannot be read.
     fn merge_base(&self, one: &CommitId, two: &CommitId) -> Result<Option<CommitId>, VcsError>;
+
+    /// The full IDs of the parents of commit `id`, first parent first. A root commit of git
+    /// has none.
+    ///
+    /// # Errors
+    ///
+    /// [`VcsError::UnknownRevision`] when the repository holds no commit `id`, and
+    /// [`VcsError::Backend`] when the commit cannot be read.
+    fn parents(&self, id: &CommitId) -> Result<Vec<CommitId>, VcsError>;
 
     /// The conflicted paths in the working copy, in path order, component by component. git:
     /// the paths the index holds at a stage above 0. jj: the working-copy commit's conflicted

@@ -145,10 +145,20 @@ version-other = (기타)
 
 absorb-title = 흡수
 absorb-empty = 흡수할 것이 없습니다.
-absorb-apply = 적용
+absorb-done = 완료
 absorb-undo = 실행 취소
 absorb-undone = 흡수를 되돌렸습니다.
-absorb-open-diff = 비교 창에서 열기
+absorb-send-to = { $change }(으)로 보내기
+absorb-dot-commit = 헝크 { $number }은(는) { $change }(으)로 이동
+absorb-dot-stays = 헝크 { $number }은(는) @에 남음
+absorb-new-commit = 새 커밋 { $commit }
+absorb-send-to-new = 새 커밋 { $commit }(으)로 보내기
+absorb-dot-new = 헝크 { $number }은(는) 새 커밋 { $commit }(으)로 갑니다
+absorb-new-description = 새 커밋 { $commit }의 설명
+absorb-blocked-change = 새 커밋 { $commit }에 변경이 없습니다
+absorb-blocked-description = 새 커밋 { $commit }에 설명이 없습니다
+absorb-new-note = { $changes }을(를) { $commits }(으)로 옮겼습니다.
+count-new-commits = 새 커밋 { $count }개
 absorb-note = { $hunks }을(를) { $commits }에 흡수했습니다.
 absorb-kept = 헝크 { $count }개는 @에 남습니다.
 absorb-conflict = 이제 { $change }의 { $paths }에 충돌이 있습니다.
@@ -166,7 +176,7 @@ split-write = 완료
 split-add = 커밋 추가
 split-save = 커밋을 저장하고 계속
 split-send-to = 커밋 { $commit }(으)로 보내기
-split-keep-in-working-copy = @에 유지
+split-keep-in = { $change }에 유지
 split-remove = 커밋 제거
 split-under = @ 아래
 split-parallel = 병렬
@@ -174,7 +184,8 @@ split-commit = 커밋 { $number }
 split-description = 커밋 { $number } 설명
 split-note = { $changes }을(를) { $commits }(으)로 분할했습니다.
 split-dot-commit = 변경 { $number }은(는) 커밋 { $commit }(으)로 이동
-split-dot-stays = 변경 { $number }은(는) @에 남음
+split-dot-stays = 변경 { $number }은(는) { $change }에 남음
+route-dot-divided = 변경 { $number }은(는) 줄 단위로 나뉘어 있습니다
 split-blocked-change = 커밋 { $commit }에 변경이 없습니다
 split-blocked-description = 커밋 { $commit }에 설명이 없습니다
 
@@ -489,12 +500,28 @@ err-unknown-operation = 작업 { $op }이(가) 없습니다: { $reason }
 err-no-working-copy-at = 작업 { $op } 시점에 작업 공간에 @이(가) 없습니다
 err-no-hunk = 헝크 { $hunk }이(가) 없습니다. 헝크는 { $count }개입니다
 err-not-a-destination = --into의 { $rev }은(는) @의 변경 가능한 조상이 아닙니다
+err-whole-path-move = 변경 { $change }은(는) 경로 전체입니다. 새 커밋만 받을 수 있습니다
+err-lines-into-existing = 변경 { $change }은(는) 기존 커밋으로 갑니다. 줄을 고른 헝크는 남거나 새 커밋으로 갑니다
+err-not-a-hunk = 변경 { $change }은(는) 헝크가 아닙니다. 헝크만 줄을 가집니다
+err-no-line = 변경 { $change }에 { $side ->
+        [removed] 제거된
+       *[added] 추가된
+    } 줄 { $line }이(가) 없습니다
+err-no-lines = 변경 { $change }: { $side ->
+        [removed] 제거된
+       *[added] 추가된
+    } 줄의 범위가 비어 있습니다
 err-no-change = 변경 { $change }이(가) 없습니다. 변경은 { $count }개입니다
 err-no-commit = 커밋 { $commit }이(가) 없습니다. 커밋은 { $count }개입니다
 err-empty-commit = 커밋 { $commit }에 들어가는 변경이 없습니다
-err-parallel-with-children = @에 자식이 있습니다. --parallel은 자식이 없는 커밋만 나눕니다
+err-parallel-with-children = { $commit }에 자식이 있습니다. --parallel은 자식이 없는 커밋만 나눕니다
 err-dragged-path = { $path }도 변경됩니다. 파일과 그 파일을 대체하는 디렉터리를 함께 옮기세요
 err-repository-moved = 작업 { $op } 이후 저장소가 바뀌었습니다. 헝크를 다시 나열하세요
+err-git-in-progress = git { $command }이(가) 끝나지 않았습니다. 먼저 끝내거나 중단하세요
+err-index-conflicted = 인덱스에 충돌이 있습니다. 먼저 해결하세요
+err-working-copy-moved = 목록 { $id } 이후 작업 사본이 바뀌었습니다. 변경을 다시 나열하세요
+err-cannot-sign = commit.gpgsign이 켜져 있지만 triad는 커밋에 서명할 수 없습니다
+err-git-no-identity = user.name과 user.email이 설정되지 않았습니다. git은 커밋에 이 값이 필요합니다
 err-changed-since-absorb = 흡수 이후 저장소가 바뀌어 되돌리지 않습니다. jj op log를 확인하세요
 err-changed-since-preview = 작업 { $op }에서 미리 본 이후 저장소가 바뀌었습니다. 아무것도 쓰지 않았습니다. 다시 저장하면 새로 미리 봅니다
 err-same-file = { $path }을(를) 저장할 수 없습니다: 양쪽이 이 파일이며 편집 내용이 다릅니다

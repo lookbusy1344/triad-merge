@@ -52,7 +52,8 @@ The items have no sequence. An item moves to §2 when a user need, a bug that a 
 |---|---|---|
 | File list next to the panes of `diff` on two directories | The decision of the owner, after users have used the window of the diff editor | `PLAN-diff-editor.md` §H10 |
 | Restore of choices made after Save in `stage`, `unstage` and `discard` | A reported need. The limit is accepted and documented | spec §7.6. `DESIGN.md` §H9 |
-| Line-level absorb | After the line selection of the diff editor (§H6). It can share its model | `PLAN-diff-editor.md` |
+| Lines of a hunk into an existing commit in absorb | jj has no rule for it. Lines into new commits are built (§L6) | `DESIGN.md` §I4 |
+| The files beside embedded panes in the evolog and directory windows, as in split and absorb | The embedded diff view must keep the toolbar, the status line and the merge view of a conflict. The directory window must also own the save of an editable side | spec §7.5.4. `DESIGN.md` §I6, §I8 |
 | Review conveniences: alignment points, swap sides, reload of merge inputs, stdin and clipboard inputs, fold navigation, and a horizontal scrollbar in the top panes | A workflow or navigation problem that they solve | §G2, §G7, §G12–§G14. `DESIGN.md` §E4.4 |
 | Blank-line filter in a merge. Edited moves. Aligned intra-line pairs | Define the semantics of the merge and filter, or supply a bad pair. Output bytes do not change. For indentation changes in a whole file, use `ignore-whitespace = amount` | §G4, §G5. `DESIGN.md` §A4.7 |
 | Ruby, PHP, SQL. Razor | A request for the language. Razor must have a grammar for code blocks | `DESIGN.md` §F1, §F9 |
@@ -212,7 +213,7 @@ Headless reuse is built (`DESIGN.md` §I7). Reuse in the GUI is not in scope: ma
 
 ## L. Split into commits
 
-Spec §7.5.6. `split` divides the changes of `@` between new commits, in one window. It routes hunks and whole paths. The change ID stays with `@`.
+Spec §7.5.6. `split` divides the changes of `@` between new commits, in one window. It routes hunks and whole paths. The change ID stays with `@`. In git, it divides the working tree against `HEAD`.
 
 ### L1 Backend
 
@@ -226,6 +227,28 @@ Built: `split --list`, `--json` and `--apply`, with `-m`, `--to`, `--parallel` a
 
 Built: `merge-app::split_window`: the file list with a dot for each change, the embedded panes of the diff window with a gutter mark for each change, and the commits. Tests in `merge-app/tests/split.rs`.
 
-### L4 Later
+### L4 Other commits and later work
 
-Line-level routing, with the line model of part H. Placement onto, before and after a revision, which rebases and can conflict. `-r REV` for a commit other than `@`.
+Built: `-r REV` splits a mutable commit other than `@`, and its descendants rebase onto it.
+
+Built: `--to N:+A-B=K` and `N:-A-B=K` send lines of a hunk, with the line rule of `DESIGN.md` §H6 (§I8).
+
+The split window routes the lines of a selection.
+
+Open: placement onto, before and after a revision, which rebases and can conflict.
+
+### L5 New commits in absorb
+
+Built: `absorb -m` and `--to` send hunks and whole paths into new commits under `@`, in the operation of the absorb. The absorb listing has whole paths. The absorb window adds new commits after the existing commits, with a description field each. Spec §7.5.3, `DESIGN.md` §I4.
+
+### L6 Lines in absorb
+
+Built: `absorb --to N:+A-B=K` and `N:-A-B=K` send lines of a hunk that stays or goes into a new commit (`DESIGN.md` §I4).
+
+The absorb window routes the lines of a selection into its new commits.
+
+Open: lines of a hunk into an existing commit. jj has no rule for it, and the rebase of the commits above can conflict where absorb's trial merge does not look.
+
+### L7 Split in git
+
+Built: `GitRepository::split` (`vcs-git::split`) divides the files on disk against `HEAD` into commits on `HEAD`, through the command line and the window. `-r` and `--parallel` must have jj. Spec §7.5.6, `DESIGN.md` §I8. Tests in `vcs-git/tests/split.rs`.

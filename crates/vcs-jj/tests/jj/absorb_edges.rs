@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 use vcs::testing::Entry;
+use vcs_jj::AbsorbRequest;
 use vcs_jj::config::ConfigEnv;
 use vcs_jj::testing::{Committed, Fixture, Stored, locked_jj_lib_version, without_conflict_labels};
 
@@ -166,7 +167,11 @@ fn departure(case: &Case) -> Option<String> {
     fixture
         .open()
         .with_config(ConfigEnv::default())
-        .absorb(&[], case.into.as_deref(), &[], true, None)
+        .absorb(&AbsorbRequest {
+            into: case.into.as_deref(),
+            apply: true,
+            ..AbsorbRequest::default()
+        })
         .expect("triad absorbs");
     let triad = visible(&fixture);
     let expected = match case.departure {

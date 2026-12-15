@@ -301,6 +301,15 @@ pub(crate) fn status(
     })
 }
 
+/// What the status line shows: `note`, or `blocked`, why the write button is off, in place
+/// of an outcome. A warning or an error stays, because it asks for more attention.
+pub(crate) fn note_or_blocked(note: Option<&Note>, blocked: Option<SharedString>) -> Option<Note> {
+    match (note, blocked) {
+        (None | Some(Note::Outcome(_)), Some(reason)) => Some(Note::Outcome(reason)),
+        (note, _) => note.cloned(),
+    }
+}
+
 /// The footer: a line of text over the window's bottom edge, such as a preview's result.
 pub(crate) fn footer(
     id: &'static str,

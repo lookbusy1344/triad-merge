@@ -40,15 +40,15 @@ jj records conflicts in commits, so a rebase never stops. `triad-merge stack` sh
 
 ### Split into commits
 
-`triad-merge split` divides the work in `@` into up to nine new commits. Send each hunk or file to a commit with a key, and give each commit a description. Colours show the commit of each change. The new commits go in order below `@`, or in parallel on its parents. ([Guide](docs/USER-GUIDE.md#split-into-commits-jj-enabled))
+`triad-merge split` divides the work in `@` into up to nine new commits. The files of `@` and the new commits share a column, and the panes show the current file. Send each hunk or file to a commit with a key, or click its dot to step it to the next commit. Give each commit a description. Colours show the commit of each change. The new commits go in order below `@`, or in parallel on its parents. In git, `split` divides the working tree against `HEAD` into new commits on `HEAD`. ([Guide](docs/USER-GUIDE.md#split-into-commits))
 
-![Split into commits: four files with a dot for each change, the panes of discounts.py with a rewritten function going to commit 2 on an orange band, and the two new commits with their descriptions at the right](images/split.png)
+![Split into commits: a column with four files over @ and three new commits with their descriptions, and the panes of discounts.py with one line of a rewritten function going to commit 3 on a purple band and its other lines to commit 2 on an orange band](images/split.png)
 
 ### Absorb
 
-`triad-merge absorb` sends each hunk in `@` to the commit that last changed its lines. The window shows the target of each hunk. You can send a hunk to a different commit, or keep it in `@`. A hunk that would conflict in its target stays, and the window gives the reason. `jj undo` reverts the absorb. ([Guide](docs/USER-GUIDE.md#absorb-working-copy-edits-into-the-commits-that-wrote-the-lines-jj-enabled))
+`triad-merge absorb` sends each hunk in `@` to the commit that last changed its lines. The window has the layout of Split into commits, with the commits that exist in place of new ones. Each hunk has a dot in the colour of its target. Send a hunk to a different commit with a key or a click on its dot, or keep it in `@`. A hunk that would conflict in its target stays, and the window gives the reason. `jj undo` reverts the absorb. ([Guide](docs/USER-GUIDE.md#absorb-working-copy-edits-into-the-commits-that-wrote-the-lines-jj-enabled))
 
-<img src="images/absorb.png" width="835" alt="The triad absorb window: a rewritten Python function and an added one, both going into the commit that wrote their file, beside @ and the commits, with the selected hunk's commit outlined">
+![The absorb window: a column with four files over @, three commits and a new commit with its description, and the panes of discounts.py with a rewritten function going to commit 2 on an orange band](images/absorb.png)
 
 ### File history from the operation log
 

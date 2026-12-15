@@ -925,6 +925,27 @@ impl DiffWindow {
         (r.kind == Kind2::Changed).then(|| [r.lines(Side::Left), r.lines(Side::Right)])
     }
 
+    /// The lines, from 0, end excluded, that the selection in the pane of `side` touches,
+    /// while that pane has the focus. None for a caret without a selection.
+    #[must_use]
+    pub fn focused_selection_lines(
+        &self,
+        side: Side,
+        window: &Window,
+        cx: &App,
+    ) -> Option<Range<usize>> {
+        let editor = self.pane(side).editor.read(cx);
+        let selected = editor.selected_range();
+        if selected.is_empty() || !editor.focus_handle(cx).is_focused(window) {
+            return None;
+        }
+        let text = editor.text();
+        let first = text.offset_to_point(selected.start).row;
+        let end = text.offset_to_point(selected.end);
+        // A selection that ends at the start of a line does not touch that line.
+        Some(first..if end.column == 0 { end.row } else { end.row + 1 })
+    }
+
     /// Show `marks` beside each pane's lines, left then right, in place of the marks before.
     pub fn set_line_marks(&mut self, marks: [Vec<LineMark>; 2], cx: &mut Context<Self>) {
         let tones = self.palette.tones(cx.theme().is_dark()).clone();
@@ -2871,20 +2892,39 @@ fn bands(
 ) -> Vec<RangeDecoration> {
     diff::bands(doc, side)
         .into_iter()
-        .map(|band| {
-            let colour = tint_at(tints, band.bytes.start)
-                .map_or_else(|| tones.band(band.tone), |tint| tones.translucent(tint));
-            let decoration = RangeDecoration::new(band.bytes)
-                .with_style(RangeDecorationStyle::FullLine)
-                .with_color(colour);
-            match band.other_end {
-                Some(_) => decoration.with_gutter_mark(
-                    GutterMark::new(MOVE_MARK.label, tones.mark(MOVE_MARK.tone)).clickable(),
-                ),
-                None => decoration,
-            }
+        .flat_map(|band| {
+            let moved = band.other_end.is_some();
+            tinted_pieces(&band.bytes, tints).into_iter().enumerate().map(move |(ix, bytes)| {
+                let colour = tint_at(tints, bytes.start)
+                    .map_or_else(|| tones.band(band.tone), |tint| tones.translucent(tint));
+                let decoration = RangeDecoration::new(bytes)
+                    .with_style(RangeDecorationStyle::FullLine)
+                    .with_color(colour);
+                if moved && ix == 0 {
+                    decoration.with_gutter_mark(
+                        GutterMark::new(MOVE_MARK.label, tones.mark(MOVE_MARK.tone)).clickable(),
+                    )
+                } else {
+                    decoration
+                }
+            })
         })
         .collect()
+}
+
+/// `band`, a run of whole lines, cut where a tint starts or ends inside it. A tint runs from
+/// the start of its first line to the end of its last, so it ends one newline before the
+/// next line.
+fn tinted_pieces(band: &Range<usize>, tints: &[(Range<usize>, Hsla)]) -> Vec<Range<usize>> {
+    let mut points: Vec<usize> = tints
+        .iter()
+        .flat_map(|(bytes, _)| [bytes.start, bytes.end + 1])
+        .filter(|cut| band.start < *cut && *cut < band.end)
+        .chain([band.start, band.end])
+        .collect();
+    points.sort_unstable();
+    points.dedup();
+    points.windows(2).map(|pair| pair[0]..pair[1]).collect()
 }
 
 /// The label colour of a badge: the colours a host marks with are of middle lightness in
