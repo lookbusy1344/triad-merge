@@ -192,7 +192,7 @@ version-other = (anders)
 
 absorb-title = Absorberen
 absorb-empty = Niets te absorberen.
-absorb-apply = Toepassen
+absorb-done = Klaar
 absorb-undo = Herstel
 absorb-undone = Het absorberen is ongedaan gemaakt.
 absorb-send-to = Naar { $change } sturen
@@ -244,6 +244,7 @@ split-description = Beschrijving van commit { $number }
 split-note = { $changes } gesplitst in { $commits }.
 split-dot-commit = Wijziging { $number } gaat naar commit { $commit }
 split-dot-stays = Wijziging { $number } blijft in { $change }
+route-dot-divided = Wijziging { $number } is per regel verdeeld
 split-blocked-change = Commit { $commit } heeft geen wijziging
 split-blocked-description = Commit { $commit } heeft geen beschrijving
 
@@ -562,6 +563,15 @@ err-no-working-copy-at = de workspace heeft geen @ bij bewerking { $op }
 err-no-hunk = geen blok { $hunk }; er zijn er { $count }
 err-not-a-destination = { $rev } is geen wijzigbare voorouder van @ in --into
 err-whole-path-move = wijziging { $change } is een heel pad; alleen een nieuwe commit neemt het op
+err-not-a-hunk = wijziging { $change } is geen blok; alleen een blok heeft regels
+err-no-line = wijziging { $change } heeft geen { $side ->
+        [removed] verwijderde
+       *[added] toegevoegde
+    } regel { $line }
+err-no-lines = wijziging { $change }: het bereik van { $side ->
+        [removed] verwijderde
+       *[added] toegevoegde
+    } regels is leeg
 err-no-change = geen wijziging { $change }; er zijn er { $count }
 err-no-commit = geen commit { $commit }; er zijn er { $count }
 err-empty-commit = commit { $commit } krijgt geen wijziging

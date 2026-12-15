@@ -197,7 +197,7 @@ version-other = (other)
 
 absorb-title = Absorb
 absorb-empty = Nothing to absorb.
-absorb-apply = Apply
+absorb-done = Done
 absorb-undo = Undo
 absorb-undone = The absorb is undone.
 absorb-send-to = Send to { $change }
@@ -249,6 +249,7 @@ split-description = Description of commit { $number }
 split-note = Split { $changes } into { $commits }.
 split-dot-commit = Change { $number } goes to commit { $commit }
 split-dot-stays = Change { $number } stays in { $change }
+route-dot-divided = Change { $number } is divided by its lines
 split-blocked-change = Commit { $commit } has no change
 split-blocked-description = Commit { $commit } has no description
 
@@ -569,6 +570,15 @@ err-no-working-copy-at = the workspace has no @ at operation { $op }
 err-no-hunk = no hunk { $hunk }; there are { $count }
 err-not-a-destination = { $rev } is not a mutable ancestor of @ in --into
 err-whole-path-move = change { $change } is a whole path; only a new commit takes it
+err-not-a-hunk = change { $change } is not a hunk; only a hunk has lines
+err-no-line = change { $change } holds no { $side ->
+        [removed] removed
+       *[added] added
+    } line { $line }
+err-no-lines = change { $change }: the range of { $side ->
+        [removed] removed
+       *[added] added
+    } lines is empty
 err-no-change = no change { $change }; there are { $count }
 err-no-commit = no commit { $commit }; there are { $count }
 err-empty-commit = commit { $commit } takes no change

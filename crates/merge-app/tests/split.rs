@@ -87,6 +87,7 @@ mod jj_repo {
             paths: &[],
             commits: &[],
             to: &[],
+            lines: &[],
             placement: Placement::default(),
             apply: false,
             listed_at: None,
@@ -207,11 +208,14 @@ mod jj_repo {
     ) {
         let (fixture, _) = working_copy();
         let (started, _) = start(cx, &fixture);
-        // The column runs from under the header to the top of the result footer.
+        // The column runs from under the status line, which says why Done is off, to the top
+        // of the result footer.
+        let top = bounds(cx, started.window, split_window::NOTE_ID).bottom();
+        assert!(top > UNDER_HEADER, "the status line stands under the header");
         let bottom = bounds(cx, started.window, split_window::RESULT_ID).top();
         // The halves share the space past the 1 px divider, which tops the commits' half.
         let divider = gpui_kit::px(1.);
-        let half = (bottom - UNDER_HEADER - divider) / 2. + divider;
+        let half = (bottom - top - divider) / 2. + divider;
         // Layout snaps each edge to the device grid of the test window: 0.5 px.
         let snap = gpui_kit::px(0.5);
         let assert_halves = |cx: &mut TestAppContext| {
@@ -409,6 +413,8 @@ mod jj_repo {
             cx.read(|cx| started.view.read(cx).split_blocked(cx).map(|text| text.to_string()))
         };
         assert_eq!(blocked(cx).as_deref(), Some("Commit 1 has no change"));
+        // The status line says it too, as a tooltip shows only on hover.
+        assert_eq!(label(cx, started.window, split_window::NOTE_ID), "Commit 1 has no change");
         // Enter does nothing while Split is off.
         press(cx, started.window, "enter");
         assert_eq!(started.finished.codes(), []);
@@ -421,6 +427,7 @@ mod jj_repo {
         send(cx, &started, "0");
         send(cx, &started, "2");
         assert_eq!(blocked(cx).as_deref(), Some("Commit 2 has no description"));
+        assert_eq!(label(cx, started.window, split_window::NOTE_ID), "Commit 2 has no description");
         describe(cx, &started, 2, "Shout x");
         assert_eq!(blocked(cx), None);
         // Enter in the files writes the split, as the default action.
@@ -796,6 +803,106 @@ mod jj_repo {
         assert_eq!(current(cx, &started.view), Some(0));
         press(cx, started.window, "1");
         assert_eq!(targets(cx, &started.view), [Some(1), None, None]);
+    }
+
+    /// `base` holds `c.txt`; `@` on it changes the file on disk to `after`.
+    fn one_file(before: &[u8], after: &[u8]) -> Fixture {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[("c.txt", before)]);
+        fixture.check_out(&[&base]);
+        fixture.check_out_to_disk();
+        std::fs::write(fixture.root().join("c.txt"), after).expect("c.txt is written");
+        fixture
+    }
+
+    /// Select `bytes` in the shown file's `side` pane, with the pane focused, and press `key`.
+    fn press_on_selection(
+        cx: &mut TestAppContext,
+        started: &Started,
+        side: Side,
+        bytes: std::ops::Range<usize>,
+        key: &str,
+    ) {
+        use gpui_kit::Focusable as _;
+        let pane = editor(cx, started, side);
+        crate::common::act(cx, started.window, |window, cx| {
+            pane.read(cx).focus_handle(cx).focus(window, cx);
+        });
+        pane.update(cx, |state, cx| state.set_selected_range(bytes, cx));
+        cx.run_until_parked();
+        press(cx, started.window, key);
+    }
+
+    #[gpui_kit::test]
+    fn a_digit_sends_the_selected_added_lines_of_a_hunk_and_the_hunk_stays_current(
+        cx: &mut TestAppContext,
+    ) {
+        // One hunk: 2 becomes A, B and C. In @, "1\n" is bytes 0..2, A 2..4 and B 4..6.
+        let fixture = one_file(b"1\n2\n3\n", b"1\nA\nB\nC\n3\n");
+        let (started, reports) = start(cx, &fixture);
+        press_on_selection(cx, &started, Side::Right, 2..5, "1");
+        assert_eq!(current(cx, &started.view), Some(0));
+        let commit_one = cx.read(|cx| {
+            use gpui_kit::component::ActiveTheme as _;
+            let alpha = if cx.theme().is_dark() { 0.28 } else { 0.18 };
+            gpui_kit::Hsla { a: alpha, ..split_window::COMMIT_COLOURS[0] }
+        });
+        assert_eq!(band_at(cx, &started, Side::Right, 1), Some(commit_one), "A");
+        assert_eq!(band_at(cx, &started, Side::Right, 2), Some(commit_one), "B");
+        assert_ne!(band_at(cx, &started, Side::Right, 3), Some(commit_one), "C stays");
+        // Commit 1 takes only lines, and that is a change.
+        assert_eq!(label(cx, started.window, commit_id(1)), "Commit 1 · 1 hunk");
+        describe(cx, &started, 1, "A and B");
+        click(cx, started.window, SPLIT_ID);
+        let first = named(&fixture, "A and B");
+        assert_eq!(
+            fixture.held_in(&first.commit, "c.txt"),
+            Held::File(b"1\n2\nA\nB\n3\n".to_vec())
+        );
+        let at = fixture.working_copy_commit();
+        assert_eq!(fixture.held_in(&at, "c.txt"), Held::File(b"1\nA\nB\nC\n3\n".to_vec()));
+        assert_eq!(*reports.borrow(), ["Split 1 change into 1 commit."]);
+    }
+
+    #[gpui_kit::test]
+    fn a_digit_in_at_minus_sends_the_selected_removed_lines(cx: &mut TestAppContext) {
+        // One hunk: 2 and 3 become X. In @-, "1\n2\n" is bytes 0..4 and 3 is 4..6.
+        let fixture = one_file(b"1\n2\n3\n4\n", b"1\nX\n4\n");
+        let (started, _) = start(cx, &fixture);
+        press_on_selection(cx, &started, Side::Left, 4..5, "1");
+        let commit_one = cx.read(|cx| {
+            use gpui_kit::component::ActiveTheme as _;
+            let alpha = if cx.theme().is_dark() { 0.28 } else { 0.18 };
+            gpui_kit::Hsla { a: alpha, ..split_window::COMMIT_COLOURS[0] }
+        });
+        assert_eq!(band_at(cx, &started, Side::Left, 2), Some(commit_one), "3 goes");
+        assert_ne!(band_at(cx, &started, Side::Left, 1), Some(commit_one), "2 stays");
+        describe(cx, &started, 1, "Drop three");
+        click(cx, started.window, SPLIT_ID);
+        let first = named(&fixture, "Drop three");
+        assert_eq!(fixture.held_in(&first.commit, "c.txt"), Held::File(b"1\n2\n4\n".to_vec()));
+    }
+
+    #[gpui_kit::test]
+    fn a_digit_without_a_selection_sends_the_whole_hunk_again(cx: &mut TestAppContext) {
+        let fixture = one_file(b"1\n2\n3\n", b"1\nA\nB\nC\n3\n");
+        let (started, _) = start(cx, &fixture);
+        click(cx, started.window, ADD_ID);
+        press_on_selection(cx, &started, Side::Right, 2..5, "1");
+        // A caret is no selection: the whole hunk goes to commit 2.
+        press_on_selection(cx, &started, Side::Right, 6..6, "2");
+        assert_eq!(targets(cx, &started.view), [Some(2)]);
+        let commit_two = cx.read(|cx| {
+            use gpui_kit::component::ActiveTheme as _;
+            let alpha = if cx.theme().is_dark() { 0.28 } else { 0.18 };
+            gpui_kit::Hsla { a: alpha, ..split_window::COMMIT_COLOURS[1] }
+        });
+        for line in 1..4 {
+            assert_eq!(band_at(cx, &started, Side::Right, line), Some(commit_two), "{line}");
+        }
+        // Commit 1 has nothing left.
+        assert_eq!(label(cx, started.window, commit_id(1)), "Commit 1");
+        assert_eq!(label(cx, started.window, commit_id(2)), "Commit 2 · 1 hunk");
     }
 
     #[gpui_kit::test]

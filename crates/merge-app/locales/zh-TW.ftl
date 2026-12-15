@@ -145,7 +145,7 @@ version-other = （其他）
 
 absorb-title = 吸收
 absorb-empty = 沒有可吸收的內容。
-absorb-apply = 套用
+absorb-done = 完成
 absorb-undo = 復原
 absorb-undone = 已復原吸收。
 absorb-send-to = 傳送到 { $change }
@@ -185,6 +185,7 @@ split-description = 提交 { $number } 的描述
 split-note = 已將 { $changes } 拆分為 { $commits }。
 split-dot-commit = 變更 { $number } 進入提交 { $commit }
 split-dot-stays = 變更 { $number } 留在 { $change }
+route-dot-divided = 變更 { $number } 按行拆分
 split-blocked-change = 提交 { $commit } 沒有變更
 split-blocked-description = 提交 { $commit } 沒有描述
 
@@ -488,6 +489,15 @@ err-no-working-copy-at = 工作區在操作 { $op } 時沒有 @
 err-no-hunk = 沒有差異區塊 { $hunk }；共有 { $count } 個
 err-not-a-destination = --into 中的 { $rev } 不是 @ 的可變祖先
 err-whole-path-move = 變更 { $change } 是整個路徑；只有新提交能接收它
+err-not-a-hunk = 變更 { $change } 不是差異區塊；只有差異區塊有行
+err-no-line = 變更 { $change } 沒有{ $side ->
+        [removed] 刪除的
+       *[added] 新增的
+    }第 { $line } 行
+err-no-lines = 變更 { $change }：{ $side ->
+        [removed] 刪除的
+       *[added] 新增的
+    }行的範圍為空
 err-no-change = 沒有變更 { $change }；共有 { $count } 個
 err-no-commit = 沒有提交 { $commit }；共有 { $count } 個
 err-empty-commit = 提交 { $commit } 沒有分到任何變更

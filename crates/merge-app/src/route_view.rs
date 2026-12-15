@@ -17,19 +17,21 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use camino::Utf8PathBuf;
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::list::ListItem;
 use gpui_kit::component::native_menu::NativeMenu;
-use gpui_kit::component::{ActiveTheme as _, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, v_flex};
 use gpui_kit::{
-    Action, AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle,
-    Hsla, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels,
-    ScrollHandle, SharedString, Styled as _, Subscription, Task, TestSupportExt as _, Window,
-    actions, div, hsla, px,
+    Action, AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, EventEmitter,
+    FocusHandle, Focusable as _, Hsla, InteractiveElement as _, IntoElement, KeyBinding,
+    ParentElement as _, Pixels, ScrollHandle, SharedString, Styled as _, Subscription, Task,
+    TestSupportExt as _, Window, actions, div, hsla, px,
 };
 use merge_config::settings::{Colour, Colours, Themed};
 use merge_core::diff::DiffOptions;
 use merge_core::diff2::Side;
 use merge_core::text::Text;
-use merge_session::jj_native::ChangeKind;
+use merge_session::jj_native::{ChangeKind, LineSide, LineTo};
 use merge_session::native::{AbsorbedFile, NativeError};
 use merge_session::repository::Discovery;
 use vcs::{CommitId, RepoKind};
@@ -230,6 +232,24 @@ pub(crate) struct Targets {
     pub dot: Box<dyn Fn(usize, Option<usize>) -> SharedString>,
     /// The first target that takes a whole path, from 1. A target before it takes only hunks.
     pub whole_paths_from: usize,
+    /// A digit on a selection in a pane sends only the lines of the hunk it touches.
+    pub lines: bool,
+}
+
+/// The target of each line of a hunk divided by its lines: its removed lines, then its added
+/// lines.
+type LineTargets = [Vec<Option<usize>>; 2];
+
+/// The runs of `targets`, the targets of the lines in `held`: each run's lines and target.
+fn runs<'a>(
+    held: &Range<usize>,
+    targets: &'a [Option<usize>],
+) -> impl Iterator<Item = (Range<usize>, Option<usize>)> + 'a {
+    targets.chunk_by(|a, b| a == b).scan(held.start, |at, run| {
+        let start = *at;
+        *at += run.len();
+        Some((start..*at, run[0]))
+    })
 }
 
 impl Targets {
@@ -274,6 +294,8 @@ pub(crate) struct RouteView {
     _file_events: Subscription,
     /// Each change's target, from 1; none to keep it in `@`.
     targets: Vec<Option<usize>>,
+    /// The targets of the lines of each hunk divided by its lines. They replace its target.
+    line_targets: Vec<Option<LineTargets>>,
     /// The change the keys route, and whose file the panes show.
     current: Option<usize>,
     /// The panes bring the current change into view once its file has its panes.
@@ -318,7 +340,7 @@ impl RouteView {
                 strings::split_file(changes[file.start].path.as_str(), kinds)
             })
             .collect();
-        let dots = dots(&files, &targets, &names, cx);
+        let dots = dots(&files, &targets, &vec![None; targets.len()], &names, cx);
         let menu = names.menu.clone();
         let file_list = cx.new(|cx| FileList::routed(rows, dots, menu, cx));
         let file_events = cx.subscribe(&file_list, Self::file_event);
@@ -330,6 +352,7 @@ impl RouteView {
             files,
             file_list,
             _file_events: file_events,
+            line_targets: targets.iter().map(|_| None).collect(),
             targets,
             reveal_due: true,
             names,
@@ -346,9 +369,38 @@ impl RouteView {
         self.current
     }
 
-    /// The number of changes that go to `target`, or stay in `@` for none.
+    /// The number of changes with a part that goes to `target`, or stays in `@` for none.
     pub(crate) fn count(&self, target: Option<usize>) -> usize {
-        self.targets.iter().filter(|to| **to == target).count()
+        self.targets
+            .iter()
+            .zip(&self.line_targets)
+            .filter(|(to, lines)| match lines {
+                Some(sides) => sides.iter().flatten().any(|line| *line == target),
+                None => **to == target,
+            })
+            .count()
+    }
+
+    /// The choices to write: each whole change with its target, from 1, then the lines of
+    /// each divided hunk that go to a target.
+    pub(crate) fn choices(&self) -> (Vec<(usize, usize)>, Vec<LineTo>) {
+        let mut lines = Vec::new();
+        let mut to = Vec::new();
+        for (index, (target, divided)) in self.targets.iter().zip(&self.line_targets).enumerate() {
+            let change = index + 1;
+            match (divided, &self.changes[index].lines) {
+                (Some(sides), Some(held)) => {
+                    for (side, (held, targets)) in held.iter().zip(sides).enumerate() {
+                        let side = if side == 0 { LineSide::Removed } else { LineSide::Added };
+                        lines.extend(runs(held, targets).filter_map(|(lines, target)| {
+                            Some(LineTo { change, side, lines, commit: target? })
+                        }));
+                    }
+                }
+                _ => to.extend(target.map(|commit| (change, commit))),
+            }
+        }
+        (to, lines)
     }
 
     /// The diff view of the file the panes show, once it has loaded.
@@ -363,9 +415,17 @@ impl RouteView {
     /// target past the last goes back to `@`.
     pub(crate) fn set_names(&mut self, names: Targets, cx: &mut Context<Self>) {
         let last = names.len();
-        self.targets.iter_mut().filter(|to| to.is_some_and(|t| t > last)).for_each(|to| {
-            *to = None;
-        });
+        let lines = self.line_targets.iter_mut().flatten().flat_map(|sides| sides.iter_mut());
+        self.targets
+            .iter_mut()
+            .chain(lines.flatten())
+            .filter(|to| to.is_some_and(|t| t > last))
+            .for_each(|to| {
+                *to = None;
+            });
+        for change in 0..self.targets.len() {
+            self.join_lines(change);
+        }
         self.names = names;
         self.show_targets(cx);
     }
@@ -376,9 +436,23 @@ impl RouteView {
         self.files.iter().position(|file| file.contains(&change))
     }
 
+    /// Make `change` whole again when all its lines go to one target.
+    fn join_lines(&mut self, change: usize) {
+        let Some(sides) = &self.line_targets[change] else {
+            return;
+        };
+        let mut all = sides.iter().flatten();
+        if let Some(&first) = all.next()
+            && all.all(|target| *target == first)
+        {
+            self.targets[change] = first;
+            self.line_targets[change] = None;
+        }
+    }
+
     /// Show where each change goes: its dot, and its marks in the shown file's panes.
     fn show_targets(&self, cx: &mut Context<Self>) {
-        let dots = dots(&self.files, &self.targets, &self.names, cx);
+        let dots = dots(&self.files, &self.targets, &self.line_targets, &self.names, cx);
         let menu = self.names.menu.clone();
         self.file_list.update(cx, |list, cx| list.set_dots(dots, menu, cx));
         if let Some(file) = self.shown()
@@ -395,27 +469,36 @@ impl RouteView {
     /// The marks of the shown file's changes, left then right.
     fn line_marks(&self, file: usize, lines: [usize; 2], cx: &App) -> [Vec<LineMark>; 2] {
         let single = self.names.len() == 1;
-        let marks = self.files[file].clone().filter_map(|change| {
-            let to = self.targets[change];
+        let mark = |lines: Range<usize>, to: Option<usize>| {
             let label: SharedString = match to {
                 None if single => UNCHOSEN_MARK.into(),
                 None => self.names.stays_mark.clone(),
                 Some(_) if single => CHOSEN_MARK.into(),
                 Some(target) => target.to_string().into(),
             };
-            Some((change_lines(&self.changes[change], lines)?, label, colour(to, cx), to.is_some()))
-        });
+            let tint = to.is_some();
+            // A number would read as a line number beside them: it stands on a badge.
+            LineMark { lines, label, colour: colour(to, cx), tint, badge: tint && !single }
+        };
         // The marks stand on the @ side, which holds the changes. A change sent to a target
         // takes the target's colour there. One in @ keeps the colour of what @ adds, and @-
-        // keeps the colour of what @ removes.
-        let at = marks
-            .map(|([_, lines], label, colour, tint)| {
-                // A number would read as a line number beside them: it stands on a badge.
-                let badge = tint && !single;
-                LineMark { lines, label, colour, tint, badge }
-            })
-            .collect();
-        [Vec::new(), at]
+        // keeps the colour of what @ removes. A hunk divided by its lines also marks its
+        // removed lines on the @- side, by the target of each.
+        let mut marks = [Vec::new(), Vec::new()];
+        for change in self.files[file].clone() {
+            let Some(held) = change_lines(&self.changes[change], lines) else {
+                continue;
+            };
+            match &self.line_targets[change] {
+                None => marks[1].push(mark(held[1].clone(), self.targets[change])),
+                Some(sides) => {
+                    for (side, (held, targets)) in held.iter().zip(sides).enumerate() {
+                        marks[side].extend(runs(held, targets).map(|(lines, to)| mark(lines, to)));
+                    }
+                }
+            }
+        }
+        marks
     }
 
     /// Make `change` current: select its file and bring it into view in the panes.
@@ -671,6 +754,7 @@ impl RouteView {
         let after = to.map_or(1, |target| target + 1);
         let next = (after..=self.names.len()).find(|&target| self.allows(change, Some(target)));
         self.targets[change] = next;
+        self.line_targets[change] = None;
         self.show_targets(cx);
     }
 
@@ -686,6 +770,7 @@ impl RouteView {
         for change in changes {
             if self.allows(change, target) {
                 self.targets[change] = target;
+                self.line_targets[change] = None;
             }
         }
         self.show_targets(cx);
@@ -709,9 +794,51 @@ impl RouteView {
         let Some(change) = self.current.filter(|&change| self.allows(change, target)) else {
             return;
         };
+        if self.choose_lines(change, target, window, cx) {
+            return;
+        }
         self.targets[change] = target;
+        self.line_targets[change] = None;
         self.show_targets(cx);
         self.go_to_change(change + 1, window, cx);
+    }
+
+    /// Send to `target` the lines of hunk `change` that the selection in the focused pane
+    /// touches, when it holds part of the hunk's lines on its side. Whether it did. The hunk
+    /// stays current, for the next part of its lines.
+    fn choose_lines(
+        &mut self,
+        change: usize,
+        target: Option<usize>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let hunk = match &self.changes[change] {
+            RoutedChange { kind: ChangeKind::Hunk, lines: Some(lines), .. } if self.names.lines => {
+                lines.clone()
+            }
+            _ => return false,
+        };
+        let Some(diff) = self.shown_diff() else {
+            return false;
+        };
+        let picked = [Side::Left, Side::Right].into_iter().enumerate().find_map(|(ix, side)| {
+            let selected = diff.read(cx).focused_selection_lines(side, window, cx)?;
+            let held = &hunk[ix];
+            let lines = selected.start.max(held.start)..selected.end.min(held.end);
+            (!lines.is_empty() && lines != *held).then_some((ix, lines))
+        });
+        let Some((side, lines)) = picked else {
+            return false;
+        };
+        let whole = self.targets[change];
+        let sides = self.line_targets[change]
+            .get_or_insert_with(|| hunk.clone().map(|held| vec![whole; held.len()]));
+        let start = lines.start - hunk[side].start;
+        sides[side][start..start + lines.len()].fill(target);
+        self.join_lines(change);
+        self.show_targets(cx);
+        true
     }
 
     fn step(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -739,10 +866,12 @@ impl RouteView {
     }
 }
 
-/// Each file's dots, one for each change, in the colour of its target.
+/// Each file's dots, one for each change, in the colour of its target. A hunk divided by
+/// its lines keeps the colour of the target its lines had before.
 fn dots(
     files: &[Range<usize>],
     targets: &[Option<usize>],
+    line_targets: &[Option<LineTargets>],
     names: &Targets,
     cx: &App,
 ) -> Vec<Vec<Dot>> {
@@ -752,7 +881,10 @@ fn dots(
             file.clone()
                 .map(|change| Dot {
                     colour: colour(targets[change], cx),
-                    name: (names.dot)(change + 1, targets[change]),
+                    name: match line_targets[change] {
+                        Some(_) => strings::route_dot_divided(change + 1),
+                        None => (names.dot)(change + 1, targets[change]),
+                    },
                 })
                 .collect()
         })
@@ -772,6 +904,29 @@ fn directed(base: WindowSettings) -> WindowSettings {
     WindowSettings { colours, ..base }
 }
 
+/// The space under a new commit's row round its description field.
+const FIELD_INSET: Pixels = px(8.);
+
+/// A new commit: `row` over its description `field`, on a band of `colour`. The outline of
+/// the chosen commit goes round both, and a click on the row puts the caret in the field.
+pub(crate) fn commit_with_field(
+    row: ListItem,
+    chosen: bool,
+    colour: Hsla,
+    (field, id, label): (&Entity<InputState>, ElementId, SharedString),
+    band_opacity: f32,
+    cx: &App,
+) -> AnyElement {
+    let input = div()
+        .px(FIELD_INSET)
+        .pb(FIELD_INSET)
+        .child(Input::new(field).id(id).aria_label(label).small());
+    let focus = field.read(cx).focus_handle(cx);
+    let boxed =
+        pick_list::choice_in(row, chosen, colour, Some(focus), Some(input.into_any_element()), cx);
+    v_flex().bg(colour.opacity(band_opacity)).child(boxed).into_any_element()
+}
+
 /// The row over the panes that names the current change, as its listing line.
 pub(crate) fn current_row(id: &'static str, row: &pick_list::Row, cx: &App) -> impl IntoElement {
     div()
@@ -779,7 +934,7 @@ pub(crate) fn current_row(id: &'static str, row: &pick_list::Row, cx: &App) -> i
         .border_b_1()
         .border_color(cx.theme().border)
         .p(pick_list::LIST_INSET)
-        .child(pick_list::row(id, row, State::default(), cx))
+        .child(pick_list::inert(pick_list::row(id, row, State::default(), cx)))
 }
 
 /// The commit list of a host: the targets it counts, the buttons of its heading, its focus,

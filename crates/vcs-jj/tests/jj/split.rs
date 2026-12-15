@@ -6,7 +6,7 @@ use vcs::testing::Entry;
 use vcs::{IdKind, VcsError};
 use vcs_jj::config::ConfigEnv;
 use vcs_jj::testing::{Committed, Fixture, Stored};
-use vcs_jj::{ChangeKind, JjError, Placement, SHORT_ID, Split, SplitRequest};
+use vcs_jj::{ChangeKind, JjError, LineSide, LineTo, Placement, SHORT_ID, Split, SplitRequest};
 
 const BASE_TEXT: &[u8] = b"1\n2\n3\n4\n5\n6\n7\n8\n9\n";
 /// `BASE_TEXT` with line 2 and line 8 changed: two hunks.
@@ -53,6 +53,7 @@ fn request<'a>(commits: &'a [String], to: &'a [(usize, usize)]) -> SplitRequest<
         paths: &[],
         commits,
         to,
+        lines: &[],
         placement: Placement::UnderWorkingCopy,
         apply: false,
         listed_at: None,
@@ -153,8 +154,174 @@ fn chain(fixture: &Fixture) -> Vec<(String, Vec<String>)> {
     named
 }
 
+/// `base` holds `l.txt`, five lines. `@` on it replaces lines 2 and 3 with `A`, `B` and `C`:
+/// one hunk, lines 1..3 of the parents' file and 1..4 of `@`'s, from 0.
+fn one_hunk(last: &[u8]) -> Fixture {
+    let fixture = Fixture::new();
+    let mut before = b"1\n2\n3\n4\n5\n".to_vec();
+    let mut after = b"1\nA\nB\nC\n4\n5\n".to_vec();
+    before.extend_from_slice(last);
+    after.extend_from_slice(last);
+    let base = fixture.commit_entries_on(&[], "base", &[("l.txt", Entry::File(&before))]);
+    let wc =
+        fixture.commit_over(&[&base], "work in progress", &[("l.txt", Some(Entry::File(&after)))]);
+    fixture.edit(&wc);
+    fixture.check_out_to_disk();
+    fixture
+}
+
+fn line(side: LineSide, lines: std::ops::Range<usize>, commit: usize) -> LineTo {
+    LineTo { change: 1, side, lines, commit }
+}
+
+/// The split of `fixture` with `to` and `lines`, written.
+fn lines_applied(
+    fixture: &Fixture,
+    commits: &[&str],
+    to: &[(usize, usize)],
+    lines: &[LineTo],
+    placement: Placement,
+) -> Result<Split, VcsError> {
+    let commits: Vec<String> = commits.iter().map(|&c| c.to_owned()).collect();
+    let operation = listed(fixture).operation;
+    let request = SplitRequest {
+        lines,
+        placement,
+        apply: true,
+        listed_at: Some(&operation),
+        ..request(&commits, to)
+    };
+    split(fixture, &request)
+}
+
+/// `name`'s file `path`.
+fn text_in(fixture: &Fixture, name: &str, path: &str) -> Stored {
+    let commit =
+        fixture.visible_commits().into_iter().find(|v| v.description == name).expect("the commit");
+    fixture.tree_entries(&commit.commit)[path].clone()
+}
+
 mod jj_repo {
     use super::*;
+
+    #[test]
+    fn a_commit_takes_the_removed_lines_it_does_not_take_then_the_added_lines_it_takes() {
+        let fixture = one_hunk(b"");
+        // Commit 1 takes the removal of 2 and the additions A and C; the hunk stays.
+        let lines = [
+            line(LineSide::Removed, 1..2, 1),
+            line(LineSide::Added, 1..2, 1),
+            line(LineSide::Added, 3..4, 1),
+        ];
+        lines_applied(&fixture, &["first"], &[], &lines, Placement::UnderWorkingCopy)
+            .expect("the split is written");
+        assert_eq!(text_in(&fixture, "first", "l.txt"), file("1\n3\nA\nC\n4\n5\n"));
+        assert_eq!(
+            fixture.tree_entries(&fixture.working_copy_commit())["l.txt"],
+            file("1\nA\nB\nC\n4\n5\n")
+        );
+    }
+
+    #[test]
+    fn lines_go_into_a_commit_below_the_one_their_hunk_goes_into() {
+        let fixture = one_hunk(b"");
+        let lines = [line(LineSide::Added, 1..2, 1)];
+        lines_applied(
+            &fixture,
+            &["first", "second"],
+            &[(1, 2)],
+            &lines,
+            Placement::UnderWorkingCopy,
+        )
+        .expect("the split is written");
+        assert_eq!(text_in(&fixture, "first", "l.txt"), file("1\n2\n3\nA\n4\n5\n"));
+        assert_eq!(text_in(&fixture, "second", "l.txt"), file("1\nA\nB\nC\n4\n5\n"));
+    }
+
+    #[test]
+    fn in_parallel_each_commit_takes_only_its_lines_and_at_keeps_the_lines_that_stay() {
+        let fixture = one_hunk(b"");
+        let lines = [line(LineSide::Added, 1..2, 1), line(LineSide::Added, 3..4, 2)];
+        lines_applied(&fixture, &["first", "second"], &[], &lines, Placement::Parallel)
+            .expect("the split is written");
+        assert_eq!(text_in(&fixture, "first", "l.txt"), file("1\n2\n3\nA\n4\n5\n"));
+        assert_eq!(text_in(&fixture, "second", "l.txt"), file("1\n2\n3\nC\n4\n5\n"));
+        // @ keeps the removals and B, on the parents.
+        assert_eq!(
+            fixture.tree_entries(&fixture.working_copy_commit())["l.txt"],
+            file("1\nB\n4\n5\n")
+        );
+    }
+
+    #[test]
+    fn a_kept_last_line_without_a_newline_gets_one_before_a_taken_line() {
+        let fixture = Fixture::new();
+        let base = fixture.commit_entries_on(&[], "base", &[("l.txt", Entry::File(b"a\nold"))]);
+        let wc = fixture.commit_over(
+            &[&base],
+            "work in progress",
+            &[("l.txt", Some(Entry::File(b"a\nnew1\nnew2\n")))],
+        );
+        fixture.edit(&wc);
+        fixture.check_out_to_disk();
+        let lines = [line(LineSide::Added, 1..2, 1)];
+        lines_applied(&fixture, &["first"], &[], &lines, Placement::UnderWorkingCopy)
+            .expect("the split is written");
+        assert_eq!(text_in(&fixture, "first", "l.txt"), file("a\nold\nnew1\n"));
+    }
+
+    #[test]
+    fn the_listing_gives_each_hunk_its_line_choices() {
+        let fixture = one_hunk(b"");
+        let lines = [line(LineSide::Added, 2..4, 1), line(LineSide::Removed, 1..2, 1)];
+        let one = ["one".to_owned()];
+        let split = split(&fixture, &SplitRequest { lines: &lines, ..request(&one, &[]) })
+            .expect("the changes are listed");
+        assert_eq!(split.changes[0].lines, lines);
+        assert_eq!(rows(&split), [(1, "l.txt".into(), ChangeKind::Hunk, Some([1, 3, 1, 4]), None)]);
+    }
+
+    #[test]
+    fn line_choices_that_name_nothing_are_refused_before_anything_is_written() {
+        let (fixture, _) = working_copy();
+        let before = fixture.working_copy_id();
+        let refuse = |choice: LineTo| {
+            error(lines_applied(&fixture, &["one"], &[(1, 1)], &[choice], Placement::Parallel))
+        };
+        let on = |change, side, lines: std::ops::Range<usize>, commit| LineTo {
+            change,
+            side,
+            lines,
+            commit,
+        };
+        // Change 1 is the hunk of a.txt at line 1 on both sides; change 6 adds new.txt.
+        assert_eq!(
+            refuse(on(6, LineSide::Added, 0..1, 1)),
+            "change 6 is not a hunk; only a hunk has lines"
+        );
+        assert_eq!(refuse(on(9, LineSide::Added, 0..1, 1)), "no change 9; there are 8");
+        assert_eq!(refuse(on(1, LineSide::Added, 2..3, 1)), "change 1 holds no added line 3");
+        assert_eq!(refuse(on(1, LineSide::Removed, 0..2, 1)), "change 1 holds no removed line 1");
+        assert_eq!(refuse(on(1, LineSide::Added, 1..3, 1)), "change 1 holds no added line 3");
+        assert_eq!(
+            refuse(on(1, LineSide::Added, 1..1, 1)),
+            "change 1: the range of added lines is empty"
+        );
+        assert_eq!(refuse(on(1, LineSide::Added, 1..2, 2)), "no commit 2; there are 1");
+        assert_eq!(fixture.working_copy_id(), before);
+    }
+
+    #[test]
+    fn a_commit_that_takes_only_lines_takes_a_change() {
+        let fixture = one_hunk(b"");
+        let lines = [line(LineSide::Removed, 2..3, 2)];
+        let split =
+            lines_applied(&fixture, &["first", "second"], &[(1, 1)], &lines, Placement::Parallel)
+                .expect("the split is written");
+        assert_eq!(split.commits.len(), 2);
+        assert_eq!(text_in(&fixture, "second", "l.txt"), file("1\n2\n4\n5\n"));
+        assert_eq!(text_in(&fixture, "first", "l.txt"), file("1\n3\nA\nB\nC\n4\n5\n"));
+    }
 
     #[test]
     fn the_listing_numbers_hunks_and_whole_paths_in_path_order() {

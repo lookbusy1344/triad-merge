@@ -193,7 +193,7 @@ version-other = (outro)
 
 absorb-title = Absorver
 absorb-empty = Nada para absorver.
-absorb-apply = Aplicar
+absorb-done = Concluído
 absorb-undo = Desfazer
 absorb-undone = A absorção foi desfeita.
 absorb-send-to = Enviar para { $change }
@@ -245,6 +245,7 @@ split-description = Descrição do commit { $number }
 split-note = Divisão de { $changes } em { $commits }.
 split-dot-commit = A alteração { $number } vai para o commit { $commit }
 split-dot-stays = A alteração { $number } fica em { $change }
+route-dot-divided = A mudança { $number } está dividida por linhas
 split-blocked-change = O commit { $commit } não tem alteração
 split-blocked-description = O commit { $commit } não tem descrição
 
@@ -571,6 +572,15 @@ err-no-working-copy-at = o workspace não tem @ na operação { $op }
 err-no-hunk = nenhum bloco { $hunk }; há { $count }
 err-not-a-destination = { $rev } não é um ancestral mutável de @ em --into
 err-whole-path-move = a mudança { $change } é um caminho inteiro; só um commit novo a recebe
+err-not-a-hunk = a mudança { $change } não é um bloco; só um bloco tem linhas
+err-no-line = a mudança { $change } não tem a linha { $side ->
+        [removed] removida
+       *[added] adicionada
+    } { $line }
+err-no-lines = mudança { $change }: o intervalo de linhas { $side ->
+        [removed] removidas
+       *[added] adicionadas
+    } está vazio
 err-no-change = nenhuma alteração { $change }; há { $count }
 err-no-commit = nenhum commit { $commit }; há { $count }
 err-empty-commit = o commit { $commit } não recebe nenhuma alteração

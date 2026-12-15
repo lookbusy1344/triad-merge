@@ -192,7 +192,7 @@ version-other = (annan)
 
 absorb-title = Absorbera
 absorb-empty = Inget att absorbera.
-absorb-apply = Verkställ
+absorb-done = Klar
 absorb-undo = Ångra
 absorb-undone = Absorberingen är ångrad.
 absorb-send-to = Skicka till { $change }
@@ -244,6 +244,7 @@ split-description = Beskrivning av commit { $number }
 split-note = { $changes } delade i { $commits }.
 split-dot-commit = Ändring { $number } går till commit { $commit }
 split-dot-stays = Ändring { $number } stannar i { $change }
+route-dot-divided = Ändring { $number } är uppdelad per rad
 split-blocked-change = Commit { $commit } har ingen ändring
 split-blocked-description = Commit { $commit } har ingen beskrivning
 
@@ -562,6 +563,15 @@ err-no-working-copy-at = arbetsytan har inget @ vid operation { $op }
 err-no-hunk = inget stycke { $hunk }; det finns { $count }
 err-not-a-destination = { $rev } är ingen föränderlig förfader till @ i --into
 err-whole-path-move = ändring { $change } är en hel sökväg; bara en ny commit tar emot den
+err-not-a-hunk = ändring { $change } är inte ett stycke; bara ett stycke har rader
+err-no-line = ändring { $change } har ingen { $side ->
+        [removed] borttagen
+       *[added] tillagd
+    } rad { $line }
+err-no-lines = ändring { $change }: intervallet av { $side ->
+        [removed] borttagna
+       *[added] tillagda
+    } rader är tomt
 err-no-change = ingen ändring { $change }; det finns { $count }
 err-no-commit = ingen commit { $commit }; det finns { $count }
 err-empty-commit = commit { $commit } får ingen ändring

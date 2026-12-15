@@ -12,7 +12,7 @@ pub use vcs_jj::{
     FileVersion, Goes, HunkChoice, Interdiff, JjError, Origin, Rewrite, SHORT_ID, StackCommit,
     StackPath, Stay, Undone, VersionOperation, VersionState,
 };
-pub use vcs_jj::{ChangeKind, Placement, Split, SplitChange, SplitRequest};
+pub use vcs_jj::{ChangeKind, LineSide, LineTo, Placement, Split, SplitChange, SplitRequest};
 
 use crate::repository::Discovery;
 use crate::resolve::ResolveError;

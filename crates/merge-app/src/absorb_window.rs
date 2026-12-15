@@ -6,23 +6,23 @@
 //! dot or a mark sends its hunk to the next commit, and from the last back to `@`. The commit
 //! rows route nothing. Add commit adds a new commit after the commits, with a description
 //! field. A new commit takes hunks that would stay, and whole paths, which no existing commit
-//! takes. Apply is off while a new commit has no change or no description.
-//! Apply writes the choices as `absorb --apply --listed-at` does, reports them and ends the
+//! takes. Done is off while a new commit has no change or no description.
+//! Done writes the choices as `absorb --apply --listed-at` does, reports them and ends the
 //! run. When it leaves a commit with a new conflict or the working copy stale, the window
 //! stays, says so and lists the hunks again; Undo then puts the repository back as it was
-//! before Apply. Cancel or closing the window ends the run with 0.
+//! before Done. Cancel or closing the window ends the run with 0.
 
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, v_flex};
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity, FocusHandle,
-    Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
-    ScrollHandle, SharedString, Styled as _, Subscription, Window, div, px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
+    SharedString, Styled as _, Subscription, Window, div, px,
 };
 use merge_session::jj_native::{
     AbsorbHunk, AbsorbRequest, Absorbed, Destination, HunkChoice, Rewrite, Undone,
@@ -46,7 +46,7 @@ pub use crate::route_view::{
 };
 
 /// The element ids tests look up.
-pub const APPLY_ID: &str = "absorb-apply";
+pub const DONE_ID: &str = "absorb-done";
 pub const UNDO_ID: &str = "absorb-undo";
 pub const REFRESH_ID: &str = "absorb-refresh";
 pub const KEEP_ID: &str = "absorb-keep";
@@ -79,8 +79,6 @@ pub fn new_description_id(commit: usize) -> ElementId {
 /// The most targets: one for each digit key. New commits past the commits a hunk may go into
 /// stop there.
 const MOST_TARGETS: usize = route_view::KEYED_TARGETS;
-/// The space under a new commit's row round its description field, as split has it.
-const FIELD_INSET: Pixels = px(8.);
 
 /// The window's size: the file list, two panes of the diff window and the commits, as the
 /// split window has them.
@@ -113,7 +111,7 @@ pub struct AbsorbStart {
 
 pub struct AbsorbWindow {
     start: AbsorbStart,
-    /// Takes what Apply and Undo did.
+    /// Takes what Done and Undo did.
     report: Box<dyn Fn(&str)>,
     close: tool_window::Close,
     fit: Fit,
@@ -122,11 +120,11 @@ pub struct AbsorbWindow {
     /// The files and panes of the listing, and where each hunk goes: destination `d` is
     /// target `d + 1`.
     routing: Option<(Entity<RouteView>, Subscription)>,
-    /// The list is loading, or Apply is writing.
+    /// The list is loading, or Done is writing.
     busy: bool,
     /// What happened last: an apply, an undo, or an error.
     note: Option<Note>,
-    /// The operation Apply last wrote on, for Undo; none once undone.
+    /// The operation Done last wrote on, for Undo; none once undone.
     applied_at: Option<String>,
     /// The number of new commits, after the commits a hunk may go into.
     new_commits: usize,
@@ -138,7 +136,7 @@ pub struct AbsorbWindow {
     commits_scroll: ScrollHandle,
 }
 
-/// Open the absorb window on `start` and list the hunks. `report` takes what Apply and Undo
+/// Open the absorb window on `start` and list the hunks. `report` takes what Done and Undo
 /// did, for the terminal, and `exit` ends the run.
 ///
 /// The task fails when the platform refuses the window.
@@ -223,6 +221,7 @@ fn target_names(destinations: &[Destination], new_commits: usize) -> Targets {
             strings::absorb_dot(number, to.and_then(|target| absorb_to(&named, target)))
         }),
         whole_paths_from: destinations.len() + 1,
+        lines: false,
     }
 }
 
@@ -299,7 +298,7 @@ impl AbsorbWindow {
         }
     }
 
-    /// Whether Apply has a hunk to move, each new commit has a change and a description, and
+    /// Whether Done has a hunk to move, each new commit has a change and a description, and
     /// no listing or write runs.
     fn can_apply(&self, cx: &App) -> bool {
         !self.busy && self.chosen(cx).iter().any(Option::is_some) && self.blocker(cx).is_none()
@@ -338,7 +337,7 @@ impl AbsorbWindow {
         })
     }
 
-    /// Why Apply is off, as its tooltip tells, while a new commit holds it back.
+    /// Why Done is off, as its tooltip tells, while a new commit holds it back.
     #[must_use]
     pub fn apply_blocked(&self, cx: &App) -> Option<SharedString> {
         self.blocker(cx).map(|(commit, reason)| strings::absorb_blocked(commit, reason))
@@ -485,7 +484,7 @@ impl AbsorbWindow {
         self.listed = Some(listed);
     }
 
-    /// Undo the last Apply, off the UI thread; refused when anything followed it.
+    /// Undo the last Done, off the UI thread; refused when anything followed it.
     fn undo(&mut self, cx: &mut Context<Self>) {
         let Some(applied_at) = self.applied_at.clone().filter(|_| !self.busy) else {
             return;
@@ -552,7 +551,8 @@ impl AbsorbWindow {
             let colour = route_view::target_colour(target);
             let content = strings::absorb_destination(destination, target, count(Some(target)));
             let row = pick_list::row(destination_id(d), &content, state, cx);
-            let row = pick_list::choice_in(row, current == Some(Some(target)), colour, cx);
+            let row =
+                pick_list::choice_in(row, current == Some(Some(target)), colour, None, None, cx);
             v_flex().bg(colour.opacity(band_opacity)).child(row).into_any_element()
         });
         let rows: Vec<AnyElement> = rows.collect();
@@ -563,21 +563,10 @@ impl AbsorbWindow {
             let content = strings::absorb_new_commit(target, commit, count(Some(target)));
             let button = (commit == self.new_commits).then(|| self.remove_button(cx)).flatten();
             let row = pick_list::row_with(new_commit_id(commit), &content, state, button, cx);
-            let description = field.read(cx).focus_handle(cx);
-            let row = row.on_click(move |_: &ClickEvent, window, cx| description.focus(window, cx));
-            let row = pick_list::choice_in(row, current == Some(Some(target)), colour, cx);
-            v_flex()
-                .bg(colour.opacity(band_opacity))
-                .child(row)
-                .child(
-                    div().px(FIELD_INSET).pb(FIELD_INSET).child(
-                        Input::new(field)
-                            .id(new_description_id(commit))
-                            .aria_label(strings::absorb_new_description(commit))
-                            .small(),
-                    ),
-                )
-                .into_any_element()
+            let chosen = current == Some(Some(target));
+            let id = new_description_id(commit);
+            let field = (field, id, strings::absorb_new_description(commit));
+            route_view::commit_with_field(row, chosen, colour, field, band_opacity, cx)
         });
         let new: Vec<AnyElement> = new.collect();
         keep.into_iter().chain(rows).chain(new).collect()
@@ -688,11 +677,13 @@ impl Render for AbsorbWindow {
             cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx)),
         );
         let apply =
-            tool_window::write_button(APPLY_ID, strings::absorb_apply(), !self.can_apply(cx), cx)
+            tool_window::write_button(DONE_ID, strings::absorb_done(), !self.can_apply(cx), cx)
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.apply(cx)));
-        let apply = match self.apply_blocked(cx) {
+        let blocked = self.apply_blocked(cx);
+        let note = tool_window::note_or_blocked(self.note.as_ref(), blocked.clone());
+        let apply = match blocked {
             Some(reason) => {
-                tooltip::wrap(APPLY_ID, apply, tooltip::build(reason)).into_any_element()
+                tooltip::wrap(DONE_ID, apply, tooltip::build(reason)).into_any_element()
             }
             None => apply.into_any_element(),
         };
@@ -718,7 +709,7 @@ impl Render for AbsorbWindow {
             this.update(cx, AbsorbWindow::close_requested).unwrap_or(true)
         })
         .child(tool_window::header(SUMMARY_ID, summary, buttons, cx))
-        .children(tool_window::status(NOTE_ID, self.note.as_ref(), cx))
+        .children(tool_window::status(NOTE_ID, note.as_ref(), cx))
         .child(tool_window::body().child(changes))
         .children(skipped)
     }

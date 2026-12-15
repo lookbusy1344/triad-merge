@@ -145,7 +145,7 @@ version-other = （その他）
 
 absorb-title = 吸収
 absorb-empty = 吸収するものはありません。
-absorb-apply = 適用
+absorb-done = 完了
 absorb-undo = 元に戻す
 absorb-undone = 吸収を元に戻しました。
 absorb-send-to = { $change } に送る
@@ -185,6 +185,7 @@ split-description = コミット { $number } の説明
 split-note = { $changes } を { $commits } に分割しました。
 split-dot-commit = 変更 { $number } はコミット { $commit } へ
 split-dot-stays = 変更 { $number } は { $change } に残る
+route-dot-divided = 変更 { $number } は行ごとに分かれています
 split-blocked-change = コミット { $commit } に変更がありません
 split-blocked-description = コミット { $commit } に説明がありません
 
@@ -488,6 +489,15 @@ err-no-working-copy-at = 操作 { $op } の時点でワークスペースに @ �
 err-no-hunk = ハンク { $hunk } はありません。ハンクは { $count } 件です
 err-not-a-destination = --into の { $rev } は @ の変更可能な祖先ではありません
 err-whole-path-move = 変更 { $change } はパス全体です。新しいコミットだけが受け取れます
+err-not-a-hunk = 変更 { $change } はハンクではありません。行を持つのはハンクだけです
+err-no-line = 変更 { $change } に{ $side ->
+        [removed] 削除された
+       *[added] 追加された
+    }行 { $line } はありません
+err-no-lines = 変更 { $change }: { $side ->
+        [removed] 削除された
+       *[added] 追加された
+    }行の範囲が空です
 err-no-change = 変更 { $change } はありません。変更は { $count } 件です
 err-no-commit = コミット { $commit } はありません。コミットは { $count } 件です
 err-empty-commit = コミット { $commit } に入る変更がありません

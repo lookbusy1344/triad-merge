@@ -200,7 +200,7 @@ version-other = (inna)
 
 absorb-title = Wchłanianie
 absorb-empty = Nie ma czego wchłonąć.
-absorb-apply = Zastosuj
+absorb-done = Gotowe
 absorb-undo = Cofnij
 absorb-undone = Wchłonięcie zostało cofnięte.
 absorb-send-to = Wyślij do { $change }
@@ -255,6 +255,7 @@ split-description = Opis commitu { $number }
 split-note = Podzielono { $changes } na { $commits }.
 split-dot-commit = Zmiana { $number } trafia do commitu { $commit }
 split-dot-stays = Zmiana { $number } zostaje w { $change }
+route-dot-divided = Zmiana { $number } jest podzielona na wiersze
 split-blocked-change = Commit { $commit } nie ma żadnej zmiany
 split-blocked-description = Commit { $commit } nie ma opisu
 
@@ -578,6 +579,15 @@ err-no-working-copy-at = obszar roboczy nie ma @ w operacji { $op }
 err-no-hunk = brak fragmentu { $hunk }; liczba fragmentów: { $count }
 err-not-a-destination = { $rev } nie jest zmiennym przodkiem @ w --into
 err-whole-path-move = zmiana { $change } to cała ścieżka; przyjmuje ją tylko nowy commit
+err-not-a-hunk = zmiana { $change } nie jest fragmentem; tylko fragment ma wiersze
+err-no-line = zmiana { $change } nie ma { $side ->
+        [removed] usuniętego
+       *[added] dodanego
+    } wiersza { $line }
+err-no-lines = zmiana { $change }: zakres { $side ->
+        [removed] usuniętych
+       *[added] dodanych
+    } wierszy jest pusty
 err-no-change = brak zmiany { $change }; liczba zmian: { $count }
 err-no-commit = brak commita { $commit }; liczba commitów: { $count }
 err-empty-commit = commit { $commit } nie dostaje żadnej zmiany

@@ -18,7 +18,7 @@ use jj_lib::repo_path::{RepoPath, RepoPathBuf};
 use pollster::FutureExt as _;
 use vcs::{ChangeInfo, VcsError};
 
-use crate::absorb::{LineCounter, RangePair, combine};
+use crate::absorb::{LineCounter, RangePair};
 use crate::native::{Mutated, Rewrite};
 use crate::{JjError, JjRepository, Revsets, backend};
 
@@ -61,6 +61,39 @@ impl ChangeKind {
     }
 }
 
+/// The side of a hunk a line is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineSide {
+    /// A line of the parents' file that the hunk removes.
+    Removed,
+    /// A line of the source's file that the hunk adds.
+    Added,
+}
+
+impl LineSide {
+    /// The name the listing, `--json` and the errors give.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Removed => "removed",
+            Self::Added => "added",
+        }
+    }
+}
+
+/// Lines of one hunk that go into a commit, in place of the hunk's own choice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineTo {
+    /// The hunk, from 1.
+    pub change: usize,
+    pub side: LineSide,
+    /// The lines, from 0, end excluded: in the parents' file for [`LineSide::Removed`], in the
+    /// source's file for [`LineSide::Added`].
+    pub lines: Range<usize>,
+    /// The commit, from 1.
+    pub commit: usize,
+}
+
 /// Where the new commits go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Placement {
@@ -82,6 +115,9 @@ pub struct SplitRequest<'a> {
     pub commits: &'a [String],
     /// Each `(change, commit)`: change N goes into commit K, both from 1.
     pub to: &'a [(usize, usize)],
+    /// Lines of hunks that go into a commit other than their hunk's. A later choice of a line
+    /// replaces an earlier one.
+    pub lines: &'a [LineTo],
     pub placement: Placement,
     pub apply: bool,
     /// The operation a listing read; the write refuses when the repository moved past it.
@@ -105,6 +141,8 @@ pub struct SplitChange {
     pub after: Vec<u8>,
     /// The commit it goes into, from 1; none when it stays in the source.
     pub to: Option<usize>,
+    /// For a hunk: the line choices of the request that name it, in request order.
+    pub lines: Vec<LineTo>,
 }
 
 /// What `split` found, and on `--apply` did.
@@ -153,8 +191,44 @@ struct TextFile {
 struct Item {
     path: usize,
     kind: ChangeKind,
+    /// For a hunk: its byte ranges in the parents' file and the source's.
     ranges: Option<RangePair>,
+    /// For a hunk: its line ranges, from 0, in the same files.
+    lines: Option<[Range<usize>; 2]>,
     to: Option<usize>,
+    /// For a hunk with line choices: the commit of each line, removed lines then added lines.
+    line_to: Option<[Vec<Option<usize>>; 2]>,
+}
+
+impl Item {
+    /// Each commit a part of the change goes into, none for a part that stays.
+    fn targets(&self) -> impl Iterator<Item = Option<usize>> + '_ {
+        let lines = self.line_to.iter().flatten().flatten().copied();
+        std::iter::once(self.to).filter(|_| self.line_to.is_none()).chain(lines)
+    }
+
+    /// Whether `holds` takes every part of the change, none, or some.
+    fn held(&self, holds: &dyn Fn(Option<usize>) -> bool) -> Held {
+        let (mut any, mut all) = (false, true);
+        for target in self.targets() {
+            let taken = holds(target);
+            any |= taken;
+            all &= taken;
+        }
+        match (any, all) {
+            (_, true) => Held::All,
+            (false, _) => Held::None,
+            _ => Held::Some,
+        }
+    }
+}
+
+/// How much of a change a tree holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Held {
+    None,
+    Some,
+    All,
 }
 
 /// The changed paths and their changes, with the paths skipped.
@@ -230,7 +304,7 @@ impl JjRepository {
             if request.apply {
                 written = write(repo, &source, &parent_tree, &paths, &items, request)?;
             }
-            let changes = describe(&paths, &items);
+            let changes = describe(&paths, &items, request);
             let mutated = Mutated {
                 description: DESCRIPTION.to_owned(),
                 target: source.clone(),
@@ -309,7 +383,14 @@ impl JjRepository {
                 continue;
             };
             let index = paths.len();
-            let whole = |kind| Item { path: index, kind, ranges: None, to: None };
+            let whole = |kind| Item {
+                path: index,
+                kind,
+                ranges: None,
+                lines: None,
+                to: None,
+                line_to: None,
+            };
             let mut text = None;
             match (before, after) {
                 (None, None) => continue,
@@ -335,9 +416,15 @@ impl JjRepository {
                                 .map(|hunk| (hunk.ranges[0].clone(), hunk.ranges[1].clone()))
                                 .collect()
                         };
-                        items.extend(hunks.into_iter().map(|ranges| Item {
-                            ranges: Some(ranges),
-                            ..whole(ChangeKind::Hunk)
+                        let mut counters = [LineCounter::new(&left), LineCounter::new(&right)];
+                        items.extend(hunks.into_iter().map(|ranges| {
+                            let lines =
+                                [counters[0].lines(&ranges.0), counters[1].lines(&ranges.1)];
+                            Item {
+                                ranges: Some(ranges),
+                                lines: Some(lines),
+                                ..whole(ChangeKind::Hunk)
+                            }
                         }));
                         if left_exec != right_exec {
                             items.push(whole(ChangeKind::Mode));
@@ -378,8 +465,38 @@ fn choose(items: &mut [Item], request: &SplitRequest<'_>) -> Result<(), VcsError
         }
         item.to = Some(commit);
     }
+    for choice in request.lines {
+        let change = choice.change;
+        let side = choice.side.name();
+        let item = change
+            .checked_sub(1)
+            .and_then(|index| items.get_mut(index))
+            .ok_or_else(|| refuse(JjError::NoChange { change, count: changes }))?;
+        let Some(hunk) = &item.lines else {
+            return Err(refuse(JjError::NotAHunk(change)));
+        };
+        let held = &hunk[usize::from(choice.side == LineSide::Added)];
+        if choice.lines.is_empty() {
+            return Err(refuse(JjError::NoLines { change, side }));
+        }
+        if let Some(line) =
+            [choice.lines.start, choice.lines.end - 1].into_iter().find(|line| !held.contains(line))
+        {
+            return Err(refuse(JjError::NoLine { change, side, line: line + 1 }));
+        }
+        if !(1..=commits).contains(&choice.commit) {
+            return Err(refuse(JjError::NoCommit { commit: choice.commit, count: commits }));
+        }
+        let to = item.to;
+        let sides =
+            item.line_to.get_or_insert_with(|| hunk.clone().map(|lines| vec![to; lines.len()]));
+        let start = choice.lines.start - held.start;
+        sides[usize::from(choice.side == LineSide::Added)][start..start + choice.lines.len()]
+            .fill(Some(choice.commit));
+    }
     if request.apply
-        && let Some(empty) = (1..=commits).find(|k| !items.iter().any(|item| item.to == Some(*k)))
+        && let Some(empty) =
+            (1..=commits).find(|k| !items.iter().any(|item| item.targets().any(|t| t == Some(*k))))
     {
         return Err(refuse(JjError::EmptyCommit(empty)));
     }
@@ -387,25 +504,14 @@ fn choose(items: &mut [Item], request: &SplitRequest<'_>) -> Result<(), VcsError
 }
 
 /// Each item as the listing names it, numbered from 1.
-fn describe(paths: &[PathChange], items: &[Item]) -> Vec<SplitChange> {
-    // The hunks of a path are in text order.
-    let mut counters: Vec<Option<[LineCounter<'_>; 2]>> = paths
-        .iter()
-        .map(|change| {
-            let text = change.text.as_ref()?;
-            Some([LineCounter::new(&text.left), LineCounter::new(&text.right)])
-        })
-        .collect();
+fn describe(paths: &[PathChange], items: &[Item], request: &SplitRequest<'_>) -> Vec<SplitChange> {
     items
         .iter()
         .enumerate()
         .map(|(index, item)| {
             let change = &paths[item.path];
             let hunk = item.ranges.as_ref().zip(change.text.as_ref());
-            let numbered = item.ranges.as_ref().zip(counters[item.path].as_mut());
-            let (left, right) = numbered
-                .map(|((from, to), [left, right])| (left.lines(from), right.lines(to)))
-                .unzip();
+            let (left, right) = item.lines.clone().map(|[left, right]| (left, right)).unzip();
             SplitChange {
                 number: index + 1,
                 path: Utf8PathBuf::from(change.path.as_internal_file_string()),
@@ -417,6 +523,7 @@ fn describe(paths: &[PathChange], items: &[Item]) -> Vec<SplitChange> {
                 after: hunk
                     .map_or_else(Vec::new, |((_, right), text)| text.right[right.clone()].to_vec()),
                 to: item.to,
+                lines: request.lines.iter().filter(|l| l.change == index + 1).cloned().collect(),
             }
         })
         .collect()
@@ -440,9 +547,9 @@ fn write(
             _ => source.parent_ids().to_vec(),
         };
         let placement = request.placement;
-        let taken = move |item: &Item| match placement {
-            Placement::UnderWorkingCopy => item.to.is_some_and(|k| k <= commit),
-            Placement::Parallel => item.to == Some(commit),
+        let taken = move |to: Option<usize>| match placement {
+            Placement::UnderWorkingCopy => to.is_some_and(|k| k <= commit),
+            Placement::Parallel => to == Some(commit),
         };
         let tree = tree_with(repo, parent_tree.clone(), paths, items, &taken, &taken)?;
         check_confined(parent_tree, &tree, paths, items, &taken)?;
@@ -458,8 +565,8 @@ fn write(
         Placement::UnderWorkingCopy => None,
         // From the tree of the source, so that a path outside the listing keeps its value.
         Placement::Parallel => {
-            let moved = |item: &Item| item.to.is_some();
-            let stays = |item: &Item| item.to.is_none();
+            let moved = |to: Option<usize>| to.is_some();
+            let stays = |to: Option<usize>| to.is_none();
             let tree = tree_with(repo, source.tree(), paths, items, &moved, &stays)?;
             check_confined(&source.tree(), &tree, paths, items, &moved)?;
             Some(tree)
@@ -478,31 +585,32 @@ fn write(
     Ok(written)
 }
 
-/// `tree` with each path that has an item `rewritten` accepts set to the parents' value plus
-/// its items that `holds` accepts.
+/// `tree` with each path that has a change part `rewritten` accepts set to the parents' value
+/// plus its change parts that `holds` accepts.
 fn tree_with(
     repo: &MutableRepo,
     tree: MergedTree,
     paths: &[PathChange],
     items: &[Item],
-    rewritten: &dyn Fn(&Item) -> bool,
-    holds: &dyn Fn(&Item) -> bool,
+    rewritten: &dyn Fn(Option<usize>) -> bool,
+    holds: &dyn Fn(Option<usize>) -> bool,
 ) -> Result<MergedTree, VcsError> {
     let mut builder = MergedTreeBuilder::new(tree);
     for (index, change) in paths.iter().enumerate() {
         let mine: Vec<&Item> = items.iter().filter(|item| item.path == index).collect();
-        if !mine.iter().any(|item| rewritten(item)) {
+        if !mine.iter().any(|item| item.held(rewritten) != Held::None) {
             continue;
         }
-        let held: Vec<&Item> = mine.iter().copied().filter(|item| holds(item)).collect();
+        let held: Vec<Held> = mine.iter().map(|item| item.held(holds)).collect();
         let value = match &change.text {
-            _ if held.is_empty() => change.before.clone(),
-            Some(text) if held.len() < mine.len() => {
-                let ranges: Vec<RangePair> =
-                    held.iter().filter_map(|item| item.ranges.clone()).collect();
-                let executable = text.executable
-                    [usize::from(held.iter().any(|item| item.kind == ChangeKind::Mode))];
-                let bytes = combine(&text.left, &text.right, &ranges);
+            _ if held.iter().all(|h| *h == Held::None) => change.before.clone(),
+            Some(text) if held.iter().any(|h| *h != Held::All) => {
+                let executable = text.executable[usize::from(
+                    mine.iter()
+                        .zip(&held)
+                        .any(|(item, h)| item.kind == ChangeKind::Mode && *h == Held::All),
+                )];
+                let bytes = text_with(text, &mine, holds);
                 let id = repo
                     .store()
                     .write_file(&change.path, &mut bytes.as_slice())
@@ -517,18 +625,54 @@ fn tree_with(
     builder.write_tree().block_on().map_err(backend("writing a tree"))
 }
 
-/// Refuse a `tree` that differs from `base` at a path without an item `rewritten` accepts.
-/// A tree cannot hold a file and a directory at one path, so a write to one removes the other.
+/// The parents' text of `text` with the parts of its hunks `hunks` that `holds` takes. In a
+/// hunk, that is the removed lines it does not take, then the added lines it takes
+/// (`DESIGN.md` §H6). A last line without a newline gets one when a line follows it.
+fn text_with(text: &TextFile, hunks: &[&Item], holds: &dyn Fn(Option<usize>) -> bool) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.right.len());
+    let mut at = 0;
+    for item in hunks {
+        let Some((from, to)) = &item.ranges else { continue };
+        out.extend_from_slice(&text.left[at..from.start]);
+        at = from.end;
+        let target = |side: usize, line: usize| {
+            item.line_to.as_ref().map_or(item.to, |sides| sides[side][line])
+        };
+        let kept = lines_of(&text.left[from.clone()])
+            .enumerate()
+            .filter(|(line, _)| !holds(target(0, *line)));
+        let taken = lines_of(&text.right[to.clone()])
+            .enumerate()
+            .filter(|(line, _)| holds(target(1, *line)));
+        for (_, line) in kept.chain(taken) {
+            if out.last().is_some_and(|&byte| byte != b'\n') {
+                out.push(b'\n');
+            }
+            out.extend_from_slice(line);
+        }
+    }
+    out.extend_from_slice(&text.left[at..]);
+    out
+}
+
+/// The lines of `bytes`, each with its newline.
+fn lines_of(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    bytes.split_inclusive(|&byte| byte == b'\n')
+}
+
+/// Refuse a `tree` that differs from `base` at a path without a change part `rewritten`
+/// accepts. A tree cannot hold a file and a directory at one path, so a write to one removes
+/// the other.
 fn check_confined(
     base: &MergedTree,
     tree: &MergedTree,
     paths: &[PathChange],
     items: &[Item],
-    rewritten: &dyn Fn(&Item) -> bool,
+    rewritten: &dyn Fn(Option<usize>) -> bool,
 ) -> Result<(), VcsError> {
     let chosen: HashSet<&RepoPath> = items
         .iter()
-        .filter(|item| rewritten(item))
+        .filter(|item| item.held(rewritten) != Held::None)
         .map(|item| paths[item.path].path.as_ref())
         .collect();
     let mut stream = base.diff(tree, &EverythingMatcher);

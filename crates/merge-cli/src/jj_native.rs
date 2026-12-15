@@ -5,8 +5,8 @@ use std::fmt::Write as _;
 use camino::Utf8Path;
 use merge_session::jj_native::stays;
 use merge_session::jj_native::{
-    AbsorbHunk, Absorbed, ChangeKind, CommitEffect, Evolog, FileVersion, Goes, Origin, Rewrite,
-    SHORT_ID, Split, SplitChange, StackCommit, Stay, VersionState,
+    AbsorbHunk, Absorbed, ChangeKind, CommitEffect, Evolog, FileVersion, Goes, LineSide, LineTo,
+    Origin, Rewrite, SHORT_ID, Split, SplitChange, StackCommit, Stay, VersionState,
 };
 use serde_json::json;
 use vcs::IdKind;
@@ -346,6 +346,11 @@ pub fn split_report(split: &Split, json: bool) -> Result<String, serde_json::Err
                     "left": c.left.as_ref().map(range),
                     "right": c.right.as_ref().map(range),
                     "to": c.to,
+                    "lines": c.lines.iter().map(|l| json!({
+                        "side": l.side.name(),
+                        "lines": range(&l.lines),
+                        "to": l.commit,
+                    })).collect::<Vec<_>>(),
                 })
             })
             .collect();
@@ -376,12 +381,15 @@ pub fn split_report(split: &Split, json: bool) -> Result<String, serde_json::Err
     }
     for change in &split.changes {
         line(&mut text, format_args!("{}", change_line(change)));
+        for choice in &change.lines {
+            line(&mut text, format_args!("  lines {} -> {}", line_span(choice), choice.commit));
+        }
     }
     for (path, reason) in &split.skipped {
         line(&mut text, format_args!("skipped {path}: {reason}"));
     }
     if split.rewrite.written {
-        let moved = split.changes.iter().filter(|c| c.to.is_some()).count();
+        let moved = split.changes.iter().filter(|c| c.to.is_some() || !c.lines.is_empty()).count();
         line(&mut text, format_args!("split {moved} changes into {} commits", split.commits.len()));
         new_commit_lines(&mut text, &split.commits);
         let name = if split.working_copy { SPLIT_WORKING_COPY } else { SPLIT_SOURCE };
@@ -402,6 +410,16 @@ fn change_line(change: &SplitChange) -> String {
     let what = lines_or_kind(change.kind, change.left.as_ref(), change.right.as_ref());
     let to = change.to.map_or_else(|| "stays".to_owned(), |commit| format!("-> {commit}"));
     format!("{} {} {what} {to}", change.number, change.path)
+}
+
+/// The lines of a line choice as `--to` takes them: `+A-B` or `-A` for one line, from 1.
+fn line_span(choice: &LineTo) -> String {
+    let sign = match choice.side {
+        LineSide::Added => '+',
+        LineSide::Removed => '-',
+    };
+    let (first, last) = (choice.lines.start + 1, choice.lines.end);
+    if first == last { format!("{sign}{first}") } else { format!("{sign}{first}-{last}") }
 }
 
 /// A hunk's line ranges, `left A..B right C..D`, or the kind of a whole path.
@@ -683,6 +701,7 @@ mod tests {
             before: Vec::new(),
             after: Vec::new(),
             to,
+            lines: Vec::new(),
         };
         Split {
             operation: "0123456789abcdef0123".to_owned(),
@@ -719,11 +738,11 @@ mod tests {
             serde_json::from_str(&split_report(&split(), true).expect("a report")).expect("JSON");
         assert_eq!(
             value["changes"][0],
-            json!({"change": 1, "path": "a.txt", "kind": "hunk", "left": [1, 2], "right": [1, 3], "to": 1})
+            json!({"change": 1, "path": "a.txt", "kind": "hunk", "left": [1, 2], "right": [1, 3], "to": 1, "lines": []})
         );
         assert_eq!(
             value["changes"][2],
-            json!({"change": 3, "path": "new.txt", "kind": "added", "left": null, "right": null, "to": 2})
+            json!({"change": 3, "path": "new.txt", "kind": "added", "left": null, "right": null, "to": 2, "lines": []})
         );
         assert_eq!(value["changes"][3]["to"], serde_json::Value::Null);
         assert_eq!(
@@ -772,6 +791,43 @@ mod tests {
             ])
         );
         assert_eq!(value["written"], true);
+    }
+
+    #[test]
+    fn split_lists_the_line_choices_of_a_hunk_under_it_and_counts_the_hunk_as_moved() {
+        let mut written = Split {
+            commits: vec![change("kkkk", Some("first")), change("llll", Some("second"))],
+            written_source: Some(change("mmmm", Some("work"))),
+            rewrite: Rewrite { written: true, rewritten: Vec::new(), ..rewrite(true, true) },
+            ..split()
+        };
+        written.changes[1].lines = vec![
+            LineTo { change: 2, side: LineSide::Added, lines: 7..9, commit: 2 },
+            LineTo { change: 2, side: LineSide::Removed, lines: 7..8, commit: 1 },
+        ];
+        let text = split_report(&written, false).expect("a report");
+        assert_eq!(
+            text.lines().take(7).collect::<Vec<_>>(),
+            [
+                "1 a.txt left 1..2 right 1..3 -> 1",
+                "2 a.txt left 7..8 right 7..9 stays",
+                "  lines +8-9 -> 2",
+                "  lines -8 -> 1",
+                "3 new.txt added -> 2",
+                "4 run.sh mode stays",
+                "skipped c.txt: conflicted in the parents",
+            ]
+        );
+        assert!(text.contains("\nsplit 3 changes into 2 commits\n"), "{text}");
+        let value: serde_json::Value =
+            serde_json::from_str(&split_report(&written, true).expect("a report")).expect("JSON");
+        assert_eq!(
+            value["changes"][1]["lines"],
+            json!([
+                {"side": "added", "lines": [7, 9], "to": 2},
+                {"side": "removed", "lines": [7, 8], "to": 1},
+            ])
+        );
     }
 
     #[test]

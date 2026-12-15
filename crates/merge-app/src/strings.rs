@@ -558,7 +558,7 @@ texts! {
     /// The absorb window's title (spec §7.5.3).
     absorb_title = "absorb-title";
     absorb_empty = "absorb-empty";
-    absorb_apply = "absorb-apply";
+    absorb_done = "absorb-done";
     /// The button that undoes an absorb that left something to see to.
     absorb_undo = "absorb-undo";
 }
@@ -823,6 +823,12 @@ pub(crate) fn split_dot(number: usize, to: Option<usize>, source: &str) -> Share
         None => t!("split-dot-stays", number = number, change = source),
     }
     .into()
+}
+
+/// The accessible name of the dot of hunk `number`, from 1, whose lines go to more than one
+/// place.
+pub(crate) fn route_dot_divided(number: usize) -> SharedString {
+    t!("route-dot-divided", number = number).into()
 }
 
 /// How the split window names the commit it splits: `@`, or its change ID.

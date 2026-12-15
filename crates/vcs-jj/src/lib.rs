@@ -24,7 +24,7 @@ pub use interdiff::{Interdiff, InterdiffSide, Markers};
 pub use native::{
     CommitEffect, DEFAULT_ALIASES, Freshness, Origin, Rewrite, StackCommit, StackPath,
 };
-pub use split::{ChangeKind, Placement, Split, SplitChange, SplitRequest};
+pub use split::{ChangeKind, LineSide, LineTo, Placement, Split, SplitChange, SplitRequest};
 pub use undo::Undone;
 
 use std::collections::HashMap;
@@ -123,6 +123,15 @@ pub enum JjError {
     /// `split --to` into a commit that no `-m` names.
     #[error("no commit {commit}; there are {count}")]
     NoCommit { commit: usize, count: usize },
+    /// `split --to N:+A-B=K` of a change that is not a hunk.
+    #[error("change {0} is not a hunk; only a hunk has lines")]
+    NotAHunk(usize),
+    /// `split --to N:+A-B=K` of a line outside the hunk, by its line number from 1.
+    #[error("change {change} holds no {side} line {line}")]
+    NoLine { change: usize, side: &'static str, line: usize },
+    /// A line choice with no line in its range.
+    #[error("change {change}: the range of {side} lines is empty")]
+    NoLines { change: usize, side: &'static str },
     /// `split --apply` with a new commit that no change goes into.
     #[error("commit {0} takes no change")]
     EmptyCommit(usize),

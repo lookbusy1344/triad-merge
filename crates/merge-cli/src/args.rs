@@ -20,7 +20,7 @@ use merge_session::invocation::{
     Absorb, Diff, DiffFlags, DiffSince, Edit, Evolog as EvologForm, History, Merge, MergeFiles,
     Resolve, Select, SemanticsFlags, Split, Stack, Window,
 };
-use merge_session::jj_native::{HunkChoice, Placement};
+use merge_session::jj_native::{HunkChoice, LineSide, LineTo, Placement};
 
 /// What the command line asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,6 +102,8 @@ pub enum JjBatch {
         commits: Vec<String>,
         /// Each `(change, commit)`, both from 1.
         to: Vec<(usize, usize)>,
+        /// Lines of hunks that go into a commit other than their hunk's.
+        lines: Vec<LineTo>,
         placement: Placement,
         apply: bool,
         /// The operation the listing read; `apply` with `to` needs it.
@@ -269,6 +271,57 @@ fn change_to(value: &str) -> Result<(usize, usize), String> {
     let expected = || "expected N=K, two numbers".to_owned();
     let (change, commit) = value.split_once('=').ok_or_else(expected)?;
     Ok((change.parse().map_err(|_| expected())?, commit.parse().map_err(|_| expected())?))
+}
+
+/// One `split --to`: a change, or lines of a hunk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SplitTo {
+    Change(usize, usize),
+    Lines(LineTo),
+}
+
+/// `split --to`'s choices of changes, then its choices of lines.
+fn divide(choices: Vec<SplitTo>) -> (Vec<(usize, usize)>, Vec<LineTo>) {
+    let mut lines = Vec::new();
+    let to = choices
+        .into_iter()
+        .filter_map(|choice| match choice {
+            SplitTo::Change(change, commit) => Some((change, commit)),
+            SplitTo::Lines(choice) => {
+                lines.push(choice);
+                None
+            }
+        })
+        .collect();
+    (to, lines)
+}
+
+/// `split --to N=K`, `N:+A-B=K` or `N:-A-B=K`: lines from 1, `-B` optional.
+fn split_to(value: &str) -> Result<SplitTo, String> {
+    let expected = || "expected N=K, N:+A-B=K or N:-A-B=K, with lines from 1".to_owned();
+    let Some((change, rest)) = value.split_once(':') else {
+        return change_to(value).map(|(change, commit)| SplitTo::Change(change, commit));
+    };
+    let (lines, commit) = rest.split_once('=').ok_or_else(expected)?;
+    let number = |text: &str| text.parse::<usize>().ok().filter(|n| *n >= 1).ok_or_else(expected);
+    let (side, lines) = match lines.split_at_checked(1).ok_or_else(expected)? {
+        ("+", lines) => (LineSide::Added, lines),
+        ("-", lines) => (LineSide::Removed, lines),
+        _ => return Err(expected()),
+    };
+    let (first, last) = match lines.split_once('-') {
+        Some((first, last)) => (number(first)?, number(last)?),
+        None => (number(lines)?, number(lines)?),
+    };
+    if last < first {
+        return Err(expected());
+    }
+    Ok(SplitTo::Lines(LineTo {
+        change: number(change)?,
+        side,
+        lines: first - 1..last,
+        commit: commit.parse().map_err(|_| expected())?,
+    }))
 }
 
 /// `--max-file-size-mib`: a whole number of MiB from 1.
@@ -449,9 +502,11 @@ enum Command {
         /// The description of a new commit: the first -m is commit 1, the next commit 2.
         #[arg(short = 'm', long = "message", value_name = "MESSAGE")]
         messages: Vec<String>,
-        /// Send change N into commit K.
-        #[arg(long = "to", value_name = "N=K", value_parser = change_to)]
-        to: Vec<(usize, usize)>,
+        /// Send change N into commit K. N:+A-B=K sends the added lines A to B of hunk N, by
+        /// their line numbers in the source's file, and N:-A-B=K its removed lines, by their
+        /// numbers in the parents' file. -B is optional.
+        #[arg(long = "to", value_name = "N=K", value_parser = split_to)]
+        to: Vec<SplitTo>,
         /// Put each new commit beside the commit split, on its parents, in place of under it.
         #[arg(long, requires = "apply")]
         parallel: bool,
@@ -817,10 +872,11 @@ impl Cli {
                 if !(list || json || apply) && messages.is_empty() && to.is_empty() {
                     return Ok(Invocation::Window(Window::Split(Split { rev, paths })));
                 }
+                let (to, lines) = divide(to);
                 if apply && messages.is_empty() {
                     return Err(UsageError::SplitWithoutCommits);
                 }
-                if apply && listed_at.is_none() && !to.is_empty() {
+                if apply && listed_at.is_none() && !(to.is_empty() && lines.is_empty()) {
                     return Err(UsageError::ToWithoutListing);
                 }
                 let placement =
@@ -830,6 +886,7 @@ impl Cli {
                     paths,
                     commits: messages,
                     to,
+                    lines,
                     placement,
                     apply,
                     listed_at,
@@ -1803,6 +1860,10 @@ mod tests {
                 "1=1",
                 "--to",
                 "3=2",
+                "--to",
+                "2:+4-6=1",
+                "--to",
+                "2:-3=2",
                 "--parallel",
                 "--apply",
                 "--listed-at",
@@ -1814,6 +1875,10 @@ mod tests {
                 paths: vec!["a.txt".into()],
                 commits: vec!["one".to_owned(), "two".to_owned()],
                 to: vec![(1, 1), (3, 2)],
+                lines: vec![
+                    LineTo { change: 2, side: LineSide::Added, lines: 3..6, commit: 1 },
+                    LineTo { change: 2, side: LineSide::Removed, lines: 2..3, commit: 2 },
+                ],
                 placement: Placement::Parallel,
                 apply: true,
                 listed_at: Some("abc".to_owned()),
@@ -1827,6 +1892,7 @@ mod tests {
                 paths: vec![],
                 commits: vec![],
                 to: vec![],
+                lines: vec![],
                 placement: Placement::UnderWorkingCopy,
                 apply: false,
                 listed_at: None,
@@ -1835,6 +1901,10 @@ mod tests {
         );
         assert_eq!(
             usage(&["split", "-m", "one", "--to", "1=1", "--apply"]),
+            UsageError::ToWithoutListing
+        );
+        assert_eq!(
+            usage(&["split", "-m", "one", "--to", "1:+2=1", "--apply"]),
             UsageError::ToWithoutListing
         );
         assert_eq!(usage(&["split", "--apply"]), UsageError::SplitWithoutCommits);
@@ -1852,7 +1922,10 @@ mod tests {
         for bare in [&["split", "--parallel"][..], &["split", "--listed-at", "abc"]] {
             assert_eq!(clap_kind(bare), ErrorKind::MissingRequiredArgument, "{bare:?}");
         }
-        for bad in ["1", "x=1", "1=x", "1=", "=1"] {
+        for bad in [
+            "1", "x=1", "1=x", "1=", "=1", "1:2=1", "1:+=1", "1:+0=1", "1:+3-2=1", "1:+2-=1",
+            "1:*2=1", "1:+x=1", ":+2=1",
+        ] {
             assert_eq!(clap_kind(&["split", "--to", bad]), ErrorKind::ValueValidation, "{bad}");
         }
     }

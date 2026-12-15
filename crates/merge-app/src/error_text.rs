@@ -256,6 +256,16 @@ impl Namer {
             JjError::WholePathMove(change) => {
                 self.say("err-whole-path-move", &[("change", (*change).into())])
             }
+            JjError::NotAHunk(change) => {
+                self.say("err-not-a-hunk", &[("change", (*change).into())])
+            }
+            JjError::NoLine { change, side, line } => self.say(
+                "err-no-line",
+                &[("change", (*change).into()), ("side", (*side).into()), ("line", (*line).into())],
+            ),
+            JjError::NoLines { change, side } => {
+                self.say("err-no-lines", &[("change", (*change).into()), ("side", (*side).into())])
+            }
             JjError::NoChange { change, count } => self
                 .say("err-no-change", &[("change", (*change).into()), ("count", (*count).into())]),
             JjError::NoCommit { commit, count } => self

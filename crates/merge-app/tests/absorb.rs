@@ -1,6 +1,6 @@
 //! Headless tests of the absorb window (spec §7.5.3): the files of `@` beside the panes of
 //! the current hunk's file and the commits. Each hunk goes into the commit that wrote its
-//! lines, or into another commit or `@` by a click, a key or a menu, and Apply writes the
+//! lines, or into another commit or `@` by a click, a key or a menu, and Done writes the
 //! choices.
 
 mod jj_repo {
@@ -15,7 +15,7 @@ mod jj_repo {
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{App, Entity, TestAppContext, VisualTestContext};
     use merge_app::absorb_window::{
-        self, ADD_ID, APPLY_ID, AbsorbStart, AbsorbWindow, COMMITS_COUNT_ID, CURRENT_ID, KEEP_ID,
+        self, ADD_ID, AbsorbStart, AbsorbWindow, COMMITS_COUNT_ID, CURRENT_ID, DONE_ID, KEEP_ID,
         REFRESH_ID, REMOVE_ID, SKIPPED_ID, SUMMARY_ID, UNDO_ID, destination_id, new_commit_id,
         new_description_id,
     };
@@ -298,7 +298,7 @@ mod jj_repo {
     fn apply_sends_each_hunk_where_the_list_shows_and_ends_the_run(cx: &mut TestAppContext) {
         let (fixture, one, two) = stack();
         let (started, reports) = start_reporting(cx, &fixture, WindowSettings::default());
-        click(cx, started.window, APPLY_ID);
+        click(cx, started.window, DONE_ID);
         assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_AFTER.to_vec()));
         assert_eq!(fixture.held_in(&fixture.latest(&two), "b.txt"), Held::File(B_AFTER.to_vec()));
         assert_eq!(*reports.borrow(), ["Absorbed 2 hunks into 2 commits."]);
@@ -315,7 +315,7 @@ mod jj_repo {
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 
-    /// A window whose Apply sent the one hunk of `a.txt` to commit `one`, which holds `2`
+    /// A window whose Done sent the one hunk of `a.txt` to commit `one`, which holds `2`
     /// where the hunk replaces `two`: a conflict there.
     fn conflicted(cx: &mut TestAppContext) -> (Fixture, Committed, Started, Reports) {
         let fixture = Fixture::new();
@@ -325,10 +325,10 @@ mod jj_repo {
         fixture.check_out_to_disk();
         std::fs::write(fixture.root().join("a.txt"), b"1\nTWO\n3\n").expect("written");
         let (started, reports) = start_reporting(cx, &fixture, WindowSettings::default());
-        assert!(!has_undo(cx, &started), "nothing to undo before Apply");
+        assert!(!has_undo(cx, &started), "nothing to undo before Done");
         assert_eq!(current(cx, &started.view), Some(0));
         press(cx, started.window, "2");
-        click(cx, started.window, APPLY_ID);
+        click(cx, started.window, DONE_ID);
         (fixture, one, started, reports)
     }
 
@@ -348,14 +348,14 @@ mod jj_repo {
         let (fixture, one, started, reports) = conflicted(cx);
         assert_eq!(hunk_count(cx, &started), 0);
         let [refresh, undo, apply] =
-            [REFRESH_ID, UNDO_ID, APPLY_ID].map(|id| bounds(cx, started.window, id));
+            [REFRESH_ID, UNDO_ID, DONE_ID].map(|id| bounds(cx, started.window, id));
         assert!(refresh.right() < undo.left() && undo.right() < apply.left());
         click(cx, started.window, UNDO_ID);
         assert_eq!(fixture.latest(&one).commit, one.commit);
         assert_eq!(hunk_count(cx, &started), 1);
         assert_eq!(note(cx, &started.view).as_deref(), Some("The absorb is undone."));
         assert_eq!(reports.borrow()[1..], ["The absorb is undone."]);
-        assert!(!has_undo(cx, &started), "one undo for one Apply");
+        assert!(!has_undo(cx, &started), "one undo for one Done");
         assert_eq!(started.finished.codes(), [], "the run goes on");
     }
 
@@ -373,7 +373,7 @@ mod jj_repo {
                  undone; see jj op log"
             )
         );
-        assert_eq!(reports.borrow().len(), 1, "only Apply is reported");
+        assert_eq!(reports.borrow().len(), 1, "only Done is reported");
     }
 
     #[gpui_kit::test]
@@ -417,14 +417,14 @@ mod jj_repo {
         press(cx, started.window, "0");
         assert_eq!(targets(cx, &started.view).iter().filter(|(_, t)| t.is_some()).count(), 0);
         let before = fixture.operation_ids();
-        click(cx, started.window, APPLY_ID);
+        click(cx, started.window, DONE_ID);
         assert_eq!(fixture.operation_ids(), before);
         assert_eq!(*reports.borrow(), [""; 0]);
         assert_eq!(started.finished.codes(), []);
-        // A hunk to move makes Apply work again.
+        // A hunk to move makes Done work again.
         press(cx, started.window, "secondary-up");
         press(cx, started.window, "2");
-        click(cx, started.window, APPLY_ID);
+        click(cx, started.window, DONE_ID);
         assert_eq!(*reports.borrow(), ["Absorbed 1 hunk into 1 commit. 1 hunk stays in @."]);
     }
 
@@ -448,7 +448,7 @@ mod jj_repo {
         press(cx, started.window, "1");
         assert_eq!(targets(cx, &started.view)[0].1.as_deref(), Some(two.commit.as_str()));
         assert_eq!(current(cx, &started.view), Some(1));
-        click(cx, started.window, APPLY_ID);
+        click(cx, started.window, DONE_ID);
         assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_BEFORE.to_vec()));
         assert_eq!(fixture.held_in(&fixture.latest(&two), "a.txt"), Held::File(A_AFTER.to_vec()));
         assert_eq!(fixture.held_in(&fixture.latest(&two), "b.txt"), Held::File(B_AFTER.to_vec()));
@@ -464,7 +464,7 @@ mod jj_repo {
         assert_eq!(targets(cx, &started.view)[1].1, None);
         // The last hunk has no next one: it stays current.
         assert_eq!(current(cx, &started.view), Some(1));
-        click(cx, started.window, APPLY_ID);
+        click(cx, started.window, DONE_ID);
         assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_AFTER.to_vec()));
         assert_eq!(fixture.held_in(&fixture.latest(&two), "b.txt"), Held::File(B_BEFORE.to_vec()));
         assert_eq!(
@@ -507,6 +507,26 @@ mod jj_repo {
         fixture.check_out_to_disk();
         std::fs::write(fixture.root().join("a.txt"), after).expect("a.txt is written");
         (fixture, one)
+    }
+
+    #[gpui_kit::test]
+    fn a_digit_on_a_selection_routes_the_whole_hunk(cx: &mut TestAppContext) {
+        use gpui_kit::Focusable as _;
+        // One hunk: 2 becomes A and B. In @, A is bytes 2..4.
+        let (fixture, one) = edited(b"1\n2\n3\n", b"1\nA\nB\n3\n");
+        let started = start(cx, &fixture);
+        assert_eq!(targets(cx, &started.view), [("a.txt".to_owned(), Some(one.commit.clone()))]);
+        let pane = cx.read(|cx| {
+            let view = started.view.read(cx);
+            view.shown_diff(cx).expect("a file shows").read(cx).editor(Side::Right).clone()
+        });
+        crate::common::act(cx, started.window, |window, cx| {
+            pane.read(cx).focus_handle(cx).focus(window, cx);
+        });
+        pane.update(cx, |state, cx| state.set_selected_range(2..3, cx));
+        cx.run_until_parked();
+        press(cx, started.window, "0");
+        assert_eq!(targets(cx, &started.view), [("a.txt".to_owned(), None)]);
     }
 
     #[gpui_kit::test]
@@ -601,7 +621,7 @@ mod jj_repo {
         std::fs::write(fixture.root().join("a.txt"), b"ONE\n2\nTHREE\n4\n5\n").expect("written");
         let mut repo = vcs_jj::JjRepository::discover(fixture.root()).expect("the repository");
         vcs::Repository::snapshot(&mut repo).expect("the snapshot");
-        click(cx, started.window, APPLY_ID);
+        click(cx, started.window, DONE_ID);
         assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_BEFORE.to_vec()));
         let short = &operation[..vcs_jj::SHORT_ID];
         assert_eq!(
@@ -633,7 +653,7 @@ mod jj_repo {
         let (fixture, one, _) = stack();
         let (started, reports) = start_reporting(cx, &fixture, WindowSettings::default());
         act(cx, started.window, TestWindowExt::render_frame);
-        act(cx, started.window, |window, cx| window.click(APPLY_ID, cx));
+        act(cx, started.window, |window, cx| window.click(DONE_ID, cx));
         // The write runs off the UI thread: the window stays until it lands.
         assert!(!VisualTestContext::from_window(started.window, cx).simulate_close());
         assert_eq!(started.finished.codes(), []);
@@ -649,7 +669,7 @@ mod jj_repo {
         let started = start(cx, &fixture);
         let width = viewport_width(cx, started.window);
         assert_eq!(bounds(cx, started.window, SUMMARY_ID).left(), SIDE);
-        let apply = bounds(cx, started.window, APPLY_ID);
+        let apply = bounds(cx, started.window, DONE_ID);
         assert_eq!(apply.right(), width - SIDE);
         assert_eq!(apply.size.height, BUTTON_HEIGHT);
         assert!(bounds(cx, started.window, REFRESH_ID).right() < apply.left());
@@ -834,7 +854,11 @@ mod jj_repo {
         to_new_file(cx, &started);
         send(cx, &started, "3");
         assert_eq!(apply_blocked(cx, &started).as_deref(), Some("New commit 1 has no description"));
-        click(cx, started.window, APPLY_ID);
+        assert_eq!(
+            label(cx, started.window, absorb_window::NOTE_ID),
+            "New commit 1 has no description"
+        );
+        click(cx, started.window, DONE_ID);
         assert_eq!(started.finished.codes(), []);
         assert_eq!(
             fixture.held_in(&fixture.working_copy_commit(), NEW_FILE),
@@ -862,7 +886,7 @@ mod jj_repo {
         click(cx, started.window, new_description_id(1));
         type_text(cx, started.window, "Add c");
         cx.run_until_parked();
-        click(cx, started.window, APPLY_ID);
+        click(cx, started.window, DONE_ID);
         assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_AFTER.to_vec()));
         let two = fixture.latest(&two);
         assert_eq!(fixture.held_in(&two, "b.txt"), Held::File(B_AFTER.to_vec()));

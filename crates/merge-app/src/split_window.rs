@@ -26,14 +26,14 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, v_flex};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity, FocusHandle,
-    Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
-    ScrollHandle, SharedString, Styled as _, Subscription, Window, div, px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
+    SharedString, Styled as _, Subscription, Window, div, px,
 };
-use merge_session::jj_native::{Placement, Split, SplitChange, SplitRequest};
+use merge_session::jj_native::{LineTo, Placement, Split, SplitChange, SplitRequest};
 use merge_session::repository::Discovery;
 use merge_session::resolve::ResolveError;
 use vcs::{ChangeInfo, IdKind};
@@ -91,8 +91,6 @@ const WINDOW_WIDTH: Pixels = px(1280.);
 const WINDOW_HEIGHT: Pixels = px(800.);
 /// The most new commits: one for each digit key.
 const MOST_COMMITS: usize = route_view::KEYED_TARGETS;
-/// The space under a commit's row round its description field.
-const FIELD_INSET: Pixels = px(8.);
 /// The title of the left pane when the source has no parent to name: the parents of `@`.
 const PARENTS_TITLE: &str = "@-";
 
@@ -197,6 +195,7 @@ fn commit_names(commits: usize, source: SharedString, working_copy: bool) -> Tar
         stays_mark: stays_mark.into(),
         dot: Box::new(move |number, to| strings::split_dot(number, to, &source)),
         whole_paths_from: route_view::FIRST_TARGET,
+        lines: true,
     }
 }
 
@@ -243,7 +242,7 @@ impl SplitWindow {
     /// List the changes again, off the UI thread; every change starts in `@` again.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         if !self.busy {
-            self.run(Vec::new(), Vec::new(), false, None, cx);
+            self.run(Vec::new(), (Vec::new(), Vec::new()), false, None, cx);
         }
     }
 
@@ -314,22 +313,18 @@ impl SplitWindow {
             return;
         }
         let operation = listed.operation.clone();
-        let to = self
-            .targets(cx)
-            .iter()
-            .enumerate()
-            .filter_map(|(index, to)| to.map(|commit| (index + 1, commit)))
-            .collect();
+        let (to, lines) = self.routing().map_or_default(|view| view.read(cx).choices());
         let commits = self.typed(cx);
         self.close_after_write = close;
-        self.run(commits, to, true, Some(operation), cx);
+        self.run(commits, (to, lines), true, Some(operation), cx);
     }
 
-    /// `split` with `commits` and `to`, writing when `apply` holds, then [`Self::ran`].
+    /// `split` with `commits` and the choices of changes and of lines, writing when `apply`
+    /// holds, then [`Self::ran`].
     fn run(
         &mut self,
         commits: Vec<String>,
-        to: Vec<(usize, usize)>,
+        (to, lines): (Vec<(usize, usize)>, Vec<LineTo>),
         apply: bool,
         listed_at: Option<String>,
         cx: &mut Context<Self>,
@@ -345,6 +340,7 @@ impl SplitWindow {
                 paths: &[],
                 commits: &commits,
                 to: &to,
+                lines: &lines,
                 placement,
                 apply,
                 listed_at: listed_at.as_deref(),
@@ -358,7 +354,11 @@ impl SplitWindow {
     fn ran(&mut self, ran: Result<Split, ResolveError>, written: bool, cx: &mut Context<Self>) {
         self.busy = false;
         let written = written.then(|| ran.as_ref().ok()).flatten().map(|split| {
-            let moved = split.changes.iter().filter(|change| change.to.is_some()).count();
+            let moved = split
+                .changes
+                .iter()
+                .filter(|change| change.to.is_some() || !change.lines.is_empty())
+                .count();
             strings::split_note(moved, split.commits.len(), split.rewrite.stale)
         });
         if let Some(note) = &written {
@@ -388,8 +388,12 @@ impl SplitWindow {
 
     /// Keep the commits `split` wrote, for their rows, and start again from one empty commit.
     fn keep_saved(&mut self, split: &Split, cx: &mut Context<Self>) {
-        let changes =
-            |commit| split.changes.iter().filter(|change| change.to == Some(commit)).count();
+        let changes = |commit| {
+            let takes = |change: &&SplitChange| {
+                change.to == Some(commit) || change.lines.iter().any(|line| line.commit == commit)
+            };
+            split.changes.iter().filter(takes).count()
+        };
         // Commit 1 is the oldest; the rows go newest first.
         let written = split.commits.iter().enumerate().rev();
         let written: Vec<_> =
@@ -532,22 +536,9 @@ impl SplitWindow {
             let colour = route_view::target_colour(commit);
             let row = pick_list::row_with(commit_id(commit), &content, state, button, cx);
             let chosen = current == Some(Some(commit));
-            let description = field.read(cx).focus_handle(cx);
-            let row = row.on_click(move |_: &ClickEvent, window, cx| description.focus(window, cx));
-            let row = pick_list::choice_in(row, chosen, colour, cx);
-            v_flex()
-                .bg(colour
-                    .opacity(self.start.settings.colours.band_opacity.get(cx.theme().is_dark())))
-                .child(row)
-                .child(
-                    div().px(FIELD_INSET).pb(FIELD_INSET).child(
-                        Input::new(field)
-                            .id(description_id(commit))
-                            .aria_label(strings::split_description(commit))
-                            .small(),
-                    ),
-                )
-                .into_any_element()
+            let field = (field, description_id(commit), strings::split_description(commit));
+            let opacity = self.start.settings.colours.band_opacity.get(cx.theme().is_dark());
+            route_view::commit_with_field(row, chosen, colour, field, opacity, cx)
         });
         let saved = self.saved.iter().enumerate().map(|(ix, (commit, changes))| {
             let row = strings::split_saved(commit, *changes);
@@ -637,7 +628,9 @@ impl Render for SplitWindow {
         let split =
             tool_window::write_button(SPLIT_ID, strings::split_write(), !self.can_finish(cx), cx)
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.split(true, cx)));
-        let split = match blocked.filter(|_| !self.finishes_unwritten(cx)) {
+        let blocked = blocked.filter(|_| !self.finishes_unwritten(cx));
+        let note = tool_window::note_or_blocked(self.note.as_ref(), blocked.clone());
+        let split = match blocked {
             Some(reason) => {
                 tooltip::wrap(SPLIT_ID, split, tooltip::build(reason)).into_any_element()
             }
@@ -662,7 +655,7 @@ impl Render for SplitWindow {
             this.update(cx, SplitWindow::close_requested).unwrap_or(true)
         })
         .child(tool_window::header(SUMMARY_ID, summary, buttons, cx))
-        .children(tool_window::status(NOTE_ID, self.note.as_ref(), cx))
+        .children(tool_window::status(NOTE_ID, note.as_ref(), cx))
         .child(tool_window::body().child(changes))
         .children(result)
     }

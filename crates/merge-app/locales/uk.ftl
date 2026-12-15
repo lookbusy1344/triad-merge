@@ -200,7 +200,7 @@ version-other = (інше)
 
 absorb-title = Поглинання
 absorb-empty = Нічого поглинати.
-absorb-apply = Застосувати
+absorb-done = Готово
 absorb-undo = Скасувати поглинання
 absorb-undone = Поглинання скасовано.
 absorb-send-to = Надіслати в { $change }
@@ -255,6 +255,7 @@ split-description = Опис коміту { $number }
 split-note = Розділено: { $changes } на { $commits }.
 split-dot-commit = Зміна { $number } іде в коміт { $commit }
 split-dot-stays = Зміна { $number } лишається в { $change }
+route-dot-divided = Зміну { $number } поділено за рядками
 split-blocked-change = Коміт { $commit } не має змін
 split-blocked-description = Коміт { $commit } не має опису
 
@@ -578,6 +579,15 @@ err-no-working-copy-at = робоча область не має @ в опера
 err-no-hunk = немає фрагмента { $hunk }; усього фрагментів: { $count }
 err-not-a-destination = { $rev } — не змінний предок @ в --into
 err-whole-path-move = зміна { $change } — це цілий шлях; її приймає лише новий коміт
+err-not-a-hunk = зміна { $change } — не фрагмент; рядки має лише фрагмент
+err-no-line = у зміні { $change } немає { $side ->
+        [removed] вилученого
+       *[added] доданого
+    } рядка { $line }
+err-no-lines = зміна { $change }: діапазон { $side ->
+        [removed] вилучених
+       *[added] доданих
+    } рядків порожній
 err-no-change = немає зміни { $change }; усього змін: { $count }
 err-no-commit = немає коміту { $commit }; усього комітів: { $count }
 err-empty-commit = коміт { $commit } не отримує жодної зміни

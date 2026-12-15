@@ -192,7 +192,7 @@ version-other = (anderes)
 
 absorb-title = Absorbieren
 absorb-empty = Nichts zu absorbieren.
-absorb-apply = Anwenden
+absorb-done = Fertig
 absorb-undo = Widerrufen
 absorb-undone = Das Absorbieren ist widerrufen.
 absorb-send-to = An { $change } senden
@@ -244,6 +244,7 @@ split-description = Beschreibung von Commit { $number }
 split-note = { $changes } in { $commits } aufgeteilt.
 split-dot-commit = Änderung { $number } geht in Commit { $commit }
 split-dot-stays = Änderung { $number } bleibt in { $change }
+route-dot-divided = Änderung { $number } ist nach Zeilen geteilt
 split-blocked-change = Commit { $commit } hat keine Änderung
 split-blocked-description = Commit { $commit } hat keine Beschreibung
 
@@ -562,6 +563,15 @@ err-no-working-copy-at = der Workspace hat bei Operation { $op } kein @
 err-no-hunk = kein Hunk { $hunk }; es gibt { $count }
 err-not-a-destination = { $rev } ist in --into kein veränderlicher Vorfahre von @
 err-whole-path-move = Änderung { $change } ist ein ganzer Pfad; nur ein neuer Commit nimmt ihn auf
+err-not-a-hunk = Änderung { $change } ist kein Hunk; nur ein Hunk hat Zeilen
+err-no-line = Änderung { $change } hat keine { $side ->
+        [removed] entfernte
+       *[added] hinzugefügte
+    } Zeile { $line }
+err-no-lines = Änderung { $change }: der Bereich { $side ->
+        [removed] entfernter
+       *[added] hinzugefügter
+    } Zeilen ist leer
 err-no-change = keine Änderung { $change }; es gibt { $count }
 err-no-commit = kein Commit { $commit }; es gibt { $count }
 err-empty-commit = Commit { $commit } erhält keine Änderung

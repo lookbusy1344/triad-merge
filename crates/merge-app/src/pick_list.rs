@@ -11,7 +11,7 @@ use gpui_kit::base::ObservedElement;
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::{ActiveTheme as _, Colorize as _, Icon, Sizable as _, Theme};
 use gpui_kit::{
-    AnyElement, App, Context, Div, ElementId, FocusHandle, FontWeight, Hsla,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, FocusHandle, FontWeight, Hsla,
     InteractiveElement as _, KeyBinding, ParentElement as _, Pixels, Role, ScrollHandle,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
     Toggled, Window, actions, div, prelude::FluentBuilder as _, px,
@@ -326,30 +326,51 @@ fn chosen_outline(theme: &Theme) -> Hsla {
 }
 
 /// `row`, one of the choices for another list's selected row: outlined and read as checked
-/// when it is the standing choice, whether or not the keys are on it.
+/// when it is the standing choice, whether or not the keys are on it. A click on it does
+/// nothing, so it shows no hover.
 pub(crate) fn choice(row: ListItem, chosen: bool, cx: &App) -> Div {
-    choice_in(row, chosen, chosen_outline(cx.theme()), cx)
+    choice_in(row, chosen, chosen_outline(cx.theme()), None, None, cx)
 }
 
-/// [`choice`] with its outline in `colour`, for a choice that has a colour of its own. On
-/// hover the row takes a neutral grey fill, and a darker grey edge unless it is chosen.
-pub(crate) fn choice_in(row: ListItem, chosen: bool, colour: Hsla, cx: &App) -> Div {
+/// [`choice`] with its outline in `colour`, for a choice that has a colour of its own. The
+/// outline goes round the row and `below`, such as the row's description field. With
+/// `focus`, a click on the row moves the focus there, and on hover the row takes a neutral
+/// grey fill, and the box a darker grey edge unless it is chosen.
+pub(crate) fn choice_in(
+    row: ListItem,
+    chosen: bool,
+    colour: Hsla,
+    focus: Option<FocusHandle>,
+    below: Option<AnyElement>,
+    cx: &App,
+) -> Div {
     let theme = cx.theme();
     let (fill, edge) = (theme.muted, theme.border.mix_oklab(theme.foreground, HOVER_EDGE_DARKNESS));
-    // The outline takes its width from the padding, so the text stays put.
-    let inner = ROW_PADDING - CHOSEN_OUTLINE;
-    let row = row
-        .aria_toggled(if chosen { Toggled::True } else { Toggled::False })
-        // An active `ListItem` drops its own tinted hover fill; the group hover replaces it.
-        .confirmed(true)
+    let row = inert(row).aria_toggled(if chosen { Toggled::True } else { Toggled::False });
+    let clickable = focus.is_some();
+    let row = match focus {
+        Some(focus) => row
+            .on_click(move |_: &ClickEvent, window, cx| focus.focus(window, cx))
+            .group_hover(CHOICE_GROUP, move |style| style.bg(fill)),
+        None => row,
+    };
+    // The outline lies over the box, so it takes no room and the rows keep their place.
+    let outline = div()
+        .absolute()
+        .inset_0()
+        .rounded(theme.radius)
         .border(CHOSEN_OUTLINE)
-        .px(inner)
         .border_color(if chosen { colour } else { gpui_kit::transparent_black() })
-        .group_hover(CHOICE_GROUP, move |style| {
-            let style = style.bg(fill);
-            if chosen { style } else { style.border_color(edge) }
+        .when(clickable && !chosen, |outline| {
+            outline.group_hover(CHOICE_GROUP, move |style| style.border_color(edge))
         });
-    div().group(CHOICE_GROUP).child(row)
+    div().group(CHOICE_GROUP).relative().child(row).children(below).child(outline)
+}
+
+/// `row` with no hover fill, for a row that takes no click.
+pub(crate) fn inert(row: ListItem) -> ListItem {
+    // An active `ListItem` paints no hover fill. `confirmed` is active and paints nothing else.
+    row.confirmed(true)
 }
 
 /// A row's or heading's mark, on its band.

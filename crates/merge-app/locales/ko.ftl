@@ -145,7 +145,7 @@ version-other = (기타)
 
 absorb-title = 흡수
 absorb-empty = 흡수할 것이 없습니다.
-absorb-apply = 적용
+absorb-done = 완료
 absorb-undo = 실행 취소
 absorb-undone = 흡수를 되돌렸습니다.
 absorb-send-to = { $change }(으)로 보내기
@@ -185,6 +185,7 @@ split-description = 커밋 { $number } 설명
 split-note = { $changes }을(를) { $commits }(으)로 분할했습니다.
 split-dot-commit = 변경 { $number }은(는) 커밋 { $commit }(으)로 이동
 split-dot-stays = 변경 { $number }은(는) { $change }에 남음
+route-dot-divided = 변경 { $number }은(는) 줄 단위로 나뉘어 있습니다
 split-blocked-change = 커밋 { $commit }에 변경이 없습니다
 split-blocked-description = 커밋 { $commit }에 설명이 없습니다
 
@@ -500,6 +501,15 @@ err-no-working-copy-at = 작업 { $op } 시점에 작업 공간에 @이(가) 없
 err-no-hunk = 헝크 { $hunk }이(가) 없습니다. 헝크는 { $count }개입니다
 err-not-a-destination = --into의 { $rev }은(는) @의 변경 가능한 조상이 아닙니다
 err-whole-path-move = 변경 { $change }은(는) 경로 전체입니다. 새 커밋만 받을 수 있습니다
+err-not-a-hunk = 변경 { $change }은(는) 헝크가 아닙니다. 헝크만 줄을 가집니다
+err-no-line = 변경 { $change }에 { $side ->
+        [removed] 제거된
+       *[added] 추가된
+    } 줄 { $line }이(가) 없습니다
+err-no-lines = 변경 { $change }: { $side ->
+        [removed] 제거된
+       *[added] 추가된
+    } 줄의 범위가 비어 있습니다
 err-no-change = 변경 { $change }이(가) 없습니다. 변경은 { $count }개입니다
 err-no-commit = 커밋 { $commit }이(가) 없습니다. 커밋은 { $count }개입니다
 err-empty-commit = 커밋 { $commit }에 들어가는 변경이 없습니다

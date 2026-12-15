@@ -231,7 +231,11 @@ Built: `merge-app::split_window`: the file list with a dot for each change, the 
 
 Built: `-r REV` splits a mutable commit other than `@`, and its descendants rebase onto it.
 
-Open: line-level routing, with the line model of part H. Placement onto, before and after a revision, which rebases and can conflict.
+Built: `--to N:+A-B=K` and `N:-A-B=K` send lines of a hunk, with the line rule of `DESIGN.md` §H6 (§I8).
+
+The split window routes the lines of a selection.
+
+Open: placement onto, before and after a revision, which rebases and can conflict.
 
 ### L5 New commits in absorb
 
