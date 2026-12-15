@@ -422,7 +422,7 @@ Absorb and Split into commits share the layout, the dots, the gutter marks, the 
 | Lines | Selected lines go into a new commit or stay in `@`. A digit of an existing commit sends the whole hunk | Selected lines go into any new commit or stay in `@` |
 | Repositories | jj | jj and git. In git, the window has no placement button and `-r` exits with code 3 |
 
-<img src="../images/absorb.png" width="1200" alt="The absorb window: a column with three files over @ and the three commits, and the panes of discounts.py with a rewritten function going to commit 2 on an orange band">
+<img src="../images/absorb.png" width="1200" alt="The absorb window: a column with four files over @, three commits and a new commit with its description, and the panes of discounts.py with a rewritten function going to commit 2 on an orange band">
 
 `absorb --list` prints the list. It writes only with `--apply`:
 
@@ -492,7 +492,7 @@ triad-merge split -m "Add the header" \
 
 Each line of the list gives the number and the path of a change. A hunk then gives its lines, and a whole file gives its kind: `added`, `deleted`, `binary`, `mode` or `other`. `--to N=K` sends change N into commit K. The first `-m` is commit 1. Changes without `--to` stay in `@`. `--to N:+A-B=K` sends the added lines A to B of hunk N, by their numbers in the file in `@`. `--to N:-A-B=K` sends removed lines, by their numbers in the parent. A commit gets the removed lines that it does not take, then the added lines that it takes.
 
-<img src="../images/split.png" width="1200" alt="Split into commits: a column with four files over @ and two new commits with their descriptions, and the panes of discounts.py with a rewritten function going to commit 2 on an orange band">
+<img src="../images/split.png" width="1200" alt="Split into commits: a column with four files over @ and three new commits with their descriptions, and the panes of discounts.py with one line of a rewritten function going to commit 3 on a purple band and its other lines to commit 2 on an orange band">
 
 A column at the left holds the files of `@`, with `@` and the new commits under them. The panes of the current file are at the right. Each change starts in `@`. Use **Add commit** (+), over the commits, to add up to nine new commits and give each one a description.
 

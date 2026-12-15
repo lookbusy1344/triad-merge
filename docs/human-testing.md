@@ -1525,7 +1525,7 @@ triad-merge absorb
 - [ ] Click each hunk in turn. An outline on the right marks where it goes: `@` for hunks 1 and 5, `A` for 2 and 3, `B` for 4.
 - [ ] Select hunk 5 with ↓, press Enter, pick `A` with ↑ or ↓ and press Enter. `A`'s count becomes 3.
 - [ ] Select hunk 3, Enter, pick `@`, Enter: `A` drops to 2.
-- [ ] Apply. The window stays open, because two commits have new conflicts. A warning banner tells these facts:
+- [ ] Done. The window stays open, because two commits have new conflicts. A warning banner tells these facts:
   - 3 hunks went into 2 commits, and 2 hunks stay in `@`.
   - `A` and `B` now have a conflict in `f.txt`.
   - How to resolve or undo.
@@ -1544,13 +1544,13 @@ absorbed 3 hunks into 2 commits
   royxmykx: none -> none
 ```
 
-- [ ] Click Undo in the window. It says `The absorb is undone.`, and the terminal says the same. The five hunks are back, the Undo button is gone, and `jj log` shows no conflict. Choose and Apply as before, for the next steps.
+- [ ] Click Undo in the window. It says `The absorb is undone.`, and the terminal says the same. The five hunks are back, the Undo button is gone, and `jj log` shows no conflict. Choose and take Done as before, for the next steps.
 - [ ] What is left is listed: the f1 and f6 hunks. `jj diff --git f.txt` in the working copy shows the same two.
 - [ ] `jj op log -n 1` names `absorb in triad`. `jj undo` reverts it.
-- [ ] On a new repository, send all hunks to `@`. Apply becomes grey. Close the window, run `absorb` again and Apply immediately. The window closes. The terminal says that 3 hunks went into 2 commits and 2 hunks stay in `@`.
-- [ ] On another fresh repository, run `triad-merge absorb`, then in another terminal `touch new.txt; jj st`. Apply refuses: Refresh and choose again.
+- [ ] On a new repository, send all hunks to `@`. Done becomes grey. Close the window, run `absorb` again and take Done immediately. The window closes. The terminal says that 3 hunks went into 2 commits and 2 hunks stay in `@`.
+- [ ] On another fresh repository, run `triad-merge absorb`, then in another terminal `touch new.txt; jj st`. Done refuses: Refresh and choose again.
 - [ ] Escape in the hunk list closes the window. The shell prints `0`.
-- [ ] `cd "$("$TRIAD_ROOT/script/gen-jj-repo" absorb-functions "$TEST/absorb-functions")"` and run `triad-merge absorb`: seven hunks of whole Python functions, which scroll. ↓ brings each selected hunk into view. `docs/test-repos.md` lists where each goes. Open hunk 5 in the diff window: it opens on `parse_amount`.
+- [ ] `cd "$("$TRIAD_ROOT/script/gen-jj-repo" absorb-functions "$TEST/absorb-functions")"` and run `triad-merge absorb`: seven hunks of whole Python functions and one new file, which scroll. ↓ brings each selected hunk into view. `docs/test-repos.md` lists where each goes. Open hunk 6 in the diff window: it opens on `parse_amount`.
 
 ## 16. Split a change
 
