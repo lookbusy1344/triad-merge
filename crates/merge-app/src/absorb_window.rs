@@ -552,7 +552,7 @@ impl AbsorbWindow {
             let colour = route_view::target_colour(target);
             let content = strings::absorb_destination(destination, target, count(Some(target)));
             let row = pick_list::row(destination_id(d), &content, state, cx);
-            let row = pick_list::choice_in(row, current == Some(Some(target)), colour);
+            let row = pick_list::choice_in(row, current == Some(Some(target)), colour, cx);
             v_flex().bg(colour.opacity(band_opacity)).child(row).into_any_element()
         });
         let rows: Vec<AnyElement> = rows.collect();
@@ -564,8 +564,8 @@ impl AbsorbWindow {
             let button = (commit == self.new_commits).then(|| self.remove_button(cx)).flatten();
             let row = pick_list::row_with(new_commit_id(commit), &content, state, button, cx);
             let description = field.read(cx).focus_handle(cx);
-            let row = pick_list::choice_in(row, current == Some(Some(target)), colour)
-                .on_click(move |_: &ClickEvent, window, cx| description.focus(window, cx));
+            let row = row.on_click(move |_: &ClickEvent, window, cx| description.focus(window, cx));
+            let row = pick_list::choice_in(row, current == Some(Some(target)), colour, cx);
             v_flex()
                 .bg(colour.opacity(band_opacity))
                 .child(row)

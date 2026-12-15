@@ -40,6 +40,10 @@ const CHOSEN_OUTLINE: Pixels = px(1.);
 /// The theme's share of that outline's colour; the rest is the text's, since the light
 /// theme's blue alone falls short of a mark's 3:1.
 const CHOSEN_BLUE: f32 = 0.75;
+/// The group that names the box round a choice row, whose hover styles the row.
+const CHOICE_GROUP: &str = "pick-list-choice";
+/// The share of the text colour in a hovered choice's edge, over `border`: a darker grey.
+const HOVER_EDGE_DARKNESS: f32 = 0.35;
 /// The extra left padding of a row under a heading, as Zed's `ListItem` indents a level.
 const INDENT: Pixels = px(12.);
 /// The space between the list's edge and its rows, so a selected row's corners show.
@@ -323,16 +327,29 @@ fn chosen_outline(theme: &Theme) -> Hsla {
 
 /// `row`, one of the choices for another list's selected row: outlined and read as checked
 /// when it is the standing choice, whether or not the keys are on it.
-pub(crate) fn choice(row: ListItem, chosen: bool, cx: &App) -> ListItem {
-    choice_in(row, chosen, chosen_outline(cx.theme()))
+pub(crate) fn choice(row: ListItem, chosen: bool, cx: &App) -> Div {
+    choice_in(row, chosen, chosen_outline(cx.theme()), cx)
 }
 
-/// [`choice`] with its outline in `colour`, for a choice that has a colour of its own.
-pub(crate) fn choice_in(row: ListItem, chosen: bool, colour: Hsla) -> ListItem {
+/// [`choice`] with its outline in `colour`, for a choice that has a colour of its own. On
+/// hover the row takes a neutral grey fill, and a darker grey edge unless it is chosen.
+pub(crate) fn choice_in(row: ListItem, chosen: bool, colour: Hsla, cx: &App) -> Div {
+    let theme = cx.theme();
+    let (fill, edge) = (theme.muted, theme.border.mix_oklab(theme.foreground, HOVER_EDGE_DARKNESS));
     // The outline takes its width from the padding, so the text stays put.
     let inner = ROW_PADDING - CHOSEN_OUTLINE;
-    row.aria_toggled(if chosen { Toggled::True } else { Toggled::False })
-        .when(chosen, |row| row.border(CHOSEN_OUTLINE).border_color(colour).px(inner))
+    let row = row
+        .aria_toggled(if chosen { Toggled::True } else { Toggled::False })
+        // An active `ListItem` drops its own tinted hover fill; the group hover replaces it.
+        .confirmed(true)
+        .border(CHOSEN_OUTLINE)
+        .px(inner)
+        .border_color(if chosen { colour } else { gpui_kit::transparent_black() })
+        .group_hover(CHOICE_GROUP, move |style| {
+            let style = style.bg(fill);
+            if chosen { style } else { style.border_color(edge) }
+        });
+    div().group(CHOICE_GROUP).child(row)
 }
 
 /// A row's or heading's mark, on its band.

@@ -533,8 +533,8 @@ impl SplitWindow {
             let row = pick_list::row_with(commit_id(commit), &content, state, button, cx);
             let chosen = current == Some(Some(commit));
             let description = field.read(cx).focus_handle(cx);
-            let row = pick_list::choice_in(row, chosen, colour)
-                .on_click(move |_: &ClickEvent, window, cx| description.focus(window, cx));
+            let row = row.on_click(move |_: &ClickEvent, window, cx| description.focus(window, cx));
+            let row = pick_list::choice_in(row, chosen, colour, cx);
             v_flex()
                 .bg(colour
                     .opacity(self.start.settings.colours.band_opacity.get(cx.theme().is_dark())))
