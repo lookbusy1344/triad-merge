@@ -23,7 +23,7 @@ pub(crate) fn outlined(
     label: impl Into<SharedString>,
     cx: &App,
 ) -> Button {
-    sized(id, label).border_color(faint_edge(cx))
+    sized(id).border_color(faint_edge(cx)).label(label)
 }
 
 /// The button that finishes a dialog or writes from a tool window, which Enter takes in a
@@ -34,9 +34,15 @@ pub(crate) fn default_action(
     label: impl Into<SharedString>,
     cx: &App,
 ) -> Button {
+    default_fill(id, cx).label(label)
+}
+
+/// [`default_action`] without a label. A label added as a child takes the text size of its own
+/// element, as the toolbar's labels do.
+pub(crate) fn default_fill(id: impl Into<ElementId>, cx: &App) -> Button {
     let fill = grey_fill(cx);
     // A custom variant draws its resting fill at a fifth of its colour; `bg` sets it whole.
-    sized(id, label).custom(fill.variant).bg(fill.rest).border_color(faint_edge(cx))
+    sized(id).custom(fill.variant).bg(fill.rest).border_color(faint_edge(cx))
 }
 
 /// The default action's fill.
@@ -60,8 +66,8 @@ fn grey_fill(cx: &App) -> GreyFill {
 
 /// gpui-component borders only its default variant and outlined buttons, so the edge is set
 /// here for every text button.
-fn sized(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
-    Button::new(id).xsmall().h(HEIGHT).border_1().label(label)
+fn sized(id: impl Into<ElementId>) -> Button {
+    Button::new(id).xsmall().h(HEIGHT).border_1()
 }
 
 fn faint_edge(cx: &App) -> Hsla {

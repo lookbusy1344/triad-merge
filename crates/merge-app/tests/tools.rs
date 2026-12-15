@@ -12,8 +12,8 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, Entity, OwnedMenuItem, TestAppContext};
 use merge_app::toolbar::{
     Badge, COMPACT_MIN_WIDTH, LABELS_MIN_WIDTH, MORE_ID, MORE_LABEL_ID, MORE_MENU_BASE,
-    MORE_MENU_LEFT_THEN_RIGHT, MORE_MENU_NONE, MORE_MENU_RIGHT_THEN_LEFT, POPUP_MENU_ID, Tool,
-    labels_min_width,
+    MORE_MENU_LEFT_THEN_RIGHT, MORE_MENU_NONE, MORE_MENU_RIGHT_THEN_LEFT, POPUP_MENU_ID,
+    SAVE_AND_EXIT_ID, SAVE_ID, Tool, Toolbar, full_badge_min_width, labels_min_width,
 };
 use merge_app::window::{
     CONFLICT_BADGE_ID, GO_TO_LINE_HELP_ID, GO_TO_LINE_ID, RESULT_ID, TOOLBAR_ID, cell_id,
@@ -598,6 +598,11 @@ pub(crate) fn label_shown(cx: &mut TestAppContext, window: AnyWindowHandle, tool
     shown(cx, window, tool.label_id())
 }
 
+/// Whether More, the merge toolbar's first label to drop, shows.
+pub(crate) fn more_label_shown(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
+    shown(cx, window, MORE_LABEL_ID)
+}
+
 /// Whether the element `id` is drawn.
 fn shown(
     cx: &mut TestAppContext,
@@ -667,10 +672,39 @@ pub(crate) fn tools_fit(cx: &mut TestAppContext, window: AnyWindowHandle) -> boo
         let bar = window.find(TOOLBAR_ID).bounds();
         let last = window.find(Tool::Whitespace.id()).bounds();
         let badge = window.find(CONFLICT_BADGE_ID).bounds();
+        let save = window.find(SAVE_ID).bounds();
+        let save_and_exit = window.find(SAVE_AND_EXIT_ID).bounds();
         let edge = bar.right().min(window.viewport_size().width);
-        fits = last.right() <= badge.left() && badge.right() <= edge - BAR_PADDING;
+        fits = last.right() <= badge.left()
+            && badge.right() <= save.left()
+            && save.right() <= save_and_exit.left()
+            && save_and_exit.right() <= edge - BAR_PADDING;
     });
     fits
+}
+
+/// Toolbar groups stand 16 px apart (`docs/STYLE.md` § Spacing).
+const GROUP_GAP: gpui_kit::Pixels = gpui_kit::px(16.);
+
+/// At `width`: whether `first_dropped`, the toolbar's first label to drop, shows, and whether
+/// the toolbar fits, its last view toggle a group before `first_end` and `last_end` inside the
+/// window's padding.
+pub(crate) fn toolbar_at(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    width: gpui_kit::Pixels,
+    first_dropped: Tool,
+    [first_end, last_end]: [&'static str; 2],
+) -> (bool, bool) {
+    resize(cx, window, width);
+    let shown = label_shown(cx, window, first_dropped);
+    let fits = act(cx, window, |window, _| {
+        let last = window.find(Tool::Whitespace.id()).bounds().right();
+        let first_end = window.find(first_end).bounds().left();
+        let last_end = window.find(last_end).bounds().right();
+        last + GROUP_GAP <= first_end && last_end <= width - BAR_PADDING
+    });
+    (shown, fits)
 }
 
 pub(crate) fn resize(cx: &mut TestAppContext, window: AnyWindowHandle, width: gpui_kit::Pixels) {
@@ -742,13 +776,13 @@ fn the_labelled_toolbar_fits_the_badge_with_its_sides(cx: &mut TestAppContext) {
     );
     let mut threshold = gpui_kit::Pixels::ZERO;
     act(cx, window, |window, _| {
-        threshold = labels_min_width(DEFAULT_TOOLBAR_TEXT, Badge::Sides, window);
+        threshold = labels_min_width(Toolbar::Merge(Badge::Sides), DEFAULT_TOOLBAR_TEXT, window);
     });
     assert!(threshold > LABELS_MIN_WIDTH, "{threshold:?}");
     resize(cx, window, threshold - gpui_kit::px(1.));
-    assert!(!label_shown(cx, window, Tool::Left));
+    assert!(!more_label_shown(cx, window));
     resize(cx, window, threshold);
-    assert!(label_shown(cx, window, Tool::Left));
+    assert!(more_label_shown(cx, window));
     assert!(tools_fit(cx, window));
 }
 
@@ -758,7 +792,7 @@ fn a_narrower_window_drops_every_label_and_the_tools_fit(cx: &mut TestAppContext
     for _ in 0..TO_CONFLICT_TEN {
         click(cx, window, Tool::NextConflict.id());
     }
-    resize(cx, window, LABELS_MIN_WIDTH - gpui_kit::px(1.));
+    resize(cx, window, NAVIGATION_LABELS_MIN_WIDTH - gpui_kit::px(1.));
     for (tool, _) in LABELLED {
         assert!(!label_shown(cx, window, tool), "{tool:?}");
     }
@@ -842,7 +876,7 @@ fn labels_min_width_at(
 ) -> gpui_kit::Pixels {
     let mut width = gpui_kit::Pixels::ZERO;
     act(cx, window, |window, _| {
-        width = labels_min_width(size, Badge::Counts, window);
+        width = labels_min_width(Toolbar::Merge(Badge::Counts), size, window);
     });
     width
 }
@@ -862,11 +896,11 @@ fn larger_toolbar_text_needs_a_wider_window_for_its_labels(cx: &mut TestAppConte
     let threshold = labels_min_width_at(cx, window, LARGE_TOOLBAR_TEXT);
     assert!(threshold > LABELS_MIN_WIDTH, "{threshold:?}");
     resize(cx, window, LABELS_MIN_WIDTH);
-    assert!(!label_shown(cx, window, Tool::Left));
+    assert!(!more_label_shown(cx, window));
     resize(cx, window, threshold - gpui_kit::px(1.));
-    assert!(!label_shown(cx, window, Tool::Left));
+    assert!(!more_label_shown(cx, window));
     resize(cx, window, threshold);
-    assert!(label_shown(cx, window, Tool::Left));
+    assert!(more_label_shown(cx, window));
     assert!(tools_fit(cx, window));
 }
 
@@ -1092,4 +1126,111 @@ fn the_view_menu_follows_the_active_window(cx: &mut TestAppContext) {
     assert_eq!(view_ticks(cx), ticks([false, true, false, false, false, false, true]));
     activate(cx, second);
     assert_eq!(view_ticks(cx), ticks([true, false, true, false, false, false, true]));
+}
+
+/// The narrowest window that shows the full badge of `toolbar`, with toolbar text of `size`.
+fn full_badge_at(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    toolbar: Toolbar,
+    size: gpui_kit::Pixels,
+) -> gpui_kit::Pixels {
+    act(cx, window, |window, _| full_badge_min_width(toolbar, size, window))
+}
+
+#[gpui_kit::test]
+fn a_narrow_window_drops_the_unresolved_count_from_the_badge_before_any_label(
+    cx: &mut TestAppContext,
+) {
+    let (window, _) = in_result(cx, twelve_conflicts());
+    for _ in 0..TO_CONFLICT_TEN {
+        click(cx, window, Tool::NextConflict.id());
+    }
+    let full = full_badge_at(cx, window, Toolbar::Merge(Badge::Counts), DEFAULT_TOOLBAR_TEXT);
+    resize(cx, window, full);
+    assert_eq!(badge_label(cx, window).as_deref(), Some("Conflict 10 of 12 · 12 unresolved"));
+    assert!(tools_fit(cx, window));
+    resize(cx, window, full - gpui_kit::px(1.));
+    assert_eq!(badge_label(cx, window).as_deref(), Some("Conflict 10 of 12"));
+    assert!(label_shown(cx, window, Tool::Left));
+    assert!(tools_fit(cx, window));
+}
+
+#[gpui_kit::test]
+fn the_short_badge_keeps_the_sides_of_a_conflict_of_more_than_two(cx: &mut TestAppContext) {
+    let (window, _) = in_result(cx, twelve_three_side_conflicts());
+    for _ in 0..TO_CONFLICT_TEN {
+        click(cx, window, Tool::NextConflict.id());
+    }
+    let full = full_badge_at(cx, window, Toolbar::Merge(Badge::Sides), DEFAULT_TOOLBAR_TEXT);
+    resize(cx, window, full - gpui_kit::px(1.));
+    assert_eq!(badge_label(cx, window).as_deref(), Some("Conflict 10 of 12 · 2 of 3 sides"));
+    assert!(tools_fit(cx, window));
+}
+
+#[gpui_kit::test]
+fn outside_a_conflict_a_narrow_window_keeps_the_unresolved_count(cx: &mut TestAppContext) {
+    let (window, view) = in_result(cx, twelve_conflicts());
+    let (result, _) = texts(cx, &view);
+    let unchanged = result.find("keep0").expect("the first unchanged line");
+    set_caret(cx, &view, unchanged);
+    resize(cx, window, COMPACT_MIN_WIDTH);
+    assert_eq!(badge_label(cx, window).as_deref(), Some("12 of 12 unresolved"));
+}
+
+/// Spec §6.3: below its label threshold the merge toolbar drops the label of More, then the
+/// labels of the picks, then those of the navigation. In English at the default text: 1008 px
+/// less More's 21 px label and the 10 px it adds to its button, then less Left's 21 + 10 px and
+/// Right's 26 + 10 px.
+const PICK_LABELS_MIN_WIDTH: gpui_kit::Pixels = gpui_kit::px(977.);
+const NAVIGATION_LABELS_MIN_WIDTH: gpui_kit::Pixels = gpui_kit::px(910.);
+
+/// Which labels show: More's, the picks', the navigation's.
+fn labels_shown(cx: &mut TestAppContext, window: AnyWindowHandle) -> [bool; 3] {
+    let left = label_shown(cx, window, Tool::Left);
+    assert_eq!(label_shown(cx, window, Tool::Right), left, "Left and Right go together");
+    let difference = label_shown(cx, window, Tool::PreviousDifference);
+    assert_eq!(label_shown(cx, window, Tool::PreviousConflict), difference);
+    [shown(cx, window, MORE_LABEL_ID), left, difference]
+}
+
+#[gpui_kit::test]
+fn a_narrowing_window_drops_more_then_the_picks_then_the_navigation(cx: &mut TestAppContext) {
+    let (window, _) = in_result(cx, twelve_conflicts());
+    for _ in 0..TO_CONFLICT_TEN {
+        click(cx, window, Tool::NextConflict.id());
+    }
+    let steps = [
+        (LABELS_MIN_WIDTH, [true, true, true]),
+        (PICK_LABELS_MIN_WIDTH, [false, true, true]),
+        (NAVIGATION_LABELS_MIN_WIDTH, [false, false, true]),
+        (COMPACT_MIN_WIDTH, [false, false, false]),
+    ];
+    let one = gpui_kit::px(1.);
+    for (width, expected) in steps {
+        resize(cx, window, width);
+        assert_eq!(labels_shown(cx, window), expected, "at {width:?}");
+        assert!(tools_fit(cx, window), "at {width:?}");
+    }
+    for pair in steps.windows(2) {
+        let [(width, _), (_, below)] = [pair[0], pair[1]];
+        resize(cx, window, width - one);
+        assert_eq!(labels_shown(cx, window), below, "a pixel below {width:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn larger_toolbar_text_moves_each_step_out(cx: &mut TestAppContext) {
+    let (window, _) = with_toolbar_text(cx, twelve_conflicts(), LARGE_TOOLBAR_TEXT);
+    for _ in 0..TO_CONFLICT_TEN {
+        click(cx, window, Tool::NextConflict.id());
+    }
+    // At each English step, the larger text has dropped that step's labels too.
+    for (width, kept) in
+        [(LABELS_MIN_WIDTH, 0), (PICK_LABELS_MIN_WIDTH, 1), (NAVIGATION_LABELS_MIN_WIDTH, 2)]
+    {
+        resize(cx, window, width);
+        assert!(!labels_shown(cx, window)[kept], "at {width:?}");
+        assert!(tools_fit(cx, window), "at {width:?}");
+    }
 }

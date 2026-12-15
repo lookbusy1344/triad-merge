@@ -10,7 +10,7 @@ use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use merge_app::About;
 use merge_app::about::{BUILD_ID, DESCRIPTION_ID, VCS_ID, VERSION_ID};
 use merge_app::open_dialog::Slot;
-use merge_app::toolbar::{Badge, LABELS_MIN_WIDTH, Tool, labels_min_width};
+use merge_app::toolbar::{Badge, LABELS_MIN_WIDTH, Tool, Toolbar, labels_min_width};
 use merge_app::window::CONFLICT_BADGE_ID;
 use merge_app::{MergeWindow, WindowSettings};
 use merge_config::settings::UiLanguage;
@@ -18,8 +18,8 @@ use merge_view::status::FileNames;
 
 use crate::common::{act, doc, open, open_with};
 use crate::tools::{
-    DEFAULT_TOOLBAR_TEXT, TO_CONFLICT_TEN, in_result, label_shown, resize, tools_fit,
-    twelve_conflicts,
+    DEFAULT_TOOLBAR_TEXT, TO_CONFLICT_TEN, in_result, label_shown, more_label_shown, resize,
+    tools_fit, twelve_conflicts,
 };
 
 /// The language of this test's process.
@@ -73,7 +73,7 @@ fn at_conflict_ten(cx: &mut TestAppContext) -> (AnyWindowHandle, gpui_kit::Pixel
     }
     let mut threshold = gpui_kit::Pixels::ZERO;
     act(cx, window, |window, _| {
-        threshold = labels_min_width(DEFAULT_TOOLBAR_TEXT, Badge::Counts, window);
+        threshold = labels_min_width(Toolbar::Merge(Badge::Counts), DEFAULT_TOOLBAR_TEXT, window);
     });
     (window, threshold)
 }
@@ -85,8 +85,9 @@ fn assert_labels_fit_from(
     threshold: gpui_kit::Pixels,
 ) {
     resize(cx, window, threshold - gpui_kit::px(1.));
-    assert!(!label_shown(cx, window, Tool::Left), "a pixel below {threshold:?}");
+    assert!(!more_label_shown(cx, window), "a pixel below {threshold:?}");
     resize(cx, window, threshold);
+    assert!(more_label_shown(cx, window), "at {threshold:?}");
     assert!(label_shown(cx, window, Tool::Left), "at {threshold:?}");
     assert!(tools_fit(cx, window), "at {threshold:?}");
 }

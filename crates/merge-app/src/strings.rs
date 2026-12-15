@@ -40,7 +40,7 @@ use crate::local_offset;
 use crate::open_dialog::{Mode, Slot};
 use crate::pick_list::{self, Part, Row, Shown};
 use crate::route_view;
-use crate::toolbar::Tool;
+use crate::toolbar::{BadgeForm, Tool};
 
 /// One function per message without arguments, named for it.
 macro_rules! texts {
@@ -1110,6 +1110,11 @@ pub(crate) fn more_in(locale: Locale) -> Cow<'static, str> {
     i18n::format_in(locale, "more", &[])
 }
 
+/// The label of the toolbar's Save & Exit in `locale`, as its menu item names it.
+pub(crate) fn save_and_exit_in(locale: Locale) -> Cow<'static, str> {
+    i18n::format_in(locale, "menu-save-and-exit", &[])
+}
+
 texts! {
     /// The More button's label, and the accessible label and tooltip of it and its menu.
     more = "more";
@@ -1186,16 +1191,19 @@ pub(crate) fn line_pick_label(title: &str, line: usize) -> String {
 
 /// The toolbar's conflict count: how many conflicts are unresolved out of all of them,
 /// led by the current conflict's `number` when the caret is in one, and the `sides` that
-/// conflict keeps in a merge of more than two. `None` for a merge without conflicts.
+/// conflict keeps in a merge of more than two. In a conflict, the short `form` leaves out the
+/// unresolved count. `None` for a merge without conflicts.
 pub(crate) fn conflict_badge(
     status: &Status,
     number: Option<usize>,
     sides: Option<Sides>,
+    form: BadgeForm,
 ) -> Option<String> {
     let Status { conflicts, unresolved, .. } = *status;
     match (conflicts, unresolved, number) {
         (0, _, _) => None,
         (all, left, Some(number)) => {
+            let left = (form == BadgeForm::Full).then_some(left);
             Some(current_conflict_badge(i18n::current(), number, all, sides, left))
         }
         (1, 0, None) => Some(t!("badge-resolved-one").to_string()),
@@ -1205,13 +1213,13 @@ pub(crate) fn conflict_badge(
 }
 
 /// The conflict badge in `locale` while the caret is in conflict `number` of `all`, which
-/// keeps `sides`, with `unresolved` conflicts left.
+/// keeps `sides`, with `unresolved` conflicts left. The short badge has no `unresolved`.
 pub(crate) fn current_conflict_badge(
     locale: Locale,
     number: usize,
     all: usize,
     sides: Option<Sides>,
-    unresolved: usize,
+    unresolved: Option<usize>,
 ) -> String {
     let current = i18n::format_in(
         locale,
@@ -1221,12 +1229,11 @@ pub(crate) fn current_conflict_badge(
     let sides = sides.map(|Sides { kept, of }| {
         i18n::format_in(locale, "badge-sides", &[("kept", kept.into()), ("sides", of.into())])
     });
-    let left = if unresolved == 0 {
-        i18n::format_in(locale, "badge-all-resolved", &[])
-    } else {
-        i18n::format_in(locale, "unresolved", &[("count", unresolved.into())])
-    };
-    [Some(current), sides, Some(left)].into_iter().flatten().collect::<Vec<_>>().join(ITEMS)
+    let left = unresolved.map(|unresolved| match unresolved {
+        0 => i18n::format_in(locale, "badge-all-resolved", &[]),
+        _ => i18n::format_in(locale, "unresolved", &[("count", unresolved.into())]),
+    });
+    [Some(current), sides, left].into_iter().flatten().collect::<Vec<_>>().join(ITEMS)
 }
 
 /// A side-pane cell's accessible label: its pane, its line number and its text, or that the
@@ -2586,7 +2593,7 @@ mod tests {
     }
 
     fn conflict_badge_at(number: Option<usize>, status: &Status) -> Option<String> {
-        conflict_badge(status, number, None)
+        conflict_badge(status, number, None, BadgeForm::Full)
     }
 
     fn effect(change: &str, before: &[&str], after: &[&str]) -> CommitEffect {
@@ -2875,11 +2882,11 @@ mod tests {
     fn a_conflict_of_more_than_two_sides_shows_the_sides_jj_keeps() {
         let sides = Some(Sides { kept: 2, of: 3 });
         assert_eq!(
-            conflict_badge(&with(25, 20, 5), Some(3), sides).as_deref(),
+            conflict_badge(&with(25, 20, 5), Some(3), sides, BadgeForm::Full).as_deref(),
             Some("Conflict 3 of 20 · 2 of 3 sides · 5 unresolved")
         );
         assert_eq!(
-            conflict_badge(&with(25, 20, 0), Some(3), sides).as_deref(),
+            conflict_badge(&with(25, 20, 0), Some(3), sides, BadgeForm::Full).as_deref(),
             Some("Conflict 3 of 20 · 2 of 3 sides · all resolved")
         );
     }
@@ -2888,7 +2895,7 @@ mod tests {
     fn the_sides_show_only_while_the_caret_is_in_a_conflict() {
         let sides = Some(Sides { kept: 3, of: 4 });
         assert_eq!(
-            conflict_badge(&with(25, 20, 5), None, sides).as_deref(),
+            conflict_badge(&with(25, 20, 5), None, sides, BadgeForm::Full).as_deref(),
             Some("5 of 20 unresolved")
         );
     }

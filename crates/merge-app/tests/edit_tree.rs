@@ -5,6 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use gpui_kit::{AnyWindowHandle, Entity, Focusable as _, Pixels, TestAppContext, px};
+use merge_app::toolbar::{SAVE_AND_EXIT_ID, SAVE_ID};
 use merge_app::tree_window::{
     self, COUNT_ID, INSTRUCTIONS_ID, KEEP_ALL_ID, LIST_ID, TreeStart, TreeWindow, file_id, keep_id,
     page_version_id,
@@ -717,4 +718,27 @@ mod journal {
         click(cx, second, file_id(B));
         assert!(!label(cx, second, JOURNAL_OFF_ID).is_empty(), "each page says so");
     }
+}
+
+#[gpui_kit::test]
+fn the_toolbars_save_and_exit_writes_every_file_from_the_list(cx: &mut TestAppContext) {
+    let opened = opened(cx);
+    let window = opened.window;
+    click(cx, window, keep_id(B));
+    click(cx, window, SAVE_AND_EXIT_ID);
+    assert_eq!(opened.written("a.txt").as_deref(), Some(&b"a\nB\nc\nD\ne\n"[..]));
+    assert_eq!(opened.written("b.txt"), None);
+    assert_eq!(opened.finished.codes(), [ExitCode::Resolved]);
+}
+
+#[gpui_kit::test]
+fn the_toolbars_save_writes_from_the_panes_and_the_choosing_goes_on(cx: &mut TestAppContext) {
+    let opened = opened(cx);
+    let window = opened.window;
+    click(cx, window, keep_id(B));
+    press(cx, window, "enter");
+    click(cx, window, SAVE_ID);
+    assert_eq!(opened.written("b.txt"), None);
+    assert_eq!(label(cx, window, SAVE_NOTE_ID), "Saved");
+    assert_eq!(opened.finished.codes(), []);
 }

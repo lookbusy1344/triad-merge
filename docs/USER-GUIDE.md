@@ -77,7 +77,7 @@ The pick target of a region replaces the picked lines with all of that side. Mer
 
 ⌘S saves your work and asks no questions. The file keeps the unresolved conflicts as markers. Under `triad-merge resolve` in a jj repository, each save is a jj operation with the name `save PATH in triad`. Thus the operation log keeps your progress. In git, a save with all conflicts resolved stages the file. If the repository cannot record a save, the status bar tells you, and the file stays written.
 
-⌘Q saves and exits. ⌘W closes the window. If something changed after the last save, ⌘W asks first.
+⌘Q saves and exits. The Save and Save & Exit buttons at the right end of the toolbar do the same as ⌘S and ⌘Q. ⌘W closes the window. If something changed after the last save, ⌘W asks first.
 
 The toolbar can take one side for all the conflicts that are left. The ruler on the right has a mark for each change. Click a mark to go to that change. If you close the window without a save, triad exits with code 2, and the VCS keeps its conflict. If you close the window after a save, the exit code is that of the save: 0 if all is resolved, 1 if markers stay.
 
@@ -188,7 +188,7 @@ One window opens for all of the change. The changed files are in a list on the l
 - To drop a change, click the circle adjacent to it in the Parent pane (⌘1). To keep it again, click its circle in the Change pane (⌘3). The Selected pane shows the file that jj gets. You can edit that pane.
 - The circle adjacent to a file drops all of the file or keeps all of it. The circle above the list does this for all files. A circle is full if all of the file is kept. It is half full if part of the file is kept. It is empty if the file is dropped.
 - ⌘↓ and ⌘↑ go to the next and the previous change, also across files. In the list, ↑ and ↓ show a file. Space pushes the circle of the file. Enter goes to the panes. ⇧⌘E goes back to the list.
-- Save & Exit (⌘Q) writes all files, and jj then continues. Cancel (⌘W) stops the jj command, and the command changes nothing. After a crash, run the command again. triad then offers your choices again.
+- Save & Exit (⌘Q), at the right end of the toolbar, writes all files, and jj then continues. Save (⌘S) writes them and keeps the window open. Cancel (⌘W) stops the jj command, and the command changes nothing. After a crash, run the command again. triad then offers your choices again.
 
 To split one change, click line numbers. The bold numbers are the lines in the Selected pane. To drop an added line, click its bold number in the Change pane. To put a removed line back, click its number in the Parent pane. Shift-click gives the same state to all lines since your last click. ⇧⌘L sets the selected lines to off or to on.
 
@@ -594,7 +594,7 @@ These commands do the work of `git add -p`, `git reset -p` and `git restore -p`.
 - `unstage` keeps the kept changes in the index, and removes the dropped changes from the index. Your files do not change.
 - `discard` removes the dropped changes from your files. git keeps no copy of them.
 
-Save & Exit (⌘Q) writes the selection. Save (⌘S) writes it and keeps the window open. If a file changed before Save, the command gives its name and keeps the window open. `discard` examines each replacement immediately before it writes it. If it finds a new edit, the file keeps that edit, and files that are already written keep their new contents. To select from the current versions, close the window and run the command again. After a crash, the saved choices stay. The choices after the last Save are lost.
+Save & Exit (⌘Q) writes the selection. Save (⌘S) writes it and keeps the window open. Both buttons are at the right end of the toolbar. If a file changed before Save, the command gives its name and keeps the window open. `discard` examines each replacement immediately before it writes it. If it finds a new edit, the file keeps that edit, and files that are already written keep their new contents. To select from the current versions, close the window and run the command again. After a crash, the saved choices stay. The choices after the last Save are lost.
 
 The note above the list gives each path that is not included, and the reason. These paths are not included:
 

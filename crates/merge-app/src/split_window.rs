@@ -71,9 +71,6 @@ pub fn saved_id(index: usize) -> ElementId {
     ElementId::NamedInteger("split-saved".into(), index as u64)
 }
 
-/// The icon of Save.
-pub(crate) const SAVE_ICON: IconName = IconName::Save;
-
 /// The id of the row of new commit `commit`, counted from 1 as the command line counts it.
 #[must_use]
 pub fn commit_id(commit: usize) -> ElementId {
@@ -625,7 +622,7 @@ impl Render for SplitWindow {
         let save = Button::new(SAVE_ID)
             .ghost()
             .small()
-            .icon(SAVE_ICON)
+            .icon(crate::toolbar::SAVE_ICON)
             .accessibility_label(save_label.clone())
             .disabled(!self.can_split(cx))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.split(false, cx)));

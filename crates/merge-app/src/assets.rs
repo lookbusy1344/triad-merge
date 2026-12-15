@@ -104,7 +104,7 @@ mod tests {
     fn the_row_and_header_icons_load() {
         for icon in [
             crate::history_window::COMPARE_ICON,
-            crate::split_window::SAVE_ICON,
+            crate::toolbar::SAVE_ICON,
             crate::tool_window::REFRESH_ICON,
         ] {
             let path = icon.path();

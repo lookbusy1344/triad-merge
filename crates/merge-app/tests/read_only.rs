@@ -5,7 +5,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use merge_app::conflict_view::StandIn;
 use merge_app::diff_window::{DiffFile, DiffSettings};
-use merge_app::toolbar::{MORE_ID, Tool};
+use merge_app::toolbar::{MORE_ID, SAVE_AND_EXIT_ID, SAVE_ID, Tool};
 use merge_app::window::{Editing, pick_id};
 use merge_app::{ExitCode, MergeWindow, WindowSettings};
 use merge_core::document::{Command, MergeDocument};
@@ -88,11 +88,12 @@ fn the_toolbar_holds_no_picks_or_undo_and_keeps_navigation(cx: &mut TestAppConte
         window.render_frame(cx);
         [Tool::Left.id(), Tool::Right.id(), MORE_ID.into(), Tool::Undo.id(), Tool::Redo.id()]
             .into_iter()
+            .chain([SAVE_ID.into(), SAVE_AND_EXIT_ID.into()])
             .chain([Tool::NextConflict.id(), Tool::Find.id()])
             .map(|id| window.try_find(id).is_some())
             .collect::<Vec<_>>()
     });
-    assert_eq!(present, [false, false, false, false, false, true, true]);
+    assert_eq!(present, [false, false, false, false, false, false, false, true, true]);
 }
 
 /// A stand-in for a diff of two versions, as conflicts open in place of the diff window.
@@ -128,4 +129,20 @@ fn a_merge_that_stands_for_a_diff_ends_with_0_though_cancelled(cx: &mut TestAppC
     press(cx, window, "secondary-w");
     assert!(!cx.has_pending_prompt(), "nothing changed since it opened");
     assert_eq!(finished.codes(), [ExitCode::Resolved]);
+}
+
+/// Spec §6.3: a read-only merge's toolbar shows its labels from 636 px, as it has no picks,
+/// no undo and no write buttons.
+const READ_ONLY_LABELS: gpui_kit::Pixels = gpui_kit::px(636.);
+
+#[gpui_kit::test]
+fn a_read_only_merge_shows_its_labels_from_its_own_width(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (window, _, _) = open(cx, &dir.path().join("out"));
+    let badge = merge_app::window::CONFLICT_BADGE_ID;
+    let at = |cx: &mut TestAppContext, width| {
+        crate::tools::toolbar_at(cx, window, width, Tool::PreviousDifference, [badge, badge])
+    };
+    assert_eq!(at(cx, READ_ONLY_LABELS), (true, true));
+    assert!(!at(cx, READ_ONLY_LABELS - gpui_kit::px(1.)).0);
 }

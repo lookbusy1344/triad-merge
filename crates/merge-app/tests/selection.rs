@@ -6,7 +6,7 @@ use crate::common;
 use common::{act, open_saving, press, press_and_wait, role, texts};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
-use merge_app::toolbar::Tool;
+use merge_app::toolbar::{SAVE_AND_EXIT_ID, SAVE_ID, Tool};
 use merge_app::window::{SAVE_NOTE_ID, line_pick_id, move_pill_id, pick_id};
 use merge_app::{
     ClearChoice, ExitCode, MergeWindow, TakeBase, TakeLeftThenRight, TakeWholeLeft, TakeWholeRight,
@@ -384,4 +384,32 @@ fn the_toggle_keys_choose_a_whole_side_after_lines(cx: &mut TestAppContext) {
     press_line(cx, window, PARENT, 1);
     press(cx, window, "secondary-3");
     assert_eq!(texts(cx, &view).0, "a\nB1\nB2\nB3\nc\n");
+}
+
+/// Spec §6.3: a selection's toolbar shows its labels from 710 px, 738 px with the executable
+/// button, as it has no conflict controls and no badge.
+const SELECTION_LABELS: gpui_kit::Pixels = gpui_kit::px(710.);
+const EXECUTABLE_LABELS: gpui_kit::Pixels = gpui_kit::px(738.);
+const ONE: gpui_kit::Pixels = gpui_kit::px(1.);
+
+#[gpui_kit::test]
+fn a_selection_shows_its_labels_from_its_own_width(cx: &mut TestAppContext) {
+    let (window, _) = common::open(cx, selection(BEFORE, AFTER));
+    let at = |cx: &mut TestAppContext, width| {
+        crate::tools::toolbar_at(cx, window, width, Tool::Left, [SAVE_ID, SAVE_AND_EXIT_ID])
+    };
+    assert_eq!(at(cx, SELECTION_LABELS), (true, true));
+    assert!(!at(cx, SELECTION_LABELS - ONE).0);
+}
+
+#[gpui_kit::test]
+fn a_selection_with_the_executable_button_shows_its_labels_from_its_own_width(
+    cx: &mut TestAppContext,
+) {
+    let (window, _) = common::open(cx, selection_of(BEFORE, AFTER, FileChange::Executable));
+    let at = |cx: &mut TestAppContext, width| {
+        crate::tools::toolbar_at(cx, window, width, Tool::Left, [SAVE_ID, SAVE_AND_EXIT_ID])
+    };
+    assert_eq!(at(cx, EXECUTABLE_LABELS), (true, true));
+    assert!(!at(cx, EXECUTABLE_LABELS - ONE).0);
 }

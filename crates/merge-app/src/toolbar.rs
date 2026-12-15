@@ -7,7 +7,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Selectable as _, Sizable as _, Theme, h_flex};
 use gpui_kit::{
-    Action, AnyElement, ClickEvent, Div, ElementId, InteractiveElement as _, IntoElement,
+    Action, AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement as _, IntoElement,
     MouseButton, ParentElement, Pixels, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window, div,
     prelude::FluentBuilder as _, px,
@@ -20,9 +20,9 @@ use crate::menu_button::{Item, MenuButton};
 use crate::window::TOOLBAR_ID;
 use crate::{
     About, ClearChoice, Find, GoToLine, NextConflict, NextDifference, PreviousConflict,
-    PreviousDifference, Redo, TakeLeftThenRight, TakeRightThenLeft, ToggleBase, ToggleBasePane,
-    ToggleExecutable, ToggleLeft, ToggleRight, ToggleSoftWrap, ToggleSyntax, ToggleWhitespace,
-    Undo,
+    PreviousDifference, Redo, Save, SaveAndExit, TakeLeftThenRight, TakeRightThenLeft, ToggleBase,
+    ToggleBasePane, ToggleExecutable, ToggleLeft, ToggleRight, ToggleSoftWrap, ToggleSyntax,
+    ToggleWhitespace, Undo,
 };
 use crate::{ViewTicks, logo, menu_bar, strings, tooltip};
 
@@ -58,6 +58,13 @@ pub const MARK_ID: &str = "mark";
 pub const MORE_ID: &str = "tool-more";
 pub const MORE_LABEL_ID: &str = "tool-label-more";
 pub use crate::menu_button::POPUP_MENU_ID;
+/// The buttons that write the output, at the right end of the toolbar; also used by tests.
+pub const SAVE_ID: &str = "tool-save";
+pub const SAVE_AND_EXIT_ID: &str = "tool-save-and-exit";
+
+/// The icon of Save, here and in the split window.
+pub(crate) const SAVE_ICON: IconName = IconName::Save;
+
 /// The More button's icon.
 pub(crate) const MORE_ICON: IconName = IconName::SquareMenu;
 /// The picks the More menu offers, at their positions in the menu.
@@ -75,15 +82,89 @@ pub const MORE_MENU_RIGHT_THEN_LEFT: usize = 2;
 pub const MORE_MENU_NONE: usize = 3;
 
 /// The narrowest window whose merge toolbar shows its English labels at the default text
-/// size; a narrower one shows icons alone. It fits the English reference badge.
-pub const LABELS_MIN_WIDTH: Pixels = px(1080.);
-/// The narrowest window whose merge toolbar fits without its labels, at the default text size.
-pub const COMPACT_MIN_WIDTH: Pixels = px(816.);
+/// size; a narrower one shows icons alone. It fits the short English reference badge.
+pub const LABELS_MIN_WIDTH: Pixels = px(1008.);
+/// The same for the toolbar of a selection, which has no conflict controls and no badge.
+pub const SELECTION_LABELS_MIN_WIDTH: Pixels = px(710.);
+/// The same for the toolbar of a selection that changes the file's executable bit.
+pub const EXECUTABLE_LABELS_MIN_WIDTH: Pixels = px(738.);
+/// The same for the toolbar of a read-only merge, which has no picks and no write buttons.
+pub const READ_ONLY_LABELS_MIN_WIDTH: Pixels = px(636.);
+/// The narrowest window whose merge toolbar fits without its labels and with the short badge,
+/// at the default text size.
+pub const COMPACT_MIN_WIDTH: Pixels = px(818.);
+
+/// The toolbars of the merge window. Each has its own controls, so each shows its labels from
+/// its own width.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Toolbar {
+    /// A merge, with its conflict badge.
+    Merge(Badge),
+    /// A selection of the changes in a file.
+    Selection,
+    /// A selection with the change to the file's executable bit.
+    Executable,
+    /// A read-only merge, with its conflict badge.
+    ReadOnly(Badge),
+}
+
+impl Toolbar {
+    /// The controls, in groups, from left to right.
+    pub(crate) const fn groups(self) -> &'static [&'static [Control]] {
+        match self {
+            Self::Merge(_) => &GROUPS,
+            Self::Selection => &SELECTION_GROUPS,
+            Self::Executable => &EXECUTABLE_GROUPS,
+            Self::ReadOnly(_) => &READ_ONLY_GROUPS,
+        }
+    }
+
+    /// What the conflict badge can show, when the toolbar has one.
+    const fn badge(self) -> Option<Badge> {
+        match self {
+            Self::Merge(badge) | Self::ReadOnly(badge) => Some(badge),
+            Self::Selection | Self::Executable => None,
+        }
+    }
+
+    /// Whether the toolbar ends with Save and Save & Exit.
+    pub(crate) const fn writes(self) -> bool {
+        !matches!(self, Self::ReadOnly(_))
+    }
+
+    /// The narrowest window that shows the English labels at the default text size.
+    const fn english_labels_min_width(self) -> Pixels {
+        match self {
+            Self::Merge(_) => LABELS_MIN_WIDTH,
+            Self::Selection => SELECTION_LABELS_MIN_WIDTH,
+            Self::Executable => EXECUTABLE_LABELS_MIN_WIDTH,
+            Self::ReadOnly(_) => READ_ONLY_LABELS_MIN_WIDTH,
+        }
+    }
+}
 /// The longest conflict badge at two-digit counts, which the label threshold makes room for:
 /// conflict 10 of 12 with 12 unresolved, and in a merge of more than two sides, 3 of 3 sides.
 const REFERENCE_CONFLICT: usize = 10;
 const REFERENCE_CONFLICTS: usize = 12;
 const REFERENCE_SIDES: Sides = Sides { kept: 3, of: 3 };
+
+/// How much the conflict badge says about the current conflict. A window too narrow for the
+/// full badge drops its unresolved count, which the status bar also gives, before any label.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BadgeForm {
+    /// The conflict, its sides, and the unresolved count.
+    Full,
+    /// The conflict and its sides.
+    Short,
+}
+
+impl BadgeForm {
+    /// The form a window of `width` shows, when the full badge needs `full_min_width`.
+    #[must_use]
+    pub(crate) fn for_width(width: Pixels, full_min_width: Pixels) -> Self {
+        if width >= full_min_width { Self::Full } else { Self::Short }
+    }
+}
 
 /// What the conflict badge shows, which sets the room the toolbar keeps for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,15 +176,16 @@ pub enum Badge {
 }
 
 impl Badge {
-    /// The reference badge in `locale`.
-    fn reference(self, locale: Locale) -> Cow<'static, str> {
+    /// The reference badge in `locale`, in `form`.
+    fn reference(self, locale: Locale, form: BadgeForm) -> Cow<'static, str> {
         let sides = (self == Self::Sides).then_some(REFERENCE_SIDES);
+        let unresolved = (form == BadgeForm::Full).then_some(REFERENCE_CONFLICTS);
         strings::current_conflict_badge(
             locale,
             REFERENCE_CONFLICT,
             REFERENCE_CONFLICTS,
             sides,
-            REFERENCE_CONFLICTS,
+            unresolved,
         )
         .into()
     }
@@ -129,6 +211,29 @@ impl Control {
         }
     }
 
+    /// The first step of [`Labels`] that drops the control's label.
+    const fn label_dropped_at(self) -> Labels {
+        match self {
+            Self::More => Labels::NoMore,
+            Self::Button(_) => Labels::Navigation,
+            Self::Pair(..) => Labels::None,
+        }
+    }
+
+    /// Whether the control shows its label at step `labels`.
+    fn shows_label(self, labels: Labels) -> bool {
+        labels < self.label_dropped_at()
+    }
+
+    /// The width the control's label adds to it, besides the label's text. A pair's label stands
+    /// between its buttons and adds its text alone.
+    const fn label_extra(self) -> Pixels {
+        match self {
+            Self::Button(_) | Self::More => LABELLED_BUTTON_EXTRA,
+            Self::Pair(..) => Pixels::ZERO,
+        }
+    }
+
     /// The tools the control runs.
     #[cfg(test)]
     fn tools(self) -> Vec<Tool> {
@@ -140,20 +245,53 @@ impl Control {
     }
 }
 
-/// Whether the toolbar shows text labels.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Which text labels the toolbar shows. A narrower window drops them in steps, in this order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Labels {
-    Shown,
-    Hidden,
+    /// Every label.
+    All,
+    /// Every label but More's.
+    NoMore,
+    /// The labels of the navigation pairs, which tell the chevrons of a difference from those
+    /// of a conflict.
+    Navigation,
+    /// No label.
+    None,
 }
 
 impl Labels {
-    /// The labels a merge window of `width` shows, when labels need `min_width`.
+    /// The labels a merge window of `width` shows.
     #[must_use]
-    pub(crate) fn for_width(width: Pixels, min_width: Pixels) -> Self {
-        if width >= min_width { Self::Shown } else { Self::Hidden }
+    pub(crate) fn for_width(width: Pixels, steps: LabelSteps) -> Self {
+        if width >= steps.all {
+            Self::All
+        } else if width >= steps.no_more {
+            Self::NoMore
+        } else if width >= steps.navigation {
+            Self::Navigation
+        } else {
+            Self::None
+        }
     }
 }
+
+/// The narrowest window for each step of [`Labels`] that shows a label.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LabelSteps {
+    pub all: Pixels,
+    pub no_more: Pixels,
+    pub navigation: Pixels,
+}
+
+/// gpui-component's small `Button` with a label: 8 px padding at each side, a 14 px icon and a
+/// 4 px gap. Without one it is a 24 px square.
+const SMALL_BUTTON_PADDING: f32 = 8.;
+const SMALL_BUTTON_ICON: f32 = 14.;
+const SMALL_BUTTON_GAP: f32 = 4.;
+const ICON_BUTTON_SIZE: f32 = 24.;
+/// The width a label adds to a small button, besides its text: 10 px.
+const LABELLED_BUTTON_EXTRA: Pixels =
+    px(2. * SMALL_BUTTON_PADDING + SMALL_BUTTON_ICON + SMALL_BUTTON_GAP - ICON_BUTTON_SIZE);
 
 /// The tools that toggle a source in the current region's pick.
 pub(crate) const PICKS: [Tool; 3] = [Tool::Left, Tool::Base, Tool::Right];
@@ -229,29 +367,103 @@ pub(crate) const DIFF_GROUPS: [&[Control]; 4] = [
     ],
 ];
 
-/// The narrowest window whose merge toolbar shows its labels in text of `text_size` with
-/// `badge`: [`LABELS_MIN_WIDTH`], less the English labels' and reference badge's text at the
-/// default size, plus the labels' and `badge`'s reference text in the run's language at
-/// `text_size`, rounded up to a whole pixel, as a window's width is. The buttons, gaps and
-/// padding stay the same.
+/// The narrowest window whose `toolbar` shows its labels in text of `text_size`, with the
+/// short badge: its English threshold, less the text of its English labels, its Save & Exit
+/// and its short reference badge at the default size, plus the same text in the run's
+/// language at `text_size`. Each text is rounded up to a whole pixel, as the layout sizes a
+/// text element. The buttons, gaps and padding stay the same.
 #[must_use]
-pub fn labels_min_width(text_size: Pixels, badge: Badge, window: &Window) -> Pixels {
-    let style = window.text_style();
-    let width = |locale: Locale, badge: Badge, size| {
-        GROUPS
-            .iter()
-            .flat_map(|group| group.iter())
-            .filter_map(|&control| control.label_in(locale))
-            .chain([badge.reference(locale)])
-            .map(|text| {
-                let run = style.to_run(text.len());
-                window.text_system().shape_line(i18n::shared(text), size, &[run], None).width
+pub fn labels_min_width(toolbar: Toolbar, text_size: Pixels, window: &Window) -> Pixels {
+    min_width(toolbar, BadgeForm::Short, text_size, window)
+}
+
+/// The narrowest window whose `toolbar` shows its labels and its full badge in text of
+/// `text_size`: [`labels_min_width`] with the full reference badge in place of the short one.
+/// A toolbar without a badge shows its labels and nothing more from the same width.
+#[must_use]
+pub fn full_badge_min_width(toolbar: Toolbar, text_size: Pixels, window: &Window) -> Pixels {
+    min_width(toolbar, BadgeForm::Full, text_size, window)
+}
+
+/// The narrowest window for each step of the labels of `toolbar` in text of `text_size`. Each
+/// step below [`labels_min_width`] takes away the width of the labels it drops.
+#[must_use]
+pub fn label_steps(toolbar: Toolbar, text_size: Pixels, window: &Window) -> LabelSteps {
+    let locale = i18n::current();
+    let dropped_at = |step: Labels| {
+        controls(toolbar)
+            .filter(|control| control.label_dropped_at() == step)
+            .filter_map(|control| {
+                let text = control.label_in(locale)?;
+                Some(text_width(text, text_size, window) + control.label_extra())
             })
             .fold(Pixels::ZERO, |total, width| total + width)
     };
-    (LABELS_MIN_WIDTH + width(i18n::current(), badge, text_size)
-        - width(Locale::En, Badge::Counts, crate::TOOLBAR_FONT_SIZE))
-    .ceil()
+    let all = labels_min_width(toolbar, text_size, window);
+    let no_more = all - dropped_at(Labels::NoMore);
+    LabelSteps { all, no_more, navigation: no_more - dropped_at(Labels::Navigation) }
+}
+
+fn controls(toolbar: Toolbar) -> impl Iterator<Item = Control> {
+    toolbar.groups().iter().flat_map(|group| group.iter().copied())
+}
+
+/// The width of `text` in text of `size`, rounded up to a whole pixel, as the layout sizes a
+/// text element.
+fn text_width(text: Cow<'static, str>, size: Pixels, window: &Window) -> Pixels {
+    let run = window.text_style().to_run(text.len());
+    window.text_system().shape_line(i18n::shared(text), size, &[run], None).width.ceil()
+}
+
+fn min_width(toolbar: Toolbar, form: BadgeForm, text_size: Pixels, window: &Window) -> Pixels {
+    let width = |locale: Locale, badge: Option<Badge>, form, size| {
+        controls(toolbar)
+            .filter_map(|control| control.label_in(locale))
+            .chain(toolbar.writes().then(|| strings::save_and_exit_in(locale)))
+            .chain(badge.map(|badge| badge.reference(locale, form)))
+            .map(|text| text_width(text, size, window))
+            .fold(Pixels::ZERO, |total, width| total + width)
+    };
+    // The English threshold makes room for the short badge of a three-way merge.
+    let english_badge = toolbar.badge().map(|_| Badge::Counts);
+    toolbar.english_labels_min_width() + width(i18n::current(), toolbar.badge(), form, text_size)
+        - width(Locale::En, english_badge, BadgeForm::Short, crate::TOOLBAR_FONT_SIZE)
+}
+
+/// Save, an icon button as the tools are, and Save & Exit, the window's default action
+/// (`docs/STYLE.md` § Controls) with its label in the toolbar's text of `text_size`. Their
+/// tooltips show the keys bound in `context`. A click leaves the focus where it was, as the
+/// tools' clicks do.
+pub(crate) fn write_buttons(
+    context: &'static str,
+    text_size: Pixels,
+    cx: &App,
+) -> impl IntoElement {
+    let write = |id: &'static str, button: Button, label: SharedString, action: Box<dyn Action>| {
+        let tip = tooltip::build_with_action(label.clone(), action.boxed_clone(), context);
+        let button =
+            button.accessibility_label(label).on_click(move |_: &ClickEvent, window, cx| {
+                window.dispatch_action(action.boxed_clone(), cx);
+            });
+        tooltip::wrap(id, button, tip)
+    };
+    let save_and_exit = i18n::shared(strings::save_and_exit_in(i18n::current()));
+    h_flex()
+        .flex_none()
+        .gap_1()
+        .child(write(
+            SAVE_ID,
+            Button::new(SAVE_ID).ghost().small().icon(SAVE_ICON),
+            strings::menu::save(),
+            Box::new(Save),
+        ))
+        .child(write(
+            SAVE_AND_EXIT_ID,
+            crate::button::default_fill(SAVE_AND_EXIT_ID, cx)
+                .child(div().text_size(text_size).child(save_and_exit.clone())),
+            save_and_exit,
+            Box::new(SaveAndExit),
+        ))
 }
 
 /// Every tool `groups` runs, in order.
@@ -301,40 +513,40 @@ pub(crate) fn bar(
         .font_family(theme.font_family.clone())
         .children(mark)
         .children(groups.iter().map(|group| {
-            h_flex().gap_1().children(
-                group.iter().map(|&control| render(control, context, labels, text_size, pressed)),
-            )
+            h_flex().gap_1().children(group.iter().map(|&control| {
+                render(control, context, control.shows_label(labels), text_size, pressed)
+            }))
         }))
 }
 
 fn render(
     control: Control,
     context: &'static str,
-    labels: Labels,
+    labelled: bool,
     text_size: Pixels,
     pressed: &[Tool],
 ) -> AnyElement {
     match control {
         Control::Button(tool) => {
-            let button = tool.button(labels, text_size).when(tool.toggles(), |button| {
+            let button = tool.button(labelled, text_size).when(tool.toggles(), |button| {
                 let on = pressed.contains(&tool);
                 button.selected(on).toggled(on)
             });
             tool.with_tooltip(button, context).into_any_element()
         }
         Control::Pair(previous, next) => h_flex()
-            .child(previous.with_tooltip(previous.button(Labels::Hidden, text_size), context))
+            .child(previous.with_tooltip(previous.button(false, text_size), context))
             .children(
                 strings::tool_label(previous)
-                    .filter(|_| labels == Labels::Shown)
+                    .filter(|_| labelled)
                     .map(|text| label(previous, text, text_size)),
             )
-            .child(next.with_tooltip(next.button(Labels::Hidden, text_size), context))
+            .child(next.with_tooltip(next.button(false, text_size), context))
             .into_any_element(),
         // The menu's text matches the toolbar's labels. Base ticks while the region takes it.
         Control::More => MenuButton::new(
             MORE_ID,
-            more_trigger(labels, text_size),
+            more_trigger(labelled, text_size),
             strings::more_menu(),
             context,
             text_size,
@@ -350,13 +562,13 @@ fn render(
     }
 }
 
-/// The button that opens the More menu, with its label when `labels` shows it.
-fn more_trigger(labels: Labels, text_size: Pixels) -> Button {
+/// The button that opens the More menu, with its label when `labelled`.
+fn more_trigger(labelled: bool, text_size: Pixels) -> Button {
     Button::new(MORE_ID)
         .ghost()
         .small()
         .icon(MORE_ICON)
-        .children((labels == Labels::Shown).then(|| {
+        .children(labelled.then(|| {
             div().id(MORE_LABEL_ID).test_support().text_size(text_size).child(strings::more())
         }))
         .accessibility_label(strings::more_menu())
@@ -386,9 +598,9 @@ impl Tool {
         tooltip::wrap(self.id(), button, build)
     }
 
-    /// The button: its icon, and its label when it has one and `labels` shows it. A click
-    /// leaves the focus where it was.
-    fn button(self, labels: Labels, text_size: Pixels) -> Button {
+    /// The button: its icon, and its label when it has one and is `labelled`. A click leaves
+    /// the focus where it was.
+    fn button(self, labelled: bool, text_size: Pixels) -> Button {
         let action = self.action();
         let name = strings::tool_name(self);
         Button::new(self.id())
@@ -398,7 +610,7 @@ impl Tool {
             // A label takes the button's own text size, so the text goes in as a child.
             .children(
                 strings::tool_label(self)
-                    .filter(|_| labels == Labels::Shown)
+                    .filter(|_| labelled)
                     .map(|text| label(self, text, text_size)),
             )
             .accessibility_label(name)
@@ -501,7 +713,7 @@ mod tests {
         theme.font_family = "UI".into();
         theme.mono_font_family = "Mono".into();
         let mut bar =
-            bar("Toolbar".into(), &DIFF_GROUPS, "Diff", &theme, Labels::Shown, px(8.4), &[]);
+            bar("Toolbar".into(), &DIFF_GROUPS, "Diff", &theme, Labels::All, px(8.4), &[]);
         assert_eq!(bar.style().text.font_family, Some("UI".into()));
     }
 
@@ -535,11 +747,27 @@ mod tests {
     }
 
     #[test]
-    fn labels_show_from_their_minimum_width() {
-        let min = LABELS_MIN_WIDTH;
-        assert_eq!(Labels::for_width(min, min), Labels::Shown);
-        assert_eq!(Labels::for_width(min - px(1.), min), Labels::Hidden);
-        assert_eq!(Labels::for_width(COMPACT_MIN_WIDTH, min), Labels::Hidden);
+    fn each_step_of_the_labels_shows_from_its_minimum_width() {
+        let steps = LabelSteps { all: px(300.), no_more: px(200.), navigation: px(100.) };
+        let one = px(1.);
+        assert_eq!(Labels::for_width(steps.all, steps), Labels::All);
+        assert_eq!(Labels::for_width(steps.all - one, steps), Labels::NoMore);
+        assert_eq!(Labels::for_width(steps.no_more, steps), Labels::NoMore);
+        assert_eq!(Labels::for_width(steps.no_more - one, steps), Labels::Navigation);
+        assert_eq!(Labels::for_width(steps.navigation, steps), Labels::Navigation);
+        assert_eq!(Labels::for_width(steps.navigation - one, steps), Labels::None);
+    }
+
+    #[test]
+    fn more_drops_its_label_first_and_the_navigation_last() {
+        let shown = |control: Control| {
+            [Labels::All, Labels::NoMore, Labels::Navigation, Labels::None]
+                .map(|labels| control.shows_label(labels))
+        };
+        assert_eq!(shown(Control::More), [true, false, false, false]);
+        assert_eq!(shown(Control::Button(Tool::Left)), [true, true, false, false]);
+        let navigation = Control::Pair(Tool::PreviousDifference, Tool::NextDifference);
+        assert_eq!(shown(navigation), [true, true, true, false]);
     }
 
     #[test]

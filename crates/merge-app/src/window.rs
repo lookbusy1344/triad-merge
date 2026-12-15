@@ -98,9 +98,7 @@ use crate::status_bar;
 use crate::strings::prompt;
 use crate::syntax::{self, Colouring, InputSyntax};
 use crate::tones::{Palette, Tones};
-use crate::toolbar::{
-    self, Badge, EXECUTABLE_GROUPS, GROUPS, Labels, PICKS, READ_ONLY_GROUPS, SELECTION_GROUPS, Tool,
-};
+use crate::toolbar::{self, Badge, BadgeForm, Labels, PICKS, Tool, Toolbar};
 use crate::wrap::Wrap;
 use crate::{
     Cancel, CarryMovedEdit, ClearChoice, DropDuplicate, GoToLine, GoToMoveEnd, LINE_HEIGHT,
@@ -2036,6 +2034,16 @@ impl MergeWindow {
         if self.session.document().inputs().is_three_way() { Badge::Counts } else { Badge::Sides }
     }
 
+    /// The toolbar the window shows: its controls follow what the session can do.
+    fn toolbar(&self, executable: Option<bool>) -> Toolbar {
+        match (self.session.is_read_only(), selecting(self.session.document()), executable) {
+            (true, _, _) => Toolbar::ReadOnly(self.badge()),
+            (false, false, _) => Toolbar::Merge(self.badge()),
+            (false, true, None) => Toolbar::Selection,
+            (false, true, Some(_)) => Toolbar::Executable,
+        }
+    }
+
     /// The toolbar, with labels when `window` is wide enough for them. The pick buttons of
     /// the sources the current region takes show pressed, and the views `ticks` turns on.
     fn render_toolbar(
@@ -2045,7 +2053,13 @@ impl MergeWindow {
         cx: &App,
     ) -> impl IntoElement + use<> {
         let tones = self.tones(cx);
-        let text = strings::conflict_badge(&self.counts, self.conflict_number, self.conflict_sides);
+        let kind = self.toolbar(ticks.executable);
+        let text_size = self.typography.toolbar_size;
+        let width = window.viewport_size().width;
+        let form =
+            BadgeForm::for_width(width, toolbar::full_badge_min_width(kind, text_size, window));
+        let text =
+            strings::conflict_badge(&self.counts, self.conflict_number, self.conflict_sides, form);
         let badge = text.map(|text| {
             let text = SharedString::from(text);
             div()
@@ -2069,25 +2083,20 @@ impl MergeWindow {
             .filter(|tool| tool.source().is_some_and(picked))
             .chain(toolbar::views_on(ticks))
             .collect();
+        // One group at the right end: the badge and the write buttons, a group apart.
+        let end = h_flex().ml_auto().gap_4().children(badge).when(kind.writes(), |end| {
+            end.child(toolbar::write_buttons(WINDOW_CONTEXT, text_size, cx))
+        });
         toolbar::bar(
             strings::toolbar(),
-            match (self.session.is_read_only(), selecting(doc), ticks.executable) {
-                (true, _, _) => &READ_ONLY_GROUPS,
-                (false, false, _) => &GROUPS,
-                (false, true, None) => &SELECTION_GROUPS,
-                (false, true, Some(_)) => &EXECUTABLE_GROUPS,
-            },
+            kind.groups(),
             WINDOW_CONTEXT,
             cx.theme(),
-            Labels::for_width(
-                window.viewport_size().width,
-                toolbar::labels_min_width(self.typography.toolbar_size, self.badge(), window),
-            ),
-            self.typography.toolbar_size,
+            Labels::for_width(width, toolbar::label_steps(kind, text_size, window)),
+            text_size,
             &pressed,
         )
-        .child(div().flex_1())
-        .children(badge)
+        .child(end)
     }
 
     /// The input panes' headings, and the result's.

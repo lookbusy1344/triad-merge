@@ -3,12 +3,13 @@
 use crate::common;
 
 use common::{
-    act, clean_merge as clean, conflict_merge as conflict, doc, open_saving,
+    act, clean_merge as clean, click_and_wait, conflict_merge as conflict, doc, open_saving,
     press_and_wait as press, set_caret,
 };
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, TestAppContext, VisualTestContext};
 use merge_app::ExitCode;
+use merge_app::toolbar::{SAVE_AND_EXIT_ID, SAVE_ID};
 use merge_app::window::RESULT_ID;
 use merge_core::document::{MergeDocument, Resolution};
 use merge_core::merge3::{LEFT, Source};
@@ -583,4 +584,70 @@ fn a_failed_save_alerts_and_try_again_writes_and_stays_open(cx: &mut TestAppCont
     assert!(!cx.has_pending_prompt());
     assert_eq!(std::fs::read_to_string(&output).expect("written"), "A\nb\nC\n");
     assert_eq!(finished.codes(), [], "Try Again saves as Save does");
+}
+
+#[gpui_kit::test]
+fn the_toolbars_save_and_exit_writes_and_exits_0(cx: &mut TestAppContext) {
+    let (dir, window, finished) = setup(cx, clean());
+    click_and_wait(cx, window, SAVE_AND_EXIT_ID);
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(written(&dir).as_deref(), Some("A\nb\nC\n"));
+    assert_eq!(finished.codes(), [ExitCode::Resolved]);
+}
+
+#[gpui_kit::test]
+fn the_toolbars_save_writes_markers_and_stays_open(cx: &mut TestAppContext) {
+    let (dir, window, finished) = setup(cx, conflict());
+    click_and_wait(cx, window, SAVE_ID);
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(written(&dir).as_deref(), Some(MARKERS));
+    assert_eq!(save_note(cx, window).as_deref(), Some("Saved with 1 conflict"));
+    assert_eq!(finished.codes(), []);
+}
+
+#[gpui_kit::test]
+fn the_toolbars_save_and_exit_with_conflicts_left_asks_first(cx: &mut TestAppContext) {
+    let (dir, window, finished) = setup(cx, conflict());
+    click_and_wait(cx, window, SAVE_AND_EXIT_ID);
+    assert!(cx.has_pending_prompt());
+    assert_eq!(written(&dir), None);
+    cx.simulate_prompt_answer(SAVE_WITH_CONFLICTS);
+    cx.run_until_parked();
+    assert_eq!(written(&dir).as_deref(), Some(MARKERS));
+    assert_eq!(finished.codes(), [ExitCode::Conflicts]);
+}
+
+#[gpui_kit::test]
+fn the_write_buttons_carry_the_names_of_their_menu_items(cx: &mut TestAppContext) {
+    let (_dir, window, _finished) = setup(cx, conflict());
+    let labels = act(cx, window, |window, cx| {
+        window.render_frame(cx);
+        [SAVE_ID, SAVE_AND_EXIT_ID].map(|id| window.find(id).label().map(str::to_owned))
+    });
+    assert_eq!(labels, [Some("Save".to_owned()), Some(SAVE_AND_EXIT.to_owned())]);
+}
+
+#[gpui_kit::test]
+fn a_click_on_save_leaves_the_focus_in_the_result(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (window, view, _finished) = open_saving(cx, conflict(), &dir.path().join("out"));
+    common::click(cx, window, RESULT_ID);
+    set_caret(cx, &view, 0);
+    click_and_wait(cx, window, SAVE_ID);
+    common::type_text(cx, window, "x");
+    let (result, _) = common::texts(cx, &view);
+    assert!(result.starts_with("xa\n"), "{result:?}");
+}
+
+/// STYLE.md § Heights: an icon button is 24 px square.
+const ICON_BUTTON: gpui_kit::Pixels = gpui_kit::px(24.);
+
+#[gpui_kit::test]
+fn the_toolbars_save_is_an_icon_button(cx: &mut TestAppContext) {
+    let (_dir, window, _finished) = setup(cx, conflict());
+    let size = act(cx, window, |window, cx| {
+        window.render_frame(cx);
+        window.find(SAVE_ID).bounds().size
+    });
+    assert_eq!(size, gpui_kit::size(ICON_BUTTON, ICON_BUTTON));
 }

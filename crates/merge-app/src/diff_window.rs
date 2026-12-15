@@ -3101,7 +3101,7 @@ impl Render for DiffWindow {
                     &DIFF_GROUPS,
                     DIFF_CONTEXT,
                     cx.theme(),
-                    Labels::Shown,
+                    Labels::All,
                     self.typography.toolbar_size,
                     &toolbar::views_on(ticks).collect::<Vec<_>>(),
                 ),
