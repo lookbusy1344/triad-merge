@@ -950,6 +950,34 @@ mod jj_repo {
     }
 
     #[gpui_kit::test]
+    fn done_after_a_save_writes_the_lines_sent_to_a_commit(cx: &mut TestAppContext) {
+        // Two hunks: 2 becomes TWO, and 6 becomes A and B.
+        let after = b"1\nTWO\n3\n4\n5\nA\nB\n7\n";
+        let fixture = one_file(b"1\n2\n3\n4\n5\n6\n7\n", after);
+        let (started, reports) = start(cx, &fixture);
+        send(cx, &started, "1");
+        describe(cx, &started, 1, "Spell out two");
+        click(cx, started.window, SAVE_ID);
+        // In @, "1\nTWO\n3\n4\n5\n" is bytes 0..12 and A is 12..14.
+        press_on_selection(cx, &started, Side::Right, 12..13, "1");
+        describe(cx, &started, 1, "Add A");
+        click(cx, started.window, SPLIT_ID);
+        let second = named(&fixture, "Add A");
+        assert_eq!(
+            fixture.held_in(&second.commit, "c.txt"),
+            Held::File(b"1\nTWO\n3\n4\n5\n6\nA\n7\n".to_vec())
+        );
+        let at = fixture.working_copy_commit();
+        assert_eq!(fixture.parents_of(&at), std::slice::from_ref(&second.commit.commit));
+        assert_eq!(fixture.held_in(&at, "c.txt"), Held::File(after.to_vec()));
+        assert_eq!(
+            *reports.borrow(),
+            ["Split 1 change into 1 commit.", "Split 1 change into 1 commit."]
+        );
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
     fn after_a_save_done_waits_while_a_change_goes_to_a_commit_without_a_description(
         cx: &mut TestAppContext,
     ) {

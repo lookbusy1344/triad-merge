@@ -262,10 +262,10 @@ impl SplitWindow {
         !self.busy && self.listed.is_some() && self.blocker(cx).is_none()
     }
 
-    /// Whether Done closes without a write: Save wrote commits, and no change goes to a
-    /// commit now.
+    /// Whether Done closes without a write: Save wrote commits, and no change or line of a
+    /// change goes to a commit now.
     fn finishes_unwritten(&self, cx: &App) -> bool {
-        !self.saved.is_empty() && self.targets(cx).iter().all(Option::is_none)
+        !self.saved.is_empty() && (1..=self.commits).all(|commit| self.count(Some(commit), cx) == 0)
     }
 
     /// Whether Done can end the work: with nothing left to write after a Save, or as Split.
