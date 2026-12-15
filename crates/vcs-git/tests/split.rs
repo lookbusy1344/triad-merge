@@ -149,6 +149,7 @@ fn the_listing_compares_the_files_on_disk_with_head() {
     assert_eq!(commit(&fixture, head(&fixture)).1, "base");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_change_of_the_executable_bit_is_a_mode_change_after_the_hunks() {
     let fixture = checked_out(&[("run.sh", BASE)]);
@@ -380,6 +381,67 @@ fn write(fixture: &Fixture, commits: &[String], to: &[(usize, usize)]) -> Result
     })
 }
 
+#[test]
+fn a_locked_index_is_an_error_and_head_and_the_index_stay() {
+    let fixture = checked_out(&[("a.txt", BASE)]);
+    let base = head(&fixture);
+    fixture.write("a.txt", EDITED);
+    let lock = fixture.write(".git/index.lock", b"");
+    let error = write(&fixture, &["Edit a".to_owned()], &[(1, 1)]).expect_err("locked");
+    assert!(
+        matches!(&error, VcsError::Backend { context, .. } if *context == "writing the index"),
+        "{error:?}"
+    );
+    assert!(lock.exists(), "another program's lock stays");
+    assert_eq!(head(&fixture), base);
+    assert_eq!(index(&fixture), [("a.txt".to_owned(), BASE.to_vec())]);
+    // The write succeeds once the lock goes.
+    std::fs::remove_file(lock).expect("the lock is removed");
+    write(&fixture, &["Edit a".to_owned()], &[(1, 1)]).expect("written");
+    assert_eq!(commit(&fixture, head(&fixture)), (vec![base], "Edit a".to_owned()));
+}
+
+/// Set or clear the immutable flag of `path`, which makes a rename onto it fail.
+#[cfg(target_os = "macos")]
+fn immutable(path: &camino::Utf8Path, on: bool) {
+    let flag = if on { "uchg" } else { "nouchg" };
+    let status =
+        std::process::Command::new("chflags").arg(flag).arg(path).status().expect("chflags");
+    assert!(status.success(), "chflags {flag}");
+}
+
+/// The index file is renamed into place after `HEAD` moves. When the rename fails, `HEAD`
+/// goes back, and the branch of a repository without a commit is not made.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_index_that_cannot_be_replaced_leaves_head_where_it_was() {
+    let with_commit = checked_out(&[("a.txt", BASE)]);
+    with_commit.write("a.txt", EDITED);
+    let unborn = Fixture::new();
+    unborn.append_config(IDENTITY);
+    unborn.stage(&[("a.txt", BASE)]);
+    unborn.write("a.txt", BASE);
+    for fixture in [with_commit, unborn] {
+        let repo = git(&fixture);
+        let before = repo.head_id().ok().map(gix::Id::detach);
+        let index_before = index(&fixture);
+        let index_path = fixture.root().join(".git/index");
+        immutable(&index_path, true);
+        let error = write(&fixture, &["Edit a".to_owned()], &[(1, 1)]).expect_err("refused");
+        immutable(&index_path, false);
+        assert!(
+            matches!(&error, VcsError::Backend { context, .. } if *context == "writing the index"),
+            "{error:?}"
+        );
+        assert_eq!(git(&fixture).head_id().ok().map(gix::Id::detach), before);
+        assert_eq!(git(&fixture).find_reference("refs/heads/main").is_ok(), before.is_some());
+        assert_eq!(index(&fixture), index_before);
+        write(&fixture, &["Edit a".to_owned()], &[(1, 1)]).expect("written");
+        assert_eq!(commit(&fixture, head(&fixture)).1, "Edit a");
+    }
+}
+
+#[cfg(unix)]
 #[test]
 fn a_mode_change_goes_without_the_hunks_of_its_file() {
     use std::os::unix::fs::PermissionsExt as _;

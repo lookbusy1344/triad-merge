@@ -544,14 +544,26 @@ impl GitRepository {
 
 /// Write `index` through its `lock`, its entries sorted. The tree cache goes: it may name
 /// entries that changed.
-fn write_index(mut index: gix::index::File, lock: gix::lock::File) -> Result<(), VcsError> {
+fn write_index(index: gix::index::File, lock: gix::lock::File) -> Result<(), VcsError> {
+    install_index(fill_index(index, lock)?)
+}
+
+/// Write `index` into its `lock` file, and give back the lock for [`install_index`].
+fn fill_index(
+    mut index: gix::index::File,
+    lock: gix::lock::File,
+) -> Result<gix::lock::File, VcsError> {
     index.sort_entries();
     index.remove_tree();
     let mut out = std::io::BufWriter::new(lock);
     index
         .write_to(&mut out, gix::index::write::Options::default())
         .map_err(backend("writing the index"))?;
-    let lock = out.into_inner().map_err(|e| backend("writing the index")(e.into_error()))?;
+    out.into_inner().map_err(|e| backend("writing the index")(e.into_error()))
+}
+
+/// Rename the filled `lock` into the place of the index.
+fn install_index(lock: gix::lock::File) -> Result<(), VcsError> {
     lock.commit().map_err(|e| backend("writing the index")(e.error))?;
     Ok(())
 }

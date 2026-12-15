@@ -120,9 +120,17 @@ impl GitRepository {
             if !identity.iter().all(|found| found.as_ref().is_some_and(Result::is_ok)) {
                 return Err(refuse(GitSplitError::NoIdentity));
             }
+            // The index lock comes first, so a locked index refuses before `HEAD` moves.
+            let lock = self.lock_index()?;
             written = self.write_split(base, head_id, &paths, &items, request.commits)?;
-            if let Some(last) = written.last() {
-                self.reset_index(self.tree_of(*last)?.id, changes.index())?;
+            if let (Some(last), Some(message)) = (written.last(), request.commits.last()) {
+                // The index is written before `HEAD` moves. Only its rename comes after.
+                let filled = self.fill_index(self.tree_of(*last)?.id, changes.index(), lock)?;
+                self.move_head(head_id, *last, message)?;
+                if let Err(error) = crate::install_index(filled) {
+                    self.restore_head(*last, head_id)?;
+                    return Err(error);
+                }
             }
         }
         let listed = describe(&items, request, &|index| {
@@ -264,8 +272,8 @@ impl GitRepository {
         Ok(editor.write().map_err(backend("writing a tree"))?.detach())
     }
 
-    /// Write each of `commits` on `head`, each on the one before, and move `HEAD` to each in
-    /// turn. Commit K holds the changes sent to commits 1 to K. The new commits' IDs.
+    /// Write each of `commits` on `head`, each on the one before, into the object store. No
+    /// reference moves. Commit K holds the changes sent to commits 1 to K. The new commits' IDs.
     fn write_split(
         &self,
         base: gix::ObjectId,
@@ -286,9 +294,9 @@ impl GitRepository {
         for (message, tree) in commits.iter().zip(trees) {
             let id = self
                 .repo
-                .commit(HEAD, message.as_str(), tree, parent)
+                .new_commit(message.as_str(), tree, parent)
                 .map_err(backend("writing a commit"))?
-                .detach();
+                .id;
             written.push(id);
             parent = Some(id);
         }
@@ -361,10 +369,60 @@ impl GitRepository {
         Ok(())
     }
 
-    /// Make the index hold `tree`, keeping the file times of each entry that does not
-    /// change, so git does not read those files again.
-    fn reset_index(&self, tree: gix::ObjectId, before: &gix::index::State) -> Result<(), VcsError> {
-        let lock = self.lock_index()?;
+    /// Move `HEAD`, and its branch when it names one, from `from` to `to` in one edit with one
+    /// reflog entry, as `git commit` writes for `message`. The edit fails when `HEAD` is not
+    /// at `from`.
+    fn move_head(
+        &self,
+        from: Option<gix::ObjectId>,
+        to: gix::ObjectId,
+        message: &str,
+    ) -> Result<(), VcsError> {
+        use gix::refs::Target;
+        use gix::refs::transaction::{PreviousValue, RefEdit};
+        let expected = from.map_or(PreviousValue::MustNotExist, |id| {
+            PreviousValue::MustExistAndMatch(Target::Object(id))
+        });
+        let parents = usize::from(from.is_some());
+        let log = gix::reference::log::message("commit", message.into(), parents);
+        let name = HEAD.try_into().map_err(backend("moving HEAD"))?;
+        let edit = RefEdit::update(name, to, expected, log).with_deref(true);
+        self.repo.edit_reference(edit).map_err(backend("moving HEAD"))?;
+        Ok(())
+    }
+
+    /// Move `HEAD`, and its branch, from `from` back to `to`. Without `to`, remove the branch
+    /// that the split made in a repository without a commit.
+    fn restore_head(&self, from: gix::ObjectId, to: Option<gix::ObjectId>) -> Result<(), VcsError> {
+        use gix::refs::Target;
+        use gix::refs::transaction::{PreviousValue, RefEdit};
+        let expected = PreviousValue::MustExistAndMatch(Target::Object(from));
+        let edit = match to {
+            Some(id) => {
+                let name = HEAD.try_into().map_err(backend("restoring HEAD"))?;
+                RefEdit::update(name, id, expected, "split: restore after a failed index write")
+                    .with_deref(true)
+            }
+            // A deletion does not follow `HEAD`, so it names the branch.
+            None => match self.repo.head_name().map_err(backend("restoring HEAD"))? {
+                Some(branch) => RefEdit::delete(branch, expected),
+                // A detached `HEAD` names a commit, so `to` is set and this arm is not reached.
+                None => return Ok(()),
+            },
+        };
+        self.repo.edit_reference(edit).map_err(backend("restoring HEAD"))?;
+        Ok(())
+    }
+
+    /// Fill `lock` with an index that holds `tree`, keeping the file times of each entry that
+    /// does not change, so git does not read those files again. The lock goes back for
+    /// [`crate::install_index`].
+    fn fill_index(
+        &self,
+        tree: gix::ObjectId,
+        before: &gix::index::State,
+        lock: gix::lock::File,
+    ) -> Result<gix::lock::File, VcsError> {
         let mut index = self.repo.index_from_tree(&tree).map_err(backend("reading a tree"))?;
         let (entries, path_backing) = index.entries_mut_and_pathbacking();
         for entry in entries {
@@ -376,7 +434,7 @@ impl GitRepository {
                 entry.stat = old.stat;
             }
         }
-        crate::write_index(index, lock)
+        crate::fill_index(index, lock)
     }
 }
 
