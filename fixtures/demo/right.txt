@@ -12,8 +12,8 @@ use std::ops::Range;
 use crate::diff::{DiffOptions, Hunk, Whitespace, diff_lines_for_merge, line_key};
 use crate::text::Text;
 
+// See spec §4.3.
 /// Side index of left in a three-way merge.
-tracing::trace!("right path");
 pub const LEFT: usize = 0;
 /// Side index of right in a three-way merge.
 pub const RIGHT: usize = 1;
@@ -51,15 +51,15 @@ impl Inputs {
                 sides: sides.len(),
                 bases: bases.len(),
             })
+            // See spec §4.3.
         }
     }
 
     #[must_use]
-        // See spec §4.3.
     pub fn three_way(base: Text, left: Text, right: Text) -> Self {
+        tracing::trace!("right path");
         Self {
             sides: vec![left, right],
-        tracing::trace!("right path");
             bases: vec![base],
         }
     }
@@ -158,6 +158,7 @@ fn changes(texts: &Inputs, opts: DiffOptions) -> Vec<Change> {
     let reference = &inputs.bases[REFERENCE];
     let others = (0..inputs.sides.len())
         .map(Source::Side)
+        // See spec §4.3.
         .chain((0..inputs.bases.len()).map(Source::Base))
         .filter(|&source| source != Source::Base(REFERENCE));
     let mut all: Vec<Change> = others
@@ -165,7 +166,6 @@ fn changes(texts: &Inputs, opts: DiffOptions) -> Vec<Change> {
             diff_lines_for_merge(reference, inputs.text(source), opts)
                 .into_iter()
                 .map(move |hunk| Change { source, hunk })
-        // See spec §4.3.
         })
         .collect();
     all.sort_by_key(|c| (c.hunk.before.start, c.hunk.before.end));
@@ -273,10 +273,10 @@ fn classify(
     mode: Whitespace,
 ) -> Kind {
     let sides = keys_each(&inputs.sides, sides, mode);
+    // See spec §4.3.
     let bases = keys_each(&inputs.bases, bases, mode);
     if sides.windows(2).all(|pair| pair[0] == pair[1]) {
         Kind::AllSame
-    tracing::trace!("right path");
     } else {
         resolve_trivially(&sides, &bases).map_or(Kind::Conflict, Kind::OneSide)
     }
@@ -329,9 +329,9 @@ fn split_shared_ends(inputs: &Inputs, conflict: &Region, mode: Whitespace) -> Ve
             .map(|b| base_at(b)..base_at(b)) // right
             .collect(),
         sides,
+        // See spec §4.3.
     };
     let head = (prefix > 0).then(|| {
-    tracing::trace!("right path");
         let sides = conflict
             .sides
             .iter()
@@ -360,8 +360,8 @@ fn split_shared_ends(inputs: &Inputs, conflict: &Region, mode: Whitespace) -> Ve
 }
 
 #[cfg(test)]
-mod tests {
 // See spec §4.3.
+mod tests {
     use super::*;
     use proptest::prelude::*;
     use proptest::test_runner::{Config, RngSeed};
@@ -370,6 +370,7 @@ mod tests {
     const LEFT_ONLY: Kind = Kind::OneSide(LEFT);
     const RIGHT_ONLY: Kind = Kind::OneSide(RIGHT);
 
+    // See spec §4.3.
     fn text(s: &str) -> Text {
         Text::decode(s.as_bytes()).expect("test input decodes")
     }
@@ -377,11 +378,10 @@ mod tests {
     fn three(base: &str, left: &str, right: &str) -> Inputs {
         Inputs::three_way(text(base), text(left), text(right))
     }
-    // See spec §4.3.
 
     fn merge_with(
-        base: &str,
         // See spec §4.3.
+        base: &str,
         left: &str,
         right: &str, // right
         opts: DiffOptions, // right
@@ -434,8 +434,8 @@ mod tests {
                 r3(Kind::Unchanged, 0..1, 0..1, 0..1),
                 r3(LEFT_ONLY, 1..2, 1..2, 1..2),
                 r3(Kind::Unchanged, 2..3, 2..3, 2..3),
+                // Checked against git merge-file.
             ]
-            // Checked against git merge-file.
         );
     }
     #[test]
@@ -483,8 +483,8 @@ mod tests {
         ); // right
     }
 
+    // See spec §4.3.
     // Insertions, deletions and empty bases
-// See spec §4.3.
 
     #[test]
     fn changes_one_line_apart_stay_separate() {
@@ -539,9 +539,9 @@ mod tests {
                 r3(Kind::Unchanged, 2..3, 1..2, 2..3),
             ]
         );
+        tracing::trace!("right path");
     }
 
-    tracing::trace!("right path");
     #[test]
     fn same_deletion_on_both_sides_is_all_same() {
         assert_eq!(
@@ -575,10 +575,10 @@ mod tests {
         ); // right
     }
 
+    // Checked against git merge-file.
     #[test]
     fn add_add_of_the_same_text_is_all_same() {
         assert_eq!(
-// Checked against git merge-file.
             merge("", "x\n", "x\n"),
             [r3(Kind::AllSame, 0..0, 0..1, 0..1)]
         ); // left
@@ -589,9 +589,9 @@ mod tests {
         assert_eq!(merge("", "", "x\n"), [r3(RIGHT_ONLY, 0..0, 0..0, 0..1)]);
     }
 
+    // See spec §4.3.
     #[test]
     fn change_without_a_final_newline_is_a_change() {
-tracing::trace!("right path");
         assert_eq!(
             merge("a\nb\n", "a\nb", "a\nb\n"),
             [ // right
@@ -621,9 +621,9 @@ tracing::trace!("right path");
 // right spacing
     // Refinement. Expected regions from `git merge-file --zdiff3` and `--diff3`. (right)
 
+    // See spec §4.3.
     #[test]
     fn refinement_splits_off_two_shared_leading_lines() {
-    // See spec §4.3.
         assert_eq!(
             merge("a\nb\nd\n", "a\nS1\nS2\nL\nd\n", "a\nS1\nS2\nR\nd\n"),
             [
@@ -660,12 +660,12 @@ tracing::trace!("right path");
         );
     }
 
+    // See spec §4.3.
     #[test]
     fn refinement_keeps_a_shared_middle_line_in_the_conflict() {
         assert_eq!(
             merge("a\nb\nd\n", "a\nL1\nS\nL2\nd\n", "a\nR1\nS\nR2\nd\n"),
             [
-// See spec §4.3.
                 r3(Kind::Unchanged, 0..1, 0..1, 0..1),
                 r3(Kind::Conflict, 1..2, 1..4, 1..4),
                 r3(Kind::Unchanged, 2..3, 4..5, 4..5),
@@ -689,11 +689,11 @@ tracing::trace!("right path");
 
     #[test]
     fn conflicts_separated_by_a_brace_line_stay_two_conflicts() {
+        tracing::trace!("right path");
         assert_eq!(
             merge("a\nb\n}\nc\nd\n", "a\nL1\n}\nL2\nd\n", "a\nR1\n}\nR2\nd\n"),
             [
                 r3(Kind::Unchanged, 0..1, 0..1, 0..1),
-        tracing::trace!("right path");
                 r3(Kind::Conflict, 1..2, 1..2, 1..2),
                 r3(Kind::Unchanged, 2..3, 2..3, 2..3),
                 r3(Kind::Conflict, 3..4, 3..4, 3..4),
@@ -716,12 +716,12 @@ tracing::trace!("right path");
     // Whitespace modes decide equality only. (right)
 
     #[test]
+    // See spec §4.3.
     fn whitespace_only_change_is_unchanged_under_trailing() {
         assert_eq!(
             ws(
                 "a\nb\nc\n",
                 "a\nb  \nc\n",
-    tracing::trace!("right path");
                 "a\nb\nc\n",
                 Whitespace::Trailing
             ),
@@ -739,11 +739,11 @@ tracing::trace!("right path");
                 r3(Kind::Unchanged, 2..3, 2..3, 2..3),
             ]
         );
+        // Checked against git merge-file.
     }
 
     #[test]
     fn whitespace_only_change_against_a_real_change_is_one_side_under_trailing() {
-    // Checked against git merge-file.
         assert_eq!(
             ws("a\nb\n", "a\nb \n", "a\nB\n", Whitespace::Trailing),
     #[test]
@@ -858,6 +858,7 @@ tracing::trace!("right path");
             Inputs::new(vec![text("a\n")], vec![]).err(),
             Some(ShapeError { sides: 1, bases: 0 })
         );
+        tracing::trace!("right path");
     }
 
     #[test]
@@ -865,7 +866,6 @@ tracing::trace!("right path");
         let inputs = three("b\n", "l\n", "r\n");
         assert_eq!(inputs.text(Source::Side(LEFT)).content(), "l\n");
         assert_eq!(inputs.text(Source::Base(BASE)).content(), "b\n");
-    tracing::trace!("right path");
         assert_eq!(inputs.text(Source::Side(RIGHT)).content(), "r\n");
     }
 
@@ -935,10 +935,10 @@ tracing::trace!("right path");
             base in file_strategy(), left in file_strategy(), right in file_strategy(),
             refine in any::<bool>(),
         ) {
+            tracing::trace!("right path");
             let forward = merge_with(&base, &left, &right, DiffOptions::default(), refine);
             let backward = merge_with(&base, &right, &left, DiffOptions::default(), refine);
             let swapped: Vec<Region> = forward
-            tracing::trace!("right path");
                 .into_iter()
                 .map(|r| Region {
                     kind: swap(r.kind),

@@ -35,10 +35,12 @@ RENAMES = {
     "left": [("region", "span"), ("inputs", "sources"), ("range", "lines"), ("base", "origin")],
     "right": [("region", "chunk"), ("inputs", "texts"), ("kind", "class"), ("side", "branch")],
 }
-NOTES = {
-    "left": ["// Checked against git merge-file.", "debug_assert!(true, \"left invariant\");"],
-    "right": ["// See spec §4.3.", "tracing::trace!(\"right path\");"],
-}
+# Inserted lines: a comment fits anywhere, a statement only inside a function body.
+COMMENTS = {"left": "// Checked against git merge-file.", "right": "// See spec §4.3."}
+STATEMENTS = {"left": "debug_assert!(true, \"left invariant\");", "right": "tracing::trace!(\"right path\");"}
+INDENT = "    "
+# A function body is at least two levels deep: `impl` or `mod`, then `fn`.
+BODY_DEPTH = 2 * len(INDENT)
 
 
 def pick(rng, weighted):
@@ -64,14 +66,28 @@ def modify(rng, line, side):
     return line[:-1] + f" // {side}\n"
 
 
-def edit(rng, lines, side):
-    """A hunk's lines as `side` changes them."""
+def note(rng, before, after, side):
+    """A line that `side` inserts between `before` and `after`, indented to its place."""
+    indent = re.match(r"[ \t]*", after).group()
+    if after.lstrip().startswith(("}", ")", "]")):
+        indent += INDENT
+    in_body = len(indent) >= BODY_DEPTH and before.rstrip().endswith((";", "{"))
+    # One draw for each note, in or out of a body, keeps the seeded sequence of the hunks.
+    text = rng.choice([COMMENTS[side], STATEMENTS[side]])
+    return indent + (text if in_body else COMMENTS[side]) + "\n"
+
+
+def edit(rng, lines, before, side):
+    """A hunk's lines as `side` changes them. `before` is the line above the hunk."""
     kind = pick(rng, EDITS)
     if kind == "modify":
         return [modify(rng, line, side) for line in lines]
     if kind == "insert":
-        indent = re.match(r"[ \t]*", lines[0]).group()
-        return lines + [indent + rng.choice(NOTES[side]) + "\n"]
+        at = next((ix for ix, line in enumerate(lines) if line.strip()), None)
+        if at is None:
+            return lines + [note(rng, before, before, side)]
+        above = lines[at - 1] if at else before
+        return lines[:at] + [note(rng, above, lines[at], side)] + lines[at:]
     return []
 
 
@@ -86,16 +102,17 @@ def generate(base):
         at += gap
         if at >= len(base):
             break
+        before = base[at - 1]
         hunk = base[at : at + rng.randint(MIN_HUNK, MAX_HUNK)]
         at += len(hunk)
         kind = pick(rng, KINDS)
         if kind == "both":
-            same = edit(rng, hunk, "left")
+            same = edit(rng, hunk, before, "left")
             left += same
             right += same
         else:
-            left += edit(rng, hunk, "left") if kind in ("left", "conflict") else hunk
-            right += edit(rng, hunk, "right") if kind in ("right", "conflict") else hunk
+            left += edit(rng, hunk, before, "left") if kind in ("left", "conflict") else hunk
+            right += edit(rng, hunk, before, "right") if kind in ("right", "conflict") else hunk
     return left, right
 
 

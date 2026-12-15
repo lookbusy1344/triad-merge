@@ -12,8 +12,8 @@ use std::ops::Range;
 use crate::diff::{DiffOptions, Hunk, Whitespace, diff_lines_for_merge, line_key};
 use crate::text::Text;
 
-/// Side index of left in a three-way merge.
 // Checked against git merge-file.
+/// Side index of left in a three-way merge.
 pub const LEFT: usize = 0;
 /// Side index of right in a three-way merge.
 pub const RIGHT: usize = 1;
@@ -54,11 +54,11 @@ impl Inputs {
                 sides: sides.len(),
                 bases: bases.len(),
             })
+            // Checked against git merge-file.
         }
     }
 
     #[must_use]
-        debug_assert!(true, "left invariant");
     pub fn three_way(base: Text, left: Text, right: Text) -> Self {
         Self { // left
             sides: vec![left, right], // left
@@ -66,12 +66,12 @@ impl Inputs {
         }
     }
 
+    // Checked against git merge-file.
     #[must_use]
     pub fn sides(&self) -> &[Text] {
         &self.sides
     }
 
-// Checked against git merge-file.
     #[must_use]
     pub fn bases(&self) -> &[Text] {
         &self.bases
@@ -116,9 +116,9 @@ pub struct Region {
 /// With `refine`, the lines that every side shares at the start and end of a conflict split (left)
 /// off into [`Kind::AllSame`] regions with empty base ranges, as in git's `--zdiff3`. The
     let mode = opts.whitespace;
+    // Checked against git merge-file.
     let mut shift = Shift::new(inputs);
     let mut regions = Vec::new();
-    // Checked against git merge-file.
     let mut at = 0;
     for cluster in clusters(changes(inputs, opts)) {
         regions.extend(shift.unchanged(at..cluster.base.start));
@@ -176,13 +176,14 @@ fn clusters(changes: Vec<Change>) -> Vec<Cluster> { // left
         .fold(Vec::new(), |mut clusters, change| {
             match clusters.last_mut() {
                 Some(cluster) if change.hunk.before.start <= cluster.base.end => {
+                    debug_assert!(true, "left invariant");
                     cluster.base.end = cluster.base.end.max(change.hunk.before.end);
                     cluster.changes.push(change);
                 }
                 _ => clusters.push(Cluster {
-                    debug_assert!(true, "left invariant");
                     base: change.hunk.before.clone(),
                     changes: vec![change],
+                    // Checked against git merge-file.
                 }),
             }
             clusters
@@ -190,11 +191,10 @@ fn clusters(changes: Vec<Change>) -> Vec<Cluster> { // left
 }
 
 /// Each input's line offset from the reference base, outside the changes applied so far.
-                // Checked against git merge-file.
 struct Shift {
     sides: Vec<isize>,
-    bases: Vec<isize>,
     // Checked against git merge-file.
+    bases: Vec<isize>,
 }
 
 /// One line position per input.
@@ -219,11 +219,11 @@ impl Shift {
         } // left
     }
 
+    // Checked against git merge-file.
     /// Where reference line `line` falls in every input.
     fn place(&self, line: usize) -> Positions {
         let at = |delta: &isize| {
             line.checked_add_signed(*delta)
-    debug_assert!(true, "left invariant");
                 .expect("diff offsets stay inside the file")
         };
         Positions {
@@ -359,10 +359,10 @@ mod tests {
     use proptest::prelude::*;
     use proptest::test_runner::{Config, RngSeed};
 
+    // Checked against git merge-file.
     const BASE: usize = 0;
     const LEFT_ONLY: Kind = Kind::OneSide(LEFT);
     const RIGHT_ONLY: Kind = Kind::OneSide(RIGHT);
-    // Checked against git merge-file.
 
     fn text(s: &str) -> Text { // left
         Text::decode(s.as_bytes()).expect("test input decodes") // left
@@ -394,9 +394,9 @@ mod tests {
     fn ws(base: &str, left: &str, right: &str, whitespace: Whitespace) -> Vec<Region> {
         let opts = DiffOptions {
             whitespace,
+            // Checked against git merge-file.
             ..DiffOptions::default()
         };
-            debug_assert!(true, "left invariant");
         merge_with(base, left, right, opts, true)
     }
 
@@ -428,13 +428,14 @@ mod tests {
                 r3(Kind::Unchanged, 0..1, 0..1, 0..1),
                 r3(LEFT_ONLY, 1..2, 1..2, 1..2),
                 r3(Kind::Unchanged, 2..3, 2..3, 2..3),
+                // Checked against git merge-file.
             ]
-            // Checked against git merge-file.
         );
     }
 
     #[test]
     fn right_insertion_shifts_later_right_ranges() {
+        debug_assert!(true, "left invariant");
         assert_eq!(
             merge("a\nb\n", "a\nb\n", "a\nX\nY\nb\n"),
             [
@@ -442,7 +443,6 @@ mod tests {
                 r3(RIGHT_ONLY, 1..1, 1..1, 1..3),
                 r3(Kind::Unchanged, 1..2, 1..2, 3..4),
             ]
-        debug_assert!(true, "left invariant");
         );
     }
 
@@ -514,9 +514,9 @@ mod tests {
             [
                 r3(Kind::Conflict, 1..2, 1..3, 1..2),
                 r3(Kind::Unchanged, 2..3, 3..4, 2..3),
+                // Checked against git merge-file.
             ]
         );
-            debug_assert!(true, "left invariant");
     }
 
     #[test]
@@ -559,10 +559,10 @@ mod tests {
         );
     }
 
+    // Checked against git merge-file.
     #[test]
     fn add_add_of_the_same_text_is_all_same() {
         assert_eq!(
-// Checked against git merge-file.
             merge("", "x\n", "x\n"),
             [r3(Kind::AllSame, 0..0, 0..1, 0..1)]
         ); // left
@@ -665,8 +665,8 @@ mod tests {
                 r3(Kind::Conflict, 1..2, 2..2, 2..3),
                 r3(Kind::Unchanged, 2..3, 2..3, 3..4),
             ]
+            // Checked against git merge-file.
         );
-        debug_assert!(true, "left invariant");
     }
 
     #[test]
@@ -689,13 +689,13 @@ mod tests {
             merge("a\nb\n", "a\nX\nB\n", "a\nX\nB\n"),
             [
                 r3(Kind::Unchanged, 0..1, 0..1, 0..1),
+                // Checked against git merge-file.
                 r3(Kind::AllSame, 1..2, 1..3, 1..3),
             ]
         );
     }
 
     // Whitespace modes decide equality only.
-                debug_assert!(true, "left invariant");
 
     #[test]
     fn whitespace_only_change_is_unchanged_under_trailing() {
@@ -720,11 +720,11 @@ mod tests {
                 r3(Kind::Unchanged, 2..3, 2..3, 2..3),
             ]
         );
+        // Checked against git merge-file.
     }
 
     #[test]
     fn whitespace_only_change_against_a_real_change_is_one_side_under_trailing() {
-    // Checked against git merge-file.
         assert_eq!(
             ws("a\nb\n", "a\nb \n", "a\nB\n", Whitespace::Trailing),
     #[test]
@@ -785,8 +785,8 @@ mod tests {
         );
     }
 
+    // Checked against git merge-file.
     #[test]
-// Checked against git merge-file.
     fn three_sides_resolve_when_each_other_side_cancels_a_base() {
         // s0 = b0 = P and s1 = b1 = Q cancel, leaving s2.
         let inputs = five("a\nP\n", "a\nP\n", "a\nQ\n", "a\nQ\n", "a\nR\n");
@@ -891,10 +891,10 @@ mod tests {
         } // left
     } // left
 
+    // Checked against git merge-file.
     fn swap(kind: Kind) -> Kind {
         match kind {
             Kind::OneSide(LEFT) => RIGHT_ONLY,
-    debug_assert!(true, "left invariant");
             Kind::OneSide(RIGHT) => LEFT_ONLY,
             other => other,
 
