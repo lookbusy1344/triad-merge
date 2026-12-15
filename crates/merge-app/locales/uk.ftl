@@ -171,6 +171,7 @@ file-copied = скопійовано з { $from }
 file-from = з { $from }
 file-undecodable = не декодується
 file-binary = двійковий
+file-image = зображення
 file-special = особливий
 file-label = { $path } { $change }
 file-label-why = { $path } { $change }, { $why }
@@ -414,6 +415,9 @@ whole-empty = Порожній файл
 whole-binary = Двійковий файл
 whole-large = Файл понад обмеження розміру
 whole-link = Посилання на { $target }
+image-unknown = Це не зображення, яке може показати це вікно
+image-unreadable = Не вдається прочитати це зображення: { $reason }
+image-too-large = { $width } × { $height } пікселів: більше межі в { $max } пікселів на сторону
 whole-bytes =
     { $count ->
         [one] { $count } байт

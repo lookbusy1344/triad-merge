@@ -168,6 +168,7 @@ file-copied = copied from { $from }
 file-from = from { $from }
 file-undecodable = undecodable
 file-binary = binary
+file-image = image
 file-special = special
 file-label = { $path } { $change }
 file-label-why = { $path } { $change }, { $why }
@@ -408,6 +409,9 @@ whole-empty = Empty file
 whole-binary = Binary file
 whole-large = File past the size limit
 whole-link = Link to { $target }
+image-unknown = Not an image this window can show
+image-unreadable = Cannot read this image: { $reason }
+image-too-large = { $width } × { $height } pixels: past the limit of { $max } pixels for each side
 whole-bytes =
     { $count ->
         [one] { $count } byte

@@ -116,6 +116,7 @@ file-copied = 複製自 { $from }
 file-from = 來自 { $from }
 file-undecodable = 無法解碼
 file-binary = 二進位
+file-image = 影像
 file-special = 特殊檔案
 file-label = { $path } { $change }
 file-label-why = { $path } { $change }，{ $why }
@@ -344,6 +345,9 @@ whole-empty = 空檔案
 whole-binary = 二進位檔案
 whole-large = 超出大小限制的檔案
 whole-link = 指向 { $target } 的連結
+image-unknown = 不是此視窗能顯示的影像
+image-unreadable = 無法讀取此影像：{ $reason }
+image-too-large = { $width } × { $height } 像素：超過每邊 { $max } 像素的上限
 whole-bytes =
     { $count ->
        *[other] { $count } 位元組

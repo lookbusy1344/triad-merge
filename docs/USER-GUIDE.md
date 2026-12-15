@@ -113,11 +113,17 @@ Edit → Copy as Patch copies all of the diff as a unified patch, in the format 
 
 If you give two directories, `diff` shows a list of the files that are different. The header shows the number of files. An icon shows how each file changed: added, modified, deleted or moved. A copy has the added icon. Put the pointer on the icon to see the name of the change. The list shows the file name first, then its directory.
 
-Press Enter or click a file to open it in the diff window. When you close that window, the list shows again. The list includes binary files, but they do not open.
+Press Enter or click a file to open it in the diff window. An image opens in the image window. When you close that window, the list shows again. The list includes binary files, but they do not open.
 
 A renamed or moved file shows one time in the list, with `from old.rs` at the end. This also applies if the file has edits but keeps half of its bytes. The file opens against its old file, as `jj diff` pairs renames. A new file can keep half of the bytes of a modified file. It then has `copied from a.rs` at the end, and opens against the old side of that file, as `jj diff` finds copies.
 
 <img src="../images/dirs.png" width="521" alt="The directory list: twelve changed files, each with an icon for how it changed, two renames and a copy naming their source">
+
+### The image window
+
+If both files are images, `diff` shows them side by side in the image window. triad reads PNG, JPEG, GIF, WebP, BMP, TIFF and ICO files. The window is read-only. Each pane gives the format, the size in pixels and the size in bytes. An image larger than its pane shrinks to fit. A checkerboard shows the transparent pixels. An animated GIF or WebP shows its first frame. A photo shows upright, as its EXIF orientation tells.
+
+The directory list also opens images in this window. This applies under `jj diff --tool triad`, `git difftool -d` and the `diff` list of triad. An image against a file of a different kind is binary, and does not open. To close the window, press Escape.
 
 ### Line origins
 

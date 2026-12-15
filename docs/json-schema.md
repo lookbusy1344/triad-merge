@@ -129,7 +129,7 @@ Each file has these fields:
 - `path`: relative to both directories, or to the root of the repository. `/` is between components on all platforms.
 - `change`: `"added"` (only in right, or new since the revision), `"deleted"` (only in left, or not on disk), `"modified"`, `"renamed"` or `"copied"`.
 - `from`: for a rename, its old path. For a copy, the path of its source. It has the same form as `path`.
-- `content`: `"text"`, `"binary"`, `"undecodable"` or `"special"` (spec §6.1).
+- `content`: `"text"`, `"image"`, `"binary"`, `"undecodable"` or `"special"` (spec §6.1).
 
 If a path component is not UTF-8, U+FFFD replaces its bad bytes.
 

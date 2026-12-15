@@ -74,6 +74,9 @@ dunce = "1.0.5"
 gix = { version = "=0.90.0", default-features = false, features = ["revision", "sha1"] }
 gpui-kit = "=0.13.0"
 imara-diff = "0.2"
+# Already in the tree through gpui. The image window decodes each image with it, to one
+# frame turned by its EXIF orientation.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff", "ico"] }
 # Already in the tree through jj-lib; the current time for jj revset date patterns, and the
 # times the windows and the command line show.
 jiff = "1.1"

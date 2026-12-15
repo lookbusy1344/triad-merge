@@ -263,6 +263,7 @@ pub fn files_report(
             from: file.from(),
             content: match file.content {
                 Content::Text => "text",
+                Content::Image => "image",
                 Content::Undecodable => "undecodable",
                 Content::Binary => "binary",
                 Content::Special => "special",
@@ -1101,6 +1102,20 @@ mod tests {
                 .expect("ok");
         assert_eq!(code, ExitCode::Conflicts);
         assert_eq!(out, "modified text a b.txt\nmodified undecodable u\nfiles: 2\n");
+    }
+
+    #[test]
+    fn dirs_name_an_image_by_its_kind() {
+        let png: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR";
+        let files = dirs(&[], &[("a.png", png)]);
+        let (out, _) =
+            dirs_inspect(&files.path("left"), &files.path("right"), false, ByteLimit::DEFAULT)
+                .expect("ok");
+        assert_eq!(out, "added image a.png\nfiles: 1\n");
+        let (out, _) =
+            dirs_inspect(&files.path("left"), &files.path("right"), true, ByteLimit::DEFAULT)
+                .expect("ok");
+        assert_eq!(json_of(&out)["files"][0]["content"], json!("image"));
     }
 
     #[test]

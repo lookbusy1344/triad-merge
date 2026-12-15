@@ -68,12 +68,14 @@ pub enum Change {
     Copied { from: PathBuf },
 }
 
-/// What a listed file holds, which says whether the diff window opens it. Ordered by
-/// precedence: a file whose sides differ takes the greater side's.
+/// What a listed file holds, which says which window opens it. Ordered by precedence: a
+/// file whose sides differ takes what [`Content::both`] gives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Content {
     /// Every side present decodes (spec §4.1): the diff window opens it.
     Text,
+    /// Every side present is an image ([`crate::image::sniff`]): the image window opens it.
+    Image,
     /// A side is neither binary nor UTF-8 or UTF-16.
     Undecodable,
     /// A side holds a NUL byte within git's sniff length.
@@ -81,6 +83,25 @@ pub enum Content {
     /// A side is no regular file: a symlink triad does not follow, a socket, a device, or a
     /// conflict in a jj revision.
     Special,
+}
+
+impl Content {
+    /// What a file holds whose two sides hold `self` and `other`: an image when both are
+    /// images, else the greater of the two, with an image counted as binary.
+    #[must_use]
+    pub fn both(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Image, Self::Image) => Self::Image,
+            (one, other) => one.as_binary().max(other.as_binary()),
+        }
+    }
+
+    const fn as_binary(self) -> Self {
+        match self {
+            Self::Image => Self::Binary,
+            other => other,
+        }
+    }
 }
 
 /// One file that differs: its path below both directories, how it changed and what it holds.
@@ -109,10 +130,10 @@ impl ChangedFile {
         }
     }
 
-    /// Whether the diff window opens this file.
+    /// Whether the diff window or the image window opens this file.
     #[must_use]
     pub fn opens(&self) -> bool {
-        self.content == Content::Text
+        matches!(self.content, Content::Text | Content::Image)
     }
 }
 
@@ -279,7 +300,7 @@ pub(crate) fn with_rewrites<E>(
                     Rewrite::Rename => Change::Renamed { from },
                     Rewrite::Copy => Change::Copied { from },
                 },
-                content: file.content.max(content),
+                content: file.content.both(content),
                 ..file
             },
             None => file,
@@ -418,7 +439,7 @@ fn compare(
             if left_bytes == right_bytes {
                 None
             } else {
-                let content = decoded(&left_bytes).max(decoded(&right_bytes));
+                let content = decoded(&left_bytes).both(decoded(&right_bytes));
                 Some((Change::Modified, content, Some(Blob::of(&right_bytes)?)))
             }
         }
@@ -445,8 +466,12 @@ fn content_of(entry: &Entry, limit: ByteLimit) -> Result<(Content, Option<Blob>)
     }
 }
 
-/// What a regular file's bytes hold, by spec §4.1's decoding.
+/// What a regular file's bytes hold: an image by its signature, else by spec §4.1's
+/// decoding.
 pub(crate) fn decoded(bytes: &[u8]) -> Content {
+    if crate::image::sniff(bytes).is_some() {
+        return Content::Image;
+    }
     match Text::check(bytes) {
         Ok(_) => Content::Text,
         Err(DecodeError::Binary) => Content::Binary,
@@ -722,10 +747,72 @@ mod tests {
         );
     }
 
+    const PNG_A: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDRa";
+    const PNG_B: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDRb";
+    const JPEG: &[u8] = b"\xff\xd8\xff\xe0\0\x10JFIF";
+
     #[test]
-    fn only_a_text_file_opens() {
+    fn a_file_whose_every_side_is_an_image_is_an_image() {
+        let dirs = Dirs::new(
+            &[("a.png", PNG_A), ("as.jpg", PNG_A), ("gone.png", PNG_A)],
+            &[("a.png", PNG_B), ("as.jpg", JPEG), ("new.png", b"\x89PNG\r\n\x1a\n\0new")],
+        );
+        assert_eq!(
+            dirs.changed(),
+            [
+                entry("a.png", Change::Modified, Content::Image),
+                entry("as.jpg", Change::Modified, Content::Image),
+                entry("gone.png", Change::Deleted, Content::Image),
+                entry("new.png", Change::Added, Content::Image),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_image_against_another_kind_of_file_is_binary() {
+        let dirs = Dirs::new(
+            &[("t.png", b"text\n"), ("b.png", b"\0bin"), ("u.png", PNG_A)],
+            &[("t.png", PNG_A), ("b.png", PNG_B), ("u.png", b"\xEF\xBB\xBF\xC3")],
+        );
+        assert_eq!(
+            dirs.changed(),
+            [
+                entry("b.png", Change::Modified, Content::Binary),
+                entry("t.png", Change::Modified, Content::Binary),
+                entry("u.png", Change::Modified, Content::Binary),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_renamed_image_stays_an_image() {
+        let dirs = Dirs::new(&[("a.png", PNG_A)], &[("b.png", PNG_A)]);
+        assert_eq!(dirs.changed(), [entry("b.png", renamed("a.png"), Content::Image)]);
+    }
+
+    #[test]
+    fn content_of_two_sides_keeps_an_image_only_when_both_are_images() {
+        use Content::{Binary, Image, Special, Text, Undecodable};
+        let cases = [
+            (Image, Image, Image),
+            (Image, Text, Binary),
+            (Text, Image, Binary),
+            (Image, Undecodable, Binary),
+            (Image, Binary, Binary),
+            (Image, Special, Special),
+            (Text, Undecodable, Undecodable),
+            (Text, Text, Text),
+        ];
+        for (one, other, both) in cases {
+            assert_eq!(one.both(other), both, "{one:?} and {other:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_text_file_or_an_image_opens() {
         let file = |content| ChangedFile { path: "a".into(), change: Change::Added, content };
         assert!(file(Content::Text).opens());
+        assert!(file(Content::Image).opens());
         assert!(!file(Content::Binary).opens());
         assert!(!file(Content::Undecodable).opens());
         assert!(!file(Content::Special).opens());

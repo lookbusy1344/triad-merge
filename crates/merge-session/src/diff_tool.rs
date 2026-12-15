@@ -74,21 +74,38 @@ pub fn read_pair(
     repo: &mut RunRepository,
     cwd: &Path,
 ) -> Result<[ToolSide; 2], SessionError> {
+    read_pair_from(pair, [None, None], repo, cwd)
+}
+
+/// Read `pair`'s sides as [`read_pair`] does, but a side with bytes in `read` decodes those
+/// bytes, and its file is not opened again. A pipe gives its bytes one time, so `diff LEFT
+/// RIGHT` reads each side one time and gives the bytes here. When the right side stands for
+/// jj's working copy, the working-copy file replaces its bytes.
+///
+/// # Errors
+///
+/// [`SessionError`] when a side cannot be read or decoded.
+pub fn read_pair_from(
+    pair: &ToolPair,
+    [left_read, right_read]: [Option<Vec<u8>>; 2],
+    repo: &mut RunRepository,
+    cwd: &Path,
+) -> Result<[ToolSide; 2], SessionError> {
     let ToolPair { paths: [left, right], absent: [left_absent, right_absent], readonly } = pair;
     let [readonly_left, readonly_right] = *readonly;
     let working_copy = (!readonly_right && right_absent.is_none())
         .then(|| working_copy_file(repo, right, cwd))
         .flatten();
-    let (right_file, readonly_left) = match working_copy {
-        Some(file) => (file, true),
-        None => (right.clone(), readonly_left),
+    let (right_file, right_read, readonly_left) = match working_copy {
+        Some(file) => (file, None, true),
+        None => (right.clone(), right_read, readonly_left),
     };
     let limit = repo.discovery().limit();
     let left_access = access(repo, left, readonly_left, cwd);
     let right_access = access(repo, &right_file, readonly_right, cwd);
     Ok([
-        side(left.clone(), left_absent.clone(), left_access, limit)?,
-        side(right_file, right_absent.clone(), right_access, limit)?,
+        side(left.clone(), left_read, left_absent.clone(), left_access, limit)?,
+        side(right_file, right_read, right_absent.clone(), right_access, limit)?,
     ])
 }
 
@@ -147,15 +164,26 @@ fn working_copy_file(repo: &mut RunRepository, right: &Path, cwd: &Path) -> Opti
     })
 }
 
-/// The side at `path`, of at most `limit` bytes, or an empty read-only side titled `absent`.
+/// The side at `path`, from `read` or else from the file, of at most `limit` bytes, or an
+/// empty read-only side titled `absent`.
 fn side(
     path: PathBuf,
+    read: Option<Vec<u8>>,
     absent: Option<String>,
     access: Access,
     limit: ByteLimit,
 ) -> Result<ToolSide, SessionError> {
     match absent {
-        None => Ok(ToolSide::File { text: read_text(&path, limit)?, path, access }),
+        None => {
+            let text = match read {
+                Some(bytes) => match Text::decode(bytes) {
+                    Ok(text) => text,
+                    Err(source) => return Err(SessionError::Decode { path, source }),
+                },
+                None => read_text(&path, limit)?,
+            };
+            Ok(ToolSide::File { text, path, access })
+        }
         Some(title) => Text::decode(Vec::new())
             .map(|text| ToolSide::Absent { title, text })
             .map_err(|source| SessionError::Decode { path, source }),

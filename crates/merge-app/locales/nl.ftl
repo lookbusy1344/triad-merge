@@ -163,6 +163,7 @@ file-copied = gekopieerd van { $from }
 file-from = van { $from }
 file-undecodable = niet te decoderen
 file-binary = binair
+file-image = afbeelding
 file-special = speciaal
 file-label = { $path } { $change }
 file-label-why = { $path } { $change }, { $why }
@@ -403,6 +404,9 @@ whole-empty = Leeg bestand
 whole-binary = Binair bestand
 whole-large = Bestand boven de groottelimiet
 whole-link = Koppeling naar { $target }
+image-unknown = Geen afbeelding die dit venster kan tonen
+image-unreadable = Deze afbeelding kan niet worden gelezen: { $reason }
+image-too-large = { $width } × { $height } pixels: boven de grens van { $max } pixels per zijde
 whole-bytes =
     { $count ->
         [one] { $count } byte

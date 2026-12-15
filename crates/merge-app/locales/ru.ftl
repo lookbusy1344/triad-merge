@@ -171,6 +171,7 @@ file-copied = скопирован из { $from }
 file-from = из { $from }
 file-undecodable = не декодируется
 file-binary = двоичный
+file-image = изображение
 file-special = особый
 file-label = { $path } { $change }
 file-label-why = { $path } { $change }, { $why }
@@ -414,6 +415,9 @@ whole-empty = Пустой файл
 whole-binary = Двоичный файл
 whole-large = Файл сверх ограничения размера
 whole-link = Ссылка на { $target }
+image-unknown = Это не изображение, которое может показать это окно
+image-unreadable = Не удаётся прочитать это изображение: { $reason }
+image-too-large = { $width } × { $height } пикселей: больше предела в { $max } пикселей на сторону
 whole-bytes =
     { $count ->
         [one] { $count } байт

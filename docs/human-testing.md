@@ -401,8 +401,8 @@ triad-merge diff --inspect "$TEST"/dirs/{left,right}; echo $?
 ```
 
 ```
-added binary assets/icon.png
-modified binary assets/logo.png
+added image assets/icon.png
+modified image assets/logo.png
 added text docs/design.md
 deleted text docs/notes.md
 added text invoice/cli.py
@@ -425,10 +425,18 @@ triad-merge diff "$TEST"/dirs/{left,right}
 
 - [ ] The header counts 12 files. Each row shows an icon for added, modified, deleted or moved. Hover over an icon to see the name of the change. The file name comes first, then its directory.
 - [ ] `parser.py` in `invoice/io` ends with `from invoice/parser.py`. `summary.py` ends with `copied from invoice/totals.py`.
-- [ ] `icon.png`, `logo.png` and `names-bad-mark.txt` are greyed. Enter on them opens nothing.
+- [ ] `names-bad-mark.txt` is greyed. Enter on it opens nothing.
+- [ ] Open `assets/logo.png`: the image window shows the blue stripes, 96 × 48, against the green, 128 × 48, on a checkerboard. Escape closes it, and the list comes back.
 - [ ] Open `names-latin1.txt`: the status bar names `Windows-1252`.
 - [ ] Open `invoice/io/parser.py`: the left pane holds `left/invoice/parser.py`. Close the diff window: the list comes back.
 - [ ] Escape or ⌘W closes the list.
+- [ ] Compare the two logos through a pipe:
+
+  ```sh
+  triad-merge diff <(cat "$TEST"/dirs/left/assets/logo.png) "$TEST"/dirs/right/assets/logo.png
+  ```
+
+  The image window shows both logos. The left heading is a `/dev/fd/` path.
 
 ## 6. jj and git merge rules
 

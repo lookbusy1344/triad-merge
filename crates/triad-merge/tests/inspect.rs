@@ -565,8 +565,8 @@ fn the_directory_demo_lists_what_its_readme_says() {
     assert_eq!(String::from_utf8_lossy(&result.stderr), "");
     assert_eq!(
         String::from_utf8_lossy(&result.stdout),
-        "added binary assets/icon.png\n\
-         modified binary assets/logo.png\n\
+        "added image assets/icon.png\n\
+         modified image assets/logo.png\n\
          added text docs/design.md\n\
          deleted text docs/notes.md\n\
          added text invoice/cli.py\n\

@@ -593,6 +593,28 @@ pub fn load_interdiff(
     interdiff_texts(&repo, interdiff, utf8(from)?, utf8(to)?)
 }
 
+/// The bytes of an interdiff's file, as [`load_interdiff`] reads its sides, undecoded. The
+/// image window reads an image's sides with it.
+///
+/// # Errors
+///
+/// As [`load_interdiff`], but no side fails to decode.
+pub fn interdiff_bytes(
+    root: &Path,
+    interdiff: &Interdiff,
+    from: &Path,
+    to: &Path,
+    discovery: &Discovery,
+) -> Result<[Option<Vec<u8>>; 2], NativeError> {
+    let repo = jj_native::jj_at(root, discovery)?.ok_or(NativeError::NeedsJj("diff --since"))?;
+    let [old, _] = repo.interdiff_sides(interdiff, utf8(from)?)?;
+    let [_, new] = repo.interdiff_sides(interdiff, utf8(to)?)?;
+    Ok([old, new].map(|side| match side {
+        InterdiffSide::File(bytes) => Some(bytes),
+        InterdiffSide::Absent | InterdiffSide::Other => None,
+    }))
+}
+
 fn utf8(path: &Path) -> Result<&Utf8Path, VcsError> {
     Utf8Path::from_path(path).ok_or_else(|| VcsError::NotUtf8(path.to_owned()))
 }
@@ -681,6 +703,23 @@ pub fn load_listed(
     read_left(repo.require()?, &discovery, path, &against.pinned, revision, &right)
 }
 
+/// The bytes of a file [`changed_files`] listed, at the commits `against` pinned: `left`,
+/// relative to the repository's root. None when the file does not exist there. The image
+/// window reads an image's left side with it.
+///
+/// # Errors
+///
+/// [`NativeError::Vcs`] when `left` is not UTF-8, the revision cannot be read, or the file is
+/// conflicted there.
+pub fn listed_bytes(
+    repo: &mut RunRepository,
+    against: &Against,
+    left: &Path,
+) -> Result<Option<Vec<u8>>, NativeError> {
+    let path = Utf8Path::from_path(left).ok_or_else(|| VcsError::NotUtf8(left.to_owned()))?;
+    Ok(repo.require()?.file_at(path, &against.pinned)?)
+}
+
 /// What a path holds on one side of a listing.
 enum Side {
     Absent,
@@ -722,6 +761,6 @@ fn compared(before: Side, after: Side) -> Result<Option<Difference>, VcsError> {
         (Side::File(a), Side::File(b)) if a == b => None,
         (Side::Absent, side) => Some((Change::Added, content(&side), blob(&side)?)),
         (side, Side::Absent) => Some((Change::Deleted, content(&side), blob(&side)?)),
-        (a, b) => Some((Change::Modified, content(&a).max(content(&b)), blob(&b)?)),
+        (a, b) => Some((Change::Modified, content(&a).both(content(&b)), blob(&b)?)),
     })
 }

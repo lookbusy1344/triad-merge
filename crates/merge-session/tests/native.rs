@@ -145,6 +145,37 @@ fn a_listed_file_loads_from_the_commit_listed_though_head_moved() {
     assert_eq!((diff.left.content(), diff.left_at.clone()), ("1\n2\n3\n4\n", named("HEAD")));
 }
 
+const PNG_OLD: &[u8] = b"\x89PNG\r\n\x1a\n\0old";
+const PNG_NEW: &[u8] = b"\x89PNG\r\n\x1a\n\0new";
+
+#[test]
+fn an_image_lists_as_an_image_and_its_listed_bytes_are_the_commit_s() {
+    let fixture = Fixture::new();
+    fixture.commit("one", &[("a.png", PNG_OLD), ("as-text.png", PNG_OLD)]);
+    fixture.write("a.png", PNG_NEW);
+    fixture.write("as-text.png", b"text\n");
+    let added: &[u8] = b"\x89PNG\r\n\x1a\n\0added";
+    fixture.stage(&[("a.png", PNG_OLD), ("as-text.png", PNG_OLD), ("new.png", added)]);
+    fixture.write("new.png", added);
+    let listing = try_list(fixture.root(), None).expect("listed");
+    let files: Vec<_> =
+        listing.files.iter().map(|f| (f.display_path(), f.change.clone(), f.content)).collect();
+    assert_eq!(
+        files,
+        [
+            file("a.png", Change::Modified, Content::Image),
+            file("as-text.png", Change::Modified, Content::Binary),
+            file("new.png", Change::Added, Content::Image),
+        ]
+    );
+    // A commit moves `HEAD` after the listing.
+    fixture.commit("two", &[("a.png", PNG_NEW)]);
+    let mut repo = RunRepository::find([listing.against.root.as_path()]);
+    let mut bytes = |path: &str| native::listed_bytes(&mut repo, &listing.against, Path::new(path));
+    assert_eq!(bytes("a.png").expect("read"), Some(PNG_OLD.to_vec()));
+    assert_eq!(bytes("new.png").expect("read"), None);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_symlink_deleted_retargeted_or_made_a_file_is_listed_as_special() {

@@ -5882,6 +5882,7 @@ dependencies = [
  "fluent-bundle",
  "fluent-syntax",
  "gpui-kit",
+ "image",
  "merge-config",
  "merge-content",
  "merge-core",

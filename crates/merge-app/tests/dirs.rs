@@ -9,12 +9,14 @@ use crate::common::{
     act, bounds, click_and_wait as click, is_selected, label, only_window, press_and_wait as press,
     windows,
 };
+use crate::images;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use merge_app::diff_window::{DiffWindow, copy_id};
 use merge_app::dir_window::{
     self, DirStart, DirWindow, EMPTY_ID, NOTE_ID, REFRESH_ID, SUMMARY_ID, Source, file_id,
 };
+use merge_app::image_window::ImageWindow;
 use merge_app::{ExitCode, WindowSettings};
 use merge_core::diff::DiffOptions;
 use merge_core::diff2::Side;
@@ -256,6 +258,64 @@ fn jj_copies_of_a_revision_open_read_only_under_a_banner(cx: &mut TestAppContext
     assert_eq!(banner(cx, view).as_deref(), Some(crate::diff::JJ_BANNER));
 }
 
+/// The left and right titles, what each image pane shows, and the exit codes after a
+/// close of the only image window.
+fn image_panes(cx: &mut TestAppContext) -> [(String, String); 2] {
+    let (_, view) = only_window::<ImageWindow>(cx);
+    cx.read(|cx| {
+        let view = view.read(cx);
+        [0, 1].map(|side| (view.pane_title(side).to_owned(), view.shown(side).to_owned()))
+    })
+}
+
+#[gpui_kit::test]
+fn an_image_opens_in_the_image_window_and_its_close_lists_again(cx: &mut TestAppContext) {
+    let (old, new) = (images::png(3, 2), images::png(4, 4));
+    let dirs = Dirs::new(&[("img/a.png", &old)], &[("img/a.png", &new), ("b.png", &old)]);
+    let started = open(cx, dirs.start());
+    assert_eq!(label(cx, started.window, file_id(1)), "img/a.png modified, image");
+    click(cx, started.window, file_id(1));
+    assert_eq!(windows::<DiffWindow>(cx).len(), 0);
+    let [left, right] =
+        ["left", "right"].map(|s| path_text(&dirs.side(s).join("img").join("a.png")));
+    assert_eq!(
+        image_panes(cx),
+        [(left, images::details("PNG", 3, 2, &old)), (right, images::details("PNG", 4, 4, &new))]
+    );
+    let (image_window, _) = only_window::<ImageWindow>(cx);
+    std::fs::write(dirs.side("right").join("c.png"), &new).expect("written");
+    press(cx, image_window, "escape");
+    assert_eq!(windows::<ImageWindow>(cx).len(), 0);
+    assert_eq!(listed(cx, &started.view).len(), 3, "the close listed the files again");
+    assert_eq!(started.finished.codes(), [], "the directory window stays open");
+}
+
+#[gpui_kit::test]
+fn an_added_image_opens_against_no_file_on_the_left(cx: &mut TestAppContext) {
+    let new = images::png(2, 2);
+    let dirs = Dirs::new(&[], &[("a.png", &new)]);
+    let started = open(cx, dirs.start());
+    assert_eq!(label(cx, started.window, file_id(0)), "a.png added, image");
+    click(cx, started.window, file_id(0));
+    let right = path_text(&dirs.side("right").join("a.png"));
+    assert_eq!(
+        image_panes(cx),
+        [
+            ("a.png (no file)".to_owned(), "No file".to_owned()),
+            (right, images::details("PNG", 2, 2, &new))
+        ]
+    );
+}
+
+#[gpui_kit::test]
+fn an_image_against_a_text_file_is_binary_and_opens_nothing(cx: &mut TestAppContext) {
+    let dirs = Dirs::new(&[("a.png", b"text\n")], &[("a.png", &images::png(1, 1))]);
+    let started = open(cx, dirs.start());
+    assert_eq!(label(cx, started.window, file_id(0)), "a.png modified, binary");
+    click(cx, started.window, file_id(0));
+    assert_eq!(windows::<ImageWindow>(cx).len() + windows::<DiffWindow>(cx).len(), 0);
+}
+
 #[gpui_kit::test]
 fn a_binary_file_opens_nothing(cx: &mut TestAppContext) {
     let dirs = mixed();
@@ -482,6 +542,35 @@ fn git_changes() -> vcs_git::testing::Fixture {
     fixture
 }
 
+#[gpui_kit::test]
+fn an_image_in_the_working_copy_opens_against_the_revision(cx: &mut TestAppContext) {
+    let (old, new) = (images::png(3, 3), images::png(6, 2));
+    let fixture = vcs_git::testing::Fixture::new();
+    fixture.commit("one", &[("a.png", &old), ("gone.png", &old)]);
+    fixture.stage(&[("a.png", &old)]);
+    fixture.write("a.png", &new);
+    let started = open(cx, changes_start(fixture.root(), None));
+    click(cx, started.window, file_id(0));
+    let working = dunce::canonicalize(fixture.root()).expect("the root").join("a.png");
+    assert_eq!(
+        image_panes(cx),
+        [
+            ("HEAD".to_owned(), images::details("PNG", 3, 3, &old)),
+            (path_text(&working), images::details("PNG", 6, 2, &new))
+        ]
+    );
+    let (image_window, _) = only_window::<ImageWindow>(cx);
+    press(cx, image_window, "escape");
+    click(cx, started.window, file_id(1));
+    assert_eq!(
+        image_panes(cx),
+        [
+            ("HEAD".to_owned(), images::details("PNG", 3, 3, &old)),
+            ("gone.png (no file)".to_owned(), "No file".to_owned())
+        ]
+    );
+}
+
 /// The rows of [`git_changes`], by path.
 const CHANGED_A: usize = 0;
 const CHANGED_GONE: usize = 1;
@@ -644,6 +733,26 @@ mod jj_repo {
         let (_, view) = &only_window::<DiffWindow>(cx);
         assert_eq!(side(cx, view, Side::Left), (String::new(), "c.txt (no file)".to_owned(), true));
         assert_eq!(side(cx, view, Side::Right).0, "c\n");
+    }
+
+    #[gpui_kit::test]
+    fn an_image_opens_both_versions_in_the_image_window(cx: &mut TestAppContext) {
+        let (one, two) = (images::png(1, 2), images::png(2, 1));
+        let fixture = Fixture::new();
+        let child = fixture.commit_on(&[], "child", &[("a.png", &one)]);
+        let edited = fixture.amend(&child, &[("a.png", &two)]);
+        let started = open(cx, since_start(&fixture, &child.commit, &edited.change_id));
+        assert_eq!(label(cx, started.window, file_id(0)), "a.png modified, image");
+        click(cx, started.window, file_id(0));
+        let change = &edited.change_id[..SHORT];
+        let (old_short, new_short) = (&child.commit[..SHORT], &edited.commit[..SHORT]);
+        assert_eq!(
+            image_panes(cx),
+            [
+                (format!("{change} at {old_short}"), images::details("PNG", 1, 2, &one)),
+                (format!("{change} at {new_short}"), images::details("PNG", 2, 1, &two))
+            ]
+        );
     }
 
     #[gpui_kit::test]

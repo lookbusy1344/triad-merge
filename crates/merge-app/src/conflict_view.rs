@@ -58,6 +58,8 @@ pub(crate) fn swap<V: Render>(view: &Entity<V>, window: &mut Window, cx: &mut Ap
 pub enum Opened {
     Diff(Entity<DiffWindow>),
     Merge(Entity<MergeWindow>),
+    /// A listed image, which the image window shows.
+    Image(Entity<crate::image_window::ImageWindow>),
 }
 
 /// A window [`open`] is opening.

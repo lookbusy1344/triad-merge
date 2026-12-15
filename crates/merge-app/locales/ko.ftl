@@ -116,6 +116,7 @@ file-copied = { $from }에서 복사
 file-from = { $from }에서
 file-undecodable = 디코딩 불가
 file-binary = 바이너리
+file-image = 이미지
 file-special = 특수 파일
 file-label = { $path } { $change }
 file-label-why = { $path } { $change }, { $why }
@@ -344,6 +345,9 @@ whole-empty = 빈 파일
 whole-binary = 바이너리 파일
 whole-large = 크기 제한을 넘는 파일
 whole-link = { $target } 링크
+image-unknown = 이 창에서 표시할 수 있는 이미지가 아닙니다
+image-unreadable = 이 이미지를 읽을 수 없습니다: { $reason }
+image-too-large = { $width } × { $height } 픽셀: 한 변 { $max } 픽셀 제한을 넘습니다
 whole-bytes =
     { $count ->
        *[other] { $count }바이트

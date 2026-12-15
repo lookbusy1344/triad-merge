@@ -113,6 +113,15 @@ The directory, stack, history, absorb and split windows use `tool_window` and `p
 - **Marks.** `●` kept whole, `◐` kept in part, `○` not kept. These are the glyphs of the pick targets. They are in a 16 px column, 8 px in from the right edge of the row and 8 px from the path. The mark of the header is in the same column. A mark that keeps nothing is muted. Its accessible name tells the state in words.
 - **Note.** The instructions of jj are between the header and the list, over a 1 px `border`. They are muted, 12 px in from the sides, with 4 px above and below. They wrap, and scroll after 160 px.
 
+## Image window
+
+`image_window`, after the image viewer of Zed (`crates/image_viewer`). It is a tool window frame with the header of a tool window and no buttons. The summary of the header is the path.
+
+- **Panes.** Two panes of the same width fill the space under the header, with a 1 px `border` between them.
+- **Headings.** Each pane has the heading of a diff window pane: `secondary` fill, muted 12 px text, 8 px in from the sides. A path is cut at its start. The details of the image (`PNG · 640 × 480 · 12345 bytes`) are at the right of the heading. Zed shows them in its status bar.
+- **Image.** It is centred in the pane, 12 px in from each side. It shows at its own size in pixels, or smaller to fit, with its shape kept. A 1 px `border` goes round it. A checkerboard of 16 px squares in `secondary` is under it, which shows the transparent pixels. Zed uses 32 px squares, because it zooms an image to fit and this window does not enlarge one.
+- **No image.** In place of the image, `No file` is muted text. An image that does not read, or is too large, shows its reason as alert text in `danger` (§ Errors).
+
 ## Elevation
 
 A surface over the window is `elevation::surface`, after the `ElevationIndex` of Zed. It has the fill and text of the popover, a 1 px `border`, `theme.radius_lg`, and a shadow for its height.
@@ -157,7 +166,7 @@ Where the system draws the frame, a window opens at the size of its content:
 
 | Window | Size (px) |
 |---|---|
-| Merge, two-way diff | the `window-size` setting |
+| Merge, two-way diff, image | the `window-size` setting |
 | Open dialog | 440 × 236 |
 | About | 360 × 170, and 24 more with a build line |
 | Directory | 520 × 560 |

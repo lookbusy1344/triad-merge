@@ -163,6 +163,7 @@ file-copied = kopierad från { $from }
 file-from = från { $from }
 file-undecodable = kan inte avkodas
 file-binary = binär
+file-image = bild
 file-special = särskild
 file-label = { $path } { $change }
 file-label-why = { $path } { $change }, { $why }
@@ -403,6 +404,9 @@ whole-empty = Tom fil
 whole-binary = Binärfil
 whole-large = Fil över storleksgränsen
 whole-link = Länk till { $target }
+image-unknown = Inte en bild som det här fönstret kan visa
+image-unreadable = Det går inte att läsa den här bilden: { $reason }
+image-too-large = { $width } × { $height } pixlar: över gränsen på { $max } pixlar per sida
 whole-bytes =
     { $count ->
         [one] { $count } byte

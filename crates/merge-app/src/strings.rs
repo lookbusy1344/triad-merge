@@ -392,7 +392,8 @@ texts! {
 }
 
 /// A listed file: how it changed as an icon, its path, and in the trail a rename's old path
-/// and, for a file that does not open, why. Its accessible name says the change in words.
+/// and what the file holds when it is no text: an image, or why it does not open. Its
+/// accessible name says the change in words.
 pub(crate) fn dir_file(file: &ChangedFile) -> Row {
     let from = file.from().unwrap_or_default();
     let (status, change) = match &file.change {
@@ -408,18 +409,19 @@ pub(crate) fn dir_file(file: &ChangedFile) -> Row {
         Change::Copied { .. } => Some(change.clone()),
         Change::Added | Change::Deleted | Change::Modified => None,
     };
-    let why = match file.content {
+    let kind = match file.content {
         Content::Text => None,
+        Content::Image => Some(t!("file-image")),
         Content::Undecodable => Some(t!("file-undecodable")),
         Content::Binary => Some(t!("file-binary")),
         Content::Special => Some(t!("file-special")),
     };
     let path = file.display_path();
-    let label = match &why {
-        Some(why) => t!("file-label-why", path = path.as_str(), change = &change, why = why),
+    let label = match &kind {
+        Some(kind) => t!("file-label-why", path = path.as_str(), change = &change, why = kind),
         None => t!("file-label", path = path.as_str(), change = &change),
     };
-    let trail = [shown_from.as_deref(), why.as_deref()]
+    let trail = [shown_from.as_deref(), kind.as_deref()]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
@@ -1260,6 +1262,39 @@ pub(crate) fn revision_title(left: &LeftAt) -> String {
         Revision::Operation(short) => Cow::Owned(t!("at-operation", operation = short)),
     };
     if left.exists { name.into_owned() } else { no_file(&name) }
+}
+
+/// The note of an image pane whose side has no file.
+pub(crate) fn image_no_file() -> SharedString {
+    t!("whole-absent")
+}
+
+/// Why an image pane shows no image: its bytes match no format the window shows.
+pub(crate) fn image_unknown() -> SharedString {
+    t!("image-unknown")
+}
+
+/// Why an image pane shows no image: its header does not read, for `reason`.
+pub(crate) fn image_unreadable(reason: &str) -> String {
+    t!("image-unreadable", reason = reason)
+}
+
+/// Why an image pane shows no image: a side passes `max` pixels.
+pub(crate) fn image_too_large(width: u32, height: u32, max: u32) -> String {
+    let [width, height, max] =
+        [width, height, max].map(|n| usize::try_from(n).unwrap_or(usize::MAX));
+    t!("image-too-large", width = width, height = height, max = max)
+}
+
+/// An image's details in its pane heading: `PNG · 640 × 480 · 1,234 bytes`.
+pub(crate) fn image_details(format: &str, width: u32, height: u32, bytes: usize) -> String {
+    let bytes = t!("whole-bytes", count = bytes);
+    format!("{format}{ITEMS}{width} × {height}{ITEMS}{bytes}")
+}
+
+/// An image's accessible name: its pane's title and its details.
+pub(crate) fn image_label(title: &str, details: &str) -> SharedString {
+    format!("{title}{ITEMS}{details}").into()
 }
 
 /// The title `name` marked as a side where the file does not exist.

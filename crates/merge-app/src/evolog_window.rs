@@ -27,7 +27,6 @@ use crate::decorations::Fit;
 use crate::dir_window;
 use crate::load_error::LoadError;
 use crate::pick_list::{self, Activate, Leave, SelectNext, SelectPrevious, State};
-use crate::run::ToolDiff;
 use crate::strings::Standing;
 use crate::tool_window::{self, Note};
 use crate::window::{OpenError, Opening, WindowSettings};
@@ -351,7 +350,11 @@ impl EvologWindow {
         cx.notify();
     }
 
-    fn arrived_file(&mut self, loaded: Result<ToolDiff, LoadError>, cx: &mut Context<Self>) {
+    fn arrived_file(
+        &mut self,
+        loaded: Result<dir_window::LoadedFile, LoadError>,
+        cx: &mut Context<Self>,
+    ) {
         self.loading = false;
         if self.end_if_closing(cx) {
             if let Err(error) = &loaded {
@@ -368,7 +371,7 @@ impl EvologWindow {
         };
         let (diff, base) = (self.start.diff.clone(), self.start.settings.clone());
         self.loading = true;
-        let opening = dir_window::open_diff(loaded, diff, base, self.start.watch, cx);
+        let opening = dir_window::open_loaded(loaded, diff, base, self.start.watch, cx);
         tool_window::receive(opening, Self::opened, cx);
         cx.notify();
     }

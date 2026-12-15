@@ -116,6 +116,7 @@ file-copied = { $from } からコピー
 file-from = { $from } から
 file-undecodable = デコード不可
 file-binary = バイナリ
+file-image = 画像
 file-special = 特殊ファイル
 file-label = { $path } { $change }
 file-label-why = { $path } { $change }、{ $why }
@@ -344,6 +345,9 @@ whole-empty = 空のファイル
 whole-binary = バイナリファイル
 whole-large = サイズ上限を超えるファイル
 whole-link = { $target } へのリンク
+image-unknown = このウィンドウで表示できる画像ではありません
+image-unreadable = この画像を読み込めません: { $reason }
+image-too-large = { $width } × { $height } ピクセル: 一辺 { $max } ピクセルの上限を超えています
 whole-bytes =
     { $count ->
        *[other] { $count } バイト

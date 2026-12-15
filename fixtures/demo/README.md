@@ -50,7 +50,7 @@ target/debug/triad-merge diff fixtures/demo/moved_{base,left}.py                
 
 ## Directories
 
-`dirs/left` and `dirs/right` are a small Python project before and after a change, for trying the directory diff (spec §6.1). `script/gen-dirs-demo` writes them again; it names the binary and Latin-1 bytes by escape.
+`dirs/left` and `dirs/right` are a small Python project before and after a change, for trying the directory diff (spec §6.1). `script/gen-dirs-demo` writes them again; it encodes the images and names the Latin-1 bytes by escape.
 
 | Path in `right` | Shown as | Why |
 |---|---|---|
@@ -61,7 +61,7 @@ target/debug/triad-merge diff fixtures/demo/moved_{base,left}.py                
 | `docs/design.md`, and `docs/notes.md` | added, and deleted | It keeps two of the notes' eight lines, under half their bytes |
 | `legacy.txt` | deleted | Only in `left` |
 | `invoice/cli.py` | added | Only in `right` |
-| `assets/logo.png`, `assets/icon.png` | modified, added; binary | NUL bytes; listed, greyed, and do not open |
+| `assets/logo.png`, `assets/icon.png` | modified, added; image | PNG images; open in the image window, the logo 96 × 48 against 128 × 48 |
 | `names-latin1.txt` | added | Latin-1 bytes: not UTF-8, so they decode as Windows-1252; opens, and the status bar says Windows-1252 |
 | `names-bad-mark.txt` | added, undecodable | Latin-1 bytes after a UTF-8 mark: the mark says UTF-8, and the bytes are not; greyed, and does not open |
 | `README.md` | left out | The same on both sides |

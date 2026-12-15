@@ -26,6 +26,7 @@ mod go_to_line;
 pub mod history_window;
 mod i18n;
 mod id_chip;
+pub mod image_window;
 mod input_find;
 mod input_select;
 mod keys;
@@ -308,6 +309,7 @@ pub fn init_with(bindings: &KeyBindings, cx: &mut App) {
     keys::bind(bindings, cx);
     menu_button::init(cx);
     pick_list::init(cx);
+    image_window::init(cx);
     file_list::init(cx);
     route_view::init(cx);
     history_window::init(cx);

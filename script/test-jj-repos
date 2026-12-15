@@ -272,8 +272,8 @@ test_dirs() {
   build dirs
   # The demo's design (fixtures/demo/README.md), with renames and copies paired as jj pairs
   # them.
-  local want="added binary assets/icon.png
-modified binary assets/logo.png
+  local want="added image assets/icon.png
+modified image assets/logo.png
 added text docs/design.md
 deleted text docs/notes.md
 added text invoice/cli.py

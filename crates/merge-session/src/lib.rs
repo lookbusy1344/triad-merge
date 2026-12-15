@@ -12,6 +12,7 @@ pub mod edit_tree;
 pub mod ending;
 pub mod env;
 pub mod git_select;
+pub mod image;
 pub mod install;
 pub mod invocation;
 pub mod io;
@@ -548,10 +549,17 @@ where
 /// [`SessionError::Read`] when the file cannot be read or passes `limit`,
 /// [`SessionError::Decode`] when it is binary or not valid text.
 pub fn read_text(path: &Path, limit: ByteLimit) -> Result<Text, SessionError> {
-    let bytes = limit
-        .read_file(path)
-        .map_err(|source| SessionError::Read { path: path.to_owned(), source })?;
+    let bytes = read_bytes(path, limit)?;
     Text::decode(bytes).map_err(|source| SessionError::Decode { path: path.to_owned(), source })
+}
+
+/// The bytes of the file at `path`, at most `limit` of them.
+///
+/// # Errors
+///
+/// [`SessionError::Read`] when the file cannot be read or passes `limit`.
+pub fn read_bytes(path: &Path, limit: ByteLimit) -> Result<Vec<u8>, SessionError> {
+    limit.read_file(path).map_err(|source| SessionError::Read { path: path.to_owned(), source })
 }
 
 /// Check that `output`'s directory exists, so a merge refuses an output no save could write

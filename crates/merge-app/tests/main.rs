@@ -19,6 +19,7 @@ mod edit_tree;
 mod evolog;
 mod git_select;
 mod history;
+mod images;
 mod in_commit;
 mod input_find;
 mod input_select;

@@ -1,7 +1,7 @@
 //! The directory diff window (spec §6.1): the files that differ between two directories,
 //! between a revision and the working copy, or between two versions of a jj change
-//! (spec §7.5.4), by path. A text file opens in the diff window,
-//! one at a time: as `diff LEFT RIGHT` opens it, or against the revision as `diff PATH
+//! (spec §7.5.4), by path. A text file opens in the diff window and an image in the image
+//! window, one at a time: as `diff LEFT RIGHT` opens it, or against the revision as `diff PATH
 //! --rev REV` does. Closing that window lists the files again. Binary, undecodable and
 //! special files are listed and do not open. Closing the window, or Escape or Cancel,
 //! ends the run with 0.
@@ -16,14 +16,15 @@ use gpui_kit::{
 };
 use merge_core::diff::DiffOptions;
 use merge_core::text::Text;
-use merge_session::dir_diff::{self, Change, ChangedFile};
+use merge_session::dir_diff::{self, Change, ChangedFile, Content};
 use merge_session::jj_native::Interdiff;
-use merge_session::native::{self, Against, InterdiffListing, Listing};
+use merge_session::native::{self, Against, InterdiffListing, LeftAt, Listing, Revision};
 use merge_session::repository::{Discovery, Handoff};
 
 use crate::conflict_view::{self, Opened};
 use crate::decorations::Fit;
 use crate::diff_window::{ConflictMerge, DiffFile, DiffLookup, DiffSettings, MergeSource};
+use crate::image_window::{self, DecodedPair, ImagePair, ImageSide};
 use crate::load_error::LoadError;
 use crate::pick_list::{self, State};
 use crate::run::ToolDiff;
@@ -187,22 +188,63 @@ fn list(source: &Source, cwd: &Path, discovery: &Discovery) -> Listed {
     }
 }
 
-/// The diff window's sides for `file` of a [`Source::Interdiff`] listing.
+/// A listed file, loaded: its sides for the diff window, or its images decoded for the
+/// image window.
+pub(crate) enum LoadedFile {
+    Text(Box<ToolDiff>),
+    Image(DecodedPair),
+}
+
+/// The path `file` had on the left: a rename's old path or a copy's source, else its own.
+fn left_path(file: &ChangedFile) -> &Path {
+    match &file.change {
+        Change::Renamed { from } | Change::Copied { from } => from,
+        Change::Added | Change::Deleted | Change::Modified => &file.path,
+    }
+}
+
+/// `path` as a side's title, as the diff window titles a file.
+fn path_title(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+/// The sides for `file` of a [`Source::Interdiff`] listing: in the diff window, or in the
+/// image window for an image.
 pub(crate) fn load_interdiff(
     file: &ChangedFile,
     root: &Path,
     interdiff: &Interdiff,
     discovery: &Discovery,
-) -> Result<ToolDiff, LoadError> {
-    let from = match &file.change {
-        Change::Renamed { from } | Change::Copied { from } => from,
-        Change::Added | Change::Deleted | Change::Modified => &file.path,
-    };
+) -> Result<LoadedFile, LoadError> {
+    let from = left_path(file);
+    if file.content == Content::Image {
+        let bytes = native::interdiff_bytes(root, interdiff, from, &file.path, discovery)?;
+        let pair = interdiff_images(interdiff, bytes, file.display_path());
+        return Ok(LoadedFile::Image(pair.decode()));
+    }
     let texts = native::load_interdiff(root, interdiff, from, &file.path, discovery)?;
     // A conflict opens as a merge only where it and its resolution sit at one path.
     let merge =
-        (from == &file.path).then(|| interdiff_source(root.join(&file.path), interdiff, discovery));
-    Ok(interdiff_diff(interdiff, texts, file.display_path(), merge))
+        (from == file.path).then(|| interdiff_source(root.join(&file.path), interdiff, discovery));
+    Ok(LoadedFile::Text(Box::new(interdiff_diff(interdiff, texts, file.display_path(), merge))))
+}
+
+/// The image window's sides for an interdiff's image: titled as [`interdiff_diff`] titles
+/// them.
+fn interdiff_images(
+    interdiff: &Interdiff,
+    [old, new]: [Option<Vec<u8>>; 2],
+    shown: String,
+) -> ImagePair {
+    let change = change_of(interdiff);
+    let side = |bytes: Option<Vec<u8>>, title: String| match bytes {
+        Some(bytes) => ImageSide { title, bytes: Some(bytes) },
+        None => ImageSide { title: strings::no_file(&shown), bytes: None },
+    };
+    let left =
+        side(old, strings::interdiff_side(change, &interdiff.old_info.commit, interdiff.rebased));
+    let right = side(new, strings::interdiff_side(change, &interdiff.new_info.commit, false));
+    ImagePair { title: shown, sides: [left, right] }
 }
 
 /// Where the stored conflicts of a `diff --since` diff of `file` come from (spec §7.5.4).
@@ -254,6 +296,27 @@ pub(crate) fn interdiff_diff(
     }
 }
 
+/// Open the window of a file a list window loaded: the diff window, with the list's
+/// comparison options and settings, which `watch` makes watch its files on disk, or the
+/// image window.
+pub(crate) fn open_loaded(
+    loaded: LoadedFile,
+    diff: DiffOptions,
+    base: WindowSettings,
+    watch: bool,
+    cx: &mut App,
+) -> conflict_view::Opening {
+    match loaded {
+        LoadedFile::Text(loaded) => open_diff(*loaded, diff, base, watch, cx),
+        LoadedFile::Image(pair) => {
+            let opening = image_window::open(pair, &base, cx);
+            cx.spawn(async move |_| {
+                opening.await.map(|(window, view)| (window, Opened::Image(view)))
+            })
+        }
+    }
+}
+
 /// Open the diff window on a file a list window loaded, with the list's comparison options
 /// and settings; `watch` makes it watch its files on disk.
 pub(crate) fn open_diff(
@@ -273,20 +336,31 @@ pub(crate) fn open_diff(
     conflict_view::open(left, right, settings, cx)
 }
 
-/// The diff window's sides for `file` of a [`Source::Changes`] listing: the file at the
-/// listing's revision on the left, read-only, and the working-copy file on the right. A file
-/// deleted on disk opens an empty, read-only right side.
+/// The sides for `file` of a [`Source::Changes`] listing: the file at the listing's
+/// revision on the left, read-only, and the working-copy file on the right. A file deleted on
+/// disk opens an empty, read-only right side. An image opens in the image window.
 fn load_changed(
     file: &ChangedFile,
     against: &Against,
     discovery: &Discovery,
-) -> Result<ToolDiff, LoadError> {
+) -> Result<LoadedFile, LoadError> {
     let shown = file.display_path();
     let mut repo = discovery.find([against.root.as_path()]);
-    let from = match &file.change {
-        Change::Renamed { from } | Change::Copied { from } => from,
-        Change::Added | Change::Deleted | Change::Modified => &file.path,
-    };
+    let from = left_path(file);
+    if file.content == Content::Image {
+        let left = native::listed_bytes(&mut repo, against, from)?;
+        let at = LeftAt { revision: Revision::Named(against.rev.clone()), exists: left.is_some() };
+        let left = ImageSide { title: strings::revision_title(&at), bytes: left };
+        let path = against.root.join(&file.path);
+        let right = match file.change {
+            Change::Deleted => ImageSide { title: strings::no_file(&shown), bytes: None },
+            Change::Added | Change::Modified | Change::Renamed { .. } | Change::Copied { .. } => {
+                let bytes = merge_session::read_bytes(&path, discovery.limit())?;
+                ImageSide { title: path_title(&path), bytes: Some(bytes) }
+            }
+        };
+        return Ok(LoadedFile::Image(ImagePair { title: shown, sides: [left, right] }.decode()));
+    }
     let mut loaded = native::load_listed(&mut repo, against, from, &file.path)?;
     let path = loaded.right.clone();
     // A conflict opens as a merge only where it and its resolution sit at one path, in a file.
@@ -305,7 +379,7 @@ fn load_changed(
     let kind = repo.kind();
     let rev = against.pinned().map(str::to_owned);
     let origins = DiffLookup::Native { path, rev, repo: Handoff::new(repo) };
-    Ok(ToolDiff {
+    Ok(LoadedFile::Text(Box::new(ToolDiff {
         left,
         right,
         origins: Some(origins),
@@ -313,30 +387,53 @@ fn load_changed(
         title: Some(shown),
         temporary: None,
         merge,
-    })
+    })))
 }
 
-/// The diff window's sides for `file`, below `start`'s directories. A side without the file
-/// opens empty and read-only.
+/// The sides for `file`, below `start`'s directories. A side without the file opens empty
+/// and read-only. An image opens in the image window.
 fn load_file(
     file: &ChangedFile,
     [left, right]: [PathBuf; 2],
     readonly: [bool; 2],
     cwd: PathBuf,
     discovery: &Discovery,
-) -> Result<ToolDiff, LoadError> {
+) -> Result<LoadedFile, LoadError> {
     let shown = file.display_path();
     let absent = || Some(strings::no_file(&shown));
-    let (absent, from) = match &file.change {
-        Change::Added => ([absent(), None], &file.path),
-        Change::Deleted => ([None, absent()], &file.path),
-        Change::Modified => ([None, None], &file.path),
-        Change::Renamed { from } | Change::Copied { from } => ([None, None], from),
+    let absent = match &file.change {
+        Change::Added => [absent(), None],
+        Change::Deleted => [None, absent()],
+        Change::Modified | Change::Renamed { .. } | Change::Copied { .. } => [None, None],
     };
-    let paths = [left.join(from), right.join(&file.path)];
+    let paths = [left.join(left_path(file)), right.join(&file.path)];
+    if file.content == Content::Image {
+        let sides = read_images(&paths, &absent, discovery)?;
+        return Ok(LoadedFile::Image(ImagePair { title: shown, sides }.decode()));
+    }
     let repo = discovery.of_diff_tool(Some(&cwd), &paths[1]);
     let pair = ToolPair { paths, absent, readonly };
-    Ok(crate::run::tool_diff(pair, Some(shown), repo, cwd)?)
+    Ok(LoadedFile::Text(Box::new(crate::run::tool_diff(
+        pair,
+        [None, None],
+        Some(shown),
+        repo,
+        cwd,
+    )?)))
+}
+
+/// The image at each of `paths`, or for a side with an `absent` title, no image.
+pub(crate) fn read_images(
+    paths: &[PathBuf; 2],
+    absent: &[Option<String>; 2],
+    discovery: &Discovery,
+) -> Result<[ImageSide; 2], merge_session::SessionError> {
+    let [left, right] = [0, 1].map(|side| match &absent[side] {
+        Some(title) => Ok(ImageSide { title: title.clone(), bytes: None }),
+        None => merge_session::read_bytes(&paths[side], discovery.limit())
+            .map(|bytes| ImageSide { title: path_title(&paths[side]), bytes: Some(bytes) }),
+    });
+    Ok([left?, right?])
 }
 
 impl DirWindow {
@@ -446,7 +543,7 @@ impl DirWindow {
         cx.notify();
     }
 
-    fn arrived_file(&mut self, loaded: Result<ToolDiff, LoadError>, cx: &mut Context<Self>) {
+    fn arrived_file(&mut self, loaded: Result<LoadedFile, LoadError>, cx: &mut Context<Self>) {
         self.loading = false;
         if self.end_if_closing(cx) {
             if let Err(error) = &loaded {
@@ -463,7 +560,7 @@ impl DirWindow {
         };
         let (diff, base) = (self.start.diff.clone(), self.start.settings.clone());
         self.loading = true;
-        let opening = open_diff(loaded, diff, base, self.start.watch, cx);
+        let opening = open_loaded(loaded, diff, base, self.start.watch, cx);
         tool_window::receive(opening, Self::opened, cx);
         cx.notify();
     }

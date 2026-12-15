@@ -43,6 +43,8 @@ gpui-kit = { workspace = true, features = [
     "tree-sitter-bash",
     "tree-sitter-zig",
 ] }
+# Decodes each image that the image window shows.
+image.workspace = true
 merge-config.workspace = true
 merge-session.workspace = true
 merge-core.workspace = true

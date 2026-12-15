@@ -5,6 +5,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use crate::image_window::{ImagePair, ImageSide};
 use gpui_kit::{App, Task, px};
 use merge_config::keybind::KeyBindings;
 use merge_config::settings::Settings as Stored;
@@ -111,21 +112,7 @@ pub fn run(form: WindowForm) -> ExitCode {
         Window::OpenDialog => launch(bindings, move |cx| {
             opened(open_dialog::open(base, repo.discovery().clone(), WATCH_FILES, cx), cx)
         }),
-        Window::Diff(diff) => {
-            let pair = ToolPair {
-                paths: [diff.left, diff.right],
-                absent: [None, None],
-                readonly: [diff.readonly_left, diff.readonly_right],
-            };
-            let ToolDiff { left, right, origins, kind, title, temporary, merge: _ } =
-                match tool_diff(pair, diff.title, repo, working_dir(dir)) {
-                    Ok(loaded) => loaded,
-                    Err(error) => return report(&error.to_string()),
-                };
-            let settings =
-                DiffSettings { temporary, ..diff_settings(title, diff.diff, base, origins, kind) };
-            launch_diff(left, right, settings, errors, bindings)
-        }
+        Window::Diff(diff) => run_diff(diff, repo, base, errors, bindings),
         Window::DiffDirs(diff) => {
             let source = Source::Dirs {
                 left: diff.left,
@@ -429,6 +416,81 @@ fn run_stack(
     launch(bindings, move |cx| opened(stack_window::start(start, |code, _| exit(code), cx), cx))
 }
 
+/// `diff LEFT RIGHT` on two files (spec §6.1): the image window on two images, else the
+/// diff window.
+fn run_diff(
+    diff: merge_session::invocation::Diff,
+    repo: RunRepository,
+    base: WindowSettings,
+    errors: Vec<String>,
+    bindings: KeyBindings,
+) -> ExitCode {
+    let read = match read_diff(&diff, repo.discovery()) {
+        Ok(DiffInput::Images(pair)) => {
+            let pair = pair.decode();
+            return launch(bindings, move |cx| {
+                opened(crate::image_window::open(pair, &base, cx), cx)
+            });
+        }
+        Ok(DiffInput::Other(read)) => read,
+        Err(error) => return report(&error.to_string()),
+    };
+    let cwd = working_dir(base.cwd.as_deref());
+    let pair = ToolPair {
+        paths: [diff.left, diff.right],
+        absent: [None, None],
+        readonly: [diff.readonly_left, diff.readonly_right],
+    };
+    let ToolDiff { left, right, origins, kind, title, temporary, merge: _ } =
+        match tool_diff(pair, read, diff.title, repo, cwd) {
+            Ok(loaded) => loaded,
+            Err(error) => return report(&error.to_string()),
+        };
+    let settings =
+        DiffSettings { temporary, ..diff_settings(title, diff.diff, base, origins, kind) };
+    launch_diff(left, right, settings, errors, bindings)
+}
+
+/// The two files of `diff LEFT RIGHT`, each read one time: a pipe gives its bytes only once.
+enum DiffInput {
+    /// Both files are images, for the image window.
+    Images(ImagePair),
+    /// The bytes of each file read, for the diff window. The right is none when the left is
+    /// no image: the text load reads it after the left decodes, as the diff window reads.
+    Other([Option<Vec<u8>>; 2]),
+}
+
+/// Read the files of `diff` whole, under the byte limit, and sort them by their bytes. The
+/// right file is read only when the left is an image.
+///
+/// # Errors
+///
+/// [`merge_session::SessionError::Read`] when a file cannot be read or passes the limit.
+fn read_diff(
+    diff: &merge_session::invocation::Diff,
+    discovery: &merge_session::repository::Discovery,
+) -> Result<DiffInput, merge_session::SessionError> {
+    let limit = discovery.limit();
+    let is_image = |bytes: &[u8]| merge_session::image::sniff(bytes).is_some();
+    let left = merge_session::read_bytes(&diff.left, limit)?;
+    if !is_image(&left) {
+        return Ok(DiffInput::Other([Some(left), None]));
+    }
+    let right = merge_session::read_bytes(&diff.right, limit)?;
+    if !is_image(&right) {
+        return Ok(DiffInput::Other([Some(left), Some(right)]));
+    }
+    let title = diff.title.clone().unwrap_or_else(|| diff.right.to_string_lossy().into_owned());
+    let side = |path: &Path, bytes| ImageSide {
+        title: path.to_string_lossy().into_owned(),
+        bytes: Some(bytes),
+    };
+    Ok(DiffInput::Images(ImagePair {
+        title,
+        sides: [side(&diff.left, left), side(&diff.right, right)],
+    }))
+}
+
 /// A tool diff's sides, loaded, with its line origins' lookup, its repository's kind and
 /// its window's title.
 pub(crate) struct ToolDiff {
@@ -446,19 +508,20 @@ pub(crate) struct ToolDiff {
 }
 
 /// Load `pair` from the working directory `cwd`, in the run's repository `repo`, as
-/// [`diff_tool::read_pair`] reads it. `title`, from `--title`, names the window and the
-/// file's path for the line origins.
+/// [`diff_tool::read_pair_from`] reads it, with the bytes of each side in `read` already
+/// read. `title`, from `--title`, names the window and the file's path for the line origins.
 ///
 /// # Errors
 ///
 /// When a side cannot be read or decoded.
 pub(crate) fn tool_diff(
     pair: ToolPair,
+    read: [Option<Vec<u8>>; 2],
     title: Option<String>,
     mut repo: RunRepository,
     cwd: PathBuf,
 ) -> Result<ToolDiff, merge_session::SessionError> {
-    let sides = diff_tool::read_pair(&pair, &mut repo, &cwd)?;
+    let sides = diff_tool::read_pair_from(&pair, read, &mut repo, &cwd)?;
     let temporary = sides.iter().find_map(|side| match side {
         ToolSide::File { access: Access::Temporary(tool), .. } => Some(*tool),
         ToolSide::File { .. } | ToolSide::Absent { .. } => None,
@@ -609,6 +672,7 @@ fn launch_diff(
                 Opened::Merge(view) => {
                     view.update(cx, |view, cx| view.set_settings_errors(&errors, cx));
                 }
+                Opened::Image(_) => {}
             });
             Ok(())
         })
@@ -778,6 +842,9 @@ mod tests {
 
     use super::*;
     use crate::origin_column::Visibility;
+    use merge_session::invocation;
+    use merge_session::repository::Discovery;
+    use std::path::Path;
 
     /// A selection's window, run by jj: OUTPUT lies in a directory jj makes anew each run.
     #[test]
@@ -1018,5 +1085,154 @@ mod tests {
         assert_eq!(settings.options.marker_length, MergeOptions::default().marker_length);
         assert_eq!(settings.window_size, gpui_kit::size(px(1600.), px(1000.)));
         assert_eq!(settings.journal_dir, merge_session::journal_dir());
+    }
+
+    /// `diff LEFT RIGHT` on the files `left` and `right` written in `dir`, with `title`.
+    fn diff_of(dir: &Path, left: &[u8], right: &[u8], title: Option<&str>) -> invocation::Diff {
+        let [l, r] = ["left.png", "right.png"].map(|name| dir.join(name));
+        std::fs::write(&l, left).expect("written");
+        std::fs::write(&r, right).expect("written");
+        invocation::Diff {
+            left: l,
+            right: r,
+            diff: DiffOptions::default(),
+            title: title.map(str::to_owned),
+            readonly_left: false,
+            readonly_right: false,
+        }
+    }
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR";
+    const GIF: &[u8] = b"GIF89a\x01\0\x01\0";
+
+    /// The image pair `read_diff` gives, or a panic naming what it gave.
+    fn images(read: Result<DiffInput, merge_session::SessionError>) -> ImagePair {
+        match read.expect("both sides read") {
+            DiffInput::Images(pair) => pair,
+            DiffInput::Other(_) => panic!("an image pair, got other input"),
+        }
+    }
+
+    #[test]
+    fn two_images_open_the_image_window_titled_by_the_right_file_or_the_title() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let diff = diff_of(dir.path(), PNG, GIF, None);
+        let pair = images(read_diff(&diff, &Discovery::default()));
+        let right = diff.right.to_string_lossy().into_owned();
+        assert_eq!(pair.title, right);
+        let sides = pair.sides.map(|side| (side.title, side.bytes));
+        let left = diff.left.to_string_lossy().into_owned();
+        assert_eq!(sides, [(left, Some(PNG.to_vec())), (right, Some(GIF.to_vec()))]);
+        let titled = diff_of(dir.path(), PNG, GIF, Some("img/a.png"));
+        assert_eq!(images(read_diff(&titled, &Discovery::default())).title, "img/a.png");
+    }
+
+    /// The left and right files, and the bytes `read_diff` gives of each.
+    type Case<'a> = (&'a [u8], &'a [u8], [Option<&'a [u8]>; 2]);
+
+    /// A left image against a right side of another kind gives both sides' bytes. A left side
+    /// that is no image gives its bytes alone: the text load reads the right after the left
+    /// decodes.
+    #[test]
+    fn a_side_of_another_kind_gives_the_bytes_read_to_the_diff_window() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cases: [Case; 2] = [
+            (PNG, b"text\n", [Some(PNG), Some(b"text\n")]),
+            (b"\0bin", PNG, [Some(b"\0bin"), None]),
+        ];
+        for (left, right, expected) in cases {
+            let read = read_diff(&diff_of(dir.path(), left, right, None), &Discovery::default());
+            match read.expect("the sides read") {
+                DiffInput::Other(bytes) => {
+                    assert_eq!(bytes, expected.map(|side| side.map(<[u8]>::to_vec)));
+                }
+                DiffInput::Images(_) => panic!("{left:?} and {right:?} are no image pair"),
+            }
+        }
+    }
+
+    /// A left side that does not decode is an error before the right side opens, so a right
+    /// pipe with no writer does not stop the run.
+    #[cfg(unix)]
+    #[test]
+    fn a_binary_left_side_fails_before_the_right_pipe_opens() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut diff = diff_of(dir.path(), b"\0bin", b"", None);
+        diff.right = dir.path().join("pipe");
+        let made = std::process::Command::new("mkfifo").arg(&diff.right).status().expect("mkfifo");
+        assert!(made.success(), "mkfifo: {made}");
+        let read = match read_diff(&diff, &Discovery::default()).expect("the left side reads") {
+            DiffInput::Other(read) => read,
+            DiffInput::Images(_) => panic!("binary is no image pair"),
+        };
+        let pair = ToolPair {
+            paths: [diff.left.clone(), diff.right.clone()],
+            absent: [None, None],
+            readonly: [false, false],
+        };
+        let error = tool_diff(pair, read, None, RunRepository::none(), dir.path().to_path_buf())
+            .err()
+            .expect("the left side is binary");
+        assert!(
+            matches!(&error, merge_session::SessionError::Decode { path, .. } if *path == diff.left),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_missing_side_is_an_error_that_names_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut missing = diff_of(dir.path(), PNG, PNG, None);
+        missing.left = dir.path().join("missing.png");
+        let error = read_diff(&missing, &Discovery::default()).err().expect("the left is missing");
+        assert!(
+            matches!(&error, merge_session::SessionError::Read { path, .. } if *path == missing.left),
+            "{error:?}"
+        );
+    }
+
+    /// A pipe gives its bytes one time: `diff <(…) RIGHT` reads it one time, and the diff
+    /// window shows those bytes. A second read would wait for a writer that never comes.
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_side_is_read_one_time() {
+        const PIPED: &[u8] = b"piped\n";
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut diff = diff_of(dir.path(), b"", b"right\n", None);
+        diff.left = dir.path().join("pipe");
+        let made = std::process::Command::new("mkfifo").arg(&diff.left).status().expect("mkfifo");
+        assert!(made.success(), "mkfifo: {made}");
+        let pipe = diff.left.clone();
+        let writer = std::thread::spawn(move || std::fs::write(pipe, PIPED).expect("written"));
+        let read = match read_diff(&diff, &Discovery::default()).expect("both sides read") {
+            DiffInput::Other(bytes) => bytes,
+            DiffInput::Images(_) => panic!("text is no image pair"),
+        };
+        writer.join().expect("the writer ends");
+        let pair = ToolPair {
+            paths: [diff.left.clone(), diff.right.clone()],
+            absent: [None, None],
+            readonly: [false, false],
+        };
+        let loaded = tool_diff(pair, read, None, RunRepository::none(), dir.path().to_path_buf())
+            .expect("the sides load");
+        assert_eq!(
+            (loaded.left.text.content(), loaded.right.text.content()),
+            ("piped\n", "right\n")
+        );
+    }
+
+    #[test]
+    fn an_image_past_the_byte_limit_is_an_error() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let large = [PNG, &vec![0; 2 * 1024 * 1024]].concat();
+        let diff = diff_of(dir.path(), &large, PNG, None);
+        let discovery = Discovery::default()
+            .with_limit(merge_content::ByteLimit::from_mib(1).expect("a limit"));
+        let error = read_diff(&diff, &discovery).err().expect("past the limit");
+        assert!(
+            matches!(&error, merge_session::SessionError::Read { path, .. } if *path == diff.left),
+            "{error:?}"
+        );
     }
 }

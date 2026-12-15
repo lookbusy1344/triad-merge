@@ -8,7 +8,7 @@ use merge_core::diff2::Rope;
 use merge_core::text::Encoding;
 use merge_session::SessionError;
 use merge_session::diff_tool::{
-    Access, SideSave, Tool, ToolPair, ToolSide, jj_working_copy, read_pair, save,
+    Access, SideSave, Tool, ToolPair, ToolSide, jj_working_copy, read_pair, read_pair_from, save,
 };
 use merge_session::repository::RunRepository;
 use vcs::Repository;
@@ -256,6 +256,43 @@ fn an_unreadable_side_names_its_file() {
     let pair = pair([missing.clone(), missing.clone()], NOT_READ_ONLY);
     let error = read_pair(&pair, &mut RunRepository::none(), dir.path()).unwrap_err();
     assert!(matches!(&error, SessionError::Read { path, .. } if *path == missing), "{error:?}");
+}
+
+/// A side read before the load, such as a pipe that gives its bytes once, opens from those
+/// bytes. The load never opens its path again.
+#[test]
+fn a_side_read_before_the_load_opens_from_its_bytes() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let gone = dir.path().join("pipe");
+    let right = dir.path().join(PATH);
+    std::fs::write(&right, WORKING).expect("written");
+    let read = [Some(PARENT.to_vec()), None];
+    let [l, r] = read_pair_from(
+        &pair([gone.clone(), right.clone()], NOT_READ_ONLY),
+        read,
+        &mut RunRepository::none(),
+        dir.path(),
+    )
+    .expect("both sides read");
+    assert_eq!(file(&l), Some(("a\nb\n", gone.as_path(), Access::Editable)));
+    assert_eq!(file(&r), Some(("a\nB\n", right.as_path(), Access::Editable)));
+}
+
+/// Bytes read before the load decode as a file's bytes do: a decode error names the side.
+#[test]
+fn a_side_read_before_the_load_that_does_not_decode_names_its_file() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let left = dir.path().join("left.txt");
+    // A UTF-8 BOM, then a byte that is no UTF-8.
+    let read = [Some(b"\xef\xbb\xbfa\xff\n".to_vec()), Some(WORKING.to_vec())];
+    let error = read_pair_from(
+        &pair([left.clone(), dir.path().join("right.txt")], NOT_READ_ONLY),
+        read,
+        &mut RunRepository::none(),
+        dir.path(),
+    )
+    .unwrap_err();
+    assert!(matches!(&error, SessionError::Decode { path, .. } if *path == left), "{error:?}");
 }
 
 #[test]
