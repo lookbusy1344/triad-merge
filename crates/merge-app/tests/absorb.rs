@@ -1215,6 +1215,47 @@ mod jj_repo {
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 
+    /// The change ID of a divergent source names two commits: the window lists it again by
+    /// the commit ID it has after each write.
+    #[gpui_kit::test]
+    fn save_from_a_divergent_commit_by_commit_id_lists_what_stays(cx: &mut TestAppContext) {
+        let (fixture, one, fix) = fix_under_at();
+        fixture.divergent_copy(&fix, &[&one], "fix copy");
+        let settings = WindowSettings::default();
+        let (started, _) = start_from(cx, &fixture, settings, Some(&fix.commit));
+        click(cx, started.window, SAVE_ID);
+        let saved = Some("Absorbed 1 hunk into 1 commit.");
+        assert_eq!(note(cx, &started.view).as_deref(), saved);
+        assert_eq!(hunk_count(cx, &started), 0);
+        assert!(shown(cx, started.window, absorb_window::EMPTY_ID));
+        click(cx, started.window, REFRESH_ID);
+        assert_eq!(note(cx, &started.view).as_deref(), saved, "the refresh lists");
+        // Undo brings back the commit the write replaced, and the window lists it.
+        click(cx, started.window, UNDO_ID);
+        assert_eq!(note(cx, &started.view).as_deref(), Some("The absorb is undone."));
+        assert_eq!(hunk_count(cx, &started), 1);
+    }
+
+    /// `--from @` names the working-copy commit. jj abandons it when Save leaves it empty
+    /// without a description, as any source that `--from` names.
+    #[gpui_kit::test]
+    fn save_that_abandons_at_named_by_from_keeps_its_note_and_lists_nothing(
+        cx: &mut TestAppContext,
+    ) {
+        let (fixture, _, _) = stack();
+        let at = fixture.working_copy_commit();
+        let settings = WindowSettings::default();
+        let (started, _) = start_from(cx, &fixture, settings, Some("@"));
+        click(cx, started.window, SAVE_ID);
+        let visible = fixture.visible_commits();
+        assert!(visible.iter().all(|v| v.commit.change_id != at.change_id), "@ is abandoned");
+        let saved = Some("Absorbed 2 hunks into 2 commits.");
+        assert_eq!(note(cx, &started.view).as_deref(), saved);
+        assert_eq!(hunk_count(cx, &started), 0);
+        click(cx, started.window, REFRESH_ID);
+        assert_eq!(note(cx, &started.view).as_deref(), saved, "Refresh lists no lost source");
+    }
+
     /// jj abandons a source that Save leaves empty without a description: the window keeps
     /// the note of the write and lists nothing until Undo brings the source back.
     #[gpui_kit::test]

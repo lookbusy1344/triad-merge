@@ -104,6 +104,8 @@ pub struct AbsorbWindow {
     /// The operation of the Save that left the source `--from` names empty without a
     /// description, so that jj abandoned it. Nothing lists while that write stands.
     abandoned_at: Option<String>,
+    /// The revset of the source before the last write, which Undo brings back.
+    from_before_write: Option<String>,
 }
 
 /// Open the absorb window on `start` and list the hunks. `report` takes what Done and Undo
@@ -141,6 +143,7 @@ pub fn start(
             saved: false,
             close_after_write: true,
             abandoned_at: None,
+            from_before_write: None,
         },
         |this, cx| match this.start.listed.take() {
             Some(listed) => this.ran(Ok(listed), LISTED, cx),
@@ -425,14 +428,21 @@ impl AbsorbWindow {
                 // The new commits are written: the next listing starts without one.
                 self.host.commits.reset();
                 self.host.note = Some(note);
-                if !absorbed.working_copy && absorbed.rewrite.latest.is_none() {
+                if self.start.from.is_some() && absorbed.relist.is_none() {
                     // No commit has the source's change ID to list: show it empty.
                     self.abandoned_at.clone_from(&self.host.applied_at);
+                    self.from_before_write = None;
                     self.listed(
                         Absorbed { hunks: Vec::new(), skipped: Vec::new(), ..absorbed },
                         cx,
                     );
                 } else {
+                    self.from_before_write = match absorbed.relist {
+                        Some(relist) if self.start.from.is_some() => {
+                            self.start.from.replace(relist)
+                        }
+                        _ => None,
+                    };
                     // The source lost the moved hunks: list what is left.
                     self.refresh(cx);
                 }
@@ -444,14 +454,16 @@ impl AbsorbWindow {
     }
 
     /// Show `listed`: each hunk going where the listing sends it, on the first hunk. A source
-    /// that `--from` names lists again by its change ID, so a write that rewrites it, or a
-    /// move of `@`, keeps the window on it.
+    /// that `--from` names lists again by its change ID, or by its commit ID while the change
+    /// is divergent. A move of `@` thus keeps the window on it.
     fn listed(&mut self, listed: Absorbed, cx: &mut Context<Self>) {
         if listed.has_children {
             self.host.placement = Placement::UnderWorkingCopy;
         }
-        if self.start.from.is_some() {
-            self.start.from = Some(listed.rewrite.target.id(IdKind::Change).to_owned());
+        if self.start.from.is_some()
+            && let Some(relist) = &listed.relist
+        {
+            self.start.from = Some(relist.clone());
         }
         let changes = listed
             .hunks
@@ -573,6 +585,13 @@ impl RouteHost for AbsorbWindow {
 
     fn source_name(&self) -> SharedString {
         self.named().0
+    }
+
+    fn undone(&mut self, cx: &mut Context<Self>) {
+        if let Some(from) = self.from_before_write.take() {
+            self.start.from = Some(from);
+        }
+        self.refresh(cx);
     }
 }
 

@@ -180,6 +180,10 @@ pub struct Absorbed {
     /// The source has children, so `--parallel` refuses.
     pub has_children: bool,
     pub rewrite: Rewrite,
+    /// The revset that names the source in a later call, after this call: its change ID, or
+    /// its full commit ID while the change is divergent. None when the write abandoned the
+    /// source.
+    pub relist: Option<String>,
 }
 
 /// The operation an apply writes.
@@ -196,10 +200,11 @@ fn repo_paths(paths: &[Utf8PathBuf]) -> Result<Vec<RepoPathBuf>, VcsError> {
         .collect()
 }
 
-/// The source of an absorb: its commit ID, whether it is `@`, and its parents.
+/// The source of an absorb: its commit, whether it is `@` and divergent, and its parents.
 struct Source {
-    at: vcs::CommitId,
+    commit: Commit,
     working_copy: bool,
+    divergent: bool,
     parents: Vec<ChangeInfo>,
 }
 
@@ -408,17 +413,22 @@ impl JjRepository {
             }
             let hunks = this.describe(repo, &changed, &planned, request.lines)?;
             let destinations = this.destinations(&destinations)?;
-            let at = crate::commit_id(source.id());
             let parents = this.change_infos(repo, source.parent_ids())?;
-            let mutated =
-                Mutated { description: DESCRIPTION.to_owned(), target: source, path: None, roots };
-            let source = Source { at, working_copy: is_working_copy, parents };
+            let divergent = crate::native::is_divergent(repo, &source)?;
+            let mutated = Mutated {
+                description: DESCRIPTION.to_owned(),
+                target: source.clone(),
+                path: None,
+                roots,
+            };
+            let source =
+                Source { commit: source, working_copy: is_working_copy, divergent, parents };
             let has_children = !children.is_empty();
             Ok((mutated, (operation, source, hunks, destinations, skipped, written, has_children)))
         })?;
         let (
             operation,
-            Source { at, working_copy, parents },
+            Source { commit: source, working_copy, divergent, parents },
             hunks,
             destinations,
             skipped,
@@ -426,9 +436,10 @@ impl JjRepository {
             has_children,
         ) = listed;
         let commits = self.change_infos(self.repo.as_ref(), &written)?;
+        let relist = crate::native::relist(&source, divergent, &rewrite);
         Ok(Absorbed {
             operation,
-            at,
+            at: crate::commit_id(source.id()),
             working_copy,
             parents,
             hunks,
@@ -437,6 +448,7 @@ impl JjRepository {
             commits,
             has_children,
             rewrite,
+            relist,
         })
     }
 
@@ -452,7 +464,7 @@ impl JjRepository {
         let Some(rev) = from else {
             return Ok((working_copy, true, WORKING_COPY_LABEL.to_owned()));
         };
-        let source = self.one_commit(repo, rev, revsets)?;
+        let source = self.one_source(repo, rev, revsets)?;
         if source.id() == working_copy.id() {
             return Ok((source, true, WORKING_COPY_LABEL.to_owned()));
         }
@@ -461,7 +473,11 @@ impl JjRepository {
     }
 
     /// The commits `ids` names, as a report names them.
-    fn change_infos(&self, repo: &dyn Repo, ids: &[CommitId]) -> Result<Vec<ChangeInfo>, VcsError> {
+    pub(crate) fn change_infos(
+        &self,
+        repo: &dyn Repo,
+        ids: &[CommitId],
+    ) -> Result<Vec<ChangeInfo>, VcsError> {
         ids.iter()
             .map(|id| {
                 let commit = repo.store().get_commit(id).map_err(backend("reading a commit"))?;

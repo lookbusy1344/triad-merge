@@ -82,6 +82,8 @@ pub struct SplitWindow {
     listed: Option<Split>,
     /// The window closes when the write in progress lands, as Split asks; Save keeps it.
     close_after_write: bool,
+    /// The revset of the source before the last write, which Undo brings back.
+    rev_before_write: Option<String>,
 }
 
 /// Open the split window on `start` and list the changes. `report` takes what Split did, for
@@ -112,7 +114,13 @@ pub fn start(
         strings::split_title(start.listed.as_ref()),
         shared,
         SplitWindow::close_requested,
-        move |host| SplitWindow { start, host, listed: None, close_after_write: true },
+        move |host| SplitWindow {
+            start,
+            host,
+            listed: None,
+            close_after_write: true,
+            rev_before_write: None,
+        },
         |this, cx| match this.start.listed.take() {
             Some(listed) => this.ran(Ok(listed), LISTED, cx),
             None => this.refresh(cx),
@@ -292,6 +300,10 @@ impl SplitWindow {
                     (split.repo == RepoKind::Jj).then(|| split.operation.clone());
                 self.keep_saved(&split, cx);
                 self.host.note = Some(Note::Outcome(note.into()));
+                self.rev_before_write = match split.relist {
+                    Some(relist) if self.start.rev.is_some() => self.start.rev.replace(relist),
+                    _ => None,
+                };
                 self.refresh(cx);
             }
             (Ok(listed), None) => self.listed(listed, cx),
@@ -315,14 +327,16 @@ impl SplitWindow {
     }
 
     /// Show `listed`: every change in the source, on the first change. A source that `-r`
-    /// names lists again by its change ID, so a write that rewrites it, or a move of `@`,
-    /// keeps the window on it.
+    /// names lists again by its change ID, or by its commit ID while the change is divergent.
+    /// A move of `@` thus keeps the window on it.
     fn listed(&mut self, listed: Split, cx: &mut Context<Self>) {
         if listed.has_children {
             self.host.placement = Placement::UnderWorkingCopy;
         }
-        if self.start.rev.is_some() {
-            self.start.rev = Some(listed.source.id(IdKind::Change).to_owned());
+        if self.start.rev.is_some()
+            && let Some(relist) = &listed.relist
+        {
+            self.start.rev = Some(relist.clone());
         }
         let changes = listed
             .changes
@@ -423,6 +437,13 @@ impl RouteHost for SplitWindow {
         self.listed
             .as_ref()
             .map_or_else(|| route_view::STAYS_IN_WORKING_COPY.into(), strings::split_source)
+    }
+
+    fn undone(&mut self, cx: &mut Context<Self>) {
+        if let Some(rev) = self.rev_before_write.take() {
+            self.start.rev = Some(rev);
+        }
+        self.refresh(cx);
     }
 }
 

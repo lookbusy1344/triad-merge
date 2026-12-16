@@ -512,6 +512,7 @@ err-no-change = 変更 { $change } はありません。変更は { $count } 件
 err-no-commit = コミット { $commit } はありません。コミットは { $count } 件です
 err-empty-commit = コミット { $commit } に入る変更がありません
 err-parallel-with-children = { $commit } に子があります。--parallel は子のないコミットだけを分割します
+err-hidden-source = { $rev } は非表示のコミットを指しています。後の操作がそれを書き換えたか破棄しました
 err-dragged-path = { $path } も変更されます。ファイルとそれを置き換えるディレクトリは一緒に移動してください
 err-repository-moved = 操作 { $op } 以降にリポジトリが変更されました。ハンクを一覧し直してください
 err-git-in-progress = git { $command } が完了していません。先に完了するか中止してください

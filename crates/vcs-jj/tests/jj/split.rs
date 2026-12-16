@@ -865,6 +865,74 @@ mod jj_repo {
     }
 
     #[test]
+    fn relist_names_the_source_by_its_change_id() {
+        let Stack { fixture, work, .. } = stack();
+        let listed =
+            split(&fixture, &SplitRequest { rev: Some(&work.commit), ..request(&[], &[]) })
+                .expect("work lists");
+        assert_eq!(listed.relist.as_deref(), Some(work.change_id.as_str()));
+    }
+
+    /// A divergent change ID names several commits, so a later call names the source by its
+    /// commit ID: the one the listing read, or the one the write left.
+    #[test]
+    fn relist_names_a_divergent_source_by_the_commit_id_it_has_after_the_call() {
+        let Stack { fixture, work, .. } = stack();
+        let copy = fixture.divergent_copy(&work, &[], "work copy");
+        let with = |rev: &str, apply, listed_at| {
+            let commits = ["first".to_owned()];
+            let to = [(1, 1)];
+            let request = SplitRequest {
+                rev: Some(rev),
+                apply,
+                listed_at,
+                ..request(if apply { &commits } else { &[] }, if apply { &to } else { &[] })
+            };
+            split(&fixture, &request)
+        };
+        let listed = with(&work.commit, false, None).expect("work lists by commit ID");
+        assert_eq!(listed.relist.as_deref(), Some(work.commit.as_str()));
+        let written = with(&work.commit, true, Some(&listed.operation)).expect("work splits");
+        let visible = fixture.visible_commits();
+        let rewritten = visible
+            .iter()
+            .find(|v| v.description == "work")
+            .expect("the rewritten work")
+            .commit
+            .clone();
+        assert_ne!(rewritten.commit, work.commit);
+        assert_ne!(rewritten.commit, copy.commit);
+        assert_eq!(written.relist.as_deref(), Some(rewritten.commit.as_str()));
+        let again = with(&rewritten.commit, false, None).expect("the rewritten work lists");
+        assert_eq!(again.source_id.as_str(), rewritten.commit);
+    }
+
+    /// A later operation rewrote the commit the ID names. A write into it would make the
+    /// change one version more, so split refuses it and writes nothing.
+    #[test]
+    fn a_hidden_source_is_refused_and_nothing_is_written() {
+        let Stack { fixture, work, .. } = stack();
+        fixture.divergent_copy(&work, &[], "work copy");
+        fixture.amend_entries(
+            &work,
+            &[("a.txt", Entry::File(TWO_HUNKS)), ("w.txt", Entry::File(b"W\n"))],
+        );
+        fixture.check_out_to_disk();
+        let before = fixture.visible_commits();
+        let commits = ["first".to_owned()];
+        let rev = Some(work.commit.as_str());
+        let listing = split(&fixture, &SplitRequest { rev, ..request(&[], &[]) });
+        let hidden = format!(
+            "{} names a hidden commit, which a later operation rewrote or abandoned",
+            work.commit
+        );
+        assert_eq!(error(listing), hidden);
+        let write = SplitRequest { rev, apply: true, ..request(&commits, &[(1, 1)]) };
+        assert_eq!(error(split(&fixture, &write)), hidden);
+        assert_eq!(fixture.visible_commits(), before);
+    }
+
+    #[test]
     fn a_revision_that_names_no_commit_or_several_is_refused() {
         let Stack { fixture, .. } = stack();
         let with = |rev| split(&fixture, &SplitRequest { rev: Some(rev), ..request(&[], &[]) });

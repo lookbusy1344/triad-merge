@@ -586,6 +586,7 @@ err-no-change = geen wijziging { $change }; er zijn er { $count }
 err-no-commit = geen commit { $commit }; er zijn er { $count }
 err-empty-commit = commit { $commit } krijgt geen wijziging
 err-parallel-with-children = { $commit } heeft kinderen; --parallel splitst alleen een commit zonder kinderen
+err-hidden-source = { $rev } noemt een verborgen commit, die een latere operatie heeft herschreven of opgegeven
 err-dragged-path = { $path } zou ook veranderen: verplaats een bestand en de map die het vervangt samen
 err-repository-moved = de repository is gewijzigd sinds bewerking { $op }; toon de blokken opnieuw
 err-git-in-progress = git { $command } is niet voltooid; voltooi of breek het eerst af

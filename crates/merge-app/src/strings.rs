@@ -2177,6 +2177,7 @@ mod tests {
                 stale: false,
                 operation: String::new(),
             },
+            relist: None,
         };
         let note = |hunks| absorb_note(&absorbed(hunks));
         assert_eq!(
@@ -2250,6 +2251,7 @@ mod tests {
                 stale: false,
                 operation: String::new(),
             },
+            relist: None,
         };
         assert_eq!(
             absorb_note(&absorbed),
@@ -2294,6 +2296,7 @@ mod tests {
                 stale: true,
                 operation: String::new(),
             },
+            relist: None,
         };
         assert_eq!(
             absorb_note(&absorbed),

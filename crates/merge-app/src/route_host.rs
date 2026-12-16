@@ -63,6 +63,10 @@ pub(crate) trait RouteHost: Render + Sized {
     fn commits_changed(&mut self, cx: &mut Context<Self>);
     /// The name of the source, where a change goes back to.
     fn source_name(&self) -> SharedString;
+    /// List the changes again after Undo put the repository back as it was before the write.
+    fn undone(&mut self, cx: &mut Context<Self>) {
+        self.refresh(cx);
+    }
 }
 
 /// The answers to the question before a new commit with changes goes.
@@ -503,7 +507,7 @@ fn undone_in<T: RouteHost>(
         return;
     }
     match undone {
-        Ok(_) => this.refresh(cx),
+        Ok(_) => this.undone(cx),
         Err(error) => this.host_mut().note = Some(Note::failed(&error)),
     }
     cx.notify();

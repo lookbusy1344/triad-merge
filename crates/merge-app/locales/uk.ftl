@@ -602,6 +602,7 @@ err-no-change = немає зміни { $change }; усього змін: { $cou
 err-no-commit = немає коміту { $commit }; усього комітів: { $count }
 err-empty-commit = коміт { $commit } не отримує жодної зміни
 err-parallel-with-children = { $commit } має нащадків; --parallel ділить лише коміт без нащадків
+err-hidden-source = { $rev } вказує на прихований коміт, який пізніша операція переписала або покинула
 err-dragged-path = { $path } теж зміниться: переносьте файл і каталог, що його замінює, разом
 err-repository-moved = репозиторій змінився після операції { $op }; отримайте список фрагментів знову
 err-git-in-progress = git { $command } не завершено; спершу завершіть або перервіть його

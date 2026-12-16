@@ -686,6 +686,7 @@ mod tests {
             parents: Vec::new(),
             has_children: false,
             rewrite: rewrite(true, true),
+            relist: None,
         }
     }
 
@@ -748,6 +749,7 @@ mod tests {
             skipped: vec![("c.txt".into(), "conflicted in the parents".to_owned())],
             commits: Vec::new(),
             written_source: None,
+            relist: None,
             state: SplitState::Listed,
         }
     }

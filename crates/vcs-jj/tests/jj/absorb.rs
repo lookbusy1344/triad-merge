@@ -1185,6 +1185,61 @@ fn from_abandons_a_source_left_empty_without_a_description() {
 }
 
 #[test]
+fn relist_names_the_source_by_its_change_id_and_none_once_abandoned() {
+    let (fixture, _, fix) = fix_under_at("");
+    let listed = from(&fixture, &fix, false);
+    assert_eq!(listed.relist.as_deref(), Some(fix.change_id.as_str()));
+    assert_eq!(from(&fixture, &fix, true).relist, None);
+}
+
+/// A divergent change ID names several commits, so a later call names the source by its
+/// commit ID: the one the listing read, or the one the write left.
+#[test]
+fn relist_names_a_divergent_source_by_the_commit_id_it_has_after_the_call() {
+    let (fixture, one, fix) = fix_under_at("fix");
+    let copy = fixture.divergent_copy(&fix, &[&one], "fix copy");
+    let with = |rev: &str, apply| {
+        open(&fixture)
+            .absorb(&AbsorbRequest { from: Some(rev), apply, ..AbsorbRequest::default() })
+            .expect("the source absorbs")
+    };
+    assert_eq!(with(&fix.commit, false).relist.as_deref(), Some(fix.commit.as_str()));
+    let written = with(&fix.commit, true);
+    let visible = fixture.visible_commits();
+    let rewritten = &visible.iter().find(|v| v.description == "fix").expect("the new fix").commit;
+    assert_ne!(rewritten.commit, fix.commit);
+    assert_ne!(rewritten.commit, copy.commit);
+    assert_eq!(written.relist.as_deref(), Some(rewritten.commit.as_str()));
+    assert_eq!(with(&rewritten.commit, false).at.as_str(), rewritten.commit);
+}
+
+/// A later operation rewrote the commit the ID names. A write into it would make the change
+/// one version more, so absorb refuses it and writes nothing.
+#[test]
+fn a_hidden_source_is_refused_and_nothing_is_written() {
+    let (fixture, one, fix) = fix_under_at("fix");
+    fixture.divergent_copy(&fix, &[&one], "fix copy");
+    fixture.amend_entries(&fix, &[("a.txt", Entry::File(b"1\nTWO\n3\n4\n"))]);
+    fixture.check_out_to_disk();
+    let with = |apply| {
+        open(&fixture).absorb(&AbsorbRequest {
+            from: Some(&fix.commit),
+            apply,
+            ..AbsorbRequest::default()
+        })
+    };
+    let hidden = format!(
+        "{} names a hidden commit, which a later operation rewrote or abandoned",
+        fix.commit
+    );
+    // The listing snapshots @, as every call does, then refuses.
+    assert_eq!(refusal(with(false)), hidden);
+    let before = fixture.visible_commits();
+    assert_eq!(refusal(with(true)), hidden);
+    assert_eq!(fixture.visible_commits(), before);
+}
+
+#[test]
 fn a_binary_file_is_skipped() {
     let fixture = Fixture::new();
     let one = fixture.commit_on(&[], "one", &[("a.txt", b"1\n"), ("d.bin", b"\0one\n")]);

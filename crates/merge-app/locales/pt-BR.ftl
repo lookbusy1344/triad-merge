@@ -595,6 +595,7 @@ err-no-change = nenhuma alteração { $change }; há { $count }
 err-no-commit = nenhum commit { $commit }; há { $count }
 err-empty-commit = o commit { $commit } não recebe nenhuma alteração
 err-parallel-with-children = { $commit } tem filhos; --parallel divide apenas um commit sem filhos
+err-hidden-source = { $rev } nomeia um commit oculto, que uma operação posterior reescreveu ou abandonou
 err-dragged-path = { $path } também mudaria: mova juntos um arquivo e o diretório que o substitui
 err-repository-moved = o repositório mudou desde a operação { $op }; liste os blocos novamente
 err-git-in-progress = git { $command } não terminou; termine ou cancele primeiro

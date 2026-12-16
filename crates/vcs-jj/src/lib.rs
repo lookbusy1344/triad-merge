@@ -129,6 +129,10 @@ pub enum JjError {
     /// `@`, or the change ID of the commit `-r` names.
     #[error("{0} has children; --parallel splits only a commit without children")]
     ParallelWithChildren(String),
+    /// A source of `split -r` or `absorb --from` whose commit ID names a hidden commit. A
+    /// write into it would give its change one more visible commit.
+    #[error("{0} names a hidden commit, which a later operation rewrote or abandoned")]
+    HiddenSource(String),
     /// `absorb --apply` at an operation the repository has moved past: the hunk numbers may
     /// name other hunks now.
     #[error("the repository changed since operation {0}; list the hunks again")]

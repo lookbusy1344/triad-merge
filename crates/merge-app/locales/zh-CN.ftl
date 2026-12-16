@@ -512,6 +512,7 @@ err-no-change = 没有变更 { $change }；共有 { $count } 个
 err-no-commit = 没有提交 { $commit }；共有 { $count } 个
 err-empty-commit = 提交 { $commit } 没有分到任何变更
 err-parallel-with-children = { $commit } 有子提交；--parallel 只拆分没有子提交的提交
+err-hidden-source = { $rev } 指向一个隐藏的提交，后来的操作已重写或放弃了它
 err-dragged-path = { $path } 也会改变：请将文件和替换它的目录一起移动
 err-repository-moved = 自操作 { $op } 以来仓库已变更；请重新列出差异块
 err-git-in-progress = git { $command } 尚未完成；请先完成或中止它

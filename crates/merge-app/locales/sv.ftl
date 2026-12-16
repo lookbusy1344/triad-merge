@@ -586,6 +586,7 @@ err-no-change = ingen ändring { $change }; det finns { $count }
 err-no-commit = ingen commit { $commit }; det finns { $count }
 err-empty-commit = commit { $commit } får ingen ändring
 err-parallel-with-children = { $commit } har barn; --parallel delar bara en commit utan barn
+err-hidden-source = { $rev } anger en dold commit, som en senare operation har skrivit om eller övergett
 err-dragged-path = { $path } skulle också ändras: flytta en fil och katalogen som ersätter den tillsammans
 err-repository-moved = förrådet har ändrats sedan operation { $op }; lista styckena igen
 err-git-in-progress = git { $command } är inte klart; slutför eller avbryt det först

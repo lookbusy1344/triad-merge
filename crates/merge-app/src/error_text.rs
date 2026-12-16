@@ -303,6 +303,9 @@ impl Namer {
             JjError::ParallelWithChildren(commit) => {
                 self.say("err-parallel-with-children", &[("commit", commit.as_str().into())])
             }
+            JjError::HiddenSource(rev) => {
+                self.say("err-hidden-source", &[("rev", rev.as_str().into())])
+            }
             JjError::RepositoryMoved(op) => self.say("err-repository-moved", &[("op", op.into())]),
             JjError::ChangedSince(Undoable::Absorb) => self.say("err-changed-since-absorb", &[]),
             JjError::ChangedSince(Undoable::Split) => self.say("err-changed-since-split", &[]),

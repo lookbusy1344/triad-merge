@@ -87,10 +87,11 @@ impl JjRepository {
             let operation = this.repo.op_id().hex();
             let working_copy = this.working_copy_commit_in(repo)?;
             let source = match request.rev {
-                Some(rev) => this.one_commit(repo, rev, &revsets)?,
+                Some(rev) => this.one_source(repo, rev, &revsets)?,
                 None => working_copy.clone(),
             };
             let is_working_copy = source.id() == working_copy.id();
+            let divergent = crate::native::is_divergent(repo, &source)?;
             let children = this.evaluate(
                 repo,
                 &format!("children({})", source.id().hex()),
@@ -128,26 +129,12 @@ impl JjRepository {
                 roots: vec![source.clone()],
             };
             let found = (operation, source, is_working_copy, children, changes, skipped, written);
-            Ok((mutated, found))
+            Ok((mutated, (found, divergent)))
         })?;
-        let (operation, source, working_copy, children, changes, skipped, written) = found;
-        let parents = source
-            .parent_ids()
-            .iter()
-            .map(|id| {
-                let commit =
-                    self.repo.store().get_commit(id).map_err(backend("reading a parent"))?;
-                self.change_info(&commit)
-            })
-            .collect::<Result<Vec<_>, VcsError>>()?;
-        let commits = written
-            .iter()
-            .map(|id| {
-                let commit =
-                    self.repo.store().get_commit(id).map_err(backend("reading a new commit"))?;
-                self.change_info(&commit)
-            })
-            .collect::<Result<Vec<_>, VcsError>>()?;
+        let ((operation, source, working_copy, children, changes, skipped, written), divergent) =
+            found;
+        let parents = self.change_infos(self.repo.as_ref(), source.parent_ids())?;
+        let commits = self.change_infos(self.repo.as_ref(), &written)?;
         let written_source = match &rewrite.latest {
             Some(latest) if rewrite.written => Some(self.change_info(&self.commit_by_id(latest)?)?),
             _ => None,
@@ -164,6 +151,7 @@ impl JjRepository {
             skipped,
             commits,
             written_source,
+            relist: crate::native::relist(&source, divergent, &rewrite),
             state: SplitState::of(rewrite.written, rewrite.stale),
         })
     }

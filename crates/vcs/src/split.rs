@@ -150,6 +150,10 @@ pub struct Split {
     pub commits: Vec<crate::ChangeInfo>,
     /// The source after a write; none before it.
     pub written_source: Option<crate::ChangeInfo>,
+    /// The revset that names the source in a later call, after this call: its change ID, or
+    /// its full commit ID while the change is divergent. None in git, and when the write
+    /// abandoned the source.
+    pub relist: Option<String>,
     pub state: SplitState,
 }
 

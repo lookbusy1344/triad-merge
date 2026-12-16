@@ -157,6 +157,7 @@ impl GitRepository {
             skipped,
             commits,
             written_source: None,
+            relist: None,
             state: SplitState::of(request.apply, false),
         })
     }

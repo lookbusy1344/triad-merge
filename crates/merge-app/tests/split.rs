@@ -1264,6 +1264,30 @@ mod jj_repo {
         assert_eq!(label(cx, started.window, KEEP_ID), format!("{id} work · 1 hunk"));
         assert_eq!(started.finished.codes(), []);
     }
+
+    /// The change ID of a divergent source names two commits: the window lists it again by
+    /// the commit ID it has after each write.
+    #[gpui_kit::test]
+    fn save_on_a_divergent_revision_by_commit_id_lists_what_stays(cx: &mut TestAppContext) {
+        let (fixture, base, work) = stack();
+        fixture.divergent_copy(&work, &[&base], "work copy");
+        let (started, _) = start_on(cx, &fixture, Some(&work.commit));
+        send(cx, &started, "1");
+        describe(cx, &started, 1, "Spell out two");
+        click(cx, started.window, SAVE_ID);
+        let note = cx.read(|cx| started.view.read(cx).note().map(str::to_owned));
+        assert_eq!(note.as_deref(), Some("Split 1 change into 1 commit."));
+        assert_eq!(label(cx, started.window, SUMMARY_ID), "1 hunk");
+        click(cx, started.window, REFRESH_ID);
+        let note = cx.read(|cx| started.view.read(cx).note().map(str::to_owned));
+        assert_eq!(note.as_deref(), Some("Split 1 change into 1 commit."), "the refresh lists");
+        assert_eq!(label(cx, started.window, SUMMARY_ID), "1 hunk");
+        // Undo brings back the commit the write replaced, and the window lists it.
+        click(cx, started.window, UNDO_ID);
+        let note = cx.read(|cx| started.view.read(cx).note().map(str::to_owned));
+        assert_eq!(note.as_deref(), Some("The split is undone."));
+        assert_eq!(label(cx, started.window, SUMMARY_ID), "2 hunks");
+    }
 }
 
 /// The split window in git: the changes of the files on disk against `HEAD`, which the window

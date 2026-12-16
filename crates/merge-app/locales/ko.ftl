@@ -524,6 +524,7 @@ err-no-change = 변경 { $change }이(가) 없습니다. 변경은 { $count }개
 err-no-commit = 커밋 { $commit }이(가) 없습니다. 커밋은 { $count }개입니다
 err-empty-commit = 커밋 { $commit }에 들어가는 변경이 없습니다
 err-parallel-with-children = { $commit }에 자식이 있습니다. --parallel은 자식이 없는 커밋만 나눕니다
+err-hidden-source = { $rev }는 숨겨진 커밋을 가리킵니다. 이후 작업이 그 커밋을 다시 쓰거나 버렸습니다
 err-dragged-path = { $path }도 변경됩니다. 파일과 그 파일을 대체하는 디렉터리를 함께 옮기세요
 err-repository-moved = 작업 { $op } 이후 저장소가 바뀌었습니다. 헝크를 다시 나열하세요
 err-git-in-progress = git { $command }이(가) 끝나지 않았습니다. 먼저 끝내거나 중단하세요
