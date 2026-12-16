@@ -160,6 +160,46 @@ mod jj_repo {
         assert_eq!(started.finished.codes(), [], "the run goes on");
     }
 
+    #[gpui_kit::test]
+    fn a_right_click_on_a_commit_s_chip_copies_its_change_id_or_its_commit_id_in_full(
+        cx: &mut TestAppContext,
+    ) {
+        let (fixture, merge, _) = stacked();
+        let started = start(cx, &fixture);
+        let copied = crate::common::copied_from_menu(
+            cx,
+            started.window,
+            Some(&commit_id(MERGE)),
+            &merge_app::chip_id(0),
+            2,
+        );
+        assert_eq!(
+            copied,
+            [
+                ("Copy Change ID".to_owned(), merge.change_id.clone()),
+                ("Copy Commit ID".to_owned(), merge.commit.clone()),
+            ]
+        );
+    }
+
+    /// A menu row (`docs/STYLE.md` § Controls).
+    const MENU_ROW_HEIGHT: gpui_kit::Pixels = gpui_kit::px(20.);
+
+    #[gpui_kit::test]
+    fn a_chip_s_menu_has_the_compact_rows_of_a_menu(cx: &mut TestAppContext) {
+        let (fixture, _, _) = stacked();
+        let started = start(cx, &fixture);
+        act(cx, started.window, |window, cx| {
+            window.render_frame(cx);
+            window.within(commit_id(MERGE)).right_click(merge_app::chip_id(0), cx);
+        });
+        cx.run_until_parked();
+        for row in 0..2_u64 {
+            let row = gpui_kit::ElementId::Integer(row);
+            assert_eq!(bounds(cx, started.window, row).size.height, MENU_ROW_HEIGHT);
+        }
+    }
+
     fn note(cx: &mut TestAppContext, started: &Started) -> Option<String> {
         cx.read(|cx| started.view.read(cx).note().map(str::to_owned))
     }

@@ -704,6 +704,17 @@ fn a_git_merges_headings_name_each_inputs_commit_once_loaded(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn a_right_click_on_a_git_heading_s_chip_copies_its_commit_id_in_full(cx: &mut TestAppContext) {
+    let (fixture, left, _) = stopped_merge();
+    let settings = WindowSettings { origins: Some(lookup(&fixture)), ..WindowSettings::default() };
+    let (window, _view, _) = open_with(cx, merge(), &settings);
+    cx.run_until_parked();
+    let copied =
+        common::copied_from_menu(cx, window, None, &merge_app::window::revision_chip_id(0), 1);
+    assert_eq!(copied, [("Copy Commit ID".to_owned(), left)]);
+}
+
+#[gpui_kit::test]
 fn a_merge_run_outside_any_repository_names_no_commit(cx: &mut TestAppContext) {
     let outside = tempfile::tempdir().expect("a temporary directory");
     let settings = WindowSettings {

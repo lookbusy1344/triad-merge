@@ -1102,6 +1102,7 @@ mod tests {
             change: ChangeInfo {
                 commit: name.to_owned(),
                 change_id: Some(name.to_owned()),
+                full: vcs::FullIds::default(),
                 summary: None,
                 unique: vcs::UniquePrefixes::default(),
             },

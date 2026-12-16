@@ -573,7 +573,7 @@ fn commit_id(id: &gix::ObjectId) -> CommitId {
     CommitId::new(id.to_string())
 }
 
-/// `commit`'s short ID and summary.
+/// `commit`'s short and full IDs and its summary.
 fn change_info(commit: &gix::Commit<'_>) -> Result<ChangeInfo, VcsError> {
     let summary =
         commit.message().map_err(backend("reading a commit's message"))?.summary().to_string();
@@ -581,6 +581,7 @@ fn change_info(commit: &gix::Commit<'_>) -> Result<ChangeInfo, VcsError> {
     Ok(ChangeInfo {
         commit: short.to_string(),
         change_id: None,
+        full: vcs::FullIds { commit: commit.id().to_string(), change: None },
         summary: Some(summary),
         unique: vcs::UniquePrefixes::default(),
     })

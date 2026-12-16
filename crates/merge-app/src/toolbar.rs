@@ -16,7 +16,7 @@ use merge_core::merge3::{LEFT, RIGHT, Source};
 use merge_view::nav::Sides;
 
 use crate::i18n::{self, Locale};
-use crate::menu_button::{Item, MenuButton};
+use crate::menu_button::{Item, MenuButton, Run};
 use crate::window::TOOLBAR_ID;
 use crate::{
     About, ClearChoice, Find, GoToLine, NextConflict, NextDifference, PreviousConflict,
@@ -555,7 +555,7 @@ fn render(
             more_menu().into_iter().map(|(tool, label)| Item {
                 icon: tool.icon(),
                 label,
-                action: tool.action(),
+                run: Run::Action(tool.action()),
                 checked: tool.toggles().then(|| pressed.contains(&tool)),
             }),
         )

@@ -93,6 +93,7 @@ mod tests {
             change: ChangeInfo {
                 commit: format!("c-{summary}"),
                 change_id: None,
+                full: crate::FullIds::default(),
                 summary: Some(summary.to_owned()),
                 unique: crate::UniquePrefixes::default(),
             },

@@ -110,9 +110,19 @@ pub struct ChangeInfo {
     pub commit: String,
     /// jj's change ID, shortened by the backend. git has none.
     pub change_id: Option<String>,
+    /// The IDs in full, which the short IDs start.
+    pub full: FullIds,
     /// The first line of the description.
     pub summary: Option<String>,
     pub unique: UniquePrefixes,
+}
+
+/// A commit's IDs in full: the commit's hex, and jj's change ID in jj's reverse hex. git has no
+/// change ID.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FullIds {
+    pub commit: String,
+    pub change: Option<String>,
 }
 
 /// How many leading characters of each of a commit's IDs name it alone; none where the VCS
@@ -140,6 +150,15 @@ impl ChangeInfo {
         match kind {
             IdKind::Change => self.change_id.as_deref().unwrap_or(&self.commit),
             IdKind::Commit => &self.commit,
+        }
+    }
+
+    /// The full ID that [`ChangeInfo::id`] of `kind` starts.
+    #[must_use]
+    pub fn full_id(&self, kind: IdKind) -> &str {
+        match kind {
+            IdKind::Change => self.full.change.as_deref().unwrap_or(&self.full.commit),
+            IdKind::Commit => &self.full.commit,
         }
     }
 
@@ -634,9 +653,26 @@ mod tests {
         ChangeInfo {
             commit: commit.to_owned(),
             change_id: change_id.map(str::to_owned),
+            full: FullIds::default(),
             summary: summary.map(str::to_owned),
             unique: UniquePrefixes::default(),
         }
+    }
+
+    #[test]
+    fn a_full_change_id_falls_back_to_the_full_commit_as_the_short_one_does() {
+        let jj = ChangeInfo {
+            full: FullIds { commit: "c0ffee99".to_owned(), change: Some("kkmmpp".to_owned()) },
+            ..change("c0ff", Some("kk"), None)
+        };
+        assert_eq!(jj.full_id(IdKind::Change), "kkmmpp");
+        assert_eq!(jj.full_id(IdKind::Commit), "c0ffee99");
+        let git = ChangeInfo {
+            full: FullIds { commit: "c0ffee99".to_owned(), change: None },
+            ..change("c0ff", None, None)
+        };
+        assert_eq!(git.full_id(IdKind::Change), "c0ffee99");
+        assert_eq!(git.full_id(IdKind::Commit), "c0ffee99");
     }
 
     fn title(term: &Term) -> Option<String> {

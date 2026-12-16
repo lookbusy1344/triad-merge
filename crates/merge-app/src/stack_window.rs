@@ -77,7 +77,7 @@ struct OpenMerge {
 pub enum Preview {
     Running,
     /// The save's report.
-    Done(Rewrite),
+    Done(Box<Rewrite>),
     Failed(String),
 }
 
@@ -340,7 +340,7 @@ impl StackWindow {
             let previewed = previewed.await;
             ignore_closed_view(this.update(cx, |this, cx| {
                 this.preview = Some(match previewed {
-                    Ok(rewrite) => Preview::Done(rewrite),
+                    Ok(rewrite) => Preview::Done(Box::new(rewrite)),
                     Err(error) => Preview::Failed(crate::error_text::describe(&error)),
                 });
                 cx.notify();

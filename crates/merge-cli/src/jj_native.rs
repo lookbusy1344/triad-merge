@@ -512,6 +512,7 @@ mod tests {
         ChangeInfo {
             commit: format!("c-{change_id}"),
             change_id: Some(change_id.to_owned()),
+            full: vcs::FullIds::default(),
             summary: summary.map(str::to_owned),
             unique: vcs::UniquePrefixes::default(),
         }

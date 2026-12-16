@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use vcs::{ChangeInfo, IdKind, Repository as _, VcsError};
+use vcs::{ChangeInfo, FullIds, IdKind, Repository as _, VcsError};
 use vcs_jj::JjRepository;
 use vcs_jj::config::ConfigEnv;
 use vcs_jj::testing::{Committed, Fixture};
@@ -78,6 +78,25 @@ fn unique_in_all(history: &History, commit: &Committed, id: FullId) -> usize {
     let others = history.commits.iter().chain([&visible]).map(id).filter(|other| *other != own);
     let shared = |other: &str| own.bytes().zip(other.bytes()).take_while(|(a, b)| a == b).count();
     others.map(shared).max().expect("other commits") + 1
+}
+
+#[test]
+fn a_commit_keeps_both_ids_in_full_beside_the_short_ones() {
+    let history = History::new();
+    let repo = history.open("");
+    for commit in &history.commits {
+        let info = info(&repo, commit);
+        let full =
+            FullIds { commit: commit.commit.clone(), change: Some(commit.change_id.clone()) };
+        assert_eq!(info.full, full);
+        for (kind, id) in IDS {
+            assert_eq!(info.full_id(kind), id(commit), "{kind:?}");
+            assert!(
+                id(commit).starts_with(info.id(kind)),
+                "{kind:?}: the short ID starts the full one"
+            );
+        }
+    }
 }
 
 #[test]

@@ -1,6 +1,7 @@
-//! A menu button: a button that opens a compact menu of related actions (spec §6.3,
-//! `docs/STYLE.md`). gpui-base's `Popover` owns the open state, Escape, a click outside and
-//! giving the focus back; this module draws the rows and moves the selection.
+//! The compact menu (spec §6.3, `docs/STYLE.md`): a button that opens a menu of related
+//! actions, and an element that a right-click opens a menu on. gpui-base's `Popover` owns the
+//! open state, Escape, a click outside and giving the focus back; this module draws the rows
+//! and moves the selection.
 
 use std::rc::Rc;
 
@@ -11,8 +12,8 @@ use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::{ActiveTheme as _, Icon, Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
     Action, AnyElement, AnyView, App, ClickEvent, Entity, EntityId, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Toggled,
+    InteractiveElement as _, IntoElement, KeyBinding, MouseButton, ParentElement as _, Pixels,
+    Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Toggled,
     Window, actions, div, prelude::FluentBuilder as _, px, transparent_black,
 };
 
@@ -31,6 +32,9 @@ const MENU_OFFSET: Pixels = px(2.);
 /// The space between the menu's edge and its rows.
 const INSET: Pixels = px(4.);
 
+/// The text of a right-click menu: dialog and menu text (`docs/STYLE.md`).
+pub(crate) const MENU_TEXT_SIZE: Pixels = px(12.);
+
 /// An open menu; its rows' ids are their positions. Also used by tests.
 pub const POPUP_MENU_ID: &str = "popup-menu";
 
@@ -43,11 +47,22 @@ pub(crate) fn init(cx: &mut App) {
     ]);
 }
 
+/// A function a menu row calls.
+pub(crate) type Call = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// What a menu row does.
+pub(crate) enum Run {
+    /// Dispatch the action. The row shows its key.
+    Action(Box<dyn Action>),
+    /// Call the function.
+    Call(Call),
+}
+
 /// A menu row.
 pub(crate) struct Item {
     pub icon: IconName,
     pub label: SharedString,
-    pub action: Box<dyn Action>,
+    pub run: Run,
     /// A row that toggles a state shows a tick while it is on; `None` for a plain row.
     pub checked: Option<bool>,
 }
@@ -106,42 +121,95 @@ impl MenuButton {
     pub(crate) fn tooltip(self, build: TooltipBuilder) -> Self {
         Self { tooltip: Some(build), ..self }
     }
+}
 
-    /// The id of one piece of the menu button's element state.
-    fn state_id(&self, piece: &str) -> SharedString {
-        format!("{}-{piece}", self.id).into()
+/// The state of the menu named `id`: its selected row and the focus of the open menu.
+fn menu_state(id: &str, window: &mut Window, cx: &mut App) -> (Entity<Option<usize>>, FocusHandle) {
+    let selected =
+        window.use_keyed_state(SharedString::from(format!("{id}-selected")), cx, |_, _| None);
+    let focus = window
+        .use_keyed_state(SharedString::from(format!("{id}-focus")), cx, |_, cx| cx.focus_handle())
+        .read(cx)
+        .clone();
+    (selected, focus)
+}
+
+/// The popover of the menu named `id`, under its trigger, which clears the selection as it
+/// opens and closes.
+fn menu_popover(id: &str, selected: &Entity<Option<usize>>, focus: &FocusHandle) -> Popover {
+    Popover::new(SharedString::from(format!("{id}-popover")))
+        .anchor(gpui_kit::Anchor::TopLeft)
+        .offset(MENU_OFFSET)
+        .track_focus(focus)
+        .on_open_change({
+            let selected = selected.clone();
+            move |_, _, cx| selected.update(cx, |selected, _| *selected = None)
+        })
+}
+
+/// `trigger`, which a right-click opens a menu named `label` of `items` on, in
+/// [`MENU_TEXT_SIZE`]. `id` names the menu's state among its siblings.
+#[derive(IntoElement)]
+pub(crate) struct RightClickMenu {
+    id: SharedString,
+    trigger: AnyElement,
+    label: SharedString,
+    items: Rc<[Item]>,
+}
+
+impl RightClickMenu {
+    pub(crate) fn new(
+        id: impl Into<SharedString>,
+        trigger: impl IntoElement,
+        label: SharedString,
+        items: impl IntoIterator<Item = Item>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            trigger: trigger.into_any_element(),
+            label,
+            items: items.into_iter().collect(),
+        }
+    }
+}
+
+impl gpui_kit::RenderOnce for RightClickMenu {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (selected, focus) = menu_state(&self.id, window, cx);
+        let menu = Menu {
+            label: self.label,
+            key_context: CONTEXT,
+            text_size: MENU_TEXT_SIZE,
+            items: self.items,
+            selected: selected.clone(),
+            focus: focus.clone(),
+            view: window.current_view(),
+        };
+        let trigger = self.trigger;
+        menu_popover(&self.id, &selected, &focus)
+            .mouse_button(MouseButton::Right)
+            .trigger_with(move |_, _, _| trigger)
+            .content(move |_, window, cx| menu.render(cx.entity(), window, cx))
     }
 }
 
 impl gpui_kit::RenderOnce for MenuButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let selected = window.use_keyed_state(self.state_id("selected"), cx, |_, _| None);
-        let focus = window
-            .use_keyed_state(self.state_id("focus"), cx, |_, cx| cx.focus_handle())
-            .read(cx)
-            .clone();
+        let (selected, focus) = menu_state(self.id, window, cx);
         let view = window.current_view();
-        let popover = Popover::new(self.state_id("popover"))
-            .anchor(gpui_kit::Anchor::TopLeft)
-            .offset(MENU_OFFSET)
-            .track_focus(&focus)
-            .on_open_change({
-                let selected = selected.clone();
-                move |_, _, cx| selected.update(cx, |selected, _| *selected = None)
-            })
-            .trigger_with({
-                let (id, trigger, tooltip) = (self.id, self.trigger, self.tooltip);
-                move |open, _, _| {
-                    let trigger = trigger.open(open);
-                    match tooltip.filter(|_| !open) {
-                        Some(build) => {
-                            crate::tooltip::wrap(id, trigger, move |window, cx| build(window, cx))
-                                .into_any_element()
-                        }
-                        None => trigger.into_any_element(),
+        let popover = menu_popover(self.id, &selected, &focus).trigger_with({
+            let (id, trigger, tooltip) = (self.id, self.trigger, self.tooltip);
+            move |open, _, _| {
+                let trigger = trigger.open(open);
+                match tooltip.filter(|_| !open) {
+                    Some(build) => {
+                        crate::tooltip::wrap(id, trigger, move |window, cx| build(window, cx))
+                            .into_any_element()
                     }
+                    None => trigger.into_any_element(),
                 }
-            });
+            }
+        });
         let menu = Menu {
             label: self.label,
             key_context: self.key_context,
@@ -184,7 +252,10 @@ impl Menu {
             let items = Rc::clone(&items);
             Rc::new(move |ix, window, cx| {
                 popover.update(cx, |popover, cx| popover.dismiss(window, cx));
-                window.dispatch_action(items[ix].action.boxed_clone(), cx);
+                match &items[ix].run {
+                    Run::Action(action) => window.dispatch_action(action.boxed_clone(), cx),
+                    Run::Call(call) => call(window, cx),
+                }
                 cx.notify(view);
             })
         };
@@ -209,8 +280,13 @@ impl Menu {
         // Inside the menu's large radius, less the inset (`docs/STYLE.md` § Controls).
         let row_radius = theme.radius_lg - INSET;
         let rows = items.iter().enumerate().map(|(ix, item)| {
-            let key = Kbd::binding_for_action(item.action.as_ref(), Some(key_context), window)
-                .map(|key| key.p_0().border_0().bg(transparent_black()).text_size(text_size));
+            let key = match &item.run {
+                Run::Action(action) => {
+                    Kbd::binding_for_action(action.as_ref(), Some(key_context), window)
+                }
+                Run::Call(_) => None,
+            }
+            .map(|key| key.p_0().border_0().bg(transparent_black()).text_size(text_size));
             let activate = Rc::clone(&activate);
             let role = if item.checked.is_some() { Role::MenuItemCheckBox } else { Role::MenuItem };
             h_flex()
@@ -283,7 +359,7 @@ mod tests {
             let item = Item {
                 icon: IconName::Check,
                 label: "Row".into(),
-                action: Box::new(Activate),
+                run: Run::Action(Box::new(Activate)),
                 checked: None,
             };
             div().size_full().child(

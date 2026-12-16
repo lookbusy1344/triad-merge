@@ -457,6 +457,7 @@ mod tests {
         let change = ChangeInfo {
             commit: "c-kkkk".to_owned(),
             change_id: Some("kkkk".to_owned()),
+            full: vcs::FullIds::default(),
             summary: None,
             unique: vcs::UniquePrefixes::default(),
         };

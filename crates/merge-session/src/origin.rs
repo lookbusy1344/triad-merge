@@ -564,6 +564,7 @@ mod carry_tests {
             change: ChangeInfo {
                 commit: commit.to_owned(),
                 change_id: None,
+                full: vcs::FullIds::default(),
                 summary: Some(format!("summary of {commit}")),
                 unique: vcs::UniquePrefixes::default(),
             },

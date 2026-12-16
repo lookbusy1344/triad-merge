@@ -76,7 +76,7 @@ use crate::choice::{self, Choice, MenuChoice};
 use crate::conflict_view::StandIn;
 use crate::diff_window::DiffWindow;
 use crate::editor_sync::{self, Caret};
-use crate::id_chip::{Named, id_chip};
+use crate::id_chip::{Named, copyable, id_chip};
 use crate::input_find::{self};
 use crate::input_select::{
     self, AUTOSCROLL_MAX_ROWS, AUTOSCROLL_TICK, CellHit, INPUT_PANES_CONTEXT, InputSelect,
@@ -3284,19 +3284,22 @@ fn pane_heading(
         .child(div().h(ACCENT_HEIGHT).w_full().bg(accent))
 }
 
-/// The chip naming the commit a pane's input shows, with its hover card. It keeps its width
-/// while the title loses its start.
+/// The chip naming the commit a pane's input shows, with its hover card and its copy menu. It
+/// keeps its width while the title loses its start.
 pub(crate) fn revision_chip_element(
     text_size: Pixels,
     id: ElementId,
     chip: RevisionChip,
     cx: &App,
-) -> impl IntoElement + use<> {
+) -> AnyElement {
     let RevisionChip { id: revision, kind, hover } = chip;
-    id_chip(&revision, Named::Revision(kind), cx)
+    let menu = format!("{id}-menu");
+    let element = id_chip(&revision, Named::Revision(kind), cx)
         .id(id)
+        .test_support()
         .text_size(text_size * CHIP_TEXT_SCALE)
-        .tooltip(crate::tooltip::build(hover))
+        .tooltip(crate::tooltip::build(hover));
+    copyable(menu, element, revision.full.as_ref())
 }
 
 /// A pane's heading, as the window draws it.

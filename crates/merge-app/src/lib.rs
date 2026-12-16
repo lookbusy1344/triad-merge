@@ -81,6 +81,7 @@ use gpui_kit::{
     App, Bounds, Global, Menu, MenuItem, Pixels, SharedString, Size, WindowBounds, actions, px,
 };
 
+pub use id_chip::chip_id;
 use merge_config::keybind::{KeyAction, KeyBindings};
 pub use merge_session::ExitCode;
 use merge_view::local_time::LocalOffset;

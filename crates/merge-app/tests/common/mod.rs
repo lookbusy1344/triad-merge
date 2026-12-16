@@ -401,6 +401,34 @@ pub fn label(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<Ele
     rendered(cx, window, |window| window.find(id).label().unwrap_or_default().to_owned())
 }
 
+/// For each of the `items` items of the right-click menu of `chip`, inside `scope` where
+/// given: its label, and the clipboard's text after a click on it.
+pub fn copied_from_menu(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    scope: Option<&ElementId>,
+    chip: &ElementId,
+    items: usize,
+) -> Vec<(String, String)> {
+    (0..items)
+        .map(|ix| {
+            act(cx, window, |window, cx| {
+                window.render_frame(cx);
+                match scope {
+                    Some(scope) => window.within(scope.clone()).right_click(chip.clone(), cx),
+                    None => window.right_click(chip.clone(), cx),
+                }
+            });
+            cx.run_until_parked();
+            let item = ElementId::Integer(ix as u64);
+            let label = label(cx, window, item.clone());
+            click_and_wait(cx, window, item);
+            let copied = cx.read_from_clipboard().and_then(|item| item.text());
+            (label, copied.expect("the item copies text"))
+        })
+        .collect()
+}
+
 /// The role and accessible name in the current frame.
 pub fn named(
     cx: &mut TestAppContext,

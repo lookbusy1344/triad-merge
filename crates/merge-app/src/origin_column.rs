@@ -11,7 +11,7 @@ use merge_core::merge3::Source;
 use merge_view::origin::{OriginKey, Origins, hover_text, revision_heading, short_id};
 use vcs::{Annotation, IdKind, LineOrigin, VcsError};
 
-use crate::id_chip::ShortId;
+use crate::id_chip::{FullId, ShortId};
 use crate::local_offset;
 
 /// The origin column's width.
@@ -239,7 +239,11 @@ fn heading_text(revision: Option<&LineOrigin>, title: &SharedString, kind: IdKin
     HeadingText {
         title: shown,
         chip: Some(RevisionChip {
-            id: ShortId { text: SharedString::new(heading.id), unique: origin.change.unique(kind) },
+            id: ShortId {
+                text: SharedString::new(heading.id),
+                unique: origin.change.unique(kind),
+                full: Some(FullId::of(&origin.change)),
+            },
             kind: origin.change.change_id.as_ref().map_or(IdKind::Commit, |_| kind),
             hover: hover_text(origin, local_offset()).into(),
         }),
@@ -260,6 +264,10 @@ mod tests {
             change: ChangeInfo {
                 commit: "c0ffee".to_owned(),
                 change_id: Some(change.to_owned()),
+                full: vcs::FullIds {
+                    commit: "c0ffee0123".to_owned(),
+                    change: Some(format!("{change}wxyz")),
+                },
                 summary: Some("fix".to_owned()),
                 unique: vcs::UniquePrefixes::default(),
             },
@@ -316,7 +324,17 @@ mod tests {
         let left = c.heading(LEFT, &title);
         assert_eq!(
             left.chip.map(|chip| (chip.id, chip.kind)),
-            Some((ShortId { text: "kxyz".into(), unique: Some(2) }, IdKind::Change))
+            Some((
+                ShortId {
+                    text: "kxyz".into(),
+                    unique: Some(2),
+                    full: Some(FullId::Revision {
+                        change: Some("kxyzwxyz".into()),
+                        commit: "c0ffee0123".into(),
+                    }),
+                },
+                IdKind::Change
+            ))
         );
         assert_eq!(c.heading(RIGHT, &title), HeadingText::plain(&title));
     }

@@ -1,17 +1,23 @@
 //! The chip every window shows a revision's ID on: a change ID on one background, a commit ID
 //! on another and a jj operation ID on a third, from the `color-change-id`, `color-commit-id` and
 //! `color-operation-id` settings
-//! (`docs/STYLE.md` § Controls).
+//! (`docs/STYLE.md` § Controls). A right-click on a chip opens a menu that copies the IDs in
+//! full (spec §6.5).
 
 use std::ops::Range;
+use std::rc::Rc;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    App, Div, FontWeight, Global, HighlightStyle, Hsla, ParentElement as _, Pixels, SharedString,
-    Styled as _, StyledText, div, px, rgb,
+    AnyElement, App, ClipboardItem, Div, ElementId, FontWeight, Global, HighlightStyle, Hsla,
+    IntoElement, ParentElement as _, Pixels, SharedString, Styled as _, StyledText, div, px, rgb,
 };
 use merge_config::settings::{Colour, Colours, DEFAULT_COLOURS, Themed};
 use vcs::{ChangeInfo, IdKind};
+
+use crate::menu_button::{Item, RightClickMenu, Run};
+use crate::strings;
 
 /// The ID's text size in a list: two px under the chrome's 12 px, as a monospace font looks
 /// larger than the UI font beside it. A pane heading sets its own.
@@ -35,6 +41,37 @@ pub(crate) enum Named {
     Operation,
 }
 
+/// The IDs a chip's menu copies, in full.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FullId {
+    /// A commit: jj's change ID, which git does not have, and the commit ID.
+    Revision { change: Option<SharedString>, commit: SharedString },
+    /// A jj operation.
+    Operation(SharedString),
+}
+
+impl FullId {
+    /// `change`'s IDs.
+    pub(crate) fn of(change: &ChangeInfo) -> Self {
+        Self::Revision {
+            change: change.full.change.as_deref().map(|id| id.to_owned().into()),
+            commit: change.full.commit.clone().into(),
+        }
+    }
+
+    /// Each item of the menu: its label and the ID it copies, the change ID first.
+    pub(crate) fn copies(&self) -> Vec<(SharedString, SharedString)> {
+        match self {
+            Self::Revision { change, commit } => change
+                .iter()
+                .map(|change| (strings::copy_change_id(), change.clone()))
+                .chain([(strings::copy_commit_id(), commit.clone())])
+                .collect(),
+            Self::Operation(operation) => vec![(strings::copy_operation_id(), operation.clone())],
+        }
+    }
+}
+
 /// An ID as a window shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShortId {
@@ -42,19 +79,59 @@ pub struct ShortId {
     /// How many leading characters name the commit alone, as jj highlights them; none for an
     /// operation's ID and for git's.
     pub unique: Option<usize>,
+    /// What the chip's menu copies; no menu without it.
+    pub full: Option<FullId>,
 }
 
 impl<T: Into<SharedString>> From<T> for ShortId {
-    /// An ID without a highlighted prefix.
+    /// An ID without a highlighted prefix or a menu.
     fn from(text: T) -> Self {
-        Self { text: text.into(), unique: None }
+        Self { text: text.into(), unique: None, full: None }
     }
 }
 
 impl ShortId {
-    /// The ID of `kind` that `change` shows.
+    /// The ID of `kind` that `change` shows, with a menu that copies both of its IDs.
     pub(crate) fn of(change: &ChangeInfo, kind: IdKind) -> Self {
-        Self { text: change.id(kind).to_owned().into(), unique: change.unique(kind) }
+        Self {
+            text: change.id(kind).to_owned().into(),
+            unique: change.unique(kind),
+            full: Some(FullId::of(change)),
+        }
+    }
+}
+
+/// The element ID of the chip at part `n` of a list row or heading.
+#[must_use]
+pub fn chip_id(n: usize) -> ElementId {
+    ElementId::NamedInteger("id-chip".into(), n as u64)
+}
+
+/// A menu row for each ID of `full`. A host whose element has its own right-click menu adds
+/// these rows to it.
+pub(crate) fn copy_items(full: &FullId) -> impl Iterator<Item = Item> + use<> {
+    full.copies().into_iter().map(|(label, id)| Item {
+        icon: IconName::Copy,
+        label,
+        run: Run::Call(Rc::new(move |_, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(id.to_string()));
+        })),
+        checked: None,
+    })
+}
+
+/// `chip`, which a right-click opens the compact copy menu of `full` on; `chip` alone without
+/// `full`. `id` names the menu's state among the chip's siblings.
+pub(crate) fn copyable(
+    id: impl Into<SharedString>,
+    chip: impl IntoElement,
+    full: Option<&FullId>,
+) -> AnyElement {
+    match full {
+        Some(full) => {
+            RightClickMenu::new(id, chip, strings::id_menu(), copy_items(full)).into_any_element()
+        }
+        None => chip.into_any_element(),
     }
 }
 
@@ -166,8 +243,26 @@ mod tests {
     }
 
     #[test]
+    fn a_jj_revision_copies_its_change_id_then_its_commit_and_git_its_commit_alone() {
+        let commit: SharedString = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d".into();
+        let change: SharedString = "qpvuntsmwlqtpsluzzsnyyzlmlwvmlnu".into();
+        let jj = FullId::Revision { change: Some(change.clone()), commit: commit.clone() };
+        assert_eq!(
+            jj.copies(),
+            [("Copy Change ID".into(), change), ("Copy Commit ID".into(), commit.clone())]
+        );
+        let git = FullId::Revision { change: None, commit: commit.clone() };
+        assert_eq!(git.copies(), [("Copy Commit ID".into(), commit)]);
+        let operation: SharedString = "8f1e".repeat(32).into();
+        assert_eq!(
+            FullId::Operation(operation.clone()).copies(),
+            [("Copy Operation ID".into(), operation)]
+        );
+    }
+
+    #[test]
     fn the_unique_prefix_alone_is_highlighted() {
-        let id = |unique| ShortId { text: "qpvuntsm".into(), unique };
+        let id = |unique| ShortId { text: "qpvuntsm".into(), unique, full: None };
         assert_eq!(prefix(&id(Some(2))), Some(0..2));
         assert_eq!(prefix(&id(Some(8))), Some(0..8));
         assert_eq!(prefix(&id(None)), None, "git's IDs and an operation's");

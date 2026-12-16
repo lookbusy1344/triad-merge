@@ -35,7 +35,7 @@ use vcs::{ChangeInfo, IdKind, RepoKind};
 
 use crate::choice::{Choice, MenuAction};
 use crate::i18n::{self, Locale, t};
-use crate::id_chip::ShortId;
+use crate::id_chip::{FullId, ShortId};
 use crate::local_offset;
 use crate::open_dialog::{Mode, Slot};
 use crate::pick_list::{self, Part, Row, Shown};
@@ -251,6 +251,11 @@ texts! {
     history_empty = "history-empty";
     /// The evolog window's note for a version that differs in nothing (spec §7.5.4).
     evolog_no_difference = "evolog-no-difference";
+    /// The accessible name of an ID chip's right-click menu, and its items (spec §6.5).
+    id_menu = "id-menu";
+    copy_change_id = "copy-change-id";
+    copy_commit_id = "copy-commit-id";
+    copy_operation_id = "copy-operation-id";
     /// The stack and history windows' button that lists again.
     refresh = "refresh";
     /// The stack window's button that previews a save.
@@ -454,7 +459,6 @@ pub(crate) fn history_title(path: &str) -> String {
 
 /// A listed version: the operation where it appeared, the local time, the description, and a mark when the path holds no file there.
 pub(crate) fn history_version(version: &FileVersion) -> Row {
-    let short: String = version.operation.chars().take(SHORT_ID).collect();
     let mark = match version.state {
         VersionState::File => None,
         VersionState::Conflict => Some(t!("version-conflict")),
@@ -462,10 +466,20 @@ pub(crate) fn history_version(version: &FileVersion) -> Row {
         VersionState::Other => Some(t!("version-other")),
     };
     Row {
-        lead: vec![Part::Operation(short.into()), shown_time(version.time)],
+        lead: vec![Part::Operation(operation_id(&version.operation)), shown_time(version.time)],
         text: version.description.clone().into(),
         trail: mark,
         ..Row::default()
+    }
+}
+
+/// Operation `full`'s chip: its first [`SHORT_ID`] characters, and a menu that copies it.
+fn operation_id(full: &str) -> ShortId {
+    let short = full.get(..SHORT_ID).unwrap_or(full);
+    ShortId {
+        text: short.to_owned().into(),
+        unique: None,
+        full: Some(FullId::Operation(full.to_owned().into())),
     }
 }
 
@@ -498,8 +512,14 @@ pub(crate) enum Standing {
 }
 
 pub(crate) fn evolog_version(version: &ChangeVersion, standing: Standing) -> Row {
-    let commit =
-        ShortId { text: version.short_commit().to_owned().into(), unique: Some(version.unique) };
+    let commit = ShortId {
+        text: version.short_commit().to_owned().into(),
+        unique: Some(version.unique),
+        full: Some(FullId::Revision {
+            change: None,
+            commit: version.commit.as_str().to_owned().into(),
+        }),
+    };
     let (time, text) = match &version.operation {
         Some(op) => (Some(shown_time(op.time)), op.description.clone()),
         None => (None, NO_OPERATION.to_owned()),
@@ -2020,10 +2040,24 @@ mod tests {
     use merge_core::merge3::{Refine, SameChange};
     use merge_core::pattern::Patterns;
 
+    /// The IDs, in full, of [`change`] `id`.
+    fn full(id: &str) -> FullId {
+        FullId::Revision {
+            change: Some(format!("{id}zzzz").into()),
+            commit: format!("c-{id}0000").into(),
+        }
+    }
+
+    /// The chip of [`change`] `id`, with no prefix to highlight.
+    fn chip(id: &str) -> ShortId {
+        ShortId { text: id.to_owned().into(), unique: None, full: Some(full(id)) }
+    }
+
     fn change(id: &str, summary: Option<&str>) -> ChangeInfo {
         ChangeInfo {
             commit: format!("c-{id}"),
             change_id: Some(id.to_owned()),
+            full: vcs::FullIds { commit: format!("c-{id}0000"), change: Some(format!("{id}zzzz")) },
             summary: summary.map(str::to_owned),
             unique: vcs::UniquePrefixes::default(),
         }
@@ -2088,7 +2122,7 @@ mod tests {
             "1 a.txt left 2..3 right 2..4 -> kkkk"
         );
         let goes = absorb_hunk(&kept, Some(AbsorbTo::Commit(&target))).goes;
-        assert_eq!(goes, [Part::Id(IdKind::Change, "kkkk".into())]);
+        assert_eq!(goes, [Part::Id(IdKind::Change, chip("kkkk"))]);
         // Two commits share the change's ID, so the row names this one too. Each ID carries
         // its own unique prefix.
         let mut copy = Destination { divergent: true, ..target.clone() };
@@ -2096,7 +2130,7 @@ mod tests {
         let goes = absorb_hunk(&kept, Some(AbsorbTo::Commit(&copy))).goes;
         let ids = [(IdKind::Change, "kkkk", 1), (IdKind::Commit, "c-kkkk", 3)];
         let part = |(kind, id, len): (_, &'static str, _)| {
-            Part::Id(kind, ShortId { text: id.into(), unique: Some(len) })
+            Part::Id(kind, ShortId { text: id.into(), unique: Some(len), full: Some(full("kkkk")) })
         };
         assert_eq!(goes, ids.map(part));
         // A hunk the listing moved, kept in the working copy by a choice in the window.
@@ -2116,7 +2150,7 @@ mod tests {
         assert_eq!(
             absorb_destination(&target, 1, 1),
             Row {
-                lead: vec![Part::Plain("1".into()), Part::Id(IdKind::Change, "kkkk".into())],
+                lead: vec![Part::Plain("1".into()), Part::Id(IdKind::Change, chip("kkkk"))],
                 text: "fix the parser".into(),
                 trail: Some("· 1 hunk".into()),
                 ..Row::default()
@@ -2151,7 +2185,7 @@ mod tests {
         let row = absorb_keep(&change("wnvv", None), 3, true);
         assert_eq!(row.label(), "working copy wnvv (no description set) · 3 hunks");
         assert_eq!(row.mark.as_deref(), Some("@"));
-        assert_eq!(row.lead, [Part::Id(IdKind::Change, "wnvv".into())]);
+        assert_eq!(row.lead, [Part::Id(IdKind::Change, chip("wnvv"))]);
         assert!(row.placeholder);
     }
 
@@ -2340,7 +2374,11 @@ mod tests {
             history_version(&version(VersionState::Absent)),
             Row {
                 lead: vec![
-                    Part::Operation("01234567".into()),
+                    Part::Operation(ShortId {
+                        text: "01234567".into(),
+                        unique: None,
+                        full: Some(FullId::Operation("0123456789abcdef0123".into())),
+                    }),
                     Part::Plain("2026-11-13 09:00:00".into())
                 ],
                 text: "snapshot working copy".into(),
@@ -2360,7 +2398,11 @@ mod tests {
             operation,
             conflicted,
         };
-        let commit = ShortId { text: "01234567".into(), unique: Some(3) };
+        let commit = ShortId {
+            text: "01234567".into(),
+            unique: Some(3),
+            full: Some(FullId::Revision { change: None, commit: "0123456789abcdef".into() }),
+        };
         let op = VersionOperation {
             id: "fedcba".to_owned(),
             time: OPERATION_TIME,
@@ -2691,6 +2733,7 @@ mod tests {
             change: vcs::ChangeInfo {
                 commit: "c0ffee12".to_owned(),
                 change_id: Some(change.to_owned()),
+                full: vcs::FullIds::default(),
                 summary: None,
                 unique: vcs::UniquePrefixes::default(),
             },
@@ -2723,6 +2766,7 @@ mod tests {
             target: vcs::ChangeInfo {
                 commit: "1a2b3c4d".to_owned(),
                 change_id: Some("qpvuntsm".to_owned()),
+                full: vcs::FullIds::default(),
                 summary: None,
                 unique: vcs::UniquePrefixes::default(),
             },
@@ -2757,6 +2801,10 @@ mod tests {
             change: vcs::ChangeInfo {
                 commit: "1a2b3c4d".to_owned(),
                 change_id: Some("qpvuntsm".to_owned()),
+                full: vcs::FullIds {
+                    commit: "1a2b3c4d5e6f".to_owned(),
+                    change: Some("qpvuntsmwlqt".to_owned()),
+                },
                 summary: Some("merge".to_owned()),
                 unique: vcs::UniquePrefixes::default(),
             },
@@ -2775,7 +2823,10 @@ mod tests {
         commit.working_copy = true;
         let row = stack_commit(&commit);
         assert_eq!(row.mark.as_deref(), Some("@"));
-        assert_eq!(row.lead, [Part::Id(IdKind::Change, "qpvuntsm".into())]);
+        let full =
+            FullId::Revision { change: Some("qpvuntsmwlqt".into()), commit: "1a2b3c4d5e6f".into() };
+        let id = ShortId { text: "qpvuntsm".into(), unique: None, full: Some(full) };
+        assert_eq!(row.lead, [Part::Id(IdKind::Change, id)]);
         assert_eq!(row.label(), "working copy qpvuntsm merge");
     }
 

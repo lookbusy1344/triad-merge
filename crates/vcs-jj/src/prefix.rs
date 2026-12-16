@@ -13,9 +13,8 @@ use vcs::{UniquePrefixes, VcsError};
 use crate::{JjRepository, SHORT_ID, backend};
 
 /// `hex` at [`SHORT_ID`] characters, or at `unique`, where fewer are ambiguous.
-pub(crate) fn short(mut hex: String, unique: usize) -> String {
-    hex.truncate(unique.max(SHORT_ID));
-    hex
+pub(crate) fn short(hex: &str, unique: usize) -> String {
+    hex.get(..unique.max(SHORT_ID)).unwrap_or(hex).to_owned()
 }
 
 impl JjRepository {

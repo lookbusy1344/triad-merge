@@ -349,6 +349,7 @@ mod tests {
             change: ChangeInfo {
                 commit: commit.to_owned(),
                 change_id: None,
+                full: vcs::FullIds::default(),
                 summary: Some(format!("summary of {commit}")),
                 unique: vcs::UniquePrefixes::default(),
             },
@@ -798,6 +799,7 @@ mod tests {
             change: ChangeInfo {
                 commit: "1a2b3c4d".to_owned(),
                 change_id: Some("kxqvmnop".to_owned()),
+                full: vcs::FullIds::default(),
                 summary: Some("fix parsing".to_owned()),
                 unique: vcs::UniquePrefixes::default(),
             },
@@ -817,6 +819,7 @@ mod tests {
             change: ChangeInfo {
                 commit: "1a2b3c4".to_owned(),
                 change_id: None,
+                full: vcs::FullIds::default(),
                 summary: None,
                 unique: vcs::UniquePrefixes::default(),
             },

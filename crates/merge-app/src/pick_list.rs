@@ -4,7 +4,7 @@
 //! its muted directory, text that ends in an ellipsis, IDs and states muted, and a selection
 //! that ↑ and ↓ move and Enter opens.
 
-use crate::id_chip::{Named, ShortId, id_chip};
+use crate::id_chip::{Named, ShortId, chip_id, copyable, id_chip};
 use crate::strings;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::ObservedElement;
@@ -12,9 +12,9 @@ use gpui_kit::component::list::ListItem;
 use gpui_kit::component::{ActiveTheme as _, Colorize as _, Icon, Sizable as _, Theme};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, FocusHandle, FontWeight, Hsla,
-    InteractiveElement as _, KeyBinding, ParentElement as _, Pixels, Role, ScrollHandle,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
-    Toggled, Window, actions, div, prelude::FluentBuilder as _, px,
+    InteractiveElement as _, IntoElement as _, KeyBinding, ParentElement as _, Pixels, Role,
+    ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Toggled, Window, actions, div, prelude::FluentBuilder as _, px,
 };
 use vcs::IdKind;
 
@@ -222,7 +222,7 @@ pub(crate) enum Part {
     /// A revision's ID, on its chip.
     Id(IdKind, ShortId),
     /// A jj operation's ID, on its chip.
-    Operation(SharedString),
+    Operation(ShortId),
     /// Anything else, such as a time or a hunk's number: muted.
     Plain(SharedString),
 }
@@ -230,20 +230,39 @@ pub(crate) enum Part {
 impl Part {
     pub(crate) const fn text(&self) -> &SharedString {
         match self {
-            Self::Id(_, ShortId { text, .. }) | Self::Operation(text) | Self::Plain(text) => text,
+            Self::Id(_, ShortId { text, .. })
+            | Self::Operation(ShortId { text, .. })
+            | Self::Plain(text) => text,
         }
     }
 
-    fn element(&self, cx: &App) -> Div {
+    /// The part at place `n` of its row: an ID on its chip, which takes `chip_id(n)`.
+    fn element(&self, n: usize, cx: &App) -> AnyElement {
         let text = strings::visible(self.text());
+        let chip = |id: &ShortId, named| {
+            let shown = ShortId { text: text.clone(), unique: id.unique, full: None };
+            let chip = id_chip(&shown, named, cx).id(chip_id(n)).test_support();
+            copyable(format!("id-chip-{n}"), chip, id.full.as_ref())
+        };
         match self {
-            Self::Id(kind, id) => {
-                id_chip(&ShortId { text, unique: id.unique }, Named::Revision(*kind), cx)
-            }
-            Self::Operation(_) => id_chip(&text.into(), Named::Operation, cx),
-            Self::Plain(_) => div().flex_none().text_color(cx.theme().muted_foreground).child(text),
+            Self::Id(kind, id) => chip(id, Named::Revision(*kind)),
+            Self::Operation(id) => chip(id, Named::Operation),
+            Self::Plain(_) => div()
+                .flex_none()
+                .text_color(cx.theme().muted_foreground)
+                .child(text)
+                .into_any_element(),
         }
     }
+}
+
+/// `parts` as elements, numbered from `first` among the parts of their row.
+fn elements<'a>(
+    parts: &'a [Part],
+    first: usize,
+    cx: &'a App,
+) -> impl Iterator<Item = AnyElement> + 'a {
+    parts.iter().enumerate().map(move |(ix, part)| part.element(first + ix, cx))
 }
 
 /// A row's text: a status icon, a lead such as IDs and a time, the main text, which takes the
@@ -428,14 +447,14 @@ pub(crate) fn row_with(
                 .gap_2()
                 .children(icon)
                 .children(content.mark.as_ref().map(|mark| marked(mark, theme)))
-                .children(content.lead.iter().map(|part| part.element(cx)))
+                .children(elements(&content.lead, 0, cx))
                 .child(if content.quiet || content.placeholder {
                     main_text(content, muted).text_color(muted)
                 } else {
                     main_text(content, muted)
                 })
                 .children(content.trail.as_ref().map(part))
-                .children(content.goes.iter().map(|part| part.element(cx)))
+                .children(elements(&content.goes, content.lead.len(), cx))
                 .children(button),
         )
 }
@@ -492,7 +511,7 @@ pub(crate) fn heading(
         .gap_2()
         .text_xs()
         .children(content.mark.as_ref().map(|mark| marked(mark, theme)))
-        .children(content.lead.iter().map(|part| part.element(cx)))
+        .children(elements(&content.lead, 0, cx))
         .child(
             div()
                 .flex_1()

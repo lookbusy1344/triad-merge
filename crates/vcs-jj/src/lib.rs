@@ -763,10 +763,15 @@ impl JjRepository {
 
     fn change_info(&self, commit: &Commit) -> Result<ChangeInfo, VcsError> {
         let unique = self.unique_prefixes(commit)?;
-        let id = |hex, unique: Option<usize>| prefix::short(hex, unique.unwrap_or_default());
+        let id = |hex: &str, unique: Option<usize>| prefix::short(hex, unique.unwrap_or_default());
+        let full = vcs::FullIds {
+            commit: commit.id().hex(),
+            change: Some(commit.change_id().reverse_hex()),
+        };
         Ok(ChangeInfo {
-            commit: id(commit.id().hex(), unique.commit),
-            change_id: Some(id(commit.change_id().reverse_hex(), unique.change)),
+            commit: id(&full.commit, unique.commit),
+            change_id: full.change.as_deref().map(|change| id(change, unique.change)),
+            full,
             summary: commit
                 .description()
                 .lines()
