@@ -543,6 +543,32 @@ mod tests {
         }
     }
 
+    /// A message that ends in a shared term reads as one sentence, as spec §7.5 quotes it.
+    #[test]
+    fn a_shared_ending_reads_as_part_of_its_message() {
+        let path = [("path", Arg::Text("a.txt"))];
+        assert_eq!(
+            format_in(Locale::En, "err-file-changed", &path),
+            "a.txt changed on disk since triad read it; nothing is written"
+        );
+        assert_eq!(
+            format_in(Locale::En, "err-stale-workspace", &path),
+            "the working copy at a.txt is stale; run jj workspace update-stale and try again"
+        );
+        assert_eq!(
+            format_in(Locale::En, "err-changed-since-split", &[]),
+            "the repository changed since the split, which is not undone; see jj op log"
+        );
+        assert_eq!(
+            format_in(Locale::En, "err-git-in-jj", &path),
+            "a.txt is a jj repository, where triad merges with jj's semantics only; resolve with `jj resolve`"
+        );
+        assert_eq!(
+            format_in(Locale::Uk, "err-changed-since-split", &[]),
+            "репозиторій змінився після розділення, тому його не скасовано; див. jj op log"
+        );
+    }
+
     #[test]
     fn a_count_picks_the_plural_form_of_its_language() {
         let lines =
