@@ -201,6 +201,9 @@ split-undone = 已撤销拆分。
 split-dot-commit = 更改 { $number } 进入提交 { $commit }
 split-dot-stays = 更改 { $number } 留在 { $change }
 route-dot-divided = 变更 { $number } 按行拆分
+route-count = { $target }：{ $changes }
+route-count-rest = { $changes }进入其他 { $commits }
+count-other-commits = { $count } 个提交
 split-blocked-change = 提交 { $commit } 没有更改
 split-blocked-description = 提交 { $commit } 没有描述
 

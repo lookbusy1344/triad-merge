@@ -19,7 +19,7 @@ mod jj_repo {
         KEEP_ID, PLACEMENT_ID, REFRESH_ID, RESULT_ID, SAVE_ID, SKIPPED_ID, SUMMARY_ID, UNDO_ID,
         destination_id, new_commit_id, new_description_id, remove_id, saved_id,
     };
-    use merge_app::file_list::{dot_id, file_id};
+    use merge_app::file_list::{dot_id, file_id, rest_count_id};
     use merge_app::{ExitCode, WindowSettings};
     use merge_core::diff::{DiffOptions, Whitespace};
     use merge_core::diff2::Side;
@@ -1390,6 +1390,48 @@ mod jj_repo {
         click(cx, started.window, ADD_ID);
         send(cx, &started, "3");
         assert_eq!(note(cx, &started.view), None);
+    }
+
+    /// The lines of `a.txt`: 26 numbers, with `changed` lines in capitals.
+    fn numbered(changed: &[usize]) -> Vec<u8> {
+        (1..=26)
+            .map(
+                |line| {
+                    if changed.contains(&line) { format!("L{line}\n") } else { format!("{line}\n") }
+                },
+            )
+            .collect::<String>()
+            .into_bytes()
+    }
+
+    #[gpui_kit::test]
+    fn counts_past_the_fifth_name_the_hunks_of_the_other_commits(cx: &mut TestAppContext) {
+        // `base` writes a.txt, and each of five commits on it changes one of lines 2 to 10.
+        let fixture = Fixture::new();
+        let mut tip = fixture.commit_on(&[], "base", &[("a.txt", &numbered(&[]))]);
+        for (ix, line) in [2, 4, 6, 8, 10].into_iter().enumerate() {
+            let changed = numbered(&[2, 4, 6, 8, 10][..=ix]);
+            tip = fixture.commit_merged(&[&tip], &format!("c{line}"), &[("a.txt", &changed)]);
+        }
+        fixture.check_out(&[&tip]);
+        fixture.check_out_to_disk();
+        // @ changes every even line: lines 2 to 10 go into their five commits, and the eight
+        // hunks of lines 12 to 26 into base.
+        let all = numbered(&[]);
+        let even: Vec<u8> = String::from_utf8(all)
+            .unwrap()
+            .lines()
+            .map(|line| match line.parse::<usize>() {
+                Ok(number) if number % 2 == 0 => format!("E{number}\n"),
+                _ => format!("{line}\n"),
+            })
+            .collect::<String>()
+            .into_bytes();
+        std::fs::write(fixture.root().join("a.txt"), even).expect("a.txt is written");
+        let started = start(cx, &fixture);
+        assert_eq!(hunk_count(cx, &started), 13);
+        // Newest first: c10 to c4 keep their counts; c2 and base share the last.
+        assert_eq!(label(cx, started.window, rest_count_id(0)), "9 hunks go to 2 other commits");
     }
 
     #[gpui_kit::test]

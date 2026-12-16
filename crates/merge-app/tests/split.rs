@@ -14,7 +14,7 @@ mod jj_repo {
     };
     use gpui_kit::base::input::EditorState;
     use gpui_kit::{Entity, TestAppContext};
-    use merge_app::file_list::{LIST_ID, dot_id, file_id};
+    use merge_app::file_list::{LIST_ID, count_id, dot_id, file_id, rest_count_id};
     use merge_app::split_window::{
         self, ADD_ID, COMMITS_COUNT_ID, COMMITS_ID, CURRENT_ID, KEEP_ID, PLACEMENT_ID, REFRESH_ID,
         SAVE_ID, SPLIT_ID, SUMMARY_ID, SplitStart, SplitWindow, UNDO_ID, commit_id, description_id,
@@ -543,6 +543,114 @@ mod jj_repo {
         click(cx, started.window, dot_id(0, 0));
         assert_eq!(targets(cx, &started.view), [None, None, None]);
         assert_eq!(band_at(cx, &started, Side::Right, 1), stays);
+    }
+
+    /// `many.txt` changes every third of its 60 lines, so it holds 20 changes, more than its
+    /// row has dots for. `small.txt` holds one change, change 21.
+    fn many_changes() -> Fixture {
+        let lines = |change: bool| -> Vec<u8> {
+            (0..60)
+                .map(|n| if change && n % 3 == 1 { format!("NEW {n}\n") } else { format!("{n}\n") })
+                .collect::<String>()
+                .into_bytes()
+        };
+        let fixture = Fixture::new();
+        let files = [("many.txt", lines(false)), ("small.txt", b"x\n".to_vec())];
+        let files: Vec<(&str, &[u8])> = files.iter().map(|(p, b)| (*p, b.as_slice())).collect();
+        let base = fixture.commit_on(&[], "base", &files);
+        fixture.check_out(&[&base]);
+        fixture.check_out_to_disk();
+        std::fs::write(fixture.root().join("many.txt"), lines(true)).expect("many.txt is written");
+        std::fs::write(fixture.root().join("small.txt"), b"X\n").expect("small.txt is written");
+        fixture
+    }
+
+    #[gpui_kit::test]
+    fn a_file_with_more_changes_than_dots_shows_a_count_for_each_commit(cx: &mut TestAppContext) {
+        let fixture = many_changes();
+        let (started, _) = start(cx, &fixture);
+        let window = started.window;
+        assert_eq!(targets(cx, &started.view).len(), 21);
+        assert!(!shown(cx, window, dot_id(0, 0)), "many.txt shows no dots");
+        assert_eq!(label(cx, window, count_id(0, None)), "@: 20 changes");
+        assert!(!shown(cx, window, count_id(0, Some(1))), "no change goes to commit 1");
+        assert_eq!(label(cx, window, dot_id(1, 0)), "Change 21 stays in @");
+        assert!(!shown(cx, window, count_id(1, None)), "small.txt shows its dot");
+        // Change 1 stays in @, change 2 goes to commit 1, and change 3 becomes current.
+        press(cx, window, "0");
+        press(cx, window, "1");
+        assert_eq!(label(cx, window, count_id(0, Some(1))), "Commit 1: 1 change");
+        assert_eq!(label(cx, window, count_id(0, None)), "@: 19 changes");
+        // Commit 1 comes before @, in the order of the file's menu, though @ holds change 1.
+        let mut at = |id| bounds(cx, window, id).origin.x;
+        assert!(at(count_id(0, Some(1))) < at(count_id(0, None)));
+        // A click on a count goes to the next change it counts after the current change, and
+        // from its last change back to its first.
+        assert_eq!(current(cx, &started.view), Some(2));
+        click(cx, window, count_id(0, None));
+        assert_eq!(current(cx, &started.view), Some(3));
+        click(cx, window, count_id(0, None));
+        assert_eq!(current(cx, &started.view), Some(4));
+        click(cx, window, count_id(0, Some(1)));
+        assert_eq!(current(cx, &started.view), Some(1));
+        click(cx, window, count_id(0, Some(1)));
+        assert_eq!(current(cx, &started.view), Some(1), "commit 1 counts one change");
+        click(cx, window, count_id(0, None));
+        assert_eq!(
+            current(cx, &started.view),
+            Some(2),
+            "change 2 goes to commit 1, so change 3 is next"
+        );
+        // From the last change, change 20, @'s count goes back to change 1.
+        for _ in 0..17 {
+            click(cx, window, count_id(0, None));
+        }
+        assert_eq!(current(cx, &started.view), Some(19));
+        click(cx, window, count_id(0, None));
+        assert_eq!(current(cx, &started.view), Some(0));
+    }
+
+    #[gpui_kit::test]
+    fn counts_past_the_fifth_go_into_one_badge_that_walks_its_changes(cx: &mut TestAppContext) {
+        let fixture = many_changes();
+        let (started, _) = start(cx, &fixture);
+        let window = started.window;
+        for _ in 0..4 {
+            click(cx, window, ADD_ID);
+        }
+        for key in ["1", "2", "3", "4", "5"] {
+            send(cx, &started, key);
+        }
+        let routed = [Some(1), Some(2), Some(3), Some(4), Some(5), None];
+        assert_eq!(targets(cx, &started.view)[..6], routed);
+        // Six groups: @ stays, commits 1 to 3 come first, and 4 and 5 share the last badge.
+        for commit in 1..=3 {
+            let name = format!("Commit {commit}: 1 change");
+            assert_eq!(label(cx, window, count_id(0, Some(commit))), name);
+        }
+        assert_eq!(label(cx, window, count_id(0, None)), "@: 15 changes");
+        assert!(!shown(cx, window, count_id(0, Some(4))));
+        assert!(!shown(cx, window, count_id(0, Some(5))));
+        assert_eq!(label(cx, window, rest_count_id(0)), "2 changes go to 2 other commits");
+        let order = [
+            count_id(0, Some(1)),
+            count_id(0, Some(2)),
+            count_id(0, Some(3)),
+            count_id(0, None),
+            rest_count_id(0),
+        ];
+        let at = order.map(|id| bounds(cx, window, id));
+        assert!(at.windows(2).all(|pair| pair[0].right() < pair[1].left()), "{at:?}");
+        // Five 24 px badges with 4 px between them.
+        assert_eq!(at[4].right() - at[0].left(), gpui_kit::px(136.));
+        // The last badge walks changes 4 and 5 in file order, then starts again.
+        assert_eq!(current(cx, &started.view), Some(5));
+        click(cx, window, rest_count_id(0));
+        assert_eq!(current(cx, &started.view), Some(3));
+        click(cx, window, rest_count_id(0));
+        assert_eq!(current(cx, &started.view), Some(4));
+        click(cx, window, rest_count_id(0));
+        assert_eq!(current(cx, &started.view), Some(3));
     }
 
     #[gpui_kit::test]

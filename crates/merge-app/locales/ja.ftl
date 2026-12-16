@@ -201,6 +201,9 @@ split-undone = 分割を元に戻しました。
 split-dot-commit = 変更 { $number } はコミット { $commit } へ
 split-dot-stays = 変更 { $number } は { $change } に残る
 route-dot-divided = 変更 { $number } は行ごとに分かれています
+route-count = { $target }：{ $changes }
+route-count-rest = { $changes }は他の{ $commits }へ
+count-other-commits = { $count } 件のコミット
 split-blocked-change = コミット { $commit } に変更がありません
 split-blocked-description = コミット { $commit } に説明がありません
 

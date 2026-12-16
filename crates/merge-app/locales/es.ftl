@@ -260,6 +260,13 @@ split-undone = La división se deshizo.
 split-dot-commit = El cambio { $number } va al commit { $commit }
 split-dot-stays = El cambio { $number } se queda en { $change }
 route-dot-divided = El cambio { $number } está dividido por líneas
+route-count = { $target }: { $changes }
+route-count-rest = { $changes } van a { $commits }
+count-other-commits =
+    { $count ->
+        [one] { $count } commit más
+       *[other] { $count } commits más
+    }
 split-blocked-change = El commit { $commit } no tiene ningún cambio
 split-blocked-description = El commit { $commit } no tiene descripción
 

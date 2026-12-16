@@ -260,6 +260,13 @@ split-undone = Uppdelningen är ångrad.
 split-dot-commit = Ändring { $number } går till commit { $commit }
 split-dot-stays = Ändring { $number } stannar i { $change }
 route-dot-divided = Ändring { $number } är uppdelad per rad
+route-count = { $target }: { $changes }
+route-count-rest = { $changes } går till { $commits }
+count-other-commits =
+    { $count ->
+        [one] { $count } annan commit
+       *[other] { $count } andra commits
+    }
 split-blocked-change = Commit { $commit } har ingen ändring
 split-blocked-description = Commit { $commit } har ingen beskrivning
 

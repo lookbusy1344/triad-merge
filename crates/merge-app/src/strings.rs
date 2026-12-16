@@ -665,6 +665,25 @@ pub(crate) fn absorb_dot(number: usize, to: Option<AbsorbTo<'_>>, source: &str) 
     .into()
 }
 
+/// The accessible name of the count of `count` hunks of one file that go into `to`, or stay in
+/// `source` for none.
+pub(crate) fn absorb_count(count: usize, to: Option<AbsorbTo<'_>>, source: &str) -> SharedString {
+    let target = match to {
+        Some(AbsorbTo::Commit(destination)) => absorb_name(destination),
+        Some(AbsorbTo::New(commit)) => t!("absorb-new-commit", commit = commit),
+        None => source.to_owned(),
+    };
+    t!("route-count", target = &target, changes = &t!("count-hunks", count = count)).into()
+}
+
+/// The accessible name of the count of `count` hunks of one file that go into `commits`
+/// commits with no count of their own.
+pub(crate) fn absorb_count_rest(count: usize, commits: usize) -> SharedString {
+    let hunks = t!("count-hunks", count = count);
+    t!("route-count-rest", changes = &hunks, commits = &t!("count-other-commits", count = commits))
+        .into()
+}
+
 /// The menu item that sends hunks into new commit `commit`.
 pub(crate) fn absorb_send_to_new(commit: usize) -> SharedString {
     t!("absorb-send-to-new", commit = commit).into()
@@ -871,6 +890,28 @@ pub(crate) fn split_dot(number: usize, to: Option<usize>, source: &str) -> Share
         Some(commit) => t!("split-dot-commit", number = number, commit = commit),
         None => t!("split-dot-stays", number = number, change = source),
     }
+    .into()
+}
+
+/// The accessible name of the count of `count` changes of one file that go to commit `to`, or
+/// stay in `source` for none.
+pub(crate) fn split_count(count: usize, to: Option<usize>, source: &str) -> SharedString {
+    let target = match to {
+        Some(commit) => t!("split-commit", number = commit),
+        None => source.to_owned(),
+    };
+    t!("route-count", target = &target, changes = &t!("count-changes", count = count)).into()
+}
+
+/// The accessible name of the count of `count` changes of one file that go to `commits` commits
+/// with no count of their own.
+pub(crate) fn split_count_rest(count: usize, commits: usize) -> SharedString {
+    let changes = t!("count-changes", count = count);
+    t!(
+        "route-count-rest",
+        changes = &changes,
+        commits = &t!("count-other-commits", count = commits)
+    )
     .into()
 }
 

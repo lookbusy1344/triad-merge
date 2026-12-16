@@ -198,9 +198,17 @@ fn target_names(
         } else {
             route_view::UNCHOSEN_MARK.into()
         },
-        dot: Box::new(move |number, to| {
-            strings::absorb_dot(number, to.and_then(|target| absorb_to(&named, target)), &source)
+        dot: Box::new({
+            let (named, source) = (Rc::clone(&named), source.clone());
+            move |number, to| {
+                let to = to.and_then(|target| absorb_to(&named, target));
+                strings::absorb_dot(number, to, &source)
+            }
         }),
+        count: Box::new(move |count, to| {
+            strings::absorb_count(count, to.and_then(|target| absorb_to(&named, target)), &source)
+        }),
+        rest: Box::new(strings::absorb_count_rest),
         new_from: destinations.len() + 1,
     }
 }

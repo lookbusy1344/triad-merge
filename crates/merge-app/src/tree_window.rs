@@ -345,7 +345,7 @@ impl TreeWindow {
                 }
             }
             // A tree's list shows no dots.
-            FileEvent::Route { .. } | FileEvent::RouteFile { .. } => {}
+            FileEvent::Route { .. } | FileEvent::RouteFile { .. } | FileEvent::NextOf { .. } => {}
         }
     }
 

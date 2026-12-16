@@ -39,7 +39,7 @@ use vcs::{CommitId, RepoKind};
 use crate::diff_window::{
     self, ChangePicked, Chrome, DiffFile, DiffSettings, DiffWindow, LineMark, MarkClicked,
 };
-use crate::file_list::{Dot, FileEvent, FileList, RouteMenu};
+use crate::file_list::{self, Count, Counted, Dot, FileEvent, FileList, Marks, RouteMenu};
 use crate::pick_list::{self, State};
 use crate::tool_window::{self, Note};
 use crate::window::WindowSettings;
@@ -243,6 +243,12 @@ pub(crate) struct Targets {
     /// The accessible name of change `number`'s dot, from 1: the target it goes to, from 1,
     /// or none for the source.
     pub dot: Box<dyn Fn(usize, Option<usize>) -> SharedString>,
+    /// The accessible name of the count of `count` changes of one file that go to a target,
+    /// from 1, or stay in the source for none.
+    pub count: Box<dyn Fn(usize, Option<usize>) -> SharedString>,
+    /// The accessible name of the count of `count` changes of one file that go to `commits`
+    /// targets past the other counts.
+    pub rest: Box<dyn Fn(usize, usize) -> SharedString>,
     /// The first target that is a new commit, from 1. Only a new commit, or the source,
     /// takes a whole path or the lines of a hunk. A target before it takes only whole hunks.
     pub new_from: usize,
@@ -362,7 +368,7 @@ impl RouteView {
                 strings::split_file(changes[file.start].path.as_str(), kinds)
             })
             .collect();
-        let dots = dots(&files, &targets, &vec![None; targets.len()], &names, cx);
+        let dots = marks(&files, &targets, &vec![None; targets.len()], &names, cx);
         let menu = names.menu.clone();
         let file_list = cx.new(|cx| FileList::routed(rows, dots, menu, cx));
         let file_events = cx.subscribe(&file_list, Self::file_event);
@@ -472,6 +478,17 @@ impl RouteView {
         self.show_targets(cx);
     }
 
+    /// The next change of `file` that `to` counts after the current change, from the last back
+    /// to the first. Without a current change in `file`, its first change that `to` counts.
+    fn next_of(&self, file: usize, to: &Counted) -> Option<usize> {
+        let changes = self.files.get(file)?.clone();
+        let after =
+            self.current.filter(|change| changes.contains(change)).map_or(changes.start, |c| c + 1);
+        (after..changes.end)
+            .chain(changes.start..after)
+            .find(|&change| to.holds(self.targets[change]))
+    }
+
     /// The file of the current change.
     fn shown(&self) -> Option<usize> {
         let change = self.current?;
@@ -494,9 +511,9 @@ impl RouteView {
 
     /// Show where each change goes: its dot, and its marks in the shown file's panes.
     fn show_targets(&self, cx: &mut Context<Self>) {
-        let dots = dots(&self.files, &self.targets, &self.line_targets, &self.names, cx);
+        let dots = marks(&self.files, &self.targets, &self.line_targets, &self.names, cx);
         let menu = self.names.menu.clone();
-        self.file_list.update(cx, |list, cx| list.set_dots(dots, menu, cx));
+        self.file_list.update(cx, |list, cx| list.set_marks(dots, menu, cx));
         if let Some(file) = self.shown()
             && let Some(Panes::Shown { diff, .. }) = self.panes.get(file)
         {
@@ -798,6 +815,11 @@ impl RouteView {
                 }
             }
             FileEvent::RouteFile { file, to } => self.route_file(file, to, cx),
+            FileEvent::NextOf { file, ref to } => {
+                if let Some(change) = self.next_of(file, to) {
+                    self.show_change(change, cx);
+                }
+            }
             FileEvent::Enter | FileEvent::Toggle(_) | FileEvent::ToggleAll => {}
         }
     }
@@ -940,27 +962,67 @@ impl RouteView {
 
 /// Each file's dots, one for each change, in the colour of its target. A hunk divided by
 /// its lines keeps the colour of the target its lines had before.
-fn dots(
+fn marks(
     files: &[Range<usize>],
     targets: &[Option<usize>],
     line_targets: &[Option<LineTargets>],
     names: &Targets,
     cx: &App,
-) -> Vec<Vec<Dot>> {
+) -> Vec<Marks> {
     files
         .iter()
         .map(|file| {
-            file.clone()
-                .map(|change| Dot {
-                    colour: colour(targets[change], cx),
-                    name: match line_targets[change] {
-                        Some(_) => strings::route_dot_divided(change + 1),
-                        None => (names.dot)(change + 1, targets[change]),
-                    },
-                })
-                .collect()
+            if file.len() > file_list::MAX_DOTS {
+                return Marks::Counts(counts(file, targets, names, cx));
+            }
+            Marks::Dots(
+                file.clone()
+                    .map(|change| Dot {
+                        colour: colour(targets[change], cx),
+                        name: match line_targets[change] {
+                            Some(_) => strings::route_dot_divided(change + 1),
+                            None => (names.dot)(change + 1, targets[change]),
+                        },
+                    })
+                    .collect(),
+            )
         })
         .collect()
+}
+
+/// The changes of `file` that go to each target, in target order, then those that stay in the
+/// source. A hunk divided by its lines counts where its dot would show it. Past
+/// [`file_list::MAX_COUNTS`] counts, the source keeps its count, the first targets keep
+/// theirs, and the last count holds the other targets.
+fn counts(file: &Range<usize>, targets: &[Option<usize>], names: &Targets, cx: &App) -> Vec<Count> {
+    // A file goes to few targets, so a search of the groups costs less than a map.
+    let mut groups: Vec<(Option<usize>, usize)> = Vec::new();
+    for &to in &targets[file.clone()] {
+        match groups.iter_mut().find(|(group, _)| *group == to) {
+            Some((_, count)) => *count += 1,
+            None => groups.push((to, 1)),
+        }
+    }
+    groups.sort_by_key(|&(to, _)| (to.is_none(), to));
+    let one = |(to, changes): (Option<usize>, usize)| Count {
+        to: Counted::Target(to),
+        colour: colour(to, cx),
+        changes,
+        name: (names.count)(changes, to),
+    };
+    if groups.len() <= file_list::MAX_COUNTS {
+        return groups.into_iter().map(one).collect();
+    }
+    let source = groups.pop_if(|(to, _)| to.is_none());
+    let rest = groups.split_off(file_list::MAX_COUNTS - 1 - usize::from(source.is_some()));
+    let changes = rest.iter().map(|&(_, changes)| changes).sum();
+    let rest = Count {
+        to: Counted::Rest(rest.iter().filter_map(|&(to, _)| to).collect()),
+        colour: cx.theme().muted_foreground,
+        changes,
+        name: (names.rest)(changes, rest.len()),
+    };
+    groups.into_iter().chain(source).map(one).chain(std::iter::once(rest)).collect()
 }
 
 /// The number of lines in each pane of `diff`.

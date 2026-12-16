@@ -201,6 +201,9 @@ split-undone = 분할을 되돌렸습니다.
 split-dot-commit = 변경 { $number }은(는) 커밋 { $commit }(으)로 이동
 split-dot-stays = 변경 { $number }은(는) { $change }에 남음
 route-dot-divided = 변경 { $number }은(는) 줄 단위로 나뉘어 있습니다
+route-count = { $target }: { $changes }
+route-count-rest = { $changes }은(는) 다른 { $commits }로
+count-other-commits = 커밋 { $count }개
 split-blocked-change = 커밋 { $commit }에 변경이 없습니다
 split-blocked-description = 커밋 { $commit }에 설명이 없습니다
 

@@ -271,6 +271,13 @@ split-undone = Розділення скасовано.
 split-dot-commit = Зміна { $number } іде в коміт { $commit }
 split-dot-stays = Зміна { $number } лишається в { $change }
 route-dot-divided = Зміну { $number } поділено за рядками
+route-count = { $target }: { $changes }
+route-count-rest = До { $commits }: { $changes }
+count-other-commits =
+    { $count ->
+        [one] { $count } іншого коміту
+       *[other] { $count } інших комітів
+    }
 split-blocked-change = Коміт { $commit } не має змін
 split-blocked-description = Коміт { $commit } не має опису
 

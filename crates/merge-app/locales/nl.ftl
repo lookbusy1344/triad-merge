@@ -260,6 +260,13 @@ split-undone = Het splitsen is ongedaan gemaakt.
 split-dot-commit = Wijziging { $number } gaat naar commit { $commit }
 split-dot-stays = Wijziging { $number } blijft in { $change }
 route-dot-divided = Wijziging { $number } is per regel verdeeld
+route-count = { $target }: { $changes }
+route-count-rest = { $changes } gaan naar { $commits }
+count-other-commits =
+    { $count ->
+        [one] { $count } andere commit
+       *[other] { $count } andere commits
+    }
 split-blocked-change = Commit { $commit } heeft geen wijziging
 split-blocked-description = Commit { $commit } heeft geen beschrijving
 

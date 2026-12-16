@@ -201,6 +201,9 @@ split-undone = 已復原拆分。
 split-dot-commit = 變更 { $number } 進入提交 { $commit }
 split-dot-stays = 變更 { $number } 留在 { $change }
 route-dot-divided = 變更 { $number } 按行拆分
+route-count = { $target }：{ $changes }
+route-count-rest = { $changes }進入其他 { $commits }
+count-other-commits = { $count } 個提交
 split-blocked-change = 提交 { $commit } 沒有變更
 split-blocked-description = 提交 { $commit } 沒有描述
 

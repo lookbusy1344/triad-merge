@@ -140,7 +140,12 @@ fn commit_names(commits: usize, source: SharedString, at_mark: bool) -> Targets 
             keep: strings::split_keep_in(&source),
         },
         stays_mark: stays_mark.into(),
-        dot: Box::new(move |number, to| strings::split_dot(number, to, &source)),
+        dot: Box::new({
+            let source = source.clone();
+            move |number, to| strings::split_dot(number, to, &source)
+        }),
+        count: Box::new(move |count, to| strings::split_count(count, to, &source)),
+        rest: Box::new(strings::split_count_rest),
         new_from: route_view::FIRST_TARGET,
     }
 }

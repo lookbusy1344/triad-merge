@@ -260,6 +260,13 @@ split-undone = Das Aufteilen ist widerrufen.
 split-dot-commit = Änderung { $number } geht in Commit { $commit }
 split-dot-stays = Änderung { $number } bleibt in { $change }
 route-dot-divided = Änderung { $number } ist nach Zeilen geteilt
+route-count = { $target }: { $changes }
+route-count-rest = { $changes } gehen in { $commits }
+count-other-commits =
+    { $count ->
+        [one] { $count } anderen Commit
+       *[other] { $count } andere Commits
+    }
 split-blocked-change = Commit { $commit } hat keine Änderung
 split-blocked-description = Commit { $commit } hat keine Beschreibung
 

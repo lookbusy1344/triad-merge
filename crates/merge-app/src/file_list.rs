@@ -1,8 +1,9 @@
 //! The list of changed files beside the panes, after Zed's git panel: one row per file, with
 //! what the change does to it. Beside `edit` on two trees (spec §6.1) a mark tells how much of
 //! the file is kept. Beside `split` and `absorb` (spec §7.5.6, §7.5.3) a dot for each change
-//! of the file has the colour of the commit it goes to. The list holds what the rows show. Its host shows the
-//! files and changes what is kept or where a change goes.
+//! of the file has the colour of the commit it goes to. A file with more changes than
+//! [`MAX_DOTS`] shows a count for each commit in place of the dots, at most [`MAX_COUNTS`]
+//! of them. The list holds what the rows show. Its host shows the files and changes what is kept or where a change goes.
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -52,6 +53,27 @@ pub fn dot_id(ix: usize, change: usize) -> ElementId {
     ElementId::Name(format!("file-dot-{ix}-{change}").into())
 }
 
+/// The count of commit `to` on row `ix`, from 0, or of the source for none.
+#[must_use]
+pub fn count_id(ix: usize, to: Option<usize>) -> ElementId {
+    let to = to.map_or_else(|| "source".to_owned(), |to| to.to_string());
+    ElementId::Name(format!("file-count-{ix}-{to}").into())
+}
+
+/// The badge of row `ix`, from 0, that counts the changes of the commits past the other counts.
+#[must_use]
+pub fn rest_count_id(ix: usize) -> ElementId {
+    ElementId::Name(format!("file-count-{ix}-rest").into())
+}
+
+/// The most counts a row shows, the badge of the other commits included. Five take 136 px,
+/// less than the 144 px of [`MAX_DOTS`] dots.
+pub(crate) const MAX_COUNTS: usize = 5;
+
+/// The most dots a row shows. 12 dots take 144 px, which leaves the path at least half of
+/// the route column. A file with more changes shows a count for each commit.
+pub(crate) const MAX_DOTS: usize = 12;
+
 /// The list's width (`docs/STYLE.md`).
 const WIDTH: Pixels = px(260.);
 /// The column of the marks that keep or drop a file.
@@ -61,6 +83,11 @@ const MARK_GAP: Pixels = px(8.);
 /// A change's dot, and the space between dots.
 const DOT_SIZE: Pixels = px(8.);
 const DOT_GAP: Pixels = px(4.);
+/// A count's badge, which holds up to three digits.
+const COUNT_WIDTH: Pixels = px(24.);
+/// The label colour of a count's badge: the colours of commits are of middle lightness in
+/// both themes, and white reads on each.
+const COUNT_LABEL: Hsla = Hsla { h: 0., s: 0., l: 1., a: 1. };
 /// The most of jj's note that shows at once; the rest scrolls.
 const INSTRUCTIONS_MAX_HEIGHT: Pixels = px(160.);
 
@@ -73,7 +100,7 @@ pub(crate) fn init(cx: &mut App) {
 }
 
 /// What the user asks of the host.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FileEvent {
     /// Show the file in the panes.
     Show(usize),
@@ -87,6 +114,9 @@ pub(crate) enum FileEvent {
     Route { file: usize, change: usize },
     /// Send every change of row `file`, from 0, to target `to`, from 1; none keeps them in `@`.
     RouteFile { file: usize, to: Option<usize> },
+    /// Make current the next change of row `file`, from 0, that `to` counts: the next after the
+    /// current change, or the first.
+    NextOf { file: usize, to: Counted },
 }
 
 /// One change of a routed file: the colour of its commit, and its accessible name.
@@ -96,12 +126,58 @@ pub(crate) struct Dot {
     pub name: SharedString,
 }
 
+/// What a count counts: the changes that go to one target, from 1, or stay in the source for
+/// none, or the changes that go to the targets of `Rest`, which have no count of their own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Counted {
+    Target(Option<usize>),
+    Rest(Rc<[usize]>),
+}
+
+impl Counted {
+    /// Whether a change that goes to `to` counts here.
+    pub(crate) fn holds(&self, to: Option<usize>) -> bool {
+        match self {
+            Self::Target(target) => *target == to,
+            Self::Rest(targets) => to.is_some_and(|to| targets.contains(&to)),
+        }
+    }
+}
+
+/// The changes of a routed file that one count counts: what it counts, its colour, how many
+/// there are, and its accessible name.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Count {
+    pub to: Counted,
+    pub colour: Hsla,
+    pub changes: usize,
+    pub name: SharedString,
+}
+
+/// Where the changes of a routed file go: a dot for each change, or a count for each target.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Marks {
+    Dots(Vec<Dot>),
+    Counts(Vec<Count>),
+}
+
+impl Marks {
+    /// The width the marks take at the right of the row.
+    fn width(&self) -> Pixels {
+        #[expect(clippy::cast_precision_loss, reason = "a row shows few marks")]
+        match self {
+            Self::Dots(dots) => (DOT_SIZE + DOT_GAP) * dots.len() as f32,
+            Self::Counts(counts) => (COUNT_WIDTH + DOT_GAP) * counts.len() as f32,
+        }
+    }
+}
+
 /// What the rows show.
 enum Content {
     /// The files of a tree, each with how much of it is kept.
     Kept { tree: Arc<Tree>, kept: Vec<Kept> },
-    /// Each file's row, a dot for each of its changes, and the items a file's menu offers.
-    Routed { rows: Vec<Row>, dots: Vec<Vec<Dot>>, menu: RouteMenu },
+    /// Each file's row, the marks of its changes, and the items a file's menu offers.
+    Routed { rows: Vec<Row>, marks: Vec<Marks>, menu: RouteMenu },
 }
 
 /// The items of the menu of a routed row: one for each target, then the item that keeps the
@@ -146,14 +222,14 @@ impl FileList {
         Self::with(Content::Kept { tree, kept }, Some(heading), cx)
     }
 
-    /// A list of `rows`, each with the dots of its changes.
+    /// A list of `rows`, each with the marks of its changes.
     pub(crate) fn routed(
         rows: Vec<Row>,
-        dots: Vec<Vec<Dot>>,
+        marks: Vec<Marks>,
         menu: RouteMenu,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::with(Content::Routed { rows, dots, menu }, None, cx)
+        Self::with(Content::Routed { rows, marks, menu }, None, cx)
     }
 
     fn with(content: Content, heading: Option<SharedString>, cx: &mut Context<Self>) -> Self {
@@ -200,15 +276,10 @@ impl FileList {
         }
     }
 
-    /// Show `dots` for the changes of each row of a routed list, whose menus offer `menu`.
-    pub(crate) fn set_dots(
-        &mut self,
-        dots: Vec<Vec<Dot>>,
-        menu: RouteMenu,
-        cx: &mut Context<Self>,
-    ) {
-        if let Content::Routed { dots: shown, menu: offered, .. } = &mut self.content {
-            *shown = dots;
+    /// Show `marks` for the changes of each row of a routed list, whose menus offer `menu`.
+    pub(crate) fn set_marks(&mut self, marks: Vec<Marks>, menu: RouteMenu, cx: &mut Context<Self>) {
+        if let Content::Routed { marks: shown, menu: offered, .. } = &mut self.content {
+            *shown = marks;
             *offered = menu;
             cx.notify();
         }
@@ -244,12 +315,15 @@ impl FileList {
                 ));
                 (strings::tree_entry(entry, kept[ix]), vec![mark.into_any_element()], MARK_WIDTH)
             }
-            Content::Routed { rows, dots, .. } => {
-                let dots = dots.get(ix).map_or(&[][..], Vec::as_slice);
-                #[expect(clippy::cast_precision_loss, reason = "a file has few changes")]
-                let width = (DOT_SIZE + DOT_GAP) * dots.len() as f32;
-                (rows[ix].clone(), render_dots(ix, dots, cx), width)
-            }
+            Content::Routed { rows, marks, .. } => match marks.get(ix) {
+                Some(Marks::Dots(dots)) => {
+                    (rows[ix].clone(), render_dots(ix, dots, cx), Marks::width(&marks[ix]))
+                }
+                Some(Marks::Counts(counts)) => {
+                    (rows[ix].clone(), render_counts(ix, counts, cx), Marks::width(&marks[ix]))
+                }
+                None => (rows[ix].clone(), Vec::new(), Pixels::ZERO),
+            },
         };
         let row = pick_list::row(file_id(ix), &content, state, cx)
             .w_full()
@@ -380,6 +454,51 @@ fn render_dots(ix: usize, dots: &[Dot], cx: &Context<FileList>) -> Vec<AnyElemen
                     // The row under the dot would show the file.
                     cx.stop_propagation();
                     cx.emit(FileEvent::Route { file: ix, change });
+                }))
+                .into_any_element()
+        })
+        .collect()
+}
+
+/// The counts of row `ix`'s changes for each target. A click on one makes the next change it
+/// counts current. The count of the other targets has an outline in its colour in place of a
+/// fill.
+fn render_counts(ix: usize, counts: &[Count], cx: &Context<FileList>) -> Vec<AnyElement> {
+    counts
+        .iter()
+        .map(|count| {
+            let to = count.to.clone();
+            let (id, rest) = match &count.to {
+                Counted::Target(to) => (count_id(ix, *to), false),
+                Counted::Rest(_) => (rest_count_id(ix), true),
+            };
+            div()
+                .id(id)
+                .test_support()
+                .role(Role::Button)
+                .aria_label(count.name.clone())
+                .flex_none()
+                .w(COUNT_WIDTH)
+                .h(DOT_SIZE + DOT_GAP + DOT_GAP)
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .text_xs()
+                .map(|badge| {
+                    if rest {
+                        badge.border_1().border_color(count.colour).text_color(count.colour)
+                    } else {
+                        badge.bg(count.colour).text_color(COUNT_LABEL)
+                    }
+                })
+                .cursor_pointer()
+                .tooltip(crate::tooltip::build(count.name.clone()))
+                .child(count.changes.to_string())
+                .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                    // The row under the count would show the file on its first change.
+                    cx.stop_propagation();
+                    cx.emit(FileEvent::NextOf { file: ix, to: to.clone() });
                 }))
                 .into_any_element()
         })
