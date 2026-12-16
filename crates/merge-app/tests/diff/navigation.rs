@@ -245,3 +245,35 @@ fn navigation_centres_a_change_that_fits_and_tops_one_that_does_not(cx: &mut Tes
     settle_scroll(cx, o.window);
     assert_eq!(scroll_tops(cx, &o.view), (centred, centred, LINE));
 }
+
+/// Two changes of 5 lines, 5 lines apart, both in view while the first is centred.
+const NEAR_CHANGES: [std::ops::Range<usize>; 2] = [100..105, 110..115];
+
+fn near_changes(changed: &str) -> String {
+    use std::fmt::Write as _;
+    (0..REVEAL_LINES).fold(String::new(), |mut text, n| {
+        let prefix = if NEAR_CHANGES.iter().any(|c| c.contains(&n)) { changed } else { "l" };
+        writeln!(text, "{prefix}{n}").expect("a String takes any write");
+        text
+    })
+}
+
+#[gpui_kit::test]
+fn navigation_to_a_change_in_view_leaves_the_panes_still(cx: &mut TestAppContext) {
+    let files = Files::new(&near_changes("L"), &near_changes("R"));
+    let o = open(cx, &files);
+    settle_scroll(cx, o.window);
+    let height =
+        cx.read(|cx| o.view.read(cx).editor(Side::Left).read(cx).input_bounds().size.height);
+    let [first, second] = NEAR_CHANGES;
+    let centred = lines_tall(first.start) - (height - lines_tall(first.len())) / 2.;
+    assert_eq!(scroll_tops(cx, &o.view), (centred, centred, LINE));
+    assert!(lines_tall(second.end) <= centred + height, "the second change is in view");
+
+    press(cx, &o, "secondary-down");
+    settle_scroll(cx, o.window);
+    let left = near_changes("L");
+    let second_start: usize = left.split_inclusive('\n').take(second.start).map(str::len).sum();
+    assert_eq!(carets(cx, &o.view).0, second_start, "the caret is on the second change");
+    assert_eq!(scroll_tops(cx, &o.view), (centred, centred, LINE));
+}

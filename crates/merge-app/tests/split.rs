@@ -1288,6 +1288,107 @@ mod jj_repo {
         assert_eq!(note.as_deref(), Some("The split is undone."));
         assert_eq!(label(cx, started.window, SUMMARY_ID), "2 hunks");
     }
+
+    /// Lines in the file of the reveal tests.
+    const REVEAL_LINES: usize = 300;
+    /// The second change of the reveal tests: six lines that `@` rewrites. The first is line 5.
+    const FAR_CHANGE: std::ops::Range<usize> = 150..156;
+
+    /// The file of the reveal tests, with `@`'s text when `at` is true.
+    fn far_text(at: bool) -> Vec<u8> {
+        (0..REVEAL_LINES)
+            .map(|n| {
+                let changed = at && (n == 5 || FAR_CHANGE.contains(&n));
+                if changed { format!("R{n}\n") } else { format!("l{n}\n") }
+            })
+            .collect::<String>()
+            .into_bytes()
+    }
+
+    /// The byte where line `line`, from 0, of `@`'s text starts.
+    fn far_byte(line: usize) -> usize {
+        let text = far_text(true);
+        text.split_inclusive(|&b| b == b'\n').take(line).map(<[u8]>::len).sum()
+    }
+
+    /// The scroll top of each pane of the shown file, and the line height.
+    fn pane_tops(
+        cx: &mut TestAppContext,
+        started: &Started,
+    ) -> (gpui_kit::Pixels, gpui_kit::Pixels, gpui_kit::Pixels) {
+        let [left, right] = [Side::Left, Side::Right].map(|side| editor(cx, started, side));
+        cx.read(|cx| {
+            let top = |e: &Entity<EditorState>| -e.read(cx).scroll_offset().y;
+            let line = right.read(cx).line_height().expect("laid out");
+            (top(&left), top(&right), line)
+        })
+    }
+
+    /// Scroll the shown file's panes to `top`, through the `@` pane, as a wheel does.
+    fn scroll_panes_to(cx: &mut TestAppContext, started: &Started, top: gpui_kit::Pixels) {
+        let right = editor(cx, started, Side::Right);
+        right.update(cx, |state, cx| {
+            let offset = state.scroll_offset();
+            state.set_scroll_offset(gpui_kit::point(offset.x, -top), cx);
+        });
+        crate::common::settle_scroll(cx, started.window);
+    }
+
+    /// The far change is current after a click at `click` in it, the panes standing at `from`
+    /// before it; where the panes stand after, and the `@` pane's selection.
+    fn click_in_far_change(
+        cx: &mut TestAppContext,
+        from: impl Fn(gpui_kit::Pixels, gpui_kit::Pixels) -> gpui_kit::Pixels,
+        click: std::ops::Range<usize>,
+    ) -> (
+        gpui_kit::Pixels,
+        gpui_kit::Pixels,
+        gpui_kit::Pixels,
+        gpui_kit::Pixels,
+        std::ops::Range<usize>,
+    ) {
+        let fixture = one_file(&far_text(false), &far_text(true));
+        let (started, _) = start(cx, &fixture);
+        crate::common::settle_scroll(cx, started.window);
+        assert_eq!(current(cx, &started.view), Some(0));
+        let line = pane_tops(cx, &started).2;
+        let right = editor(cx, &started, Side::Right);
+        let height = cx.read(|cx| right.read(cx).input_bounds().size.height);
+        let top = from(line, height);
+        scroll_panes_to(cx, &started, top);
+        assert_eq!(pane_tops(cx, &started), (top, top, line), "the panes stand at the start");
+        right.update(cx, |state, cx| state.set_selected_range(click.clone(), cx));
+        crate::common::settle_scroll(cx, started.window);
+        assert_eq!(current(cx, &started.view), Some(1));
+        let (left_top, right_top, _) = pane_tops(cx, &started);
+        let selected = cx.read(|cx| right.read(cx).selected_range());
+        (left_top, right_top, line, height, selected)
+    }
+
+    #[gpui_kit::test]
+    fn a_click_in_a_change_cut_off_by_the_foot_scrolls_it_up_to_the_foot_and_keeps_the_selection(
+        cx: &mut TestAppContext,
+    ) {
+        // The view ends two lines into the change: its lines 150 and 151 show.
+        let foot = |line: gpui_kit::Pixels, height| line * 152. - height;
+        let start = far_byte(FAR_CHANGE.start);
+        let (left, right, line, height, selected) = click_in_far_change(cx, foot, start..start + 2);
+        // The change's last line, 155, ends at the foot of the view.
+        let end_at_foot = line * 156. - height;
+        assert_eq!((left, right), (end_at_foot, end_at_foot));
+        assert_eq!(selected, start..start + 2, "the selection stays");
+    }
+
+    #[gpui_kit::test]
+    fn a_click_in_a_change_in_view_leaves_the_panes_still(cx: &mut TestAppContext) {
+        let ten_above = |line: gpui_kit::Pixels, _| line * 140.;
+        let start = far_byte(FAR_CHANGE.start);
+        let (left, right, line, height, selected) =
+            click_in_far_change(cx, ten_above, start..start);
+        assert!(line * 16. <= height, "the view shows lines 140-155");
+        assert_eq!((left, right), (line * 140., line * 140.));
+        assert_eq!(selected, start..start);
+    }
 }
 
 /// The split window in git: the changes of the files on disk against `HEAD`, which the window

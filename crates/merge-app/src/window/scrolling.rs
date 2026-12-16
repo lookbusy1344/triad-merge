@@ -30,15 +30,16 @@ impl MergeWindow {
         self.scroll.view_height()
     }
 
-    /// Scroll the rows and the result each to its own lines of the region `go_to` set aside:
-    /// centred when they fit, else their first line at the top (spec §5). Runs in prepaint,
+    /// Scroll the rows and the result each to its own lines of the region `go_to` set aside,
+    /// as [`scroll::reveal_top`] places them (spec §5). Runs in prepaint,
     /// after the rows lay out and before the result does, so the rows' height is known and
     /// the result applies its top this frame. Before the result's first layout it waits a
     /// frame. Returns whether it placed the panes, which then need no sync this frame.
     pub(super) fn apply_reveal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(region) = self.scroll.revealing(self.session.document().regions().len()) else {
+        let Some(reveal) = self.scroll.revealing(self.session.document().regions().len()) else {
             return false;
         };
+        let region = reveal.region;
         let (line_h, result_view, result_span) = {
             let state = self.result.read(cx);
             let Some(line_h) = state.line_height() else {
@@ -55,8 +56,14 @@ impl MergeWindow {
             self.scroll.heights().span(first..first + self.rows.rows_in(region)),
             f32::from(self.typography.line_height()),
             f32::from(self.rows_view_height()),
+            reveal.rows_top,
         );
-        let result_top = scroll::reveal_top(result_span, f32::from(line_h), f32::from(result_view));
+        let result_top = scroll::reveal_top(
+            result_span,
+            f32::from(line_h),
+            f32::from(result_view),
+            reveal.result_top,
+        );
         // The caret sits at the start of a line, so the result goes back to the left edge, as
         // the caret's own scroll would take it.
         self.result.update(cx, |state, cx| {

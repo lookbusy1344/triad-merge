@@ -727,11 +727,25 @@ impl RouteView {
 
     fn change_picked(&mut self, file: usize, lines: &[Range<usize>; 2], cx: &mut Context<Self>) {
         let change = self.change_at(file, lines, cx);
-        if change.is_some() && change != self.current {
-            // No reveal: the change is on screen, and a reveal moves the caret off a selection.
+        if let Some(picked) = change
+            && change != self.current
+        {
             self.current = change;
+            self.reveal_in_place(picked, cx);
             cx.emit(Routed);
             cx.notify();
+        }
+    }
+
+    /// Bring `change` into view in the shown file's panes, and leave their carets and
+    /// selections.
+    fn reveal_in_place(&self, change: usize, cx: &mut Context<Self>) {
+        let Some(diff) = self.shown_diff().cloned() else {
+            return;
+        };
+        let lines = pane_lines(&diff, cx);
+        if let Some(lines) = change_lines(&self.changes[change], lines) {
+            diff.update(cx, |diff, cx| diff.reveal_lines(&lines, cx));
         }
     }
 
@@ -754,6 +768,7 @@ impl RouteView {
         });
         if let Some(change) = change {
             self.cycle(change, cx);
+            self.reveal_in_place(change, cx);
         }
     }
 

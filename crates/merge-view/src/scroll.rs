@@ -359,15 +359,28 @@ pub fn row_of_line(rows: &RowMap, doc: &MergeDocument, line: Line) -> Option<Row
     Some(rows.first_row(region).plus(within).min(RowIx::new(count - 1)))
 }
 
-/// The scroll top that brings `rows`, each `row_h` tall, into a view `view` tall: centred
-/// when they fit, else the first row at the top. Held at the top of the content; the pane
+/// The scroll top that brings `rows`, each `row_h` tall, into a view `view` tall that
+/// starts at `top`. Rows that fit stay where they are when the view shows all of them. When
+/// it shows part of them, the view moves until they end at its foot or start at its head.
+/// Out of view, they are centred. Taller rows stay where they are when the view shows part
+/// of them, and else start at the top of the view. Held at the top of the content; the pane
 /// holds it at the bottom.
 #[must_use]
-pub fn reveal_top(rows: Range<usize>, row_h: f32, view: f32) -> f32 {
-    let start = to_f32(rows.start) * row_h;
-    let height = to_f32(rows.len()) * row_h;
-    let top = if height <= view { start - (view - height) / 2.0 } else { start };
-    top.max(0.0)
+pub fn reveal_top(rows: Range<usize>, row_h: f32, view: f32, top: f32) -> f32 {
+    let (start, end) = (to_f32(rows.start) * row_h, to_f32(rows.end) * row_h);
+    let bottom = top + view;
+    let height = end - start;
+    let fits = height <= view;
+    let partly_shown = start < bottom && top < end;
+    let placed = match (fits, partly_shown) {
+        (true, _) if top <= start && end <= bottom => top,
+        (true, true) if start < top => start,
+        (true, true) => end - view,
+        (true, false) => start - (view - height) / 2.0,
+        (false, true) => top,
+        (false, false) => start,
+    };
+    placed.max(0.0)
 }
 
 /// Where a pane's view starts, held by a text line so that it survives a change of text,
@@ -571,37 +584,85 @@ mod tests {
 
     /// The row height of the reveal tests.
     const ROW: f32 = 10.0;
+    /// The view height of the reveal tests: 20 rows.
+    const VIEW: f32 = 200.0;
 
     #[test]
-    fn rows_that_fit_are_centred() {
-        // 12 rows, 120 px, leave 80 px: 40 above and 40 below.
-        assert_eq!(reveal_top(30..42, ROW, 200.0), 260.0);
+    fn rows_in_view_stay_where_they_are() {
+        // Rows 300..420 inside a view of 250..450.
+        assert_eq!(reveal_top(30..42, ROW, VIEW, 250.0), 250.0);
     }
 
     #[test]
-    fn rows_as_tall_as_the_view_start_at_the_top() {
-        assert_eq!(reveal_top(30..50, ROW, 200.0), 300.0);
+    fn rows_that_fill_the_view_exactly_stay_where_they_are() {
+        assert_eq!(reveal_top(30..50, ROW, VIEW, 300.0), 300.0);
     }
 
     #[test]
-    fn rows_taller_than_the_view_start_at_the_top() {
-        assert_eq!(reveal_top(30..51, ROW, 200.0), 300.0);
-        assert_eq!(reveal_top(30..530, ROW, 200.0), 300.0);
+    fn rows_that_fit_and_are_cut_by_the_foot_end_at_the_foot() {
+        // Rows 300..420 under a view of 200..400: the view moves down 20 px to end at 420.
+        assert_eq!(reveal_top(30..42, ROW, VIEW, 200.0), 220.0);
+    }
+
+    #[test]
+    fn rows_that_fit_and_are_cut_by_the_head_start_at_the_head() {
+        // Rows 300..420 over a view of 350..550: the view moves up 50 px to start at 300.
+        assert_eq!(reveal_top(30..42, ROW, VIEW, 350.0), 300.0);
+    }
+
+    #[test]
+    fn rows_that_fit_out_of_view_are_centred() {
+        // 120 px leave 80 px of the view: 40 above, 40 below.
+        assert_eq!(reveal_top(30..42, ROW, VIEW, 0.0), 260.0);
+        assert_eq!(reveal_top(30..42, ROW, VIEW, 900.0), 260.0);
+    }
+
+    #[test]
+    fn rows_that_fill_the_view_and_are_cut_by_a_row_move_by_that_row() {
+        // Rows 300..500, 200 px, in a view of 290..490 but for their last 10 px.
+        assert_eq!(reveal_top(30..50, ROW, VIEW, 290.0), 300.0);
+        assert_eq!(reveal_top(30..50, ROW, VIEW, 310.0), 300.0);
+    }
+
+    #[test]
+    fn rows_taller_than_the_view_and_partly_in_it_stay_where_they_are() {
+        // Rows 300..510: the view shows their foot, their head, or their middle.
+        assert_eq!(reveal_top(30..51, ROW, VIEW, 400.0), 400.0);
+        assert_eq!(reveal_top(30..51, ROW, VIEW, 150.0), 150.0);
+        assert_eq!(reveal_top(30..530, ROW, VIEW, 1000.0), 1000.0);
+    }
+
+    #[test]
+    fn rows_taller_than_the_view_and_out_of_it_start_at_the_top() {
+        assert_eq!(reveal_top(30..51, ROW, VIEW, 0.0), 300.0);
+        assert_eq!(reveal_top(30..51, ROW, VIEW, 600.0), 300.0);
+    }
+
+    #[test]
+    fn rows_taller_than_the_view_that_only_touch_it_start_at_the_top() {
+        // The view 100..300 ends where the rows start, and 510..710 starts where they end.
+        assert_eq!(reveal_top(30..51, ROW, VIEW, 100.0), 300.0);
+        assert_eq!(reveal_top(30..51, ROW, VIEW, 510.0), 300.0);
     }
 
     #[test]
     fn rows_near_the_top_hold_the_view_at_the_top() {
-        assert_eq!(reveal_top(3..5, ROW, 200.0), 0.0);
+        assert_eq!(reveal_top(3..5, ROW, VIEW, 100.0), 0.0);
     }
 
     #[test]
-    fn no_rows_centre_as_a_point() {
-        assert_eq!(reveal_top(30..30, ROW, 200.0), 200.0);
+    fn no_rows_in_view_stay_where_they_are() {
+        assert_eq!(reveal_top(30..30, ROW, VIEW, 250.0), 250.0);
+    }
+
+    #[test]
+    fn no_rows_out_of_view_centre_as_a_point() {
+        assert_eq!(reveal_top(30..30, ROW, VIEW, 0.0), 200.0);
     }
 
     #[test]
     fn a_view_with_no_height_puts_the_start_at_the_top() {
-        assert_eq!(reveal_top(30..31, ROW, 0.0), 300.0);
+        assert_eq!(reveal_top(30..31, ROW, 0.0, 0.0), 300.0);
     }
 
     #[test]

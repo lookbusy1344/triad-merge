@@ -523,3 +523,36 @@ fn a_jump_centres_the_rows_and_the_result_lines_each_by_their_own_height(cx: &mu
     let result_top = line * 100. - (result_h - lines) / 2.;
     assert_eq!(tops(cx, &view), (rows_top, result_top, line));
 }
+
+/// Two conflicts of 2 rows, 2 rows apart, at rows 100-101 and 104-105. Each takes 4 result
+/// lines, both sides: result lines 100-103 and 106-109.
+const NEAR_CONFLICTS: [std::ops::Range<usize>; 2] = [100..102, 104..106];
+
+fn near_conflicts(side: &str) -> String {
+    use std::fmt::Write as _;
+    (0..REVEAL_LINES).fold(String::new(), |mut text, n| {
+        let prefix = if NEAR_CONFLICTS.iter().any(|c| c.contains(&n)) { side } else { "l" };
+        writeln!(text, "{prefix}{n}").expect("a String takes any write");
+        text
+    })
+}
+
+#[gpui_kit::test]
+fn a_jump_to_a_conflict_in_view_leaves_each_pane_still(cx: &mut TestAppContext) {
+    let (window, view) =
+        open(cx, doc(&near_conflicts("l"), &near_conflicts("L"), &near_conflicts("R")));
+    settle_scroll(cx, window);
+    let (rows_h, result_h) = (rows_view(cx, &view), result_view(cx, &view));
+    let line = tops(cx, &view).2;
+    let [first, second] = NEAR_CONFLICTS;
+    let rows_top = row_top(first.start) - (rows_h - rows_tall(&first)) / 2.;
+    let result_top = line * 100. - (result_h - line * 4.) / 2.;
+    assert_eq!(tops(cx, &view), (rows_top, result_top, line), "the first conflict is centred");
+    assert!(row_top(second.end) <= rows_top + rows_h, "the second conflict's rows are in view");
+    assert!(line * 110. <= result_top + result_h, "the second conflict's lines are in view");
+
+    next_conflict(cx, window, Tool::NextConflict);
+    let caret = cx.read(|cx| view.read(cx).result_editor().read(cx).cursor_position().line);
+    assert_eq!(caret, 106, "the caret is on the second conflict");
+    assert_eq!(tops(cx, &view), (rows_top, result_top, line));
+}

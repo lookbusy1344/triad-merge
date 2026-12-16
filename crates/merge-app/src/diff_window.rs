@@ -489,6 +489,16 @@ struct DiskRead {
     map: Option<LineMap>,
 }
 
+/// A region waiting to come into view.
+#[derive(Clone, Copy)]
+struct Reveal {
+    region: RegionIx,
+    /// The panes' shared top before the jump, read before the carets move and scroll them.
+    top: f32,
+    /// The carets moved to the start of a line, so the panes go back to the left edge.
+    to_left_edge: bool,
+}
+
 /// The view top a reload keeps (spec §6.1). Both panes take it once they lay out with the
 /// new text, and again once the recompute after the reload re-levels them.
 #[derive(Clone, Copy)]
@@ -605,7 +615,7 @@ pub struct DiffWindow {
     /// the regions change.
     wrap_fit: Option<WrapFit>,
     /// The region `go_to` moved to, which both panes scroll into view once laid out.
-    reveal: Option<RegionIx>,
+    reveal: Option<Reveal>,
     /// The view top a reload keeps, until the recompute after it re-levels the panes.
     held_top: Option<HeldTop>,
     /// The collapsed unchanged regions.
@@ -999,6 +1009,29 @@ impl DiffWindow {
 
     /// Make the difference that holds `lines`, left then right, current, and bring it into
     /// view. Lines that no difference holds do nothing.
+    /// Bring the change that holds `lines` into view as a jump does, and leave the carets,
+    /// the selection and the sideways scroll.
+    pub fn reveal_lines(&mut self, lines: &[Range<usize>; 2], cx: &mut Context<Self>) {
+        if let Some(region) = change_holding(self.session.document(), lines) {
+            self.set_reveal(region, false, cx);
+            cx.notify();
+        }
+    }
+
+    /// Bring `region` into view at the next layout. A reveal that still waits keeps the top
+    /// the view showed last.
+    fn set_reveal(&mut self, region: RegionIx, to_left_edge: bool, cx: &App) {
+        let reveal = match self.reveal {
+            Some(waiting) => Reveal {
+                region,
+                top: waiting.top,
+                to_left_edge: waiting.to_left_edge || to_left_edge,
+            },
+            None => Reveal { region, top: f32::from(self.shared_top(cx)), to_left_edge },
+        };
+        self.reveal = Some(reveal);
+    }
+
     pub fn go_to_lines(
         &mut self,
         lines: &[Range<usize>; 2],
@@ -1809,6 +1842,8 @@ impl DiffWindow {
         cx: &mut Context<Self>,
     ) {
         let other = region_bytes(self.session.document(), side.other(), region).start;
+        // Read before the carets move, as each caret's own scroll moves its pane.
+        self.set_reveal(region, true, cx);
         // Moving a caret focuses its editor, so `side` goes last and keeps the focus.
         for (to, at) in [(side.other(), other), (side, at)] {
             self.pane(to).editor.update(cx, |state, cx| {
@@ -1817,7 +1852,6 @@ impl DiffWindow {
             });
         }
         self.pinned = Some(Pin { side, region, caret: at });
-        self.reveal = Some(region);
         self.held_top = None;
         cx.notify();
     }
@@ -2373,18 +2407,19 @@ impl DiffWindow {
         });
     }
 
-    /// Scroll both panes to the region `go_to` set aside: centred when it fits, else its
-    /// first row at the top. Runs before the left pane lays out, with the height of its last
+    /// Scroll both panes to the region `go_to` set aside, as
+    /// [`merge_view::scroll::reveal_top`] places it. Runs before the left pane lays out, with the height of its last
     /// layout; before the first layout it waits a frame.
     fn apply_reveal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A recompute since `go_to` may have dropped the region.
         let regions = self.session.document().regions().len();
-        let Some(region) = self.reveal.take().filter(|r| r.get() < regions) else {
+        let Some(reveal) = self.reveal.take().filter(|r| r.region.get() < regions) else {
             return;
         };
+        let region = reveal.region;
         let state = self.pane(Side::Left).editor.read(cx);
         let Some(line_h) = state.line_height() else {
-            self.reveal = Some(region);
+            self.reveal = Some(reveal);
             window.refresh();
             return;
         };
@@ -2393,13 +2428,17 @@ impl DiffWindow {
             self.region_display_rows(region, cx),
             f32::from(line_h),
             f32::from(view),
+            reveal.top,
         );
-        // The carets sit at the start of a line, so the panes go back to the left edge, as
-        // the carets' own scroll would take them.
+        // Carets at the start of a line take the panes back to the left edge, as the carets'
+        // own scroll would.
+        let left = reveal.to_left_edge.then_some(Pixels::ZERO);
         for side in SIDES {
-            self.scroll_pane(side, ScrollTarget { left: Some(Pixels::ZERO), top: Some(px(top)) });
+            self.scroll_pane(side, ScrollTarget { left, top: Some(px(top)) });
         }
-        self.sideways_sync.place(0.0, 0.0);
+        if reveal.to_left_edge {
+            self.sideways_sync.place(0.0, 0.0);
+        }
     }
 
     /// Where `side`'s view starts, by line; `None` before its first layout.

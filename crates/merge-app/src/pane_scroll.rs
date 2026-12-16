@@ -40,6 +40,16 @@ pub(crate) struct Synced {
     pub(crate) rows_moved: bool,
 }
 
+/// A region waiting to come into view, with the view tops from before the jump.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Reveal {
+    pub(crate) region: RegionIx,
+    /// The rows' top before the jump.
+    pub(crate) rows_top: f32,
+    /// The result's top before the jump, read before its caret moves and scrolls it.
+    pub(crate) result_top: f32,
+}
+
 /// The merge window's scroll state.
 pub(crate) struct PaneScroll {
     list: UniformListScrollHandle,
@@ -56,7 +66,7 @@ pub(crate) struct PaneScroll {
     /// Where the panes stood at the last sync; `None` with scroll sync off.
     syncs: Option<ScrollSyncs>,
     /// The region `go_to` moved to, which both panes bring into view once laid out.
-    reveal: Option<RegionIx>,
+    reveal: Option<Reveal>,
 }
 
 impl PaneScroll {
@@ -203,15 +213,20 @@ impl PaneScroll {
         self.sideways.scroll_to(left, sources)
     }
 
-    /// Bring `region` into view once the panes lay out.
-    pub(crate) fn reveal(&mut self, region: RegionIx) {
-        self.reveal = Some(region);
+    /// Bring `region` into view once the panes lay out, from the result's top `result_top`
+    /// before the jump. A reveal that still waits keeps the tops it found, which the view
+    /// showed last.
+    pub(crate) fn reveal(&mut self, region: RegionIx, result_top: f32) {
+        let tops = self.reveal.map_or((f32::from(self.top()), result_top), |waiting| {
+            (waiting.rows_top, waiting.result_top)
+        });
+        self.reveal = Some(Reveal { region, rows_top: tops.0, result_top: tops.1 });
     }
 
     /// The region waiting to come into view, of a document with `regions` regions. A region
     /// an edit merged away is dropped.
-    pub(crate) fn revealing(&mut self, regions: usize) -> Option<RegionIx> {
-        self.reveal = self.reveal.filter(|region| region.get() < regions);
+    pub(crate) fn revealing(&mut self, regions: usize) -> Option<Reveal> {
+        self.reveal = self.reveal.filter(|reveal| reveal.region.get() < regions);
         self.reveal
     }
 
@@ -392,8 +407,8 @@ mod tests {
         let mut scroll = synced(Wrap::Off);
         scroll.scroll_sideways_to(px(50.), &SOURCES);
         scroll.sync(0., 50., double, half, &SOURCES);
-        scroll.reveal(RegionIx::new(3));
-        assert_eq!(scroll.revealing(4), Some(RegionIx::new(3)));
+        scroll.reveal(RegionIx::new(3), 0.);
+        assert_eq!(scroll.revealing(4).map(|reveal| reveal.region), Some(RegionIx::new(3)));
         scroll.revealed(100., 70., &SOURCES);
         assert_eq!(scroll.revealing(4), None);
         assert_eq!((scroll.top(), scroll.sideways().left()), (px(100.), Pixels::ZERO));
@@ -402,9 +417,21 @@ mod tests {
     }
 
     #[test]
+    fn a_second_jump_before_the_first_lands_keeps_the_tops_the_view_showed() {
+        let mut scroll = synced(Wrap::Off);
+        scroll.set_top(30.);
+        scroll.reveal(RegionIx::new(1), 60.);
+        // The first jump's caret scrolled the result, and a sync the rows, before it landed.
+        scroll.set_top(90.);
+        scroll.reveal(RegionIx::new(2), 180.);
+        let expected = Reveal { region: RegionIx::new(2), rows_top: 30., result_top: 60. };
+        assert_eq!(scroll.revealing(4), Some(expected));
+    }
+
+    #[test]
     fn a_region_merged_away_is_not_revealed() {
         let mut scroll = synced(Wrap::Off);
-        scroll.reveal(RegionIx::new(3));
+        scroll.reveal(RegionIx::new(3), 0.);
         assert_eq!(scroll.revealing(3), None);
         assert_eq!(scroll.revealing(4), None, "dropped, not waiting");
     }

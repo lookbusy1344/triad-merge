@@ -1815,12 +1815,13 @@ impl MergeWindow {
     fn go_to(&mut self, region: RegionIx, window: &mut Window, cx: &mut Context<Self>) {
         let region = region.min(RegionIx::new(self.session.document().regions().len() - 1));
         let caret = self.session.document().region_start(region);
+        let result_top = -f32::from(self.result.read(cx).scroll_offset().y);
         self.result.update(cx, |state, cx| {
             let position = state.text().offset_to_position(caret.get());
             state.set_cursor_position(position, window, cx);
         });
         self.pinned = Some(Pin { region, caret });
-        self.scroll.reveal(region);
+        self.scroll.reveal(region, result_top);
         cx.notify();
     }
 
