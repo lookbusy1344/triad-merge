@@ -38,6 +38,12 @@ Dependency upgrades follow `jj-upgrade.md` and `gpui-kit-upgrade.md`. `script/ch
 
 Discovery refuses two operation heads and does not change them in jj and internal jj repositories (`vcs-jj/tests/main.rs`, `DESIGN.md` §A7.1).
 
+Escape and Return in the macOS alerts have only a manual check with a hardware keyboard. Unit tests examine the cancel flag of a button only. A synthetic Escape from automation does not reach an AppKit sheet, also in TextEdit. Thus no automatic test can press these keys.
+
+- The close question of Split and Absorb passes: Escape takes Keep Editing and keeps the draft, and Return does nothing while Done is off.
+- The Refresh question of Split and Absorb has the same Keep Editing cancel button. Test its keys by hand.
+- The other prompts, such as the save, output-change and tree-window questions, give Keep Editing or Cancel an ordinary button. Escape probably does nothing in them, but spec §2.2 says that Escape takes Keep Editing. Test each by hand, then make its safe answer the cancel button.
+
 ### 3.2 Release checks and packaging
 
 Routine release checks are in `release-checklist.md` and `test-repos.md`. They tell which checks to do for a release or for a change that affects them. They are not a separate list of work for 1.0.
