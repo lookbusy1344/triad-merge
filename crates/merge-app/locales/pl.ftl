@@ -36,7 +36,7 @@ prompt-no-output = To okno nie ma pliku wyjściowego.
 prompt-quit = Zakończ
 prompt-try-again = Spróbuj ponownie
 prompt-restore-session = Przywrócić poprzednią sesję?
-prompt-restore-detail = Sesja na tych plikach zakończyła się przed rozwiązaniem scalania. Jej wybory i edycje mogą wrócić.
+prompt-restore-detail = Sesja pracy z tymi plikami zakończyła się przed rozwiązaniem scalania. Możesz przywrócić wybory i edycje.
 prompt-restore = Przywróć
 prompt-start-over = Zacznij od nowa
 prompt-cannot-restore = Nie można przywrócić sesji
@@ -44,7 +44,7 @@ prompt-save-changes = Zapisać zmiany?
 prompt-close-choices = Zamknąć bez zapisania wyborów?
 prompt-close-choices-detail = Odrzuć zamyka okno i niczego nie zapisuje.
 prompt-refresh-choices = Wyświetlić zmiany ponownie?
-prompt-refresh-choices-detail = Odśwież odrzuca wybory dokonane od ostatniej listy.
+prompt-refresh-choices-detail = Odświeżenie odrzuci wybory dokonane od ostatniego wyświetlenia listy.
 prompt-cannot-save = Nie można zapisać pliku
 prompt-cannot-open = Nie można otworzyć pliku
 prompt-ok = OK
@@ -326,9 +326,9 @@ menu-take-left = Weź lewą
 menu-take-right = Weź prawą
 menu-take-left-then-right = Weź lewą, potem prawą
 menu-take-right-then-left = Weź prawą, potem lewą
-menu-take-sorted-union = Weź posortowaną sumę
-menu-take-left-all-unresolved = Weź lewą we wszystkich nierozwiązanych
-menu-take-right-all-unresolved = Weź prawą we wszystkich nierozwiązanych
+menu-take-sorted-union = Weź posortowaną sumę zbiorów
+menu-take-left-all-unresolved = Weź lewą stronę we wszystkich nierozwiązanych konfliktach
+menu-take-right-all-unresolved = Weź prawą stronę we wszystkich nierozwiązanych konfliktach
 menu-take-whole-left = Weź cały lewy plik
 menu-take-whole-right = Weź cały prawy plik
 menu-executable = Zachowaj zmianę bitu wykonywalności
@@ -346,7 +346,7 @@ menu-syntax = Podświetlanie składni
 menu-soft-wrap = Zawijanie wierszy
 menu-whitespace = Pokaż białe znaki
 menu-collapse-unchanged = Zwiń niezmienione
-menu-unified = Ujednolicony
+menu-unified = Widok ujednolicony
 menu-scroll-sync = Synchronizuj przewijanie wyniku
 
 ## Toolbar
@@ -496,7 +496,7 @@ moved-to-left = Przeniesiony blok: do drugiego końca, lewa wiersz { $line }
 moved-to-right = Przeniesiony blok: do drugiego końca, prawa wiersz { $line }
 diff-pane-left = Lewa: { $name }
 diff-pane-right = Prawa: { $name }
-diff-pane-unified = Ujednolicony: { $left } względem { $right }
+diff-pane-unified = Widok ujednolicony: { $left } względem { $right }
 
 ## Status bar
 
@@ -554,7 +554,7 @@ choice-left = Lewa
 choice-right = Prawa
 choice-left-then-right = Lewa + prawa
 choice-right-then-left = Prawa + lewa
-action-sorted-union = Posortowana suma
+action-sorted-union = Posortowana suma zbiorów
 suggested = Sugestia: { $action }
 suggested-carry = Sugestia: przenieś edycję z { $from } do wiersza { $line }
 suggested-drop = Sugestia: usuń duplikat wiersza { $line }

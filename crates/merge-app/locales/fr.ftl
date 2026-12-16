@@ -35,7 +35,7 @@ prompt-no-output = Aucun fichier de sortie.
 prompt-quit = Quitter
 prompt-try-again = Réessayer
 prompt-restore-session = Restaurer la session précédente ?
-prompt-restore-detail = Une session sur ces fichiers s’est terminée avant la résolution de sa fusion. Ses choix et modifications peuvent être récupérés.
+prompt-restore-detail = Une session sur ces fichiers a pris fin avant la résolution des conflits. Vous pouvez restaurer vos choix et vos modifications.
 prompt-restore = Restaurer
 prompt-start-over = Recommencer
 prompt-cannot-restore = Impossible de restaurer la session
@@ -43,7 +43,7 @@ prompt-save-changes = Enregistrer les modifications ?
 prompt-close-choices = Fermer sans écrire les choix ?
 prompt-close-choices-detail = Abandonner ferme la fenêtre et n’écrit rien.
 prompt-refresh-choices = Lister de nouveau les modifications ?
-prompt-refresh-choices-detail = Actualiser abandonne les choix faits depuis le dernier listage.
+prompt-refresh-choices-detail = L’actualisation annule les choix effectués depuis le dernier affichage de la liste.
 prompt-cannot-save = Impossible d’enregistrer le fichier
 prompt-cannot-open = Impossible d’ouvrir le fichier
 prompt-ok = OK
@@ -141,7 +141,7 @@ inherited = (hérité)
 stack-resolved = { $path } résolu dans { $change }.
 stack-saved-conflicts = { $path } enregistré dans { $change } avec des conflits.
 stack-error = La fusion de { $path } dans { $change } s’est terminée par une erreur.
-stack-inherited = { $path } dans { $change } hérite son conflit de { $origin }. Le résoudre d’abord dans { $origin } le fait disparaître ici ; une résolution enregistrée ici d’abord entrera probablement de nouveau en conflit.
+stack-inherited = { $path } dans { $change } hérite du conflit de { $origin }. Résolvez-le d’abord dans { $origin } pour le faire disparaître ici. Si vous enregistrez d’abord une résolution ici, le conflit risque de réapparaître.
 preview-resolves = L’enregistrement résout le chemin dans { $change }.
 preview-keeps = L’enregistrement laisse des conflits dans { $change }.
 preview-no-rebase = Aucun descendant n’est rebasé.
@@ -317,8 +317,8 @@ menu-take-right = Prendre droite
 menu-take-left-then-right = Prendre gauche puis droite
 menu-take-right-then-left = Prendre droite puis gauche
 menu-take-sorted-union = Prendre l’union triée
-menu-take-left-all-unresolved = Prendre gauche pour les non résolus
-menu-take-right-all-unresolved = Prendre droite pour les non résolus
+menu-take-left-all-unresolved = Prendre la gauche pour tous les conflits non résolus
+menu-take-right-all-unresolved = Prendre la droite pour tous les conflits non résolus
 menu-take-whole-left = Prendre tout le fichier de gauche
 menu-take-whole-right = Prendre tout le fichier de droite
 menu-executable = Garder le changement du bit d’exécution
@@ -335,8 +335,8 @@ menu-blame = Origine des lignes
 menu-syntax = Coloration syntaxique
 menu-soft-wrap = Retour à la ligne
 menu-whitespace = Caractères blancs
-menu-collapse-unchanged = Replier l’inchangé
-menu-unified = Unifiée
+menu-collapse-unchanged = Replier les lignes inchangées
+menu-unified = Vue unifiée
 menu-scroll-sync = Défilement synchronisé du résultat
 
 ## Toolbar
@@ -485,7 +485,7 @@ moved-to-left = Bloc déplacé : aller à son autre bout, ligne { $line } de gau
 moved-to-right = Bloc déplacé : aller à son autre bout, ligne { $line } de droite
 diff-pane-left = Gauche : { $name }
 diff-pane-right = Droite : { $name }
-diff-pane-unified = Unifiée : { $left } contre { $right }
+diff-pane-unified = Vue unifiée : { $left } contre { $right }
 
 ## Status bar
 

@@ -570,6 +570,17 @@ mod tests {
     }
 
     #[test]
+    fn status_bar_counts_agree_with_a_count_of_one() {
+        let count = |locale, id, count: usize| format_in(locale, id, &[("count", count.into())]);
+        assert_eq!(count(Locale::Es, "word-merged", 1), "1 fusionado por palabra");
+        assert_eq!(count(Locale::Es, "word-merged", 2), "2 fusionados por palabra");
+        assert_eq!(count(Locale::Sv, "word-merged", 1), "1 sammanslagen ord för ord");
+        assert_eq!(count(Locale::Sv, "word-merged", 2), "2 sammanslagna ord för ord");
+        assert_eq!(count(Locale::Sv, "unresolved", 1), "1 olöst");
+        assert_eq!(count(Locale::Sv, "unresolved", 0), "0 olösta");
+    }
+
+    #[test]
     fn a_count_picks_the_plural_form_of_its_language() {
         let lines =
             |locale, count: usize| format_in(locale, "lines-deleted", &[("count", count.into())]);

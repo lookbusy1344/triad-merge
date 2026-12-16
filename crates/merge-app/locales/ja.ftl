@@ -59,7 +59,7 @@ prompt-cannot-update-working-copy = 作業コピーを更新できません
 prompt-update-working-copy = 作業コピーを更新
 prompt-not-now = 後で
 prompt-changed-on-disk = { $name } がディスク上で変更されました。
-prompt-descendants-changed = 保存すると { $count } 個の子孫の競合が変わります。
+prompt-descendants-changed = 保存すると { $count } 個の子孫コミットの競合が変わります。
 prompt-unresolved-detail = { $count } 件の競合がマーカーを残し、git や jj はマージを未解決と見なします。
 prompt-unresolved-detail-git = { $count } 件の競合がマーカーを残し、git や jj はマージを未解決と見なします。その後 git mergetool が自身のファイルのコピーを戻すので、このセッションを復元するにはもう一度実行してください。
 
@@ -96,7 +96,7 @@ stack-error = { $change } の { $path } のマージはエラーで終了しま�
 stack-inherited = { $change } の { $path } は { $origin } から競合を引き継いでいます。先に { $origin } で解決すると、ここでも競合が解消されます。ここで先に解決して保存すると、競合が再発する可能性が高くなります。
 preview-resolves = 保存すると { $change } のこのパスは解決します。
 preview-keeps = 保存しても { $change } に競合が残ります。
-preview-no-rebase = リベースされる子孫はありません。
+preview-no-rebase = リベースされる子孫コミットはありません。
 
 ## Status icons
 
@@ -253,8 +253,8 @@ menu-take-right = 右を採用
 menu-take-left-then-right = 左、次に右を採用
 menu-take-right-then-left = 右、次に左を採用
 menu-take-sorted-union = ソートした和集合を採用
-menu-take-left-all-unresolved = 未解決のすべてで左を採用
-menu-take-right-all-unresolved = 未解決のすべてで右を採用
+menu-take-left-all-unresolved = 未解決の競合すべてで左を採用
+menu-take-right-all-unresolved = 未解決の競合すべてで右を採用
 menu-take-whole-left = 左のファイル全体を採用
 menu-take-whole-right = 右のファイル全体を採用
 menu-executable = 実行ビットの変更を残す
@@ -264,7 +264,7 @@ menu-next-difference = 次の差分
 menu-previous-difference = 前の差分
 menu-next-conflict = 次の競合
 menu-previous-conflict = 前の競合
-menu-go-to-move-end = 移動のもう一方の端へ
+menu-go-to-move-end = 移動元と移動先を切り替え
 menu-go-to-file-list = ファイル一覧へ
 menu-base-pane = ベースペイン
 menu-blame = 行の由来

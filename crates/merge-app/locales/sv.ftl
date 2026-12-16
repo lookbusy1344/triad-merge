@@ -34,7 +34,7 @@ prompt-no-output = Det här fönstret har ingen utdatafil.
 prompt-quit = Avsluta
 prompt-try-again = Försök igen
 prompt-restore-session = Återställa förra sessionen?
-prompt-restore-detail = En session med de här filerna slutade innan sammanslagningen var löst. Dess val och redigeringar kan komma tillbaka.
+prompt-restore-detail = En session med de här filerna avslutades innan sammanslagningen löstes. Du kan återställa dina val och redigeringar.
 prompt-restore = Återställ
 prompt-start-over = Börja om
 prompt-cannot-restore = Kan inte återställa sessionen
@@ -53,7 +53,7 @@ prompt-keep-mine = Behåll min
 prompt-working-copy-stale = Sparat, men arbetskopian är inaktuell
 prompt-working-copy-stale-detail = jj kunde inte uppdatera filerna på disken efter sparandet. Åtgärda orsaken, till exempel en skrivskyddad mapp, och uppdatera sedan arbetskopian.
 prompt-index-left-alone = Sparat, men gits index lämnas som det är
-prompt-index-left-alone-detail = Konflikten har ändrats utanför triad sedan sammanslagningen öppnades: git add, git merge --abort, en commit eller en ny sammanslagning. Filen innehåller resultatet; kör git add för att köa den.
+prompt-index-left-alone-detail = Konflikten har ändrats utanför triad sedan sammanslagningen öppnades: git add, git merge --abort, en commit eller en ny sammanslagning. Filen innehåller resultatet. Kör git add för att lägga till filen i indexet.
 prompt-cannot-update-working-copy = Kan inte uppdatera arbetskopian
 prompt-update-working-copy = Uppdatera arbetskopian
 prompt-not-now = Inte nu
@@ -316,8 +316,8 @@ menu-take-right = Ta höger
 menu-take-left-then-right = Ta vänster, sedan höger
 menu-take-right-then-left = Ta höger, sedan vänster
 menu-take-sorted-union = Ta sorterad union
-menu-take-left-all-unresolved = Ta vänster för alla olösta
-menu-take-right-all-unresolved = Ta höger för alla olösta
+menu-take-left-all-unresolved = Ta vänster i alla olösta konflikter
+menu-take-right-all-unresolved = Ta höger i alla olösta konflikter
 menu-take-whole-left = Ta hela vänstra filen
 menu-take-whole-right = Ta hela högra filen
 menu-executable = Behåll ändring av körbarhetsbiten
@@ -335,7 +335,7 @@ menu-syntax = Syntaxmarkering
 menu-soft-wrap = Radbrytning
 menu-whitespace = Visa blanktecken
 menu-collapse-unchanged = Fäll ihop oförändrat
-menu-unified = Sammanslagen
+menu-unified = Enspaltsvy
 menu-scroll-sync = Rulla resultatet synkront
 
 ## Toolbar
@@ -398,8 +398,8 @@ role-change = Ändring
 role-selected = Urval
 selection-markers = Filen innehåller konfliktmarkeringar. jj läser tillbaka dem, så behåll eller släpp varje konflikt i sin helhet.
 select-title = Välj ändringar
-select-title-stage = Köa ändringar
-select-title-unstage = Avköa ändringar
+select-title-stage = Lägg till ändringar i indexet
+select-title-unstage = Ta bort ändringar från indexet
 select-title-discard = Kasta ändringar
 select-note-stage = Ändringar du behåller läggs i indexet. Filerna förblir som de är.
 select-note-unstage = Ändringar du behåller stannar i indexet. De du släpper lämnar det; filerna förblir som de är.
@@ -480,7 +480,7 @@ moved-to-left = Flyttat block: gå till andra änden, vänster rad { $line }
 moved-to-right = Flyttat block: gå till andra änden, höger rad { $line }
 diff-pane-left = Vänster: { $name }
 diff-pane-right = Höger: { $name }
-diff-pane-unified = Sammanslagen: { $left } mot { $right }
+diff-pane-unified = Enspaltsvy: { $left } mot { $right }
 
 ## Status bar
 
@@ -493,8 +493,16 @@ encoding-utf16le-bom = UTF-16 LE med BOM
 encoding-utf16be-bom = UTF-16 BE med BOM
 encoding-utf8-as-windows-1252 = UTF-8 läst som Windows-1252
 inputs-differ = { $encoding } (indata skiljer sig)
-word-merged = { $count } sammanslagna per ord
-unresolved = { $count } olösta
+word-merged =
+    { $count ->
+        [one] { $count } sammanslagen ord för ord
+       *[other] { $count } sammanslagna ord för ord
+    }
+unresolved =
+    { $count ->
+        [one] { $count } olöst
+       *[other] { $count } olösta
+    }
 mixed-endings = blandade radslut
 journal-off-shared = ingen journal: den här sammanslagningen är öppen i ett annat fönster
 journal-off-unlocked = ingen journal: den kan inte låsas
@@ -611,11 +619,11 @@ err-index-conflicted = indexet innehåller konflikter; lös dem först
 err-working-copy-moved = arbetskopian har ändrats sedan lista { $id }; lista ändringarna igen
 err-cannot-sign = commit.gpgsign är på, och triad kan inte signera incheckningar
 err-git-no-identity = user.name och user.email är inte satta; git behöver dem för incheckningar
-err-git-staged-only = { $path } har en köad ändring som inte finns på disken; köa filen eller ta bort ändringen från indexet först
+err-git-staged-only = { $path } har en ändring i indexet som saknas på disken. Lägg först till filen i indexet eller ta bort ändringen från indexet
 err-sparse-index = indexet är ett glest index, som triad inte kan läsa; kör först git sparse-checkout reapply --no-sparse-index
 -see-op-log = se jj op log
-err-changed-since-absorb = lagret har ändrats sedan absorberingen, som inte ångras; { -see-op-log }
-err-changed-since-split = lagret har ändrats sedan uppdelningen, som inte ångras; { -see-op-log }
+err-changed-since-absorb = förrådet har ändrats sedan absorberingen, som inte ångras; { -see-op-log }
+err-changed-since-split = förrådet har ändrats sedan uppdelningen, som inte ångras; { -see-op-log }
 err-absorb-parallel-with-children = @ har barn; absorb --parallel kräver @ utan barn
 err-changed-since-preview = förrådet har ändrats sedan förhandsvisningen vid operation { $op }; inget skrevs. Spara igen för en ny förhandsvisning
 err-same-file = kan inte spara { $path }: båda sidorna är den här filen, med olika ändringar

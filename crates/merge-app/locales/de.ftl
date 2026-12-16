@@ -34,7 +34,7 @@ prompt-no-output = Dieses Fenster hat keine Ausgabedatei.
 prompt-quit = Beenden
 prompt-try-again = Erneut versuchen
 prompt-restore-session = Vorige Sitzung wiederherstellen?
-prompt-restore-detail = Eine Sitzung zu diesen Dateien endete, bevor ihr Merge gelöst war. Ihre Auswahlen und Bearbeitungen lassen sich wiederherstellen.
+prompt-restore-detail = Eine Sitzung für diese Dateien endete, bevor die Merge-Konflikte gelöst waren. Die Auswahl und die Bearbeitungen lassen sich wiederherstellen.
 prompt-restore = Wiederherstellen
 prompt-start-over = Neu beginnen
 prompt-cannot-restore = Die Sitzung kann nicht wiederhergestellt werden
@@ -316,8 +316,8 @@ menu-take-right = Rechts übernehmen
 menu-take-left-then-right = Links, dann rechts übernehmen
 menu-take-right-then-left = Rechts, dann links übernehmen
 menu-take-sorted-union = Sortierte Vereinigung übernehmen
-menu-take-left-all-unresolved = Links für alle ungelösten übernehmen
-menu-take-right-all-unresolved = Rechts für alle ungelösten übernehmen
+menu-take-left-all-unresolved = Links für alle ungelösten Konflikte übernehmen
+menu-take-right-all-unresolved = Rechts für alle ungelösten Konflikte übernehmen
 menu-take-whole-left = Ganze linke Datei übernehmen
 menu-take-whole-right = Ganze rechte Datei übernehmen
 menu-executable = Änderung des Ausführungsbits behalten
@@ -335,7 +335,7 @@ menu-syntax = Syntaxhervorhebung
 menu-soft-wrap = Zeilenumbruch
 menu-whitespace = Leerraum zeigen
 menu-collapse-unchanged = Unverändertes einklappen
-menu-unified = Einheitlich
+menu-unified = Einspaltige Ansicht
 menu-scroll-sync = Ergebnis synchron scrollen
 
 ## Toolbar
@@ -480,7 +480,7 @@ moved-to-left = Verschobener Block: zum anderen Ende, links Zeile { $line }
 moved-to-right = Verschobener Block: zum anderen Ende, rechts Zeile { $line }
 diff-pane-left = Links: { $name }
 diff-pane-right = Rechts: { $name }
-diff-pane-unified = Einheitlich: { $left } gegen { $right }
+diff-pane-unified = Einspaltige Ansicht: { $left } gegen { $right }
 
 ## Status bar
 
@@ -611,7 +611,7 @@ err-index-conflicted = der Index enthält Konflikte; zuerst auflösen
 err-working-copy-moved = die Arbeitskopie hat sich seit Liste { $id } geändert; Änderungen erneut auflisten
 err-cannot-sign = commit.gpgsign ist aktiv, und triad kann Commits nicht signieren
 err-git-no-identity = user.name und user.email sind nicht gesetzt; git benötigt sie für Commits
-err-git-staged-only = { $path } hat eine gestagte Änderung, die nicht auf dem Datenträger ist; zuerst die Datei stagen oder die Änderung unstagen
+err-git-staged-only = { $path } enthält eine vorgemerkte Änderung, die auf dem Datenträger fehlt. Zuerst die Datei vormerken oder die Vormerkung der Änderung aufheben
 err-sparse-index = der Index ist ein Sparse-Index, den triad nicht lesen kann; zuerst git sparse-checkout reapply --no-sparse-index ausführen
 -see-op-log = siehe jj op log
 err-changed-since-absorb = das Repository hat sich seit dem Absorbieren geändert, das nicht widerrufen wird; { -see-op-log }
