@@ -177,6 +177,10 @@ pub(crate) mod prompt {
         start_over = "prompt-start-over";
         cannot_restore = "prompt-cannot-restore";
         save_changes = "prompt-save-changes";
+        close_choices = "prompt-close-choices";
+        close_choices_detail = "prompt-close-choices-detail";
+        refresh_choices = "prompt-refresh-choices";
+        refresh_choices_detail = "prompt-refresh-choices-detail";
         save = "menu-save";
         cannot_save = "prompt-cannot-save";
         cannot_open = "prompt-cannot-open";

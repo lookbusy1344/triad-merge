@@ -13,7 +13,8 @@
 //! more to move, Done ends the run without a write. When Done leaves a commit with a new
 //! conflict or the working copy stale, the window stays, says so and lists the hunks again.
 //! After a write that keeps the window, Undo puts the repository back as it was before the
-//! write. Cancel or closing the window ends the run with 0.
+//! write. Cancel or closing the window ends the run with 0. A close or Refresh with choices
+//! asks first ([`route_host::request_close`]).
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -135,7 +136,7 @@ pub fn start(
         &settings,
         strings::absorb_title(),
         shared,
-        AbsorbWindow::close_requested,
+        route_host::request_close::<AbsorbWindow>,
         move |host| AbsorbWindow {
             start,
             host,
@@ -294,25 +295,10 @@ impl AbsorbWindow {
         self.abandoned_at.is_some() && self.abandoned_at == self.host.applied_at
     }
 
-    /// Whether Done closes without a write: Save wrote hunks, and nothing leaves `@` now.
+    /// Whether Done closes without a write: Save wrote hunks, nothing leaves `@` now, and no
+    /// new commit is added or described.
     fn finishes_unwritten(&self, cx: &App) -> bool {
-        self.saved && !self.moves(cx)
-    }
-
-    /// Whether Done can end the work: with nothing left to write after a Save, or as a write.
-    fn can_finish(&self, cx: &App) -> bool {
-        !self.host.busy
-            && self.listed.is_some()
-            && (self.finishes_unwritten(cx) || self.can_apply(cx))
-    }
-
-    /// Done: write the choices and close, or close when a Save left nothing to write.
-    fn finish(&mut self, cx: &mut Context<Self>) {
-        if !self.host.busy && self.finishes_unwritten(cx) {
-            self.close_requested(cx);
-        } else {
-            self.apply(true, cx);
-        }
+        self.saved && !self.moves(cx) && !self.host.commits.changed(cx)
     }
 
     /// Give the routing the names of the targets, after the number of new commits changed.
@@ -407,7 +393,7 @@ impl AbsorbWindow {
             (Ok(absorbed), Some(_))
                 if self.close_after_write && !needs_attention(&absorbed.rewrite) =>
             {
-                self.close_requested(cx);
+                self.host.close_requested(cx);
                 return;
             }
             (Ok(mut absorbed), Some(note)) => {
@@ -486,11 +472,6 @@ impl AbsorbWindow {
         let names = target_names(&listed.destinations, self.host.commits.count(), source_name);
         self.host.routing.show(source, changes, targets, names, cx);
         self.listed = Some(listed);
-    }
-
-    /// Whether the window may close. Closing ends the run with 0.
-    fn close_requested(&mut self, cx: &mut Context<Self>) -> bool {
-        self.host.close_requested(cx)
     }
 
     /// `@`, then each destination on a band of its colour, then the new commits. The rows of
@@ -593,6 +574,26 @@ impl RouteHost for AbsorbWindow {
         }
         self.refresh(cx);
     }
+
+    /// Whether Done can end the work: with nothing left to write after a Save, or as a write.
+    fn can_finish(&self, cx: &App) -> bool {
+        !self.host.busy
+            && self.listed.is_some()
+            && (self.finishes_unwritten(cx) || self.can_apply(cx))
+    }
+
+    /// Done: write the choices and close, or close when a Save left nothing to write.
+    fn finish(&mut self, cx: &mut Context<Self>) {
+        if !self.host.busy && self.finishes_unwritten(cx) {
+            self.host.close_requested(cx);
+        } else {
+            self.apply(true, cx);
+        }
+    }
+
+    fn done_label() -> SharedString {
+        strings::absorb_done()
+    }
 }
 
 /// The panes' titles: `@-` and `@` with its change ID, or for a source that `--from` names,
@@ -615,7 +616,9 @@ impl Render for AbsorbWindow {
         let refresh = tool_window::refresh_button(
             REFRESH_ID,
             self.host.busy || self.source_gone(),
-            cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx)),
+            cx.listener(|this, _: &ClickEvent, window, cx| {
+                route_host::request_refresh(this, window, cx);
+            }),
         );
         let blocked = self.host.blocked(cx);
         let save = Host::save_button(
@@ -650,6 +653,9 @@ impl Render for AbsorbWindow {
             blocked,
             changes: self.render_changes(cx),
         };
-        self.host.frame(frame, Self::close_requested, window, cx).children(skipped).children(result)
+        self.host
+            .frame(frame, route_host::request_close::<Self>, window, cx)
+            .children(skipped)
+            .children(result)
     }
 }

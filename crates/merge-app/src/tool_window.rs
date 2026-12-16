@@ -42,7 +42,7 @@ pub(crate) fn open<V: Render>(
     colours: merge_config::settings::Colours,
     size: Size<Pixels>,
     title: Option<SharedString>,
-    close: fn(&mut V, &mut Context<V>) -> bool,
+    close: fn(&mut V, &mut Window, &mut Context<V>) -> bool,
     cx: &mut App,
     build: impl FnOnce(FocusHandle, &mut Context<V>) -> V + 'static,
 ) -> Opening<V> {
@@ -59,7 +59,9 @@ pub(crate) fn open<V: Render>(
         focus.focus(window, cx);
         let view = cx.new(|cx| build(focus, cx));
         let weak = view.downgrade();
-        window.on_window_should_close(cx, move |_, cx| weak.update(cx, close).unwrap_or(true));
+        window.on_window_should_close(cx, move |window, cx| {
+            weak.update(cx, |view, cx| close(view, window, cx)).unwrap_or(true)
+        });
         view
     })
 }

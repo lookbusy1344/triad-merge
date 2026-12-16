@@ -76,7 +76,7 @@ pub fn start(
         colours,
         gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
         Some(title.clone()),
-        WholeWindow::close_requested,
+        |this: &mut WholeWindow, _, cx| this.close_requested(cx),
         cx,
         move |focus, _| {
             let mut selection = pick_list::Selection::new(focus);

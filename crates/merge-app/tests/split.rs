@@ -914,6 +914,8 @@ mod jj_repo {
         let (started, _) = start(cx, &fixture);
         send(cx, &started, "1");
         crate::common::click_rendered(cx, started.window, REFRESH_ID);
+        // The change sent is a choice, so Refresh asks first.
+        cx.simulate_prompt_answer("Refresh");
         // The new listing sends every change back to `@`, and starts the load of a.txt.
         while targets(cx, &started.view).iter().any(Option::is_some) {
             assert!(cx.executor().tick(), "the listing lands");
@@ -1159,6 +1161,23 @@ mod jj_repo {
     }
 
     #[gpui_kit::test]
+    fn after_a_save_done_keeps_a_new_description_that_has_no_change(cx: &mut TestAppContext) {
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        send(cx, &started, "1");
+        describe(cx, &started, 1, "Spell out two");
+        click(cx, started.window, SAVE_ID);
+        describe(cx, &started, 1, "Draft");
+        let blocked = cx.read(|cx| started.view.read(cx).split_blocked(cx).map(|t| t.to_string()));
+        assert_eq!(blocked.as_deref(), Some("Commit 1 has no change"));
+        click(cx, started.window, SPLIT_ID);
+        assert_eq!(started.finished.codes(), [], "Done does not drop the draft");
+        assert!(is_open(cx, &started));
+        assert!(!gpui_kit::VisualTestContext::from_window(started.window, cx).simulate_close());
+        assert_eq!(cx.pending_prompt(), Some(close_question()));
+    }
+
+    #[gpui_kit::test]
     fn parallel_puts_each_new_commit_on_the_parents_of_at(cx: &mut TestAppContext) {
         let (fixture, base) = working_copy();
         let (started, _) = start(cx, &fixture);
@@ -1388,6 +1407,185 @@ mod jj_repo {
         assert!(line * 16. <= height, "the view shows lines 140-155");
         assert_eq!((left, right), (line * 140., line * 140.));
         assert_eq!(selected, start..start);
+    }
+
+    /// The question before a close loses choices, and its detail.
+    fn close_question() -> (String, String) {
+        (
+            "Close without writing the choices?".to_owned(),
+            "Discard closes the window and writes nothing.".to_owned(),
+        )
+    }
+
+    /// The question before Refresh loses choices, and its detail.
+    fn refresh_question() -> (String, String) {
+        (
+            "List the changes again?".to_owned(),
+            "Refresh drops the choices made since the last listing.".to_owned(),
+        )
+    }
+
+    fn is_open(cx: &mut TestAppContext, started: &Started) -> bool {
+        cx.update(|cx| cx.windows().contains(&started.window))
+    }
+
+    #[gpui_kit::test]
+    fn closing_with_a_change_sent_asks_and_keep_editing_keeps_the_choices(cx: &mut TestAppContext) {
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        send(cx, &started, "1");
+        assert!(!gpui_kit::VisualTestContext::from_window(started.window, cx).simulate_close());
+        assert_eq!(cx.pending_prompt(), Some(close_question()));
+        cx.simulate_prompt_answer("Keep Editing");
+        cx.run_until_parked();
+        assert_eq!(started.finished.codes(), []);
+        assert!(is_open(cx, &started));
+        assert_eq!(targets(cx, &started.view), [Some(1), None, None]);
+    }
+
+    #[gpui_kit::test]
+    fn cancel_with_a_change_sent_asks_and_discard_ends_the_run_with_0_and_writes_nothing(
+        cx: &mut TestAppContext,
+    ) {
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        let commits = fixture.visible_commits().len();
+        send(cx, &started, "1");
+        press(cx, started.window, "secondary-w");
+        assert_eq!(cx.pending_prompt(), Some(close_question()));
+        assert_eq!(started.finished.codes(), [], "the question holds the run");
+        cx.simulate_prompt_answer("Discard");
+        cx.run_until_parked();
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+        assert!(!is_open(cx, &started));
+        assert_eq!(fixture.visible_commits().len(), commits, "nothing is written");
+        let at = fixture.working_copy_commit();
+        assert_eq!(fixture.held_in(&at, "a.txt"), Held::File(A_AFTER.to_vec()));
+    }
+
+    #[gpui_kit::test]
+    fn done_in_the_close_question_writes_the_choices_and_ends_the_run(cx: &mut TestAppContext) {
+        let (fixture, _) = working_copy();
+        let (started, reports) = start(cx, &fixture);
+        send(cx, &started, "1");
+        describe(cx, &started, 1, "Spell out two");
+        assert!(!gpui_kit::VisualTestContext::from_window(started.window, cx).simulate_close());
+        assert_eq!(cx.pending_prompt(), Some(close_question()));
+        cx.simulate_prompt_answer("Done");
+        cx.run_until_parked();
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+        let first = named(&fixture, "Spell out two");
+        assert_eq!(
+            fixture.held_in(&first.commit, "a.txt"),
+            Held::File(b"1\nTWO\n3\n4\n5\n6\n7\n".to_vec())
+        );
+        assert_eq!(*reports.borrow(), ["Split 1 change into 1 commit."]);
+    }
+
+    #[gpui_kit::test]
+    fn a_description_alone_or_an_added_commit_alone_asks_before_a_close(cx: &mut TestAppContext) {
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        describe(cx, &started, 1, "Only words");
+        assert!(!gpui_kit::VisualTestContext::from_window(started.window, cx).simulate_close());
+        assert_eq!(cx.pending_prompt(), Some(close_question()));
+        cx.simulate_prompt_answer("Keep Editing");
+        cx.run_until_parked();
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        click(cx, started.window, ADD_ID);
+        assert!(!gpui_kit::VisualTestContext::from_window(started.window, cx).simulate_close());
+        assert_eq!(cx.pending_prompt(), Some(close_question()));
+    }
+
+    #[gpui_kit::test]
+    fn a_description_of_spaces_alone_closes_without_a_question(cx: &mut TestAppContext) {
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        describe(cx, &started, 1, "   ");
+        assert!(gpui_kit::VisualTestContext::from_window(started.window, cx).simulate_close());
+        cx.run_until_parked();
+        assert_eq!(cx.pending_prompt(), None);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn a_change_sent_and_sent_back_closes_without_a_question(cx: &mut TestAppContext) {
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        send(cx, &started, "1");
+        press(cx, started.window, "secondary-up");
+        send(cx, &started, "0");
+        assert_eq!(targets(cx, &started.view), [None, None, None]);
+        assert!(gpui_kit::VisualTestContext::from_window(started.window, cx).simulate_close());
+        cx.run_until_parked();
+        assert_eq!(cx.pending_prompt(), None);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn closing_after_a_save_with_nothing_new_asks_nothing(cx: &mut TestAppContext) {
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        send(cx, &started, "1");
+        describe(cx, &started, 1, "Spell out two");
+        click(cx, started.window, SAVE_ID);
+        assert!(gpui_kit::VisualTestContext::from_window(started.window, cx).simulate_close());
+        cx.run_until_parked();
+        assert_eq!(cx.pending_prompt(), None);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn a_selected_line_sent_alone_asks_before_a_close(cx: &mut TestAppContext) {
+        // One hunk: 2 becomes A, B and C. In @, A is bytes 2..4.
+        let fixture = one_file(b"1\n2\n3\n", b"1\nA\nB\nC\n3\n");
+        let (started, _) = start(cx, &fixture);
+        press_on_selection(cx, &started, Side::Right, 2..3, "1");
+        assert_eq!(targets(cx, &started.view), [None], "the hunk stays, a line goes");
+        assert!(!gpui_kit::VisualTestContext::from_window(started.window, cx).simulate_close());
+        assert_eq!(cx.pending_prompt(), Some(close_question()));
+    }
+
+    #[gpui_kit::test]
+    fn refresh_with_choices_asks_and_keeps_or_drops_them(cx: &mut TestAppContext) {
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        send(cx, &started, "1");
+        click(cx, started.window, REFRESH_ID);
+        assert_eq!(cx.pending_prompt(), Some(refresh_question()));
+        cx.simulate_prompt_answer("Keep Editing");
+        cx.run_until_parked();
+        assert_eq!(targets(cx, &started.view), [Some(1), None, None]);
+        click(cx, started.window, REFRESH_ID);
+        assert_eq!(cx.pending_prompt(), Some(refresh_question()));
+        cx.simulate_prompt_answer("Refresh");
+        cx.run_until_parked();
+        assert_eq!(targets(cx, &started.view), [None, None, None]);
+        assert_eq!(started.finished.codes(), []);
+        // With no choices, Refresh lists at once.
+        click(cx, started.window, REFRESH_ID);
+        assert_eq!(cx.pending_prompt(), None);
+    }
+
+    #[gpui_kit::test]
+    fn refresh_with_new_commits_and_descriptions_alone_lists_at_once_and_keeps_them(
+        cx: &mut TestAppContext,
+    ) {
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        click(cx, started.window, ADD_ID);
+        describe(cx, &started, 1, "Spell out two");
+        describe(cx, &started, 2, "Shout x");
+        click(cx, started.window, REFRESH_ID);
+        assert_eq!(cx.pending_prompt(), None, "Refresh drops no choice");
+        assert_eq!(targets(cx, &started.view), [None, None, None]);
+        // Both commits and their descriptions stay: each lacks only a change.
+        send(cx, &started, "1");
+        send(cx, &started, "0");
+        send(cx, &started, "2");
+        let blocked = cx.read(|cx| started.view.read(cx).split_blocked(cx).map(|t| t.to_string()));
+        assert_eq!(blocked, None);
     }
 }
 

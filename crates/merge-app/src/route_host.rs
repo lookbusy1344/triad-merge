@@ -67,6 +67,134 @@ pub(crate) trait RouteHost: Render + Sized {
     fn undone(&mut self, cx: &mut Context<Self>) {
         self.refresh(cx);
     }
+    /// Whether Done can end the work now.
+    fn can_finish(&self, cx: &App) -> bool;
+    /// Done: write the choices and close.
+    fn finish(&mut self, cx: &mut Context<Self>);
+    /// The label of Done.
+    fn done_label() -> SharedString;
+}
+
+/// The answers to the question before a close loses choices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Closing {
+    Done,
+    Discard,
+    KeepEditing,
+}
+
+/// The answers to the close question. The first keeps the choices: Done while it can write
+/// them, else Keep Editing.
+fn closing_answers(can_finish: bool) -> &'static [Closing] {
+    if can_finish {
+        &[Closing::Done, Closing::Discard, Closing::KeepEditing]
+    } else {
+        &[Closing::KeepEditing, Closing::Discard]
+    }
+}
+
+/// The answers to the question before Refresh loses choices, Keep Editing first.
+const REFRESH_ANSWERS: [Refreshing; 2] = [Refreshing::KeepEditing, Refreshing::Refresh];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Refreshing {
+    KeepEditing,
+    Refresh,
+}
+
+/// The button of `answer` in the close question, with `done` as the label of Done. Escape
+/// presses Keep Editing.
+fn closing_button(answer: Closing, done: impl Into<SharedString>) -> PromptButton {
+    match answer {
+        Closing::Done => PromptButton::new(done),
+        Closing::Discard => PromptButton::new(strings::prompt::discard()),
+        Closing::KeepEditing => PromptButton::cancel(strings::prompt::keep_editing()),
+    }
+}
+
+/// The button of `answer` in the refresh question. Escape presses Keep Editing.
+fn refreshing_button(answer: Refreshing) -> PromptButton {
+    match answer {
+        Refreshing::KeepEditing => PromptButton::cancel(strings::prompt::keep_editing()),
+        Refreshing::Refresh => PromptButton::new(strings::refresh()),
+    }
+}
+
+/// Whether `this` may close. Without choices to lose, it closes at once, as
+/// [`Host::close_requested`] does. With choices, it asks first, and the answer closes it.
+pub(crate) fn request_close<T: RouteHost>(
+    this: &mut T,
+    window: &mut Window,
+    cx: &mut Context<T>,
+) -> bool {
+    let host = this.host();
+    if host.asking {
+        return false;
+    }
+    if host.busy || !host.has_choices(cx) {
+        return this.host_mut().close_requested(cx);
+    }
+    let answers = closing_answers(this.can_finish(cx));
+    this.host_mut().asking = true;
+    let answer = window.prompt(
+        PromptLevel::Warning,
+        &strings::prompt::close_choices(),
+        Some(&strings::prompt::close_choices_detail()),
+        &answers.iter().map(|&answer| closing_button(answer, T::done_label())).collect::<Vec<_>>(),
+        cx,
+    );
+    cx.spawn_in(window, async move |this, cx| {
+        let chosen = answer.await.ok().and_then(|answer| answers.get(answer).copied());
+        ignore_closed_view(this.update_in(cx, |this: &mut T, window, cx| {
+            this.host_mut().asking = false;
+            match chosen {
+                Some(Closing::Done) => this.finish(cx),
+                Some(Closing::Discard) => {
+                    if this.host_mut().close_requested(cx) {
+                        window.remove_window();
+                    }
+                }
+                Some(Closing::KeepEditing) | None => {}
+            }
+        }));
+    })
+    .detach();
+    false
+}
+
+/// List the changes of `this` again. When a change or a line goes elsewhere than the listing
+/// sent it, ask first. The new commits and their descriptions stay.
+pub(crate) fn request_refresh<T: RouteHost>(
+    this: &mut T,
+    window: &mut Window,
+    cx: &mut Context<T>,
+) {
+    let host = this.host();
+    if host.asking || host.busy {
+        return;
+    }
+    if !host.rerouted(cx) {
+        this.refresh(cx);
+        return;
+    }
+    this.host_mut().asking = true;
+    let answer = window.prompt(
+        PromptLevel::Warning,
+        &strings::prompt::refresh_choices(),
+        Some(&strings::prompt::refresh_choices_detail()),
+        &REFRESH_ANSWERS.map(refreshing_button),
+        cx,
+    );
+    cx.spawn(async move |this, cx| {
+        let chosen = answer.await.ok().and_then(|answer| REFRESH_ANSWERS.get(answer).copied());
+        ignore_closed_view(this.update(cx, |this: &mut T, cx| {
+            this.host_mut().asking = false;
+            if chosen == Some(Refreshing::Refresh) {
+                this.refresh(cx);
+            }
+        }));
+    })
+    .detach();
 }
 
 /// The answers to the question before a new commit with changes goes.
@@ -183,6 +311,8 @@ pub(crate) struct Host {
     pub saved: Vec<(ChangeInfo, usize)>,
     /// The number of rows of `saved` that the last write added, which Undo removes.
     last_saved: usize,
+    /// A question before a close or a refresh waits for its answer.
+    asking: bool,
 }
 
 /// What a window gives its [`Host`].
@@ -202,7 +332,7 @@ pub(crate) fn open<V: Render>(
     settings: &WindowSettings,
     title: SharedString,
     HostParts { commits, report, exit, write }: HostParts,
-    close: fn(&mut V, &mut Context<V>) -> bool,
+    close: fn(&mut V, &mut Window, &mut Context<V>) -> bool,
     build: impl FnOnce(Host) -> V + 'static,
     opened: impl FnOnce(&mut V, &mut Context<V>) + 'static,
     cx: &mut App,
@@ -233,6 +363,7 @@ pub(crate) fn open<V: Render>(
                 applied_at: None,
                 saved: Vec::new(),
                 last_saved: 0,
+                asking: false,
             })
         },
     );
@@ -269,7 +400,19 @@ impl Host {
         self.commits.blocked(&|target| self.count(Some(target), cx), cx)
     }
 
-    /// Whether the window may close. Closing ends the run with 0.
+    /// Whether a choice differs from the last listing: a change or a line goes elsewhere, a
+    /// new commit is added, or a description is typed. A write lists again, so it starts
+    /// with none.
+    pub(crate) fn has_choices(&self, cx: &App) -> bool {
+        self.rerouted(cx) || self.commits.changed(cx)
+    }
+
+    /// Whether a change or a line goes elsewhere than the last listing sent it.
+    fn rerouted(&self, cx: &App) -> bool {
+        self.routing.view().is_some_and(|view| view.read(cx).rerouted())
+    }
+
+    /// Whether the window may close, with no question. Closing ends the run with 0.
     pub(crate) fn close_requested(&mut self, cx: &mut App) -> bool {
         self.close.request(None, self.busy, ExitCode::Resolved, cx)
     }
@@ -427,14 +570,14 @@ impl Host {
     pub(crate) fn frame<T: 'static>(
         &self,
         parts: Frame,
-        close: fn(&mut T, &mut Context<T>) -> bool,
+        close: fn(&mut T, &mut Window, &mut Context<T>) -> bool,
         window: &Window,
         cx: &Context<T>,
     ) -> Stateful<Div> {
         let note = tool_window::note_or_blocked(self.note.as_ref(), parts.blocked);
         let this = cx.entity().downgrade();
-        tool_window::frame(&self.fit, parts.title, window, cx, move |_, cx| {
-            this.update(cx, close).unwrap_or(true)
+        tool_window::frame(&self.fit, parts.title, window, cx, move |window, cx| {
+            this.update(cx, |this, cx| close(this, window, cx)).unwrap_or(true)
         })
         .child(tool_window::header_with_note(
             parts.summary_id,
@@ -592,4 +735,40 @@ pub(crate) fn result_footer(
 ) -> AnyElement {
     let text = strings::split_result(placement, numbers, parents, source);
     tool_window::footer(RESULT_ID, text.into(), cx).into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_close_question_offers_done_first_while_done_can_write() {
+        assert_eq!(closing_answers(true), [Closing::Done, Closing::Discard, Closing::KeepEditing]);
+    }
+
+    #[test]
+    fn the_close_question_keeps_editing_first_while_done_is_off() {
+        assert_eq!(closing_answers(false), [Closing::KeepEditing, Closing::Discard]);
+    }
+
+    /// Whether each answer's button is the one Escape presses.
+    fn cancels(buttons: &[PromptButton]) -> Vec<(String, bool)> {
+        buttons.iter().map(|button| (button.label().to_string(), button.is_cancel())).collect()
+    }
+
+    #[test]
+    fn escape_in_the_close_question_keeps_editing() {
+        let buttons = closing_answers(true).iter().map(|&answer| closing_button(answer, "Done"));
+        let expected = [("Done", false), ("Discard", false), ("Keep Editing", true)];
+        assert_eq!(cancels(&buttons.collect::<Vec<_>>()), expected.map(|(l, c)| (l.to_owned(), c)));
+    }
+
+    #[test]
+    fn escape_in_the_refresh_question_keeps_editing() {
+        let expected = [("Keep Editing", true), ("Refresh", false)];
+        assert_eq!(
+            cancels(&REFRESH_ANSWERS.map(refreshing_button)),
+            expected.map(|(l, c)| (l.to_owned(), c))
+        );
+    }
 }

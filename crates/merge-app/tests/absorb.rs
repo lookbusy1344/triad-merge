@@ -1278,4 +1278,88 @@ mod jj_repo {
         assert_eq!(hunk_count(cx, &started), 1, "the source lists again by its change ID");
         assert_eq!(started.finished.codes(), [], "the run goes on");
     }
+
+    /// The question before a close loses choices, and its detail.
+    fn close_question() -> (String, String) {
+        (
+            "Close without writing the choices?".to_owned(),
+            "Discard closes the window and writes nothing.".to_owned(),
+        )
+    }
+
+    #[gpui_kit::test]
+    fn closing_with_a_hunk_kept_back_asks_and_discard_writes_nothing(cx: &mut TestAppContext) {
+        let (fixture, one, _) = stack();
+        let started = start(cx, &fixture);
+        press(cx, started.window, "0");
+        assert!(!VisualTestContext::from_window(started.window, cx).simulate_close());
+        assert_eq!(cx.pending_prompt(), Some(close_question()));
+        cx.simulate_prompt_answer("Keep Editing");
+        cx.run_until_parked();
+        assert_eq!(started.finished.codes(), []);
+        assert!(cx.update(|cx| cx.windows().contains(&started.window)), "the window stays");
+        press(cx, started.window, "secondary-w");
+        assert_eq!(cx.pending_prompt(), Some(close_question()));
+        cx.simulate_prompt_answer("Discard");
+        cx.run_until_parked();
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+        assert!(!cx.update(|cx| cx.windows().contains(&started.window)), "the window closed");
+        assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_BEFORE.to_vec()));
+    }
+
+    #[gpui_kit::test]
+    fn done_in_the_close_question_absorbs_as_chosen(cx: &mut TestAppContext) {
+        let (fixture, one, two) = stack();
+        let (started, reports) = start_reporting(cx, &fixture, WindowSettings::default());
+        // a.txt's hunk stays in @; b.txt's goes to two.
+        press(cx, started.window, "0");
+        assert!(!VisualTestContext::from_window(started.window, cx).simulate_close());
+        cx.simulate_prompt_answer("Done");
+        cx.run_until_parked();
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+        // Spec §7.5: the line names the hunks that stay.
+        assert_eq!(*reports.borrow(), ["Absorbed 1 hunk into 1 commit. 1 hunk stays in @."]);
+        assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_BEFORE.to_vec()));
+        assert_eq!(fixture.held_in(&fixture.latest(&two), "b.txt"), Held::File(B_AFTER.to_vec()));
+    }
+
+    #[gpui_kit::test]
+    fn refresh_with_a_hunk_kept_back_asks_first(cx: &mut TestAppContext) {
+        let (fixture, one, two) = stack();
+        let started = start(cx, &fixture);
+        press(cx, started.window, "0");
+        let chosen = targets(cx, &started.view);
+        click(cx, started.window, REFRESH_ID);
+        assert_eq!(
+            cx.pending_prompt(),
+            Some((
+                "List the changes again?".to_owned(),
+                "Refresh drops the choices made since the last listing.".to_owned()
+            ))
+        );
+        cx.simulate_prompt_answer("Keep Editing");
+        cx.run_until_parked();
+        assert_eq!(targets(cx, &started.view), chosen);
+        click(cx, started.window, REFRESH_ID);
+        cx.simulate_prompt_answer("Refresh");
+        cx.run_until_parked();
+        let listed = [("a.txt", &one), ("b.txt", &two)]
+            .map(|(path, to)| (path.to_owned(), Some(to.commit.clone())));
+        assert_eq!(targets(cx, &started.view), listed);
+    }
+
+    #[gpui_kit::test]
+    fn after_a_save_done_keeps_a_new_description_that_has_no_change(cx: &mut TestAppContext) {
+        let (fixture, ..) = with_new_file();
+        let started = start(cx, &fixture);
+        click(cx, started.window, SAVE_ID);
+        click(cx, started.window, ADD_ID);
+        click(cx, started.window, new_description_id(1));
+        type_text(cx, started.window, "Draft");
+        cx.run_until_parked();
+        assert_eq!(apply_blocked(cx, &started).as_deref(), Some("New commit 1 has no change"));
+        click(cx, started.window, DONE_ID);
+        assert_eq!(started.finished.codes(), [], "Done does not drop the draft");
+        assert!(cx.update(|cx| cx.windows().contains(&started.window)), "the window stays");
+    }
 }

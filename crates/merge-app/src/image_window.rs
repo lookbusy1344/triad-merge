@@ -244,7 +244,7 @@ pub fn start(
         colours,
         window_size,
         Some(title.clone()),
-        ImageWindow::close_requested,
+        |this: &mut ImageWindow, _, cx| this.close_requested(cx),
         cx,
         move |focus, cx| {
             cx.on_release(ImageWindow::release_images).detach();

@@ -18,7 +18,7 @@
 //! under the new commits, with their change IDs, and take no more changes. Done and Save are
 //! off while a commit takes no change or has no description. After a Save, with no change sent
 //! to a commit, Done ends the run and writes nothing. Cancel or closing the window ends the
-//! run with 0.
+//! run with 0. A close or Refresh with choices asks first ([`route_host::request_close`]).
 //! The files, the panes and the keys that route a change are in [`crate::route_view`].
 
 use std::path::PathBuf;
@@ -113,7 +113,7 @@ pub fn start(
         &settings,
         strings::split_title(start.listed.as_ref()),
         shared,
-        SplitWindow::close_requested,
+        route_host::request_close::<SplitWindow>,
         move |host| SplitWindow {
             start,
             host,
@@ -199,30 +199,19 @@ impl SplitWindow {
         !self.host.busy && self.listed.is_some() && self.host.blocked(cx).is_none()
     }
 
-    /// Whether Done closes without a write: Save wrote commits, and no change or line of a
-    /// change goes to a commit now.
+    /// Whether Done closes without a write: Save wrote commits, no change or line of a change
+    /// goes to a commit now, and no new commit is added or described.
     fn finishes_unwritten(&self, cx: &App) -> bool {
         !self.host.saved.is_empty()
+            && !self.host.commits.changed(cx)
             && (1..=self.host.commits.count()).all(|commit| self.host.count(Some(commit), cx) == 0)
-    }
-
-    /// Whether Done can end the work: with nothing left to write after a Save, or as Split.
-    fn can_finish(&self, cx: &App) -> bool {
-        !self.host.busy
-            && self.listed.is_some()
-            && (self.finishes_unwritten(cx) || self.can_split(cx))
-    }
-
-    /// Done: write the choices and close.
-    fn finish(&mut self, cx: &mut Context<Self>) {
-        self.split(true, cx);
     }
 
     /// Write the choices, checked against the listing's operation, off the UI thread. The
     /// window closes once they are written when `close` holds, and lists `@` again otherwise.
     fn split(&mut self, close: bool, cx: &mut Context<Self>) {
         if close && !self.host.busy && self.finishes_unwritten(cx) {
-            self.close_requested(cx);
+            self.host.close_requested(cx);
             return;
         }
         let Some(listed) = &self.listed else {
@@ -291,7 +280,7 @@ impl SplitWindow {
         }
         match (ran, written) {
             (Ok(_), Some(_)) if self.close_after_write => {
-                self.close_requested(cx);
+                self.host.close_requested(cx);
                 return;
             }
             (Ok(split), Some(note)) => {
@@ -380,11 +369,6 @@ impl SplitWindow {
         }
     }
 
-    /// Whether the window may close. Closing ends the run with 0.
-    fn close_requested(&mut self, cx: &mut Context<Self>) -> bool {
-        self.host.close_requested(cx)
-    }
-
     /// The source, then the new commits, then the commits Save wrote.
     fn render_commits(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let shown = self.host.row_state(cx);
@@ -445,6 +429,22 @@ impl RouteHost for SplitWindow {
         }
         self.refresh(cx);
     }
+
+    /// Whether Done can end the work: with nothing left to write after a Save, or as Split.
+    fn can_finish(&self, cx: &App) -> bool {
+        !self.host.busy
+            && self.listed.is_some()
+            && (self.finishes_unwritten(cx) || self.can_split(cx))
+    }
+
+    /// Done: write the choices and close.
+    fn finish(&mut self, cx: &mut Context<Self>) {
+        self.split(true, cx);
+    }
+
+    fn done_label() -> SharedString {
+        strings::split_write()
+    }
 }
 
 /// The panes' titles: the change IDs of the parents, and the source's change ID, after `@`
@@ -475,7 +475,9 @@ impl Render for SplitWindow {
         let refresh = tool_window::refresh_button(
             REFRESH_ID,
             busy,
-            cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx)),
+            cx.listener(|this, _: &ClickEvent, window, cx| {
+                route_host::request_refresh(this, window, cx);
+            }),
         );
         let has_children = self.listed.as_ref().is_some_and(|listed| listed.has_children);
         // git has no data to put the new commits beside one another (spec §1.2).
@@ -518,6 +520,9 @@ impl Render for SplitWindow {
             blocked,
             changes: self.render_changes(commit_buttons, cx),
         };
-        self.host.frame(frame, Self::close_requested, window, cx).children(skipped).children(result)
+        self.host
+            .frame(frame, route_host::request_close::<Self>, window, cx)
+            .children(skipped)
+            .children(result)
     }
 }

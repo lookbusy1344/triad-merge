@@ -116,7 +116,7 @@ pub fn start(
         start.settings.colours,
         gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
         Some(title),
-        StackWindow::close_requested,
+        |this: &mut StackWindow, _, cx| this.close_requested(cx),
         cx,
         move |focus, _| StackWindow {
             start,

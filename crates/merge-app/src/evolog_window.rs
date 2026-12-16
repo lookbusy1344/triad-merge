@@ -127,7 +127,7 @@ pub fn start(
         start.settings.colours,
         gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
         None,
-        EvologWindow::close_requested,
+        |this: &mut EvologWindow, _, cx| this.close_requested(cx),
         cx,
         move |focus, cx| {
             let files_focus = cx.focus_handle();

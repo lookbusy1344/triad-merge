@@ -152,6 +152,16 @@ impl NewCommits {
         self.descriptions.clear();
     }
 
+    /// Whether the new commits differ from the start: a commit added, or a description typed.
+    pub(crate) fn changed(&self, cx: &App) -> bool {
+        self.count != self.least
+            || self
+                .descriptions
+                .iter()
+                .take(self.count)
+                .any(|field| !field.read(cx).value().trim().is_empty())
+    }
+
     /// The descriptions typed, new commit 1 first, without the space at their ends.
     pub(crate) fn typed(&self, cx: &App) -> Vec<String> {
         self.descriptions

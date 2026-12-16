@@ -308,6 +308,8 @@ pub(crate) struct RouteView {
     targets: Vec<Option<usize>>,
     /// The targets of the lines of each hunk divided by its lines. They replace its target.
     line_targets: Vec<Option<LineTargets>>,
+    /// Each change's target as the listing gave it.
+    listed_targets: Vec<Option<usize>>,
     /// The change the keys route, and whose file the panes show.
     current: Option<usize>,
     /// The panes bring the current change into view once its file has its panes.
@@ -369,6 +371,7 @@ impl RouteView {
             file_list,
             _file_events: file_events,
             line_targets: targets.iter().map(|_| None).collect(),
+            listed_targets: targets.clone(),
             targets,
             reveal_due: true,
             names,
@@ -378,6 +381,12 @@ impl RouteView {
     /// Each change's target, from 1; none where it stays in `@`.
     pub(crate) fn targets(&self) -> &[Option<usize>] {
         &self.targets
+    }
+
+    /// Whether a choice differs from the listing: a change goes to another target, or its
+    /// lines are divided.
+    pub(crate) fn rerouted(&self) -> bool {
+        self.targets != self.listed_targets || self.line_targets.iter().any(Option::is_some)
     }
 
     /// The change the keys route, from 0.
