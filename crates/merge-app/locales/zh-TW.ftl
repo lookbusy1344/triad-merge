@@ -151,6 +151,7 @@ version-other = （其他）
 absorb-title = 吸收
 absorb-empty = 沒有可吸收的內容。
 absorb-done = 完成
+absorb-whole-path-refused = 整個路徑只能進入新提交：請先新增一個。
 absorb-undo = 復原
 absorb-undone = 已復原吸收。
 absorb-send-to = 傳送到 { $change }

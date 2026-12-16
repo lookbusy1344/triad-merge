@@ -151,6 +151,7 @@ version-other = （その他）
 absorb-title = 吸収
 absorb-empty = 吸収するものはありません。
 absorb-done = 完了
+absorb-whole-path-refused = パス全体は新しいコミットにしか入りません。先に追加してください。
 absorb-undo = 元に戻す
 absorb-undone = 吸収を元に戻しました。
 absorb-send-to = { $change } に送る

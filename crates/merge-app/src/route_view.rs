@@ -280,6 +280,9 @@ pub struct ChangeChoice {
 /// The view tells its host that a target or the current change changed.
 pub(crate) struct Routed;
 
+/// The view tells its host that a whole path stays, as only a new commit takes it.
+pub(crate) struct WholePathRefused;
+
 /// The panes of one file.
 enum Panes {
     Unloaded,
@@ -318,6 +321,7 @@ pub(crate) struct RouteView {
 }
 
 impl EventEmitter<Routed> for RouteView {}
+impl EventEmitter<WholePathRefused> for RouteView {}
 
 /// The files of `changes`, which come in path order.
 fn files(changes: &[RoutedChange]) -> Vec<Range<usize>> {
@@ -806,6 +810,10 @@ impl RouteView {
         };
         let after = to.map_or(1, |target| target + 1);
         let next = (after..=self.names.len()).find(|&target| self.allows(change, Some(target)));
+        if to.is_none() && next.is_none() && self.changes[change].kind != ChangeKind::Hunk {
+            cx.emit(WholePathRefused);
+            return;
+        }
         self.targets[change] = next;
         self.line_targets[change] = None;
         self.show_targets(cx);
@@ -844,9 +852,16 @@ impl RouteView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(change) = self.current.filter(|&change| self.allows(change, target)) else {
+        let Some(change) = self.current else {
             return;
         };
+        if !self.allows(change, target) {
+            // Past the last target nothing exists; a target that exists refuses a whole path.
+            if target.is_some_and(|target| target <= self.names.len()) {
+                cx.emit(WholePathRefused);
+            }
+            return;
+        }
         if self.choose_lines(change, target, window, cx) {
             return;
         }

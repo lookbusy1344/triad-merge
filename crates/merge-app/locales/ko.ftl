@@ -151,6 +151,7 @@ version-other = (기타)
 absorb-title = 흡수
 absorb-empty = 흡수할 것이 없습니다.
 absorb-done = 완료
+absorb-whole-path-refused = 경로 전체는 새 커밋에만 들어갑니다. 먼저 하나 추가하세요.
 absorb-undo = 실행 취소
 absorb-undone = 흡수를 되돌렸습니다.
 absorb-send-to = { $change }(으)로 보내기

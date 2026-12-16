@@ -198,6 +198,7 @@ version-other = (anderes)
 absorb-title = Absorbieren
 absorb-empty = Nichts zu absorbieren.
 absorb-done = Fertig
+absorb-whole-path-refused = Ein ganzer Pfad kommt nur in einen neuen Commit: Fügen Sie zuerst einen hinzu.
 absorb-undo = Widerrufen
 absorb-undone = Das Absorbieren ist widerrufen.
 absorb-send-to = An { $change } senden

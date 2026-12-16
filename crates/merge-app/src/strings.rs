@@ -586,6 +586,8 @@ texts! {
     absorb_title = "absorb-title";
     absorb_empty = "absorb-empty";
     absorb_done = "absorb-done";
+    /// The note when a whole path cannot go into a commit (spec §7.5.3).
+    whole_path_refused = "absorb-whole-path-refused";
     /// The button that undoes an absorb that left something to see to.
     absorb_undo = "absorb-undo";
 }

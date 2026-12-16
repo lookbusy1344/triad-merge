@@ -198,6 +198,7 @@ version-other = (anders)
 absorb-title = Absorberen
 absorb-empty = Niets te absorberen.
 absorb-done = Klaar
+absorb-whole-path-refused = Een heel pad gaat alleen in een nieuwe commit: voeg er eerst een toe.
 absorb-undo = Herstel
 absorb-undone = Het absorberen is ongedaan gemaakt.
 absorb-send-to = Naar { $change } sturen

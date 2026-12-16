@@ -23,7 +23,7 @@ use crate::diff_window::DiffWindow;
 use crate::new_commits::{self, Chosen, NewCommits, RowState};
 use crate::pick_list::{self, State};
 use crate::route_view::{
-    self, ChangeChoice, Commits, RouteView, Routed, RoutedChange, Source, Targets,
+    self, ChangeChoice, Commits, RouteView, Routed, RoutedChange, Source, Targets, WholePathRefused,
 };
 use crate::tool_window::{self, Note};
 use crate::window::{Opening, WindowSettings};
@@ -209,11 +209,16 @@ enum Removing {
 /// The routing of a host: the view of its last listing, none before the first lands. A
 /// change in the view renders the host again.
 #[derive(Default)]
-pub(crate) struct Routing(Option<(Entity<RouteView>, Subscription)>);
+pub(crate) struct Routing {
+    shown: Option<(Entity<RouteView>, [Subscription; 2])>,
+    /// The note that a whole path stays. It covers the host's note until the next routing.
+    refused: Option<Note>,
+}
 
 impl Routing {
-    /// Show `changes` from `source`, each going to its target in `targets`, by `names`.
-    pub(crate) fn show<T: 'static>(
+    /// Show `changes` from `source`, each going to its target in `targets`, by `names`. A
+    /// refusal of a whole path shows as a note over the host's note until the next routing.
+    pub(crate) fn show<T: RouteHost>(
         &mut self,
         source: Source,
         changes: Vec<RoutedChange>,
@@ -222,12 +227,20 @@ impl Routing {
         cx: &mut Context<T>,
     ) {
         let view = cx.new(|cx| RouteView::new(source, changes, targets, names, cx));
-        let subscription = cx.subscribe(&view, |_, _, _: &Routed, cx| cx.notify());
-        self.0 = Some((view, subscription));
+        let routed = cx.subscribe(&view, |this: &mut T, _, _: &Routed, cx| {
+            this.host_mut().routing.refused = None;
+            cx.notify();
+        });
+        let refused = cx.subscribe(&view, |this: &mut T, _, _: &WholePathRefused, cx| {
+            this.host_mut().routing.refused = Some(Note::Warning(strings::whole_path_refused()));
+            cx.notify();
+        });
+        self.shown = Some((view, [routed, refused]));
+        self.refused = None;
     }
 
     pub(crate) fn view(&self) -> Option<&Entity<RouteView>> {
-        self.0.as_ref().map(|(view, _)| view)
+        self.shown.as_ref().map(|(view, _)| view)
     }
 
     /// Each change's target, from 1; none where it stays in the source.
@@ -294,7 +307,7 @@ pub(crate) struct Host {
     /// A listing or a write runs.
     pub busy: bool,
     /// What happened last, or an error.
-    pub note: Option<Note>,
+    note: Option<Note>,
     /// The focus of the files and the panes, where the keys route the current change.
     pub changes_focus: FocusHandle,
     commits_focus: FocusHandle,
@@ -385,9 +398,20 @@ pub(crate) struct Frame {
 }
 
 impl Host {
+    /// Show `note` in place of the last note and of a refusal of a whole path.
+    pub(crate) fn set_note(&mut self, note: Note) {
+        self.routing.refused = None;
+        self.note = Some(note);
+    }
+
+    /// The note the status line shows: a refusal of a whole path over the host's note.
+    fn shown_note(&self) -> Option<&Note> {
+        self.routing.refused.as_ref().or(self.note.as_ref())
+    }
+
     #[must_use]
     pub(crate) fn note(&self) -> Option<&str> {
-        self.note.as_ref().map(Note::text)
+        self.shown_note().map(Note::text)
     }
 
     /// The number of changes with a part that goes to `to`, or stays in the source for none.
@@ -574,7 +598,7 @@ impl Host {
         window: &Window,
         cx: &Context<T>,
     ) -> Stateful<Div> {
-        let note = tool_window::note_or_blocked(self.note.as_ref(), parts.blocked);
+        let note = tool_window::note_or_blocked(self.shown_note(), parts.blocked);
         let this = cx.entity().downgrade();
         tool_window::frame(&self.fit, parts.title, window, cx, move |window, cx| {
             this.update(cx, |this, cx| close(this, window, cx)).unwrap_or(true)
@@ -640,8 +664,7 @@ fn undone_in<T: RouteHost>(
         (host.report)(&note);
         host.applied_at = None;
         host.saved.drain(..std::mem::take(&mut host.last_saved));
-        host.note =
-            Some(if stale { Note::Warning(note.into()) } else { Note::Outcome(note.into()) });
+        host.set_note(if stale { Note::Warning(note.into()) } else { Note::Outcome(note.into()) });
     }
     if this.host().end_if_closing(cx) {
         if let Err(error) = &undone {
@@ -651,7 +674,7 @@ fn undone_in<T: RouteHost>(
     }
     match undone {
         Ok(_) => this.undone(cx),
-        Err(error) => this.host_mut().note = Some(Note::failed(&error)),
+        Err(error) => this.host_mut().set_note(Note::failed(&error)),
     }
     cx.notify();
 }

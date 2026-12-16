@@ -206,6 +206,7 @@ version-other = (інше)
 absorb-title = Поглинання
 absorb-empty = Нічого поглинати.
 absorb-done = Готово
+absorb-whole-path-refused = Цілий шлях потрапляє лише в новий коміт: спершу додайте його.
 absorb-undo = Скасувати поглинання
 absorb-undone = Поглинання скасовано.
 absorb-send-to = Надіслати в { $change }

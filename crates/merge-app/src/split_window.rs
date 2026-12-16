@@ -288,7 +288,7 @@ impl SplitWindow {
                 self.host.applied_at =
                     (split.repo == RepoKind::Jj).then(|| split.operation.clone());
                 self.keep_saved(&split, cx);
-                self.host.note = Some(Note::Outcome(note.into()));
+                self.host.set_note(Note::Outcome(note.into()));
                 self.rev_before_write = match split.relist {
                     Some(relist) if self.start.rev.is_some() => self.start.rev.replace(relist),
                     _ => None,
@@ -296,7 +296,7 @@ impl SplitWindow {
                 self.refresh(cx);
             }
             (Ok(listed), None) => self.listed(listed, cx),
-            (Err(error), _) => self.host.note = Some(Note::failed(&error)),
+            (Err(error), _) => self.host.set_note(Note::failed(&error)),
         }
         cx.notify();
     }

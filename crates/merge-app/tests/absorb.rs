@@ -1348,6 +1348,65 @@ mod jj_repo {
         assert_eq!(targets(cx, &started.view), listed);
     }
 
+    /// The note when a whole path is sent to a commit that cannot take it.
+    const WHOLE_PATH_REFUSED: &str = "A whole path goes only into a new commit: add one first.";
+
+    #[gpui_kit::test]
+    fn a_digit_that_sends_a_whole_path_to_a_commit_says_why_it_stays(cx: &mut TestAppContext) {
+        let (fixture, ..) = with_new_file();
+        let started = start(cx, &fixture);
+        to_new_file(cx, &started);
+        let before = targets(cx, &started.view);
+        send(cx, &started, "1");
+        assert_eq!(note(cx, &started.view).as_deref(), Some(WHOLE_PATH_REFUSED));
+        assert_eq!(targets(cx, &started.view), before);
+        assert_eq!(current(cx, &started.view), Some(2), "the new file stays current");
+    }
+
+    #[gpui_kit::test]
+    fn a_digit_past_the_last_commit_says_nothing(cx: &mut TestAppContext) {
+        let (fixture, ..) = stack();
+        let started = start(cx, &fixture);
+        send(cx, &started, "9");
+        assert_eq!(note(cx, &started.view), None);
+    }
+
+    #[gpui_kit::test]
+    fn a_click_on_the_dot_of_a_whole_path_with_no_new_commit_says_why(cx: &mut TestAppContext) {
+        let (fixture, ..) = with_new_file();
+        let started = start(cx, &fixture);
+        click(cx, started.window, dot_id(2, 0));
+        assert_eq!(note(cx, &started.view).as_deref(), Some(WHOLE_PATH_REFUSED));
+        assert_eq!(label(cx, started.window, dot_id(2, 0)), "Hunk 3 stays in @");
+    }
+
+    #[gpui_kit::test]
+    fn the_refusal_note_goes_once_a_change_moves(cx: &mut TestAppContext) {
+        let (fixture, ..) = with_new_file();
+        let started = start(cx, &fixture);
+        to_new_file(cx, &started);
+        send(cx, &started, "1");
+        assert_eq!(note(cx, &started.view).as_deref(), Some(WHOLE_PATH_REFUSED));
+        click(cx, started.window, ADD_ID);
+        send(cx, &started, "3");
+        assert_eq!(note(cx, &started.view), None);
+    }
+
+    #[gpui_kit::test]
+    fn the_refusal_note_gives_back_the_note_it_covered(cx: &mut TestAppContext) {
+        let (fixture, ..) = with_new_file();
+        let started = start(cx, &fixture);
+        // a.txt and b.txt go where the listing sends them; c.txt stays.
+        click(cx, started.window, SAVE_ID);
+        let saved = note(cx, &started.view);
+        assert_eq!(saved.as_deref(), Some("Absorbed 2 hunks into 2 commits. 1 hunk stays in @."));
+        assert_eq!(current(cx, &started.view), Some(0), "c.txt alone lists");
+        send(cx, &started, "1");
+        assert_eq!(note(cx, &started.view).as_deref(), Some(WHOLE_PATH_REFUSED));
+        send(cx, &started, "0");
+        assert_eq!(note(cx, &started.view), saved);
+    }
+
     #[gpui_kit::test]
     fn after_a_save_done_keeps_a_new_description_that_has_no_change(cx: &mut TestAppContext) {
         let (fixture, ..) = with_new_file();

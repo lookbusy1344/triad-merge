@@ -206,6 +206,7 @@ version-other = (другое)
 absorb-title = Поглощение
 absorb-empty = Нечего поглощать.
 absorb-done = Готово
+absorb-whole-path-refused = Целый путь попадает только в новый коммит: сначала добавьте его.
 absorb-undo = Отменить поглощение
 absorb-undone = Поглощение отменено.
 absorb-send-to = Отправить в { $change }

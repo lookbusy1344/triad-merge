@@ -199,6 +199,7 @@ version-other = (outro)
 absorb-title = Absorver
 absorb-empty = Nada para absorver.
 absorb-done = Concluído
+absorb-whole-path-refused = Um caminho inteiro vai só para um commit novo: adicione um primeiro.
 absorb-undo = Desfazer
 absorb-undone = A absorção foi desfeita.
 absorb-send-to = Enviar para { $change }

@@ -413,7 +413,7 @@ impl AbsorbWindow {
                 self.host.keep_saved(counts.into_iter());
                 // The new commits are written: the next listing starts without one.
                 self.host.commits.reset();
-                self.host.note = Some(note);
+                self.host.set_note(note);
                 if self.start.from.is_some() && absorbed.relist.is_none() {
                     // No commit has the source's change ID to list: show it empty.
                     self.abandoned_at.clone_from(&self.host.applied_at);
@@ -434,7 +434,7 @@ impl AbsorbWindow {
                 }
             }
             (Ok(listed), None) => self.listed(listed, cx),
-            (Err(error), _) => self.host.note = Some(Note::failed(&error)),
+            (Err(error), _) => self.host.set_note(Note::failed(&error)),
         }
         cx.notify();
     }

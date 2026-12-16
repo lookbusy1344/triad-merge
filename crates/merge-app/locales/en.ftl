@@ -203,6 +203,7 @@ version-other = (other)
 absorb-title = Absorb
 absorb-empty = Nothing to absorb.
 absorb-done = Done
+absorb-whole-path-refused = A whole path goes only into a new commit: add one first.
 absorb-undo = Undo
 absorb-undone = The absorb is undone.
 absorb-send-to = Send to { $change }

@@ -206,6 +206,7 @@ version-other = (inna)
 absorb-title = Wchłanianie
 absorb-empty = Nie ma czego wchłonąć.
 absorb-done = Gotowe
+absorb-whole-path-refused = Cała ścieżka trafia tylko do nowego commita: najpierw go dodaj.
 absorb-undo = Cofnij
 absorb-undone = Wchłonięcie zostało cofnięte.
 absorb-send-to = Wyślij do { $change }

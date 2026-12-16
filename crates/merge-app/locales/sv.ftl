@@ -198,6 +198,7 @@ version-other = (annan)
 absorb-title = Absorbera
 absorb-empty = Inget att absorbera.
 absorb-done = Klar
+absorb-whole-path-refused = En hel sökväg går bara in i en ny commit: lägg till en först.
 absorb-undo = Ångra
 absorb-undone = Absorberingen är ångrad.
 absorb-send-to = Skicka till { $change }
