@@ -45,7 +45,7 @@ use crate::tool_window::{self, Note};
 use crate::window::{Opening, WindowSettings};
 use crate::{ExitCode, strings};
 
-pub use crate::new_commits::{ADD_ID, REMOVE_ID, description_id, row_id as commit_id};
+pub use crate::new_commits::{ADD_ID, description_id, remove_id, row_id as commit_id};
 pub use crate::route_host::{PLACEMENT_ID, SAVE_ID, UNDO_ID};
 pub use crate::route_view::{
     COMMIT_COLOURS, COMMITS_COUNT_ID, COMMITS_ID, ChangeChoice, PANES_NOTE_ID,
@@ -109,6 +109,7 @@ pub fn start(
         row: |_, commit, changes| strings::split_commit(commit, changes),
         description: strings::split_description,
         blocked: strings::split_blocked,
+        remove_title: strings::split_remove_title,
     };
     let shared = HostParts {
         commits: NewCommits::new(FEWEST_COMMITS, labels),
@@ -387,14 +388,6 @@ impl SplitWindow {
         }
     }
 
-    /// Remove the last commit while it takes no change.
-    fn remove_commit(&mut self, cx: &mut Context<Self>) {
-        if self.host.remove_commit(cx) {
-            self.name_commits(cx);
-            cx.notify();
-        }
-    }
-
     /// Whether the window may close. Closing ends the run with 0.
     fn close_requested(&mut self, cx: &mut Context<Self>) -> bool {
         self.host.close_requested(cx)
@@ -408,7 +401,7 @@ impl SplitWindow {
             let row = pick_list::row(KEEP_ID, &content, shown.state, cx);
             pick_list::choice(row, shown.chosen.is(None), cx).into_any_element()
         });
-        let commits = self.host.commit_rows(&shown, Self::remove_commit, cx);
+        let commits = self.host.commit_rows(&shown, route_host::request_remove::<Self>, cx);
         let saved = self.saved.iter().enumerate().map(|(ix, (commit, changes))| {
             let row = strings::split_saved(commit, *changes);
             let state = State { disabled: true, ..State::default() };
@@ -446,6 +439,16 @@ impl RouteHost for SplitWindow {
         if !self.host.busy {
             self.run(Vec::new(), (Vec::new(), Vec::new()), false, None, cx);
         }
+    }
+
+    fn commits_changed(&mut self, cx: &mut Context<Self>) {
+        self.name_commits(cx);
+    }
+
+    fn source_name(&self) -> SharedString {
+        self.listed
+            .as_ref()
+            .map_or_else(|| route_view::STAYS_IN_WORKING_COPY.into(), strings::split_source)
     }
 
     /// Remove the rows of the commits that the undone Save wrote.
@@ -495,7 +498,9 @@ impl Render for SplitWindow {
             |this, cx| this.split(false, cx),
             cx,
         );
-        let undo = self.host.undo_button((&self.start.cwd, &self.start.discovery), cx);
+        // git keeps no operation log to undo from (spec §1.2).
+        let undo =
+            (!in_git).then(|| self.host.undo_button((&self.start.cwd, &self.start.discovery), cx));
         let blocked = blocked.filter(|_| !self.finishes_unwritten(cx));
         let split = route_host::write_button(
             SPLIT_ID,

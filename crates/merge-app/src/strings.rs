@@ -749,8 +749,10 @@ texts! {
     split_write = "split-write";
     /// The tooltip and accessible name of the icon button that adds a commit.
     split_add = "split-add";
-    /// What the button on the last commit does while it takes no change.
+    /// The tooltip and accessible name of the button that removes a new commit.
     split_remove = "split-remove";
+    /// The answer that removes a new commit with its changes.
+    remove_commit_answer = "remove-commit-answer";
 }
 
 /// The split window's title: in jj, the commit split by its change ID, as jj shows it.
@@ -891,6 +893,21 @@ pub(crate) fn split_save() -> SharedString {
 pub(crate) fn split_saved(commit: &ChangeInfo, changes: usize) -> Row {
     let trail = Some(format!("· {}", t!("count-hunks", count = changes)).into());
     Row { trail, ..described(commit, false) }
+}
+
+/// The question before commit `commit` of the split window goes with its changes.
+pub(crate) fn split_remove_title(commit: usize) -> SharedString {
+    t!("split-remove-title", commit = commit).into()
+}
+
+/// The question before new commit `commit` of the absorb window goes with its changes.
+pub(crate) fn absorb_remove_title(commit: usize) -> SharedString {
+    t!("absorb-remove-title", commit = commit).into()
+}
+
+/// The detail of the question before a new commit goes: its `changes` go back to `source`.
+pub(crate) fn remove_commit_detail(source: &str, changes: usize) -> String {
+    t!("remove-commit-detail", source = source, hunks = &t!("count-hunks", count = changes))
 }
 
 /// The accessible name of a new commit's description field.

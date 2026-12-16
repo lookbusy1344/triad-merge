@@ -64,6 +64,8 @@ pub const SAVE_AND_EXIT_ID: &str = "tool-save-and-exit";
 
 /// The icon of Save, here and in the split window.
 pub(crate) const SAVE_ICON: IconName = IconName::Save;
+/// The icon of Undo, in the toolbar and in the split and absorb windows.
+pub(crate) const UNDO_ICON: IconName = IconName::Undo2;
 
 /// The More button's icon.
 pub(crate) const MORE_ICON: IconName = IconName::SquareMenu;
@@ -685,7 +687,7 @@ impl Tool {
             Self::LeftThenRight => IconName::ArrowLeftRight,
             Self::RightThenLeft => IconName::ArrowRightLeft,
             Self::Clear => IconName::Eraser,
-            Self::Undo => IconName::Undo2,
+            Self::Undo => UNDO_ICON,
             Self::Redo => IconName::Redo2,
             Self::BasePane => IconName::Columns3,
             Self::Find => IconName::Search,

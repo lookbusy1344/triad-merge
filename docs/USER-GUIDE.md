@@ -412,7 +412,7 @@ triad-merge absorb --list           # print the list
 
 Done writes the choices and closes the window. In the terminal, it then prints how many hunks went into how many commits, and how many stay in `@`. **Save** writes the choices in the same way, keeps the window open and lists the hunks that are left. If a write gives a commit a new conflict, the window stays open. It shows a warning that gives the commit and its files, and it shows what is left. Resolve the conflict with `triad-merge stack`. Alternatively, click Undo to put the hunks of the last write back in `@`, and choose again. After a Save, Done with no hunk to move closes the window and writes nothing.
 
-Undo is available after each write that keeps the window open, until something else changes the repository or its files. `jj undo` in the terminal also reverts the last absorb. If the repository changed after the list, Done refuses. Click Refresh and choose again. Enter in the files or panes also takes Done. To exit with code 0, close the window or press ⌘W. If there is nothing to absorb, `absorb` opens no window and exits with code 0.
+Undo is always in the header, and is off until a write keeps the window open. It then works until something else changes the repository or its files. `jj undo` in the terminal also reverts the last absorb. If the repository changed after the list, Done refuses. Click Refresh and choose again. Enter in the files or panes also takes Done. To exit with code 0, close the window or press ⌘W. If there is nothing to absorb, `absorb` opens no window and exits with code 0.
 
 
 Absorb and Split into commits share the layout, the dots, the gutter marks, the keys and the menus. They are different in these ways:
@@ -423,7 +423,7 @@ Absorb and Split into commits share the layout, the dots, the gutter marks, the 
 | Start | Each hunk is in the commit that last changed its lines | Each change is in `@` |
 | Items | Hunks of text files, deleted files included. New files, mode changes and symlinks are whole paths, for new commits only | Hunks, and whole files: added, deleted, binary, mode |
 | Commit rows | Change ID and description. A click changes nothing. A new commit has `New commit K` and a description field | `Commit K` and a description field. A click puts the caret in the field |
-| Buttons | Refresh, Save, Done. Undo after a write that keeps the window open. Placement and **Add commit** over the commits | Refresh, Save, Done. Undo after a Save in jj. Placement and **Add commit** over the commits |
+| Buttons | Refresh, Undo, Save, Done. Undo is off until a write keeps the window open. Placement and **Add commit** over the commits | Refresh, Undo (jj only), Save, Done. Undo is off until a Save. Placement and **Add commit** over the commits |
 | Write | Done writes and closes. Save writes and keeps the window open. Done also keeps it open when a commit gets a new conflict | Done writes and closes. Save writes and keeps the window open |
 | Lines | Selected lines go into a new commit or stay in `@`. A digit of an existing commit sends the whole hunk | Selected lines go into any new commit or stay in `@` |
 | Repositories | jj | jj and git. In git, the window has no placement button and `-r` exits with code 3 |
@@ -501,7 +501,7 @@ Each line of the list gives the number and the path of a change. A hunk then giv
 
 <img src="../images/split.png" width="1200" alt="Split into commits: a column with four files over @ and three new commits with their descriptions, and the panes of discounts.py with one line of a rewritten function going to commit 3 on a purple band and its other lines to commit 2 on an orange band">
 
-A column at the left holds the files of `@`, with `@` and the new commits under them. The panes of the current file are at the right. Each change starts in `@`. Use **Add commit** (+), over the commits, to add up to nine new commits and give each one a description.
+A column at the left holds the files of `@`, with `@` and the new commits under them. The panes of the current file are at the right. Each change starts in `@`. Use **Add commit** (+), over the commits, to add up to nine new commits and give each one a description. The × on a commit removes it. If changes go to that commit, triad asks first, and the changes go back to `@`.
 
 - **Assign a change.** Select it in the `@` pane, then press 1 to 9 to send it to a commit. Press 0 to keep it in `@`. A click on its dot, gutter mark or deletion gap sends it to the next commit. Use ⌘↓ and ⌘↑ to move between changes across files.
 - **Assign lines.** Select lines of a hunk in the `@` pane, or removed lines in the `@-` pane, then press 1 to 9, or 0 to keep them in `@`. Only those lines move, and the hunk stays current. Each line shows the colour of its commit.
@@ -509,7 +509,7 @@ A column at the left holds the files of `@`, with `@` and the new commits under 
 - **Read the marks.** The dots and gutter marks show the commit colours. With one new commit, the marks are `●` for that commit and `○` for `@`. With more commits, the marks show a commit number or `@`. The `@-` pane shows the original lines in grey.
 - **Set the placement.** The button next to **Add commit** sets the placement. **Under @** puts the new commits in order between `@` and its parents. **Parallel** puts each new commit on the parents of `@`. The footer shows the result.
 - **Write the commits.** **Done** or Enter in the files or panes writes the commits and closes the window. **Save** writes the commits, lists them with their change IDs and keeps the window open. You can then assign the changes that stay in `@`. Each new commit must have a change and a description. The status line and the tooltip of **Done** name the first commit that lacks one.
-- **Undo a Save.** In a jj repository, **Undo** puts back the commits and the files from before the last Save, and lists the changes again. It is available until something else changes the repository. git has no operation log, so in git the window has no Undo.
+- **Undo a Save.** In a jj repository, **Undo** is off until a Save. It then puts back the commits and the files from before the last Save, and lists the changes again. It is available until something else changes the repository. git has no operation log, so in git the window has no Undo.
 
 By default, commit 1 goes on the parents of `@`, commit 2 goes on commit 1, and `@` goes on the last commit. With `--parallel`, each commit goes on the parents of `@`, and `@` keeps only the changes that stay. `--parallel` refuses a `@` that has children.
 

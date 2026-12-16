@@ -6,8 +6,9 @@
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, Render, ScrollHandle,
-    SharedString, Stateful, Styled as _, Subscription, Window, div, px,
+    InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, PromptButton,
+    PromptLevel, Render, ScrollHandle, SharedString, Stateful, Styled as _, Subscription, Window,
+    div, px,
 };
 use std::path::PathBuf;
 
@@ -17,14 +18,14 @@ use merge_session::resolve::ResolveError;
 
 use crate::decorations::Fit;
 use crate::diff_window::DiffWindow;
-use crate::new_commits::{Chosen, NewCommits, RowState};
+use crate::new_commits::{self, Chosen, NewCommits, RowState};
 use crate::pick_list::State;
 use crate::route_view::{
     self, ChangeChoice, Commits, RouteView, Routed, RoutedChange, Source, Targets,
 };
 use crate::tool_window::{self, Note};
 use crate::window::{Opening, WindowSettings};
-use crate::{ExitCode, strings, tooltip};
+use crate::{ExitCode, ignore_closed_view, strings, tooltip};
 
 /// The size of a routing window: the file list, two panes of the diff window and the commits.
 const WINDOW_WIDTH: Pixels = px(1280.);
@@ -49,6 +50,19 @@ pub(crate) trait RouteHost: Render + Sized {
     fn refresh(&mut self, cx: &mut Context<Self>);
     /// Drop what the window keeps of the last write, after an undo.
     fn undid(&mut self) {}
+    /// Give the routing the names of the targets, after the number of new commits changed.
+    fn commits_changed(&mut self, cx: &mut Context<Self>);
+    /// The name of the source, where a change goes back to.
+    fn source_name(&self) -> SharedString;
+}
+
+/// The answers to the question before a new commit with changes goes.
+const REMOVE_ANSWERS: [Removing; 2] = [Removing::Remove, Removing::Cancel];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Removing {
+    Remove,
+    Cancel,
 }
 
 /// The routing of a host: the view of its last listing, none before the first lands. A
@@ -236,12 +250,6 @@ impl Host {
         self.commits.blocked(&|target| self.count(Some(target), cx), cx)
     }
 
-    /// Remove the last new commit while it takes no change. Tells whether it removed one.
-    pub(crate) fn remove_commit(&mut self, cx: &App) -> bool {
-        let routing = &self.routing;
-        self.commits.remove(&|target| routing.count(Some(target), cx))
-    }
-
     /// Whether the window may close. Closing ends the run with 0.
     pub(crate) fn close_requested(&mut self, cx: &mut App) -> bool {
         self.close.request(None, self.busy, ExitCode::Resolved, cx)
@@ -271,7 +279,7 @@ impl Host {
     pub(crate) fn commit_rows<T: 'static>(
         &self,
         shown: &RowState,
-        remove: fn(&mut T, &mut Context<T>),
+        remove: new_commits::Remove<T>,
         cx: &Context<T>,
     ) -> Vec<AnyElement> {
         self.commits.rows(shown, &|target| self.count(Some(target), cx), remove, cx)
@@ -346,20 +354,26 @@ impl Host {
         .into_any_element()
     }
 
-    /// The button that undoes the last write that kept the window; none without one.
+    /// The button that undoes the last write that kept the window. It shows from the start,
+    /// so the header buttons stay in place, and is off until such a write.
     pub(crate) fn undo_button<T: RouteHost>(
         &self,
         (cwd, discovery): (&PathBuf, &Discovery),
         cx: &Context<T>,
-    ) -> Option<AnyElement> {
-        self.applied_at.is_some().then(|| {
-            let source = (cwd.clone(), discovery.clone());
-            tool_window::button(UNDO_ID, strings::absorb_undo(), self.busy, cx)
-                .on_click(cx.listener(move |this: &mut T, _: &ClickEvent, _, cx| {
-                    undo(this, source.clone(), cx);
-                }))
-                .into_any_element()
-        })
+    ) -> AnyElement {
+        let source = (cwd.clone(), discovery.clone());
+        let off = self.busy || self.applied_at.is_none();
+        let label = strings::absorb_undo();
+        tool_window::icon_button(
+            UNDO_ID,
+            crate::toolbar::UNDO_ICON,
+            (label.clone(), label),
+            off,
+            cx.listener(move |this: &mut T, _: &ClickEvent, _, cx| {
+                undo(this, source.clone(), cx);
+            }),
+        )
+        .into_any_element()
     }
 
     /// The frame of the window: the header, the status line and the changes. `close` decides
@@ -377,7 +391,7 @@ impl Host {
             this.update(cx, close).unwrap_or(true)
         })
         .child(tool_window::header(parts.summary_id, parts.summary, parts.buttons, cx))
-        .children(tool_window::status(parts.note_id, note.as_ref(), cx))
+        .child(tool_window::status_row(parts.note_id, note.as_ref(), cx))
         .child(tool_window::body().child(parts.changes))
     }
 }
@@ -445,5 +459,63 @@ fn undone_in<T: RouteHost>(
         Ok(_) => this.refresh(cx),
         Err(error) => this.host_mut().note = Some(Note::failed(&error)),
     }
+    cx.notify();
+}
+
+/// Remove new commit `commit` of `this`, from 1. A commit that takes changes goes only after
+/// the user answers a question, and its changes go back to the source.
+pub(crate) fn request_remove<T: RouteHost>(
+    this: &mut T,
+    commit: usize,
+    window: &mut Window,
+    cx: &mut Context<T>,
+) {
+    let host = this.host();
+    if host.busy {
+        return;
+    }
+    let changes = host.count(Some(host.commits.target(commit)), cx);
+    if changes == 0 {
+        remove_commit(this, commit, cx);
+        return;
+    }
+    let title = host.commits.remove_title(commit);
+    let detail = strings::remove_commit_detail(&this.source_name(), changes);
+    let answer = window.prompt(
+        PromptLevel::Warning,
+        &title,
+        Some(&detail),
+        &REMOVE_ANSWERS.map(|answer| {
+            PromptButton::new(match answer {
+                Removing::Remove => strings::remove_commit_answer(),
+                Removing::Cancel => strings::menu::cancel(),
+            })
+        }),
+        cx,
+    );
+    cx.spawn(async move |this, cx| {
+        let chosen = answer.await.ok().and_then(|answer| REMOVE_ANSWERS.get(answer).copied());
+        if chosen == Some(Removing::Remove) {
+            ignore_closed_view(this.update(cx, |this, cx| remove_commit(this, commit, cx)));
+        }
+    })
+    .detach();
+}
+
+/// Remove new commit `commit`: its changes go back to the source, and the later commits move
+/// up one place.
+fn remove_commit<T: RouteHost>(this: &mut T, commit: usize, cx: &mut Context<T>) {
+    let host = this.host_mut();
+    if host.busy {
+        return;
+    }
+    let target = host.commits.target(commit);
+    if !host.commits.remove(commit) {
+        return;
+    }
+    if let Some(view) = host.routing.view() {
+        view.update(cx, |view, _| view.drop_target(target));
+    }
+    this.commits_changed(cx);
     cx.notify();
 }

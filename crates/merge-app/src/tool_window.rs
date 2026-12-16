@@ -29,6 +29,11 @@ const SUMMARY_HEIGHT: Pixels = crate::button::HEIGHT;
 /// The space between the header's or status line's text and the window's sides. With the
 /// list's inset and a row's padding, a row's text lines up with it.
 pub(crate) const SIDE: Pixels = px(12.);
+/// The space above and below the status line's text (`docs/STYLE.md`).
+const STATUS_PADDING: Pixels = px(4.);
+/// The height of a status line of one line of text: `alert::LINE_HEIGHT`, 16 px, and
+/// `STATUS_PADDING` above and below.
+const STATUS_HEIGHT: Pixels = px(24.);
 
 /// Open a tool window of `size` that holds the `theme` setting and `colours`' ID chips. `close` says whether its close
 /// button may close it.
@@ -234,13 +239,14 @@ pub(crate) fn refresh_button(
 
 /// A ghost icon button with the accessible name `label`, in a box that shows `tip`.
 pub(crate) fn icon_button(
-    id: &'static str,
+    id: impl Into<ElementId>,
     icon: IconName,
     (label, tip): (SharedString, SharedString),
     disabled: bool,
     on_click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let button = Button::new(id)
+    let id = id.into();
+    let button = Button::new(id.clone())
         .ghost()
         .small()
         .icon(icon)
@@ -313,6 +319,12 @@ pub(crate) fn status(
     })
 }
 
+/// The status line in a row that keeps the height of one line when it is empty, so the
+/// lists under it stay in place as a note comes and goes. A longer note makes it taller.
+pub(crate) fn status_row(id: &'static str, note: Option<&Note>, cx: &App) -> Div {
+    div().flex_none().min_h(STATUS_HEIGHT).children(status(id, note, cx))
+}
+
 /// What the status line shows: `note`, or `blocked`, why the write button is off, in place
 /// of an outcome. A warning or an error stays, because it asks for more attention.
 pub(crate) fn note_or_blocked(note: Option<&Note>, blocked: Option<SharedString>) -> Option<Note> {
@@ -338,7 +350,8 @@ fn line(id: &'static str, role: Role, text: SharedString) -> ObservedElement<Sta
         .role(role)
         .aria_label(text.clone())
         .px(SIDE)
-        .py_1()
+        .py(STATUS_PADDING)
+        .line_height(alert::LINE_HEIGHT)
         .whitespace_normal()
         .child(text)
 }

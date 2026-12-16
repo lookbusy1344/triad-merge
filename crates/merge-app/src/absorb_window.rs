@@ -43,7 +43,7 @@ use crate::window::{Opening, WindowSettings};
 use crate::{ExitCode, strings};
 
 pub use crate::new_commits::{
-    ADD_ID, REMOVE_ID, description_id as new_description_id, row_id as new_commit_id,
+    ADD_ID, description_id as new_description_id, remove_id, row_id as new_commit_id,
 };
 pub use crate::route_host::{PLACEMENT_ID, SAVE_ID, UNDO_ID};
 pub use crate::route_view::{
@@ -116,6 +116,7 @@ pub fn start(
         row: strings::absorb_new_commit,
         description: strings::absorb_new_description,
         blocked: strings::absorb_blocked,
+        remove_title: strings::absorb_remove_title,
     };
     let shared = HostParts {
         commits: NewCommits::new(FEWEST_NEW_COMMITS, labels),
@@ -300,14 +301,6 @@ impl AbsorbWindow {
         }
     }
 
-    /// Remove the last new commit while it takes no hunk.
-    fn remove_commit(&mut self, cx: &mut Context<Self>) {
-        if self.host.remove_commit(cx) {
-            self.name_targets(cx);
-            cx.notify();
-        }
-    }
-
     /// Write each hunk's choice, checked against the listing's operation, off the UI thread.
     /// The window closes once they are written when `close` holds, and lists again otherwise.
     fn apply(&mut self, close: bool, cx: &mut Context<Self>) {
@@ -463,7 +456,7 @@ impl AbsorbWindow {
             v_flex().bg(colour.opacity(shown.band_opacity)).child(row).into_any_element()
         });
         let rows: Vec<AnyElement> = rows.collect();
-        let new = self.host.commit_rows(&shown, Self::remove_commit, cx);
+        let new = self.host.commit_rows(&shown, route_host::request_remove::<Self>, cx);
         keep.into_iter().chain(rows).chain(new).collect()
     }
 
@@ -520,6 +513,14 @@ impl RouteHost for AbsorbWindow {
             self.run((Vec::new(), Vec::new()), Vec::new(), false, None, cx);
         }
     }
+
+    fn commits_changed(&mut self, cx: &mut Context<Self>) {
+        self.name_targets(cx);
+    }
+
+    fn source_name(&self) -> SharedString {
+        route_view::STAYS_IN_WORKING_COPY.into()
+    }
 }
 
 /// The panes' titles: `@-`, and `@` with the change ID of the listed `at`.
@@ -554,8 +555,7 @@ impl Render for AbsorbWindow {
         );
         let undo = self.host.undo_button((&self.start.cwd, &self.start.discovery), cx);
         let buttons = std::iter::once(refresh.into_any_element())
-            .chain(undo)
-            .chain([save, done])
+            .chain([undo, save, done])
             .collect::<Vec<_>>();
         let skipped = self.listed.as_ref().map(|listed| &listed.skipped).filter(|s| !s.is_empty());
         let skipped = skipped.map(|skipped| {

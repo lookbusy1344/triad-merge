@@ -17,8 +17,8 @@ mod jj_repo {
     use merge_app::file_list::{LIST_ID, dot_id, file_id};
     use merge_app::split_window::{
         self, ADD_ID, COMMITS_COUNT_ID, COMMITS_ID, CURRENT_ID, KEEP_ID, PLACEMENT_ID, REFRESH_ID,
-        REMOVE_ID, SAVE_ID, SPLIT_ID, SUMMARY_ID, SplitStart, SplitWindow, UNDO_ID, commit_id,
-        description_id, saved_id,
+        SAVE_ID, SPLIT_ID, SUMMARY_ID, SplitStart, SplitWindow, UNDO_ID, commit_id, description_id,
+        remove_id, saved_id,
     };
     use merge_app::{ExitCode, WindowSettings};
     use merge_core::diff2::Side;
@@ -384,22 +384,52 @@ mod jj_repo {
     }
 
     #[gpui_kit::test]
-    fn only_a_last_commit_with_no_change_after_commit_1_can_be_removed(cx: &mut TestAppContext) {
+    fn each_commit_can_be_removed_while_another_stays(cx: &mut TestAppContext) {
         let (fixture, _) = working_copy();
         let (started, _) = start(cx, &fixture);
-        assert!(!shown(cx, started.window, REMOVE_ID), "the split keeps one commit");
+        assert!(!shown(cx, started.window, remove_id(1)), "the split keeps one commit");
         click(cx, started.window, ADD_ID);
-        assert!(shown(cx, started.window, REMOVE_ID));
-        send(cx, &started, "2");
-        assert!(!shown(cx, started.window, REMOVE_ID), "commit 2 takes change 1");
-        send(cx, &started, "secondary-up");
-        send(cx, &started, "0");
-        click(cx, started.window, REMOVE_ID);
+        assert!(shown(cx, started.window, remove_id(1)) && shown(cx, started.window, remove_id(2)));
+        describe(cx, &started, 2, "Shout six");
+        // A commit with no change goes without a question, and the later commits move up.
+        click(cx, started.window, remove_id(1));
+        assert_eq!(cx.pending_prompt(), None);
         assert!(!shown(cx, started.window, commit_id(2)));
         assert_eq!(
             change_choices(cx, &started).into_iter().map(|(label, _)| label).collect::<Vec<_>>(),
             ["Send to commit 1", "Keep in @"]
         );
+        // Commit 2's description moved up with it.
+        send(cx, &started, "1");
+        click(cx, started.window, SPLIT_ID);
+        assert_eq!(named(&fixture, "Shout six").parents.len(), 1);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn removing_a_commit_that_takes_changes_asks_first(cx: &mut TestAppContext) {
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        click(cx, started.window, ADD_ID);
+        send(cx, &started, "1");
+        send(cx, &started, "2");
+        send(cx, &started, "2");
+        assert_eq!(targets(cx, &started.view), [Some(1), Some(2), Some(2)]);
+        click(cx, started.window, remove_id(2));
+        assert_eq!(
+            cx.pending_prompt(),
+            Some(("Remove commit 2?".to_owned(), "Changes that go back to @: 2 hunks".to_owned()))
+        );
+        cx.simulate_prompt_answer("Cancel");
+        cx.run_until_parked();
+        assert_eq!(targets(cx, &started.view), [Some(1), Some(2), Some(2)]);
+        assert!(shown(cx, started.window, commit_id(2)));
+        // Removing commit 1 sends its change back to @ and commit 2 becomes commit 1.
+        click(cx, started.window, remove_id(1));
+        cx.simulate_prompt_answer("Remove");
+        cx.run_until_parked();
+        assert_eq!(targets(cx, &started.view), [None, Some(1), Some(1)]);
+        assert!(!shown(cx, started.window, commit_id(2)));
     }
 
     #[gpui_kit::test]
@@ -700,7 +730,7 @@ mod jj_repo {
         assert_eq!(gap_marks(cx, &started, Side::Right), [("1".to_owned(), Some(band))]);
         // A number stands apart from the line numbers in white on its commit's colour.
         assert_eq!(gap_badges(cx, &started, Side::Right), [(Some(gpui_kit::white()), false)]);
-        click(cx, started.window, REMOVE_ID);
+        click(cx, started.window, remove_id(2));
         assert_eq!(gap_marks(cx, &started, Side::Right), [("●".to_owned(), Some(band))]);
         // A click sends it back to @, and its mark empties again.
         right.update(cx, |_, cx| {
@@ -776,17 +806,41 @@ mod jj_repo {
     }
 
     #[gpui_kit::test]
+    fn the_lists_stay_in_place_as_a_blocker_comes_and_goes(cx: &mut TestAppContext) {
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        let blocked = bounds(cx, started.window, COMMITS_ID);
+        assert!(cx.read(|cx| started.view.read(cx).split_blocked(cx)).is_some());
+        send(cx, &started, "1");
+        describe(cx, &started, 1, "Spell out two");
+        assert_eq!(cx.read(|cx| started.view.read(cx).split_blocked(cx)), None);
+        assert_eq!(bounds(cx, started.window, COMMITS_ID), blocked);
+    }
+
+    /// Whether Undo shows and a click on it changes nothing: no report and no note.
+    fn undo_is_off(cx: &mut TestAppContext, started: &Started, reports: &Reports) -> bool {
+        assert!(shown(cx, started.window, UNDO_ID), "Undo always shows in jj");
+        let note =
+            |cx: &mut TestAppContext| cx.read(|cx| started.view.read(cx).note().map(str::to_owned));
+        let before = (reports.borrow().len(), note(cx));
+        click(cx, started.window, UNDO_ID);
+        before == (reports.borrow().len(), note(cx))
+    }
+
+    #[gpui_kit::test]
     fn undo_after_a_save_puts_the_commits_back_and_lists_again(cx: &mut TestAppContext) {
         let (fixture, base) = working_copy();
         let (started, reports) = start(cx, &fixture);
         let before = fixture.working_copy_commit();
-        assert!(!shown(cx, started.window, UNDO_ID), "nothing to undo before a Save");
+        assert!(undo_is_off(cx, &started, &reports), "nothing to undo before a Save");
+        let header = [REFRESH_ID, UNDO_ID, SAVE_ID, SPLIT_ID];
+        let placed = header.map(|id| bounds(cx, started.window, id));
         send(cx, &started, "1");
         describe(cx, &started, 1, "Spell out two");
         click(cx, started.window, SAVE_ID);
         assert!(shown(cx, started.window, saved_id(0)));
-        let [refresh, undo, save] =
-            [REFRESH_ID, UNDO_ID, SAVE_ID].map(|id| bounds(cx, started.window, id));
+        assert_eq!(header.map(|id| bounds(cx, started.window, id)), placed, "no button moves");
+        let [refresh, undo, save, _] = placed;
         assert!(refresh.right() < undo.left() && undo.right() <= save.left());
         click(cx, started.window, UNDO_ID);
         let at = fixture.working_copy_commit();
@@ -798,7 +852,7 @@ mod jj_repo {
         let note = cx.read(|cx| started.view.read(cx).note().map(str::to_owned));
         assert_eq!(note.as_deref(), Some("The split is undone."));
         assert_eq!(reports.borrow()[1..], ["The split is undone."]);
-        assert!(!shown(cx, started.window, UNDO_ID), "one undo for one Save");
+        assert!(undo_is_off(cx, &started, &reports), "one undo for one Save");
         assert_eq!(started.finished.codes(), [], "the run goes on");
     }
 

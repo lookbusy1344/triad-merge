@@ -1,8 +1,8 @@
 //! The new commits of a routing host: the commits of the split window and the new commits
 //! of the absorb window. Each new commit is a target after the host's other targets, with a
 //! row over a description field on a band of its colour. The add button over the list adds a
-//! commit while a digit key can reach it. The remove button on the last commit removes it
-//! while it takes no change and more than the fewest commits stay.
+//! commit while a digit key can reach it. The remove button on each commit removes it while
+//! more than the fewest commits stay. The later commits then move up one place.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -18,12 +18,17 @@ use crate::tool_window;
 
 /// The element ids tests look up.
 pub const ADD_ID: &str = "new-commit-add";
-pub const REMOVE_ID: &str = "new-commit-remove";
 
 /// The id of the row of new commit `commit`, counted from 1 as the command line counts it.
 #[must_use]
 pub fn row_id(commit: usize) -> ElementId {
     ElementId::Name(format!("new-commit-{commit}").into())
+}
+
+/// The id of the remove button of new commit `commit`, counted from 1.
+#[must_use]
+pub fn remove_id(commit: usize) -> ElementId {
+    ElementId::Name(format!("new-commit-remove-{commit}").into())
 }
 
 /// The id of the description field of new commit `commit`, counted from 1.
@@ -41,7 +46,12 @@ pub(crate) struct Labels {
     pub description: fn(commit: usize) -> SharedString,
     /// Why the write is off: new commit `commit` lacks what the reason names.
     pub blocked: fn(commit: usize, reason: SplitBlock) -> SharedString,
+    /// The question before new commit `commit`, which takes changes, goes.
+    pub remove_title: fn(commit: usize) -> SharedString,
 }
+
+/// What a remove button does: remove new commit `commit` of the host, from 1.
+pub(crate) type Remove<T> = fn(&mut T, usize, &mut Window, &mut Context<T>);
 
 /// Where the current change goes.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -113,21 +123,27 @@ impl NewCommits {
         added
     }
 
-    /// Whether the last new commit can go: it takes no change, as `changes` counts by target,
-    /// and more than the fewest stay.
-    fn removable(&self, changes: &dyn Fn(usize) -> usize) -> bool {
-        self.count > self.least && changes(self.target(self.count)) == 0
+    /// Whether a new commit can go: more than the fewest stay.
+    fn removable(&self) -> bool {
+        self.count > self.least
     }
 
-    /// Remove the last new commit while it is [`Self::removable`]. Tells whether it removed
-    /// one.
-    pub(crate) fn remove(&mut self, changes: &dyn Fn(usize) -> usize) -> bool {
-        let removed = self.removable(changes);
+    /// Remove new commit `commit`, from 1, while [`Self::removable`]. The later commits and
+    /// their descriptions move up one place. Tells whether it removed one.
+    pub(crate) fn remove(&mut self, commit: usize) -> bool {
+        let removed = self.removable() && (1..=self.count).contains(&commit);
         if removed {
             self.count -= 1;
-            self.descriptions.truncate(self.count);
+            if commit <= self.descriptions.len() {
+                self.descriptions.remove(commit - 1);
+            }
         }
         removed
+    }
+
+    /// The question before new commit `commit` goes with its changes.
+    pub(crate) fn remove_title(&self, commit: usize) -> SharedString {
+        (self.labels.remove_title)(commit)
     }
 
     /// Start again from the fewest new commits, with empty descriptions.
@@ -195,22 +211,22 @@ impl NewCommits {
         .into_any_element()
     }
 
-    /// The button on the last new commit that removes it with `remove`, while it is
+    /// The button on new commit `commit` that removes it with `remove`, while it is
     /// [`Self::removable`].
     fn remove_button<T: 'static>(
         &self,
-        changes: &dyn Fn(usize) -> usize,
-        remove: fn(&mut T, &mut Context<T>),
+        commit: usize,
+        remove: Remove<T>,
         cx: &Context<T>,
     ) -> Option<AnyElement> {
-        self.removable(changes).then(|| {
+        self.removable().then(|| {
             let label = strings::split_remove();
-            let click = cx.listener(move |this, _: &ClickEvent, _, cx| {
+            let click = cx.listener(move |this, _: &ClickEvent, window, cx| {
                 cx.stop_propagation();
-                remove(this, cx);
+                remove(this, commit, window, cx);
             });
             tool_window::icon_button(
-                REMOVE_ID,
+                remove_id(commit),
                 IconName::Close,
                 (label.clone(), label),
                 false,
@@ -220,13 +236,13 @@ impl NewCommits {
         })
     }
 
-    /// The row of each new commit over its description field, on a band of its colour. The
-    /// last row holds the button that removes it with `remove`.
+    /// The row of each new commit over its description field, on a band of its colour. Each
+    /// row holds the button that removes it with `remove`.
     pub(crate) fn rows<T: 'static>(
         &self,
         shown: &RowState,
         changes: &dyn Fn(usize) -> usize,
-        remove: fn(&mut T, &mut Context<T>),
+        remove: Remove<T>,
         cx: &Context<T>,
     ) -> Vec<AnyElement> {
         self.descriptions
@@ -237,9 +253,7 @@ impl NewCommits {
                 let commit = ix + 1;
                 let target = self.target(commit);
                 let content = (self.labels.row)(target, commit, changes(target));
-                let button = (commit == self.count)
-                    .then(|| self.remove_button(changes, remove, cx))
-                    .flatten();
+                let button = self.remove_button(commit, remove, cx);
                 let row = pick_list::row_with(row_id(commit), &content, shown.state, button, cx);
                 let chosen = shown.chosen.is(Some(target));
                 let field = (field, description_id(commit), (self.labels.description)(commit));

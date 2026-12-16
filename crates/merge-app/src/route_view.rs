@@ -427,6 +427,19 @@ impl RouteView {
         }
     }
 
+    /// Take target `gone` away: its changes and lines go back to the source, and each later
+    /// target moves down one place. [`Self::set_names`] then shows the result.
+    pub(crate) fn drop_target(&mut self, gone: usize) {
+        let lines = self.line_targets.iter_mut().flatten().flat_map(|sides| sides.iter_mut());
+        for to in self.targets.iter_mut().chain(lines.flatten()) {
+            *to = match *to {
+                Some(target) if target == gone => None,
+                Some(target) if target > gone => Some(target - 1),
+                other => other,
+            };
+        }
+    }
+
     /// Show the targets by `names`: the marks change with their number. A change sent to a
     /// target past the last goes back to `@`.
     pub(crate) fn set_names(&mut self, names: Targets, cx: &mut Context<Self>) {

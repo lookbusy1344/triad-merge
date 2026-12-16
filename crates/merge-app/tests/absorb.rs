@@ -15,9 +15,9 @@ mod jj_repo {
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{App, Entity, TestAppContext, VisualTestContext};
     use merge_app::absorb_window::{
-        self, ADD_ID, AbsorbStart, AbsorbWindow, COMMITS_COUNT_ID, CURRENT_ID, DONE_ID, KEEP_ID,
-        PLACEMENT_ID, REFRESH_ID, REMOVE_ID, SAVE_ID, SKIPPED_ID, SUMMARY_ID, UNDO_ID,
-        destination_id, new_commit_id, new_description_id,
+        self, ADD_ID, AbsorbStart, AbsorbWindow, COMMITS_COUNT_ID, COMMITS_ID, CURRENT_ID, DONE_ID,
+        KEEP_ID, PLACEMENT_ID, REFRESH_ID, SAVE_ID, SKIPPED_ID, SUMMARY_ID, UNDO_ID,
+        destination_id, new_commit_id, new_description_id, remove_id,
     };
     use merge_app::file_list::{dot_id, file_id};
     use merge_app::{ExitCode, WindowSettings};
@@ -325,18 +325,19 @@ mod jj_repo {
         fixture.check_out_to_disk();
         std::fs::write(fixture.root().join("a.txt"), b"1\nTWO\n3\n").expect("written");
         let (started, reports) = start_reporting(cx, &fixture, WindowSettings::default());
-        assert!(!has_undo(cx, &started), "nothing to undo before Done");
+        assert!(undo_is_off(cx, &started, &reports), "nothing to undo before Done");
         assert_eq!(current(cx, &started.view), Some(0));
         press(cx, started.window, "2");
         click(cx, started.window, DONE_ID);
         (fixture, one, started, reports)
     }
 
-    fn has_undo(cx: &mut TestAppContext, started: &Started) -> bool {
-        act(cx, started.window, |window, cx| {
-            window.render_frame(cx);
-            window.try_find(UNDO_ID).is_some()
-        })
+    /// Whether Undo shows and a click on it changes nothing: no report and no note.
+    fn undo_is_off(cx: &mut TestAppContext, started: &Started, reports: &Reports) -> bool {
+        assert!(shown(cx, started.window, UNDO_ID), "Undo always shows");
+        let before = (reports.borrow().len(), note(cx, &started.view));
+        click(cx, started.window, UNDO_ID);
+        before == (reports.borrow().len(), note(cx, &started.view))
     }
 
     fn hunk_count(cx: &mut TestAppContext, started: &Started) -> usize {
@@ -355,7 +356,7 @@ mod jj_repo {
         assert_eq!(hunk_count(cx, &started), 1);
         assert_eq!(note(cx, &started.view).as_deref(), Some("The absorb is undone."));
         assert_eq!(reports.borrow()[1..], ["The absorb is undone."]);
-        assert!(!has_undo(cx, &started), "one undo for one Done");
+        assert!(undo_is_off(cx, &started, &reports), "one undo for one Done");
         assert_eq!(started.finished.codes(), [], "the run goes on");
     }
 
@@ -917,27 +918,37 @@ mod jj_repo {
         let (fixture, ..) = stack();
         let started = start(cx, &fixture);
         click(cx, started.window, ADD_ID);
-        click(cx, started.window, REMOVE_ID);
+        click(cx, started.window, remove_id(1));
+        assert_eq!(cx.pending_prompt(), None, "no question for a commit with no change");
         assert_eq!(apply_blocked(cx, &started), None);
         assert_eq!(change_choices(cx, &started).len(), 3, "two commits and Keep in @");
     }
 
     #[gpui_kit::test]
-    fn a_new_commit_that_takes_a_hunk_has_no_remove_button(cx: &mut TestAppContext) {
+    fn removing_a_new_commit_with_a_hunk_asks_and_keeps_the_hunk_in_at(cx: &mut TestAppContext) {
         let (fixture, ..) = with_new_file();
         let started = start(cx, &fixture);
-        assert!(!shown(cx, started.window, REMOVE_ID), "no new commit to remove");
+        assert!(!shown(cx, started.window, remove_id(1)), "no new commit to remove");
+        let kept = label(cx, started.window, KEEP_ID);
         click(cx, started.window, ADD_ID);
-        assert!(shown(cx, started.window, REMOVE_ID));
         to_new_file(cx, &started);
         send(cx, &started, "3");
-        assert!(!shown(cx, started.window, REMOVE_ID), "new commit 1 takes the new file");
-        click(cx, started.window, ADD_ID);
-        // Only the last new commit has the button.
-        assert!(shown(cx, started.window, REMOVE_ID));
-        click(cx, started.window, REMOVE_ID);
-        assert!(!shown(cx, started.window, new_commit_id(2)));
-        assert!(shown(cx, started.window, new_commit_id(1)));
+        assert_ne!(label(cx, started.window, KEEP_ID), kept, "the new file left @");
+        click(cx, started.window, remove_id(1));
+        assert_eq!(
+            cx.pending_prompt(),
+            Some((
+                "Remove new commit 1?".to_owned(),
+                "Changes that go back to @: 1 hunk".to_owned()
+            ))
+        );
+        cx.simulate_prompt_answer("Remove");
+        cx.run_until_parked();
+        assert!(!shown(cx, started.window, new_commit_id(1)));
+        assert_eq!(label(cx, started.window, KEEP_ID), kept, "the new file is back in @");
+        // A whole path goes only into a new commit, and none is left.
+        let choices = change_choices(cx, &started);
+        assert_eq!(choices, [("Keep in @".to_owned(), true)]);
     }
 
     #[gpui_kit::test]
@@ -989,6 +1000,8 @@ mod jj_repo {
     fn save_writes_the_choices_lists_again_and_offers_undo(cx: &mut TestAppContext) {
         let (fixture, one, two) = stack();
         let (started, reports) = start_reporting(cx, &fixture, WindowSettings::default());
+        let header = [REFRESH_ID, UNDO_ID, SAVE_ID, DONE_ID];
+        let placed = header.map(|id| bounds(cx, started.window, id));
         // Hunk 1 stays in @, hunk 2 goes into `two`.
         send(cx, &started, "0");
         click(cx, started.window, SAVE_ID);
@@ -997,9 +1010,9 @@ mod jj_repo {
         assert_eq!(started.finished.codes(), [], "Save keeps the window");
         assert_eq!(reports.borrow().len(), 1);
         assert_eq!(hunk_count(cx, &started), 1, "the kept hunk lists again");
-        assert!(has_undo(cx, &started));
-        let [undo, save, done] =
-            [UNDO_ID, SAVE_ID, DONE_ID].map(|id| bounds(cx, started.window, id));
+        assert_eq!(header.map(|id| bounds(cx, started.window, id)), placed, "no button moves");
+        let [refresh, undo, save, done] = placed;
+        assert!(refresh.right() < undo.left());
         assert!(undo.right() <= save.left() && save.right() <= done.left());
         // Done with nothing to move ends the run and writes nothing.
         let at = fixture.working_copy_commit();
@@ -1020,7 +1033,7 @@ mod jj_repo {
         assert_eq!(fixture.latest(&two).commit, two.commit);
         assert_eq!(hunk_count(cx, &started), 2);
         assert_eq!(reports.borrow()[1..], ["The absorb is undone."]);
-        assert!(!has_undo(cx, &started));
+        assert!(undo_is_off(cx, &started, &reports));
     }
 
     #[gpui_kit::test]
@@ -1060,5 +1073,16 @@ mod jj_repo {
         let started = start(cx, &fixture);
         click(cx, started.window, PLACEMENT_ID);
         assert_eq!(label(cx, started.window, PLACEMENT_ID), "Under @");
+    }
+
+    #[gpui_kit::test]
+    fn the_lists_stay_in_place_as_a_blocker_comes_and_goes(cx: &mut TestAppContext) {
+        let (fixture, ..) = stack();
+        let started = start(cx, &fixture);
+        let clear = bounds(cx, started.window, COMMITS_ID);
+        assert_eq!(cx.read(|cx| started.view.read(cx).apply_blocked(cx)), None);
+        click(cx, started.window, ADD_ID);
+        assert!(cx.read(|cx| started.view.read(cx).apply_blocked(cx)).is_some());
+        assert_eq!(bounds(cx, started.window, COMMITS_ID), clear);
     }
 }
