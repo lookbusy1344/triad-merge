@@ -520,6 +520,7 @@ err-index-conflicted = インデックスに競合があります。先に解決
 err-working-copy-moved = 一覧 { $id } 以降に作業コピーが変更されました。変更を一覧し直してください
 err-cannot-sign = commit.gpgsign が有効ですが、triad はコミットに署名できません
 err-git-no-identity = user.name と user.email が設定されていません。git はコミットにこれらを必要とします
+err-git-staged-only = { $path } にはディスクにない変更がステージされています。先にファイルをステージするか、変更をアンステージしてください
 err-changed-since-absorb = 吸収のあとにリポジトリが変わったため、元に戻しません。jj op log を参照してください
 err-changed-since-split = 分割のあとにリポジトリが変わったため、元に戻しません。jj op log を参照してください
 err-absorb-parallel-with-children = @ に子があります。absorb --parallel には子のない @ が必要です

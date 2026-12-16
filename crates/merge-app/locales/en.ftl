@@ -601,6 +601,7 @@ err-index-conflicted = the index holds conflicts; resolve them first
 err-working-copy-moved = the working copy changed since listing { $id }; list the changes again
 err-cannot-sign = commit.gpgsign is on, and triad cannot sign commits
 err-git-no-identity = user.name and user.email are not set; git needs them to commit
+err-git-staged-only = { $path } has a staged change that is not on disk; stage the file or unstage the change first
 err-changed-since-absorb = the repository changed since the absorb, which is not undone; see jj op log
 err-changed-since-split = the repository changed since the split, which is not undone; see jj op log
 err-absorb-parallel-with-children = @ has children; absorb --parallel needs @ without children

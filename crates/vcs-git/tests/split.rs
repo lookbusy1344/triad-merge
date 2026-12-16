@@ -519,3 +519,112 @@ fn a_staged_change_is_listed() {
         [(1, "a.txt".to_owned(), ChangeKind::Hunk, Some([1, 2, 1, 3]))]
     );
 }
+
+/// The refusal of a write that would drop a staged change the files on disk do not hold.
+fn staged_only(path: &str) -> String {
+    format!(
+        "{path} has a staged change that is not on disk; stage the file or unstage the change first"
+    )
+}
+
+/// A staged change that no commit takes stays staged, also when the file on disk holds
+/// `HEAD`'s bytes, as `git commit -- PATH` leaves it.
+#[test]
+fn a_staged_change_of_a_path_no_commit_takes_stays_staged() {
+    let fixture = checked_out(&[("a.txt", BASE), ("b.txt", BASE), ("c.txt", BASE)]);
+    fixture.write("a.txt", EDITED);
+    fixture.write("c.txt", EDITED);
+    fixture.stage(&[("a.txt", BASE), ("b.txt", EDITED), ("c.txt", EDITED)]);
+    // b.txt is staged and back to `HEAD` on disk; c.txt is staged and on disk.
+    assert_eq!(
+        changes(&listing(&fixture)),
+        [
+            (1, "a.txt".to_owned(), ChangeKind::Hunk, Some([1, 2, 1, 3])),
+            (2, "c.txt".to_owned(), ChangeKind::Hunk, Some([1, 2, 1, 3])),
+        ]
+    );
+    write(&fixture, &["Edit a".to_owned()], &[(1, 1)]).expect("written");
+    assert_eq!(file_in(&fixture, head(&fixture), "b.txt").as_deref(), Some(BASE));
+    assert_eq!(
+        index(&fixture),
+        [
+            ("a.txt".to_owned(), EDITED.to_vec()),
+            ("b.txt".to_owned(), EDITED.to_vec()),
+            ("c.txt".to_owned(), EDITED.to_vec()),
+        ]
+    );
+}
+
+/// A commit that takes a path replaces its index entry. Where that entry holds bytes that
+/// are neither in `HEAD` nor on disk, the write is refused and nothing moves.
+#[test]
+fn a_write_that_would_drop_a_staged_change_not_on_disk_is_refused() {
+    const STAGED: &[u8] = b"1\nstaged\n3\n";
+    let fixture = checked_out(&[("a.txt", BASE)]);
+    let base = head(&fixture);
+    fixture.write("a.txt", EDITED);
+    fixture.stage(&[("a.txt", STAGED)]);
+    let commits = ["Edit a".to_owned()];
+    assert_eq!(refusal(write(&fixture, &commits, &[(1, 1)])), staged_only("a.txt"));
+    assert_eq!(head(&fixture), base);
+    assert_eq!(index(&fixture), [("a.txt".to_owned(), STAGED.to_vec())]);
+    // Staged as on disk, nothing is lost.
+    fixture.stage(&[("a.txt", EDITED)]);
+    write(&fixture, &commits, &[(1, 1)]).expect("written");
+    assert_eq!(index(&fixture), [("a.txt".to_owned(), EDITED.to_vec())]);
+}
+
+/// A new file takes the place of a staged file below its path, which the index cannot hold
+/// beside it. Where that staged file is not on disk, the write is refused.
+#[test]
+fn a_new_file_over_a_staged_file_below_it_that_is_not_on_disk_is_refused() {
+    let fixture = checked_out(&[("a.txt", BASE)]);
+    let base = head(&fixture);
+    fixture.write("d", b"file\n");
+    fixture.stage(&[("a.txt", BASE), ("d/x", BASE)]);
+    assert_eq!(changes(&listing(&fixture)), [(1, "d".to_owned(), ChangeKind::Added, None)]);
+    let commits = ["Add d".to_owned()];
+    assert_eq!(refusal(write(&fixture, &commits, &[(1, 1)])), staged_only("d/x"));
+    assert_eq!(head(&fixture), base);
+    assert_eq!(
+        index(&fixture),
+        [("a.txt".to_owned(), BASE.to_vec()), ("d/x".to_owned(), BASE.to_vec())]
+    );
+}
+
+/// Each index entry with its skip-worktree flag.
+fn skipped_paths(fixture: &Fixture) -> Vec<(String, bool)> {
+    use gix::index::entry::Flags;
+    let index = git(fixture).open_index().expect("the index");
+    index
+        .entries()
+        .iter()
+        .map(|entry| (entry.path(&index).to_string(), entry.flags.contains(Flags::SKIP_WORKTREE)))
+        .collect()
+}
+
+/// In a sparse checkout, a file outside it keeps its skip-worktree flag, so git does not
+/// show it as deleted.
+#[test]
+fn a_split_keeps_the_files_outside_a_sparse_checkout_out() {
+    use gix::index::entry::Flags;
+    let fixture = checked_out(&[("a.txt", BASE), ("out.txt", BASE)]);
+    let mut index = git(&fixture).open_index().expect("the index");
+    let (entries, paths) = index.entries_mut_and_pathbacking();
+    for entry in entries.iter_mut().filter(|entry| entry.path_in(paths) == "out.txt") {
+        entry.flags.insert(Flags::SKIP_WORKTREE | Flags::EXTENDED);
+    }
+    index.write(gix::index::write::Options::default()).expect("the index is written");
+    std::fs::remove_file(fixture.root().join("out.txt")).expect("out.txt is removed");
+    fixture.write("a.txt", EDITED);
+    assert_eq!(
+        changes(&listing(&fixture)),
+        [(1, "a.txt".to_owned(), ChangeKind::Hunk, Some([1, 2, 1, 3]))]
+    );
+    write(&fixture, &["Edit a".to_owned()], &[(1, 1)]).expect("written");
+    assert_eq!(
+        skipped_paths(&fixture),
+        [("a.txt".to_owned(), false), ("out.txt".to_owned(), true)]
+    );
+    assert_eq!(changes(&listing(&fixture)), []);
+}

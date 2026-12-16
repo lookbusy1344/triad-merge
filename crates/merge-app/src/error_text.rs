@@ -273,6 +273,7 @@ impl Namer {
             GitSplitError::Moved(id) => self.say("err-working-copy-moved", &[("id", id.into())]),
             GitSplitError::Signing => self.say("err-cannot-sign", &[]),
             GitSplitError::NoIdentity => self.say("err-git-no-identity", &[]),
+            GitSplitError::StagedOnly(path) => self.about("err-git-staged-only", path.as_str()),
         }
     }
 

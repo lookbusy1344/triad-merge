@@ -594,6 +594,7 @@ err-index-conflicted = de index bevat conflicten; los ze eerst op
 err-working-copy-moved = de werkkopie is gewijzigd sinds lijst { $id }; toon de wijzigingen opnieuw
 err-cannot-sign = commit.gpgsign staat aan, en triad kan commits niet ondertekenen
 err-git-no-identity = user.name en user.email zijn niet ingesteld; git heeft ze nodig voor commits
+err-git-staged-only = { $path } heeft een gestagede wijziging die niet op schijf staat; stage eerst het bestand of unstage de wijziging
 err-changed-since-absorb = de repository is gewijzigd sinds het absorberen, dat niet ongedaan wordt gemaakt; zie jj op log
 err-changed-since-split = de repository is gewijzigd sinds het splitsen, dat niet ongedaan wordt gemaakt; zie jj op log
 err-absorb-parallel-with-children = @ heeft kinderen; absorb --parallel heeft @ zonder kinderen nodig

@@ -1,6 +1,6 @@
 //! `split` in git: the changes of the files on disk against `HEAD`, divided between new
-//! commits on `HEAD` (spec §7.5.6, `DESIGN.md` §I8). The files stay as they are, and the
-//! index takes the last commit.
+//! commits on `HEAD` (spec §7.5.6, `DESIGN.md` §I8). The files stay as they are. In the
+//! index, each path that the commits change takes its entry in the last commit.
 
 use std::collections::BTreeSet;
 
@@ -12,8 +12,8 @@ use vcs::split::{
     SplitState, choose, describe, is_binary, text_with,
 };
 
-use crate::select::{Changes, Skipped, Version, committed, held};
-use crate::{GitRepository, HEAD, backend, change_info, commit_id};
+use crate::select::{Changes, Skipped, Version, committed, held, utf8};
+use crate::{GitRepository, HEAD, backend, change_info, commit_id, git_path};
 
 /// The characters of a listing's state that the report and a refusal show, and the fewest
 /// that `listed_at` names it by.
@@ -42,6 +42,12 @@ pub enum GitSplitError {
     /// git takes the author and committer of a commit from `user.name` and `user.email`.
     #[error("user.name and user.email are not set; git needs them to commit")]
     NoIdentity,
+    /// A write that would replace an index entry whose bytes are neither in `HEAD` nor on
+    /// disk.
+    #[error(
+        "{0} has a staged change that is not on disk; stage the file or unstage the change first"
+    )]
+    StagedOnly(Utf8PathBuf),
 }
 
 /// One side of a changed path: its tree entry kind and object; none where the path has no
@@ -65,8 +71,9 @@ impl GitRepository {
     /// names any: the files git tracks and the untracked files it does not ignore. With
     /// `request.apply`, write each `request.commits` entry as a commit on `HEAD`, each on the
     /// one before, holding the changes `request.to` and `request.lines` send to it and to
-    /// the commits before it. `HEAD` and its branch move to the last commit, and the index
-    /// takes its tree. The files on disk stay.
+    /// the commits before it. `HEAD` and its branch move to the last commit. In the index, each
+    /// path that the commits change takes its entry in the last commit, and each other entry
+    /// stays. The files on disk stay.
     ///
     /// The listing writes the files on disk into the object store, as `git stash create`
     /// does, and a commit of them on `HEAD` that no reference names. Its ID is the state
@@ -80,7 +87,9 @@ impl GitRepository {
     /// [`GitSplitError::Conflicted`] for a repository in the middle of an operation,
     /// [`GitSplitError::Moved`] when the files or `HEAD` moved past `request.listed_at`,
     /// [`GitSplitError::Signing`] for a write that git would sign,
-    /// [`GitSplitError::NoIdentity`] for a write without `user.name` and `user.email`, and a [`SplitError`] for
+    /// [`GitSplitError::NoIdentity`] for a write without `user.name` and `user.email`,
+    /// [`GitSplitError::StagedOnly`] for a write that would drop staged bytes that are neither
+    /// in `HEAD` nor on disk, and a [`SplitError`] for
     /// a choice that names nothing; and the errors of the reads and writes.
     pub fn split(&mut self, request: &SplitRequest<'_>) -> Result<Split, VcsError> {
         let refuse = |error| backend("splitting the working copy")(error);
@@ -122,10 +131,19 @@ impl GitRepository {
             }
             // The index lock comes first, so a locked index refuses before `HEAD` moves.
             let lock = self.lock_index()?;
-            written = self.write_split(base, head_id, &paths, &items, request.commits)?;
-            if let (Some(last), Some(message)) = (written.last(), request.commits.last()) {
-                // The index is written before `HEAD` moves. Only its rename comes after.
-                let filled = self.fill_index(self.tree_of(*last)?.id, changes.index(), lock)?;
+            let trees = self.split_trees(base, &paths, &items, request.commits.len())?;
+            // The index is written before any commit and before `HEAD` moves. Only its
+            // rename comes after.
+            let filled = match trees.last() {
+                Some(last) => {
+                    Some(self.fill_index([base, self.tree_of(source)?.id, *last], &paths, lock)?)
+                }
+                None => None,
+            };
+            written = self.write_commits(head_id, request.commits, trees)?;
+            if let (Some(last), Some(message), Some(filled)) =
+                (written.last(), request.commits.last(), filled)
+            {
                 self.move_head(head_id, *last, message)?;
                 if let Err(error) = crate::install_index(filled) {
                     self.restore_head(*last, head_id)?;
@@ -274,25 +292,34 @@ impl GitRepository {
         Ok(editor.write().map_err(backend("writing a tree"))?.detach())
     }
 
-    /// Write each of `commits` on `head`, each on the one before, into the object store. No
-    /// reference moves. Commit K holds the changes sent to commits 1 to K. The new commits' IDs.
-    fn write_split(
+    /// The tree of each of `count` commits on `base`. Tree K holds the changes sent to
+    /// commits 1 to K.
+    fn split_trees(
         &self,
         base: gix::ObjectId,
-        head: Option<gix::ObjectId>,
         paths: &[PathChange],
         items: &[Item],
-        commits: &[String],
+        count: usize,
     ) -> Result<Vec<gix::ObjectId>, VcsError> {
-        let mut parent = head;
-        let mut written = Vec::with_capacity(commits.len());
-        // Every tree first, so a refusal writes no commit.
-        let trees = (1..=commits.len())
+        (1..=count)
             .map(|commit| {
                 let taken = move |to: Option<usize>| to.is_some_and(|k| k <= commit);
                 self.tree_with(base, paths, items, &taken)
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect()
+    }
+
+    /// Write a commit of each of `trees` with its message from `commits`, each on the one
+    /// before, the first on `head`, into the object store. No reference moves. The new
+    /// commits' IDs.
+    fn write_commits(
+        &self,
+        head: Option<gix::ObjectId>,
+        commits: &[String],
+        trees: Vec<gix::ObjectId>,
+    ) -> Result<Vec<gix::ObjectId>, VcsError> {
+        let mut parent = head;
+        let mut written = Vec::with_capacity(commits.len());
         for (message, tree) in commits.iter().zip(trees) {
             let id = self
                 .repo
@@ -416,24 +443,71 @@ impl GitRepository {
         Ok(())
     }
 
-    /// Fill `lock` with an index that holds `tree`, keeping the file times of each entry that
-    /// does not change, so git does not read those files again. The lock goes back for
+    /// Fill `lock` with the index as it is now, where each of `paths` that the last tree of
+    /// `trees` changes from `HEAD` takes its entry there, as `git commit -- PATH` leaves it.
+    /// `trees` are `HEAD`'s tree, the snapshot of the files on disk and the last tree. Each
+    /// other entry stays, with its file times and flags. An entry below a new file, or a
+    /// file where a directory of a new file is, goes. The lock goes back for
     /// [`crate::install_index`].
+    ///
+    /// # Errors
+    ///
+    /// [`GitSplitError::Conflicted`] for an index with conflicts, and
+    /// [`GitSplitError::StagedOnly`] for an entry that would go whose bytes are neither in
+    /// `HEAD` nor on disk.
     fn fill_index(
         &self,
-        tree: gix::ObjectId,
-        before: &gix::index::State,
+        trees: [gix::ObjectId; 3],
+        paths: &[PathChange],
         lock: gix::lock::File,
     ) -> Result<gix::lock::File, VcsError> {
-        let mut index = self.repo.index_from_tree(&tree).map_err(backend("reading a tree"))?;
-        let (entries, path_backing) = index.entries_mut_and_pathbacking();
-        for entry in entries {
-            let path = entry.path_in(path_backing);
-            if let Some(old) = before
-                .entry_by_path_and_stage(path, gix::index::entry::Stage::Unconflicted)
-                .filter(|old| (old.id, old.mode) == (entry.id, entry.mode))
-            {
-                entry.stat = old.stat;
+        use gix::bstr::{BStr, ByteSlice};
+        use gix::index::entry::{Flags, Stat};
+        let refuse = |error| backend("writing the index")(error);
+        let [head, disk, last] = trees;
+        let [head, disk, last] = [self.tree_of(head)?, self.tree_of(disk)?, self.tree_of(last)?];
+        // Read under the lock, so a change another program staged since the listing counts.
+        let mut index = self.fresh_index()?;
+        if index.entries().iter().any(|entry| entry.stage_raw() != 0) {
+            return Err(refuse(GitSplitError::Conflicted));
+        }
+        let mut set = Vec::new();
+        for change in paths {
+            let now = committed(Some(&last), &change.path)?;
+            if now != committed(Some(&head), &change.path)? && now != held(&index, &change.path) {
+                set.push((git_path(&change.path), now));
+            }
+        }
+        let replaced: BTreeSet<&BStr> = set.iter().map(|(path, _)| path.as_bstr()).collect();
+        let files: BTreeSet<&BStr> =
+            set.iter().filter(|(_, now)| now.is_some()).map(|(path, _)| path.as_bstr()).collect();
+        let dirs: BTreeSet<&BStr> = files.iter().flat_map(|&file| directories(file)).collect();
+        let goes = |path: &BStr| {
+            replaced.contains(path)
+                || dirs.contains(path)
+                || directories(path).any(|dir| files.contains(dir))
+        };
+        for entry in index.entries() {
+            let path = entry.path(&index);
+            if !goes(path) || entry.flags.contains(Flags::INTENT_TO_ADD) {
+                continue;
+            }
+            let path = utf8(path)?;
+            let value = Some((entry.id, entry.mode));
+            if value != committed(Some(&head), &path)? && value != committed(Some(&disk), &path)? {
+                return Err(refuse(GitSplitError::StagedOnly(path)));
+            }
+        }
+        index.remove_entries(|_, path, _| goes(path));
+        for (path, now) in &set {
+            if let Some((id, mode)) = *now {
+                index.dangerously_push_entry(
+                    Stat::default(),
+                    id,
+                    Flags::empty(),
+                    mode,
+                    path.as_ref(),
+                );
             }
         }
         crate::fill_index(index, lock)
@@ -464,6 +538,12 @@ fn hunks(left: &[u8], right: &[u8]) -> Vec<RangePair> {
     diff.hunks()
         .map(|hunk| (bytes(&left_starts, hunk.before), bytes(&right_starts, hunk.after)))
         .collect()
+}
+
+/// The directories of the repository path `path`, deepest first.
+fn directories(path: &gix::bstr::BStr) -> impl Iterator<Item = &gix::bstr::BStr> {
+    use gix::bstr::ByteSlice;
+    path.rfind_iter("/").map(move |end| path[..end].as_bstr())
 }
 
 /// The git command that started the operation in progress.

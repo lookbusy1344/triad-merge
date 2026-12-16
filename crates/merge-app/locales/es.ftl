@@ -594,6 +594,7 @@ err-index-conflicted = el índice contiene conflictos; resuélvalos primero
 err-working-copy-moved = la copia de trabajo cambió desde la lista { $id }; vuelva a listar los cambios
 err-cannot-sign = commit.gpgsign está activo y triad no puede firmar commits
 err-git-no-identity = user.name y user.email no están definidos; git los necesita para hacer commits
+err-git-staged-only = { $path } tiene un cambio preparado que no está en disco; prepare el archivo o quite el cambio del índice primero
 err-changed-since-absorb = el repositorio cambió desde la absorción, que no se deshace; consulte jj op log
 err-changed-since-split = el repositorio cambió desde la división, que no se deshace; consulte jj op log
 err-absorb-parallel-with-children = @ tiene hijos; absorb --parallel necesita @ sin hijos

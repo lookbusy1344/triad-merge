@@ -532,6 +532,7 @@ err-index-conflicted = 인덱스에 충돌이 있습니다. 먼저 해결하세�
 err-working-copy-moved = 목록 { $id } 이후 작업 사본이 바뀌었습니다. 변경을 다시 나열하세요
 err-cannot-sign = commit.gpgsign이 켜져 있지만 triad는 커밋에 서명할 수 없습니다
 err-git-no-identity = user.name과 user.email이 설정되지 않았습니다. git은 커밋에 이 값이 필요합니다
+err-git-staged-only = { $path }에 디스크에 없는 스테이징된 변경이 있습니다. 먼저 파일을 스테이징하거나 변경을 언스테이징하세요
 err-changed-since-absorb = 흡수 이후 저장소가 바뀌어 되돌리지 않습니다. jj op log를 확인하세요
 err-changed-since-split = 분할 이후 저장소가 바뀌어 되돌리지 않습니다. jj op log를 확인하세요
 err-absorb-parallel-with-children = @에 자식이 있습니다. absorb --parallel에는 자식이 없는 @가 필요합니다

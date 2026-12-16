@@ -607,6 +607,7 @@ err-index-conflicted = l’index contient des conflits ; résolvez-les d’abord
 err-working-copy-moved = la copie de travail a changé depuis la liste { $id } ; listez de nouveau les modifications
 err-cannot-sign = commit.gpgsign est actif, et triad ne peut pas signer les commits
 err-git-no-identity = user.name et user.email ne sont pas définis ; git en a besoin pour les commits
+err-git-staged-only = { $path } a une modification indexée absente du disque ; indexez le fichier ou retirez la modification de l’index d’abord
 err-changed-since-absorb = le dépôt a changé depuis l’absorption, qui n’est pas annulée ; voir jj op log
 err-changed-since-split = le dépôt a changé depuis la division, qui n’est pas annulée ; voir jj op log
 err-absorb-parallel-with-children = @ a des enfants ; absorb --parallel demande @ sans enfants

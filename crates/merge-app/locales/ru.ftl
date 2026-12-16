@@ -610,6 +610,7 @@ err-index-conflicted = индекс содержит конфликты; сна�
 err-working-copy-moved = рабочая копия изменилась после списка { $id }; получите список изменений заново
 err-cannot-sign = commit.gpgsign включён, а triad не умеет подписывать коммиты
 err-git-no-identity = user.name и user.email не заданы; git нужны они для коммитов
+err-git-staged-only = { $path } имеет проиндексированное изменение, которого нет на диске; сначала проиндексируйте файл или уберите изменение из индекса
 err-changed-since-absorb = репозиторий изменился после поглощения, поэтому оно не отменено; см. jj op log
 err-changed-since-split = репозиторий изменился после разделения, поэтому оно не отменено; см. jj op log
 err-absorb-parallel-with-children = у @ есть потомки; absorb --parallel требует @ без потомков
