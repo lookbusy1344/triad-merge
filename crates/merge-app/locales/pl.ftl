@@ -206,7 +206,7 @@ absorb-undo = Cofnij
 absorb-undone = Wchłonięcie zostało cofnięte.
 absorb-send-to = Wyślij do { $change }
 absorb-dot-commit = Fragment { $number } trafia do { $change }
-absorb-dot-stays = Fragment { $number } zostaje w @
+absorb-dot-stays = Fragment { $number } zostaje w { $source }
 absorb-new-commit = Nowy commit { $commit }
 absorb-send-to-new = Wyślij do nowego commita { $commit }
 absorb-dot-new = Fragment { $number } trafia do nowego commita { $commit }
@@ -223,9 +223,9 @@ count-new-commits =
 absorb-note = Wchłonięto { $hunks } do { $commits }.
 absorb-kept =
     { $count ->
-        [one] { $count } fragment zostaje w @.
-        [few] { $count } fragmenty zostają w @.
-       *[many] { $count } fragmentów zostaje w @.
+        [one] { $count } fragment zostaje w { $source }.
+        [few] { $count } fragmenty zostają w { $source }.
+       *[many] { $count } fragmentów zostaje w { $source }.
     }
 absorb-conflict = { $change } ma teraz konflikt w { $paths }.
 absorb-conflict-gone = { $change } nie ma już konfliktu w { $paths }.
@@ -249,11 +249,16 @@ split-save = Zapisz commity i kontynuuj
 split-send-to = Wyślij do commita { $commit }
 split-keep-in = Zostaw w { $change }
 split-remove = Usuń commit
+split-remove-title = Usunąć commit { $commit }?
+absorb-remove-title = Usunąć nowy commit { $commit }?
+remove-commit-detail = Zmiany, które wracają do { $source }: { $hunks }
+remove-commit-answer = Usuń
 split-under = Pod @
 split-parallel = Równolegle
 split-commit = Commit { $number }
 split-description = Opis commitu { $number }
 split-note = Podzielono { $changes } na { $commits }.
+split-undone = Podział został cofnięty.
 split-dot-commit = Zmiana { $number } trafia do commitu { $commit }
 split-dot-stays = Zmiana { $number } zostaje w { $change }
 route-dot-divided = Zmiana { $number } jest podzielona na wiersze
@@ -597,6 +602,7 @@ err-no-change = brak zmiany { $change }; liczba zmian: { $count }
 err-no-commit = brak commita { $commit }; liczba commitów: { $count }
 err-empty-commit = commit { $commit } nie dostaje żadnej zmiany
 err-parallel-with-children = { $commit } ma potomków; --parallel dzieli tylko commit bez potomków
+err-hidden-source = { $rev } wskazuje ukryty commit, który późniejsza operacja przepisała lub porzuciła
 err-dragged-path = { $path } też by się zmienił: przenieś razem plik i katalog, który go zastępuje
 err-repository-moved = repozytorium zmieniło się od operacji { $op }; wyświetl fragmenty ponownie
 err-git-in-progress = git { $command } nie został ukończony; najpierw go ukończ lub przerwij
@@ -605,6 +611,8 @@ err-working-copy-moved = kopia robocza zmieniła się od listy { $id }; wyświet
 err-cannot-sign = commit.gpgsign jest włączone, a triad nie umie podpisywać commitów
 err-git-no-identity = user.name i user.email nie są ustawione; git potrzebuje ich do commitów
 err-changed-since-absorb = repozytorium zmieniło się od wchłonięcia, które nie zostaje cofnięte; zobacz jj op log
+err-changed-since-split = repozytorium zmieniło się od podziału, który nie zostaje cofnięty; zobacz jj op log
+err-absorb-parallel-with-children = @ ma dzieci; absorb --parallel wymaga @ bez dzieci
 err-changed-since-preview = repozytorium zmieniło się od podglądu przy operacji { $op }; nic nie zapisano. Zapisz ponownie, aby zobaczyć nowy podgląd
 err-same-file = nie można zapisać { $path }: obie strony to ten plik, z różnymi zmianami
 err-edited-while-stale = kopia robocza zawiera zmiany wprowadzone, gdy była nieaktualna; uruchom jj workspace update-stale, aby je zapisać

@@ -9,15 +9,16 @@ mod jj_repo {
         assert_route_column,
     };
     use crate::common::{
-        bounds, click_and_wait as click, label, press_and_wait as press, type_text, viewport_width,
+        bounds, click_and_wait as click, label, press_and_wait as press, shown, type_text,
+        viewport_width,
     };
     use gpui_kit::base::input::EditorState;
     use gpui_kit::{Entity, TestAppContext};
     use merge_app::file_list::{LIST_ID, dot_id, file_id};
     use merge_app::split_window::{
         self, ADD_ID, COMMITS_COUNT_ID, COMMITS_ID, CURRENT_ID, KEEP_ID, PLACEMENT_ID, REFRESH_ID,
-        REMOVE_ID, SAVE_ID, SPLIT_ID, SUMMARY_ID, SplitStart, SplitWindow, commit_id,
-        description_id, saved_id,
+        SAVE_ID, SPLIT_ID, SUMMARY_ID, SplitStart, SplitWindow, UNDO_ID, commit_id, description_id,
+        remove_id, saved_id,
     };
     use merge_app::{ExitCode, WindowSettings};
     use merge_core::diff2::Side;
@@ -208,10 +209,10 @@ mod jj_repo {
     ) {
         let (fixture, _) = working_copy();
         let (started, _) = start(cx, &fixture);
-        // The column runs from under the status line, which says why Done is off, to the top
+        // The column runs from under the header, whose note says why Done is off, to the top
         // of the result footer.
-        let top = bounds(cx, started.window, split_window::NOTE_ID).bottom();
-        assert!(top > UNDER_HEADER, "the status line stands under the header");
+        assert!(shown(cx, started.window, split_window::NOTE_ID), "a blocker shows");
+        let top = UNDER_HEADER;
         let bottom = bounds(cx, started.window, split_window::RESULT_ID).top();
         // The halves share the space past the 1 px divider, which tops the commits' half.
         let divider = gpui_kit::px(1.);
@@ -380,6 +381,68 @@ mod jj_repo {
         click(cx, started.window, dot);
         assert_eq!(targets(cx, &started.view), [None, None, None]);
         assert_eq!(current(cx, &started.view), Some(0), "a dot routes without moving");
+    }
+
+    #[gpui_kit::test]
+    fn each_commit_can_be_removed_while_another_stays(cx: &mut TestAppContext) {
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        assert!(!shown(cx, started.window, remove_id(1)), "the split keeps one commit");
+        click(cx, started.window, ADD_ID);
+        assert!(shown(cx, started.window, remove_id(1)) && shown(cx, started.window, remove_id(2)));
+        describe(cx, &started, 2, "Shout six");
+        // A commit with no change goes without a question, and the later commits move up.
+        click(cx, started.window, remove_id(1));
+        assert_eq!(cx.pending_prompt(), None);
+        assert!(!shown(cx, started.window, commit_id(2)));
+        assert_eq!(
+            change_choices(cx, &started).into_iter().map(|(label, _)| label).collect::<Vec<_>>(),
+            ["Send to commit 1", "Keep in @"]
+        );
+        // Commit 2's description moved up with it.
+        send(cx, &started, "1");
+        click(cx, started.window, SPLIT_ID);
+        assert_eq!(named(&fixture, "Shout six").parents.len(), 1);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn removing_a_commit_that_takes_changes_asks_first(cx: &mut TestAppContext) {
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        click(cx, started.window, ADD_ID);
+        send(cx, &started, "1");
+        send(cx, &started, "2");
+        send(cx, &started, "2");
+        assert_eq!(targets(cx, &started.view), [Some(1), Some(2), Some(2)]);
+        click(cx, started.window, remove_id(2));
+        assert_eq!(
+            cx.pending_prompt(),
+            Some(("Remove commit 2?".to_owned(), "Changes that go back to @: 2 hunks".to_owned()))
+        );
+        cx.simulate_prompt_answer("Cancel");
+        cx.run_until_parked();
+        assert_eq!(targets(cx, &started.view), [Some(1), Some(2), Some(2)]);
+        assert!(shown(cx, started.window, commit_id(2)));
+        // Removing commit 1 sends its change back to @ and commit 2 becomes commit 1.
+        click(cx, started.window, remove_id(1));
+        cx.simulate_prompt_answer("Remove");
+        cx.run_until_parked();
+        assert_eq!(targets(cx, &started.view), [None, Some(1), Some(1)]);
+        assert!(!shown(cx, started.window, commit_id(2)));
+    }
+
+    #[gpui_kit::test]
+    fn commits_stop_at_nine(cx: &mut TestAppContext) {
+        const MOST: usize = 9;
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        for _ in 1..=MOST {
+            click(cx, started.window, ADD_ID);
+        }
+        assert!(shown(cx, started.window, commit_id(MOST)));
+        assert!(!shown(cx, started.window, commit_id(MOST + 1)));
+        assert_eq!(change_choices(cx, &started).len(), MOST + 1, "nine commits and Keep in @");
     }
 
     #[gpui_kit::test]
@@ -667,7 +730,7 @@ mod jj_repo {
         assert_eq!(gap_marks(cx, &started, Side::Right), [("1".to_owned(), Some(band))]);
         // A number stands apart from the line numbers in white on its commit's colour.
         assert_eq!(gap_badges(cx, &started, Side::Right), [(Some(gpui_kit::white()), false)]);
-        click(cx, started.window, REMOVE_ID);
+        click(cx, started.window, remove_id(2));
         assert_eq!(gap_marks(cx, &started, Side::Right), [("●".to_owned(), Some(band))]);
         // A click sends it back to @, and its mark empties again.
         right.update(cx, |_, cx| {
@@ -740,6 +803,108 @@ mod jj_repo {
         assert_eq!(fixture.parents_of(&at), std::slice::from_ref(&second.commit.commit));
         assert_eq!(fixture.held_in(&at, "b.txt"), Held::File(B_AFTER.to_vec()));
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn skipped_paths_show_under_the_lists(cx: &mut TestAppContext) {
+        let fixture = Fixture::new();
+        // @ is a merge whose parents conflict at c.txt; the resolution on disk changes it.
+        fixture.three_way("c.txt", [b"base\n", b"left\n", b"right\n"]);
+        fixture.check_out_to_disk();
+        std::fs::write(fixture.root().join("c.txt"), b"resolved\n").expect("c.txt is written");
+        std::fs::write(fixture.root().join("d.txt"), b"d\n").expect("d.txt is written");
+        let (started, _) = start(cx, &fixture);
+        assert_eq!(
+            label(cx, started.window, split_window::SKIPPED_ID),
+            "Skipped c.txt: conflicted in the parents"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_note_shares_the_line_of_the_header(cx: &mut TestAppContext) {
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        assert_eq!(label(cx, started.window, split_window::NOTE_ID), "Commit 1 has no change");
+        let ids = (SUMMARY_ID, split_window::NOTE_ID, REFRESH_ID);
+        crate::common::tool_window::assert_note_in_header(cx, started.window, ids);
+        // The heading of the files stands right under the header, then the first file at the
+        // list inset under the heading: a list under its own header.
+        let first = bounds(cx, started.window, file_id(0)).top();
+        assert_eq!(first, UNDER_HEADER + crate::common::tool_window::LIST_TOP);
+    }
+
+    #[gpui_kit::test]
+    fn the_lists_stay_in_place_as_a_blocker_comes_and_goes(cx: &mut TestAppContext) {
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        let blocked = bounds(cx, started.window, COMMITS_ID);
+        assert!(cx.read(|cx| started.view.read(cx).split_blocked(cx)).is_some());
+        send(cx, &started, "1");
+        describe(cx, &started, 1, "Spell out two");
+        assert_eq!(cx.read(|cx| started.view.read(cx).split_blocked(cx)), None);
+        assert_eq!(bounds(cx, started.window, COMMITS_ID), blocked);
+    }
+
+    /// Whether Undo shows and a click on it changes nothing: no report and no note.
+    fn undo_is_off(cx: &mut TestAppContext, started: &Started, reports: &Reports) -> bool {
+        assert!(shown(cx, started.window, UNDO_ID), "Undo always shows in jj");
+        let note =
+            |cx: &mut TestAppContext| cx.read(|cx| started.view.read(cx).note().map(str::to_owned));
+        let before = (reports.borrow().len(), note(cx));
+        click(cx, started.window, UNDO_ID);
+        before == (reports.borrow().len(), note(cx))
+    }
+
+    #[gpui_kit::test]
+    fn undo_after_a_save_puts_the_commits_back_and_lists_again(cx: &mut TestAppContext) {
+        let (fixture, base) = working_copy();
+        let (started, reports) = start(cx, &fixture);
+        let before = fixture.working_copy_commit();
+        assert!(undo_is_off(cx, &started, &reports), "nothing to undo before a Save");
+        let header = [REFRESH_ID, UNDO_ID, SAVE_ID, SPLIT_ID];
+        let placed = header.map(|id| bounds(cx, started.window, id));
+        send(cx, &started, "1");
+        describe(cx, &started, 1, "Spell out two");
+        click(cx, started.window, SAVE_ID);
+        assert!(shown(cx, started.window, saved_id(0)));
+        assert_eq!(header.map(|id| bounds(cx, started.window, id)), placed, "no button moves");
+        let [refresh, undo, save, _] = placed;
+        assert!(refresh.right() < undo.left() && undo.right() <= save.left());
+        click(cx, started.window, UNDO_ID);
+        let at = fixture.working_copy_commit();
+        assert_eq!(at.commit, before.commit);
+        assert_eq!(fixture.parents_of(&at), std::slice::from_ref(&base.commit));
+        assert!(fixture.visible_commits().iter().all(|v| v.description != "Spell out two"));
+        assert_eq!(label(cx, started.window, SUMMARY_ID), "3 hunks");
+        assert!(!shown(cx, started.window, saved_id(0)), "the undone commit has no row");
+        let note = cx.read(|cx| started.view.read(cx).note().map(str::to_owned));
+        assert_eq!(note.as_deref(), Some("The split is undone."));
+        assert_eq!(reports.borrow()[1..], ["The split is undone."]);
+        assert!(undo_is_off(cx, &started, &reports), "one undo for one Save");
+        assert_eq!(started.finished.codes(), [], "the run goes on");
+    }
+
+    #[gpui_kit::test]
+    fn undo_undoes_only_the_last_save(cx: &mut TestAppContext) {
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        send(cx, &started, "1");
+        describe(cx, &started, 1, "Spell out two");
+        click(cx, started.window, SAVE_ID);
+        send(cx, &started, "1");
+        describe(cx, &started, 1, "Shout six");
+        click(cx, started.window, SAVE_ID);
+        assert!(shown(cx, started.window, saved_id(1)));
+        click(cx, started.window, UNDO_ID);
+        let first = named(&fixture, "Spell out two");
+        assert!(fixture.visible_commits().iter().all(|v| v.description != "Shout six"));
+        assert_eq!(
+            fixture.parents_of(&fixture.working_copy_commit()),
+            std::slice::from_ref(&first.commit.commit)
+        );
+        assert!(shown(cx, started.window, saved_id(0)), "the first Save keeps its row");
+        assert!(!shown(cx, started.window, saved_id(1)));
+        assert_eq!(label(cx, started.window, SUMMARY_ID), "2 hunks");
     }
 
     // The seeds order the old load after the new listing in some runs.
@@ -1099,15 +1264,42 @@ mod jj_repo {
         assert_eq!(label(cx, started.window, KEEP_ID), format!("{id} work · 1 hunk"));
         assert_eq!(started.finished.codes(), []);
     }
+
+    /// The change ID of a divergent source names two commits: the window lists it again by
+    /// the commit ID it has after each write.
+    #[gpui_kit::test]
+    fn save_on_a_divergent_revision_by_commit_id_lists_what_stays(cx: &mut TestAppContext) {
+        let (fixture, base, work) = stack();
+        fixture.divergent_copy(&work, &[&base], "work copy");
+        let (started, _) = start_on(cx, &fixture, Some(&work.commit));
+        send(cx, &started, "1");
+        describe(cx, &started, 1, "Spell out two");
+        click(cx, started.window, SAVE_ID);
+        let note = cx.read(|cx| started.view.read(cx).note().map(str::to_owned));
+        assert_eq!(note.as_deref(), Some("Split 1 change into 1 commit."));
+        assert_eq!(label(cx, started.window, SUMMARY_ID), "1 hunk");
+        click(cx, started.window, REFRESH_ID);
+        let note = cx.read(|cx| started.view.read(cx).note().map(str::to_owned));
+        assert_eq!(note.as_deref(), Some("Split 1 change into 1 commit."), "the refresh lists");
+        assert_eq!(label(cx, started.window, SUMMARY_ID), "1 hunk");
+        // Undo brings back the commit the write replaced, and the window lists it.
+        click(cx, started.window, UNDO_ID);
+        let note = cx.read(|cx| started.view.read(cx).note().map(str::to_owned));
+        assert_eq!(note.as_deref(), Some("The split is undone."));
+        assert_eq!(label(cx, started.window, SUMMARY_ID), "2 hunks");
+    }
 }
 
 /// The split window in git: the changes of the files on disk against `HEAD`, which the window
 /// names the working copy, as git does (spec §7.5.6).
 mod git_repo {
-    use crate::common::{click_and_wait as click, label, press_and_wait as press, type_text};
+    use crate::common::{
+        click_and_wait as click, label, press_and_wait as press, shown, type_text,
+    };
     use gpui_kit::TestAppContext;
     use merge_app::split_window::{
-        self, KEEP_ID, PLACEMENT_ID, SPLIT_ID, SplitStart, SplitWindow, description_id,
+        self, KEEP_ID, PLACEMENT_ID, SAVE_ID, SPLIT_ID, SplitStart, SplitWindow, UNDO_ID,
+        description_id,
     };
     use merge_app::{ExitCode, WindowSettings};
     use merge_core::diff2::Side;
@@ -1217,5 +1409,19 @@ mod git_repo {
         let on_disk = |path| std::fs::read(fixture.root().join(path)).expect("the file");
         assert_eq!((on_disk("a.txt"), on_disk("b.txt")), (A_AFTER.to_vec(), B_AFTER.to_vec()));
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn save_in_git_offers_no_undo(cx: &mut TestAppContext) {
+        // git keeps no operation log to restore from (spec §1.2).
+        let (fixture, _) = changed();
+        let started = start(cx, &fixture);
+        send(cx, &started, "1");
+        click(cx, started.window, description_id(1));
+        type_text(cx, started.window, "Spell out two");
+        cx.run_until_parked();
+        click(cx, started.window, SAVE_ID);
+        assert_eq!(label(cx, started.window, split_window::SUMMARY_ID), "1 hunk");
+        assert!(!shown(cx, started.window, UNDO_ID));
     }
 }

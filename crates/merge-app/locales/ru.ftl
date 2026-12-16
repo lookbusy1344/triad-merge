@@ -206,7 +206,7 @@ absorb-undo = Отменить поглощение
 absorb-undone = Поглощение отменено.
 absorb-send-to = Отправить в { $change }
 absorb-dot-commit = Фрагмент { $number } уходит в { $change }
-absorb-dot-stays = Фрагмент { $number } остаётся в @
+absorb-dot-stays = Фрагмент { $number } остаётся в { $source }
 absorb-new-commit = Новый коммит { $commit }
 absorb-send-to-new = Отправить в новый коммит { $commit }
 absorb-dot-new = Фрагмент { $number } идёт в новый коммит { $commit }
@@ -223,9 +223,9 @@ count-new-commits =
 absorb-note = Поглощено: { $hunks } в { $commits }.
 absorb-kept =
     { $count ->
-        [one] { $count } фрагмент остаётся в @.
-        [few] { $count } фрагмента остаются в @.
-       *[many] { $count } фрагментов остаются в @.
+        [one] { $count } фрагмент остаётся в { $source }.
+        [few] { $count } фрагмента остаются в { $source }.
+       *[many] { $count } фрагментов остаются в { $source }.
     }
 absorb-conflict = В { $change } теперь есть конфликт в { $paths }.
 absorb-conflict-gone = В { $change } больше нет конфликта в { $paths }.
@@ -249,11 +249,16 @@ split-save = Сохранить коммиты и продолжить
 split-send-to = Отправить в коммит { $commit }
 split-keep-in = Оставить в { $change }
 split-remove = Удалить коммит
+split-remove-title = Удалить коммит { $commit }?
+absorb-remove-title = Удалить новый коммит { $commit }?
+remove-commit-detail = Изменения, которые вернутся в { $source }: { $hunks }
+remove-commit-answer = Удалить
 split-under = Под @
 split-parallel = Параллельно
 split-commit = Коммит { $number }
 split-description = Описание коммита { $number }
 split-note = Разделено: { $changes } на { $commits }.
+split-undone = Разделение отменено.
 split-dot-commit = Изменение { $number } уходит в коммит { $commit }
 split-dot-stays = Изменение { $number } остаётся в { $change }
 route-dot-divided = Изменение { $number } разделено по строкам
@@ -597,6 +602,7 @@ err-no-change = нет изменения { $change }; всего изменен
 err-no-commit = нет коммита { $commit }; всего коммитов: { $count }
 err-empty-commit = коммит { $commit } не получает ни одного изменения
 err-parallel-with-children = у { $commit } есть потомки; --parallel делит только коммит без потомков
+err-hidden-source = { $rev } указывает на скрытый коммит, который более поздняя операция переписала или отбросила
 err-dragged-path = { $path } тоже изменится: переносите файл и заменяющий его каталог вместе
 err-repository-moved = репозиторий изменился после операции { $op }; получите список фрагментов заново
 err-git-in-progress = git { $command } не завершён; сначала завершите или прервите его
@@ -605,6 +611,8 @@ err-working-copy-moved = рабочая копия изменилась посл
 err-cannot-sign = commit.gpgsign включён, а triad не умеет подписывать коммиты
 err-git-no-identity = user.name и user.email не заданы; git нужны они для коммитов
 err-changed-since-absorb = репозиторий изменился после поглощения, поэтому оно не отменено; см. jj op log
+err-changed-since-split = репозиторий изменился после разделения, поэтому оно не отменено; см. jj op log
+err-absorb-parallel-with-children = у @ есть потомки; absorb --parallel требует @ без потомков
 err-changed-since-preview = репозиторий изменился после предпросмотра на операции { $op }; ничего не записано. Сохраните снова, чтобы получить новый предпросмотр
 err-same-file = не удаётся сохранить { $path }: обе стороны — этот файл, с разными правками
 err-edited-while-stale = в рабочей копии есть правки, сделанные, пока она была устаревшей; выполните jj workspace update-stale, чтобы записать их

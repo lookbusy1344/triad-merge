@@ -199,7 +199,7 @@ absorb-undo = Desfazer
 absorb-undone = A absorção foi desfeita.
 absorb-send-to = Enviar para { $change }
 absorb-dot-commit = O trecho { $number } vai para { $change }
-absorb-dot-stays = O trecho { $number } fica em @
+absorb-dot-stays = O trecho { $number } fica em { $source }
 absorb-new-commit = Commit novo { $commit }
 absorb-send-to-new = Enviar para o commit novo { $commit }
 absorb-dot-new = O trecho { $number } vai para o commit novo { $commit }
@@ -215,8 +215,8 @@ count-new-commits =
 absorb-note = Absorção de { $hunks } em { $commits }.
 absorb-kept =
     { $count ->
-        [one] { $count } trecho fica em @.
-       *[other] { $count } trechos ficam em @.
+        [one] { $count } trecho fica em { $source }.
+       *[other] { $count } trechos ficam em { $source }.
     }
 absorb-conflict = { $change } agora tem um conflito em { $paths }.
 absorb-conflict-gone = { $change } não tem mais conflito em { $paths }.
@@ -239,11 +239,16 @@ split-save = Salvar os commits e continuar
 split-send-to = Enviar para o commit { $commit }
 split-keep-in = Manter em { $change }
 split-remove = Remover commit
+split-remove-title = Remover o commit { $commit }?
+absorb-remove-title = Remover o commit novo { $commit }?
+remove-commit-detail = Alterações que voltam para { $source }: { $hunks }
+remove-commit-answer = Remover
 split-under = Sob @
 split-parallel = Em paralelo
 split-commit = Commit { $number }
 split-description = Descrição do commit { $number }
 split-note = Divisão de { $changes } em { $commits }.
+split-undone = A divisão foi desfeita.
 split-dot-commit = A alteração { $number } vai para o commit { $commit }
 split-dot-stays = A alteração { $number } fica em { $change }
 route-dot-divided = A mudança { $number } está dividida por linhas
@@ -590,6 +595,7 @@ err-no-change = nenhuma alteração { $change }; há { $count }
 err-no-commit = nenhum commit { $commit }; há { $count }
 err-empty-commit = o commit { $commit } não recebe nenhuma alteração
 err-parallel-with-children = { $commit } tem filhos; --parallel divide apenas um commit sem filhos
+err-hidden-source = { $rev } nomeia um commit oculto, que uma operação posterior reescreveu ou abandonou
 err-dragged-path = { $path } também mudaria: mova juntos um arquivo e o diretório que o substitui
 err-repository-moved = o repositório mudou desde a operação { $op }; liste os blocos novamente
 err-git-in-progress = git { $command } não terminou; termine ou cancele primeiro
@@ -598,6 +604,8 @@ err-working-copy-moved = a cópia de trabalho mudou desde a lista { $id }; liste
 err-cannot-sign = commit.gpgsign está ativo, e o triad não consegue assinar commits
 err-git-no-identity = user.name e user.email não estão definidos; o git precisa deles para commits
 err-changed-since-absorb = o repositório mudou desde a absorção, que não é desfeita; consulte jj op log
+err-changed-since-split = o repositório mudou desde a divisão, que não é desfeita; consulte jj op log
+err-absorb-parallel-with-children = @ tem filhos; absorb --parallel precisa de @ sem filhos
 err-changed-since-preview = o repositório mudou desde a prévia na operação { $op }; nada foi gravado. Salve de novo para ver uma nova prévia
 err-same-file = não é possível salvar { $path }: os dois lados são este arquivo, com edições diferentes
 err-edited-while-stale = a cópia de trabalho tem edições feitas enquanto estava desatualizada; execute jj workspace update-stale para registrá-las

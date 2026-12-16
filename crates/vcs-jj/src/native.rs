@@ -440,6 +440,26 @@ impl JjRepository {
         }
     }
 
+    /// The one commit `revset` names, to rewrite: a visible commit.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::one_commit`], and [`VcsError::Backend`] holding
+    /// [`JjError::HiddenSource`] for a hidden commit.
+    pub(crate) fn one_source(
+        &self,
+        repo: &dyn Repo,
+        revset: &str,
+        revsets: &Revsets,
+    ) -> Result<Commit, VcsError> {
+        let commit = self.one_commit(repo, revset, revsets)?;
+        if visible_ids(repo, commit.change_id())?.contains(commit.id()) {
+            Ok(commit)
+        } else {
+            Err(backend("reading the source")(JjError::HiddenSource(revset.to_owned())))
+        }
+    }
+
     /// The conflict at `path` in the commit `id`, as [`vcs::Repository::read_conflict`]
     /// reads the working copy's. None when the path is resolved there.
     ///
@@ -892,6 +912,17 @@ fn visible_ids(repo: &dyn Repo, change_id: &ChangeId) -> Result<Vec<CommitId>, V
 /// Whether `commit`'s change has more than one visible commit in `repo`.
 pub(crate) fn is_divergent(repo: &dyn Repo, commit: &Commit) -> Result<bool, VcsError> {
     Ok(visible_ids(repo, commit.change_id())?.len() > 1)
+}
+
+/// The revset that names `source` after `rewrite`: its change ID, or its full commit ID while
+/// the change is `divergent`. None when the rewrite abandoned it.
+pub(crate) fn relist(source: &Commit, divergent: bool, rewrite: &Rewrite) -> Option<String> {
+    match (&rewrite.latest, rewrite.written) {
+        (None, true) => None,
+        _ if !divergent => Some(source.change_id().reverse_hex()),
+        (Some(latest), true) => Some(latest.as_str().to_owned()),
+        (_, false) => Some(source.id().hex()),
+    }
 }
 
 /// The commit `named` is in `repo`: itself while visible, else the one visible commit of its

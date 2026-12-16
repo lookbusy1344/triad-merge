@@ -567,12 +567,25 @@ fn jj_native_batch(
             let (text, code) = inspect::files_report("diff-changes", &listing.files, json)?;
             show(stdout, &text, code)
         }
-        JjBatch::Absorb { paths, into, choices, commits, lines, apply, listed_at, json } => {
+        JjBatch::Absorb {
+            paths,
+            into,
+            from,
+            choices,
+            commits,
+            lines,
+            placement,
+            apply,
+            listed_at,
+            json,
+        } => {
             let request = AbsorbRequest {
                 into: into.as_deref(),
+                from: from.as_deref(),
                 choices: &choices,
                 commits: &commits,
                 lines: &lines,
+                placement,
                 apply,
                 listed_at: listed_at.as_deref(),
                 ..AbsorbRequest::default()
@@ -640,7 +653,11 @@ fn resolve_prepare(
 /// [`CliError`] outside a jj repository, for a path outside it, or when `--into` does not
 /// resolve.
 fn absorb_list(absorb: &Absorb, cwd: &Path, discovery: &Discovery) -> Result<Absorbed, CliError> {
-    let request = AbsorbRequest { into: absorb.into.as_deref(), ..AbsorbRequest::default() };
+    let request = AbsorbRequest {
+        into: absorb.into.as_deref(),
+        from: absorb.from.as_deref(),
+        ..AbsorbRequest::default()
+    };
     Ok(merge_session::jj_native::absorb(cwd, &absorb.paths, &request, discovery)?)
 }
 

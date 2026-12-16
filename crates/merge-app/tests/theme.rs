@@ -74,6 +74,7 @@ fn the_absorb_window_holds_the_theme_setting(cx: &mut TestAppContext) {
             cwd: dir.path().to_owned(),
             paths: Vec::new(),
             into: None,
+            from: None,
             listed: None,
             settings,
             discovery: Discovery::default(),

@@ -24,7 +24,7 @@ pub use interdiff::{Interdiff, InterdiffSide, Markers};
 pub use native::{
     CommitEffect, DEFAULT_ALIASES, Freshness, Origin, Rewrite, StackCommit, StackPath,
 };
-pub use undo::Undone;
+pub use undo::{Undoable, Undone};
 pub use vcs::split::{
     ChangeKind, LineSide, LineTo, Placement, Split, SplitChange, SplitError, SplitRequest,
     SplitState,
@@ -129,13 +129,21 @@ pub enum JjError {
     /// `@`, or the change ID of the commit `-r` names.
     #[error("{0} has children; --parallel splits only a commit without children")]
     ParallelWithChildren(String),
+    /// A source of `split -r` or `absorb --from` whose commit ID names a hidden commit. A
+    /// write into it would give its change one more visible commit.
+    #[error("{0} names a hidden commit, which a later operation rewrote or abandoned")]
+    HiddenSource(String),
     /// `absorb --apply` at an operation the repository has moved past: the hunk numbers may
     /// name other hunks now.
     #[error("the repository changed since operation {0}; list the hunks again")]
     RepositoryMoved(String),
-    /// The undo of an absorb that is no longer the repository's last operation.
-    #[error("the repository changed since the absorb, which is not undone; see jj op log")]
-    ChangedSinceAbsorb,
+    /// `absorb --parallel` of a working-copy commit with children, which would lose the
+    /// changes the new commits take.
+    #[error("@ has children; absorb --parallel needs @ without children")]
+    AbsorbParallelWithChildren,
+    /// The undo of a write that is no longer the repository's last operation.
+    #[error("the repository changed since the {0}, which is not undone; see jj op log")]
+    ChangedSince(Undoable),
     /// A save bound to its preview, at an operation the repository has moved past: the
     /// write could change commits the preview did not name.
     #[error("the repository changed since the preview at operation {0}; nothing is written")]

@@ -198,7 +198,7 @@ absorb-undo = Ångra
 absorb-undone = Absorberingen är ångrad.
 absorb-send-to = Skicka till { $change }
 absorb-dot-commit = Hunk { $number } går till { $change }
-absorb-dot-stays = Hunk { $number } stannar i @
+absorb-dot-stays = Hunk { $number } stannar i { $source }
 absorb-new-commit = Ny commit { $commit }
 absorb-send-to-new = Skicka till ny commit { $commit }
 absorb-dot-new = Hunk { $number } går till ny commit { $commit }
@@ -214,8 +214,8 @@ count-new-commits =
 absorb-note = { $hunks } absorberade i { $commits }.
 absorb-kept =
     { $count ->
-        [one] { $count } stycke blir kvar i @.
-       *[other] { $count } stycken blir kvar i @.
+        [one] { $count } stycke blir kvar i { $source }.
+       *[other] { $count } stycken blir kvar i { $source }.
     }
 absorb-conflict = { $change } har nu en konflikt i { $paths }.
 absorb-conflict-gone = { $change } har inte längre någon konflikt i { $paths }.
@@ -238,11 +238,16 @@ split-save = Spara commitarna och fortsätt
 split-send-to = Skicka till commit { $commit }
 split-keep-in = Behåll i { $change }
 split-remove = Ta bort commit
+split-remove-title = Ta bort commit { $commit }?
+absorb-remove-title = Ta bort ny commit { $commit }?
+remove-commit-detail = Ändringar som går tillbaka till { $source }: { $hunks }
+remove-commit-answer = Ta bort
 split-under = Under @
 split-parallel = Parallellt
 split-commit = Commit { $number }
 split-description = Beskrivning av commit { $number }
 split-note = { $changes } delade i { $commits }.
+split-undone = Uppdelningen är ångrad.
 split-dot-commit = Ändring { $number } går till commit { $commit }
 split-dot-stays = Ändring { $number } stannar i { $change }
 route-dot-divided = Ändring { $number } är uppdelad per rad
@@ -581,6 +586,7 @@ err-no-change = ingen ändring { $change }; det finns { $count }
 err-no-commit = ingen commit { $commit }; det finns { $count }
 err-empty-commit = commit { $commit } får ingen ändring
 err-parallel-with-children = { $commit } har barn; --parallel delar bara en commit utan barn
+err-hidden-source = { $rev } anger en dold commit, som en senare operation har skrivit om eller övergett
 err-dragged-path = { $path } skulle också ändras: flytta en fil och katalogen som ersätter den tillsammans
 err-repository-moved = förrådet har ändrats sedan operation { $op }; lista styckena igen
 err-git-in-progress = git { $command } är inte klart; slutför eller avbryt det först
@@ -589,6 +595,8 @@ err-working-copy-moved = arbetskopian har ändrats sedan lista { $id }; lista ä
 err-cannot-sign = commit.gpgsign är på, och triad kan inte signera incheckningar
 err-git-no-identity = user.name och user.email är inte satta; git behöver dem för incheckningar
 err-changed-since-absorb = lagret har ändrats sedan absorberingen, som inte ångras; se jj op log
+err-changed-since-split = lagret har ändrats sedan uppdelningen, som inte ångras; se jj op log
+err-absorb-parallel-with-children = @ har barn; absorb --parallel kräver @ utan barn
 err-changed-since-preview = förrådet har ändrats sedan förhandsvisningen vid operation { $op }; inget skrevs. Spara igen för en ny förhandsvisning
 err-same-file = kan inte spara { $path }: båda sidorna är den här filen, med olika ändringar
 err-edited-while-stale = arbetskopian har ändringar gjorda medan den var inaktuell; kör jj workspace update-stale för att registrera dem

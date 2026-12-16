@@ -8,7 +8,7 @@ use vcs_jj::config::ConfigEnv;
 use vcs_jj::testing::{Committed, Fixture, Held, Stored};
 use vcs_jj::{
     AbsorbHunk, AbsorbRequest, Absorbed, ChangeKind, Goes, HunkChoice, JjError, JjRepository,
-    LineSide, LineTo, SplitError, Stay,
+    LineSide, LineTo, Placement, SplitError, Stay,
 };
 
 fn open(fixture: &Fixture) -> JjRepository {
@@ -1037,4 +1037,247 @@ fn line_choices_of_a_hunk_that_goes_into_an_existing_commit_are_refused() {
     assert_eq!(refuse(&keep, &[added(1..2, 2)]), "no commit 2; there are 1");
     assert_eq!(refuse(&keep, &[]), "commit 1 takes no change");
     assert_eq!(fixture.working_copy_commit().commit, before);
+}
+
+#[test]
+fn in_parallel_each_new_commit_takes_only_its_changes_and_at_keeps_the_rest() {
+    // Hunk 1 of a.txt goes into `one`, which wrote it. Hunk 2 of a.txt goes into new commit
+    // 1 and the hunk of b.txt into new commit 2, each on the parent of @.
+    let (fixture, one, two) = stack(b"1\n2\nTHREE\n4\nFIVE\n", b"x\nY\nz\n");
+    let wc_before = fixture.working_copy_commit();
+    let listing = listed(&fixture, &[], false);
+    let choices = [HunkChoice::New { hunk: 2, commit: 1 }, HunkChoice::New { hunk: 3, commit: 2 }];
+    let commits = ["first".to_owned(), "second".to_owned()];
+    let request = AbsorbRequest {
+        placement: Placement::Parallel,
+        ..written(&choices, &commits, &listing.operation)
+    };
+    let applied = open(&fixture).absorb(&request).expect("the hunks are written");
+    assert_eq!(applied.commits.len(), 2);
+    let two = fixture.latest(&two);
+    assert_eq!(
+        fixture.held_in(&fixture.latest(&one), "a.txt"),
+        Held::File(b"1\n2\nTHREE\n4\n5\n".to_vec())
+    );
+    let (first, second) = (described(&fixture, "first"), described(&fixture, "second"));
+    for commit in [&first, &second] {
+        assert_eq!(fixture.parents_of(commit), std::slice::from_ref(&two.commit));
+    }
+    assert_eq!(fixture.held_in(&first, "a.txt"), Held::File(b"1\n2\nTHREE\n4\nFIVE\n".to_vec()));
+    assert_eq!(fixture.held_in(&first, "b.txt"), Held::File(b"x\ny\nz\n".to_vec()));
+    assert_eq!(fixture.held_in(&second, "a.txt"), Held::File(b"1\n2\nTHREE\n4\n5\n".to_vec()));
+    assert_eq!(fixture.held_in(&second, "b.txt"), Held::File(b"x\nY\nz\n".to_vec()));
+    let wc = fixture.working_copy_commit();
+    assert_eq!(wc.change_id, wc_before.change_id);
+    assert_eq!(fixture.parents_of(&wc), std::slice::from_ref(&two.commit));
+    assert_eq!(fixture.held_in(&wc, "a.txt"), Held::File(b"1\n2\nTHREE\n4\n5\n".to_vec()));
+    assert_eq!(fixture.held_in(&wc, "b.txt"), Held::File(b"x\ny\nz\n".to_vec()));
+    let on_disk = std::fs::read(fixture.root().join("b.txt")).expect("b.txt reads");
+    assert_eq!(on_disk, b"x\ny\nz\n");
+}
+
+#[test]
+fn in_parallel_lines_of_a_kept_hunk_go_into_a_new_commit_and_the_rest_stays() {
+    let (fixture, one, two) = stack(TWO_LINES, b"x\ny\nz\n");
+    let operation = listed(&fixture, &[], false).operation;
+    let commits = ["just A".to_owned()];
+    let lines = [added(1..2, 1)];
+    let request = AbsorbRequest {
+        lines: &lines,
+        placement: Placement::Parallel,
+        ..written(&[HunkChoice::Keep(1)], &commits, &operation)
+    };
+    open(&fixture).absorb(&request).expect("the lines are written");
+    let first = described(&fixture, "just A");
+    assert_eq!(fixture.parents_of(&first), std::slice::from_ref(&fixture.latest(&two).commit));
+    assert_eq!(fixture.held_in(&first, "a.txt"), Held::File(b"1\n2\nA\n3\n4\n5\n".to_vec()));
+    assert_eq!(
+        fixture.held_in(&fixture.latest(&one), "a.txt"),
+        Held::File(b"1\n2\n3\n4\n5\n".to_vec())
+    );
+    assert_eq!(
+        fixture.held_in(&fixture.working_copy_commit(), "a.txt"),
+        // @ keeps the rest of the hunk: line 2 removed and B added.
+        Held::File(b"1\nB\n3\n4\n5\n".to_vec())
+    );
+}
+
+#[test]
+fn in_parallel_absorb_refuses_a_working_copy_with_children() {
+    let (fixture, ..) = stack(b"1\n2\nTHREE\n4\n5\n", b"x\nY\nz\n");
+    let wc = fixture.working_copy_commit();
+    fixture.commit_over(&[&wc], "child", &[]);
+    fixture.edit(&wc);
+    let listing = listed(&fixture, &[], false);
+    assert!(listing.has_children);
+    // The listing's snapshot rebases the child; the refusal then writes nothing.
+    let held = fixture.visible_commits();
+    let choices = [HunkChoice::New { hunk: 2, commit: 1 }];
+    let commits = ["first".to_owned()];
+    let request = AbsorbRequest {
+        placement: Placement::Parallel,
+        ..written(&choices, &commits, &listing.operation)
+    };
+    assert_eq!(
+        refusal(open(&fixture).absorb(&request)),
+        "@ has children; absorb --parallel needs @ without children"
+    );
+    assert_eq!(fixture.visible_commits(), held);
+    // In a chain, @ keeps its children on it.
+    let chained = AbsorbRequest { placement: Placement::UnderWorkingCopy, ..request };
+    open(&fixture).absorb(&chained).expect("the chain is written");
+}
+
+/// `one` writes `a.txt`, and `fix` on it changes line 2 of `a.txt`. The working copy sits on
+/// `fix` and adds `b.txt`.
+fn fix_under_at(description: &str) -> (Fixture, Committed, Committed) {
+    let fixture = Fixture::new();
+    let one = fixture.commit_on(&[], "one", &[("a.txt", b"1\n2\n3\n")]);
+    let fix = fixture.commit_merged(&[&one], description, &[("a.txt", b"1\nTWO\n3\n")]);
+    fixture.check_out(&[&fix]);
+    fixture.check_out_to_disk();
+    std::fs::write(fixture.root().join("b.txt"), b"new\n").expect("b.txt is written");
+    (fixture, one, fix)
+}
+
+fn from(fixture: &Fixture, source: &Committed, apply: bool) -> Absorbed {
+    open(fixture)
+        .absorb(&AbsorbRequest { from: Some(&source.change_id), apply, ..AbsorbRequest::default() })
+        .expect("the hunks of the source are listed")
+}
+
+#[test]
+fn from_absorbs_the_changes_of_another_commit_and_rebases_at() {
+    let (fixture, one, fix) = fix_under_at("fix");
+    let listing = from(&fixture, &fix, false);
+    assert!(!listing.working_copy, "the source is not @");
+    // The new file of @ is not a change of `fix`.
+    assert_eq!(summary(&listing), [(1, "a.txt", [1, 2, 1, 2], into(&one))]);
+    assert_eq!(listing.hunks.len(), 1);
+    let parents: Vec<&str> = listing.parents.iter().map(|p| p.id(IdKind::Commit)).collect();
+    assert_eq!(parents, [short(&one)]);
+    let written = from(&fixture, &fix, true);
+    let one = fixture.latest(&one);
+    assert_eq!(fixture.held_in(&one, "a.txt"), Held::File(b"1\nTWO\n3\n".to_vec()));
+    // `fix` has a description, so it stays, empty, on the rewritten `one`.
+    let fix = fixture.latest(&fix);
+    assert_eq!(
+        written.rewrite.latest.as_ref().map(vcs::CommitId::as_str),
+        Some(fix.commit.as_str())
+    );
+    assert_eq!(fixture.parents_of(&fix), std::slice::from_ref(&one.commit));
+    assert_eq!(fixture.held_in(&fix, "a.txt"), Held::File(b"1\nTWO\n3\n".to_vec()));
+    let at = fixture.working_copy_commit();
+    assert_eq!(fixture.parents_of(&at), [fix.commit]);
+    assert_eq!(fixture.held_in(&at, "b.txt"), Held::File(b"new\n".to_vec()));
+}
+
+#[test]
+fn from_abandons_a_source_left_empty_without_a_description() {
+    let (fixture, one, fix) = fix_under_at("");
+    let written = from(&fixture, &fix, true);
+    assert_eq!(written.rewrite.latest, None, "no commit is left for the change");
+    let one = fixture.latest(&one);
+    assert!(fixture.visible_commits().iter().all(|v| v.commit.change_id != fix.change_id));
+    let at = fixture.working_copy_commit();
+    assert_eq!(fixture.parents_of(&at), [one.commit]);
+    assert_eq!(fixture.held_in(&at, "a.txt"), Held::File(b"1\nTWO\n3\n".to_vec()));
+}
+
+#[test]
+fn relist_names_the_source_by_its_change_id_and_none_once_abandoned() {
+    let (fixture, _, fix) = fix_under_at("");
+    let listed = from(&fixture, &fix, false);
+    assert_eq!(listed.relist.as_deref(), Some(fix.change_id.as_str()));
+    assert_eq!(from(&fixture, &fix, true).relist, None);
+}
+
+/// A divergent change ID names several commits, so a later call names the source by its
+/// commit ID: the one the listing read, or the one the write left.
+#[test]
+fn relist_names_a_divergent_source_by_the_commit_id_it_has_after_the_call() {
+    let (fixture, one, fix) = fix_under_at("fix");
+    let copy = fixture.divergent_copy(&fix, &[&one], "fix copy");
+    let with = |rev: &str, apply| {
+        open(&fixture)
+            .absorb(&AbsorbRequest { from: Some(rev), apply, ..AbsorbRequest::default() })
+            .expect("the source absorbs")
+    };
+    assert_eq!(with(&fix.commit, false).relist.as_deref(), Some(fix.commit.as_str()));
+    let written = with(&fix.commit, true);
+    let visible = fixture.visible_commits();
+    let rewritten = &visible.iter().find(|v| v.description == "fix").expect("the new fix").commit;
+    assert_ne!(rewritten.commit, fix.commit);
+    assert_ne!(rewritten.commit, copy.commit);
+    assert_eq!(written.relist.as_deref(), Some(rewritten.commit.as_str()));
+    assert_eq!(with(&rewritten.commit, false).at.as_str(), rewritten.commit);
+}
+
+/// A later operation rewrote the commit the ID names. A write into it would make the change
+/// one version more, so absorb refuses it and writes nothing.
+#[test]
+fn a_hidden_source_is_refused_and_nothing_is_written() {
+    let (fixture, one, fix) = fix_under_at("fix");
+    fixture.divergent_copy(&fix, &[&one], "fix copy");
+    fixture.amend_entries(&fix, &[("a.txt", Entry::File(b"1\nTWO\n3\n4\n"))]);
+    fixture.check_out_to_disk();
+    let with = |apply| {
+        open(&fixture).absorb(&AbsorbRequest {
+            from: Some(&fix.commit),
+            apply,
+            ..AbsorbRequest::default()
+        })
+    };
+    let hidden = format!(
+        "{} names a hidden commit, which a later operation rewrote or abandoned",
+        fix.commit
+    );
+    // The listing snapshots @, as every call does, then refuses.
+    assert_eq!(refusal(with(false)), hidden);
+    let before = fixture.visible_commits();
+    assert_eq!(refusal(with(true)), hidden);
+    assert_eq!(fixture.visible_commits(), before);
+}
+
+#[test]
+fn a_binary_file_is_skipped() {
+    let fixture = Fixture::new();
+    let one = fixture.commit_on(&[], "one", &[("a.txt", b"1\n"), ("d.bin", b"\0one\n")]);
+    fixture.check_out(&[&one]);
+    fixture.check_out_to_disk();
+    std::fs::write(fixture.root().join("d.bin"), b"\0two\n").expect("d.bin is written");
+    std::fs::write(fixture.root().join("e.bin"), b"\0new\n").expect("e.bin is written");
+    let listing = listed(&fixture, &[], false);
+    assert_eq!(listing.hunks, []);
+    let binary = "binary file".to_owned();
+    assert_eq!(listing.skipped, [("d.bin".into(), binary.clone()), ("e.bin".into(), binary)]);
+}
+
+/// A type change skips the path when either side is a binary file, as split does.
+#[test]
+fn a_binary_file_that_a_symlink_replaces_or_replaces_is_skipped() {
+    let fixture = Fixture::new();
+    let one = fixture.commit_entries_on(
+        &[],
+        "one",
+        &[
+            ("a.bin", Entry::File(b"\0one\n")),
+            ("a.txt", Entry::File(b"1\n2\n3\n")),
+            ("b.bin", Entry::Symlink("elsewhere")),
+        ],
+    );
+    let fix = fixture.commit_over(
+        &[&one],
+        "fix",
+        &[
+            ("a.bin", Some(Entry::Symlink("elsewhere"))),
+            ("a.txt", Some(Entry::File(b"1\nTWO\n3\n"))),
+            ("b.bin", Some(Entry::File(b"\0two\n"))),
+        ],
+    );
+    let listing = from(&fixture, &fix, false);
+    assert_eq!(summary(&listing), [(1, "a.txt", [1, 2, 1, 2], into(&one))]);
+    assert_eq!(listing.hunks.len(), 1, "no whole path is listed");
+    let binary = "binary file".to_owned();
+    assert_eq!(listing.skipped, [("a.bin".into(), binary.clone()), ("b.bin".into(), binary)]);
 }

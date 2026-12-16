@@ -41,10 +41,9 @@ use crate::diff_window::{
 };
 use crate::file_list::{Dot, FileEvent, FileList, RouteMenu};
 use crate::pick_list::{self, State};
-use crate::strings;
 use crate::tool_window::{self, Note};
 use crate::window::WindowSettings;
-use crate::{NextDifference, PreviousDifference};
+use crate::{NextDifference, PreviousDifference, strings};
 
 actions!(
     route_view,
@@ -192,6 +191,20 @@ pub(crate) struct RoutedChange {
     pub path: Utf8PathBuf,
     pub kind: ChangeKind,
     pub lines: Option<[Range<usize>; 2]>,
+}
+
+impl RoutedChange {
+    /// A change of `kind` at `path`, with its lines in the parents' file and in `@` when it is a
+    /// hunk.
+    pub(crate) fn new(
+        path: &Utf8PathBuf,
+        kind: ChangeKind,
+        left: Option<&Range<usize>>,
+        right: Option<&Range<usize>>,
+    ) -> Self {
+        let lines = left.cloned().zip(right.cloned()).map(<[_; 2]>::from);
+        Self { path: path.clone(), kind, lines }
+    }
 }
 
 /// The lines of `change` in each pane, left then right, in a file whose panes hold `lines`
@@ -411,6 +424,19 @@ impl RouteView {
         match self.shown().and_then(|file| self.panes.get(file)) {
             Some(Panes::Shown { diff, .. }) => Some(diff),
             _ => None,
+        }
+    }
+
+    /// Take target `gone` away: its changes and lines go back to the source, and each later
+    /// target moves down one place. [`Self::set_names`] then shows the result.
+    pub(crate) fn drop_target(&mut self, gone: usize) {
+        let lines = self.line_targets.iter_mut().flatten().flat_map(|sides| sides.iter_mut());
+        for to in self.targets.iter_mut().chain(lines.flatten()) {
+            *to = match *to {
+                Some(target) if target == gone => None,
+                Some(target) if target > gone => Some(target - 1),
+                other => other,
+            };
         }
     }
 

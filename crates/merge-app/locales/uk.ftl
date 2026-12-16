@@ -206,7 +206,7 @@ absorb-undo = Скасувати поглинання
 absorb-undone = Поглинання скасовано.
 absorb-send-to = Надіслати в { $change }
 absorb-dot-commit = Фрагмент { $number } іде в { $change }
-absorb-dot-stays = Фрагмент { $number } лишається в @
+absorb-dot-stays = Фрагмент { $number } лишається в { $source }
 absorb-new-commit = Новий коміт { $commit }
 absorb-send-to-new = Надіслати в новий коміт { $commit }
 absorb-dot-new = Фрагмент { $number } іде в новий коміт { $commit }
@@ -223,9 +223,9 @@ count-new-commits =
 absorb-note = Поглинуто: { $hunks } у { $commits }.
 absorb-kept =
     { $count ->
-        [one] { $count } фрагмент залишається в @.
-        [few] { $count } фрагменти залишаються в @.
-       *[many] { $count } фрагментів залишається в @.
+        [one] { $count } фрагмент залишається в { $source }.
+        [few] { $count } фрагменти залишаються в { $source }.
+       *[many] { $count } фрагментів залишається в { $source }.
     }
 absorb-conflict = { $change } тепер має конфлікт у { $paths }.
 absorb-conflict-gone = { $change } більше не має конфлікту в { $paths }.
@@ -249,11 +249,16 @@ split-save = Зберегти коміти й продовжити
 split-send-to = Надіслати в коміт { $commit }
 split-keep-in = Залишити в { $change }
 split-remove = Видалити коміт
+split-remove-title = Видалити коміт { $commit }?
+absorb-remove-title = Видалити новий коміт { $commit }?
+remove-commit-detail = Зміни, які повернуться до { $source }: { $hunks }
+remove-commit-answer = Видалити
 split-under = Під @
 split-parallel = Паралельно
 split-commit = Коміт { $number }
 split-description = Опис коміту { $number }
 split-note = Розділено: { $changes } на { $commits }.
+split-undone = Розділення скасовано.
 split-dot-commit = Зміна { $number } іде в коміт { $commit }
 split-dot-stays = Зміна { $number } лишається в { $change }
 route-dot-divided = Зміну { $number } поділено за рядками
@@ -597,6 +602,7 @@ err-no-change = немає зміни { $change }; усього змін: { $cou
 err-no-commit = немає коміту { $commit }; усього комітів: { $count }
 err-empty-commit = коміт { $commit } не отримує жодної зміни
 err-parallel-with-children = { $commit } має нащадків; --parallel ділить лише коміт без нащадків
+err-hidden-source = { $rev } вказує на прихований коміт, який пізніша операція переписала або покинула
 err-dragged-path = { $path } теж зміниться: переносьте файл і каталог, що його замінює, разом
 err-repository-moved = репозиторій змінився після операції { $op }; отримайте список фрагментів знову
 err-git-in-progress = git { $command } не завершено; спершу завершіть або перервіть його
@@ -605,6 +611,8 @@ err-working-copy-moved = робоча копія змінилася після �
 err-cannot-sign = commit.gpgsign увімкнено, а triad не вміє підписувати коміти
 err-git-no-identity = user.name і user.email не задано; git потребує їх для комітів
 err-changed-since-absorb = репозиторій змінився після поглинання, тому його не скасовано; див. jj op log
+err-changed-since-split = репозиторій змінився після розділення, тому його не скасовано; див. jj op log
+err-absorb-parallel-with-children = @ має нащадків; absorb --parallel потребує @ без нащадків
 err-changed-since-preview = репозиторій змінився після попереднього перегляду на операції { $op }; нічого не записано. Збережіть знову, щоб переглянути заново
 err-same-file = не вдається зберегти { $path }: обидві сторони — цей файл, з різними правками
 err-edited-while-stale = робоча копія містить правки, зроблені, поки вона була застарілою; виконайте jj workspace update-stale, щоб записати їх

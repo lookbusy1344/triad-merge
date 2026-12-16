@@ -198,7 +198,7 @@ absorb-undo = Herstel
 absorb-undone = Het absorberen is ongedaan gemaakt.
 absorb-send-to = Naar { $change } sturen
 absorb-dot-commit = Hunk { $number } gaat naar { $change }
-absorb-dot-stays = Hunk { $number } blijft in @
+absorb-dot-stays = Hunk { $number } blijft in { $source }
 absorb-new-commit = Nieuwe commit { $commit }
 absorb-send-to-new = Naar nieuwe commit { $commit } sturen
 absorb-dot-new = Hunk { $number } gaat naar nieuwe commit { $commit }
@@ -214,8 +214,8 @@ count-new-commits =
 absorb-note = { $hunks } geabsorbeerd in { $commits }.
 absorb-kept =
     { $count ->
-        [one] { $count } hunk blijft in @.
-       *[other] { $count } hunks blijven in @.
+        [one] { $count } hunk blijft in { $source }.
+       *[other] { $count } hunks blijven in { $source }.
     }
 absorb-conflict = { $change } heeft nu een conflict in { $paths }.
 absorb-conflict-gone = { $change } heeft geen conflict meer in { $paths }.
@@ -238,11 +238,16 @@ split-save = De commits opslaan en doorgaan
 split-send-to = Naar commit { $commit } sturen
 split-keep-in = In { $change } houden
 split-remove = Commit verwijderen
+split-remove-title = Commit { $commit } verwijderen?
+absorb-remove-title = Nieuwe commit { $commit } verwijderen?
+remove-commit-detail = Wijzigingen die teruggaan naar { $source }: { $hunks }
+remove-commit-answer = Verwijderen
 split-under = Onder @
 split-parallel = Parallel
 split-commit = Commit { $number }
 split-description = Beschrijving van commit { $number }
 split-note = { $changes } gesplitst in { $commits }.
+split-undone = Het splitsen is ongedaan gemaakt.
 split-dot-commit = Wijziging { $number } gaat naar commit { $commit }
 split-dot-stays = Wijziging { $number } blijft in { $change }
 route-dot-divided = Wijziging { $number } is per regel verdeeld
@@ -581,6 +586,7 @@ err-no-change = geen wijziging { $change }; er zijn er { $count }
 err-no-commit = geen commit { $commit }; er zijn er { $count }
 err-empty-commit = commit { $commit } krijgt geen wijziging
 err-parallel-with-children = { $commit } heeft kinderen; --parallel splitst alleen een commit zonder kinderen
+err-hidden-source = { $rev } noemt een verborgen commit, die een latere operatie heeft herschreven of opgegeven
 err-dragged-path = { $path } zou ook veranderen: verplaats een bestand en de map die het vervangt samen
 err-repository-moved = de repository is gewijzigd sinds bewerking { $op }; toon de blokken opnieuw
 err-git-in-progress = git { $command } is niet voltooid; voltooi of breek het eerst af
@@ -589,6 +595,8 @@ err-working-copy-moved = de werkkopie is gewijzigd sinds lijst { $id }; toon de 
 err-cannot-sign = commit.gpgsign staat aan, en triad kan commits niet ondertekenen
 err-git-no-identity = user.name en user.email zijn niet ingesteld; git heeft ze nodig voor commits
 err-changed-since-absorb = de repository is gewijzigd sinds het absorberen, dat niet ongedaan wordt gemaakt; zie jj op log
+err-changed-since-split = de repository is gewijzigd sinds het splitsen, dat niet ongedaan wordt gemaakt; zie jj op log
+err-absorb-parallel-with-children = @ heeft kinderen; absorb --parallel heeft @ zonder kinderen nodig
 err-changed-since-preview = de repository is gewijzigd sinds de voorvertoning bij bewerking { $op }; er is niets geschreven. Sla opnieuw op voor een nieuwe voorvertoning
 err-same-file = kan { $path } niet opslaan: beide kanten zijn dit bestand, met verschillende wijzigingen
 err-edited-while-stale = de werkkopie bevat wijzigingen die zijn gemaakt terwijl ze verouderd was; voer jj workspace update-stale uit om ze vast te leggen

@@ -14,10 +14,10 @@ use gpui_kit::base::ObservedElement;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Context, Div, ElementId, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role, SharedString,
-    Size, Stateful, StatefulInteractiveElement as _, Styled as _, Task, TestSupportExt as _,
-    Window, WindowBounds, WindowOptions, div, px,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Context, Div, ElementId, Entity,
+    FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role,
+    SharedString, Size, Stateful, StatefulInteractiveElement as _, Styled as _, Task,
+    TestSupportExt as _, Window, WindowBounds, WindowOptions, div, px,
 };
 
 /// The key context of a tool window, in which Cancel and Save & Exit bind.
@@ -29,6 +29,11 @@ const SUMMARY_HEIGHT: Pixels = crate::button::HEIGHT;
 /// The space between the header's or status line's text and the window's sides. With the
 /// list's inset and a row's padding, a row's text lines up with it.
 pub(crate) const SIDE: Pixels = px(12.);
+/// The space above and below the status line's text (`docs/STYLE.md`).
+const STATUS_PADDING: Pixels = px(4.);
+/// The space at each side of a note in the header, inside the fill of a warning: the side
+/// padding of a small button in Zed (`docs/STYLE.md`).
+const NOTE_INSET: Pixels = px(4.);
 
 /// Open a tool window of `size` that holds the `theme` setting and `colours`' ID chips. `close` says whether its close
 /// button may close it.
@@ -197,9 +202,21 @@ pub(crate) fn header(
     buttons: impl IntoIterator<Item = impl IntoElement>,
     cx: &App,
 ) -> Div {
+    header_with_note(id, summary, None, buttons, cx)
+}
+
+/// [`header`] with `note`, from [`header_note`], before the buttons.
+pub(crate) fn header_with_note(
+    id: &'static str,
+    summary: Option<SharedString>,
+    note: Option<AnyElement>,
+    buttons: impl IntoIterator<Item = impl IntoElement>,
+    cx: &App,
+) -> Div {
     let theme = cx.theme();
     let summary = summary.unwrap_or_default();
     let bar = h_flex().h(HEADER_HEIGHT).px(SIDE).gap_2().justify_between();
+    let end = h_flex().flex_1().min_w_0().justify_end().gap_2().children(note);
     div().flex_none().border_b_1().border_color(theme.border).child(
         bar.child(
             div()
@@ -214,8 +231,38 @@ pub(crate) fn header(
                 .text_color(theme.muted_foreground)
                 .child(div().min_w_0().truncate().child(summary)),
         )
-        .child(h_flex().flex_none().gap_1().children(buttons)),
+        .child(end.child(h_flex().flex_none().gap_1().children(buttons))),
     )
+}
+
+/// The note on the line of the header, before the buttons: one line that ends in an
+/// ellipsis, with the whole text in its tooltip and its accessible name. Its place stays the
+/// same as a note comes and goes, so the lists under the header never move.
+pub(crate) fn header_note(id: &'static str, note: Option<&Note>, cx: &App) -> Option<AnyElement> {
+    let theme = cx.theme();
+    note.map(|note| {
+        let (role, text) = match note {
+            Note::Outcome(text) => (Role::Status, text),
+            Note::Warning(text) | Note::Error(text) => (Role::Alert, text),
+        };
+        let line = div()
+            .id(ElementId::Name(id.into()))
+            .tooltip(crate::tooltip::build(text.clone()))
+            .test_support()
+            .role(role)
+            .aria_label(text.clone())
+            .min_w_0()
+            .px(NOTE_INSET)
+            .rounded_sm()
+            .line_height(alert::LINE_HEIGHT)
+            .child(text.clone());
+        let line = match note {
+            Note::Outcome(_) => line.text_color(theme.muted_foreground),
+            Note::Warning(_) => alert::banner_style(line, theme.warning, theme),
+            Note::Error(_) => alert::style(line, theme.danger),
+        };
+        line.truncate().into_any_element()
+    })
 }
 
 /// The icon on the header's button that lists again.
@@ -228,14 +275,27 @@ pub(crate) fn refresh_button(
     disabled: bool,
     on_click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let button = Button::new(id)
+    let label = crate::strings::refresh();
+    icon_button(id, REFRESH_ICON, (label.clone(), label), disabled, on_click)
+}
+
+/// A ghost icon button with the accessible name `label`, in a box that shows `tip`.
+pub(crate) fn icon_button(
+    id: impl Into<ElementId>,
+    icon: IconName,
+    (label, tip): (SharedString, SharedString),
+    disabled: bool,
+    on_click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let id = id.into();
+    let button = Button::new(id.clone())
         .ghost()
         .small()
-        .icon(REFRESH_ICON)
-        .accessibility_label(crate::strings::refresh())
+        .icon(icon)
+        .accessibility_label(label)
         .disabled(disabled)
         .on_click(on_click);
-    crate::tooltip::wrap(id, button, crate::tooltip::build(crate::strings::refresh()))
+    crate::tooltip::wrap(id, button, crate::tooltip::build(tip))
 }
 
 /// A header button that changes nothing.
@@ -326,7 +386,8 @@ fn line(id: &'static str, role: Role, text: SharedString) -> ObservedElement<Sta
         .role(role)
         .aria_label(text.clone())
         .px(SIDE)
-        .py_1()
+        .py(STATUS_PADDING)
+        .line_height(alert::LINE_HEIGHT)
         .whitespace_normal()
         .child(text)
 }

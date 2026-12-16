@@ -1,4 +1,5 @@
-//! The undo of an absorb, as `jj undo` writes it (spec §7.5.3, `DESIGN.md` §I4).
+//! The undo of an absorb or a split, as `jj undo` writes it (spec §7.5.3, §7.5.6,
+//! `DESIGN.md` §I4).
 
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::op_store::{OperationId, View};
@@ -7,11 +8,45 @@ use pollster::FutureExt as _;
 use vcs::VcsError;
 
 use crate::native::Mutated;
-use crate::{JjError, JjRepository, Revsets, absorb, backend};
+use crate::{JjError, JjRepository, Revsets, absorb, backend, split};
 
 /// How jj-cli 0.48 names an undo (`commands/undo.rs`, `UNDO_OP_DESC_PREFIX`): `jj undo` and
 /// `jj redo` read the restored operation's ID after it.
 const UNDO_PREFIX: &str = "undo: restore to operation ";
+
+/// A write that the window that made it can undo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Undoable {
+    Absorb,
+    Split,
+}
+
+impl std::fmt::Display for Undoable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Absorb => "absorb",
+            Self::Split => "split",
+        })
+    }
+}
+
+impl Undoable {
+    /// The description of the operation the write records.
+    fn description(self) -> &'static str {
+        match self {
+            Self::Absorb => absorb::DESCRIPTION,
+            Self::Split => split::DESCRIPTION,
+        }
+    }
+
+    /// What a refusal of its undo was doing.
+    fn undoing(self) -> &'static str {
+        match self {
+            Self::Absorb => "undoing the absorb",
+            Self::Split => "undoing the split",
+        }
+    }
+}
 
 /// What an undo did beside restoring the repository.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,19 +58,38 @@ pub struct Undone {
 
 impl JjRepository {
     /// Undo the absorb that was applied at operation `applied_at`
-    /// ([`Rewrite::operation`](crate::Rewrite)), as `jj undo` does: restore the repository
-    /// and its remote bookmarks as they were at that operation and check out its
-    /// working-copy commit. Only the absorb itself is undone: nothing may have followed it,
-    /// an edit of a file included.
+    /// ([`Rewrite::operation`](crate::Rewrite)), as [`JjRepository::undo`] does.
     ///
     /// # Errors
     ///
-    /// [`VcsError::Backend`] holding [`JjError::ChangedSinceAbsorb`] when the repository's
-    /// last operation is not that absorb; and the errors of a write
-    /// ([`JjRepository::write_conflict`]).
+    /// As [`JjRepository::undo`].
     pub fn undo_absorb(&mut self, applied_at: &str) -> Result<Undone, VcsError> {
+        self.undo(Undoable::Absorb, applied_at)
+    }
+
+    /// Undo the split that was written at operation `applied_at`
+    /// ([`Split::operation`](vcs::split::Split)), as [`JjRepository::undo`] does.
+    ///
+    /// # Errors
+    ///
+    /// As [`JjRepository::undo`].
+    pub fn undo_split(&mut self, applied_at: &str) -> Result<Undone, VcsError> {
+        self.undo(Undoable::Split, applied_at)
+    }
+
+    /// Undo the `write` that was made at operation `applied_at`, as `jj undo` does: restore
+    /// the repository and its remote bookmarks as they were at that operation and check out
+    /// its working-copy commit. Only the write itself is undone: nothing may have followed
+    /// it, an edit of a file included.
+    ///
+    /// # Errors
+    ///
+    /// [`VcsError::Backend`] holding [`JjError::ChangedSince`] when the repository's last
+    /// operation is not that write; and the errors of a write
+    /// ([`JjRepository::write_conflict`]).
+    pub fn undo(&mut self, write: Undoable, applied_at: &str) -> Result<Undone, VcsError> {
         let (rewrite, ()) = self.rewrite_with(&Revsets::default(), false, |this, repo| {
-            let parent = this.absorbed_from(applied_at)?;
+            let parent = this.written_from(write, applied_at)?;
             let restored = this.original(parent)?;
             let view = restored.view().block_on().map_err(backend("reading an operation"))?;
             repo.set_view(restored_view(view.store_view(), this.repo.view().store_view()));
@@ -50,19 +104,19 @@ impl JjRepository {
         Ok(Undone { stale: rewrite.stale })
     }
 
-    /// The operation the absorb applied at `applied_at` was made on, when that absorb is the
+    /// The operation the `write` made at `applied_at` was made on, when that write is the
     /// repository's last operation.
-    fn absorbed_from(&self, applied_at: &str) -> Result<Operation, VcsError> {
+    fn written_from(&self, write: Undoable, applied_at: &str) -> Result<Operation, VcsError> {
         let last = self.repo.operation();
         let parents = last.parents().block_on().map_err(backend("reading an operation"))?;
         match <[Operation; 1]>::try_from(parents) {
             Ok([parent])
-                if last.metadata().description == absorb::DESCRIPTION
+                if last.metadata().description == write.description()
                     && parent.id().hex() == applied_at =>
             {
                 Ok(parent)
             }
-            _ => Err(backend("undoing the absorb")(JjError::ChangedSinceAbsorb)),
+            _ => Err(backend(write.undoing())(JjError::ChangedSince(write))),
         }
     }
 

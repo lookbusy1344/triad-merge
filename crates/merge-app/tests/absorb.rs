@@ -9,15 +9,15 @@ mod jj_repo {
         BUTTON_HEIGHT, ROW_HEIGHT, SIDE, assert_refresh, assert_route_column,
     };
     use crate::common::{
-        act, bounds, click_and_wait as click, label, press_and_wait as press, type_text,
+        act, bounds, click_and_wait as click, label, press_and_wait as press, shown, type_text,
         viewport_width,
     };
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{App, Entity, TestAppContext, VisualTestContext};
     use merge_app::absorb_window::{
-        self, ADD_ID, AbsorbStart, AbsorbWindow, COMMITS_COUNT_ID, CURRENT_ID, DONE_ID, KEEP_ID,
-        REFRESH_ID, REMOVE_ID, SKIPPED_ID, SUMMARY_ID, UNDO_ID, destination_id, new_commit_id,
-        new_description_id,
+        self, ADD_ID, AbsorbStart, AbsorbWindow, COMMITS_COUNT_ID, COMMITS_ID, CURRENT_ID, DONE_ID,
+        KEEP_ID, PLACEMENT_ID, REFRESH_ID, RESULT_ID, SAVE_ID, SKIPPED_ID, SUMMARY_ID, UNDO_ID,
+        destination_id, new_commit_id, new_description_id, remove_id, saved_id,
     };
     use merge_app::file_list::{dot_id, file_id};
     use merge_app::{ExitCode, WindowSettings};
@@ -67,10 +67,21 @@ mod jj_repo {
         fixture: &Fixture,
         settings: WindowSettings,
     ) -> (Started, Reports) {
+        start_from(cx, fixture, settings, None)
+    }
+
+    /// [`start_reporting`], absorbing from the commit `from` names, or `@` without it.
+    fn start_from(
+        cx: &mut TestAppContext,
+        fixture: &Fixture,
+        settings: WindowSettings,
+        from: Option<&str>,
+    ) -> (Started, Reports) {
         let start = AbsorbStart {
             cwd: fixture.root().as_std_path().to_owned(),
             paths: Vec::new(),
             into: None,
+            from: from.map(str::to_owned),
             listed: None,
             settings,
             discovery: merge_session::repository::Discovery::new(ConfigEnv::default()),
@@ -106,6 +117,7 @@ mod jj_repo {
             cwd: root.to_owned(),
             paths: Vec::new(),
             into: None,
+            from: None,
             listed: Some(listed.clone()),
             settings: WindowSettings::default(),
             discovery,
@@ -325,18 +337,19 @@ mod jj_repo {
         fixture.check_out_to_disk();
         std::fs::write(fixture.root().join("a.txt"), b"1\nTWO\n3\n").expect("written");
         let (started, reports) = start_reporting(cx, &fixture, WindowSettings::default());
-        assert!(!has_undo(cx, &started), "nothing to undo before Done");
+        assert!(undo_is_off(cx, &started, &reports), "nothing to undo before Done");
         assert_eq!(current(cx, &started.view), Some(0));
         press(cx, started.window, "2");
         click(cx, started.window, DONE_ID);
         (fixture, one, started, reports)
     }
 
-    fn has_undo(cx: &mut TestAppContext, started: &Started) -> bool {
-        act(cx, started.window, |window, cx| {
-            window.render_frame(cx);
-            window.try_find(UNDO_ID).is_some()
-        })
+    /// Whether Undo shows and a click on it changes nothing: no report and no note.
+    fn undo_is_off(cx: &mut TestAppContext, started: &Started, reports: &Reports) -> bool {
+        assert!(shown(cx, started.window, UNDO_ID), "Undo always shows");
+        let before = (reports.borrow().len(), note(cx, &started.view));
+        click(cx, started.window, UNDO_ID);
+        before == (reports.borrow().len(), note(cx, &started.view))
     }
 
     fn hunk_count(cx: &mut TestAppContext, started: &Started) -> usize {
@@ -355,7 +368,7 @@ mod jj_repo {
         assert_eq!(hunk_count(cx, &started), 1);
         assert_eq!(note(cx, &started.view).as_deref(), Some("The absorb is undone."));
         assert_eq!(reports.borrow()[1..], ["The absorb is undone."]);
-        assert!(!has_undo(cx, &started), "one undo for one Done");
+        assert!(undo_is_off(cx, &started, &reports), "one undo for one Done");
         assert_eq!(started.finished.codes(), [], "the run goes on");
     }
 
@@ -794,12 +807,12 @@ mod jj_repo {
     }
 
     #[gpui_kit::test]
-    fn a_file_that_is_not_text_says_why_in_place_of_the_panes(cx: &mut TestAppContext) {
+    fn a_binary_file_is_skipped_and_says_why(cx: &mut TestAppContext) {
         let (fixture, _) = edited(b"1\n2\n", b"1\n\0\x01\n");
         let started = start(cx, &fixture);
         assert_eq!(panes(cx, &started.view), None);
-        let said = label(cx, started.window, absorb_window::PANES_NOTE_ID);
-        assert!(said.contains("a.txt"), "{said}");
+        assert_eq!(label(cx, started.window, SKIPPED_ID), "Skipped a.txt: binary file");
+        assert_eq!(label(cx, started.window, absorb_window::EMPTY_ID), "Nothing to absorb.");
         // The window is free to close.
         press(cx, started.window, "secondary-w");
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
@@ -917,9 +930,51 @@ mod jj_repo {
         let (fixture, ..) = stack();
         let started = start(cx, &fixture);
         click(cx, started.window, ADD_ID);
-        click(cx, started.window, REMOVE_ID);
+        click(cx, started.window, remove_id(1));
+        assert_eq!(cx.pending_prompt(), None, "no question for a commit with no change");
         assert_eq!(apply_blocked(cx, &started), None);
         assert_eq!(change_choices(cx, &started).len(), 3, "two commits and Keep in @");
+    }
+
+    #[gpui_kit::test]
+    fn removing_a_new_commit_with_a_hunk_asks_and_keeps_the_hunk_in_at(cx: &mut TestAppContext) {
+        let (fixture, ..) = with_new_file();
+        let started = start(cx, &fixture);
+        assert!(!shown(cx, started.window, remove_id(1)), "no new commit to remove");
+        let kept = label(cx, started.window, KEEP_ID);
+        click(cx, started.window, ADD_ID);
+        to_new_file(cx, &started);
+        send(cx, &started, "3");
+        assert_ne!(label(cx, started.window, KEEP_ID), kept, "the new file left @");
+        click(cx, started.window, remove_id(1));
+        assert_eq!(
+            cx.pending_prompt(),
+            Some((
+                "Remove new commit 1?".to_owned(),
+                "Changes that go back to @: 1 hunk".to_owned()
+            ))
+        );
+        cx.simulate_prompt_answer("Remove");
+        cx.run_until_parked();
+        assert!(!shown(cx, started.window, new_commit_id(1)));
+        assert_eq!(label(cx, started.window, KEEP_ID), kept, "the new file is back in @");
+        // A whole path goes only into a new commit, and none is left.
+        let choices = change_choices(cx, &started);
+        assert_eq!(choices, [("Keep in @".to_owned(), true)]);
+    }
+
+    #[gpui_kit::test]
+    fn new_commits_stop_at_the_ninth_target(cx: &mut TestAppContext) {
+        // Two commits a hunk may go into, so seven new commits reach digit 9.
+        const NEW_COMMITS: usize = 7;
+        let (fixture, ..) = stack();
+        let started = start(cx, &fixture);
+        for _ in 0..=NEW_COMMITS {
+            click(cx, started.window, ADD_ID);
+        }
+        assert_eq!(label(cx, started.window, new_commit_id(NEW_COMMITS)), "9 New commit 7");
+        assert!(!shown(cx, started.window, new_commit_id(NEW_COMMITS + 1)));
+        assert_eq!(change_choices(cx, &started).len(), 10, "nine targets and Keep in @");
     }
 
     #[gpui_kit::test]
@@ -951,5 +1006,276 @@ mod jj_repo {
             ["Absorbed 2 hunks into 2 commits.\nMoved 1 change into 1 new commit."]
         );
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn save_writes_the_choices_lists_again_and_offers_undo(cx: &mut TestAppContext) {
+        let (fixture, one, two) = stack();
+        let (started, reports) = start_reporting(cx, &fixture, WindowSettings::default());
+        let header = [REFRESH_ID, UNDO_ID, SAVE_ID, DONE_ID];
+        let placed = header.map(|id| bounds(cx, started.window, id));
+        // Hunk 1 stays in @, hunk 2 goes into `two`.
+        send(cx, &started, "0");
+        click(cx, started.window, SAVE_ID);
+        assert_eq!(fixture.held_in(&fixture.latest(&two), "b.txt"), Held::File(B_AFTER.to_vec()));
+        assert_eq!(fixture.latest(&one).commit, one.commit, "the kept hunk stays");
+        assert_eq!(started.finished.codes(), [], "Save keeps the window");
+        assert_eq!(reports.borrow().len(), 1);
+        assert_eq!(hunk_count(cx, &started), 1, "the kept hunk lists again");
+        assert_eq!(header.map(|id| bounds(cx, started.window, id)), placed, "no button moves");
+        let [refresh, undo, save, done] = placed;
+        assert!(refresh.right() < undo.left());
+        assert!(undo.right() <= save.left() && save.right() <= done.left());
+        // Done with nothing to move ends the run and writes nothing.
+        let at = fixture.working_copy_commit();
+        send(cx, &started, "0");
+        click(cx, started.window, DONE_ID);
+        assert_eq!(fixture.working_copy_commit().commit, at.commit);
+        assert_eq!(fixture.latest(&one).commit, one.commit);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn undo_after_a_save_puts_the_hunk_back(cx: &mut TestAppContext) {
+        let (fixture, _, two) = stack();
+        let (started, reports) = start_reporting(cx, &fixture, WindowSettings::default());
+        send(cx, &started, "0");
+        click(cx, started.window, SAVE_ID);
+        click(cx, started.window, UNDO_ID);
+        assert_eq!(fixture.latest(&two).commit, two.commit);
+        assert_eq!(hunk_count(cx, &started), 2);
+        assert_eq!(reports.borrow()[1..], ["The absorb is undone."]);
+        assert!(undo_is_off(cx, &started, &reports));
+    }
+
+    #[gpui_kit::test]
+    fn parallel_puts_the_new_commit_on_the_parent_of_at(cx: &mut TestAppContext) {
+        let (fixture, _, two) = with_new_file();
+        let started = start(cx, &fixture);
+        assert_eq!(label(cx, started.window, PLACEMENT_ID), "Under @");
+        click(cx, started.window, PLACEMENT_ID);
+        assert_eq!(label(cx, started.window, PLACEMENT_ID), "Parallel");
+        click(cx, started.window, ADD_ID);
+        to_new_file(cx, &started);
+        send(cx, &started, "3");
+        click(cx, started.window, new_description_id(1));
+        type_text(cx, started.window, "Add c");
+        cx.run_until_parked();
+        click(cx, started.window, DONE_ID);
+        let two = fixture.latest(&two);
+        let added = fixture
+            .visible_commits()
+            .into_iter()
+            .find(|v| v.description == "Add c")
+            .expect("the new commit");
+        assert_eq!(added.parents, std::slice::from_ref(&two.commit));
+        assert_eq!(fixture.held_in(&added.commit, NEW_FILE), Held::File(b"new\n".to_vec()));
+        let at = fixture.working_copy_commit();
+        assert_eq!(fixture.parents_of(&at), std::slice::from_ref(&two.commit));
+        assert_eq!(fixture.held_in(&at, NEW_FILE), Held::Absent);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn placement_is_off_while_at_has_children(cx: &mut TestAppContext) {
+        let (fixture, ..) = stack();
+        let wc = fixture.working_copy_commit();
+        fixture.commit_over(&[&wc], "child", &[]);
+        fixture.edit(&wc);
+        let started = start(cx, &fixture);
+        click(cx, started.window, PLACEMENT_ID);
+        assert_eq!(label(cx, started.window, PLACEMENT_ID), "Under @");
+    }
+
+    #[gpui_kit::test]
+    fn the_lists_stay_in_place_as_a_blocker_comes_and_goes(cx: &mut TestAppContext) {
+        let (fixture, ..) = stack();
+        let started = start(cx, &fixture);
+        let clear = bounds(cx, started.window, COMMITS_ID);
+        assert_eq!(cx.read(|cx| started.view.read(cx).apply_blocked(cx)), None);
+        click(cx, started.window, ADD_ID);
+        assert!(cx.read(|cx| started.view.read(cx).apply_blocked(cx)).is_some());
+        assert_eq!(bounds(cx, started.window, COMMITS_ID), clear);
+    }
+
+    #[gpui_kit::test]
+    fn the_note_shares_the_line_of_the_header(cx: &mut TestAppContext) {
+        let (fixture, _, _) = stack();
+        let started = start(cx, &fixture);
+        click(cx, started.window, ADD_ID);
+        assert_eq!(label(cx, started.window, absorb_window::NOTE_ID), "New commit 1 has no change");
+        let ids = (SUMMARY_ID, absorb_window::NOTE_ID, REFRESH_ID);
+        crate::common::tool_window::assert_note_in_header(cx, started.window, ids);
+    }
+
+    #[gpui_kit::test]
+    fn the_footer_shows_where_the_new_commits_go(cx: &mut TestAppContext) {
+        let (fixture, _, two) = stack();
+        let started = start(cx, &fixture);
+        let parent = short(&two);
+        assert_eq!(label(cx, started.window, RESULT_ID), format!("@ ← {parent}"));
+        click(cx, started.window, ADD_ID);
+        click(cx, started.window, ADD_ID);
+        // New commits 1 and 2 are targets 3 and 4, after `two` and `one`.
+        assert_eq!(label(cx, started.window, RESULT_ID), format!("@ ← 4 ← 3 ← {parent}"));
+        click(cx, started.window, PLACEMENT_ID);
+        assert_eq!(label(cx, started.window, RESULT_ID), format!("@, 3, 4 ← {parent}"));
+    }
+
+    /// [`with_new_file`] with new commit 1, `Add c`, taking the new file, as placed by
+    /// `parallel`, then saved.
+    fn saved_new_file(cx: &mut TestAppContext, parallel: bool) -> (Fixture, Started) {
+        let (fixture, ..) = with_new_file();
+        let started = start(cx, &fixture);
+        if parallel {
+            click(cx, started.window, PLACEMENT_ID);
+        }
+        click(cx, started.window, ADD_ID);
+        to_new_file(cx, &started);
+        send(cx, &started, "3");
+        click(cx, started.window, new_description_id(1));
+        type_text(cx, started.window, "Add c");
+        cx.run_until_parked();
+        click(cx, started.window, SAVE_ID);
+        (fixture, started)
+    }
+
+    fn added(fixture: &Fixture) -> Committed {
+        let added = fixture.visible_commits().into_iter().find(|v| v.description == "Add c");
+        added.expect("Save wrote the new commit").commit
+    }
+
+    #[gpui_kit::test]
+    fn save_in_parallel_lists_the_new_commits_it_wrote(cx: &mut TestAppContext) {
+        let (fixture, started) = saved_new_file(cx, true);
+        let id = short(&added(&fixture)).to_owned();
+        assert_eq!(label(cx, started.window, saved_id(0)), format!("{id} Add c · 1 hunk"));
+        click(cx, started.window, UNDO_ID);
+        assert!(!shown(cx, started.window, saved_id(0)), "the undone commit has no row");
+    }
+
+    #[gpui_kit::test]
+    fn a_new_commit_saved_under_at_lists_as_a_commit_to_absorb_into(cx: &mut TestAppContext) {
+        let (fixture, started) = saved_new_file(cx, false);
+        let id = short(&added(&fixture)).to_owned();
+        assert_eq!(label(cx, started.window, destination_id(0)), format!("1 {id} Add c"));
+        assert!(!shown(cx, started.window, saved_id(0)), "one row for one commit");
+    }
+
+    /// `one` writes `a.txt`, and `fix` on it changes line 2. The working copy on `fix` adds
+    /// `b.txt`.
+    fn fix_under_at() -> (Fixture, Committed, Committed) {
+        fix_described_under_at("fix")
+    }
+
+    /// [`fix_under_at`] with `description` on `fix`.
+    fn fix_described_under_at(description: &str) -> (Fixture, Committed, Committed) {
+        let fixture = Fixture::new();
+        let one = fixture.commit_on(&[], "one", &[("a.txt", b"1\n2\n3\n")]);
+        let fix = fixture.commit_merged(&[&one], description, &[("a.txt", b"1\nTWO\n3\n")]);
+        fixture.check_out(&[&fix]);
+        fixture.check_out_to_disk();
+        std::fs::write(fixture.root().join("b.txt"), b"new\n").expect("b.txt is written");
+        (fixture, one, fix)
+    }
+
+    #[gpui_kit::test]
+    fn from_names_the_source_in_place_of_at(cx: &mut TestAppContext) {
+        let (fixture, one, fix) = fix_under_at();
+        let settings = WindowSettings::default();
+        let (started, _) = start_from(cx, &fixture, settings, Some(&fix.change_id));
+        let (id, one_id) = (short(&fix), short(&one));
+        assert_eq!(cx.read(|cx| started.view.read(cx).hunks().len()), 1, "b.txt is @'s");
+        let title = |cx: &mut TestAppContext, side| {
+            cx.read(|cx| {
+                let view = started.view.read(cx);
+                let diff = view.shown_diff(cx).expect("a file shows").read(cx);
+                diff.heading_text(side).title.to_string()
+            })
+        };
+        assert_eq!(title(cx, Side::Left), one_id);
+        assert_eq!(title(cx, Side::Right), id);
+        assert_eq!(label(cx, started.window, RESULT_ID), format!("{id} ← {one_id}"));
+        send(cx, &started, "0");
+        assert_eq!(label(cx, started.window, KEEP_ID), format!("{id} fix · 1 hunk"));
+        assert_eq!(label(cx, started.window, dot_id(0, 0)), format!("Hunk 1 stays in {id}"));
+        let keep = change_choices(cx, &started).pop().expect("the keep item");
+        assert_eq!(keep, (format!("Keep in {id}"), true));
+    }
+
+    #[gpui_kit::test]
+    fn done_from_another_commit_absorbs_its_hunk(cx: &mut TestAppContext) {
+        let (fixture, one, fix) = fix_under_at();
+        let settings = WindowSettings::default();
+        let (started, reports) = start_from(cx, &fixture, settings, Some(&fix.change_id));
+        click(cx, started.window, DONE_ID);
+        let one = fixture.latest(&one);
+        assert_eq!(fixture.held_in(&one, "a.txt"), Held::File(b"1\nTWO\n3\n".to_vec()));
+        assert_eq!(*reports.borrow(), ["Absorbed 1 hunk into 1 commit."]);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    /// The change ID of a divergent source names two commits: the window lists it again by
+    /// the commit ID it has after each write.
+    #[gpui_kit::test]
+    fn save_from_a_divergent_commit_by_commit_id_lists_what_stays(cx: &mut TestAppContext) {
+        let (fixture, one, fix) = fix_under_at();
+        fixture.divergent_copy(&fix, &[&one], "fix copy");
+        let settings = WindowSettings::default();
+        let (started, _) = start_from(cx, &fixture, settings, Some(&fix.commit));
+        click(cx, started.window, SAVE_ID);
+        let saved = Some("Absorbed 1 hunk into 1 commit.");
+        assert_eq!(note(cx, &started.view).as_deref(), saved);
+        assert_eq!(hunk_count(cx, &started), 0);
+        assert!(shown(cx, started.window, absorb_window::EMPTY_ID));
+        click(cx, started.window, REFRESH_ID);
+        assert_eq!(note(cx, &started.view).as_deref(), saved, "the refresh lists");
+        // Undo brings back the commit the write replaced, and the window lists it.
+        click(cx, started.window, UNDO_ID);
+        assert_eq!(note(cx, &started.view).as_deref(), Some("The absorb is undone."));
+        assert_eq!(hunk_count(cx, &started), 1);
+    }
+
+    /// `--from @` names the working-copy commit. jj abandons it when Save leaves it empty
+    /// without a description, as any source that `--from` names.
+    #[gpui_kit::test]
+    fn save_that_abandons_at_named_by_from_keeps_its_note_and_lists_nothing(
+        cx: &mut TestAppContext,
+    ) {
+        let (fixture, _, _) = stack();
+        let at = fixture.working_copy_commit();
+        let settings = WindowSettings::default();
+        let (started, _) = start_from(cx, &fixture, settings, Some("@"));
+        click(cx, started.window, SAVE_ID);
+        let visible = fixture.visible_commits();
+        assert!(visible.iter().all(|v| v.commit.change_id != at.change_id), "@ is abandoned");
+        let saved = Some("Absorbed 2 hunks into 2 commits.");
+        assert_eq!(note(cx, &started.view).as_deref(), saved);
+        assert_eq!(hunk_count(cx, &started), 0);
+        click(cx, started.window, REFRESH_ID);
+        assert_eq!(note(cx, &started.view).as_deref(), saved, "Refresh lists no lost source");
+    }
+
+    /// jj abandons a source that Save leaves empty without a description: the window keeps
+    /// the note of the write and lists nothing until Undo brings the source back.
+    #[gpui_kit::test]
+    fn save_that_abandons_the_source_keeps_its_note_and_lists_nothing(cx: &mut TestAppContext) {
+        let (fixture, _, fix) = fix_described_under_at("");
+        let settings = WindowSettings::default();
+        let (started, _) = start_from(cx, &fixture, settings, Some(&fix.change_id));
+        click(cx, started.window, SAVE_ID);
+        let visible = fixture.visible_commits();
+        assert!(visible.iter().all(|v| v.commit.change_id != fix.change_id), "fix is abandoned");
+        let saved = Some("Absorbed 1 hunk into 1 commit.");
+        assert_eq!(note(cx, &started.view).as_deref(), saved);
+        assert_eq!(hunk_count(cx, &started), 0);
+        assert!(shown(cx, started.window, absorb_window::EMPTY_ID));
+        click(cx, started.window, REFRESH_ID);
+        assert_eq!(note(cx, &started.view).as_deref(), saved, "Refresh lists no lost source");
+        assert_eq!(hunk_count(cx, &started), 0);
+        click(cx, started.window, UNDO_ID);
+        assert_eq!(note(cx, &started.view).as_deref(), Some("The absorb is undone."));
+        assert_eq!(hunk_count(cx, &started), 1, "the source lists again by its change ID");
+        assert_eq!(started.finished.codes(), [], "the run goes on");
     }
 }

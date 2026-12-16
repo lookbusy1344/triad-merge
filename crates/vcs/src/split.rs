@@ -16,8 +16,6 @@ pub enum ChangeKind {
     Hunk,
     Added,
     Deleted,
-    /// A file that holds a NUL byte in its first bytes on one side.
-    Binary,
     /// A change of the executable bit.
     Mode,
     /// A change with a symbolic link or a submodule on one side.
@@ -32,7 +30,6 @@ impl ChangeKind {
             Self::Hunk => "hunk",
             Self::Added => "added",
             Self::Deleted => "deleted",
-            Self::Binary => "binary",
             Self::Mode => "mode",
             Self::Other => "other",
         }
@@ -153,6 +150,10 @@ pub struct Split {
     pub commits: Vec<crate::ChangeInfo>,
     /// The source after a write; none before it.
     pub written_source: Option<crate::ChangeInfo>,
+    /// The revset that names the source in a later call, after this call: its change ID, or
+    /// its full commit ID while the change is divergent. None in git, and when the write
+    /// abandoned the source.
+    pub relist: Option<String>,
     pub state: SplitState,
 }
 
@@ -436,6 +437,10 @@ pub fn push_hunk(
 fn lines_of(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
     bytes.split_inclusive(|&byte| byte == b'\n')
 }
+
+/// Why split and absorb skip a path with a binary file on either side: a binary file has no
+/// lines to route.
+pub const BINARY_REASON: &str = "binary file";
 
 /// Whether `bytes` hold a NUL byte within [`BINARY_SNIFF_BYTES`], as git tells binary files.
 #[must_use]

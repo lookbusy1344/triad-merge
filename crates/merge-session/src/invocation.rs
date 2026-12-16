@@ -89,6 +89,8 @@ pub struct Absorb {
     pub paths: Vec<PathBuf>,
     /// The commits a hunk may go into; none for `mutable()`.
     pub into: Option<String>,
+    /// The revset of the commit to absorb from; none for `@`.
+    pub from: Option<String>,
 }
 
 /// `split [PATH...] [-r REV]` in a window (spec §7.5.6).

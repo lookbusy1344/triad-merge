@@ -203,7 +203,7 @@ absorb-undo = Undo
 absorb-undone = The absorb is undone.
 absorb-send-to = Send to { $change }
 absorb-dot-commit = Hunk { $number } goes into { $change }
-absorb-dot-stays = Hunk { $number } stays in @
+absorb-dot-stays = Hunk { $number } stays in { $source }
 absorb-new-commit = New commit { $commit }
 absorb-send-to-new = Send to new commit { $commit }
 absorb-dot-new = Hunk { $number } goes into new commit { $commit }
@@ -219,8 +219,8 @@ count-new-commits =
 absorb-note = Absorbed { $hunks } into { $commits }.
 absorb-kept =
     { $count ->
-        [one] { $count } hunk stays in @.
-       *[other] { $count } hunks stay in @.
+        [one] { $count } hunk stays in { $source }.
+       *[other] { $count } hunks stay in { $source }.
     }
 absorb-conflict = { $change } now has a conflict in { $paths }.
 absorb-conflict-gone = { $change } no longer has a conflict in { $paths }.
@@ -243,11 +243,16 @@ split-save = Save commits and continue
 split-send-to = Send to commit { $commit }
 split-keep-in = Keep in { $change }
 split-remove = Remove commit
+split-remove-title = Remove commit { $commit }?
+absorb-remove-title = Remove new commit { $commit }?
+remove-commit-detail = Changes that go back to { $source }: { $hunks }
+remove-commit-answer = Remove
 split-under = Under @
 split-parallel = Parallel
 split-commit = Commit { $number }
 split-description = Description of commit { $number }
 split-note = Split { $changes } into { $commits }.
+split-undone = The split is undone.
 split-dot-commit = Change { $number } goes to commit { $commit }
 split-dot-stays = Change { $number } stays in { $change }
 route-dot-divided = Change { $number } is divided by its lines
@@ -588,6 +593,7 @@ err-no-change = no change { $change }; there are { $count }
 err-no-commit = no commit { $commit }; there are { $count }
 err-empty-commit = commit { $commit } takes no change
 err-parallel-with-children = { $commit } has children; --parallel splits only a commit without children
+err-hidden-source = { $rev } names a hidden commit, which a later operation rewrote or abandoned
 err-dragged-path = { $path } would change too: move a file and the directory that replaces it together
 err-repository-moved = the repository changed since operation { $op }; list the hunks again
 err-git-in-progress = git { $command } has not finished; finish it or abort it first
@@ -596,6 +602,8 @@ err-working-copy-moved = the working copy changed since listing { $id }; list th
 err-cannot-sign = commit.gpgsign is on, and triad cannot sign commits
 err-git-no-identity = user.name and user.email are not set; git needs them to commit
 err-changed-since-absorb = the repository changed since the absorb, which is not undone; see jj op log
+err-changed-since-split = the repository changed since the split, which is not undone; see jj op log
+err-absorb-parallel-with-children = @ has children; absorb --parallel needs @ without children
 err-changed-since-preview = the repository changed since the preview at operation { $op }; nothing is written. Save again to preview it afresh
 err-same-file = cannot save { $path }: both sides are this file, with different edits
 err-edited-while-stale = the working copy holds edits made while it was stale; run jj workspace update-stale to record them
