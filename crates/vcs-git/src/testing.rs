@@ -193,6 +193,28 @@ impl Fixture {
         self.stage_entries(&Entry::files(files));
     }
 
+    /// Make the index a sparse index, as `git sparse-checkout set --sparse-index` leaves it:
+    /// the entries below `dir` of `HEAD` give place to one directory entry with the
+    /// skip-worktree flag.
+    pub fn make_sparse(&self, dir: &str) {
+        use gix::bstr::ByteSlice;
+        use gix::index::entry::{Flags, Stat};
+        let tree = self.repo.head_tree().expect("HEAD's tree");
+        let entry = tree.lookup_entry_by_path(dir).expect("a lookup").expect("the directory");
+        let mut index = self.repo.open_index().expect("the index");
+        let below = format!("{dir}/");
+        index.remove_entries(|_, path, _| path.starts_with_str(&below));
+        index.dangerously_push_entry(
+            Stat::default(),
+            entry.object_id(),
+            Flags::SKIP_WORKTREE | Flags::EXTENDED,
+            Mode::DIR,
+            below.as_str().into(),
+        );
+        index.sort_entries();
+        index.write(gix::index::write::Options::default()).expect("the index is written");
+    }
+
     /// Make the index hold `entries` as its whole content.
     pub fn stage_entries(&self, entries: &[(&str, Entry)]) {
         let tree = self.tree_of(entries);

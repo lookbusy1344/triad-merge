@@ -611,6 +611,7 @@ err-working-copy-moved = kopia robocza zmieniła się od listy { $id }; wyświet
 err-cannot-sign = commit.gpgsign jest włączone, a triad nie umie podpisywać commitów
 err-git-no-identity = user.name i user.email nie są ustawione; git potrzebuje ich do commitów
 err-git-staged-only = { $path } ma zmianę w indeksie, której nie ma na dysku; najpierw dodaj plik do indeksu albo usuń zmianę z indeksu
+err-sparse-index = indeks jest indeksem rzadkim, którego triad nie umie odczytać; najpierw uruchom git sparse-checkout reapply --no-sparse-index
 err-changed-since-absorb = repozytorium zmieniło się od wchłonięcia, które nie zostaje cofnięte; zobacz jj op log
 err-changed-since-split = repozytorium zmieniło się od podziału, który nie zostaje cofnięty; zobacz jj op log
 err-absorb-parallel-with-children = @ ma dzieci; absorb --parallel wymaga @ bez dzieci

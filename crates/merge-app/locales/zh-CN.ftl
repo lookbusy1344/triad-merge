@@ -521,6 +521,7 @@ err-working-copy-moved = 自列表 { $id } 以来工作副本已变更；请重�
 err-cannot-sign = commit.gpgsign 已开启，而 triad 无法为提交签名
 err-git-no-identity = 未设置 user.name 和 user.email；git 提交需要它们
 err-git-staged-only = { $path } 有一个不在磁盘上的已暂存更改；请先暂存该文件或取消暂存该更改
+err-sparse-index = 索引是稀疏索引，triad 无法读取；请先运行 git sparse-checkout reapply --no-sparse-index
 err-changed-since-absorb = 吸收之后仓库已更改，因此未撤销；请查看 jj op log
 err-changed-since-split = 拆分之后仓库已更改，因此未撤销；请查看 jj op log
 err-absorb-parallel-with-children = @ 有子提交；absorb --parallel 需要没有子提交的 @

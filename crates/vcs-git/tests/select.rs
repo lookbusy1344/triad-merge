@@ -566,3 +566,22 @@ fn a_file_replaced_by_a_repository_is_skipped_by_name() {
         );
     }
 }
+
+#[test]
+fn a_sparse_index_is_refused_for_each_action() {
+    let fixture = Fixture::new();
+    fixture.commit("base", &[("a.txt", OLD), ("out/x.txt", OLD)]);
+    fixture.stage(&[("a.txt", OLD), ("out/x.txt", OLD)]);
+    fixture.write("a.txt", NEW);
+    fixture.make_sparse("out");
+    for action in [Action::Stage, Action::Unstage, Action::Discard] {
+        match fixture.open().selectable(action, &[]) {
+            Err(vcs::VcsError::Backend { source, .. }) => assert_eq!(
+                source.to_string(),
+                "the index is a sparse index, which triad cannot read; run git sparse-checkout reapply --no-sparse-index first"
+            ),
+            Err(other) => panic!("a sparse-index refusal, got {other}"),
+            Ok(_) => panic!("a sparse-index refusal for {action:?}"),
+        }
+    }
+}

@@ -14,7 +14,7 @@ use merge_core::merge3::ShapeError;
 use merge_core::text::{BINARY_SNIFF_BYTES, DecodeError, EncodeError};
 use merge_session::diff_tool::DiffToolError;
 use merge_session::dir_diff::DirDiffError;
-use merge_session::edit_tree::TreeError;
+use merge_session::edit_tree::{SparseIndex, TreeError};
 use merge_session::io::WriteError;
 use merge_session::jj_config::ConfigError;
 use merge_session::jj_native::{GitSplitError, JjError, Undoable};
@@ -76,6 +76,9 @@ impl Namer {
         }
         if let Some(&error) = error.downcast_ref::<CannotSave>() {
             return self.cannot_save(error);
+        }
+        if error.is::<SparseIndex>() {
+            return self.say("err-sparse-index", &[]);
         }
         if let Some(error) = error.downcast_ref::<LoadError>() {
             return self.name(error.cause());

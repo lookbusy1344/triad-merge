@@ -474,9 +474,19 @@ impl GitRepository {
         let mut set = Vec::new();
         for change in paths {
             let now = committed(Some(&last), &change.path)?;
-            if now != committed(Some(&head), &change.path)? && now != held(&index, &change.path) {
-                set.push((git_path(&change.path), now));
+            let staged = held(&index, &change.path);
+            let before = committed(Some(&head), &change.path)?;
+            if now == before || now == staged {
+                continue;
             }
+            // A staged deletion has no entry, so the entry check below does not see it.
+            if staged.is_none()
+                && before.is_some()
+                && committed(Some(&disk), &change.path)?.is_some()
+            {
+                return Err(refuse(GitSplitError::StagedOnly(change.path.clone())));
+            }
+            set.push((git_path(&change.path), now));
         }
         let replaced: BTreeSet<&BStr> = set.iter().map(|(path, _)| path.as_bstr()).collect();
         let files: BTreeSet<&BStr> =

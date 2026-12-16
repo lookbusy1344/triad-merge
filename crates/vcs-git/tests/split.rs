@@ -628,3 +628,38 @@ fn a_split_keeps_the_files_outside_a_sparse_checkout_out() {
     );
     assert_eq!(changes(&listing(&fixture)), []);
 }
+
+/// A staged deletion of a file that is on disk is a staged change that is not on disk.
+#[test]
+fn a_write_that_would_drop_a_staged_deletion_is_refused() {
+    let fixture = checked_out(&[("a.txt", BASE), ("b.txt", BASE)]);
+    let base = head(&fixture);
+    fixture.write("a.txt", EDITED);
+    // `git rm --cached a.txt`: the file stays on disk.
+    fixture.stage(&[("b.txt", BASE)]);
+    assert_eq!(
+        changes(&listing(&fixture)),
+        [(1, "a.txt".to_owned(), ChangeKind::Hunk, Some([1, 2, 1, 3]))]
+    );
+    let commits = ["Edit a".to_owned()];
+    assert_eq!(refusal(write(&fixture, &commits, &[(1, 1)])), staged_only("a.txt"));
+    assert_eq!(head(&fixture), base);
+    assert_eq!(index(&fixture), [("b.txt".to_owned(), BASE.to_vec())]);
+}
+
+/// gix cannot compare a sparse index with a tree.
+#[test]
+fn a_sparse_index_is_refused_with_the_command_that_expands_it() {
+    let fixture = checked_out(&[("a.txt", BASE), ("out/x.txt", BASE)]);
+    fixture.make_sparse("out");
+    std::fs::remove_dir_all(fixture.root().join("out")).expect("out is removed");
+    fixture.write("a.txt", EDITED);
+    let result = fixture.open().split(&request(&[], &[], &[]));
+    match result {
+        Err(VcsError::Backend { source, .. }) => assert_eq!(
+            source.to_string(),
+            "the index is a sparse index, which triad cannot read; run git sparse-checkout reapply --no-sparse-index first"
+        ),
+        other => panic!("a refusal, got {other:?}"),
+    }
+}

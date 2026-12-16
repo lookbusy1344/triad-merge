@@ -595,6 +595,7 @@ err-working-copy-moved = arbetskopian har ändrats sedan lista { $id }; lista ä
 err-cannot-sign = commit.gpgsign är på, och triad kan inte signera incheckningar
 err-git-no-identity = user.name och user.email är inte satta; git behöver dem för incheckningar
 err-git-staged-only = { $path } har en köad ändring som inte finns på disken; köa filen eller ta bort ändringen från indexet först
+err-sparse-index = indexet är ett glest index, som triad inte kan läsa; kör först git sparse-checkout reapply --no-sparse-index
 err-changed-since-absorb = lagret har ändrats sedan absorberingen, som inte ångras; se jj op log
 err-changed-since-split = lagret har ändrats sedan uppdelningen, som inte ångras; se jj op log
 err-absorb-parallel-with-children = @ har barn; absorb --parallel kräver @ utan barn

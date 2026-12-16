@@ -541,7 +541,8 @@ triad-merge split -m "Validate rows" --to 1=1 --to 2=1 --apply --listed-at SNAPS
 - The list starts `at snapshot SNAPSHOT`. triad writes the files into the object store as a commit that no reference names, as `git stash create` does. Give that ID to `--listed-at`. If the files or `HEAD` change after the list, list the changes again.
 - Commit 1 goes on `HEAD`, and each further commit goes on the commit before it. `HEAD` and its branch move to the last commit.
 - The files on disk do not change. In the index, a path that a commit changes gets its file in the last commit, so the part that stays shows as unstaged. The index entries of other paths stay as they are.
-- triad refuses a write that would remove a staged change that is not on disk. Stage the file, or unstage the change, then list again.
+- triad refuses a write that would remove a staged change that is not on disk. A staged deletion of a file that is on disk is such a change. Stage the file, or unstage the change, then list again.
+- triad cannot read a sparse index. Run `git sparse-checkout reapply --no-sparse-index` first.
 - git's hooks do not run. triad cannot sign a commit: it refuses when `commit.gpgsign` is on. A commit gets `user.name` and `user.email`.
 - triad refuses a split during a merge, rebase or cherry-pick that has not finished, and when the index has conflicts.
 - `-r` and `--parallel` must have jj. In git, they exit with code 3.

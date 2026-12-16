@@ -89,6 +89,14 @@ pub enum Pick {
     Link(PathBuf),
 }
 
+/// An index with directory entries, as `git sparse-checkout set --sparse-index` writes it.
+/// gix cannot compare it with a tree or with the files on disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "the index is a sparse index, which triad cannot read; run git sparse-checkout reapply --no-sparse-index first"
+)]
+pub struct SparseIndex;
+
 #[derive(Debug, thiserror::Error)]
 pub enum SelectError {
     #[error(transparent)]
@@ -132,7 +140,7 @@ impl GitRepository {
         action: Action,
         within: &[Utf8PathBuf],
     ) -> Result<Changes<'_>, VcsError> {
-        let index = self.repo.index_or_empty().map_err(backend("reading the index"))?;
+        let index = self.listed_index()?;
         let head = self.head_tree()?;
         let mut paths = match action {
             Action::Unstage => self.staged_paths(head.as_ref(), &index)?,
@@ -163,7 +171,7 @@ impl GitRepository {
     /// included and ignored files left out. All of them, or those at or below one of
     /// `within`. The changes read the files on disk as [`Action::Stage`] does.
     pub(crate) fn working_changes(&self, within: &[Utf8PathBuf]) -> Result<Changes<'_>, VcsError> {
-        let index = self.repo.index_or_empty().map_err(backend("reading the index"))?;
+        let index = self.listed_index()?;
         let head = self.head_tree()?;
         let mut paths = self.staged_paths(head.as_ref(), &index)?;
         paths.extend(self.unstaged_paths(true, patterns(within, &index), &index)?);
@@ -172,6 +180,19 @@ impl GitRepository {
         }
         let paths = paths.into_iter().collect();
         Ok(Changes { repo: self, action: Action::Stage, index, head, paths })
+    }
+
+    /// The index that a listing reads.
+    ///
+    /// # Errors
+    ///
+    /// [`SparseIndex`] for a sparse index, and the errors of the read.
+    fn listed_index(&self) -> Result<gix::worktree::Index, VcsError> {
+        let index = self.repo.index_or_empty().map_err(backend("reading the index"))?;
+        if index.is_sparse() {
+            return Err(backend("reading the index")(SparseIndex));
+        }
+        Ok(index)
     }
 
     /// `HEAD`'s tree; none before the first commit.

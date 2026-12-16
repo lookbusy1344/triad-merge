@@ -2,6 +2,12 @@
 
 This file lists the known problems in `gix` 0.90 (`gix-index` 0.58) that affect triad. It gives the answer of triad to each problem.
 
+## No status of a sparse index
+
+`gix_diff::index` refuses an index with directory entries: `Cannot diff indices that contain sparse entries`. gix has no function that expands a sparse index into one entry for each file. `git sparse-checkout set --sparse-index` writes such an index.
+
+triad refuses a sparse index before a listing of `split`, `stage`, `unstage` or `discard` in git. The message tells the user to run `git sparse-checkout reapply --no-sparse-index`. That command keeps the sparse checkout and writes a full index.
+
 ## The index writer keeps only three extensions
 
 `gix_index::State::write_to` writes the tree cache, the sparse-index marker and the end-of-index entry. It does not write the resolve-undo (`REUC`), untracked cache (`UNTR`) or file system monitor (`FSMN`) extensions. It has no hook to add one. gix reads and writes a split index as one whole index, without its `link`.

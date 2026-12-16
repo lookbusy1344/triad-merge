@@ -604,6 +604,7 @@ err-working-copy-moved = a cópia de trabalho mudou desde a lista { $id }; liste
 err-cannot-sign = commit.gpgsign está ativo, e o triad não consegue assinar commits
 err-git-no-identity = user.name e user.email não estão definidos; o git precisa deles para commits
 err-git-staged-only = { $path } tem uma alteração preparada que não está no disco; prepare o arquivo ou remova a alteração do índice primeiro
+err-sparse-index = o índice é um índice esparso, que o triad não consegue ler; execute primeiro git sparse-checkout reapply --no-sparse-index
 err-changed-since-absorb = o repositório mudou desde a absorção, que não é desfeita; consulte jj op log
 err-changed-since-split = o repositório mudou desde a divisão, que não é desfeita; consulte jj op log
 err-absorb-parallel-with-children = @ tem filhos; absorb --parallel precisa de @ sem filhos

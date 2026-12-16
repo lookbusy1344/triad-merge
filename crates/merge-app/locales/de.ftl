@@ -595,6 +595,7 @@ err-working-copy-moved = die Arbeitskopie hat sich seit Liste { $id } geändert;
 err-cannot-sign = commit.gpgsign ist aktiv, und triad kann Commits nicht signieren
 err-git-no-identity = user.name und user.email sind nicht gesetzt; git benötigt sie für Commits
 err-git-staged-only = { $path } hat eine gestagte Änderung, die nicht auf dem Datenträger ist; zuerst die Datei stagen oder die Änderung unstagen
+err-sparse-index = der Index ist ein Sparse-Index, den triad nicht lesen kann; zuerst git sparse-checkout reapply --no-sparse-index ausführen
 err-changed-since-absorb = das Repository hat sich seit dem Absorbieren geändert, das nicht widerrufen wird; siehe jj op log
 err-changed-since-split = das Repository hat sich seit dem Aufteilen geändert, das nicht widerrufen wird; siehe jj op log
 err-absorb-parallel-with-children = @ hat Kinder; absorb --parallel braucht @ ohne Kinder

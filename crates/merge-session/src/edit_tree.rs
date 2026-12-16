@@ -13,6 +13,8 @@ use merge_core::journal::{InputHasher, InputHashes, Journal, RestoreError};
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 use vcs::VcsError;
+/// The refusal of a sparse index, which git's listings cannot read.
+pub use vcs_git::select::SparseIndex;
 use vcs_git::select::{IndexSave, SelectError};
 
 use crate::dir_diff::{self, DirDiffError};
