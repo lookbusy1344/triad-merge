@@ -90,6 +90,7 @@ pub enum JjBatch {
         commits: Vec<String>,
         /// Lines of hunks that go into new commits.
         lines: Vec<LineTo>,
+        placement: Placement,
         apply: bool,
         /// The operation the listing read; `apply` with `choices` needs it.
         listed_at: Option<String>,
@@ -233,6 +234,7 @@ struct AbsorbChoices {
     keeps: Vec<usize>,
     messages: Vec<String>,
     to: Vec<ToChoice>,
+    parallel: bool,
 }
 
 /// `absorb`: the window with nothing chosen and no `batch` flag, else the batch run.
@@ -243,7 +245,7 @@ fn absorb_invocation(
     listed_at: Option<String>,
     json: bool,
 ) -> Result<Invocation, UsageError> {
-    let AbsorbChoices { paths, into, moves, keeps, messages, to } = choices;
+    let AbsorbChoices { paths, into, moves, keeps, messages, to, parallel } = choices;
     let chosen = !(moves.is_empty() && keeps.is_empty() && to.is_empty());
     let (to, lines) = divide(to);
     if !(batch || chosen) && messages.is_empty() {
@@ -264,6 +266,7 @@ fn absorb_invocation(
         choices,
         commits: messages,
         lines,
+        placement: if parallel { Placement::Parallel } else { Placement::UnderWorkingCopy },
         apply,
         listed_at,
         json,
@@ -482,6 +485,9 @@ enum Command {
         /// of hunk N, added in `@` or removed from its parents, from 1.
         #[arg(long = "to", value_name = "N=K", value_parser = to_choice)]
         to: Vec<ToChoice>,
+        /// Put each new commit on the parents of `@`, beside it, in place of under it.
+        #[arg(long, requires = "apply")]
+        parallel: bool,
         /// Move the hunks; without it, only list them.
         #[arg(long)]
         apply: bool,
@@ -852,12 +858,13 @@ impl Cli {
                 keeps,
                 messages,
                 to,
+                parallel,
                 apply,
                 list,
                 listed_at,
                 json,
             }) => absorb_invocation(
-                AbsorbChoices { paths, into, moves, keeps, messages, to },
+                AbsorbChoices { paths, into, moves, keeps, messages, to, parallel },
                 list || json || apply,
                 apply,
                 listed_at,
@@ -1762,6 +1769,7 @@ mod tests {
                     LineTo { change: 1, side: LineSide::Added, lines: 1..2, commit: 1 },
                     LineTo { change: 1, side: LineSide::Removed, lines: 0..2, commit: 1 },
                 ],
+                placement: Placement::UnderWorkingCopy,
                 apply: false,
                 listed_at: None,
                 json: false,
@@ -1770,6 +1778,50 @@ mod tests {
         assert_eq!(
             usage(&["absorb", "-m", "x", "--to", "1:+1=1", "--apply"]),
             UsageError::ChoicesWithoutListing
+        );
+    }
+
+    #[test]
+    fn absorb_parallel_places_the_new_commits_beside_at_and_needs_apply() {
+        assert_eq!(
+            ok(&[
+                "absorb",
+                "-m",
+                "A",
+                "--to",
+                "1=1",
+                "--parallel",
+                "--apply",
+                "--listed-at",
+                "abc"
+            ]),
+            Invocation::Batch(Batch::Jj(JjBatch::Absorb {
+                paths: vec![],
+                into: None,
+                choices: vec![HunkChoice::New { hunk: 1, commit: 1 }],
+                commits: vec!["A".to_owned()],
+                lines: vec![],
+                placement: Placement::Parallel,
+                apply: true,
+                listed_at: Some("abc".to_owned()),
+                json: false,
+            }))
+        );
+        assert_eq!(clap_kind(&["absorb", "--parallel"]), ErrorKind::MissingRequiredArgument);
+    }
+
+    #[test]
+    fn absorb_without_choices_opens_the_window() {
+        assert_eq!(
+            ok(&["absorb"]),
+            Invocation::Window(Window::Absorb(Absorb { paths: vec![], into: None }))
+        );
+        assert_eq!(
+            ok(&["absorb", "a.txt", "--into", "@-"]),
+            Invocation::Window(Window::Absorb(Absorb {
+                paths: vec!["a.txt".into()],
+                into: Some("@-".to_owned())
+            }))
         );
     }
 
@@ -1800,6 +1852,7 @@ mod tests {
                 ],
                 commits: vec![],
                 lines: vec![],
+                placement: Placement::UnderWorkingCopy,
                 apply: true,
                 listed_at: Some("abc".to_owned()),
                 json: true,
@@ -1821,6 +1874,7 @@ mod tests {
                 ],
                 commits: vec!["one".to_owned(), "two".to_owned()],
                 lines: vec![],
+                placement: Placement::UnderWorkingCopy,
                 apply: false,
                 listed_at: None,
                 json: false,
@@ -1855,20 +1909,10 @@ mod tests {
                 choices: vec![],
                 commits: vec![],
                 lines: vec![],
+                placement: Placement::UnderWorkingCopy,
                 apply: false,
                 listed_at: None,
                 json: false
-            }))
-        );
-        assert_eq!(
-            ok(&["absorb"]),
-            Invocation::Window(Window::Absorb(Absorb { paths: vec![], into: None }))
-        );
-        assert_eq!(
-            ok(&["absorb", "a.txt", "--into", "@-"]),
-            Invocation::Window(Window::Absorb(Absorb {
-                paths: vec!["a.txt".into()],
-                into: Some("@-".to_owned())
             }))
         );
         for bad in ["1", "x=kx", "1="] {

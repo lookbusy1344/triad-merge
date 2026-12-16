@@ -24,8 +24,8 @@ use merge_session::edit_tree;
 use merge_session::git_select::{Action, Left, Skipped};
 use merge_session::jj_native::{
     AbsorbHunk, Absorbed, ChangeKind, ChangeVersion, CommitEffect, Destination, FileVersion, Goes,
-    Placement, Rewrite, SHORT_ID, Split, SplitChange, StackCommit, StackPath, Stay, VersionState,
-    stays,
+    Placement, Rewrite, SHORT_ID, Split, SplitChange, StackCommit, StackPath, Stay, Undoable,
+    VersionState, stays,
 };
 use merge_session::native::{LeftAt, Revision};
 use merge_session::recovery::Off;
@@ -729,9 +729,12 @@ pub(crate) fn absorb_note(absorbed: &Absorbed) -> String {
         .join("\n")
 }
 
-/// What Undo did: the absorb is gone, and what to do about a `stale` working copy.
-pub(crate) fn absorb_undone(stale: bool) -> String {
-    let undone = t!("absorb-undone");
+/// What Undo did: the `write` is gone, and what to do about a `stale` working copy.
+pub(crate) fn undone(write: Undoable, stale: bool) -> String {
+    let undone = match write {
+        Undoable::Absorb => t!("absorb-undone"),
+        Undoable::Split => t!("split-undone"),
+    };
     if stale { format!("{undone}\n{}", t!("working-copy-stale")) } else { undone.into() }
 }
 
@@ -2122,6 +2125,7 @@ mod tests {
             destinations: Vec::new(),
             skipped: Vec::new(),
             commits: Vec::new(),
+            has_children: false,
             rewrite: Rewrite {
                 target: change("kkkk", None),
                 written: true,
@@ -2188,6 +2192,7 @@ mod tests {
             destinations: Vec::new(),
             skipped: Vec::new(),
             commits: Vec::new(),
+            has_children: false,
             rewrite: Rewrite {
                 target: change("wwww", None),
                 written: true,
@@ -2233,6 +2238,7 @@ mod tests {
             destinations: Vec::new(),
             skipped: Vec::new(),
             commits: Vec::new(),
+            has_children: false,
             rewrite: Rewrite {
                 target: change("wwww", None),
                 written: true,

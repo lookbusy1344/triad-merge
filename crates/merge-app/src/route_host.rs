@@ -9,7 +9,11 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, Render, ScrollHandle,
     SharedString, Stateful, Styled as _, Subscription, Window, div, px,
 };
-use merge_session::jj_native::LineTo;
+use std::path::PathBuf;
+
+use merge_session::jj_native::{LineTo, Placement, Undoable, Undone};
+use merge_session::repository::Discovery;
+use merge_session::resolve::ResolveError;
 
 use crate::decorations::Fit;
 use crate::diff_window::DiffWindow;
@@ -20,7 +24,7 @@ use crate::route_view::{
 };
 use crate::tool_window::{self, Note};
 use crate::window::{Opening, WindowSettings};
-use crate::{ExitCode, tooltip};
+use crate::{ExitCode, strings, tooltip};
 
 /// The size of a routing window: the file list, two panes of the diff window and the commits.
 const WINDOW_WIDTH: Pixels = px(1280.);
@@ -31,6 +35,21 @@ pub(crate) const PARENTS_TITLE: &str = "@-";
 
 /// A listing handed to a window is a listing, not a write.
 pub(crate) const LISTED: bool = false;
+
+/// The element ids tests look up.
+pub const SAVE_ID: &str = "route-save";
+pub const UNDO_ID: &str = "route-undo";
+pub const PLACEMENT_ID: &str = "route-placement";
+
+/// A window that routes changes round a [`Host`].
+pub(crate) trait RouteHost: Render + Sized {
+    fn host(&self) -> &Host;
+    fn host_mut(&mut self) -> &mut Host;
+    /// List the changes again, off the UI thread.
+    fn refresh(&mut self, cx: &mut Context<Self>);
+    /// Drop what the window keeps of the last write, after an undo.
+    fn undid(&mut self) {}
+}
 
 /// The routing of a host: the view of its last listing, none before the first lands. A
 /// change in the view renders the host again.
@@ -126,6 +145,13 @@ pub(crate) struct Host {
     commits_focus: FocusHandle,
     commits_scroll: ScrollHandle,
     band_opacity: merge_config::settings::Themed<f32>,
+    /// Where the new commits go.
+    pub placement: Placement,
+    /// The write the window makes, which Undo takes back.
+    write: Undoable,
+    /// The operation the last write that kept the window was made on, for Undo; none once
+    /// undone, and in git.
+    pub applied_at: Option<String>,
 }
 
 /// What a window gives its [`Host`].
@@ -135,6 +161,7 @@ pub(crate) struct HostParts {
     pub report: Box<dyn Fn(&str)>,
     /// Ends the run.
     pub exit: tool_window::Close,
+    pub write: Undoable,
 }
 
 /// Open a routing window titled `title`, in the theme and colours of `settings`. `build` makes
@@ -143,7 +170,7 @@ pub(crate) struct HostParts {
 pub(crate) fn open<V: Render>(
     settings: &WindowSettings,
     title: SharedString,
-    HostParts { commits, report, exit }: HostParts,
+    HostParts { commits, report, exit, write }: HostParts,
     close: fn(&mut V, &mut Context<V>) -> bool,
     build: impl FnOnce(Host) -> V + 'static,
     opened: impl FnOnce(&mut V, &mut Context<V>) + 'static,
@@ -170,6 +197,9 @@ pub(crate) fn open<V: Render>(
                 commits_focus: cx.focus_handle(),
                 commits_scroll: ScrollHandle::new(),
                 band_opacity,
+                placement: Placement::default(),
+                write,
+                applied_at: None,
             })
         },
     );
@@ -279,6 +309,59 @@ impl Host {
         div().track_focus(&self.changes_focus).flex_1().min_w_0()
     }
 
+    /// The button that puts the new commits under the source or beside it; off with
+    /// `disabled`.
+    pub(crate) fn placement_button<T: RouteHost>(
+        &self,
+        disabled: bool,
+        cx: &Context<T>,
+    ) -> AnyElement {
+        let label = strings::split_placement(self.placement);
+        tool_window::button(PLACEMENT_ID, label, self.busy || disabled, cx)
+            .on_click(cx.listener(|this: &mut T, _: &ClickEvent, _, cx| {
+                let host = this.host_mut();
+                host.placement = match host.placement {
+                    Placement::UnderWorkingCopy => Placement::Parallel,
+                    Placement::Parallel => Placement::UnderWorkingCopy,
+                };
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    /// The icon button that writes the choices with `save` and keeps the window; off with
+    /// `disabled`, with `tip` as its tooltip.
+    pub(crate) fn save_button<T: 'static>(
+        (disabled, tip): (bool, SharedString),
+        save: fn(&mut T, &mut Context<T>),
+        cx: &Context<T>,
+    ) -> AnyElement {
+        tool_window::icon_button(
+            SAVE_ID,
+            crate::toolbar::SAVE_ICON,
+            (strings::split_save(), tip),
+            disabled,
+            cx.listener(move |this, _: &ClickEvent, _, cx| save(this, cx)),
+        )
+        .into_any_element()
+    }
+
+    /// The button that undoes the last write that kept the window; none without one.
+    pub(crate) fn undo_button<T: RouteHost>(
+        &self,
+        (cwd, discovery): (&PathBuf, &Discovery),
+        cx: &Context<T>,
+    ) -> Option<AnyElement> {
+        self.applied_at.is_some().then(|| {
+            let source = (cwd.clone(), discovery.clone());
+            tool_window::button(UNDO_ID, strings::absorb_undo(), self.busy, cx)
+                .on_click(cx.listener(move |this: &mut T, _: &ClickEvent, _, cx| {
+                    undo(this, source.clone(), cx);
+                }))
+                .into_any_element()
+        })
+    }
+
     /// The frame of the window: the header, the status line and the changes. `close` decides
     /// whether a close goes ahead.
     pub(crate) fn frame<T: 'static>(
@@ -314,4 +397,53 @@ pub(crate) fn write_button<T: 'static>(
         Some(reason) => tooltip::wrap(id, button, tooltip::build(reason)).into_any_element(),
         None => button.into_any_element(),
     }
+}
+
+/// Undo the last write of `this` in the repository at `cwd`, off the UI thread.
+fn undo<T: RouteHost>(this: &mut T, (cwd, discovery): (PathBuf, Discovery), cx: &mut Context<T>) {
+    let host = this.host_mut();
+    let Some(applied_at) = host.applied_at.clone().filter(|_| !host.busy) else {
+        return;
+    };
+    host.busy = true;
+    let write = host.write;
+    let undone = cx.background_spawn(async move {
+        match write {
+            Undoable::Absorb => {
+                merge_session::jj_native::undo_absorb(&cwd, &applied_at, &discovery)
+            }
+            Undoable::Split => merge_session::jj_native::undo_split(&cwd, &applied_at, &discovery),
+        }
+    });
+    tool_window::receive(undone, undone_in, cx);
+    cx.notify();
+}
+
+/// Show what the undo did, and list the changes again after it.
+fn undone_in<T: RouteHost>(
+    this: &mut T,
+    undone: Result<Undone, ResolveError>,
+    cx: &mut Context<T>,
+) {
+    let host = this.host_mut();
+    host.busy = false;
+    if let Ok(Undone { stale }) = undone {
+        let note = strings::undone(host.write, stale);
+        (host.report)(&note);
+        host.applied_at = None;
+        host.note =
+            Some(if stale { Note::Warning(note.into()) } else { Note::Outcome(note.into()) });
+        this.undid();
+    }
+    if this.host().end_if_closing(cx) {
+        if let Err(error) = &undone {
+            tracing::warn!(%error, "the undo failed as the window closed; the write stays");
+        }
+        return;
+    }
+    match undone {
+        Ok(_) => this.refresh(cx),
+        Err(error) => this.host_mut().note = Some(Note::failed(&error)),
+    }
+    cx.notify();
 }

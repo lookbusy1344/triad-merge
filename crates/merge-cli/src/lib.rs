@@ -567,12 +567,23 @@ fn jj_native_batch(
             let (text, code) = inspect::files_report("diff-changes", &listing.files, json)?;
             show(stdout, &text, code)
         }
-        JjBatch::Absorb { paths, into, choices, commits, lines, apply, listed_at, json } => {
+        JjBatch::Absorb {
+            paths,
+            into,
+            choices,
+            commits,
+            lines,
+            placement,
+            apply,
+            listed_at,
+            json,
+        } => {
             let request = AbsorbRequest {
                 into: into.as_deref(),
                 choices: &choices,
                 commits: &commits,
                 lines: &lines,
+                placement,
                 apply,
                 listed_at: listed_at.as_deref(),
                 ..AbsorbRequest::default()

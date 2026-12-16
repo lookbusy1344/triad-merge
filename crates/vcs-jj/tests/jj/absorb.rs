@@ -8,7 +8,7 @@ use vcs_jj::config::ConfigEnv;
 use vcs_jj::testing::{Committed, Fixture, Held, Stored};
 use vcs_jj::{
     AbsorbHunk, AbsorbRequest, Absorbed, ChangeKind, Goes, HunkChoice, JjError, JjRepository,
-    LineSide, LineTo, SplitError, Stay,
+    LineSide, LineTo, Placement, SplitError, Stay,
 };
 
 fn open(fixture: &Fixture) -> JjRepository {
@@ -1037,4 +1037,93 @@ fn line_choices_of_a_hunk_that_goes_into_an_existing_commit_are_refused() {
     assert_eq!(refuse(&keep, &[added(1..2, 2)]), "no commit 2; there are 1");
     assert_eq!(refuse(&keep, &[]), "commit 1 takes no change");
     assert_eq!(fixture.working_copy_commit().commit, before);
+}
+
+#[test]
+fn in_parallel_each_new_commit_takes_only_its_changes_and_at_keeps_the_rest() {
+    // Hunk 1 of a.txt goes into `one`, which wrote it. Hunk 2 of a.txt goes into new commit
+    // 1 and the hunk of b.txt into new commit 2, each on the parent of @.
+    let (fixture, one, two) = stack(b"1\n2\nTHREE\n4\nFIVE\n", b"x\nY\nz\n");
+    let wc_before = fixture.working_copy_commit();
+    let listing = listed(&fixture, &[], false);
+    let choices = [HunkChoice::New { hunk: 2, commit: 1 }, HunkChoice::New { hunk: 3, commit: 2 }];
+    let commits = ["first".to_owned(), "second".to_owned()];
+    let request = AbsorbRequest {
+        placement: Placement::Parallel,
+        ..written(&choices, &commits, &listing.operation)
+    };
+    let applied = open(&fixture).absorb(&request).expect("the hunks are written");
+    assert_eq!(applied.commits.len(), 2);
+    let two = fixture.latest(&two);
+    assert_eq!(
+        fixture.held_in(&fixture.latest(&one), "a.txt"),
+        Held::File(b"1\n2\nTHREE\n4\n5\n".to_vec())
+    );
+    let (first, second) = (described(&fixture, "first"), described(&fixture, "second"));
+    for commit in [&first, &second] {
+        assert_eq!(fixture.parents_of(commit), std::slice::from_ref(&two.commit));
+    }
+    assert_eq!(fixture.held_in(&first, "a.txt"), Held::File(b"1\n2\nTHREE\n4\nFIVE\n".to_vec()));
+    assert_eq!(fixture.held_in(&first, "b.txt"), Held::File(b"x\ny\nz\n".to_vec()));
+    assert_eq!(fixture.held_in(&second, "a.txt"), Held::File(b"1\n2\nTHREE\n4\n5\n".to_vec()));
+    assert_eq!(fixture.held_in(&second, "b.txt"), Held::File(b"x\nY\nz\n".to_vec()));
+    let wc = fixture.working_copy_commit();
+    assert_eq!(wc.change_id, wc_before.change_id);
+    assert_eq!(fixture.parents_of(&wc), std::slice::from_ref(&two.commit));
+    assert_eq!(fixture.held_in(&wc, "a.txt"), Held::File(b"1\n2\nTHREE\n4\n5\n".to_vec()));
+    assert_eq!(fixture.held_in(&wc, "b.txt"), Held::File(b"x\ny\nz\n".to_vec()));
+    let on_disk = std::fs::read(fixture.root().join("b.txt")).expect("b.txt reads");
+    assert_eq!(on_disk, b"x\ny\nz\n");
+}
+
+#[test]
+fn in_parallel_lines_of_a_kept_hunk_go_into_a_new_commit_and_the_rest_stays() {
+    let (fixture, one, two) = stack(TWO_LINES, b"x\ny\nz\n");
+    let operation = listed(&fixture, &[], false).operation;
+    let commits = ["just A".to_owned()];
+    let lines = [added(1..2, 1)];
+    let request = AbsorbRequest {
+        lines: &lines,
+        placement: Placement::Parallel,
+        ..written(&[HunkChoice::Keep(1)], &commits, &operation)
+    };
+    open(&fixture).absorb(&request).expect("the lines are written");
+    let first = described(&fixture, "just A");
+    assert_eq!(fixture.parents_of(&first), std::slice::from_ref(&fixture.latest(&two).commit));
+    assert_eq!(fixture.held_in(&first, "a.txt"), Held::File(b"1\n2\nA\n3\n4\n5\n".to_vec()));
+    assert_eq!(
+        fixture.held_in(&fixture.latest(&one), "a.txt"),
+        Held::File(b"1\n2\n3\n4\n5\n".to_vec())
+    );
+    assert_eq!(
+        fixture.held_in(&fixture.working_copy_commit(), "a.txt"),
+        // @ keeps the rest of the hunk: line 2 removed and B added.
+        Held::File(b"1\nB\n3\n4\n5\n".to_vec())
+    );
+}
+
+#[test]
+fn in_parallel_absorb_refuses_a_working_copy_with_children() {
+    let (fixture, ..) = stack(b"1\n2\nTHREE\n4\n5\n", b"x\nY\nz\n");
+    let wc = fixture.working_copy_commit();
+    fixture.commit_over(&[&wc], "child", &[]);
+    fixture.edit(&wc);
+    let listing = listed(&fixture, &[], false);
+    assert!(listing.has_children);
+    // The listing's snapshot rebases the child; the refusal then writes nothing.
+    let held = fixture.visible_commits();
+    let choices = [HunkChoice::New { hunk: 2, commit: 1 }];
+    let commits = ["first".to_owned()];
+    let request = AbsorbRequest {
+        placement: Placement::Parallel,
+        ..written(&choices, &commits, &listing.operation)
+    };
+    assert_eq!(
+        refusal(open(&fixture).absorb(&request)),
+        "@ has children; absorb --parallel needs @ without children"
+    );
+    assert_eq!(fixture.visible_commits(), held);
+    // In a chain, @ keeps its children on it.
+    let chained = AbsorbRequest { placement: Placement::UnderWorkingCopy, ..request };
+    open(&fixture).absorb(&chained).expect("the chain is written");
 }

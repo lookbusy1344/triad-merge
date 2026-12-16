@@ -16,8 +16,8 @@ mod jj_repo {
     use gpui_kit::{App, Entity, TestAppContext, VisualTestContext};
     use merge_app::absorb_window::{
         self, ADD_ID, AbsorbStart, AbsorbWindow, COMMITS_COUNT_ID, CURRENT_ID, DONE_ID, KEEP_ID,
-        REFRESH_ID, REMOVE_ID, SKIPPED_ID, SUMMARY_ID, UNDO_ID, destination_id, new_commit_id,
-        new_description_id,
+        PLACEMENT_ID, REFRESH_ID, REMOVE_ID, SAVE_ID, SKIPPED_ID, SUMMARY_ID, UNDO_ID,
+        destination_id, new_commit_id, new_description_id,
     };
     use merge_app::file_list::{dot_id, file_id};
     use merge_app::{ExitCode, WindowSettings};
@@ -983,5 +983,82 @@ mod jj_repo {
             ["Absorbed 2 hunks into 2 commits.\nMoved 1 change into 1 new commit."]
         );
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn save_writes_the_choices_lists_again_and_offers_undo(cx: &mut TestAppContext) {
+        let (fixture, one, two) = stack();
+        let (started, reports) = start_reporting(cx, &fixture, WindowSettings::default());
+        // Hunk 1 stays in @, hunk 2 goes into `two`.
+        send(cx, &started, "0");
+        click(cx, started.window, SAVE_ID);
+        assert_eq!(fixture.held_in(&fixture.latest(&two), "b.txt"), Held::File(B_AFTER.to_vec()));
+        assert_eq!(fixture.latest(&one).commit, one.commit, "the kept hunk stays");
+        assert_eq!(started.finished.codes(), [], "Save keeps the window");
+        assert_eq!(reports.borrow().len(), 1);
+        assert_eq!(hunk_count(cx, &started), 1, "the kept hunk lists again");
+        assert!(has_undo(cx, &started));
+        let [undo, save, done] =
+            [UNDO_ID, SAVE_ID, DONE_ID].map(|id| bounds(cx, started.window, id));
+        assert!(undo.right() <= save.left() && save.right() <= done.left());
+        // Done with nothing to move ends the run and writes nothing.
+        let at = fixture.working_copy_commit();
+        send(cx, &started, "0");
+        click(cx, started.window, DONE_ID);
+        assert_eq!(fixture.working_copy_commit().commit, at.commit);
+        assert_eq!(fixture.latest(&one).commit, one.commit);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn undo_after_a_save_puts_the_hunk_back(cx: &mut TestAppContext) {
+        let (fixture, _, two) = stack();
+        let (started, reports) = start_reporting(cx, &fixture, WindowSettings::default());
+        send(cx, &started, "0");
+        click(cx, started.window, SAVE_ID);
+        click(cx, started.window, UNDO_ID);
+        assert_eq!(fixture.latest(&two).commit, two.commit);
+        assert_eq!(hunk_count(cx, &started), 2);
+        assert_eq!(reports.borrow()[1..], ["The absorb is undone."]);
+        assert!(!has_undo(cx, &started));
+    }
+
+    #[gpui_kit::test]
+    fn parallel_puts_the_new_commit_on_the_parent_of_at(cx: &mut TestAppContext) {
+        let (fixture, _, two) = with_new_file();
+        let started = start(cx, &fixture);
+        assert_eq!(label(cx, started.window, PLACEMENT_ID), "Under @");
+        click(cx, started.window, PLACEMENT_ID);
+        assert_eq!(label(cx, started.window, PLACEMENT_ID), "Parallel");
+        click(cx, started.window, ADD_ID);
+        to_new_file(cx, &started);
+        send(cx, &started, "3");
+        click(cx, started.window, new_description_id(1));
+        type_text(cx, started.window, "Add c");
+        cx.run_until_parked();
+        click(cx, started.window, DONE_ID);
+        let two = fixture.latest(&two);
+        let added = fixture
+            .visible_commits()
+            .into_iter()
+            .find(|v| v.description == "Add c")
+            .expect("the new commit");
+        assert_eq!(added.parents, std::slice::from_ref(&two.commit));
+        assert_eq!(fixture.held_in(&added.commit, NEW_FILE), Held::File(b"new\n".to_vec()));
+        let at = fixture.working_copy_commit();
+        assert_eq!(fixture.parents_of(&at), std::slice::from_ref(&two.commit));
+        assert_eq!(fixture.held_in(&at, NEW_FILE), Held::Absent);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn placement_is_off_while_at_has_children(cx: &mut TestAppContext) {
+        let (fixture, ..) = stack();
+        let wc = fixture.working_copy_commit();
+        fixture.commit_over(&[&wc], "child", &[]);
+        fixture.edit(&wc);
+        let started = start(cx, &fixture);
+        click(cx, started.window, PLACEMENT_ID);
+        assert_eq!(label(cx, started.window, PLACEMENT_ID), "Under @");
     }
 }

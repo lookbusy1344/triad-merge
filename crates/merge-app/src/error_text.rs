@@ -17,7 +17,7 @@ use merge_session::dir_diff::DirDiffError;
 use merge_session::edit_tree::TreeError;
 use merge_session::io::WriteError;
 use merge_session::jj_config::ConfigError;
-use merge_session::jj_native::{GitSplitError, JjError};
+use merge_session::jj_native::{GitSplitError, JjError, Undoable};
 use merge_session::native::NativeError;
 use merge_session::resolve::ResolveError;
 use merge_session::semantics::SemanticsError;
@@ -304,7 +304,11 @@ impl Namer {
                 self.say("err-parallel-with-children", &[("commit", commit.as_str().into())])
             }
             JjError::RepositoryMoved(op) => self.say("err-repository-moved", &[("op", op.into())]),
-            JjError::ChangedSinceAbsorb => self.say("err-changed-since-absorb", &[]),
+            JjError::ChangedSince(Undoable::Absorb) => self.say("err-changed-since-absorb", &[]),
+            JjError::ChangedSince(Undoable::Split) => self.say("err-changed-since-split", &[]),
+            JjError::AbsorbParallelWithChildren => {
+                self.say("err-absorb-parallel-with-children", &[])
+            }
             JjError::EditedWhileStale => self.say("err-edited-while-stale", &[]),
             JjError::ChangedSincePreview(op) => {
                 self.say("err-changed-since-preview", &[("op", op.into())])

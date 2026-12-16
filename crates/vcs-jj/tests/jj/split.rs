@@ -852,3 +852,62 @@ mod jj_repo {
         assert!(fixture.visible_commits().iter().any(|v| v.commit.commit == work.commit));
     }
 }
+
+/// The visible commits, `@` and `a.txt` on disk.
+fn state(fixture: &Fixture) -> (Vec<String>, String, Vec<u8>) {
+    let mut commits: Vec<String> =
+        fixture.visible_commits().iter().map(|commit| format!("{commit:?}")).collect();
+    commits.sort_unstable();
+    let on_disk = std::fs::read(fixture.root().join("a.txt")).expect("a.txt reads");
+    (commits, fixture.working_copy_id(), on_disk)
+}
+
+fn undo_error(fixture: &Fixture, undone: Result<vcs_jj::Undone, VcsError>) -> String {
+    match undone {
+        Err(VcsError::Backend { source, .. }) => source.to_string(),
+        other => panic!("a refusal, got {other:?} in {}", fixture.root()),
+    }
+}
+
+#[test]
+fn undo_puts_the_commits_and_the_files_back_after_a_split() {
+    let (fixture, _) = working_copy();
+    let before = listed(&fixture);
+    let held = state(&fixture);
+    // In parallel the first hunk of a.txt leaves @, so the file on disk changes.
+    let split = applied(&fixture, &["first"], &[(1, 1)], Placement::Parallel);
+    assert_ne!(state(&fixture), held);
+    let undone = fixture
+        .open()
+        .with_config(ConfigEnv::default())
+        .undo_split(&split.operation)
+        .expect("the split is undone");
+    assert!(!undone.stale);
+    assert_eq!(state(&fixture), held);
+    assert_eq!(state(&fixture).2, TWO_HUNKS);
+    // The name `jj undo` and `jj redo` read.
+    let name = format!("undo: restore to operation {}", before.operation);
+    assert_eq!(fixture.operations()[0].description, name);
+    assert_eq!(rows(&listed(&fixture)), rows(&before));
+}
+
+#[test]
+fn undo_of_a_split_is_refused_after_any_other_operation() {
+    const REFUSED: &str =
+        "the repository changed since the split, which is not undone; see jj op log";
+    let (fixture, base) = working_copy();
+    let open = || fixture.open().with_config(ConfigEnv::default());
+    let listing = listed(&fixture);
+    assert_eq!(undo_error(&fixture, open().undo_split(&listing.operation)), REFUSED);
+    let split = applied(&fixture, &["first"], &[(1, 1)], Placement::UnderWorkingCopy);
+    // An absorb's undo takes no split.
+    assert_eq!(
+        undo_error(&fixture, open().undo_absorb(&split.operation)),
+        "the repository changed since the absorb, which is not undone; see jj op log"
+    );
+    fixture.set_bookmark("top", &base);
+    let held = state(&fixture);
+    assert_eq!(undo_error(&fixture, open().undo_split(&split.operation)), REFUSED);
+    assert_eq!(state(&fixture), held);
+    assert_eq!(fixture.bookmark("top"), Some(base.commit.clone()));
+}

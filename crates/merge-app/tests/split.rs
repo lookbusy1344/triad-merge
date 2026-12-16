@@ -17,7 +17,7 @@ mod jj_repo {
     use merge_app::file_list::{LIST_ID, dot_id, file_id};
     use merge_app::split_window::{
         self, ADD_ID, COMMITS_COUNT_ID, COMMITS_ID, CURRENT_ID, KEEP_ID, PLACEMENT_ID, REFRESH_ID,
-        REMOVE_ID, SAVE_ID, SPLIT_ID, SUMMARY_ID, SplitStart, SplitWindow, commit_id,
+        REMOVE_ID, SAVE_ID, SPLIT_ID, SUMMARY_ID, SplitStart, SplitWindow, UNDO_ID, commit_id,
         description_id, saved_id,
     };
     use merge_app::{ExitCode, WindowSettings};
@@ -775,6 +775,56 @@ mod jj_repo {
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 
+    #[gpui_kit::test]
+    fn undo_after_a_save_puts_the_commits_back_and_lists_again(cx: &mut TestAppContext) {
+        let (fixture, base) = working_copy();
+        let (started, reports) = start(cx, &fixture);
+        let before = fixture.working_copy_commit();
+        assert!(!shown(cx, started.window, UNDO_ID), "nothing to undo before a Save");
+        send(cx, &started, "1");
+        describe(cx, &started, 1, "Spell out two");
+        click(cx, started.window, SAVE_ID);
+        assert!(shown(cx, started.window, saved_id(0)));
+        let [refresh, undo, save] =
+            [REFRESH_ID, UNDO_ID, SAVE_ID].map(|id| bounds(cx, started.window, id));
+        assert!(refresh.right() < undo.left() && undo.right() <= save.left());
+        click(cx, started.window, UNDO_ID);
+        let at = fixture.working_copy_commit();
+        assert_eq!(at.commit, before.commit);
+        assert_eq!(fixture.parents_of(&at), std::slice::from_ref(&base.commit));
+        assert!(fixture.visible_commits().iter().all(|v| v.description != "Spell out two"));
+        assert_eq!(label(cx, started.window, SUMMARY_ID), "3 hunks");
+        assert!(!shown(cx, started.window, saved_id(0)), "the undone commit has no row");
+        let note = cx.read(|cx| started.view.read(cx).note().map(str::to_owned));
+        assert_eq!(note.as_deref(), Some("The split is undone."));
+        assert_eq!(reports.borrow()[1..], ["The split is undone."]);
+        assert!(!shown(cx, started.window, UNDO_ID), "one undo for one Save");
+        assert_eq!(started.finished.codes(), [], "the run goes on");
+    }
+
+    #[gpui_kit::test]
+    fn undo_undoes_only_the_last_save(cx: &mut TestAppContext) {
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        send(cx, &started, "1");
+        describe(cx, &started, 1, "Spell out two");
+        click(cx, started.window, SAVE_ID);
+        send(cx, &started, "1");
+        describe(cx, &started, 1, "Shout six");
+        click(cx, started.window, SAVE_ID);
+        assert!(shown(cx, started.window, saved_id(1)));
+        click(cx, started.window, UNDO_ID);
+        let first = named(&fixture, "Spell out two");
+        assert!(fixture.visible_commits().iter().all(|v| v.description != "Shout six"));
+        assert_eq!(
+            fixture.parents_of(&fixture.working_copy_commit()),
+            std::slice::from_ref(&first.commit.commit)
+        );
+        assert!(shown(cx, started.window, saved_id(0)), "the first Save keeps its row");
+        assert!(!shown(cx, started.window, saved_id(1)));
+        assert_eq!(label(cx, started.window, SUMMARY_ID), "2 hunks");
+    }
+
     // The seeds order the old load after the new listing in some runs.
     #[gpui_kit::test(iterations = 40)]
     fn a_load_that_a_refresh_replaced_never_shows(cx: &mut TestAppContext) {
@@ -1137,10 +1187,13 @@ mod jj_repo {
 /// The split window in git: the changes of the files on disk against `HEAD`, which the window
 /// names the working copy, as git does (spec §7.5.6).
 mod git_repo {
-    use crate::common::{click_and_wait as click, label, press_and_wait as press, type_text};
+    use crate::common::{
+        click_and_wait as click, label, press_and_wait as press, shown, type_text,
+    };
     use gpui_kit::TestAppContext;
     use merge_app::split_window::{
-        self, KEEP_ID, PLACEMENT_ID, SPLIT_ID, SplitStart, SplitWindow, description_id,
+        self, KEEP_ID, PLACEMENT_ID, SAVE_ID, SPLIT_ID, SplitStart, SplitWindow, UNDO_ID,
+        description_id,
     };
     use merge_app::{ExitCode, WindowSettings};
     use merge_core::diff2::Side;
@@ -1250,5 +1303,19 @@ mod git_repo {
         let on_disk = |path| std::fs::read(fixture.root().join(path)).expect("the file");
         assert_eq!((on_disk("a.txt"), on_disk("b.txt")), (A_AFTER.to_vec(), B_AFTER.to_vec()));
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn save_in_git_offers_no_undo(cx: &mut TestAppContext) {
+        // git keeps no operation log to restore from (spec §1.2).
+        let (fixture, _) = changed();
+        let started = start(cx, &fixture);
+        send(cx, &started, "1");
+        click(cx, started.window, description_id(1));
+        type_text(cx, started.window, "Spell out two");
+        cx.run_until_parked();
+        click(cx, started.window, SAVE_ID);
+        assert_eq!(label(cx, started.window, split_window::SUMMARY_ID), "1 hunk");
+        assert!(!shown(cx, started.window, UNDO_ID));
     }
 }

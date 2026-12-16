@@ -25,9 +25,10 @@ use pollster::FutureExt as _;
 use vcs::{ChangeInfo, VcsError};
 
 use crate::native::{Mutated, Rewrite};
-use crate::{JjError, JjRepository, backend};
+use crate::{JjError, JjRepository, Revsets, backend};
 use vcs::split::{
-    ChangeKind, LineCounter, LineTargets, LineTo, RangePair, SplitError, assign_lines, push_hunk,
+    ChangeKind, LineCounter, LineTargets, LineTo, Placement, RangePair, SplitError, assign_lines,
+    push_hunk,
 };
 
 /// The commits a hunk may go into without `--into`: the mutable ancestors of the working
@@ -146,6 +147,8 @@ pub struct AbsorbRequest<'a> {
     /// Lines of hunks that go into new commits, after `choices`. A hunk with lines here
     /// stays or goes into a new commit.
     pub lines: &'a [LineTo],
+    /// Where the new commits go: a chain under `@`, or each on the parents of `@`.
+    pub placement: Placement,
     pub apply: bool,
     /// The operation a listing read; the write refuses when the repository moved past it.
     pub listed_at: Option<&'a str>,
@@ -167,6 +170,8 @@ pub struct Absorbed {
     pub skipped: Skipped,
     /// The new commits, commit 1 first; empty before a write.
     pub commits: Vec<ChangeInfo>,
+    /// `@` has children, so `--parallel` refuses.
+    pub has_children: bool,
     pub rewrite: Rewrite,
 }
 
@@ -204,9 +209,13 @@ impl Planned {
 
     /// Whether the tree `taken` accepts holds line `line` of `side` (0 removed, 1 added). A
     /// tree that holds the moves holds each hunk moved into an existing commit.
+    /// A line that stays in `@` is held where `taken` accepts a kept change.
     fn holds(&self, side: usize, line: usize, taken: &dyn Fn(&Goes<CommitId>) -> bool) -> bool {
         match &self.line_to {
-            Some(sides) => sides[side][line].is_some_and(|commit| taken(&Goes::New(commit))),
+            Some(sides) => match sides[side][line] {
+                Some(commit) => taken(&Goes::New(commit)),
+                None => taken(&Goes::Stays(Stay::Kept)),
+            },
             None => destination(&self.goes).is_some() || taken(&self.goes),
         }
     }
@@ -265,6 +274,24 @@ struct Changed {
     files: Vec<ChangedFile>,
     wholes: Vec<WholePath>,
     order: Vec<PathEntry>,
+}
+
+/// Refuse a write with a new commit that takes no change, or in parallel with an `@` that
+/// has children.
+fn check_write(
+    planned: &[Planned],
+    request: &AbsorbRequest<'_>,
+    has_children: bool,
+) -> Result<(), VcsError> {
+    if let Some(empty) =
+        (1..=request.commits.len()).find(|k| !planned.iter().any(|change| change.feeds(*k)))
+    {
+        return Err(backend("choosing a hunk")(SplitError::EmptyCommit(empty)));
+    }
+    if request.placement == Placement::Parallel && has_children {
+        return Err(backend("absorbing in parallel")(JjError::AbsorbParallelWithChildren));
+    }
+    Ok(())
 }
 
 impl JjRepository {
@@ -330,16 +357,18 @@ impl JjRepository {
             };
             let (changed, skipped) =
                 this.changed_files(&parent_tree, &source.tree(), matcher.as_ref())?;
+            let children = this.evaluate(
+                repo,
+                &format!("children({})", source.id().hex()),
+                &Revsets::default(),
+            )?;
             let mut planned = this.plan(repo, &source, &changed, &domain)?;
             for choice in request.choices {
                 this.choose(repo, choice, &destinations, &revsets, &mut planned, request)?;
             }
             choose_lines(&changed, &mut planned, request)?;
-            if request.apply
-                && let Some(empty) = (1..=request.commits.len())
-                    .find(|k| !planned.iter().any(|change| change.feeds(*k)))
-            {
-                return Err(backend("choosing a hunk")(SplitError::EmptyCommit(empty)));
+            if request.apply {
+                check_write(&planned, request, !children.is_empty())?;
             }
             let targets: BTreeSet<&CommitId> =
                 planned.iter().filter_map(|change| destination(&change.goes)).collect();
@@ -356,7 +385,7 @@ impl JjRepository {
                     &parent_tree,
                     &changed,
                     &planned,
-                    request.commits,
+                    (request.commits, request.placement),
                 )?;
             }
             let hunks = this.describe(repo, &changed, &planned, request.lines)?;
@@ -373,9 +402,10 @@ impl JjRepository {
             let at = crate::commit_id(source.id());
             let mutated =
                 Mutated { description: DESCRIPTION.to_owned(), target: source, path: None, roots };
-            Ok((mutated, (operation, at, hunks, destinations, skipped, written)))
+            let has_children = !children.is_empty();
+            Ok((mutated, (operation, at, hunks, destinations, skipped, written, has_children)))
         })?;
-        let (operation, at, hunks, destinations, skipped, written) = listed;
+        let (operation, at, hunks, destinations, skipped, written, has_children) = listed;
         let commits = written
             .iter()
             .map(|id| {
@@ -384,7 +414,7 @@ impl JjRepository {
                 self.change_info(&commit)
             })
             .collect::<Result<Vec<_>, VcsError>>()?;
-        Ok(Absorbed { operation, at, hunks, destinations, skipped, commits, rewrite })
+        Ok(Absorbed { operation, at, hunks, destinations, skipped, commits, has_children, rewrite })
     }
 
     /// `planned`'s changes of `changed` as a listing names them, numbered from 1.
@@ -650,18 +680,20 @@ impl JjRepository {
         Ok((changed, skipped))
     }
 
-    /// Write each of `commits` as a new commit between the working-copy commit and its
-    /// parents, after the moves into existing commits. Commit K takes the changes sent to
-    /// commits 1 to K: its tree is jj's merge of the rebased parents with the change from
-    /// `parent` and the moved hunks to `parent` with those changes too. `@` goes on the last.
-    /// The new commits' IDs, commit 1 first.
+    /// Write each of `commits` as a new commit, after the moves into existing commits, placed
+    /// as `placement` says. Under the working copy, commit K takes the changes sent to commits
+    /// 1 to K and the commits form a chain between `@` and its parents, with `@` on the last.
+    /// In parallel, commit K takes only its own changes and stands on the parents of `@`,
+    /// and `@` keeps the changes that stay. A new commit's tree is jj's merge of the rebased
+    /// parents with the change from `parent` and the moved hunks to `parent` with its changes
+    /// too. The new commits' IDs, commit 1 first.
     fn write_new_commits(
         &self,
         repo: &mut MutableRepo,
         parent: &MergedTree,
         changed: &Changed,
         planned: &[Planned],
-        commits: &[String],
+        (commits, placement): (&[String], Placement),
     ) -> Result<Vec<CommitId>, VcsError> {
         if commits.is_empty() {
             return Ok(Vec::new());
@@ -685,19 +717,43 @@ impl JjRepository {
             check_written(&tree, &values)?;
             Ok(tree)
         };
+        // Whether new commit `commit` holds a change that goes into new commit `to`.
+        let receives = |commit: usize, to: usize| match placement {
+            Placement::UnderWorkingCopy => to <= commit,
+            Placement::Parallel => to == commit,
+        };
         let moved = with(&|_| false)?;
         let taken = (1..=commits.len())
-            .map(|commit| with(&|goes| matches!(goes, Goes::New(k) if *k <= commit)))
+            .map(|commit| with(&|goes| matches!(goes, Goes::New(k) if receives(commit, *k))))
             .collect::<Result<Vec<_>, _>>()?;
         // Every tree is checked before the first commit, so a refusal writes no commit.
         for (index, tree) in taken.iter().enumerate() {
             let chosen = planned
                 .iter()
-                .filter(|change| (1..=index + 1).any(|commit| change.feeds(commit)))
+                .filter(|change| {
+                    (1..=commits.len()).any(|k| receives(index + 1, k) && change.feeds(k))
+                })
                 .map(|change| change.path.as_ref())
                 .collect();
             crate::split::confined(&moved, tree, &chosen)?;
         }
+        // In parallel, `@` drops what the new commits take: its tree, less every change, plus
+        // the changes that stay and the moved hunks.
+        let staying = match placement {
+            Placement::UnderWorkingCopy => None,
+            Placement::Parallel => {
+                let all = with(&|_| true)?;
+                let kept = with(&|goes| !matches!(goes, Goes::New(_)))?;
+                let tree = MergedTree::merge(Merge::from_vec(vec![
+                    (at.tree(), WORKING_COPY_LABEL.to_owned()),
+                    (all, ALL_CHANGES_LABEL.to_owned()),
+                    (kept, KEPT_LABEL.to_owned()),
+                ]))
+                .block_on()
+                .map_err(backend("merging the tree of @"))?;
+                Some(tree)
+            }
+        };
         let mut written: Vec<CommitId> = Vec::with_capacity(commits.len());
         for ((index, description), taken) in commits.iter().enumerate().zip(taken) {
             let commit = index + 1;
@@ -708,8 +764,10 @@ impl JjRepository {
             ]))
             .block_on()
             .map_err(backend("merging a new commit's tree"))?;
-            let parents =
-                written.last().map_or_else(|| at.parent_ids().to_vec(), |last| vec![last.clone()]);
+            let parents = match (placement, written.last()) {
+                (Placement::UnderWorkingCopy, Some(last)) => vec![last.clone()],
+                _ => at.parent_ids().to_vec(),
+            };
             let new = repo
                 .new_commit(parents, tree)
                 .set_description(description.as_str())
@@ -718,14 +776,13 @@ impl JjRepository {
                 .map_err(backend("writing a new commit"))?;
             written.push(new.id().clone());
         }
-        if let Some(last) = written.last() {
-            repo.rewrite_commit(&at)
-                .block_on()
-                .set_parents(vec![last.clone()])
-                .write()
-                .block_on()
-                .map_err(backend("rewriting @"))?;
-        }
+        let rewritten = repo.rewrite_commit(&at).block_on();
+        let rewritten = match (staying, written.last()) {
+            (Some(tree), _) => rewritten.set_tree(tree),
+            (None, Some(last)) => rewritten.set_parents(vec![last.clone()]),
+            (None, None) => rewritten,
+        };
+        rewritten.write().block_on().map_err(backend("rewriting @"))?;
         Ok(written)
     }
 }
@@ -763,6 +820,12 @@ fn check_written(
 const PARENTS_LABEL: &str = "parents of @";
 const MOVED_LABEL: &str = "parents with the absorbed hunks";
 const NEW_COMMIT_LABEL: &str = "new commit";
+
+/// The conflict labels of `@`'s tree merge in parallel: `@`, the parents with every change
+/// of the paths that feed a new commit, and the parents with the changes that stay.
+const WORKING_COPY_LABEL: &str = "@";
+const ALL_CHANGES_LABEL: &str = "parents with every change";
+const KEPT_LABEL: &str = "parents with the changes that stay";
 
 /// The value of `path` with the hunks moved into existing commits and the parts of changes
 /// that `taken` accepts: the value in `@` when that is every change of the path.

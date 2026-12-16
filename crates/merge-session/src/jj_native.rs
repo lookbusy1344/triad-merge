@@ -13,7 +13,7 @@ use vcs_jj::JjRepository;
 pub use vcs_jj::{
     AbsorbHunk, AbsorbRequest, Absorbed, ChangeVersion, CommitEffect, Destination, Evolog,
     FileVersion, Goes, HunkChoice, Interdiff, JjError, Origin, Rewrite, SHORT_ID, StackCommit,
-    StackPath, Stay, Undone, VersionOperation, VersionState,
+    StackPath, Stay, Undoable, Undone, VersionOperation, VersionState,
 };
 pub use vcs_jj::{
     ChangeKind, LineSide, LineTo, Placement, Split, SplitChange, SplitRequest, SplitState,
@@ -314,6 +314,20 @@ pub fn undo_absorb(
     discovery: &Discovery,
 ) -> Result<Undone, ResolveError> {
     Ok(open(cwd, discovery, "absorb")?.undo_absorb(applied_at)?)
+}
+
+/// Undo the split written at operation `applied_at` in the jj repository holding `cwd`
+/// (spec §7.5.6).
+///
+/// # Errors
+///
+/// As [`open`]; and [`ResolveError::Vcs`] as [`JjRepository::undo_split`] fails.
+pub fn undo_split(
+    cwd: &Path,
+    applied_at: &str,
+    discovery: &Discovery,
+) -> Result<Undone, ResolveError> {
+    Ok(open(cwd, discovery, "split")?.undo_split(applied_at)?)
 }
 
 /// What `absorb`'s listing says after a hunk that stays in the working copy, and why

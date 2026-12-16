@@ -6,11 +6,14 @@
 //! dot or a mark sends its hunk to the next commit, and from the last back to `@`. The commit
 //! rows route nothing. Add commit adds a new commit after the commits, with a description
 //! field. A new commit takes hunks that would stay, and whole paths, which no existing commit
-//! takes. Done is off while a new commit has no change or no description.
-//! Done writes the choices as `absorb --apply --listed-at` does, reports them and ends the
-//! run. When it leaves a commit with a new conflict or the working copy stale, the window
-//! stays, says so and lists the hunks again; Undo then puts the repository back as it was
-//! before Done. Cancel or closing the window ends the run with 0.
+//! takes. The placement button puts the new commits under `@` or on its parents.
+//! Save and Done are off while a new commit has no change or no description.
+//! Save writes the choices as `absorb --apply --listed-at` does, reports them and lists the
+//! hunks again. Done writes them in the same way and ends the run. After a Save with nothing
+//! more to move, Done ends the run without a write. When Done leaves a commit with a new
+//! conflict or the working copy stale, the window stays, says so and lists the hunks again.
+//! After a write that keeps the window, Undo puts the repository back as it was before the
+//! write. Cancel or closing the window ends the run with 0.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -21,7 +24,8 @@ use gpui_kit::{
     IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div,
 };
 use merge_session::jj_native::{
-    AbsorbHunk, AbsorbRequest, Absorbed, Destination, HunkChoice, LineTo, Rewrite, Undone,
+    AbsorbHunk, AbsorbRequest, Absorbed, Destination, HunkChoice, LineTo, Placement, Rewrite,
+    Undoable,
 };
 use merge_session::repository::Discovery;
 use merge_session::resolve::ResolveError;
@@ -31,7 +35,7 @@ use crate::diff_window::DiffWindow;
 use crate::file_list::RouteMenu;
 use crate::new_commits::{self, NewCommits};
 use crate::pick_list;
-use crate::route_host::{self, Frame, Host, HostParts, LISTED, PARENTS_TITLE};
+use crate::route_host::{self, Frame, Host, HostParts, LISTED, PARENTS_TITLE, RouteHost};
 use crate::route_view::{self, RoutedChange, Source, Targets};
 use crate::strings::AbsorbTo;
 use crate::tool_window::{self, Note};
@@ -41,13 +45,13 @@ use crate::{ExitCode, strings};
 pub use crate::new_commits::{
     ADD_ID, REMOVE_ID, description_id as new_description_id, row_id as new_commit_id,
 };
+pub use crate::route_host::{PLACEMENT_ID, SAVE_ID, UNDO_ID};
 pub use crate::route_view::{
     COMMIT_COLOURS, COMMITS_COUNT_ID, COMMITS_ID, ChangeChoice, PANES_NOTE_ID,
 };
 
 /// The element ids tests look up.
 pub const DONE_ID: &str = "absorb-done";
-pub const UNDO_ID: &str = "absorb-undo";
 pub const REFRESH_ID: &str = "absorb-refresh";
 pub const KEEP_ID: &str = "absorb-keep";
 pub const NOTE_ID: &str = "absorb-note";
@@ -92,8 +96,10 @@ pub struct AbsorbWindow {
     host: Host,
     /// The last listing; none before the first lands.
     listed: Option<Absorbed>,
-    /// The operation Done last wrote on, for Undo; none once undone.
-    applied_at: Option<String>,
+    /// Save wrote hunks in this run.
+    saved: bool,
+    /// The window closes when the write in progress lands, as Done asks; Save keeps it.
+    close_after_write: bool,
 }
 
 /// Open the absorb window on `start` and list the hunks. `report` takes what Done and Undo
@@ -115,6 +121,7 @@ pub fn start(
         commits: NewCommits::new(FEWEST_NEW_COMMITS, labels),
         report: Box::new(report),
         exit: tool_window::Close::new(exit),
+        write: Undoable::Absorb,
     };
     let settings = start.settings.clone();
     route_host::open(
@@ -122,7 +129,13 @@ pub fn start(
         strings::absorb_title(),
         shared,
         AbsorbWindow::close_requested,
-        move |host| AbsorbWindow { start, host, listed: None, applied_at: None },
+        move |host| AbsorbWindow {
+            start,
+            host,
+            listed: None,
+            saved: false,
+            close_after_write: true,
+        },
         |this, cx| match this.start.listed.take() {
             Some(listed) => this.ran(Ok(listed), LISTED, cx),
             None => this.refresh(cx),
@@ -241,19 +254,37 @@ impl AbsorbWindow {
         self.host.blocked(cx)
     }
 
-    /// List the hunks again, off the UI thread; the choices start over from the listing.
-    fn refresh(&mut self, cx: &mut Context<Self>) {
-        if !self.host.busy {
-            self.run((Vec::new(), Vec::new()), Vec::new(), false, None, cx);
-        }
+    /// Whether a hunk or a line of a hunk leaves `@` now.
+    fn moves(&self, cx: &App) -> bool {
+        let (to, lines) = self.host.routing.choices(cx);
+        !(to.is_empty() && lines.is_empty())
     }
 
-    /// Whether Done has a hunk to move, each new commit has a change and a description, and
+    /// Whether Save has a hunk to move, each new commit has a change and a description, and
     /// no listing or write runs.
     fn can_apply(&self, cx: &App) -> bool {
-        let (to, lines) = self.host.routing.choices(cx);
-        let moves = !(to.is_empty() && lines.is_empty());
-        !self.host.busy && moves && self.host.blocked(cx).is_none()
+        !self.host.busy && self.moves(cx) && self.host.blocked(cx).is_none()
+    }
+
+    /// Whether Done closes without a write: Save wrote hunks, and nothing leaves `@` now.
+    fn finishes_unwritten(&self, cx: &App) -> bool {
+        self.saved && !self.moves(cx)
+    }
+
+    /// Whether Done can end the work: with nothing left to write after a Save, or as a write.
+    fn can_finish(&self, cx: &App) -> bool {
+        !self.host.busy
+            && self.listed.is_some()
+            && (self.finishes_unwritten(cx) || self.can_apply(cx))
+    }
+
+    /// Done: write the choices and close, or close when a Save left nothing to write.
+    fn finish(&mut self, cx: &mut Context<Self>) {
+        if !self.host.busy && self.finishes_unwritten(cx) {
+            self.close_requested(cx);
+        } else {
+            self.apply(true, cx);
+        }
     }
 
     /// Give the routing the names of the targets, after the number of new commits changed.
@@ -278,7 +309,8 @@ impl AbsorbWindow {
     }
 
     /// Write each hunk's choice, checked against the listing's operation, off the UI thread.
-    fn apply(&mut self, cx: &mut Context<Self>) {
+    /// The window closes once they are written when `close` holds, and lists again otherwise.
+    fn apply(&mut self, close: bool, cx: &mut Context<Self>) {
         let Some(listed) = &self.listed else {
             return;
         };
@@ -302,6 +334,7 @@ impl AbsorbWindow {
         let new = self.destinations().len();
         let lines = lines.into_iter().map(|line| LineTo { commit: line.commit - new, ..line });
         let commits = self.host.commits.typed(cx);
+        self.close_after_write = close;
         self.run((choices, lines.collect()), commits, true, Some(operation), cx);
     }
 
@@ -319,12 +352,14 @@ impl AbsorbWindow {
         let AbsorbStart { cwd, paths, into, discovery, .. } = &self.start;
         let (cwd, paths, into, discovery) =
             (cwd.clone(), paths.clone(), into.clone(), discovery.clone());
+        let placement = self.host.placement;
         let ran = cx.background_spawn(async move {
             let request = AbsorbRequest {
                 into: into.as_deref(),
                 choices: &choices,
                 commits: &commits,
                 lines: &lines,
+                placement,
                 apply,
                 listed_at: listed_at.as_deref(),
                 ..AbsorbRequest::default()
@@ -348,15 +383,23 @@ impl AbsorbWindow {
             return;
         }
         match (ran, applied) {
-            (Ok(absorbed), Some(_)) if !needs_attention(&absorbed.rewrite) => {
+            (Ok(absorbed), Some(_))
+                if self.close_after_write && !needs_attention(&absorbed.rewrite) =>
+            {
                 self.close_requested(cx);
                 return;
             }
             (Ok(absorbed), Some(note)) => {
-                self.applied_at = Some(absorbed.rewrite.operation);
+                let note = if needs_attention(&absorbed.rewrite) {
+                    Note::Warning(note.into())
+                } else {
+                    Note::Outcome(note.into())
+                };
+                self.host.applied_at = Some(absorbed.rewrite.operation);
+                self.saved = true;
                 // The new commits are written: the next listing starts without one.
                 self.host.commits.reset();
-                self.host.note = Some(Note::Warning(note.into()));
+                self.host.note = Some(note);
                 // The working copy lost the moved hunks: list what is left.
                 self.refresh(cx);
             }
@@ -368,6 +411,9 @@ impl AbsorbWindow {
 
     /// Show `listed`: each hunk going where the listing sends it, on the first hunk.
     fn listed(&mut self, listed: Absorbed, cx: &mut Context<Self>) {
+        if listed.has_children {
+            self.host.placement = Placement::UnderWorkingCopy;
+        }
         let changes = listed
             .hunks
             .iter()
@@ -388,42 +434,6 @@ impl AbsorbWindow {
         let names = target_names(&listed.destinations, self.host.commits.count());
         self.host.routing.show(source, changes, targets, names, cx);
         self.listed = Some(listed);
-    }
-
-    /// Undo the last Done, off the UI thread; refused when anything followed it.
-    fn undo(&mut self, cx: &mut Context<Self>) {
-        let Some(applied_at) = self.applied_at.clone().filter(|_| !self.host.busy) else {
-            return;
-        };
-        self.host.busy = true;
-        let (cwd, discovery) = (self.start.cwd.clone(), self.start.discovery.clone());
-        let undone = cx.background_spawn(async move {
-            merge_session::jj_native::undo_absorb(&cwd, &applied_at, &discovery)
-        });
-        tool_window::receive(undone, Self::undone, cx);
-        cx.notify();
-    }
-
-    fn undone(&mut self, undone: Result<Undone, ResolveError>, cx: &mut Context<Self>) {
-        self.host.busy = false;
-        if let Ok(Undone { stale }) = undone {
-            let note = strings::absorb_undone(stale);
-            (self.host.report)(&note);
-            self.applied_at = None;
-            self.host.note =
-                Some(if stale { Note::Warning(note.into()) } else { Note::Outcome(note.into()) });
-        }
-        if self.host.end_if_closing(cx) {
-            if let Err(error) = &undone {
-                tracing::warn!(%error, "the undo failed as the window closed; the absorb stays");
-            }
-            return;
-        }
-        match undone {
-            Ok(_) => self.refresh(cx),
-            Err(error) => self.host.note = Some(Note::failed(&error)),
-        }
-        cx.notify();
     }
 
     /// Whether the window may close. Closing ends the run with 0.
@@ -462,9 +472,11 @@ impl AbsorbWindow {
     fn render_changes(&self, cx: &mut Context<Self>) -> AnyElement {
         let busy_or_unlisted = self.host.busy || self.listed.is_none();
         let add = self.host.commits.add_button(busy_or_unlisted, Self::add_commit, cx);
+        let has_children = self.listed.as_ref().is_some_and(|listed| listed.has_children);
+        let placement = self.host.placement_button(busy_or_unlisted || has_children, cx);
         let targets = self.destinations().len() + self.host.commits.count();
         let rows = self.render_commits(cx);
-        let commits = self.host.commit_list(targets, vec![add], rows);
+        let commits = self.host.commit_list(targets, vec![placement, add], rows);
         if self.hunks().is_empty() {
             let muted = cx.theme().muted_foreground;
             let empty = self
@@ -486,10 +498,27 @@ impl AbsorbWindow {
             let row = strings::absorb_hunk(&self.hunks()[hunk], to);
             route_view::current_row(CURRENT_ID, &row, cx).into_any_element()
         });
-        self.host.changes_area(current, commits, Self::apply, cx).map_or_else(
+        self.host.changes_area(current, commits, Self::finish, cx).map_or_else(
             || self.host.changes_placeholder().into_any_element(),
             IntoElement::into_any_element,
         )
+    }
+}
+
+impl RouteHost for AbsorbWindow {
+    fn host(&self) -> &Host {
+        &self.host
+    }
+
+    fn host_mut(&mut self) -> &mut Host {
+        &mut self.host
+    }
+
+    /// List the hunks again, off the UI thread; the choices start over from the listing.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        if !self.host.busy {
+            self.run((Vec::new(), Vec::new()), Vec::new(), false, None, cx);
+        }
     }
 }
 
@@ -510,20 +539,23 @@ impl Render for AbsorbWindow {
             cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx)),
         );
         let blocked = self.host.blocked(cx);
-        let apply = route_host::write_button(
-            DONE_ID,
-            strings::absorb_done(),
-            (!self.can_apply(cx), blocked.clone()),
-            Self::apply,
+        let save = Host::save_button(
+            (!self.can_apply(cx), blocked.clone().unwrap_or_else(strings::split_save)),
+            |this, cx| this.apply(false, cx),
             cx,
         );
-        let undo = self.applied_at.is_some().then(|| {
-            tool_window::button(UNDO_ID, strings::absorb_undo(), self.host.busy, cx)
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.undo(cx)))
-        });
+        let blocked = blocked.filter(|_| !self.finishes_unwritten(cx));
+        let done = route_host::write_button(
+            DONE_ID,
+            strings::absorb_done(),
+            (!self.can_finish(cx), blocked.clone()),
+            Self::finish,
+            cx,
+        );
+        let undo = self.host.undo_button((&self.start.cwd, &self.start.discovery), cx);
         let buttons = std::iter::once(refresh.into_any_element())
-            .chain(undo.map(IntoElement::into_any_element))
-            .chain([apply])
+            .chain(undo)
+            .chain([save, done])
             .collect::<Vec<_>>();
         let skipped = self.listed.as_ref().map(|listed| &listed.skipped).filter(|s| !s.is_empty());
         let skipped = skipped.map(|skipped| {
