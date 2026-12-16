@@ -9,7 +9,8 @@ mod jj_repo {
         assert_route_column,
     };
     use crate::common::{
-        bounds, click_and_wait as click, label, press_and_wait as press, type_text, viewport_width,
+        bounds, click_and_wait as click, label, press_and_wait as press, shown, type_text,
+        viewport_width,
     };
     use gpui_kit::base::input::EditorState;
     use gpui_kit::{Entity, TestAppContext};
@@ -380,6 +381,38 @@ mod jj_repo {
         click(cx, started.window, dot);
         assert_eq!(targets(cx, &started.view), [None, None, None]);
         assert_eq!(current(cx, &started.view), Some(0), "a dot routes without moving");
+    }
+
+    #[gpui_kit::test]
+    fn only_a_last_commit_with_no_change_after_commit_1_can_be_removed(cx: &mut TestAppContext) {
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        assert!(!shown(cx, started.window, REMOVE_ID), "the split keeps one commit");
+        click(cx, started.window, ADD_ID);
+        assert!(shown(cx, started.window, REMOVE_ID));
+        send(cx, &started, "2");
+        assert!(!shown(cx, started.window, REMOVE_ID), "commit 2 takes change 1");
+        send(cx, &started, "secondary-up");
+        send(cx, &started, "0");
+        click(cx, started.window, REMOVE_ID);
+        assert!(!shown(cx, started.window, commit_id(2)));
+        assert_eq!(
+            change_choices(cx, &started).into_iter().map(|(label, _)| label).collect::<Vec<_>>(),
+            ["Send to commit 1", "Keep in @"]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn commits_stop_at_nine(cx: &mut TestAppContext) {
+        const MOST: usize = 9;
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        for _ in 1..=MOST {
+            click(cx, started.window, ADD_ID);
+        }
+        assert!(shown(cx, started.window, commit_id(MOST)));
+        assert!(!shown(cx, started.window, commit_id(MOST + 1)));
+        assert_eq!(change_choices(cx, &started).len(), MOST + 1, "nine commits and Keep in @");
     }
 
     #[gpui_kit::test]

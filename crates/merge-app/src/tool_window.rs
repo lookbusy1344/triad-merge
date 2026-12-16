@@ -228,14 +228,26 @@ pub(crate) fn refresh_button(
     disabled: bool,
     on_click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    let label = crate::strings::refresh();
+    icon_button(id, REFRESH_ICON, (label.clone(), label), disabled, on_click)
+}
+
+/// A ghost icon button with the accessible name `label`, in a box that shows `tip`.
+pub(crate) fn icon_button(
+    id: &'static str,
+    icon: IconName,
+    (label, tip): (SharedString, SharedString),
+    disabled: bool,
+    on_click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     let button = Button::new(id)
         .ghost()
         .small()
-        .icon(REFRESH_ICON)
-        .accessibility_label(crate::strings::refresh())
+        .icon(icon)
+        .accessibility_label(label)
         .disabled(disabled)
         .on_click(on_click);
-    crate::tooltip::wrap(id, button, crate::tooltip::build(crate::strings::refresh()))
+    crate::tooltip::wrap(id, button, crate::tooltip::build(tip))
 }
 
 /// A header button that changes nothing.

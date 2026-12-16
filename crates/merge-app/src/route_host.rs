@@ -1,0 +1,317 @@
+//! The parts that the split window and the absorb window share round their routing: the
+//! window, its frame, the state of a write, the routing of the last listing and the new
+//! commits. Each host keeps what only it has: its request, its targets before the new
+//! commits, and its own buttons and footer.
+
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::{
+    AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, FocusHandle,
+    InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, Render, ScrollHandle,
+    SharedString, Stateful, Styled as _, Subscription, Window, div, px,
+};
+use merge_session::jj_native::LineTo;
+
+use crate::decorations::Fit;
+use crate::diff_window::DiffWindow;
+use crate::new_commits::{Chosen, NewCommits, RowState};
+use crate::pick_list::State;
+use crate::route_view::{
+    self, ChangeChoice, Commits, RouteView, Routed, RoutedChange, Source, Targets,
+};
+use crate::tool_window::{self, Note};
+use crate::window::{Opening, WindowSettings};
+use crate::{ExitCode, tooltip};
+
+/// The size of a routing window: the file list, two panes of the diff window and the commits.
+const WINDOW_WIDTH: Pixels = px(1280.);
+const WINDOW_HEIGHT: Pixels = px(800.);
+
+/// The title of the left pane when no parent is named: the parents of `@`.
+pub(crate) const PARENTS_TITLE: &str = "@-";
+
+/// A listing handed to a window is a listing, not a write.
+pub(crate) const LISTED: bool = false;
+
+/// The routing of a host: the view of its last listing, none before the first lands. A
+/// change in the view renders the host again.
+#[derive(Default)]
+pub(crate) struct Routing(Option<(Entity<RouteView>, Subscription)>);
+
+impl Routing {
+    /// Show `changes` from `source`, each going to its target in `targets`, by `names`.
+    pub(crate) fn show<T: 'static>(
+        &mut self,
+        source: Source,
+        changes: Vec<RoutedChange>,
+        targets: Vec<Option<usize>>,
+        names: Targets,
+        cx: &mut Context<T>,
+    ) {
+        let view = cx.new(|cx| RouteView::new(source, changes, targets, names, cx));
+        let subscription = cx.subscribe(&view, |_, _, _: &Routed, cx| cx.notify());
+        self.0 = Some((view, subscription));
+    }
+
+    pub(crate) fn view(&self) -> Option<&Entity<RouteView>> {
+        self.0.as_ref().map(|(view, _)| view)
+    }
+
+    /// Each change's target, from 1; none where it stays in the source.
+    pub(crate) fn targets<'a>(&self, cx: &'a App) -> &'a [Option<usize>] {
+        self.view().map_or(&[], |view| view.read(cx).targets())
+    }
+
+    /// The change the keys route, from 0.
+    pub(crate) fn current(&self, cx: &App) -> Option<usize> {
+        self.view().and_then(|view| view.read(cx).current())
+    }
+
+    /// Where the current change goes.
+    pub(crate) fn chosen(&self, cx: &App) -> Chosen {
+        let to = self.current(cx).and_then(|change| self.targets(cx).get(change).copied());
+        to.map_or(Chosen::Nothing, |to| to.map_or(Chosen::Source, Chosen::Target))
+    }
+
+    /// The diff view of the file the panes show, once it has loaded.
+    pub(crate) fn shown_diff<'a>(&self, cx: &'a App) -> Option<&'a Entity<DiffWindow>> {
+        self.view().and_then(|view| view.read(cx).shown_diff())
+    }
+
+    /// The items of the menu of the current change.
+    pub(crate) fn change_choices(&self, cx: &App) -> Vec<ChangeChoice> {
+        self.view().map_or_else(Vec::new, |view| view.read(cx).change_choices())
+    }
+
+    /// The number of changes with a part that goes to `to`, or stays in the source for none.
+    pub(crate) fn count(&self, to: Option<usize>, cx: &App) -> usize {
+        self.view().map_or(0, |view| view.read(cx).count(to))
+    }
+
+    /// The targets of the changes that go to a target, and the lines sent apart from their
+    /// change.
+    pub(crate) fn choices(&self, cx: &App) -> (Vec<(usize, usize)>, Vec<LineTo>) {
+        self.view().map_or_else(Default::default, |view| view.read(cx).choices())
+    }
+
+    /// Give the view the names of the targets, after their number changed.
+    pub(crate) fn set_names(&self, names: Targets, cx: &mut App) {
+        if let Some(view) = self.view() {
+            view.update(cx, |view, cx| view.set_names(names, cx));
+        }
+    }
+
+    /// Load the panes of the shown file.
+    pub(crate) fn prepare(&self, window: &mut Window, cx: &mut App) {
+        if let Some(view) = self.view().cloned() {
+            view.update(cx, |view, cx| view.prepare(window, cx));
+        }
+    }
+}
+
+/// What a host shares: the report of its writes, its close, its routing and new commits, the
+/// state of its job, its status line and its focus.
+pub(crate) struct Host {
+    /// Takes what a write did, for the terminal.
+    pub report: Box<dyn Fn(&str)>,
+    close: tool_window::Close,
+    fit: Fit,
+    pub routing: Routing,
+    pub commits: NewCommits,
+    /// A listing or a write runs.
+    pub busy: bool,
+    /// What happened last, or an error.
+    pub note: Option<Note>,
+    /// The focus of the files and the panes, where the keys route the current change.
+    pub changes_focus: FocusHandle,
+    commits_focus: FocusHandle,
+    commits_scroll: ScrollHandle,
+    band_opacity: merge_config::settings::Themed<f32>,
+}
+
+/// What a window gives its [`Host`].
+pub(crate) struct HostParts {
+    pub commits: NewCommits,
+    /// Takes what a write did, for the terminal.
+    pub report: Box<dyn Fn(&str)>,
+    /// Ends the run.
+    pub exit: tool_window::Close,
+}
+
+/// Open a routing window titled `title`, in the theme and colours of `settings`. `build` makes
+/// the host's view from the shared [`Host`] of `parts`. `opened` takes the view once the
+/// window shows.
+pub(crate) fn open<V: Render>(
+    settings: &WindowSettings,
+    title: SharedString,
+    HostParts { commits, report, exit }: HostParts,
+    close: fn(&mut V, &mut Context<V>) -> bool,
+    build: impl FnOnce(Host) -> V + 'static,
+    opened: impl FnOnce(&mut V, &mut Context<V>) + 'static,
+    cx: &mut App,
+) -> Opening<V> {
+    let band_opacity = settings.colours.band_opacity;
+    let opening = tool_window::open(
+        settings.theme,
+        settings.colours,
+        gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
+        Some(title),
+        close,
+        cx,
+        move |changes_focus, cx| {
+            build(Host {
+                report,
+                close: exit,
+                fit: Fit::default(),
+                routing: Routing::default(),
+                commits,
+                busy: false,
+                note: None,
+                changes_focus,
+                commits_focus: cx.focus_handle(),
+                commits_scroll: ScrollHandle::new(),
+                band_opacity,
+            })
+        },
+    );
+    crate::window::then_update(opening, cx, move |view, cx| view.update(cx, opened))
+}
+
+/// The parts of a routing window's frame that a host fills.
+pub(crate) struct Frame {
+    pub title: SharedString,
+    pub summary_id: &'static str,
+    pub summary: Option<SharedString>,
+    /// The buttons of the header, the write last.
+    pub buttons: Vec<AnyElement>,
+    pub note_id: &'static str,
+    /// Why the write is off, which the status line shows when it has no other note.
+    pub blocked: Option<SharedString>,
+    /// The files, the panes and the commits.
+    pub changes: AnyElement,
+}
+
+impl Host {
+    #[must_use]
+    pub(crate) fn note(&self) -> Option<&str> {
+        self.note.as_ref().map(Note::text)
+    }
+
+    /// The number of changes with a part that goes to `to`, or stays in the source for none.
+    pub(crate) fn count(&self, to: Option<usize>, cx: &App) -> usize {
+        self.routing.count(to, cx)
+    }
+
+    /// Why the write is off: a new commit with no change or no description.
+    pub(crate) fn blocked(&self, cx: &App) -> Option<SharedString> {
+        self.commits.blocked(&|target| self.count(Some(target), cx), cx)
+    }
+
+    /// Remove the last new commit while it takes no change. Tells whether it removed one.
+    pub(crate) fn remove_commit(&mut self, cx: &App) -> bool {
+        let routing = &self.routing;
+        self.commits.remove(&|target| routing.count(Some(target), cx))
+    }
+
+    /// Whether the window may close. Closing ends the run with 0.
+    pub(crate) fn close_requested(&mut self, cx: &mut App) -> bool {
+        self.close.request(None, self.busy, ExitCode::Resolved, cx)
+    }
+
+    /// End the run when a close waits and no job runs.
+    pub(crate) fn end_if_closing(&self, cx: &mut App) -> bool {
+        self.close.finish_if_ready(self.busy, ExitCode::Resolved, cx)
+    }
+
+    /// Give each new commit its description field, and load the panes of the shown file.
+    pub(crate) fn prepare<T: 'static>(&mut self, window: &mut Window, cx: &mut Context<T>) {
+        self.commits.prepare(window, cx);
+        self.routing.prepare(window, cx);
+    }
+
+    /// What the rows of the commits show: the target of the current change, off without one.
+    pub(crate) fn row_state(&self, cx: &App) -> RowState {
+        RowState {
+            chosen: self.routing.chosen(cx),
+            state: State { disabled: self.routing.current(cx).is_none(), ..State::default() },
+            band_opacity: self.band_opacity.get(cx.theme().is_dark()),
+        }
+    }
+
+    /// The rows of the new commits. The last takes the button that removes it with `remove`.
+    pub(crate) fn commit_rows<T: 'static>(
+        &self,
+        shown: &RowState,
+        remove: fn(&mut T, &mut Context<T>),
+        cx: &Context<T>,
+    ) -> Vec<AnyElement> {
+        self.commits.rows(shown, &|target| self.count(Some(target), cx), remove, cx)
+    }
+
+    /// The commit list: `targets` counted in its heading, with `buttons` and `rows`.
+    pub(crate) fn commit_list(
+        &self,
+        targets: usize,
+        buttons: Vec<AnyElement>,
+        rows: Vec<AnyElement>,
+    ) -> Commits<'_> {
+        Commits { targets, buttons, focus: &self.commits_focus, scroll: &self.commits_scroll, rows }
+    }
+
+    /// The files and the panes, with `current` over the panes, beside `commits`; none before
+    /// the first listing. Enter in them does `write`.
+    pub(crate) fn changes_area<T: 'static>(
+        &self,
+        current: Option<AnyElement>,
+        commits: Commits<'_>,
+        write: fn(&mut T, &mut Context<T>),
+        cx: &Context<T>,
+    ) -> Option<Div> {
+        let view = self.routing.view()?;
+        let area = route_view::changes_area(view, &self.changes_focus, current, commits, cx);
+        Some(area.on_action(
+            cx.listener(move |this, _: &route_view::WriteChoices, _, cx| write(this, cx)),
+        ))
+    }
+
+    /// The space of the changes before the first listing, which holds the focus the window
+    /// opens on.
+    pub(crate) fn changes_placeholder(&self) -> Div {
+        div().track_focus(&self.changes_focus).flex_1().min_w_0()
+    }
+
+    /// The frame of the window: the header, the status line and the changes. `close` decides
+    /// whether a close goes ahead.
+    pub(crate) fn frame<T: 'static>(
+        &self,
+        parts: Frame,
+        close: fn(&mut T, &mut Context<T>) -> bool,
+        window: &Window,
+        cx: &Context<T>,
+    ) -> Stateful<Div> {
+        let note = tool_window::note_or_blocked(self.note.as_ref(), parts.blocked);
+        let this = cx.entity().downgrade();
+        tool_window::frame(&self.fit, parts.title, window, cx, move |_, cx| {
+            this.update(cx, close).unwrap_or(true)
+        })
+        .child(tool_window::header(parts.summary_id, parts.summary, parts.buttons, cx))
+        .children(tool_window::status(parts.note_id, note.as_ref(), cx))
+        .child(tool_window::body().child(parts.changes))
+    }
+}
+
+/// The button that writes the choices with `write`. While `blocked` holds a reason, it is off
+/// and its tooltip gives the reason.
+pub(crate) fn write_button<T: 'static>(
+    id: &'static str,
+    label: SharedString,
+    (disabled, blocked): (bool, Option<SharedString>),
+    write: fn(&mut T, &mut Context<T>),
+    cx: &Context<T>,
+) -> AnyElement {
+    let button = tool_window::write_button(id, label, disabled, cx)
+        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| write(this, cx)));
+    match blocked {
+        Some(reason) => tooltip::wrap(id, button, tooltip::build(reason)).into_any_element(),
+        None => button.into_any_element(),
+    }
+}

@@ -9,7 +9,7 @@ mod jj_repo {
         BUTTON_HEIGHT, ROW_HEIGHT, SIDE, assert_refresh, assert_route_column,
     };
     use crate::common::{
-        act, bounds, click_and_wait as click, label, press_and_wait as press, type_text,
+        act, bounds, click_and_wait as click, label, press_and_wait as press, shown, type_text,
         viewport_width,
     };
     use gpui_kit::test::TestWindowExt;
@@ -920,6 +920,38 @@ mod jj_repo {
         click(cx, started.window, REMOVE_ID);
         assert_eq!(apply_blocked(cx, &started), None);
         assert_eq!(change_choices(cx, &started).len(), 3, "two commits and Keep in @");
+    }
+
+    #[gpui_kit::test]
+    fn a_new_commit_that_takes_a_hunk_has_no_remove_button(cx: &mut TestAppContext) {
+        let (fixture, ..) = with_new_file();
+        let started = start(cx, &fixture);
+        assert!(!shown(cx, started.window, REMOVE_ID), "no new commit to remove");
+        click(cx, started.window, ADD_ID);
+        assert!(shown(cx, started.window, REMOVE_ID));
+        to_new_file(cx, &started);
+        send(cx, &started, "3");
+        assert!(!shown(cx, started.window, REMOVE_ID), "new commit 1 takes the new file");
+        click(cx, started.window, ADD_ID);
+        // Only the last new commit has the button.
+        assert!(shown(cx, started.window, REMOVE_ID));
+        click(cx, started.window, REMOVE_ID);
+        assert!(!shown(cx, started.window, new_commit_id(2)));
+        assert!(shown(cx, started.window, new_commit_id(1)));
+    }
+
+    #[gpui_kit::test]
+    fn new_commits_stop_at_the_ninth_target(cx: &mut TestAppContext) {
+        // Two commits a hunk may go into, so seven new commits reach digit 9.
+        const NEW_COMMITS: usize = 7;
+        let (fixture, ..) = stack();
+        let started = start(cx, &fixture);
+        for _ in 0..=NEW_COMMITS {
+            click(cx, started.window, ADD_ID);
+        }
+        assert_eq!(label(cx, started.window, new_commit_id(NEW_COMMITS)), "9 New commit 7");
+        assert!(!shown(cx, started.window, new_commit_id(NEW_COMMITS + 1)));
+        assert_eq!(change_choices(cx, &started).len(), 10, "nine targets and Keep in @");
     }
 
     #[gpui_kit::test]

@@ -374,6 +374,11 @@ pub fn bounds(
     rendered(cx, window, |window| window.find(id).bounds())
 }
 
+/// Whether `id` is in a fresh frame.
+pub fn shown(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<ElementId>) -> bool {
+    rendered(cx, window, |window| window.try_find(id).is_some())
+}
+
 /// The accessible name of `id`; empty without one.
 pub fn label(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<ElementId>) -> String {
     rendered(cx, window, |window| window.find(id).label().unwrap_or_default().to_owned())
