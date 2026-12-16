@@ -53,12 +53,23 @@ pub(crate) fn line_top(editor: &EditorState, line: usize) -> Option<Pixels> {
     Some(px(merge_view::ruler::centred_top(row, f32::from(height), f32::from(view))))
 }
 
-/// What the strip shows: the marks, the lines they share, and the pane's scroll, whose thumb
-/// is the pane's vertical scrollbar.
+/// What the strip shows: the marks, the lines they share, the colours of their
+/// [`Style::Tinted`] runs, and the pane's scroll, whose thumb is the pane's vertical
+/// scrollbar.
 pub(crate) struct Strip {
     pub(crate) marks: Rc<[RulerMark]>,
     pub(crate) total: usize,
+    pub(crate) tints: Rc<[Hsla]>,
     pub(crate) feed: Feed,
+}
+
+impl Strip {
+    /// The colour across the mark that paints over `line`: that of the last mark that holds
+    /// it, since later marks paint over earlier ones.
+    pub(crate) fn colour_at(&self, line: usize, tones: &Tones) -> Option<Hsla> {
+        let mark = self.marks.iter().rev().find(|mark| mark.lines.contains(&line))?;
+        Some(colours(mark.style, Colouring { tones, tints: &self.tints }).0)
+    }
 }
 
 /// A press on the thumb, held until the button goes up.
@@ -88,7 +99,7 @@ pub(crate) fn strip(
     on_click: impl Fn(Click, &mut Window, &mut App) + 'static,
     on_scroll: impl Fn(f32, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let Strip { marks, total, feed } = shown;
+    let Strip { marks, total, tints, feed } = shown;
     let on_click = Rc::new(on_click);
     let laid_out: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
     let press = {
@@ -146,7 +157,8 @@ pub(crate) fn strip(
                     let scrolled = feed.scrolled();
                     let held = scrolled.map(|scrolled| thumb(scrolled, height, MIN_THUMB_PX));
                     let dragged = dragging.0.get().is_some();
-                    paint(window, bounds, &marks, total, held, dragged, &tones, foreground);
+                    let colouring = Colouring { tones: &tones, tints: &tints };
+                    paint(window, bounds, &marks, total, held, dragged, colouring, foreground);
                     window.on_mouse_event({
                         let dragging = dragging.clone();
                         move |event: &MouseMoveEvent, _, window, cx| {
@@ -191,12 +203,24 @@ pub(crate) fn strip(
         )
 }
 
+/// Where a mark's colours come from: the tones, and the colours of the tinted runs.
+#[derive(Clone, Copy)]
+struct Colouring<'a> {
+    tones: &'a Tones,
+    tints: &'a [Hsla],
+}
+
 /// The colours of a run of `style`: across the whole mark, and the resolution's half of a
-/// resolved conflict or the inside of a duplicate's outline.
-fn colours(style: Style, tones: &Tones) -> (Hsla, Option<Hsla>) {
+/// resolved conflict or the inside of a duplicate's outline. A tint, soft as a change is,
+/// stands in the place of its side's tone. A run with no colour in `tints` is a defect, which
+/// shows in the conflict tone.
+fn colours(style: Style, Colouring { tones, tints }: Colouring<'_>) -> (Hsla, Option<Hsla>) {
     let conflict = tones.mark(Tone::Conflict);
     match style {
         Style::Plain(tone) => (tones.mark(tone).opacity(SOFT_MARK), None),
+        Style::Tinted(run) => {
+            (tints.get(run).map_or(conflict, |tint| tint.opacity(SOFT_MARK)), None)
+        }
         Style::Unresolved => (conflict, None),
         Style::Inherited => (tones.mark(Tone::Inherited), None),
         Style::Resolved(tone) | Style::Duplicate(tone) => {
@@ -213,7 +237,7 @@ fn paint(
     total: usize,
     held: Option<std::ops::Range<f32>>,
     dragged: bool,
-    tones: &Tones,
+    colouring: Colouring<'_>,
     foreground: Hsla,
 ) {
     let height = f32::from(bounds.size.height);
@@ -226,7 +250,7 @@ fn paint(
     };
     for run in painted(marks, total, height, RULER_MIN_MARK_PX) {
         let (from, to) = (run.px.start, run.px.end);
-        let (whole, part) = colours(run.style, tones);
+        let (whole, part) = colours(run.style, colouring);
         match (run.style, part) {
             (Style::Resolved(_), Some(part)) => {
                 let split = width * RESOLVED_SHARE;
@@ -266,11 +290,12 @@ mod tests {
     fn a_change_paints_soft_and_a_conflict_at_full_strength() {
         let palette = Palette::default();
         let tones = palette.tones(false);
-        let soft = |tone| tones.mark(tone).opacity(0.6);
-        let conflict = tones.mark(Tone::Conflict);
+        let tones = Colouring { tones, tints: &[] };
+        let soft = |tone| tones.tones.mark(tone).opacity(0.6);
+        let conflict = tones.tones.mark(Tone::Conflict);
         assert_eq!(colours(Style::Plain(Tone::Left), tones), (soft(Tone::Left), None));
         assert_eq!(colours(Style::Unresolved, tones), (conflict, None));
-        assert_eq!(colours(Style::Inherited, tones), (tones.mark(Tone::Inherited), None));
+        assert_eq!(colours(Style::Inherited, tones), (tones.tones.mark(Tone::Inherited), None));
         assert_eq!(
             colours(Style::Resolved(Tone::Right), tones),
             (conflict, Some(soft(Tone::Right)))
@@ -279,5 +304,14 @@ mod tests {
             colours(Style::Duplicate(Tone::Left), tones),
             (conflict, Some(soft(Tone::Left)))
         );
+    }
+
+    #[test]
+    fn a_tinted_run_paints_its_colour_soft_as_a_change() {
+        let palette = Palette::default();
+        let tints = [gpui_kit::hsla(0.1, 0.5, 0.5, 1.), gpui_kit::hsla(0.6, 0.5, 0.5, 1.)];
+        let colouring = Colouring { tones: palette.tones(false), tints: &tints };
+        assert_eq!(colours(Style::Tinted(1), colouring), (tints[1].opacity(0.6), None));
+        assert_eq!(colours(Style::Tinted(0), colouring), (tints[0].opacity(0.6), None));
     }
 }

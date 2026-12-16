@@ -545,6 +545,32 @@ mod jj_repo {
         assert_eq!(band_at(cx, &started, Side::Right, 1), stays);
     }
 
+    #[gpui_kit::test]
+    fn the_ruler_shows_a_change_in_the_colour_of_its_commit(cx: &mut TestAppContext) {
+        /// How much of its colour a change's ruler mark takes (`DESIGN.md` §E4).
+        const SOFT_MARK: f32 = 0.6;
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        let ruler_at = |cx: &mut TestAppContext, line| {
+            cx.read(|cx| {
+                let view = started.view.read(cx);
+                view.shown_diff(cx).expect("a file shows").read(cx).ruler_at(line, cx)
+            })
+        };
+        // Change 1 is line 2 of a.txt, change 2 line 6. Both stay in @ at the start.
+        let stays = ruler_at(cx, 1).expect("change 1 has a mark");
+        assert_eq!(ruler_at(cx, 5), Some(stays));
+        assert_eq!(ruler_at(cx, 0), None, "unchanged line 1 has no mark");
+        click(cx, started.window, ADD_ID);
+        press(cx, started.window, "2");
+        let commit_two = split_window::COMMIT_COLOURS[1].opacity(SOFT_MARK);
+        assert_eq!(ruler_at(cx, 1), Some(commit_two));
+        assert_eq!(ruler_at(cx, 5), Some(stays), "change 2 stays in @");
+        // Its dot sends change 1 on, back to @: its mark takes the colour of @ again.
+        click(cx, started.window, dot_id(0, 0));
+        assert_eq!(ruler_at(cx, 1), Some(stays));
+    }
+
     /// A press on the gutter mark beside `line`, from 0, of the shown file's `side` pane.
     fn click_mark(cx: &mut TestAppContext, started: &Started, side: Side, line: usize) {
         let editor = cx.read(|cx| {

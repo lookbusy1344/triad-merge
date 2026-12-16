@@ -607,6 +607,9 @@ pub struct DiffWindow {
     /// The right pane's scroll, for the ruler's thumb.
     ruler_feed: scrollbars::Feed,
     ruler_drag: ruler::Dragging,
+    /// The right pane's tinted line marks, in line order: the ruler shows their lines in
+    /// their colours.
+    ruler_tints: Vec<(Range<usize>, Hsla)>,
     /// Whether the panes wrap long lines.
     wrap: Wrap,
     /// Whether both panes show their whitespace (spec §5).
@@ -894,6 +897,7 @@ impl DiffWindow {
             sideways_sync: ScrollSync::default(),
             ruler_feed,
             ruler_drag: ruler::Dragging::default(),
+            ruler_tints: Vec::new(),
             wrap,
             whitespace: settings.whitespace,
             wrap_fit: None,
@@ -960,6 +964,13 @@ impl DiffWindow {
     pub fn set_line_marks(&mut self, marks: [Vec<LineMark>; 2], cx: &mut Context<Self>) {
         let tones = self.palette.tones(cx.theme().is_dark()).clone();
         let muted = cx.theme().muted_foreground;
+        let [_, right] = &marks;
+        self.ruler_tints = right
+            .iter()
+            .filter(|mark| mark.tint)
+            .map(|mark| (mark.lines.clone(), mark.colour))
+            .collect();
+        self.ruler_tints.sort_by_key(|(lines, _)| lines.start);
         for (side, marks) in SIDES.into_iter().zip(marks) {
             let text = self.pane(side).editor.read(cx).text().clone();
             let (gaps, marks): (Vec<_>, Vec<_>) =
@@ -1056,6 +1067,13 @@ impl DiffWindow {
         let text = self.pane(side).editor.read(cx).text();
         let byte = (line < text.lines_len()).then(|| text.line_start_offset(line))?;
         tint_at(&self.pane(side).painted, byte)
+    }
+
+    /// The colour of the ruler's mark across `line`, from 0, of the right pane, if one lies
+    /// there.
+    #[must_use]
+    pub fn ruler_at(&self, line: usize, cx: &App) -> Option<Hsla> {
+        self.ruler_strip().colour_at(line, self.palette.tones(cx.theme().is_dark()))
     }
 
     #[must_use]
@@ -2614,11 +2632,7 @@ impl DiffWindow {
 
     /// The overview ruler beside the right pane, with the pane's vertical scrollbar thumb.
     fn render_ruler(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let shown = ruler::Strip {
-            marks: merge_view::ruler::diff_marks(self.session.document(), Side::Right).collect(),
-            total: merge_view::ruler::diff_total(self.session.document(), Side::Right),
-            feed: self.ruler_feed.clone(),
-        };
+        let shown = self.ruler_strip();
         let (this, scrolled) = (cx.entity().downgrade(), cx.entity().downgrade());
         ruler::strip(
             DIFF_RULER_ID,
@@ -2637,6 +2651,24 @@ impl DiffWindow {
                 }));
             },
         )
+    }
+
+    /// What the ruler shows: the right pane's changes, with the lines of its tinted line marks
+    /// in their colours.
+    fn ruler_strip(&self) -> ruler::Strip {
+        let doc = self.session.document();
+        let runs: Vec<Range<usize>> =
+            self.ruler_tints.iter().map(|(lines, _)| lines.clone()).collect();
+        ruler::Strip {
+            marks: merge_view::ruler::tinted(
+                merge_view::ruler::diff_marks(doc, Side::Right),
+                &runs,
+            )
+            .into(),
+            total: merge_view::ruler::diff_total(doc, Side::Right),
+            tints: self.ruler_tints.iter().map(|(_, colour)| *colour).collect(),
+            feed: self.ruler_feed.clone(),
+        }
     }
 
     /// Go to the region a ruler mark stands for, or scroll the right pane to the line clicked.

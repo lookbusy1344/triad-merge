@@ -1991,6 +1991,7 @@ impl MergeWindow {
         let shown = ruler::Strip {
             marks: Rc::clone(&self.ruler),
             total: merge_view::ruler::total(self.session.document()),
+            tints: Rc::default(),
             feed: self.ruler_feed.clone(),
         };
         let (this, result) = (cx.entity().downgrade(), self.result.downgrade());

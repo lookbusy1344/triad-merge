@@ -28,6 +28,9 @@ pub enum Style {
     /// One copy of a block the result holds twice: the copy's tone, outlined in the conflict
     /// tone (spec §5).
     Duplicate(Tone),
+    /// Lines that the window gives a colour of its own: the colour of the run of that index
+    /// in the window's [`tinted`] runs.
+    Tinted(usize),
 }
 
 /// One region's mark: the lines it covers in the text the ruler stands beside.
@@ -90,6 +93,48 @@ pub fn diff_marks(doc: &DiffDocument, side: Side) -> impl Iterator<Item = RulerM
         lines: piece.lines.start.min(total)..piece.lines.end.min(total),
         style: Style::Plain(piece.tone),
     })
+}
+
+/// `marks` with the lines of each of `runs` in [`Style::Tinted`] of that run's index. A mark
+/// that a run covers in part divides, and keeps its region in each part. An empty mark, a
+/// region with no lines on this side, takes the tint of an empty run at the same line.
+/// `runs` are in line order and do not overlap.
+#[must_use]
+pub fn tinted(marks: impl IntoIterator<Item = RulerMark>, runs: &[Range<usize>]) -> Vec<RulerMark> {
+    let mut out = Vec::new();
+    for RulerMark { region, lines, style } in marks {
+        let part = |lines: Range<usize>, style| RulerMark { region, lines, style };
+        if lines.is_empty() {
+            let at = runs.partition_point(|run| run.start < lines.start);
+            let empty = runs[at..]
+                .iter()
+                .take_while(|run| run.start == lines.start)
+                .position(Range::is_empty);
+            out.push(part(lines, empty.map_or(style, |found| Style::Tinted(at + found))));
+            continue;
+        }
+        // The runs do not overlap, so their ends rise in line order too.
+        let first = runs.partition_point(|run| run.end <= lines.start);
+        let mut at = lines.start;
+        for (index, run) in runs.iter().enumerate().skip(first) {
+            if run.start >= lines.end {
+                break;
+            }
+            let covered = run.start.max(at)..run.end.min(lines.end);
+            if covered.is_empty() {
+                continue;
+            }
+            if at < covered.start {
+                out.push(part(at..covered.start, style));
+            }
+            at = covered.end;
+            out.push(part(covered, Style::Tinted(index)));
+        }
+        if at < lines.end {
+            out.push(part(at..lines.end, style));
+        }
+    }
+    out
 }
 
 /// The lines in `side`'s text, the total a [`diff_marks`] range is a share of. An
@@ -254,6 +299,88 @@ fn share(line: usize, total: usize) -> f32 {
 )]
 fn count(lines: usize) -> f32 {
     lines as f32
+}
+
+#[cfg(test)]
+#[expect(clippy::single_range_in_vec_init, reason = "a list of tinted runs can hold one run")]
+mod tinted_tests {
+    use super::*;
+
+    fn mark(region: usize, lines: Range<usize>, style: Style) -> RulerMark {
+        RulerMark { region: RegionIx::new(region), lines, style }
+    }
+
+    const PLAIN: Style = Style::Plain(Tone::Right);
+
+    #[test]
+    fn marks_without_runs_keep_their_style() {
+        let marks = [mark(1, 2..4, PLAIN), mark(3, 6..6, PLAIN)];
+        assert_eq!(tinted(marks.clone(), &[]), marks);
+    }
+
+    #[test]
+    fn a_mark_inside_a_run_takes_the_runs_tint() {
+        let marks = [mark(1, 2..4, PLAIN), mark(3, 6..9, PLAIN)];
+        assert_eq!(
+            tinted(marks, &[0..1, 6..9]),
+            [mark(1, 2..4, PLAIN), mark(3, 6..9, Style::Tinted(1))]
+        );
+    }
+
+    #[test]
+    fn runs_inside_a_mark_divide_it() {
+        let marks = [mark(1, 1..10, PLAIN)];
+        assert_eq!(
+            tinted(marks, &[3..5, 7..8]),
+            [
+                mark(1, 1..3, PLAIN),
+                mark(1, 3..5, Style::Tinted(0)),
+                mark(1, 5..7, PLAIN),
+                mark(1, 7..8, Style::Tinted(1)),
+                mark(1, 8..10, PLAIN),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_run_across_marks_tints_the_part_of_each_and_keeps_their_regions() {
+        let marks =
+            [mark(2, 3..4, PLAIN), mark(2, 4..6, Style::Plain(Tone::Moved)), mark(5, 8..9, PLAIN)];
+        assert_eq!(
+            tinted(marks, &[2..5]),
+            [
+                mark(2, 3..4, Style::Tinted(0)),
+                mark(2, 4..5, Style::Tinted(0)),
+                mark(2, 5..6, Style::Plain(Tone::Moved)),
+                mark(5, 8..9, PLAIN),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_empty_mark_takes_the_tint_of_an_empty_run_at_its_line() {
+        let marks = [
+            mark(0, 0..0, PLAIN),
+            mark(2, 4..4, PLAIN),
+            mark(4, 7..7, PLAIN),
+            mark(6, 9..9, PLAIN),
+        ];
+        assert_eq!(
+            tinted(marks, &[0..0, 3..6, 7..7, 8..8]),
+            [
+                mark(0, 0..0, Style::Tinted(0)),
+                mark(2, 4..4, PLAIN),
+                mark(4, 7..7, Style::Tinted(2)),
+                mark(6, 9..9, PLAIN),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_empty_run_leaves_the_lines_round_it() {
+        let marks = [mark(1, 2..6, PLAIN)];
+        assert_eq!(tinted(marks.clone(), &[4..4]), marks);
+    }
 }
 
 #[cfg(test)]
