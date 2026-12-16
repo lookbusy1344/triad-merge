@@ -209,10 +209,10 @@ mod jj_repo {
     ) {
         let (fixture, _) = working_copy();
         let (started, _) = start(cx, &fixture);
-        // The column runs from under the status line, which says why Done is off, to the top
+        // The column runs from under the header, whose note says why Done is off, to the top
         // of the result footer.
-        let top = bounds(cx, started.window, split_window::NOTE_ID).bottom();
-        assert!(top > UNDER_HEADER, "the status line stands under the header");
+        assert!(shown(cx, started.window, split_window::NOTE_ID), "a blocker shows");
+        let top = UNDER_HEADER;
         let bottom = bounds(cx, started.window, split_window::RESULT_ID).top();
         // The halves share the space past the 1 px divider, which tops the commits' half.
         let divider = gpui_kit::px(1.);
@@ -803,6 +803,34 @@ mod jj_repo {
         assert_eq!(fixture.parents_of(&at), std::slice::from_ref(&second.commit.commit));
         assert_eq!(fixture.held_in(&at, "b.txt"), Held::File(B_AFTER.to_vec()));
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn skipped_paths_show_under_the_lists(cx: &mut TestAppContext) {
+        let fixture = Fixture::new();
+        // @ is a merge whose parents conflict at c.txt; the resolution on disk changes it.
+        fixture.three_way("c.txt", [b"base\n", b"left\n", b"right\n"]);
+        fixture.check_out_to_disk();
+        std::fs::write(fixture.root().join("c.txt"), b"resolved\n").expect("c.txt is written");
+        std::fs::write(fixture.root().join("d.txt"), b"d\n").expect("d.txt is written");
+        let (started, _) = start(cx, &fixture);
+        assert_eq!(
+            label(cx, started.window, split_window::SKIPPED_ID),
+            "Skipped c.txt: conflicted in the parents"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_note_shares_the_line_of_the_header(cx: &mut TestAppContext) {
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        assert_eq!(label(cx, started.window, split_window::NOTE_ID), "Commit 1 has no change");
+        let ids = (SUMMARY_ID, split_window::NOTE_ID, REFRESH_ID);
+        crate::common::tool_window::assert_note_in_header(cx, started.window, ids);
+        // The heading of the files stands right under the header, then the first file at the
+        // list inset under the heading: a list under its own header.
+        let first = bounds(cx, started.window, file_id(0)).top();
+        assert_eq!(first, UNDER_HEADER + crate::common::tool_window::LIST_TOP);
     }
 
     #[gpui_kit::test]

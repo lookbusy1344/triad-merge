@@ -206,7 +206,7 @@ absorb-undo = Скасувати поглинання
 absorb-undone = Поглинання скасовано.
 absorb-send-to = Надіслати в { $change }
 absorb-dot-commit = Фрагмент { $number } іде в { $change }
-absorb-dot-stays = Фрагмент { $number } лишається в @
+absorb-dot-stays = Фрагмент { $number } лишається в { $source }
 absorb-new-commit = Новий коміт { $commit }
 absorb-send-to-new = Надіслати в новий коміт { $commit }
 absorb-dot-new = Фрагмент { $number } іде в новий коміт { $commit }
@@ -223,9 +223,9 @@ count-new-commits =
 absorb-note = Поглинуто: { $hunks } у { $commits }.
 absorb-kept =
     { $count ->
-        [one] { $count } фрагмент залишається в @.
-        [few] { $count } фрагменти залишаються в @.
-       *[many] { $count } фрагментів залишається в @.
+        [one] { $count } фрагмент залишається в { $source }.
+        [few] { $count } фрагменти залишаються в { $source }.
+       *[many] { $count } фрагментів залишається в { $source }.
     }
 absorb-conflict = { $change } тепер має конфлікт у { $paths }.
 absorb-conflict-gone = { $change } більше не має конфлікту в { $paths }.

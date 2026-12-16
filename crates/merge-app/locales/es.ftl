@@ -198,7 +198,7 @@ absorb-undo = Deshacer
 absorb-undone = La absorción se deshizo.
 absorb-send-to = Enviar a { $change }
 absorb-dot-commit = El fragmento { $number } va a { $change }
-absorb-dot-stays = El fragmento { $number } se queda en @
+absorb-dot-stays = El fragmento { $number } se queda en { $source }
 absorb-new-commit = Commit nuevo { $commit }
 absorb-send-to-new = Enviar al commit nuevo { $commit }
 absorb-dot-new = El fragmento { $number } va al commit nuevo { $commit }
@@ -214,8 +214,8 @@ count-new-commits =
 absorb-note = Se absorbieron { $hunks } en { $commits }.
 absorb-kept =
     { $count ->
-        [one] { $count } fragmento se queda en @.
-       *[other] { $count } fragmentos se quedan en @.
+        [one] { $count } fragmento se queda en { $source }.
+       *[other] { $count } fragmentos se quedan en { $source }.
     }
 absorb-conflict = { $change } tiene ahora un conflicto en { $paths }.
 absorb-conflict-gone = { $change } ya no tiene un conflicto en { $paths }.

@@ -14,10 +14,10 @@ use gpui_kit::base::ObservedElement;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Context, Div, ElementId, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role, SharedString,
-    Size, Stateful, StatefulInteractiveElement as _, Styled as _, Task, TestSupportExt as _,
-    Window, WindowBounds, WindowOptions, div, px,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Context, Div, ElementId, Entity,
+    FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role,
+    SharedString, Size, Stateful, StatefulInteractiveElement as _, Styled as _, Task,
+    TestSupportExt as _, Window, WindowBounds, WindowOptions, div, px,
 };
 
 /// The key context of a tool window, in which Cancel and Save & Exit bind.
@@ -31,9 +31,9 @@ const SUMMARY_HEIGHT: Pixels = crate::button::HEIGHT;
 pub(crate) const SIDE: Pixels = px(12.);
 /// The space above and below the status line's text (`docs/STYLE.md`).
 const STATUS_PADDING: Pixels = px(4.);
-/// The height of a status line of one line of text: `alert::LINE_HEIGHT`, 16 px, and
-/// `STATUS_PADDING` above and below.
-const STATUS_HEIGHT: Pixels = px(24.);
+/// The space at each side of a note in the header, inside the fill of a warning: the side
+/// padding of a small button in Zed (`docs/STYLE.md`).
+const NOTE_INSET: Pixels = px(4.);
 
 /// Open a tool window of `size` that holds the `theme` setting and `colours`' ID chips. `close` says whether its close
 /// button may close it.
@@ -202,9 +202,21 @@ pub(crate) fn header(
     buttons: impl IntoIterator<Item = impl IntoElement>,
     cx: &App,
 ) -> Div {
+    header_with_note(id, summary, None, buttons, cx)
+}
+
+/// [`header`] with `note`, from [`header_note`], before the buttons.
+pub(crate) fn header_with_note(
+    id: &'static str,
+    summary: Option<SharedString>,
+    note: Option<AnyElement>,
+    buttons: impl IntoIterator<Item = impl IntoElement>,
+    cx: &App,
+) -> Div {
     let theme = cx.theme();
     let summary = summary.unwrap_or_default();
     let bar = h_flex().h(HEADER_HEIGHT).px(SIDE).gap_2().justify_between();
+    let end = h_flex().flex_1().min_w_0().justify_end().gap_2().children(note);
     div().flex_none().border_b_1().border_color(theme.border).child(
         bar.child(
             div()
@@ -219,8 +231,38 @@ pub(crate) fn header(
                 .text_color(theme.muted_foreground)
                 .child(div().min_w_0().truncate().child(summary)),
         )
-        .child(h_flex().flex_none().gap_1().children(buttons)),
+        .child(end.child(h_flex().flex_none().gap_1().children(buttons))),
     )
+}
+
+/// The note on the line of the header, before the buttons: one line that ends in an
+/// ellipsis, with the whole text in its tooltip and its accessible name. Its place stays the
+/// same as a note comes and goes, so the lists under the header never move.
+pub(crate) fn header_note(id: &'static str, note: Option<&Note>, cx: &App) -> Option<AnyElement> {
+    let theme = cx.theme();
+    note.map(|note| {
+        let (role, text) = match note {
+            Note::Outcome(text) => (Role::Status, text),
+            Note::Warning(text) | Note::Error(text) => (Role::Alert, text),
+        };
+        let line = div()
+            .id(ElementId::Name(id.into()))
+            .tooltip(crate::tooltip::build(text.clone()))
+            .test_support()
+            .role(role)
+            .aria_label(text.clone())
+            .min_w_0()
+            .px(NOTE_INSET)
+            .rounded_sm()
+            .line_height(alert::LINE_HEIGHT)
+            .child(text.clone());
+        let line = match note {
+            Note::Outcome(_) => line.text_color(theme.muted_foreground),
+            Note::Warning(_) => alert::banner_style(line, theme.warning, theme),
+            Note::Error(_) => alert::style(line, theme.danger),
+        };
+        line.truncate().into_any_element()
+    })
 }
 
 /// The icon on the header's button that lists again.
@@ -317,12 +359,6 @@ pub(crate) fn status(
         }
         Note::Error(text) => alert::style(line(id, Role::Alert, text.clone()), theme.danger),
     })
-}
-
-/// The status line in a row that keeps the height of one line when it is empty, so the
-/// lists under it stay in place as a note comes and goes. A longer note makes it taller.
-pub(crate) fn status_row(id: &'static str, note: Option<&Note>, cx: &App) -> Div {
-    div().flex_none().min_h(STATUS_HEIGHT).children(status(id, note, cx))
 }
 
 /// What the status line shows: `note`, or `blocked`, why the write button is off, in place

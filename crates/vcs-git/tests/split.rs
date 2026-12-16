@@ -497,6 +497,19 @@ fn the_hunks_are_the_ones_git_diff_shows() {
 
 /// A change that `git add` staged is a change of the files on disk against `HEAD`.
 #[test]
+fn a_binary_file_added_changed_or_deleted_is_skipped_and_stays() {
+    let fixture = checked_out(&[("gone.bin", b"\0old\n"), ("m.bin", b"\0old\n"), ("t.txt", BASE)]);
+    std::fs::remove_file(fixture.root().join("gone.bin")).expect("gone.bin is removed");
+    fixture.write("m.bin", b"\0new\n");
+    fixture.write("new.bin", b"\0new\n");
+    fixture.write("t.txt", EDITED);
+    let split = listing(&fixture);
+    assert_eq!(changes(&split), [(1, "t.txt".to_owned(), ChangeKind::Hunk, Some([1, 2, 1, 3]))]);
+    let binary = |path: &str| (camino::Utf8PathBuf::from(path), "binary file".to_owned());
+    assert_eq!(split.skipped, [binary("gone.bin"), binary("m.bin"), binary("new.bin")]);
+}
+
+#[test]
 fn a_staged_change_is_listed() {
     let fixture = checked_out(&[("a.txt", BASE)]);
     fixture.write("a.txt", EDITED);

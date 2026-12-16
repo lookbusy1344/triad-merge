@@ -682,6 +682,8 @@ mod tests {
             destinations: Vec::new(),
             skipped: vec![("b.bin".into(), "conflicted in the parents".to_owned())],
             commits: Vec::new(),
+            working_copy: true,
+            parents: Vec::new(),
             has_children: false,
             rewrite: rewrite(true, true),
         }

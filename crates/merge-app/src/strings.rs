@@ -628,13 +628,13 @@ pub(crate) fn absorb_send_to(destination: &Destination) -> SharedString {
 }
 
 /// The accessible name of hunk `number`'s dot: the commit it goes into, or none for `@`.
-pub(crate) fn absorb_dot(number: usize, to: Option<AbsorbTo<'_>>) -> SharedString {
+pub(crate) fn absorb_dot(number: usize, to: Option<AbsorbTo<'_>>, source: &str) -> SharedString {
     match to {
         Some(AbsorbTo::Commit(destination)) => {
             t!("absorb-dot-commit", number = number, change = &absorb_name(destination))
         }
         Some(AbsorbTo::New(commit)) => t!("absorb-dot-new", number = number, commit = commit),
-        None => t!("absorb-dot-stays", number = number),
+        None => t!("absorb-dot-stays", number = number, source = source),
     }
     .into()
 }
@@ -672,8 +672,19 @@ pub(crate) fn absorb_blocked(commit: usize, reason: SplitBlock) -> SharedString 
 
 /// The working-copy commit `at` as a choice, with the number of hunks kept when any. `@`
 /// names it even when its change is divergent.
-pub(crate) fn absorb_keep(at: &ChangeInfo, hunks: usize) -> Row {
-    marked_working_copy(Row { trail: with_hunks(hunks), ..described(at, false) })
+pub(crate) fn absorb_keep(at: &ChangeInfo, hunks: usize, working_copy: bool) -> Row {
+    let row = Row { trail: with_hunks(hunks), ..described(at, false) };
+    if working_copy { marked_working_copy(row) } else { row }
+}
+
+/// The name of the source of `absorbed`: jj's `@`, or the change ID of the commit `--from`
+/// names.
+pub(crate) fn absorb_source(absorbed: &Absorbed) -> SharedString {
+    if absorbed.working_copy {
+        crate::route_view::STAYS_IN_WORKING_COPY.into()
+    } else {
+        absorbed.rewrite.target.id(IdKind::Change).to_owned().into()
+    }
 }
 
 fn with_hunks(hunks: usize) -> Option<SharedString> {
@@ -694,8 +705,12 @@ pub(crate) fn absorb_note(absorbed: &Absorbed) -> String {
         commits = &t!("count-commits", count = commits.len()),
     );
     let kept = absorbed.hunks.iter().filter(|hunk| matches!(hunk.goes, Goes::Stays(_))).count();
-    let summary =
-        if kept == 0 { summary } else { format!("{summary} {}", t!("absorb-kept", count = kept)) };
+    let summary = if kept == 0 {
+        summary
+    } else {
+        let source = absorb_source(absorbed);
+        format!("{summary} {}", t!("absorb-kept", count = kept, source = &source))
+    };
     let sent = absorbed.hunks.iter().filter(|hunk| matches!(hunk.goes, Goes::New(_))).count();
     let new = (!absorbed.commits.is_empty()).then(|| {
         t!(
@@ -943,13 +958,13 @@ pub(crate) fn split_note(changes: usize, commits: usize, stale: bool) -> String 
 /// on each commit in turn; in parallel, the source and each commit on its parents.
 pub(crate) fn split_result(
     placement: Placement,
-    commits: usize,
+    (first, commits): (usize, usize),
     parents: &[ChangeInfo],
     source: &str,
 ) -> String {
     let parents =
         parents.iter().map(|parent| parent.id(IdKind::Change)).collect::<Vec<_>>().join(", ");
-    let numbers = (1..=commits).map(|commit| commit.to_string());
+    let numbers = (first..first + commits).map(|commit| commit.to_string());
     match placement {
         Placement::UnderWorkingCopy => std::iter::once(source.to_owned())
             .chain(numbers.rev())
@@ -2042,7 +2057,7 @@ mod tests {
         let row = absorb_hunk(&listed, Some(AbsorbTo::New(1)));
         assert_eq!(row.label(), "2 a.txt left 2..3 right 2..4 -> new 1");
         assert_eq!(row.goes, []);
-        assert_eq!(absorb_dot(2, Some(AbsorbTo::New(1))), "Hunk 2 goes into new commit 1");
+        assert_eq!(absorb_dot(2, Some(AbsorbTo::New(1)), "@"), "Hunk 2 goes into new commit 1");
         assert_eq!(absorb_send_to_new(2), "Send to new commit 2");
         assert_eq!(absorb_new_commit(3, 1, 0).label(), "3 New commit 1");
         assert_eq!(absorb_new_commit(10, 8, 2).label(), "New commit 8 · 2 hunks");
@@ -2114,19 +2129,26 @@ mod tests {
     fn a_hunk_s_dot_and_menu_name_the_commit_by_its_ids() {
         let target = destination("kkkk", Some("fix the parser"));
         assert_eq!(absorb_send_to(&target), "Send to kkkk");
-        assert_eq!(absorb_dot(3, Some(AbsorbTo::Commit(&target))), "Hunk 3 goes into kkkk");
-        assert_eq!(absorb_dot(3, None), "Hunk 3 stays in @");
+        assert_eq!(absorb_dot(3, Some(AbsorbTo::Commit(&target)), "@"), "Hunk 3 goes into kkkk");
+        assert_eq!(absorb_dot(3, None, "@"), "Hunk 3 stays in @");
+        // From a commit other than @, a hunk stays in that commit.
+        assert_eq!(absorb_dot(3, None, "mmmm"), "Hunk 3 stays in mmmm");
         // Two commits share the change's ID, so the names carry the commit's ID too.
         let copy = Destination { divergent: true, ..target };
         assert_eq!(absorb_send_to(&copy), "Send to kkkk c-kkkk");
-        assert_eq!(absorb_dot(1, Some(AbsorbTo::Commit(&copy))), "Hunk 1 goes into kkkk c-kkkk");
+        let named = absorb_dot(1, Some(AbsorbTo::Commit(&copy)), "@");
+        assert_eq!(named, "Hunk 1 goes into kkkk c-kkkk");
     }
 
     #[test]
     fn the_working_copy_as_a_choice_is_named_as_the_stack_window_names_it() {
         let at = change("wnvv", Some("fix typos"));
-        assert_eq!(absorb_keep(&at, 0).label(), "working copy wnvv fix typos");
-        let row = absorb_keep(&change("wnvv", None), 3);
+        assert_eq!(absorb_keep(&at, 0, true).label(), "working copy wnvv fix typos");
+        // A source other than @ has no mark of the working copy.
+        let other = absorb_keep(&at, 0, false);
+        assert_eq!(other.label(), "wnvv fix typos");
+        assert_eq!(other.mark, None);
+        let row = absorb_keep(&change("wnvv", None), 3, true);
         assert_eq!(row.label(), "working copy wnvv (no description set) · 3 hunks");
         assert_eq!(row.mark.as_deref(), Some("@"));
         assert_eq!(row.lead, [Part::Id(IdKind::Change, "wnvv".into())]);
@@ -2142,6 +2164,8 @@ mod tests {
             destinations: Vec::new(),
             skipped: Vec::new(),
             commits: Vec::new(),
+            working_copy: true,
+            parents: Vec::new(),
             has_children: false,
             rewrite: Rewrite {
                 target: change("kkkk", None),
@@ -2209,6 +2233,8 @@ mod tests {
             destinations: Vec::new(),
             skipped: Vec::new(),
             commits: Vec::new(),
+            working_copy: true,
+            parents: Vec::new(),
             has_children: false,
             rewrite: Rewrite {
                 target: change("wwww", None),
@@ -2255,6 +2281,8 @@ mod tests {
             destinations: Vec::new(),
             skipped: Vec::new(),
             commits: Vec::new(),
+            working_copy: true,
+            parents: Vec::new(),
             has_children: false,
             rewrite: Rewrite {
                 target: change("wwww", None),

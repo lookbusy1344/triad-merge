@@ -29,7 +29,7 @@ use merge_session::jj_native::{
 };
 use merge_session::repository::Discovery;
 use merge_session::resolve::ResolveError;
-use vcs::ChangeInfo;
+use vcs::{ChangeInfo, IdKind};
 
 use crate::diff_window::DiffWindow;
 use crate::file_list::RouteMenu;
@@ -45,7 +45,7 @@ use crate::{ExitCode, strings};
 pub use crate::new_commits::{
     ADD_ID, description_id as new_description_id, remove_id, row_id as new_commit_id,
 };
-pub use crate::route_host::{PLACEMENT_ID, SAVE_ID, UNDO_ID};
+pub use crate::route_host::{PLACEMENT_ID, RESULT_ID, SAVE_ID, SKIPPED_ID, UNDO_ID, saved_id};
 pub use crate::route_view::{
     COMMIT_COLOURS, COMMITS_COUNT_ID, COMMITS_ID, ChangeChoice, PANES_NOTE_ID,
 };
@@ -58,7 +58,6 @@ pub const NOTE_ID: &str = "absorb-note";
 pub const EMPTY_ID: &str = "absorb-empty";
 pub const SUMMARY_ID: &str = "absorb-summary";
 pub const CURRENT_ID: &str = "absorb-current";
-pub const SKIPPED_ID: &str = "absorb-skipped";
 
 /// The id of the row of destination `destination`, counted from 0, children first.
 #[must_use]
@@ -84,6 +83,8 @@ pub struct AbsorbStart {
     pub cwd: PathBuf,
     pub paths: Vec<PathBuf>,
     pub into: Option<String>,
+    /// The revset of the commit to absorb from; none for `@`.
+    pub from: Option<String>,
     /// The hunks listed before the window opened, shown first; none to list them.
     pub listed: Option<Absorbed>,
     pub settings: WindowSettings,
@@ -100,6 +101,9 @@ pub struct AbsorbWindow {
     saved: bool,
     /// The window closes when the write in progress lands, as Done asks; Save keeps it.
     close_after_write: bool,
+    /// The operation of the Save that left the source `--from` names empty without a
+    /// description, so that jj abandoned it. Nothing lists while that write stands.
+    abandoned_at: Option<String>,
 }
 
 /// Open the absorb window on `start` and list the hunks. `report` takes what Done and Undo
@@ -136,6 +140,7 @@ pub fn start(
             listed: None,
             saved: false,
             close_after_write: true,
+            abandoned_at: None,
         },
         |this, cx| match this.start.listed.take() {
             Some(listed) => this.ran(Ok(listed), LISTED, cx),
@@ -168,9 +173,14 @@ fn absorb_to(destinations: &[Destination], target: usize) -> Option<AbsorbTo<'_>
     })
 }
 
-/// The names of `destinations` and of `new_commits` new commits as targets. Only the new
-/// commits take a whole path.
-fn target_names(destinations: &[Destination], new_commits: usize) -> Targets {
+/// The names of `destinations` and of `new_commits` new commits as targets, with `source`,
+/// where a hunk stays. A hunk that stays shows jj's `@` with `at_mark`. Only the new commits
+/// take a whole path.
+fn target_names(
+    destinations: &[Destination],
+    new_commits: usize,
+    (source, at_mark): (SharedString, bool),
+) -> Targets {
     let named: Rc<[Destination]> = destinations.into();
     let send_to = destinations
         .iter()
@@ -178,13 +188,14 @@ fn target_names(destinations: &[Destination], new_commits: usize) -> Targets {
         .chain((1..=new_commits).map(strings::absorb_send_to_new))
         .collect::<Rc<[_]>>();
     Targets {
-        menu: RouteMenu {
-            send_to,
-            keep: strings::split_keep_in(route_view::STAYS_IN_WORKING_COPY),
+        menu: RouteMenu { send_to, keep: strings::split_keep_in(&source) },
+        stays_mark: if at_mark {
+            route_view::STAYS_IN_WORKING_COPY.into()
+        } else {
+            route_view::UNCHOSEN_MARK.into()
         },
-        stays_mark: route_view::STAYS_IN_WORKING_COPY.into(),
         dot: Box::new(move |number, to| {
-            strings::absorb_dot(number, to.and_then(|target| absorb_to(&named, target)))
+            strings::absorb_dot(number, to.and_then(|target| absorb_to(&named, target)), &source)
         }),
         new_from: destinations.len() + 1,
     }
@@ -201,6 +212,14 @@ impl AbsorbWindow {
     #[must_use]
     pub fn destinations(&self) -> &[Destination] {
         self.listed.as_ref().map_or(&[], |listed| &listed.destinations)
+    }
+
+    /// The name of the source, and whether it is jj's `@`; `@` before the first listing.
+    fn named(&self) -> (SharedString, bool) {
+        self.listed.as_ref().map_or_else(
+            || (route_view::STAYS_IN_WORKING_COPY.into(), true),
+            |listed| (strings::absorb_source(listed), listed.working_copy),
+        )
     }
 
     /// The destination of target `target`, from 1.
@@ -267,6 +286,11 @@ impl AbsorbWindow {
         !self.host.busy && self.moves(cx) && self.host.blocked(cx).is_none()
     }
 
+    /// Whether the source is gone: the last write abandoned it, and no Undo brought it back.
+    fn source_gone(&self) -> bool {
+        self.abandoned_at.is_some() && self.abandoned_at == self.host.applied_at
+    }
+
     /// Whether Done closes without a write: Save wrote hunks, and nothing leaves `@` now.
     fn finishes_unwritten(&self, cx: &App) -> bool {
         self.saved && !self.moves(cx)
@@ -290,7 +314,7 @@ impl AbsorbWindow {
 
     /// Give the routing the names of the targets, after the number of new commits changed.
     fn name_targets(&self, cx: &mut App) {
-        let names = target_names(self.destinations(), self.host.commits.count());
+        let names = target_names(self.destinations(), self.host.commits.count(), self.named());
         self.host.routing.set_names(names, cx);
     }
 
@@ -342,13 +366,14 @@ impl AbsorbWindow {
         cx: &mut Context<Self>,
     ) {
         self.host.busy = true;
-        let AbsorbStart { cwd, paths, into, discovery, .. } = &self.start;
-        let (cwd, paths, into, discovery) =
-            (cwd.clone(), paths.clone(), into.clone(), discovery.clone());
+        let AbsorbStart { cwd, paths, into, from, discovery, .. } = &self.start;
+        let (cwd, paths, into, from, discovery) =
+            (cwd.clone(), paths.clone(), into.clone(), from.clone(), discovery.clone());
         let placement = self.host.placement;
         let ran = cx.background_spawn(async move {
             let request = AbsorbRequest {
                 into: into.as_deref(),
+                from: from.as_deref(),
                 choices: &choices,
                 commits: &commits,
                 lines: &lines,
@@ -382,19 +407,35 @@ impl AbsorbWindow {
                 self.close_requested(cx);
                 return;
             }
-            (Ok(absorbed), Some(note)) => {
+            (Ok(mut absorbed), Some(note)) => {
                 let note = if needs_attention(&absorbed.rewrite) {
                     Note::Warning(note.into())
                 } else {
                     Note::Outcome(note.into())
                 };
-                self.host.applied_at = Some(absorbed.rewrite.operation);
+                self.host.applied_at = Some(absorbed.rewrite.operation.clone());
                 self.saved = true;
+                // The routing still holds the choices that the write took.
+                let first = self.destinations().len() + 1;
+                let written = std::mem::take(&mut absorbed.commits).into_iter().enumerate();
+                let counts = written
+                    .map(|(ix, commit)| (commit, self.host.count(Some(first + ix), cx)))
+                    .collect::<Vec<_>>();
+                self.host.keep_saved(counts.into_iter());
                 // The new commits are written: the next listing starts without one.
                 self.host.commits.reset();
                 self.host.note = Some(note);
-                // The working copy lost the moved hunks: list what is left.
-                self.refresh(cx);
+                if !absorbed.working_copy && absorbed.rewrite.latest.is_none() {
+                    // No commit has the source's change ID to list: show it empty.
+                    self.abandoned_at.clone_from(&self.host.applied_at);
+                    self.listed(
+                        Absorbed { hunks: Vec::new(), skipped: Vec::new(), ..absorbed },
+                        cx,
+                    );
+                } else {
+                    // The source lost the moved hunks: list what is left.
+                    self.refresh(cx);
+                }
             }
             (Ok(listed), None) => self.listed(listed, cx),
             (Err(error), _) => self.host.note = Some(Note::failed(&error)),
@@ -402,10 +443,15 @@ impl AbsorbWindow {
         cx.notify();
     }
 
-    /// Show `listed`: each hunk going where the listing sends it, on the first hunk.
+    /// Show `listed`: each hunk going where the listing sends it, on the first hunk. A source
+    /// that `--from` names lists again by its change ID, so a write that rewrites it, or a
+    /// move of `@`, keeps the window on it.
     fn listed(&mut self, listed: Absorbed, cx: &mut Context<Self>) {
         if listed.has_children {
             self.host.placement = Placement::UnderWorkingCopy;
+        }
+        if self.start.from.is_some() {
+            self.start.from = Some(listed.rewrite.target.id(IdKind::Change).to_owned());
         }
         let changes = listed
             .hunks
@@ -419,12 +465,13 @@ impl AbsorbWindow {
             cwd: self.start.cwd.clone(),
             discovery: self.start.discovery.clone(),
             at: listed.at.clone(),
-            titles: pane_titles(&listed.rewrite.target),
+            titles: pane_titles(&listed),
             settings: self.start.settings.clone(),
         };
         let targets = listed_targets(&listed);
         self.host.commits.set_first(listed.destinations.len() + 1);
-        let names = target_names(&listed.destinations, self.host.commits.count());
+        let source_name = (strings::absorb_source(&listed), listed.working_copy);
+        let names = target_names(&listed.destinations, self.host.commits.count(), source_name);
         self.host.routing.show(source, changes, targets, names, cx);
         self.listed = Some(listed);
     }
@@ -441,7 +488,8 @@ impl AbsorbWindow {
         let shown = self.host.row_state(cx);
         // A listing rewrites nothing, so its target is the working-copy commit as it stands.
         let keep = self.listed.as_ref().map(|listed| {
-            let content = strings::absorb_keep(&listed.rewrite.target, self.host.count(None, cx));
+            let hunks = self.host.count(None, cx);
+            let content = strings::absorb_keep(&listed.rewrite.target, hunks, listed.working_copy);
             let row = pick_list::row(KEEP_ID, &content, shown.state, cx);
             pick_list::choice(row, shown.chosen.is(None), cx).into_any_element()
         });
@@ -457,7 +505,12 @@ impl AbsorbWindow {
         });
         let rows: Vec<AnyElement> = rows.collect();
         let new = self.host.commit_rows(&shown, route_host::request_remove::<Self>, cx);
-        keep.into_iter().chain(rows).chain(new).collect()
+        // A commit that Save wrote under the source lists as a destination: one row for it.
+        let listed = |commit: &ChangeInfo| {
+            self.destinations().iter().any(|d| d.change.change_id == commit.change_id)
+        };
+        let saved = self.host.saved_rows(listed, cx);
+        keep.into_iter().chain(rows).chain(new).chain(saved).collect()
     }
 
     /// The files and the panes, with the current hunk over the panes; or that there is no
@@ -519,14 +572,20 @@ impl RouteHost for AbsorbWindow {
     }
 
     fn source_name(&self) -> SharedString {
-        route_view::STAYS_IN_WORKING_COPY.into()
+        self.named().0
     }
 }
 
-/// The panes' titles: `@-`, and `@` with the change ID of the listed `at`.
-fn pane_titles(at: &ChangeInfo) -> [String; 2] {
-    let id = at.change_id.as_deref().unwrap_or(&at.commit);
-    [PARENTS_TITLE.to_owned(), format!("{AT_TITLE} {id}")]
+/// The panes' titles: `@-` and `@` with its change ID, or for a source that `--from` names,
+/// its parents and itself by change ID.
+fn pane_titles(listed: &Absorbed) -> [String; 2] {
+    let id = |change: &ChangeInfo| change.id(IdKind::Change).to_owned();
+    let parents = listed.parents.iter().map(id).collect::<Vec<_>>().join(", ");
+    let parents =
+        if listed.working_copy || parents.is_empty() { PARENTS_TITLE.to_owned() } else { parents };
+    let source = id(&listed.rewrite.target);
+    let source = if listed.working_copy { format!("{AT_TITLE} {source}") } else { source };
+    [parents, source]
 }
 
 impl Render for AbsorbWindow {
@@ -536,7 +595,7 @@ impl Render for AbsorbWindow {
             self.listed.is_some().then(|| strings::absorb_summary(self.hunks().len()).into());
         let refresh = tool_window::refresh_button(
             REFRESH_ID,
-            self.host.busy,
+            self.host.busy || self.source_gone(),
             cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx)),
         );
         let blocked = self.host.blocked(cx);
@@ -557,13 +616,11 @@ impl Render for AbsorbWindow {
         let buttons = std::iter::once(refresh.into_any_element())
             .chain([undo, save, done])
             .collect::<Vec<_>>();
-        let skipped = self.listed.as_ref().map(|listed| &listed.skipped).filter(|s| !s.is_empty());
-        let skipped = skipped.map(|skipped| {
-            let lines = skipped
-                .iter()
-                .map(|(path, reason)| strings::absorb_skipped(path.as_str(), reason))
-                .collect::<Vec<_>>();
-            tool_window::footer(SKIPPED_ID, SharedString::from(lines.join("\n")), cx)
+        let skipped = self.listed.as_ref().and_then(|l| route_host::skipped_footer(&l.skipped, cx));
+        let result = self.listed.as_ref().map(|listed| {
+            let numbers = (self.destinations().len() + 1, self.host.commits.count());
+            let source = strings::absorb_source(listed);
+            route_host::result_footer(self.host.placement, numbers, (&listed.parents, &source), cx)
         });
         let frame = Frame {
             title: strings::absorb_title(),
@@ -574,6 +631,6 @@ impl Render for AbsorbWindow {
             blocked,
             changes: self.render_changes(cx),
         };
-        self.host.frame(frame, Self::close_requested, window, cx).children(skipped)
+        self.host.frame(frame, Self::close_requested, window, cx).children(skipped).children(result)
     }
 }

@@ -198,7 +198,7 @@ absorb-undo = Ångra
 absorb-undone = Absorberingen är ångrad.
 absorb-send-to = Skicka till { $change }
 absorb-dot-commit = Hunk { $number } går till { $change }
-absorb-dot-stays = Hunk { $number } stannar i @
+absorb-dot-stays = Hunk { $number } stannar i { $source }
 absorb-new-commit = Ny commit { $commit }
 absorb-send-to-new = Skicka till ny commit { $commit }
 absorb-dot-new = Hunk { $number } går till ny commit { $commit }
@@ -214,8 +214,8 @@ count-new-commits =
 absorb-note = { $hunks } absorberade i { $commits }.
 absorb-kept =
     { $count ->
-        [one] { $count } stycke blir kvar i @.
-       *[other] { $count } stycken blir kvar i @.
+        [one] { $count } stycke blir kvar i { $source }.
+       *[other] { $count } stycken blir kvar i { $source }.
     }
 absorb-conflict = { $change } har nu en konflikt i { $paths }.
 absorb-conflict-gone = { $change } har inte längre någon konflikt i { $paths }.

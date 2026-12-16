@@ -255,4 +255,4 @@ Built: `GitRepository::split` (`vcs-git::split`) divides the files on disk again
 
 ### L8 Parity of split and absorb
 
-Built: both windows have Save, which writes and keeps the window, and Undo of the last write that kept the window (split: jj only). Both have the placement button. `absorb --parallel` puts each new commit on the parents of `@`. Spec §7.5.3, §7.5.6. `DESIGN.md` §I4, §I8. Tests in `vcs-jj/tests/jj/absorb.rs`, `vcs-jj/tests/jj/split.rs`, `merge-app/tests/absorb.rs` and `merge-app/tests/split.rs`.
+Built: both windows have Save, which writes and keeps the window, and Undo of the last write that kept the window (split: jj only). Both have the placement button and its footer, rows for the new commits that a Save wrote, and the footer of skipped paths. `absorb --parallel` puts each new commit on the parents of `@`. `absorb -f REV` absorbs from another commit, as split's `-r` splits one. Both skip binary files. Spec §7.5.3, §7.5.6. `DESIGN.md` §I4, §I8. Tests in `vcs-jj/tests/jj/absorb.rs`, `vcs-jj/tests/jj/split.rs`, `merge-app/tests/absorb.rs` and `merge-app/tests/split.rs`.

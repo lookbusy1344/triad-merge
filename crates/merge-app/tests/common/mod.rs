@@ -294,6 +294,23 @@ pub mod tool_window {
         );
     }
 
+    /// STYLE.md § Tool window: the note of the split and absorb windows takes one line of the
+    /// header, centred, between the summary and the first button.
+    pub fn assert_note_in_header(
+        cx: &mut TestAppContext,
+        window: AnyWindowHandle,
+        (summary, note, first_button): (&'static str, &'static str, &'static str),
+    ) {
+        let note_at = bounds(cx, window, note);
+        assert_eq!(note_at.center().y, HEADER_HEIGHT / 2., "note centred in the header");
+        assert_eq!(note_at.size.height, TEXT_LINE_HEIGHT, "note on one line");
+        assert!(note_at.left() > bounds(cx, window, summary).right(), "note after the summary");
+        assert!(
+            note_at.right() < bounds(cx, window, first_button).left(),
+            "note before the buttons"
+        );
+    }
+
     /// STYLE.md § File list: the column of the split and absorb windows, with its 1 px
     /// border at the right.
     pub const ROUTE_COLUMN: Pixels = px(320.);

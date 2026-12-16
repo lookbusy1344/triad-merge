@@ -1127,3 +1127,102 @@ fn in_parallel_absorb_refuses_a_working_copy_with_children() {
     let chained = AbsorbRequest { placement: Placement::UnderWorkingCopy, ..request };
     open(&fixture).absorb(&chained).expect("the chain is written");
 }
+
+/// `one` writes `a.txt`, and `fix` on it changes line 2 of `a.txt`. The working copy sits on
+/// `fix` and adds `b.txt`.
+fn fix_under_at(description: &str) -> (Fixture, Committed, Committed) {
+    let fixture = Fixture::new();
+    let one = fixture.commit_on(&[], "one", &[("a.txt", b"1\n2\n3\n")]);
+    let fix = fixture.commit_merged(&[&one], description, &[("a.txt", b"1\nTWO\n3\n")]);
+    fixture.check_out(&[&fix]);
+    fixture.check_out_to_disk();
+    std::fs::write(fixture.root().join("b.txt"), b"new\n").expect("b.txt is written");
+    (fixture, one, fix)
+}
+
+fn from(fixture: &Fixture, source: &Committed, apply: bool) -> Absorbed {
+    open(fixture)
+        .absorb(&AbsorbRequest { from: Some(&source.change_id), apply, ..AbsorbRequest::default() })
+        .expect("the hunks of the source are listed")
+}
+
+#[test]
+fn from_absorbs_the_changes_of_another_commit_and_rebases_at() {
+    let (fixture, one, fix) = fix_under_at("fix");
+    let listing = from(&fixture, &fix, false);
+    assert!(!listing.working_copy, "the source is not @");
+    // The new file of @ is not a change of `fix`.
+    assert_eq!(summary(&listing), [(1, "a.txt", [1, 2, 1, 2], into(&one))]);
+    assert_eq!(listing.hunks.len(), 1);
+    let parents: Vec<&str> = listing.parents.iter().map(|p| p.id(IdKind::Commit)).collect();
+    assert_eq!(parents, [short(&one)]);
+    let written = from(&fixture, &fix, true);
+    let one = fixture.latest(&one);
+    assert_eq!(fixture.held_in(&one, "a.txt"), Held::File(b"1\nTWO\n3\n".to_vec()));
+    // `fix` has a description, so it stays, empty, on the rewritten `one`.
+    let fix = fixture.latest(&fix);
+    assert_eq!(
+        written.rewrite.latest.as_ref().map(vcs::CommitId::as_str),
+        Some(fix.commit.as_str())
+    );
+    assert_eq!(fixture.parents_of(&fix), std::slice::from_ref(&one.commit));
+    assert_eq!(fixture.held_in(&fix, "a.txt"), Held::File(b"1\nTWO\n3\n".to_vec()));
+    let at = fixture.working_copy_commit();
+    assert_eq!(fixture.parents_of(&at), [fix.commit]);
+    assert_eq!(fixture.held_in(&at, "b.txt"), Held::File(b"new\n".to_vec()));
+}
+
+#[test]
+fn from_abandons_a_source_left_empty_without_a_description() {
+    let (fixture, one, fix) = fix_under_at("");
+    let written = from(&fixture, &fix, true);
+    assert_eq!(written.rewrite.latest, None, "no commit is left for the change");
+    let one = fixture.latest(&one);
+    assert!(fixture.visible_commits().iter().all(|v| v.commit.change_id != fix.change_id));
+    let at = fixture.working_copy_commit();
+    assert_eq!(fixture.parents_of(&at), [one.commit]);
+    assert_eq!(fixture.held_in(&at, "a.txt"), Held::File(b"1\nTWO\n3\n".to_vec()));
+}
+
+#[test]
+fn a_binary_file_is_skipped() {
+    let fixture = Fixture::new();
+    let one = fixture.commit_on(&[], "one", &[("a.txt", b"1\n"), ("d.bin", b"\0one\n")]);
+    fixture.check_out(&[&one]);
+    fixture.check_out_to_disk();
+    std::fs::write(fixture.root().join("d.bin"), b"\0two\n").expect("d.bin is written");
+    std::fs::write(fixture.root().join("e.bin"), b"\0new\n").expect("e.bin is written");
+    let listing = listed(&fixture, &[], false);
+    assert_eq!(listing.hunks, []);
+    let binary = "binary file".to_owned();
+    assert_eq!(listing.skipped, [("d.bin".into(), binary.clone()), ("e.bin".into(), binary)]);
+}
+
+/// A type change skips the path when either side is a binary file, as split does.
+#[test]
+fn a_binary_file_that_a_symlink_replaces_or_replaces_is_skipped() {
+    let fixture = Fixture::new();
+    let one = fixture.commit_entries_on(
+        &[],
+        "one",
+        &[
+            ("a.bin", Entry::File(b"\0one\n")),
+            ("a.txt", Entry::File(b"1\n2\n3\n")),
+            ("b.bin", Entry::Symlink("elsewhere")),
+        ],
+    );
+    let fix = fixture.commit_over(
+        &[&one],
+        "fix",
+        &[
+            ("a.bin", Some(Entry::Symlink("elsewhere"))),
+            ("a.txt", Some(Entry::File(b"1\nTWO\n3\n"))),
+            ("b.bin", Some(Entry::File(b"\0two\n"))),
+        ],
+    );
+    let listing = from(&fixture, &fix, false);
+    assert_eq!(summary(&listing), [(1, "a.txt", [1, 2, 1, 2], into(&one))]);
+    assert_eq!(listing.hunks.len(), 1, "no whole path is listed");
+    let binary = "binary file".to_owned();
+    assert_eq!(listing.skipped, [("a.bin".into(), binary.clone()), ("b.bin".into(), binary)]);
+}

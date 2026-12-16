@@ -198,7 +198,7 @@ absorb-undo = Herstel
 absorb-undone = Het absorberen is ongedaan gemaakt.
 absorb-send-to = Naar { $change } sturen
 absorb-dot-commit = Hunk { $number } gaat naar { $change }
-absorb-dot-stays = Hunk { $number } blijft in @
+absorb-dot-stays = Hunk { $number } blijft in { $source }
 absorb-new-commit = Nieuwe commit { $commit }
 absorb-send-to-new = Naar nieuwe commit { $commit } sturen
 absorb-dot-new = Hunk { $number } gaat naar nieuwe commit { $commit }
@@ -214,8 +214,8 @@ count-new-commits =
 absorb-note = { $hunks } geabsorbeerd in { $commits }.
 absorb-kept =
     { $count ->
-        [one] { $count } hunk blijft in @.
-       *[other] { $count } hunks blijven in @.
+        [one] { $count } hunk blijft in { $source }.
+       *[other] { $count } hunks blijven in { $source }.
     }
 absorb-conflict = { $change } heeft nu een conflict in { $paths }.
 absorb-conflict-gone = { $change } heeft geen conflict meer in { $paths }.

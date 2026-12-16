@@ -199,7 +199,7 @@ absorb-undo = Annuler l’absorption
 absorb-undone = L’absorption est annulée.
 absorb-send-to = Envoyer vers { $change }
 absorb-dot-commit = Le bloc { $number } va dans { $change }
-absorb-dot-stays = Le bloc { $number } reste dans @
+absorb-dot-stays = Le bloc { $number } reste dans { $source }
 absorb-new-commit = Nouveau commit { $commit }
 absorb-send-to-new = Envoyer au nouveau commit { $commit }
 absorb-dot-new = Le bloc { $number } va dans le nouveau commit { $commit }
@@ -215,8 +215,8 @@ count-new-commits =
 absorb-note = Absorption de { $hunks } dans { $commits }.
 absorb-kept =
     { $count ->
-        [one] { $count } section reste dans @.
-       *[other] { $count } sections restent dans @.
+        [one] { $count } section reste dans { $source }.
+       *[other] { $count } sections restent dans { $source }.
     }
 absorb-conflict = { $change } a maintenant un conflit dans { $paths }.
 absorb-conflict-gone = { $change } n’a plus de conflit dans { $paths }.

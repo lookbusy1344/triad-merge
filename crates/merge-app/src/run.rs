@@ -356,6 +356,7 @@ fn run_absorb(
         cwd,
         paths: absorb.paths,
         into: absorb.into,
+        from: absorb.from,
         listed: listing.and_then(Listing::absorb),
         settings,
         discovery: repo.discovery().clone(),

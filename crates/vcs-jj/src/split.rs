@@ -20,8 +20,8 @@ use vcs::VcsError;
 use crate::native::Mutated;
 use crate::{JjError, JjRepository, Revsets, backend};
 use vcs::split::{
-    ChangeKind, Held, Item, Placement, RangePair, Split, SplitChange, SplitError, SplitRequest,
-    SplitState, choose, describe, is_binary, text_with,
+    BINARY_REASON, ChangeKind, Held, Item, Placement, RangePair, Split, SplitChange, SplitError,
+    SplitRequest, SplitState, choose, describe, is_binary, text_with,
 };
 
 /// The operation a write records.
@@ -201,6 +201,21 @@ impl JjRepository {
             };
             let index = paths.len();
             let whole = |kind| Item::whole(index, kind);
+            let binary = |value: Option<&TreeValue>| match value {
+                Some(TreeValue::File { id, .. }) => {
+                    Ok(is_binary(&self.read_file(&entry.path, id)?))
+                }
+                _ => Ok::<_, VcsError>(false),
+            };
+            // A file changed in place is read once, below. A file on one side only is read here.
+            let in_place = matches!(
+                (before, after),
+                (Some(TreeValue::File { .. }), Some(TreeValue::File { .. }))
+            );
+            if !in_place && (binary(before.as_ref())? || binary(after.as_ref())?) {
+                skipped.push((shown(), BINARY_REASON.to_owned()));
+                continue;
+            }
             let mut text = None;
             match (before, after) {
                 (None, None) => continue,
@@ -213,30 +228,30 @@ impl JjRepository {
                     let left = self.read_file(&entry.path, left_id)?;
                     let right = self.read_file(&entry.path, right_id)?;
                     if is_binary(&left) || is_binary(&right) {
-                        items.push(whole(ChangeKind::Binary));
-                    } else {
-                        // One ID is one content: a diff costs memory for each line and
-                        // finds nothing.
-                        let hunks: Vec<RangePair> = if left_id == right_id {
-                            Vec::new()
-                        } else {
-                            ContentDiff::by_line([&left, &right])
-                                .hunk_ranges()
-                                .filter(|hunk| hunk.kind == DiffHunkKind::Different)
-                                .map(|hunk| (hunk.ranges[0].clone(), hunk.ranges[1].clone()))
-                                .collect()
-                        };
-                        items.extend(Item::hunks(index, [&left, &right], hunks));
-                        if left_exec != right_exec {
-                            items.push(whole(ChangeKind::Mode));
-                        }
-                        text = Some(TextFile {
-                            left,
-                            right,
-                            executable: [*left_exec, *right_exec],
-                            copy_id: copy_id.clone(),
-                        });
+                        skipped.push((shown(), BINARY_REASON.to_owned()));
+                        continue;
                     }
+                    // One ID is one content: a diff costs memory for each line and
+                    // finds nothing.
+                    let hunks: Vec<RangePair> = if left_id == right_id {
+                        Vec::new()
+                    } else {
+                        ContentDiff::by_line([&left, &right])
+                            .hunk_ranges()
+                            .filter(|hunk| hunk.kind == DiffHunkKind::Different)
+                            .map(|hunk| (hunk.ranges[0].clone(), hunk.ranges[1].clone()))
+                            .collect()
+                    };
+                    items.extend(Item::hunks(index, [&left, &right], hunks));
+                    if left_exec != right_exec {
+                        items.push(whole(ChangeKind::Mode));
+                    }
+                    text = Some(TextFile {
+                        left,
+                        right,
+                        executable: [*left_exec, *right_exec],
+                        copy_id: copy_id.clone(),
+                    });
                 }
                 (Some(_), Some(_)) => items.push(whole(ChangeKind::Other)),
             }

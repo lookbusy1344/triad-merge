@@ -8,8 +8,8 @@ use camino::{Utf8Path, Utf8PathBuf};
 use gix::object::tree::EntryKind;
 use vcs::VcsError;
 use vcs::split::{
-    ChangeKind, Held, Item, Placement, RangePair, Split, SplitError, SplitRequest, SplitState,
-    choose, describe, is_binary, text_with,
+    BINARY_REASON, ChangeKind, Held, Item, Placement, RangePair, Split, SplitError, SplitRequest,
+    SplitState, choose, describe, is_binary, text_with,
 };
 
 use crate::select::{Changes, Skipped, Version, committed, held};
@@ -183,6 +183,11 @@ impl GitRepository {
             }
             let index = paths.len();
             let whole = |kind| Item::whole(index, kind);
+            let binary = |version: &Version| matches!(version, Version::File { bytes, .. } if is_binary(bytes));
+            if binary(&before) || binary(&after) {
+                skipped.push((path.clone(), BINARY_REASON.to_owned()));
+                continue;
+            }
             let mut text = None;
             match (before, after) {
                 (Version::Absent, Version::Absent) => continue,
@@ -192,15 +197,11 @@ impl GitRepository {
                     Version::File { bytes: left, executable: left_exec },
                     Version::File { bytes: right, executable: right_exec },
                 ) => {
-                    if is_binary(&left) || is_binary(&right) {
-                        items.push(whole(ChangeKind::Binary));
-                    } else {
-                        items.extend(Item::hunks(index, [&left, &right], hunks(&left, &right)));
-                        if left_exec != right_exec {
-                            items.push(whole(ChangeKind::Mode));
-                        }
-                        text = Some([left, right]);
+                    items.extend(Item::hunks(index, [&left, &right], hunks(&left, &right)));
+                    if left_exec != right_exec {
+                        items.push(whole(ChangeKind::Mode));
                     }
+                    text = Some([left, right]);
                 }
                 _ => items.push(whole(ChangeKind::Other)),
             }

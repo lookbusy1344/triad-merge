@@ -5,21 +5,23 @@
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, PromptButton,
-    PromptLevel, Render, ScrollHandle, SharedString, Stateful, Styled as _, Subscription, Window,
-    div, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, PromptButton, PromptLevel,
+    Render, ScrollHandle, SharedString, Stateful, Styled as _, Subscription, Window, div, px,
 };
 use std::path::PathBuf;
+
+use camino::Utf8PathBuf;
 
 use merge_session::jj_native::{LineTo, Placement, Undoable, Undone};
 use merge_session::repository::Discovery;
 use merge_session::resolve::ResolveError;
+use vcs::ChangeInfo;
 
 use crate::decorations::Fit;
 use crate::diff_window::DiffWindow;
 use crate::new_commits::{self, Chosen, NewCommits, RowState};
-use crate::pick_list::State;
+use crate::pick_list::{self, State};
 use crate::route_view::{
     self, ChangeChoice, Commits, RouteView, Routed, RoutedChange, Source, Targets,
 };
@@ -41,6 +43,15 @@ pub(crate) const LISTED: bool = false;
 pub const SAVE_ID: &str = "route-save";
 pub const UNDO_ID: &str = "route-undo";
 pub const PLACEMENT_ID: &str = "route-placement";
+pub const SKIPPED_ID: &str = "route-skipped";
+pub const RESULT_ID: &str = "route-result";
+
+/// The id of the row of the commit that a write wrote `index`th, counted from 0, newest
+/// first.
+#[must_use]
+pub fn saved_id(index: usize) -> ElementId {
+    ElementId::NamedInteger("route-saved".into(), index as u64)
+}
 
 /// A window that routes changes round a [`Host`].
 pub(crate) trait RouteHost: Render + Sized {
@@ -48,8 +59,6 @@ pub(crate) trait RouteHost: Render + Sized {
     fn host_mut(&mut self) -> &mut Host;
     /// List the changes again, off the UI thread.
     fn refresh(&mut self, cx: &mut Context<Self>);
-    /// Drop what the window keeps of the last write, after an undo.
-    fn undid(&mut self) {}
     /// Give the routing the names of the targets, after the number of new commits changed.
     fn commits_changed(&mut self, cx: &mut Context<Self>);
     /// The name of the source, where a change goes back to.
@@ -166,6 +175,10 @@ pub(crate) struct Host {
     /// The operation the last write that kept the window was made on, for Undo; none once
     /// undone, and in git.
     pub applied_at: Option<String>,
+    /// The new commits that writes kept, newest first, each with the number of its changes.
+    pub saved: Vec<(ChangeInfo, usize)>,
+    /// The number of rows of `saved` that the last write added, which Undo removes.
+    last_saved: usize,
 }
 
 /// What a window gives its [`Host`].
@@ -214,6 +227,8 @@ pub(crate) fn open<V: Render>(
                 placement: Placement::default(),
                 write,
                 applied_at: None,
+                saved: Vec::new(),
+                last_saved: 0,
             })
         },
     );
@@ -376,6 +391,33 @@ impl Host {
         .into_any_element()
     }
 
+    /// Keep `written`, the new commits of a write, oldest first, each with the number of its
+    /// changes, for their rows.
+    pub(crate) fn keep_saved(
+        &mut self,
+        written: impl DoubleEndedIterator<Item = (ChangeInfo, usize)>,
+    ) {
+        let written: Vec<_> = written.rev().collect();
+        self.last_saved = written.len();
+        self.saved.splice(0..0, written);
+    }
+
+    /// A row for each new commit that a write kept, newest first, except those `listed`
+    /// names. The rows take no changes.
+    pub(crate) fn saved_rows<'a, T: 'static>(
+        &'a self,
+        listed: impl Fn(&ChangeInfo) -> bool + 'a,
+        cx: &'a Context<T>,
+    ) -> impl Iterator<Item = AnyElement> + 'a {
+        let state = State { disabled: true, ..State::default() };
+        self.saved.iter().filter(move |(commit, _)| !listed(commit)).enumerate().map(
+            move |(ix, (commit, changes))| {
+                let row = strings::split_saved(commit, *changes);
+                pick_list::row(saved_id(ix), &row, state, cx).into_any_element()
+            },
+        )
+    }
+
     /// The frame of the window: the header, the status line and the changes. `close` decides
     /// whether a close goes ahead.
     pub(crate) fn frame<T: 'static>(
@@ -390,8 +432,13 @@ impl Host {
         tool_window::frame(&self.fit, parts.title, window, cx, move |_, cx| {
             this.update(cx, close).unwrap_or(true)
         })
-        .child(tool_window::header(parts.summary_id, parts.summary, parts.buttons, cx))
-        .child(tool_window::status_row(parts.note_id, note.as_ref(), cx))
+        .child(tool_window::header_with_note(
+            parts.summary_id,
+            parts.summary,
+            tool_window::header_note(parts.note_id, note.as_ref(), cx),
+            parts.buttons,
+            cx,
+        ))
         .child(tool_window::body().child(parts.changes))
     }
 }
@@ -445,9 +492,9 @@ fn undone_in<T: RouteHost>(
         let note = strings::undone(host.write, stale);
         (host.report)(&note);
         host.applied_at = None;
+        host.saved.drain(..std::mem::take(&mut host.last_saved));
         host.note =
             Some(if stale { Note::Warning(note.into()) } else { Note::Outcome(note.into()) });
-        this.undid();
     }
     if this.host().end_if_closing(cx) {
         if let Err(error) = &undone {
@@ -518,4 +565,27 @@ fn remove_commit<T: RouteHost>(this: &mut T, commit: usize, cx: &mut Context<T>)
     }
     this.commits_changed(cx);
     cx.notify();
+}
+
+/// The footer that lists the paths a listing skipped, each with the reason; none without one.
+pub(crate) fn skipped_footer(skipped: &[(Utf8PathBuf, String)], cx: &App) -> Option<AnyElement> {
+    (!skipped.is_empty()).then(|| {
+        let lines = skipped
+            .iter()
+            .map(|(path, reason)| strings::absorb_skipped(path.as_str(), reason))
+            .collect::<Vec<_>>();
+        tool_window::footer(SKIPPED_ID, SharedString::from(lines.join("\n")), cx).into_any_element()
+    })
+}
+
+/// The footer that shows where the new commits go: `commits` new commits numbered from
+/// `first`, placed as `placement` says, on `parents`, with `source` on them.
+pub(crate) fn result_footer(
+    placement: Placement,
+    numbers: (usize, usize),
+    (parents, source): (&[ChangeInfo], &str),
+    cx: &App,
+) -> AnyElement {
+    let text = strings::split_result(placement, numbers, parents, source);
+    tool_window::footer(RESULT_ID, text.into(), cx).into_any_element()
 }

@@ -25,7 +25,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, FocusHandle, IntoElement,
+    AnyElement, App, AppContext as _, ClickEvent, Context, FocusHandle, IntoElement,
     ParentElement as _, Render, SharedString, Window,
 };
 use merge_session::jj_native::{
@@ -38,7 +38,7 @@ use vcs::{ChangeInfo, IdKind, RepoKind};
 use crate::diff_window::DiffWindow;
 use crate::file_list::RouteMenu;
 use crate::new_commits::{self, NewCommits};
-use crate::pick_list::{self, State};
+use crate::pick_list;
 use crate::route_host::{self, Frame, Host, HostParts, LISTED, PARENTS_TITLE, RouteHost};
 use crate::route_view::{self, RoutedChange, Source, Targets};
 use crate::tool_window::{self, Note};
@@ -46,7 +46,7 @@ use crate::window::{Opening, WindowSettings};
 use crate::{ExitCode, strings};
 
 pub use crate::new_commits::{ADD_ID, description_id, remove_id, row_id as commit_id};
-pub use crate::route_host::{PLACEMENT_ID, SAVE_ID, UNDO_ID};
+pub use crate::route_host::{PLACEMENT_ID, RESULT_ID, SAVE_ID, SKIPPED_ID, UNDO_ID, saved_id};
 pub use crate::route_view::{
     COMMIT_COLOURS, COMMITS_COUNT_ID, COMMITS_ID, ChangeChoice, PANES_NOTE_ID,
 };
@@ -57,14 +57,7 @@ pub const REFRESH_ID: &str = "split-refresh";
 pub const KEEP_ID: &str = "split-keep";
 pub const NOTE_ID: &str = "split-note";
 pub const SUMMARY_ID: &str = "split-summary";
-pub const RESULT_ID: &str = "split-result";
 pub const CURRENT_ID: &str = "split-current";
-
-/// The id of the row of the commit that Save wrote `index`th, counted from 0, newest first.
-#[must_use]
-pub fn saved_id(index: usize) -> ElementId {
-    ElementId::NamedInteger("split-saved".into(), index as u64)
-}
 
 /// A split has one new commit or more.
 const FEWEST_COMMITS: usize = 1;
@@ -87,10 +80,6 @@ pub struct SplitWindow {
     host: Host,
     /// The last listing; none before the first lands.
     listed: Option<Split>,
-    /// The commits Save wrote, newest first, each with the number of its changes.
-    saved: Vec<(ChangeInfo, usize)>,
-    /// The number of rows of `saved` that the last Save wrote, which Undo removes.
-    last_saved: usize,
     /// The window closes when the write in progress lands, as Split asks; Save keeps it.
     close_after_write: bool,
 }
@@ -123,14 +112,7 @@ pub fn start(
         strings::split_title(start.listed.as_ref()),
         shared,
         SplitWindow::close_requested,
-        move |host| SplitWindow {
-            start,
-            host,
-            listed: None,
-            saved: Vec::new(),
-            last_saved: 0,
-            close_after_write: true,
-        },
+        move |host| SplitWindow { start, host, listed: None, close_after_write: true },
         |this, cx| match this.start.listed.take() {
             Some(listed) => this.ran(Ok(listed), LISTED, cx),
             None => this.refresh(cx),
@@ -212,7 +194,7 @@ impl SplitWindow {
     /// Whether Done closes without a write: Save wrote commits, and no change or line of a
     /// change goes to a commit now.
     fn finishes_unwritten(&self, cx: &App) -> bool {
-        !self.saved.is_empty()
+        !self.host.saved.is_empty()
             && (1..=self.host.commits.count()).all(|commit| self.host.count(Some(commit), cx) == 0)
     }
 
@@ -326,12 +308,8 @@ impl SplitWindow {
             };
             split.changes.iter().filter(takes).count()
         };
-        // Commit 1 is the oldest; the rows go newest first.
-        let written = split.commits.iter().enumerate().rev();
-        let written: Vec<_> =
-            written.map(|(ix, commit)| (commit.clone(), changes(ix + 1))).collect();
-        self.last_saved = written.len();
-        self.saved.splice(0..0, written);
+        let written = split.commits.iter().enumerate();
+        self.host.keep_saved(written.map(|(ix, commit)| (commit.clone(), changes(ix + 1))));
         self.host.commits.reset();
         self.name_commits(cx);
     }
@@ -402,11 +380,7 @@ impl SplitWindow {
             pick_list::choice(row, shown.chosen.is(None), cx).into_any_element()
         });
         let commits = self.host.commit_rows(&shown, route_host::request_remove::<Self>, cx);
-        let saved = self.saved.iter().enumerate().map(|(ix, (commit, changes))| {
-            let row = strings::split_saved(commit, *changes);
-            let state = State { disabled: true, ..State::default() };
-            pick_list::row(saved_id(ix), &row, state, cx).into_any_element()
-        });
+        let saved = self.host.saved_rows(|_| false, cx);
         keep.into_iter().chain(commits).chain(saved).collect()
     }
 
@@ -449,11 +423,6 @@ impl RouteHost for SplitWindow {
         self.listed
             .as_ref()
             .map_or_else(|| route_view::STAYS_IN_WORKING_COPY.into(), strings::split_source)
-    }
-
-    /// Remove the rows of the commits that the undone Save wrote.
-    fn undid(&mut self) {
-        self.saved.drain(..std::mem::take(&mut self.last_saved));
     }
 }
 
@@ -513,12 +482,11 @@ impl Render for SplitWindow {
             std::iter::once(refresh.into_any_element()).chain(undo).chain([save, split]).collect();
         // The buttons that add or place the new commits stand over them.
         let commit_buttons = (!in_git).then_some(placement).into_iter().chain([add]).collect();
+        let skipped = self.listed.as_ref().and_then(|l| route_host::skipped_footer(&l.skipped, cx));
         let result = self.listed.as_ref().map(|listed| {
             let source = strings::split_source(listed);
-            let commits = self.host.commits.count();
-            let text =
-                strings::split_result(self.host.placement, commits, &listed.parents, &source);
-            tool_window::footer(RESULT_ID, text.into(), cx)
+            let numbers = (route_view::FIRST_TARGET, self.host.commits.count());
+            route_host::result_footer(self.host.placement, numbers, (&listed.parents, &source), cx)
         });
         let frame = Frame {
             title: strings::split_title(self.listed.as_ref()),
@@ -529,6 +497,6 @@ impl Render for SplitWindow {
             blocked,
             changes: self.render_changes(commit_buttons, cx),
         };
-        self.host.frame(frame, Self::close_requested, window, cx).children(result)
+        self.host.frame(frame, Self::close_requested, window, cx).children(skipped).children(result)
     }
 }

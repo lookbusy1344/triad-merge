@@ -85,6 +85,8 @@ pub enum JjBatch {
     Absorb {
         paths: Vec<PathBuf>,
         into: Option<String>,
+        /// The revset of the commit to absorb from; none for `@`.
+        from: Option<String>,
         choices: Vec<HunkChoice>,
         /// The description of each new commit, commit 1 first.
         commits: Vec<String>,
@@ -230,6 +232,7 @@ fn hunk_move(value: &str) -> Result<(usize, String), String> {
 struct AbsorbChoices {
     paths: Vec<PathBuf>,
     into: Option<String>,
+    from: Option<String>,
     moves: Vec<(usize, String)>,
     keeps: Vec<usize>,
     messages: Vec<String>,
@@ -245,11 +248,11 @@ fn absorb_invocation(
     listed_at: Option<String>,
     json: bool,
 ) -> Result<Invocation, UsageError> {
-    let AbsorbChoices { paths, into, moves, keeps, messages, to, parallel } = choices;
+    let AbsorbChoices { paths, into, from, moves, keeps, messages, to, parallel } = choices;
     let chosen = !(moves.is_empty() && keeps.is_empty() && to.is_empty());
     let (to, lines) = divide(to);
     if !(batch || chosen) && messages.is_empty() {
-        return Ok(Invocation::Window(Window::Absorb(Absorb { paths, into })));
+        return Ok(Invocation::Window(Window::Absorb(Absorb { paths, into, from })));
     }
     if apply && listed_at.is_none() && chosen {
         return Err(UsageError::ChoicesWithoutListing);
@@ -263,6 +266,7 @@ fn absorb_invocation(
     Ok(Invocation::Batch(Batch::Jj(JjBatch::Absorb {
         paths,
         into,
+        from,
         choices,
         commits: messages,
         lines,
@@ -471,6 +475,9 @@ enum Command {
         /// ancestors.
         #[arg(long, value_name = "REVSET")]
         into: Option<String>,
+        /// The commit to absorb from, in place of `@`.
+        #[arg(short = 'f', long, value_name = "REV")]
+        from: Option<String>,
         /// Send hunk N into the commit REV names.
         #[arg(long = "move", value_name = "N=REV", value_parser = hunk_move)]
         moves: Vec<(usize, String)>,
@@ -854,6 +861,7 @@ impl Cli {
             Some(Command::Absorb {
                 paths,
                 into,
+                from,
                 moves,
                 keeps,
                 messages,
@@ -864,7 +872,7 @@ impl Cli {
                 listed_at,
                 json,
             }) => absorb_invocation(
-                AbsorbChoices { paths, into, moves, keeps, messages, to, parallel },
+                AbsorbChoices { paths, into, from, moves, keeps, messages, to, parallel },
                 list || json || apply,
                 apply,
                 listed_at,
@@ -1763,6 +1771,7 @@ mod tests {
             Invocation::Batch(Batch::Jj(JjBatch::Absorb {
                 paths: vec![],
                 into: None,
+                from: None,
                 choices: vec![HunkChoice::Keep(1)],
                 commits: vec!["A".to_owned()],
                 lines: vec![
@@ -1798,6 +1807,7 @@ mod tests {
             Invocation::Batch(Batch::Jj(JjBatch::Absorb {
                 paths: vec![],
                 into: None,
+                from: None,
                 choices: vec![HunkChoice::New { hunk: 1, commit: 1 }],
                 commits: vec!["A".to_owned()],
                 lines: vec![],
@@ -1811,16 +1821,33 @@ mod tests {
     }
 
     #[test]
+    fn absorb_from_names_the_source_in_the_window_and_the_batch() {
+        assert_eq!(
+            ok(&["absorb", "--from", "@-"]),
+            Invocation::Window(Window::Absorb(Absorb {
+                paths: vec![],
+                into: None,
+                from: Some("@-".to_owned()),
+            }))
+        );
+        assert!(matches!(
+            ok(&["absorb", "-f", "xyz", "--list"]),
+            Invocation::Batch(Batch::Jj(JjBatch::Absorb { from: Some(rev), .. })) if rev == "xyz"
+        ));
+    }
+
+    #[test]
     fn absorb_without_choices_opens_the_window() {
         assert_eq!(
             ok(&["absorb"]),
-            Invocation::Window(Window::Absorb(Absorb { paths: vec![], into: None }))
+            Invocation::Window(Window::Absorb(Absorb { paths: vec![], into: None, from: None }))
         );
         assert_eq!(
             ok(&["absorb", "a.txt", "--into", "@-"]),
             Invocation::Window(Window::Absorb(Absorb {
                 paths: vec!["a.txt".into()],
-                into: Some("@-".to_owned())
+                into: Some("@-".to_owned()),
+                from: None,
             }))
         );
     }
@@ -1846,6 +1873,7 @@ mod tests {
             Invocation::Batch(Batch::Jj(JjBatch::Absorb {
                 paths: vec!["a.txt".into(), "src".into()],
                 into: Some("mutable()".to_owned()),
+                from: None,
                 choices: vec![
                     HunkChoice::Move { hunk: 1, rev: "kx".to_owned() },
                     HunkChoice::Keep(3)
@@ -1868,6 +1896,7 @@ mod tests {
             Invocation::Batch(Batch::Jj(JjBatch::Absorb {
                 paths: vec![],
                 into: None,
+                from: None,
                 choices: vec![
                     HunkChoice::Move { hunk: 1, rev: "kx".to_owned() },
                     HunkChoice::New { hunk: 2, commit: 1 },
@@ -1906,6 +1935,7 @@ mod tests {
             Invocation::Batch(Batch::Jj(JjBatch::Absorb {
                 paths: vec![],
                 into: None,
+                from: None,
                 choices: vec![],
                 commits: vec![],
                 lines: vec![],

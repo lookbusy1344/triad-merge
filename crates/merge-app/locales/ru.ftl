@@ -206,7 +206,7 @@ absorb-undo = Отменить поглощение
 absorb-undone = Поглощение отменено.
 absorb-send-to = Отправить в { $change }
 absorb-dot-commit = Фрагмент { $number } уходит в { $change }
-absorb-dot-stays = Фрагмент { $number } остаётся в @
+absorb-dot-stays = Фрагмент { $number } остаётся в { $source }
 absorb-new-commit = Новый коммит { $commit }
 absorb-send-to-new = Отправить в новый коммит { $commit }
 absorb-dot-new = Фрагмент { $number } идёт в новый коммит { $commit }
@@ -223,9 +223,9 @@ count-new-commits =
 absorb-note = Поглощено: { $hunks } в { $commits }.
 absorb-kept =
     { $count ->
-        [one] { $count } фрагмент остаётся в @.
-        [few] { $count } фрагмента остаются в @.
-       *[many] { $count } фрагментов остаются в @.
+        [one] { $count } фрагмент остаётся в { $source }.
+        [few] { $count } фрагмента остаются в { $source }.
+       *[many] { $count } фрагментов остаются в { $source }.
     }
 absorb-conflict = В { $change } теперь есть конфликт в { $paths }.
 absorb-conflict-gone = В { $change } больше нет конфликта в { $paths }.

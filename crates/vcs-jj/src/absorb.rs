@@ -22,7 +22,7 @@ use jj_lib::object_id::ObjectId as _;
 use jj_lib::repo::{MutableRepo, Repo};
 use jj_lib::repo_path::RepoPathBuf;
 use pollster::FutureExt as _;
-use vcs::{ChangeInfo, VcsError};
+use vcs::{ChangeInfo, IdKind, VcsError};
 
 use crate::native::{Mutated, Rewrite};
 use crate::{JjError, JjRepository, Revsets, backend};
@@ -147,8 +147,10 @@ pub struct AbsorbRequest<'a> {
     /// Lines of hunks that go into new commits, after `choices`. A hunk with lines here
     /// stays or goes into a new commit.
     pub lines: &'a [LineTo],
-    /// Where the new commits go: a chain under `@`, or each on the parents of `@`.
+    /// Where the new commits go: a chain under the source, or each on its parents.
     pub placement: Placement,
+    /// The revset of the one commit to absorb from; `@` without one.
+    pub from: Option<&'a str>,
     pub apply: bool,
     /// The operation a listing read; the write refuses when the repository moved past it.
     pub listed_at: Option<&'a str>,
@@ -160,8 +162,13 @@ pub struct Absorbed {
     /// The full ID of the operation the hunks were read at, after the snapshot. `--apply`
     /// with choices names it, so the hunk numbers mean what the listing showed.
     pub operation: String,
-    /// The full ID of the `@` whose changes the hunks are, after the snapshot.
+    /// The full ID of the source whose changes the hunks are, after the snapshot: `@`, or the
+    /// commit `--from` names.
     pub at: vcs::CommitId,
+    /// The source is the working-copy commit.
+    pub working_copy: bool,
+    /// The parents of the source.
+    pub parents: Vec<ChangeInfo>,
     pub hunks: Vec<AbsorbHunk>,
     /// The commits a hunk may go into: the mutable ancestors of the working copy's parents
     /// that `--into` names, children first.
@@ -170,13 +177,31 @@ pub struct Absorbed {
     pub skipped: Skipped,
     /// The new commits, commit 1 first; empty before a write.
     pub commits: Vec<ChangeInfo>,
-    /// `@` has children, so `--parallel` refuses.
+    /// The source has children, so `--parallel` refuses.
     pub has_children: bool,
     pub rewrite: Rewrite,
 }
 
 /// The operation an apply writes.
 pub(crate) const DESCRIPTION: &str = "absorb in triad";
+
+/// `paths` as paths in the repository.
+fn repo_paths(paths: &[Utf8PathBuf]) -> Result<Vec<RepoPathBuf>, VcsError> {
+    paths
+        .iter()
+        .map(|path| {
+            RepoPathBuf::from_relative_path(path)
+                .map_err(|_| VcsError::OutsideRepository(path.clone()))
+        })
+        .collect()
+}
+
+/// The source of an absorb: its commit ID, whether it is `@`, and its parents.
+struct Source {
+    at: vcs::CommitId,
+    working_copy: bool,
+    parents: Vec<ChangeInfo>,
+}
 
 /// Paths `absorb` cannot split, each with the reason.
 type Skipped = Vec<(Utf8PathBuf, String)>;
@@ -317,14 +342,7 @@ impl JjRepository {
     /// [`JjError::RepositoryMoved`] when the repository has moved past it;
     /// [`VcsError::Immutable`]; and the errors of a write ([`JjRepository::write_conflict`]).
     pub fn absorb(&mut self, request: &AbsorbRequest<'_>) -> Result<Absorbed, VcsError> {
-        let repo_paths = request
-            .paths
-            .iter()
-            .map(|path| {
-                RepoPathBuf::from_relative_path(path)
-                    .map_err(|_| VcsError::OutsideRepository(path.clone()))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let repo_paths = repo_paths(request.paths)?;
         let into = request.into.unwrap_or(DEFAULT_INTO);
         let revsets = self.revsets()?;
         let (rewrite, listed) = self.rewrite_with(&revsets, !request.apply, |this, repo| {
@@ -336,7 +354,8 @@ impl JjRepository {
                 )?;
             }
             let operation = this.repo.op_id().hex();
-            let source = this.working_copy_in(repo)?;
+            let (source, is_working_copy, source_name) =
+                this.source(repo, request.from, &revsets)?;
             let parents: Vec<String> = source.parent_ids().iter().map(CommitId::hex).collect();
             // An immutable commit is no destination; the lines it wrote are outside the
             // domain, as a commit outside `--into` is.
@@ -356,7 +375,7 @@ impl JjRepository {
                 Box::new(PrefixMatcher::new(&repo_paths))
             };
             let (changed, skipped) =
-                this.changed_files(&parent_tree, &source.tree(), matcher.as_ref())?;
+                this.changed_files(&parent_tree, &source.tree(), matcher.as_ref(), &source_name)?;
             let children = this.evaluate(
                 repo,
                 &format!("children({})", source.id().hex()),
@@ -379,42 +398,90 @@ impl JjRepository {
             // A listing writes nothing to the store: the trees are built only to apply.
             let mut written = Vec::new();
             if request.apply {
-                write_hunks(repo, &source, &parent_tree, &changed.files, &planned)?;
-                written = this.write_new_commits(
+                let moved = write_hunks(repo, &source, &parent_tree, &changed.files, &planned)?;
+                written = Self::write_new_commits(
                     repo,
-                    &parent_tree,
-                    &changed,
-                    &planned,
+                    moved,
+                    (&parent_tree, &changed, &planned),
                     (request.commits, request.placement),
                 )?;
             }
             let hunks = this.describe(repo, &changed, &planned, request.lines)?;
-            let destinations = destinations
-                .iter()
-                .map(|commit| {
-                    Ok(Destination {
-                        id: vcs::CommitId::new(commit.id().hex()),
-                        change: this.change_info(commit)?,
-                        divergent: crate::native::is_divergent(this.repo.as_ref(), commit)?,
-                    })
-                })
-                .collect::<Result<Vec<_>, VcsError>>()?;
+            let destinations = this.destinations(&destinations)?;
             let at = crate::commit_id(source.id());
+            let parents = this.change_infos(repo, source.parent_ids())?;
             let mutated =
                 Mutated { description: DESCRIPTION.to_owned(), target: source, path: None, roots };
+            let source = Source { at, working_copy: is_working_copy, parents };
             let has_children = !children.is_empty();
-            Ok((mutated, (operation, at, hunks, destinations, skipped, written, has_children)))
+            Ok((mutated, (operation, source, hunks, destinations, skipped, written, has_children)))
         })?;
-        let (operation, at, hunks, destinations, skipped, written, has_children) = listed;
-        let commits = written
-            .iter()
+        let (
+            operation,
+            Source { at, working_copy, parents },
+            hunks,
+            destinations,
+            skipped,
+            written,
+            has_children,
+        ) = listed;
+        let commits = self.change_infos(self.repo.as_ref(), &written)?;
+        Ok(Absorbed {
+            operation,
+            at,
+            working_copy,
+            parents,
+            hunks,
+            destinations,
+            skipped,
+            commits,
+            has_children,
+            rewrite,
+        })
+    }
+
+    /// The source of an absorb: the one commit `from` names, or `@` without it. Whether it is
+    /// `@`, and its name in a reason: `@` or its change ID.
+    fn source(
+        &self,
+        repo: &MutableRepo,
+        from: Option<&str>,
+        revsets: &Revsets,
+    ) -> Result<(Commit, bool, String), VcsError> {
+        let working_copy = self.working_copy_in(repo)?;
+        let Some(rev) = from else {
+            return Ok((working_copy, true, WORKING_COPY_LABEL.to_owned()));
+        };
+        let source = self.one_commit(repo, rev, revsets)?;
+        if source.id() == working_copy.id() {
+            return Ok((source, true, WORKING_COPY_LABEL.to_owned()));
+        }
+        let name = self.change_info(&source)?.id(IdKind::Change).to_owned();
+        Ok((source, false, name))
+    }
+
+    /// The commits `ids` names, as a report names them.
+    fn change_infos(&self, repo: &dyn Repo, ids: &[CommitId]) -> Result<Vec<ChangeInfo>, VcsError> {
+        ids.iter()
             .map(|id| {
-                let commit =
-                    self.repo.store().get_commit(id).map_err(backend("reading a new commit"))?;
+                let commit = repo.store().get_commit(id).map_err(backend("reading a commit"))?;
                 self.change_info(&commit)
             })
-            .collect::<Result<Vec<_>, VcsError>>()?;
-        Ok(Absorbed { operation, at, hunks, destinations, skipped, commits, has_children, rewrite })
+            .collect()
+    }
+
+    /// `commits` as destinations, with their full IDs.
+    fn destinations(&self, commits: &[Commit]) -> Result<Vec<Destination>, VcsError> {
+        commits
+            .iter()
+            .map(|commit| {
+                Ok(Destination {
+                    id: vcs::CommitId::new(commit.id().hex()),
+                    change: self.change_info(commit)?,
+                    divergent: crate::native::is_divergent(self.repo.as_ref(), commit)?,
+                })
+            })
+            .collect()
     }
 
     /// `planned`'s changes of `changed` as a listing names them, numbered from 1.
@@ -618,11 +685,14 @@ impl JjRepository {
     /// The paths `matcher` takes that changed from `parent` to `source`: the files on both
     /// sides, or deleted, which split into hunks; the paths with no file on one side or
     /// added, each one whole change; and the paths skipped, with the reason.
+    /// A path with a file that does not hold text on either side is skipped: it has no lines
+    /// to absorb. `source_name` names the source in the reason of a conflicted path.
     fn changed_files(
         &self,
         parent: &jj_lib::merged_tree::MergedTree,
         source: &jj_lib::merged_tree::MergedTree,
         matcher: &dyn Matcher,
+        source_name: &str,
     ) -> Result<(Changed, Skipped), VcsError> {
         let mut changed = Changed { files: Vec::new(), wholes: Vec::new(), order: Vec::new() };
         let mut skipped = Vec::new();
@@ -633,7 +703,8 @@ impl JjRepository {
             let (Some(before), Some(after)) =
                 (values.before.as_resolved(), values.after.as_resolved())
             else {
-                let side = if values.before.as_resolved().is_none() { "the parents" } else { "@" };
+                let side =
+                    if values.before.as_resolved().is_none() { "the parents" } else { source_name };
                 skipped.push((shown(), format!("conflicted in {side}")));
                 continue;
             };
@@ -649,6 +720,16 @@ impl JjRepository {
                 _ => None,
             };
             let Some((left_id, executable, copy_id, right)) = file else {
+                let binary = |value: Option<&TreeValue>| match value {
+                    Some(TreeValue::File { id, .. }) => {
+                        Ok(vcs::split::is_binary(&self.read_file(&entry.path, id)?))
+                    }
+                    _ => Ok::<_, VcsError>(false),
+                };
+                if binary(before.as_ref())? || binary(after.as_ref())? {
+                    skipped.push((shown(), vcs::split::BINARY_REASON.to_owned()));
+                    continue;
+                }
                 let kind = if before.is_none() { ChangeKind::Added } else { ChangeKind::Other };
                 changed.order.push(PathEntry::Whole(changed.wholes.len()));
                 changed.wholes.push(WholePath {
@@ -666,6 +747,10 @@ impl JjRepository {
                 None => (Vec::new(), true, executable),
             };
             let left = self.read_file(&entry.path, left_id)?;
+            if vcs::split::is_binary(&left) || vcs::split::is_binary(&right) {
+                skipped.push((shown(), vcs::split::BINARY_REASON.to_owned()));
+                continue;
+            }
             changed.order.push(PathEntry::File(changed.files.len()));
             changed.files.push(ChangedFile {
                 path: entry.path,
@@ -681,25 +766,24 @@ impl JjRepository {
     }
 
     /// Write each of `commits` as a new commit, after the moves into existing commits, placed
-    /// as `placement` says. Under the working copy, commit K takes the changes sent to commits
-    /// 1 to K and the commits form a chain between `@` and its parents, with `@` on the last.
-    /// In parallel, commit K takes only its own changes and stands on the parents of `@`,
-    /// and `@` keeps the changes that stay. A new commit's tree is jj's merge of the rebased
-    /// parents with the change from `parent` and the moved hunks to `parent` with its changes
-    /// too. The new commits' IDs, commit 1 first.
+    /// as `placement` says. `moved` is the source after the moves: the source rebased onto
+    /// the rewritten commits, with the same tree. Under the source, commit K takes the changes
+    /// sent to commits 1 to K and the commits form a chain between the source and its
+    /// parents, with the source on the last. In parallel, commit K takes only its own changes
+    /// and stands on the parents of the source, and the source keeps the changes that stay. A
+    /// new commit's tree is jj's merge of the rebased parents with the change from `parent`
+    /// and the moved hunks to `parent` with its changes too. The new commits' IDs, commit 1
+    /// first.
     fn write_new_commits(
-        &self,
         repo: &mut MutableRepo,
-        parent: &MergedTree,
-        changed: &Changed,
-        planned: &[Planned],
+        moved: Option<Commit>,
+        (parent, changed, planned): (&MergedTree, &Changed, &[Planned]),
         (commits, placement): (&[String], Placement),
     ) -> Result<Vec<CommitId>, VcsError> {
-        if commits.is_empty() {
+        // A source that a new commit takes changes from is not empty, so the moves keep it.
+        let Some(at) = moved.filter(|_| !commits.is_empty()) else {
             return Ok(Vec::new());
-        }
-        // The moves rebased `@`: its tree is the same, its parents hold the moved hunks.
-        let at = self.working_copy_in(repo)?;
+        };
         let rebased =
             at.parent_tree(repo.index()).block_on().map_err(backend("merging the parents"))?;
         let paths: BTreeSet<&RepoPathBuf> =
@@ -976,25 +1060,26 @@ fn destination(goes: &Goes<CommitId>) -> Option<&CommitId> {
 }
 
 /// Move each planned hunk into its target, rebase the descendants, and leave the rest in
-/// `source`, as jj's `absorb` writes.
+/// `source`, as jj's `absorb` writes. The source after the moves; none when jj abandons it,
+/// left empty without a description.
 fn write_hunks(
     repo: &mut MutableRepo,
     source: &Commit,
     parent_tree: &jj_lib::merged_tree::MergedTree,
     files: &[ChangedFile],
     planned: &[Planned],
-) -> Result<(), VcsError> {
+) -> Result<Option<Commit>, VcsError> {
     let trees = target_trees(repo, files, planned, parent_tree)?;
     if trees.is_empty() {
-        return Ok(());
+        return Ok(Some(source.clone()));
     }
     let absorb_source = AbsorbSource::from_tree(source.clone(), source.tree(), parent_tree.clone())
         .block_on()
-        .map_err(backend("reading @'s parents"))?;
-    absorb_hunks(repo, &absorb_source, trees.into_iter().collect())
+        .map_err(backend("reading the source's parents"))?;
+    let stats = absorb_hunks(repo, &absorb_source, trees.into_iter().collect())
         .block_on()
         .map_err(backend("absorbing the hunks"))?;
-    Ok(())
+    Ok(stats.rewritten_source)
 }
 
 /// For each commit a hunk goes into, the parents' tree with that commit's hunks applied.

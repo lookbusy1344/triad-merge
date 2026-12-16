@@ -198,7 +198,7 @@ absorb-undo = Widerrufen
 absorb-undone = Das Absorbieren ist widerrufen.
 absorb-send-to = An { $change } senden
 absorb-dot-commit = Hunk { $number } geht in { $change }
-absorb-dot-stays = Hunk { $number } bleibt in @
+absorb-dot-stays = Hunk { $number } bleibt in { $source }
 absorb-new-commit = Neuer Commit { $commit }
 absorb-send-to-new = An neuen Commit { $commit } senden
 absorb-dot-new = Hunk { $number } geht in neuen Commit { $commit }
@@ -214,8 +214,8 @@ count-new-commits =
 absorb-note = { $hunks } in { $commits } absorbiert.
 absorb-kept =
     { $count ->
-        [one] { $count } Hunk bleibt in @.
-       *[other] { $count } Hunks bleiben in @.
+        [one] { $count } Hunk bleibt in { $source }.
+       *[other] { $count } Hunks bleiben in { $source }.
     }
 absorb-conflict = { $change } hat jetzt einen Konflikt in { $paths }.
 absorb-conflict-gone = { $change } hat keinen Konflikt mehr in { $paths }.

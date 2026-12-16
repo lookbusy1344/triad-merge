@@ -299,12 +299,12 @@ mod jj_repo {
             lines,
             commit,
         };
-        // Change 1 is the hunk of a.txt at line 1 on both sides; change 6 adds new.txt.
+        // Change 1 is the hunk of a.txt at line 1 on both sides; change 5 adds new.txt.
         assert_eq!(
-            refuse(on(6, LineSide::Added, 0..1, 1)),
-            "change 6 is not a hunk; only a hunk has lines"
+            refuse(on(5, LineSide::Added, 0..1, 1)),
+            "change 5 is not a hunk; only a hunk has lines"
         );
-        assert_eq!(refuse(on(9, LineSide::Added, 0..1, 1)), "no change 9; there are 8");
+        assert_eq!(refuse(on(9, LineSide::Added, 0..1, 1)), "no change 9; there are 7");
         assert_eq!(refuse(on(1, LineSide::Added, 2..3, 1)), "change 1 holds no added line 3");
         assert_eq!(refuse(on(1, LineSide::Removed, 0..2, 1)), "change 1 holds no removed line 1");
         assert_eq!(refuse(on(1, LineSide::Added, 1..3, 1)), "change 1 holds no added line 3");
@@ -339,14 +339,87 @@ mod jj_repo {
                 (2, "a.txt".into(), ChangeKind::Hunk, Some([7, 8, 7, 8]), None),
                 (3, "b.txt".into(), ChangeKind::Hunk, Some([1, 2, 1, 2]), None),
                 (4, "gone.txt".into(), ChangeKind::Deleted, None, None),
-                (5, "image.bin".into(), ChangeKind::Binary, None, None),
-                (6, "new.txt".into(), ChangeKind::Added, None, None),
-                (7, "run.sh".into(), ChangeKind::Hunk, Some([1, 2, 1, 2]), None),
-                (8, "run.sh".into(), ChangeKind::Mode, None, None),
+                (5, "new.txt".into(), ChangeKind::Added, None, None),
+                (6, "run.sh".into(), ChangeKind::Hunk, Some([1, 2, 1, 2]), None),
+                (7, "run.sh".into(), ChangeKind::Mode, None, None),
             ]
         );
+        assert_eq!(split.skipped, [(Utf8PathBuf::from("image.bin"), "binary file".to_owned())]);
         assert!(!split.state.is_written());
         assert!(!split.has_children);
+    }
+
+    #[test]
+    fn a_binary_file_added_changed_or_deleted_is_skipped_and_stays() {
+        let fixture = Fixture::new();
+        let base = fixture.commit_entries_on(
+            &[],
+            "base",
+            &[
+                ("gone.bin", Entry::File(BINARY_BEFORE)),
+                ("m.bin", Entry::File(BINARY_BEFORE)),
+                ("t.txt", Entry::File(b"t\n")),
+            ],
+        );
+        let wc = fixture.commit_over(
+            &[&base],
+            "work",
+            &[
+                ("gone.bin", None),
+                ("m.bin", Some(Entry::File(BINARY_AFTER))),
+                ("new.bin", Some(Entry::File(BINARY_AFTER))),
+                ("t.txt", Some(Entry::File(b"T\n"))),
+            ],
+        );
+        fixture.edit(&wc);
+        fixture.check_out_to_disk();
+        let split = listed(&fixture);
+        assert_eq!(rows(&split), [(1, "t.txt".into(), ChangeKind::Hunk, Some([0, 1, 0, 1]), None)]);
+        let binary = |path: &str| (Utf8PathBuf::from(path), "binary file".to_owned());
+        assert_eq!(split.skipped, [binary("gone.bin"), binary("m.bin"), binary("new.bin")]);
+        let tree_before = fixture.tree_entries(&fixture.working_copy_commit());
+        applied(&fixture, &["text"], &[(1, 1)], Placement::UnderWorkingCopy);
+        let commit = fixture
+            .visible_commits()
+            .into_iter()
+            .find(|v| v.description == "text")
+            .expect("the new commit");
+        let entries = fixture.tree_entries(&commit.commit);
+        let before = Stored::File(String::from_utf8(BINARY_BEFORE.to_vec()).expect("bytes"));
+        // The new commit takes the text alone: the binary files stay as the parents hold them.
+        assert_eq!(entries["t.txt"], file("T\n"));
+        assert_eq!((&entries["gone.bin"], &entries["m.bin"]), (&before, &before));
+        assert!(!entries.contains_key("new.bin"));
+        assert_eq!(fixture.tree_entries(&fixture.working_copy_commit()), tree_before);
+    }
+
+    /// A type change skips the path when either side is a binary file, as git does.
+    #[test]
+    fn a_binary_file_that_a_symlink_replaces_or_replaces_is_skipped() {
+        let fixture = Fixture::new();
+        let base = fixture.commit_entries_on(
+            &[],
+            "base",
+            &[
+                ("a.bin", Entry::File(BINARY_BEFORE)),
+                ("b.bin", Entry::Symlink("elsewhere")),
+                ("t.txt", Entry::File(b"t\n")),
+            ],
+        );
+        let work = fixture.commit_over(
+            &[&base],
+            "work",
+            &[
+                ("a.bin", Some(Entry::Symlink("elsewhere"))),
+                ("b.bin", Some(Entry::File(BINARY_AFTER))),
+                ("t.txt", Some(Entry::File(b"T\n"))),
+            ],
+        );
+        let split = split(&fixture, &SplitRequest { rev: Some(&work.commit), ..request(&[], &[]) })
+            .expect("the changes of work are listed");
+        assert_eq!(rows(&split), [(1, "t.txt".into(), ChangeKind::Hunk, Some([0, 1, 0, 1]), None)]);
+        let binary = |path: &str| (Utf8PathBuf::from(path), "binary file".to_owned());
+        assert_eq!(split.skipped, [binary("a.bin"), binary("b.bin")]);
     }
 
     #[test]
@@ -390,7 +463,7 @@ mod jj_repo {
         let split = applied(
             &fixture,
             &["first", "second"],
-            &[(1, 1), (6, 1), (2, 2), (4, 2)],
+            &[(1, 1), (5, 1), (2, 2), (4, 2)],
             Placement::UnderWorkingCopy,
         );
         assert!(split.state.is_written());
@@ -435,7 +508,7 @@ mod jj_repo {
     #[test]
     fn the_executable_bit_goes_with_its_mode_change_and_the_text_with_its_hunk() {
         let (fixture, _) = working_copy();
-        let split = applied(&fixture, &["bit"], &[(8, 1)], Placement::UnderWorkingCopy);
+        let split = applied(&fixture, &["bit"], &[(7, 1)], Placement::UnderWorkingCopy);
         let commit = fixture
             .visible_commits()
             .into_iter()
@@ -665,8 +738,8 @@ mod jj_repo {
             )
         };
         let before = fixture.working_copy_id();
-        assert_eq!(error(write(&[(9, 1)])), "no change 9; there are 8");
-        assert_eq!(error(write(&[(0, 1)])), "no change 0; there are 8");
+        assert_eq!(error(write(&[(9, 1)])), "no change 9; there are 7");
+        assert_eq!(error(write(&[(0, 1)])), "no change 0; there are 7");
         assert_eq!(error(write(&[(1, 2)])), "no commit 2; there are 1");
         assert_eq!(error(write(&[])), "commit 1 takes no change");
         assert_eq!(fixture.working_copy_id(), before);

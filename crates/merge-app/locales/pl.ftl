@@ -206,7 +206,7 @@ absorb-undo = Cofnij
 absorb-undone = Wchłonięcie zostało cofnięte.
 absorb-send-to = Wyślij do { $change }
 absorb-dot-commit = Fragment { $number } trafia do { $change }
-absorb-dot-stays = Fragment { $number } zostaje w @
+absorb-dot-stays = Fragment { $number } zostaje w { $source }
 absorb-new-commit = Nowy commit { $commit }
 absorb-send-to-new = Wyślij do nowego commita { $commit }
 absorb-dot-new = Fragment { $number } trafia do nowego commita { $commit }
@@ -223,9 +223,9 @@ count-new-commits =
 absorb-note = Wchłonięto { $hunks } do { $commits }.
 absorb-kept =
     { $count ->
-        [one] { $count } fragment zostaje w @.
-        [few] { $count } fragmenty zostają w @.
-       *[many] { $count } fragmentów zostaje w @.
+        [one] { $count } fragment zostaje w { $source }.
+        [few] { $count } fragmenty zostają w { $source }.
+       *[many] { $count } fragmentów zostaje w { $source }.
     }
 absorb-conflict = { $change } ma teraz konflikt w { $paths }.
 absorb-conflict-gone = { $change } nie ma już konfliktu w { $paths }.

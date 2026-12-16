@@ -199,7 +199,7 @@ absorb-undo = Desfazer
 absorb-undone = A absorção foi desfeita.
 absorb-send-to = Enviar para { $change }
 absorb-dot-commit = O trecho { $number } vai para { $change }
-absorb-dot-stays = O trecho { $number } fica em @
+absorb-dot-stays = O trecho { $number } fica em { $source }
 absorb-new-commit = Commit novo { $commit }
 absorb-send-to-new = Enviar para o commit novo { $commit }
 absorb-dot-new = O trecho { $number } vai para o commit novo { $commit }
@@ -215,8 +215,8 @@ count-new-commits =
 absorb-note = Absorção de { $hunks } em { $commits }.
 absorb-kept =
     { $count ->
-        [one] { $count } trecho fica em @.
-       *[other] { $count } trechos ficam em @.
+        [one] { $count } trecho fica em { $source }.
+       *[other] { $count } trechos ficam em { $source }.
     }
 absorb-conflict = { $change } agora tem um conflito em { $paths }.
 absorb-conflict-gone = { $change } não tem mais conflito em { $paths }.

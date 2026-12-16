@@ -203,7 +203,7 @@ absorb-undo = Undo
 absorb-undone = The absorb is undone.
 absorb-send-to = Send to { $change }
 absorb-dot-commit = Hunk { $number } goes into { $change }
-absorb-dot-stays = Hunk { $number } stays in @
+absorb-dot-stays = Hunk { $number } stays in { $source }
 absorb-new-commit = New commit { $commit }
 absorb-send-to-new = Send to new commit { $commit }
 absorb-dot-new = Hunk { $number } goes into new commit { $commit }
@@ -219,8 +219,8 @@ count-new-commits =
 absorb-note = Absorbed { $hunks } into { $commits }.
 absorb-kept =
     { $count ->
-        [one] { $count } hunk stays in @.
-       *[other] { $count } hunks stay in @.
+        [one] { $count } hunk stays in { $source }.
+       *[other] { $count } hunks stay in { $source }.
     }
 absorb-conflict = { $change } now has a conflict in { $paths }.
 absorb-conflict-gone = { $change } no longer has a conflict in { $paths }.
