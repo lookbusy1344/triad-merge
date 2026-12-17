@@ -24,6 +24,7 @@ mod jj_repo {
     use merge_core::diff::{DiffOptions, Whitespace};
     use merge_core::diff2::Side;
     use merge_session::jj_native::AbsorbRequest;
+    use vcs::testing::Entry;
     use vcs_jj::config::ConfigEnv;
     use vcs_jj::testing::{Committed, Fixture, Held};
 
@@ -77,10 +78,26 @@ mod jj_repo {
         settings: WindowSettings,
         from: Option<&str>,
     ) -> (Started, Reports) {
+        start_listing(cx, fixture, settings, from, None)
+    }
+
+    /// [`start`] with the destinations limited to `into`.
+    fn start_into(cx: &mut TestAppContext, fixture: &Fixture, into: &str) -> Started {
+        start_listing(cx, fixture, WindowSettings::default(), None, Some(into)).0
+    }
+
+    /// The absorb window from `from` into `into`, each as `--from` and `--into` give it.
+    fn start_listing(
+        cx: &mut TestAppContext,
+        fixture: &Fixture,
+        settings: WindowSettings,
+        from: Option<&str>,
+        into: Option<&str>,
+    ) -> (Started, Reports) {
         let start = AbsorbStart {
             cwd: fixture.root().as_std_path().to_owned(),
             paths: Vec::new(),
-            into: None,
+            into: into.map(str::to_owned),
             from: from.map(str::to_owned),
             listed: None,
             settings,
@@ -649,6 +666,11 @@ mod jj_repo {
     }
 
     /// The choices of the menu of the current hunk: each label, and whether it goes there.
+    /// A menu item of a change: its label, and whether the change goes there.
+    fn choice(label: String, checked: bool) -> (String, bool) {
+        (label, checked)
+    }
+
     fn change_choices(cx: &mut TestAppContext, started: &Started) -> Vec<(String, bool)> {
         cx.read(|cx| {
             let choices = started.view.read(cx).change_choices(cx);
@@ -660,7 +682,6 @@ mod jj_repo {
     fn the_menu_of_a_hunk_offers_each_commit_and_at_with_its_own_checked(cx: &mut TestAppContext) {
         let (fixture, one, two) = stack();
         let started = start(cx, &fixture);
-        let choice = |label: String, checked| (label, checked);
         assert_eq!(
             change_choices(cx, &started),
             [
@@ -843,6 +864,30 @@ mod jj_repo {
         (fixture, one, two)
     }
 
+    /// `one` writes `a.txt` and `c.txt`, `two` on it writes `b.txt` and deletes `c.txt`, and
+    /// `@` changes `a.txt` and `b.txt` as in [`stack`] and adds `c.txt` again. The new file,
+    /// change 3, goes only into `two`, target 1, or a new commit: in `one`, target 2, the
+    /// deletion in `two` would conflict.
+    fn with_a_file_two_deletes() -> (Fixture, Committed, Committed) {
+        let fixture = Fixture::new();
+        let one =
+            fixture.commit_on(&[], "one", &[("a.txt", A_BEFORE), (NEW_FILE, b"old\n".as_slice())]);
+        let two = fixture.commit_over(
+            &[&one],
+            "two",
+            &[("b.txt", Some(Entry::File(B_BEFORE))), (NEW_FILE, None)],
+        );
+        fixture.check_out(&[&two]);
+        fixture.check_out_to_disk();
+        std::fs::write(fixture.root().join("a.txt"), A_AFTER).expect("a.txt is written");
+        std::fs::write(fixture.root().join("b.txt"), B_AFTER).expect("b.txt is written");
+        std::fs::write(fixture.root().join(NEW_FILE), b"new\n").expect("c.txt is written");
+        (fixture, one, two)
+    }
+
+    /// The target of `one` in [`with_a_file_two_deletes`], which refuses the new file.
+    const BLOCKED: &str = "2";
+
     /// Press `key` with the files and panes focused, where the keys route the current hunk.
     fn send(cx: &mut TestAppContext, started: &Started, key: &str) {
         let focus = cx.read(|cx| started.view.read(cx).changes_focus_handle());
@@ -868,7 +913,6 @@ mod jj_repo {
         assert_eq!(label(cx, started.window, ADD_ID), "Add commit");
         click(cx, started.window, ADD_ID);
         assert_eq!(label(cx, started.window, new_commit_id(1)), "3 New commit 1");
-        let choice = |label: String, checked| (label, checked);
         assert_eq!(
             change_choices(cx, &started),
             [
@@ -884,20 +928,55 @@ mod jj_repo {
     }
 
     #[gpui_kit::test]
-    fn a_whole_path_goes_only_into_a_new_commit(cx: &mut TestAppContext) {
-        let (fixture, ..) = with_new_file();
+    fn a_new_file_goes_into_an_existing_commit_and_done_writes_it_there(cx: &mut TestAppContext) {
+        let (fixture, one, two) = with_new_file();
         let started = start(cx, &fixture);
         to_new_file(cx, &started);
-        assert_eq!(change_choices(cx, &started), [("Keep in @".to_owned(), true)]);
-        send(cx, &started, "1");
+        assert_eq!(
+            change_choices(cx, &started),
+            [
+                choice(format!("Send to {}", short(&two)), false),
+                choice(format!("Send to {}", short(&one)), false),
+                choice("Keep in @".to_owned(), true),
+            ]
+        );
+        send(cx, &started, "2");
+        assert_eq!(
+            label(cx, started.window, dot_id(2, 0)),
+            format!("Hunk 3 goes into {}", short(&one))
+        );
+        click(cx, started.window, DONE_ID);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+        assert_eq!(fixture.held_in(&fixture.latest(&one), NEW_FILE), Held::File(b"new\n".to_vec()));
+    }
+
+    #[gpui_kit::test]
+    fn a_whole_path_goes_only_into_the_commits_after_the_last_that_changes_it(
+        cx: &mut TestAppContext,
+    ) {
+        let (fixture, _, two) = with_a_file_two_deletes();
+        let started = start(cx, &fixture);
+        to_new_file(cx, &started);
+        assert_eq!(
+            change_choices(cx, &started),
+            [
+                choice(format!("Send to {}", short(&two)), false),
+                choice("Keep in @".to_owned(), true)
+            ]
+        );
+        send(cx, &started, BLOCKED);
         assert_eq!(label(cx, started.window, dot_id(2, 0)), "Hunk 3 stays in @");
         assert_eq!(current(cx, &started.view), Some(2), "a refused digit stays on the change");
-        send(cx, &started, "shift-1");
+        send(cx, &started, &format!("shift-{BLOCKED}"));
         assert_eq!(label(cx, started.window, dot_id(2, 0)), "Hunk 3 stays in @");
         // A click cycles past the commits it cannot go into.
+        let into_two = format!("Hunk 3 goes into {}", short(&two));
+        click(cx, started.window, dot_id(2, 0));
+        assert_eq!(label(cx, started.window, dot_id(2, 0)), into_two);
         click(cx, started.window, dot_id(2, 0));
         assert_eq!(label(cx, started.window, dot_id(2, 0)), "Hunk 3 stays in @");
         click(cx, started.window, ADD_ID);
+        click(cx, started.window, dot_id(2, 0));
         click(cx, started.window, dot_id(2, 0));
         assert_eq!(label(cx, started.window, dot_id(2, 0)), "Hunk 3 goes into new commit 1");
         click(cx, started.window, dot_id(2, 0));
@@ -938,7 +1017,7 @@ mod jj_repo {
 
     #[gpui_kit::test]
     fn removing_a_new_commit_with_a_hunk_asks_and_keeps_the_hunk_in_at(cx: &mut TestAppContext) {
-        let (fixture, ..) = with_new_file();
+        let (fixture, _, two) = with_a_file_two_deletes();
         let started = start(cx, &fixture);
         assert!(!shown(cx, started.window, remove_id(1)), "no new commit to remove");
         let kept = label(cx, started.window, KEEP_ID);
@@ -958,9 +1037,14 @@ mod jj_repo {
         cx.run_until_parked();
         assert!(!shown(cx, started.window, new_commit_id(1)));
         assert_eq!(label(cx, started.window, KEEP_ID), kept, "the new file is back in @");
-        // A whole path goes only into a new commit, and none is left.
-        let choices = change_choices(cx, &started);
-        assert_eq!(choices, [("Keep in @".to_owned(), true)]);
+        // No new commit is left, and of the existing commits only `two` takes the new file.
+        assert_eq!(
+            change_choices(cx, &started),
+            [
+                choice(format!("Send to {}", short(&two)), false),
+                choice("Keep in @".to_owned(), true)
+            ]
+        );
     }
 
     #[gpui_kit::test]
@@ -1349,15 +1433,16 @@ mod jj_repo {
     }
 
     /// The note when a whole path is sent to a commit that cannot take it.
-    const WHOLE_PATH_REFUSED: &str = "A whole path goes only into a new commit: add one first.";
+    const WHOLE_PATH_REFUSED: &str =
+        "A later commit changes this path. Send it to a newer commit or to a new commit.";
 
     #[gpui_kit::test]
     fn a_digit_that_sends_a_whole_path_to_a_commit_says_why_it_stays(cx: &mut TestAppContext) {
-        let (fixture, ..) = with_new_file();
+        let (fixture, ..) = with_a_file_two_deletes();
         let started = start(cx, &fixture);
         to_new_file(cx, &started);
         let before = targets(cx, &started.view);
-        send(cx, &started, "1");
+        send(cx, &started, BLOCKED);
         assert_eq!(note(cx, &started.view).as_deref(), Some(WHOLE_PATH_REFUSED));
         assert_eq!(targets(cx, &started.view), before);
         assert_eq!(current(cx, &started.view), Some(2), "the new file stays current");
@@ -1372,9 +1457,12 @@ mod jj_repo {
     }
 
     #[gpui_kit::test]
-    fn a_click_on_the_dot_of_a_whole_path_with_no_new_commit_says_why(cx: &mut TestAppContext) {
-        let (fixture, ..) = with_new_file();
-        let started = start(cx, &fixture);
+    fn a_click_on_the_dot_of_a_whole_path_with_no_commit_to_go_to_says_why(
+        cx: &mut TestAppContext,
+    ) {
+        // Under `--into one`, the one commit listed refuses the new file.
+        let (fixture, one, _) = with_a_file_two_deletes();
+        let started = start_into(cx, &fixture, &one.commit);
         click(cx, started.window, dot_id(2, 0));
         assert_eq!(note(cx, &started.view).as_deref(), Some(WHOLE_PATH_REFUSED));
         assert_eq!(label(cx, started.window, dot_id(2, 0)), "Hunk 3 stays in @");
@@ -1382,10 +1470,10 @@ mod jj_repo {
 
     #[gpui_kit::test]
     fn the_refusal_note_goes_once_a_change_moves(cx: &mut TestAppContext) {
-        let (fixture, ..) = with_new_file();
+        let (fixture, ..) = with_a_file_two_deletes();
         let started = start(cx, &fixture);
         to_new_file(cx, &started);
-        send(cx, &started, "1");
+        send(cx, &started, BLOCKED);
         assert_eq!(note(cx, &started.view).as_deref(), Some(WHOLE_PATH_REFUSED));
         click(cx, started.window, ADD_ID);
         send(cx, &started, "3");
@@ -1436,14 +1524,14 @@ mod jj_repo {
 
     #[gpui_kit::test]
     fn the_refusal_note_gives_back_the_note_it_covered(cx: &mut TestAppContext) {
-        let (fixture, ..) = with_new_file();
+        let (fixture, ..) = with_a_file_two_deletes();
         let started = start(cx, &fixture);
         // a.txt and b.txt go where the listing sends them; c.txt stays.
         click(cx, started.window, SAVE_ID);
         let saved = note(cx, &started.view);
         assert_eq!(saved.as_deref(), Some("Absorbed 2 hunks into 2 commits. 1 hunk stays in @."));
         assert_eq!(current(cx, &started.view), Some(0), "c.txt alone lists");
-        send(cx, &started, "1");
+        send(cx, &started, BLOCKED);
         assert_eq!(note(cx, &started.view).as_deref(), Some(WHOLE_PATH_REFUSED));
         send(cx, &started, "0");
         assert_eq!(note(cx, &started.view), saved);

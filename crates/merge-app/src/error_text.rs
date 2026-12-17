@@ -298,9 +298,10 @@ impl Namer {
             JjError::NotADestination(rev) => {
                 self.say("err-not-a-destination", &[("rev", rev.into())])
             }
-            JjError::WholePathMove(change) => {
-                self.say("err-whole-path-move", &[("change", (*change).into())])
-            }
+            JjError::WholePathChanged { change, commit } => self.say(
+                "err-whole-path-changed",
+                &[("change", (*change).into()), ("commit", commit.as_str().into())],
+            ),
             JjError::LinesIntoExisting(change) => {
                 self.say("err-lines-into-existing", &[("change", (*change).into())])
             }

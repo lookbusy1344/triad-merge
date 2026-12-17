@@ -2129,6 +2129,7 @@ mod tests {
             before: b"c\n".to_vec(),
             after: b"C\nD\n".to_vec(),
             lines: Vec::new(),
+            fits: None,
         }
     }
 

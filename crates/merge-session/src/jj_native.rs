@@ -340,7 +340,7 @@ pub fn stays(stay: &Stay) -> String {
             format!("stays: would conflict in {}", change.id(vcs::IdKind::Change))
         }
         Stay::Kept => "stays: kept".to_owned(),
-        Stay::WholePath => "stays: a whole path goes only into a new commit".to_owned(),
+        Stay::WholePath => "stays: a whole path goes only where you send it".to_owned(),
     }
 }
 

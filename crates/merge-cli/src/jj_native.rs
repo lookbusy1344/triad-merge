@@ -267,6 +267,11 @@ pub fn absorb_report(
                     "new": match h.goes { Goes::New(commit) => Some(commit), _ => None },
                     "stays": stays_json(&h.goes),
                     "lines": lines_json(&h.lines),
+                    "fits": h.fits.as_ref().map(|fits| {
+                        fits.iter()
+                            .map(|c| json!({"commit": c.commit, "change_id": c.change_id}))
+                            .collect::<Vec<_>>()
+                    }),
                 })
             })
             .collect();
@@ -669,6 +674,7 @@ mod tests {
             before: b"c\n".to_vec(),
             after: b"C\nD\n".to_vec(),
             lines: Vec::new(),
+            fits: None,
         };
         Absorbed {
             operation: "0123456789abcdef0123".to_owned(),
@@ -705,6 +711,7 @@ mod tests {
             before: Vec::new(),
             after: Vec::new(),
             lines: Vec::new(),
+            fits: Some(Vec::new()),
         });
         absorbed.hunks.push(merge_session::jj_native::AbsorbHunk {
             number: 7,
@@ -716,6 +723,7 @@ mod tests {
             before: Vec::new(),
             after: Vec::new(),
             lines: Vec::new(),
+            fits: Some(vec![change("kkkk", None)]),
         });
         absorbed.commits = vec![change("nnnn", Some("first"))];
         absorbed
@@ -952,7 +960,7 @@ mod tests {
             lines[5..8],
             [
                 "6 new.txt added -> new 1",
-                "7 run.sh mode stays: a whole path goes only into a new commit",
+                "7 run.sh mode stays: a whole path goes only where you send it",
                 "skipped b.bin: conflicted in the parents",
             ]
         );
@@ -978,6 +986,9 @@ mod tests {
         assert_eq!(value["hunks"][5]["kind"], "added");
         assert_eq!(value["hunks"][5]["left"], serde_json::Value::Null);
         assert_eq!(value["hunks"][6]["stays"], json!({"reason": "whole-path", "commit": null}));
+        assert_eq!(value["hunks"][6]["fits"], json!([{"commit": "c-kkkk", "change_id": "kkkk"}]));
+        assert_eq!(value["hunks"][5]["fits"], json!([]));
+        assert_eq!(value["hunks"][0]["fits"], serde_json::Value::Null);
         assert_eq!(
             value["commits"],
             json!([{"commit": "c-nnnn", "change_id": "nnnn", "description": "first"}])

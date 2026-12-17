@@ -404,12 +404,13 @@ triad-merge absorb --list           # print the list
 triad-merge absorb --from @-        # absorb the hunks of @- in place of @
 ```
 
-`absorb` opens a window with the same layout as [Split into commits](#split-into-commits). A column at the left holds the files of `@`, with a dot for each hunk. Under the files are `@` and the commits that a hunk can go into, newest first. The panes of the current file are at the right. Each hunk starts in the commit that last changed its lines. A hunk that stays in `@` has a grey dot, and the row over the panes gives the reason. Each commit has a colour and a number, and shows the number of hunks that go into it. The outline shows the commit of the current hunk. Click `+` over the commits to add a new commit under `@`, and type its description in the field under its row. The button next to `+` sets the placement, as in Split into commits: **Under @** or **Parallel**. A new commit takes hunks that stay, and new files, which no other commit takes. The footer shows where the new commits go. Save and Done are off until each new commit has a hunk and a description. After a Save in parallel, the new commits show under the commits as rows that take no hunk. A Save under `@` puts the new commits into the list of commits that a hunk can go into.
+`absorb` opens a window with the same layout as [Split into commits](#split-into-commits). A column at the left holds the files of `@`, with a dot for each hunk. Under the files are `@` and the commits that a hunk can go into, newest first. The panes of the current file are at the right. Each hunk starts in the commit that last changed its lines. A hunk that stays in `@` has a grey dot, and the row over the panes gives the reason. Each commit has a colour and a number, and shows the number of hunks that go into it. The outline shows the commit of the current hunk. Click `+` over the commits to add a new commit under `@`, and type its description in the field under its row. The button next to `+` sets the placement, as in Split into commits: **Under @** or **Parallel**. A new commit takes hunks that stay, and whole paths such as new files. The footer shows where the new commits go. Save and Done are off until each new commit has a hunk and a description. After a Save in parallel, the new commits show under the commits as rows that take no hunk. A Save under `@` puts the new commits into the list of commits that a hunk can go into.
 
 `--from REV` absorbs the hunks of another commit in place of `@`, as `jj absorb --from` does. The window then names that commit by its change ID wherever it shows `@`. Binary files stay where they are: the window lists them under the lists as skipped.
 
 - **Assign a hunk.** Press 1 to 9 to send the current hunk to that commit. Press 0 to keep it in `@`. triad then goes to the next hunk. A click on a commit changes nothing. Use ⌘↓ and ⌘↑ to move between hunks across files.
 - **Assign a file.** Press ⇧1 to ⇧9 to send all its hunks to a commit. Press ⇧0 to keep them in `@`. The context menus in the file list and `@` pane offer the same commands for a file or a hunk.
+- **Assign a whole path.** A new file, a change of the executable bit or a symlink stays in `@` until you send it. It can go into a new commit, or into a commit after the last commit that changes its path. The menu shows only those commits. A digit of a different commit keeps it in `@` and tells why.
 - **Change a hunk with the mouse.** Click its dot or its gutter mark to send it to the next commit. After the last commit it goes back to `@`. Click its lines in the `@` pane to make it the current hunk. The `@-` pane shows the parents' file in grey and is read-only, as is the `@` pane.
 - **Assign lines.** Select lines of a hunk in the `@` pane, or removed lines in the `@-` pane, then press the number of a new commit, or 0 to keep them in `@`. Only those lines move. The other lines stay in `@`, or keep the new commit of the hunk. The number of an existing commit sends the whole hunk.
 
@@ -424,7 +425,7 @@ Absorb and Split into commits share the layout, the dots, the gutter marks, the 
 |---|---|---|
 | Targets | Mutable commits that exist, newest first, then new commits, up to nine in all | New commits, commit 1 first, up to nine |
 | Start | Each hunk is in the commit that last changed its lines | Each change is in `@` |
-| Items | Hunks of text files, deleted files included. New files, mode changes and symlinks are whole paths, for new commits only | Hunks, and whole files: added, deleted, binary, mode |
+| Items | Hunks of text files, deleted files included. New files, mode changes and symlinks are whole paths. They go into new commits, and into the commits after the last commit that changes their path | Hunks, and whole files: added, deleted, binary, mode |
 | Commit rows | Change ID and description. A click changes nothing. A new commit has `New commit K` and a description field | `Commit K` and a description field. A click puts the caret in the field |
 | Buttons | Refresh, Undo, Save, Done. Undo is off until a write keeps the window open. Placement and **Add commit** over the commits | Refresh, Undo (jj only), Save, Done. Undo is off until a Save. Placement and **Add commit** over the commits |
 | Write | Done writes and closes. Save writes and keeps the window open. Done also keeps it open when a commit gets a new conflict | Done writes and closes. Save writes and keeps the window open |
@@ -440,7 +441,7 @@ at operation 6c1e0e2b
 1 lib.rs left 0..1 right 0..1 -> womuzyvr 9843b8e4
 2 notes.txt left 2..3 right 2..3 -> qpnysvsn 14ede62f
 3 notes.txt left 9..10 right 9..11 stays: would conflict in qpnysvsn
-4 todo.md added stays: a whole path goes only into a new commit
+4 todo.md added stays: a whole path goes only where you send it
 ```
 
 The first line gives the operation that the list read. Each subsequent line is a change. A hunk line shows the number, the path, the lines that the hunk replaces and the lines that it has now. The ranges start at 0 and do not include the end. A new file, a change of the executable bit (`mode`) and a symlink (`other`) are whole paths, with their kind in place of the lines. Then the line gives the target commit, `-> new K`, or `stays:` and the reason. Change the targets, then apply:
@@ -458,7 +459,9 @@ triad-merge absorb --apply                   # write, as listed
 triad-merge absorb --keep 2 --apply --listed-at 6c1e0e2b   # write with choices
 ```
 
-Each `-m` describes a new commit under `@`: the first `-m` is commit 1. `--to N=K` sends change N into new commit K. A hunk that stays, and a whole path, can go only into a new commit. A hunk that has a target can also go there. `--to N:+A-B=K` sends only the added lines A to B of hunk N, by their numbers in the file in `@`, and `--to N:-A-B=K` sends removed lines, as `split` does. The other lines of the hunk stay in `@`, or go into the new commit that its own `--to` names. A hunk with line choices must stay or go into a new commit, so give it `--keep N` or `--to N=K`. Commit 1 goes on the parents of `@`, each next commit on the one before, and `@` on the last. Each commit holds the changes of the commits under it and its own. `@` keeps its files. With `--parallel`, each new commit goes on the parents of `@` and holds only its own changes, and `@` keeps only the changes that stay. `--parallel` refuses a `@` that has children.
+`--move N=REV` also sends a whole path into a commit. No commit between that commit and `@` can change the path. Otherwise triad refuses: `change N would conflict in CHANGE, which changes its path later`. For a change of the executable bit, only a change of the bit counts. `--json` gives the commits that take each whole path as `fits`.
+
+Each `-m` describes a new commit under `@`: the first `-m` is commit 1. `--to N=K` sends change N, a hunk or a whole path, into new commit K. `--to N:+A-B=K` sends only the added lines A to B of hunk N, by their numbers in the file in `@`, and `--to N:-A-B=K` sends removed lines, as `split` does. The other lines of the hunk stay in `@`, or go into the new commit that its own `--to` names. A hunk with line choices must stay or go into a new commit, so give it `--keep N` or `--to N=K`. Commit 1 goes on the parents of `@`, each next commit on the one before, and `@` on the last. Each commit holds the changes of the commits under it and its own. `@` keeps its files. With `--parallel`, each new commit goes on the parents of `@` and holds only its own changes, and `@` keeps only the changes that stay. `--parallel` refuses a `@` that has children.
 
 `--into` accepts all revsets. The `REV` of `--move` is a revset that gives one commit. The two options use your revset aliases. Change numbers are correct only for the list that printed them. With `--apply`, `--move`, `--keep` and `--to` must have `--listed-at`, the operation of the list. If the repository moved past that operation, triad refuses. An edit or a jj command after the list moves the repository. Make the list again, and choose again.
 
@@ -476,7 +479,7 @@ A hunk stays in `@` in these conditions:
 - It is a deletion across the lines of two commits. `jj absorb` splits such a deletion, and leaves the two commits conflicted.
 - A commit outside `--into` wrote its lines.
 - It touches lines that a later commit wrote or removed. If triad sent it into its commit, with the hunks before it that go there, it would conflict there.
-- It is a whole path: a new file, a change of the executable bit, or a symlink.
+- It is a whole path: a new file, a change of the executable bit, or a symlink. A whole path has no lines to annotate, so it goes only where `--move` or `--to` sends it.
 
 For the fifth condition, triad is different from `jj absorb`. `jj absorb` moves the hunk and leaves the commit conflicted. triad keeps the hunk and tells you: `stays: would conflict in CHANGE`. `--move N=CHANGE` sends the hunk, with its conflict.
 

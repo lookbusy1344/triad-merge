@@ -191,11 +191,14 @@ pub(crate) struct RoutedChange {
     pub path: Utf8PathBuf,
     pub kind: ChangeKind,
     pub lines: Option<[Range<usize>; 2]>,
+    /// The targets before [`Targets::new_from`] that take the change, from 1; none when each
+    /// target takes it.
+    pub fits: Option<Vec<usize>>,
 }
 
 impl RoutedChange {
     /// A change of `kind` at `path`, with its lines in the parents' file and in `@` when it is a
-    /// hunk.
+    /// hunk, that each target takes.
     pub(crate) fn new(
         path: &Utf8PathBuf,
         kind: ChangeKind,
@@ -203,7 +206,12 @@ impl RoutedChange {
         right: Option<&Range<usize>>,
     ) -> Self {
         let lines = left.cloned().zip(right.cloned()).map(<[_; 2]>::from);
-        Self { path: path.clone(), kind, lines }
+        Self { path: path.clone(), kind, lines, fits: None }
+    }
+
+    /// The change, taken only by `fits` of the targets before [`Targets::new_from`].
+    pub(crate) fn fitting(self, fits: Option<Vec<usize>>) -> Self {
+        Self { fits, ..self }
     }
 }
 
@@ -250,7 +258,8 @@ pub(crate) struct Targets {
     /// targets past the other counts.
     pub rest: Box<dyn Fn(usize, usize) -> SharedString>,
     /// The first target that is a new commit, from 1. Only a new commit, or the source,
-    /// takes a whole path or the lines of a hunk. A target before it takes only whole hunks.
+    /// takes the lines of a hunk. A target before it takes whole hunks, and the whole paths
+    /// that name it in [`RoutedChange::fits`].
     pub new_from: usize,
 }
 
@@ -286,7 +295,7 @@ pub struct ChangeChoice {
 /// The view tells its host that a target or the current change changed.
 pub(crate) struct Routed;
 
-/// The view tells its host that a whole path stays, as only a new commit takes it.
+/// The view tells its host that a whole path stays, as a later commit changes its path.
 pub(crate) struct WholePathRefused;
 
 /// The panes of one file.
@@ -348,7 +357,8 @@ impl RouteView {
     fn allows(&self, change: usize, target: Option<usize>) -> bool {
         target.is_none_or(|target| {
             target <= self.names.len()
-                && (self.changes[change].kind == ChangeKind::Hunk || target >= self.names.new_from)
+                && (target >= self.names.new_from
+                    || self.changes[change].fits.as_ref().is_none_or(|fits| fits.contains(&target)))
         })
     }
 
@@ -878,7 +888,8 @@ impl RouteView {
             return;
         };
         if !self.allows(change, target) {
-            // Past the last target nothing exists; a target that exists refuses a whole path.
+            // Past the last target nothing exists; a target that exists refuses a whole path that a
+            // later commit changes.
             if target.is_some_and(|target| target <= self.names.len()) {
                 cx.emit(WholePathRefused);
             }

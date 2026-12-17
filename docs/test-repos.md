@@ -113,7 +113,7 @@ The config of the repository makes `base` immutable (`revset-aliases."immutable_
 | f3, f6 | `A` | `A` wrote them |
 | f9 | `B` | `B` wrote it |
 | f12 | stays: it causes a conflict in `A` | `C` changed f13, next to it |
-| `new.txt` | stays, listed as change 6 | A whole path goes only into a new commit |
+| `new.txt` | stays, listed as change 6 | A whole path goes only where you send it |
 
 Send f12 to `A` and take Done. `A` and its descendants then hold a conflict, and the report names them.
 
@@ -131,7 +131,7 @@ The files come from `fixtures/demo/absorb`. It has one directory for each commit
 
 | Hunk | Function | Goes | Why |
 |---|---|---|---|
-| 1 | `cli.py`, added | stays | A whole path goes only into a new commit |
+| 1 | `cli.py`, added | stays | A whole path goes only where you send it |
 | 2 | `discount_rate`, rewritten | `B` | `B` wrote it |
 | 3 | `describe_discount`, added at the end of the file | `B` | `B` wrote the line before it |
 | 4 | `read_rows`, rewritten | stays | `base` wrote it, and `base` is immutable |

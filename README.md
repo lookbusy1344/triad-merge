@@ -46,7 +46,7 @@ jj records conflicts in commits, so a rebase never stops. `triad-merge stack` sh
 
 ### Absorb
 
-`triad-merge absorb` sends each hunk in `@` to the commit that last changed its lines. The window has the layout of Split into commits, with the commits that exist in place of new ones. Each hunk has a dot in the colour of its target. Send a hunk to a different commit with a key or a click on its dot, or keep it in `@`. A hunk that would conflict in its target stays, and the window gives the reason. `jj undo` reverts the absorb. ([Guide](docs/USER-GUIDE.md#absorb-working-copy-edits-into-the-commits-that-wrote-the-lines-jj-enabled))
+`triad-merge absorb` sends each hunk in `@` to the commit that last changed its lines. The window has the layout of Split into commits, with the commits that exist in place of new ones. Each hunk has a dot in the colour of its target. Send a hunk to a different commit with a key or a click on its dot, or keep it in `@`. A hunk that would conflict in its target stays, and the window gives the reason. A new file or a change of the executable bit goes where you send it: into a new commit, or into a commit that no later commit changes it in. `jj undo` reverts the absorb. ([Guide](docs/USER-GUIDE.md#absorb-working-copy-edits-into-the-commits-that-wrote-the-lines-jj-enabled))
 
 ![The absorb window: a column with four files over @, three commits and a new commit with its description, and the panes of discounts.py with a rewritten function going to commit 2 on an orange band](images/absorb.png)
 

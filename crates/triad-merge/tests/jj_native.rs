@@ -677,7 +677,7 @@ mod jj_repo {
                 "at operation {operation}\n\
                  1 a.txt left 0..1 right 0..1 -> {base_names}\n\
                  2 a.txt left 3..3 right 3..4 -> {base_names}\n\
-                 3 new.txt added stays: a whole path goes only into a new commit\n"
+                 3 new.txt added stays: a whole path goes only where you send it\n"
             )
         );
         let args = [

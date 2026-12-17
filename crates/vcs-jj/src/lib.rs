@@ -117,9 +117,10 @@ pub enum JjError {
     /// `absorb --move` to a commit outside the ones a hunk may go into.
     #[error("{0} is not a mutable ancestor of @ in --into")]
     NotADestination(String),
-    /// `absorb --move` of a whole path, which only a new commit takes.
-    #[error("change {0} is a whole path; only a new commit takes it")]
-    WholePathMove(usize),
+    /// `absorb --move` of a whole path into a commit with a later commit that changes the
+    /// path: the change would conflict there.
+    #[error("change {change} would conflict in {commit}, which changes its path later")]
+    WholePathChanged { change: usize, commit: String },
     /// Line choices of a hunk that goes into an existing commit.
     #[error(
         "change {0} goes into an existing commit; a hunk with line choices stays or goes into a new commit"

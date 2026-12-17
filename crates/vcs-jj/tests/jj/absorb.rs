@@ -659,17 +659,212 @@ fn a_new_path_is_listed_in_path_order_and_stays_as_a_whole_path() {
     assert_eq!(absorbed.commits, []);
 }
 
+/// The commit IDs of the destinations that take each change, for each whole path.
+fn fits(absorbed: &Absorbed) -> Vec<(usize, Vec<String>)> {
+    absorbed
+        .hunks
+        .iter()
+        .filter_map(|hunk| {
+            let fits = hunk.fits.as_ref()?;
+            Some((hunk.number, fits.iter().map(|c| c.id(IdKind::Commit).to_owned()).collect()))
+        })
+        .collect()
+}
+
 #[test]
-fn a_whole_path_goes_only_into_a_new_commit() {
-    let (fixture, one, _) = stack(b"1\n2\nTHREE\n4\n5\n", b"x\nY\nz\n");
+fn a_moved_new_file_goes_into_the_chosen_commit_and_leaves_at() {
+    let (fixture, one, two) = stack(b"1\n2\n3\n4\n5\n", b"x\ny\nz\n");
     std::fs::write(fixture.root().join("aa.txt"), b"new\n").expect("aa.txt is written");
-    let moved = HunkChoice::Move { hunk: 2, rev: one.commit.clone() };
-    assert_eq!(
-        refusal(
-            open(&fixture).absorb(&AbsorbRequest { choices: &[moved], ..AbsorbRequest::default() })
-        ),
-        "change 2 is a whole path; only a new commit takes it"
+    let listing = listed(&fixture, &[], false);
+    assert_eq!(kinds(&listing), [(1, "aa.txt", ChangeKind::Added, WHOLE_PATH.to_owned())]);
+    // No commit between `one` and @ holds aa.txt, so both take it.
+    assert_eq!(fits(&listing), [(1, vec![into(&two), into(&one)])]);
+    let moved = [HunkChoice::Move { hunk: 1, rev: one.commit.clone() }];
+    let applied =
+        open(&fixture).absorb(&written(&moved, &[], &listing.operation)).expect("it is written");
+    assert_eq!(kinds(&applied), [(1, "aa.txt", ChangeKind::Added, into(&one))]);
+    let one = fixture.latest(&one);
+    assert_eq!(fixture.held_in(&one, "aa.txt"), Held::File(b"new\n".to_vec()));
+    assert_eq!(fixture.held_in(&fixture.latest(&two), "aa.txt"), Held::File(b"new\n".to_vec()));
+    assert_eq!(kinds(&listed(&fixture, &[], false)), []);
+}
+
+#[test]
+fn a_moved_mode_change_goes_into_the_chosen_commit_with_the_hunk_that_goes_there() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_entries_on(&[], "base", &[("run.sh", Entry::File(b"echo\n"))]);
+    let wc = fixture.commit_over(
+        &[&base],
+        "work",
+        &[("run.sh", Some(Entry::Executable(b"echo begin\n")))],
     );
+    fixture.edit(&wc);
+    fixture.check_out_to_disk();
+    let listing = listed(&fixture, &[], false);
+    assert_eq!(
+        kinds(&listing),
+        [
+            (1, "run.sh", ChangeKind::Hunk, into(&base)),
+            (2, "run.sh", ChangeKind::Mode, WHOLE_PATH.to_owned()),
+        ]
+    );
+    assert_eq!(fits(&listing), [(2, vec![into(&base)])]);
+    let moved = [HunkChoice::Move { hunk: 2, rev: base.commit.clone() }];
+    open(&fixture).absorb(&written(&moved, &[], &listing.operation)).expect("it is written");
+    assert_eq!(
+        fixture.tree_entries(&fixture.latest(&base)).into_iter().collect::<Vec<_>>(),
+        [("run.sh".to_owned(), Stored::Executable("echo begin\n".to_owned()))]
+    );
+    assert_eq!(kinds(&listed(&fixture, &[], false)), []);
+}
+
+#[test]
+fn a_mode_change_moved_alone_keeps_the_text_of_the_commit() {
+    // The hunk stays in @: only the executable bit goes into `base`.
+    let fixture = Fixture::new();
+    let base = fixture.commit_entries_on(&[], "base", &[("run.sh", Entry::File(b"echo\n"))]);
+    let wc = fixture.commit_over(
+        &[&base],
+        "work",
+        &[("run.sh", Some(Entry::Executable(b"echo begin\n")))],
+    );
+    fixture.edit(&wc);
+    fixture.check_out_to_disk();
+    let listing = listed(&fixture, &[], false);
+    let choices = [HunkChoice::Keep(1), HunkChoice::Move { hunk: 2, rev: base.commit.clone() }];
+    open(&fixture).absorb(&written(&choices, &[], &listing.operation)).expect("it is written");
+    assert_eq!(
+        fixture.tree_entries(&fixture.latest(&base)).into_iter().collect::<Vec<_>>(),
+        [("run.sh".to_owned(), Stored::Executable("echo\n".to_owned()))]
+    );
+    assert_eq!(
+        kinds(&listed(&fixture, &[], false)),
+        [(1, "run.sh", ChangeKind::Hunk, into(&fixture.latest(&base)))]
+    );
+}
+
+#[test]
+fn a_whole_path_goes_only_into_a_commit_after_the_last_commit_that_changes_it() {
+    // `base` adds aa.txt and `mid` deletes it; @ adds it again. Only `mid` and the commits
+    // after it take the new file: in `base`, the deletion in `mid` would conflict.
+    let fixture = Fixture::new();
+    let base = fixture.commit_entries_on(
+        &[],
+        "base",
+        &[("aa.txt", Entry::File(b"old\n")), ("run.sh", Entry::File(b"echo\n"))],
+    );
+    let mid = fixture.commit_over(
+        &[&base],
+        "mid",
+        &[("aa.txt", None), ("run.sh", Some(Entry::Executable(b"echo\n")))],
+    );
+    let wc = fixture.commit_over(
+        &[&mid],
+        "work",
+        &[("aa.txt", Some(Entry::File(b"new\n"))), ("run.sh", Some(Entry::File(b"echo\n")))],
+    );
+    fixture.edit(&wc);
+    fixture.check_out_to_disk();
+    let listing = listed(&fixture, &[], false);
+    assert_eq!(
+        kinds(&listing),
+        [
+            (1, "aa.txt", ChangeKind::Added, WHOLE_PATH.to_owned()),
+            (2, "run.sh", ChangeKind::Mode, WHOLE_PATH.to_owned()),
+        ]
+    );
+    assert_eq!(fits(&listing), [(1, vec![into(&mid)]), (2, vec![into(&mid)])]);
+    let tree_before = fixture.tree_entries(&base);
+    for change in [1, 2] {
+        let moved = [HunkChoice::Move { hunk: change, rev: base.commit.clone() }];
+        assert_eq!(
+            refusal(open(&fixture).absorb(&written(&moved, &[], &listing.operation))),
+            format!(
+                "change {change} would conflict in {}, which changes its path later",
+                &mid.change_id[..vcs_jj::SHORT_ID]
+            )
+        );
+    }
+    assert_eq!(fixture.tree_entries(&fixture.latest(&base)), tree_before);
+}
+
+#[test]
+fn a_whole_path_goes_only_into_a_commit_after_the_last_commit_that_changes_a_parent_path() {
+    // `base` adds the file `dir` and `mid` deletes it; @ adds `dir/new`. In `base`, the
+    // directory would sit on the file `dir`.
+    let fixture = Fixture::new();
+    let base = fixture.commit_entries_on(&[], "base", &[("dir", Entry::File(b"file\n"))]);
+    let mid = fixture.commit_over(&[&base], "mid", &[("dir", None)]);
+    let wc = fixture.commit_over(&[&mid], "work", &[("dir/new", Some(Entry::File(b"new\n")))]);
+    fixture.edit(&wc);
+    fixture.check_out_to_disk();
+    let listing = listed(&fixture, &[], false);
+    assert_eq!(kinds(&listing), [(1, "dir/new", ChangeKind::Added, WHOLE_PATH.to_owned())]);
+    assert_eq!(fits(&listing), [(1, vec![into(&mid)])]);
+    let tree_before = fixture.tree_entries(&base);
+    let moved = [HunkChoice::Move { hunk: 1, rev: base.commit.clone() }];
+    assert_eq!(
+        refusal(open(&fixture).absorb(&written(&moved, &[], &listing.operation))),
+        format!(
+            "change 1 would conflict in {}, which changes its path later",
+            &mid.change_id[..vcs_jj::SHORT_ID]
+        )
+    );
+    assert_eq!(fixture.tree_entries(&fixture.latest(&base)), tree_before);
+}
+
+#[test]
+fn a_later_change_to_another_file_in_the_directory_leaves_a_whole_path_free() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_entries_on(&[], "base", &[("dir/a", Entry::File(b"a\n"))]);
+    let mid = fixture.commit_over(&[&base], "mid", &[("dir/a", Some(Entry::File(b"A\n")))]);
+    let wc = fixture.commit_over(&[&mid], "work", &[("dir/new", Some(Entry::File(b"new\n")))]);
+    fixture.edit(&wc);
+    fixture.check_out_to_disk();
+    assert_eq!(fits(&listed(&fixture, &[], false)), [(1, vec![into(&mid), into(&base)])]);
+}
+
+#[test]
+fn an_existing_commit_cannot_take_a_file_without_the_deletion_of_the_directory_it_replaces() {
+    // `base` adds `dir/file`. @ deletes it, a hunk that `base` wrote, and adds the file `dir`
+    // in its place, a whole path.
+    let fixture = Fixture::new();
+    let base = fixture.commit_entries_on(&[], "base", &[("dir/file", Entry::File(b"old\n"))]);
+    let wc = fixture.commit_over(
+        &[&base],
+        "work",
+        &[("dir/file", None), ("dir", Some(Entry::File(b"new\n")))],
+    );
+    fixture.edit(&wc);
+    fixture.check_out_to_disk();
+    let listing = listed(&fixture, &[], false);
+    assert_eq!(
+        kinds(&listing),
+        [
+            (1, "dir", ChangeKind::Added, WHOLE_PATH.to_owned()),
+            (2, "dir/file", ChangeKind::Hunk, into(&base)),
+        ]
+    );
+    assert_eq!(fits(&listing), [(1, vec![into(&base)])]);
+    let before = fixture.working_copy_id();
+    let operations = fixture.operation_count();
+    let file_alone = [HunkChoice::Move { hunk: 1, rev: base.commit.clone() }, HunkChoice::Keep(2)];
+    assert_eq!(
+        refusal(open(&fixture).absorb(&written(&file_alone, &[], &listing.operation))),
+        "dir/file would change too: move a file and the directory that replaces it together"
+    );
+    assert_eq!(fixture.working_copy_id(), before);
+    assert_eq!(fixture.operation_count(), operations);
+    // The file and the deletion go into `base` together.
+    let both = [HunkChoice::Move { hunk: 1, rev: base.commit.clone() }];
+    open(&fixture)
+        .absorb(&written(&both, &[], &listing.operation))
+        .expect("the replacement is written");
+    assert_eq!(
+        fixture.tree_entries(&fixture.latest(&base)).into_iter().collect::<Vec<_>>(),
+        [("dir".to_owned(), Stored::File("new\n".to_owned()))]
+    );
+    assert_eq!(kinds(&listed(&fixture, &[], false)), []);
 }
 
 #[test]

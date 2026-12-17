@@ -5,8 +5,8 @@
 //! targets, children first, so the digit 1 sends a hunk into the child of `@`. A click on a
 //! dot or a mark sends its hunk to the next commit, and from the last back to `@`. The commit
 //! rows route nothing. Add commit adds a new commit after the commits, with a description
-//! field. A new commit takes hunks that would stay, and whole paths, which no existing commit
-//! takes. The placement button puts the new commits under `@` or on its parents.
+//! field. A new commit takes hunks that would stay, and whole paths. An existing commit takes
+//! a whole path when no later commit changes the path. The placement button puts the new commits under `@` or on its parents.
 //! Save and Done are off while a new commit has no change or no description.
 //! Save writes the choices as `absorb --apply --listed-at` does, reports them and lists the
 //! hunks again. Done writes them in the same way and ends the run. After a Save with nothing
@@ -167,6 +167,19 @@ fn listed_targets(listed: &Absorbed) -> Vec<Option<usize>> {
         .collect()
 }
 
+/// The destinations that take `hunk` as targets, from 1; none for a hunk, which each takes.
+fn fitting_targets(destinations: &[Destination], hunk: &AbsorbHunk) -> Option<Vec<usize>> {
+    let fits = hunk.fits.as_ref()?;
+    Some(
+        destinations
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| fits.contains(&d.change))
+            .map(|(index, _)| index + 1)
+            .collect(),
+    )
+}
+
 /// Where target `target`, from 1, sends a hunk: destination `target - 1`, then the new
 /// commits.
 fn absorb_to(destinations: &[Destination], target: usize) -> Option<AbsorbTo<'_>> {
@@ -178,8 +191,8 @@ fn absorb_to(destinations: &[Destination], target: usize) -> Option<AbsorbTo<'_>
 }
 
 /// The names of `destinations` and of `new_commits` new commits as targets, with `source`,
-/// where a hunk stays. A hunk that stays shows jj's `@` with `at_mark`. Only the new commits
-/// take a whole path.
+/// where a hunk stays. A hunk that stays shows jj's `@` with `at_mark`. A whole path goes to
+/// the new commits and to the destinations its listing names.
 fn target_names(
     destinations: &[Destination],
     new_commits: usize,
@@ -465,6 +478,7 @@ impl AbsorbWindow {
             .map(|hunk| {
                 let (left, right) = (hunk.left.as_ref(), hunk.right.as_ref());
                 RoutedChange::new(&hunk.path, hunk.kind, left, right)
+                    .fitting(fitting_targets(&listed.destinations, hunk))
             })
             .collect();
         let source = Source {

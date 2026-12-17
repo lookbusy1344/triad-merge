@@ -212,7 +212,7 @@ test_absorb() {
 3 f.txt left 5..6 right 5..6 -> $a
 4 f.txt left 8..9 right 8..9 -> $b
 5 f.txt left 11..12 right 11..12 stays: would conflict in $(change A)
-6 new.txt added stays: a whole path goes only into a new commit"
+6 new.txt added stays: a whole path goes only where you send it"
 
   triad absorb --list
   same "absorb --list exit" 0 "$code"
@@ -243,7 +243,7 @@ test_absorb-functions() {
   build absorb-functions
   local a b c
   a="$(change A) $(commit A)" b="$(change B) $(commit B)" c="$(change C) $(commit C)"
-  local hunks="1 invoice/cli.py added stays: a whole path goes only into a new commit
+  local hunks="1 invoice/cli.py added stays: a whole path goes only where you send it
 2 invoice/discounts.py left 6..15 right 6..14 -> $b
 3 invoice/discounts.py left 19..19 right 18..27 -> $b
 4 invoice/parser.py left 7..15 right 7..14 stays: no one commit in --into wrote its lines

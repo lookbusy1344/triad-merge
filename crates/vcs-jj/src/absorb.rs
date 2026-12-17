@@ -1,16 +1,17 @@
 //! `absorb`: each hunk of the working-copy commit against its parents, with the ancestor it
-//! goes into, moved there on request. A hunk, or a whole path, can also go into a new commit
-//! between `@` and its parents (`DESIGN.md` §I4).
+//! goes into, moved there on request. A whole path stays until a choice moves it into a
+//! commit that no later commit changes it in. A hunk, or a whole path, can also go into a new
+//! commit between `@` and its parents (`DESIGN.md` §I4).
 
 use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 use camino::Utf8PathBuf;
 use futures::StreamExt as _;
 use jj_lib::absorb::{AbsorbSource, absorb_hunks};
 use jj_lib::annotate::FileAnnotator;
-use jj_lib::backend::{CommitId, CopyId, TreeValue};
+use jj_lib::backend::{CommitId, CopyId, MergedTreeValue, TreeValue};
 use jj_lib::commit::Commit;
 use jj_lib::diff::{ContentDiff, DiffHunkKind};
 use jj_lib::files::try_merge;
@@ -20,7 +21,7 @@ use jj_lib::merged_tree::MergedTree;
 use jj_lib::merged_tree_builder::MergedTreeBuilder;
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::repo::{MutableRepo, Repo};
-use jj_lib::repo_path::RepoPathBuf;
+use jj_lib::repo_path::{RepoPath, RepoPathBuf};
 use pollster::FutureExt as _;
 use vcs::{ChangeInfo, IdKind, VcsError};
 
@@ -57,6 +58,9 @@ pub struct AbsorbHunk {
     pub after: Vec<u8>,
     /// For a hunk: the lines that go into a new commit in place of the hunk's own choice.
     pub lines: Vec<LineTo>,
+    /// For a whole path: the destinations that take it without a conflict, children first.
+    /// None for a hunk.
+    pub fits: Option<Vec<ChangeInfo>>,
 }
 
 impl AbsorbHunk {
@@ -92,7 +96,8 @@ pub enum Stay<C = ChangeInfo> {
     WouldConflict(C),
     /// `--keep` chose it.
     Kept,
-    /// It is a whole path, which only a new commit takes.
+    /// It is a whole path. No annotation names a commit for it, so it goes only where a choice
+    /// sends it.
     WholePath,
 }
 
@@ -218,6 +223,9 @@ struct Planned {
     goes: Goes<CommitId>,
     /// For a hunk with line choices: the new commit of each line, none for a line that stays.
     line_to: Option<LineTargets>,
+    /// For a whole path: each destination it would conflict in, with the commit nearest to it
+    /// that changes the path later.
+    blocked: BTreeMap<CommitId, CommitId>,
 }
 
 impl Planned {
@@ -330,7 +338,7 @@ impl JjRepository {
     /// `request.into`, default [`DEFAULT_INTO`], among the parents' ancestors that last
     /// changed every line the hunk replaces, or for an insertion the commit holding the lines
     /// on both sides. A path with no hunks, such as a new file, is one whole change that
-    /// stays. `request.choices` override. With `request.apply`, each commit takes its hunks,
+    /// stays, with the destinations that take it. `request.choices` override. With `request.apply`, each commit takes its hunks,
     /// the descendants rebase, each `request.commits` entry becomes a new commit between `@`
     /// and its parents with the changes sent there, and the working copy keeps the rest, in
     /// one operation; else nothing is written. `request.listed_at` names the operation a
@@ -341,7 +349,8 @@ impl JjRepository {
     ///
     /// [`VcsError::Backend`] holding [`JjError::NoHunk`] for a choice of a change that does
     /// not exist, [`JjError::NotADestination`] for a move to a commit outside `into`,
-    /// [`JjError::WholePathMove`] for a move of a whole path, [`JjError::NoCommit`] or
+    /// [`JjError::WholePathChanged`] for a move of a whole path into a commit with a later
+    /// commit that changes the path, [`JjError::NoCommit`] or
     /// [`JjError::EmptyCommit`] for a new commit that a choice names wrongly or no change
     /// takes, [`JjError::UnknownOperation`] for a `listed_at` jj cannot resolve and
     /// [`JjError::RepositoryMoved`] when the repository has moved past it;
@@ -386,7 +395,7 @@ impl JjRepository {
                 &format!("children({})", source.id().hex()),
                 &Revsets::default(),
             )?;
-            let mut planned = this.plan(repo, &source, &changed, &domain)?;
+            let mut planned = this.plan(repo, &source, &changed, (&domain, &destinations))?;
             for choice in request.choices {
                 this.choose(repo, choice, &destinations, &revsets, &mut planned, request)?;
             }
@@ -403,7 +412,7 @@ impl JjRepository {
             // A listing writes nothing to the store: the trees are built only to apply.
             let mut written = Vec::new();
             if request.apply {
-                let moved = write_hunks(repo, &source, &parent_tree, &changed.files, &planned)?;
+                let moved = write_hunks(repo, &source, &parent_tree, &changed, &planned)?;
                 written = Self::write_new_commits(
                     repo,
                     moved,
@@ -411,7 +420,7 @@ impl JjRepository {
                     (request.commits, request.placement),
                 )?;
             }
-            let hunks = this.describe(repo, &changed, &planned, request.lines)?;
+            let hunks = this.describe(repo, &changed, &planned, &destinations, request.lines)?;
             let destinations = this.destinations(&destinations)?;
             let parents = this.change_infos(repo, source.parent_ids())?;
             let divergent = crate::native::is_divergent(repo, &source)?;
@@ -506,6 +515,7 @@ impl JjRepository {
         repo: &MutableRepo,
         changed: &Changed,
         planned: &[Planned],
+        destinations: &[Commit],
         lines: &[LineTo],
     ) -> Result<Vec<AbsorbHunk>, VcsError> {
         planned
@@ -526,6 +536,16 @@ impl JjRepository {
                     Part::Mode { .. } | Part::Whole { .. } => (Vec::new(), Vec::new()),
                 };
                 let (left, right) = line_ranges.map(|[left, right]| (left, right)).unzip();
+                let fits = match change.part {
+                    Part::Hunk { .. } => None,
+                    Part::Mode { .. } | Part::Whole { .. } => Some(
+                        destinations
+                            .iter()
+                            .filter(|commit| !change.blocked.contains_key(commit.id()))
+                            .map(|commit| self.change_info(commit))
+                            .collect::<Result<Vec<_>, _>>()?,
+                    ),
+                };
                 Ok(AbsorbHunk {
                     number: index + 1,
                     path: Utf8PathBuf::from(change.path.as_internal_file_string()),
@@ -536,13 +556,14 @@ impl JjRepository {
                     before,
                     after,
                     lines: lines.iter().filter(|line| line.change == index + 1).cloned().collect(),
+                    fits,
                 })
             })
             .collect()
     }
 
     /// Apply `choice` to `planned`, refusing one that names nothing or that moves a whole
-    /// path into an existing commit.
+    /// path into a commit with a later commit that changes the path.
     fn choose(
         &self,
         repo: &MutableRepo,
@@ -580,8 +601,10 @@ impl JjRepository {
             .checked_sub(1)
             .and_then(|index| planned.get_mut(index))
             .ok_or_else(|| refuse(JjError::NoHunk { hunk: number, count }))?;
-        if matches!(goes, Goes::Into(_)) && !matches!(change.part, Part::Hunk { .. }) {
-            return Err(refuse(JjError::WholePathMove(number)));
+        if let Some(blocker) = destination(&goes).and_then(|target| change.blocked.get(target)) {
+            let blocker = repo.store().get_commit(blocker).map_err(backend("reading a commit"))?;
+            let commit = self.change_info(&blocker)?.id(IdKind::Change).to_owned();
+            return Err(refuse(JjError::WholePathChanged { change: number, commit }));
         }
         change.goes = goes;
         Ok(())
@@ -589,13 +612,17 @@ impl JjRepository {
 
     /// Each file's hunks, each with the commit its annotation over `domain` gives, kept
     /// only where jj's merge takes the hunk into that commit's file without a conflict;
-    /// then a file's change of the executable bit; each whole path in its place, staying.
+    /// then a file's change of the executable bit; each whole path in its place, staying,
+    /// with the `destinations` it does not fit.
     fn plan(
         &self,
         repo: &MutableRepo,
         source: &Commit,
         changed: &Changed,
-        domain: &std::sync::Arc<jj_lib::revset::ResolvedRevsetExpression>,
+        (domain, destinations): (
+            &std::sync::Arc<jj_lib::revset::ResolvedRevsetExpression>,
+            &[Commit],
+        ),
     ) -> Result<Vec<Planned>, VcsError> {
         let mut planned = Vec::new();
         for entry in &changed.order {
@@ -606,6 +633,7 @@ impl JjRepository {
                         part: Part::Whole { whole },
                         goes: Goes::Stays(Stay::WholePath),
                         line_to: None,
+                        blocked: BTreeMap::new(),
                     });
                     continue;
                 }
@@ -656,7 +684,13 @@ impl JjRepository {
                     None => Goes::Stays(Stay::NoCommit),
                 };
                 let part = Part::Hunk { file: index, left, right };
-                planned.push(Planned { path: file.path.clone(), part, goes, line_to: None });
+                planned.push(Planned {
+                    path: file.path.clone(),
+                    part,
+                    goes,
+                    line_to: None,
+                    blocked: BTreeMap::new(),
+                });
             }
             if !file.deleted && file.executable != file.right_executable {
                 planned.push(Planned {
@@ -664,10 +698,65 @@ impl JjRepository {
                     part: Part::Mode { file: index },
                     goes: Goes::Stays(Stay::WholePath),
                     line_to: None,
+                    blocked: BTreeMap::new(),
                 });
             }
         }
+        let parents: Vec<String> = source.parent_ids().iter().map(CommitId::hex).collect();
+        self.block_wholes(repo, destinations, &parents, &mut planned)?;
         Ok(planned)
+    }
+
+    /// Fill in `blocked` for each whole change of `planned`: a destination is blocked when a
+    /// commit after it, up to `parents`, changes the path (for a change of the executable
+    /// bit: the bit, or whether a file is there). jj's merge of the change into a blocked
+    /// destination, or the rebase of that later commit, would conflict.
+    fn block_wholes(
+        &self,
+        repo: &MutableRepo,
+        destinations: &[Commit],
+        parents: &[String],
+        planned: &mut [Planned],
+    ) -> Result<(), VcsError> {
+        let wholes: Vec<usize> = (0..planned.len())
+            .filter(|index| !matches!(planned[*index].part, Part::Hunk { .. }))
+            .collect();
+        if wholes.is_empty() {
+            return Ok(());
+        }
+        let heads = parents.join(" | ");
+        // Whether a commit changes the path of a whole change, by the change's index.
+        let mut known_changes: BTreeMap<(CommitId, usize), bool> = BTreeMap::new();
+        for target in destinations {
+            let later = self.evaluate(
+                repo,
+                &format!("{}..({heads})", target.id().hex()),
+                &Revsets::default(),
+            )?;
+            for &index in &wholes {
+                let change = &planned[index];
+                let bit_only = matches!(change.part, Part::Mode { .. });
+                // `later` comes children first: the last commit found is nearest to `target`.
+                let mut nearest = None;
+                for commit in &later {
+                    let key = (commit.id().clone(), index);
+                    let touches = if let Some(known) = known_changes.get(&key) {
+                        *known
+                    } else {
+                        let found = changes_path(repo, commit, &change.path, bit_only)?;
+                        known_changes.insert(key, found);
+                        found
+                    };
+                    if touches {
+                        nearest = Some(commit.id().clone());
+                    }
+                }
+                if let Some(nearest) = nearest {
+                    planned[index].blocked.insert(target.id().clone(), nearest);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The file at `path` in commit `id`; none when the commit holds no plain file there.
@@ -1082,43 +1171,106 @@ fn write_hunks(
     repo: &mut MutableRepo,
     source: &Commit,
     parent_tree: &jj_lib::merged_tree::MergedTree,
-    files: &[ChangedFile],
+    changed: &Changed,
     planned: &[Planned],
 ) -> Result<Option<Commit>, VcsError> {
-    let trees = target_trees(repo, files, planned, parent_tree)?;
+    let trees = target_trees(repo, changed, planned, parent_tree)?;
     if trees.is_empty() {
         return Ok(Some(source.clone()));
+    }
+    // Every tree is checked before the first rewrite, so a refusal writes nothing.
+    let mut selected = HashMap::with_capacity(trees.len());
+    for (commit, builder) in trees {
+        let tree = builder.write_tree().block_on().map_err(backend("writing a tree"))?;
+        let chosen: HashSet<&RepoPath> = planned
+            .iter()
+            .filter(|change| destination(&change.goes) == Some(&commit))
+            .map(|change| change.path.as_ref())
+            .collect();
+        crate::split::confined(parent_tree, &tree, &chosen)?;
+        selected.insert(commit, MergedTreeBuilder::new(tree));
     }
     let absorb_source = AbsorbSource::from_tree(source.clone(), source.tree(), parent_tree.clone())
         .block_on()
         .map_err(backend("reading the source's parents"))?;
-    let stats = absorb_hunks(repo, &absorb_source, trees.into_iter().collect())
+    let stats = absorb_hunks(repo, &absorb_source, selected)
         .block_on()
         .map_err(backend("absorbing the hunks"))?;
     Ok(stats.rewritten_source)
 }
 
-/// For each commit a hunk goes into, the parents' tree with that commit's hunks applied.
+/// Whether `commit` changes `path` against its parents. With `bit_only`, only the executable
+/// bit counts, and a path that holds no file in `commit`. A change of an entry that is not a
+/// directory at a parent path of `path` also counts: a tree cannot hold that entry and a
+/// directory with `path` in it.
+fn changes_path(
+    repo: &MutableRepo,
+    commit: &Commit,
+    path: &RepoPathBuf,
+    bit_only: bool,
+) -> Result<bool, VcsError> {
+    let after_tree = commit.tree();
+    let before_tree =
+        commit.parent_tree(repo.index()).block_on().map_err(backend("merging the parents"))?;
+    let values = |at: &RepoPath| -> Result<[MergedTreeValue; 2], VcsError> {
+        let value = |tree: &MergedTree| {
+            tree.path_value(at).block_on().map_err(backend("finding a path in a tree"))
+        };
+        Ok([value(&before_tree)?, value(&after_tree)?])
+    };
+    let [before, after] = values(path)?;
+    let executable = |value: &MergedTreeValue| match value.as_resolved() {
+        Some(Some(TreeValue::File { executable, .. })) => Some(*executable),
+        _ => None,
+    };
+    let changed = if bit_only {
+        executable(&after).is_none() || executable(&before) != executable(&after)
+    } else {
+        before != after
+    };
+    if changed {
+        return Ok(true);
+    }
+    let directory = |value: &MergedTreeValue| {
+        matches!(value.as_resolved(), Some(None | Some(TreeValue::Tree(_))))
+    };
+    for parent in path.ancestors().skip(1).filter(|at| !at.is_root()) {
+        let [before, after] = values(parent)?;
+        if before != after && !(directory(&before) && directory(&after)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// For each commit a change goes into, the parents' tree with that commit's changes applied:
+/// its hunks, its changes of the executable bit and its whole paths.
 fn target_trees(
     repo: &MutableRepo,
-    files: &[ChangedFile],
+    changed: &Changed,
     planned: &[Planned],
     parent_tree: &jj_lib::merged_tree::MergedTree,
 ) -> Result<BTreeMap<CommitId, MergedTreeBuilder>, VcsError> {
-    let mut selected: BTreeMap<(CommitId, usize), Vec<RangePair>> = BTreeMap::new();
+    // Each file of each commit: its hunks, and whether its bit goes there.
+    let mut selected: BTreeMap<(CommitId, usize), (Vec<RangePair>, bool)> = BTreeMap::new();
+    let mut wholes: Vec<(CommitId, &WholePath)> = Vec::new();
     for change in planned {
-        if let (Some(target), Part::Hunk { file, left, right }) =
-            (destination(&change.goes), &change.part)
-        {
-            selected
+        let Some(target) = destination(&change.goes) else {
+            continue;
+        };
+        match &change.part {
+            Part::Hunk { file, left, right } => selected
                 .entry((target.clone(), *file))
                 .or_default()
-                .push((left.clone(), right.clone()));
+                .0
+                .push((left.clone(), right.clone())),
+            Part::Mode { file } => selected.entry((target.clone(), *file)).or_default().1 = true,
+            Part::Whole { whole } => wholes.push((target.clone(), &changed.wholes[*whole])),
         }
     }
     let mut trees: BTreeMap<CommitId, MergedTreeBuilder> = BTreeMap::new();
-    for ((commit, index), ranges) in selected {
-        let file = &files[index];
+    for ((commit, index), (ranges, mode)) in selected {
+        let file = &changed.files[index];
         let text = combine(&file.left, &file.right, &ranges);
         let value = if text.is_empty() && file.deleted {
             None
@@ -1128,12 +1280,19 @@ fn target_trees(
                 .write_file(&file.path, &mut text.as_slice())
                 .block_on()
                 .map_err(backend("writing a hunk's file"))?;
-            Some(TreeValue::File { id, executable: file.executable, copy_id: file.copy_id.clone() })
+            let executable = if mode { file.right_executable } else { file.executable };
+            Some(TreeValue::File { id, executable, copy_id: file.copy_id.clone() })
         };
         trees
             .entry(commit)
             .or_insert_with(|| MergedTreeBuilder::new(parent_tree.clone()))
             .set_or_remove(file.path.clone(), value);
+    }
+    for (commit, whole) in wholes {
+        trees
+            .entry(commit)
+            .or_insert_with(|| MergedTreeBuilder::new(parent_tree.clone()))
+            .set_or_remove(whole.path.clone(), whole.after.clone());
     }
     Ok(trees)
 }
