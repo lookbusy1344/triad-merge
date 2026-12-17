@@ -5,7 +5,7 @@
 /// - Filtering out wrap rows that belong to folded regions
 /// - Maintaining bidirectional mapping: wrap_row ↔ display_row
 /// - Handling fold state changes and rebuilding the projection
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
 use super::folding::FoldRange;
 use super::wrap_map::WrapMap;
@@ -218,6 +218,57 @@ impl FoldMap {
         self.candidates = new_candidates;
     }
 
+    /// Merge new candidates extracted from several disjoint, sorted edited line ranges
+    /// into existing candidates in a single pass.
+    pub(super) fn merge_candidates_for_edits(
+        &mut self,
+        edited_line_ranges: &[RangeInclusive<usize>],
+        mut new_candidates: Vec<FoldRange>,
+    ) {
+        if edited_line_ranges.is_empty() {
+            return;
+        }
+        let mut edit_ix = 0;
+        new_candidates.extend(self.candidates.drain(..).filter(|c| {
+            while edit_ix < edited_line_ranges.len()
+                && *edited_line_ranges[edit_ix].end() < c.start_line
+            {
+                edit_ix += 1;
+            }
+            if let Some(range) = edited_line_ranges.get(edit_ix)
+                && *range.start() <= c.start_line
+                && c.start_line <= *range.end()
+            {
+                return false;
+            }
+            true
+        }));
+        // The sort is stable, so a new candidate leads its start line and survives dedup.
+        new_candidates.sort_by_key(|r| r.start_line);
+        new_candidates.dedup_by_key(|r| r.start_line);
+        self.candidates = new_candidates;
+    }
+
+    /// Consume matching requests while preserving any folds the user has already made.
+    pub(super) fn apply_initial_folds(&mut self, pending: &mut Vec<usize>) {
+        let previous_len = self.folded.len();
+        pending.retain(|line| {
+            let Ok(index) = self.candidates.binary_search_by_key(line, |c| c.start_line) else {
+                return true;
+            };
+            self.folded.push(self.candidates[index]);
+            false
+        });
+        if self.folded.len() != previous_len {
+            self.folded.sort_by_key(|fold| fold.start_line);
+            self.folded.dedup_by_key(|fold| fold.start_line);
+            if self.folded.len() != previous_len {
+                self.needs_rebuild = true;
+                self.version = self.version.wrapping_add(1);
+            }
+        }
+    }
+
     /// Set a fold at the given start_line (must be in candidates)
     pub(super) fn set_folded(&mut self, start_line: usize, folded: bool) {
         if folded {
@@ -393,6 +444,73 @@ impl FoldMap {
         self.needs_rebuild = true;
     }
 
+    /// Adjust folds and candidates across a strictly increasing, disjoint list of
+    /// `(edit_start_line, edit_end_line, line_delta)` edits in a single `O(C + K)` pass.
+    pub(super) fn adjust_folds_for_edits(&mut self, line_edits: &[(usize, usize, isize)]) {
+        if line_edits.is_empty() {
+            return;
+        }
+        if line_edits.len() == 1 {
+            let (start, end, delta) = line_edits[0];
+            self.adjust_folds_for_edit(start, end, delta);
+            return;
+        }
+
+        let adjust_sorted = |items: &mut Vec<FoldRange>| {
+            let mut edit_ix = 0;
+            let mut acc_delta: isize = 0;
+            items.retain_mut(|item| {
+                while edit_ix < line_edits.len() && line_edits[edit_ix].1 < item.start_line {
+                    acc_delta += line_edits[edit_ix].2;
+                    edit_ix += 1;
+                }
+                if let Some(&(edit_start, _, _)) = line_edits.get(edit_ix)
+                    && edit_start <= item.end_line
+                {
+                    return false;
+                }
+                if acc_delta != 0 {
+                    item.start_line = (item.start_line as isize + acc_delta).max(0) as usize;
+                    item.end_line = (item.end_line as isize + acc_delta).max(0) as usize;
+                }
+                true
+            });
+        };
+
+        if !self.folded.is_empty() {
+            self.version = self.version.wrapping_add(1);
+            adjust_sorted(&mut self.folded);
+        }
+        if !self.candidates.is_empty() {
+            adjust_sorted(&mut self.candidates);
+        }
+        // Triad: hidden lines an edit touches show again; later ones move.
+        if !self.hidden_lines.is_empty() {
+            let mut edit_ix = 0;
+            let mut acc_delta: isize = 0;
+            self.hidden_lines.retain_mut(|range| {
+                while line_edits
+                    .get(edit_ix)
+                    .is_some_and(|&(_, edit_end, _)| edit_end < range.start)
+                {
+                    acc_delta += line_edits[edit_ix].2;
+                    edit_ix += 1;
+                }
+                if line_edits
+                    .get(edit_ix)
+                    .is_some_and(|&(edit_start, _, _)| edit_start < range.end)
+                {
+                    return false;
+                }
+                range.start = range.start.saturating_add_signed(acc_delta);
+                range.end = range.end.saturating_add_signed(acc_delta);
+                true
+            });
+        }
+
+        self.needs_rebuild = true;
+    }
+
     /// Rebuild the fold mapping after wrap_map or fold state changes
     ///
     /// This is the core algorithm that projects wrap rows to display rows.
@@ -491,6 +609,19 @@ impl FoldMap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Triad: a batch of edits moves the hidden lines after each edit and shows those an edit
+    // touches, as one edit at a time does.
+    #[test]
+    fn a_batch_of_edits_moves_hidden_lines_or_shows_those_it_touches() {
+        let mut fold_map = FoldMap::new();
+        fold_map.set_hidden_lines(vec![2..4, 6..7, 9..11]);
+        // A new line on line 0. An edit on line 4, the line after 2..4. An edit that joins
+        // lines 6 and 7 touches 6..7. Two new lines on line 8.
+        fold_map.adjust_folds_for_edits(&[(0, 0, 1), (4, 4, 0), (6, 7, -1), (8, 8, 2)]);
+        // 2..4 moves by 1. 9..11 moves by 1 + 0 - 1 + 2.
+        assert_eq!(fold_map.hidden_lines(), [3..5, 11..13]);
+    }
 
     /// The per-row tables the projection used to be stored as: display row to
     /// wrap row, and wrap row to display row.

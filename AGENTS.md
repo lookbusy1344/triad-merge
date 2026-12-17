@@ -183,5 +183,5 @@ Push only on explicit request. `script/agent-pre-push-hook` is a `PreToolUse` ho
 | `images` | Mark, logo, app icon, from `script/gen-images.swift`. README and guide screenshots: 64-colour PNGs (`pngquant`), metadata stripped, a thin outline in place of the window shadow |
 | `packaging/linux` | Desktop entry of the Linux packages |
 | `docs` | The documents README § Documents lists |
-| `vendor/gpui-base` | `gpui-base` 0.13.0 with the triad editor patch (`[patch.crates-io]`). Outside the workspace: no workspace lints, `cargo fmt` or `jj fix`. See its `PATCHES.md` |
+| `vendor/gpui-base` | `gpui-base` 1.0.0 with the triad editor patch (`[patch.crates-io]`). Outside the workspace: no workspace lints, `cargo fmt` or `jj fix`. See its `PATCHES.md` |
 | `vendor/jj-local-util` | `jj-local-util` 0.48.0 with a test-only `skip-sync` feature (`[patch.crates-io]`). Outside the workspace. Replaced at each jj upgrade. See its `PATCHES.md` |

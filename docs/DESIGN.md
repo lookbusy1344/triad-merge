@@ -24,7 +24,7 @@ AGENTS.md § Layout lists the crates; §A13.7 gives their layers. The `triad-mer
 |---|---|---|
 | Line diff | `imara-diff` | 0.2.x |
 | Result text model in core | `ropey` | 1.6.x. gpui-base uses ropey 2 beta internally; the two never cross. |
-| GUI | `gpui-kit` (re-exports `gpui-component` and `gpui-base`) | `=0.13.0`, exact pin. Uses `gpui-pre` 0.3.16. |
+| GUI | `gpui-kit` (re-exports `gpui-component` and `gpui-base`) | `=1.0.0`, exact pin. Uses `gpui` 0.3.0. |
 | CLI | `clap` (derive) | 4.x |
 | Errors | `thiserror` in libraries | latest |
 | Serialisation (journal, `--json`) | `serde`, `serde_json` | 1.x |
@@ -174,7 +174,7 @@ A plain-Rust view model with no GPUI. Every lookup is by index or offset, in O(l
 
 #### A6.1 Vendored editor
 
-`vendor/gpui-base` holds gpui-base 0.13.0 with triad's patch and the Apache-2.0 notices. Cargo takes it through `[patch.crates-io]`. `PATCHES.md` lists the changes. `triad.patch` records the diff against the release for `script/upgrade-gpui-kit` (`gpui-kit-upgrade.md`). The patch adds full-line fills and gutter marks, the edit observer (§F3), spacer hatching, notes, clicks and eager refresh, hidden lines (§A6.5), line labels (§C5.4), line numbers by a function, character badges and whitespace symbols (§A6.10). The vendored crate sits outside the workspace; `script/checks` runs its unit tests.
+`vendor/gpui-base` holds gpui-base 1.0.0 with triad's patch and the Apache-2.0 notices. Cargo takes it through `[patch.crates-io]`. `PATCHES.md` lists the changes. `triad.patch` records the diff against the release for `script/upgrade-gpui-kit` (`gpui-kit-upgrade.md`). The patch adds full-line fills and gutter marks, the edit observer (§F3), spacer hatching, notes, clicks and eager refresh, hidden lines (§A6.5), line labels (§C5.4), line numbers by a function, character badges and whitespace symbols (§A6.10). The vendored crate sits outside the workspace; `script/checks` runs its unit tests.
 
 Zed paints row highlights and diff hunk backgrounds as quads across the text area and hunk status as a gutter strip. triad does the same and adds a letter, since colour is never the only signal (spec §6.5).
 
@@ -249,19 +249,21 @@ A change to the alignment options re-aligns the open merge while every region ke
 
 `merge_app::measure`: `TRIAD_MEASURE=open|scroll-rows|scroll-result|type|pick|syntax` makes the window act once a frame for 300 frames, reports frame intervals and each action's time on stderr, and exits with 2 without writing. `script/measure-app` runs every mode at 100k and 1M lines and fails on a missed spec §9 target. A window in the background gets 41.7 ms frames and keystrokes three to four times slower, from macOS; keep it frontmost. `script/ax-tree.swift` prints and presses the accessibility tree; GPUI builds it on the first query, so that query can return an empty window.
 
-`script/measure-app 120`, 2026-12-11:
+`script/measure-app 120`, 2026-12-17, gpui-kit 1.0.0 on GPUI 0.3.0:
 
 | Measure | 100k lines | 1M lines |
 |---|--:|--:|
-| Load and merge | 50–53 ms | 525–544 ms |
-| First frame | 169–212 ms | 706–854 ms |
-| Scroll the top panes, frame p95 | 8.3 ms | 8.3 ms |
-| Scroll the result, frame p95 | 8.3 ms | 8.4 ms |
-| Keystroke work, mean | 0.4 ms | 2.3 ms |
-| Keystroke work, max | 0.7 ms | 4.7 ms |
-| Pick work, mean | 0.5 ms | 4.9 ms |
-| Pick work, max | 0.7 ms | 7.4 ms |
-| Peak RSS | 216 MB | 955 MB |
+| Load and merge | 51–57 ms | 531–549 ms |
+| First frame | 187–236 ms | 723–866 ms |
+| Scroll the top panes, frame p95 | 8.8 ms | 8.4 ms |
+| Scroll the result, frame p95 | 8.5 ms | 8.5 ms |
+| Keystroke work, mean | 0.4 ms | 2.6 ms |
+| Keystroke work, max | 0.6 ms | 5.7 ms |
+| Pick work, mean | 0.6 ms | 5.6 ms |
+| Pick work, max | 1.3 ms | 7.2 ms |
+| Peak RSS | 206 MB | 952 MB |
+
+The first run after a release build is a cold start: its first frame at 100k lines costs 404 ms. The runs after it meet the target.
 
 `script/check-bench`, 2026-12-11:
 

@@ -12,7 +12,7 @@ If a symptom occurs only in the editors, examine the wheel path of the editor. I
 
 ## What macOS sends
 
-The macOS backend of GPUI (`gpui-pre-macos/src/events.rs`) maps the trackpad phases:
+The macOS backend of GPUI (`gpui_platform_macos/src/events.rs`) maps the trackpad phases:
 
 | NSEvent phase | `TouchPhase` |
 |---|---|

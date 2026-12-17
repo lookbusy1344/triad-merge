@@ -1,6 +1,6 @@
 # gpui-kit issues
 
-This file lists the known problems in `gpui-kit` 0.13.0 (upstream commit `24bbe05a8345e463355792e6d070f2269aec2e7a`) that affect triad. It gives the answer of triad to each problem. `vendor/gpui-base/PATCHES.md` lists the patch.
+This file lists the known problems in `gpui-kit` 1.0.0 (upstream commit `9c586e3a6ee147841a75aed97a33dcc8f47a870f`) and the GPUI 0.3.0 crates that it uses that affect triad. It gives the answer of triad to each problem. `vendor/gpui-base/PATCHES.md` lists the patch.
 
 ## Range fills cover only the text extent
 
@@ -8,7 +8,7 @@ This file lists the known problems in `gpui-kit` 0.13.0 (upstream commit `24bbe0
 
 ## The tests of the published crate do not compile
 
-The published crate does not include the workspace README that the `TextView` tests include. Some tests also use GPUI APIs that the published `gpui-pre` does not have. The vendored tests use the README of the crate and the published APIs.
+The published crate does not include the workspace README that the `TextView` tests include. The vendored tests use the README of the crate.
 
 ## Popup menus have one size
 
@@ -31,7 +31,7 @@ triad sets soft wrap off. It lets the user set it on only up to `SOFT_WRAP_MAX_L
 
 ## Scroll bounce
 
-In `gpui-base` 0.13.0, rounding does not stretch the scroll edge, and the edge gets a throw only when it is stretched. The triad tests of both behaviours stay in the vendored copy ([PATCHES.md](../vendor/gpui-base/PATCHES.md)). [scroll-debugging.md](scroll-debugging.md) gives the failures and how to make them occur again.
+In `gpui-base` 1.0.0, rounding does not stretch the scroll edge, and the edge gets a throw only when it is stretched. The triad tests of both behaviours stay in the vendored copy ([PATCHES.md](../vendor/gpui-base/PATCHES.md)). [scroll-debugging.md](scroll-debugging.md) gives the failures and how to make them occur again.
 
 ## Editors scroll on both axes at the same time
 
@@ -71,7 +71,7 @@ These facts about GPUI and the editor are easy to miss. A test or a measurement 
 
 ## The load-time constructor
 
-`gpui-pre-macos` runs `build_classes` as a `#[ctor]` when the process loads, in each binary that links GPUI. It uses `NSView`, and the `+initialize` of `NSView` reads user defaults. On macOS 27.2, its time is not visible: `triad-merge --version` takes 7.0 ms (debug build, hyperfine, 20 runs).
+`gpui_platform_macos` 0.3.0 runs `build_classes` as a `#[ctor]` when the process loads, in each binary that links GPUI. It uses `NSView`, and the `+initialize` of `NSView` reads user defaults. On macOS 27.2, its time is not visible: `triad-merge --version` takes 7.0 ms (debug build, hyperfine, 20 runs).
 
 ## Key bindings
 
@@ -87,21 +87,21 @@ The highlighter of the editor builds one query from the injections, locals and h
 
 ## Injection parses have a wall-clock limit
 
-When the caller sets a parse deadline, gpui-component 0.13.0 gives each injection parse 20 ms (`INJECTION_PARSE_TIMEOUT`, `src/highlighter/highlighter.rs`). At the timeout, it drops the layer. The macro bodies of Rust are injections, so their styles change with the machine load.
+When the caller sets a parse deadline, gpui-component 1.0.0 gives each injection parse 20 ms (`INJECTION_PARSE_TIMEOUT`, `src/highlighter/highlighter.rs`). At the timeout, it drops the layer. The macro bodies of Rust are injections, so their styles change with the machine load.
 
 Some tests compare the chunked highlighter of triad with `SyntaxHighlighter`. When the CPU is saturated, they fail in 7 runs of 8, each at a line in a macro body. `.config/nextest.toml` runs them alone, which removes the load of other tests. Load from outside the suite can still make them fail.
 
 ## Linux: a Wayland compositor without a seat
 
-`gpui-pre-linux` 0.3.16 returns an error from the Wayland client when the compositor has no `wl_seat`. triad has not run against such a compositor. The headless backend of Weston has no seat. Desktop compositors have one, so this occurs only in headless test setups. `script/linux/smoke` uses sway.
+`gpui_platform_linux` 0.3.0 returns an error from the Wayland client when the compositor has no `wl_seat`. triad has not run against such a compositor. The headless backend of Weston has no seat. Desktop compositors have one, so this occurs only in headless test setups. `script/linux/smoke` uses sway.
 
 ## Linux: modifiers before a keymap cause a panic
 
-`gpui-pre-linux` 0.3.16 unwraps `keymap_state` on `wl_keyboard::Event::Modifiers` (`src/linux/wayland/client.rs`). A virtual keyboard without a keymap sends modifiers first. `wtype -s` holds such a keyboard open. Desktop compositors send the keymap first, so this occurs only in test setups.
+`gpui_platform_linux` 0.3.0 unwraps `keymap_state` on `wl_keyboard::Event::Modifiers` (`src/linux/wayland/client.rs`). A virtual keyboard without a keymap sends modifiers first. `wtype -s` holds such a keyboard open. Desktop compositors send the keymap first, so this occurs only in test setups.
 
 ## Linux: the client-side frame takes part of the window
 
-Under client-side decorations, as on GNOME Wayland, gpui-component 0.13.0 draws the frame in `window_border` (`src/window_border.rs`). It adds a 20 px shadow and a 1 px border on each side. The frame takes this space from the size at which the window opens, and GNOME draws no title bar. Thus a window of fixed size clips its content. A window that expects the title bar of the system has no close button.
+Under client-side decorations, as on GNOME Wayland, gpui-component 1.0.0 draws the frame in `window_border` (`src/window_border.rs`). It adds a 20 px shadow and a 1 px border on each side. The frame takes this space from the size at which the window opens, and GNOME draws no title bar. Thus a window of fixed size clips its content. A window that expects the title bar of the system has no close button.
 
 Each window measures the space that the frame takes and becomes larger by that amount. A window without a toolbar draws its own title bar in that space (`decorations`, `docs/STYLE.md` § Window sizes).
 
@@ -115,7 +115,7 @@ Both locked versions of `accesskit_macos` give `accessibilityValue` as `toggled 
 
 ## macOS: the disabled flag of a menu item has no effect
 
-`gpui-fast-macos` 0.1.22 sets `setEnabled(!disabled)` on each menu item (`src/platform.rs`). But the menus keep the autoenabling of AppKit, so `validateMenuItem:` decides. It asks if the focused window takes the action of the item, and it ignores the flag. The title-bar menu on Linux and Windows obeys the flag. triad does not show an item that cannot run, such as View → Blame without line origins (spec §7.3). It registers the action of the item only while the action can run.
+`gpui_platform_macos` 0.3.0 sets `setEnabled(!disabled)` on each menu item (`src/platform.rs`). But the menus keep the autoenabling of AppKit, so `validateMenuItem:` decides. It asks if the focused window takes the action of the item, and it ignores the flag. The title-bar menu on Linux and Windows obeys the flag. triad does not show an item that cannot run, such as View → Blame without line origins (spec §7.3). It registers the action of the item only while the action can run.
 
 ## Spacers refresh during layout
 
@@ -123,8 +123,8 @@ The editor asks its `SpacerProvider` during layout. A reload restores the viewpo
 
 ## The search panel selects its field at each key
 
-`set_search_query` in `gpui-base` 0.13.0 writes the `anchor_offset` of the session. The value is the top of the viewport when the query changes, and `None` when it does not change. The overlay of `gpui-component` 0.13.0 (`src/input/overlay.rs`, `InputOverlayHost::sync`) shows the search panel again when the anchor changes, and this selects the field. The panel calls `set_search_query` at each key and one more time when it shows again. Thus the anchor changes at each key, and each key replaces the key before it. The triad patch to `vendor/gpui-base` lets only `open_search` set the anchor (`PATCHES.md`).
+`set_search_query` in `gpui-base` 1.0.0 writes the `anchor_offset` of the session. The value is the top of the viewport when the query changes, and `None` when it does not change. The overlay of `gpui-component` 1.0.0 (`src/input/overlay.rs`, `InputOverlayHost::sync`) shows the search panel again when the anchor changes, and this selects the field. The panel calls `set_search_query` at each key and one more time when it shows again. Thus the anchor changes at each key, and each key replaces the key before it. The triad patch to `vendor/gpui-base` lets only `open_search` set the anchor (`PATCHES.md`).
 
 ## The tooltip of a button has a fixed style
 
-The `Tooltip` of `gpui-component` 0.13.0 draws 14 px text (`text_sm`) on the default line height (`src/tooltip.rs`). `Tooltip` is `Styled`, so a tooltip that triad builds takes the style of `merge_app::tooltip`. `Button::tooltip` and `tooltip_with_action` build their own `Tooltip`. The `tooltip_builder` that could take the triad tooltip is private (`src/button/button.rs`). Thus a button with a tooltip is in `tooltip::wrap`, a box the size of the button that shows the triad tooltip.
+The `Tooltip` of `gpui-component` 1.0.0 draws 14 px text (`text_sm`) on the default line height (`src/tooltip.rs`). `Tooltip` is `Styled`, so a tooltip that triad builds takes the style of `merge_app::tooltip`. `Button::tooltip` and `tooltip_with_action` build their own `Tooltip`. The `tooltip_builder` that could take the triad tooltip is private (`src/button/button.rs`). Thus a button with a tooltip is in `tooltip::wrap`, a box the size of the button that shows the triad tooltip.

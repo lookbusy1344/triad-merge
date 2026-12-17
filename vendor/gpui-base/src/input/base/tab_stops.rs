@@ -1,4 +1,3 @@
-// Modified for Triad: a test runs on published GPUI. See PATCHES.md.
 //! Tab stops for shaped lines.
 //!
 //! The platform shapers do not agree on what a `\t` is: DirectWrite gives it
@@ -274,14 +273,12 @@ mod tests {
     fn tab_stops_cross_shaped_runs_and_multibyte_characters() {
         let text = "é\t中\t\tz\t";
         let mut shaped = layout(text, 10., 28.);
-        // Triad: gpui-pre 0.3.16's `ShapedGlyphs` has no `split_off`.
-        let mut first = std::mem::replace(&mut shaped.runs[0].glyphs, gpui::ShapedGlyphs::with_capacity(0))
-            .into_vec();
-        let remaining = first.split_off(3);
-        shaped.runs[0].glyphs = gpui::ShapedGlyphs::from_vec(first);
+        let mut glyphs = std::mem::take(&mut shaped.runs[0].glyphs).into_vec();
+        let remaining = glyphs.split_off(3).into_iter().collect();
+        shaped.runs[0].glyphs = glyphs.into_iter().collect();
         shaped.runs.push(ShapedRun {
             font_id: FontId(1),
-            glyphs: gpui::ShapedGlyphs::from_vec(remaining),
+            glyphs: remaining,
         });
 
         let expanded = expanded_layout(&shaped, text, px(40.)).unwrap();

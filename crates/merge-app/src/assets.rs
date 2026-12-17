@@ -73,8 +73,8 @@ mod tests {
     use super::*;
 
     const SVG_START: &[u8] = b"<svg";
-    /// GPUI Kit's component icons: the lines of `gpui-kit-assets` 0.8.1's `default-icons.txt`.
-    const COMPONENT_ICONS: usize = 106;
+    /// GPUI Kit's component icons: the lines of `gpui-kit-assets` 1.0.0's `default-icons.txt`.
+    const COMPONENT_ICONS: usize = 107;
     /// Icons outside the component set: the 19 tools' but chevron-up, chevron-down, undo-2,
     /// redo-2 and search, the More button's square-menu, and the tool windows' square-plus
     /// and square-minus, the history window's git-compare and split's save;
