@@ -419,11 +419,13 @@ impl AbsorbWindow {
             }
             (Ok(mut absorbed), Some(note)) => {
                 let note = if needs_attention(&absorbed.rewrite) {
-                    let short = strings::new_conflict_note(
+                    match strings::new_conflict_note(
                         &absorbed.rewrite.rewritten,
                         absorbed.rewrite.stale,
-                    );
-                    Note::Warning(short.unwrap_or(note).into())
+                    ) {
+                        Some(line) => Note::Warning { line: line.into(), full: Some(note.into()) },
+                        None => Note::warning(note),
+                    }
                 } else {
                     Note::Outcome(note.into())
                 };

@@ -26,7 +26,7 @@ const BIN: usize = 1;
 const PARENT: usize = 0;
 /// The row of `a.txt`'s first change.
 const FIRST: RowIx = RowIx::new(1);
-const STAGE_NOTE: &str = "The changes you keep go into the index. Your files stay as they are.";
+const STAGE_NOTE: &str = "The changes you keep go into the index, and your files stay as they are";
 
 struct Opened {
     window: AnyWindowHandle,
@@ -198,7 +198,7 @@ fn the_note_names_the_paths_left_out(cx: &mut TestAppContext) {
     fixture.write("x.txt", b"<<<<<<<\n");
     let opened = open(cx, &fixture, Action::Stage);
     let note = label(cx, opened.window, INSTRUCTIONS_ID);
-    let left = "x.txt is left out: it has a conflict. triad-merge resolve takes it.";
+    let left = "x.txt is left out: it has a conflict, which triad-merge resolve takes";
     assert!(note.starts_with(STAGE_NOTE) && note.ends_with(left), "{note}");
 }
 

@@ -222,11 +222,11 @@ fn focus_at(cx: &mut TestAppContext, o: &Opened, side: Side, at: usize) {
     });
 }
 
-pub(crate) const JJ_BANNER: &str = "These are temporary copies from jj diff --tool, deleted after the diff, \
-    so they are read-only. To edit the working copy, run triad-merge diff PATH.";
+pub(crate) const JJ_BANNER: &str = "Read-only temporary copies from jj diff --tool: to edit the working \
+    copy, run triad-merge diff PATH";
 
-pub(crate) const GIT_BANNER: &str = "These are temporary copies from git difftool, deleted after the diff, \
-    so they are read-only. To edit the working copy, run triad-merge diff PATH.";
+pub(crate) const GIT_BANNER: &str = "Read-only temporary copies from git difftool: to edit the working \
+    copy, run triad-merge diff PATH";
 
 fn banner(cx: &mut TestAppContext, view: &Entity<DiffWindow>) -> Option<String> {
     cx.read(|cx| view.read(cx).banner().map(ToString::to_string))

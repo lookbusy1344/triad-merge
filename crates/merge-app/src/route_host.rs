@@ -233,7 +233,7 @@ impl Routing {
             cx.notify();
         });
         let refused = cx.subscribe(&view, |this: &mut T, _, _: &WholePathRefused, cx| {
-            this.host_mut().routing.refused = Some(Note::Warning(strings::whole_path_refused()));
+            this.host_mut().routing.refused = Some(Note::warning(strings::whole_path_refused()));
             cx.notify();
         });
         self.shown = Some((view, [routed, refused]));
@@ -666,7 +666,7 @@ fn undone_in<T: RouteHost>(
         (host.report)(&note);
         host.applied_at = None;
         host.saved.drain(..std::mem::take(&mut host.last_saved));
-        host.set_note(if stale { Note::Warning(note.into()) } else { Note::Outcome(note.into()) });
+        host.set_note(if stale { Note::warning(note) } else { Note::Outcome(note.into()) });
     }
     if this.host().end_if_closing(cx) {
         if let Err(error) = &undone {
@@ -765,6 +765,78 @@ pub(crate) fn result_footer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::i18n::{Arg, Locale, format_in};
+
+    /// The space of a note on the header line at the default window width, a hand sum of the
+    /// absorb window's header (STYLE.md § Tool windows): 12 px at each side, a summary of up
+    /// to 80 px, an 8 px gap before and after the note, its 4 px inset at each side, and the
+    /// buttons Refresh, Undo, Save and Done over 124 px.
+    const NOTE_SPACE: Pixels = px(1280. - 24. - 80. - 16. - 8. - 124.);
+    /// The widest mean advance of a narrow character in the 12 px UI font, measured with
+    /// CoreText over notes in English, German and Ukrainian (5.7 to 6.2 px), with a margin.
+    const NARROW_ADVANCE: Pixels = px(6.5);
+    /// The advance of a CJK or Hangul character in the 12 px UI font: one em.
+    const WIDE_ADVANCE: Pixels = px(12.);
+
+    fn wide(c: char) -> bool {
+        matches!(c, '\u{1100}'..='\u{11ff}' | '\u{2e80}'..='\u{a4cf}' | '\u{ac00}'..='\u{d7af}'
+            | '\u{f900}'..='\u{faff}' | '\u{fe30}'..='\u{fe4f}' | '\u{ff00}'..='\u{ff60}')
+    }
+
+    fn width(text: &str) -> Pixels {
+        text.chars().map(|c| if wide(c) { WIDE_ADVANCE } else { NARROW_ADVANCE }).sum()
+    }
+
+    #[test]
+    fn each_note_of_the_header_fits_its_line_in_every_language() {
+        // The longest list of `new_conflict_note`: two change IDs and an ellipsis.
+        let ids = "kkkkkkkk, pppppppp, …";
+        for locale in Locale::ALL {
+            let text = |id: &str, args: &[(&str, Arg<'_>)]| format_in(locale, id, args);
+            let hunks = text("count-hunks", &[("count", 12.into())]);
+            let commits = text("count-commits", &[("count", 3.into())]);
+            let changes = text("count-changes", &[("count", 12.into())]);
+            let new_commits = text("count-new-commits", &[("count", 3.into())]);
+            let stale = text("working-copy-stale", &[]);
+            let notes = [
+                [
+                    text(
+                        "absorb-note",
+                        &[("hunks", (&*hunks).into()), ("commits", (&*commits).into())],
+                    ),
+                    text("absorb-kept", &[("count", 12.into()), ("source", "@".into())]),
+                    text(
+                        "absorb-new-note",
+                        &[("changes", (&*changes).into()), ("commits", (&*new_commits).into())],
+                    ),
+                ]
+                .join(" · "),
+                format!("{} · {stale}", text("absorb-conflict-short", &[("changes", ids.into())])),
+                format!(
+                    "{} · {stale}",
+                    text(
+                        "split-note",
+                        &[("changes", (&*changes).into()), ("commits", (&*commits).into())]
+                    )
+                ),
+                format!("{} · {stale}", text("absorb-undone", &[])),
+                format!("{} · {stale}", text("split-undone", &[])),
+                text("absorb-whole-path-refused", &[]).into_owned(),
+                text("absorb-blocked-description", &[("commit", 9.into())]).into_owned(),
+                text("absorb-blocked-change", &[("commit", 9.into())]).into_owned(),
+                text("split-blocked-description", &[("commit", 9.into())]).into_owned(),
+                text("split-blocked-change", &[("commit", 9.into())]).into_owned(),
+            ];
+            for note in notes {
+                assert!(
+                    width(&note) <= NOTE_SPACE,
+                    "{locale:?}, {:?} past {NOTE_SPACE:?}: {note}",
+                    width(&note)
+                );
+            }
+        }
+    }
 
     #[test]
     fn the_close_question_offers_done_first_while_done_can_write() {

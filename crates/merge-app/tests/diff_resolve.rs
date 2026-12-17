@@ -29,8 +29,8 @@ const BASE: &[u8] = b"a\n";
 const LEFT: &[u8] = b"left\n";
 const RIGHT: &[u8] = b"right\n";
 const MARKERS: &[u8] = b"<<<<<<< ours\nleft\n||||||| base\na\n=======\nright\n>>>>>>> theirs\n";
-const RESOLVE_HERE: &str = "a.txt holds a conflict, so it opens here to resolve.";
-const SIDE_BANNER: &str = " holds a conflict, shown here as its markers.";
+const RESOLVE_HERE: &str = "a.txt holds a conflict, so it opens here to resolve";
+const SIDE_BANNER: &str = " holds a conflict, shown here as its markers";
 const LEFT_PANE: usize = 0;
 const FIRST_ROW: RowIx = RowIx::new(0);
 
@@ -250,7 +250,7 @@ mod jj_repo {
         click(cx, diff, SHOW_MERGE_ID);
         assert_eq!(
             label(cx, merge, NOTICE_BANNER_ID),
-            format!("Read-only: the conflict in {}, as {} resolved it.", titles[0], titles[1])
+            format!("Read-only: the conflict in {}, as {} resolved it", titles[0], titles[1])
         );
         press(cx, merge, "secondary-w");
         assert_eq!(windows::<MergeWindow>(cx).len(), 0);

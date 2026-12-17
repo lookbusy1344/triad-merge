@@ -464,7 +464,7 @@ mod jj_repo {
         let at = fixture.working_copy_commit();
         assert_eq!(at.change_id, before.change_id);
         assert_eq!(fixture.parents_of(&at), std::slice::from_ref(&first.commit.commit));
-        assert_eq!(*reports.borrow(), ["Split 1 change into 1 commit."]);
+        assert_eq!(*reports.borrow(), ["Split 1 change into 1 commit"]);
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 
@@ -497,7 +497,7 @@ mod jj_repo {
         let focus = cx.read(|cx| started.view.read(cx).changes_focus_handle());
         crate::common::act(cx, started.window, |window, cx| window.focus(&focus, cx));
         press(cx, started.window, "enter");
-        assert_eq!(*reports.borrow(), ["Split 2 changes into 2 commits."]);
+        assert_eq!(*reports.borrow(), ["Split 2 changes into 2 commits"]);
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 
@@ -932,7 +932,7 @@ mod jj_repo {
         let at = fixture.working_copy_commit();
         assert_eq!(at.change_id, before.change_id);
         assert_eq!(fixture.parents_of(&at), std::slice::from_ref(&first.commit.commit));
-        assert_eq!(*reports.borrow(), ["Split 1 change into 1 commit."]);
+        assert_eq!(*reports.borrow(), ["Split 1 change into 1 commit"]);
         // The window stays open on the two changes left in @, each in @, and one empty commit.
         assert_eq!(started.finished.codes(), []);
         assert_eq!(label(cx, started.window, SUMMARY_ID), "2 hunks");
@@ -1026,8 +1026,8 @@ mod jj_repo {
         assert_eq!(label(cx, started.window, SUMMARY_ID), "3 hunks");
         assert!(!shown(cx, started.window, saved_id(0)), "the undone commit has no row");
         let note = cx.read(|cx| started.view.read(cx).note().map(str::to_owned));
-        assert_eq!(note.as_deref(), Some("The split is undone."));
-        assert_eq!(reports.borrow()[1..], ["The split is undone."]);
+        assert_eq!(note.as_deref(), Some("The split is undone"));
+        assert_eq!(reports.borrow()[1..], ["The split is undone"]);
         assert!(undo_is_off(cx, &started, &reports), "one undo for one Save");
         assert_eq!(started.finished.codes(), [], "the run goes on");
     }
@@ -1242,7 +1242,7 @@ mod jj_repo {
         );
         let at = fixture.working_copy_commit();
         assert_eq!(fixture.held_in(&at, "c.txt"), Held::File(b"1\nA\nB\nC\n3\n".to_vec()));
-        assert_eq!(*reports.borrow(), ["Split 1 change into 1 commit."]);
+        assert_eq!(*reports.borrow(), ["Split 1 change into 1 commit"]);
     }
 
     #[gpui_kit::test]
@@ -1326,7 +1326,7 @@ mod jj_repo {
         let saved = fixture.working_copy_commit();
         click(cx, started.window, SPLIT_ID);
         assert_eq!(fixture.working_copy_commit().commit, saved.commit);
-        assert_eq!(*reports.borrow(), ["Split 1 change into 1 commit."]);
+        assert_eq!(*reports.borrow(), ["Split 1 change into 1 commit"]);
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 
@@ -1353,7 +1353,7 @@ mod jj_repo {
         assert_eq!(fixture.held_in(&at, "c.txt"), Held::File(after.to_vec()));
         assert_eq!(
             *reports.borrow(),
-            ["Split 1 change into 1 commit.", "Split 1 change into 1 commit."]
+            ["Split 1 change into 1 commit", "Split 1 change into 1 commit"]
         );
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
@@ -1473,7 +1473,7 @@ mod jj_repo {
         let now = fixture.working_copy_commit();
         assert_eq!(now.change_id, at.change_id);
         assert_eq!(fixture.parents_of(&now), std::slice::from_ref(&source.commit.commit));
-        assert_eq!(*reports.borrow(), ["Split 1 change into 1 commit."]);
+        assert_eq!(*reports.borrow(), ["Split 1 change into 1 commit"]);
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 
@@ -1493,7 +1493,7 @@ mod jj_repo {
         fixture.check_out_to_disk();
         click(cx, started.window, REFRESH_ID);
         let note = cx.read(|cx| started.view.read(cx).note().map(str::to_owned));
-        assert_eq!(note.as_deref(), Some("Split 1 change into 1 commit."), "the refresh lists");
+        assert_eq!(note.as_deref(), Some("Split 1 change into 1 commit"), "the refresh lists");
         assert_eq!(label(cx, started.window, KEEP_ID), format!("{id} work · 1 hunk"));
         assert_eq!(started.finished.codes(), []);
     }
@@ -1509,16 +1509,16 @@ mod jj_repo {
         describe(cx, &started, 1, "Spell out two");
         click(cx, started.window, SAVE_ID);
         let note = cx.read(|cx| started.view.read(cx).note().map(str::to_owned));
-        assert_eq!(note.as_deref(), Some("Split 1 change into 1 commit."));
+        assert_eq!(note.as_deref(), Some("Split 1 change into 1 commit"));
         assert_eq!(label(cx, started.window, SUMMARY_ID), "1 hunk");
         click(cx, started.window, REFRESH_ID);
         let note = cx.read(|cx| started.view.read(cx).note().map(str::to_owned));
-        assert_eq!(note.as_deref(), Some("Split 1 change into 1 commit."), "the refresh lists");
+        assert_eq!(note.as_deref(), Some("Split 1 change into 1 commit"), "the refresh lists");
         assert_eq!(label(cx, started.window, SUMMARY_ID), "1 hunk");
         // Undo brings back the commit the write replaced, and the window lists it.
         click(cx, started.window, UNDO_ID);
         let note = cx.read(|cx| started.view.read(cx).note().map(str::to_owned));
-        assert_eq!(note.as_deref(), Some("The split is undone."));
+        assert_eq!(note.as_deref(), Some("The split is undone"));
         assert_eq!(label(cx, started.window, SUMMARY_ID), "2 hunks");
     }
 
@@ -1693,7 +1693,7 @@ mod jj_repo {
             fixture.held_in(&first.commit, "a.txt"),
             Held::File(b"1\nTWO\n3\n4\n5\n6\n7\n".to_vec())
         );
-        assert_eq!(*reports.borrow(), ["Split 1 change into 1 commit."]);
+        assert_eq!(*reports.borrow(), ["Split 1 change into 1 commit"]);
     }
 
     #[gpui_kit::test]

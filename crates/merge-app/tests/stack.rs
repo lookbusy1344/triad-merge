@@ -156,7 +156,7 @@ mod jj_repo {
         // The descendants inherited the conflict and lose it with it.
         assert_eq!(listed(cx, &started.view), []);
         let note = cx.read(|cx| started.view.read(cx).note().map(str::to_owned));
-        assert_eq!(note, Some(format!("Resolved a.txt in {}.", short(&merge.change_id))));
+        assert_eq!(note, Some(format!("Resolved a.txt in {}", short(&merge.change_id))));
         assert_eq!(started.finished.codes(), [], "the run goes on");
     }
 
@@ -288,17 +288,13 @@ mod jj_repo {
     fn an_inherited_path_opens_with_a_banner_naming_where_its_conflict_arises(
         cx: &mut TestAppContext,
     ) {
-        let (fixture, merge, child) = stacked();
+        let (fixture, merge, _) = stacked();
         let started = start(cx, &fixture);
         click(cx, started.window, path_id(1, 0));
-        let (change, origin) = (short(&child.change_id), short(&merge.change_id));
+        let origin = short(&merge.change_id);
         assert_eq!(
             banner(cx),
-            Some(format!(
-                "a.txt in {change} inherits its conflict from {origin}. Resolving it in \
-                 {origin} first clears it here; a resolution saved here first will likely \
-                 conflict again."
-            ))
+            Some(format!("a.txt inherits its conflict from {origin}: resolve it there first"))
         );
         assert_eq!(note(cx, &started), None, "the stack window says nothing");
     }

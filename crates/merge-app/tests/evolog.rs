@@ -119,7 +119,7 @@ mod jj_repo {
         assert!(labels[1..].iter().all(|l| !l.starts_with("working copy ")), "{labels:?}");
     }
 
-    const NO_DIFFERENCE: &str = "No difference from the current version.";
+    const NO_DIFFERENCE: &str = "No difference from the current version";
 
     /// The files listed under the selected version: path, change and content.
     fn files(
@@ -142,7 +142,7 @@ mod jj_repo {
         let started = start(cx, &fixture, &child.change_id);
         assert_eq!(
             label(cx, started.window, FILES_NOTE_ID),
-            "Select a version to see the files the change edited since."
+            "Select a version to see the files the change edited since"
         );
         // The oldest version: the rebase's edit to `a.txt` is taken out.
         click(cx, started.window, version_id(2));

@@ -53,6 +53,8 @@ A banner across a window uses `alert::banner_style`. It has a `danger` fill, or 
 
 The button of a banner, such as Resolve in the diff window, is an outlined text button, 8 px after the text. It has `foreground` text on the `background` of the theme, so it is easy to read on the fill in both themes.
 
+A note, a banner, a status line and an empty list have no full stop at the end. Each one is one statement. Join two parts with a colon, such as `New conflict in CHANGE: undo, or run triad-merge stack`. A note of more parts puts each part on a line of its own. A place that holds one line shows the parts with ` · ` between them. The text of a dialog is sentences, with full stops, as macOS and Zed write it. A note on the header line of the split and absorb windows fits that line at the default window width in each language. `route_host::tests` checks each note against a budget: 6.5 px for each narrow character and 12 px for each CJK or Hangul character. A debug build logs a warning when a note is wider than its line in the real font.
+
 A dialog keeps space for one line of error under its fields. Thus a short error shows completely, and the controls do not move when it shows. A longer error scrolls in that space.
 
 A message never goes to a window that the user cannot see. Examples are a window under a different window, such as a tool window behind the merge window that it opened. Other examples are a window that is minimised or that closes. The message goes where the user sees it: in a banner or the status line of the visible window. A test makes sure that it shows there.

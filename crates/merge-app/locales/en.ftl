@@ -131,7 +131,7 @@ count-duplicated-blocks =
 
 no-paths = none
 stack-title = Conflicted commits
-stack-empty = No conflicted commits.
+stack-empty = No conflicted commits
 refresh = Refresh
 stack-preview = Preview Save
 preview-running = Working out what the save would do…
@@ -142,13 +142,13 @@ commit-tooltip =
     Commit ID: { $commit }
     Date: { $date }
 inherited = (inherited)
-stack-resolved = Resolved { $path } in { $change }.
-stack-saved-conflicts = Saved { $path } in { $change } with conflicts.
-stack-error = The merge of { $path } in { $change } ended with an error.
-stack-inherited = { $path } in { $change } inherits its conflict from { $origin }. Resolving it in { $origin } first clears it here; a resolution saved here first will likely conflict again.
-preview-resolves = Saving resolves the path in { $change }.
-preview-keeps = Saving keeps conflicts in { $change }.
-preview-no-rebase = No descendant is rebased.
+stack-resolved = Resolved { $path } in { $change }
+stack-saved-conflicts = Saved { $path } in { $change } with conflicts
+stack-error = The merge of { $path } in { $change } ended with an error
+stack-inherited = { $path } inherits its conflict from { $origin }: resolve it there first
+preview-resolves = Saving resolves the path in { $change }
+preview-keeps = Saving keeps conflicts in { $change }
+preview-no-rebase = No descendant is rebased
 
 ## Status icons
 
@@ -162,7 +162,7 @@ status-conflicted = Conflicted
 ## Changed files (directory window)
 
 dirs-title = Changed files
-dirs-empty = No files differ.
+dirs-empty = No files differ
 dirs-against = { $files } against { $rev }
 file-added = added
 file-deleted = deleted
@@ -182,7 +182,7 @@ no-file = { $name } (no file)
 ## History window
 
 history-title = History of “{ $path }”
-history-empty = No versions.
+history-empty = No versions
 history-compare-current = Compare with the current file
 version-conflict = (conflict)
 evolog-title = Versions of { $change }
@@ -190,8 +190,8 @@ interdiff-title = { $change } since { $short }
 dirs-since = { $files } since { $short }
 interdiff-rebased = { $change } at { $short }, rebased
 interdiff-version = { $change } at { $short }
-evolog-no-difference = No difference from the current version.
-evolog-select-version = Select a version to see the files the change edited since.
+evolog-no-difference = No difference from the current version
+evolog-select-version = Select a version to see the files the change edited since
 version-absent = (absent)
 version-current = current
 version-no-changes = (no changes)
@@ -201,11 +201,11 @@ version-other = (other)
 ## Absorb window
 
 absorb-title = Absorb
-absorb-empty = Nothing to absorb.
+absorb-empty = Nothing to absorb
 absorb-done = Done
-absorb-whole-path-refused = A later commit changes this path. Send it to a newer commit or to a new commit.
+absorb-whole-path-refused = A later commit changes this file: send it to a newer or new commit
 absorb-undo = Undo
-absorb-undone = The absorb is undone.
+absorb-undone = The absorb is undone
 absorb-send-to = Send to { $change }
 absorb-dot-commit = Hunk { $number } goes into { $change }
 absorb-dot-stays = Hunk { $number } stays in { $source }
@@ -215,28 +215,28 @@ absorb-dot-new = Hunk { $number } goes into new commit { $commit }
 absorb-new-description = Description of new commit { $commit }
 absorb-blocked-change = New commit { $commit } has no change
 absorb-blocked-description = New commit { $commit } has no description
-absorb-new-note = Moved { $changes } into { $commits }.
+absorb-new-note = Moved { $changes } into { $commits }
 count-new-commits =
     { $count ->
         [one] { $count } new commit
        *[other] { $count } new commits
     }
-absorb-note = Absorbed { $hunks } into { $commits }.
+absorb-note = Absorbed { $hunks } into { $commits }
 absorb-kept =
     { $count ->
-        [one] { $count } hunk stays in { $source }.
-       *[other] { $count } hunks stay in { $source }.
+        [one] { $count } hunk stays in { $source }
+       *[other] { $count } hunks stay in { $source }
     }
-absorb-conflict = { $change } now has a conflict in { $paths }.
-absorb-conflict-gone = { $change } no longer has a conflict in { $paths }.
-absorb-conflict-help = Resolve with triad-merge stack, or undo the absorb with jj undo.
-absorb-conflict-short = New conflict in { $changes }. Undo, or resolve with triad-merge stack.
+absorb-conflict = { $change } now has a conflict in { $paths }
+absorb-conflict-gone = { $change } no longer has a conflict in { $paths }
+absorb-conflict-help = Resolve with triad-merge stack, or undo the absorb with jj undo
+absorb-conflict-short = New conflict in { $changes }: undo, or run triad-merge stack
 stays-in = Stays in { $source }
 stays-no-commit = Stays in { $source }: no single commit wrote its lines
 stays-would-conflict = Stays in { $source }: it would conflict in { $change }
 stays-whole-path = Stays in { $source }: a whole file goes only where you send it
-working-copy-stale = The working copy is stale: run jj workspace update-stale.
-index-left-alone = The conflict changed outside triad: git's index is left as it is.
+working-copy-stale = The working copy is stale: run jj workspace update-stale
+index-left-alone = The conflict changed outside triad: git's index is left as it is
 absorb-skipped = Skipped { $path }: { $reason }
 
 ## Split window
@@ -265,8 +265,8 @@ split-under = Under @
 split-parallel = Parallel
 split-commit = Commit { $number }
 split-description = Description of commit { $number }
-split-note = Split { $changes } into { $commits }.
-split-undone = The split is undone.
+split-note = Split { $changes } into { $commits }
+split-undone = The split is undone
 split-dot-commit = Change { $number } goes to commit { $commit }
 split-dot-stays = Change { $number } stays in { $change }
 route-dot-divided = Change { $number } is divided by its lines
@@ -296,7 +296,7 @@ choose-base = Choose the base file
 choose-left = Choose the left file
 choose-right = Choose the right file
 choose-output = Choose the output file
-missing-slot = Choose a file for { $slot }.
+missing-slot = Choose a file for { $slot }
 
 ## Menus
 
@@ -406,21 +406,21 @@ role-result = Result
 role-parent = Parent
 role-change = Change
 role-selected = Selected
-selection-markers = This file holds conflict markers. jj reads them back, so keep or drop each conflict whole.
+selection-markers = This file holds conflict markers: keep or drop each conflict whole, as jj reads them back
 select-title = Select changes
 select-title-stage = Stage changes
 select-title-unstage = Unstage changes
 select-title-discard = Discard changes
-select-note-stage = The changes you keep go into the index. Your files stay as they are.
-select-note-unstage = The changes you keep stay in the index. The ones you drop leave it; your files stay as they are.
-select-note-discard = The changes you drop are removed from your files, and git keeps no copy of them.
+select-note-stage = The changes you keep go into the index, and your files stay as they are
+select-note-unstage = The changes you drop leave the index, and your files stay as they are
+select-note-discard = The changes you drop are removed from your files, and git keeps no copy of them
 side-index = Index
 side-working-tree = Working tree
-left-out-conflict = { $path } is left out: it has a conflict. triad-merge resolve takes it.
-left-out-submodule = { $path } is left out: it is a submodule or another repository.
-left-out-large = { $path } is left out: it is past max-file-size-mib.
-left-out-link = { $path } is left out: it is a symbolic link, and core.symlinks is off.
-left-out-special = { $path } is left out: it is no regular file.
+left-out-conflict = { $path } is left out: it has a conflict, which triad-merge resolve takes
+left-out-submodule = { $path } is left out: it is a submodule or another repository
+left-out-large = { $path } is left out: it is past max-file-size-mib
+left-out-link = { $path } is left out: it is a symbolic link, and core.symlinks is off
+left-out-special = { $path } is left out: it is no regular file
 files-list = Changed files
 keep-all-files = Keep every file
 keep-file = Keep { $path }
@@ -467,19 +467,19 @@ match-count = { $number } of { $count }
 go-to-line-prompt = Go to line (1–{ $last }):
 go-to-line-current = Current line { $line } of { $last }
 go-to-line-target = Go to line { $line }
-temporary-copy-banner = These are temporary copies from { $tool }, deleted after the diff, so they are read-only. To edit the working copy, run triad-merge diff PATH.
+temporary-copy-banner = Read-only temporary copies from { $tool }: to edit the working copy, run triad-merge diff PATH
 snapshot-failed-banner = Saved, but jj did not record the save: { $error }
-conflict-markers-file = This file holds conflict markers. Resolve opens its sides in the merge window.
-conflict-markers-side = { $title } holds a conflict, shown here as its markers.
+conflict-markers-file = This file holds conflict markers: Resolve opens its sides in the merge window
+conflict-markers-side = { $title } holds a conflict, shown here as its markers
 resolve-conflict = Resolve
 show-merge = Show as merge
 show-diff = Show as diff
-resolve-here = { $path } holds a conflict, so it opens here to resolve.
-stored-merge = Read-only: the conflict in { $title }.
-resolved-merge = Read-only: the conflict in { $conflicted }, as { $resolved } resolved it.
-resolved-merge-unmatched = Read-only: the conflict in { $conflicted }, as { $resolved } resolved it. A conflict still marked here had the lines beside it changed in { $resolved }, so its resolution is not shown.
+resolve-here = { $path } holds a conflict, so it opens here to resolve
+stored-merge = Read-only: the conflict in { $title }
+resolved-merge = Read-only: the conflict in { $conflicted }, as { $resolved } resolved it
+resolved-merge-unmatched = Read-only: the conflict in { $conflicted }, as { $resolved } resolved it, except where { $resolved } changed the lines beside a conflict
 read-failed-banner = { $name } could not be reloaded, so its pane keeps its text: { $error }
-output-changed-banner = { $name } changed on disk since the merge opened. Save & Exit replaces it.
+output-changed-banner = { $name } changed on disk since the merge opened: Save & Exit replaces it
 copy-to-right = Copy this difference to the right
 copy-to-left = Copy this difference to the left
 initial-base = B

@@ -126,7 +126,7 @@ count-duplicated-blocks =
 
 no-paths = geen
 stack-title = Commits met conflicten
-stack-empty = Geen commits met conflicten.
+stack-empty = Geen commits met conflicten
 refresh = Vernieuwen
 stack-preview = Opslaan bekijken
 preview-running = Uitzoeken wat opslaan zou doen…
@@ -137,13 +137,13 @@ commit-tooltip =
     Commit-ID: { $commit }
     Datum: { $date }
 inherited = (geërfd)
-stack-resolved = { $path } opgelost in { $change }.
-stack-saved-conflicts = { $path } opgeslagen in { $change } met conflicten.
-stack-error = De samenvoeging van { $path } in { $change } eindigde met een fout.
-stack-inherited = { $path } in { $change } erft zijn conflict van { $origin }. Wie het eerst in { $origin } oplost, lost het ook hier op; een oplossing die hier eerst wordt opgeslagen, geeft waarschijnlijk opnieuw een conflict.
-preview-resolves = Opslaan lost het pad op in { $change }.
-preview-keeps = Opslaan laat conflicten in { $change }.
-preview-no-rebase = Geen afstammeling wordt gerebased.
+stack-resolved = { $path } opgelost in { $change }
+stack-saved-conflicts = { $path } opgeslagen in { $change } met conflicten
+stack-error = De samenvoeging van { $path } in { $change } eindigde met een fout
+stack-inherited = { $path } erft zijn conflict van { $origin }: los het eerst daar op
+preview-resolves = Opslaan lost het pad op in { $change }
+preview-keeps = Opslaan laat conflicten in { $change }
+preview-no-rebase = Geen afstammeling wordt gerebased
 
 ## Status icons
 
@@ -157,7 +157,7 @@ status-conflicted = Conflict
 ## Changed files (directory window)
 
 dirs-title = Gewijzigde bestanden
-dirs-empty = Geen bestanden verschillen.
+dirs-empty = Geen bestanden verschillen
 dirs-against = { $files } ten opzichte van { $rev }
 file-added = toegevoegd
 file-deleted = verwijderd
@@ -177,7 +177,7 @@ no-file = { $name } (geen bestand)
 ## History window
 
 history-title = Geschiedenis van ‘{ $path }’
-history-empty = Geen versies.
+history-empty = Geen versies
 history-compare-current = Vergelijken met het huidige bestand
 version-conflict = (conflict)
 evolog-title = Versies van { $change }
@@ -185,8 +185,8 @@ interdiff-title = { $change } sinds { $short }
 dirs-since = { $files } sinds { $short }
 interdiff-rebased = { $change } op { $short }, gerebased
 interdiff-version = { $change } op { $short }
-evolog-no-difference = Geen verschil met de huidige versie.
-evolog-select-version = Selecteer een versie om de bestanden te zien die de wijziging sindsdien bewerkte.
+evolog-no-difference = Geen verschil met de huidige versie
+evolog-select-version = Selecteer een versie om de bestanden te zien die de wijziging sindsdien bewerkte
 version-absent = (afwezig)
 version-current = huidig
 version-no-changes = (geen wijzigingen)
@@ -196,11 +196,11 @@ version-other = (anders)
 ## Absorb window
 
 absorb-title = Absorberen
-absorb-empty = Niets te absorberen.
+absorb-empty = Niets te absorberen
 absorb-done = Klaar
-absorb-whole-path-refused = Een latere commit wijzigt dit pad. Stuur het naar een nieuwere commit of naar een nieuwe commit.
+absorb-whole-path-refused = Een latere commit wijzigt dit bestand: stuur het naar een nieuwere of nieuwe commit
 absorb-undo = Herstel
-absorb-undone = Het absorberen is ongedaan gemaakt.
+absorb-undone = Het absorberen is ongedaan gemaakt
 absorb-send-to = Naar { $change } sturen
 absorb-dot-commit = Hunk { $number } gaat naar { $change }
 absorb-dot-stays = Hunk { $number } blijft in { $source }
@@ -210,28 +210,28 @@ absorb-dot-new = Hunk { $number } gaat naar nieuwe commit { $commit }
 absorb-new-description = Beschrijving van nieuwe commit { $commit }
 absorb-blocked-change = Nieuwe commit { $commit } heeft geen wijziging
 absorb-blocked-description = Nieuwe commit { $commit } heeft geen beschrijving
-absorb-new-note = { $changes } verplaatst naar { $commits }.
+absorb-new-note = { $changes } verplaatst naar { $commits }
 count-new-commits =
     { $count ->
         [one] { $count } nieuwe commit
        *[other] { $count } nieuwe commits
     }
-absorb-note = { $hunks } geabsorbeerd in { $commits }.
+absorb-note = { $hunks } geabsorbeerd in { $commits }
 absorb-kept =
     { $count ->
-        [one] { $count } hunk blijft in { $source }.
-       *[other] { $count } hunks blijven in { $source }.
+        [one] { $count } hunk blijft in { $source }
+       *[other] { $count } hunks blijven in { $source }
     }
-absorb-conflict = { $change } heeft nu een conflict in { $paths }.
-absorb-conflict-gone = { $change } heeft geen conflict meer in { $paths }.
-absorb-conflict-help = Los op met triad-merge stack, of maak het absorberen ongedaan met jj undo.
-absorb-conflict-short = Nieuw conflict in { $changes }. Herstel, of los op met triad-merge stack.
+absorb-conflict = { $change } heeft nu een conflict in { $paths }
+absorb-conflict-gone = { $change } heeft geen conflict meer in { $paths }
+absorb-conflict-help = Los op met triad-merge stack, of maak het absorberen ongedaan met jj undo
+absorb-conflict-short = Nieuw conflict in { $changes }: herstel, of voer triad-merge stack uit
 stays-in = Blijft in { $source }
 stays-no-commit = Blijft in { $source }: geen enkele commit schreef al zijn regels
 stays-would-conflict = Blijft in { $source }: het zou een conflict geven in { $change }
 stays-whole-path = Blijft in { $source }: een heel bestand gaat alleen waar je het heen stuurt
-working-copy-stale = De werkkopie is verouderd: voer jj workspace update-stale uit.
-index-left-alone = Het conflict is buiten triad veranderd: de git-index blijft zoals hij is.
+working-copy-stale = De werkkopie is verouderd: voer jj workspace update-stale uit
+index-left-alone = Het conflict is buiten triad veranderd: de git-index blijft zoals hij is
 absorb-skipped = { $path } overgeslagen: { $reason }
 
 ## Split window
@@ -260,8 +260,8 @@ split-under = Onder @
 split-parallel = Parallel
 split-commit = Commit { $number }
 split-description = Beschrijving van commit { $number }
-split-note = { $changes } gesplitst in { $commits }.
-split-undone = Het splitsen is ongedaan gemaakt.
+split-note = { $changes } gesplitst in { $commits }
+split-undone = Het splitsen is ongedaan gemaakt
 split-dot-commit = Wijziging { $number } gaat naar commit { $commit }
 split-dot-stays = Wijziging { $number } blijft in { $change }
 route-dot-divided = Wijziging { $number } is per regel verdeeld
@@ -291,7 +291,7 @@ choose-base = Het basisbestand kiezen
 choose-left = Het linkerbestand kiezen
 choose-right = Het rechterbestand kiezen
 choose-output = Het uitvoerbestand kiezen
-missing-slot = Kies een bestand voor ‘{ $slot }’.
+missing-slot = Kies een bestand voor ‘{ $slot }’
 
 ## Menus
 
@@ -401,21 +401,21 @@ role-result = Resultaat
 role-parent = Ouder
 role-change = Wijziging
 role-selected = Selectie
-selection-markers = Dit bestand bevat conflictmarkeringen. jj leest ze terug: behoud elk conflict in zijn geheel of laat het vallen.
+selection-markers = Dit bestand bevat conflictmarkeringen: behoud elk conflict in zijn geheel of laat het vallen, want jj leest ze terug
 select-title = Wijzigingen selecteren
 select-title-stage = Wijzigingen aan de index toevoegen
 select-title-unstage = Wijzigingen uit de index halen
 select-title-discard = Wijzigingen weggooien
-select-note-stage = De wijzigingen die je behoudt gaan naar de index. Je bestanden blijven zoals ze zijn.
-select-note-unstage = De wijzigingen die je behoudt blijven in de index. Wat je laat vallen gaat eruit; je bestanden blijven zoals ze zijn.
-select-note-discard = De wijzigingen die je laat vallen verdwijnen uit je bestanden, en git bewaart er geen kopie van.
+select-note-stage = De wijzigingen die je behoudt gaan naar de index, en je bestanden blijven zoals ze zijn
+select-note-unstage = Wat je laat vallen gaat uit de index, en je bestanden blijven zoals ze zijn
+select-note-discard = De wijzigingen die je laat vallen verdwijnen uit je bestanden, en git bewaart er geen kopie van
 side-index = Index
 side-working-tree = Werkmap
-left-out-conflict = { $path } is weggelaten: het heeft een conflict. Gebruik triad-merge resolve.
-left-out-submodule = { $path } is weggelaten: het is een submodule of een andere repository.
-left-out-large = { $path } is weggelaten: het is groter dan max-file-size-mib.
-left-out-link = { $path } is weggelaten: het is een symbolische link en core.symlinks staat uit.
-left-out-special = { $path } is weggelaten: het is geen gewoon bestand.
+left-out-conflict = { $path } is weggelaten: het heeft een conflict, dat triad-merge resolve oplost
+left-out-submodule = { $path } is weggelaten: het is een submodule of een andere repository
+left-out-large = { $path } is weggelaten: het is groter dan max-file-size-mib
+left-out-link = { $path } is weggelaten: het is een symbolische link en core.symlinks staat uit
+left-out-special = { $path } is weggelaten: het is geen gewoon bestand
 files-list = Gewijzigde bestanden
 keep-all-files = Alle bestanden behouden
 keep-file = { $path } behouden
@@ -462,19 +462,19 @@ match-count = { $number } van { $count }
 go-to-line-prompt = Ga naar regel (1–{ $last }):
 go-to-line-current = Huidige regel { $line } van { $last }
 go-to-line-target = Ga naar regel { $line }
-temporary-copy-banner = Dit zijn tijdelijke kopieën van { $tool }, die na de diff worden verwijderd, dus ze zijn alleen-lezen. Voer triad-merge diff PATH uit om de werkkopie te bewerken.
+temporary-copy-banner = Alleen-lezen tijdelijke kopieën van { $tool }: voer triad-merge diff PATH uit om de werkkopie te bewerken
 snapshot-failed-banner = Opgeslagen, maar jj heeft de opslag niet vastgelegd: { $error }
-conflict-markers-file = Dit bestand bevat conflictmarkeringen. Oplossen opent de kanten ervan in het samenvoegvenster.
-conflict-markers-side = { $title } bevat een conflict, hier getoond met de markeringen.
+conflict-markers-file = Dit bestand bevat conflictmarkeringen: Oplossen opent de kanten ervan in het samenvoegvenster
+conflict-markers-side = { $title } bevat een conflict, hier getoond met de markeringen
 resolve-conflict = Oplossen
 show-merge = Tonen als samenvoeging
 show-diff = Tonen als diff
-resolve-here = { $path } bevat een conflict en opent daarom hier om het op te lossen.
-stored-merge = Alleen-lezen: het conflict in { $title }.
-resolved-merge = Alleen-lezen: het conflict in { $conflicted }, zoals { $resolved } het oploste.
-resolved-merge-unmatched = Alleen-lezen: het conflict in { $conflicted }, zoals { $resolved } het oploste. Bij een conflict dat hier nog gemarkeerd is, veranderde { $resolved } de regels ernaast, dus de oplossing ervan wordt niet getoond.
+resolve-here = { $path } bevat een conflict en opent daarom hier om het op te lossen
+stored-merge = Alleen-lezen: het conflict in { $title }
+resolved-merge = Alleen-lezen: het conflict in { $conflicted }, zoals { $resolved } het oploste
+resolved-merge-unmatched = Alleen-lezen: het conflict in { $conflicted }, zoals { $resolved } het oploste, behalve waar { $resolved } de regels naast een conflict wijzigde
 read-failed-banner = { $name } kon niet opnieuw worden geladen, dus het paneel houdt zijn tekst: { $error }
-output-changed-banner = { $name } is op de schijf gewijzigd sinds de samenvoeging openging. Opslaan en stoppen vervangt het.
+output-changed-banner = { $name } is op de schijf gewijzigd sinds de samenvoeging openging: Opslaan en stoppen vervangt het
 copy-to-right = Dit verschil naar rechts kopiëren
 copy-to-left = Dit verschil naar links kopiëren
 initial-base = B

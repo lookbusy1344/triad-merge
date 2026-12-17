@@ -770,7 +770,7 @@ pub(crate) fn absorb_note(absorbed: &Absorbed) -> String {
         summary
     } else {
         let source = absorb_source(absorbed);
-        format!("{summary} {}", t!("absorb-kept", count = kept, source = &source))
+        format!("{summary}\n{}", t!("absorb-kept", count = kept, source = &source))
     };
     let sent = absorbed.hunks.iter().filter(|hunk| matches!(hunk.goes, Goes::New(_))).count();
     let new = (!absorbed.commits.is_empty()).then(|| {
@@ -805,15 +805,24 @@ pub(crate) fn absorb_note(absorbed: &Absorbed) -> String {
         .join("\n")
 }
 
-/// The note of the absorb window for conflicts that a write adds: one line that names each
-/// commit with a new conflict, then what to do about a `stale` working copy. The report on
-/// the terminal gives their paths. `None` when no commit has a new conflict.
+/// The most commits that the note of new conflicts names. An ellipsis replaces the others,
+/// so the action stays on the header line.
+const NAMED_CONFLICTS: usize = 2;
+
+/// The note of the absorb window for conflicts that a write adds: one line that names the
+/// first [`NAMED_CONFLICTS`] commits with a new conflict, then what to do about a `stale`
+/// working copy. The report on the terminal gives each commit and its paths. `None` when no
+/// commit has a new conflict.
 pub(crate) fn new_conflict_note(effects: &[CommitEffect], stale: bool) -> Option<String> {
-    let changes: Vec<&str> = effects
+    let mut changes: Vec<&str> = effects
         .iter()
         .filter(|effect| !effect.gained().is_empty())
         .map(|effect| effect.change.id(IdKind::Change))
         .collect();
+    if changes.len() > NAMED_CONFLICTS {
+        changes.truncate(NAMED_CONFLICTS);
+        changes.push("…");
+    }
     (!changes.is_empty()).then(|| {
         let note = t!("absorb-conflict-short", changes = &changes.join(", "));
         if stale { format!("{note}\n{}", t!("working-copy-stale")) } else { note }
@@ -2291,11 +2300,11 @@ mod tests {
                 hunk(2, Goes::Stays(Stay::NoCommit)),
                 hunk(3, Goes::Into(change("kkkk", None)))
             ]),
-            "Absorbed 2 hunks into 1 commit. 1 hunk stays in @."
+            "Absorbed 2 hunks into 1 commit\n1 hunk stays in @"
         );
         assert_eq!(
             note(vec![hunk(1, Goes::Into(change("kkkk", None)))]),
-            "Absorbed 1 hunk into 1 commit."
+            "Absorbed 1 hunk into 1 commit"
         );
         let mut with_new = absorbed(vec![
             hunk(1, Goes::Into(change("kkkk", None))),
@@ -2306,14 +2315,14 @@ mod tests {
         with_new.commits = vec![change("nnnn", Some("one")), change("pppp", Some("two"))];
         assert_eq!(
             absorb_note(&with_new),
-            "Absorbed 1 hunk into 1 commit. 1 hunk stays in @.\nMoved 2 changes into 2 new commits."
+            "Absorbed 1 hunk into 1 commit\n1 hunk stays in @\nMoved 2 changes into 2 new commits"
         );
         assert_eq!(
             note(vec![
                 hunk(1, Goes::Into(change("kkkk", None))),
                 hunk(2, Goes::Into(change("mmmm", None)))
             ]),
-            "Absorbed 2 hunks into 2 commits."
+            "Absorbed 2 hunks into 2 commits"
         );
         assert_eq!(
             note(vec![
@@ -2321,7 +2330,7 @@ mod tests {
                 hunk(2, Goes::Stays(Stay::NoCommit)),
                 hunk(3, Goes::Stays(Stay::Kept))
             ]),
-            "Absorbed 1 hunk into 1 commit. 2 hunks stay in @."
+            "Absorbed 1 hunk into 1 commit\n2 hunks stay in @"
         );
     }
 
@@ -2337,11 +2346,18 @@ mod tests {
             effect("mmmm", &["b.txt"], &["b.txt"]),
             effect("pppp", &["d.txt"], &["a.txt"]),
         ];
-        let short = "New conflict in kkkk, pppp. Undo, or resolve with triad-merge stack.";
+        let short = "New conflict in kkkk, pppp: undo, or run triad-merge stack";
         assert_eq!(new_conflict_note(&rewritten, false).as_deref(), Some(short));
         assert_eq!(
             new_conflict_note(&rewritten, true),
-            Some(format!("{short}\nThe working copy is stale: run jj workspace update-stale."))
+            Some(format!("{short}\nThe working copy is stale: run jj workspace update-stale"))
+        );
+        // Past two commits, the note names the first two, so the action stays on its line.
+        let many: Vec<CommitEffect> =
+            ["kkkk", "mmmm", "pppp"].map(|id| effect(id, &[], &["a.txt"])).into();
+        assert_eq!(
+            new_conflict_note(&many, false).as_deref(),
+            Some("New conflict in kkkk, mmmm, …: undo, or run triad-merge stack")
         );
         // A conflict that goes, or stays as it was, is no new conflict.
         assert_eq!(new_conflict_note(&rewritten[1..2], true), None);
@@ -2383,11 +2399,11 @@ mod tests {
         };
         assert_eq!(
             absorb_note(&absorbed),
-            "Absorbed 1 hunk into 1 commit.\n\
-             kkkk now has a conflict in a.txt, c.txt.\n\
-             pppp now has a conflict in a.txt.\n\
-             pppp no longer has a conflict in d.txt.\n\
-             Resolve with triad-merge stack, or undo the absorb with jj undo."
+            "Absorbed 1 hunk into 1 commit\n\
+             kkkk now has a conflict in a.txt, c.txt\n\
+             pppp now has a conflict in a.txt\n\
+             pppp no longer has a conflict in d.txt\n\
+             Resolve with triad-merge stack, or undo the absorb with jj undo"
         );
         let solved = Absorbed {
             rewrite: Rewrite {
@@ -2398,7 +2414,7 @@ mod tests {
         };
         assert_eq!(
             absorb_note(&solved),
-            "Absorbed 1 hunk into 1 commit.\nkkkk no longer has a conflict in a.txt."
+            "Absorbed 1 hunk into 1 commit\nkkkk no longer has a conflict in a.txt"
         );
     }
 
@@ -2428,8 +2444,8 @@ mod tests {
         };
         assert_eq!(
             absorb_note(&absorbed),
-            "Absorbed 1 hunk into 1 commit.\n\
-             The working copy is stale: run jj workspace update-stale."
+            "Absorbed 1 hunk into 1 commit\n\
+             The working copy is stale: run jj workspace update-stale"
         );
     }
 
@@ -2879,11 +2895,11 @@ mod tests {
         let effects = vec![effect("kmzzmxvq", &["a.txt"], &[])];
         assert_eq!(
             stack_preview(&rewrite(true, effects)),
-            "Saving resolves the path in qpvuntsm.\nkmzzmxvq: a.txt -> none"
+            "Saving resolves the path in qpvuntsm\nkmzzmxvq: a.txt -> none"
         );
         assert_eq!(
             stack_preview(&rewrite(false, Vec::new())),
-            "Saving keeps conflicts in qpvuntsm.\nNo descendant is rebased."
+            "Saving keeps conflicts in qpvuntsm\nNo descendant is rebased"
         );
     }
 
@@ -2979,8 +2995,7 @@ mod tests {
     fn an_inherited_path_names_where_its_conflict_arises() {
         assert_eq!(
             stack_inherited("a.txt", "royxmykx", "mzvwutvl"),
-            "a.txt in royxmykx inherits its conflict from mzvwutvl. Resolving it in mzvwutvl \
-             first clears it here; a resolution saved here first will likely conflict again."
+            "a.txt inherits its conflict from mzvwutvl: resolve it there first"
         );
     }
 
@@ -3091,15 +3106,15 @@ mod tests {
     #[test]
     fn the_note_after_a_merge_window_says_how_it_ended() {
         let note = |code| stack_note(code, "a.txt", "qpvuntsm");
-        assert_eq!(note(ExitCode::Resolved).as_deref(), Some("Resolved a.txt in qpvuntsm."));
+        assert_eq!(note(ExitCode::Resolved).as_deref(), Some("Resolved a.txt in qpvuntsm"));
         assert_eq!(
             note(ExitCode::Conflicts).as_deref(),
-            Some("Saved a.txt in qpvuntsm with conflicts.")
+            Some("Saved a.txt in qpvuntsm with conflicts")
         );
         assert_eq!(note(ExitCode::Cancelled), None);
         assert_eq!(
             note(ExitCode::Error).as_deref(),
-            Some("The merge of a.txt in qpvuntsm ended with an error.")
+            Some("The merge of a.txt in qpvuntsm ended with an error")
         );
     }
 

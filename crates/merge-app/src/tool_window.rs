@@ -17,7 +17,7 @@ use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, Div, ElementId, Entity,
     FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role,
     SharedString, Size, Stateful, StatefulInteractiveElement as _, Styled as _, Task,
-    TestSupportExt as _, Window, WindowBounds, WindowOptions, div, px,
+    TestSupportExt as _, Window, WindowBounds, WindowOptions, canvas, div, px,
 };
 
 /// The key context of a tool window, in which Cancel and Save & Exit bind.
@@ -243,33 +243,72 @@ pub(crate) fn header_with_note(
 pub(crate) fn header_note(id: &'static str, note: Option<&Note>, cx: &App) -> Option<AnyElement> {
     let theme = cx.theme();
     note.map(|note| {
-        let (role, text) = match note {
-            Note::Outcome(text) => (Role::Status, text),
-            Note::Warning(text) | Note::Error(text) => (Role::Alert, text),
+        let role = match note {
+            Note::Outcome(_) => Role::Status,
+            Note::Warning { .. } | Note::Error(_) => Role::Alert,
         };
+        let (text, full) = (note.line(), note.full());
         let line = div()
             .id(ElementId::Name(id.into()))
-            .tooltip(crate::tooltip::build(text.clone()))
+            .tooltip(crate::tooltip::build(full.clone()))
             .test_support()
             .role(role)
-            .aria_label(text.clone())
+            .aria_label(full.clone())
             .min_w_0()
             .px(NOTE_INSET)
             .rounded_sm()
             .line_height(alert::LINE_HEIGHT)
-            .child(one_line(text));
+            .relative()
+            .child(one_line(text))
+            .children(cfg!(debug_assertions).then(|| overflow_check(one_line(text))));
         let line = match note {
             Note::Outcome(_) => line.text_color(theme.muted_foreground),
-            Note::Warning(_) => alert::banner_style(line, theme.warning, theme),
+            Note::Warning { .. } => alert::banner_style(line, theme.warning, theme),
             Note::Error(_) => alert::style(line, theme.danger),
         };
         line.truncate().into_any_element()
     })
 }
 
-/// `text` with its line breaks as spaces, for a place that holds one line.
+/// The text widths that a debug build tolerates past the space of a note, for rounding.
+const OVERFLOW_TOLERANCE: Pixels = px(0.5);
+
+thread_local! {
+    /// The notes that a debug build has logged as too wide, so each one logs once.
+    static OVERFLOWED: std::cell::RefCell<std::collections::HashSet<SharedString>> =
+        std::cell::RefCell::default();
+}
+
+/// In a debug build, a zero-paint layer over the note `text` that logs a warning when the
+/// text is wider than its line, in the real font. The ellipsis then hides part of the note,
+/// which STYLE.md § Errors asks to keep short.
+fn overflow_check(text: SharedString) -> impl IntoElement {
+    canvas(
+        move |bounds, window, _| {
+            let style = window.text_style();
+            let size = style.font_size.to_pixels(window.rem_size());
+            let run = style.to_run(text.len());
+            let width = window.text_system().shape_line(text.clone(), size, &[run], None).width;
+            let space = bounds.size.width - NOTE_INSET - NOTE_INSET;
+            if width > space + OVERFLOW_TOLERANCE
+                && OVERFLOWED.with(|seen| seen.borrow_mut().insert(text.clone()))
+            {
+                tracing::warn!(?width, ?space, %text, "a note is wider than its line; shorten it");
+            }
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .size_full()
+}
+
+/// The parts between the lines of a note, on the one line of the header.
+const NOTE_PARTS: &str = " · ";
+
+/// `text` with each line break as [`NOTE_PARTS`], for a place that holds one line. The parts
+/// of a note have no full stop, so the mark keeps them apart.
 fn one_line(text: &SharedString) -> SharedString {
-    if text.contains('\n') { text.replace('\n', " ").into() } else { text.clone() }
+    if text.contains('\n') { text.replace('\n', NOTE_PARTS).into() } else { text.clone() }
 }
 
 /// The icon on the header's button that lists again.
@@ -330,8 +369,9 @@ pub(crate) fn write_button(
 pub(crate) enum Note {
     /// The outcome of an action, such as what absorb moved.
     Outcome(SharedString),
-    /// An outcome that leaves the user something to do.
-    Warning(SharedString),
+    /// An outcome that leaves the user something to do: its line, and the whole text when
+    /// the line gives less.
+    Warning { line: SharedString, full: Option<SharedString> },
     /// Why an action failed.
     Error(SharedString),
 }
@@ -342,9 +382,28 @@ impl Note {
         Self::Error(crate::error_text::describe(error).into())
     }
 
+    /// A warning that `text` gives whole.
+    pub(crate) fn warning(text: impl Into<SharedString>) -> Self {
+        Self::Warning { line: text.into(), full: None }
+    }
+
     pub(crate) fn text(&self) -> &str {
+        self.line()
+    }
+
+    /// The line of the note.
+    fn line(&self) -> &SharedString {
         match self {
-            Self::Outcome(text) | Self::Warning(text) | Self::Error(text) => text,
+            Self::Outcome(text) | Self::Warning { line: text, .. } | Self::Error(text) => text,
+        }
+    }
+
+    /// The whole text of the note, for its tooltip, its accessible name and a status line
+    /// that wraps.
+    pub(crate) fn full(&self) -> &SharedString {
+        match self {
+            Self::Warning { full: Some(full), .. } => full,
+            _ => self.line(),
         }
     }
 }
@@ -361,8 +420,8 @@ pub(crate) fn status(
         Note::Outcome(text) => {
             line(id, Role::Status, text.clone()).text_color(theme.muted_foreground)
         }
-        Note::Warning(text) => {
-            alert::banner_style(line(id, Role::Alert, text.clone()), theme.warning, theme)
+        Note::Warning { .. } => {
+            alert::banner_style(line(id, Role::Alert, note.full().clone()), theme.warning, theme)
         }
         Note::Error(text) => alert::style(line(id, Role::Alert, text.clone()), theme.danger),
     })
@@ -409,7 +468,8 @@ mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
 
-    use gpui_kit::{AnyWindowHandle, TestAppContext};
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{AnyWindowHandle, AppContext as _, TestAppContext};
 
     use super::Close;
     use crate::ExitCode;
@@ -417,6 +477,93 @@ mod tests {
 
     /// The exit code each test closes with.
     const CODE: ExitCode = ExitCode::Resolved;
+
+    #[test]
+    fn the_lines_of_a_note_show_apart_on_one_line() {
+        let note = "Split 2 changes into 1 commit\nThe working copy is stale".into();
+        assert_eq!(
+            super::one_line(&note),
+            "Split 2 changes into 1 commit · The working copy is stale"
+        );
+    }
+
+    /// A header line `width` wide with `note` before its buttons.
+    struct NoteProbe {
+        width: gpui_kit::Pixels,
+        note: super::Note,
+    }
+
+    impl gpui_kit::Render for NoteProbe {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            cx: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            use gpui_kit::{ParentElement as _, Styled as _};
+            let note = super::header_note("note", Some(&self.note), cx);
+            gpui_kit::div().w(self.width).child(super::header_with_note(
+                "summary",
+                None,
+                note,
+                [gpui_kit::div()],
+                cx,
+            ))
+        }
+    }
+
+    /// A log writer that keeps what it is given.
+    #[derive(Clone, Default)]
+    struct Logged(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Logged {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().expect("log lock").extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The warnings that a frame of a header `width` wide logs with `note` on it.
+    fn warnings(cx: &mut TestAppContext, width: f32, note: &'static str) -> String {
+        cx.update(gpui_kit::init);
+        let note = super::Note::Outcome(note.into());
+        let logged = Logged::default();
+        let writer = logged.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::WARN)
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            let window = cx.add_window(|_, _| NoteProbe { width: gpui_kit::px(width), note });
+            cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
+                .expect("window open");
+        });
+        let bytes = logged.0.lock().expect("log lock").clone();
+        String::from_utf8(bytes).expect("utf-8 log")
+    }
+
+    #[gpui_kit::test]
+    fn a_debug_build_warns_of_a_note_wider_than_its_line(cx: &mut TestAppContext) {
+        let log = warnings(
+            cx,
+            200.,
+            "Absorbed 12 hunks into 3 commits · 12 hunks stay in @ · Moved 12 changes",
+        );
+        assert!(log.contains("a note is wider than its line; shorten it"), "{log}");
+        assert!(
+            log.contains("Absorbed 12 hunks into 3 commits"),
+            "the warning names the note: {log}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_note_that_fits_its_line_logs_nothing(cx: &mut TestAppContext) {
+        assert_eq!(warnings(cx, 1200., "The absorb is undone"), "");
+    }
 
     /// A close whose exit records its code.
     fn recording() -> (Close, Rc<Cell<Option<ExitCode>>>) {

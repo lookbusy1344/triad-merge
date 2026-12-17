@@ -126,7 +126,7 @@ count-duplicated-blocks =
 
 no-paths = inga
 stack-title = Commits med konflikter
-stack-empty = Inga commits med konflikter.
+stack-empty = Inga commits med konflikter
 refresh = Uppdatera
 stack-preview = Förhandsgranska sparande
 preview-running = Räknar ut vad sparandet gör…
@@ -137,13 +137,13 @@ commit-tooltip =
     Commit-ID: { $commit }
     Datum: { $date }
 inherited = (ärvd)
-stack-resolved = { $path } löst i { $change }.
-stack-saved-conflicts = { $path } sparad i { $change } med konflikter.
-stack-error = Sammanslagningen av { $path } i { $change } slutade med ett fel.
-stack-inherited = { $path } i { $change } ärver sin konflikt från { $origin }. Löses den först i { $origin } försvinner den även här; en lösning som sparas här först ger troligen en ny konflikt.
-preview-resolves = Att spara löser sökvägen i { $change }.
-preview-keeps = Att spara lämnar konflikter i { $change }.
-preview-no-rebase = Ingen ättling ombaseras.
+stack-resolved = { $path } löst i { $change }
+stack-saved-conflicts = { $path } sparad i { $change } med konflikter
+stack-error = Sammanslagningen av { $path } i { $change } slutade med ett fel
+stack-inherited = { $path } ärver sin konflikt från { $origin }: lös den där först
+preview-resolves = Att spara löser sökvägen i { $change }
+preview-keeps = Att spara lämnar konflikter i { $change }
+preview-no-rebase = Ingen ättling ombaseras
 
 ## Status icons
 
@@ -157,7 +157,7 @@ status-conflicted = Konflikt
 ## Changed files (directory window)
 
 dirs-title = Ändrade filer
-dirs-empty = Inga filer skiljer sig.
+dirs-empty = Inga filer skiljer sig
 dirs-against = { $files } mot { $rev }
 file-added = tillagd
 file-deleted = borttagen
@@ -177,7 +177,7 @@ no-file = { $name } (ingen fil)
 ## History window
 
 history-title = Historik för ”{ $path }”
-history-empty = Inga versioner.
+history-empty = Inga versioner
 history-compare-current = Jämför med den aktuella filen
 version-conflict = (konflikt)
 evolog-title = Versioner av { $change }
@@ -185,8 +185,8 @@ interdiff-title = { $change } sedan { $short }
 dirs-since = { $files } sedan { $short }
 interdiff-rebased = { $change } vid { $short }, ombaserad
 interdiff-version = { $change } vid { $short }
-evolog-no-difference = Ingen skillnad mot den aktuella versionen.
-evolog-select-version = Välj en version för att se de filer som ändringen har redigerat sedan dess.
+evolog-no-difference = Ingen skillnad mot den aktuella versionen
+evolog-select-version = Välj en version för att se de filer som ändringen har redigerat sedan dess
 version-absent = (saknas)
 version-current = aktuell
 version-no-changes = (inga ändringar)
@@ -196,11 +196,11 @@ version-other = (annan)
 ## Absorb window
 
 absorb-title = Absorbera
-absorb-empty = Inget att absorbera.
+absorb-empty = Inget att absorbera
 absorb-done = Klar
-absorb-whole-path-refused = En senare commit ändrar den här sökvägen. Skicka den till en nyare commit eller till en ny commit.
+absorb-whole-path-refused = En senare commit ändrar filen: skicka den till en nyare eller ny commit
 absorb-undo = Ångra
-absorb-undone = Absorberingen är ångrad.
+absorb-undone = Absorberingen är ångrad
 absorb-send-to = Skicka till { $change }
 absorb-dot-commit = Hunk { $number } går till { $change }
 absorb-dot-stays = Hunk { $number } stannar i { $source }
@@ -210,28 +210,28 @@ absorb-dot-new = Hunk { $number } går till ny commit { $commit }
 absorb-new-description = Beskrivning av ny commit { $commit }
 absorb-blocked-change = Ny commit { $commit } har ingen ändring
 absorb-blocked-description = Ny commit { $commit } har ingen beskrivning
-absorb-new-note = Flyttade { $changes } till { $commits }.
+absorb-new-note = Flyttade { $changes } till { $commits }
 count-new-commits =
     { $count ->
         [one] { $count } ny commit
        *[other] { $count } nya commits
     }
-absorb-note = { $hunks } absorberade i { $commits }.
+absorb-note = { $hunks } absorberade i { $commits }
 absorb-kept =
     { $count ->
-        [one] { $count } stycke blir kvar i { $source }.
-       *[other] { $count } stycken blir kvar i { $source }.
+        [one] { $count } stycke blir kvar i { $source }
+       *[other] { $count } stycken blir kvar i { $source }
     }
-absorb-conflict = { $change } har nu en konflikt i { $paths }.
-absorb-conflict-gone = { $change } har inte längre någon konflikt i { $paths }.
-absorb-conflict-help = Lös med triad-merge stack, eller ångra absorberingen med jj undo.
-absorb-conflict-short = Ny konflikt i { $changes }. Ångra, eller lös med triad-merge stack.
+absorb-conflict = { $change } har nu en konflikt i { $paths }
+absorb-conflict-gone = { $change } har inte längre någon konflikt i { $paths }
+absorb-conflict-help = Lös med triad-merge stack, eller ångra absorberingen med jj undo
+absorb-conflict-short = Ny konflikt i { $changes }: ångra, eller kör triad-merge stack
 stays-in = Stannar i { $source }
 stays-no-commit = Stannar i { $source }: ingen enskild commit skrev dess rader
 stays-would-conflict = Stannar i { $source }: det skulle ge en konflikt i { $change }
 stays-whole-path = Stannar i { $source }: en hel fil går bara dit du skickar den
-working-copy-stale = Arbetskopian är inaktuell: kör jj workspace update-stale.
-index-left-alone = Konflikten har ändrats utanför triad: gits index lämnas som det är.
+working-copy-stale = Arbetskopian är inaktuell: kör jj workspace update-stale
+index-left-alone = Konflikten har ändrats utanför triad: gits index lämnas som det är
 absorb-skipped = { $path } hoppades över: { $reason }
 
 ## Split window
@@ -260,8 +260,8 @@ split-under = Under @
 split-parallel = Parallellt
 split-commit = Commit { $number }
 split-description = Beskrivning av commit { $number }
-split-note = { $changes } delade i { $commits }.
-split-undone = Uppdelningen är ångrad.
+split-note = { $changes } delade i { $commits }
+split-undone = Uppdelningen är ångrad
 split-dot-commit = Ändring { $number } går till commit { $commit }
 split-dot-stays = Ändring { $number } stannar i { $change }
 route-dot-divided = Ändring { $number } är uppdelad per rad
@@ -291,7 +291,7 @@ choose-base = Välj basfilen
 choose-left = Välj vänster fil
 choose-right = Välj höger fil
 choose-output = Välj utdatafilen
-missing-slot = Välj en fil för ”{ $slot }”.
+missing-slot = Välj en fil för ”{ $slot }”
 
 ## Menus
 
@@ -401,21 +401,21 @@ role-result = Resultat
 role-parent = Förälder
 role-change = Ändring
 role-selected = Urval
-selection-markers = Filen innehåller konfliktmarkeringar. jj läser tillbaka dem, så behåll eller släpp varje konflikt i sin helhet.
+selection-markers = Filen innehåller konfliktmarkeringar: behåll eller släpp varje konflikt i sin helhet, eftersom jj läser tillbaka dem
 select-title = Välj ändringar
 select-title-stage = Lägg till ändringar i indexet
 select-title-unstage = Ta bort ändringar från indexet
 select-title-discard = Kasta ändringar
-select-note-stage = Ändringar du behåller läggs i indexet. Filerna förblir som de är.
-select-note-unstage = Ändringar du behåller stannar i indexet. De du släpper lämnar det; filerna förblir som de är.
-select-note-discard = Ändringar du släpper tas bort ur filerna, och git behåller ingen kopia av dem.
+select-note-stage = Ändringar du behåller läggs i indexet, och filerna förblir som de är
+select-note-unstage = Ändringar du släpper lämnar indexet, och filerna förblir som de är
+select-note-discard = Ändringar du släpper tas bort ur filerna, och git behåller ingen kopia av dem
 side-index = Index
 side-working-tree = Arbetskatalog
-left-out-conflict = { $path } utelämnas: filen har en konflikt. Använd triad-merge resolve.
-left-out-submodule = { $path } utelämnas: det är en undermodul eller ett annat förråd.
-left-out-large = { $path } utelämnas: filen är större än max-file-size-mib.
-left-out-link = { $path } utelämnas: det är en symbolisk länk och core.symlinks är av.
-left-out-special = { $path } utelämnas: det är ingen vanlig fil.
+left-out-conflict = { $path } utelämnas: filen har en konflikt, som triad-merge resolve löser
+left-out-submodule = { $path } utelämnas: det är en undermodul eller ett annat förråd
+left-out-large = { $path } utelämnas: filen är större än max-file-size-mib
+left-out-link = { $path } utelämnas: det är en symbolisk länk och core.symlinks är av
+left-out-special = { $path } utelämnas: det är ingen vanlig fil
 files-list = Ändrade filer
 keep-all-files = Behåll alla filer
 keep-file = Behåll { $path }
@@ -462,19 +462,19 @@ match-count = { $number } av { $count }
 go-to-line-prompt = Gå till rad (1–{ $last }):
 go-to-line-current = Aktuell rad { $line } av { $last }
 go-to-line-target = Gå till rad { $line }
-temporary-copy-banner = Det här är tillfälliga kopior från { $tool } som tas bort efter diffen, så de är skrivskyddade. Kör triad-merge diff PATH för att redigera arbetskopian.
+temporary-copy-banner = Skrivskyddade tillfälliga kopior från { $tool }: kör triad-merge diff PATH för att redigera arbetskopian
 snapshot-failed-banner = Sparad, men jj registrerade inte sparningen: { $error }
-conflict-markers-file = Filen innehåller konfliktmarkeringar. Lös öppnar dess sidor i sammanslagningsfönstret.
-conflict-markers-side = { $title } innehåller en konflikt, som visas här med sina markeringar.
+conflict-markers-file = Filen innehåller konfliktmarkeringar: Lös öppnar dess sidor i sammanslagningsfönstret
+conflict-markers-side = { $title } innehåller en konflikt, som visas här med sina markeringar
 resolve-conflict = Lös
 show-merge = Visa som sammanfogning
 show-diff = Visa som diff
-resolve-here = { $path } innehåller en konflikt och öppnas därför här för att lösas.
-stored-merge = Skrivskyddad: konflikten i { $title }.
-resolved-merge = Skrivskyddad: konflikten i { $conflicted }, så som { $resolved } löste den.
-resolved-merge-unmatched = Skrivskyddad: konflikten i { $conflicted }, så som { $resolved } löste den. En konflikt som fortfarande är markerad här fick raderna bredvid ändrade i { $resolved }, så dess lösning visas inte.
+resolve-here = { $path } innehåller en konflikt och öppnas därför här för att lösas
+stored-merge = Skrivskyddad: konflikten i { $title }
+resolved-merge = Skrivskyddad: konflikten i { $conflicted }, så som { $resolved } löste den
+resolved-merge-unmatched = Skrivskyddad: konflikten i { $conflicted }, så som { $resolved } löste den, utom där { $resolved } ändrade raderna bredvid en konflikt
 read-failed-banner = { $name } kunde inte läsas in igen, så panelen behåller sin text: { $error }
-output-changed-banner = { $name } har ändrats på disken sedan sammanslagningen öppnades. Spara och avsluta ersätter den.
+output-changed-banner = { $name } har ändrats på disken sedan sammanslagningen öppnades: Spara och avsluta ersätter den
 copy-to-right = Kopiera den här skillnaden till höger
 copy-to-left = Kopiera den här skillnaden till vänster
 initial-base = B

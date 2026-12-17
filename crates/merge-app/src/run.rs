@@ -902,8 +902,8 @@ mod tests {
         assert_eq!(
             notice(marked).as_deref(),
             Some(
-                "This file holds conflict markers. jj reads them back, so keep or drop each \
-                 conflict whole."
+                "This file holds conflict markers: keep or drop each conflict whole, as jj reads \
+                 them back"
             )
         );
         assert_eq!(notice("x\n"), None);

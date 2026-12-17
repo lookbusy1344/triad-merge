@@ -327,7 +327,7 @@ mod jj_repo {
         click(cx, started.window, DONE_ID);
         assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_AFTER.to_vec()));
         assert_eq!(fixture.held_in(&fixture.latest(&two), "b.txt"), Held::File(B_AFTER.to_vec()));
-        assert_eq!(*reports.borrow(), ["Absorbed 2 hunks into 2 commits."]);
+        assert_eq!(*reports.borrow(), ["Absorbed 2 hunks into 2 commits"]);
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 
@@ -337,7 +337,7 @@ mod jj_repo {
         let (started, reports) = start_reporting(cx, &fixture, WindowSettings::default());
         press(cx, started.window, "enter");
         assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_AFTER.to_vec()));
-        assert_eq!(*reports.borrow(), ["Absorbed 2 hunks into 2 commits."]);
+        assert_eq!(*reports.borrow(), ["Absorbed 2 hunks into 2 commits"]);
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 
@@ -380,8 +380,8 @@ mod jj_repo {
         click(cx, started.window, UNDO_ID);
         assert_eq!(fixture.latest(&one).commit, one.commit);
         assert_eq!(hunk_count(cx, &started), 1);
-        assert_eq!(note(cx, &started.view).as_deref(), Some("The absorb is undone."));
-        assert_eq!(reports.borrow()[1..], ["The absorb is undone."]);
+        assert_eq!(note(cx, &started.view).as_deref(), Some("The absorb is undone"));
+        assert_eq!(reports.borrow()[1..], ["The absorb is undone"]);
         assert!(undo_is_off(cx, &started, &reports), "one undo for one Done");
         assert_eq!(started.finished.codes(), [], "the run goes on");
     }
@@ -413,7 +413,7 @@ mod jj_repo {
         cx.run_until_parked();
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
         assert_eq!(fixture.latest(&one).commit, one.commit);
-        assert_eq!(reports.borrow()[1..], ["The absorb is undone."]);
+        assert_eq!(reports.borrow()[1..], ["The absorb is undone"]);
     }
 
     #[gpui_kit::test]
@@ -422,24 +422,23 @@ mod jj_repo {
         // The window says it in one short line. The report on the terminal gives each path.
         assert_eq!(
             note(cx, &started.view),
-            Some(format!(
-                "New conflict in {}. Undo, or resolve with triad-merge stack.",
-                short(&one)
-            ))
+            Some(format!("New conflict in {}: undo, or run triad-merge stack", short(&one)))
         );
-        let conflict = format!("{} now has a conflict in a.txt.", short(&one));
+        let conflict = format!("{} now has a conflict in a.txt", short(&one));
         let reported = reports.borrow()[0].clone();
         let lines: Vec<_> = reported.lines().collect();
-        assert_eq!(lines[..2], ["Absorbed 1 hunk into 1 commit.", conflict.as_str()]);
+        assert_eq!(lines[..2], ["Absorbed 1 hunk into 1 commit", conflict.as_str()]);
         assert_eq!(
             lines.last(),
-            Some(&"Resolve with triad-merge stack, or undo the absorb with jj undo.")
+            Some(&"Resolve with triad-merge stack, or undo the absorb with jj undo")
         );
         assert_eq!(reports.borrow().len(), 1);
         assert_eq!(
             crate::common::role(cx, started.window, absorb_window::NOTE_ID),
             Some(gpui_kit::Role::Alert)
         );
+        // The tooltip and the accessible name give the whole report, with each commit.
+        assert_eq!(crate::common::label(cx, started.window, absorb_window::NOTE_ID), reported);
         assert_eq!(started.finished.codes(), [], "the run goes on");
     }
 
@@ -460,7 +459,7 @@ mod jj_repo {
         press(cx, started.window, "secondary-up");
         press(cx, started.window, "2");
         click(cx, started.window, DONE_ID);
-        assert_eq!(*reports.borrow(), ["Absorbed 1 hunk into 1 commit. 1 hunk stays in @."]);
+        assert_eq!(*reports.borrow(), ["Absorbed 1 hunk into 1 commit\n1 hunk stays in @"]);
     }
 
     #[gpui_kit::test]
@@ -487,7 +486,7 @@ mod jj_repo {
         assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_BEFORE.to_vec()));
         assert_eq!(fixture.held_in(&fixture.latest(&two), "a.txt"), Held::File(A_AFTER.to_vec()));
         assert_eq!(fixture.held_in(&fixture.latest(&two), "b.txt"), Held::File(B_AFTER.to_vec()));
-        assert_eq!(*reports.borrow(), ["Absorbed 2 hunks into 1 commit."]);
+        assert_eq!(*reports.borrow(), ["Absorbed 2 hunks into 1 commit"]);
     }
 
     #[gpui_kit::test]
@@ -506,7 +505,7 @@ mod jj_repo {
             fixture.held_in(&fixture.working_copy_commit(), "b.txt"),
             Held::File(B_AFTER.to_vec())
         );
-        assert_eq!(*reports.borrow(), ["Absorbed 1 hunk into 1 commit. 1 hunk stays in @."]);
+        assert_eq!(*reports.borrow(), ["Absorbed 1 hunk into 1 commit\n1 hunk stays in @"]);
         // Absorbing into `one` rebased `two`: the next run sends the hunk into its new commit.
         let two_now = fixture.latest(&two).commit;
         let next = start(cx, &fixture);
@@ -744,7 +743,7 @@ mod jj_repo {
         assert_eq!(started.finished.codes(), []);
         cx.run_until_parked();
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
-        assert_eq!(*reports.borrow(), ["Absorbed 2 hunks into 2 commits."]);
+        assert_eq!(*reports.borrow(), ["Absorbed 2 hunks into 2 commits"]);
         assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_AFTER.to_vec()));
     }
 
@@ -838,7 +837,7 @@ mod jj_repo {
         let started = start(cx, &fixture);
         assert_eq!(panes(cx, &started.view), None);
         assert_eq!(label(cx, started.window, SKIPPED_ID), "Skipped a.txt: binary file");
-        assert_eq!(label(cx, started.window, absorb_window::EMPTY_ID), "Nothing to absorb.");
+        assert_eq!(label(cx, started.window, absorb_window::EMPTY_ID), "Nothing to absorb");
         // The window is free to close.
         press(cx, started.window, "secondary-w");
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
@@ -856,7 +855,7 @@ mod jj_repo {
             label(cx, started.window, SKIPPED_ID),
             "Skipped c.txt: conflicted in the parents"
         );
-        assert_eq!(label(cx, started.window, absorb_window::EMPTY_ID), "Nothing to absorb.");
+        assert_eq!(label(cx, started.window, absorb_window::EMPTY_ID), "Nothing to absorb");
     }
 
     const NEW_FILE: &str = "c.txt";
@@ -1092,7 +1091,7 @@ mod jj_repo {
         assert_eq!(fixture.parents_of(&at), std::slice::from_ref(&added.commit.commit));
         assert_eq!(
             *reports.borrow(),
-            ["Absorbed 2 hunks into 2 commits.\nMoved 1 change into 1 new commit."]
+            ["Absorbed 2 hunks into 2 commits\nMoved 1 change into 1 new commit"]
         );
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
@@ -1108,7 +1107,7 @@ mod jj_repo {
         type_text(cx, started.window, "Add c");
         cx.run_until_parked();
         click(cx, started.window, SAVE_ID);
-        let report = "Absorbed 2 hunks into 2 commits.\nMoved 1 change into 1 new commit.";
+        let report = "Absorbed 2 hunks into 2 commits\nMoved 1 change into 1 new commit";
         assert_eq!(*reports.borrow(), [report]);
         assert_eq!(note(cx, &started.view).as_deref(), Some(report));
         // STYLE.md § Tool windows: the status line on the header takes one 16 px line.
@@ -1152,7 +1151,7 @@ mod jj_repo {
         click(cx, started.window, UNDO_ID);
         assert_eq!(fixture.latest(&two).commit, two.commit);
         assert_eq!(hunk_count(cx, &started), 2);
-        assert_eq!(reports.borrow()[1..], ["The absorb is undone."]);
+        assert_eq!(reports.borrow()[1..], ["The absorb is undone"]);
         assert!(undo_is_off(cx, &started, &reports));
     }
 
@@ -1319,7 +1318,7 @@ mod jj_repo {
         click(cx, started.window, DONE_ID);
         let one = fixture.latest(&one);
         assert_eq!(fixture.held_in(&one, "a.txt"), Held::File(b"1\nTWO\n3\n".to_vec()));
-        assert_eq!(*reports.borrow(), ["Absorbed 1 hunk into 1 commit."]);
+        assert_eq!(*reports.borrow(), ["Absorbed 1 hunk into 1 commit"]);
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 
@@ -1332,7 +1331,7 @@ mod jj_repo {
         let settings = WindowSettings::default();
         let (started, _) = start_from(cx, &fixture, settings, Some(&fix.commit));
         click(cx, started.window, SAVE_ID);
-        let saved = Some("Absorbed 1 hunk into 1 commit.");
+        let saved = Some("Absorbed 1 hunk into 1 commit");
         assert_eq!(note(cx, &started.view).as_deref(), saved);
         assert_eq!(hunk_count(cx, &started), 0);
         assert!(shown(cx, started.window, absorb_window::EMPTY_ID));
@@ -1340,7 +1339,7 @@ mod jj_repo {
         assert_eq!(note(cx, &started.view).as_deref(), saved, "the refresh lists");
         // Undo brings back the commit the write replaced, and the window lists it.
         click(cx, started.window, UNDO_ID);
-        assert_eq!(note(cx, &started.view).as_deref(), Some("The absorb is undone."));
+        assert_eq!(note(cx, &started.view).as_deref(), Some("The absorb is undone"));
         assert_eq!(hunk_count(cx, &started), 1);
     }
 
@@ -1357,7 +1356,7 @@ mod jj_repo {
         click(cx, started.window, SAVE_ID);
         let visible = fixture.visible_commits();
         assert!(visible.iter().all(|v| v.commit.change_id != at.change_id), "@ is abandoned");
-        let saved = Some("Absorbed 2 hunks into 2 commits.");
+        let saved = Some("Absorbed 2 hunks into 2 commits");
         assert_eq!(note(cx, &started.view).as_deref(), saved);
         assert_eq!(hunk_count(cx, &started), 0);
         click(cx, started.window, REFRESH_ID);
@@ -1374,7 +1373,7 @@ mod jj_repo {
         click(cx, started.window, SAVE_ID);
         let visible = fixture.visible_commits();
         assert!(visible.iter().all(|v| v.commit.change_id != fix.change_id), "fix is abandoned");
-        let saved = Some("Absorbed 1 hunk into 1 commit.");
+        let saved = Some("Absorbed 1 hunk into 1 commit");
         assert_eq!(note(cx, &started.view).as_deref(), saved);
         assert_eq!(hunk_count(cx, &started), 0);
         assert!(shown(cx, started.window, absorb_window::EMPTY_ID));
@@ -1382,7 +1381,7 @@ mod jj_repo {
         assert_eq!(note(cx, &started.view).as_deref(), saved, "Refresh lists no lost source");
         assert_eq!(hunk_count(cx, &started), 0);
         click(cx, started.window, UNDO_ID);
-        assert_eq!(note(cx, &started.view).as_deref(), Some("The absorb is undone."));
+        assert_eq!(note(cx, &started.view).as_deref(), Some("The absorb is undone"));
         assert_eq!(hunk_count(cx, &started), 1, "the source lists again by its change ID");
         assert_eq!(started.finished.codes(), [], "the run goes on");
     }
@@ -1426,7 +1425,7 @@ mod jj_repo {
         cx.run_until_parked();
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
         // Spec §7.5: the line names the hunks that stay.
-        assert_eq!(*reports.borrow(), ["Absorbed 1 hunk into 1 commit. 1 hunk stays in @."]);
+        assert_eq!(*reports.borrow(), ["Absorbed 1 hunk into 1 commit\n1 hunk stays in @"]);
         assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_BEFORE.to_vec()));
         assert_eq!(fixture.held_in(&fixture.latest(&two), "b.txt"), Held::File(B_AFTER.to_vec()));
     }
@@ -1458,7 +1457,7 @@ mod jj_repo {
 
     /// The note when a whole path is sent to a commit that cannot take it.
     const WHOLE_PATH_REFUSED: &str =
-        "A later commit changes this path. Send it to a newer commit or to a new commit.";
+        "A later commit changes this file: send it to a newer or new commit";
 
     #[gpui_kit::test]
     fn a_digit_that_sends_a_whole_path_to_a_commit_says_why_it_stays(cx: &mut TestAppContext) {
@@ -1553,7 +1552,7 @@ mod jj_repo {
         // a.txt and b.txt go where the listing sends them; c.txt stays.
         click(cx, started.window, SAVE_ID);
         let saved = note(cx, &started.view);
-        assert_eq!(saved.as_deref(), Some("Absorbed 2 hunks into 2 commits. 1 hunk stays in @."));
+        assert_eq!(saved.as_deref(), Some("Absorbed 2 hunks into 2 commits\n1 hunk stays in @"));
         assert_eq!(current(cx, &started.view), Some(0), "c.txt alone lists");
         send(cx, &started, BLOCKED);
         assert_eq!(note(cx, &started.view).as_deref(), Some(WHOLE_PATH_REFUSED));

@@ -238,7 +238,7 @@ mod jj_repo {
         let (conflicted, resolved) = (title(&ops[1]), title(&ops[0]));
         assert_eq!(
             label(cx, merge, NOTICE_BANNER_ID),
-            format!("Read-only: the conflict in {conflicted}, as {resolved} resolved it.")
+            format!("Read-only: the conflict in {conflicted}, as {resolved} resolved it")
         );
         // It closes at once, back to the history window.
         press(cx, merge, "secondary-w");
@@ -279,9 +279,8 @@ mod jj_repo {
         assert_eq!(
             label(cx, merge, NOTICE_BANNER_ID),
             format!(
-                "Read-only: the conflict in {conflicted}, as {resolved} resolved it. A conflict \
-                 still marked here had the lines beside it changed in {resolved}, so its \
-                 resolution is not shown."
+                "Read-only: the conflict in {conflicted}, as {resolved} resolved it, except where \
+                 {resolved} changed the lines beside a conflict"
             )
         );
     }
@@ -315,7 +314,7 @@ mod jj_repo {
         assert_eq!(cx.read(|cx| merging.read(cx).document().unresolved()), 1);
         assert_eq!(
             label(cx, merge, NOTICE_BANNER_ID),
-            format!("Read-only: the conflict in {}.", title(&listed[0].0))
+            format!("Read-only: the conflict in {}", title(&listed[0].0))
         );
     }
 
@@ -333,7 +332,7 @@ mod jj_repo {
         let (diff, view) = &only_window::<DiffWindow>(cx);
         let (text, title) = side(cx, view, Side::Right);
         assert!(text.starts_with("<<<<<<< "), "{text}");
-        let banner = format!("{title} holds a conflict, shown here as its markers.");
+        let banner = format!("{title} holds a conflict, shown here as its markers");
         assert_eq!(label(cx, *diff, markers_banner_id(Side::Right)), banner);
         act(cx, *diff, |window, _| assert!(window.try_find(RESOLVE_ID).is_none()));
         assert_eq!(*diff, merge, "the diff takes the merge's place");
@@ -349,7 +348,7 @@ mod jj_repo {
         assert!(editable, "the merge window resolves the file");
         assert_eq!(
             label(cx, merge, NOTICE_BANNER_ID),
-            "a.txt holds a conflict, so it opens here to resolve."
+            "a.txt holds a conflict, so it opens here to resolve"
         );
         assert_eq!(started.finished.codes(), []);
     }

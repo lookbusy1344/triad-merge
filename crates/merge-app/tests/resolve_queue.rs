@@ -321,7 +321,7 @@ fn a_save_after_git_add_elsewhere_says_the_index_is_left_alone(cx: &mut TestAppC
     assert!(!cx.has_pending_prompt(), "Save only says so");
     assert_eq!(
         save_note(cx, window).as_deref(),
-        Some("Saved, resolved\nThe conflict changed outside triad: git's index is left as it is.")
+        Some("Saved, resolved\nThe conflict changed outside triad: git's index is left as it is")
     );
     assert_eq!(std::fs::read(fixture.root().join("a.txt")).expect("written"), b"left\n");
     assert_eq!(

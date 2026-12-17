@@ -65,6 +65,7 @@ vcs.workspace = true
 dunce.workspace = true
 fluent-syntax.workspace = true
 tempfile.workspace = true
+tracing-subscriber.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
 merge-core = { workspace = true, features = ["testing"] }
 vcs = { workspace = true, features = ["testing"] }

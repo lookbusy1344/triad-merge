@@ -127,7 +127,7 @@ count-duplicated-blocks =
 
 no-paths = aucun
 stack-title = Commits en conflit
-stack-empty = Aucun commit en conflit.
+stack-empty = Aucun commit en conflit
 refresh = Actualiser
 stack-preview = Aperçu de l’enregistrement
 preview-running = Calcul de l’effet de l’enregistrement…
@@ -138,13 +138,13 @@ commit-tooltip =
     ID de commit : { $commit }
     Date : { $date }
 inherited = (hérité)
-stack-resolved = { $path } résolu dans { $change }.
-stack-saved-conflicts = { $path } enregistré dans { $change } avec des conflits.
-stack-error = La fusion de { $path } dans { $change } s’est terminée par une erreur.
-stack-inherited = { $path } dans { $change } hérite du conflit de { $origin }. Résolvez-le d’abord dans { $origin } pour le faire disparaître ici. Si vous enregistrez d’abord une résolution ici, le conflit risque de réapparaître.
-preview-resolves = L’enregistrement résout le chemin dans { $change }.
-preview-keeps = L’enregistrement laisse des conflits dans { $change }.
-preview-no-rebase = Aucun descendant n’est rebasé.
+stack-resolved = { $path } résolu dans { $change }
+stack-saved-conflicts = { $path } enregistré dans { $change } avec des conflits
+stack-error = La fusion de { $path } dans { $change } s’est terminée par une erreur
+stack-inherited = { $path } hérite du conflit de { $origin } : résolvez-le d’abord là-bas
+preview-resolves = L’enregistrement résout le chemin dans { $change }
+preview-keeps = L’enregistrement laisse des conflits dans { $change }
+preview-no-rebase = Aucun descendant n’est rebasé
 
 ## Status icons
 
@@ -158,7 +158,7 @@ status-conflicted = En conflit
 ## Changed files (directory window)
 
 dirs-title = Fichiers modifiés
-dirs-empty = Aucun fichier ne diffère.
+dirs-empty = Aucun fichier ne diffère
 dirs-against = { $files } par rapport à { $rev }
 file-added = ajouté
 file-deleted = supprimé
@@ -178,7 +178,7 @@ no-file = { $name } (aucun fichier)
 ## History window
 
 history-title = Historique de « { $path } »
-history-empty = Aucune version.
+history-empty = Aucune version
 history-compare-current = Comparer avec le fichier actuel
 version-conflict = (conflit)
 evolog-title = Versions de { $change }
@@ -186,8 +186,8 @@ interdiff-title = { $change } depuis { $short }
 dirs-since = { $files } depuis { $short }
 interdiff-rebased = { $change } à { $short }, rebasé
 interdiff-version = { $change } à { $short }
-evolog-no-difference = Aucune différence avec la version actuelle.
-evolog-select-version = Sélectionnez une version pour voir les fichiers que la modification a changés depuis.
+evolog-no-difference = Aucune différence avec la version actuelle
+evolog-select-version = Sélectionnez une version pour voir les fichiers que la modification a changés depuis
 version-absent = (absent)
 version-current = actuelle
 version-no-changes = (aucune modification)
@@ -197,11 +197,11 @@ version-other = (autre)
 ## Absorb window
 
 absorb-title = Absorber
-absorb-empty = Rien à absorber.
+absorb-empty = Rien à absorber
 absorb-done = Terminé
-absorb-whole-path-refused = Un commit ultérieur modifie ce chemin. Envoyez-le à un commit plus récent ou à un nouveau commit.
+absorb-whole-path-refused = Un commit ultérieur modifie ce fichier : envoyez-le à un commit plus récent ou nouveau
 absorb-undo = Annuler l’absorption
-absorb-undone = L’absorption est annulée.
+absorb-undone = L’absorption est annulée
 absorb-send-to = Envoyer vers { $change }
 absorb-dot-commit = Le bloc { $number } va dans { $change }
 absorb-dot-stays = Le bloc { $number } reste dans { $source }
@@ -211,28 +211,28 @@ absorb-dot-new = Le bloc { $number } va dans le nouveau commit { $commit }
 absorb-new-description = Description du nouveau commit { $commit }
 absorb-blocked-change = Le nouveau commit { $commit } n’a aucun changement
 absorb-blocked-description = Le nouveau commit { $commit } n’a pas de description
-absorb-new-note = { $changes } déplacés dans { $commits }.
+absorb-new-note = { $changes } déplacés dans { $commits }
 count-new-commits =
     { $count ->
         [one] { $count } nouveau commit
        *[other] { $count } nouveaux commits
     }
-absorb-note = Absorption de { $hunks } dans { $commits }.
+absorb-note = Absorption de { $hunks } dans { $commits }
 absorb-kept =
     { $count ->
-        [one] { $count } section reste dans { $source }.
-       *[other] { $count } sections restent dans { $source }.
+        [one] { $count } section reste dans { $source }
+       *[other] { $count } sections restent dans { $source }
     }
-absorb-conflict = { $change } a maintenant un conflit dans { $paths }.
-absorb-conflict-gone = { $change } n’a plus de conflit dans { $paths }.
-absorb-conflict-help = Résolvez avec triad-merge stack, ou annulez l’absorption avec jj undo.
-absorb-conflict-short = Nouveau conflit dans { $changes }. Annulez, ou résolvez avec triad-merge stack.
+absorb-conflict = { $change } a maintenant un conflit dans { $paths }
+absorb-conflict-gone = { $change } n’a plus de conflit dans { $paths }
+absorb-conflict-help = Résolvez avec triad-merge stack, ou annulez l’absorption avec jj undo
+absorb-conflict-short = Nouveau conflit dans { $changes } : annulez, ou lancez triad-merge stack
 stays-in = Reste dans { $source }
 stays-no-commit = Reste dans { $source } : aucun commit seul n’a écrit ses lignes
 stays-would-conflict = Reste dans { $source } : il créerait un conflit dans { $change }
 stays-whole-path = Reste dans { $source } : un fichier entier va seulement là où vous l’envoyez
-working-copy-stale = La copie de travail est périmée : lancez jj workspace update-stale.
-index-left-alone = Le conflit a changé hors de triad : l’index de git reste tel quel.
+working-copy-stale = La copie de travail est périmée : lancez jj workspace update-stale
+index-left-alone = Le conflit a changé hors de triad : l’index de git reste tel quel
 absorb-skipped = { $path } ignoré : { $reason }
 
 ## Split window
@@ -261,8 +261,8 @@ split-under = Sous @
 split-parallel = En parallèle
 split-commit = Commit { $number }
 split-description = Description du commit { $number }
-split-note = Division de { $changes } en { $commits }.
-split-undone = La division est annulée.
+split-note = Division de { $changes } en { $commits }
+split-undone = La division est annulée
 split-dot-commit = La modification { $number } va dans le commit { $commit }
 split-dot-stays = La modification { $number } reste dans { $change }
 route-dot-divided = Le changement { $number } est divisé par lignes
@@ -292,7 +292,7 @@ choose-base = Choisir le fichier de base
 choose-left = Choisir le fichier de gauche
 choose-right = Choisir le fichier de droite
 choose-output = Choisir le fichier de sortie
-missing-slot = Choisissez un fichier pour « { $slot } ».
+missing-slot = Choisissez un fichier pour « { $slot } »
 
 ## Menus
 
@@ -406,21 +406,21 @@ role-result = Résultat
 role-parent = Parent
 role-change = Modification
 role-selected = Sélection
-selection-markers = Ce fichier contient des marqueurs de conflit. jj les relit : gardez ou abandonnez chaque conflit en entier.
+selection-markers = Ce fichier contient des marqueurs de conflit : gardez ou abandonnez chaque conflit en entier, car jj les relit
 select-title = Sélectionner les modifications
 select-title-stage = Indexer des modifications
 select-title-unstage = Désindexer des modifications
 select-title-discard = Abandonner des modifications
-select-note-stage = Les modifications gardées vont dans l’index. Vos fichiers restent tels quels.
-select-note-unstage = Les modifications gardées restent dans l’index. Celles que vous abandonnez en sortent ; vos fichiers restent tels quels.
-select-note-discard = Les modifications abandonnées sont retirées de vos fichiers, et git n’en garde aucune copie.
+select-note-stage = Les modifications gardées vont dans l’index, et vos fichiers restent tels quels
+select-note-unstage = Les modifications abandonnées sortent de l’index, et vos fichiers restent tels quels
+select-note-discard = Les modifications abandonnées sont retirées de vos fichiers, et git n’en garde aucune copie
 side-index = Index
 side-working-tree = Arbre de travail
-left-out-conflict = { $path } est laissé de côté : il contient un conflit. Utilisez triad-merge resolve.
-left-out-submodule = { $path } est laissé de côté : c’est un sous-module ou un autre dépôt.
-left-out-large = { $path } est laissé de côté : il dépasse max-file-size-mib.
-left-out-link = { $path } est laissé de côté : c’est un lien symbolique et core.symlinks est désactivé.
-left-out-special = { $path } est laissé de côté : ce n’est pas un fichier ordinaire.
+left-out-conflict = { $path } est laissé de côté : il contient un conflit, que traite triad-merge resolve
+left-out-submodule = { $path } est laissé de côté : c’est un sous-module ou un autre dépôt
+left-out-large = { $path } est laissé de côté : il dépasse max-file-size-mib
+left-out-link = { $path } est laissé de côté : c’est un lien symbolique et core.symlinks est désactivé
+left-out-special = { $path } est laissé de côté : ce n’est pas un fichier ordinaire
 files-list = Fichiers modifiés
 keep-all-files = Garder tous les fichiers
 keep-file = Garder { $path }
@@ -467,19 +467,19 @@ match-count = { $number } sur { $count }
 go-to-line-prompt = Aller à la ligne (1–{ $last }) :
 go-to-line-current = Ligne actuelle { $line } sur { $last }
 go-to-line-target = Aller à la ligne { $line }
-temporary-copy-banner = Ce sont des copies temporaires de { $tool }, supprimées après le diff, elles sont donc en lecture seule. Pour modifier la copie de travail, lancez triad-merge diff PATH.
+temporary-copy-banner = Copies temporaires de { $tool } en lecture seule : pour modifier la copie de travail, lancez triad-merge diff PATH
 snapshot-failed-banner = Enregistré, mais jj n’a pas consigné l’enregistrement : { $error }
-conflict-markers-file = Ce fichier contient des marqueurs de conflit. Résoudre ouvre ses côtés dans la fenêtre de fusion.
-conflict-markers-side = { $title } contient un conflit, affiché ici avec ses marqueurs.
+conflict-markers-file = Ce fichier contient des marqueurs de conflit : Résoudre ouvre ses côtés dans la fenêtre de fusion
+conflict-markers-side = { $title } contient un conflit, affiché ici avec ses marqueurs
 resolve-conflict = Résoudre
 show-merge = Afficher en fusion
 show-diff = Afficher en diff
-resolve-here = { $path } contient un conflit ; il s’ouvre donc ici pour être résolu.
-stored-merge = Lecture seule : le conflit de { $title }.
-resolved-merge = Lecture seule : le conflit de { $conflicted }, tel que { $resolved } l’a résolu.
-resolved-merge-unmatched = Lecture seule : le conflit de { $conflicted }, tel que { $resolved } l’a résolu. Un conflit encore marqué ici a des lignes voisines modifiées dans { $resolved }, sa résolution n’est donc pas affichée.
+resolve-here = { $path } contient un conflit ; il s’ouvre donc ici pour être résolu
+stored-merge = Lecture seule : le conflit de { $title }
+resolved-merge = Lecture seule : le conflit de { $conflicted }, tel que { $resolved } l’a résolu
+resolved-merge-unmatched = Lecture seule : le conflit de { $conflicted }, tel que { $resolved } l’a résolu, sauf où { $resolved } a modifié les lignes voisines d’un conflit
 read-failed-banner = Impossible de recharger { $name }, son panneau garde son texte : { $error }
-output-changed-banner = { $name } a changé sur le disque depuis l’ouverture de la fusion. Enregistrer et quitter le remplace.
+output-changed-banner = { $name } a changé sur le disque depuis l’ouverture de la fusion : Enregistrer et quitter le remplace
 copy-to-right = Copier cette différence à droite
 copy-to-left = Copier cette différence à gauche
 initial-base = B

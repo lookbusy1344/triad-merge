@@ -134,7 +134,7 @@ count-duplicated-blocks =
 
 no-paths = нет
 stack-title = Коммиты с конфликтами
-stack-empty = Нет коммитов с конфликтами.
+stack-empty = Нет коммитов с конфликтами
 refresh = Обновить
 stack-preview = Предпросмотр сохранения
 preview-running = Вычисляется результат сохранения…
@@ -145,13 +145,13 @@ commit-tooltip =
     ID коммита: { $commit }
     Дата: { $date }
 inherited = (унаследован)
-stack-resolved = { $path } разрешён в { $change }.
-stack-saved-conflicts = { $path } сохранён в { $change } с конфликтами.
-stack-error = Слияние { $path } в { $change } завершилось ошибкой.
-stack-inherited = { $path } в { $change } наследует конфликт от { $origin }. Если сначала разрешить его в { $origin }, он исчезнет и здесь; разрешение, сохранённое сначала здесь, скорее всего, снова вызовет конфликт.
-preview-resolves = Сохранение разрешит путь в { $change }.
-preview-keeps = После сохранения в { $change } останутся конфликты.
-preview-no-rebase = Ни один потомок не перебазируется.
+stack-resolved = { $path } разрешён в { $change }
+stack-saved-conflicts = { $path } сохранён в { $change } с конфликтами
+stack-error = Слияние { $path } в { $change } завершилось ошибкой
+stack-inherited = { $path } наследует конфликт от { $origin }: сначала разрешите его там
+preview-resolves = Сохранение разрешит путь в { $change }
+preview-keeps = После сохранения в { $change } останутся конфликты
+preview-no-rebase = Ни один потомок не перебазируется
 
 ## Status icons
 
@@ -165,7 +165,7 @@ status-conflicted = Конфликт
 ## Changed files (directory window)
 
 dirs-title = Изменённые файлы
-dirs-empty = Различающихся файлов нет.
+dirs-empty = Различающихся файлов нет
 dirs-against = { $files } относительно { $rev }
 file-added = добавлен
 file-deleted = удалён
@@ -185,7 +185,7 @@ no-file = { $name } (нет файла)
 ## History window
 
 history-title = История «{ $path }»
-history-empty = Нет версий.
+history-empty = Нет версий
 history-compare-current = Сравнить с текущим файлом
 version-conflict = (конфликт)
 evolog-title = Версии { $change }
@@ -193,8 +193,8 @@ interdiff-title = { $change } с { $short }
 dirs-since = { $files } с { $short }
 interdiff-rebased = { $change } на { $short }, перебазировано
 interdiff-version = { $change } на { $short }
-evolog-no-difference = Нет отличий от текущей версии.
-evolog-select-version = Выберите версию, чтобы увидеть, какие файлы изменились с тех пор в рамках этого изменения.
+evolog-no-difference = Нет отличий от текущей версии
+evolog-select-version = Выберите версию, чтобы увидеть, какие файлы изменились с тех пор в рамках этого изменения
 version-absent = (отсутствует)
 version-current = текущая
 version-no-changes = (без изменений)
@@ -204,11 +204,11 @@ version-other = (другое)
 ## Absorb window
 
 absorb-title = Поглощение
-absorb-empty = Нечего поглощать.
+absorb-empty = Нечего поглощать
 absorb-done = Готово
-absorb-whole-path-refused = Более поздний коммит меняет этот путь. Отправьте его в более новый коммит или в новый коммит.
+absorb-whole-path-refused = Более поздний коммит меняет этот файл: отправьте его в более новый или новый коммит
 absorb-undo = Отменить поглощение
-absorb-undone = Поглощение отменено.
+absorb-undone = Поглощение отменено
 absorb-send-to = Отправить в { $change }
 absorb-dot-commit = Фрагмент { $number } уходит в { $change }
 absorb-dot-stays = Фрагмент { $number } остаётся в { $source }
@@ -218,30 +218,30 @@ absorb-dot-new = Фрагмент { $number } идёт в новый комми�
 absorb-new-description = Описание нового коммита { $commit }
 absorb-blocked-change = В новом коммите { $commit } нет изменений
 absorb-blocked-description = У нового коммита { $commit } нет описания
-absorb-new-note = Перенесено { $changes } в { $commits }.
+absorb-new-note = Перенесено { $changes } в { $commits }
 count-new-commits =
     { $count ->
         [one] { $count } новый коммит
         [few] { $count } новых коммита
        *[many] { $count } новых коммитов
     }
-absorb-note = Поглощено: { $hunks } в { $commits }.
+absorb-note = Поглощено: { $hunks } в { $commits }
 absorb-kept =
     { $count ->
-        [one] { $count } фрагмент остаётся в { $source }.
-        [few] { $count } фрагмента остаются в { $source }.
-       *[many] { $count } фрагментов остаются в { $source }.
+        [one] { $count } фрагмент остаётся в { $source }
+        [few] { $count } фрагмента остаются в { $source }
+       *[many] { $count } фрагментов остаются в { $source }
     }
-absorb-conflict = В { $change } теперь есть конфликт в { $paths }.
-absorb-conflict-gone = В { $change } больше нет конфликта в { $paths }.
-absorb-conflict-help = Разрешите с помощью triad-merge stack или отмените поглощение с помощью jj undo.
-absorb-conflict-short = Новый конфликт в { $changes }. Отмените или разрешите с помощью triad-merge stack.
+absorb-conflict = В { $change } теперь есть конфликт в { $paths }
+absorb-conflict-gone = В { $change } больше нет конфликта в { $paths }
+absorb-conflict-help = Разрешите с помощью triad-merge stack или отмените поглощение с помощью jj undo
+absorb-conflict-short = Новый конфликт в { $changes }: отмените или запустите triad-merge stack
 stays-in = Остаётся в { $source }
 stays-no-commit = Остаётся в { $source }: ни один коммит не написал все его строки
 stays-would-conflict = Остаётся в { $source }: возник бы конфликт в { $change }
 stays-whole-path = Остаётся в { $source }: целый файл идёт только туда, куда вы его отправите
-working-copy-stale = Рабочая копия устарела: выполните jj workspace update-stale.
-index-left-alone = Конфликт изменился вне triad: индекс git оставлен как есть.
+working-copy-stale = Рабочая копия устарела: выполните jj workspace update-stale
+index-left-alone = Конфликт изменился вне triad: индекс git оставлен как есть
 absorb-skipped = Пропущен { $path }: { $reason }
 
 ## Split window
@@ -271,8 +271,8 @@ split-under = Под @
 split-parallel = Параллельно
 split-commit = Коммит { $number }
 split-description = Описание коммита { $number }
-split-note = Разделено: { $changes } на { $commits }.
-split-undone = Разделение отменено.
+split-note = Разделено: { $changes } на { $commits }
+split-undone = Разделение отменено
 split-dot-commit = Изменение { $number } уходит в коммит { $commit }
 split-dot-stays = Изменение { $number } остаётся в { $change }
 route-dot-divided = Изменение { $number } разделено по строкам
@@ -303,7 +303,7 @@ choose-base = Выбрать базовый файл
 choose-left = Выбрать левый файл
 choose-right = Выбрать правый файл
 choose-output = Выбрать выходной файл
-missing-slot = Выберите файл для «{ $slot }».
+missing-slot = Выберите файл для «{ $slot }»
 
 ## Menus
 
@@ -413,21 +413,21 @@ role-result = Результат
 role-parent = Родитель
 role-change = Изменение
 role-selected = Выбранное
-selection-markers = Этот файл содержит маркеры конфликта. jj прочитает их снова, поэтому оставляйте или отбрасывайте каждый конфликт целиком.
+selection-markers = Этот файл содержит маркеры конфликта: оставляйте или отбрасывайте каждый конфликт целиком, так как jj прочитает их снова
 select-title = Выбрать изменения
 select-title-stage = Добавить изменения в индекс
 select-title-unstage = Убрать изменения из индекса
 select-title-discard = Отбросить изменения
-select-note-stage = Оставленные изменения попадут в индекс. Файлы не изменятся.
-select-note-unstage = Оставленные изменения останутся в индексе. Отброшенные будут из него убраны; файлы не изменятся.
-select-note-discard = Отброшенные изменения будут удалены из файлов, и git не сохранит их копии.
+select-note-stage = Оставленные изменения попадут в индекс, а файлы не изменятся
+select-note-unstage = Отброшенные изменения уйдут из индекса, а файлы не изменятся
+select-note-discard = Отброшенные изменения будут удалены из файлов, и git не сохранит их копии
 side-index = Индекс
 side-working-tree = Рабочее дерево
-left-out-conflict = { $path } пропущен: в файле конфликт. Используйте triad-merge resolve.
-left-out-submodule = { $path } пропущен: это подмодуль или другой репозиторий.
-left-out-large = { $path } пропущен: файл больше max-file-size-mib.
-left-out-link = { $path } пропущен: это символическая ссылка, а core.symlinks отключён.
-left-out-special = { $path } пропущен: это не обычный файл.
+left-out-conflict = { $path } пропущен: в файле конфликт, его разрешает triad-merge resolve
+left-out-submodule = { $path } пропущен: это подмодуль или другой репозиторий
+left-out-large = { $path } пропущен: файл больше max-file-size-mib
+left-out-link = { $path } пропущен: это символическая ссылка, а core.symlinks отключён
+left-out-special = { $path } пропущен: это не обычный файл
 files-list = Изменённые файлы
 keep-all-files = Оставить все файлы
 keep-file = Оставить { $path }
@@ -479,19 +479,19 @@ match-count = { $number } из { $count }
 go-to-line-prompt = Перейти к строке (1–{ $last }):
 go-to-line-current = Текущая строка { $line } из { $last }
 go-to-line-target = Перейти к строке { $line }
-temporary-copy-banner = Это временные копии от { $tool }, которые удаляются после сравнения, поэтому они только для чтения. Чтобы редактировать рабочую копию, запустите triad-merge diff PATH.
+temporary-copy-banner = Временные копии от { $tool } только для чтения: чтобы редактировать рабочую копию, запустите triad-merge diff PATH
 snapshot-failed-banner = Сохранено, но jj не записал сохранение: { $error }
-conflict-markers-file = Этот файл содержит маркеры конфликта. «Разрешить» открывает его стороны в окне слияния.
-conflict-markers-side = { $title } содержит конфликт, показанный здесь с маркерами.
+conflict-markers-file = Этот файл содержит маркеры конфликта: «Разрешить» открывает его стороны в окне слияния
+conflict-markers-side = { $title } содержит конфликт, показанный здесь с маркерами
 resolve-conflict = Разрешить
 show-merge = Показать как слияние
 show-diff = Показать как diff
-resolve-here = В { $path } есть конфликт, поэтому файл открыт здесь для разрешения.
-stored-merge = Только для чтения: конфликт в { $title }.
-resolved-merge = Только для чтения: конфликт в { $conflicted } так, как его разрешила версия { $resolved }.
-resolved-merge-unmatched = Только для чтения: конфликт в { $conflicted } так, как его разрешила версия { $resolved }. У конфликта, который здесь ещё отмечен, соседние строки изменены в { $resolved }, поэтому его разрешение не показано.
+resolve-here = В { $path } есть конфликт, поэтому файл открыт здесь для разрешения
+stored-merge = Только для чтения: конфликт в { $title }
+resolved-merge = Только для чтения: конфликт в { $conflicted } так, как его разрешила версия { $resolved }
+resolved-merge-unmatched = Только для чтения: конфликт в { $conflicted } так, как его разрешила версия { $resolved }, кроме мест, где { $resolved } изменила строки рядом с конфликтом
 read-failed-banner = Не удалось перезагрузить { $name }, поэтому панель сохраняет свой текст: { $error }
-output-changed-banner = { $name } изменён на диске после открытия слияния. «Сохранить и выйти» заменит его.
+output-changed-banner = { $name } изменён на диске после открытия слияния: «Сохранить и выйти» заменит его
 copy-to-right = Скопировать это различие вправо
 copy-to-left = Скопировать это различие влево
 initial-base = Б

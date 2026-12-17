@@ -173,7 +173,7 @@ fn an_empty_slot_is_named_and_starts_nothing(cx: &mut TestAppContext) {
     fill(cx, window, Slot::Output, &dir.path().join("out.txt"));
     act(cx, window, |window, cx| window.click(START_ID, cx));
     cx.run_until_parked();
-    assert_eq!(error(cx, &view).as_deref(), Some("Choose a file for Right."));
+    assert_eq!(error(cx, &view).as_deref(), Some("Choose a file for Right"));
     assert_eq!(merges(cx), []);
     assert!(dialog_open(cx));
 }
@@ -445,7 +445,7 @@ fn the_error_is_an_alert_only_while_it_shows(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(
         named(cx, window, ERROR_ID),
-        (Some(Role::Alert), Some("Choose a file for Base.".to_owned()))
+        (Some(Role::Alert), Some("Choose a file for Base".to_owned()))
     );
 }
 
@@ -654,7 +654,7 @@ fn an_empty_diff_slot_is_named_and_starts_nothing(cx: &mut TestAppContext) {
     fill(cx, window, Slot::Left, &dir.path().join("left.txt"));
     act(cx, window, |window, cx| window.click(START_ID, cx));
     cx.run_until_parked();
-    assert_eq!(error(cx, &view).as_deref(), Some("Choose a file for Right."));
+    assert_eq!(error(cx, &view).as_deref(), Some("Choose a file for Right"));
     assert_eq!(diffs(cx), Vec::<[String; 4]>::new());
     assert!(dialog_open(cx));
 }
@@ -698,7 +698,7 @@ fn switching_tabs_clears_the_error(cx: &mut TestAppContext) {
     let (window, view) = opened(cx);
     act(cx, window, |window, cx| window.click(START_ID, cx));
     cx.run_until_parked();
-    assert_eq!(error(cx, &view).as_deref(), Some("Choose a file for Base."));
+    assert_eq!(error(cx, &view).as_deref(), Some("Choose a file for Base"));
     select(cx, window, Mode::Diff);
     assert_eq!(error(cx, &view), None);
 }
