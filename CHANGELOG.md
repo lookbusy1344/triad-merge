@@ -2,6 +2,29 @@
 
 What changed for users in each release, newest first. [docs/release.md](docs/release.md) says how to write a section.
 
+## 0.7.0 — 2026-12-17
+
+- `split` opens Split into commits: send whole files, hunks or single lines of `@`, or of another commit with `-r`, into new commits. `--list`, `--json` and `--apply` do the same without a window. In git, `split` splits the working tree into commits on `HEAD` and keeps the index.
+- `absorb` sends changes into new commits as well as into existing ones, down to single lines of a hunk, and a whole path into an existing commit when no later commit changes it. `--from REV` absorbs the hunks of another commit in place of `@`. The window tells why a whole path stays in `@`.
+- Split and absorb share one layout: files over commits, Save and Undo, routing marks left of the line numbers, a ruler coloured by commit, and a count for each commit when a file's dots do not fit. A close or Refresh asks before it loses choices. Binary files stay in place and show as skipped.
+- The merge window has Save and Save & Exit buttons.
+- Two versions of an image show side by side.
+- A conflict in a diff opens as a merge. A conflict at a revision shows as a read-only merge with the resolutions of a later version.
+- An ID chip copies the full change, commit or operation ID.
+- The macOS app icon has dark and tinted appearances.
+- Built on gpui-kit 1.0.0 and GPUI 0.3.0.
+
+Fixes:
+
+- A stored conflict against another stored version shows `snapshot` markers.
+- A side that is OUTPUT keeps the text as read across saves.
+- The evolog window lists a version's files against the version listed on top.
+- A git submodule checked out at another commit lists as skipped.
+- A git split keeps staged changes and index flags, keeps `HEAD` and the index when it cannot write the index, and refuses a sparse index or a staged deletion.
+- A jump scrolls its region only as far as it must to show it.
+- A diff window opened unified takes focus in its unified pane.
+- Better translations and plural forms of status counts.
+
 ## 0.6.0 — 2026-12-12
 
 - `triad-merge edit` is a diff editor: jj's `split`, `squash -i`, `commit -i`, `restore -i` and `diffedit` choose changes in the merge window, down to single lines, across every file of a change in one window. `install --jj --diff-editor` makes triad jj's default.
