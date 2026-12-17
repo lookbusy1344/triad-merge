@@ -257,7 +257,7 @@ pub(crate) fn header_note(id: &'static str, note: Option<&Note>, cx: &App) -> Op
             .px(NOTE_INSET)
             .rounded_sm()
             .line_height(alert::LINE_HEIGHT)
-            .child(text.clone());
+            .child(one_line(text));
         let line = match note {
             Note::Outcome(_) => line.text_color(theme.muted_foreground),
             Note::Warning(_) => alert::banner_style(line, theme.warning, theme),
@@ -265,6 +265,11 @@ pub(crate) fn header_note(id: &'static str, note: Option<&Note>, cx: &App) -> Op
         };
         line.truncate().into_any_element()
     })
+}
+
+/// `text` with its line breaks as spaces, for a place that holds one line.
+fn one_line(text: &SharedString) -> SharedString {
+    if text.contains('\n') { text.replace('\n', " ").into() } else { text.clone() }
 }
 
 /// The icon on the header's button that lists again.

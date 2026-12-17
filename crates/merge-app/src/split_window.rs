@@ -349,7 +349,8 @@ impl SplitWindow {
         };
         let targets = vec![None; listed.changes.len()];
         let names = self.names(&listed);
-        self.host.routing.show(source, changes, targets, names, cx);
+        let band_opacity = self.host.band_opacity;
+        self.host.routing.show(source, changes, targets, names, band_opacity, cx);
         self.listed = Some(listed);
     }
 
@@ -390,7 +391,8 @@ impl SplitWindow {
     /// The files and the panes, with the current change over the panes.
     fn render_changes(&self, buttons: Vec<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
         let current = self.current(cx).map(|change| {
-            let row = strings::split_change(&self.changes()[change], self.targets(cx)[change]);
+            let to = self.targets(cx)[change];
+            let row = strings::split_change(&self.changes()[change], to, &self.source_name());
             route_view::current_row(CURRENT_ID, &row, cx).into_any_element()
         });
         let rows = self.render_commits(cx);

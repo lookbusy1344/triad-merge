@@ -865,8 +865,19 @@ mod jj_repo {
         assert_eq!(gap_badges(cx, &started, Side::Right), [(None, false)], "a dot needs no badge");
         click(cx, started.window, ADD_ID);
         assert_eq!(gap_marks(cx, &started, Side::Right), [("1".to_owned(), Some(band))]);
-        // A number stands apart from the line numbers in white on its commit's colour.
-        assert_eq!(gap_badges(cx, &started, Side::Right), [(Some(gpui_kit::white()), false)]);
+        // A number stands apart from the line numbers in the text colour, on the pale band of
+        // its commit, as the commit column shows it.
+        let ink = cx.read(|cx| cx.theme().foreground);
+        assert_eq!(gap_badges(cx, &started, Side::Right), [(Some(ink), false)]);
+        let fill = cx.read(|cx| {
+            let notes = right.read(cx).spacer_notes();
+            notes
+                .iter()
+                .filter_map(|note| note.gutter_mark())
+                .map(gpui_kit::base::input::GutterMark::color)
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(fill, [band]);
         click(cx, started.window, remove_id(2));
         assert_eq!(gap_marks(cx, &started, Side::Right), [("●".to_owned(), Some(band))]);
         // A click sends it back to @, and its mark empties again.
@@ -1128,6 +1139,36 @@ mod jj_repo {
         visual.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
         visual.run_until_parked();
         assert_eq!(targets(cx, &started.view), [Some(1), None, None]);
+    }
+
+    #[gpui_kit::test]
+    fn the_row_over_the_panes_names_the_current_change_and_its_commit(cx: &mut TestAppContext) {
+        use crate::common::label;
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        assert_eq!(label(cx, started.window, CURRENT_ID), "1 a.txt Stays in @");
+        press(cx, started.window, "1");
+        press(cx, started.window, "secondary-up");
+        assert_eq!(label(cx, started.window, CURRENT_ID), "1 a.txt → Commit 1");
+    }
+
+    #[gpui_kit::test]
+    fn the_text_of_a_pane_starts_6_px_after_its_line_numbers(cx: &mut TestAppContext) {
+        // In "1\nTWO\n3\n4\n5\nSIX\n7\n", TWO is bytes 2..5, at the start of its line.
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        let right = editor(cx, &started, Side::Right);
+        let (gutter, two) = cx.read(|cx| {
+            let state = right.read(cx);
+            (state.text_bounds().expect("laid out"), state.range_to_bounds(&(2..5)))
+        });
+        let two = two.expect("TWO is drawn");
+        // STYLE.md § Gutter order: the 3 px bar, the 18 px routing column, three digits of
+        // the monospace pane font, then the 6 px gap. Nothing stands after the numbers.
+        let digit = two.size.width / 3.;
+        let digits = 3.;
+        let expected = gpui_kit::px(3.) + gpui_kit::px(18.) + digit * digits + gpui_kit::px(6.);
+        assert_eq!(two.left() - gutter.left(), expected);
     }
 
     #[gpui_kit::test]

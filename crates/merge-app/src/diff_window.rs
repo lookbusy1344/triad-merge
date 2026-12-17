@@ -963,7 +963,7 @@ impl DiffWindow {
     /// Show `marks` beside each pane's lines, left then right, in place of the marks before.
     pub fn set_line_marks(&mut self, marks: [Vec<LineMark>; 2], cx: &mut Context<Self>) {
         let tones = self.palette.tones(cx.theme().is_dark()).clone();
-        let muted = cx.theme().muted_foreground;
+        let (muted, ink) = (cx.theme().muted_foreground, cx.theme().foreground);
         let [_, right] = &marks;
         self.ruler_tints = right
             .iter()
@@ -980,7 +980,7 @@ impl DiffWindow {
                 .map(|mark| GapMark {
                     line: mark.lines.start,
                     fill: mark.tint.then(|| tones.translucent(mark.colour)),
-                    mark: gutter_mark(&mark),
+                    mark: gutter_mark(&mark, &tones, ink),
                 })
                 .collect();
             let placed: Vec<_> = marks
@@ -1003,7 +1003,7 @@ impl DiffWindow {
                     RangeDecoration::new(bytes)
                         .with_style(RangeDecorationStyle::FullLine)
                         .with_color(gpui_kit::transparent_black())
-                        .with_gutter_mark(gutter_mark(&mark).clickable())
+                        .with_gutter_mark(gutter_mark(&mark, &tones, ink).clickable())
                 })
                 .collect();
             let pane = self.pane_mut(side);
@@ -2847,7 +2847,8 @@ struct Look<'a> {
     tones: &'a Tones,
     /// The chunked highlighter past `syntax-whole-file-max-lines`, for both panes.
     chunked: Option<InputHighlighterFactory>,
-    /// Whether the gutter holds the host's marks before the line numbers.
+    /// Whether the gutter holds the host's marks before the line numbers, in place of the
+    /// mark column after them.
     host_marks: bool,
 }
 
@@ -2901,7 +2902,12 @@ fn new_pane(
     let editor = cx.new(|cx| {
         let mut state = look.presentation.editor(text, &recorded, window, cx);
         // Replace edits the right side only (spec §5, Two-way mode).
-        state = state.replaceable(side == Side::Right).outer_gutter_marks(look.host_marks);
+        // A host's panes have its marks before the line numbers, and no column after them:
+        // the band and pill of a move show it there (STYLE.md § Gutter order).
+        state = state
+            .replaceable(side == Side::Right)
+            .outer_gutter_marks(look.host_marks)
+            .gutter_marks(!look.host_marks);
         let ruler = (side == Side::Right).then(|| look.ruler_feed.clone());
         scrollbars::install(&mut state, look.scrollbars, ruler);
         if let Some(chunked) = &look.chunked {
@@ -3008,16 +3014,19 @@ fn tinted_pieces(band: &Range<usize>, tints: &[(Range<usize>, Hsla)]) -> Vec<Ran
     points.windows(2).map(|pair| pair[0]..pair[1]).collect()
 }
 
-/// The label colour of a badge: the colours a host marks with are of middle lightness in
-/// both themes, and white reads on each.
-const BADGE_LABEL: Hsla = Hsla { h: 0., s: 0., l: 1., a: 1. };
-
 /// The gutter mark of `mark`, before the line numbers, where a control stands (STYLE.md
 /// § Gutter order). Its lines always have a band, which shows them, so the mark draws no
-/// strip and its label takes the whole mark column.
-fn gutter_mark(mark: &LineMark) -> GutterMark {
-    let gutter = GutterMark::new(mark.label.clone(), mark.colour).without_strip().outer();
-    if mark.badge { gutter.with_badge(BADGE_LABEL) } else { gutter }
+/// strip and its label takes the whole mark column. A badge has the pale band of its colour,
+/// as the commit column shows it, under a label in `text`.
+fn gutter_mark(mark: &LineMark, tones: &Tones, text: Hsla) -> GutterMark {
+    let (colour, label) = (mark.colour, mark.label.clone());
+    if mark.badge {
+        GutterMark::new(label, tones.translucent(colour)).with_badge(text)
+    } else {
+        GutterMark::new(label, colour)
+    }
+    .without_strip()
+    .outer()
 }
 
 /// The bytes and colours of `bands`.
@@ -3213,6 +3222,29 @@ impl Render for DiffWindow {
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::hsla;
+    use merge_config::settings::{Colours, DEFAULT_COLOURS, Themed};
+
+    use super::{LineMark, gutter_mark};
+    use crate::tones::Palette;
+
+    #[test]
+    fn a_numbered_badge_takes_the_pale_band_of_its_commit_and_the_text_colour() {
+        // STYLE.md § File list beside the panes: the badge has the colour of the commit's
+        // section in the commit column, the commit's colour at the band opacity.
+        let palette = Palette::new(&Colours { band_opacity: Themed::both(0.4), ..DEFAULT_COLOURS });
+        let tones = palette.tones(false);
+        let (commit, text) = (hsla(0.6, 0.7, 0.5, 1.), hsla(0., 0., 0.1, 1.));
+        let mark =
+            |badge| LineMark { lines: 0..1, label: "1".into(), colour: commit, tint: true, badge };
+        let badged = gutter_mark(&mark(true), tones, text);
+        assert_eq!(badged.color(), hsla(0.6, 0.7, 0.5, 0.4));
+        assert_eq!(badged.badge(), Some(text));
+        // A mark without a badge keeps the opaque colour for its label.
+        let plain = gutter_mark(&mark(false), tones, text);
+        assert_eq!((plain.color(), plain.badge()), (commit, None));
+    }
+
     #[test]
     fn a_change_on_disk_offers_keep_mine_first() {
         assert_eq!(super::on_disk_change(), ["Keep Mine", "Reload"]);

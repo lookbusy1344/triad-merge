@@ -85,9 +85,6 @@ const DOT_SIZE: Pixels = px(8.);
 const DOT_GAP: Pixels = px(4.);
 /// A count's badge, which holds up to three digits.
 const COUNT_WIDTH: Pixels = px(24.);
-/// The label colour of a count's badge: the colours of commits are of middle lightness in
-/// both themes, and white reads on each.
-const COUNT_LABEL: Hsla = Hsla { h: 0., s: 0., l: 1., a: 1. };
 /// The most of jj's note that shows at once; the rest scrolls.
 const INSTRUCTIONS_MAX_HEIGHT: Pixels = px(160.);
 
@@ -145,7 +142,8 @@ impl Counted {
 }
 
 /// The changes of a routed file that one count counts: what it counts, its colour, how many
-/// there are, and its accessible name.
+/// there are, and its accessible name. The colour of a target's count is the band of its row
+/// in the commit column.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Count {
     pub to: Counted,
@@ -489,7 +487,7 @@ fn render_counts(ix: usize, counts: &[Count], cx: &Context<FileList>) -> Vec<Any
                     if rest {
                         badge.border_1().border_color(count.colour).text_color(count.colour)
                     } else {
-                        badge.bg(count.colour).text_color(COUNT_LABEL)
+                        badge.bg(count.colour).text_color(cx.theme().foreground)
                     }
                 })
                 .cursor_pointer()

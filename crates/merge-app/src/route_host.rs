@@ -224,9 +224,10 @@ impl Routing {
         changes: Vec<RoutedChange>,
         targets: Vec<Option<usize>>,
         names: Targets,
+        band_opacity: merge_config::settings::Themed<f32>,
         cx: &mut Context<T>,
     ) {
-        let view = cx.new(|cx| RouteView::new(source, changes, targets, names, cx));
+        let view = cx.new(|cx| RouteView::new(source, changes, targets, names, band_opacity, cx));
         let routed = cx.subscribe(&view, |this: &mut T, _, _: &Routed, cx| {
             this.host_mut().routing.refused = None;
             cx.notify();
@@ -312,7 +313,8 @@ pub(crate) struct Host {
     pub changes_focus: FocusHandle,
     commits_focus: FocusHandle,
     commits_scroll: ScrollHandle,
-    band_opacity: merge_config::settings::Themed<f32>,
+    /// The opacity of a commit's band, which its badges and counts share.
+    pub band_opacity: merge_config::settings::Themed<f32>,
     /// Where the new commits go.
     pub placement: Placement,
     /// The write the window makes, which Undo takes back.

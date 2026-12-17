@@ -277,16 +277,10 @@ mod jj_repo {
     fn the_row_over_the_panes_names_the_current_hunk_and_its_commit(cx: &mut TestAppContext) {
         let (fixture, one, _) = stack();
         let started = start(cx, &fixture);
-        assert_eq!(
-            label(cx, started.window, CURRENT_ID),
-            format!("1 a.txt left 2..3 right 2..3 -> {}", short(&one))
-        );
+        assert_eq!(label(cx, started.window, CURRENT_ID), format!("1 a.txt → {}", short(&one)));
         press(cx, started.window, "0");
         press(cx, started.window, "secondary-up");
-        assert_eq!(
-            label(cx, started.window, CURRENT_ID),
-            "1 a.txt left 2..3 right 2..3 stays: kept"
-        );
+        assert_eq!(label(cx, started.window, CURRENT_ID), "1 a.txt Stays in @");
     }
 
     #[gpui_kit::test]
@@ -425,15 +419,23 @@ mod jj_repo {
     #[gpui_kit::test]
     fn apply_that_leaves_a_new_conflict_says_so_and_stays_open(cx: &mut TestAppContext) {
         let (_fixture, one, started, reports) = conflicted(cx);
-        let said = note(cx, &started.view).expect("a note");
+        // The window says it in one short line. The report on the terminal gives each path.
+        assert_eq!(
+            note(cx, &started.view),
+            Some(format!(
+                "New conflict in {}. Undo, or resolve with triad-merge stack.",
+                short(&one)
+            ))
+        );
         let conflict = format!("{} now has a conflict in a.txt.", short(&one));
-        let lines: Vec<_> = said.lines().collect();
+        let reported = reports.borrow()[0].clone();
+        let lines: Vec<_> = reported.lines().collect();
         assert_eq!(lines[..2], ["Absorbed 1 hunk into 1 commit.", conflict.as_str()]);
         assert_eq!(
             lines.last(),
             Some(&"Resolve with triad-merge stack, or undo the absorb with jj undo.")
         );
-        assert_eq!(*reports.borrow(), [said]);
+        assert_eq!(reports.borrow().len(), 1);
         assert_eq!(
             crate::common::role(cx, started.window, absorb_window::NOTE_ID),
             Some(gpui_kit::Role::Alert)
@@ -1093,6 +1095,25 @@ mod jj_repo {
             ["Absorbed 2 hunks into 2 commits.\nMoved 1 change into 1 new commit."]
         );
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn a_note_of_two_lines_shows_on_the_one_line_of_the_header(cx: &mut TestAppContext) {
+        let (fixture, ..) = with_new_file();
+        let (started, reports) = start_reporting(cx, &fixture, WindowSettings::default());
+        click(cx, started.window, ADD_ID);
+        to_new_file(cx, &started);
+        send(cx, &started, "3");
+        click(cx, started.window, new_description_id(1));
+        type_text(cx, started.window, "Add c");
+        cx.run_until_parked();
+        click(cx, started.window, SAVE_ID);
+        let report = "Absorbed 2 hunks into 2 commits.\nMoved 1 change into 1 new commit.";
+        assert_eq!(*reports.borrow(), [report]);
+        assert_eq!(note(cx, &started.view).as_deref(), Some(report));
+        // STYLE.md § Tool windows: the status line on the header takes one 16 px line.
+        let line = crate::common::bounds(cx, started.window, absorb_window::NOTE_ID);
+        assert_eq!(line.size.height, gpui_kit::px(16.));
     }
 
     #[gpui_kit::test]

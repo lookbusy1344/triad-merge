@@ -25,7 +25,7 @@ use merge_session::git_select::{Action, Left, Skipped};
 use merge_session::jj_native::{
     AbsorbHunk, Absorbed, ChangeKind, ChangeVersion, CommitEffect, Destination, FileVersion, Goes,
     Placement, Rewrite, SHORT_ID, Split, SplitChange, StackCommit, StackPath, Stay, Undoable,
-    VersionState, stays,
+    VersionState,
 };
 use merge_session::native::{LeftAt, Revision};
 use merge_session::recovery::Off;
@@ -592,6 +592,21 @@ texts! {
     absorb_undo = "absorb-undo";
 }
 
+/// The mark before the commit that a change goes to, in the row over the panes.
+const GOES_TO: &str = "→";
+
+/// Why a change stays in `source`, as the row over the panes gives it.
+fn stays_in(stay: &Stay, source: &str) -> String {
+    match stay {
+        Stay::Kept => t!("stays-in", source = source),
+        Stay::NoCommit => t!("stays-no-commit", source = source),
+        Stay::WouldConflict(change) => {
+            t!("stays-would-conflict", source = source, change = change.id(IdKind::Change))
+        }
+        Stay::WholePath => t!("stays-whole-path", source = source),
+    }
+}
+
 /// Where the absorb window sends a hunk: an existing commit, or new commit K from 1.
 #[derive(Clone, Copy)]
 pub(crate) enum AbsorbTo<'a> {
@@ -599,26 +614,27 @@ pub(crate) enum AbsorbTo<'a> {
     New(usize),
 }
 
-/// A listed hunk, as `absorb --list` prints it, with the commit chosen for it now: the
-/// listing's reason when it stays as listed, `kept` when the choice keeps a hunk the listing
-/// moved. The trail is the command line's text, so it reads the same in every language.
-pub(crate) fn absorb_hunk(hunk: &AbsorbHunk, to: Option<AbsorbTo<'_>>) -> Row {
+/// A listed hunk with the commit chosen for it now, after `→`, or why it stays in `source`:
+/// the listing's reason when it stays as listed, no reason when the choice keeps a hunk that
+/// the listing moved.
+pub(crate) fn absorb_hunk(hunk: &AbsorbHunk, to: Option<AbsorbTo<'_>>, source: &str) -> Row {
     let goes = match (to, &hunk.goes) {
-        (Some(AbsorbTo::Commit(_)), _) => "->".to_owned(),
-        (Some(AbsorbTo::New(commit)), _) => format!("-> new {commit}"),
-        (None, Goes::Stays(stay)) => stays(stay),
-        (None, Goes::Into(_) | Goes::New(_)) => stays(&Stay::Kept),
+        (Some(AbsorbTo::Commit(_)), _) => GOES_TO.to_owned(),
+        (Some(AbsorbTo::New(commit)), _) => {
+            format!("{GOES_TO} {}", t!("absorb-new-commit", commit = commit))
+        }
+        (None, Goes::Stays(stay)) => stays_in(stay, source),
+        (None, Goes::Into(_) | Goes::New(_)) => stays_in(&Stay::Kept, source),
     };
     let target = match to {
         Some(AbsorbTo::Commit(destination)) => Some(destination),
         Some(AbsorbTo::New(_)) | None => None,
     };
-    let what = lines_or_kind(hunk.kind, hunk.left.as_ref(), hunk.right.as_ref());
     Row {
         lead: vec![Part::Plain(hunk.number.to_string().into())],
         text: hunk.path.to_string().into(),
         shown: Shown::Path,
-        trail: Some(format!("{what} {goes}").into()),
+        trail: Some(goes.into()),
         goes: target.map_or_default(|target| change_ids(&target.change, target.divergent)),
         ..Row::default()
     }
@@ -789,6 +805,21 @@ pub(crate) fn absorb_note(absorbed: &Absorbed) -> String {
         .join("\n")
 }
 
+/// The note of the absorb window for conflicts that a write adds: one line that names each
+/// commit with a new conflict, then what to do about a `stale` working copy. The report on
+/// the terminal gives their paths. `None` when no commit has a new conflict.
+pub(crate) fn new_conflict_note(effects: &[CommitEffect], stale: bool) -> Option<String> {
+    let changes: Vec<&str> = effects
+        .iter()
+        .filter(|effect| !effect.gained().is_empty())
+        .map(|effect| effect.change.id(IdKind::Change))
+        .collect();
+    (!changes.is_empty()).then(|| {
+        let note = t!("absorb-conflict-short", changes = &changes.join(", "));
+        if stale { format!("{note}\n{}", t!("working-copy-stale")) } else { note }
+    })
+}
+
 /// What Undo did: the `write` is gone, and what to do about a `stale` working copy.
 pub(crate) fn undone(write: Undoable, stale: bool) -> String {
     let undone = match write {
@@ -837,31 +868,18 @@ pub(crate) fn split_placement(placement: Placement) -> SharedString {
     }
 }
 
-/// A listed change, as `split --list` prints it, with the commit chosen for it now. The
-/// trail is the command line's text, so it reads the same in every language.
-pub(crate) fn split_change(change: &SplitChange, to: Option<usize>) -> Row {
-    let what = lines_or_kind(change.kind, change.left.as_ref(), change.right.as_ref());
-    let goes = to.map_or_else(|| "stays".to_owned(), |commit| format!("-> {commit}"));
+/// A listed change with the commit chosen for it now, after `→`, or `Stays in` `source`.
+pub(crate) fn split_change(change: &SplitChange, to: Option<usize>, source: &str) -> Row {
+    let goes = to.map_or_else(
+        || stays_in(&Stay::Kept, source),
+        |commit| format!("{GOES_TO} {}", t!("split-commit", number = commit)),
+    );
     Row {
         lead: vec![Part::Plain(change.number.to_string().into())],
         text: change.path.to_string().into(),
         shown: Shown::Path,
-        trail: Some(format!("{what} {goes}").into()),
+        trail: Some(goes.into()),
         ..Row::default()
-    }
-}
-
-/// A hunk's line ranges as the command line prints them, or the kind of a whole path.
-fn lines_or_kind(
-    kind: ChangeKind,
-    left: Option<&std::ops::Range<usize>>,
-    right: Option<&std::ops::Range<usize>>,
-) -> String {
-    match (kind, left, right) {
-        (ChangeKind::Hunk, Some(left), Some(right)) => {
-            format!("left {}..{} right {}..{}", left.start, left.end, right.start, right.end)
-        }
-        (kind, ..) => kind.name().to_owned(),
     }
 }
 
@@ -2134,10 +2152,10 @@ mod tests {
     }
 
     #[test]
-    fn a_hunk_sent_to_a_new_commit_reads_as_absorb_lists_it() {
+    fn a_hunk_sent_to_a_new_commit_names_the_commit() {
         let listed = hunk(2, Goes::Stays(Stay::NoCommit));
-        let row = absorb_hunk(&listed, Some(AbsorbTo::New(1)));
-        assert_eq!(row.label(), "2 a.txt left 2..3 right 2..4 -> new 1");
+        let row = absorb_hunk(&listed, Some(AbsorbTo::New(1)), "@");
+        assert_eq!(row.label(), "2 a.txt → New commit 1");
         assert_eq!(row.goes, []);
         assert_eq!(absorb_dot(2, Some(AbsorbTo::New(1)), "@"), "Hunk 2 goes into new commit 1");
         assert_eq!(absorb_send_to_new(2), "Send to new commit 2");
@@ -2148,34 +2166,39 @@ mod tests {
     }
 
     #[test]
-    fn a_hunk_reads_as_absorb_lists_it_with_its_lines() {
+    fn a_hunk_names_where_it_goes_or_why_it_stays() {
         let kept = hunk(1, Goes::Stays(Stay::WouldConflict(change("mmmm", None))));
         assert_eq!(
-            absorb_hunk(&kept, None).label(),
-            "1 a.txt left 2..3 right 2..4 stays: would conflict in mmmm"
-        );
-        assert_eq!(
-            absorb_hunk(&kept, None),
+            absorb_hunk(&kept, None, "@"),
             Row {
                 lead: vec![Part::Plain("1".into())],
                 text: "a.txt".into(),
                 shown: Shown::Path,
-                trail: Some("left 2..3 right 2..4 stays: would conflict in mmmm".into()),
+                trail: Some("Stays in @: it would conflict in mmmm".into()),
                 ..Row::default()
             }
         );
+        let stays = |stay, source| absorb_hunk(&hunk(3, Goes::Stays(stay)), None, source).label();
+        assert_eq!(
+            stays(Stay::NoCommit, "@"),
+            "3 a.txt Stays in @: no single commit wrote its lines"
+        );
+        assert_eq!(
+            stays(Stay::WholePath, "qqqq"),
+            "3 a.txt Stays in qqqq: a whole file goes only where you send it"
+        );
         let target = destination("kkkk", None);
         assert_eq!(
-            absorb_hunk(&kept, Some(AbsorbTo::Commit(&target))).label(),
-            "1 a.txt left 2..3 right 2..4 -> kkkk"
+            absorb_hunk(&kept, Some(AbsorbTo::Commit(&target)), "@").label(),
+            "1 a.txt → kkkk"
         );
-        let goes = absorb_hunk(&kept, Some(AbsorbTo::Commit(&target))).goes;
+        let goes = absorb_hunk(&kept, Some(AbsorbTo::Commit(&target)), "@").goes;
         assert_eq!(goes, [Part::Id(IdKind::Change, chip("kkkk"))]);
         // Two commits share the change's ID, so the row names this one too. Each ID carries
         // its own unique prefix.
         let mut copy = Destination { divergent: true, ..target.clone() };
         copy.change.unique = vcs::UniquePrefixes { change: Some(1), commit: Some(3) };
-        let goes = absorb_hunk(&kept, Some(AbsorbTo::Commit(&copy))).goes;
+        let goes = absorb_hunk(&kept, Some(AbsorbTo::Commit(&copy)), "@").goes;
         let ids = [(IdKind::Change, "kkkk", 1), (IdKind::Commit, "c-kkkk", 3)];
         let part = |(kind, id, len): (_, &'static str, _)| {
             Part::Id(kind, ShortId { text: id.into(), unique: Some(len), full: Some(full("kkkk")) })
@@ -2183,7 +2206,7 @@ mod tests {
         assert_eq!(goes, ids.map(part));
         // A hunk the listing moved, kept in the working copy by a choice in the window.
         let moved = hunk(2, Goes::Into(target.change.clone()));
-        assert_eq!(absorb_hunk(&moved, None).label(), "2 a.txt left 2..3 right 2..4 stays: kept");
+        assert_eq!(absorb_hunk(&moved, None, "@").label(), "2 a.txt Stays in @");
     }
 
     #[test]
@@ -2300,6 +2323,29 @@ mod tests {
             ]),
             "Absorbed 1 hunk into 1 commit. 2 hunks stay in @."
         );
+    }
+
+    #[test]
+    fn the_window_note_of_new_conflicts_names_their_commits_in_one_line() {
+        let effect = |id: &str, before: &[&str], after: &[&str]| CommitEffect {
+            change: change(id, None),
+            before: before.iter().map(Into::into).collect(),
+            after: after.iter().map(Into::into).collect(),
+        };
+        let rewritten = vec![
+            effect("kkkk", &[], &["a.txt", "c.txt"]),
+            effect("mmmm", &["b.txt"], &["b.txt"]),
+            effect("pppp", &["d.txt"], &["a.txt"]),
+        ];
+        let short = "New conflict in kkkk, pppp. Undo, or resolve with triad-merge stack.";
+        assert_eq!(new_conflict_note(&rewritten, false).as_deref(), Some(short));
+        assert_eq!(
+            new_conflict_note(&rewritten, true),
+            Some(format!("{short}\nThe working copy is stale: run jj workspace update-stale."))
+        );
+        // A conflict that goes, or stays as it was, is no new conflict.
+        assert_eq!(new_conflict_note(&rewritten[1..2], true), None);
+        assert_eq!(new_conflict_note(&[effect("pppp", &["d.txt"], &[])], false), None);
     }
 
     #[test]

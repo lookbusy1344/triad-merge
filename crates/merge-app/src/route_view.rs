@@ -168,6 +168,12 @@ fn colour(to: Option<usize>, cx: &App) -> Hsla {
     to.map_or(cx.theme().muted_foreground, target_colour)
 }
 
+/// The fill of a count of changes that go to `to`, or stay in the source with `muted`: the
+/// band of the target's row in the commit column, so a count and its row match.
+fn count_fill(to: Option<usize>, band_opacity: f32, muted: Hsla) -> Hsla {
+    Hsla { a: band_opacity, ..to.map_or(muted, target_colour) }
+}
+
 /// The action that sends the current change to target `target`, for 1 to 9.
 fn send_action(target: usize) -> Option<Box<dyn Action>> {
     let action: Box<dyn Action> = match target {
@@ -333,6 +339,8 @@ pub(crate) struct RouteView {
     /// The panes bring the current change into view once its file has its panes.
     reveal_due: bool,
     names: Targets,
+    /// The opacity of a commit's band, which the counts of the files take.
+    band_opacity: Themed<f32>,
 }
 
 impl EventEmitter<Routed> for RouteView {}
@@ -368,6 +376,7 @@ impl RouteView {
         changes: Vec<RoutedChange>,
         targets: Vec<Option<usize>>,
         names: Targets,
+        band_opacity: Themed<f32>,
         cx: &mut Context<Self>,
     ) -> Self {
         let files = files(&changes);
@@ -378,7 +387,8 @@ impl RouteView {
                 strings::split_file(changes[file.start].path.as_str(), kinds)
             })
             .collect();
-        let dots = marks(&files, &targets, &vec![None; targets.len()], &names, cx);
+        let band = band_opacity.get(cx.theme().is_dark());
+        let dots = marks(&files, &targets, &vec![None; targets.len()], &names, band, cx);
         let menu = names.menu.clone();
         let file_list = cx.new(|cx| FileList::routed(rows, dots, menu, cx));
         let file_events = cx.subscribe(&file_list, Self::file_event);
@@ -395,6 +405,7 @@ impl RouteView {
             targets,
             reveal_due: true,
             names,
+            band_opacity,
         }
     }
 
@@ -521,7 +532,8 @@ impl RouteView {
 
     /// Show where each change goes: its dot, and its marks in the shown file's panes.
     fn show_targets(&self, cx: &mut Context<Self>) {
-        let dots = marks(&self.files, &self.targets, &self.line_targets, &self.names, cx);
+        let band = self.band_opacity.get(cx.theme().is_dark());
+        let dots = marks(&self.files, &self.targets, &self.line_targets, &self.names, band, cx);
         let menu = self.names.menu.clone();
         self.file_list.update(cx, |list, cx| list.set_marks(dots, menu, cx));
         if let Some(file) = self.shown()
@@ -978,13 +990,14 @@ fn marks(
     targets: &[Option<usize>],
     line_targets: &[Option<LineTargets>],
     names: &Targets,
+    band_opacity: f32,
     cx: &App,
 ) -> Vec<Marks> {
     files
         .iter()
         .map(|file| {
             if file.len() > file_list::MAX_DOTS {
-                return Marks::Counts(counts(file, targets, names, cx));
+                return Marks::Counts(counts(file, targets, names, band_opacity, cx));
             }
             Marks::Dots(
                 file.clone()
@@ -1005,7 +1018,13 @@ fn marks(
 /// source. A hunk divided by its lines counts where its dot would show it. Past
 /// [`file_list::MAX_COUNTS`] counts, the source keeps its count, the first targets keep
 /// theirs, and the last count holds the other targets.
-fn counts(file: &Range<usize>, targets: &[Option<usize>], names: &Targets, cx: &App) -> Vec<Count> {
+fn counts(
+    file: &Range<usize>,
+    targets: &[Option<usize>],
+    names: &Targets,
+    band_opacity: f32,
+    cx: &App,
+) -> Vec<Count> {
     // A file goes to few targets, so a search of the groups costs less than a map.
     let mut groups: Vec<(Option<usize>, usize)> = Vec::new();
     for &to in &targets[file.clone()] {
@@ -1017,7 +1036,7 @@ fn counts(file: &Range<usize>, targets: &[Option<usize>], names: &Targets, cx: &
     groups.sort_by_key(|&(to, _)| (to.is_none(), to));
     let one = |(to, changes): (Option<usize>, usize)| Count {
         to: Counted::Target(to),
-        colour: colour(to, cx),
+        colour: count_fill(to, band_opacity, cx.theme().muted_foreground),
         changes,
         name: (names.count)(changes, to),
     };
@@ -1224,7 +1243,7 @@ mod tests {
     use gpui_kit::{Hsla, rgb};
     use merge_config::settings::DEFAULT_COLOURS;
 
-    use super::COMMIT_COLOURS;
+    use super::{COMMIT_COLOURS, count_fill};
 
     /// The least distance, in degrees of hue, between a commit's band and the change-ID chip
     /// on it, so the chip stands out from the band.
@@ -1234,6 +1253,13 @@ mod tests {
     fn hue_gap(a: f32, b: f32) -> f32 {
         let gap = (a - b).abs() * FULL_TURN;
         gap.min(FULL_TURN - gap)
+    }
+
+    #[test]
+    fn a_count_takes_the_pale_band_of_its_commit_row() {
+        let muted = gpui_kit::hsla(0., 0., 0.5, 1.);
+        assert_eq!(count_fill(Some(2), 0.4, muted), Hsla { a: 0.4, ..COMMIT_COLOURS[1] });
+        assert_eq!(count_fill(None, 0.25, muted), gpui_kit::hsla(0., 0., 0.5, 0.25));
     }
 
     #[test]

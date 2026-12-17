@@ -419,7 +419,11 @@ impl AbsorbWindow {
             }
             (Ok(mut absorbed), Some(note)) => {
                 let note = if needs_attention(&absorbed.rewrite) {
-                    Note::Warning(note.into())
+                    let short = strings::new_conflict_note(
+                        &absorbed.rewrite.rewritten,
+                        absorbed.rewrite.stale,
+                    );
+                    Note::Warning(short.unwrap_or(note).into())
                 } else {
                     Note::Outcome(note.into())
                 };
@@ -492,7 +496,8 @@ impl AbsorbWindow {
         self.host.commits.set_first(listed.destinations.len() + 1);
         let source_name = (strings::absorb_source(&listed), listed.working_copy);
         let names = target_names(&listed.destinations, self.host.commits.count(), source_name);
-        self.host.routing.show(source, changes, targets, names, cx);
+        let band_opacity = self.host.band_opacity;
+        self.host.routing.show(source, changes, targets, names, band_opacity, cx);
         self.listed = Some(listed);
     }
 
@@ -556,7 +561,7 @@ impl AbsorbWindow {
         let current = self.current(cx).map(|hunk| {
             let to = self.host.routing.targets(cx)[hunk]
                 .and_then(|to| absorb_to(self.destinations(), to));
-            let row = strings::absorb_hunk(&self.hunks()[hunk], to);
+            let row = strings::absorb_hunk(&self.hunks()[hunk], to, &self.source_name());
             route_view::current_row(CURRENT_ID, &row, cx).into_any_element()
         });
         self.host.changes_area(current, commits, Self::finish, cx).map_or_else(
