@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::base::ScrollbarMode;
-use gpui_kit::base::input::{GutterMark, InputHighlighterFactory, SpacerNote};
+use gpui_kit::base::input::{GutterMark, GutterMarkColumn, InputHighlighterFactory, SpacerNote};
 use gpui_kit::component::input::{
     Editor, EditorState, InputEvent, RangeDecoration, RangeDecorationCollection,
     RangeDecorationStyle, RopeExt as _,
@@ -181,7 +181,7 @@ struct Host {
     picked_at: Option<(Side, usize)>,
 }
 
-/// A press on a gutter mark that is not the end of a move: the pane and the line.
+/// A press on a host's mark, before the line numbers: the pane and the line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MarkClicked {
     pub side: Side,
@@ -783,11 +783,12 @@ impl DiffWindow {
                             cx.emit(MarkClicked { side, line: *line });
                         }
                     }
-                    InputEvent::GutterMarkClick { line } => {
+                    InputEvent::GutterMarkClick { line, column: GutterMarkColumn::Outer } => {
+                        cx.emit(MarkClicked { side, line: *line });
+                    }
+                    InputEvent::GutterMarkClick { line, column: GutterMarkColumn::Inner } => {
                         if move_target(this.session.document(), side, *line).is_some() {
                             this.go_to_other_end(side, *line, window, cx);
-                        } else {
-                            cx.emit(MarkClicked { side, line: *line });
                         }
                     }
                     InputEvent::Focus => {
@@ -823,9 +824,7 @@ impl DiffWindow {
             Self::load_origins(lookup, [left.text.clone(), right.text.clone()], window, cx);
         }
         let palette = Palette::new(&settings.colours);
-        let names = [left.origin.path(), right.origin.path()].into_iter().flatten();
-        let language = Language::of_run(names, None, settings.title.as_deref())
-            .or_else(|| Language::of_scripts([left, right].map(|file| file.text.content())));
+        let language = language_of([left, right], settings.title.as_deref());
         let colouring = Colouring::new(language, settings.syntax, settings.syntax_max_lines);
         // Sides that open past the limit never wrap, though edits may shorten them.
         let wrap =
@@ -842,6 +841,7 @@ impl DiffWindow {
             ruler_feed: &ruler_feed,
             tones: palette.tones(cx.theme().is_dark()),
             chunked: colouring.chunked_factory(left.text.line_count().max(right.text.line_count())),
+            host_marks: settings.chrome == Chrome::Embedded,
         };
         let resolving = Resolving::new(settings, [&left.text, &right.text]);
         let mut subscriptions = Vec::with_capacity(SIDES.len());
@@ -2847,6 +2847,8 @@ struct Look<'a> {
     tones: &'a Tones,
     /// The chunked highlighter past `syntax-whole-file-max-lines`, for both panes.
     chunked: Option<InputHighlighterFactory>,
+    /// Whether the gutter holds the host's marks before the line numbers.
+    host_marks: bool,
 }
 
 /// The pane's spacer notes: each fold row's count of hidden lines in `colour`, and the edge
@@ -2899,7 +2901,7 @@ fn new_pane(
     let editor = cx.new(|cx| {
         let mut state = look.presentation.editor(text, &recorded, window, cx);
         // Replace edits the right side only (spec §5, Two-way mode).
-        state = state.replaceable(side == Side::Right);
+        state = state.replaceable(side == Side::Right).outer_gutter_marks(look.host_marks);
         let ruler = (side == Side::Right).then(|| look.ruler_feed.clone());
         scrollbars::install(&mut state, look.scrollbars, ruler);
         if let Some(chunked) = &look.chunked {
@@ -2944,6 +2946,14 @@ fn new_pane(
         reading: None,
         annotated: None,
     }
+}
+
+/// The language of `files`: from their paths or the window's `title`, else from a script's
+/// first line.
+fn language_of(files: [&DiffFile; 2], title: Option<&str>) -> Option<Language> {
+    let names = files.into_iter().filter_map(|file| file.origin.path());
+    Language::of_run(names, None, title)
+        .or_else(|| Language::of_scripts(files.map(|file| file.text.content())))
 }
 
 /// Each pane's annotation carried onto its current text, `texts`, left then right.
@@ -3002,10 +3012,11 @@ fn tinted_pieces(band: &Range<usize>, tints: &[(Range<usize>, Hsla)]) -> Vec<Ran
 /// both themes, and white reads on each.
 const BADGE_LABEL: Hsla = Hsla { h: 0., s: 0., l: 1., a: 1. };
 
-/// The gutter mark of `mark`. Its lines always have a band, which shows them, so the mark
-/// draws no strip and its label takes the whole mark column.
+/// The gutter mark of `mark`, before the line numbers, where a control stands (STYLE.md
+/// § Gutter order). Its lines always have a band, which shows them, so the mark draws no
+/// strip and its label takes the whole mark column.
 fn gutter_mark(mark: &LineMark) -> GutterMark {
-    let gutter = GutterMark::new(mark.label.clone(), mark.colour).without_strip();
+    let gutter = GutterMark::new(mark.label.clone(), mark.colour).without_strip().outer();
     if mark.badge { gutter.with_badge(BADGE_LABEL) } else { gutter }
 }
 

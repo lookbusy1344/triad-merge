@@ -927,21 +927,22 @@
 +            state.display_map.set_char_marker(state.char_marker, cx);
              state.sync_font_spans(cx);
              state.display_map.ensure_text_prepared(&state.text, cx);
-@@ -4094,4 +4167,7 @@
+@@ -4094,4 +4167,8 @@
              gutter_icon_width: Self::gutter_icon_width(state, line_height),
              gutter_decorations_width: Self::gutter_decorations_width(state),
 +            triad_inner_width: super::triad_decorations::inner_width(state),
 +            triad_edge_width: super::triad_decorations::edge_width(state),
 +            triad_mark_column: None,
++            triad_outer_mark_column: None,
              ghost_lines: None,
              spacer_rows,
-@@ -4183,4 +4259,5 @@
+@@ -4183,4 +4260,5 @@
              &document_colors,
              whitespace_indicators,
 +            crate::input::char_mark_colours(cx).1,
              window,
          );
-@@ -4462,11 +4539,20 @@
+@@ -4462,11 +4540,20 @@
                  };
  
 -                let line_no = self.line_number_renderer.shape_line_number(
@@ -969,7 +970,7 @@
 +                };
                  line_numbers.push((line_no, line.wrapped_lines.len()));
              }
-@@ -4526,4 +4612,38 @@
+@@ -4526,4 +4613,39 @@
              self.layout_line_decorations(original_x, &bounds, &last_layout, cx);
          let hitbox = window.insert_hitbox(input_bounds, HitboxBehavior::Normal);
 +        // Triad: full-width decorations and triad's gutter columns.
@@ -985,6 +986,7 @@
 +            super::triad_decorations::layout(state, &last_layout, &frame, &text_style, window)
 +        };
 +        last_layout.triad_mark_column = triad.mark_column;
++        last_layout.triad_outer_mark_column = triad.outer_mark_column;
 +        {
 +            let state = self.state.read(cx);
 +            let gutter = (last_layout.line_number_width > px(0.)).then(|| {
@@ -1008,13 +1010,13 @@
 +        }
          self.request_reveal(
              input_bounds,
-@@ -4641,4 +4761,5 @@
+@@ -4641,4 +4763,5 @@
              ghost_lines,
              ghost_lines_height,
 +            triad,
          }
      }
-@@ -4691,7 +4812,5 @@
+@@ -4691,7 +4814,5 @@
          let origin = bounds.origin;
  
 -        let active_line_color = editor_style
@@ -1023,7 +1025,7 @@
 +        let active_line_color = active_line_fill(editor_style.editor_active_line, focused, disabled);
          let editor_background = if disabled {
              editor_style.background.opacity(0.5)
-@@ -4750,4 +4869,13 @@
+@@ -4750,4 +4871,13 @@
          }
  
 +        // Triad: over the active line, under the text.
@@ -1037,7 +1039,7 @@
 +
          // Keep scrollbar offset always be positive，Start from the left position
          let scroll_offset = if text_align == TextAlign::Right {
-@@ -4988,4 +5116,7 @@
+@@ -4988,4 +5118,7 @@
          }
  
 +        // Triad: over the gutter background, before the fold icons.
@@ -1045,7 +1047,7 @@
 +
          // Paint fold icons (only visible on hover or for current line)
          self.paint_fold_icons(
-@@ -6764,9 +6895,9 @@
+@@ -6764,9 +6897,9 @@
                  let line_layout = &layout.lines[line];
                  let wrapped = &line_layout.wrapped_lines[0];
 -                let (_, x, width) = line_layout
@@ -1057,29 +1059,30 @@
 +                    .find(|(_, _, _, width)| width.is_some())
                      .expect("the tab is marked");
                  let width = width.unwrap();
-@@ -8334,5 +8465,5 @@
+@@ -8334,5 +8467,5 @@
                  editor.update(cx, |state, cx| {
                      state.set_cursor_position(Position::new(0, 1), window, cx);
 -                    state.down(&MoveDown, window, cx);
 +                    state.down(&crate::input::MoveDown, window, cx);
                  });
                  assert_eq!(line(&editor, cx), 1, "past the rows between lines 0 and 1");
-@@ -8357,5 +8488,5 @@
+@@ -8357,5 +8490,5 @@
                  editor.update(cx, |state, cx| {
                      state.set_cursor_position(Position::new(25, 0), window, cx);
 -                    state.down(&MoveDown, window, cx);
 +                    state.down(&crate::input::MoveDown, window, cx);
                  });
                  assert_eq!(line(&editor, cx), 25);
-@@ -10271,4 +10402,7 @@
+@@ -10271,4 +10404,8 @@
                      gutter_icon_width: px(0.),
                      gutter_decorations_width: px(0.),
 +                    triad_inner_width: px(0.),
 +                    triad_edge_width: px(0.),
 +                    triad_mark_column: None,
++                    triad_outer_mark_column: None,
                      ghost_lines: None,
                      spacer_rows: Vec::new(),
-@@ -10515,4 +10649,1378 @@
+@@ -10515,4 +10652,1528 @@
          assert_eq!(selected, offset..offset);
          cx.update(|_, cx| assert_eq!(editor.read(cx).context_menu_offset(), Some(offset)));
 +    }
@@ -1269,7 +1272,8 @@
 +        TriadLayout,
 +    };
 +    use crate::input::{
-+        GutterMark, InputEvent, LineLabel, LineLabels, LineNumbers, Spacer, SpacerNote,
++        GutterMark, GutterMarkColumn, InputEvent, LineLabel, LineLabels, LineNumbers, Spacer,
++        SpacerNote,
 +    };
 +
 +    /// An editor with folding on, `text`, laid out, and its spacers held by a
@@ -2226,7 +2230,7 @@
 +        });
 +        let entity = editor.editor.clone();
 +        clicks(&entity, &mut editor.cx, points, |event| match event {
-+            InputEvent::GutterMarkClick { line } => Some(*line),
++            InputEvent::GutterMarkClick { line, .. } => Some(*line),
 +            _ => None,
 +        })
 +    }
@@ -2257,6 +2261,155 @@
 +            vec![point(column + px(1.), origin.y + line_height * 0.5)]
 +        });
 +        assert_eq!(lines, Vec::<usize>::new());
++    }
++
++    // Triad: the outer gutter mark column.
++
++    fn with_outer_marks(edge_strips: bool) -> impl FnOnce(EditorState) -> EditorState {
++        move |state| state.gutter_marks(true).edge_strips(edge_strips).outer_gutter_marks(true)
++    }
++
++    /// The left of the outer mark column: past the 3 px edge strip, 2 px in.
++    fn outer_column_left(input: Bounds<Pixels>, layout: &LastLayout) -> Pixels {
++        input.left() + layout.gutter_origin_x + px(3.) + px(2.)
++    }
++
++    #[gpui::test]
++    fn the_outer_mark_column_takes_the_gap_after_the_edge_strip(cx: &mut TestAppContext) {
++        let plain = triad_editor(cx, "one\ntwo", false, with_edge_strips(true)).gutter_width();
++        let mut editor = triad_editor(cx, "one\ntwo", false, with_outer_marks(true));
++        // The strip, then 18 px for the outer marks in place of the 6 px gap.
++        assert_eq!(editor.gutter_width(), plain + px(12.));
++        editor.layout(|_, layout, _, _| {
++            let (numbers_x, _) = gutter_column(layout, true, GutterColumn::LineNumbers);
++            assert_eq!(numbers_x, layout.gutter_origin_x + px(21.));
++        });
++        let mut bare = triad_editor(cx, "one\ntwo", false, with_outer_marks(false));
++        bare.layout(|_, layout, _, _| {
++            let (numbers_x, _) = gutter_column(layout, true, GutterColumn::LineNumbers);
++            assert_eq!(numbers_x, layout.gutter_origin_x + px(18.), "no strip, no 3 px");
++        });
++    }
++
++    #[gpui::test]
++    fn an_outer_mark_stands_before_the_line_numbers_and_an_inner_one_after(
++        cx: &mut TestAppContext,
++    ) {
++        let (red, blue, white) = (gpui::red(), gpui::blue(), gpui::white());
++        let mut editor = triad_editor(cx, "one\ntwo\nthree", false, with_outer_marks(true));
++        editor.update(|state, cx| {
++            state.create_range_decorations_collection(
++                vec![
++                    full_line(0..3).with_gutter_mark(
++                        GutterMark::new("1", red)
++                            .with_badge(white)
++                            .without_strip()
++                            .outer()
++                            .clickable(),
++                    ),
++                    full_line(0..3).with_gutter_mark(GutterMark::new("M", blue).without_strip()),
++                ],
++                cx,
++            );
++        });
++        editor.layout(|_, layout, input, lines| {
++            let top = input.top() + layout.visible_top;
++            let outer = lines.gutter_marks.iter().find(|mark| mark.label.text == "1").unwrap();
++            let inner = lines.gutter_marks.iter().find(|mark| mark.label.text == "M").unwrap();
++            let left = outer_column_left(input, layout);
++            // The numbers are at its right, so the badge takes no shift.
++            assert_eq!(
++                outer.badge,
++                Some(Bounds::new(
++                    point(left, top + px(1.)),
++                    size(GUTTER_MARK_WIDTH, layout.line_height - px(2.)),
++                ))
++            );
++            assert_eq!(
++                outer.click_area,
++                Some(Bounds::new(point(left, top), size(GUTTER_MARK_WIDTH, layout.line_height)))
++            );
++            assert_eq!(
++                inner.label_origin.x,
++                mark_column_left(input, layout) + (GUTTER_MARK_WIDTH - inner.label.width).half()
++            );
++        });
++    }
++
++    #[gpui::test]
++    fn an_outer_mark_on_a_spacer_note_stands_in_the_outer_column(cx: &mut TestAppContext) {
++        let red = gpui::red();
++        let mut editor = triad_editor(cx, "a\nb", false, with_outer_marks(true));
++        editor.set_spacers(vec![Spacer::above(1, 1)]);
++        editor.update(|state, cx| {
++            state.set_spacer_notes(
++                vec![SpacerNote::new(1, "", red)
++                    .with_gutter_mark(GutterMark::new("1", red).without_strip().outer())],
++                cx,
++            );
++        });
++        editor.layout(|_, layout, input, lines| {
++            let [mark] = lines.gutter_marks.as_slice() else {
++                panic!("one mark");
++            };
++            assert_eq!(
++                mark.label_origin,
++                point(
++                    outer_column_left(input, layout) + (GUTTER_MARK_WIDTH - mark.label.width).half(),
++                    input.top() + layout.visible_top + layout.line_height,
++                )
++            );
++        });
++    }
++
++    #[gpui::test]
++    fn an_outer_mark_is_hidden_without_the_outer_column(cx: &mut TestAppContext) {
++        let mut editor = triad_editor(cx, "one\ntwo", false, with_edge_strips(true));
++        editor.update(|state, cx| {
++            state.create_range_decorations_collection(
++                vec![full_line(0..3).with_gutter_mark(GutterMark::new("1", gpui::red()).outer())],
++                cx,
++            );
++        });
++        editor.layout(|_, _, _, lines| assert!(lines.gutter_marks.is_empty()));
++    }
++
++    #[gpui::test]
++    fn a_click_names_the_mark_column_it_falls_in(cx: &mut TestAppContext) {
++        let mut editor = triad_editor(cx, "a\nb", false, with_outer_marks(true));
++        let points = editor.layout(|state, layout, input, _| {
++            let row = |row: f32| state.last_bounds.unwrap().origin.y + layout.line_height * row;
++            let outer = outer_column_left(input, layout);
++            vec![
++                point(outer + px(1.), row(0.5)),
++                point(mark_column_left(input, layout) + px(1.), row(1.5)),
++                // The edge strip, outside both columns.
++                point(input.left() + layout.gutter_origin_x + px(1.), row(0.5)),
++                point(outer + GUTTER_MARK_WIDTH - px(1.), row(1.5)),
++            ]
++        });
++        let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
++        let sink = seen.clone();
++        let entity = editor.editor.clone();
++        let _subscription = editor.cx.update(|_, cx| {
++            cx.subscribe(&entity, move |_, event: &InputEvent, _| {
++                if let InputEvent::GutterMarkClick { line, column } = event {
++                    sink.borrow_mut().push((*line, *column));
++                }
++            })
++        });
++        for point in points {
++            editor.cx.simulate_mouse_down(point, MouseButton::Left, gpui::Modifiers::default());
++            editor.cx.simulate_mouse_up(point, MouseButton::Left, gpui::Modifiers::default());
++        }
++        assert_eq!(
++            seen.take(),
++            [
++                (0, GutterMarkColumn::Outer),
++                (1, GutterMarkColumn::Inner),
++                (1, GutterMarkColumn::Outer),
++            ]
++        );
 +    }
 +
 +    #[test]
@@ -2489,7 +2642,7 @@
 +
  /// A column of the editor's gutter, ordered from the text outward with
  /// `gutter_order`.
-@@ -112,4 +131,12 @@
+@@ -112,4 +131,14 @@
      /// `line_number_width`.
      pub(super) gutter_decorations_width: Pixels,
 +    /// Triad: the width of triad's columns beside the fold icons. Part of
@@ -2500,6 +2653,8 @@
 +    pub(super) triad_edge_width: Pixels,
 +    /// Triad: the gutter mark column, for presses.
 +    pub(super) triad_mark_column: Option<gpui::Bounds<Pixels>>,
++    /// Triad: the outer gutter mark column, for presses.
++    pub(super) triad_outer_mark_column: Option<gpui::Bounds<Pixels>>,
      /// The buffer row that inline completion ghost lines follow, and their height.
      pub(super) ghost_lines: Option<(usize, Pixels)>,
 --- a/src/input/base/mode.rs
@@ -2590,26 +2745,31 @@
 +// spacer and gutter mark clicks, the sideways filter; tests run on published GPUI. See PATCHES.md.
  //! A text input field that allows the user to enter text.
  //!
-@@ -148,4 +150,12 @@
+@@ -148,4 +150,15 @@
      Focus,
      Blur,
 +    /// Triad: a left click on a spacer row. `line` is the buffer line the
 +    /// spacer sits above, or the line count for a spacer after the last line.
 +    /// The click then places the caret as on any spacer.
 +    SpacerClick { line: usize },
-+    /// Triad: a left press in the gutter mark column beside buffer line
-+    /// `line`, whether or not a mark shows there. The press then places the
-+    /// caret as any press does.
-+    GutterMarkClick { line: usize },
++    /// Triad: a left press in a gutter mark column, `column`, beside buffer
++    /// line `line`, whether or not a mark shows there. The press then places
++    /// the caret as any press does.
++    GutterMarkClick {
++        line: usize,
++        column: crate::input::GutterMarkColumn,
++    },
  }
  
-@@ -492,4 +502,18 @@
+@@ -492,4 +505,20 @@
      pub(super) replaceable: bool,
      pub(super) soft_wrap: bool,
 +    /// Triad: reserve a gutter column for range decoration marks.
 +    pub(super) gutter_marks: bool,
 +    /// Triad: reserve the gutter's left edge for range decorations' edge strips.
 +    pub(super) edge_strips: bool,
++    /// Triad: reserve a gutter column before the line numbers for outer marks.
++    pub(super) outer_gutter_marks: bool,
 +    /// Triad: the gutter's line label column, if shown.
 +    pub(super) line_labels: Option<crate::input::LineLabels>,
 +    /// Triad: the line numbers' text, in place of each line's index from 1.
@@ -2622,7 +2782,7 @@
 +    sideways_filter: Option<crate::input::SidewaysFilter>,
      pub(super) wrapping_indent: WrappingIndent,
      /// When false, Tab inserts a literal tab instead of indenting.
-@@ -854,4 +878,12 @@
+@@ -854,4 +883,12 @@
      }
  
 +    /// Triad: hide whole buffer lines, `[start, end)` each, in place of the
@@ -2635,17 +2795,18 @@
 +
      /// Wrap the text for `font`, `font_size` and `width` before the first
      /// layout, so that [`DisplayMap::wrap_row_count`] is known on the first frame.
-@@ -878,4 +910,5 @@
+@@ -878,4 +915,5 @@
          self.display_map
              .set_tab_size(self.mode.tab_size().tab_size, cx);
 +        self.display_map.set_char_marker(self.char_marker, cx);
          self.display_map
              .on_layout_changed(self.soft_wrap.then_some(wrap_width), cx);
-@@ -1057,4 +1090,11 @@
+@@ -1057,4 +1095,12 @@
              replaceable: true,
              soft_wrap: true,
 +            gutter_marks: false,
 +            edge_strips: false,
++            outer_gutter_marks: false,
 +            line_labels: None,
 +            line_numbers: None,
 +            spacer_notes: Vec::new(),
@@ -2653,7 +2814,7 @@
 +            sideways_filter: None,
              wrapping_indent: WrappingIndent::default(),
              indent_with_tab: true,
-@@ -1231,4 +1271,17 @@
+@@ -1231,4 +1277,17 @@
      }
  
 +    /// Triad: send every edit to `observer`, as the highlighter gets it: one edit, or the
@@ -2671,7 +2832,7 @@
 +
      /// Install a default adapter without replacing an application-provided one.
      pub fn ensure_highlighter_factory(&mut self, factory: InputHighlighterFactory) {
-@@ -1682,4 +1735,9 @@
+@@ -1682,4 +1741,9 @@
      }
  
 +    /// Triad: whether the editor shows its whitespace.
@@ -2681,7 +2842,7 @@
 +
      /// Empty rows reserved below the last line of content ("scroll
      /// beyond last line"), code-editor mode only. Mirrors VSCode's
-@@ -2985,4 +3043,14 @@
+@@ -2985,4 +3049,14 @@
          }
  
 +        // Triad: presses the application acts on.
@@ -2689,14 +2850,14 @@
 +            if let Some(line) = self.spacer_line_at(event.position) {
 +                cx.emit(InputEvent::SpacerClick { line });
 +            }
-+            if let Some(line) = self.gutter_mark_line_at(event.position) {
-+                cx.emit(InputEvent::GutterMarkClick { line });
++            if let Some((line, column)) = self.gutter_mark_line_at(event.position) {
++                cx.emit(InputEvent::GutterMarkClick { line, column });
 +            }
 +        }
 +
          self.selecting = true;
          let (offset, line_end_affinity, columns_past_line_end) =
-@@ -3147,4 +3215,9 @@
+@@ -3147,4 +3221,9 @@
          let old_offset = self.scroll_handle.offset();
          let old_y_f64 = self.effective_scroll_y_f64();
 +        // Triad: the sideways part goes through the filter.
@@ -2706,21 +2867,21 @@
 +            .map_or(delta.x, |filter| filter(event.touch_phase, -old_offset.x, delta));
          let precise = matches!(event.delta, gpui::ScrollDelta::Pixels(_));
          if !precise || !self.scroll_bounce || cx.reduce_motion() || !self.overflows_vertically() {
-@@ -3171,5 +3244,5 @@
+@@ -3171,5 +3250,5 @@
                      let before_y = self.effective_scroll_y_f64();
                      self.update_scroll_offset_parts(
 -                        before_x + delta.x,
 +                        before_x + sideways,
                          before_y + f64::from(dy),
                          cx,
-@@ -3201,5 +3274,5 @@
+@@ -3201,5 +3280,5 @@
              }
              self.update_scroll_offset_parts(
 -                old_offset.x + delta.x,
 +                old_offset.x + sideways,
                  old_y_f64 + f64::from(f32::from(delta.y)),
                  cx,
-@@ -4359,8 +4432,65 @@
+@@ -4359,8 +4438,75 @@
                  }
              }
 +            // Triad: hidden lines go to the end of the line before them, or
@@ -2755,16 +2916,26 @@
 +            .line_below_spacer_row(self.display_row_at(position)?)
 +    }
 +
-+    /// Triad: the buffer line beside `position` when it lies in the gutter mark
-+    /// column, on a row of text.
-+    fn gutter_mark_line_at(&self, position: Point<Pixels>) -> Option<usize> {
-+        let column = self.last_layout.as_ref()?.triad_mark_column?;
-+        if position.x < column.left() || position.x >= column.right() {
-+            return None;
-+        }
++    /// Triad: the buffer line beside `position` and the gutter mark column it
++    /// lies in, on a row of text.
++    fn gutter_mark_line_at(
++        &self,
++        position: Point<Pixels>,
++    ) -> Option<(usize, crate::input::GutterMarkColumn)> {
++        let layout = self.last_layout.as_ref()?;
++        let column = [
++            (layout.triad_mark_column, crate::input::GutterMarkColumn::Inner),
++            (layout.triad_outer_mark_column, crate::input::GutterMarkColumn::Outer),
++        ]
++        .into_iter()
++        .find_map(|(bounds, column)| {
++            bounds
++                .filter(|bounds| position.x >= bounds.left() && position.x < bounds.right())
++                .map(|_| column)
++        })?;
 +        let row = self.display_row_at(position)?;
 +        (!self.display_map.is_spacer_row(row))
-+            .then(|| self.display_map.display_row_to_buffer_line(row))
++            .then(|| (self.display_map.display_row_to_buffer_line(row), column))
 +    }
 +
 +    /// Triad: the hidden line range that holds `line`.
@@ -2786,7 +2957,7 @@
 +
      /// If offset falls on a hidden (folded) line, clamp forward to the start of
      /// the fold end line (first visible position after the fold).
-@@ -4373,4 +4503,16 @@
+@@ -4373,4 +4519,16 @@
                  }
              }
 +            // Triad: hidden lines go to the start of the line after them, or
@@ -2803,21 +2974,21 @@
 +            }
          }
          offset
-@@ -7247,5 +7389,5 @@
+@@ -7247,5 +7405,5 @@
                  })
              });
 -            let window = cx.executor().block_test(window).unwrap();
 +            let window = cx.foreground_executor().block_test(window).unwrap();
              let input = input_slot.take();
  
-@@ -8531,5 +8673,5 @@
+@@ -8531,5 +8689,5 @@
              })
          });
 -        let window = cx.executor().block_test(window).unwrap();
 +        let window = cx.foreground_executor().block_test(window).unwrap();
          let editor = editor_slot.take();
          let editor = editor.unwrap();
-@@ -14376,4 +14518,398 @@
+@@ -14376,4 +14534,398 @@
          });
      }
 +
@@ -3216,7 +3387,7 @@
 +    }
  }
  
-@@ -14986,4 +15522,85 @@
+@@ -14986,4 +15538,93 @@
          }
          cx.notify();
 +    }
@@ -3233,6 +3404,14 @@
 +    /// default is false. See [`RangeDecoration::with_edge`](crate::input::RangeDecoration::with_edge).
 +    pub fn edge_strips(mut self, edge_strips: bool) -> Self {
 +        self.edge_strips = edge_strips;
++        self
++    }
++
++    /// Triad: reserve a gutter column between the edge strips and the line numbers for
++    /// outer marks, default is false. See
++    /// [`GutterMark::outer`](crate::input::GutterMark::outer).
++    pub fn outer_gutter_marks(mut self, outer_gutter_marks: bool) -> Self {
++        self.outer_gutter_marks = outer_gutter_marks;
 +        self
 +    }
 +
@@ -3325,14 +3504,14 @@
  
 --- a/src/input/base/triad_decorations.rs
 +++ b/src/input/base/triad_decorations.rs
-@@ -0,0 +1,595 @@
+@@ -0,0 +1,654 @@
 +// Triad: new file. The decorations that span the editor's width or sit in triad's
 +// gutter columns: full-line bands and their borders, hatching and notes on spacer
-+// rows, gutter marks, edge strips, line labels and the gutter's pointers. See
-+// PATCHES.md.
++// rows, gutter marks in two columns, edge strips, line labels and the gutter's
++// pointers. See PATCHES.md.
 +//
 +// Triad's columns sit between the fold icons and the next column out, and the
-+// edge strips at the gutter's outer edge. `TextElement` reserves their widths,
++// edge strips and the outer mark column at the gutter's outer edge. `TextElement` reserves their widths,
 +// asks `layout` in prepaint and paints the result in two passes: under the text
 +// and over the gutter background.
 +
@@ -3348,7 +3527,7 @@
 +    InputBaseState, InputModeKind, RangeDecorationStyle, RopeExt as _, element::TextElement,
 +    layout::LastLayout,
 +};
-+use crate::input::{GutterMark, InputExtras as _, LineNumbers, SpacerNote};
++use crate::input::{GutterMark, GutterMarkColumn, InputExtras as _, LineNumbers, SpacerNote};
 +
 +/// Opacity of the editor foreground for full-line bands without their own color.
 +pub(super) const DEFAULT_FILL_OPACITY: f32 = 0.12;
@@ -3372,10 +3551,28 @@
 +/// An edge strip at the gutter's outer edge, then a gap before the next column.
 +pub(super) const EDGE_STRIP_WIDTH: Pixels = px(3.);
 +pub(super) const EDGE_STRIP_RESERVE: Pixels = px(9.);
++/// The outer mark column after the edge strip, in place of the strip's gap:
++/// the mark 2 px in, so that it does not touch the strip. Triad's merge window
++/// gives its pick targets the same width and inset.
++const OUTER_MARK_RESERVE: Pixels = px(18.);
++const OUTER_MARK_INSET: Pixels = px(2.);
 +
 +/// Whether the gutter has the gutter mark column.
 +pub(super) fn gutter_marks_shown<M: InputModeKind>(state: &InputBaseState<M>) -> bool {
 +    state.gutter_marks && state.is_code_editor()
++}
++
++/// Whether the gutter has the outer mark column, before the line numbers.
++pub(super) fn outer_marks_shown<M: InputModeKind>(state: &InputBaseState<M>) -> bool {
++    state.outer_gutter_marks && state.is_code_editor() && state.mode.line_number()
++}
++
++/// Whether the gutter shows the marks of `column`.
++fn column_shown<M: InputModeKind>(state: &InputBaseState<M>, column: GutterMarkColumn) -> bool {
++    match column {
++        GutterMarkColumn::Inner => gutter_marks_shown(state),
++        GutterMarkColumn::Outer => outer_marks_shown(state),
++    }
 +}
 +
 +/// Whether the gutter reserves its outer edge for edge strips.
@@ -3403,12 +3600,14 @@
 +    line_labels_width(state) + marks
 +}
 +
-+/// The width the gutter keeps at its outer edge for edge strips.
++/// The width the gutter keeps at its outer edge for edge strips and the outer
++/// mark column.
 +pub(super) fn edge_width<M: InputModeKind>(state: &InputBaseState<M>) -> Pixels {
-+    if edge_strips_shown(state) {
-+        EDGE_STRIP_RESERVE
-+    } else {
-+        px(0.)
++    match (edge_strips_shown(state), outer_marks_shown(state)) {
++        (false, false) => px(0.),
++        (true, false) => EDGE_STRIP_RESERVE,
++        (false, true) => OUTER_MARK_RESERVE,
++        (true, true) => EDGE_STRIP_WIDTH + OUTER_MARK_RESERVE,
 +    }
 +}
 +
@@ -3463,6 +3662,8 @@
 +    pub(super) cursor_hitboxes: Vec<(Hitbox, CursorStyle)>,
 +    /// The gutter mark column over the whole input, for presses.
 +    pub(super) mark_column: Option<Bounds<Pixels>>,
++    /// The outer gutter mark column over the whole input, for presses.
++    pub(super) outer_mark_column: Option<Bounds<Pixels>>,
 +}
 +
 +pub(super) struct NoteLayout {
@@ -3548,6 +3749,41 @@
 +    fn mark_column_left<M: InputModeKind>(&self, state: &InputBaseState<M>) -> Pixels {
 +        self.input.left() + self.inner_x + line_labels_width(state)
 +    }
++
++    /// The left of the outer mark column: inside the edge strip at the
++    /// gutter's outer edge.
++    fn outer_column_left<M: InputModeKind>(
++        &self,
++        state: &InputBaseState<M>,
++        last_layout: &LastLayout,
++    ) -> Pixels {
++        let strip = if edge_strips_shown(state) {
++            EDGE_STRIP_WIDTH
++        } else {
++            px(0.)
++        };
++        let gutter_left = self.input.left() + last_layout.gutter_origin_x;
++        if last_layout.gutter_side.is_left() {
++            gutter_left + strip + OUTER_MARK_INSET
++        } else {
++            gutter_left + last_layout.line_number_width
++                - strip
++                - OUTER_MARK_INSET
++                - GUTTER_MARK_WIDTH
++        }
++    }
++
++    fn column_left<M: InputModeKind>(
++        &self,
++        state: &InputBaseState<M>,
++        last_layout: &LastLayout,
++        column: GutterMarkColumn,
++    ) -> Pixels {
++        match column {
++            GutterMarkColumn::Inner => self.mark_column_left(state),
++            GutterMarkColumn::Outer => self.outer_column_left(state, last_layout),
++        }
++    }
 +}
 +
 +/// Lay out what triad paints in the rows on screen.
@@ -3561,10 +3797,10 @@
 +    let mut layout = TriadLayout::default();
 +    let text_size = text_style.font_size.to_pixels(window.rem_size());
 +    let rows = frame.visible_rows(last_layout);
-+    let marks_shown = gutter_marks_shown(state);
 +    let edges_shown = edge_strips_shown(state);
++    let shown = |mark: &&GutterMark| column_shown(state, mark.column());
 +    let mark_layout = |mark: &GutterMark, rows: Bounds<Pixels>, clickable: bool| {
-+        let left = frame.mark_column_left(state);
++        let left = frame.column_left(state, last_layout, mark.column());
 +        let label_color = mark.badge().unwrap_or(mark.color());
 +        let label = shape(mark.label().clone(), text_size, text_style, label_color, window);
 +        // A mark without a strip gives the label the strip's width too.
@@ -3573,8 +3809,10 @@
 +        } else {
 +            GUTTER_MARK_WIDTH
 +        };
-+        // A badge moves right, apart from the line numbers, and its label with it.
-+        let label_left = left + if mark.badge().is_some() { GUTTER_BADGE_SHIFT } else { px(0.) };
++        // A badge in the inner column moves right, apart from the line numbers,
++        // and its label with it.
++        let shift = mark.badge().is_some() && mark.column() == GutterMarkColumn::Inner;
++        let label_left = left + if shift { GUTTER_BADGE_SHIFT } else { px(0.) };
 +        let badge = mark.badge().map(|_| {
 +            Bounds::new(
 +                point(label_left, rows.top() + GUTTER_BADGE_INSET),
@@ -3656,7 +3894,7 @@
 +            if let Some(color) = note.edge().filter(|_| edges_shown) {
 +                layout.edges.push(edge(band, color));
 +            }
-+            if let Some(mark) = note.gutter_mark().filter(|_| marks_shown) {
++            if let Some(mark) = note.gutter_mark().filter(shown) {
 +                layout.gutter_marks.push(mark_layout(mark, band, false));
 +            }
 +            layout.spacer_notes.push(NoteLayout {
@@ -3672,7 +3910,7 @@
 +        .range_decorations(std::slice::from_ref(&last_layout.visible_range_offset))
 +    {
 +        let full_line = decoration.style() == RangeDecorationStyle::FullLine;
-+        let mark = decoration.gutter_mark().filter(|_| marks_shown);
++        let mark = decoration.gutter_mark().filter(shown);
 +        let edge_color = decoration.edge().filter(|_| edges_shown);
 +        if !full_line && mark.is_none() && edge_color.is_none() {
 +            continue;
@@ -3735,12 +3973,12 @@
 +            })
 +            .collect();
 +    }
-+    if marks_shown {
-+        layout.mark_column = Some(Bounds::new(
-+            point(frame.mark_column_left(state), frame.input.top()),
-+            size(GUTTER_MARK_WIDTH, frame.input.size.height),
-+        ));
-+    }
++    let column = |left: Pixels| {
++        Bounds::new(point(left, frame.input.top()), size(GUTTER_MARK_WIDTH, frame.input.size.height))
++    };
++    layout.mark_column = gutter_marks_shown(state).then(|| column(frame.mark_column_left(state)));
++    layout.outer_mark_column = outer_marks_shown(state)
++        .then(|| column(frame.outer_column_left(state, last_layout)));
 +    layout
 +}
 +
@@ -3924,7 +4162,7 @@
 --- a/src/input/editor/decorations.rs
 +++ b/src/input/editor/decorations.rs
 @@ -1,6 +1,12 @@
-+// Modified for Triad: adds `RangeDecorationStyle::FullLine`, gutter marks,
++// Modified for Triad: adds `RangeDecorationStyle::FullLine`, gutter marks in two columns,
 +// full-line borders with their widths, edge strips, line labels, spacer notes,
 +// clickable gutter marks and line numbers by a function.
 +// See PATCHES.md.
@@ -3938,7 +4176,7 @@
 +};
  use ropey::Rope;
  use sum_tree::Bias;
-@@ -17,6 +23,318 @@
+@@ -17,6 +23,343 @@
      #[default]
      Frame,
 +    /// Fill every visual row the range touches across the full text width,
@@ -4047,6 +4285,17 @@
 +    }
 +}
 +
++/// Triad: the gutter column that holds a [`GutterMark`].
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub enum GutterMarkColumn {
++    /// Between the line numbers and the text, with `gutter_marks(true)`.
++    #[default]
++    Inner,
++    /// Between the gutter's outer edge strip and the line numbers, with
++    /// `outer_gutter_marks(true)`.
++    Outer,
++}
++
 +/// A label and color shown in the editor gutter beside a decorated range.
 +///
 +/// The editor draws a strip in `color` beside every visual row the range
@@ -4059,6 +4308,7 @@
 +    clickable: bool,
 +    badge: Option<Hsla>,
 +    strip: bool,
++    column: GutterMarkColumn,
 +}
 +
 +impl GutterMark {
@@ -4070,6 +4320,7 @@
 +            clickable: false,
 +            badge: None,
 +            strip: true,
++            column: GutterMarkColumn::Inner,
 +        }
 +    }
 +
@@ -4092,13 +4343,25 @@
 +        self
 +    }
 +
++    /// Triad: show the mark in the outer column, before the line numbers. The
++    /// editor must reserve that column with `outer_gutter_marks(true)`.
++    pub fn outer(mut self) -> Self {
++        self.column = GutterMarkColumn::Outer;
++        self
++    }
++
++    /// The column that holds the mark.
++    pub fn column(&self) -> GutterMarkColumn {
++        self.column
++    }
++
 +    /// Whether the mark draws its strip beside its rows.
 +    pub fn has_strip(&self) -> bool {
 +        self.strip
 +    }
 +
 +    /// Show a pointing hand over the mark on a range decoration's rows: a press
-+    /// there acts. A press anywhere in the column emits
++    /// there acts. A press anywhere in a mark column emits
 +    /// `InputEvent::GutterMarkClick` whatever this says.
 +    pub fn clickable(mut self) -> Self {
 +        self.clickable = true;
@@ -4257,7 +4520,7 @@
 +
  /// A geometric decoration over a UTF-8 byte range.
  #[derive(Clone, Debug, PartialEq)]
-@@ -25,6 +343,13 @@
+@@ -25,6 +368,13 @@
      style: RangeDecorationStyle,
      color: Option<Hsla>,
 +    gutter_mark: Option<GutterMark>,
@@ -4271,7 +4534,7 @@
 +
  impl RangeDecoration {
      /// Create a frame using the editor foreground color.
-@@ -34,4 +359,8 @@
+@@ -34,4 +384,8 @@
              style: RangeDecorationStyle::default(),
              color: None,
 +            gutter_mark: None,
@@ -4280,7 +4543,7 @@
 +            edge: None,
          }
      }
-@@ -61,4 +390,52 @@
+@@ -61,4 +415,52 @@
      pub fn with_color(mut self, color: Hsla) -> Self {
          self.color = Some(color);
 +        self
@@ -5025,20 +5288,22 @@
 +                        _ = invisible.paint(
                              origin,
                              line_height,
-@@ -2522,4 +2600,7 @@
+@@ -2522,4 +2600,8 @@
              gutter_icon_width: px(0.),
              gutter_decorations_width: px(0.),
 +            triad_inner_width: px(0.),
 +            triad_edge_width: px(0.),
 +            triad_mark_column: None,
++            triad_outer_mark_column: None,
              ghost_lines: None,
              spacer_rows: Vec::new(),
-@@ -2866,4 +2947,7 @@
+@@ -2866,4 +2948,8 @@
              gutter_icon_width: px(0.),
              gutter_decorations_width: px(0.),
 +            triad_inner_width: px(0.),
 +            triad_edge_width: px(0.),
 +            triad_mark_column: None,
++            triad_outer_mark_column: None,
              ghost_lines: None,
              spacer_rows: Vec::new(),
 --- a/src/input/editor/display_map/wrap_map.rs
@@ -5167,8 +5432,8 @@
 --- a/src/input/mod.rs
 +++ b/src/input/mod.rs
 @@ -1,2 +1,4 @@
-+// Modified for Triad: exports `EditObserver`, `SidewaysFilter`, `GutterMark`, the line labels, the line
-+// numbers, `SpacerNote` and the char marks; adds triad's modules. See PATCHES.md.
++// Modified for Triad: exports `EditObserver`, `SidewaysFilter`, `GutterMark` and its column,
++// the line labels, the line numbers, `SpacerNote` and the char marks; adds triad's modules. See PATCHES.md.
  //! Text input: the shared editing engine and the three states built on it.
  //!
 @@ -83,4 +85,12 @@
@@ -5188,8 +5453,8 @@
  pub use cursor::Selection;
  pub use decorations::{
 -    GutterDecoration, GutterDecorationCollection, OverviewRulerDecoration,
-+    GutterDecoration, GutterDecorationCollection, GutterMark, LineLabel, LineLabelTooltip,
-+    LineLabels, LineNumbers, OverviewRulerDecoration, SpacerNote,
++    GutterDecoration, GutterDecorationCollection, GutterMark, GutterMarkColumn, LineLabel,
++    LineLabelTooltip, LineLabels, LineNumbers, OverviewRulerDecoration, SpacerNote,
      OverviewRulerDecorationCollection, OverviewRulerLane, RangeDecoration,
      RangeDecorationCollection, RangeDecorationStyle, TextDecoration, TextDecorationCollection,
 @@ -108,7 +119,7 @@

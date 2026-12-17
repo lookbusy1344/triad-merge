@@ -221,7 +221,10 @@ mod jj_repo {
             view.shown_diff(cx).expect("a file shows").read(cx).editor(side).clone()
         });
         editor.update(cx, |_, cx| {
-            cx.emit(gpui_kit::component::input::InputEvent::GutterMarkClick { line });
+            cx.emit(gpui_kit::component::input::InputEvent::GutterMarkClick {
+                line,
+                column: gpui_kit::base::input::GutterMarkColumn::Outer,
+            });
         });
         cx.run_until_parked();
     }

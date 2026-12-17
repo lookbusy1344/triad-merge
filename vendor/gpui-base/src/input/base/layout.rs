@@ -138,6 +138,8 @@ pub(super) struct LastLayout {
     pub(super) triad_edge_width: Pixels,
     /// Triad: the gutter mark column, for presses.
     pub(super) triad_mark_column: Option<gpui::Bounds<Pixels>>,
+    /// Triad: the outer gutter mark column, for presses.
+    pub(super) triad_outer_mark_column: Option<gpui::Bounds<Pixels>>,
     /// The buffer row that inline completion ghost lines follow, and their height.
     pub(super) ghost_lines: Option<(usize, Pixels)>,
     /// How many spacer rows stand above and below each laid-out row, in

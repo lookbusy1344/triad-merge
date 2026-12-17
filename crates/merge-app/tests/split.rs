@@ -686,7 +686,10 @@ mod jj_repo {
             view.shown_diff(cx).expect("a file shows").read(cx).editor(side).clone()
         });
         editor.update(cx, |_, cx| {
-            cx.emit(gpui_kit::component::input::InputEvent::GutterMarkClick { line });
+            cx.emit(gpui_kit::component::input::InputEvent::GutterMarkClick {
+                line,
+                column: gpui_kit::base::input::GutterMarkColumn::Outer,
+            });
         });
         cx.run_until_parked();
     }
@@ -1104,6 +1107,42 @@ mod jj_repo {
         assert_eq!(current(cx, &started.view), Some(0));
         press(cx, started.window, "1");
         assert_eq!(targets(cx, &started.view), [Some(1), None, None]);
+    }
+
+    #[gpui_kit::test]
+    fn a_press_left_of_the_line_numbers_routes_the_change_of_its_row(cx: &mut TestAppContext) {
+        use gpui_kit::{Modifiers, MouseButton, VisualTestContext, point, px};
+        // In "1\nTWO\n3\n4\n5\nSIX\n7\n", TWO is bytes 2..5: change 0.
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        let right = editor(cx, &started, Side::Right);
+        let (gutter, two) = cx.read(|cx| {
+            let state = right.read(cx);
+            (state.text_bounds().expect("laid out"), state.range_to_bounds(&(2..5)))
+        });
+        let two = two.expect("TWO is drawn");
+        // STYLE.md § Top panes: the 3 px bar, then the pick target, 18 px, before the numbers.
+        let at = point(gutter.left() + px(3.) + px(9.), two.center().y);
+        let mut visual = VisualTestContext::from_window(started.window, cx);
+        visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        assert_eq!(targets(cx, &started.view), [Some(1), None, None]);
+    }
+
+    #[gpui_kit::test]
+    fn a_press_in_the_mark_column_after_the_line_numbers_routes_nothing(cx: &mut TestAppContext) {
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        let right = editor(cx, &started, Side::Right);
+        right.update(cx, |_, cx| {
+            cx.emit(gpui_kit::component::input::InputEvent::GutterMarkClick {
+                line: 1,
+                column: gpui_kit::base::input::GutterMarkColumn::Inner,
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(targets(cx, &started.view), [None, None, None]);
     }
 
     /// `base` holds `c.txt`; `@` on it changes the file on disk to `after`.

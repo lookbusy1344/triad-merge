@@ -1,5 +1,5 @@
-// Modified for Triad: exports `EditObserver`, `SidewaysFilter`, `GutterMark`, the line labels, the line
-// numbers, `SpacerNote` and the char marks; adds triad's modules. See PATCHES.md.
+// Modified for Triad: exports `EditObserver`, `SidewaysFilter`, `GutterMark` and its column,
+// the line labels, the line numbers, `SpacerNote` and the char marks; adds triad's modules. See PATCHES.md.
 //! Text input: the shared editing engine and the three states built on it.
 //!
 //! Nothing here should be `pub` unless it is reachable from outside the crate.
@@ -106,8 +106,8 @@ pub use base::{InputBase, InputContextMenuCapabilities, InputStyles};
 pub use blink_cursor::CursorBlink;
 pub use cursor::Selection;
 pub use decorations::{
-    GutterDecoration, GutterDecorationCollection, GutterMark, LineLabel, LineLabelTooltip,
-    LineLabels, LineNumbers, OverviewRulerDecoration, SpacerNote,
+    GutterDecoration, GutterDecorationCollection, GutterMark, GutterMarkColumn, LineLabel,
+    LineLabelTooltip, LineLabels, LineNumbers, OverviewRulerDecoration, SpacerNote,
     OverviewRulerDecorationCollection, OverviewRulerLane, RangeDecoration,
     RangeDecorationCollection, RangeDecorationStyle, TextDecoration, TextDecorationCollection,
 };

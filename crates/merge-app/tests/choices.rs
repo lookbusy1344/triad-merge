@@ -459,7 +459,10 @@ fn dropping_a_duplicate_outside_a_copy_changes_nothing(cx: &mut TestAppContext) 
 fn click_result_mark(cx: &mut TestAppContext, view: &Entity<MergeWindow>, line: usize) {
     view.update(cx, |view, cx| {
         view.result_editor().update(cx, |_, cx| {
-            cx.emit(gpui_kit::component::input::InputEvent::GutterMarkClick { line });
+            cx.emit(gpui_kit::component::input::InputEvent::GutterMarkClick {
+                line,
+                column: gpui_kit::base::input::GutterMarkColumn::Inner,
+            });
         });
     });
     cx.run_until_parked();

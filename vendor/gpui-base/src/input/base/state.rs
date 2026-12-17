@@ -153,10 +153,13 @@ pub enum InputEvent {
     /// spacer sits above, or the line count for a spacer after the last line.
     /// The click then places the caret as on any spacer.
     SpacerClick { line: usize },
-    /// Triad: a left press in the gutter mark column beside buffer line
-    /// `line`, whether or not a mark shows there. The press then places the
-    /// caret as any press does.
-    GutterMarkClick { line: usize },
+    /// Triad: a left press in a gutter mark column, `column`, beside buffer
+    /// line `line`, whether or not a mark shows there. The press then places
+    /// the caret as any press does.
+    GutterMarkClick {
+        line: usize,
+        column: crate::input::GutterMarkColumn,
+    },
 }
 
 /// An immutable batch of text edits emitted for one input change.
@@ -505,6 +508,8 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) gutter_marks: bool,
     /// Triad: reserve the gutter's left edge for range decorations' edge strips.
     pub(super) edge_strips: bool,
+    /// Triad: reserve a gutter column before the line numbers for outer marks.
+    pub(super) outer_gutter_marks: bool,
     /// Triad: the gutter's line label column, if shown.
     pub(super) line_labels: Option<crate::input::LineLabels>,
     /// Triad: the line numbers' text, in place of each line's index from 1.
@@ -1091,6 +1096,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             soft_wrap: true,
             gutter_marks: false,
             edge_strips: false,
+            outer_gutter_marks: false,
             line_labels: None,
             line_numbers: None,
             spacer_notes: Vec::new(),
@@ -3047,8 +3053,8 @@ impl<M: InputModeKind> InputBaseState<M> {
             if let Some(line) = self.spacer_line_at(event.position) {
                 cx.emit(InputEvent::SpacerClick { line });
             }
-            if let Some(line) = self.gutter_mark_line_at(event.position) {
-                cx.emit(InputEvent::GutterMarkClick { line });
+            if let Some((line, column)) = self.gutter_mark_line_at(event.position) {
+                cx.emit(InputEvent::GutterMarkClick { line, column });
             }
         }
 
@@ -4463,16 +4469,26 @@ impl<M: InputModeKind> InputBaseState<M> {
             .line_below_spacer_row(self.display_row_at(position)?)
     }
 
-    /// Triad: the buffer line beside `position` when it lies in the gutter mark
-    /// column, on a row of text.
-    fn gutter_mark_line_at(&self, position: Point<Pixels>) -> Option<usize> {
-        let column = self.last_layout.as_ref()?.triad_mark_column?;
-        if position.x < column.left() || position.x >= column.right() {
-            return None;
-        }
+    /// Triad: the buffer line beside `position` and the gutter mark column it
+    /// lies in, on a row of text.
+    fn gutter_mark_line_at(
+        &self,
+        position: Point<Pixels>,
+    ) -> Option<(usize, crate::input::GutterMarkColumn)> {
+        let layout = self.last_layout.as_ref()?;
+        let column = [
+            (layout.triad_mark_column, crate::input::GutterMarkColumn::Inner),
+            (layout.triad_outer_mark_column, crate::input::GutterMarkColumn::Outer),
+        ]
+        .into_iter()
+        .find_map(|(bounds, column)| {
+            bounds
+                .filter(|bounds| position.x >= bounds.left() && position.x < bounds.right())
+                .map(|_| column)
+        })?;
         let row = self.display_row_at(position)?;
         (!self.display_map.is_spacer_row(row))
-            .then(|| self.display_map.display_row_to_buffer_line(row))
+            .then(|| (self.display_map.display_row_to_buffer_line(row), column))
     }
 
     /// Triad: the hidden line range that holds `line`.
@@ -15535,6 +15551,14 @@ impl InputBaseState<crate::input::EditorMode> {
     /// default is false. See [`RangeDecoration::with_edge`](crate::input::RangeDecoration::with_edge).
     pub fn edge_strips(mut self, edge_strips: bool) -> Self {
         self.edge_strips = edge_strips;
+        self
+    }
+
+    /// Triad: reserve a gutter column between the edge strips and the line numbers for
+    /// outer marks, default is false. See
+    /// [`GutterMark::outer`](crate::input::GutterMark::outer).
+    pub fn outer_gutter_marks(mut self, outer_gutter_marks: bool) -> Self {
+        self.outer_gutter_marks = outer_gutter_marks;
         self
     }
 

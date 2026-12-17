@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::base::input::CharMark;
-use gpui_kit::base::input::{self, GutterMark, SpacerNote};
+use gpui_kit::base::input::{self, GutterMark, GutterMarkColumn, SpacerNote};
 use gpui_kit::base::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::input::{
     Editor, EditorState, Escape, InputEvent, InputState, RangeDecoration,
@@ -1213,7 +1213,7 @@ impl MergeWindow {
                             this.open_fold(&fold, cx);
                         }
                     }
-                    InputEvent::GutterMarkClick { line } => {
+                    InputEvent::GutterMarkClick { line, column: GutterMarkColumn::Inner } => {
                         this.pick_block_at(Line::new(*line), window, cx);
                     }
                     _ => {}

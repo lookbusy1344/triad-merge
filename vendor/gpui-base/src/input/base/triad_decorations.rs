@@ -1,10 +1,10 @@
 // Triad: new file. The decorations that span the editor's width or sit in triad's
 // gutter columns: full-line bands and their borders, hatching and notes on spacer
-// rows, gutter marks, edge strips, line labels and the gutter's pointers. See
-// PATCHES.md.
+// rows, gutter marks in two columns, edge strips, line labels and the gutter's
+// pointers. See PATCHES.md.
 //
 // Triad's columns sit between the fold icons and the next column out, and the
-// edge strips at the gutter's outer edge. `TextElement` reserves their widths,
+// edge strips and the outer mark column at the gutter's outer edge. `TextElement` reserves their widths,
 // asks `layout` in prepaint and paints the result in two passes: under the text
 // and over the gutter background.
 
@@ -20,7 +20,7 @@ use super::{
     InputBaseState, InputModeKind, RangeDecorationStyle, RopeExt as _, element::TextElement,
     layout::LastLayout,
 };
-use crate::input::{GutterMark, InputExtras as _, LineNumbers, SpacerNote};
+use crate::input::{GutterMark, GutterMarkColumn, InputExtras as _, LineNumbers, SpacerNote};
 
 /// Opacity of the editor foreground for full-line bands without their own color.
 pub(super) const DEFAULT_FILL_OPACITY: f32 = 0.12;
@@ -44,10 +44,28 @@ const GUTTER_BADGE_SHIFT: Pixels = px(2.);
 /// An edge strip at the gutter's outer edge, then a gap before the next column.
 pub(super) const EDGE_STRIP_WIDTH: Pixels = px(3.);
 pub(super) const EDGE_STRIP_RESERVE: Pixels = px(9.);
+/// The outer mark column after the edge strip, in place of the strip's gap:
+/// the mark 2 px in, so that it does not touch the strip. Triad's merge window
+/// gives its pick targets the same width and inset.
+const OUTER_MARK_RESERVE: Pixels = px(18.);
+const OUTER_MARK_INSET: Pixels = px(2.);
 
 /// Whether the gutter has the gutter mark column.
 pub(super) fn gutter_marks_shown<M: InputModeKind>(state: &InputBaseState<M>) -> bool {
     state.gutter_marks && state.is_code_editor()
+}
+
+/// Whether the gutter has the outer mark column, before the line numbers.
+pub(super) fn outer_marks_shown<M: InputModeKind>(state: &InputBaseState<M>) -> bool {
+    state.outer_gutter_marks && state.is_code_editor() && state.mode.line_number()
+}
+
+/// Whether the gutter shows the marks of `column`.
+fn column_shown<M: InputModeKind>(state: &InputBaseState<M>, column: GutterMarkColumn) -> bool {
+    match column {
+        GutterMarkColumn::Inner => gutter_marks_shown(state),
+        GutterMarkColumn::Outer => outer_marks_shown(state),
+    }
 }
 
 /// Whether the gutter reserves its outer edge for edge strips.
@@ -75,12 +93,14 @@ pub(super) fn inner_width<M: InputModeKind>(state: &InputBaseState<M>) -> Pixels
     line_labels_width(state) + marks
 }
 
-/// The width the gutter keeps at its outer edge for edge strips.
+/// The width the gutter keeps at its outer edge for edge strips and the outer
+/// mark column.
 pub(super) fn edge_width<M: InputModeKind>(state: &InputBaseState<M>) -> Pixels {
-    if edge_strips_shown(state) {
-        EDGE_STRIP_RESERVE
-    } else {
-        px(0.)
+    match (edge_strips_shown(state), outer_marks_shown(state)) {
+        (false, false) => px(0.),
+        (true, false) => EDGE_STRIP_RESERVE,
+        (false, true) => OUTER_MARK_RESERVE,
+        (true, true) => EDGE_STRIP_WIDTH + OUTER_MARK_RESERVE,
     }
 }
 
@@ -135,6 +155,8 @@ pub(super) struct TriadLayout {
     pub(super) cursor_hitboxes: Vec<(Hitbox, CursorStyle)>,
     /// The gutter mark column over the whole input, for presses.
     pub(super) mark_column: Option<Bounds<Pixels>>,
+    /// The outer gutter mark column over the whole input, for presses.
+    pub(super) outer_mark_column: Option<Bounds<Pixels>>,
 }
 
 pub(super) struct NoteLayout {
@@ -220,6 +242,41 @@ impl Frame {
     fn mark_column_left<M: InputModeKind>(&self, state: &InputBaseState<M>) -> Pixels {
         self.input.left() + self.inner_x + line_labels_width(state)
     }
+
+    /// The left of the outer mark column: inside the edge strip at the
+    /// gutter's outer edge.
+    fn outer_column_left<M: InputModeKind>(
+        &self,
+        state: &InputBaseState<M>,
+        last_layout: &LastLayout,
+    ) -> Pixels {
+        let strip = if edge_strips_shown(state) {
+            EDGE_STRIP_WIDTH
+        } else {
+            px(0.)
+        };
+        let gutter_left = self.input.left() + last_layout.gutter_origin_x;
+        if last_layout.gutter_side.is_left() {
+            gutter_left + strip + OUTER_MARK_INSET
+        } else {
+            gutter_left + last_layout.line_number_width
+                - strip
+                - OUTER_MARK_INSET
+                - GUTTER_MARK_WIDTH
+        }
+    }
+
+    fn column_left<M: InputModeKind>(
+        &self,
+        state: &InputBaseState<M>,
+        last_layout: &LastLayout,
+        column: GutterMarkColumn,
+    ) -> Pixels {
+        match column {
+            GutterMarkColumn::Inner => self.mark_column_left(state),
+            GutterMarkColumn::Outer => self.outer_column_left(state, last_layout),
+        }
+    }
 }
 
 /// Lay out what triad paints in the rows on screen.
@@ -233,10 +290,10 @@ pub(super) fn layout<M: InputModeKind>(
     let mut layout = TriadLayout::default();
     let text_size = text_style.font_size.to_pixels(window.rem_size());
     let rows = frame.visible_rows(last_layout);
-    let marks_shown = gutter_marks_shown(state);
     let edges_shown = edge_strips_shown(state);
+    let shown = |mark: &&GutterMark| column_shown(state, mark.column());
     let mark_layout = |mark: &GutterMark, rows: Bounds<Pixels>, clickable: bool| {
-        let left = frame.mark_column_left(state);
+        let left = frame.column_left(state, last_layout, mark.column());
         let label_color = mark.badge().unwrap_or(mark.color());
         let label = shape(mark.label().clone(), text_size, text_style, label_color, window);
         // A mark without a strip gives the label the strip's width too.
@@ -245,8 +302,10 @@ pub(super) fn layout<M: InputModeKind>(
         } else {
             GUTTER_MARK_WIDTH
         };
-        // A badge moves right, apart from the line numbers, and its label with it.
-        let label_left = left + if mark.badge().is_some() { GUTTER_BADGE_SHIFT } else { px(0.) };
+        // A badge in the inner column moves right, apart from the line numbers,
+        // and its label with it.
+        let shift = mark.badge().is_some() && mark.column() == GutterMarkColumn::Inner;
+        let label_left = left + if shift { GUTTER_BADGE_SHIFT } else { px(0.) };
         let badge = mark.badge().map(|_| {
             Bounds::new(
                 point(label_left, rows.top() + GUTTER_BADGE_INSET),
@@ -328,7 +387,7 @@ pub(super) fn layout<M: InputModeKind>(
             if let Some(color) = note.edge().filter(|_| edges_shown) {
                 layout.edges.push(edge(band, color));
             }
-            if let Some(mark) = note.gutter_mark().filter(|_| marks_shown) {
+            if let Some(mark) = note.gutter_mark().filter(shown) {
                 layout.gutter_marks.push(mark_layout(mark, band, false));
             }
             layout.spacer_notes.push(NoteLayout {
@@ -344,7 +403,7 @@ pub(super) fn layout<M: InputModeKind>(
         .range_decorations(std::slice::from_ref(&last_layout.visible_range_offset))
     {
         let full_line = decoration.style() == RangeDecorationStyle::FullLine;
-        let mark = decoration.gutter_mark().filter(|_| marks_shown);
+        let mark = decoration.gutter_mark().filter(shown);
         let edge_color = decoration.edge().filter(|_| edges_shown);
         if !full_line && mark.is_none() && edge_color.is_none() {
             continue;
@@ -407,12 +466,12 @@ pub(super) fn layout<M: InputModeKind>(
             })
             .collect();
     }
-    if marks_shown {
-        layout.mark_column = Some(Bounds::new(
-            point(frame.mark_column_left(state), frame.input.top()),
-            size(GUTTER_MARK_WIDTH, frame.input.size.height),
-        ));
-    }
+    let column = |left: Pixels| {
+        Bounds::new(point(left, frame.input.top()), size(GUTTER_MARK_WIDTH, frame.input.size.height))
+    };
+    layout.mark_column = gutter_marks_shown(state).then(|| column(frame.mark_column_left(state)));
+    layout.outer_mark_column = outer_marks_shown(state)
+        .then(|| column(frame.outer_column_left(state, last_layout)));
     layout
 }
 

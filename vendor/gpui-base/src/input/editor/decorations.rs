@@ -1,4 +1,4 @@
-// Modified for Triad: adds `RangeDecorationStyle::FullLine`, gutter marks,
+// Modified for Triad: adds `RangeDecorationStyle::FullLine`, gutter marks in two columns,
 // full-line borders with their widths, edge strips, line labels, spacer notes,
 // clickable gutter marks and line numbers by a function.
 // See PATCHES.md.
@@ -128,6 +128,17 @@ impl SpacerNote {
     }
 }
 
+/// Triad: the gutter column that holds a [`GutterMark`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GutterMarkColumn {
+    /// Between the line numbers and the text, with `gutter_marks(true)`.
+    #[default]
+    Inner,
+    /// Between the gutter's outer edge strip and the line numbers, with
+    /// `outer_gutter_marks(true)`.
+    Outer,
+}
+
 /// A label and color shown in the editor gutter beside a decorated range.
 ///
 /// The editor draws a strip in `color` beside every visual row the range
@@ -140,6 +151,7 @@ pub struct GutterMark {
     clickable: bool,
     badge: Option<Hsla>,
     strip: bool,
+    column: GutterMarkColumn,
 }
 
 impl GutterMark {
@@ -151,6 +163,7 @@ impl GutterMark {
             clickable: false,
             badge: None,
             strip: true,
+            column: GutterMarkColumn::Inner,
         }
     }
 
@@ -173,13 +186,25 @@ impl GutterMark {
         self
     }
 
+    /// Triad: show the mark in the outer column, before the line numbers. The
+    /// editor must reserve that column with `outer_gutter_marks(true)`.
+    pub fn outer(mut self) -> Self {
+        self.column = GutterMarkColumn::Outer;
+        self
+    }
+
+    /// The column that holds the mark.
+    pub fn column(&self) -> GutterMarkColumn {
+        self.column
+    }
+
     /// Whether the mark draws its strip beside its rows.
     pub fn has_strip(&self) -> bool {
         self.strip
     }
 
     /// Show a pointing hand over the mark on a range decoration's rows: a press
-    /// there acts. A press anywhere in the column emits
+    /// there acts. A press anywhere in a mark column emits
     /// `InputEvent::GutterMarkClick` whatever this says.
     pub fn clickable(mut self) -> Self {
         self.clickable = true;

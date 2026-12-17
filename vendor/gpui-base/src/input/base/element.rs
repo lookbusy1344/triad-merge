@@ -4169,6 +4169,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             triad_inner_width: super::triad_decorations::inner_width(state),
             triad_edge_width: super::triad_decorations::edge_width(state),
             triad_mark_column: None,
+            triad_outer_mark_column: None,
             ghost_lines: None,
             spacer_rows,
             gutter_side,
@@ -4624,6 +4625,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             super::triad_decorations::layout(state, &last_layout, &frame, &text_style, window)
         };
         last_layout.triad_mark_column = triad.mark_column;
+        last_layout.triad_outer_mark_column = triad.outer_mark_column;
         {
             let state = self.state.read(cx);
             let gutter = (last_layout.line_number_width > px(0.)).then(|| {
@@ -10404,6 +10406,7 @@ mod tests {
                     triad_inner_width: px(0.),
                     triad_edge_width: px(0.),
                     triad_mark_column: None,
+                    triad_outer_mark_column: None,
                     ghost_lines: None,
                     spacer_rows: Vec::new(),
                     gutter_side: crate::Side::Left,
@@ -10835,7 +10838,8 @@ mod tests {
         TriadLayout,
     };
     use crate::input::{
-        GutterMark, InputEvent, LineLabel, LineLabels, LineNumbers, Spacer, SpacerNote,
+        GutterMark, GutterMarkColumn, InputEvent, LineLabel, LineLabels, LineNumbers, Spacer,
+        SpacerNote,
     };
 
     /// An editor with folding on, `text`, laid out, and its spacers held by a
@@ -11792,7 +11796,7 @@ mod tests {
         });
         let entity = editor.editor.clone();
         clicks(&entity, &mut editor.cx, points, |event| match event {
-            InputEvent::GutterMarkClick { line } => Some(*line),
+            InputEvent::GutterMarkClick { line, .. } => Some(*line),
             _ => None,
         })
     }
@@ -11823,6 +11827,155 @@ mod tests {
             vec![point(column + px(1.), origin.y + line_height * 0.5)]
         });
         assert_eq!(lines, Vec::<usize>::new());
+    }
+
+    // Triad: the outer gutter mark column.
+
+    fn with_outer_marks(edge_strips: bool) -> impl FnOnce(EditorState) -> EditorState {
+        move |state| state.gutter_marks(true).edge_strips(edge_strips).outer_gutter_marks(true)
+    }
+
+    /// The left of the outer mark column: past the 3 px edge strip, 2 px in.
+    fn outer_column_left(input: Bounds<Pixels>, layout: &LastLayout) -> Pixels {
+        input.left() + layout.gutter_origin_x + px(3.) + px(2.)
+    }
+
+    #[gpui::test]
+    fn the_outer_mark_column_takes_the_gap_after_the_edge_strip(cx: &mut TestAppContext) {
+        let plain = triad_editor(cx, "one\ntwo", false, with_edge_strips(true)).gutter_width();
+        let mut editor = triad_editor(cx, "one\ntwo", false, with_outer_marks(true));
+        // The strip, then 18 px for the outer marks in place of the 6 px gap.
+        assert_eq!(editor.gutter_width(), plain + px(12.));
+        editor.layout(|_, layout, _, _| {
+            let (numbers_x, _) = gutter_column(layout, true, GutterColumn::LineNumbers);
+            assert_eq!(numbers_x, layout.gutter_origin_x + px(21.));
+        });
+        let mut bare = triad_editor(cx, "one\ntwo", false, with_outer_marks(false));
+        bare.layout(|_, layout, _, _| {
+            let (numbers_x, _) = gutter_column(layout, true, GutterColumn::LineNumbers);
+            assert_eq!(numbers_x, layout.gutter_origin_x + px(18.), "no strip, no 3 px");
+        });
+    }
+
+    #[gpui::test]
+    fn an_outer_mark_stands_before_the_line_numbers_and_an_inner_one_after(
+        cx: &mut TestAppContext,
+    ) {
+        let (red, blue, white) = (gpui::red(), gpui::blue(), gpui::white());
+        let mut editor = triad_editor(cx, "one\ntwo\nthree", false, with_outer_marks(true));
+        editor.update(|state, cx| {
+            state.create_range_decorations_collection(
+                vec![
+                    full_line(0..3).with_gutter_mark(
+                        GutterMark::new("1", red)
+                            .with_badge(white)
+                            .without_strip()
+                            .outer()
+                            .clickable(),
+                    ),
+                    full_line(0..3).with_gutter_mark(GutterMark::new("M", blue).without_strip()),
+                ],
+                cx,
+            );
+        });
+        editor.layout(|_, layout, input, lines| {
+            let top = input.top() + layout.visible_top;
+            let outer = lines.gutter_marks.iter().find(|mark| mark.label.text == "1").unwrap();
+            let inner = lines.gutter_marks.iter().find(|mark| mark.label.text == "M").unwrap();
+            let left = outer_column_left(input, layout);
+            // The numbers are at its right, so the badge takes no shift.
+            assert_eq!(
+                outer.badge,
+                Some(Bounds::new(
+                    point(left, top + px(1.)),
+                    size(GUTTER_MARK_WIDTH, layout.line_height - px(2.)),
+                ))
+            );
+            assert_eq!(
+                outer.click_area,
+                Some(Bounds::new(point(left, top), size(GUTTER_MARK_WIDTH, layout.line_height)))
+            );
+            assert_eq!(
+                inner.label_origin.x,
+                mark_column_left(input, layout) + (GUTTER_MARK_WIDTH - inner.label.width).half()
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn an_outer_mark_on_a_spacer_note_stands_in_the_outer_column(cx: &mut TestAppContext) {
+        let red = gpui::red();
+        let mut editor = triad_editor(cx, "a\nb", false, with_outer_marks(true));
+        editor.set_spacers(vec![Spacer::above(1, 1)]);
+        editor.update(|state, cx| {
+            state.set_spacer_notes(
+                vec![SpacerNote::new(1, "", red)
+                    .with_gutter_mark(GutterMark::new("1", red).without_strip().outer())],
+                cx,
+            );
+        });
+        editor.layout(|_, layout, input, lines| {
+            let [mark] = lines.gutter_marks.as_slice() else {
+                panic!("one mark");
+            };
+            assert_eq!(
+                mark.label_origin,
+                point(
+                    outer_column_left(input, layout) + (GUTTER_MARK_WIDTH - mark.label.width).half(),
+                    input.top() + layout.visible_top + layout.line_height,
+                )
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn an_outer_mark_is_hidden_without_the_outer_column(cx: &mut TestAppContext) {
+        let mut editor = triad_editor(cx, "one\ntwo", false, with_edge_strips(true));
+        editor.update(|state, cx| {
+            state.create_range_decorations_collection(
+                vec![full_line(0..3).with_gutter_mark(GutterMark::new("1", gpui::red()).outer())],
+                cx,
+            );
+        });
+        editor.layout(|_, _, _, lines| assert!(lines.gutter_marks.is_empty()));
+    }
+
+    #[gpui::test]
+    fn a_click_names_the_mark_column_it_falls_in(cx: &mut TestAppContext) {
+        let mut editor = triad_editor(cx, "a\nb", false, with_outer_marks(true));
+        let points = editor.layout(|state, layout, input, _| {
+            let row = |row: f32| state.last_bounds.unwrap().origin.y + layout.line_height * row;
+            let outer = outer_column_left(input, layout);
+            vec![
+                point(outer + px(1.), row(0.5)),
+                point(mark_column_left(input, layout) + px(1.), row(1.5)),
+                // The edge strip, outside both columns.
+                point(input.left() + layout.gutter_origin_x + px(1.), row(0.5)),
+                point(outer + GUTTER_MARK_WIDTH - px(1.), row(1.5)),
+            ]
+        });
+        let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let sink = seen.clone();
+        let entity = editor.editor.clone();
+        let _subscription = editor.cx.update(|_, cx| {
+            cx.subscribe(&entity, move |_, event: &InputEvent, _| {
+                if let InputEvent::GutterMarkClick { line, column } = event {
+                    sink.borrow_mut().push((*line, *column));
+                }
+            })
+        });
+        for point in points {
+            editor.cx.simulate_mouse_down(point, MouseButton::Left, gpui::Modifiers::default());
+            editor.cx.simulate_mouse_up(point, MouseButton::Left, gpui::Modifiers::default());
+        }
+        assert_eq!(
+            seen.take(),
+            [
+                (0, GutterMarkColumn::Outer),
+                (1, GutterMarkColumn::Inner),
+                (1, GutterMarkColumn::Outer),
+            ]
+        );
     }
 
     #[test]

@@ -110,7 +110,7 @@ The directory, stack, history, absorb and split windows use `tool_window` and `p
 
 `file_list`, in `edit` on directories, after the git panel of Zed docked at the left. It is 260 px wide, with a 1 px `border` at its right. In the split and absorb windows, the file list fills the top of a column 320 px wide, with the 1 px `border` at the right of the column. The commit list is under it, under a 1 px `border` and a header that counts the commits as changes, as the header of the file list counts the files. The buttons that add or place commits stand at the right of that header, and the window header keeps the buttons that write. The two lists each take half of the column, and each scrolls on its own. The column is wider than the file list of `edit`, to hold the summaries and description fields of the commits. It is under the toolbar and over the status bar, at 12 px chrome text. It uses the header, rows and list inset of a tool window (§ Tool windows).
 
-- **Dots.** In the split and absorb windows, the mark column holds one 8 px dot for each change of the file, 4 px apart, in the colour of its commit, or `muted_foreground` for `@`. The commits take nine fixed hues (`route_view::COMMIT_COLOURS`), because the theme has no series of nine. The same colour marks the change in the gutter of the panes. On the `@` side, a change in a commit takes the commit's colour for its band and changed characters. A change in `@` takes the `resolved` colour there. The `@-` side takes a neutral grey for every change: `#737373` light and `#a6a6a6` dark, the tones' lightness with no hue. With more than one commit, a commit's number in the gutter stands in white on a badge of the commit's colour, because a bare digit reads as a line number. `○`, `●` and `@` need no badge. A mark in the split panes has no strip, because the band shows its lines. Its label and badge take the whole 15 px mark column. These colours take the place of the left and right colours, because a split always compares a parent with `@`. The nine hues leave out red and green, which mean removed and added. Each hue is 25° or more from the default change-ID chip, so a chip stands out on the band of its row. A commit's section in the commit column has a band of its colour at the band opacity, and its chosen outline takes the colour. In the absorb window, the commits a hunk may go into take the hues in order, children first, and commit 10 takes the first hue again. Each commit row starts with its digit, 1 to 9, as a lead.
+- **Dots.** In the split and absorb windows, the mark column holds one 8 px dot for each change of the file, 4 px apart, in the colour of its commit, or `muted_foreground` for `@`. The commits take nine fixed hues (`route_view::COMMIT_COLOURS`), because the theme has no series of nine. The same colour marks the change in the gutter of the panes. On the `@` side, a change in a commit takes the commit's colour for its band and changed characters. A change in `@` takes the `resolved` colour there. The `@-` side takes a neutral grey for every change: `#737373` light and `#a6a6a6` dark, the tones' lightness with no hue. With more than one commit, a commit's number in the gutter stands in white on a badge of the commit's colour, because a bare digit reads as a line number. `○`, `●` and `@` need no badge. A mark in the split panes has no strip, because the band shows its lines. Its label and badge take the whole 15 px mark column, to the left of the line numbers (§ Gutter order). These colours take the place of the left and right colours, because a split always compares a parent with `@`. The nine hues leave out red and green, which mean removed and added. Each hue is 25° or more from the default change-ID chip, so a chip stands out on the band of its row. A commit's section in the commit column has a band of its colour at the band opacity, and its chosen outline takes the colour. In the absorb window, the commits a hunk may go into take the hues in order, children first, and commit 10 takes the first hue again. Each commit row starts with its digit, 1 to 9, as a lead.
 - **Marks.** `●` kept whole, `◐` kept in part, `○` not kept. These are the glyphs of the pick targets. They are in a 16 px column, 8 px in from the right edge of the row and 8 px from the path. The mark of the header is in the same column. A mark that keeps nothing is muted. Its accessible name tells the state in words.
 - **Note.** The instructions of jj are between the header and the list, over a 1 px `border`. They are muted, 12 px in from the sides, with 4 px above and below. They wrap, and scroll after 160 px.
 
@@ -142,7 +142,7 @@ The search panel of the result comes from gpui-component, with the layout of the
 
 ## Current region and ruler
 
-At rest, the current region shows as a 3 px bar, 6 px in from the left edge of each pane. In the top panes, `BAR_INSET` and `PICK_INSET` set this. In the result and the panes of the diff window, the padding of the editor and `EDGE_STRIP_WIDTH` set it. A 6 px gap follows before the line numbers, so the bar looks the same in all panes. The panes of the diff window and its unified pane draw the same bar next to the current difference.
+At rest, the current region shows as a 3 px bar, 6 px in from the left edge of each pane. In the top panes, `BAR_INSET` and `PICK_INSET` set this. In the result and the panes of the diff window, the padding of the editor and `EDGE_STRIP_WIDTH` set it. A 6 px gap follows before the line numbers, so the bar looks the same in all panes. In the split and absorb panes, the routing mark column follows in place of the gap (§ Gutter order). The panes of the diff window and its unified pane draw the same bar next to the current difference.
 
 The frame of a jump is 1 px (`blink::BORDER`), so it looks like an outline next to the borders of the blocks. It shows only while the jump blinks. In an editor, it is around the text of the lines. In a top pane, it is over the text column of each row. The bar also goes down the filler rows and placeholder rows of the current region, as it does in the top panes.
 
@@ -195,6 +195,26 @@ The merge and diff windows end in `status_bar::bar`, after the `StatusBar` of Ze
 | Controls in one toolbar group | 4 px | `gap_1()` |
 | Toolbar groups | 16 px | `gap_4()` |
 | The ends of a toolbar and the window edge | 8 px | `px_2()` |
+
+## Gutter order
+
+In every pane, a control that picks or routes a change stands to the left of the line numbers. A mark that names the source or state of a line stands to the right of the line numbers.
+
+- Left: the pick targets of the top panes, and the routing marks of the split and absorb panes.
+- Right: the origin column, the conflict mark of the top panes, the input marks of the result, and the move mark `M` of the diff window.
+
+A click on a mark at the right can also act, as on a mark of the result. That mark stays at the right because its first job is to name the line.
+
+From the left, a pane of the split and absorb windows has these parts:
+
+1. The padding of the editor, 6 px.
+2. The 3 px bar of the current change (`EDGE_STRIP_WIDTH` in `vendor/gpui-base`).
+3. The routing mark column, 18 px, the width of a pick target. The mark is 15 px wide, 2 px in from its left edge (`GutterMark::outer`).
+4. The line numbers.
+5. The mark column of the diff window, which holds `M`.
+6. A 6 px gap, then the text.
+
+Thus the line numbers start 27 px from the left edge of the pane, as in the top panes. The diff window outside split and absorb has no routing mark column, and a 6 px gap follows the bar.
 
 ## Top panes
 

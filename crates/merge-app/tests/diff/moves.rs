@@ -10,7 +10,10 @@ const MOVED_RIGHT: &str = "a\nb\nc\nn\nm1\nm2\no\n";
 fn click_gutter_mark(cx: &mut TestAppContext, o: &Opened, side: Side, line: usize) {
     o.view.update(cx, |view, cx| {
         view.editor(side).update(cx, |_, cx| {
-            cx.emit(gpui_kit::component::input::InputEvent::GutterMarkClick { line });
+            cx.emit(gpui_kit::component::input::InputEvent::GutterMarkClick {
+                line,
+                column: gpui_kit::base::input::GutterMarkColumn::Inner,
+            });
         });
     });
     cx.run_until_parked();
