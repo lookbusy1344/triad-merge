@@ -641,3 +641,42 @@ fn only_the_chunks_on_screen_parse_until_the_rows_move(cx: &mut TestAppContext) 
     cx.run_until_parked();
     assert_eq!(row_keyword(cx, &view, FAR_LINE), keyword);
 }
+
+/// The line of a long merge that starts a block comment, three lines before the chunk cut
+/// at `CHUNK_LINES`, which follows the blank lines inside the comment.
+const COMMENT_LINE: usize = merge_syntax::syntax::CHUNK_LINES - 3;
+/// A line in the comment, after the cut, that reads as a function alone.
+const IN_COMMENT_LINE: usize = merge_syntax::syntax::CHUNK_LINES;
+/// A changed line after the comment, the second conflict.
+const AFTER_COMMENT_LINE: usize = merge_syntax::syntax::CHUNK_LINES + 2;
+
+fn rust_with_a_comment_across_a_cut(name: &str) -> String {
+    (0..LONG_LINES)
+        .map(|n| match n {
+            COMMENT_LINE => "/*\n".to_owned(),
+            _ if n == COMMENT_LINE + 1 || n == COMMENT_LINE + 2 => "\n".to_owned(),
+            _ if n == IN_COMMENT_LINE + 1 => "*/\n".to_owned(),
+            NEAR_LINE | AFTER_COMMENT_LINE => format!("fn {name}() {{}}\n"),
+            _ => format!("fn f{n}() {{}}\n"),
+        })
+        .collect()
+}
+
+#[gpui_kit::test]
+fn a_comment_across_a_chunk_cut_colours_as_a_comment(cx: &mut TestAppContext) {
+    let settings = WindowSettings {
+        file_names: three_way("a.rs"),
+        syntax: Syntax::Highlighted,
+        ..WindowSettings::default()
+    };
+    let [base, left, right] = ["base", "left", "right"].map(rust_with_a_comment_across_a_cut);
+    let (window, view, _) = open_with(cx, doc(&base, &left, &right), &settings);
+    act(cx, window, TestWindowExt::render_frame);
+    cx.run_until_parked();
+    act(cx, window, |window, cx| {
+        window.click(merge_app::toolbar::Tool::NextConflict.id(), cx);
+    });
+    act(cx, window, TestWindowExt::render_frame);
+    cx.run_until_parked();
+    assert_eq!(row_keyword(cx, &view, IN_COMMENT_LINE), capture(cx, "comment"));
+}

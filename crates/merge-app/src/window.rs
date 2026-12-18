@@ -1109,26 +1109,43 @@ impl MergeWindow {
         .detach();
     }
 
-    /// The inputs' syntax under `language`, none parsed yet: each chunk parses when its rows
-    /// show (`docs/DESIGN.md` §F4).
+    /// The inputs' syntax under `language`, none cut or parsed yet: each chunk parses when
+    /// its rows show (`docs/DESIGN.md` §F4).
     fn input_syntax(language: Language, doc: &MergeDocument) -> InputSyntax {
-        let grammar = match syntax::grammar(language) {
-            Ok(grammar) => grammar,
-            Err(error) => {
-                tracing::warn!(%error, "the top panes show plain");
-                return InputSyntax::default();
-            }
-        };
         let inputs = doc.inputs();
         let sides = (0..inputs.sides().len()).map(Source::Side);
         let bases = (0..inputs.bases().len()).map(Source::Base);
         let texts = sides.chain(bases).map(|source| (source, inputs.text(source)));
-        InputSyntax::new(grammar, texts, merge_syntax::syntax::CHUNK_LINES, Limits::DEFAULT)
+        InputSyntax::building(language, texts, merge_syntax::syntax::CHUNK_LINES, Limits::DEFAULT)
     }
 
-    /// Parse the queued chunks off the UI thread, as many as each input has parses free. A
-    /// chunk's rows draw in colour when it lands.
+    /// Build the grammar, cut the inputs into chunks and check the cuts, and parse the queued
+    /// chunks, as many as each input has parses free, off the UI thread. A chunk's rows draw in colour when
+    /// it lands.
     fn start_parses(&mut self, cx: &mut Context<Self>) {
+        if let Some(language) = self.syntax.take_grammar() {
+            cx.spawn(async move |this, cx| {
+                let grammar = cx.background_spawn(async move { syntax::grammar(language) }).await;
+                ignore_closed_view(this.update(cx, |this, cx| {
+                    this.syntax.grammar_landed(grammar);
+                    this.start_parses(cx);
+                    cx.notify();
+                }));
+            })
+            .detach();
+        }
+        for step in self.syntax.take_cut_steps() {
+            cx.spawn(async move |this, cx| {
+                let source = step.source;
+                let landed = cx.background_spawn(async move { step.run() }).await;
+                ignore_closed_view(this.update(cx, |this, cx| {
+                    this.syntax.cut_landed(source, landed);
+                    this.start_parses(cx);
+                    cx.notify();
+                }));
+            })
+            .detach();
+        }
         while let Some(parse) = self.syntax.next_parse() {
             cx.spawn(async move |this, cx| {
                 let (source, chunk) = (parse.source, parse.chunk);

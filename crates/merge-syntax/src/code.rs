@@ -24,7 +24,9 @@ impl Grammar {
 
 /// Whether each of `points`, a line of `text` and a byte of that line, lies in code: outside
 /// the comments and strings of `grammar`. The text parses a chunk of `chunk_lines` lines at a
-/// time, as [`syntax::highlight`] parses it, and only the chunks that hold a point parse.
+/// time, as [`syntax::highlight`] parses it. The cuts of the chunks through the last point
+/// are checked ([`syntax::clean_starts`]), and only the chunks that hold a point parse for
+/// spans.
 /// `points` come in rising order. A point past the text is code.
 #[must_use]
 pub fn in_code(
@@ -37,7 +39,8 @@ pub fn in_code(
         return Vec::new();
     }
     let count = text.line_count();
-    let starts = syntax::chunk_starts(text, chunk_lines);
+    let last = points.last().map_or(0, |&(line, _)| line);
+    let starts = syntax::clean_starts(grammar, text, syntax::chunk_starts(text, chunk_lines), last);
     let mut parsed: Option<(usize, syntax::LineSpans)> = None;
     points
         .iter()
@@ -103,6 +106,51 @@ let s = \"a - b\";
         let source = "let a = 1;\nlet b = 2;\nlet s = \"x - y\"; let c = d - e;\n";
         let code = in_code(&rust(), &text(source), &[(0, 4), (2, 11), (2, 27)], 1);
         assert_eq!(code, [true, false, true]);
+    }
+
+    #[test]
+    fn a_comment_across_a_cut_is_no_code() {
+        // Four-line chunks cut before line 4, inside the block comment over lines 2..6.
+        let source = "fn a() {}\n\n/* one\n\ntwo - three\n*/\nlet b = c - d;\n";
+        let code = in_code(&rust(), &text(source), &[(4, 4), (6, 10)], 4);
+        assert_eq!(code, [false, true]);
+    }
+
+    fn bash() -> Grammar {
+        Grammar::new(
+            tree_sitter_bash::LANGUAGE.into(),
+            "bash",
+            "(comment) @comment [(string) (raw_string)] @string",
+            "",
+        )
+        .expect("the query compiles")
+    }
+
+    #[test]
+    fn a_string_across_a_cut_is_no_code_when_the_chunk_after_parses_clean() {
+        // A string over lines 0..5, then a comment. Line 3 starts at column 0 after a blank
+        // line, so three-line chunks cut before it. Lines 3..6 alone parse clean: the `"` on
+        // line 4 opens a string that the `"` in the comment closes.
+        let source = "echo \"a\nb\n\nx \u{2013} y\n\"\n# \"\necho b \u{2013} c\n";
+        let code = in_code(&bash(), &text(source), &[(3, 2), (6, 7)], 3);
+        assert_eq!(code, [false, true]);
+    }
+
+    #[test]
+    fn a_string_that_closes_after_a_cut_leaves_the_next_chunk_code() {
+        // A string from line 1 closes on line 4, after the cut at line 3. The en dash on
+        // line 7 is code, past the cut at line 6.
+        let source = "echo a\necho \"b\n\nc\n\"\n\necho \"d\" e\nf \u{2013} g\n";
+        let code = in_code(&bash(), &text(source), &[(7, 2)], 3);
+        assert_eq!(code, [true]);
+    }
+
+    #[test]
+    fn a_string_that_closes_after_the_cut_after_the_last_point_is_no_code() {
+        // The string from line 1 closes on line 4, after the cut at line 3.
+        let source = "echo a\necho \"x \u{2013} y\n\nz\n\"\n";
+        assert_eq!(syntax::chunk_starts(&text(source), 3), [0, 3]);
+        assert_eq!(in_code(&bash(), &text(source), &[(1, 8)], 3), [false]);
     }
 
     #[test]
