@@ -6,6 +6,10 @@ This file lists the known problems in `gpui-kit` 1.0.0 (upstream commit `9c586e3
 
 `RangeDecorationStyle::Fill` paints the extent of the glyphs. Thus a short line gets a short band. The upstream gutter decorations have no text labels and no click events. The vendored `gpui-base` of triad adds `RangeDecorationStyle::FullLine` and `GutterMark` ([PATCHES.md](../vendor/gpui-base/PATCHES.md)).
 
+## The editor highlighter compiles its query on the UI thread
+
+`TreeSitterInputHighlighter::new` compiles the highlight query of its language for each editor, on the UI thread. Swift takes 128 ms, TypeScript 33 ms and Rust 15 ms. triad installs its own chunked highlighter in each editor, which builds its grammar off the UI thread (`DESIGN.md` §F4.1).
+
 ## The tests of the published crate do not compile
 
 The published crate does not include the workspace README that the `TextView` tests include. The vendored tests use the README of the crate.

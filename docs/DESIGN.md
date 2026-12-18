@@ -900,9 +900,9 @@ The top panes are rows triad draws, and their texts never change.
 - A Markdown fence names its language in its info string. The name resolves as gpui-component's registry resolves it, aliases such as `rs` and `py` included. Each language a fence may name builds its grammar the first time a parse meets it, off the UI thread, and reserves 1 024 capture indexes: Markdown's grammar builds in 5 ms, against 214 ms with all 17 others built at once (release build).
 - A combined injection, Markdown's inline text, parses the ranges of all its matches as one text. As in the editors, inline Markdown leaves out the ranges with no markup byte and keeps the bytes between the rest.
 
-#### F4.1 The editors past `syntax-whole-file-max-lines`
+#### F4.1 The editors
 
-Below `syntax-whole-file-max-lines` (20 000) gpui-component's highlighter parses the editor whole. Above it, triad's (`editor_syntax.rs`) cuts the rope by §F4's rule in one pass, off the UI thread, and parses chunks as the editor draws them. An edit merges the chunks it touches into one with a new id; a late parse of an old chunk drops; the check after an edit cuts each chunk past twice `CHUNK_LINES` again, off the UI thread, and the chunks it gives replace those it read (`ChunkedSpans::recut`); an edit whose rows do not match the chunks cuts afresh. The grammar builds at the first parse or check, off the UI thread (`LazyGrammar`). Swift's grammar takes 132 ms to build, TypeScript's 31 ms and Rust's 12 ms (debug build). The editor's first update carries an edit, so a rebuilt highlighter takes the whole text as a fresh cut.
+The result editor, the two diff panes and the unified pane colour with triad's highlighter (`editor_syntax.rs`) at every length. The diff panes and the unified pane share one factory and its grammar. The editors use the grammar, query and cut rule of the top panes. gpui-component's highlighter compiles its highlight query on the UI thread for each editor: 128 ms for Swift, 33 ms for TypeScript and 15 ms for Rust. triad does not install it. triad's highlighter cuts the rope by §F4's rule in one pass, off the UI thread, and parses chunks as the editor draws them. An edit merges the chunks it touches into one with a new id; a late parse of an old chunk drops; the check after an edit cuts each chunk past twice `CHUNK_LINES` again, off the UI thread, and the chunks it gives replace those it read (`ChunkedSpans::recut`); an edit whose rows do not match the chunks cuts afresh. The grammar builds at the first parse or check, off the UI thread (`LazyGrammar`). Swift's grammar takes 132 ms to build, TypeScript's 31 ms and Rust's 12 ms (debug build). The editor's first update carries an edit, so a rebuilt highlighter takes the whole text as a fresh cut. The editor draws plain until the parse of a chunk lands. After an edit, the chunk keeps its old spans, with none on the edited lines, until it parses again.
 
 ### F5 Language detection
 
@@ -916,7 +916,7 @@ gpui-component's light comment colour `#007fff` is 3.83:1 on white and 2.8–3.4
 
 #### F6.3 Measured cost
 
-A full parse costs about 90 bytes per byte of text: one 3.2 MB file of real Rust takes about 290 MB, and full parses of three 100k-line inputs reached 1 GB. Colouring costs about 31 µs per generated line and 10 µs per line of real Rust, parse, query and paint together. Hence chunks on screen only (§F4) and whole-file editors only up to 20 000 lines (§F4.1).
+A full parse costs about 90 bytes per byte of text: one 3.2 MB file of real Rust takes about 290 MB, and full parses of three 100k-line inputs reached 1 GB. Colouring costs about 31 µs per generated line and 10 µs per line of real Rust, parse, query and paint together. Hence chunks on screen only, in the top panes (§F4) and the editors (§F4.1).
 
 `script/measure-app 120 rs`, 2026-12-11, the range over six runs. The `rs` run names the output `out.rs`, so all four texts parse as Rust; the generated lines parse with error nodes.
 
@@ -930,7 +930,7 @@ A full parse costs about 90 bytes per byte of text: one 3.2 MB file of real Rust
 
 At 1M lines the first frame takes 875–901 ms in the `type` and `pick` modes and 755–797 ms in the others.
 
-The editors parse inline Markdown as one text from the first range with markup to the last, so a block line between two, such as a link reference definition, takes inline colours from text a chunk of the top panes may not hold. There the two can differ; whole, they match.
+gpui-component's highlighter parses inline Markdown as one text from the first range with markup to the last, so a block line between two, such as a link reference definition, takes inline colours from text a chunk of triad's may not hold. There the two can differ; whole, they match.
 
 The rows on screen colour 24–71 ms after the first frame; a chunk scrolled to parses in about 60 ms. Spans take about 12 bytes per capture run: the top panes stay within about 50 MB of plain text at 1M lines, the chunked result within 70 MB.
 
@@ -938,10 +938,10 @@ The rows on screen colour 24–71 ms after the first frame; a chunk scrolled to 
 
 1. Razor is deferred. Further grammars wait for a requested language (PLAN.md §3.3), one per commit.
 2. The edit recorder moves to a gpui-base edit observer (§F3).
-3. The top panes keep chunked capture spans; the editors highlight whole files up to `syntax-whole-file-max-lines` (owner, 2026-11-03).
+3. The top panes keep chunked capture spans (owner, 2026-11-03).
 4. triad sets its own light colours for captures under 3:1 on a band (owner, 2026-11-03).
 5. The top panes parse only the chunks on screen and their neighbours, and keep 16 per input (owner, 2026-11-04).
-6. Past `syntax-whole-file-max-lines` the editors parse a chunk at a time with triad's highlighter (owner, 2026-11-04).
+6. The editors parse a chunk at a time with triad's highlighter at every length. `syntax-whole-file-max-lines` is retired (owner, 2026-12-18).
 
 ## H. Diff editor
 

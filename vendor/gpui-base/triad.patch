@@ -2803,12 +2803,13 @@
              auto_closed_pairs: Default::default(),
 --- a/src/input/base/state.rs
 +++ b/src/input/base/state.rs
-@@ -1,2 +1,4 @@
+@@ -1,2 +1,5 @@
 +// Modified for Triad: the edit observer, triad's decorations, hidden lines, char marks, the
-+// spacer and gutter mark clicks, the sideways filter, the viewport observer. See PATCHES.md.
++// spacer and gutter mark clicks, the sideways filter, the viewport observer, the highlight
++// styles for tests. See PATCHES.md.
  //! A text input field that allows the user to enter text.
  //!
-@@ -150,4 +152,15 @@
+@@ -150,4 +153,15 @@
      Focus,
      Blur,
 +    /// Triad: a left click on a spacer row. `line` is the buffer line the
@@ -2824,7 +2825,7 @@
 +    },
  }
  
-@@ -494,4 +507,23 @@
+@@ -494,4 +508,23 @@
      pub(super) replaceable: bool,
      pub(super) soft_wrap: bool,
 +    /// Triad: reserve a gutter column for range decoration marks.
@@ -2848,7 +2849,7 @@
 +    pub(super) observed_lines: Option<Vec<std::ops::Range<usize>>>,
      pub(super) wrapping_indent: WrappingIndent,
      /// When false, Tab inserts a literal tab instead of indenting.
-@@ -878,4 +910,12 @@
+@@ -878,4 +911,12 @@
      }
  
 +    /// Triad: hide whole buffer lines, `[start, end)` each, in place of the
@@ -2861,13 +2862,13 @@
 +
      /// Wrap the text for `font`, `font_size` and `width` before the first
      /// layout, so that [`DisplayMap::wrap_row_count`] is known on the first frame.
-@@ -902,4 +942,5 @@
+@@ -902,4 +943,5 @@
          self.display_map
              .set_tab_size(self.mode.tab_size().tab_size, cx);
 +        self.display_map.set_char_marker(self.char_marker, cx);
          self.display_map
              .on_layout_changed(self.soft_wrap.then_some(wrap_width), cx);
-@@ -1081,4 +1122,14 @@
+@@ -1081,4 +1123,14 @@
              replaceable: true,
              soft_wrap: true,
 +            gutter_marks: false,
@@ -2882,7 +2883,7 @@
 +            observed_lines: None,
              wrapping_indent: WrappingIndent::default(),
              indent_with_tab: true,
-@@ -1259,4 +1310,26 @@
+@@ -1259,4 +1311,43 @@
      }
  
 +    /// Triad: send every edit to `observer`, as the highlighter gets it: one edit, or the
@@ -2907,9 +2908,26 @@
 +        self.observed_lines = None;
 +    }
 +
++    /// Triad: the styles that the highlighter gives the bytes `range`, as the editor paints
++    /// them. Empty when the editor has no highlighter.
++    #[cfg(feature = "test-support")]
++    pub fn highlight_styles(
++        &self,
++        range: Range<usize>,
++    ) -> Vec<(Range<usize>, gpui::HighlightStyle)> {
++        self.mode
++            .highlighter()
++            .and_then(|highlighter| {
++                highlighter.borrow().as_ref().map(|highlighter| {
++                    highlighter.styles(&range, self.editor_style.highlight_styles.as_ref())
++                })
++            })
++            .unwrap_or_default()
++    }
++
      /// Install a default adapter without replacing an application-provided one.
      pub fn ensure_highlighter_factory(&mut self, factory: InputHighlighterFactory) {
-@@ -1717,4 +1790,9 @@
+@@ -1717,4 +1808,9 @@
      }
  
 +    /// Triad: whether the editor shows its whitespace.
@@ -2919,7 +2937,7 @@
 +
      /// Empty rows reserved below the last line of content ("scroll
      /// beyond last line"), code-editor mode only. Mirrors VSCode's
-@@ -3039,4 +3117,14 @@
+@@ -3039,4 +3135,14 @@
          }
  
 +        // Triad: presses the application acts on.
@@ -2934,7 +2952,7 @@
 +
          self.selecting = true;
          let (offset, line_end_affinity, columns_past_line_end) =
-@@ -3232,4 +3320,9 @@
+@@ -3232,4 +3338,9 @@
          let old_offset = self.scroll_handle.offset();
          let old_y_f64 = self.effective_scroll_y_f64();
 +        // Triad: the sideways part goes through the filter.
@@ -2944,21 +2962,21 @@
 +            .map_or(delta.x, |filter| filter(event.touch_phase, -old_offset.x, delta));
          let precise = matches!(event.delta, gpui::ScrollDelta::Pixels(_));
          if !precise || !self.scroll_bounce || cx.reduce_motion() || !self.overflows_vertically() {
-@@ -3278,5 +3371,5 @@
+@@ -3278,5 +3389,5 @@
              if delta.x != px(0.) {
                  self.update_scroll_offset_parts(
 -                    old_offset.x + delta.x,
 +                    old_offset.x + sideways,
                      self.effective_scroll_y_f64(),
                      cx,
-@@ -3305,5 +3398,5 @@
+@@ -3305,5 +3416,5 @@
              }
              self.update_scroll_offset_parts(
 -                old_offset.x + delta.x,
 +                old_offset.x + sideways,
                  old_y_f64 + f64::from(f32::from(delta.y)),
                  cx,
-@@ -4792,8 +4885,75 @@
+@@ -4792,8 +4903,75 @@
                  }
              }
 +            // Triad: hidden lines go to the end of the line before them, or
@@ -3034,7 +3052,7 @@
 +
      /// If offset falls on a hidden (folded) line, clamp forward to the start of
      /// the fold end line (first visible position after the fold).
-@@ -4806,4 +4966,16 @@
+@@ -4806,4 +4984,16 @@
                  }
              }
 +            // Triad: hidden lines go to the start of the line after them, or
@@ -3051,7 +3069,7 @@
 +            }
          }
          offset
-@@ -15709,5 +15881,462 @@
+@@ -15709,5 +15899,462 @@
      }
  
 +    // Triad: rounding is not an edge.
@@ -3514,7 +3532,7 @@
 +    #[gpui::test]
      fn enter_keeps_a_deeper_next_line_indent(cx: &mut TestAppContext) {
          let view = InputView::<EditorMode>::new(cx);
-@@ -16450,4 +17079,93 @@
+@@ -16450,4 +17097,93 @@
          }
          cx.notify();
 +    }

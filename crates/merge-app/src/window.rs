@@ -454,8 +454,6 @@ pub struct WindowSettings {
     pub line_ending: OutputEnding,
     /// The result colours its text by the language its file names name (spec §6.4).
     pub syntax: Syntax,
-    /// The longest result, in lines, its editor colours by syntax (spec §6.4).
-    pub syntax_max_lines: usize,
     /// The most bytes a file the window's run reads may hold (spec §4.1).
     pub limit: ByteLimit,
     /// Where the inputs' line origins come from; none for a merge no VCS started.
@@ -546,7 +544,6 @@ impl Default for WindowSettings {
             unresolved_save: UnresolvedSave::Confirm,
             line_ending: OutputEnding::Keep,
             syntax: Syntax::Highlighted,
-            syntax_max_lines: merge_config::settings::DEFAULT_SYNTAX_MAX_LINES,
             limit: ByteLimit::DEFAULT,
             origins: None,
             options: MergeOptions::default(),
@@ -639,15 +636,6 @@ fn with_rows(doc: MergeDocument, panes: PaneSet) -> Result<(MergeDocument, RowMa
     Ok((doc, rows))
 }
 
-/// How the result editor colours by syntax.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Highlighter {
-    /// gpui-component's highlighter parses the whole file.
-    Whole,
-    /// Past `syntax-whole-file-max-lines`, a chunk at a time (`editor_syntax`).
-    Chunked,
-}
-
 pub struct MergeWindow {
     menu_bar: crate::menu_bar::WindowMenu,
     /// Keeps the window at `window_size` across a frame triad draws.
@@ -665,7 +653,6 @@ pub struct MergeWindow {
     /// Each input's lookalike characters, once found (spec §5).
     input_lookalikes: Vec<(Source, Lookalikes)>,
     colouring: Colouring,
-    result_highlighter: Highlighter,
     /// The inputs' parse has started; it runs once, when the colours first show.
     parsing: bool,
     headings: Vec<Heading>,
@@ -866,8 +853,8 @@ fn language(doc: &MergeDocument, settings: &WindowSettings) -> Option<Language> 
     merge_session::language(names, doc.inputs())
 }
 
-/// The result editor on `doc`'s text, recording its edits in `recorded`, and whether it
-/// colours a chunk at a time.
+/// The result editor on `doc`'s text, recording its edits in `recorded`. It colours a chunk
+/// at a time (`editor_syntax`).
 fn result_editor(
     doc: &MergeDocument,
     settings: &WindowSettings,
@@ -876,7 +863,7 @@ fn result_editor(
     recorded: &Recorded,
     window: &mut Window,
     cx: &mut Context<MergeWindow>,
-) -> (Entity<EditorState>, Highlighter) {
+) -> Entity<EditorState> {
     // The editor needs its own copy of the starting text.
     let text = doc.text();
     let presentation = editor_sync::Presentation {
@@ -885,16 +872,14 @@ fn result_editor(
         whitespace: settings.whitespace.shown(),
         tabs: settings.typography.tab_size(),
     };
-    let chunked = colouring.chunked_factory(doc.line_count());
-    let highlighter = if chunked.is_some() { Highlighter::Chunked } else { Highlighter::Whole };
-    let editor = cx.new(|cx| {
+    let factory = colouring.editor_factory();
+    cx.new(|cx| {
         let mut state = presentation.editor(text, recorded, window, cx);
-        if let Some(factory) = chunked {
+        if let Some(factory) = factory {
             state.set_highlighter_factory(factory, cx);
         }
         state
-    });
-    (editor, highlighter)
+    })
 }
 
 impl MergeWindow {
@@ -928,10 +913,8 @@ impl MergeWindow {
         let inherited = Inherited::find(&doc, &settings.parents);
         let bands = marks::bands(&doc, &inherited);
         let decorations = region_decorations(&bands, tones);
-        let colouring =
-            Colouring::new(language(&doc, settings), settings.syntax, settings.syntax_max_lines);
-        let (result, result_highlighter) =
-            result_editor(&doc, settings, wrap, colouring, &recorded, window, cx);
+        let colouring = Colouring::new(language(&doc, settings), settings.syntax);
+        let result = result_editor(&doc, settings, wrap, colouring, &recorded, window, cx);
         // `show_folds` sets the spacers once the window stands.
         let (regions, [edge, frame, found_flash]) = result.update(cx, |state, cx| {
             let regions = state.create_range_decorations_collection(decorations, cx);
@@ -982,7 +965,6 @@ impl MergeWindow {
             syntax,
             input_lookalikes: Vec::new(),
             colouring,
-            result_highlighter,
             parsing: colouring.language().is_some(),
             headings: headings(&doc, panes, &settings.file_names),
             result_heading: result_heading(&doc, settings),
@@ -1271,12 +1253,6 @@ impl MergeWindow {
     #[must_use]
     pub fn result_title(&self) -> &SharedString {
         &self.result_heading.title
-    }
-
-    /// Whether the result editor colours a chunk at a time, past `syntax-whole-file-max-lines`.
-    #[must_use]
-    pub fn result_chunked(&self) -> bool {
-        self.result_highlighter == Highlighter::Chunked
     }
 
     /// Whether the go-to-line field shows.
@@ -2225,7 +2201,7 @@ impl MergeWindow {
     }
 
     /// Turn the syntax colours off or on (spec §6.4). The inputs parse the first time they
-    /// show; the result editor colours only within `syntax-whole-file-max-lines`.
+    /// show; the result editor parses the chunks it draws.
     fn toggle_syntax(&mut self, _: &ToggleSyntax, _: &mut Window, cx: &mut Context<Self>) {
         self.colouring.toggle();
         let language = self.colouring.editor_language();

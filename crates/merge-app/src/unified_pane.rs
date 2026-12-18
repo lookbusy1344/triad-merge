@@ -3,10 +3,11 @@
 //! tone over deleted lines and the right tone over inserted ones.
 
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::base::ScrollbarMode;
-use gpui_kit::base::input::LineNumbers;
+use gpui_kit::base::input::{InputHighlighterFactory, LineNumbers};
 use gpui_kit::component::input::{
     EditorState, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, RopeExt as _,
 };
@@ -30,6 +31,8 @@ pub(crate) struct UnifiedLook<'a> {
     pub tones: &'a Tones,
     /// The editor's language name, the panes'.
     pub language: &'static str,
+    /// The chunked highlighter of the panes; none without a language.
+    pub highlighter: Option<InputHighlighterFactory>,
     /// Finds the lookalike characters the pane frames; none while the setting is off.
     pub finder: Option<Finder>,
 }
@@ -73,6 +76,9 @@ impl UnifiedPane {
                 .tab_size(look.typography.tab_size())
                 .default_value(text);
             state.set_sideways_filter(sticky_edge());
+            if let Some(factory) = &look.highlighter {
+                state.set_highlighter_factory(Rc::clone(factory), cx);
+            }
             scrollbars::install(&mut state, look.scrollbars, None);
             state
         });

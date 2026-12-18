@@ -102,7 +102,6 @@ The flags are `--merge-semantics`, `--same-change`, `--hunk-level`, `--diff-algo
 | `line-height` | `line-height = 1.3` | `1.5` | 1–3. Line height as a multiple of the text size |
 | `toolbar-font-size` | `toolbar-font-size = 10` | `8.4` | 6–12, in points. The text of the toolbar, its conflict badge and its menus |
 | `syntax-highlighting` | `syntax-highlighting = false` | `true` | The panes colour text by its language. The language comes from the file name, or from the `#!` line. The Syntax button changes it while a window is open |
-| `syntax-whole-file-max-lines` | `syntax-whole-file-max-lines = 50000` | `20000` | The largest file, in lines, that the editors parse whole for syntax colours. For a larger file, triad parses only the visible part |
 
 ## Colours
 

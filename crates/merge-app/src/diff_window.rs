@@ -328,8 +328,6 @@ pub struct DiffSettings {
     pub repo: Option<RepoKind>,
     /// The panes colour their text by the language their file names name (spec §6.4).
     pub syntax: Syntax,
-    /// The longest side, in lines, the panes colour by syntax (spec §6.4).
-    pub syntax_max_lines: usize,
     /// The most bytes a side read from disk may hold (spec §4.1).
     pub limit: ByteLimit,
     /// The panes open with soft wrap, for sides of up to [`SOFT_WRAP_MAX_LINES`] lines.
@@ -381,7 +379,6 @@ impl Default for DiffSettings {
             colours: DEFAULT_COLOURS,
             repo: None,
             syntax: Syntax::Highlighted,
-            syntax_max_lines: merge_config::settings::DEFAULT_SYNTAX_MAX_LINES,
             limit: ByteLimit::DEFAULT,
             soft_wrap: false,
             whitespace: Visibility::Hidden,
@@ -561,8 +558,6 @@ pub struct DiffWindow {
     fit: crate::decorations::Fit,
     /// The document, each side's file and its unsaved edits: the source of truth.
     session: DiffSession,
-    /// Whether the panes colour a chunk at a time, past `syntax-whole-file-max-lines`.
-    chunked: bool,
     palette: Palette,
     panes: [Pane; 2],
     comparison: String,
@@ -636,6 +631,9 @@ pub struct DiffWindow {
     /// their column.
     origin_column: OriginColumn,
     colouring: Colouring,
+    /// The chunked highlighter of each pane, the unified pane's included; none without a
+    /// language. The panes share its grammar.
+    highlighter: Option<InputHighlighterFactory>,
     _watch: Option<Watch>,
     _subscriptions: Vec<Subscription>,
 }
@@ -831,7 +829,7 @@ impl DiffWindow {
         }
         let palette = Palette::new(&settings.colours);
         let language = language_of([left, right], settings.title.as_deref());
-        let colouring = Colouring::new(language, settings.syntax, settings.syntax_max_lines);
+        let colouring = Colouring::new(language, settings.syntax);
         // Sides that open past the limit never wrap, though edits may shorten them.
         let wrap =
             Wrap::new(settings.soft_wrap, [left, right].iter().map(|file| file.text.line_count()));
@@ -846,7 +844,7 @@ impl DiffWindow {
             scrollbars: scrollbars::mode(settings.scrollbars),
             ruler_feed: &ruler_feed,
             tones: palette.tones(cx.theme().is_dark()),
-            chunked: colouring.chunked_factory(left.text.line_count().max(right.text.line_count())),
+            highlighter: colouring.editor_factory(),
             host_marks: settings.chrome == Chrome::Embedded,
             finder: Finder::new(settings.lookalikes.shown(), language),
         };
@@ -876,7 +874,7 @@ impl DiffWindow {
             menu_bar: crate::menu_bar::WindowMenu::new(cx),
             fit: crate::decorations::Fit::default(),
             colouring,
-            chunked: look.chunked.is_some(),
+            highlighter: look.highlighter.clone(),
             status: strings::diff_status(settings.repo, differences(&doc), &comparison).into(),
             repo: settings.repo,
             limit: settings.limit,
@@ -1060,12 +1058,6 @@ impl DiffWindow {
             self.go_to(region, Side::Right, window, cx);
             self.mark_current(cx);
         }
-    }
-
-    /// Whether the panes colour a chunk at a time, past `syntax-whole-file-max-lines`.
-    #[must_use]
-    pub fn chunked(&self) -> bool {
-        self.chunked
     }
 
     /// The colour of the band behind `line`, from 0, in `side`'s pane, if one lies there.
@@ -1537,6 +1529,7 @@ impl DiffWindow {
             typography: &self.typography,
             tones,
             language: self.colouring.editor_language(),
+            highlighter: self.highlighter.clone(),
             finder: self.pane(Side::Left).lookalikes.finder(),
         };
         let pane = UnifiedPane::new(self.session.document(), &look, Self::mark_current, window, cx);
@@ -2868,8 +2861,8 @@ struct Look<'a> {
     /// The right pane's scroll, which its ruler is the vertical bar of.
     ruler_feed: &'a scrollbars::Feed,
     tones: &'a Tones,
-    /// The chunked highlighter past `syntax-whole-file-max-lines`, for both panes.
-    chunked: Option<InputHighlighterFactory>,
+    /// The chunked highlighter of both panes; none without a language.
+    highlighter: Option<InputHighlighterFactory>,
     /// Whether the gutter holds the host's marks before the line numbers, in place of the
     /// mark column after them.
     host_marks: bool,
@@ -2935,8 +2928,8 @@ fn new_pane(
             .gutter_marks(!look.host_marks);
         let ruler = (side == Side::Right).then(|| look.ruler_feed.clone());
         scrollbars::install(&mut state, look.scrollbars, ruler);
-        if let Some(chunked) = &look.chunked {
-            state.set_highlighter_factory(Rc::clone(chunked), cx);
+        if let Some(factory) = &look.highlighter {
+            state.set_highlighter_factory(Rc::clone(factory), cx);
         }
         let rows: Vec<_> = spacers(doc, side).collect();
         crate::spacer_rows::provide(&mut state, &rows, cx);

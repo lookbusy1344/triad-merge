@@ -1,5 +1,6 @@
 // Modified for Triad: the edit observer, triad's decorations, hidden lines, char marks, the
-// spacer and gutter mark clicks, the sideways filter, the viewport observer. See PATCHES.md.
+// spacer and gutter mark clicks, the sideways filter, the viewport observer, the highlight
+// styles for tests. See PATCHES.md.
 //! A text input field that allows the user to enter text.
 //!
 //! Based on the `Input` example from the `gpui` crate.
@@ -1329,6 +1330,23 @@ impl<M: InputModeKind> InputBaseState<M> {
     pub fn set_viewport_observer(&mut self, observer: crate::input::ViewportObserver) {
         self.viewport_observer = Some(observer);
         self.observed_lines = None;
+    }
+
+    /// Triad: the styles that the highlighter gives the bytes `range`, as the editor paints
+    /// them. Empty when the editor has no highlighter.
+    #[cfg(feature = "test-support")]
+    pub fn highlight_styles(
+        &self,
+        range: Range<usize>,
+    ) -> Vec<(Range<usize>, gpui::HighlightStyle)> {
+        self.mode
+            .highlighter()
+            .and_then(|highlighter| {
+                highlighter.borrow().as_ref().map(|highlighter| {
+                    highlighter.styles(&range, self.editor_style.highlight_styles.as_ref())
+                })
+            })
+            .unwrap_or_default()
     }
 
     /// Install a default adapter without replacing an application-provided one.

@@ -50,18 +50,17 @@ pub(crate) fn editor_language(language: Option<Language>) -> &'static str {
     language.map_or(PLAIN, registry_name)
 }
 
-/// A window's syntax colours: the language its file names give, whether the colours show,
-/// and the longest text its editors colour (spec §6.4).
+/// A window's syntax colours: the language its file names give and whether the colours show
+/// (spec §6.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Colouring {
     language: Option<Language>,
     shown: Syntax,
-    max_lines: usize,
 }
 
 impl Colouring {
-    pub(crate) const fn new(language: Option<Language>, shown: Syntax, max_lines: usize) -> Self {
-        Self { language, shown, max_lines }
+    pub(crate) const fn new(language: Option<Language>, shown: Syntax) -> Self {
+        Self { language, shown }
     }
 
     /// The language the panes colour by; none while the colours are off.
@@ -84,18 +83,11 @@ impl Colouring {
         editor_language(self.language())
     }
 
-    /// Whether an editor whose longest text has `lines` lines colours a chunk at a time,
-    /// past `syntax-whole-file-max-lines` (spec §6.4).
-    pub(crate) const fn chunked(self, lines: usize) -> bool {
-        lines > self.max_lines
-    }
-
-    /// The chunked highlighter for an editor whose longest text has `lines` lines, past
-    /// `syntax-whole-file-max-lines`, of the language the file names give whether or not the
-    /// colours show; none within the limit or without a language. Its grammar builds off the
-    /// UI thread, at the first parse.
-    pub(crate) fn chunked_factory(self, lines: usize) -> Option<InputHighlighterFactory> {
-        let language = self.language.filter(|_| self.chunked(lines))?;
+    /// The editors' chunked highlighter, of the language the file names give whether or not
+    /// the colours show; none without a language. Its grammar builds off the UI thread, at
+    /// the first parse.
+    pub(crate) fn editor_factory(self) -> Option<InputHighlighterFactory> {
+        let language = self.language?;
         let grammar = Arc::new(LazyGrammar::new(language));
         Some(crate::editor_syntax::factory(registry_name(language), grammar))
     }
@@ -906,7 +898,7 @@ mod tests {
 
     #[test]
     fn a_toggle_turns_the_language_off_and_on() {
-        let mut colouring = Colouring::new(Some(Language::Go), Syntax::Highlighted, 2);
+        let mut colouring = Colouring::new(Some(Language::Go), Syntax::Highlighted);
         assert_eq!(colouring.language(), Some(Language::Go));
         colouring.toggle();
         assert_eq!(colouring.language(), None);
@@ -917,26 +909,23 @@ mod tests {
     }
 
     #[test]
-    fn past_the_line_limit_the_editors_colour_a_chunk_at_a_time() {
-        let colouring = Colouring::new(Some(Language::Rust), Syntax::Highlighted, 2);
+    fn the_editors_colour_their_language_a_chunk_at_a_time() {
+        let colouring = Colouring::new(Some(Language::Rust), Syntax::Highlighted);
         assert_eq!(colouring.editor_language(), "rust");
-        assert!(!colouring.chunked(2));
-        assert!(colouring.chunked(3));
-        assert!(colouring.chunked_factory(2).is_none());
-        let factory = colouring.chunked_factory(3).expect("Rust is built in");
+        let factory = colouring.editor_factory().expect("Rust is built in");
         let highlighter = factory("rust").expect("a Rust editor takes it");
         assert_eq!(highlighter.language().as_ref(), "rust");
         assert!(factory("plain").is_none(), "an editor turned plain takes none");
         // Off, the factory still serves the language for when the colours turn on.
-        let off = Colouring::new(Some(Language::Rust), Syntax::Plain, 2);
-        assert!(off.chunked_factory(3).is_some());
-        let none = Colouring::new(None, Syntax::Highlighted, 2);
-        assert!(none.chunked_factory(3).is_none());
+        let off = Colouring::new(Some(Language::Rust), Syntax::Plain);
+        assert!(off.editor_factory().is_some());
+        let none = Colouring::new(None, Syntax::Highlighted);
+        assert!(none.editor_factory().is_none());
     }
 
     #[test]
     fn without_a_language_a_toggle_colours_nothing() {
-        let mut colouring = Colouring::new(None, Syntax::Plain, usize::MAX);
+        let mut colouring = Colouring::new(None, Syntax::Plain);
         colouring.toggle();
         assert_eq!(colouring.language(), None);
         assert_eq!(colouring.editor_language(), "plain");
@@ -945,11 +934,8 @@ mod tests {
     #[test]
     fn syntax_off_detects_nothing() {
         let rust = Language::detect([Path::new("a.rs")]);
-        assert_eq!(Colouring::new(rust, Syntax::Plain, usize::MAX).language(), None);
-        assert_eq!(
-            Colouring::new(rust, Syntax::Highlighted, usize::MAX).language(),
-            Some(Language::Rust)
-        );
+        assert_eq!(Colouring::new(rust, Syntax::Plain).language(), None);
+        assert_eq!(Colouring::new(rust, Syntax::Highlighted).language(), Some(Language::Rust));
     }
 
     #[test]

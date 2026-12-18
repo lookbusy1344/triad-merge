@@ -74,7 +74,6 @@ const TOOLBAR_FONT_SIZE_KEY: &str = "toolbar-font-size";
 const WINDOW_SIZE_KEY: &str = "window-size";
 const TAB_WIDTH_KEY: &str = "tab-width";
 const CONTEXT_LINES_KEY: &str = "context-lines";
-const SYNTAX_WHOLE_FILE_MAX_LINES_KEY: &str = "syntax-whole-file-max-lines";
 const SYNTAX_BOUNDARIES_KEY: &str = "syntax-boundaries";
 const MERGE_IGNORE_LINE_ENDINGS_KEY: &str = "merge-ignore-line-endings";
 const DIFF_IGNORE_LINE_ENDINGS_KEY: &str = "diff-ignore-line-endings";
@@ -85,10 +84,6 @@ const INTRALINE_SIMILARITY_KEY: &str = "intraline-similarity";
 /// Intra-line similarity floors: 0 marks every changed line pair, 1 only pairs that differ
 /// in whitespace alone.
 pub const INTRALINE_SIMILARITIES: RangeInclusive<f32> = 0.0..=1.0;
-/// An editor's whole syntax tree costs about 90 bytes per byte of text
-/// (`docs/DESIGN.md` §F6.3): some 60 MB for 20 000 lines of Rust. A longer file parses a
-/// chunk at a time (§4.1).
-pub const DEFAULT_SYNTAX_MAX_LINES: usize = 20_000;
 
 /// Every setting, with its default where the file has none.
 #[derive(Debug, Clone, PartialEq)]
@@ -153,8 +148,6 @@ pub struct Settings {
     pub confirm_unresolved_save: bool,
     /// Each pane colours its text by its language's syntax.
     pub syntax: bool,
-    /// The longest file, in lines, the result and diff editors colour by syntax.
-    pub syntax_max_lines: usize,
     /// Long lines wrap in the result, input and diff panes when a window opens; else they scroll
     /// sideways.
     pub soft_wrap: bool,
@@ -464,7 +457,6 @@ impl Default for Settings {
             line_ending: OutputEnding::Keep,
             confirm_unresolved_save: true,
             syntax: true,
-            syntax_max_lines: DEFAULT_SYNTAX_MAX_LINES,
             soft_wrap: false,
             show_whitespace: false,
             mark_lookalikes: true,
@@ -1155,13 +1147,6 @@ const KEYS: &[Key] = &[
         "Colour each pane's text by its language's syntax when a window opens.",
         syntax
     ),
-    key!(
-        SYNTAX_WHOLE_FILE_MAX_LINES_KEY,
-        "The longest file the result and diff editors parse whole for syntax colours, in lines; a longer one parses a chunk at a time.",
-        syntax_max_lines = DEFAULT_SYNTAX_MAX_LINES,
-        |v| v.parse().map_err(|_| invalid(SYNTAX_WHOLE_FILE_MAX_LINES_KEY, v, "a whole number")),
-        |s| s.syntax_max_lines.to_string()
-    ),
     bool_key!(
         "soft-wrap",
         "Long lines wrap in the result, input and diff panes when a window opens; false scrolls them sideways.",
@@ -1544,7 +1529,6 @@ mod tests {
                 line_ending: OutputEnding::Keep,
                 confirm_unresolved_save: true,
                 syntax: true,
-                syntax_max_lines: 20_000,
                 soft_wrap: false,
                 show_whitespace: false,
                 mark_lookalikes: true,
@@ -1604,7 +1588,6 @@ mod tests {
             output-line-ending = crlf
             confirm-unresolved-save = false
             syntax-highlighting = false
-            syntax-whole-file-max-lines = 0
             soft-wrap = true
             show-whitespace = true
             mark-lookalikes = false
@@ -1670,7 +1653,6 @@ mod tests {
                 line_ending: OutputEnding::CrLf,
                 confirm_unresolved_save: false,
                 syntax: false,
-                syntax_max_lines: 0,
                 soft_wrap: true,
                 show_whitespace: true,
                 mark_lookalikes: false,
@@ -1708,7 +1690,6 @@ mod tests {
             output-line-ending = lf
             confirm-unresolved-save = false
             syntax-highlighting = false
-            syntax-whole-file-max-lines = 5
             merge-semantics =
             same-change =
             hunk-level =
@@ -1731,7 +1712,6 @@ mod tests {
             output-line-ending =
             confirm-unresolved-save =
             syntax-highlighting =
-            syntax-whole-file-max-lines =
         ";
         assert_eq!(settings(text), Settings::default());
     }
@@ -1797,6 +1777,7 @@ mod tests {
         "refine",
         "syntax",
         "syntax-max-lines",
+        "syntax-whole-file-max-lines",
         "line-ending",
         "base-pane",
         "origin-column",
@@ -1926,19 +1907,6 @@ mod tests {
             );
         }
         assert!(settings(r#"show-origin-column = "true""#).origin_column, "quotes drop");
-    }
-
-    #[test]
-    fn syntax_max_lines_reads_a_whole_number() {
-        assert_eq!(settings("syntax-whole-file-max-lines = 0").syntax_max_lines, 0);
-        assert_eq!(settings("syntax-whole-file-max-lines = 1000000").syntax_max_lines, 1_000_000);
-        for value in ["-1", "1.5", "many"] {
-            assert_eq!(
-                problem(&format!("syntax-whole-file-max-lines = {value}")),
-                (1, invalid("syntax-whole-file-max-lines", value, "a whole number")),
-                "{value}"
-            );
-        }
     }
 
     #[test]
@@ -2717,7 +2685,6 @@ keybind = cmd+q=save-and-exit
 keybind = cmd+w=cancel
 keybind = cmd+,=open-settings
 syntax-highlighting = true
-syntax-whole-file-max-lines = 20000
 soft-wrap = false
 show-whitespace = false
 mark-lookalikes = true
@@ -2797,7 +2764,6 @@ max-file-size-mib = 256
             line_ending: OutputEnding::Base,
             confirm_unresolved_save: false,
             syntax: false,
-            syntax_max_lines: 123,
             soft_wrap: true,
             show_whitespace: true,
             mark_lookalikes: false,
@@ -2875,7 +2841,6 @@ confirm-unresolved-save = false
 DEFAULT_KEYBINDS
 keybind = ctrl+j=next-conflict
 syntax-highlighting = false
-syntax-whole-file-max-lines = 123
 soft-wrap = true
 show-whitespace = true
 mark-lookalikes = false
@@ -2962,9 +2927,6 @@ diff-algorithm = histogram
         assert!(
             text.ends_with(
                 "\
-# The longest file the result and diff editors parse whole for syntax colours, in lines; a longer one parses a chunk at a time.
-syntax-whole-file-max-lines = 20000
-
 # Long lines wrap in the result, input and diff panes when a window opens; false scrolls them sideways.
 soft-wrap = false
 

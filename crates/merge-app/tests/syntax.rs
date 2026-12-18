@@ -322,78 +322,92 @@ fn the_syntax_colours_follow_an_appearance_change(cx: &mut TestAppContext) {
     );
 }
 
-fn capped(
-    cx: &mut TestAppContext,
-    result_lines: &str,
-    max: usize,
-) -> gpui_kit::Entity<MergeWindow> {
-    let settings = WindowSettings {
-        file_names: three_way("a.rs"),
-        syntax_max_lines: max,
-        ..WindowSettings::default()
-    };
-    let (_, view, _) = open_with(cx, doc(result_lines, result_lines, result_lines), &settings);
-    cx.run_until_parked();
-    view
-}
-
 fn language_of(cx: &mut TestAppContext, view: &gpui_kit::Entity<MergeWindow>) -> String {
     cx.read(|cx| view.read(cx).result_editor().read(cx).language_name().to_string())
 }
 
 const TWO_LINES: &str = "fn a() {}\nfn b() {}\n";
 
-#[gpui_kit::test]
-fn a_result_at_the_line_limit_is_highlighted_whole(cx: &mut TestAppContext) {
-    let view = capped(cx, TWO_LINES, 2);
-    assert_eq!(language_of(cx, &view), "rust");
-    assert!(!cx.read(|cx| view.read(cx).result_chunked()));
+/// The style that `editor`'s highlighter gives byte `at`.
+fn editor_style(
+    cx: &mut TestAppContext,
+    editor: impl FnOnce(&gpui_kit::App) -> Entity<gpui_kit::component::input::EditorState>,
+    at: usize,
+) -> HighlightStyle {
+    cx.read(|cx| {
+        editor(cx)
+            .read(cx)
+            .highlight_styles(at..at + 1)
+            .into_iter()
+            .find(|(range, _)| range.contains(&at))
+            .map_or_else(HighlightStyle::default, |(_, style)| style)
+    })
+}
+
+/// The style that the result editor gives byte `at`.
+fn result_style(cx: &mut TestAppContext, view: &Entity<MergeWindow>, at: usize) -> HighlightStyle {
+    editor_style(cx, |cx| view.read(cx).result_editor().clone(), at)
 }
 
 #[gpui_kit::test]
-fn a_result_past_the_line_limit_is_highlighted_a_chunk_at_a_time(cx: &mut TestAppContext) {
-    let view = capped(cx, TWO_LINES, 1);
+fn a_short_result_colours_when_its_parse_lands_off_the_ui_thread(cx: &mut TestAppContext) {
+    let settings = WindowSettings { file_names: three_way("a.rs"), ..WindowSettings::default() };
+    let (window, view, _) = open_with(cx, doc(TWO_LINES, TWO_LINES, TWO_LINES), &settings);
     assert_eq!(language_of(cx, &view), "rust");
-    assert!(cx.read(|cx| view.read(cx).result_chunked()));
-    assert_eq!(at(&left_cell(cx, &view), FN), capture(cx, "keyword"));
+    assert_eq!(result_style(cx, &view, FN), HighlightStyle::default());
+    cx.run_until_parked();
+    act(cx, window, TestWindowExt::render_frame);
+    assert_eq!(result_style(cx, &view, FN), capture(cx, "keyword"));
 }
 
 #[gpui_kit::test]
-fn a_diff_side_past_the_line_limit_highlights_both_panes_a_chunk_at_a_time(
+fn both_panes_of_a_short_diff_colour_when_their_parses_land_off_the_ui_thread(
     cx: &mut TestAppContext,
 ) {
-    let two = |path: &str| DiffFile {
-        origin: Origin::File(PathBuf::from(path)),
-        text: Text::decode(TWO_LINES.as_bytes().to_vec()).expect("decodes"),
-        read_only: false,
-    };
-    let settings = DiffSettings { syntax_max_lines: 1, ..DiffSettings::default() };
     let opening = cx.update(|cx| {
         crate::common::init(cx);
         merge_app::diff_window::open(
-            file(Origin::File(PathBuf::from("a.rs"))),
-            two("b.rs"),
-            settings,
+            file_with(Origin::File(PathBuf::from("a.rs")), TWO_LINES),
+            file_with(Origin::File(PathBuf::from("b.rs")), TWO_LINES),
+            DiffSettings::default(),
             cx,
         )
     });
-    let (_, view) = crate::common::opened(cx, opening);
-    let languages = cx.read(|cx| {
+    let (window, view) = crate::common::opened(cx, opening);
+    act(cx, window, TestWindowExt::render_frame);
+    let styles = |cx: &mut TestAppContext| {
         [Side::Left, Side::Right]
-            .map(|side| view.read(cx).editor(side).read(cx).language_name().to_string())
+            .map(|side| editor_style(cx, |cx| view.read(cx).editor(side).clone(), FN))
+    };
+    assert_eq!(styles(cx), [HighlightStyle::default(); 2]);
+    cx.run_until_parked();
+    act(cx, window, TestWindowExt::render_frame);
+    let keyword = capture(cx, "keyword");
+    assert_eq!(styles(cx), [keyword; 2]);
+}
+
+#[gpui_kit::test]
+fn the_unified_pane_colours_when_its_parse_lands_off_the_ui_thread(cx: &mut TestAppContext) {
+    let opening = cx.update(|cx| {
+        crate::common::init(cx);
+        merge_app::diff_window::open(
+            file_with(Origin::File(PathBuf::from("a.rs")), TWO_LINES),
+            file_with(Origin::File(PathBuf::from("b.rs")), "fn a() {}\nfn c() {}\n"),
+            DiffSettings::default(),
+            cx,
+        )
     });
-    assert_eq!(languages, ["rust", "rust"]);
-    assert!(cx.read(|cx| view.read(cx).chunked()));
-    let settings = DiffSettings { syntax_max_lines: 2, ..DiffSettings::default() };
-    let opening =
-        cx.update(|cx| merge_app::diff_window::open(two("a.rs"), two("b.rs"), settings, cx));
-    let (_, view) = crate::common::opened(cx, opening);
-    let languages = cx.read(|cx| {
-        [Side::Left, Side::Right]
-            .map(|side| view.read(cx).editor(side).read(cx).language_name().to_string())
-    });
-    assert_eq!(languages, ["rust", "rust"]);
-    assert!(!cx.read(|cx| view.read(cx).chunked()), "two lines are at the limit");
+    let (window, view) = crate::common::opened(cx, opening);
+    cx.run_until_parked();
+    act(cx, window, |window, cx| window.dispatch_action(Box::new(merge_app::ToggleUnified), cx));
+    act(cx, window, TestWindowExt::render_frame);
+    let style = |cx: &mut TestAppContext| {
+        editor_style(cx, |cx| view.read(cx).unified_editor().expect("shown").clone(), FN)
+    };
+    assert_eq!(style(cx), HighlightStyle::default(), "plain until the parse lands");
+    cx.run_until_parked();
+    act(cx, window, TestWindowExt::render_frame);
+    assert_eq!(style(cx), capture(cx, "keyword"));
 }
 
 #[gpui_kit::test]
@@ -483,17 +497,9 @@ fn toggle_by_menu(cx: &mut TestAppContext, window: AnyWindowHandle) {
     cx.run_until_parked();
 }
 
-fn rust_window(
-    cx: &mut TestAppContext,
-    syntax: Syntax,
-    max: usize,
-) -> (AnyWindowHandle, Entity<MergeWindow>) {
-    let settings = WindowSettings {
-        file_names: three_way("a.rs"),
-        syntax,
-        syntax_max_lines: max,
-        ..WindowSettings::default()
-    };
+fn rust_window(cx: &mut TestAppContext, syntax: Syntax) -> (AnyWindowHandle, Entity<MergeWindow>) {
+    let settings =
+        WindowSettings { file_names: three_way("a.rs"), syntax, ..WindowSettings::default() };
     let (window, view, _) =
         open_with(cx, doc("fn a() {}\n", "fn b() {}\n", "fn a() {}\n"), &settings);
     act(cx, window, TestWindowExt::render_frame);
@@ -508,7 +514,7 @@ fn shown(cx: &mut TestAppContext, view: &Entity<MergeWindow>) -> (String, Option
 
 #[gpui_kit::test]
 fn the_syntax_button_turns_the_colours_off_and_on(cx: &mut TestAppContext) {
-    let (window, view) = rust_window(cx, Syntax::Highlighted, usize::MAX);
+    let (window, view) = rust_window(cx, Syntax::Highlighted);
     let keyword = capture(cx, "keyword").color;
     assert_eq!(shown(cx, &view), ("rust".to_owned(), keyword));
     toggle_by_button(cx, window);
@@ -519,7 +525,7 @@ fn the_syntax_button_turns_the_colours_off_and_on(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_menu_item_turns_on_a_window_opened_plain(cx: &mut TestAppContext) {
-    let (window, view) = rust_window(cx, Syntax::Plain, usize::MAX);
+    let (window, view) = rust_window(cx, Syntax::Plain);
     assert_eq!(shown(cx, &view), (PLAIN.to_owned(), None));
     toggle_by_menu(cx, window);
     assert_eq!(shown(cx, &view), ("rust".to_owned(), capture(cx, "keyword").color));
@@ -528,13 +534,16 @@ fn the_menu_item_turns_on_a_window_opened_plain(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn turned_on_past_the_line_limit_every_pane_colours(cx: &mut TestAppContext) {
-    // One result line over a limit of none.
-    let (window, view) = rust_window(cx, Syntax::Plain, 0);
-    assert!(cx.read(|cx| view.read(cx).result_chunked()));
+fn turned_on_every_pane_colours_the_result_included(cx: &mut TestAppContext) {
+    let (window, view) = rust_window(cx, Syntax::Plain);
     assert_eq!(shown(cx, &view), (PLAIN.to_owned(), None));
+    assert_eq!(result_style(cx, &view, FN), HighlightStyle::default());
     toggle_by_button(cx, window);
+    act(cx, window, TestWindowExt::render_frame);
+    cx.run_until_parked();
+    act(cx, window, TestWindowExt::render_frame);
     assert_eq!(shown(cx, &view), ("rust".to_owned(), capture(cx, "keyword").color));
+    assert_eq!(result_style(cx, &view, FN), capture(cx, "keyword"));
 }
 
 #[gpui_kit::test]

@@ -707,7 +707,6 @@ pub(crate) fn diff_settings(
         colours: base.colours,
         repo,
         syntax: base.syntax,
-        syntax_max_lines: base.syntax_max_lines,
         limit: base.limit,
         soft_wrap: base.soft_wrap,
         whitespace: base.whitespace,
@@ -769,7 +768,6 @@ fn window_settings(stored: &Stored) -> WindowSettings {
         unresolved_save: stored.confirm_unresolved_save.into(),
         line_ending: stored.line_ending,
         syntax: stored.syntax.into(),
-        syntax_max_lines: stored.syntax_max_lines,
         limit: stored.max_file_size,
         soft_wrap: stored.soft_wrap,
         whitespace: stored.show_whitespace.into(),
@@ -1035,7 +1033,6 @@ mod tests {
             line_ending: merge_core::document::OutputEnding::CrLf,
             confirm_unresolved_save: false,
             syntax: false,
-            syntax_max_lines: 7,
             soft_wrap: true,
             show_whitespace: true,
             mark_lookalikes: false,
@@ -1064,7 +1061,6 @@ mod tests {
         assert_eq!(settings.scrollbars, merge_config::settings::Scrollbars::Hover);
         assert_eq!(settings.line_ending, merge_core::document::OutputEnding::CrLf);
         assert_eq!(settings.syntax, crate::window::Syntax::Plain);
-        assert_eq!(settings.syntax_max_lines, 7);
         assert!(settings.soft_wrap);
         assert_eq!(settings.whitespace, Visibility::Shown);
         assert_eq!(settings.lookalikes, Visibility::Hidden);
