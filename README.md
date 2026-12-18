@@ -198,6 +198,7 @@ The GPUI shell, `merge-app`, has 25,000 lines of product code. `merge-core` has 
 | File | Contents |
 |---|---|
 | [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md) | How to use triad, jj then git |
+| [`docs/SETTINGS.md`](docs/SETTINGS.md) | Each key of the config file, with an example |
 | [`docs/json-schema.md`](docs/json-schema.md) | JSON output and merge commands |
 | [`CHANGELOG.md`](CHANGELOG.md) | The changes in each release |
 | [`docs/human-testing.md`](docs/human-testing.md) | Tests by hand, step by step: diff, merge and the jj features, with the expected output |

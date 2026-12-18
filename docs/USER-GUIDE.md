@@ -715,6 +715,8 @@ triad uses JSON escapes for unusual characters in terminal output, reports and e
 
 The config file is `~/.config/triad/config.triad` on macOS and Linux. If `$XDG_CONFIG_HOME` is set, the file is below it. On Windows, the file is `%APPDATA%\triad\config.triad`. `TRIAD_CONFIG` gives a different file. Each line has one `key = value`. Settings… (⌘,) opens the file.
 
+[`SETTINGS.md`](SETTINGS.md) gives each key, with an example, its default and what it does.
+
 Six keys are also flags. A flag overrides the file for one run: `--diff-algorithm`, `--ignore-whitespace`, `--merge-semantics`, `--same-change`, `--hunk-level` and `--max-file-size-mib`. The diff window accepts the first two flags. All commands accept the last flag.
 
 ```sh
