@@ -1,5 +1,5 @@
 // Modified for Triad: the edit observer, triad's decorations, hidden lines, char marks, the
-// spacer and gutter mark clicks, the sideways filter. See PATCHES.md.
+// spacer and gutter mark clicks, the sideways filter, the viewport observer. See PATCHES.md.
 //! A text input field that allows the user to enter text.
 //!
 //! Based on the `Input` example from the `gpui` crate.
@@ -522,6 +522,9 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) char_marker: Option<crate::input::CharMarker>,
     /// Triad: what a wheel packet scrolls sideways; all of it without one.
     sideways_filter: Option<crate::input::SidewaysFilter>,
+    pub(super) viewport_observer: Option<crate::input::ViewportObserver>,
+    /// The lines the viewport observer got last.
+    pub(super) observed_lines: Option<Vec<std::ops::Range<usize>>>,
     pub(super) wrapping_indent: WrappingIndent,
     /// When false, Tab inserts a literal tab instead of indenting.
     pub(super) indent_with_tab: bool,
@@ -1126,6 +1129,8 @@ impl<M: InputModeKind> InputBaseState<M> {
             spacer_notes: Vec::new(),
             char_marker: None,
             sideways_filter: None,
+            viewport_observer: None,
+            observed_lines: None,
             wrapping_indent: WrappingIndent::default(),
             indent_with_tab: true,
             scroll_beyond_last_line: None,
@@ -1315,6 +1320,15 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// place of the packet's own sideways part. The vertical part is unchanged.
     pub fn set_sideways_filter(&mut self, filter: crate::input::SidewaysFilter) {
         self.sideways_filter = Some(filter);
+    }
+
+    /// Triad: send the buffer lines the editor shows, as runs `[start, end)` without its hidden
+    /// lines, to `observer` after the next layout, and after each later layout that shows
+    /// other lines than the observer got last. The observer runs after the frame, so it can
+    /// change the editor.
+    pub fn set_viewport_observer(&mut self, observer: crate::input::ViewportObserver) {
+        self.viewport_observer = Some(observer);
+        self.observed_lines = None;
     }
 
     /// Install a default adapter without replacing an application-provided one.
@@ -15987,6 +16001,69 @@ mod tests {
                 "bounce {bounce}"
             );
         }
+    }
+
+    // Triad: the viewport observer.
+    #[gpui::test]
+    fn test_viewport_observer_gets_the_visible_lines_when_they_change(cx: &mut TestAppContext) {
+        use std::{cell::RefCell, rc::Rc};
+
+        let view = InputView::build_textarea(cx, |state| state.default_value(long_text()));
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        view.input.update(&mut cx, |state, _| {
+            let seen = seen.clone();
+            state.set_viewport_observer(Rc::new(move |lines, _| {
+                seen.borrow_mut().push(lines.to_vec());
+            }));
+        });
+        let draw = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            let lines = view.input.read_with(cx, |state, _| state.visible_row_range());
+            vec![lines.expect("the editor is laid out")]
+        };
+        let first = draw(&mut cx);
+        assert_eq!(*seen.borrow(), [first.clone()], "the first layout");
+        draw(&mut cx);
+        assert_eq!(seen.borrow().len(), 1, "a redraw over the same lines");
+        cx.update(|window, cx| {
+            view.input.update(cx, |state, cx| {
+                state.on_scroll_wheel(
+                    &ScrollEvent {
+                        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-200.))),
+                        ..Default::default()
+                    },
+                    window,
+                    cx,
+                )
+            })
+        });
+        let second = draw(&mut cx);
+        assert_ne!(second, first, "the scroll moves the viewport");
+        assert_eq!(*seen.borrow(), [first, second]);
+    }
+
+    #[gpui::test]
+    fn test_viewport_observer_leaves_out_hidden_lines(cx: &mut TestAppContext) {
+        use std::{cell::RefCell, rc::Rc};
+
+        let view = InputView::build_textarea(cx, |state| state.default_value(long_text()));
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        view.input.update(&mut cx, |state, cx| {
+            let seen = seen.clone();
+            state.set_viewport_observer(Rc::new(move |lines, _| {
+                seen.borrow_mut().push(lines.to_vec());
+            }));
+            state.set_hidden_lines(vec![3..40], cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        let shown = view.input.read_with(&cx, |state, _| state.visible_row_range());
+        let shown = shown.expect("the editor is laid out");
+        assert!(shown.end > 40, "rows past the hidden lines show: {shown:?}");
+        assert_eq!(seen.borrow().last(), Some(&vec![0..3, 40..shown.end]));
     }
 
     // Triad: the edit observer.

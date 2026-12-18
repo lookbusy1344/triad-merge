@@ -724,6 +724,8 @@ triad-merge show-config                    # the settings that apply now
 
 The bold letters at the start of a jj change ID or commit ID are sufficient to identify it: `triad-merge evolog -r xy`. These are the letters that `jj log` highlights. The jj setting `revsets.short-prefixes` sets them.
 
+triad marks a character that looks like an ASCII character, such as the Cyrillic `а` in `is_аdmin`, with an amber frame and fill. A dash or a quotation mark is marked only in code, outside comments and strings. Point at a mark to see the name of the character. The status bar counts the marks. `mark-lookalikes = false` stops the marks, and `color-lookalike` sets their colour.
+
 `color-change-id`, `color-commit-id` and `color-operation-id` set the background colours of IDs in the windows. Each setting accepts one colour or a pair: `color-change-id = light:#fff3b0,dark:#4d4000`.
 
 To bind a key, use `keybind = CHORD=ACTION`, for example `keybind = cmd+j=next-conflict`.

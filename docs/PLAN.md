@@ -11,7 +11,7 @@ The merge and diff tool is built and stable in regular use. v0.7.0, the workspac
 | Area | State | Design |
 |---|---|---|
 | Engine and front ends | Built: headless CLI, merge and diff windows, directory diff, a read-only image window, native saves, recovery, file watches and bounded reads | Parts A, B, D |
-| Review tools | Built: folds, comparison filters, line picks, unified diff, patch export, moved blocks and duplicate suggestions | §A4, §A6. Spec §4–§6 |
+| Review tools | Built: folds, comparison filters, line picks, unified diff, patch export, moved blocks, duplicate suggestions and marks on lookalike characters | §A4, §A6. Spec §4–§6 |
 | Line origins and syntax | Built: revision chips and 20 highlighted languages | Parts C, F |
 | jj-native tools | Built: stack resolution, operation history, absorb, split into commits, evolog, interdiff and headless reuse of resolutions. Conflicts in diffs open as merges | Part I |
 | Platforms | macOS, Linux and Windows builds. GNOME Wayland checked in a software-rendered VM. Windows x64 windows and tool integration checked on hardware | §E7 |

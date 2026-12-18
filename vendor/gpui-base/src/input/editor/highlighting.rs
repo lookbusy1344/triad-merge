@@ -1,4 +1,4 @@
-// Modified for Triad: adds `EditObserver` and `SidewaysFilter`. See PATCHES.md.
+// Modified for Triad: adds `EditObserver`, `SidewaysFilter` and `ViewportObserver`. See PATCHES.md.
 use std::{ops::Range, rc::Rc, sync::Arc};
 
 use gpui::{AnyElement, Context, HighlightStyle, Hsla, SharedString, Window};
@@ -87,6 +87,10 @@ pub type EditObserver = Rc<dyn Fn(&[(InputEdit, Rope)])>;
 /// packet's own delta (`EditorState::set_sideways_filter`).
 pub type SidewaysFilter =
     Rc<dyn Fn(gpui::TouchPhase, gpui::Pixels, gpui::Point<gpui::Pixels>) -> gpui::Pixels>;
+/// Triad: receives the buffer lines an editor shows, as runs `[start, end)` in order without
+/// its hidden lines, after each layout that shows other lines than the last
+/// (`EditorState::set_viewport_observer`).
+pub type ViewportObserver = Rc<dyn Fn(&[std::ops::Range<usize>], &mut gpui::App)>;
 pub type SharedHighlightStyleResolver = Arc<dyn HighlightStyleResolver>;
 pub type FoldIconRenderer = Rc<dyn Fn(usize, bool) -> AnyElement>;
 pub type FoldPlaceholderRenderer = Rc<dyn Fn(usize) -> AnyElement>;

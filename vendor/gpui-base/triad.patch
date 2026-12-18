@@ -579,7 +579,25 @@
 +    char_marks,
      layout::{LastLayout, WhitespaceIndicators},
      mode::LayoutMode,
-@@ -906,9 +908,19 @@
+@@ -722,4 +724,17 @@
+ }
+ 
++/// Triad: the runs of consecutive lines in `lines`, which rise.
++fn line_runs(lines: &[usize]) -> Vec<Range<usize>> {
++    let mut runs: Vec<Range<usize>> = Vec::new();
++    for &line in lines {
++        match runs.last_mut() {
++            Some(run) if run.end == line => run.end += 1,
++            Some(run) if run.end > line => {}
++            _ => runs.push(line..line + 1),
++        }
++    }
++    runs
++}
++
+ /// The buffer bytes behind the visible rows, folded text included, so a query
+ /// finds every decoration that can paint in them. The end is the start of the
+@@ -906,9 +921,19 @@
          GutterColumn::Decorations => last_layout.gutter_decorations_width,
      };
 +    // Triad: triad's columns stand just outside the fold icons.
@@ -600,7 +618,7 @@
 +        });
      (
          gutter_column_x(last_layout, inset, width(column)),
-@@ -917,4 +929,30 @@
+@@ -917,4 +942,30 @@
  }
  
 +/// Triad: the x of triad's inner columns, relative to the input bounds.
@@ -631,28 +649,28 @@
 +
  fn fold_column_width(folding: bool) -> Pixels {
      if folding {
-@@ -931,4 +969,6 @@
+@@ -931,4 +982,6 @@
          - last_layout.gutter_gap
          - fold_column_width(folding)
 +        - last_layout.triad_inner_width
 +        - last_layout.triad_edge_width
  }
  
-@@ -1664,5 +1704,5 @@
+@@ -1664,5 +1717,5 @@
      /// Half-open intersections give soft-wrap ends their trailing affinity and
      /// prevent ranges on later lines from painting an earlier line's first glyph.
 -    fn layout_range_corners(
 +    pub(super) fn layout_range_corners(
          range: &Range<usize>,
          last_layout: &LastLayout,
-@@ -1745,4 +1785,6 @@
+@@ -1745,4 +1798,6 @@
          for decoration in state.extras.range_decorations(&visible_spans) {
              match decoration.style() {
 +                // Triad: laid out with the other full-width decorations.
 +                RangeDecorationStyle::FullLine => {}
                  RangeDecorationStyle::Fill => {
                      let color = decoration
-@@ -2018,5 +2060,6 @@
+@@ -2018,5 +2073,6 @@
          // line count up to seven digits.
          let line_number_len = if state.mode.line_number() {
 -            line_number_len(text.lines_len())
@@ -660,7 +678,7 @@
 +                .unwrap_or_else(|| line_number_len(text.lines_len()))
          } else {
              0
-@@ -2040,5 +2083,8 @@
+@@ -2040,5 +2096,8 @@
  
          (
 -            line_number_width + Self::gutter_decorations_width(state),
@@ -670,14 +688,14 @@
 +                + super::triad_decorations::edge_width(state),
              gap,
          )
-@@ -2101,4 +2147,6 @@
+@@ -2101,4 +2160,6 @@
      ///
      /// Returns `WhitespaceIndicators` with shaped lines for space and tab characters.
 +    /// Triad: the whitespace symbols, at the text size, in the muted text colour of
 +    /// [`char_mark_colours`](crate::input::char_mark_colours).
      fn layout_whitespace_indicators(
          state: &InputBaseState<M>,
-@@ -2106,49 +2154,36 @@
+@@ -2106,49 +2167,36 @@
          style: &TextStyle,
          window: &mut Window,
 -        _cx: &App,
@@ -754,7 +772,7 @@
 +        })
      }
  
-@@ -2579,23 +2614,5 @@
+@@ -2579,23 +2627,5 @@
      /// this editor as well as others.
      fn ask_for_spacers(&self, cx: &mut App) {
 -        let (provider, lines, version) = {
@@ -779,13 +797,13 @@
 +        InputBaseState::ask_spacers(&self.state, cx);
      }
  
-@@ -3318,4 +3335,5 @@
+@@ -3318,4 +3348,5 @@
          bg_segments: &[(Range<usize>, Hsla)],
          whitespace_indicators: Option<WhitespaceIndicators>,
 +        label_colour: Hsla,
          window: &mut Window,
      ) -> Vec<LineLayout> {
-@@ -3331,7 +3349,30 @@
+@@ -3331,7 +3362,30 @@
              state.mode.tab_size().tab_size,
          );
 +        // Triad: badge characters shape as spaces and widen to their badges.
@@ -817,7 +835,7 @@
 +                .into();
              let aligned_runs = align_runs_to_char_boundaries(&text, runs);
              let line_runs = aligned_runs.as_deref().unwrap_or(runs);
-@@ -3339,10 +3380,15 @@
+@@ -3339,10 +3393,15 @@
                  .text_system()
                  .shape_line(text, font_size, line_runs, None);
 +            char_marks::widen(&mut shaped_line, &original, marker, digit, false);
@@ -834,14 +852,14 @@
 +                .with_char_marks(marks);
              return vec![line_layout];
          }
-@@ -3369,5 +3415,5 @@
+@@ -3369,5 +3428,5 @@
                  .lines(placeholder_lines)
                  .with_background(line_has_background)
 -                .with_whitespaces(whitespace_indicators);
 +                .with_whitespaces(whitespace_indicators, &[], false);
              return vec![line_layout];
          }
-@@ -3436,4 +3482,10 @@
+@@ -3436,4 +3495,10 @@
              let mut wrapped_lines: SmallVec<[InputLine; 1]> = SmallVec::with_capacity(1);
              let mut line_has_background = false;
 +            // Triad: the marked characters, and each visual line's own text for its
@@ -852,7 +870,7 @@
 +            let has_newline = line_start + line_text.len() < display_text.len();
              // One logical line can wrap into far more rows than the viewport shows. Rows away
              // from it keep their length unshaped, so offsets and row positions stay exact. The
-@@ -3455,5 +3507,9 @@
+@@ -3455,5 +3520,9 @@
                  };
  
 -                let sub_line: SharedString = line_text[range.clone()].to_string().into();
@@ -863,19 +881,19 @@
 +                    .into();
                  let line_runs =
                      align_runs_to_char_boundaries(&sub_line, &line_runs).unwrap_or(line_runs);
-@@ -3461,4 +3517,5 @@
+@@ -3461,4 +3530,5 @@
                      .text_system()
                      .shape_line(sub_line, font_size, &line_runs, None);
 +                char_marks::widen(&mut shaped_line, original, marker, digit, ends_line);
                  expand_tabs(&mut shaped_line, tab_stop);
  
-@@ -3466,5 +3523,4 @@
+@@ -3466,5 +3536,4 @@
                  shaped_line
              };
 -            let line_start = display_text.line_start_offset(buffer_line);
  
              for (row, range) in line_item.wrapped_lines.iter().enumerate() {
-@@ -3474,6 +3530,8 @@
+@@ -3474,6 +3543,8 @@
                  if !near_viewport {
                      wrapped_lines.push(InputLine::unshaped(range.len()));
 +                    originals.push("");
@@ -884,7 +902,7 @@
 +                originals.push(&line_text[range.clone()]);
  
                  // An inlay at a soft wrap boundary starts the next row.
-@@ -3483,5 +3541,14 @@
+@@ -3483,5 +3554,14 @@
                  let to = inlays.partition_point(|inlay| inlay.offset < row_end);
                  if from == to {
 -                    wrapped_lines.push(InputLine::from(shape(range, window)));
@@ -900,7 +918,7 @@
 +                    wrapped_lines.push(InputLine::from(shaped_line));
                      continue;
                  }
-@@ -3557,9 +3624,12 @@
+@@ -3557,9 +3637,12 @@
              };
  
 +            // Triad: the last line of a text that does not end in a newline.
@@ -914,7 +932,7 @@
 +                .with_char_marks(marks);
              lines.push(line_layout);
  
-@@ -3630,4 +3700,8 @@
+@@ -3630,4 +3713,8 @@
          }
          let has_background = has_background(&line_runs);
 +        // Triad: the whitespace symbols read the line's own text and how it ends.
@@ -923,14 +941,14 @@
 +        let no_newline = line_start + text.len() == display_text.len();
          Some(
              LineLayout::new()
-@@ -3636,5 +3710,5 @@
+@@ -3636,5 +3723,5 @@
                  )])
                  .with_background(has_background)
 -                .with_whitespaces(whitespace_indicators),
 +                .with_whitespaces(whitespace_indicators, &[text.as_ref()], no_newline),
          )
      }
-@@ -3653,5 +3727,7 @@
+@@ -3653,5 +3740,7 @@
              && !state.tokens_visible()
              && state.text_align == TextAlign::Left
 -            && state.text.len() > 0;
@@ -939,20 +957,20 @@
 +            && state.char_marker.is_none();
          (eligible && state.long_lines.borrow_mut().advance(window).is_some())
              .then(|| -scroll_x..(-scroll_x + text_width.max(px(0.))))
-@@ -3867,4 +3943,6 @@
+@@ -3867,4 +3956,6 @@
      ghost_first_line: Option<ShapedLine>,
      ghost_lines_height: Pixels,
 +    /// Triad: full-width decorations and triad's gutter columns.
 +    triad: super::triad_decorations::TriadLayout,
  }
  
-@@ -4137,4 +4215,5 @@
+@@ -4137,4 +4228,5 @@
              let tab_size = state.mode.tab_size().tab_size;
              state.display_map.set_tab_size(tab_size, cx);
 +            state.display_map.set_char_marker(state.char_marker, cx);
              state.sync_font_spans(cx);
              state.display_map.ensure_text_prepared(&state.text, cx);
-@@ -4305,4 +4384,8 @@
+@@ -4305,4 +4397,8 @@
              gutter_icon_width: Self::gutter_icon_width(state, line_height),
              gutter_decorations_width: Self::gutter_decorations_width(state),
 +            triad_inner_width: super::triad_decorations::inner_width(state),
@@ -961,19 +979,19 @@
 +            triad_outer_mark_column: None,
              ghost_lines: None,
              spacer_rows,
-@@ -4405,4 +4488,5 @@
+@@ -4405,4 +4501,5 @@
              &document_colors,
              whitespace_indicators.clone(),
 +            crate::input::char_mark_colours(cx).1,
              window,
          );
-@@ -4632,4 +4716,5 @@
+@@ -4632,4 +4729,5 @@
                      &document_colors,
                      whitespace_indicators,
 +                    crate::input::char_mark_colours(cx).1,
                      window,
                  );
-@@ -4728,11 +4813,20 @@
+@@ -4728,11 +4826,20 @@
                  };
  
 -                let line_no = self.line_number_renderer.shape_line_number(
@@ -1001,7 +1019,7 @@
 +                };
                  line_numbers.push((line_no, line.wrapped_lines.len()));
              }
-@@ -4792,4 +4886,39 @@
+@@ -4792,4 +4899,39 @@
              self.layout_line_decorations(original_x, &bounds, &last_layout, cx);
          let hitbox = window.insert_hitbox(input_bounds, HitboxBehavior::Normal);
 +        // Triad: full-width decorations and triad's gutter columns.
@@ -1041,13 +1059,27 @@
 +        }
          self.request_reveal(
              input_bounds,
-@@ -4907,4 +5036,5 @@
+@@ -4861,4 +5003,13 @@
+                 )
+             });
++            // Triad: the viewport observer.
++            if let Some(observer) = &state.viewport_observer {
++                let lines = line_runs(&last_layout.visible_buffer_lines);
++                if state.observed_lines.as_ref() != Some(&lines) {
++                    let observer = observer.clone();
++                    state.observed_lines = Some(lines.clone());
++                    cx.defer(move |cx| observer(&lines, cx));
++                }
++            }
+             state.last_layout = Some(last_layout.clone());
+             state.last_bounds = Some(bounds);
+@@ -4907,4 +5058,5 @@
              ghost_lines,
              ghost_lines_height,
 +            triad,
          }
      }
-@@ -4957,7 +5087,5 @@
+@@ -4957,7 +5109,5 @@
          let origin = bounds.origin;
  
 -        let active_line_color = editor_style
@@ -1056,7 +1088,7 @@
 +        let active_line_color = active_line_fill(editor_style.editor_active_line, focused, disabled);
          let editor_background = if disabled {
              editor_style.background.opacity(0.5)
-@@ -5016,4 +5144,13 @@
+@@ -5016,4 +5166,13 @@
          }
  
 +        // Triad: over the active line, under the text.
@@ -1070,7 +1102,7 @@
 +
          // Keep scrollbar offset always be positive，Start from the left position
          let scroll_offset = if text_align == TextAlign::Right {
-@@ -5259,4 +5396,7 @@
+@@ -5259,4 +5418,7 @@
          }
  
 +        // Triad: over the gutter background, before the fold icons.
@@ -1078,7 +1110,7 @@
 +
          // Paint fold icons (only visible on hover or for current line)
          self.paint_fold_icons(
-@@ -7102,9 +7242,9 @@
+@@ -7102,9 +7264,9 @@
                  let line_layout = &layout.lines[line];
                  let wrapped = &line_layout.wrapped_lines[0];
 -                let (_, x, width) = line_layout
@@ -1090,21 +1122,21 @@
 +                    .find(|(_, _, _, width)| width.is_some())
                      .expect("the tab is marked");
                  let width = width.unwrap();
-@@ -8851,5 +8991,5 @@
+@@ -8851,5 +9013,5 @@
                  editor.update(cx, |state, cx| {
                      state.set_cursor_position(Position::new(0, 1), window, cx);
 -                    state.down(&MoveDown, window, cx);
 +                    state.down(&crate::input::MoveDown, window, cx);
                  });
                  assert_eq!(line(&editor, cx), 1, "past the rows between lines 0 and 1");
-@@ -8874,5 +9014,5 @@
+@@ -8874,5 +9036,5 @@
                  editor.update(cx, |state, cx| {
                      state.set_cursor_position(Position::new(25, 0), window, cx);
 -                    state.down(&MoveDown, window, cx);
 +                    state.down(&crate::input::MoveDown, window, cx);
                  });
                  assert_eq!(line(&editor, cx), 25);
-@@ -10788,4 +10928,8 @@
+@@ -10788,4 +10950,8 @@
                      gutter_icon_width: px(0.),
                      gutter_decorations_width: px(0.),
 +                    triad_inner_width: px(0.),
@@ -1113,7 +1145,7 @@
 +                    triad_outer_mark_column: None,
                      ghost_lines: None,
                      spacer_rows: Vec::new(),
-@@ -11032,4 +11176,1528 @@
+@@ -11032,4 +11198,1528 @@
          assert_eq!(selected, offset..offset);
          cx.update(|_, cx| assert_eq!(editor.read(cx).context_menu_offset(), Some(offset)));
 +    }
@@ -2773,7 +2805,7 @@
 +++ b/src/input/base/state.rs
 @@ -1,2 +1,4 @@
 +// Modified for Triad: the edit observer, triad's decorations, hidden lines, char marks, the
-+// spacer and gutter mark clicks, the sideways filter. See PATCHES.md.
++// spacer and gutter mark clicks, the sideways filter, the viewport observer. See PATCHES.md.
  //! A text input field that allows the user to enter text.
  //!
 @@ -150,4 +152,15 @@
@@ -2792,7 +2824,7 @@
 +    },
  }
  
-@@ -494,4 +507,20 @@
+@@ -494,4 +507,23 @@
      pub(super) replaceable: bool,
      pub(super) soft_wrap: bool,
 +    /// Triad: reserve a gutter column for range decoration marks.
@@ -2811,9 +2843,12 @@
 +    pub(super) char_marker: Option<crate::input::CharMarker>,
 +    /// Triad: what a wheel packet scrolls sideways; all of it without one.
 +    sideways_filter: Option<crate::input::SidewaysFilter>,
++    pub(super) viewport_observer: Option<crate::input::ViewportObserver>,
++    /// The lines the viewport observer got last.
++    pub(super) observed_lines: Option<Vec<std::ops::Range<usize>>>,
      pub(super) wrapping_indent: WrappingIndent,
      /// When false, Tab inserts a literal tab instead of indenting.
-@@ -878,4 +907,12 @@
+@@ -878,4 +910,12 @@
      }
  
 +    /// Triad: hide whole buffer lines, `[start, end)` each, in place of the
@@ -2826,13 +2861,13 @@
 +
      /// Wrap the text for `font`, `font_size` and `width` before the first
      /// layout, so that [`DisplayMap::wrap_row_count`] is known on the first frame.
-@@ -902,4 +939,5 @@
+@@ -902,4 +942,5 @@
          self.display_map
              .set_tab_size(self.mode.tab_size().tab_size, cx);
 +        self.display_map.set_char_marker(self.char_marker, cx);
          self.display_map
              .on_layout_changed(self.soft_wrap.then_some(wrap_width), cx);
-@@ -1081,4 +1119,12 @@
+@@ -1081,4 +1122,14 @@
              replaceable: true,
              soft_wrap: true,
 +            gutter_marks: false,
@@ -2843,9 +2878,11 @@
 +            spacer_notes: Vec::new(),
 +            char_marker: None,
 +            sideways_filter: None,
++            viewport_observer: None,
++            observed_lines: None,
              wrapping_indent: WrappingIndent::default(),
              indent_with_tab: true,
-@@ -1259,4 +1305,17 @@
+@@ -1259,4 +1310,26 @@
      }
  
 +    /// Triad: send every edit to `observer`, as the highlighter gets it: one edit, or the
@@ -2861,9 +2898,18 @@
 +        self.sideways_filter = Some(filter);
 +    }
 +
++    /// Triad: send the buffer lines the editor shows, as runs `[start, end)` without its hidden
++    /// lines, to `observer` after the next layout, and after each later layout that shows
++    /// other lines than the observer got last. The observer runs after the frame, so it can
++    /// change the editor.
++    pub fn set_viewport_observer(&mut self, observer: crate::input::ViewportObserver) {
++        self.viewport_observer = Some(observer);
++        self.observed_lines = None;
++    }
++
      /// Install a default adapter without replacing an application-provided one.
      pub fn ensure_highlighter_factory(&mut self, factory: InputHighlighterFactory) {
-@@ -1717,4 +1776,9 @@
+@@ -1717,4 +1790,9 @@
      }
  
 +    /// Triad: whether the editor shows its whitespace.
@@ -2873,7 +2919,7 @@
 +
      /// Empty rows reserved below the last line of content ("scroll
      /// beyond last line"), code-editor mode only. Mirrors VSCode's
-@@ -3039,4 +3103,14 @@
+@@ -3039,4 +3117,14 @@
          }
  
 +        // Triad: presses the application acts on.
@@ -2888,7 +2934,7 @@
 +
          self.selecting = true;
          let (offset, line_end_affinity, columns_past_line_end) =
-@@ -3232,4 +3306,9 @@
+@@ -3232,4 +3320,9 @@
          let old_offset = self.scroll_handle.offset();
          let old_y_f64 = self.effective_scroll_y_f64();
 +        // Triad: the sideways part goes through the filter.
@@ -2898,21 +2944,21 @@
 +            .map_or(delta.x, |filter| filter(event.touch_phase, -old_offset.x, delta));
          let precise = matches!(event.delta, gpui::ScrollDelta::Pixels(_));
          if !precise || !self.scroll_bounce || cx.reduce_motion() || !self.overflows_vertically() {
-@@ -3278,5 +3357,5 @@
+@@ -3278,5 +3371,5 @@
              if delta.x != px(0.) {
                  self.update_scroll_offset_parts(
 -                    old_offset.x + delta.x,
 +                    old_offset.x + sideways,
                      self.effective_scroll_y_f64(),
                      cx,
-@@ -3305,5 +3384,5 @@
+@@ -3305,5 +3398,5 @@
              }
              self.update_scroll_offset_parts(
 -                old_offset.x + delta.x,
 +                old_offset.x + sideways,
                  old_y_f64 + f64::from(f32::from(delta.y)),
                  cx,
-@@ -4792,8 +4871,75 @@
+@@ -4792,8 +4885,75 @@
                  }
              }
 +            // Triad: hidden lines go to the end of the line before them, or
@@ -2988,7 +3034,7 @@
 +
      /// If offset falls on a hidden (folded) line, clamp forward to the start of
      /// the fold end line (first visible position after the fold).
-@@ -4806,4 +4952,16 @@
+@@ -4806,4 +4966,16 @@
                  }
              }
 +            // Triad: hidden lines go to the start of the line after them, or
@@ -3005,7 +3051,7 @@
 +            }
          }
          offset
-@@ -15709,5 +15867,399 @@
+@@ -15709,5 +15881,462 @@
      }
  
 +    // Triad: rounding is not an edge.
@@ -3129,6 +3175,69 @@
 +                "bounce {bounce}"
 +            );
 +        }
++    }
++
++    // Triad: the viewport observer.
++    #[gpui::test]
++    fn test_viewport_observer_gets_the_visible_lines_when_they_change(cx: &mut TestAppContext) {
++        use std::{cell::RefCell, rc::Rc};
++
++        let view = InputView::build_textarea(cx, |state| state.default_value(long_text()));
++        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
++        let seen = Rc::new(RefCell::new(Vec::new()));
++        view.input.update(&mut cx, |state, _| {
++            let seen = seen.clone();
++            state.set_viewport_observer(Rc::new(move |lines, _| {
++                seen.borrow_mut().push(lines.to_vec());
++            }));
++        });
++        let draw = |cx: &mut VisualTestContext| {
++            cx.update(|window, cx| window.draw(cx).clear(cx));
++            cx.run_until_parked();
++            let lines = view.input.read_with(cx, |state, _| state.visible_row_range());
++            vec![lines.expect("the editor is laid out")]
++        };
++        let first = draw(&mut cx);
++        assert_eq!(*seen.borrow(), [first.clone()], "the first layout");
++        draw(&mut cx);
++        assert_eq!(seen.borrow().len(), 1, "a redraw over the same lines");
++        cx.update(|window, cx| {
++            view.input.update(cx, |state, cx| {
++                state.on_scroll_wheel(
++                    &ScrollEvent {
++                        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-200.))),
++                        ..Default::default()
++                    },
++                    window,
++                    cx,
++                )
++            })
++        });
++        let second = draw(&mut cx);
++        assert_ne!(second, first, "the scroll moves the viewport");
++        assert_eq!(*seen.borrow(), [first, second]);
++    }
++
++    #[gpui::test]
++    fn test_viewport_observer_leaves_out_hidden_lines(cx: &mut TestAppContext) {
++        use std::{cell::RefCell, rc::Rc};
++
++        let view = InputView::build_textarea(cx, |state| state.default_value(long_text()));
++        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
++        let seen = Rc::new(RefCell::new(Vec::new()));
++        view.input.update(&mut cx, |state, cx| {
++            let seen = seen.clone();
++            state.set_viewport_observer(Rc::new(move |lines, _| {
++                seen.borrow_mut().push(lines.to_vec());
++            }));
++            state.set_hidden_lines(vec![3..40], cx);
++        });
++        cx.update(|window, cx| window.draw(cx).clear(cx));
++        cx.run_until_parked();
++        let shown = view.input.read_with(&cx, |state, _| state.visible_row_range());
++        let shown = shown.expect("the editor is laid out");
++        assert!(shown.end > 40, "rows past the hidden lines show: {shown:?}");
++        assert_eq!(seen.borrow().last(), Some(&vec![0..3, 40..shown.end]));
 +    }
 +
 +    // Triad: the edit observer.
@@ -3405,7 +3514,7 @@
 +    #[gpui::test]
      fn enter_keeps_a_deeper_next_line_indent(cx: &mut TestAppContext) {
          let view = InputView::<EditorMode>::new(cx);
-@@ -16450,4 +17002,93 @@
+@@ -16450,4 +17079,93 @@
          }
          cx.notify();
 +    }
@@ -5461,10 +5570,10 @@
 --- a/src/input/editor/highlighting.rs
 +++ b/src/input/editor/highlighting.rs
 @@ -1,2 +1,3 @@
-+// Modified for Triad: adds `EditObserver` and `SidewaysFilter`. See PATCHES.md.
++// Modified for Triad: adds `EditObserver`, `SidewaysFilter` and `ViewportObserver`. See PATCHES.md.
  use std::{ops::Range, rc::Rc, sync::Arc};
  
-@@ -79,4 +80,12 @@
+@@ -79,4 +80,16 @@
  
  pub type InputHighlighterFactory = Rc<dyn Fn(&str) -> Option<Box<dyn InputHighlighter>>>;
 +/// Triad: receives a code editor's edits, each with the text right after it, in the order
@@ -5475,6 +5584,10 @@
 +/// packet's own delta (`EditorState::set_sideways_filter`).
 +pub type SidewaysFilter =
 +    Rc<dyn Fn(gpui::TouchPhase, gpui::Pixels, gpui::Point<gpui::Pixels>) -> gpui::Pixels>;
++/// Triad: receives the buffer lines an editor shows, as runs `[start, end)` in order without
++/// its hidden lines, after each layout that shows other lines than the last
++/// (`EditorState::set_viewport_observer`).
++pub type ViewportObserver = Rc<dyn Fn(&[std::ops::Range<usize>], &mut gpui::App)>;
  pub type SharedHighlightStyleResolver = Arc<dyn HighlightStyleResolver>;
  pub type FoldIconRenderer = Rc<dyn Fn(usize, bool) -> AnyElement>;
 --- a/src/input/editor/search.rs
@@ -5564,7 +5677,7 @@
 --- a/src/input/mod.rs
 +++ b/src/input/mod.rs
 @@ -1,2 +1,4 @@
-+// Modified for Triad: exports `EditObserver`, `SidewaysFilter`, `GutterMark` and its column,
++// Modified for Triad: exports `EditObserver`, `SidewaysFilter`, `ViewportObserver`, `GutterMark` and its column,
 +// the line labels, the line numbers, `SpacerNote` and the char marks; adds triad's modules. See PATCHES.md.
  //! Text input: the shared editing engine and the three states built on it.
  //!
@@ -5596,7 +5709,7 @@
 +    DiagnosticColors, EditObserver, FoldIconRenderer, FoldPlaceholderRenderer, HighlightStyleResolver,
      InputEditorStyle, InputHighlighter, InputHighlighterFactory, SharedHighlightStyleResolver,
 -    SyntaxContext, SyntaxContextProvider,
-+    SidewaysFilter, SyntaxContext, SyntaxContextProvider,
++    SidewaysFilter, SyntaxContext, SyntaxContextProvider, ViewportObserver,
  };
  pub use indent::TabSize;
 --- a/src/overscroll.rs

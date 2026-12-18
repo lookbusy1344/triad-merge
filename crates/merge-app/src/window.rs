@@ -53,6 +53,7 @@ use merge_view::diff::MOVE_TONE;
 use merge_view::heights::Heights;
 use merge_view::highlight::{CellSpans, Highlights};
 use merge_view::line_pick::{self, LineTarget};
+use merge_view::lookalikes::Lookalikes;
 use merge_view::marks::{self, Band, Tone};
 use merge_view::merge_fold::{self, MergeFold, MergeOpened};
 use merge_view::moves::{self, MoveEnd};
@@ -81,6 +82,7 @@ use crate::input_find::{self};
 use crate::input_select::{
     self, AUTOSCROLL_MAX_ROWS, AUTOSCROLL_TICK, CellHit, INPUT_PANES_CONTEXT, InputSelect,
 };
+use crate::lookalike_frames::{self, EditorFrames, Finder};
 use crate::measure::{self, Measure, Measurement, Mode};
 use crate::move_pill::{MOVE_PILL_INSET, label_pill, move_pill};
 use crate::origin_column::{
@@ -243,6 +245,8 @@ pub const TOOLBAR_ID: &str = "toolbar";
 pub const CONFLICT_BADGE_ID: &str = "conflict-badge";
 /// The status bar's warning that the saved output mixes line endings.
 pub const MIXED_ENDINGS_ID: &str = "mixed-endings";
+/// The status bar's count of lookalike characters (spec §5), in the merge and diff windows.
+pub const LOOKALIKE_COUNT_ID: &str = "lookalike-count";
 /// The status bar's warning that the session keeps no recovery journal.
 pub const JOURNAL_OFF_ID: &str = "journal-off";
 /// The status bar's note after Save or Save Copy As.
@@ -318,6 +322,19 @@ pub fn cell_text_id(pane: usize, row: RowIx) -> ElementId {
 #[must_use]
 pub fn cell_frame_id(pane: usize, row: RowIx, sub: usize) -> ElementId {
     ElementId::Name(format!("cell-frame-{pane}-{row}-{sub}").into())
+}
+
+/// The frames around the lookalike characters of display row `sub` of `pane`'s cell on `row`.
+#[must_use]
+pub fn lookalike_frames_id(pane: usize, row: RowIx, sub: usize) -> ElementId {
+    ElementId::Name(format!("lookalike-frames-{pane}-{row}-{sub}").into())
+}
+
+/// The text of display row `sub` of `pane`'s cell on `row` while it holds lookalike characters:
+/// it shows their tooltips.
+#[must_use]
+pub fn lookalike_text_id(pane: usize, row: RowIx, sub: usize) -> ElementId {
+    ElementId::Name(format!("lookalike-text-{pane}-{row}-{sub}").into())
 }
 
 /// Display row `sub` of `pane`'s cell on `row` while it wraps, after its first.
@@ -400,6 +417,8 @@ pub struct WindowSettings {
     pub soft_wrap: bool,
     /// Whether every pane opens with its whitespace shown (spec §5).
     pub whitespace: Visibility,
+    /// Whether every pane frames its lookalike characters (spec §5).
+    pub lookalikes: Visibility,
     /// Whether the diff window opens with its unchanged regions collapsed (spec §5).
     pub collapsing: Collapsing,
     /// How the diff window lays out the two sides (spec §5).
@@ -509,6 +528,7 @@ impl Default for WindowSettings {
             title: None,
             soft_wrap: false,
             whitespace: Visibility::Hidden,
+            lookalikes: Visibility::Shown,
             collapsing: Collapsing::default(),
             diff_layout: merge_config::settings::DiffLayout::SideBySide,
             destination: None,
@@ -642,6 +662,8 @@ pub struct MergeWindow {
     highlights: Highlights,
     /// The inputs' syntax spans, as their parses land.
     syntax: InputSyntax,
+    /// Each input's lookalike characters, once found (spec §5).
+    input_lookalikes: Vec<(Source, Lookalikes)>,
     colouring: Colouring,
     result_highlighter: Highlighter,
     /// The inputs' parse has started; it runs once, when the colours first show.
@@ -667,6 +689,8 @@ pub struct MergeWindow {
     flash: Flash<()>,
     /// The fill a step through the result's search blinks over the match it reached.
     found_flash: RangeDecorationCollection,
+    /// The frames around the result's lookalike characters (spec §5).
+    result_frames: EditorFrames,
     /// The steps the result's search takes.
     result_steps: SearchSteps,
     /// The blink of the match a search step reached.
@@ -915,6 +939,12 @@ impl MergeWindow {
                 std::array::from_fn(|_| state.create_range_decorations_collection(vec![], cx));
             (regions, empty)
         });
+        let finder = Finder::new(settings.lookalikes.shown(), colouring.detected());
+        let mut result_frames = EditorFrames::new(&result, finder.clone(), tones.lookalike(), cx);
+        result_frames.refresh(&result, cx);
+        if let Some(finder) = finder {
+            Self::find_input_lookalikes(finder, &doc, cx);
+        }
         let go_to_line = go_to_line::Field::new(window, cx);
         let input_focus = cx.focus_handle();
         let subscriptions = Self::subscribe(&result, go_to_line.input(), &input_focus, window, cx);
@@ -950,6 +980,7 @@ impl MergeWindow {
             conflict_sides: None,
             highlights: Highlights::new(panes),
             syntax,
+            input_lookalikes: Vec::new(),
             colouring,
             result_highlighter,
             parsing: colouring.language().is_some(),
@@ -973,6 +1004,7 @@ impl MergeWindow {
             highlighted: None,
             flash: Flash::default(),
             found_flash,
+            result_frames,
             result_steps: SearchSteps::default(),
             found: Flash::default(),
             recorded,
@@ -1009,6 +1041,53 @@ impl MergeWindow {
         this.stamp_output(window, cx);
         this.show_folds(cx);
         this
+    }
+
+    /// Find each input's lookalike characters off the UI thread; the top panes frame them
+    /// once they land.
+    fn find_input_lookalikes(finder: Finder, doc: &MergeDocument, cx: &mut Context<Self>) {
+        let inputs = doc.inputs();
+        let sides = (0..inputs.sides().len()).map(Source::Side);
+        let bases = (0..inputs.bases().len()).map(Source::Base);
+        // Texts share their content, so the copies are O(1).
+        let texts: Vec<_> =
+            sides.chain(bases).map(|source| (source, inputs.text(source).clone())).collect();
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_spawn(async move {
+                    texts
+                        .iter()
+                        .map(|(source, text)| (*source, finder.find(text)))
+                        .filter(|(_, marks)| !marks.is_empty())
+                        .collect()
+                })
+                .await;
+            ignore_closed_view(this.update(cx, |this, cx| {
+                this.input_lookalikes = found;
+                cx.notify();
+            }));
+        })
+        .detach();
+    }
+
+    /// The frames of the top pane `pane`'s cell on row `row`, in bytes of the text it
+    /// draws; none for a filler row.
+    #[must_use]
+    pub fn cell_frames(&self, pane: usize, row: RowIx) -> Option<Vec<Range<usize>>> {
+        let cells = self.rows.get_row(self.session.document(), row)?;
+        let line = (*cells.cells.get(pane)?)?;
+        let source = *self.panes.sources().get(pane)?;
+        let text = self.session.document().inputs().text(source).line(line);
+        let lookalikes = line_lookalikes(&self.input_lookalikes, source, line);
+        let (_, _, frames) =
+            runs::cell::<()>(text, &CellSpans::None, &[], &[], None, lookalikes, self.drawing());
+        Some(frames)
+    }
+
+    /// The bytes of the result that its lookalike frames cover now.
+    #[must_use]
+    pub fn result_lookalike_frames(&self, cx: &App) -> Vec<Range<usize>> {
+        self.result_frames.ranges(cx)
     }
 
     /// Count each input's widest line off the UI thread, for the top panes' sideways scroll.
@@ -1147,7 +1226,10 @@ impl MergeWindow {
             unusual: UnusualPaint::of(cx),
             drawing,
         };
-        Some(line_highlights(text.line(line), spans, &syntax, &matched, selected, changed, &paint))
+        let overlays = Overlays { matched: &matched, selected, lookalikes: [] };
+        let (text, highlights, _) =
+            line_highlights(text.line(line), spans, &syntax, overlays, changed, &paint);
+        Some((text, highlights))
     }
 
     /// The panes' titles, in pane order.
@@ -1511,6 +1593,7 @@ impl MergeWindow {
     /// Redraw the region bands, marks and status from the core.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.save_note = None;
+        self.result_frames.refresh(&self.result, cx);
         let dark = cx.theme().is_dark();
         let bands = marks::bands(self.session.document(), &self.inherited);
         let (shown, shown_dark) = &self.shown_bands;
@@ -2440,6 +2523,8 @@ impl MergeWindow {
             if head && kind != Kind::Unchanged { doc.line_selection(region) } else { Vec::new() };
         // The theme is borrowed from `cx`, which the pick targets take mutably.
         let highlight_theme = Arc::clone(&theme.highlight_theme);
+        let frame_colour = tones.lookalike();
+        let input_lookalikes = &self.input_lookalikes;
         let colouring = self.colouring;
         let left = self.scroll.sideways().left();
         let cells = self
@@ -2500,27 +2585,48 @@ impl MergeWindow {
                 let origin = origins.as_mut().map(|o| o.next().flatten());
                 let text = cell.and_then(|(n, text)| {
                     let selected = self.input_select.in_line(doc, source, n);
-                    let (text, highlights) = line_highlights(
-                        text,
-                        spans,
-                        &syntax,
-                        &matches[pane],
+                    let overlays = Overlays {
+                        matched: &matches[pane],
                         selected,
-                        changed,
-                        &paints[pane],
-                    );
+                        lookalikes: line_lookalikes(input_lookalikes, source, n),
+                    };
+                    let (text, highlights, frames) =
+                        line_highlights(text, spans, &syntax, overlays, changed, &paints[pane]);
                     let segment = self.scroll.row_wrap().segment(index.get(), pane, sub, &text)?;
-                    Some((segment.start, segment_text(text, highlights, segment)))
+                    let frames = segment_frames(frames, &segment);
+                    Some((segment.start, segment_text(text, highlights, segment), frames))
                 });
-                let segment_start = text.as_ref().map_or(0, |(start, _)| *start);
-                let text = text.map(|(_, (text, highlights))| {
-                    StyledText::new(text).with_highlights(highlights)
-                });
+                let segment_start = text.as_ref().map_or(0, |(start, _, _)| *start);
+                let (text, frames) =
+                    text.map_or((None, None), |(_, (text, highlights), frames)| {
+                        let styled = StyledText::new(text.clone()).with_highlights(highlights);
+                        let layout = styled.layout().clone();
+                        let text = if frames.is_empty() {
+                            styled.into_any_element()
+                        } else {
+                            let id = lookalike_text_id(pane, index, sub);
+                            lookalike_frames::with_tooltips(id, text, styled, frames.clone())
+                                .into_any_element()
+                        };
+                        let frames = (!frames.is_empty()).then(|| {
+                            div()
+                                .id(lookalike_frames_id(pane, index, sub))
+                                .test_support()
+                                .absolute()
+                                .size_full()
+                                .child(lookalike_frames::text_frames(
+                                    layout.clone(),
+                                    frames,
+                                    frame_colour,
+                                ))
+                        });
+                        (Some((text, layout)), frames)
+                    });
                 let hit = CellHit {
                     source,
                     row: index,
                     segment_start,
-                    layout: text.as_ref().map(|text| text.layout().clone()),
+                    layout: text.as_ref().map(|(_, layout)| layout.clone()),
                 };
                 let moved = hit.clone();
                 let (cell_id, text_id) = display.ids(pane);
@@ -2579,7 +2685,8 @@ impl MergeWindow {
                     .child(input_mark_cell(input_mark))
                     .child(cell_text(
                         text_id,
-                        text,
+                        text.map(|(text, _)| text),
+                        frames,
                         deleted_colour.zip(note).map(|(colour, note)| deletion_note(colour, note)),
                         left,
                         probed.then(|| self.scroll.sideways().probe(pane)),
@@ -3091,7 +3198,8 @@ impl MatchFills {
 /// row shares: the panes wrap at it.
 fn cell_text(
     id: ElementId,
-    line: Option<StyledText>,
+    line: Option<AnyElement>,
+    lookalikes: Option<impl IntoElement>,
     note: Option<impl IntoElement>,
     left: Pixels,
     probe: Option<impl IntoElement>,
@@ -3107,7 +3215,9 @@ fn cell_text(
         .h_full()
         .overflow_hidden()
         .when_some(line, |d, line| {
-            d.child(div().relative().left(-left).whitespace_nowrap().child(line))
+            d.child(
+                div().relative().left(-left).whitespace_nowrap().child(line).children(lookalikes),
+            )
         })
         .children(note)
         .children(probe)
@@ -3135,17 +3245,39 @@ fn segment_text(
     (SharedString::from(text[segment].to_owned()), clipped)
 }
 
-/// The text a cell draws and its highlights, with `changed` behind the characters that differ.
+/// The lookalike characters of `source`'s line `line` in `found`, in bytes of the line.
+fn line_lookalikes(
+    found: &[(Source, Lookalikes)],
+    source: Source,
+    line: usize,
+) -> impl Iterator<Item = Range<usize>> + '_ {
+    found
+        .iter()
+        .filter(move |(input, _)| *input == source)
+        .flat_map(move |(_, marks)| marks.line(line))
+}
+
+/// What a cell draws over its line's text, in bytes of the line.
+struct Overlays<'a, L> {
+    matched: &'a [(Range<usize>, Matched)],
+    selected: Option<Range<usize>>,
+    /// The lookalike characters, which take frames.
+    lookalikes: L,
+}
+
+/// The text a cell draws and its highlights, with `changed` behind the characters that
+/// differ, and the lookalike characters to frame, in bytes of that text.
 fn line_highlights(
     line: &str,
     spans: &CellSpans,
     syntax: &[(Range<usize>, HighlightStyle)],
-    matched: &[(Range<usize>, Matched)],
-    selected: Option<Range<usize>>,
+    overlays: Overlays<'_, impl IntoIterator<Item = Range<usize>>>,
     changed: Option<Hsla>,
     paint: &CellPaint,
-) -> (SharedString, CellHighlights) {
-    let (text, runs) = runs::cell(line, spans, syntax, matched, selected, paint.drawing);
+) -> (SharedString, CellHighlights, Vec<Range<usize>>) {
+    let Overlays { matched, selected, lookalikes } = overlays;
+    let (text, runs, frames) =
+        runs::cell(line, spans, syntax, matched, selected, lookalikes, paint.drawing);
     (
         SharedString::from(text.into_owned()),
         runs.into_iter()
@@ -3163,7 +3295,18 @@ fn line_highlights(
                 (run.range, style)
             })
             .collect(),
+        frames,
     )
+}
+
+/// The frames that lie in the part `segment` of a cell's text, in the part's own bytes. A
+/// row wraps between characters, so each frame lies in one part.
+fn segment_frames(frames: Vec<Range<usize>>, segment: &Range<usize>) -> Vec<Range<usize>> {
+    frames
+        .into_iter()
+        .filter(|frame| segment.start <= frame.start && frame.end <= segment.end)
+        .map(|frame| frame.start - segment.start..frame.end - segment.start)
+        .collect()
 }
 
 /// A run's style with the mark it shows: an odd space on grey, an invisible character's code
@@ -3469,6 +3612,7 @@ impl MergeWindow {
                     .aria_label(note.clone())
                     .child(note)
             }))
+            .children(lookalike_frames::count_item(self.result_frames.count(), warning_tone))
             .when(self.counts.mixed_endings, |d| {
                 d.child(
                     div()

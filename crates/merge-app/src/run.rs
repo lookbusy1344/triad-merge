@@ -711,6 +711,7 @@ pub(crate) fn diff_settings(
         limit: base.limit,
         soft_wrap: base.soft_wrap,
         whitespace: base.whitespace,
+        lookalikes: base.lookalikes,
         collapsing: base.collapsing,
         layout: base.diff_layout,
         scrollbars: base.scrollbars,
@@ -772,6 +773,7 @@ fn window_settings(stored: &Stored) -> WindowSettings {
         limit: stored.max_file_size,
         soft_wrap: stored.soft_wrap,
         whitespace: stored.show_whitespace.into(),
+        lookalikes: stored.mark_lookalikes.into(),
         collapsing: stored.collapsing(),
         diff_layout: stored.diff_layout,
         scroll_sync: stored.scroll_sync,
@@ -962,6 +964,7 @@ mod tests {
             revision_id: vcs::IdKind::Commit,
             soft_wrap: true,
             whitespace: Visibility::Shown,
+            lookalikes: Visibility::Hidden,
             collapsing: Collapsing { on: true, context_lines: 0 },
             diff_layout: merge_config::settings::DiffLayout::Unified,
             scrollbars: merge_config::settings::Scrollbars::WhenScrolling,
@@ -983,6 +986,7 @@ mod tests {
         assert_eq!(diff.revision_id, vcs::IdKind::Commit);
         assert!(diff.soft_wrap);
         assert_eq!(diff.whitespace, Visibility::Shown);
+        assert_eq!(diff.lookalikes, Visibility::Hidden);
         assert_eq!(diff.collapsing, Collapsing { on: true, context_lines: 0 });
         assert_eq!(diff.layout, merge_config::settings::DiffLayout::Unified);
         assert_eq!(diff.scrollbars, merge_config::settings::Scrollbars::WhenScrolling);
@@ -1034,6 +1038,7 @@ mod tests {
             syntax_max_lines: 7,
             soft_wrap: true,
             show_whitespace: true,
+            mark_lookalikes: false,
             collapse_unchanged: true,
             context_lines: 9,
             diff_layout: merge_config::settings::DiffLayout::Unified,
@@ -1062,6 +1067,7 @@ mod tests {
         assert_eq!(settings.syntax_max_lines, 7);
         assert!(settings.soft_wrap);
         assert_eq!(settings.whitespace, Visibility::Shown);
+        assert_eq!(settings.lookalikes, Visibility::Hidden);
         assert_eq!(settings.collapsing, Collapsing { on: true, context_lines: 9 });
         assert_eq!(settings.diff_layout, merge_config::settings::DiffLayout::Unified);
         assert!(settings.base_pane);

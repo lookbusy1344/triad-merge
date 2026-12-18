@@ -501,6 +501,13 @@ inputs-differ = { $encoding } (invoer verschilt)
 word-merged = { $count } per woord samengevoegd
 unresolved = { $count } onopgelost
 mixed-endings = gemengde regeleinden
+lookalike-count =
+    { $count ->
+        [one] { $count } verwarrend teken
+       *[other] { $count } verwarrende tekens
+    }
+lookalike-count-tooltip = Geen ASCII, maar lijkt erop. Wijs er een aan om te zien welk teken.
+lookalike-character = { $code } { $name }, geen ASCII { $ascii }
 journal-off-shared = geen journaal: deze samenvoeging is in een ander venster open
 journal-off-unlocked = geen journaal: het kan niet worden vergrendeld
 journal-off-kept = geen journaal: het journaal van een eerdere sessie blijft bewaard voor herstel

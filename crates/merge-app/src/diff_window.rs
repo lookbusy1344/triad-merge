@@ -64,6 +64,7 @@ use vcs::{Annotation, IdKind, RepoKind, VcsError};
 use crate::blink::{self, EdgeBar, Flash, SearchSteps};
 use crate::editor_sync::{self, Caret};
 use crate::file_watch::Watch;
+use crate::lookalike_frames::{self, EditorFrames, Finder};
 use crate::move_pill::{MOVE_PILL_INSET, move_pill};
 use crate::origin_column::{
     Annotated, Described, HeadingText, OriginCell, OriginColumn, RevisionChip, Visibility,
@@ -335,6 +336,8 @@ pub struct DiffSettings {
     pub soft_wrap: bool,
     /// Whether the panes open with their whitespace shown (spec §5).
     pub whitespace: Visibility,
+    /// Whether the panes frame their lookalike characters (spec §5).
+    pub lookalikes: Visibility,
     /// Whether the panes open with their unchanged regions collapsed (spec §5).
     pub collapsing: Collapsing,
     /// Whether the window opens side by side or unified (spec §5).
@@ -382,6 +385,7 @@ impl Default for DiffSettings {
             limit: ByteLimit::DEFAULT,
             soft_wrap: false,
             whitespace: Visibility::Hidden,
+            lookalikes: Visibility::Shown,
             collapsing: Collapsing::default(),
             layout: DiffLayout::SideBySide,
             scrollbars: Scrollbars::Always,
@@ -444,6 +448,8 @@ struct Pane {
     flash: RangeDecorationCollection,
     /// The fill a search step blinks over the match it reached.
     found: RangeDecorationCollection,
+    /// The frames around the pane's lookalike characters (spec §5).
+    lookalikes: EditorFrames,
     /// The bar beside the current difference.
     edge: EdgeBar,
     /// Each region's spacer rows in region order, and the fold rows under them, as the editor
@@ -842,6 +848,7 @@ impl DiffWindow {
             tones: palette.tones(cx.theme().is_dark()),
             chunked: colouring.chunked_factory(left.text.line_count().max(right.text.line_count())),
             host_marks: settings.chrome == Chrome::Embedded,
+            finder: Finder::new(settings.lookalikes.shown(), language),
         };
         let resolving = Resolving::new(settings, [&left.text, &right.text]);
         let mut subscriptions = Vec::with_capacity(SIDES.len());
@@ -1081,6 +1088,18 @@ impl DiffWindow {
         &self.pane(side).editor
     }
 
+    /// The bytes of `side` that its lookalike frames cover now.
+    #[must_use]
+    pub fn lookalike_frames(&self, side: Side, cx: &App) -> Vec<Range<usize>> {
+        self.pane(side).lookalikes.ranges(cx)
+    }
+
+    /// The bytes of the unified pane that its lookalike frames cover now; none while it hides.
+    #[must_use]
+    pub fn unified_lookalike_frames(&self, cx: &App) -> Option<Vec<Range<usize>>> {
+        self.unified.as_ref().map(|pane| pane.lookalike_frames(cx))
+    }
+
     /// The unified pane's editor while it shows.
     #[must_use]
     pub fn unified_editor(&self) -> Option<&Entity<EditorState>> {
@@ -1295,6 +1314,8 @@ impl DiffWindow {
             window,
             cx,
         );
+        let pane = self.pane_mut(side);
+        pane.lookalikes.refresh(&pane.editor, cx);
         if edited.version != before {
             self.pinned = None;
             self.held_top = None;
@@ -1307,8 +1328,9 @@ impl DiffWindow {
     /// Give `side`'s editor the core's text, with the caret at `caret`, cut to the text.
     fn reload(&mut self, side: Side, caret: usize, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.session.document().text(side).to_string();
-        let pane = self.pane(side);
+        let pane = self.pane_mut(side);
         editor_sync::reload(&pane.editor, &pane.recorded, text, caret, window, cx);
+        pane.lookalikes.refresh(&pane.editor, cx);
     }
 
     /// Recompute the regions [`DIFF_DEBOUNCE`] after the last edit, or at once while a
@@ -1515,6 +1537,7 @@ impl DiffWindow {
             typography: &self.typography,
             tones,
             language: self.colouring.editor_language(),
+            finder: self.pane(Side::Left).lookalikes.finder(),
         };
         let pane = UnifiedPane::new(self.session.document(), &look, Self::mark_current, window, cx);
         pane.editor().update(cx, |state, cx| state.focus(window, cx));
@@ -2850,6 +2873,8 @@ struct Look<'a> {
     /// Whether the gutter holds the host's marks before the line numbers, in place of the
     /// mark column after them.
     host_marks: bool,
+    /// Finds the lookalike characters the panes frame; none while the setting is off.
+    finder: Option<Finder>,
 }
 
 /// The pane's spacer notes: each fold row's count of hidden lines in `colour`, and the edge
@@ -2928,6 +2953,9 @@ fn new_pane(
             state.create_range_decorations_collection(Vec::new(), cx),
         )
     });
+    let mut lookalikes =
+        EditorFrames::new(&editor, look.finder.clone(), look.tones.lookalike(), cx);
+    lookalikes.refresh(&editor, cx);
     Pane {
         title: title(&file.origin, false),
         origin: file.origin,
@@ -2941,6 +2969,7 @@ fn new_pane(
         marks,
         flash,
         found,
+        lookalikes,
         edge: EdgeBar::new(edge),
         fillers: Vec::new(),
         fold_rows: Vec::new(),
@@ -3159,10 +3188,15 @@ impl Render for DiffWindow {
         }
         let ticks = self.view_ticks();
         self.menu_bar.show(ticks, window, cx);
+        // The warning tone of the merge window's status bar.
+        let warning_tone =
+            self.palette.tones(cx.theme().is_dark()).mark(merge_view::marks::Tone::Conflict);
+        let lookalikes = self.panes.iter().map(|pane| pane.lookalikes.count()).sum();
         let theme = cx.theme();
         let ui_font = theme.font_family.clone();
         let status = status_bar::bar(STATUS_ID, self.status.clone(), theme)
-            .child(status_bar::item(STATUS_TEXT_ID, self.status.clone()));
+            .child(status_bar::item(STATUS_TEXT_ID, self.status.clone()))
+            .children(lookalike_frames::count_item(lookalikes, warning_tone));
         Self::on_go_actions(self.on_view_actions(v_flex(), cx), cx)
             .size_full()
             .child(self.fit.probe(Pixels::ZERO))

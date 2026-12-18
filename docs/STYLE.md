@@ -261,6 +261,10 @@ In a region that is different, a top-pane line number is a toggle that picks its
 
 The editor of Zed draws `→` for a tab and `•` at half the text size for a space, in `editor_invisible`. triad draws `·` at the text size. This looks the same and fits the top panes, where the symbols are part of the text. triad also adds `␍` for a carriage return at the end of a line, and `∅` after a last line without a newline. All symbols use the muted text colour, as the labels of the badges do. Thus they look like chrome on all bands. Unusual spaces keep their grey and get no symbol.
 
+## Lookalike characters
+
+VS Code frames an ambiguous character in `editorWarning.foreground`, 1 px, with no fill. Zed marks none in its editor. triad uses the frame of VS Code in `color-lookalike`, and adds a fill of the same colour at 50 % opacity inside it. A frame alone does not show on the changed-word tints. The default colour is the theme's `warning`, `#eab308` light and `#facc15` dark. This amber is apart from the side colours and the conflict orange. A top pane names a mark in the triad tooltip. An editor names it in the hover popover of the editor, as VS Code does. The status bar count takes the conflict tone, as the mixed-endings warning does, because amber text does not show on the status bar.
+
 ## Constants
 
 A size that the helpers above do not cover is a named `Pixels` or `Rems` constant at the top of its module, such as `open_dialog::TAB_HEIGHT`. A test that checks a size takes its expected value from this file.

@@ -32,6 +32,7 @@ mod input_select;
 mod keys;
 mod load_error;
 mod logo;
+mod lookalike_frames;
 pub mod measure;
 mod menu_bar;
 mod menu_button;

@@ -1,0 +1,80 @@
+#!/usr/bin/env -S python3 -I
+"""gen-lookalike-demo: write fixtures/demo/lookalike_{base,left,right}.rs for checking how
+triad marks lookalike characters (spec section 5) by hand.
+
+The three files are a small Rust module. Left puts a Cyrillic a in a function name, a minus
+sign in code and a curly quote in a comment. Right puts a Cyrillic o in a field name, an en
+dash in code, an em dash in a string and a fullwidth x in a name. Both sides change the
+first lines and `discount`, so the merge has two conflicts. The Ukrainian comment and string
+stay unmarked.
+This script names every character by its code point, so its own source holds none of them.
+
+Usage: script/gen-lookalike-demo
+"""
+
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "fixtures" / "demo"
+
+CYRILLIC_A = "\u0430"
+CYRILLIC_O = "\u043e"
+CYRILLIC_I = "\u0456"  # Ukrainian i
+MINUS = "\u2212"
+EN_DASH = "\u2013"
+EM_DASH = "\u2014"
+RIGHT_QUOTE = "\u2019"
+FULLWIDTH_X = "\uff58"
+# "Komentar: perevirka dostupu", Ukrainian, and "Fail i papka", with Ukrainian i alone.
+COMMENT = "\u041a\u043e\u043c\u0435\u043d\u0442\u0430\u0440: \u043f\u0435\u0440\u0435\u0432\u0456\u0440\u043a\u0430 \u0434\u043e\u0441\u0442\u0443\u043f\u0443"
+LABEL = f"\u0424\u0430\u0439\u043b {CYRILLIC_I} \u043f\u0430\u043f\u043a\u0430"
+
+BASE = [
+    "// Access checks for the admin panel.",
+    "fn is_admin(user: &User) -> bool {",
+    '    user.role == "admin"',
+    "}",
+    "",
+    "fn discount(total: i64) -> i64 {",
+    "    total - 10",
+    "}",
+    "",
+    f"// {COMMENT}",
+    "fn greet(name: &str) -> String {",
+    '    format!("Hello, {name}")',
+    "}",
+    "",
+    f'const LABEL: &str = "{LABEL}";',
+    "const X: i64 = 1;",
+]
+
+
+def changed(lines: dict[int, str]) -> list[str]:
+    return [lines.get(n, line) for n, line in enumerate(BASE)]
+
+
+LEFT = changed(
+    {
+        0: f"// Access checks for the admin panel: don{RIGHT_QUOTE}t skip them.",
+        1: f"fn is_{CYRILLIC_A}dmin(user: &User) -> bool {{",
+        6: f"    total {MINUS} 10",
+    }
+)
+RIGHT = changed(
+    {
+        2: f'    user.r{CYRILLIC_O}le == "admin"',
+        6: f"    total {EN_DASH} 20",
+        11: f'    format!("Hello {EM_DASH} {{name}}")',
+        15: f"const {FULLWIDTH_X}: i64 = 1;",
+    }
+)
+
+
+def main() -> None:
+    for name, lines in [("base", BASE), ("left", LEFT), ("right", RIGHT)]:
+        path = OUT / f"lookalike_{name}.rs"
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        print(path.relative_to(ROOT))
+
+
+main()

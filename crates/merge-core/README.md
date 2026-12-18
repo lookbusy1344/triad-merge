@@ -27,5 +27,6 @@ Public API:
 - `rename`: finds renames and copies by content, as the git backend of jj finds them (spec §6.1).
 - `line_map`: the new position of each line of a text in a new version of the text, for a reload from disk (spec §6.1).
 - `unusual`: the characters that draw as nothing or as a plain space (spec §5).
+- `lookalike`: the characters other than ASCII that look like ASCII characters, and the rules that keep text in another script unmarked (spec §5).
 
 The `testing` feature gives `testing::generate`, a seeded generator for large triples.
