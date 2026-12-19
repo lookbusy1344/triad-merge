@@ -758,7 +758,7 @@ mod jj_repo {
         let (code, out, err) = outcome(&triad(fixture.root(), &["absorb", "--keep", "1"]));
         assert_eq!(
             (code, out.as_str(), err.as_str()),
-            (Some(ERROR), "", "triad-merge: choosing a hunk: no hunk 1; there are 0\n")
+            (Some(ERROR), "", "triad-merge: choosing the changes: no change 1; there are 0\n")
         );
     }
 

@@ -32,7 +32,7 @@ impl std::fmt::Display for Undoable {
 
 impl Undoable {
     /// The description of the operation the write records.
-    fn description(self) -> &'static str {
+    pub(crate) fn description(self) -> &'static str {
         match self {
             Self::Absorb => absorb::DESCRIPTION,
             Self::Split => split::DESCRIPTION,

@@ -292,9 +292,6 @@ impl Namer {
             JjError::NoWorkingCopyAt(op) => {
                 self.say("err-no-working-copy-at", &[("op", op.into())])
             }
-            JjError::NoHunk { hunk, count } => {
-                self.say("err-no-hunk", &[("hunk", (*hunk).into()), ("count", (*count).into())])
-            }
             JjError::NotADestination(rev) => {
                 self.say("err-not-a-destination", &[("rev", rev.into())])
             }
@@ -314,9 +311,6 @@ impl Namer {
             JjError::RepositoryMoved(op) => self.say("err-repository-moved", &[("op", op.into())]),
             JjError::ChangedSince(Undoable::Absorb) => self.say("err-changed-since-absorb", &[]),
             JjError::ChangedSince(Undoable::Split) => self.say("err-changed-since-split", &[]),
-            JjError::AbsorbParallelWithChildren => {
-                self.say("err-absorb-parallel-with-children", &[])
-            }
             JjError::EditedWhileStale => self.say("err-edited-while-stale", &[]),
             JjError::ChangedSincePreview(op) => {
                 self.say("err-changed-since-preview", &[("op", op.into())])
@@ -674,7 +668,7 @@ mod tests {
             Box::new(VcsError::UnknownRevision("abc".to_owned())),
             Box::new(VcsError::NotARepository("/tmp/x".into())),
             Box::new(VcsError::BadConfig { key: "merge.conflictStyle", value: "Merge".to_owned() }),
-            Box::new(JjError::NoHunk { hunk: 4, count: 3 }),
+            Box::new(SplitError::NoChange { change: 4, count: 3 }),
             Box::new(JjError::ConcurrentOperations(2)),
             Box::new(SemanticsError::GitInJjRepository(PathBuf::from("repo"))),
             Box::new(CannotSave::NoOutput),
@@ -775,8 +769,8 @@ mod tests {
             "9 行目: 2 面の競合の後に 3 面の競合があります"
         );
         assert_eq!(
-            describe_in(Locale::Ja, &JjError::NoHunk { hunk: 4, count: 3 }),
-            "ハンク 4 はありません。ハンクは 3 件です"
+            describe_in(Locale::Ja, &SplitError::NoChange { change: 4, count: 3 }),
+            "変更 4 はありません。変更は 3 件です"
         );
     }
 

@@ -418,8 +418,8 @@ fn a_choice_of_a_missing_hunk_or_a_foreign_commit_is_refused_before_any_write() 
     let (fixture, ..) = stack(b"1\n2\nTHREE\n4\n5\n", b"x\nY\nz\n");
     let operations = fixture.operation_count();
     for (choice, message) in [
-        (HunkChoice::Keep(3), "no hunk 3; there are 2"),
-        (HunkChoice::Keep(0), "no hunk 0; there are 2"),
+        (HunkChoice::Keep(3), "no change 3; there are 2"),
+        (HunkChoice::Keep(0), "no change 0; there are 2"),
         (
             HunkChoice::Move { hunk: 1, rev: "@".to_owned() },
             "@ is not a mutable ancestor of @ in --into",
@@ -1315,7 +1315,7 @@ fn in_parallel_absorb_refuses_a_working_copy_with_children() {
     };
     assert_eq!(
         refusal(open(&fixture).absorb(&request)),
-        "@ has children; absorb --parallel needs @ without children"
+        "@ has children; --parallel splits only a commit without children"
     );
     assert_eq!(fixture.visible_commits(), held);
     // In a chain, @ keeps its children on it.
@@ -1473,4 +1473,26 @@ fn a_binary_file_that_a_symlink_replaces_or_replaces_is_skipped() {
     assert_eq!(listing.hunks.len(), 1, "no whole path is listed");
     let binary = "binary file".to_owned();
     assert_eq!(listing.skipped, [("a.bin".into(), binary.clone()), ("b.bin".into(), binary)]);
+}
+
+/// An empty file has no lines to annotate: its deletion is a whole path that stays until a
+/// choice sends it.
+#[test]
+fn the_deletion_of_an_empty_file_is_a_whole_path_that_a_new_commit_takes() {
+    let fixture = Fixture::new();
+    let one = fixture.commit_on(&[], "one", &[("e.txt", b"")]);
+    fixture.check_out(&[&one]);
+    fixture.check_out_to_disk();
+    std::fs::remove_file(fixture.root().join("e.txt")).expect("e.txt is removed");
+    let listing = listed(&fixture, &[], false);
+    assert_eq!(kinds(&listing), [(1, "e.txt", ChangeKind::Deleted, WHOLE_PATH.to_owned())]);
+    let choices = [HunkChoice::New { hunk: 1, commit: 1 }];
+    let commits = ["Remove e".to_owned()];
+    open(&fixture).absorb(&written(&choices, &commits, &listing.operation)).expect("written");
+    let removed = fixture
+        .visible_commits()
+        .into_iter()
+        .find(|v| v.description == "Remove e")
+        .expect("the new commit");
+    assert!(!fixture.tree_entries(&removed.commit).contains_key("e.txt"));
 }

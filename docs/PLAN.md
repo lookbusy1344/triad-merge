@@ -292,20 +292,18 @@ Split and absorb route the changes of one source to commits. Absorb also routes 
   - `split`: no existing commits (`--into 'none()'`), each change starts in the source.
   - `absorb`: existing commits from `--into`, each hunk starts in the commit that wrote its lines.
 - One listing, with the change model of absorb. A deleted text file gives hunks, so a deletion of lines can go into the commit that wrote them. The path is removed in a tree that takes all its hunks. A deleted empty file and a deleted file that is not text stay whole `deleted` changes. Thus `split --list` numbers the changes of a deleted text file in a different way.
-- Two write strategies stay. With no change into an existing commit, the write is the chain of §I8, which merges nothing and cannot conflict. Otherwise, the write is the absorb write of §I4.
+- One write. With no change into an existing commit, the new-commit write of absorb merges two equal trees with the chosen tree, so it cannot conflict, as the chain of §I8 could not.
 - The annotation runs only for `absorb`, or when the user asks for it in the window. A split listing reads no annotation, so its cost stays the same.
 - In git, the tool has no existing commits. git rewrites no earlier commit (`AGENTS.md`, jj first). `absorb` stays jj-only.
 - Lines into an existing commit stay open (§L6).
 
 ### L10 One listing
 
-Built: a deleted text file gives hunks in `split`, in jj and in git, as in absorb. A deleted empty file stays a whole `deleted` change. Tests in `vcs-jj/tests/jj/split.rs` and `vcs-git/tests/split.rs`.
-
-Open: one listing function in `vcs-jj` for the two tools. Absorb's `changed_files` and split's `changes` read the same diff into two structures. This goes with §L11.
+Built: a deleted text file gives hunks in `split`, in jj and in git, as in absorb. A deleted empty file is a whole `deleted` change in both tools. In jj, the two tools share one listing (§L11). Tests in `vcs-jj/tests/jj/split.rs`, `vcs-jj/tests/jj/absorb.rs` and `vcs-git/tests/split.rs`.
 
 ### L11 One request in `vcs-jj`
 
-Open. One request and one result for the two presets: the source (`-r` and `--from` are the same option), the existing commits, the start, the choices (`--keep`, `--move`, `--to`, line choices), the new commits and the placement. `JjRepository::split` and `JjRepository::absorb` become thin calls. The write takes the chain of §I8 when no change goes into an existing commit. The absorb oracle tests and the split tests in `vcs-jj/tests/jj` must pass with no change to their expected values.
+Built: `JjRepository::route` lists and writes for both presets. `split` calls it with `--into none()` and `Start::Source`, so it reads no annotation. A split moves no hunk, so the new-commit write of absorb merges nothing and cannot conflict: one write path serves both (`DESIGN.md` §I4, §I8). The split tests found two defects in that write, now fixed: a path with no file removed a directory there, and the parallel tree of the source had no check of its paths. The errors are one set: `no change N; there are M` and `SOURCE has children; --parallel splits only a commit without children`.
 
 ### L12 One command line
 

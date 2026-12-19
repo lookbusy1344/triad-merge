@@ -235,6 +235,16 @@ mod jj_repo {
     }
 
     #[test]
+    fn a_deleted_symlink_is_a_whole_deletion() {
+        let fixture = Fixture::new();
+        let base = fixture.commit_entries_on(&[], "base", &[("link", Entry::Symlink("elsewhere"))]);
+        let wc = fixture.commit_over(&[&base], "work in progress", &[("link", None)]);
+        fixture.edit(&wc);
+        fixture.check_out_to_disk();
+        assert_eq!(rows(&listed(&fixture)), [(1, "link".into(), ChangeKind::Deleted, None, None)]);
+    }
+
+    #[test]
     fn a_commit_that_takes_some_removed_lines_of_a_deleted_file_keeps_the_others() {
         let fixture = deleted_files();
         let lines = [line(LineSide::Removed, 0..1, 1)];
