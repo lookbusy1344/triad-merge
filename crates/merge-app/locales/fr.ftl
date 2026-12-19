@@ -520,6 +520,8 @@ lookalike-count =
        *[other] { $count } caractères trompeurs
     }
 lookalike-count-tooltip = Pas de l’ASCII, mais y ressemble. Survolez-en un pour voir lequel.
+lookalike-unchecked = Ponctuation non vérifiée : { $panes }
+lookalike-unchecked-tooltip = triad n’a pas pu vérifier comme du code une grande partie du texte : du texte qui ne s’analyse pas, ou une chaîne ou un commentaire très long. Les tirets et guillemets trompeurs après ce point ne sont pas signalés. Les lettres trompeuses le sont toujours.
 lookalike-character = { $code } { $name }, pas l’ASCII { $ascii }
 journal-off-shared = pas de journal : cette fusion est ouverte dans une autre fenêtre
 journal-off-unlocked = pas de journal : il ne peut pas être verrouillé

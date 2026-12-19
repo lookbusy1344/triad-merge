@@ -5,6 +5,7 @@
 //! them to the core and applies the core's corrections. Picks, undo and redo come from the
 //! core as patches, which the window applies to the editor with recording muted.
 
+use std::borrow::Cow;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -247,6 +248,9 @@ pub const CONFLICT_BADGE_ID: &str = "conflict-badge";
 pub const MIXED_ENDINGS_ID: &str = "mixed-endings";
 /// The status bar's count of lookalike characters (spec §5), in the merge and diff windows.
 pub const LOOKALIKE_COUNT_ID: &str = "lookalike-count";
+/// The status bar's note that the lookalike punctuation of a text that does not parse is
+/// not checked (spec §5), in the merge and diff windows.
+pub const LOOKALIKE_UNCHECKED_ID: &str = "lookalike-unchecked";
 /// The status bar's warning that the session keeps no recovery journal.
 pub const JOURNAL_OFF_ID: &str = "journal-off";
 /// The status bar's note after Save or Save Copy As.
@@ -1066,7 +1070,7 @@ impl MergeWindow {
             let mut found = Vec::with_capacity(searches.len());
             for search in searches {
                 let (source, marks) = search.await;
-                if !marks.is_empty() {
+                if !marks.is_empty() || marks.punctuation_unchecked().is_some() {
                     found.push((source, marks));
                 }
             }
@@ -3624,6 +3628,23 @@ fn region_decorations(bands: &[Band], tones: &Tones) -> Vec<RangeDecoration> {
 impl MergeWindow {
     /// The status bar: the counts, the save note, the mixed-endings warning and the warning
     /// that the session keeps no journal.
+    /// The roles of the panes whose lookalike punctuation is not checked: the inputs, then
+    /// the result.
+    fn unchecked_panes(&self) -> Vec<Cow<'static, str>> {
+        let doc = self.session.document();
+        let inputs = self
+            .input_lookalikes
+            .iter()
+            .filter(|(_, marks)| marks.punctuation_unchecked().is_some());
+        let result =
+            self.result_frames.punctuation_unchecked().then(|| status::Role::of_result(doc));
+        inputs
+            .map(|&(source, _)| status::Role::of(doc, source))
+            .chain(result)
+            .map(strings::role)
+            .collect()
+    }
+
     fn render_status(&self, warning_tone: Hsla, theme: &Theme) -> impl IntoElement + use<> {
         status_bar::bar(STATUS_ID, self.status.clone(), theme)
             .child(status_bar::item(STATUS_TEXT_ID, self.status.clone()))
@@ -3636,6 +3657,7 @@ impl MergeWindow {
                     .child(note)
             }))
             .children(lookalike_frames::count_item(self.result_frames.count(), warning_tone))
+            .children(lookalike_frames::unchecked_item(&self.unchecked_panes(), warning_tone))
             .when(self.counts.mixed_endings, |d| {
                 d.child(
                     div()

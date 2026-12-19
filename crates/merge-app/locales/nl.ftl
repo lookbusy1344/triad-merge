@@ -507,6 +507,8 @@ lookalike-count =
        *[other] { $count } verwarrende tekens
     }
 lookalike-count-tooltip = Geen ASCII, maar lijkt erop. Wijs er een aan om te zien welk teken.
+lookalike-unchecked = Leestekens niet gecontroleerd: { $panes }
+lookalike-unchecked-tooltip = triad kon een groot deel van de tekst niet als code controleren: tekst die niet te lezen is, of een zeer lange string of opmerking. Verwarrende streepjes en aanhalingstekens vanaf dat punt worden niet gemarkeerd. Verwarrende letters wel.
 lookalike-character = { $code } { $name }, geen ASCII { $ascii }
 journal-off-shared = geen journaal: deze samenvoeging is in een ander venster open
 journal-off-unlocked = geen journaal: het kan niet worden vergrendeld

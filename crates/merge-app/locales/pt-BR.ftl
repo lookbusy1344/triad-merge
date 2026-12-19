@@ -516,6 +516,8 @@ lookalike-count =
        *[other] { $count } caracteres enganosos
     }
 lookalike-count-tooltip = Não é ASCII, mas parece. Passe o ponteiro sobre um para ver qual é.
+lookalike-unchecked = Pontuação não verificada: { $panes }
+lookalike-unchecked-tooltip = O triad não conseguiu verificar como código grande parte do texto: texto que não pode ser analisado, ou uma string ou um comentário muito longos. Traços e aspas enganosos a partir desse ponto não são marcados. Letras enganosas continuam marcadas.
 lookalike-character = { $code } { $name }, não é o ASCII { $ascii }
 journal-off-shared = sem diário: esta mesclagem está aberta em outra janela
 journal-off-unlocked = sem diário: não é possível bloqueá-lo

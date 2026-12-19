@@ -525,6 +525,8 @@ lookalike-count =
        *[many] { $count } похожих символов
     }
 lookalike-count-tooltip = Не ASCII, хотя похоже. Наведите указатель, чтобы узнать, что это.
+lookalike-unchecked = Пунктуация не проверена: { $panes }
+lookalike-unchecked-tooltip = triad не смог проверить большую часть текста как код: текст, который не разбирается, или очень длинную строку или комментарий. Похожие тире и кавычки после этого места не отмечаются. Похожие буквы отмечаются.
 lookalike-character = { $code } { $name }, не ASCII { $ascii }
 journal-off-shared = без журнала: это слияние открыто в другом окне
 journal-off-unlocked = без журнала: его не удаётся заблокировать

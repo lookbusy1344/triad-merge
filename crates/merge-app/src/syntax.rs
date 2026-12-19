@@ -337,7 +337,7 @@ impl CutStep {
             Step::Cut(chunk_lines) => {
                 CutLanded::Starts(syntax::chunk_starts(&self.text, *chunk_lines))
             }
-            Step::Check(grammar, check) => CutLanded::Checked(check.get(grammar).starts.clone()),
+            Step::Check(grammar, check) => CutLanded::Checked(check.get(grammar).starts),
         }
     }
 }

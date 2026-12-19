@@ -1,6 +1,6 @@
 use super::*;
 use merge_app::origin_column::Visibility;
-use merge_app::window::LOOKALIKE_COUNT_ID;
+use merge_app::window::{LOOKALIKE_COUNT_ID, LOOKALIKE_UNCHECKED_ID};
 
 /// Longer than an editor's text rests before its frames are found again.
 const PAST_SETTLE: Duration = Duration::from_secs(1);
@@ -124,6 +124,40 @@ fn the_unified_pane_parses_each_side_alone(cx: &mut TestAppContext) {
     // Unified: `/*` deleted (0..3), then the unchanged line, its dash at 3 + 10..13.
     let shown = cx.read(|cx| o.view.read(cx).unified_lookalike_frames(cx));
     assert_eq!(shown, Some(vec![13..16]));
+}
+
+/// The status bar's note that punctuation is not checked, or none while it hides.
+fn unchecked_note(cx: &mut TestAppContext, o: &Opened) -> Option<String> {
+    act(cx, o.window, |window, cx| {
+        window.render_frame(cx);
+        window
+            .try_find(LOOKALIKE_UNCHECKED_ID)
+            .map(|note| note.label().unwrap_or_default().to_owned())
+    })
+}
+
+#[gpui_kit::test]
+fn a_side_that_does_not_parse_notes_its_unchecked_punctuation(cx: &mut TestAppContext) {
+    let (_dir, o) = open_rust(cx, "fn a() {}\n", &crate::lookalikes::broken_rust());
+    wait(cx, PAST_SETTLE);
+    assert_eq!(unchecked_note(cx, &o).as_deref(), Some("Punctuation not checked: Right"));
+}
+
+#[gpui_kit::test]
+fn two_sides_that_do_not_parse_both_show_in_the_note(cx: &mut TestAppContext) {
+    let broken = crate::lookalikes::broken_rust();
+    let (_dir, o) = open_rust(cx, &format!("fn a() {{}}\n{broken}"), &broken);
+    wait(cx, PAST_SETTLE);
+    let note = unchecked_note(cx, &o);
+    assert_eq!(note.as_deref(), Some("Punctuation not checked: Left, Right"));
+}
+
+#[gpui_kit::test]
+fn sides_that_parse_show_no_unchecked_note(cx: &mut TestAppContext) {
+    let line = "let a = b \u{2013} c;\n";
+    let (_dir, o) = open_rust(cx, line, line);
+    wait(cx, PAST_SETTLE);
+    assert_eq!(unchecked_note(cx, &o), None);
 }
 
 /// Lines of `x_а`, 5 bytes each, with Cyrillic а at bytes 2..4 of each.

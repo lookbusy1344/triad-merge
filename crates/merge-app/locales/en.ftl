@@ -512,6 +512,8 @@ lookalike-count =
        *[other] { $count } lookalikes
     }
 lookalike-count-tooltip = Not ASCII, but looks like it. Hover one to see what it is.
+lookalike-unchecked = Punctuation not checked: { $panes }
+lookalike-unchecked-tooltip = triad could not check a large part of this text as code: text that does not parse, or a very long string or comment. Lookalike dashes and quotes past that point are not marked. Lookalike letters still are.
 lookalike-character = { $code } { $name }, not ASCII { $ascii }
 journal-off-shared = no journal: this merge is open in another window
 journal-off-unlocked = no journal: it cannot be locked

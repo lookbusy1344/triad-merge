@@ -507,6 +507,8 @@ lookalike-count =
        *[other] { $count } Doppelgänger
     }
 lookalike-count-tooltip = Kein ASCII, sieht aber so aus. Zeigen Sie auf eines, um es zu sehen.
+lookalike-unchecked = Satzzeichen nicht geprüft: { $panes }
+lookalike-unchecked-tooltip = triad konnte einen großen Teil des Texts nicht als Code prüfen: Text, der sich nicht lesen lässt, oder eine sehr lange Zeichenkette oder ein sehr langer Kommentar. Doppelgänger unter den Strichen und Anführungszeichen ab dieser Stelle werden nicht markiert, Doppelgänger unter den Buchstaben schon.
 lookalike-character = { $code } { $name }, kein ASCII { $ascii }
 journal-off-shared = kein Journal: diese Zusammenführung ist in einem anderen Fenster offen
 journal-off-unlocked = kein Journal: es lässt sich nicht sperren

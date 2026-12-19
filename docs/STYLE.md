@@ -263,7 +263,7 @@ The editor of Zed draws `→` for a tab and `•` at half the text size for a sp
 
 ## Lookalike characters
 
-VS Code frames an ambiguous character in `editorWarning.foreground`, 1 px, with no fill. Zed marks none in its editor. triad uses the frame of VS Code in `color-lookalike`, and adds a fill of the same colour at 50 % opacity inside it. A frame alone does not show on the changed-word tints. The default colour is the theme's `warning`, `#eab308` light and `#facc15` dark. This amber is apart from the side colours and the conflict orange. A top pane names a mark in the triad tooltip. An editor names it in the hover popover of the editor, as VS Code does. The status bar count takes the conflict tone, as the mixed-endings warning does, because amber text does not show on the status bar.
+VS Code frames an ambiguous character in `editorWarning.foreground`, 1 px, with no fill. Zed marks none in its editor. triad uses the frame of VS Code in `color-lookalike`, and adds a fill of the same colour at 50 % opacity inside it. A frame alone does not show on the changed-word tints. The default colour is the theme's `warning`, `#eab308` light and `#facc15` dark. This amber is apart from the side colours and the conflict orange. A top pane names a mark in the triad tooltip. An editor names it in the hover popover of the editor, as VS Code does. The status bar count takes the conflict tone, as the mixed-endings warning does, because amber text does not show on the status bar. The note `Punctuation not checked: Left, Result` stands after the count, in the same tone. It names the panes with the role names of their headings.
 
 ## Constants
 

@@ -1675,6 +1675,15 @@ texts! {
     mixed_endings = "mixed-endings";
     /// The tooltip of the status bar's count of lookalike characters: what they are.
     lookalike_count_tooltip = "lookalike-count-tooltip";
+    /// The tooltip of the note of [`lookalike_unchecked`]: why, and what stays marked.
+    lookalike_unchecked_tooltip = "lookalike-unchecked-tooltip";
+}
+
+/// The status bar's note, in the conflict tone, that the lookalike punctuation of `panes`,
+/// texts that do not parse, is not checked (spec §5).
+pub(crate) fn lookalike_unchecked<'a>(panes: impl IntoIterator<Item = &'a str>) -> SharedString {
+    let panes = panes.into_iter().collect::<Vec<_>>().join(", ");
+    t!("lookalike-unchecked", panes = &panes).into()
 }
 
 /// The status bar's warning, in the warning colour, that the text holds `count` lookalike

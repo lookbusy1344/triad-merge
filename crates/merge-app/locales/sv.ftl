@@ -515,6 +515,8 @@ lookalike-count =
        *[other] { $count } förväxlingsbara tecken
     }
 lookalike-count-tooltip = Inte ASCII, men ser ut så. Peka på ett för att se vilket.
+lookalike-unchecked = Skiljetecken inte kontrollerade: { $panes }
+lookalike-unchecked-tooltip = triad kunde inte kontrollera en stor del av texten som kod: text som inte kan tolkas, eller en mycket lång sträng eller kommentar. Förväxlingsbara streck och citattecken efter den punkten markeras inte. Förväxlingsbara bokstäver markeras fortfarande.
 lookalike-character = { $code } { $name }, inte ASCII { $ascii }
 journal-off-shared = ingen journal: den här sammanslagningen är öppen i ett annat fönster
 journal-off-unlocked = ingen journal: den kan inte låsas

@@ -44,15 +44,12 @@ Escape and Return in the macOS alerts have only a manual check with a hardware k
 - The Refresh question of Split and Absorb has the same Keep Editing cancel button. Test its keys by hand.
 - The other prompts, such as the save, output-change and tree-window questions, give Keep Editing or Cancel an ordinary button. Escape probably does nothing in them, but spec §2.2 says that Escape takes Keep Editing. Test each by hand, then make its safe answer the cancel button.
 
-### 3.1.1 Lookalike search in a large file with parse errors
+### 3.1.1 Colour check of a large file with parse errors
 
-The lookalike search is slow in a large file whose grammar gives a parse error in each chunk. `script/measure-app 120 rs lookalike` gives lines that are not valid Rust, with a Cyrillic `а` on each line and an en dash in each comment of the sides. The search of the inputs and the result lands after 5.5 s at 100k lines (23 s of CPU, 272 MB peak RSS). At 1M lines it lands after 52.6 s (233 s of CPU, 1.11 GB). A valid Rust file of 121 001 lines costs 83 ms (`DESIGN.md` §F4). The UI thread stays free, but the marks are late.
+The colours of each input check all its cuts off the UI thread (`DESIGN.md` §F4). In a file whose grammar gives a parse error in each chunk, this costs 2 or 3 chunk parses for each chunk. On the `rs lookalike` measure inputs, each input costs 2.4 s to 3.6 s of CPU at 100k lines, and 27 s to 42 s at 1M lines (release build). The lookalike search stops its part of the check after 1 MiB of unproven text and lands after 2.1 s at 1M lines. The colours continue to the end. Things to examine:
 
-A parse of this text costs 24 ms for each 100 KiB, at each span length. The check of the cuts parses each chunk two or three times (`DESIGN.md` §F4). The colours and the lookalike search of an input share one check (`SharedCheck`). The base of the measure inputs has no punctuation, so its search parses nothing. Things to examine:
-
-- The search of the result runs its own check. The result editor checks windows of its text with other cuts (`EditorCheck`), so the two cannot share one check as they are.
-- The search parses each chunk that holds a point again, for its spans. Examine whether the check can give the spans of the chunks that it parses alone.
-- A limit on the parse work of the search: mark the letters and digits, and leave the punctuation past the limit unmarked. The status bar tells that the punctuation is not checked. This changes the marks, and the spec must decide it.
+- Stop the colours at the same cut. Past it, they take the cuts as they are, as the editors do before their check lands. A string or comment longer than four chunks then shows plain colours past the stop.
+- Check the cuts past the stop only near the viewport, as the result editor checks windows of its text (`EditorCheck`).
 
 ### 3.2 Release checks and packaging
 

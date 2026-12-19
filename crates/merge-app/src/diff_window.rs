@@ -3185,11 +3185,22 @@ impl Render for DiffWindow {
         let warning_tone =
             self.palette.tones(cx.theme().is_dark()).mark(merge_view::marks::Tone::Conflict);
         let lookalikes = self.panes.iter().map(|pane| pane.lookalikes.count()).sum();
+        let unchecked: Vec<_> = SIDES
+            .into_iter()
+            .filter(|&side| self.pane(side).lookalikes.punctuation_unchecked())
+            .map(|side| {
+                strings::role(match side {
+                    Side::Left => merge_view::status::Role::Left,
+                    Side::Right => merge_view::status::Role::Right,
+                })
+            })
+            .collect();
         let theme = cx.theme();
         let ui_font = theme.font_family.clone();
         let status = status_bar::bar(STATUS_ID, self.status.clone(), theme)
             .child(status_bar::item(STATUS_TEXT_ID, self.status.clone()))
-            .children(lookalike_frames::count_item(lookalikes, warning_tone));
+            .children(lookalike_frames::count_item(lookalikes, warning_tone))
+            .children(lookalike_frames::unchecked_item(&unchecked, warning_tone));
         Self::on_go_actions(self.on_view_actions(v_flex(), cx), cx)
             .size_full()
             .child(self.fit.probe(Pixels::ZERO))

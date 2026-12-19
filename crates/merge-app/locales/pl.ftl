@@ -524,6 +524,8 @@ lookalike-count =
        *[many] { $count } mylących znaków
     }
 lookalike-count-tooltip = To nie ASCII, choć tak wygląda. Wskaż znak, aby zobaczyć, co to jest.
+lookalike-unchecked = Interpunkcja niesprawdzona: { $panes }
+lookalike-unchecked-tooltip = triad nie mógł sprawdzić dużej części tekstu jako kodu: tekstu, którego nie da się przetworzyć, albo bardzo długiego ciągu lub komentarza. Mylące myślniki i cudzysłowy od tego miejsca nie są oznaczane. Mylące litery nadal są.
 lookalike-character = { $code } { $name }, nie ASCII { $ascii }
 journal-off-shared = brak dziennika: to scalanie jest otwarte w innym oknie
 journal-off-unlocked = brak dziennika: nie można go zablokować

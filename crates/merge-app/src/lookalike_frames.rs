@@ -7,6 +7,7 @@
 //! a tooltip in the top panes, and in the hover of the editors. The status bar counts the
 //! marks.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
@@ -29,7 +30,7 @@ use merge_syntax::language::Language;
 use merge_syntax::syntax::{Grammar, SharedCheck};
 use merge_view::lookalikes::Lookalikes;
 
-use crate::window::LOOKALIKE_COUNT_ID;
+use crate::window::{LOOKALIKE_COUNT_ID, LOOKALIKE_UNCHECKED_ID};
 use crate::{strings, syntax, tooltip};
 
 /// How far a frame stands out from its character on each side, as the editors' frames do.
@@ -102,13 +103,25 @@ impl Finder {
     }
 
     /// The marks of `text`, in bytes of the text. Slow: run it off the UI thread.
-    fn find_in_rope(&self, text: &Rope) -> Vec<Range<usize>> {
+    fn find_in_rope(&self, text: &Rope) -> Found {
         if text.chunks().all(str::is_ascii) {
-            return Vec::new();
+            return Found::default();
         }
-        let text = Text::from_utf8(text.to_string());
-        self.find(&text).bytes().collect()
+        let found = self.find(&Text::from_utf8(text.to_string()));
+        Found {
+            marks: found.bytes().collect(),
+            punctuation_unchecked: found.punctuation_unchecked().is_some(),
+        }
     }
+}
+
+/// What a search of an editor's text finds.
+#[derive(Default)]
+pub(crate) struct Found {
+    /// Each mark, in bytes of the text, in byte order.
+    pub(crate) marks: Vec<Range<usize>>,
+    /// Whether the search leaves punctuation unchecked in text that does not parse.
+    pub(crate) punctuation_unchecked: bool,
 }
 
 /// What an editor's frames know, shared with its hover and its viewport observer.
@@ -123,6 +136,8 @@ struct Marks {
     /// Whether the text changed after the last search. Until the next search lands, `found`
     /// and `loaded` are old, and the editor moves the frames it holds with each edit.
     stale: bool,
+    /// Whether the last search left punctuation unchecked.
+    punctuation_unchecked: bool,
 }
 
 type Shared = Rc<RefCell<Marks>>;
@@ -254,7 +269,7 @@ impl EditorFrames {
     pub(crate) fn refresh_with<V: 'static>(
         &mut self,
         cx: &mut Context<V>,
-        find: impl FnOnce(&Finder) -> Vec<Range<usize>> + Send + 'static,
+        find: impl FnOnce(&Finder) -> Found + Send + 'static,
     ) {
         let Some(finder) = self.finder.clone() else {
             return;
@@ -266,8 +281,13 @@ impl EditorFrames {
             let found = cx.background_spawn(async move { find(&finder) }).await;
             cx.update(|cx| {
                 let mut marks = shared.borrow_mut();
-                *marks =
-                    Marks { found, viewport: marks.viewport.take(), loaded: None, stale: false };
+                *marks = Marks {
+                    found: found.marks,
+                    viewport: marks.viewport.take(),
+                    loaded: None,
+                    stale: false,
+                    punctuation_unchecked: found.punctuation_unchecked,
+                };
                 match marks.viewport.clone() {
                     Some(viewport) => painter.load(&mut marks, &viewport, cx),
                     None => painter.show(&[], cx),
@@ -286,6 +306,12 @@ impl EditorFrames {
     /// How many characters the last search marked.
     pub(crate) fn count(&self) -> usize {
         self.shared.borrow().found.len()
+    }
+
+    /// Whether the last search left the punctuation of a text that does not parse
+    /// unchecked.
+    pub(crate) fn punctuation_unchecked(&self) -> bool {
+        self.shared.borrow().punctuation_unchecked
     }
 
     /// What finds the frames; none while the setting is off.
@@ -377,6 +403,25 @@ pub(crate) fn count_item(count: usize, colour: Hsla) -> Option<impl IntoElement>
             .text_color(colour)
             .child(text)
             .tooltip(tooltip::build(strings::lookalike_count_tooltip()))
+    })
+}
+
+/// The status bar's note that punctuation is not checked, in `colour`, while `shown`.
+pub(crate) fn unchecked_item(
+    panes: &[Cow<'static, str>],
+    colour: Hsla,
+) -> Option<impl IntoElement> {
+    (!panes.is_empty()).then(|| {
+        let text = strings::lookalike_unchecked(panes.iter().map(AsRef::as_ref));
+        div()
+            .id(LOOKALIKE_UNCHECKED_ID)
+            .test_support()
+            .role(Role::Status)
+            .aria_label(text.clone())
+            .whitespace_nowrap()
+            .text_color(colour)
+            .child(text)
+            .tooltip(tooltip::build(strings::lookalike_unchecked_tooltip()))
     })
 }
 
