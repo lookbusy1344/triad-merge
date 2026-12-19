@@ -13,7 +13,7 @@ The merge and diff tool is built and stable in regular use. v0.7.0, the workspac
 | Engine and front ends | Built: headless CLI, merge and diff windows, directory diff, a read-only image window, native saves, recovery, file watches and bounded reads | Parts A, B, D |
 | Review tools | Built: folds, comparison filters, line picks, unified diff, patch export, moved blocks, duplicate suggestions and marks on lookalike characters | §A4, §A6. Spec §4–§6 |
 | Line origins and syntax | Built: revision chips and 20 highlighted languages | Parts C, F |
-| jj-native tools | Built: stack resolution, operation history, absorb, split into commits, evolog, interdiff and headless reuse of resolutions. Conflicts in diffs open as merges | Part I |
+| jj-native tools | Built: stack resolution, operation history, absorb and split into commits on one routing, with Absorb in the split window, evolog, interdiff and headless reuse of resolutions. Conflicts in diffs open as merges | Part I |
 | Platforms | macOS, Linux and Windows builds. GNOME Wayland checked in a software-rendered VM. Windows x64 windows and tool integration checked on hardware | §E7 |
 | Accessibility and languages | Labelled controls and 14 UI languages. The catalogues share the English message IDs and arguments. Merge menus identify region picks, picks for all unresolved conflicts and whole-file picks. Diff menus identify the unified view. Labels for git stage and unstage identify changes to the index. The release checklist asks for a review by native speakers. Spoken screen-reader checks are postponed. | §A6.6, §E3.6, part J below |
 | Release checks | Routine checks are in `release-checklist.md`. The owner postponed the VoiceOver work | §A7 |
@@ -32,8 +32,7 @@ Performance has the highest priority.
 
 1. Stop the dropped frame at each recompute that lands in the diff window at 1M lines, and find the cause of its peak RSS (§3.1.2).
 2. Stop the colour check of a large file with parse errors at a limit (§3.1.1).
-3. Make split and absorb one routing tool (§L9 to §L14).
-4. Prepare 1.0.
+3. Prepare 1.0.
 
 Dependency upgrades follow `jj-upgrade.md` and `gpui-kit-upgrade.md`. `script/check-pins` compares the jj-lib and gpui-kit pins with crates.io. Optional work in §3.3 goes into this list only for a reported need, a bug that a test shows, or a measured cost. At the request of the owner, VoiceOver and part J stay postponed.
 
@@ -311,8 +310,8 @@ Built: `absorb` takes `-r` and `--revision` as second names of `--from`. `absorb
 
 ### L13 One window
 
-Open. One `route_window` takes the place of `split_window` and `absorb_window`. The existing commits show over the new commits. A split preset in jj shows no existing commits, and an **Absorb** button lists them and sends each hunk that is still in the source to the commit that wrote its lines. The annotation runs off the UI thread. The two test suites in `merge-app/tests` run against the window with each preset. Run the app and look at the window with each preset before it is done.
+Built. The split and absorb windows stay two views over the shared `route_host` and `route_view`, one for each preset. They share the files, panes, commit column, keys, Save, Undo and the close question. A merged `route_window` gives no new behaviour, because the hand-over below does the combined job. In jj, an **Absorb** button in the split window makes the absorb window the view of the same window (`absorb_window::take_window`). It lists the source for absorb with the changes and lines sent to new commits as `--to` choices, at the operation of the split listing, and the annotation sends each other hunk to the commit that wrote its lines. When the repository moved, the split view stays with its choices. Else it hands over the listing, the new commits with their descriptions, the placement and its writes, so Undo takes back its last Save. The annotation runs off the UI thread, as each absorb listing does. git has no Absorb button.
 
 ### L14 Documents
 
-Open. Merge spec §7.5.3 and §7.5.6 into one section, with a table of the presets. Merge the sections of `USER-GUIDE.md` and `DESIGN.md` §I4 and §I8 in the same way. Update `ARCHITECTURE.md` for the window and the request.
+Built. Spec §7.5.3 opens with a table of the two presets, and §7.5.6 specifies the Absorb button. The section numbers stay, because the code and tests cite them. `DESIGN.md` §I4 and §I8 describe the shared routing and the hand-over. `ARCHITECTURE.md` names `route_host::take_window`. `USER-GUIDE.md` gives `-r` for absorb and Absorb in the split window.

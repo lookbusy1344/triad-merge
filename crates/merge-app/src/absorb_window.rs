@@ -25,7 +25,7 @@ use gpui_kit::{
     IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div,
 };
 use merge_session::jj_native::{
-    AbsorbHunk, AbsorbRequest, Absorbed, Destination, HunkChoice, LineTo, Placement, Rewrite,
+    AbsorbHunk, AbsorbRequest, Absorbed, Destination, Goes, HunkChoice, LineTo, Placement, Rewrite,
     Undoable,
 };
 use merge_session::repository::Discovery;
@@ -88,8 +88,22 @@ pub struct AbsorbStart {
     pub from: Option<String>,
     /// The hunks listed before the window opened, shown first; none to list them.
     pub listed: Option<Absorbed>,
+    /// The new commits and choices of the split window that this window takes over; none for
+    /// a window that `absorb` opens.
+    pub handed: Option<Handed>,
     pub settings: WindowSettings,
     pub discovery: Discovery,
+}
+
+/// What the split window hands to the absorb window that takes its place, with the listing
+/// of its choices: its new commits and the revset that Undo brings back.
+pub struct Handed {
+    /// The description of each new commit, commit 1 first.
+    pub commits: Vec<String>,
+    pub placement: Placement,
+    /// The revset of the source before the last write of the split window; none without a
+    /// write, or on `@`.
+    pub from_before_write: Option<String>,
 }
 
 pub struct AbsorbWindow {
@@ -119,48 +133,65 @@ pub fn start(
     exit: impl Fn(ExitCode, &mut App) + 'static,
     cx: &mut App,
 ) -> Opening<AbsorbWindow> {
+    let settings = start.settings.clone();
+    route_host::open(
+        &settings,
+        strings::absorb_title(),
+        parts(Box::new(report), tool_window::Close::new(exit)),
+        route_host::request_close::<AbsorbWindow>,
+        move |host| AbsorbWindow::new(start, host),
+        AbsorbWindow::opened,
+        cx,
+    )
+}
+
+/// Make the absorb window on `start` the view of `window`, in place of the split window that
+/// hands it the end of its run and its writes, and show the listing of `start`.
+pub(crate) fn take_window(
+    start: AbsorbStart,
+    route_host::Ending { report, exit, written }: route_host::Ending,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<AbsorbWindow> {
+    let band_opacity = start.settings.colours.band_opacity;
+    route_host::take_window(
+        (strings::absorb_title(), band_opacity),
+        (parts(report, exit), written),
+        route_host::request_close::<AbsorbWindow>,
+        move |host| AbsorbWindow::new(start, host),
+        AbsorbWindow::opened,
+        window,
+        cx,
+    )
+}
+
+/// The parts of an absorb window's host, with its new commits.
+fn parts(report: Box<dyn Fn(&str)>, exit: tool_window::Close) -> HostParts {
     let labels = new_commits::Labels {
         row: strings::absorb_new_commit,
         description: strings::absorb_new_description,
         blocked: strings::absorb_blocked,
         remove_title: strings::absorb_remove_title,
     };
-    let shared = HostParts {
+    HostParts {
         commits: NewCommits::new(FEWEST_NEW_COMMITS, labels),
-        report: Box::new(report),
-        exit: tool_window::Close::new(exit),
+        report,
+        exit,
         write: Undoable::Absorb,
-    };
-    let settings = start.settings.clone();
-    route_host::open(
-        &settings,
-        strings::absorb_title(),
-        shared,
-        route_host::request_close::<AbsorbWindow>,
-        move |host| AbsorbWindow {
-            start,
-            host,
-            listed: None,
-            saved: false,
-            close_after_write: true,
-            abandoned_at: None,
-            from_before_write: None,
-        },
-        |this, cx| match this.start.listed.take() {
-            Some(listed) => this.ran(Ok(listed), LISTED, cx),
-            None => this.refresh(cx),
-        },
-        cx,
-    )
+    }
 }
 
-/// The target of each listed hunk: the destination it goes into, from 1, or none when it
-/// stays.
+/// The target of each listed hunk, from 1: the destination it goes into, then the new
+/// commit; none when it stays.
 fn listed_targets(listed: &Absorbed) -> Vec<Option<usize>> {
+    let new = listed.destinations.len();
     listed
         .hunks
         .iter()
         .map(|hunk| {
+            if let Goes::New(commit) = hunk.goes {
+                return Some(new + commit);
+            }
             let target = hunk.target()?;
             listed.destinations.iter().position(|d| &d.change == target).map(|d| d + 1)
         })
@@ -227,6 +258,33 @@ fn target_names(
 }
 
 impl AbsorbWindow {
+    fn new(start: AbsorbStart, host: Host) -> Self {
+        Self {
+            start,
+            host,
+            listed: None,
+            saved: false,
+            close_after_write: true,
+            abandoned_at: None,
+            from_before_write: None,
+        }
+    }
+
+    /// Take the new commits and the writes that the split window handed over, then show the
+    /// listing made before the window opened, or list.
+    fn opened(&mut self, cx: &mut Context<Self>) {
+        if let Some(handed) = self.start.handed.take() {
+            self.host.commits.preset(handed.commits);
+            self.host.placement = handed.placement;
+            self.saved = self.host.has_saved();
+            self.from_before_write = handed.from_before_write;
+        }
+        match self.start.listed.take() {
+            Some(listed) => self.ran(Ok(listed), LISTED, cx),
+            None => self.refresh(cx),
+        }
+    }
+
     /// The hunks listed, in path order then line order.
     #[must_use]
     pub fn hunks(&self) -> &[AbsorbHunk] {
@@ -313,7 +371,7 @@ impl AbsorbWindow {
 
     /// Whether the source is gone: the last write abandoned it, and no Undo brought it back.
     fn source_gone(&self) -> bool {
-        self.abandoned_at.is_some() && self.abandoned_at == self.host.applied_at
+        self.abandoned_at.is_some() && self.abandoned_at.as_deref() == self.host.applied_at()
     }
 
     /// Whether Done closes without a write: Save wrote hunks, nothing leaves `@` now, and no
@@ -429,7 +487,7 @@ impl AbsorbWindow {
                 } else {
                     Note::Outcome(note.into())
                 };
-                self.host.applied_at = Some(absorbed.rewrite.operation.clone());
+                self.host.set_applied(Some(absorbed.rewrite.operation.clone()));
                 self.saved = true;
                 // The routing still holds the choices that the write took.
                 let first = self.destinations().len() + 1;
@@ -443,7 +501,7 @@ impl AbsorbWindow {
                 self.host.set_note(note);
                 if self.start.from.is_some() && absorbed.relist.is_none() {
                     // No commit has the source's change ID to list: show it empty.
-                    self.abandoned_at.clone_from(&self.host.applied_at);
+                    self.abandoned_at = self.host.applied_at().map(str::to_owned);
                     self.from_before_write = None;
                     self.listed(
                         Absorbed { hunks: Vec::new(), skipped: Vec::new(), ..absorbed },
@@ -500,6 +558,8 @@ impl AbsorbWindow {
         let names = target_names(&listed.destinations, self.host.commits.count(), source_name);
         let band_opacity = self.host.band_opacity;
         self.host.routing.show(source, changes, targets, names, band_opacity, cx);
+        let lines: Vec<LineTo> = listed.hunks.iter().flat_map(|hunk| hunk.lines.clone()).collect();
+        self.host.routing.divide(&lines, listed.destinations.len() + 1, cx);
         self.listed = Some(listed);
     }
 

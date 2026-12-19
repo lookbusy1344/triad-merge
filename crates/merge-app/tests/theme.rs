@@ -76,6 +76,7 @@ fn the_absorb_window_holds_the_theme_setting(cx: &mut TestAppContext) {
             into: None,
             from: None,
             listed: None,
+            handed: None,
             settings,
             discovery: Discovery::default(),
         };

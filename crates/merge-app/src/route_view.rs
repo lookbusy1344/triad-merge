@@ -344,6 +344,8 @@ pub(crate) struct RouteView {
     names: Targets,
     /// The opacity of a commit's band, which the counts of the files take.
     band_opacity: Themed<f32>,
+    /// A read of the choices runs: no key, dot or menu routes a change.
+    locked: bool,
 }
 
 impl EventEmitter<Routed> for RouteView {}
@@ -409,6 +411,7 @@ impl RouteView {
             reveal_due: true,
             names,
             band_opacity,
+            locked: false,
         }
     }
 
@@ -858,7 +861,7 @@ impl RouteView {
     /// Send `change` to the next target after its own that takes it, and from the last such
     /// target back to `@`.
     fn cycle(&mut self, change: usize, cx: &mut Context<Self>) {
-        let Some(&to) = self.targets.get(change) else {
+        let Some(&to) = self.targets.get(change).filter(|_| !self.locked) else {
             return;
         };
         let after = to.map_or(1, |target| target + 1);
@@ -875,7 +878,7 @@ impl RouteView {
     /// Send every change of row `file` that `target` takes to it, or keep them in `@` with
     /// none. A target that does not exist takes nothing.
     fn route_file(&mut self, file: usize, target: Option<usize>, cx: &mut Context<Self>) {
-        if target.is_some_and(|target| target > self.names.len()) {
+        if self.locked || target.is_some_and(|target| target > self.names.len()) {
             return;
         }
         let Some(changes) = self.files.get(file).cloned() else {
@@ -897,6 +900,40 @@ impl RouteView {
         }
     }
 
+    /// Lock the choices while a read of them runs, or open them again.
+    pub(crate) fn set_locked(&mut self, locked: bool) {
+        self.locked = locked;
+    }
+
+    /// Divide the hunks that `lines` names as a listing gives them: each line choice sends
+    /// its lines to new commit `commit`, at target `first_new + commit - 1`. The other lines of
+    /// a hunk keep its target when that takes lines, else they stay in the source.
+    pub(crate) fn divide(&mut self, lines: &[LineTo], first_new: usize, cx: &mut Context<Self>) {
+        for choice in lines {
+            let change = choice.change - 1;
+            let Some(RoutedChange { kind: ChangeKind::Hunk, lines: Some(hunk), .. }) =
+                self.changes.get(change)
+            else {
+                continue;
+            };
+            let hunk = hunk.clone();
+            let side = usize::from(choice.side == LineSide::Added);
+            let held = &hunk[side];
+            if choice.lines.start < held.start || choice.lines.end > held.end {
+                continue;
+            }
+            let whole = self.targets[change].filter(|_| self.takes_lines(self.targets[change]));
+            self.targets[change] = whole;
+            let sides = self.line_targets[change]
+                .get_or_insert_with(|| hunk.clone().map(|held| vec![whole; held.len()]));
+            let start = choice.lines.start - held.start;
+            sides[side][start..start + choice.lines.len()]
+                .fill(Some(first_new + choice.commit - 1));
+            self.join_lines(change);
+        }
+        self.show_targets(cx);
+    }
+
     /// Send the current change to `target`, or keep it in `@` with none; then go to the next
     /// change. A target that does not exist or does not take the change takes nothing.
     pub(crate) fn choose(
@@ -905,7 +942,7 @@ impl RouteView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(change) = self.current else {
+        let Some(change) = self.current.filter(|_| !self.locked) else {
             return;
         };
         if !self.allows(change, target) {
@@ -1081,19 +1118,20 @@ fn directed(base: WindowSettings) -> WindowSettings {
 const FIELD_INSET: Pixels = px(8.);
 
 /// A new commit: `row` over its description `field`, on a band of `colour`. The outline of
-/// the chosen commit goes round both, and a click on the row puts the caret in the field.
+/// the chosen commit goes round both, and a click on the row puts the caret in the field. A
+/// `readonly` field takes no text.
 pub(crate) fn commit_with_field(
     row: ListItem,
     chosen: bool,
     colour: Hsla,
-    (field, id, label): (&Entity<InputState>, ElementId, SharedString),
+    ((field, id, label), readonly): ((&Entity<InputState>, ElementId, SharedString), bool),
     band_opacity: f32,
     cx: &App,
 ) -> AnyElement {
     let input = div()
         .px(FIELD_INSET)
         .pb(FIELD_INSET)
-        .child(Input::new(field).id(id).aria_label(label).small());
+        .child(Input::new(field).id(id).aria_label(label).small().readonly(readonly));
     let focus = field.read(cx).focus_handle(cx);
     let boxed =
         pick_list::choice_in(row, chosen, colour, Some(focus), Some(input.into_any_element()), cx);

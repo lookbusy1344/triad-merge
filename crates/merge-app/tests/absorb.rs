@@ -100,6 +100,7 @@ mod jj_repo {
             into: into.map(str::to_owned),
             from: from.map(str::to_owned),
             listed: None,
+            handed: None,
             settings,
             discovery: merge_session::repository::Discovery::new(ConfigEnv::default()),
         };
@@ -136,6 +137,7 @@ mod jj_repo {
             into: None,
             from: None,
             listed: Some(listed.clone()),
+            handed: None,
             settings: WindowSettings::default(),
             discovery,
         };

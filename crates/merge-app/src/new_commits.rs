@@ -86,13 +86,34 @@ pub(crate) struct NewCommits {
     /// The description field of each new commit, commit 1 first. [`Self::prepare`] adds the
     /// field of a new commit, because a field needs the window.
     descriptions: Vec<Entity<InputState>>,
+    /// The text of each description field that [`Self::prepare`] has yet to add, commit 1
+    /// first after the fields that exist.
+    preset: Vec<String>,
+    /// A read of the descriptions runs: the fields take no text.
+    locked: bool,
     labels: Labels,
 }
 
 impl NewCommits {
     /// `least` new commits from target 1, the fewest a host keeps.
     pub(crate) fn new(least: usize, labels: Labels) -> Self {
-        Self { first: FIRST_TARGET, least, count: least, descriptions: Vec::new(), labels }
+        Self {
+            first: FIRST_TARGET,
+            least,
+            count: least,
+            descriptions: Vec::new(),
+            preset: Vec::new(),
+            locked: false,
+            labels,
+        }
+    }
+
+    /// Start with one new commit for each of `descriptions`, the fewest kept, each field
+    /// holding its description.
+    pub(crate) fn preset(&mut self, descriptions: Vec<String>) {
+        self.count = self.least.max(descriptions.len());
+        self.descriptions.clear();
+        self.preset = descriptions;
     }
 
     pub(crate) fn count(&self) -> usize {
@@ -146,10 +167,20 @@ impl NewCommits {
         (self.labels.remove_title)(commit)
     }
 
+    /// Make the description fields read-only while a read of them runs, or editable again.
+    pub(crate) fn set_locked(&mut self, locked: bool, cx: &mut App) {
+        // The field element sets the mode again at each layout, from `locked`.
+        self.locked = locked;
+        for field in &self.descriptions {
+            field.update(cx, |field, cx| field.set_readonly(locked, cx));
+        }
+    }
+
     /// Start again from the fewest new commits, with empty descriptions.
     pub(crate) fn reset(&mut self) {
         self.count = self.least;
         self.descriptions.clear();
+        self.preset.clear();
     }
 
     /// Whether the new commits differ from the start: a commit added, or a description typed.
@@ -194,9 +225,12 @@ impl NewCommits {
     /// Give each new commit its description field. A change in a field renders the host
     /// again.
     pub(crate) fn prepare<T: 'static>(&mut self, window: &mut Window, cx: &mut Context<T>) {
+        let mut preset = std::mem::take(&mut self.preset).into_iter();
         while self.descriptions.len() < self.count {
             let placeholder = (self.labels.description)(self.descriptions.len() + 1);
-            let field = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+            let text = preset.next().unwrap_or_default();
+            let field = cx
+                .new(|cx| InputState::new(window, cx).placeholder(placeholder).default_value(text));
             cx.subscribe(&field, |_, _, _: &InputEvent, cx| cx.notify()).detach();
             self.descriptions.push(field);
         }
@@ -267,6 +301,7 @@ impl NewCommits {
                 let row = pick_list::row_with(row_id(commit), &content, shown.state, button, cx);
                 let chosen = shown.chosen.is(Some(target));
                 let field = (field, description_id(commit), (self.labels.description)(commit));
+                let field = (field, self.locked);
                 let colour = route_view::target_colour(target);
                 route_view::commit_with_field(row, chosen, colour, field, shown.band_opacity, cx)
             })
