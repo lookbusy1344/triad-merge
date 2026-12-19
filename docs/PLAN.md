@@ -281,37 +281,16 @@ Built: `GitRepository::split` (`vcs-git::split`) divides the files on disk again
 
 ### L8 Parity of split and absorb
 
-Built: both windows have Save, which writes and keeps the window, and Undo of the last write that kept the window (split: jj only). Both have the placement button and its footer, rows for the new commits that a Save wrote, and the footer of skipped paths. `absorb --parallel` puts each new commit on the parents of `@`. `absorb -f REV` absorbs from another commit, as split's `-r` splits one. Both skip binary files. Spec §7.5.3, §7.5.6. `DESIGN.md` §I4, §I8. Tests in `vcs-jj/tests/jj/absorb.rs`, `vcs-jj/tests/jj/split.rs`, `merge-app/tests/absorb.rs` and `merge-app/tests/split.rs`.
+Built: both windows have Save, which writes and keeps the window, and Undo of the last write that kept the window (split: jj only). Both have the placement button and its footer, rows for the new commits that a Save wrote, and the footer of skipped paths. `absorb --parallel` puts each new commit on the parents of `@`. `absorb -r REV` absorbs from another commit, as `split -r` splits one. Both skip binary files. Spec §7.5.3, §7.5.6. `DESIGN.md` §I4, §I8. Tests in `vcs-jj/tests/jj/absorb.rs`, `vcs-jj/tests/jj/split.rs`, `merge-app/tests/absorb.rs` and `merge-app/tests/split.rs`.
 
-### L9 One routing tool: the decisions
+### L9 One routing tool
 
-Split and absorb route the changes of one source to commits. Absorb also routes to existing commits, and starts each hunk in the commit that wrote its lines. Thus split is absorb with no existing commits and with each change in the source at the start. The two become one tool with two presets. This lets a user absorb some changes and split the others into new commits in one window and one operation.
+Built: split and absorb are two presets of one routing tool. Split is absorb with no existing commits, and with each change in the source at the start. Spec §7.5.3, §7.5.6. `DESIGN.md` §I4, §I8.
 
-- `split` and `absorb` stay as commands. They are presets of one request:
-  - `split`: no existing commits (`--into 'none()'`), each change starts in the source.
-  - `absorb`: existing commits from `--into`, each hunk starts in the commit that wrote its lines.
-- One listing, with the change model of absorb. A deleted text file gives hunks, so a deletion of lines can go into the commit that wrote them. The path is removed in a tree that takes all its hunks. A deleted empty file and a deleted file that is not text stay whole `deleted` changes. Thus `split --list` numbers the changes of a deleted text file in a different way.
-- One write. With no change into an existing commit, the new-commit write of absorb merges two equal trees with the chosen tree, so it cannot conflict, as the chain of §I8 could not.
-- The annotation runs only for `absorb`, or when the user asks for it in the window. A split listing reads no annotation, so its cost stays the same.
-- In git, the tool has no existing commits. git rewrites no earlier commit (`AGENTS.md`, jj first). `absorb` stays jj-only.
-- Lines into an existing commit stay open (§L6).
+- Commands: `split` and `absorb` take the same source option, `-r REV`, and the same `-m` and `--to` choices. `absorb -m MSG --to N=K` absorbs some changes and splits the others in one operation. In git, `split` has no existing commits, and `absorb` is jj-only.
+- Listing: one change model. A deleted text file gives hunks, so its lines can go into the commit that wrote them. A tree that takes all its hunks removes the path. A deleted empty file and a deleted binary file are whole `deleted` changes. The two presets give the same change numbers for one source, in jj and in git.
+- Backend: `JjRepository::route` lists and writes for both presets. `split` calls it with `--into none()` and `Start::Source`, so it reads no annotation. A split moves no hunk, so the write merges equal trees with the chosen tree and cannot conflict. The two presets share their errors: `no change N; there are M` and `SOURCE has children; --parallel splits only a commit without children`.
+- Window: the split and absorb windows are two views over `route_host` and `route_view`, one for each preset. In jj, **Absorb** in the split window lists the source for absorb with the choices of the split view as `--to`, at the operation of the split listing. The absorb view then takes the same window with the new commits, their descriptions, the placement and the writes, so its Undo takes back the last Save of the split view. git has no Absorb button.
+- Tests in `vcs-jj/tests/jj/split.rs`, `vcs-jj/tests/jj/absorb.rs`, `vcs-git/tests/split.rs`, `merge-cli/src/args.rs` and `merge-app/tests/split.rs`.
 
-### L10 One listing
-
-Built: a deleted text file gives hunks in `split`, in jj and in git, as in absorb. A deleted empty file is a whole `deleted` change in both tools. In jj, the two tools share one listing (§L11). Tests in `vcs-jj/tests/jj/split.rs`, `vcs-jj/tests/jj/absorb.rs` and `vcs-git/tests/split.rs`.
-
-### L11 One request in `vcs-jj`
-
-Built: `JjRepository::route` lists and writes for both presets. `split` calls it with `--into none()` and `Start::Source`, so it reads no annotation. A split moves no hunk, so the new-commit write of absorb merges nothing and cannot conflict: one write path serves both (`DESIGN.md` §I4, §I8). The split tests found two defects in that write, now fixed: a path with no file removed a directory there, and the parallel tree of the source had no check of its paths. The errors are one set: `no change N; there are M` and `SOURCE has children; --parallel splits only a commit without children`.
-
-### L12 One command line
-
-Built: `absorb` takes `-r` and `--revision` as second names of `--from`. `absorb -m` with `--to` is the command line that absorbs and splits in one operation. The two lists keep their formats: the `--json` schema of `split` is the same in git, which has no existing commits.
-
-### L13 One window
-
-Built. The split and absorb windows stay two views over the shared `route_host` and `route_view`, one for each preset. They share the files, panes, commit column, keys, Save, Undo and the close question. A merged `route_window` gives no new behaviour, because the hand-over below does the combined job. In jj, an **Absorb** button in the split window makes the absorb window the view of the same window (`absorb_window::take_window`). It lists the source for absorb with the changes and lines sent to new commits as `--to` choices, at the operation of the split listing, and the annotation sends each other hunk to the commit that wrote its lines. When the repository moved, the split view stays with its choices. Else it hands over the listing, the new commits with their descriptions, the placement and its writes, so Undo takes back its last Save. The annotation runs off the UI thread, as each absorb listing does. git has no Absorb button.
-
-### L14 Documents
-
-Built. Spec §7.5.3 opens with a table of the two presets, and §7.5.6 specifies the Absorb button. The section numbers stay, because the code and tests cite them. `DESIGN.md` §I4 and §I8 describe the shared routing and the hand-over. `ARCHITECTURE.md` names `route_host::take_window`. `USER-GUIDE.md` gives `-r` for absorb and Absorb in the split window.
+Open: lines of a hunk into an existing commit (§L6).

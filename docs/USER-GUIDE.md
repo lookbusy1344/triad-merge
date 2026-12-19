@@ -410,14 +410,14 @@ Correct lines across a stack of commits in `@`. Then send each hunk to the commi
 triad-merge absorb                  # a window with the hunks and their target commits
 triad-merge absorb src/ --into @-   # only these paths, only these commits
 triad-merge absorb --list           # print the list
-triad-merge absorb --from @-        # absorb the hunks of @- in place of @
+triad-merge absorb -r @-            # absorb the hunks of @- in place of @
 ```
 
 `absorb` opens a window with the same layout as [Split into commits](#split-into-commits). A column at the left holds the files of `@`, with a dot for each hunk. Under the files are `@` and the commits that a hunk can go into, newest first. The panes of the current file are at the right. Each hunk starts in the commit that last changed its lines. A hunk that stays in `@` has a grey dot, and the row over the panes gives the reason. Each commit has a colour and a number, and shows the number of hunks that go into it. The outline shows the commit of the current hunk. Click `+` over the commits to add a new commit under `@`, and type its description in the field under its row. The button next to `+` sets the placement, as in Split into commits: **Under @** or **Parallel**. A new commit takes hunks that stay, and whole paths such as new files. The footer shows where the new commits go. Save and Done are off until each new commit has a hunk and a description. After a Save in parallel, the new commits show under the commits as rows that take no hunk. A Save under `@` puts the new commits into the list of commits that a hunk can go into.
 
 To first send some changes to new commits and then absorb the rest, start in [Split into commits](#split-into-commits) and click **Absorb**. The absorb window then opens with your new commits, their descriptions and your choices.
 
-`--from REV` absorbs the hunks of another commit in place of `@`, as `jj absorb --from` does. `-r REV` is the same option, as in `split`. The window then names that commit by its change ID wherever it shows `@`. Binary files stay where they are: the window lists them under the lists as skipped.
+`-r REV` absorbs the hunks of another commit in place of `@`, as in `split`. `--from REV` is the same option, with the name that `jj absorb` uses. The window then names that commit by its change ID wherever it shows `@`. Binary files stay where they are: the window lists them under the lists as skipped.
 
 - **Assign a hunk.** Press 1 to 9 to send the current hunk to that commit. Press 0 to keep it in `@`. triad then goes to the next hunk. A click on a commit changes nothing. Use ⌘↓ and ⌘↑ to move between hunks across files.
 - **Assign a file.** Press ⇧1 to ⇧9 to send all its hunks to a commit. Press ⇧0 to keep them in `@`. The context menus in the file list and `@` pane offer the same commands for a file or a hunk.
