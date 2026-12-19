@@ -44,15 +44,12 @@ Escape and Return in the macOS alerts have only a manual check with a hardware k
 - The Refresh question of Split and Absorb has the same Keep Editing cancel button. Test its keys by hand.
 - The other prompts, such as the save, output-change and tree-window questions, give Keep Editing or Cancel an ordinary button. Escape probably does nothing in them, but spec §2.2 says that Escape takes Keep Editing. Test each by hand, then make its safe answer the cancel button.
 
-### 3.1.1 Lookalike search in a large file with parse errors
+### 3.1.1 Colour check of a large file with parse errors
 
-The lookalike search is slow in a large file whose grammar gives a parse error in each chunk. `script/measure-app 120 rs lookalike` gives lines that are not valid Rust, with a Cyrillic `а` on each line. The search of the inputs and the result lands after 12.9 s at 100k lines (46 s of CPU, 289 MB peak RSS). At 1M lines it lands after 127.5 s (457 s of CPU, 1.04 GB). A valid Rust file of 121 001 lines costs 83 ms (`DESIGN.md` §F4). The UI thread stays free, but the marks are late, and the search uses all cores.
+The colours of each input check all its cuts off the UI thread (`DESIGN.md` §F4). In a file whose grammar gives a parse error in each chunk, this costs 2 or 3 chunk parses for each chunk. On the `rs lookalike` measure inputs, each input costs 2.4 s to 3.6 s of CPU at 100k lines, and 27 s to 42 s at 1M lines (release build). The lookalike search stops its part of the check after 1 MiB of unproven text and lands after 2.1 s at 1M lines. The colours continue to the end. Things to examine:
 
-The cost is in the cut check (`checked_starts`). Each chunk has an error, so the check parses spans of up to four chunks at each cut before it keeps the cut. The three inputs and the result each do the check again. `WHOLE_PARSE_MAX_BYTES` caps the parse as one chunk after an unproven cut, and keeps the memory in the spec §9 target. Things to examine:
-
-- Stop the check early when many chunks in a row have errors, and give the rest of the text the chunked answer.
-- Share one check between texts that have the same content, such as the base and an unchanged side.
-- Parse only to the last point that the search asks about.
+- Stop the colours at the same cut. Past it, they take the cuts as they are, as the editors do before their check lands. A string or comment longer than four chunks then shows plain colours past the stop.
+- Check the cuts past the stop only near the viewport, as the result editor checks windows of its text (`EditorCheck`).
 
 ### 3.2 Release checks and packaging
 

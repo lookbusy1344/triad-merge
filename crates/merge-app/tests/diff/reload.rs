@@ -159,7 +159,7 @@ fn a_reload_past_the_byte_limit_shows_a_banner_and_keeps_the_edits(cx: &mut Test
     assert_eq!(title(cx, &o.view, Side::Left), path.clone() + MODIFIED);
     let expected = format!(
         "left.txt could not be reloaded, so its pane keeps its text: cannot read {path}: \
-         The file holds 1048577 bytes or more, past the 1 MiB limit set by max-file-size-mib."
+         the file holds 1048577 bytes or more, past the 1 MiB limit (max-file-size-mib)"
     );
     assert_eq!(read_banner(cx, &o, Side::Left), Some(expected));
     assert_eq!(read_banner(cx, &o, Side::Right), None, "the other side read nothing");

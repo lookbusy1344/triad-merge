@@ -279,8 +279,8 @@ mod jj_repo {
         assert_eq!(
             label(cx, merge, NOTICE_BANNER_ID),
             format!(
-                "Read-only: the conflict in {conflicted}, as {resolved} resolved it, except where \
-                 {resolved} changed the lines beside a conflict"
+                "Read-only: the conflict in {conflicted}, as {resolved} resolved it, except \
+                 conflicts with changed neighbouring lines"
             )
         );
     }

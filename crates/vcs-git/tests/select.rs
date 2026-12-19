@@ -578,7 +578,7 @@ fn a_sparse_index_is_refused_for_each_action() {
         match fixture.open().selectable(action, &[]) {
             Err(vcs::VcsError::Backend { source, .. }) => assert_eq!(
                 source.to_string(),
-                "the index is a sparse index, which triad cannot read; run git sparse-checkout reapply --no-sparse-index first"
+                "triad cannot read a sparse index; run git sparse-checkout reapply --no-sparse-index"
             ),
             Err(other) => panic!("a sparse-index refusal, got {other}"),
             Ok(_) => panic!("a sparse-index refusal for {action:?}"),

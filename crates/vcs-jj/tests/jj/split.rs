@@ -923,7 +923,7 @@ mod jj_repo {
         let rev = Some(work.commit.as_str());
         let listing = split(&fixture, &SplitRequest { rev, ..request(&[], &[]) });
         let hidden = format!(
-            "{} names a hidden commit, which a later operation rewrote or abandoned",
+            "{} names a hidden commit: a later operation rewrote or abandoned it",
             work.commit
         );
         assert_eq!(error(listing), hidden);

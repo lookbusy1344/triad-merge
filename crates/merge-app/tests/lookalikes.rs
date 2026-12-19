@@ -13,7 +13,7 @@ use common::{act, doc, open, open_with, set_caret, type_text, wait};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use merge_app::origin_column::Visibility;
-use merge_app::window::{LOOKALIKE_COUNT_ID, lookalike_frames_id};
+use merge_app::window::{LOOKALIKE_COUNT_ID, LOOKALIKE_UNCHECKED_ID, lookalike_frames_id};
 use merge_app::{MergeWindow, WindowSettings};
 use merge_view::rows::RowIx;
 use merge_view::status::FileNames;
@@ -58,6 +58,40 @@ fn count(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<String> {
             .try_find(LOOKALIKE_COUNT_ID)
             .map(|count| count.label().unwrap_or_default().to_owned())
     })
+}
+
+/// The status bar's note that punctuation is not checked, or none while it hides.
+fn unchecked_note(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<String> {
+    act(cx, window, |window, cx| {
+        window.render_frame(cx);
+        window
+            .try_find(LOOKALIKE_UNCHECKED_ID)
+            .map(|note| note.label().unwrap_or_default().to_owned())
+    })
+}
+
+/// A line of Rust with an error: an en dash, at bytes 3..6, is no Rust token.
+const BROKEN_LINE: &str = " a \u{2013} b\n";
+
+/// The lines of each chunk of the inputs: `CHUNK_LINES` of merge-syntax.
+const CHUNK_LINES: usize = 2000;
+
+/// The bytes of each comment line of [`broken_rust`].
+const COMMENT_BYTES: usize = 300;
+
+/// Two chunks of Rust, each with an error on its first line, then comments: 1.2 MB, past
+/// the 1 MiB of unproven text after which the search stops its check. Then a third chunk
+/// from line 4 000.
+pub(crate) fn broken_rust() -> String {
+    broken_rust_with(BROKEN_LINE)
+}
+
+/// [`broken_rust`] with `line`, a line of Rust with an error, first in each chunk. The
+/// third chunk holds [`BROKEN_LINE`].
+fn broken_rust_with(line: &str) -> String {
+    let comment = format!("// {}\n", "x".repeat(COMMENT_BYTES));
+    let chunk = format!("{line}{}", comment.repeat(CHUNK_LINES - 1));
+    format!("{}{BROKEN_LINE}", chunk.repeat(2))
 }
 
 /// The text of the result editor's hover after it is asked about `offset`, or none.
@@ -162,6 +196,47 @@ fn code_frames_punctuation_outside_its_comments(cx: &mut TestAppContext) {
     wait(cx, PAST_SETTLE);
     assert_eq!(top_frames(cx, &view), [vec![10..13], vec![10..13]]);
     assert_eq!(result_frames(cx, &view), [10..13]);
+}
+
+#[gpui_kit::test]
+fn checked_punctuation_shows_no_unchecked_note(cx: &mut TestAppContext) {
+    let (window, _, _) = open_with(cx, doc(DASHES, DASHES, DASHES), &named("a.rs"));
+    wait(cx, PAST_SETTLE);
+    assert_eq!(unchecked_note(cx, window), None);
+}
+
+#[gpui_kit::test]
+fn a_result_that_does_not_parse_notes_its_unchecked_punctuation(cx: &mut TestAppContext) {
+    // Only the right side changes, so the result takes its text.
+    let plain = "fn a() {}\n";
+    let (window, view, _) = open_with(cx, doc(plain, plain, &broken_rust()), &named("a.rs"));
+    wait(cx, PAST_SETTLE);
+    let note = unchecked_note(cx, window);
+    assert_eq!(note.as_deref(), Some("Punctuation not checked: Right, Result"));
+    // The dash on the first line is checked, in code, and marked.
+    assert_eq!(result_frames(cx, &view).first(), Some(&(3..6)));
+}
+
+#[gpui_kit::test]
+fn inputs_that_do_not_parse_note_their_unchecked_punctuation(cx: &mut TestAppContext) {
+    // Only the right side changes, so the result takes its text, which parses.
+    let (broken, plain) = (broken_rust(), "fn a() {}\n");
+    let (window, _, _) = open_with(cx, doc(&broken, &broken, plain), &named("a.rs"));
+    wait(cx, PAST_SETTLE);
+    let note = unchecked_note(cx, window);
+    assert_eq!(note.as_deref(), Some("Punctuation not checked: Left, Base"));
+}
+
+#[gpui_kit::test]
+fn an_input_with_no_marks_before_its_unchecked_punctuation_shows_in_the_note(
+    cx: &mut TestAppContext,
+) {
+    // Only an ASCII error before the cut at 4 000, so the left input marks nothing.
+    let (broken, plain) = (broken_rust_with(" 0 fn f() {}\n"), "fn a() {}\n");
+    let (window, _, _) = open_with(cx, doc(plain, &broken, plain), &named("a.rs"));
+    wait(cx, PAST_SETTLE);
+    let note = unchecked_note(cx, window);
+    assert_eq!(note.as_deref(), Some("Punctuation not checked: Left, Result"));
 }
 
 #[gpui_kit::test]

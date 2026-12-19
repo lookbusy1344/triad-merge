@@ -34,7 +34,7 @@ prompt-no-output = Det här fönstret har ingen utdatafil.
 prompt-quit = Avsluta
 prompt-try-again = Försök igen
 prompt-restore-session = Återställa förra sessionen?
-prompt-restore-detail = En session med de här filerna avslutades innan sammanslagningen löstes. Du kan återställa dina val och redigeringar.
+prompt-restore-detail = En tidigare session med de här filerna avslutades olöst. Du kan återställa dess val och redigeringar.
 prompt-restore = Återställ
 prompt-start-over = Börja om
 prompt-cannot-restore = Kan inte återställa sessionen
@@ -46,14 +46,14 @@ prompt-refresh-choices-detail = Uppdatera kastar valen som gjorts sedan den sena
 prompt-cannot-save = Kan inte spara filen
 prompt-cannot-open = Filen kan inte öppnas
 prompt-ok = OK
-prompt-changed-detail = Läs in den igen och förlora dina redigeringar, eller behåll din version och spara över den senare.
+prompt-changed-detail = Läs in den igen och förlora dina redigeringar, eller behåll dem och spara över den senare.
 prompt-reload = Läs in igen
-prompt-output-changed-detail = Ett annat program har ändrat den sedan sammanslagningen öppnades. Spara och avsluta ersätter de ändringarna med sammanslagningen.
+prompt-output-changed-detail = Ett annat program har ändrat den sedan sammanslagningen öppnades. Spara och avsluta skriver över de ändringarna.
 prompt-keep-mine = Behåll min
 prompt-working-copy-stale = Sparat, men arbetskopian är inaktuell
-prompt-working-copy-stale-detail = jj kunde inte uppdatera filerna på disken efter sparandet. Åtgärda orsaken, till exempel en skrivskyddad mapp, och uppdatera sedan arbetskopian.
+prompt-working-copy-stale-detail = jj kunde inte uppdatera filerna på disken. Åtgärda orsaken, till exempel en skrivskyddad mapp, och uppdatera sedan arbetskopian.
 prompt-index-left-alone = Sparat, men gits index lämnas som det är
-prompt-index-left-alone-detail = Konflikten har ändrats utanför triad sedan sammanslagningen öppnades: git add, git merge --abort, en commit eller en ny sammanslagning. Filen innehåller resultatet. Kör git add för att lägga till filen i indexet.
+prompt-index-left-alone-detail = Konflikten har ändrats utanför triad, till exempel med git add eller git merge --abort. Kör git add för att lägga till resultatet i indexet.
 prompt-cannot-update-working-copy = Kan inte uppdatera arbetskopian
 prompt-update-working-copy = Uppdatera arbetskopian
 prompt-not-now = Inte nu
@@ -65,13 +65,13 @@ prompt-descendants-changed =
     }
 prompt-unresolved-detail =
     { $count ->
-        [one] { $count } konflikt behåller sina markeringar, och git eller jj ser sammanslagningen som olöst.
-       *[other] { $count } konflikter behåller sina markeringar, och git eller jj ser sammanslagningen som olöst.
+        [one] { $count } konflikt behåller sina markeringar, så sammanslagningen förblir olöst.
+       *[other] { $count } konflikter behåller sina markeringar, så sammanslagningen förblir olöst.
     }
 prompt-unresolved-detail-git =
     { $count ->
-        [one] { $count } konflikt behåller sina markeringar, och git eller jj ser sammanslagningen som olöst. git mergetool lägger sedan tillbaka sin egen kopia av filen; kör det igen för att återställa den här sessionen.
-       *[other] { $count } konflikter behåller sina markeringar, och git eller jj ser sammanslagningen som olöst. git mergetool lägger sedan tillbaka sin egen kopia av filen; kör det igen för att återställa den här sessionen.
+        [one] { $count } konflikt behåller sina markeringar, så sammanslagningen förblir olöst. git mergetool lägger sedan tillbaka filen; kör det igen för att återställa sessionen.
+       *[other] { $count } konflikter behåller sina markeringar, så sammanslagningen förblir olöst. git mergetool lägger sedan tillbaka filen; kör det igen för att återställa sessionen.
     }
 
 ## Counts
@@ -129,7 +129,7 @@ stack-title = Commits med konflikter
 stack-empty = Inga commits med konflikter
 refresh = Uppdatera
 stack-preview = Förhandsgranska sparande
-preview-running = Räknar ut vad sparandet gör…
+preview-running = Förhandsvisar sparandet…
 working-copy = arbetskopia
 no-description = (ingen beskrivning)
 commit-tooltip =
@@ -186,7 +186,7 @@ dirs-since = { $files } sedan { $short }
 interdiff-rebased = { $change } vid { $short }, ombaserad
 interdiff-version = { $change } vid { $short }
 evolog-no-difference = Ingen skillnad mot den aktuella versionen
-evolog-select-version = Välj en version för att se de filer som ändringen har redigerat sedan dess
+evolog-select-version = Välj en version för att se vad ändringen har redigerat sedan dess
 version-absent = (saknas)
 version-current = aktuell
 version-no-changes = (inga ändringar)
@@ -401,7 +401,7 @@ role-result = Resultat
 role-parent = Förälder
 role-change = Ändring
 role-selected = Urval
-selection-markers = Filen innehåller konfliktmarkeringar: behåll eller släpp varje konflikt i sin helhet, eftersom jj läser tillbaka dem
+selection-markers = Filen innehåller konfliktmarkeringar: behåll eller släpp varje konflikt i sin helhet
 select-title = Välj ändringar
 select-title-stage = Lägg till ändringar i indexet
 select-title-unstage = Ta bort ändringar från indexet
@@ -472,9 +472,9 @@ show-diff = Visa som diff
 resolve-here = { $path } innehåller en konflikt och öppnas därför här för att lösas
 stored-merge = Skrivskyddad: konflikten i { $title }
 resolved-merge = Skrivskyddad: konflikten i { $conflicted }, så som { $resolved } löste den
-resolved-merge-unmatched = Skrivskyddad: konflikten i { $conflicted }, så som { $resolved } löste den, utom där { $resolved } ändrade raderna bredvid en konflikt
+resolved-merge-unmatched = Skrivskyddad: konflikten i { $conflicted }, så som { $resolved } löste den, utom konflikter med ändrade grannrader
 read-failed-banner = { $name } kunde inte läsas in igen, så panelen behåller sin text: { $error }
-output-changed-banner = { $name } har ändrats på disken sedan sammanslagningen öppnades: Spara och avsluta ersätter den
+output-changed-banner = { $name } har ändrats på disken: Spara och avsluta skriver över den
 copy-to-right = Kopiera den här skillnaden till höger
 copy-to-left = Kopiera den här skillnaden till vänster
 initial-base = B
@@ -515,6 +515,8 @@ lookalike-count =
        *[other] { $count } förväxlingsbara tecken
     }
 lookalike-count-tooltip = Inte ASCII, men ser ut så. Peka på ett för att se vilket.
+lookalike-unchecked = Skiljetecken inte kontrollerade: { $panes }
+lookalike-unchecked-tooltip = Efter en stor del som inte kan tolkas som kod, eller en mycket lång sträng eller kommentar, markeras inte förväxlingsbara streck och citattecken. Förväxlingsbara bokstäver markeras fortfarande.
 lookalike-character = { $code } { $name }, inte ASCII { $ascii }
 journal-off-shared = ingen journal: den här sammanslagningen är öppen i ett annat fönster
 journal-off-unlocked = ingen journal: den kan inte låsas
@@ -609,7 +611,7 @@ err-no-working-copy-at = arbetsytan har inget @ vid operation { $op }
 err-no-hunk = inget stycke { $hunk }; det finns { $count }
 err-not-a-destination = { $rev } är ingen föränderlig förfader till @ i --into
 err-whole-path-changed = ändring { $change } skulle ge en konflikt i { $commit }, som ändrar sökvägen senare
-err-lines-into-existing = ändring { $change } går till en befintlig commit; ett stycke med valda rader stannar eller går till en ny commit
+err-lines-into-existing = ändring { $change }: ett stycke med valda rader kan bara stanna eller gå till en ny commit
 err-not-a-hunk = ändring { $change } är inte ett stycke; bara ett stycke har rader
 err-no-line = ändring { $change } har ingen { $side ->
         [removed] borttagen
@@ -623,7 +625,7 @@ err-no-change = ingen ändring { $change }; det finns { $count }
 err-no-commit = ingen commit { $commit }; det finns { $count }
 err-empty-commit = commit { $commit } får ingen ändring
 err-parallel-with-children = { $commit } har barn; --parallel delar bara en commit utan barn
-err-hidden-source = { $rev } anger en dold commit, som en senare operation har skrivit om eller övergett
+err-hidden-source = { $rev } anger en dold commit: en senare operation har skrivit om eller övergett den
 err-dragged-path = { $path } skulle också ändras: flytta en fil och katalogen som ersätter den tillsammans
 err-repository-moved = förrådet har ändrats sedan operation { $op }; lista styckena igen
 err-git-in-progress = git { $command } är inte klart; slutför eller avbryt det först
@@ -631,13 +633,13 @@ err-index-conflicted = indexet innehåller konflikter; lös dem först
 err-working-copy-moved = arbetskopian har ändrats sedan lista { $id }; lista ändringarna igen
 err-cannot-sign = commit.gpgsign är på, och triad kan inte signera incheckningar
 err-git-no-identity = user.name och user.email är inte satta; git behöver dem för incheckningar
-err-git-staged-only = { $path } har en ändring i indexet som saknas på disken. Lägg först till filen i indexet eller ta bort ändringen från indexet
-err-sparse-index = indexet är ett glest index, som triad inte kan läsa; kör först git sparse-checkout reapply --no-sparse-index
+err-git-staged-only = { $path } har en ändring i indexet som saknas på disken; lägg först till den i indexet eller ta bort den därifrån
+err-sparse-index = triad kan inte läsa ett glest index; kör git sparse-checkout reapply --no-sparse-index
 -see-op-log = se jj op log
 err-changed-since-absorb = förrådet har ändrats sedan absorberingen, som inte ångras; { -see-op-log }
 err-changed-since-split = förrådet har ändrats sedan uppdelningen, som inte ångras; { -see-op-log }
 err-absorb-parallel-with-children = @ har barn; absorb --parallel kräver @ utan barn
-err-changed-since-preview = förrådet har ändrats sedan förhandsvisningen vid operation { $op }; inget skrevs. Spara igen för en ny förhandsvisning
+err-changed-since-preview = förrådet har ändrats sedan förhandsvisningen vid operation { $op }; { -nothing-written }
 err-same-file = kan inte spara { $path }: båda sidorna är den här filen, med olika ändringar
 err-edited-while-stale = arbetskopian har ändringar gjorda medan den var inaktuell; kör jj workspace update-stale för att registrera dem
 -nothing-written = inget har skrivits
@@ -663,8 +665,8 @@ err-kind-symlink = symbolisk länk
 err-kind-submodule = undermodul
 err-kind-directory = katalog
 err-deleted-everywhere = { $path } är borttagen på alla sidor; inget att slå samman
-err-resolved-in-tree = { $path } har inga konfliktmarkörer kvar i arbetsträdet och ser därför löst ut; markera den som löst, eller sätt tillbaka markörerna för att slå samman den igen
-err-tree-not-text = { $path }: filen i arbetsträdet är inte text ({ $detail }) och kan därför innehålla ändringar som en sparning skulle skriva över; sätt tillbaka text med konfliktmarkörerna, eller lös den för hand
+err-resolved-in-tree = { $path } har inga konfliktmarkörer kvar i arbetsträdet; markera den som löst, eller sätt tillbaka markörerna för att slå samman den igen
+err-tree-not-text = { $path }: filen i arbetsträdet är inte text ({ $detail }); sätt tillbaka konfliktmarkörerna, eller lös den för hand
 err-not-a-directory = { $path } är ingen katalog
 err-mixed = diff tar två filer eller två kataloger: { $dir } är en katalog, { $other } är det inte
 err-overlap = kan inte behålla både { $file } och { $below }: { $file } skulle vara både fil och katalog
@@ -708,5 +710,5 @@ component-replace = Ersätt
 component-replace-all = Ersätt alla
 component-clear = Rensa
 
-err-content-limit = Filen innehåller { $actual } byte eller mer, över gränsen på { $mib } MiB som max-file-size-mib anger.
-err-marker-limit = konfliktmarkeringarna, { $width } tecken breda, skulle ta { $actual } byte, över gränsen på { $mib } MiB som max-file-size-mib anger
+err-content-limit = filen innehåller { $actual } byte eller mer, över gränsen på { $mib } MiB (max-file-size-mib)
+err-marker-limit = konfliktmarkeringar { $width } tecken breda skulle ta { $actual } byte, över gränsen på { $mib } MiB (max-file-size-mib)

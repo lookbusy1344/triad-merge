@@ -5,8 +5,8 @@ use std::ops::Range;
 
 use merge_core::lookalike::{self, Lookalike};
 use merge_core::text::Text;
-use merge_syntax::code;
-use merge_syntax::syntax::{CHUNK_LINES, Grammar};
+use merge_syntax::code::{self, InCode};
+use merge_syntax::syntax::{CHUNK_LINES, Grammar, SharedCheck};
 
 /// One marked character.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +28,8 @@ impl Mark {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Lookalikes {
     marks: Vec<Mark>,
+    /// The line from which the punctuation is not checked.
+    punctuation_unchecked: Option<usize>,
 }
 
 impl Lookalikes {
@@ -36,6 +38,27 @@ impl Lookalikes {
     /// give none.
     #[must_use]
     pub fn find(text: &Text, code: Option<&Grammar>) -> Self {
+        Self::find_by(text, code, |grammar, points| {
+            code::in_code(grammar, text, points, CHUNK_LINES)
+        })
+    }
+
+    /// [`Lookalikes::find`] for the text of `check`. The punctuation takes the chunks of that
+    /// check, which other uses of the text share.
+    #[must_use]
+    pub fn find_shared(check: &SharedCheck, code: Option<&Grammar>) -> Self {
+        Self::find_by(check.text(), code, |grammar, points| {
+            code::in_code_shared(grammar, check, points)
+        })
+    }
+
+    /// The marks of `text`. `in_code` tells, under the grammar of `code`, whether each
+    /// point of punctuation lies in code.
+    fn find_by(
+        text: &Text,
+        code: Option<&Grammar>,
+        in_code: impl FnOnce(&Grammar, &[(usize, usize)]) -> InCode,
+    ) -> Self {
         if text.content().is_ascii() {
             return Self::default();
         }
@@ -52,18 +75,33 @@ impl Lookalikes {
             }
             line_start += content.len();
         }
+        let mut punctuation_unchecked = None;
         if let Some(grammar) = code.filter(|_| !punctuation.is_empty()) {
             let points: Vec<_> = punctuation.iter().map(|m| (m.line, m.bytes.start)).collect();
-            let in_code = code::in_code(grammar, text, &points, CHUNK_LINES);
-            punctuation =
-                punctuation.into_iter().zip(in_code).filter(|(_, c)| *c).map(|(m, _)| m).collect();
+            let classes = in_code(grammar, &points);
+            punctuation_unchecked = classes.unchecked;
+            // `zip` drops the unclassified points after the last class.
+            punctuation = punctuation
+                .into_iter()
+                .zip(classes.code)
+                .filter(|(_, code)| *code)
+                .map(|(mark, _)| mark)
+                .collect();
         } else {
             punctuation.clear();
         }
         let mut marks = letters;
         marks.append(&mut punctuation);
         marks.sort_unstable_by_key(|mark| (mark.line, mark.bytes.start));
-        Self { marks }
+        Self { marks, punctuation_unchecked }
+    }
+
+    /// The line from which the punctuation is not checked, and so not marked: the check of
+    /// the unproven text before it reaches `merge_syntax::syntax::UNPROVEN_BYTES`.
+    /// None when each punctuation mark is checked.
+    #[must_use]
+    pub const fn punctuation_unchecked(&self) -> Option<usize> {
+        self.punctuation_unchecked
     }
 
     #[must_use]
@@ -96,6 +134,7 @@ impl Lookalikes {
 #[cfg(test)]
 #[expect(clippy::single_range_in_vec_init, reason = "a line can hold one mark")]
 mod tests {
+
     use merge_core::testing::text;
     use merge_syntax::language::Language;
 
@@ -126,6 +165,34 @@ mod tests {
             marks.bytes().collect::<Vec<_>>(),
             [LINE_1 + 7..LINE_1 + 9, LINE_1 + 18..LINE_1 + 21]
         );
+    }
+
+    #[test]
+    fn a_shared_check_marks_punctuation_outside_comments() {
+        let check = SharedCheck::new(text(SOURCE), CHUNK_LINES);
+        let marks = Lookalikes::find_shared(&check, Some(&rust()));
+        assert_eq!(marks.line(1).collect::<Vec<_>>(), [7..9, 18..21]);
+    }
+
+    #[test]
+    fn punctuation_past_the_budget_is_unmarked_and_letters_stay_marked() {
+        // Five chunks of two lines. Each first line does not parse and holds Cyrillic а and
+        // an en dash in code. Each chunk holds a third of the budget and 100 bytes more, so
+        // the unproven text reaches it at the cut at 6.
+        let line = "      0  let is_\u{0430}dmin = b \u{2013} c;\n// ";
+        let comment = merge_syntax::syntax::UNPROVEN_BYTES / 3 + 100 - line.len() - 1;
+        let source = format!("{line}{}\n", "x".repeat(comment)).repeat(5);
+        let check = SharedCheck::new(text(&source), 2);
+        let marks = Lookalikes::find_shared(&check, Some(&rust()));
+        let counts: Vec<usize> = (0..10).step_by(2).map(|n| marks.line(n).count()).collect();
+        assert_eq!(counts, [2, 2, 2, 1, 1]);
+        assert_eq!(marks.punctuation_unchecked(), Some(6));
+    }
+
+    #[test]
+    fn checked_punctuation_has_no_unchecked_line() {
+        let marks = Lookalikes::find(&text(SOURCE), Some(&rust()));
+        assert_eq!(marks.punctuation_unchecked(), None);
     }
 
     #[test]

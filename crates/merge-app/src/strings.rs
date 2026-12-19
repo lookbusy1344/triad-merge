@@ -1675,6 +1675,15 @@ texts! {
     mixed_endings = "mixed-endings";
     /// The tooltip of the status bar's count of lookalike characters: what they are.
     lookalike_count_tooltip = "lookalike-count-tooltip";
+    /// The tooltip of the note of [`lookalike_unchecked`]: why, and what stays marked.
+    lookalike_unchecked_tooltip = "lookalike-unchecked-tooltip";
+}
+
+/// The status bar's note, in the conflict tone, that the lookalike punctuation of `panes`,
+/// texts that do not parse, is not checked (spec §5).
+pub(crate) fn lookalike_unchecked<'a>(panes: impl IntoIterator<Item = &'a str>) -> SharedString {
+    let panes = panes.into_iter().collect::<Vec<_>>().join(", ");
+    t!("lookalike-unchecked", panes = &panes).into()
 }
 
 /// The status bar's warning, in the warning colour, that the text holds `count` lookalike
@@ -3238,21 +3247,20 @@ mod tests {
     fn the_save_detail_counts_the_conflicts_left() {
         assert_eq!(
             prompt::save_unresolved_detail(1, Semantics::Jj),
-            "1 conflict keeps its markers, and git or jj sees the merge as unresolved."
+            "1 conflict keeps its markers, so the merge stays unresolved."
         );
         assert_eq!(
             prompt::save_unresolved_detail(3, Semantics::Jj),
-            "3 conflicts keep their markers, and git or jj sees the merge as unresolved."
+            "3 conflicts keep their markers, so the merge stays unresolved."
         );
     }
 
     #[test]
-    fn under_git_the_save_detail_says_git_mergetool_puts_back_its_file() {
+    fn under_git_the_save_detail_says_git_mergetool_reverts_the_file() {
         assert_eq!(
             prompt::save_unresolved_detail(2, Semantics::Git),
-            "2 conflicts keep their markers, and git or jj sees the merge as unresolved. \
-             git mergetool then puts back its own copy of the file; run it again to restore \
-             this session."
+            "2 conflicts keep their markers, so the merge stays unresolved. git mergetool then \
+             reverts the file; run it again to restore this session."
         );
     }
 

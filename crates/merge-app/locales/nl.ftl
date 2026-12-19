@@ -34,7 +34,7 @@ prompt-no-output = Dit venster heeft geen uitvoerbestand.
 prompt-quit = Stoppen
 prompt-try-again = Opnieuw proberen
 prompt-restore-session = Vorige sessie herstellen?
-prompt-restore-detail = Een sessie voor deze bestanden is beëindigd voordat de samenvoeging was opgelost. Je kunt je keuzes en bewerkingen herstellen.
+prompt-restore-detail = Een eerdere sessie voor deze bestanden is onopgelost beëindigd. Je kunt de keuzes en bewerkingen herstellen.
 prompt-restore = Herstellen
 prompt-start-over = Opnieuw beginnen
 prompt-cannot-restore = Kan de sessie niet herstellen
@@ -46,14 +46,14 @@ prompt-refresh-choices-detail = Vernieuwen verwerpt de keuzes sinds de laatste l
 prompt-cannot-save = Kan het bestand niet opslaan
 prompt-cannot-open = Kan het bestand niet openen
 prompt-ok = OK
-prompt-changed-detail = Laad het opnieuw en verlies je bewerkingen, of houd je eigen versie en sla die later eroverheen op.
+prompt-changed-detail = Laad het opnieuw en verlies je bewerkingen, of houd ze en sla later eroverheen op.
 prompt-reload = Opnieuw laden
-prompt-output-changed-detail = Een ander programma heeft het gewijzigd sinds de samenvoeging openging. Opslaan en stoppen vervangt die wijzigingen door de samenvoeging.
+prompt-output-changed-detail = Een ander programma heeft het gewijzigd nadat de samenvoeging openging. Opslaan en stoppen overschrijft die wijzigingen.
 prompt-keep-mine = Mijn versie houden
 prompt-working-copy-stale = Opgeslagen, maar de werkkopie is verouderd
-prompt-working-copy-stale-detail = jj kon de bestanden op schijf na het opslaan niet bijwerken. Herstel de oorzaak, zoals een alleen-lezen map, en werk dan de werkkopie bij.
+prompt-working-copy-stale-detail = jj kon de bestanden op schijf niet bijwerken. Herstel de oorzaak, zoals een alleen-lezen map, en werk dan de werkkopie bij.
 prompt-index-left-alone = Opgeslagen, maar de git-index blijft zoals hij is
-prompt-index-left-alone-detail = Het conflict is buiten triad gewijzigd sinds de samenvoeging is geopend: git add, git merge --abort, een commit of een nieuwe samenvoeging. Het bestand bevat het resultaat. Voer git add uit om het bestand aan de index toe te voegen.
+prompt-index-left-alone-detail = Het conflict is buiten triad gewijzigd, bijvoorbeeld door git add of git merge --abort. Voer git add uit om het resultaat aan de index toe te voegen.
 prompt-cannot-update-working-copy = Kan de werkkopie niet bijwerken
 prompt-update-working-copy = Werkkopie bijwerken
 prompt-not-now = Niet nu
@@ -65,13 +65,13 @@ prompt-descendants-changed =
     }
 prompt-unresolved-detail =
     { $count ->
-        [one] { $count } conflict houdt zijn markeringen, en git of jj zien de samenvoeging als onopgelost.
-       *[other] { $count } conflicten houden hun markeringen, en git of jj zien de samenvoeging als onopgelost.
+        [one] { $count } conflict houdt zijn markeringen, dus de samenvoeging blijft onopgelost.
+       *[other] { $count } conflicten houden hun markeringen, dus de samenvoeging blijft onopgelost.
     }
 prompt-unresolved-detail-git =
     { $count ->
-        [one] { $count } conflict houdt zijn markeringen, en git of jj zien de samenvoeging als onopgelost. git mergetool zet daarna zijn eigen kopie van het bestand terug; voer het opnieuw uit om deze sessie te herstellen.
-       *[other] { $count } conflicten houden hun markeringen, en git of jj zien de samenvoeging als onopgelost. git mergetool zet daarna zijn eigen kopie van het bestand terug; voer het opnieuw uit om deze sessie te herstellen.
+        [one] { $count } conflict houdt zijn markeringen, dus de samenvoeging blijft onopgelost. git mergetool zet het bestand daarna terug; voer het opnieuw uit om deze sessie te herstellen.
+       *[other] { $count } conflicten houden hun markeringen, dus de samenvoeging blijft onopgelost. git mergetool zet het bestand daarna terug; voer het opnieuw uit om deze sessie te herstellen.
     }
 
 ## Counts
@@ -129,7 +129,7 @@ stack-title = Commits met conflicten
 stack-empty = Geen commits met conflicten
 refresh = Vernieuwen
 stack-preview = Opslaan bekijken
-preview-running = Uitzoeken wat opslaan zou doen…
+preview-running = Opslaan voorvertonen…
 working-copy = werkkopie
 no-description = (geen beschrijving)
 commit-tooltip =
@@ -186,7 +186,7 @@ dirs-since = { $files } sinds { $short }
 interdiff-rebased = { $change } op { $short }, gerebased
 interdiff-version = { $change } op { $short }
 evolog-no-difference = Geen verschil met de huidige versie
-evolog-select-version = Selecteer een versie om de bestanden te zien die de wijziging sindsdien bewerkte
+evolog-select-version = Selecteer een versie om te zien wat de wijziging sindsdien bewerkte
 version-absent = (afwezig)
 version-current = huidig
 version-no-changes = (geen wijzigingen)
@@ -401,14 +401,14 @@ role-result = Resultaat
 role-parent = Ouder
 role-change = Wijziging
 role-selected = Selectie
-selection-markers = Dit bestand bevat conflictmarkeringen: behoud elk conflict in zijn geheel of laat het vallen, want jj leest ze terug
+selection-markers = Dit bestand bevat conflictmarkeringen: behoud elk conflict in zijn geheel of laat het vallen
 select-title = Wijzigingen selecteren
 select-title-stage = Wijzigingen aan de index toevoegen
 select-title-unstage = Wijzigingen uit de index halen
 select-title-discard = Wijzigingen weggooien
-select-note-stage = De wijzigingen die je behoudt gaan naar de index, en je bestanden blijven zoals ze zijn
+select-note-stage = Behouden wijzigingen gaan naar de index, en je bestanden blijven zoals ze zijn
 select-note-unstage = Wat je laat vallen gaat uit de index, en je bestanden blijven zoals ze zijn
-select-note-discard = De wijzigingen die je laat vallen verdwijnen uit je bestanden, en git bewaart er geen kopie van
+select-note-discard = Weggelaten wijzigingen verdwijnen uit je bestanden, en git bewaart geen kopie
 side-index = Index
 side-working-tree = Werkmap
 left-out-conflict = { $path } is weggelaten: het heeft een conflict, dat triad-merge resolve oplost
@@ -472,9 +472,9 @@ show-diff = Tonen als diff
 resolve-here = { $path } bevat een conflict en opent daarom hier om het op te lossen
 stored-merge = Alleen-lezen: het conflict in { $title }
 resolved-merge = Alleen-lezen: het conflict in { $conflicted }, zoals { $resolved } het oploste
-resolved-merge-unmatched = Alleen-lezen: het conflict in { $conflicted }, zoals { $resolved } het oploste, behalve waar { $resolved } de regels naast een conflict wijzigde
+resolved-merge-unmatched = Alleen-lezen: het conflict in { $conflicted }, zoals { $resolved } het oploste, behalve conflicten met gewijzigde buurregels
 read-failed-banner = { $name } kon niet opnieuw worden geladen, dus het paneel houdt zijn tekst: { $error }
-output-changed-banner = { $name } is op de schijf gewijzigd sinds de samenvoeging openging: Opslaan en stoppen vervangt het
+output-changed-banner = { $name } is op de schijf gewijzigd: Opslaan en stoppen overschrijft het
 copy-to-right = Dit verschil naar rechts kopiëren
 copy-to-left = Dit verschil naar links kopiëren
 initial-base = B
@@ -507,6 +507,8 @@ lookalike-count =
        *[other] { $count } verwarrende tekens
     }
 lookalike-count-tooltip = Geen ASCII, maar lijkt erop. Wijs er een aan om te zien welk teken.
+lookalike-unchecked = Leestekens niet gecontroleerd: { $panes }
+lookalike-unchecked-tooltip = Na een groot deel dat niet als code te lezen is, of een zeer lange string of opmerking, worden verwarrende streepjes en aanhalingstekens niet gemarkeerd. Verwarrende letters wel.
 lookalike-character = { $code } { $name }, geen ASCII { $ascii }
 journal-off-shared = geen journaal: deze samenvoeging is in een ander venster open
 journal-off-unlocked = geen journaal: het kan niet worden vergrendeld
@@ -601,7 +603,7 @@ err-no-working-copy-at = de workspace heeft geen @ bij bewerking { $op }
 err-no-hunk = geen blok { $hunk }; er zijn er { $count }
 err-not-a-destination = { $rev } is geen wijzigbare voorouder van @ in --into
 err-whole-path-changed = wijziging { $change } zou een conflict geven in { $commit }, dat het pad later wijzigt
-err-lines-into-existing = wijziging { $change } gaat naar een bestaande commit; een blok met gekozen regels blijft of gaat naar een nieuwe commit
+err-lines-into-existing = wijziging { $change }: een blok met gekozen regels kan alleen blijven of naar een nieuwe commit gaan
 err-not-a-hunk = wijziging { $change } is geen blok; alleen een blok heeft regels
 err-no-line = wijziging { $change } heeft geen { $side ->
         [removed] verwijderde
@@ -615,7 +617,7 @@ err-no-change = geen wijziging { $change }; er zijn er { $count }
 err-no-commit = geen commit { $commit }; er zijn er { $count }
 err-empty-commit = commit { $commit } krijgt geen wijziging
 err-parallel-with-children = { $commit } heeft kinderen; --parallel splitst alleen een commit zonder kinderen
-err-hidden-source = { $rev } noemt een verborgen commit, die een latere operatie heeft herschreven of opgegeven
+err-hidden-source = { $rev } noemt een verborgen commit: een latere operatie heeft hem herschreven of opgegeven
 err-dragged-path = { $path } zou ook veranderen: verplaats een bestand en de map die het vervangt samen
 err-repository-moved = de repository is gewijzigd sinds bewerking { $op }; toon de blokken opnieuw
 err-git-in-progress = git { $command } is niet voltooid; voltooi of breek het eerst af
@@ -623,13 +625,13 @@ err-index-conflicted = de index bevat conflicten; los ze eerst op
 err-working-copy-moved = de werkkopie is gewijzigd sinds lijst { $id }; toon de wijzigingen opnieuw
 err-cannot-sign = commit.gpgsign staat aan, en triad kan commits niet ondertekenen
 err-git-no-identity = user.name en user.email zijn niet ingesteld; git heeft ze nodig voor commits
-err-git-staged-only = { $path } heeft een wijziging in de index die niet op schijf staat. Voeg eerst het bestand aan de index toe of haal de wijziging uit de index
-err-sparse-index = de index is een sparse index, die triad niet kan lezen; voer eerst git sparse-checkout reapply --no-sparse-index uit
+err-git-staged-only = { $path } heeft een wijziging in de index die niet op schijf staat; voeg het eerst toe aan de index of haal het eruit
+err-sparse-index = triad kan geen sparse index lezen; voer git sparse-checkout reapply --no-sparse-index uit
 -see-op-log = zie jj op log
 err-changed-since-absorb = de repository is gewijzigd sinds het absorberen, dat niet ongedaan wordt gemaakt; { -see-op-log }
 err-changed-since-split = de repository is gewijzigd sinds het splitsen, dat niet ongedaan wordt gemaakt; { -see-op-log }
 err-absorb-parallel-with-children = @ heeft kinderen; absorb --parallel heeft @ zonder kinderen nodig
-err-changed-since-preview = de repository is gewijzigd sinds de voorvertoning bij bewerking { $op }; er is niets geschreven. Sla opnieuw op voor een nieuwe voorvertoning
+err-changed-since-preview = de repository is gewijzigd sinds de voorvertoning bij bewerking { $op }; { -nothing-written }
 err-same-file = kan { $path } niet opslaan: beide kanten zijn dit bestand, met verschillende wijzigingen
 err-edited-while-stale = de werkkopie bevat wijzigingen die zijn gemaakt terwijl ze verouderd was; voer jj workspace update-stale uit om ze vast te leggen
 -nothing-written = er is niets geschreven
@@ -655,8 +657,8 @@ err-kind-symlink = symbolische koppeling
 err-kind-submodule = submodule
 err-kind-directory = map
 err-deleted-everywhere = { $path } is aan elke kant verwijderd; niets om samen te voegen
-err-resolved-in-tree = { $path } heeft geen conflictmarkeringen meer in de werkboom en lijkt dus opgelost; markeer het als opgelost, of zet de markeringen terug om het opnieuw samen te voegen
-err-tree-not-text = { $path }: het bestand in de werkboom is geen tekst ({ $detail }) en kan dus bewerkingen bevatten die een opslag zou overschrijven; zet tekst met de conflictmarkeringen terug, of los het met de hand op
+err-resolved-in-tree = { $path } heeft geen conflictmarkeringen meer in de werkboom; markeer het als opgelost, of zet de markeringen terug om het opnieuw samen te voegen
+err-tree-not-text = { $path }: het bestand in de werkboom is geen tekst ({ $detail }); zet de conflictmarkeringen terug, of los het met de hand op
 err-not-a-directory = { $path } is geen map
 err-mixed = diff neemt twee bestanden of twee mappen: { $dir } is een map, { $other } niet
 err-overlap = kan { $file } en { $below } niet allebei behouden: { $file } zou een bestand en een map zijn
@@ -700,5 +702,5 @@ component-replace = Vervangen
 component-replace-all = Alles vervangen
 component-clear = Wissen
 
-err-content-limit = Het bestand bevat { $actual } bytes of meer, boven de limiet van { $mib } MiB die max-file-size-mib instelt.
-err-marker-limit = de conflictmarkeringen, { $width } tekens breed, zouden { $actual } bytes beslaan, boven de limiet van { $mib } MiB die max-file-size-mib instelt
+err-content-limit = het bestand bevat { $actual } bytes of meer, boven de limiet van { $mib } MiB (max-file-size-mib)
+err-marker-limit = conflictmarkeringen van { $width } tekens breed zouden { $actual } bytes beslaan, boven de limiet van { $mib } MiB (max-file-size-mib)

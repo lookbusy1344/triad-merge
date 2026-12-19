@@ -34,7 +34,7 @@ prompt-no-output = Esta ventana no tiene archivo de salida.
 prompt-quit = Salir
 prompt-try-again = Reintentar
 prompt-restore-session = ¿Restaurar la sesión anterior?
-prompt-restore-detail = Una sesión sobre estos archivos terminó antes de resolver su fusión. Puedes recuperar tus elecciones y ediciones.
+prompt-restore-detail = Una sesión anterior sobre estos archivos terminó sin resolver. Puedes recuperar sus elecciones y ediciones.
 prompt-restore = Restaurar
 prompt-start-over = Empezar de nuevo
 prompt-cannot-restore = No se puede restaurar la sesión
@@ -46,14 +46,14 @@ prompt-refresh-choices-detail = Actualizar descarta las elecciones hechas desde 
 prompt-cannot-save = No se puede guardar el archivo
 prompt-cannot-open = No se puede abrir el archivo
 prompt-ok = Aceptar
-prompt-changed-detail = Recárgalo y pierde tus ediciones, o conserva tu versión y sobrescríbelo más tarde.
+prompt-changed-detail = Recárgalo y pierde tus ediciones, o consérvalas y sobrescríbelo más tarde.
 prompt-reload = Recargar
-prompt-output-changed-detail = Otro programa lo cambió desde que se abrió la fusión. Guardar y salir reemplaza esos cambios por la fusión.
+prompt-output-changed-detail = Otro programa lo cambió después de abrir la fusión. Guardar y salir sobrescribe esos cambios.
 prompt-keep-mine = Conservar la mía
 prompt-working-copy-stale = Guardado, pero la copia de trabajo está desactualizada
-prompt-working-copy-stale-detail = jj no pudo actualizar los archivos en disco tras guardar. Corrige la causa, como una carpeta de solo lectura, y luego actualiza la copia de trabajo.
+prompt-working-copy-stale-detail = jj no pudo actualizar los archivos en disco. Corrige la causa, como una carpeta de solo lectura, y luego actualiza la copia de trabajo.
 prompt-index-left-alone = Guardado, pero el índice de git queda como estaba
-prompt-index-left-alone-detail = El conflicto cambió fuera de triad desde que se abrió la fusión: git add, git merge --abort, un commit o una nueva fusión. El archivo contiene el resultado. Ejecuta git add para añadirlo al índice.
+prompt-index-left-alone-detail = El conflicto cambió fuera de triad, por ejemplo con git add o git merge --abort. Ejecuta git add para añadir el resultado al índice.
 prompt-cannot-update-working-copy = No se puede actualizar la copia de trabajo
 prompt-update-working-copy = Actualizar copia de trabajo
 prompt-not-now = Ahora no
@@ -65,13 +65,13 @@ prompt-descendants-changed =
     }
 prompt-unresolved-detail =
     { $count ->
-        [one] { $count } conflicto conserva sus marcadores, y git o jj ven la fusión sin resolver.
-       *[other] { $count } conflictos conservan sus marcadores, y git o jj ven la fusión sin resolver.
+        [one] { $count } conflicto conserva sus marcadores, así que la fusión sigue sin resolver.
+       *[other] { $count } conflictos conservan sus marcadores, así que la fusión sigue sin resolver.
     }
 prompt-unresolved-detail-git =
     { $count ->
-        [one] { $count } conflicto conserva sus marcadores, y git o jj ven la fusión sin resolver. Después, git mergetool restaura su propia copia del archivo; ejecútalo de nuevo para restaurar esta sesión.
-       *[other] { $count } conflictos conservan sus marcadores, y git o jj ven la fusión sin resolver. Después, git mergetool restaura su propia copia del archivo; ejecútalo de nuevo para restaurar esta sesión.
+        [one] { $count } conflicto conserva sus marcadores, así que la fusión sigue sin resolver. Después, git mergetool revierte el archivo; ejecútalo de nuevo para restaurar esta sesión.
+       *[other] { $count } conflictos conservan sus marcadores, así que la fusión sigue sin resolver. Después, git mergetool revierte el archivo; ejecútalo de nuevo para restaurar esta sesión.
     }
 
 ## Counts
@@ -129,7 +129,7 @@ stack-title = Commits con conflictos
 stack-empty = No hay commits con conflictos
 refresh = Actualizar
 stack-preview = Vista previa del guardado
-preview-running = Calculando qué haría el guardado…
+preview-running = Previsualizando el guardado…
 working-copy = copia de trabajo
 no-description = (sin descripción)
 commit-tooltip =
@@ -186,7 +186,7 @@ dirs-since = { $files } desde { $short }
 interdiff-rebased = { $change } en { $short } (tras el rebase)
 interdiff-version = { $change } en { $short }
 evolog-no-difference = Sin diferencias con la versión actual
-evolog-select-version = Selecciona una versión para ver los archivos que el cambio editó desde entonces
+evolog-select-version = Selecciona una versión para ver qué editó el cambio desde entonces
 version-absent = (ausente)
 version-current = actual
 version-no-changes = (sin cambios)
@@ -401,7 +401,7 @@ role-result = Resultado
 role-parent = Anterior
 role-change = Cambio
 role-selected = Selección
-selection-markers = Este archivo contiene marcas de conflicto: conserva o descarta cada conflicto entero, porque jj las vuelve a leer
+selection-markers = Este archivo contiene marcas de conflicto: conserva o descarta cada conflicto entero
 select-title = Seleccionar cambios
 select-title-stage = Añadir cambios al índice
 select-title-unstage = Quitar cambios del índice
@@ -472,9 +472,9 @@ show-diff = Mostrar como diff
 resolve-here = { $path } tiene un conflicto, por eso se abre aquí para resolverlo
 stored-merge = Solo lectura: el conflicto de { $title }
 resolved-merge = Solo lectura: el conflicto de { $conflicted }, tal como lo resolvió { $resolved }
-resolved-merge-unmatched = Solo lectura: el conflicto de { $conflicted }, tal como lo resolvió { $resolved }, salvo donde { $resolved } cambió las líneas junto a un conflicto
+resolved-merge-unmatched = Solo lectura: el conflicto de { $conflicted }, tal como lo resolvió { $resolved }, salvo conflictos con líneas vecinas cambiadas
 read-failed-banner = No se pudo recargar { $name }, así que su panel conserva su texto: { $error }
-output-changed-banner = { $name } cambió en el disco desde que se abrió la fusión: Guardar y salir lo reemplaza
+output-changed-banner = { $name } cambió en el disco: Guardar y salir lo sobrescribe
 copy-to-right = Copiar esta diferencia a la derecha
 copy-to-left = Copiar esta diferencia a la izquierda
 initial-base = B
@@ -511,6 +511,8 @@ lookalike-count =
        *[other] { $count } caracteres engañosos
     }
 lookalike-count-tooltip = No es ASCII, aunque lo parece. Pase el puntero sobre uno para ver cuál es.
+lookalike-unchecked = Puntuación sin revisar: { $panes }
+lookalike-unchecked-tooltip = Tras una gran parte que no se analiza como código, o una cadena o un comentario muy largos, no se marcan guiones ni comillas engañosos. Las letras engañosas sí.
 lookalike-character = { $code } { $name }, no es ASCII { $ascii }
 journal-off-shared = sin diario: esta fusión está abierta en otra ventana
 journal-off-unlocked = sin diario: no se puede bloquear
@@ -605,7 +607,7 @@ err-no-working-copy-at = el espacio de trabajo no tiene @ en la operación { $op
 err-no-hunk = no existe el bloque { $hunk }; hay { $count }
 err-not-a-destination = { $rev } no es un ancestro mutable de @ en --into
 err-whole-path-changed = el cambio { $change } entraría en conflicto en { $commit }, que cambia su ruta más tarde
-err-lines-into-existing = el cambio { $change } va a un commit existente; un bloque con líneas elegidas se queda o va a un commit nuevo
+err-lines-into-existing = cambio { $change }: un bloque con líneas elegidas solo puede quedarse o ir a un commit nuevo
 err-not-a-hunk = el cambio { $change } no es un bloque; solo un bloque tiene líneas
 err-no-line = el cambio { $change } no tiene la línea { $side ->
         [removed] eliminada
@@ -619,7 +621,7 @@ err-no-change = no existe el cambio { $change }; hay { $count }
 err-no-commit = no existe el commit { $commit }; hay { $count }
 err-empty-commit = el commit { $commit } no recibe ningún cambio
 err-parallel-with-children = { $commit } tiene hijos; --parallel solo divide un commit sin hijos
-err-hidden-source = { $rev } nombra un commit oculto, que una operación posterior reescribió o abandonó
+err-hidden-source = { $rev } nombra un commit oculto: una operación posterior lo reescribió o abandonó
 err-dragged-path = { $path } también cambiaría: mueve juntos un archivo y el directorio que lo sustituye
 err-repository-moved = el repositorio cambió desde la operación { $op }; vuelve a listar los bloques
 err-git-in-progress = git { $command } no ha terminado; termínelo o cancélelo primero
@@ -627,13 +629,13 @@ err-index-conflicted = el índice contiene conflictos; resuélvalos primero
 err-working-copy-moved = la copia de trabajo cambió desde la lista { $id }; vuelve a listar los cambios
 err-cannot-sign = commit.gpgsign está activo y triad no puede firmar commits
 err-git-no-identity = user.name y user.email no están definidos; git los necesita para hacer commits
-err-git-staged-only = { $path } tiene un cambio en el índice que no está en disco. Añade primero el archivo al índice o retira el cambio del índice
-err-sparse-index = el índice es un índice disperso, que triad no puede leer; ejecuta primero git sparse-checkout reapply --no-sparse-index
+err-git-staged-only = { $path } tiene un cambio en el índice que no está en disco; añádelo al índice o retíralo de él primero
+err-sparse-index = triad no puede leer un índice disperso; ejecuta git sparse-checkout reapply --no-sparse-index
 -see-op-log = consulta jj op log
 err-changed-since-absorb = el repositorio cambió desde la absorción, que no se deshace; { -see-op-log }
 err-changed-since-split = el repositorio cambió desde la división, que no se deshace; { -see-op-log }
 err-absorb-parallel-with-children = @ tiene hijos; absorb --parallel necesita @ sin hijos
-err-changed-since-preview = el repositorio cambió desde la vista previa en la operación { $op }; no se escribió nada. Guarda de nuevo para obtener una vista previa nueva
+err-changed-since-preview = el repositorio cambió desde la vista previa en la operación { $op }; { -nothing-written }
 err-same-file = no se puede guardar { $path }: ambos lados son este archivo, con cambios distintos
 err-edited-while-stale = la copia de trabajo tiene cambios hechos mientras estaba desactualizada; ejecuta jj workspace update-stale para registrarlos
 -nothing-written = no se ha escrito nada
@@ -659,8 +661,8 @@ err-kind-symlink = enlace simbólico
 err-kind-submodule = submódulo
 err-kind-directory = directorio
 err-deleted-everywhere = { $path } está eliminado en todos los lados; no hay nada que fusionar
-err-resolved-in-tree = { $path } ya no tiene marcadores de conflicto en el árbol de trabajo, así que parece resuelto; márcalo como resuelto o restaura sus marcadores para fusionarlo de nuevo
-err-tree-not-text = { $path }: el archivo del árbol de trabajo no es texto ({ $detail }), así que puede contener ediciones que un guardado sobrescribiría; restaura el texto con sus marcadores de conflicto o resuélvelo a mano
+err-resolved-in-tree = { $path } ya no tiene marcadores de conflicto en el árbol de trabajo; márcalo como resuelto o restaura sus marcadores para fusionarlo de nuevo
+err-tree-not-text = { $path }: el archivo del árbol de trabajo no es texto ({ $detail }); restaura sus marcadores de conflicto o resuélvelo a mano
 err-not-a-directory = { $path } no es un directorio
 err-mixed = diff toma dos archivos o dos directorios: { $dir } es un directorio, { $other } no
 err-overlap = no se pueden conservar a la vez { $file } y { $below }: { $file } sería un archivo y un directorio
@@ -704,5 +706,5 @@ component-replace = Reemplazar
 component-replace-all = Reemplazar todo
 component-clear = Borrar
 
-err-content-limit = El archivo tiene { $actual } bytes o más y supera el límite de { $mib } MiB que fija max-file-size-mib.
-err-marker-limit = los marcadores de conflicto, de { $width } caracteres de ancho, ocuparían { $actual } bytes y superarían el límite de { $mib } MiB que fija max-file-size-mib
+err-content-limit = el archivo tiene { $actual } bytes o más, más del límite de { $mib } MiB (max-file-size-mib)
+err-marker-limit = marcadores de conflicto de { $width } caracteres de ancho ocuparían { $actual } bytes, más del límite de { $mib } MiB (max-file-size-mib)

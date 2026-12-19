@@ -1068,7 +1068,7 @@ triad-merge evolog
 ```
 
 - [ ] A window lists the three versions, newest first, each marked `(conflict)`. The top row carries `@` on the lime band. The middle row, which `jj describe` replaced, is muted and ends `(conflict, no changes)`.
-- [ ] Before any selection, the lower half says `Select a version to see the files the change edited since.`
+- [ ] Before any selection, the lower half says `Select a version to see what the change edited since`
 - [ ] Select the oldest, `4580eab1`: the lower half lists one file, `src/inventory.rs`, under `1 file since 4580eab1`.
 - [ ] Press Enter, then Enter again. A read-only merge window opens on the conflict of the earlier version, under the banner. Each region has the resolution of the current version. The banner is `Read-only: the conflict in …, as … resolved it.` **Show as diff** shows the markers of the earlier version on the left and the resolved file on the right, both read-only. Close it.
 - [ ] Escape goes back to the versions. Select the newest version: the lower half says `No difference from the current version.`

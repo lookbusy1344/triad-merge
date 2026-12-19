@@ -19,7 +19,7 @@
 
 use std::collections::HashSet;
 use std::ops::Range;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Condvar, LockResult, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use merge_core::text::Text;
 use tree_sitter::{Language, Node, Parser, Query, QueryCursor, StreamingIterator as _};
@@ -390,6 +390,21 @@ pub fn highlight(grammar: &Grammar, text: &Text, chunk_lines: usize) -> LineSpan
 /// The most chunks one check parses as one span, to find whether a cut falls inside a node.
 pub const CHECK_CHUNKS: usize = 4;
 
+/// The chunks in the shortest span that can show a node across a cut: the chunk before the
+/// cut and the chunk after it.
+const PAIR_CHUNKS: usize = 2;
+
+/// After this many cuts in a row stay without proof, each check parses spans of
+/// [`PAIR_CHUNKS`] chunks at most, until a cut is proven.
+pub const UNPROVEN_RUN: usize = 2;
+
+/// The bytes of unproven text after which the lookalike search stops its check
+/// ([`SharedCheck::get_until`]). Unproven text is a chunk with a parse error of its own,
+/// or a chunk before a cut that stays without proof. A string longer than
+/// [`CHECK_CHUNKS`] chunks is unproven, and so are the chunks inside it. A chunk with an error costs two or
+/// three chunk parses, about 70 ms for each 100 KiB (release build).
+pub const UNPROVEN_BYTES: usize = 1024 * 1024;
+
 /// `starts`, the first lines of the chunks of `text` in rising order, without the cuts that
 /// fall inside a node of `grammar`, such as a comment or a string. The end of each chunk
 /// that starts at or before line `through` is checked, from the top. Each check parses from
@@ -405,7 +420,15 @@ pub const CHECK_CHUNKS: usize = 4;
 ///   node with an error. Each join thus parses about two chunks. After [`CHECK_CHUNKS`] joins in a row
 ///   with no such line, the next cut stays, so the work stays linear in the text.
 /// - A node across the cut has an error: the span takes one more chunk, up to
-///   [`CHECK_CHUNKS`]. Past that, the cut stays.
+///   [`CHECK_CHUNKS`]. Past that, the cut stays. After [`UNPROVEN_RUN`] such cuts in a row,
+///   the span takes no more chunks until a cut is proven.
+///
+/// A chunk has an error of its own when its cut stays and the parse has an error before
+/// the cut. The check adds the bytes of these chunks and of the chunks before unproven
+/// cuts. It gives the cut where the sum reaches [`UNPROVEN_BYTES`].
+///
+/// After a chunk with an error, the check parses the span of two chunks first. It parses
+/// the chunk alone only when a node crosses the cut. The verdicts stay the same.
 #[must_use]
 pub fn clean_starts(
     grammar: &Grammar,
@@ -417,18 +440,176 @@ pub fn clean_starts(
 }
 
 /// The chunks of a text after a check of their cuts ([`checked_starts`]).
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Checked {
     /// The first line of each chunk.
     pub starts: Vec<usize>,
     /// The first cut that stays with no proof that it falls outside each node: a node
-    /// across it has an error in each span up to [`CHECK_CHUNKS`] chunks, or
-    /// [`CHECK_CHUNKS`] joins in a row leave no clean line before it. The chunks from this
+    /// across it has an error in each span up to [`CHECK_CHUNKS`] chunks, or up to
+    /// two chunks after [`UNPROVEN_RUN`] such cuts, or [`CHECK_CHUNKS`] joins in a row leave
+    /// no clean line before it. The chunks from this
     /// cut on can parse otherwise than the whole text. None when each checked cut is clean.
     pub unproven: Option<usize>,
+    /// The first cut where the unproven text before it reaches [`UNPROVEN_BYTES`]. None
+    /// when the sum stays below it through the last checked cut.
+    pub past_budget: Option<usize>,
 }
 
-/// [`clean_starts`], with the first cut that it keeps without proof.
+/// The check of each cut of one text, run one time for all uses of the text: the colours of
+/// an input and its lookalike search share it. Clones share the check. Each use continues
+/// the check from where the last use left it.
+#[derive(Clone)]
+pub struct SharedCheck {
+    text: Text,
+    chunk_lines: usize,
+    relay: Arc<Relay<CheckRun, Chunks>>,
+}
+
+/// The chunks of a check at one point: the checked cuts, then the unchecked ones.
+struct Chunks {
+    checked: Checked,
+    /// How many of `checked.starts` are checked.
+    kept: usize,
+    /// Whether no cut is left to check.
+    finished: bool,
+}
+
+impl Chunks {
+    /// Whether the check has no cut left, or has checked each cut through line `through`.
+    fn reached(&self, through: usize) -> bool {
+        self.finished
+            || self.kept.checked_sub(1).is_none_or(|last| self.checked.starts[last] > through)
+    }
+}
+
+impl SharedCheck {
+    /// The check of `text` cut into chunks of `chunk_lines` lines ([`chunk_starts`]), not
+    /// yet run. A clone of a text is O(1).
+    #[must_use]
+    pub fn new(text: Text, chunk_lines: usize) -> Self {
+        Self { text, chunk_lines, relay: Arc::default() }
+    }
+
+    #[must_use]
+    pub fn text(&self) -> &Text {
+        &self.text
+    }
+
+    /// The chunks of the text after the check of each cut through its last line
+    /// ([`checked_starts`]). Each use gives a grammar of the same language. Slow the first
+    /// time: run it off the UI thread.
+    #[must_use]
+    pub fn get(&self, grammar: &Grammar) -> Checked {
+        self.advance(grammar, |chunks| chunks.reached(usize::MAX))
+    }
+
+    /// The chunks of the text after the check of each cut through line `through`, or
+    /// through the cut where the unproven text reaches [`UNPROVEN_BYTES`]. The cuts after
+    /// these stay unchecked.
+    #[must_use]
+    pub fn get_until(&self, grammar: &Grammar, through: usize) -> Checked {
+        self.advance(grammar, |chunks| {
+            chunks.reached(through) || chunks.checked.past_budget.is_some()
+        })
+    }
+
+    /// Check one cut at a time until `done`.
+    fn advance(&self, grammar: &Grammar, done: impl Fn(&Chunks) -> bool) -> Checked {
+        let create = || CheckRun::new(grammar, chunk_starts(&self.text, self.chunk_lines));
+        let step = |run: &mut CheckRun| {
+            if !run.reached(usize::MAX) {
+                run.step(&self.text);
+            }
+            run.chunks()
+        };
+        self.relay.advance(create, step, done).checked.clone()
+    }
+}
+
+/// A run that several uses step in turn: one use steps it while the others wait. One lock
+/// holds the run, whether a use steps it, and the progress after the last step. Thus a use
+/// puts back the run and its progress, and wakes each use that waits, in one hold of the
+/// lock.
+struct Relay<R, P> {
+    baton: Mutex<Baton<R, P>>,
+    landed: Condvar,
+}
+
+impl<R, P> Default for Relay<R, P> {
+    fn default() -> Self {
+        Self {
+            baton: Mutex::new(Baton { run: None, busy: false, progress: None }),
+            landed: Condvar::new(),
+        }
+    }
+}
+
+/// The state of a [`Relay`].
+struct Baton<R, P> {
+    /// The run while no use steps it. None before the first step, and after a step that
+    /// panics.
+    run: Option<R>,
+    /// Whether a use steps the run.
+    busy: bool,
+    /// The progress after the last step. None before the first step.
+    progress: Option<Arc<P>>,
+}
+
+/// The value of a lock that a panic left. A step changes the baton only after it ends, so
+/// the baton stays as the last step left it.
+fn held<T>(lock: LockResult<MutexGuard<'_, T>>) -> MutexGuard<'_, T> {
+    lock.unwrap_or_else(PoisonError::into_inner)
+}
+
+impl<R, P> Relay<R, P> {
+    /// Step the run until `done` accepts its progress, and give that progress. `create`
+    /// makes the run when there is none. `step` moves the run one step, when one is left,
+    /// and gives the progress after it. While another use steps the run, wait for its step.
+    fn advance(
+        &self,
+        create: impl Fn() -> R,
+        step: impl Fn(&mut R) -> P,
+        done: impl Fn(&P) -> bool,
+    ) -> Arc<P> {
+        let mut baton = held(self.baton.lock());
+        loop {
+            if let Some(progress) = baton.progress.as_ref().filter(|progress| done(progress)) {
+                return Arc::clone(progress);
+            }
+            if baton.busy {
+                baton = held(self.landed.wait(baton));
+                continue;
+            }
+            let mut run = baton.run.take().unwrap_or_else(&create);
+            baton.busy = true;
+            drop(baton);
+            let mut stepping = Stepping(Some(self));
+            let progress = Arc::new(step(&mut run));
+            stepping.0 = None;
+            baton = held(self.baton.lock());
+            baton.run = Some(run);
+            baton.busy = false;
+            baton.progress = Some(progress);
+            self.landed.notify_all();
+        }
+    }
+}
+
+/// A step of the run of a relay. When the step panics, the run is lost: the relay takes
+/// no use as its stepper, and wakes each use that waits. The next use makes a new run.
+struct Stepping<'a, R, P>(Option<&'a Relay<R, P>>);
+
+impl<R, P> Drop for Stepping<'_, R, P> {
+    fn drop(&mut self) {
+        if let Some(relay) = self.0 {
+            held(relay.baton.lock()).busy = false;
+            relay.landed.notify_all();
+        }
+    }
+}
+
+/// [`clean_starts`], with the first cut that it keeps without proof and the cut where the
+/// unproven text reaches [`UNPROVEN_BYTES`].
 #[must_use]
 pub fn checked_starts(
     grammar: &Grammar,
@@ -436,44 +617,134 @@ pub fn checked_starts(
     starts: Vec<usize>,
     through: usize,
 ) -> Checked {
-    let mut parser = parser(grammar);
-    let Some(&first) = starts.first() else {
-        return Checked { starts, unproven: None };
-    };
-    let mut kept = Vec::with_capacity(starts.len());
-    kept.push(first);
-    let mut unproven = None;
-    let (mut next, mut from, mut stalled) = (1, first, 0);
-    while next < starts.len() && kept.last().is_some_and(|&start| start <= through) {
-        let verdict = if stalled == CHECK_CHUNKS {
-            Verdict::Unproven
+    let mut run = CheckRun::new(grammar, starts);
+    while !run.reached(through) {
+        run.step(text);
+    }
+    run.finish()
+}
+
+/// [`checked_starts`], which stops at the cut where the unproven text reaches
+/// [`UNPROVEN_BYTES`]. The later cuts stay unchecked.
+#[must_use]
+pub fn checked_starts_until(
+    grammar: &Grammar,
+    text: &Text,
+    starts: Vec<usize>,
+    through: usize,
+) -> Checked {
+    let mut run = CheckRun::new(grammar, starts);
+    while !run.reached(through) && run.past_budget.is_none() {
+        run.step(text);
+    }
+    run.finish()
+}
+
+/// A check of the cuts of one text, one cut at a time, from the top ([`clean_starts`]).
+struct CheckRun {
+    parser: Parser,
+    /// The first line of each chunk before the check.
+    starts: Vec<usize>,
+    /// The first line of each checked chunk.
+    kept: Vec<usize>,
+    /// The index in `starts` of the next cut to check.
+    next: usize,
+    /// The clean line where the next parse starts.
+    from: usize,
+    /// The joins in a row with no clean line after them.
+    stalled: usize,
+    /// The unproven cuts in a row.
+    unproven_run: usize,
+    /// Whether the last parse has an error.
+    broken: bool,
+    /// The bytes of unproven text before the next cut.
+    unproven_bytes: usize,
+    unproven: Option<usize>,
+    past_budget: Option<usize>,
+}
+
+impl CheckRun {
+    fn new(grammar: &Grammar, starts: Vec<usize>) -> Self {
+        let first = starts.first().copied();
+        Self {
+            parser: parser(grammar),
+            kept: Vec::from_iter(first),
+            next: 1,
+            from: first.unwrap_or_default(),
+            stalled: 0,
+            unproven_run: 0,
+            broken: false,
+            unproven_bytes: 0,
+            unproven: None,
+            past_budget: None,
+            starts,
+        }
+    }
+
+    /// Whether the check has no cut left, or has checked each cut through line `through`.
+    fn reached(&self, through: usize) -> bool {
+        self.next >= self.starts.len() || self.kept.last().is_none_or(|&start| start > through)
+    }
+
+    /// Check the next cut.
+    fn step(&mut self, text: &Text) {
+        let cut = self.starts[self.next];
+        let (verdict, unproven_text) = if self.stalled == CHECK_CHUNKS {
+            (Verdict::Unproven, false)
         } else {
-            joined_cuts(&mut parser, text, from, &starts[next..])
+            let most = if self.unproven_run < UNPROVEN_RUN { CHECK_CHUNKS } else { PAIR_CHUNKS };
+            let cuts = &self.starts[self.next..];
+            let check = joined_cuts(&mut self.parser, text, self.from, cuts, most, self.broken);
+            self.broken = check.broken;
+            (check.verdict, check.unproven_text)
         };
+        if unproven_text {
+            self.unproven_bytes += text.span(self.from..cut).len();
+            if self.unproven_bytes >= UNPROVEN_BYTES {
+                self.past_budget.get_or_insert(cut);
+            }
+        }
         match verdict {
             Verdict::Joins { cuts, resume } => {
-                next += cuts;
+                self.next += cuts;
+                self.unproven_run = 0;
                 match resume {
                     Some(line) => {
-                        from = line;
-                        stalled = 0;
+                        self.from = line;
+                        self.stalled = 0;
                     }
-                    None => stalled += 1,
+                    None => self.stalled += 1,
                 }
-                continue;
+                return;
             }
             Verdict::Unproven => {
-                unproven.get_or_insert(starts[next]);
+                self.unproven.get_or_insert(cut);
+                self.unproven_run += 1;
             }
-            Verdict::Stays => {}
+            Verdict::Stays => self.unproven_run = 0,
         }
-        kept.push(starts[next]);
-        from = starts[next];
-        next += 1;
-        stalled = 0;
+        self.kept.push(cut);
+        self.from = cut;
+        self.next += 1;
+        self.stalled = 0;
     }
-    kept.extend_from_slice(&starts[next..]);
-    Checked { starts: kept, unproven }
+
+    /// The chunks so far: the checked cuts, then the unchecked ones.
+    fn chunks(&self) -> Chunks {
+        let rest = self.starts.get(self.next..).unwrap_or_default();
+        let mut starts = Vec::with_capacity(self.kept.len() + rest.len());
+        starts.extend_from_slice(&self.kept);
+        starts.extend_from_slice(rest);
+        let checked = Checked { starts, unproven: self.unproven, past_budget: self.past_budget };
+        Chunks { checked, kept: self.kept.len(), finished: rest.is_empty() }
+    }
+
+    fn finish(mut self) -> Checked {
+        if let Some(rest) = self.starts.get(self.next..) {
+            self.kept.extend_from_slice(rest);
+        }
+        Checked { starts: self.kept, unproven: self.unproven, past_budget: self.past_budget }
+    }
 }
 
 /// What a check decides of the next cut.
@@ -494,54 +765,97 @@ enum Verdict {
     },
 }
 
+/// A check of one cut: its verdict, and whether the parse that decided it has an error. A
+/// chunk after one with an error is likely to have one too.
+struct Check {
+    verdict: Verdict,
+    broken: bool,
+    /// The cut stays, and the chunk before it has a parse error of its own, or the cut
+    /// stays without proof.
+    unproven_text: bool,
+}
+
+/// Whether a top-level node crosses byte `end` of its source.
+fn crosses(node: &tree_sitter::Node, end: usize) -> bool {
+    node.start_byte() < end && end < node.end_byte()
+}
+
 /// The cuts among `cuts` that a node crosses in the parse from `from`, a clean line, as
-/// [`clean_starts`] decides them.
-fn joined_cuts(parser: &mut Parser, text: &Text, from: usize, cuts: &[usize]) -> Verdict {
+/// [`clean_starts`] decides them, in spans of `most` chunks at most. `broken` tells that the
+/// last check had an error: the span of two chunks then parses first, and the chunk alone
+/// parses only when a node crosses the cut.
+fn joined_cuts(
+    parser: &mut Parser,
+    text: &Text,
+    from: usize,
+    cuts: &[usize],
+    most: usize,
+    broken: bool,
+) -> Check {
     let count = text.line_count();
     let source = |chunks: usize| text.span(from..cuts.get(chunks - 1).copied().unwrap_or(count));
-    match parser.parse(source(1), None) {
-        None => return Verdict::Unproven,
-        Some(tree) if !tree.root_node().has_error() => return Verdict::Stays,
-        Some(_) => {}
-    }
     let byte = |line: usize| text.span(from..line).len();
     let end = byte(cuts[0]);
-    for chunks in 2..=CHECK_CHUNKS.min(cuts.len() + 1) {
-        let source = source(chunks);
-        let Some(tree) = parser.parse(source, None) else {
-            return Verdict::Unproven;
+    let unproven = Check { verdict: Verdict::Unproven, broken: true, unproven_text: true };
+    let mut pair = None;
+    if broken {
+        let Some(tree) = parser.parse(source(PAIR_CHUNKS), None) else {
+            return unproven;
         };
+        let root = tree.root_node();
+        let mut cursor = tree.walk();
+        let children: Vec<_> = root.children(&mut cursor).collect();
+        if !children.iter().any(|node| crosses(node, end)) {
+            let unproven_text =
+                children.iter().any(|node| node.end_byte() <= end && node.has_error());
+            return Check { verdict: Verdict::Stays, broken: root.has_error(), unproven_text };
+        }
+        drop(children);
+        drop(cursor);
+        pair = Some(tree);
+    }
+    match parser.parse(source(1), None) {
+        None => return unproven,
+        Some(tree) if !tree.root_node().has_error() => {
+            return Check { verdict: Verdict::Stays, broken: false, unproven_text: false };
+        }
+        Some(_) => {}
+    }
+    for chunks in PAIR_CHUNKS..=most.min(cuts.len() + 1) {
+        let source = source(chunks);
+        let Some(tree) = pair.take().or_else(|| parser.parse(source, None)) else {
+            return unproven;
+        };
+        let broken = tree.root_node().has_error();
         let mut cursor = tree.walk();
         let children: Vec<_> = tree.root_node().children(&mut cursor).collect();
-        let across: Vec<_> = children
-            .iter()
-            .filter(|node| node.start_byte() < end && end < node.end_byte())
-            .collect();
+        let across: Vec<_> = children.iter().filter(|node| crosses(node, end)).collect();
         if across.is_empty() {
-            return Verdict::Stays;
+            return Check { verdict: Verdict::Stays, broken, unproven_text: true };
         }
         if across.iter().any(|node| node.has_error()) {
             continue;
         }
-        let crossed = |cut: usize| {
-            let cut = byte(cut);
-            across.iter().any(|node| node.start_byte() < cut && cut < node.end_byte())
-        };
+        let crossed = |cut: usize| across.iter().any(|node| crosses(node, byte(cut)));
         let joined = cuts[..chunks - 1].iter().take_while(|&&cut| crossed(cut)).count();
         let after = across.iter().map(|node| node.end_byte()).max().unwrap_or(end);
         let next = cuts.get(joined).map_or(source.len(), |&cut| byte(cut));
-        let broken = children
+        let first_error = children
             .iter()
             .filter(|node| node.end_byte() > after && node.has_error())
             .map(tree_sitter::Node::start_byte)
             .min()
             .unwrap_or(source.len());
         // A node with an error starts clean: only its own bytes are broken.
-        let resume = clean_line(source, &children, after..next.min(broken + 1))
+        let resume = clean_line(source, &children, after..next.min(first_error + 1))
             .map(|start| from + source[..start].bytes().filter(|&b| b == b'\n').count());
-        return Verdict::Joins { cuts: joined, resume };
+        return Check {
+            verdict: Verdict::Joins { cuts: joined, resume },
+            broken,
+            unproven_text: false,
+        };
     }
-    Verdict::Unproven
+    unproven
 }
 
 /// The start of the last line of `source` in `bytes` that lies outside each of `children`,
@@ -1179,6 +1493,236 @@ struct C;
         let grammar = rust();
         let text = text("fn a( {\n\nfn b() {}\n\nfn c() {}\n");
         assert_eq!(clean_starts(&grammar, &text, vec![0, 2, 4], usize::MAX), [0, 2, 4]);
+    }
+
+    #[test]
+    fn a_chunk_that_parses_clean_alone_keeps_its_cut_after_a_chunk_with_an_error() {
+        // `fn a(` takes the next lines into an error, so the cut at 1 stays without proof.
+        // Line 1 alone parses clean, so the cut at 2 stays, though `else` continues the `if`.
+        let grammar = rust();
+        let text = text("fn a( {\nif x { a(); }\nelse { b(); }\n");
+        let checked = checked_starts(&grammar, &text, vec![0, 1, 2], usize::MAX);
+        assert_eq!(
+            checked,
+            Checked { starts: vec![0, 1, 2], unproven: Some(1), past_budget: None }
+        );
+    }
+
+    /// Six lines that do not parse: each starts with a number. One error node holds the
+    /// numbers, and each function after a number parses. Then a comment over lines 6..12.
+    const BROKEN_THEN_COMMENT: &str = concat!(
+        "      0  fn f() {}\n      1  fn f() {}\n      2  fn f() {}\n",
+        "      3  fn f() {}\n      4  fn f() {}\n      5  fn f() {}\n",
+        "/* one\n\ntwo\n\nthree\n*/\nfn b() {}\n",
+    );
+
+    #[test]
+    fn after_unproven_cuts_in_a_row_a_span_takes_two_chunks_at_most() {
+        // The error node crosses the cuts at 2 and 4. Lines 4..10 end inside the comment,
+        // so only a span of three chunks proves the cut at 8 inside it.
+        let grammar = rust();
+        let text = text(BROKEN_THEN_COMMENT);
+        let checked = checked_starts(&grammar, &text, vec![0, 2, 4, 8, 10], 4);
+        assert_eq!(
+            checked,
+            Checked { starts: vec![0, 2, 4, 8, 10], unproven: Some(2), past_budget: None }
+        );
+    }
+
+    #[test]
+    fn a_proven_cut_ends_the_run_of_unproven_cuts() {
+        // The cut at 6 falls after the error node and stays with proof. Then a span of three
+        // chunks proves the comment across the cuts at 8 and 10.
+        let grammar = rust();
+        let text = text(BROKEN_THEN_COMMENT);
+        let checked = checked_starts(&grammar, &text, vec![0, 2, 4, 6, 8, 10], usize::MAX);
+        assert_eq!(
+            checked,
+            Checked { starts: vec![0, 2, 4, 6], unproven: Some(2), past_budget: None }
+        );
+    }
+
+    /// A chunk of two lines: a line that does not parse, as it starts with a number, then a
+    /// comment. The chunk holds a third of [`UNPROVEN_BYTES`] and 100 bytes more, so three
+    /// such chunks reach it and two do not.
+    fn broken_chunk() -> String {
+        let line = "      0  fn f() {}\n// ";
+        let comment = UNPROVEN_BYTES / 3 + 100 - line.len() - 1;
+        format!("{line}{}\n", "x".repeat(comment))
+    }
+
+    /// A chunk of two lines, the size of [`broken_chunk`], that parses clean.
+    fn clean_chunk() -> String {
+        let line = "fn a() {}\n// ";
+        let comment = broken_chunk().len() - line.len() - 1;
+        format!("{line}{}\n", "x".repeat(comment))
+    }
+
+    #[test]
+    fn the_unproven_text_reaches_the_budget_at_the_cut_after_it() {
+        // Chunks of two lines. The third broken chunk ends at the cut at 6.
+        let grammar = rust();
+        let text = text(&broken_chunk().repeat(5));
+        let checked = checked_starts(&grammar, &text, vec![0, 2, 4, 6, 8], usize::MAX);
+        assert_eq!(checked.starts, [0, 2, 4, 6, 8]);
+        assert_eq!(checked.past_budget, Some(6));
+    }
+
+    #[test]
+    fn chunks_that_parse_clean_add_nothing_to_the_unproven_text() {
+        // Broken chunks at 0, 4 and 8, clean chunks at 2 and 6. The third broken chunk
+        // ends at the cut at 10.
+        let grammar = rust();
+        let source = [broken_chunk(), clean_chunk()].concat().repeat(3);
+        let checked =
+            checked_starts(&grammar, &text(&source), (0..12).step_by(2).collect(), usize::MAX);
+        assert_eq!(checked.past_budget, Some(10));
+    }
+
+    #[test]
+    fn a_join_adds_nothing_to_the_unproven_text() {
+        // A comment over lines 0..3, larger than the budget, crosses the cut at 2 and
+        // closes before line 3. The join proves it.
+        let grammar = rust();
+        let source = format!("/*\n{}\n*/\nfn a() {{}}\nfn b() {{}}\n", "x".repeat(UNPROVEN_BYTES));
+        let checked = checked_starts(&grammar, &text(&source), vec![0, 2, 4], usize::MAX);
+        assert_eq!(checked, Checked { starts: vec![0, 4], unproven: None, past_budget: None });
+    }
+
+    #[test]
+    fn an_unproven_cut_adds_its_chunk_to_the_unproven_text() {
+        // An open string, then eleven lines of a tenth of the budget each. Each chunk of
+        // two lines has an error of its own up to the cut at 10. The cut at 12 stays without
+        // proof, and its chunk takes the sum from nine tenths of the budget past it.
+        let grammar = rust();
+        let line = format!("{}\n", "x".repeat(UNPROVEN_BYTES / 10));
+        let source = format!("const S: &str = \"\n{}\";\nfn a() {{}}\n", line.repeat(11));
+        let starts = vec![0, 2, 4, 6, 8, 10, 12];
+        let checked = checked_starts(&grammar, &text(&source), starts, usize::MAX);
+        assert_eq!(checked.unproven, Some(12));
+        assert_eq!(checked.past_budget, Some(12));
+    }
+
+    /// Five broken chunks of two lines, then a comment over lines 10..13 across the cut at
+    /// 12.
+    fn broken_then_comment() -> String {
+        format!("{}/*\n\n*/\nfn a() {{}}\n", broken_chunk().repeat(5))
+    }
+
+    #[test]
+    fn the_full_check_continues_past_the_budget() {
+        let grammar = rust();
+        let checked = checked_starts(
+            &grammar,
+            &text(&broken_then_comment()),
+            vec![0, 2, 4, 6, 8, 10, 12],
+            usize::MAX,
+        );
+        assert_eq!(checked.starts, [0, 2, 4, 6, 8, 10]);
+        assert_eq!(checked.past_budget, Some(6));
+    }
+
+    #[test]
+    fn the_check_until_the_budget_leaves_the_later_cuts_unchecked() {
+        let grammar = rust();
+        let starts = vec![0, 2, 4, 6, 8, 10, 12];
+        let checked =
+            checked_starts_until(&grammar, &text(&broken_then_comment()), starts, usize::MAX);
+        assert_eq!(checked.starts, [0, 2, 4, 6, 8, 10, 12]);
+        assert_eq!(checked.past_budget, Some(6));
+    }
+
+    #[test]
+    fn a_shared_check_continues_from_where_the_search_left_it() {
+        // Chunks of two lines: `chunk_starts` cuts at each line after a blank one, and
+        // without one at the second line.
+        let grammar = rust();
+        let check = SharedCheck::new(text(&broken_then_comment()), 2);
+        let all = vec![0, 2, 4, 6, 8, 10, 12];
+        assert_eq!(chunk_starts(check.text(), 2), all);
+        assert_eq!(check.get_until(&grammar, usize::MAX).starts, all);
+        let checked = check.get(&grammar);
+        assert_eq!(checked.starts, [0, 2, 4, 6, 8, 10]);
+        assert_eq!(checked.past_budget, Some(6));
+        assert_eq!(check.get_until(&grammar, usize::MAX).starts, [0, 2, 4, 6, 8, 10]);
+    }
+
+    /// A step of a relay that counts its steps.
+    fn count(run: &mut u32) -> u32 {
+        *run += 1;
+        *run
+    }
+
+    #[test]
+    fn a_use_that_waits_for_a_step_wakes_when_the_step_ends() {
+        use std::sync::{Barrier, mpsc};
+        let relay = Relay::<u32, u32>::default();
+        assert_eq!(*relay.advance(|| 0, count, |&steps| steps >= 1), 1);
+        let (in_step, go) = (Barrier::new(2), Barrier::new(2));
+        let (waits, waiting) = mpsc::channel();
+        std::thread::scope(|scope| {
+            // The owner holds the run in its second step until `go`.
+            let owner = scope.spawn(|| {
+                let step = |run: &mut u32| {
+                    in_step.wait();
+                    go.wait();
+                    count(run)
+                };
+                *relay.advance(|| 0, step, |&steps| steps >= 2)
+            });
+            in_step.wait();
+            // The waiter reads one step, finds the run held, and waits under the lock. The
+            // owner then ends its step, and no use steps after it.
+            let waiter = scope.spawn(|| {
+                let done = |&steps: &u32| {
+                    waits.send(()).expect("the test reads each send");
+                    steps >= 2
+                };
+                *relay.advance(|| 0, count, done)
+            });
+            waiting.recv().expect("the waiter reads the progress");
+            go.wait();
+            assert_eq!(owner.join().expect("the owner ends"), 2);
+            assert_eq!(waiter.join().expect("the waiter ends"), 2);
+        });
+    }
+
+    #[test]
+    fn a_step_that_panics_lets_the_next_use_make_a_new_run() {
+        let relay = Relay::<u32, u32>::default();
+        assert_eq!(*relay.advance(|| 0, count, |&steps| steps >= 1), 1);
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            relay.advance(|| 0, |_: &mut u32| panic!("a parse fails"), |&steps| steps >= 2)
+        }));
+        assert!(panicked.is_err());
+        // The run from 10 counts on from 10: the run of one step is lost.
+        assert_eq!(*relay.advance(|| 10, count, |&steps| steps >= 2), 11);
+    }
+
+    #[test]
+    fn uses_at_the_same_time_each_get_the_chunks_of_one_check() {
+        // Comments across every other cut of one-line chunks, so the check joins some cuts
+        // and keeps others. Each round starts a new check, and four uses race on it.
+        const USES: usize = 4;
+        const ROUNDS: usize = 200;
+        let grammar = rust();
+        let source = "fn a() {}\n/*\n*/\n".repeat(8);
+        let whole =
+            checked_starts(&grammar, &text(&source), chunk_starts(&text(&source), 1), usize::MAX);
+        for _ in 0..ROUNDS {
+            let check = SharedCheck::new(text(&source), 1);
+            std::thread::scope(|scope| {
+                for n in 0..USES {
+                    let (check, grammar, whole) = (&check, &grammar, &whole);
+                    scope.spawn(move || {
+                        let part = check.get_until(grammar, n * 3);
+                        let kept = part.starts.iter().filter(|&&start| start <= n * 3).count();
+                        assert_eq!(part.starts[..kept], whole.starts[..kept]);
+                        assert_eq!(&check.get(grammar), whole);
+                    });
+                }
+            });
+        }
     }
 
     /// Comments over lines 2..6 and 8..12, with the cuts at 4 and 10 inside them.

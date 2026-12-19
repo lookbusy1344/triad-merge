@@ -17,7 +17,7 @@ use merge_view::diff::tone;
 use merge_view::unified::{LineKind, Unified};
 
 use crate::blink::EdgeBar;
-use crate::lookalike_frames::{EditorFrames, Finder};
+use crate::lookalike_frames::{EditorFrames, Finder, Found};
 use crate::sideways::sticky_edge;
 use crate::tones::Tones;
 use crate::{Typography, scrollbars};
@@ -198,7 +198,13 @@ fn refresh_lookalikes<V: 'static>(
     let [left, right] = [Side::Left, Side::Right].map(|side| doc.snapshot(side));
     let view = Arc::clone(view);
     frames.refresh_with(cx, move |finder| {
-        view.marks(&finder.find_in_side(&left), &finder.find_in_side(&right))
+        let [left, right] = [&left, &right].map(|side| finder.find_in_side(side));
+        Found {
+            marks: view.marks(&left, &right),
+            punctuation_unchecked: [&left, &right]
+                .iter()
+                .any(|side| side.punctuation_unchecked().is_some()),
+        }
     });
 }
 

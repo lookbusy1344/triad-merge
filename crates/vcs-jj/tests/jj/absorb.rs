@@ -1221,7 +1221,7 @@ fn line_choices_of_a_hunk_that_goes_into_an_existing_commit_are_refused() {
     };
     assert_eq!(
         refuse(&[], &[added(1..2, 1)]),
-        "change 1 goes into an existing commit; a hunk with line choices stays or goes into a new commit"
+        "change 1: a hunk with line choices can only stay or go into a new commit"
     );
     let keep = [HunkChoice::Keep(1)];
     assert_eq!(
@@ -1423,10 +1423,8 @@ fn a_hidden_source_is_refused_and_nothing_is_written() {
             ..AbsorbRequest::default()
         })
     };
-    let hidden = format!(
-        "{} names a hidden commit, which a later operation rewrote or abandoned",
-        fix.commit
-    );
+    let hidden =
+        format!("{} names a hidden commit: a later operation rewrote or abandoned it", fix.commit);
     // The listing snapshots @, as every call does, then refuses.
     assert_eq!(refusal(with(false)), hidden);
     let before = fixture.visible_commits();
