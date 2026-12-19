@@ -51,6 +51,13 @@ The colours of each input check all its cuts off the UI thread (`DESIGN.md` §F4
 - Stop the colours at the same cut. Past it, they take the cuts as they are, as the editors do before their check lands. A string or comment longer than four chunks then shows plain colours past the stop.
 - Check the cuts past the stop only near the viewport, as the result editor checks windows of its text (`EditorCheck`).
 
+### 3.1.2 Recompute landing in the diff window at 1M lines
+
+`TRIAD_MEASURE=diff-recompute` gives 9.1 ms on the UI thread for each recompute that lands at 1M lines, and 1.2 ms at 100k (`DESIGN.md` §A6.7). At 120 Hz, the frame that holds a landing drops one frame. The run also has a peak RSS of 2840 MB at 1M lines, more than the memory target of the merge window in spec §9. Things to examine:
+
+- Profile the landing. `refresh` rebuilds the intra-line mark decorations of each side and the spacers of all regions. The merge window rebuilds only the bands that changed (§A6.7, incremental refresh).
+- Measure the RSS of the diff window without edits, to find if the recomputes or the window itself hold the memory.
+
 ### 3.2 Release checks and packaging
 
 Routine release checks are in `release-checklist.md` and `test-repos.md`. They tell which checks to do for a release or for a change that affects them. They are not a separate list of work for 1.0.

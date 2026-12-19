@@ -215,6 +215,15 @@ pub fn first_change(doc: &DiffDocument) -> Option<RegionIx> {
     doc.regions().iter().position(|r| r.kind == Kind2::Changed).map(RegionIx::new)
 }
 
+/// The middle changed region: of `n` changes, the one at index `n / 2`.
+#[must_use]
+pub fn middle_change(doc: &DiffDocument) -> Option<RegionIx> {
+    let changes = || {
+        doc.regions().iter().enumerate().filter(|(_, r)| r.kind == Kind2::Changed).map(|(ix, _)| ix)
+    };
+    changes().nth(changes().count() / 2).map(RegionIx::new)
+}
+
 /// The first changed region that holds any of `lines`, the left's and the right's.
 #[must_use]
 pub fn change_holding(doc: &DiffDocument, lines: &[Range<usize>; 2]) -> Option<RegionIx> {
@@ -334,6 +343,18 @@ mod tests {
 
     fn doc(left: &str, right: &str) -> DiffDocument {
         DiffDocument::new(&text(left), &text(right), DiffOptions::default())
+    }
+
+    #[test]
+    fn the_middle_change_is_the_one_at_half_the_count_of_changes() {
+        // Changes at regions 1, 3 and 5; the middle one is region 3.
+        let three = doc("a\nB\nc\nD\ne\nF\ng\n", "a\nb\nc\nd\ne\nf\ng\n");
+        assert_eq!(middle_change(&three), Some(RegionIx::new(3)));
+        // Changes at regions 1 and 3: index 2 / 2 = 1 of them, region 3.
+        let two = doc("a\nB\nc\nD\ne\n", "a\nb\nc\nd\ne\n");
+        assert_eq!(middle_change(&two), Some(RegionIx::new(3)));
+        assert_eq!(middle_change(&doc("a\nB\n", "a\nb\n")), Some(RegionIx::new(1)));
+        assert_eq!(middle_change(&doc("a\n", "a\n")), None);
     }
 
     #[test]

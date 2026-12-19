@@ -1,6 +1,6 @@
 //! Frame measurement in the running app (DESIGN.md §A6.7). `TRIAD_MEASURE=<mode>` makes the merge
-//! window drive itself for a fixed number of frames, report the frame intervals and the time
-//! each action took on stderr, and finish with exit code 2 without writing.
+//! or the diff window drive itself for a fixed number of actions, report the frame intervals and
+//! the time each action took on stderr, and finish with exit code 2 without writing.
 
 use std::cmp::Reverse;
 use std::fmt;
@@ -11,8 +11,11 @@ use gpui_kit::{Pixels, px};
 
 /// The environment variable that names the mode.
 pub const ENV: &str = "TRIAD_MEASURE";
-/// Frames each driving mode runs for.
+/// Frames each driving mode of the merge window runs for.
 pub const FRAMES: usize = 300;
+/// Recomputes a [`Mode::DiffRecompute`] run waits for. Each one waits out the debounce and a
+/// whole diff, so a run holds fewer of them than [`FRAMES`].
+pub const RECOMPUTES: usize = 50;
 /// How far a scrolling mode moves its pane each frame.
 pub const SCROLL_STEP: Pixels = px(37.);
 /// The report line's label for the time from the command to the last chunk on screen
@@ -46,9 +49,28 @@ pub enum Mode {
     /// Nothing, as [`Mode::Open`], but the run ends only once the lookalike searches of the
     /// inputs and the result have landed, for the cost of the lookalike marks on opening.
     Lookalikes,
+    /// Diff window: type one character at the middle change, then wait for the regions to
+    /// recompute. The action's time is the work on the UI thread as the recompute lands.
+    DiffRecompute,
 }
 
-const MODES: [Mode; 7] = [
+/// The window a mode drives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Measured {
+    Merge,
+    Diff,
+}
+
+impl fmt::Display for Measured {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Merge => "merge",
+            Self::Diff => "diff",
+        })
+    }
+}
+
+const MODES: [Mode; 8] = [
     Mode::Open,
     Mode::ScrollRows,
     Mode::ScrollResult,
@@ -56,6 +78,7 @@ const MODES: [Mode; 7] = [
     Mode::Pick,
     Mode::Syntax,
     Mode::Lookalikes,
+    Mode::DiffRecompute,
 ];
 
 impl Mode {
@@ -70,15 +93,41 @@ impl Mode {
             Mode::Pick => "pick",
             Mode::Syntax => "syntax",
             Mode::Lookalikes => "lookalikes",
+            Mode::DiffRecompute => "diff-recompute",
+        }
+    }
+
+    /// The window this mode drives.
+    #[must_use]
+    pub fn window(self) -> Measured {
+        match self {
+            Mode::DiffRecompute => Measured::Diff,
+            Mode::Open
+            | Mode::ScrollRows
+            | Mode::ScrollResult
+            | Mode::Type
+            | Mode::Pick
+            | Mode::Syntax
+            | Mode::Lookalikes => Measured::Merge,
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
-    "{ENV}: unknown mode `{0}`; expected open, scroll-rows, scroll-result, type, pick, syntax or lookalikes"
+    "{ENV}: unknown mode `{0}`; expected open, scroll-rows, scroll-result, type, pick, syntax, lookalikes or diff-recompute"
 )]
 pub struct UnknownMode(pub String);
+
+/// Why `TRIAD_MEASURE` measures nothing in this window.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MeasureError {
+    #[error(transparent)]
+    Unknown(#[from] UnknownMode),
+    /// The mode drives the other window.
+    #[error("{ENV}: mode `{name}` measures the {window} window", name = .0.name(), window = .1)]
+    OtherWindow(Mode, Measured),
+}
 
 impl FromStr for Mode {
     type Err = UnknownMode;
@@ -92,29 +141,46 @@ impl FromStr for Mode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Measure {
     pub mode: Mode,
+    /// The frame intervals the run records, or in [`Mode::DiffRecompute`] the recomputes it
+    /// waits for.
     pub frames: usize,
     pub started: Instant,
 }
 
 impl Measure {
-    /// `mode` for [`FRAMES`] frames, or for one frame in [`Mode::Open`], [`Mode::Syntax`] and
-    /// [`Mode::Lookalikes`].
+    /// `mode` for [`FRAMES`] frames, for one frame in [`Mode::Open`], [`Mode::Syntax`] and
+    /// [`Mode::Lookalikes`], or for [`RECOMPUTES`] recomputes in [`Mode::DiffRecompute`].
     #[must_use]
     pub fn new(mode: Mode, started: Instant) -> Self {
         let frames = match mode {
             Mode::Open | Mode::Syntax | Mode::Lookalikes => 1,
             Mode::ScrollRows | Mode::ScrollResult | Mode::Type | Mode::Pick => FRAMES,
+            Mode::DiffRecompute => RECOMPUTES,
         };
         Self { mode, frames, started }
     }
 
-    /// The measure `TRIAD_MEASURE` asks for, if any.
+    /// The measure that `value` names for `window`.
     ///
     /// # Errors
     ///
-    /// [`UnknownMode`] when the variable names no mode.
-    pub fn from_env(started: Instant) -> Result<Option<Self>, UnknownMode> {
-        std::env::var(ENV).ok().map(|value| Ok(Self::new(value.parse()?, started))).transpose()
+    /// [`MeasureError::Unknown`] when `value` names no mode, and
+    /// [`MeasureError::OtherWindow`] when its mode drives the other window.
+    pub fn parse(value: &str, window: Measured, started: Instant) -> Result<Self, MeasureError> {
+        let mode = Mode::from_str(value)?;
+        if mode.window() != window {
+            return Err(MeasureError::OtherWindow(mode, mode.window()));
+        }
+        Ok(Self::new(mode, started))
+    }
+
+    /// The measure `TRIAD_MEASURE` asks of `window`, if any.
+    ///
+    /// # Errors
+    ///
+    /// As [`Measure::parse`].
+    pub fn from_env(window: Measured, started: Instant) -> Result<Option<Self>, MeasureError> {
+        std::env::var(ENV).ok().map(|value| Self::parse(&value, window, started)).transpose()
     }
 }
 
@@ -169,13 +235,18 @@ impl Run {
     }
 
     /// Note a frame drawn at `now`. `None` asks for one more action; the report comes once
-    /// every frame has acted and the frame after the last action has drawn.
+    /// every frame has acted, or in [`Mode::DiffRecompute`] every recompute has landed, and
+    /// the frame after the last action has drawn.
     pub fn frame(&mut self, now: Instant) -> Option<Report> {
         if let Some(last) = self.last {
             self.intervals.push(now - last);
         }
         self.last = Some(now);
-        (self.intervals.len() == self.measure.frames).then(|| Report {
+        let done = match self.measure.mode {
+            Mode::DiffRecompute => self.work.len(),
+            _ => self.intervals.len(),
+        };
+        (done == self.measure.frames).then(|| Report {
             mode: self.measure.mode,
             frames: Summary::of(&self.intervals),
             work: Summary::of(&self.work),
@@ -347,13 +418,60 @@ mod tests {
 
     #[test]
     fn every_mode_parses_from_its_name() {
-        let names =
-            ["open", "scroll-rows", "scroll-result", "type", "pick", "syntax", "lookalikes"];
+        let names = [
+            "open",
+            "scroll-rows",
+            "scroll-result",
+            "type",
+            "pick",
+            "syntax",
+            "lookalikes",
+            "diff-recompute",
+        ];
         assert_eq!(names.len(), MODES.len());
         for (name, mode) in names.into_iter().zip(MODES) {
             assert_eq!(name.parse::<Mode>(), Ok(mode));
             assert_eq!(mode.name(), name);
         }
+    }
+
+    #[test]
+    fn each_window_takes_only_its_own_modes() {
+        let now = Instant::now();
+        assert_eq!(
+            Measure::parse("diff-recompute", Measured::Diff, now),
+            Ok(Measure { mode: Mode::DiffRecompute, frames: RECOMPUTES, started: now })
+        );
+        assert_eq!(
+            Measure::parse("type", Measured::Merge, now),
+            Ok(Measure { mode: Mode::Type, frames: FRAMES, started: now })
+        );
+        assert_eq!(
+            Measure::parse("diff-recompute", Measured::Merge, now),
+            Err(MeasureError::OtherWindow(Mode::DiffRecompute, Measured::Diff))
+        );
+        for merge_mode in &MODES[..MODES.len() - 1] {
+            assert_eq!(
+                Measure::parse(merge_mode.name(), Measured::Diff, now),
+                Err(MeasureError::OtherWindow(*merge_mode, Measured::Merge))
+            );
+        }
+        assert_eq!(
+            Measure::parse("recompute", Measured::Diff, now),
+            Err(MeasureError::Unknown(UnknownMode("recompute".into())))
+        );
+    }
+
+    #[test]
+    fn a_mode_for_the_other_window_names_its_window() {
+        assert_eq!(
+            MeasureError::OtherWindow(Mode::DiffRecompute, Measured::Diff).to_string(),
+            "TRIAD_MEASURE: mode `diff-recompute` measures the diff window"
+        );
+        assert_eq!(
+            MeasureError::OtherWindow(Mode::Pick, Measured::Merge).to_string(),
+            "TRIAD_MEASURE: mode `pick` measures the merge window"
+        );
     }
 
     #[test]
@@ -372,6 +490,7 @@ mod tests {
         for mode in [Mode::ScrollRows, Mode::ScrollResult, Mode::Type, Mode::Pick] {
             assert_eq!(Measure::new(mode, now).frames, FRAMES);
         }
+        assert_eq!(Measure::new(Mode::DiffRecompute, now).frames, RECOMPUTES);
     }
 
     #[test]
@@ -437,6 +556,26 @@ mod tests {
         assert_eq!(report.work.count, 3);
         assert_eq!(report.work.mean, ms(3));
         assert_eq!(report.work.max, ms(6));
+    }
+
+    #[test]
+    fn a_recompute_run_reports_on_the_frame_after_its_last_landing() {
+        let start = Instant::now();
+        let mut run = Run::new(Measure { mode: Mode::DiffRecompute, frames: 2, started: start });
+        // Frames at 0, 8, 16, 24 and 48 ms; recomputes land after the second and the fourth.
+        assert_eq!(run.frame(start), None);
+        assert_eq!(run.frame(start + ms(8)), None);
+        run.worked(ms(3));
+        assert_eq!(run.frame(start + ms(16)), None, "one recompute of two has landed");
+        assert_eq!(run.frame(start + ms(24)), None);
+        run.worked(ms(5));
+        let report = run.frame(start + ms(48)).expect("both recomputes landed");
+        assert_eq!(report.mode, Mode::DiffRecompute);
+        assert_eq!(report.frames.count, 4);
+        assert_eq!(report.frames.max, ms(24));
+        assert_eq!(report.work.count, 2);
+        assert_eq!(report.work.mean, ms(4));
+        assert_eq!(report.work.max, ms(5));
     }
 
     #[test]

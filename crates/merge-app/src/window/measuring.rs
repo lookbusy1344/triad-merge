@@ -68,7 +68,8 @@ impl MergeWindow {
             finish(ExitCode::Cancelled, cx);
             return;
         }
-        if matches!(mode, Mode::Open | Mode::Syntax | Mode::Lookalikes) {
+        // The merge window takes only its own modes (`Measure::parse`).
+        if matches!(mode, Mode::Open | Mode::Syntax | Mode::Lookalikes | Mode::DiffRecompute) {
             window.request_animation_frame();
             return;
         }
@@ -83,7 +84,7 @@ impl MergeWindow {
     /// One action of a measured run.
     pub(super) fn measure_step(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
         match mode {
-            Mode::Open | Mode::Syntax | Mode::Lookalikes => {}
+            Mode::Open | Mode::Syntax | Mode::Lookalikes | Mode::DiffRecompute => {}
             Mode::ScrollRows => {
                 let top = self.scroll.top() + measure::SCROLL_STEP;
                 self.scroll.set_top(f32::from(top));

@@ -10,6 +10,7 @@
 //! its revision's annotation and the text it describes, and carries it onto the pane's text
 //! in the same background step as each recompute.
 
+mod measuring;
 mod resolving;
 
 use std::borrow::Cow;
@@ -20,7 +21,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::base::ScrollbarMode;
 use gpui_kit::base::input::{GutterMark, GutterMarkColumn, InputHighlighterFactory, SpacerNote};
@@ -362,6 +363,8 @@ pub struct DiffSettings {
     /// Why the conflict that would have opened in the merge window did not.
     pub failed: Option<SharedString>,
     pub chrome: Chrome,
+    /// The measured run `TRIAD_MEASURE` asks for (DESIGN.md §A6.7); none outside one.
+    pub measure: Option<crate::measure::Measure>,
 }
 
 impl Default for DiffSettings {
@@ -394,6 +397,7 @@ impl Default for DiffSettings {
             merge: None,
             failed: None,
             chrome: Chrome::Window,
+            measure: None,
         }
     }
 }
@@ -634,6 +638,7 @@ pub struct DiffWindow {
     /// The chunked highlighter of each pane, the unified pane's included; none without a
     /// language. The panes share its grammar.
     highlighter: Option<InputHighlighterFactory>,
+    measuring: measuring::Measuring,
     _watch: Option<Watch>,
     _subscriptions: Vec<Subscription>,
 }
@@ -868,6 +873,8 @@ impl DiffWindow {
         }));
         let comparison = strings::diff_comparison(&settings.options);
         let watch = settings.watch.then(|| watch_panes(&panes, settings, window, cx));
+        let origin_column =
+            OriginColumn::new(SIDES.len(), 0, settings.origin_column, settings.revision_id);
         Self {
             chrome: settings.chrome,
             host: Host::default(),
@@ -912,12 +919,8 @@ impl DiffWindow {
             gutter_offset: Pixels::ZERO,
             typography: settings.typography.clone(),
             palette,
-            origin_column: OriginColumn::new(
-                SIDES.len(),
-                0,
-                settings.origin_column,
-                settings.revision_id,
-            ),
+            origin_column,
+            measuring: measuring::Measuring::new(settings.measure),
             _watch: watch,
             _subscriptions: subscriptions,
         }
@@ -1360,6 +1363,7 @@ impl DiffWindow {
                 })
                 .await;
             ignore_closed_view(this.update_in(cx, |this, window, cx| {
+                let began = Instant::now();
                 this.computing = false;
                 if this.session.install(diffed) {
                     this.install_origins(carried);
@@ -1376,6 +1380,7 @@ impl DiffWindow {
                             }
                         }
                     }
+                    this.measure_landing(began);
                 } else {
                     this.schedule_recompute(window, cx);
                 }
@@ -3181,6 +3186,7 @@ impl Render for DiffWindow {
         }
         let ticks = self.view_ticks();
         self.menu_bar.show(ticks, window, cx);
+        self.drive_measure(window, cx);
         // The warning tone of the merge window's status bar.
         let warning_tone =
             self.palette.tones(cx.theme().is_dark()).mark(merge_view::marks::Tone::Conflict);

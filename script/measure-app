@@ -7,6 +7,8 @@
 # inputs is plain or lookalike. lookalike writes the generated lines with Cyrillic a in each
 # `value:`, a lookalike letter on each line, and an en dash in each comment, which stays
 # unmarked in code.
+# Then it runs the diff window's diff-recompute mode on base and left of each size. Spec §9 has
+# no target for it, so it reports and fails only when no report comes.
 # The syntax mode ends once the chunks on screen and their neighbours have parsed; "parsed" is
 # the time from the command to the last of them. The lookalikes mode ends once the lookalike
 # searches of the inputs and the result have landed; "found" is the time to the last of them.
@@ -102,6 +104,23 @@ for entry in "${targets[@]}"; do
       type) above "$work" "$KEYSTROKE_MS" && fail "$lines type: max $work ms, target < $KEYSTROKE_MS ms" ;;
     esac
   done
+done
+
+printf '\n%-8s %-14s %-12s %-12s %-10s %-10s\n' lines mode landing-mean landing-max frame-p95 rss-mb
+for entry in "${targets[@]}"; do
+  read -r lines _ <<<"$entry"
+  dir=target/measure/$lines
+  [[ $inputs == lookalike ]] && dir=$dir-lookalike
+  mode=diff-recompute
+  out=$(TRIAD_MEASURE=$mode /usr/bin/time -l target/release/triad-merge diff \
+    "$dir/base.txt" "$dir/left.txt" 2>&1 || true)
+  printf '== %s %s\n%s\n' "$lines" "$mode" "$out" >>"$log"
+  p95=$(field "$mode: frames" "p95 " <<<"$out")
+  mean=$(field "$mode: work" "mean " <<<"$out")
+  max=$(field "$mode: work" "max " <<<"$out")
+  rss=$(awk -v mb="$BYTES_PER_MB" '/maximum resident set size/ { printf "%d", $1 / mb }' <<<"$out")
+  printf '%-8s %-14s %-12s %-12s %-10s %-10s\n' "$lines" "$mode" "$mean" "$max" "$p95" "$rss"
+  [[ -z $mean || -z $p95 ]] && fail "$lines $mode: no report; see $log"
 done
 echo "refresh rate $refresh_hz Hz; output .$extension; $inputs inputs; full reports in $log"
 exit "$status"

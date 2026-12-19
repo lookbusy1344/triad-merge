@@ -40,7 +40,7 @@ use crate::diff_window::{
 use crate::dir_window::{self, DirStart, Source};
 use crate::evolog_window::{self, EvologStart};
 use crate::history_window::{self, HistoryStart};
-use crate::measure::{self, Measure};
+use crate::measure::{self, Measure, Measured};
 use crate::resolve_queue::{self, Queue};
 use crate::split_window::{self, SplitStart};
 use crate::stack_window::{self, StackStart};
@@ -70,7 +70,7 @@ pub fn run(form: WindowForm) -> ExitCode {
     let dir = cwd.as_deref();
     match window {
         Window::Merge(merge) => {
-            let measure = Measure::from_env(started).unwrap_or_else(|error| {
+            let measure = Measure::from_env(Measured::Merge, started).unwrap_or_else(|error| {
                 eprintln!("{}: {error}; measuring nothing", strings::PROGRAM);
                 None
             });
@@ -112,7 +112,7 @@ pub fn run(form: WindowForm) -> ExitCode {
         Window::OpenDialog => launch(bindings, move |cx| {
             opened(open_dialog::open(base, repo.discovery().clone(), WATCH_FILES, cx), cx)
         }),
-        Window::Diff(diff) => run_diff(diff, repo, base, errors, bindings),
+        Window::Diff(diff) => run_diff(diff, repo, base, errors, bindings, started),
         Window::DiffDirs(diff) => {
             let source = Source::Dirs {
                 left: diff.left,
@@ -425,6 +425,7 @@ fn run_diff(
     base: WindowSettings,
     errors: Vec<String>,
     bindings: KeyBindings,
+    started: Instant,
 ) -> ExitCode {
     let read = match read_diff(&diff, repo.discovery()) {
         Ok(DiffInput::Images(pair)) => {
@@ -447,8 +448,12 @@ fn run_diff(
             Ok(loaded) => loaded,
             Err(error) => return report(&error.to_string()),
         };
+    let measure = Measure::from_env(Measured::Diff, started).unwrap_or_else(|error| {
+        eprintln!("{}: {error}; measuring nothing", strings::MEASURE);
+        None
+    });
     let settings =
-        DiffSettings { temporary, ..diff_settings(title, diff.diff, base, origins, kind) };
+        DiffSettings { temporary, measure, ..diff_settings(title, diff.diff, base, origins, kind) };
     launch_diff(left, right, settings, errors, bindings)
 }
 
@@ -720,6 +725,7 @@ pub(crate) fn diff_settings(
         merge: None,
         failed: None,
         chrome: Chrome::Window,
+        measure: None,
     }
 }
 

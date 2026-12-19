@@ -247,7 +247,7 @@ A change to the alignment options re-aligns the open merge while every region ke
 
 #### A6.7 Performance
 
-`merge_app::measure`: `TRIAD_MEASURE=open|scroll-rows|scroll-result|type|pick|syntax|lookalikes` makes the window act once a frame for 300 frames, reports frame intervals and each action's time on stderr, and exits with 2 without writing. `syntax` ends when the chunks on screen have parsed, and `lookalikes` when the lookalike searches of the inputs and the result have landed. `script/measure-app` runs every mode at 100k and 1M lines and fails on a missed spec §9 target. Its `lookalike` inputs put a Cyrillic `а` on each line and an en dash in each comment. A window in the background gets 41.7 ms frames and keystrokes three to four times slower, from macOS; keep it frontmost. `script/ax-tree.swift` prints and presses the accessibility tree; GPUI builds it on the first query, so that query can return an empty window.
+`merge_app::measure`: `TRIAD_MEASURE=open|scroll-rows|scroll-result|type|pick|syntax|lookalikes` makes the merge window act once a frame for 300 frames, reports frame intervals and each action's time on stderr, and exits with 2 without writing. `TRIAD_MEASURE=diff-recompute` drives the diff window. After two frames of warm-up, it types one character at the middle change and waits for the recompute to land, 50 times. The action's time is the work on the UI thread as a recompute lands (`DiffWindow::start_recompute`). A window refuses a mode of the other window with a message, and measures nothing. `syntax` ends when the chunks on screen have parsed, and `lookalikes` when the lookalike searches of the inputs and the result have landed. `script/measure-app` runs every mode at 100k and 1M lines and fails on a missed spec §9 target. Its `lookalike` inputs put a Cyrillic `а` on each line and an en dash in each comment. A window in the background gets 41.7 ms frames and keystrokes three to four times slower, from macOS; keep it frontmost. `script/ax-tree.swift` prints and presses the accessibility tree; GPUI builds it on the first query, so that query can return an empty window.
 
 `script/measure-app 120`, 2026-12-19, gpui-kit 1.0.0 on GPUI 0.3.0, plain text unless the row names other inputs:
 
@@ -267,6 +267,19 @@ A change to the alignment options re-aligns the open merge while every region ke
 | Lookalikes found, ASCII | 318 ms | 866 ms |
 | Lookalikes found, `lookalike` inputs, one mark a line | 366 ms | 1.57 s |
 | Peak RSS, `lookalike` inputs | 219 MB | 1037 MB |
+
+`diff-recompute` on `base.txt` and `left.txt`, plain text, 120 Hz:
+
+| Measure | 100k lines | 1M lines |
+|---|--:|--:|
+| Recompute landing, mean | 1.2 ms | 9.1 ms |
+| Recompute landing, max | 1.4 ms | 9.3 ms |
+| Frame p95 | 8.4 ms | 8.3 ms |
+| Frame max, the first frame after warm-up, which jumps to the middle change | 13.4 ms | 21.9 ms |
+| Frame max of the others | 11.8 ms | 17.4 ms |
+| Peak RSS | 579 MB | 2840 MB |
+
+At 1M lines, each landing is longer than one 120 Hz frame, so the frame that holds it drops one frame (`PLAN.md` §3.1.2).
 
 The lookalike times run from the command, so they hold the first frame and the 100 ms rest of the result editor. With `lookalike` inputs, a keystroke costs at most 1.2 ms at 100k lines and 5.8 ms at 1M, and the scroll p95 stays at 8.6 ms or less. `rs lookalike` inputs have a parse error in each chunk, so the search stops its check after 1 MiB of them (§F4). Their marks land after 1.5 s at 100k lines and 2.1 s at 1M. The colours continue the checks of the inputs after that: 2.4 s to 3.6 s of CPU for each input at 100k lines, and 27 s to 42 s at 1M (`PLAN.md` §3.1.1).
 

@@ -497,7 +497,7 @@ The top panes are rows, not editors. `pane_scroll`, `row_wrap` and `sideways` sc
 - `recovery`: the tasks that write the recovery journal of a window on the background executor. `MergeWindow` and `TreeWindow` share the `Journaled` part.
 - `settings_file`: Settings… opens the config file in the default editor. If the file is missing, it first writes the template.
 - `assets` and `logo`: the icons and the logo, in the tones that are easy to read on the theme.
-- `measure`: `TRIAD_MEASURE=<mode>` makes the merge window drive itself and report frame times (`DESIGN.md` §A6.7).
+- `measure`: `TRIAD_MEASURE=<mode>` makes the merge window or the diff window drive itself and report frame times (`DESIGN.md` §A6.7). `diff_window/measuring.rs` drives the diff window.
 
 ### 10.5 Threads
 

@@ -35,6 +35,7 @@ mod copy;
 mod editing;
 mod encoding;
 mod lookalikes;
+mod measure;
 mod moves;
 mod navigation;
 mod navigation_feedback;
