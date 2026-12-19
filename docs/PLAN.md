@@ -28,7 +28,11 @@ Toolchain: stable Rust 1.100, `rust-version` 1.100. Dependencies: jj-lib and jj-
 
 ## 2. Next steps
 
-1. Prepare 1.0.
+Performance has the highest priority.
+
+1. Stop the dropped frame at each recompute that lands in the diff window at 1M lines, and find the cause of its peak RSS (§3.1.2).
+2. Stop the colour check of a large file with parse errors at a limit (§3.1.1).
+3. Prepare 1.0.
 
 Dependency upgrades follow `jj-upgrade.md` and `gpui-kit-upgrade.md`. `script/check-pins` compares the jj-lib and gpui-kit pins with crates.io. Optional work in §3.3 goes into this list only for a reported need, a bug that a test shows, or a measured cost. At the request of the owner, VoiceOver and part J stay postponed.
 
@@ -57,6 +61,8 @@ The colours of each input check all its cuts off the UI thread (`DESIGN.md` §F4
 
 - Profile the landing. `refresh` rebuilds the intra-line mark decorations of each side and the spacers of all regions. The merge window rebuilds only the bands that changed (§A6.7, incremental refresh).
 - Measure the RSS of the diff window without edits, to find if the recomputes or the window itself hold the memory.
+
+Watch these merge window figures at 1M lines (`DESIGN.md` §A6.7). Each passes its target, but has a small margin. A pick has a maximum of 7.1 ms, against an 8.3 ms frame at 120 Hz. Bands, placeholders and status counts scan every region for each command. A keystroke has a maximum of 6.1 ms, against the 8 ms target. A regression in one of them is a measured failure.
 
 ### 3.2 Release checks and packaging
 
