@@ -131,7 +131,7 @@ fn the_listing_compares_the_files_on_disk_with_head() {
         changes(&split),
         [
             (1, "a.txt".to_owned(), ChangeKind::Hunk, Some([1, 2, 1, 3])),
-            (2, "b.txt".to_owned(), ChangeKind::Deleted, None),
+            (2, "b.txt".to_owned(), ChangeKind::Hunk, Some([0, 3, 0, 0])),
             (3, "c.txt".to_owned(), ChangeKind::Added, None),
         ],
         "d.txt is staged, but not on disk"
@@ -457,6 +457,42 @@ fn a_mode_change_goes_without_the_hunks_of_its_file() {
     assert_eq!(repo.find_blob(entry.object_id()).expect("a blob").data, BASE);
 }
 
+/// A deleted text file divides by its lines. A deleted empty file is one whole change.
+#[test]
+fn the_lines_of_a_deleted_file_divide_between_commits() {
+    let fixture = checked_out(&[("d.txt", BASE), ("e.txt", b"")]);
+    let base = head(&fixture);
+    std::fs::remove_file(fixture.root().join("d.txt")).expect("d.txt is removed");
+    std::fs::remove_file(fixture.root().join("e.txt")).expect("e.txt is removed");
+    let listed = listing(&fixture);
+    assert_eq!(
+        changes(&listed),
+        [
+            (1, "d.txt".to_owned(), ChangeKind::Hunk, Some([0, 3, 0, 0])),
+            (2, "e.txt".to_owned(), ChangeKind::Deleted, None),
+        ]
+    );
+    // Commit 1 removes line 1, commit 2 removes the other lines and e.txt.
+    let commits = ["Remove 1".to_owned(), "Remove the rest".to_owned()];
+    let lines = [LineTo { change: 1, side: LineSide::Removed, lines: 0..1, commit: 1 }];
+    let lines = [lines[0].clone(), LineTo { lines: 1..3, commit: 2, ..lines[0].clone() }];
+    fixture
+        .open()
+        .split(&SplitRequest {
+            apply: true,
+            listed_at: Some(&listed.operation),
+            ..request(&commits, &[(2, 2)], &lines)
+        })
+        .expect("written");
+    let second = head(&fixture);
+    let first = commit(&fixture, second).0[0];
+    assert_eq!(commit(&fixture, first).0, [base]);
+    assert_eq!(file_in(&fixture, first, "d.txt").as_deref(), Some(&b"2\n3\n"[..]));
+    assert_eq!(file_in(&fixture, first, "e.txt").as_deref(), Some(&b""[..]));
+    assert_eq!(file_in(&fixture, second, "d.txt"), None);
+    assert_eq!(file_in(&fixture, second, "e.txt"), None);
+}
+
 /// A tree holds `d` as a file or a directory: a commit cannot take `d/x` and leave `d`.
 #[test]
 fn a_directory_that_replaces_a_file_goes_with_it() {
@@ -467,7 +503,7 @@ fn a_directory_that_replaces_a_file_goes_with_it() {
     assert_eq!(
         changes(&listing(&fixture)),
         [
-            (1, "d".to_owned(), ChangeKind::Deleted, None),
+            (1, "d".to_owned(), ChangeKind::Hunk, Some([0, 3, 0, 0])),
             (2, "d/x".to_owned(), ChangeKind::Added, None),
         ]
     );

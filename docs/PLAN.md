@@ -32,7 +32,8 @@ Performance has the highest priority.
 
 1. Stop the dropped frame at each recompute that lands in the diff window at 1M lines, and find the cause of its peak RSS (§3.1.2).
 2. Stop the colour check of a large file with parse errors at a limit (§3.1.1).
-3. Prepare 1.0.
+3. Make split and absorb one routing tool (§L9 to §L14).
+4. Prepare 1.0.
 
 Dependency upgrades follow `jj-upgrade.md` and `gpui-kit-upgrade.md`. `script/check-pins` compares the jj-lib and gpui-kit pins with crates.io. Optional work in §3.3 goes into this list only for a reported need, a bug that a test shows, or a measured cost. At the request of the owner, VoiceOver and part J stay postponed.
 
@@ -282,3 +283,38 @@ Built: `GitRepository::split` (`vcs-git::split`) divides the files on disk again
 ### L8 Parity of split and absorb
 
 Built: both windows have Save, which writes and keeps the window, and Undo of the last write that kept the window (split: jj only). Both have the placement button and its footer, rows for the new commits that a Save wrote, and the footer of skipped paths. `absorb --parallel` puts each new commit on the parents of `@`. `absorb -f REV` absorbs from another commit, as split's `-r` splits one. Both skip binary files. Spec §7.5.3, §7.5.6. `DESIGN.md` §I4, §I8. Tests in `vcs-jj/tests/jj/absorb.rs`, `vcs-jj/tests/jj/split.rs`, `merge-app/tests/absorb.rs` and `merge-app/tests/split.rs`.
+
+### L9 One routing tool: the decisions
+
+Split and absorb route the changes of one source to commits. Absorb also routes to existing commits, and starts each hunk in the commit that wrote its lines. Thus split is absorb with no existing commits and with each change in the source at the start. The two become one tool with two presets. This lets a user absorb some changes and split the others into new commits in one window and one operation.
+
+- `split` and `absorb` stay as commands. They are presets of one request:
+  - `split`: no existing commits (`--into 'none()'`), each change starts in the source.
+  - `absorb`: existing commits from `--into`, each hunk starts in the commit that wrote its lines.
+- One listing, with the change model of absorb. A deleted text file gives hunks, so a deletion of lines can go into the commit that wrote them. The path is removed in a tree that takes all its hunks. A deleted empty file and a deleted file that is not text stay whole `deleted` changes. Thus `split --list` numbers the changes of a deleted text file in a different way.
+- Two write strategies stay. With no change into an existing commit, the write is the chain of §I8, which merges nothing and cannot conflict. Otherwise, the write is the absorb write of §I4.
+- The annotation runs only for `absorb`, or when the user asks for it in the window. A split listing reads no annotation, so its cost stays the same.
+- In git, the tool has no existing commits. git rewrites no earlier commit (`AGENTS.md`, jj first). `absorb` stays jj-only.
+- Lines into an existing commit stay open (§L6).
+
+### L10 One listing
+
+Built: a deleted text file gives hunks in `split`, in jj and in git, as in absorb. A deleted empty file stays a whole `deleted` change. Tests in `vcs-jj/tests/jj/split.rs` and `vcs-git/tests/split.rs`.
+
+Open: one listing function in `vcs-jj` for the two tools. Absorb's `changed_files` and split's `changes` read the same diff into two structures. This goes with §L11.
+
+### L11 One request in `vcs-jj`
+
+Open. One request and one result for the two presets: the source (`-r` and `--from` are the same option), the existing commits, the start, the choices (`--keep`, `--move`, `--to`, line choices), the new commits and the placement. `JjRepository::split` and `JjRepository::absorb` become thin calls. The write takes the chain of §I8 when no change goes into an existing commit. The absorb oracle tests and the split tests in `vcs-jj/tests/jj` must pass with no change to their expected values.
+
+### L12 One command line
+
+Open. `split` gets `--into`, `--move` and `--keep`. `absorb` gets `-r` as a second name of `--from`. Both print the same list format. The list of a split shows `stays` reasons only when existing commits are in the request. `--json` has one schema.
+
+### L13 One window
+
+Open. One `route_window` takes the place of `split_window` and `absorb_window`. The existing commits show over the new commits. A split preset in jj shows no existing commits, and an **Absorb** button lists them and sends each hunk that is still in the source to the commit that wrote its lines. The annotation runs off the UI thread. The two test suites in `merge-app/tests` run against the window with each preset. Run the app and look at the window with each preset before it is done.
+
+### L14 Documents
+
+Open. Merge spec §7.5.3 and §7.5.6 into one section, with a table of the presets. Merge the sections of `USER-GUIDE.md` and `DESIGN.md` §I4 and §I8 in the same way. Update `ARCHITECTURE.md` for the window and the request.

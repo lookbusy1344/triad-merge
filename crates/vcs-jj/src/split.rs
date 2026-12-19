@@ -195,10 +195,11 @@ impl JjRepository {
                 }
                 _ => Ok::<_, VcsError>(false),
             };
-            // A file changed in place is read once, below. A file on one side only is read here.
+            // A file in the parents, changed in place or deleted, is read once, below. Any other
+            // file is read here.
             let in_place = matches!(
                 (before, after),
-                (Some(TreeValue::File { .. }), Some(TreeValue::File { .. }))
+                (Some(TreeValue::File { .. }), Some(TreeValue::File { .. }) | None)
             );
             if !in_place && (binary(before.as_ref())? || binary(after.as_ref())?) {
                 skipped.push((shown(), BINARY_REASON.to_owned()));
@@ -208,20 +209,36 @@ impl JjRepository {
             match (before, after) {
                 (None, None) => continue,
                 (None, Some(_)) => items.push(whole(ChangeKind::Added)),
-                (Some(_), None) => items.push(whole(ChangeKind::Deleted)),
                 (
                     Some(TreeValue::File { id: left_id, executable: left_exec, copy_id }),
-                    Some(TreeValue::File { id: right_id, executable: right_exec, .. }),
+                    right_value @ (Some(TreeValue::File { .. }) | None),
                 ) => {
                     let left = self.read_file(&entry.path, left_id)?;
-                    let right = self.read_file(&entry.path, right_id)?;
+                    // A deleted file is a file with no lines in the source, so that its
+                    // lines divide as the lines of a changed file do.
+                    let (right_id, right, right_exec) = match right_value {
+                        Some(TreeValue::File { id, executable, .. }) => {
+                            (Some(id), self.read_file(&entry.path, id)?, executable)
+                        }
+                        _ => (None, Vec::new(), left_exec),
+                    };
                     if is_binary(&left) || is_binary(&right) {
                         skipped.push((shown(), BINARY_REASON.to_owned()));
                         continue;
                     }
+                    if right_id.is_none() && left.is_empty() {
+                        items.push(whole(ChangeKind::Deleted));
+                        paths.push(PathChange {
+                            path: entry.path,
+                            before: before.clone(),
+                            after: None,
+                            text: None,
+                        });
+                        continue;
+                    }
                     // One ID is one content: a diff costs memory for each line and
                     // finds nothing.
-                    let hunks: Vec<RangePair> = if left_id == right_id {
+                    let hunks: Vec<RangePair> = if right_id == Some(left_id) {
                         Vec::new()
                     } else {
                         ContentDiff::by_line([&left, &right])
@@ -241,6 +258,7 @@ impl JjRepository {
                         copy_id: copy_id.clone(),
                     });
                 }
+                (Some(_), None) => items.push(whole(ChangeKind::Deleted)),
                 (Some(_), Some(_)) => items.push(whole(ChangeKind::Other)),
             }
             paths.push(PathChange {

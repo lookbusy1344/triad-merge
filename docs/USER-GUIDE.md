@@ -434,7 +434,7 @@ Absorb and Split into commits share the layout, the dots, the gutter marks, the 
 |---|---|---|
 | Targets | Mutable commits that exist, newest first, then new commits, up to nine in all | New commits, commit 1 first, up to nine |
 | Start | Each hunk is in the commit that last changed its lines | Each change is in `@` |
-| Items | Hunks of text files, deleted files included. New files, mode changes and symlinks are whole paths. They go into new commits, and into the commits after the last commit that changes their path | Hunks, and whole files: added, deleted, binary, mode |
+| Items | Hunks of text files, deleted files included. New files, mode changes and symlinks are whole paths. They go into new commits, and into the commits after the last commit that changes their path | Hunks of text files, deleted files included, and whole files: added, deleted empty files, mode |
 | Commit rows | Change ID and description. A click changes nothing. A new commit has `New commit K` and a description field | `Commit K` and a description field. A click puts the caret in the field |
 | Buttons | Refresh, Undo, Save, Done. Undo is off until a write keeps the window open. Placement and **Add commit** over the commits | Refresh, Undo (jj only), Save, Done. Undo is off until a Save. Placement and **Add commit** over the commits |
 | Write | Done writes and closes. Save writes and keeps the window open. Done also keeps it open when a commit gets a new conflict | Done writes and closes. Save writes and keeps the window open |
@@ -512,7 +512,7 @@ triad-merge split -m "Add the header" \
   --to 4:+12-14=1 --apply --listed-at OP         # added lines 12 to 14 of hunk 4 into commit 1
 ```
 
-Each line of the list gives the number and the path of a change. A hunk then gives its lines, and a whole file gives its kind: `added`, `deleted`, `mode` or `other`. A binary file stays in the source, and the list shows it as `skipped`. `--to N=K` sends change N into commit K. The first `-m` is commit 1. Changes without `--to` stay in `@`. `--to N:+A-B=K` sends the added lines A to B of hunk N, by their numbers in the file in `@`. `--to N:-A-B=K` sends removed lines, by their numbers in the parent. A commit gets the removed lines that it does not take, then the added lines that it takes.
+Each line of the list gives the number and the path of a change. A hunk then gives its lines, and a whole file gives its kind: `added`, `deleted`, `mode` or `other`. A deleted text file gives one hunk, so you can send some of its lines to a commit. A binary file stays in the source, and the list shows it as `skipped`. `--to N=K` sends change N into commit K. The first `-m` is commit 1. Changes without `--to` stay in `@`. `--to N:+A-B=K` sends the added lines A to B of hunk N, by their numbers in the file in `@`. `--to N:-A-B=K` sends removed lines, by their numbers in the parent. A commit gets the removed lines that it does not take, then the added lines that it takes.
 
 <img src="../images/split.png" width="1200" alt="Split into commits: a column with four files over @ and three new commits with their descriptions, and the panes of discounts.py with one line of a rewritten function going to commit 3 on a purple band and its other lines to commit 2 on an orange band">
 
