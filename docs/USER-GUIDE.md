@@ -148,6 +148,15 @@ Some characters draw nothing, or change how the text around them draws. The two 
 
 A bidirectional control does not change the order of the text. Thus text that hides a Trojan Source trick shows in its true order. A space that is not an ordinary space, for example a no-break space, also shows on grey. A badge is one character. The caret moves over it in one step, and a copy copies the character. `fixtures/demo/README.md` has a merge that you can try.
 
+### Lookalike characters
+
+Some characters look like ASCII characters, for example the Cyrillic `а` in `is_аdmin`, the en dash and the curly quotes. Each pane, the editors included, marks such a character with an amber frame and fill.
+
+- A lookalike letter or digit is marked when its word also holds ASCII. A word in another script, such as `проверка`, shows plain.
+- A dash or a quotation mark is marked only in code: outside the comments and strings of a language that triad knows. Markdown and HTML count as prose, so their punctuation shows plain.
+
+Point at a mark to see the name of the character and its ASCII: `U+0430 CYRILLIC SMALL LETTER A, not ASCII a`. The status bar counts the marks: the result in the merge window, both sides in the diff window. `mark-lookalikes = false` stops the marks, and `color-lookalike` sets their colour. `fixtures/demo/README.md` has a merge that you can try.
+
 ## 3. jj
 
 Sections without a mark operate the same in git (§4). Sections with the mark *jj-enabled* use data that only jj records: conflicts in commits, the operation log, the evolog, and the commits that wrote each line. git has no equivalent of these features.
@@ -725,8 +734,6 @@ triad-merge show-config                    # the settings that apply now
 ```
 
 The bold letters at the start of a jj change ID or commit ID are sufficient to identify it: `triad-merge evolog -r xy`. These are the letters that `jj log` highlights. The jj setting `revsets.short-prefixes` sets them.
-
-triad marks a character that looks like an ASCII character, such as the Cyrillic `а` in `is_аdmin`, with an amber frame and fill. A dash or a quotation mark is marked only in code, outside comments and strings. Point at a mark to see the name of the character. The status bar counts the marks. `mark-lookalikes = false` stops the marks, and `color-lookalike` sets their colour.
 
 `color-change-id`, `color-commit-id` and `color-operation-id` set the background colours of IDs in the windows. Each setting accepts one colour or a pair: `color-change-id = light:#fff3b0,dark:#4d4000`.
 

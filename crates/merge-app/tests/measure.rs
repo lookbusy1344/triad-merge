@@ -183,7 +183,11 @@ fn measured_syntax(cx: &mut TestAppContext, name: &str) -> Opened {
         measure: Some(Measure::new(Mode::Syntax, Instant::now())),
         ..WindowSettings::default()
     };
-    let doc = doc("fn a() {}\n", "fn b() {}\n", "fn a() {}\n");
+    // Longer than one chunk, so that each input waits for its cut to land off the UI thread.
+    let lines = 2 * merge_syntax::syntax::CHUNK_LINES;
+    let (base, left) =
+        ("fn a() {}\n".repeat(lines), format!("fn b() {{}}\n{}", "fn a() {}\n".repeat(lines - 1)));
+    let doc = doc(&base, &left, &base);
     let start = (doc.text(), 0);
     let (window, view, finished) = open_with(cx, doc, &settings);
     Opened { window, view, finished, output, start, dir }
@@ -216,6 +220,7 @@ fn syntax_finishes_only_once_the_chunks_on_screen_land(cx: &mut TestAppContext) 
     let report = cx.read(|cx| opened.view.read(cx).measured().cloned()).expect("the run reported");
     assert_eq!(report.mode, Mode::Syntax);
     assert_eq!((report.frames.count, report.work.count), (1, 0));
+    assert!(report.parsed.is_some(), "the run ends after the chunks on screen parse");
     assert!(!opened.output.exists(), "a measured run writes nothing");
 }
 
@@ -225,5 +230,60 @@ fn syntax_on_plain_text_finishes_as_open_does(cx: &mut TestAppContext) {
     run_to_end(cx, opened.window, &opened.finished);
     assert_eq!(opened.finished.codes(), [ExitCode::Cancelled]);
     let report = cx.read(|cx| opened.view.read(cx).measured().cloned()).expect("the run reported");
-    assert_eq!((report.mode, report.frames.count), (Mode::Syntax, 1));
+    assert_eq!((report.mode, report.frames.count, report.parsed), (Mode::Syntax, 1, None));
+}
+
+/// `is_аdmin`, with Cyrillic а: a lookalike in each pane.
+const MIXED: &str = "is_\u{0430}dmin = 1\n";
+/// The bytes of Cyrillic а in [`MIXED`].
+const CYRILLIC_A: std::ops::Range<usize> = 3..5;
+/// Longer than an editor's text rests before its lookalikes are found.
+const PAST_SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// A merge with a lookalike in each input, measured in [`Mode::Lookalikes`] under `settings`.
+fn measured_lookalikes(cx: &mut TestAppContext, settings: WindowSettings) -> Opened {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let output = dir.path().join("out.txt");
+    let settings = WindowSettings {
+        destination: Some(merge_session::resolve::Destination::file_at(output.clone())),
+        measure: Some(Measure::new(Mode::Lookalikes, Instant::now())),
+        ..settings
+    };
+    let doc = doc(MIXED, MIXED, MIXED);
+    let start = (doc.text(), 0);
+    let (window, view, finished) = open_with(cx, doc, &settings);
+    Opened { window, view, finished, output, start, dir }
+}
+
+#[gpui_kit::test]
+fn lookalikes_finishes_only_once_the_searches_land(cx: &mut TestAppContext) {
+    let opened = measured_lookalikes(cx, WindowSettings::default());
+    // Drawing alone runs no background work, so the input search stays out.
+    frames(cx, opened.window, MAX_DRAWS);
+    assert_eq!(opened.finished.codes(), []);
+    // The input search lands. The result's search waits for its text to rest.
+    cx.run_until_parked();
+    frames(cx, opened.window, MAX_DRAWS);
+    assert_eq!(opened.finished.codes(), []);
+    common::wait(cx, PAST_SETTLE);
+    run_to_end(cx, opened.window, &opened.finished);
+    assert_eq!(opened.finished.codes(), [ExitCode::Cancelled]);
+    assert_eq!(cx.read(|cx| opened.view.read(cx).result_lookalike_frames(cx)), [CYRILLIC_A]);
+    let report = cx.read(|cx| opened.view.read(cx).measured().cloned()).expect("the run reported");
+    assert_eq!(report.mode, Mode::Lookalikes);
+    assert_eq!((report.frames.count, report.work.count), (1, 0));
+    assert!(!opened.output.exists(), "a measured run writes nothing");
+}
+
+#[gpui_kit::test]
+fn lookalikes_with_the_marks_off_finishes_as_open_does(cx: &mut TestAppContext) {
+    let settings = WindowSettings {
+        lookalikes: merge_app::origin_column::Visibility::Hidden,
+        ..WindowSettings::default()
+    };
+    let opened = measured_lookalikes(cx, settings);
+    run_to_end(cx, opened.window, &opened.finished);
+    assert_eq!(opened.finished.codes(), [ExitCode::Cancelled]);
+    let report = cx.read(|cx| opened.view.read(cx).measured().cloned()).expect("the run reported");
+    assert_eq!((report.mode, report.frames.count), (Mode::Lookalikes, 1));
 }

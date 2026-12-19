@@ -18,6 +18,9 @@ pub const SCROLL_STEP: Pixels = px(37.);
 /// The report line's label for the time from the command to the last chunk on screen
 /// landing.
 pub const PARSED: &str = "chunks on screen parsed";
+/// The report line's label for the time from the command to the last lookalike search
+/// landing.
+pub const FOUND: &str = "lookalikes found";
 /// The frames a report lists as the slowest.
 const SLOWEST: usize = 5;
 const PERCENTILE: usize = 95;
@@ -40,10 +43,20 @@ pub enum Mode {
     /// Nothing, as [`Mode::Open`], but the run ends only once the chunks the top panes show
     /// and their neighbours have parsed, for the cost of the syntax colours on opening.
     Syntax,
+    /// Nothing, as [`Mode::Open`], but the run ends only once the lookalike searches of the
+    /// inputs and the result have landed, for the cost of the lookalike marks on opening.
+    Lookalikes,
 }
 
-const MODES: [Mode; 6] =
-    [Mode::Open, Mode::ScrollRows, Mode::ScrollResult, Mode::Type, Mode::Pick, Mode::Syntax];
+const MODES: [Mode; 7] = [
+    Mode::Open,
+    Mode::ScrollRows,
+    Mode::ScrollResult,
+    Mode::Type,
+    Mode::Pick,
+    Mode::Syntax,
+    Mode::Lookalikes,
+];
 
 impl Mode {
     /// The value of [`ENV`] that names this mode.
@@ -56,13 +69,14 @@ impl Mode {
             Mode::Type => "type",
             Mode::Pick => "pick",
             Mode::Syntax => "syntax",
+            Mode::Lookalikes => "lookalikes",
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
-    "{ENV}: unknown mode `{0}`; expected open, scroll-rows, scroll-result, type, pick or syntax"
+    "{ENV}: unknown mode `{0}`; expected open, scroll-rows, scroll-result, type, pick, syntax or lookalikes"
 )]
 pub struct UnknownMode(pub String);
 
@@ -83,11 +97,12 @@ pub struct Measure {
 }
 
 impl Measure {
-    /// `mode` for [`FRAMES`] frames, or for one frame in [`Mode::Open`] and [`Mode::Syntax`].
+    /// `mode` for [`FRAMES`] frames, or for one frame in [`Mode::Open`], [`Mode::Syntax`] and
+    /// [`Mode::Lookalikes`].
     #[must_use]
     pub fn new(mode: Mode, started: Instant) -> Self {
         let frames = match mode {
-            Mode::Open | Mode::Syntax => 1,
+            Mode::Open | Mode::Syntax | Mode::Lookalikes => 1,
             Mode::ScrollRows | Mode::ScrollResult | Mode::Type | Mode::Pick => FRAMES,
         };
         Self { mode, frames, started }
@@ -110,6 +125,8 @@ pub struct Run {
     last: Option<Instant>,
     intervals: Vec<Duration>,
     work: Vec<Duration>,
+    /// When the chunks on screen had parsed, from the command ([`Mode::Syntax`]).
+    parsed: Option<Duration>,
 }
 
 impl Run {
@@ -120,7 +137,19 @@ impl Run {
             last: None,
             intervals: Vec::with_capacity(measure.frames),
             work: Vec::with_capacity(measure.frames),
+            parsed: None,
         }
+    }
+
+    /// When the chunks on screen had parsed, from the command; none before they have.
+    #[must_use]
+    pub fn parsed(&self) -> Option<Duration> {
+        self.parsed
+    }
+
+    /// Note that the chunks on screen have parsed, `took` after the command.
+    pub fn note_parsed(&mut self, took: Duration) {
+        self.parsed = Some(took);
     }
 
     #[must_use]
@@ -150,6 +179,7 @@ impl Run {
             mode: self.measure.mode,
             frames: Summary::of(&self.intervals),
             work: Summary::of(&self.work),
+            parsed: self.parsed,
         })
     }
 
@@ -220,6 +250,8 @@ pub struct Report {
     pub frames: Summary,
     /// The time each action took.
     pub work: Summary,
+    /// When the chunks on screen had parsed, from the command; none when nothing parsed.
+    pub parsed: Option<Duration>,
 }
 
 /// The mean, the 95th percentile by nearest rank, the maximum, and the slowest samples with
@@ -315,7 +347,9 @@ mod tests {
 
     #[test]
     fn every_mode_parses_from_its_name() {
-        let names = ["open", "scroll-rows", "scroll-result", "type", "pick", "syntax"];
+        let names =
+            ["open", "scroll-rows", "scroll-result", "type", "pick", "syntax", "lookalikes"];
+        assert_eq!(names.len(), MODES.len());
         for (name, mode) in names.into_iter().zip(MODES) {
             assert_eq!(name.parse::<Mode>(), Ok(mode));
             assert_eq!(mode.name(), name);
@@ -334,6 +368,7 @@ mod tests {
         let now = Instant::now();
         assert_eq!(Measure::new(Mode::Open, now).frames, 1);
         assert_eq!(Measure::new(Mode::Syntax, now).frames, 1);
+        assert_eq!(Measure::new(Mode::Lookalikes, now).frames, 1);
         for mode in [Mode::ScrollRows, Mode::ScrollResult, Mode::Type, Mode::Pick] {
             assert_eq!(Measure::new(mode, now).frames, FRAMES);
         }
@@ -420,6 +455,7 @@ mod tests {
             mode: Mode::ScrollRows,
             frames: Summary::of(&[ms(8), Duration::from_micros(8_340), ms(194)]),
             work: Summary::of(&[Duration::from_micros(240)]),
+            parsed: None,
         };
         assert_eq!(
             report.to_string(),

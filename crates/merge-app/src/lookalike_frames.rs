@@ -263,6 +263,12 @@ impl EditorFrames {
         }));
     }
 
+    /// Whether the last search has landed and the text has not changed since: always while
+    /// the setting is off.
+    pub(crate) fn current(&self) -> bool {
+        self.finder.is_none() || !self.shared.borrow().stale
+    }
+
     /// How many characters the last search marked.
     pub(crate) fn count(&self) -> usize {
         self.shared.borrow().found.len()

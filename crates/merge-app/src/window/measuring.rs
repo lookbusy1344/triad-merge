@@ -25,9 +25,28 @@ impl MergeWindow {
         let Some(run) = self.measurement.running() else {
             return;
         };
-        if run.mode() == Mode::Syntax && !run.first() && self.syntax.pending() > 0 {
+        // The rows ask for their chunks after this call, so a pending count of 0 can come
+        // before the first chunk is queued. The run waits for the chunks on screen to land.
+        if run.mode() == Mode::Syntax
+            && !run.first()
+            && self.colouring.language().is_some()
+            && run.parsed().is_none()
+        {
             // The next parse to land draws again.
             return;
+        }
+        if run.mode() == Mode::Lookalikes && !run.first() {
+            if self.finding_input_lookalikes || !self.result_frames.current() {
+                // The next search to land draws again.
+                return;
+            }
+            let took = run.started().elapsed();
+            eprintln!("{}: {}", strings::MEASURE, measure::span(measure::FOUND, took));
+            eprintln!(
+                "{}: lookalikes in the result {}",
+                strings::MEASURE,
+                self.result_frames.count()
+            );
         }
         if run.first() {
             let started = run.started();
@@ -49,7 +68,7 @@ impl MergeWindow {
             finish(ExitCode::Cancelled, cx);
             return;
         }
-        if matches!(mode, Mode::Open | Mode::Syntax) {
+        if matches!(mode, Mode::Open | Mode::Syntax | Mode::Lookalikes) {
             window.request_animation_frame();
             return;
         }
@@ -64,7 +83,7 @@ impl MergeWindow {
     /// One action of a measured run.
     pub(super) fn measure_step(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
         match mode {
-            Mode::Open | Mode::Syntax => {}
+            Mode::Open | Mode::Syntax | Mode::Lookalikes => {}
             Mode::ScrollRows => {
                 let top = self.scroll.top() + measure::SCROLL_STEP;
                 self.scroll.set_top(f32::from(top));

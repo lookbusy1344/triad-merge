@@ -10,6 +10,7 @@ Public API:
 - `heights`: wrapped and folded rows.
 - `spacer` and `placeholder` rows.
 - `chunks` and `runs`: the syntax colours of the top panes.
+- `lookalikes::Lookalikes`: the lookalike characters to mark in a text (spec §5).
 - `moves`, `line_pick` and `selection`: in the top panes.
 - `ruler`, `blink` and `left_edge` (the sticky left edge).
 - `origin::Origins`: gives each pane row and result line the commit that last changed it (spec §7.3). `commit_runs` goes with it.

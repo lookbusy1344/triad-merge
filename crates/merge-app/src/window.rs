@@ -652,6 +652,8 @@ pub struct MergeWindow {
     syntax: InputSyntax,
     /// Each input's lookalike characters, once found (spec §5).
     input_lookalikes: Vec<(Source, Lookalikes)>,
+    /// Whether the search of the inputs' lookalike characters is under way.
+    finding_input_lookalikes: bool,
     colouring: Colouring,
     /// The inputs' parse has started; it runs once, when the colours first show.
     parsing: bool,
@@ -925,6 +927,7 @@ impl MergeWindow {
         let finder = Finder::new(settings.lookalikes.shown(), colouring.detected());
         let mut result_frames = EditorFrames::new(&result, finder.clone(), tones.lookalike(), cx);
         result_frames.refresh(&result, cx);
+        let finding_input_lookalikes = finder.is_some();
         if let Some(finder) = finder {
             Self::find_input_lookalikes(finder, &doc, cx);
         }
@@ -964,6 +967,7 @@ impl MergeWindow {
             highlights: Highlights::new(panes),
             syntax,
             input_lookalikes: Vec::new(),
+            finding_input_lookalikes,
             colouring,
             parsing: colouring.language().is_some(),
             headings: headings(&doc, panes, &settings.file_names),
@@ -1046,6 +1050,7 @@ impl MergeWindow {
                 .await;
             ignore_closed_view(this.update(cx, |this, cx| {
                 this.input_lookalikes = found;
+                this.finding_input_lookalikes = false;
                 cx.notify();
             }));
         })
@@ -1144,15 +1149,18 @@ impl MergeWindow {
     }
 
     /// Note that chunk `chunk` of `source` has landed; a run measuring syntax reports when.
-    fn chunk_landed(&self, source: Source, chunk: merge_view::chunks::ChunkId) {
-        let Some(run) = self.measurement.running().filter(|run| run.mode() == Mode::Syntax) else {
+    fn chunk_landed(&mut self, source: Source, chunk: merge_view::chunks::ChunkId) {
+        let pending = self.syntax.pending();
+        let Some(run) = self.measurement.running_mut().filter(|run| run.mode() == Mode::Syntax)
+        else {
             return;
         };
         let took = run.started().elapsed();
         let what = format!("parsed {source:?} {chunk:?}");
         eprintln!("{}: {}", strings::MEASURE, measure::span(&what, took));
-        if self.syntax.pending() == 0 {
+        if pending == 0 {
             eprintln!("{}: {}", strings::MEASURE, measure::span(measure::PARSED, took));
+            run.note_parsed(took);
         }
     }
 

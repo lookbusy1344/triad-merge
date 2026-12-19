@@ -137,6 +137,7 @@ Typed edits that cross region boundaries merge regions. `Edited` marks text that
 - `inherited`: the conflict regions that a commit gets from the conflict of a parent. The bands and the ruler of the merge window mark them.
 - `rename`: rename and copy detection by content, as the git backend of jj does it.
 - `unusual`: characters that draw as nothing or as a plain space.
+- `lookalike`: the characters that Unicode's `confusables.txt` maps to printable ASCII, with their prototypes and names (`lookalike/table.rs`, from `script/gen-lookalikes`). `in_line` gives the lookalikes of a line to mark, after the word rule (`DESIGN.md` §A6.8).
 - `testing` (feature): a seeded generator of large triples for benchmarks and app measurement.
 
 ## 3. `vcs`
@@ -264,7 +265,7 @@ One read goes around a jj-lib abstraction without a file name. `read_blob` reads
 
 ## 5. `merge-syntax`
 
-Languages and their tree-sitter grammars, for two users: syntax colours in the top panes, and syntax boundaries in the merge. tree-sitter stops here. No crate below it links a grammar, and it has no UI.
+Languages and their tree-sitter grammars, for three users: syntax colours in the top panes and editors, the code test of the lookalike search, and syntax boundaries in the merge. tree-sitter stops here. No crate below it links a grammar, and it has no UI.
 
 ### 5.1 Languages
 
@@ -274,9 +275,13 @@ Languages and their tree-sitter grammars, for two users: syntax colours in the t
 
 `syntax::Grammar` wraps a tree-sitter language with its highlight and injection queries. A tree-sitter tree costs about 90 bytes for each byte of text. Thus a whole 100k-line input does not fit the memory target. `syntax::highlight` parses the text in chunks of about `CHUNK_LINES` lines, each cut before a top-level line. It keeps only the spans: `LineSpans`, one list of `Span`s for each line. A span keeps all captures over it, outermost first, so that the theme can use an outer colour if necessary. Injections parse one level deep: Rust macro bodies as Rust, HTML scripts as JavaScript.
 
-`chunk_starts`, `cut` and `highlight_lines` serve `merge-view::chunks`, which parses the chunks on the screen when they are necessary (§7).
+`chunk_starts`, `cut` and `highlight_lines` serve `merge-view::chunks`, which parses the chunks on the screen when they are necessary (§7). A cut can fall inside a block comment or a multi-line string. `clean_starts` checks the cuts in one pass and removes each cut that a node crosses (`DESIGN.md` §F4). `checked_starts` also gives the first cut that it keeps without proof.
 
-### 5.3 Boundaries
+### 5.3 Code and prose
+
+`code::in_code` tells whether a byte lies in code: outside the comments and strings of a grammar. It parses as `highlight` does, a chunk at a time through the last point, after a check of the cuts. From the first cut without proof, it parses to the end as one chunk. YAML parses as one file. A parse as one chunk holds at most `WHOLE_PARSE_MAX_BYTES`. `Language::is_prose` names Markdown and HTML. The lookalike search uses both (§7.3).
+
+### 5.4 Boundaries
 
 `boundaries::SyntaxBoundaries` implements `merge_core::boundaries::Boundaries`. For each region, it parses a window from the top-level line at or before the region to the next top-level line after it, never the whole file. Refinement and the word merge then do not cut a syntax node (`DESIGN.md` §B5.8). If the window is larger than `MAX_WINDOW_LINES`, or a parse error crosses the region, all cuts are permitted. Thus a bad parse never stops a merge.
 
@@ -318,6 +323,7 @@ The view model: all that the windows calculate other than the drawing. It change
 ### 7.3 Support for the drawing
 
 - **`chunks`**: `ChunkedSpans` schedules syntax parses for the top panes. A row on the screen asks for its line, and that queues its chunk and the chunks next to it. `next_parse` gives the queued chunk nearest the focus, while fewer than `Limits::in_flight` parses run. A maximum of `Limits::cached` chunks keep their spans. The window runs the parses on the background executor of GPUI.
+- **`lookalikes`**: `Lookalikes::find` gives the lookalike characters of a text to mark. It marks letters everywhere and punctuation only in code (`merge-syntax::code`). `Unified::marks` moves the marks of each side to the lines of the unified view that show it.
 - **`highlight`**: intra-line character highlights for each region, in a small LRU cache. The cache stays valid after edits that keep the regions.
 - **`runs`**: the text of a cell as styled runs: syntax colours, with highlights and search matches over them. The style type is generic, so no GPUI type gets in.
 - **`tabs`**: a line as it draws outside an editor: tabs to stops, invisible characters as badges, visible whitespace as symbols.
@@ -483,6 +489,7 @@ The top panes are rows, not editors. `pane_scroll`, `row_wrap` and `sideways` sc
 - Chrome: `toolbar`, `menu_button`, `button`, `tooltip`, `id_chip` (a change, commit or operation ID), `status_bar`, `alert`, `settings_banner`, `elevation`, `corners`, after the components of Zed and `docs/STYLE.md`.
 - Panes: `ruler`, `scrollbars`, `wrap`, `origin_column`, `move_pill`, `blink`, `go_to_line`, `tones` (region colours from the settings). `editor_sync` configures the common editor controls, and loads text again with the edit recorder muted. `spacer_rows` changes alignment gaps and fold placeholders into editor spacer rows. It refreshes the display map before the viewport is restored.
 - Syntax: `syntax` and `editor_syntax` colour the top panes and editors, and parse outside the UI thread. `syntax_colours` adjusts the light theme for contrast.
+- Lookalikes: `lookalike_frames` finds the marks off the UI thread. `EditorFrames` gives an editor the frames near the lines it shows, and names a mark in the hover. `text_frames` paints the marks of the top panes.
 - Files: `file_watch` owns the OS watcher on a background worker. It follows file symlinks: it watches each link and target directory, and updates subscriptions after a link changes. `output_watch` stamps merge output, to find changes that a different program makes. `merge_session::diff_session` tells the own writes of the diff window from other writes.
 - Text: `strings` holds each string that a window shows. Each is a Fluent message from `locales/`, formatted by `i18n`. `error_text` names each error in the language of the run. `load_error::LoadError` takes the failed background load of a window to the UI thread.
 - `keys` changes the `KeyBindings` of `merge-config` into the bindings of GPUI.
