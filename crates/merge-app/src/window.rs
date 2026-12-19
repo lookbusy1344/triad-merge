@@ -927,9 +927,11 @@ impl MergeWindow {
         let finder = Finder::new(settings.lookalikes.shown(), colouring.detected());
         let mut result_frames = EditorFrames::new(&result, finder.clone(), tones.lookalike(), cx);
         result_frames.refresh(&result, cx);
+        let syntax =
+            colouring.language().map_or_default(|language| Self::input_syntax(language, &doc));
         let finding_input_lookalikes = finder.is_some();
         if let Some(finder) = finder {
-            Self::find_input_lookalikes(finder, &doc, cx);
+            Self::find_input_lookalikes(finder, &doc, &syntax, cx);
         }
         let go_to_line = go_to_line::Field::new(window, cx);
         let input_focus = cx.focus_handle();
@@ -938,8 +940,6 @@ impl MergeWindow {
             Self::load_origins(lookup, &doc, window, cx);
         }
         Self::count_widest(&doc, drawing(&settings.typography, settings.whitespace.shown()), cx);
-        let syntax =
-            colouring.language().map_or_default(|language| Self::input_syntax(language, &doc));
         let (sides, bases) = (doc.inputs().sides().len(), doc.inputs().bases().len());
         let origin_column =
             OriginColumn::new(sides, bases, settings.origin_column, settings.revision_id);
@@ -1029,25 +1029,47 @@ impl MergeWindow {
         this
     }
 
-    /// Find each input's lookalike characters off the UI thread; the top panes frame them
-    /// once they land.
-    fn find_input_lookalikes(finder: Finder, doc: &MergeDocument, cx: &mut Context<Self>) {
+    /// Find each input's lookalike characters off the UI thread, each input in its own
+    /// task. The top panes frame them once all land. An input with colours shares the check of its cuts with them.
+    fn find_input_lookalikes(
+        finder: Finder,
+        doc: &MergeDocument,
+        syntax: &InputSyntax,
+        cx: &mut Context<Self>,
+    ) {
         let inputs = doc.inputs();
         let sides = (0..inputs.sides().len()).map(Source::Side);
         let bases = (0..inputs.bases().len()).map(Source::Base);
-        // Texts share their content, so the copies are O(1).
-        let texts: Vec<_> =
-            sides.chain(bases).map(|source| (source, inputs.text(source).clone())).collect();
+        // Texts and checks share their content, so the copies are O(1).
+        let texts: Vec<_> = sides
+            .chain(bases)
+            .map(|source| {
+                let check = syntax.checks().find(|(of, _)| *of == source);
+                (source, inputs.text(source).clone(), check.map(|(_, check)| check.clone()))
+            })
+            .collect();
         cx.spawn(async move |this, cx| {
-            let found = cx
-                .background_spawn(async move {
-                    texts
-                        .iter()
-                        .map(|(source, text)| (*source, finder.find(text)))
-                        .filter(|(_, marks)| !marks.is_empty())
-                        .collect()
+            // One search for each input, all at the same time.
+            let searches: Vec<_> = texts
+                .into_iter()
+                .map(|(source, text, check)| {
+                    let finder = finder.clone();
+                    cx.background_spawn(async move {
+                        let marks = match &check {
+                            Some(check) => finder.find_shared(check),
+                            None => finder.find(&text),
+                        };
+                        (source, marks)
+                    })
                 })
-                .await;
+                .collect();
+            let mut found = Vec::with_capacity(searches.len());
+            for search in searches {
+                let (source, marks) = search.await;
+                if !marks.is_empty() {
+                    found.push((source, marks));
+                }
+            }
             ignore_closed_view(this.update(cx, |this, cx| {
                 this.input_lookalikes = found;
                 this.finding_input_lookalikes = false;

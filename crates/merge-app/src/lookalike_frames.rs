@@ -26,7 +26,7 @@ use gpui_kit::{
 };
 use merge_core::text::Text;
 use merge_syntax::language::Language;
-use merge_syntax::syntax::Grammar;
+use merge_syntax::syntax::{Grammar, SharedCheck};
 use merge_view::lookalikes::Lookalikes;
 
 use crate::window::LOOKALIKE_COUNT_ID;
@@ -65,7 +65,13 @@ impl Finder {
         if text.content().is_ascii() {
             return Lookalikes::default();
         }
-        let grammar = self.code.and_then(|language| {
+        Lookalikes::find(text, self.grammar().as_deref())
+    }
+
+    /// The grammar of the language of code, built at its first use. None for prose and
+    /// plain text, and when it does not build.
+    fn grammar(&self) -> Option<Arc<Grammar>> {
+        self.code.and_then(|language| {
             self.grammar
                 .get_or_init(|| {
                     syntax::grammar(language)
@@ -75,8 +81,16 @@ impl Finder {
                         .ok()
                 })
                 .clone()
-        });
-        Lookalikes::find(text, grammar.as_deref())
+        })
+    }
+
+    /// The marks of the text of `check`, whose chunks the colours of the text share. Slow:
+    /// run it off the UI thread.
+    pub(crate) fn find_shared(&self, check: &SharedCheck) -> Lookalikes {
+        if check.text().content().is_ascii() {
+            return Lookalikes::default();
+        }
+        Lookalikes::find_shared(check, self.grammar().as_deref())
     }
 
     /// The marks of `text`. Slow: run it off the UI thread.

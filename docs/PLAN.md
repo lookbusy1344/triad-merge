@@ -46,13 +46,13 @@ Escape and Return in the macOS alerts have only a manual check with a hardware k
 
 ### 3.1.1 Lookalike search in a large file with parse errors
 
-The lookalike search is slow in a large file whose grammar gives a parse error in each chunk. `script/measure-app 120 rs lookalike` gives lines that are not valid Rust, with a Cyrillic `а` on each line. The search of the inputs and the result lands after 12.9 s at 100k lines (46 s of CPU, 289 MB peak RSS). At 1M lines it lands after 127.5 s (457 s of CPU, 1.04 GB). A valid Rust file of 121 001 lines costs 83 ms (`DESIGN.md` §F4). The UI thread stays free, but the marks are late, and the search uses all cores.
+The lookalike search is slow in a large file whose grammar gives a parse error in each chunk. `script/measure-app 120 rs lookalike` gives lines that are not valid Rust, with a Cyrillic `а` on each line and an en dash in each comment of the sides. The search of the inputs and the result lands after 5.5 s at 100k lines (23 s of CPU, 272 MB peak RSS). At 1M lines it lands after 52.6 s (233 s of CPU, 1.11 GB). A valid Rust file of 121 001 lines costs 83 ms (`DESIGN.md` §F4). The UI thread stays free, but the marks are late.
 
-The cost is in the cut check (`checked_starts`). Each chunk has an error, so the check parses spans of up to four chunks at each cut before it keeps the cut. The three inputs and the result each do the check again. `WHOLE_PARSE_MAX_BYTES` caps the parse as one chunk after an unproven cut, and keeps the memory in the spec §9 target. Things to examine:
+A parse of this text costs 24 ms for each 100 KiB, at each span length. The check of the cuts parses each chunk two or three times (`DESIGN.md` §F4). The colours and the lookalike search of an input share one check (`SharedCheck`). The base of the measure inputs has no punctuation, so its search parses nothing. Things to examine:
 
-- Stop the check early when many chunks in a row have errors, and give the rest of the text the chunked answer.
-- Share one check between texts that have the same content, such as the base and an unchanged side.
-- Parse only to the last point that the search asks about.
+- The search of the result runs its own check. The result editor checks windows of its text with other cuts (`EditorCheck`), so the two cannot share one check as they are.
+- The search parses each chunk that holds a point again, for its spans. Examine whether the check can give the spans of the chunks that it parses alone.
+- A limit on the parse work of the search: mark the letters and digits, and leave the punctuation past the limit unmarked. The status bar tells that the punctuation is not checked. This changes the marks, and the spec must decide it.
 
 ### 3.2 Release checks and packaging
 

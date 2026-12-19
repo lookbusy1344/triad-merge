@@ -434,10 +434,46 @@ pub struct Checked {
     /// The first line of each chunk.
     pub starts: Vec<usize>,
     /// The first cut that stays with no proof that it falls outside each node: a node
-    /// across it has an error in each span up to [`CHECK_CHUNKS`] chunks, or
-    /// [`CHECK_CHUNKS`] joins in a row leave no clean line before it. The chunks from this
+    /// across it has an error in each span up to [`CHECK_CHUNKS`] chunks, or up to
+    /// two chunks after [`UNPROVEN_RUN`] such cuts, or [`CHECK_CHUNKS`] joins in a row leave
+    /// no clean line before it. The chunks from this
     /// cut on can parse otherwise than the whole text. None when each checked cut is clean.
     pub unproven: Option<usize>,
+}
+
+/// The check of each cut of one text, run one time for all uses of the text: the colours of
+/// an input and its lookalike search share it. Clones share the check.
+#[derive(Clone)]
+pub struct SharedCheck {
+    text: Text,
+    chunk_lines: usize,
+    checked: Arc<OnceLock<Checked>>,
+}
+
+impl SharedCheck {
+    /// The check of `text` cut into chunks of `chunk_lines` lines ([`chunk_starts`]), not
+    /// yet run. A clone of a text is O(1).
+    #[must_use]
+    pub fn new(text: Text, chunk_lines: usize) -> Self {
+        Self { text, chunk_lines, checked: Arc::default() }
+    }
+
+    #[must_use]
+    pub fn text(&self) -> &Text {
+        &self.text
+    }
+
+    /// The chunks of the text after the check of each cut through its last line
+    /// ([`checked_starts`]). The first call runs the check under `grammar`. A call at the
+    /// same time waits for it. Each use gives a grammar of the same language. Slow the
+    /// first time: run it off the UI thread.
+    #[must_use]
+    pub fn get(&self, grammar: &Grammar) -> &Checked {
+        self.checked.get_or_init(|| {
+            let starts = chunk_starts(&self.text, self.chunk_lines);
+            checked_starts(grammar, &self.text, starts, self.text.line_count())
+        })
+    }
 }
 
 /// [`clean_starts`], with the first cut that it keeps without proof.

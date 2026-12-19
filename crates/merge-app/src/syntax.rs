@@ -11,7 +11,7 @@ use gpui_kit::component::highlighter::{GrammarConfig, HighlightTheme, LanguageRe
 use merge_core::merge3::Source;
 use merge_core::text::Text;
 use merge_syntax::language::Language;
-use merge_syntax::syntax::{self, Grammar, LineSpans};
+use merge_syntax::syntax::{self, Grammar, LineSpans, SharedCheck};
 use merge_view::chunks::{ChunkId, ChunkedSpans, Limits};
 
 use crate::window::Syntax;
@@ -218,6 +218,8 @@ fn resolve_name(name: &str) -> Option<&'static str> {
 struct Input {
     source: Source,
     text: Text,
+    /// The check of the cuts, shared with the lookalike search of the input.
+    check: SharedCheck,
     /// None until the cut lands.
     chunks: Option<ChunkedSpans>,
     stage: Stage,
@@ -316,8 +318,8 @@ pub(crate) struct CutStep {
 enum Step {
     /// The cut into chunks of about this many lines.
     Cut(usize),
-    /// The check of the chunks that start at these lines.
-    Check(Arc<Grammar>, Vec<usize>),
+    /// The check of the chunks, shared with the lookalike search of the input.
+    Check(Arc<Grammar>, SharedCheck),
 }
 
 /// What a [`CutStep`] gives.
@@ -335,10 +337,7 @@ impl CutStep {
             Step::Cut(chunk_lines) => {
                 CutLanded::Starts(syntax::chunk_starts(&self.text, *chunk_lines))
             }
-            Step::Check(grammar, starts) => {
-                let count = self.text.line_count();
-                CutLanded::Checked(syntax::clean_starts(grammar, &self.text, starts.clone(), count))
-            }
+            Step::Check(grammar, check) => CutLanded::Checked(check.get(grammar).starts.clone()),
         }
     }
 }
@@ -358,6 +357,7 @@ impl InputSyntax {
             .map(|(source, text)| Input {
                 source,
                 text: text.clone(),
+                check: SharedCheck::new(text.clone(), chunk_lines),
                 chunks: None,
                 stage: Stage::Uncut,
             })
@@ -379,6 +379,7 @@ impl InputSyntax {
             .map(|(source, text)| Input {
                 source,
                 text: text.clone(),
+                check: SharedCheck::new(text.clone(), chunk_lines),
                 chunks: None,
                 stage: Stage::Uncut,
             })
@@ -444,16 +445,21 @@ impl InputSyntax {
                         input.stage = Stage::Cutting;
                         Step::Cut(self.chunk_lines)
                     }
-                    (Stage::Cut, Some(chunks)) => {
+                    (Stage::Cut, Some(_)) => {
                         let grammar = Arc::clone(grammar.as_ref()?);
                         input.stage = Stage::Checking;
-                        Step::Check(grammar, chunks.starts().collect())
+                        Step::Check(grammar, input.check.clone())
                     }
                     _ => return None,
                 };
                 Some(CutStep { source: input.source, text: input.text.clone(), step })
             })
             .collect()
+    }
+
+    /// The check of the cuts of each input, which its lookalike search shares.
+    pub(crate) fn checks(&self) -> impl Iterator<Item = (Source, &SharedCheck)> {
+        self.inputs.iter().map(|input| (input.source, &input.check))
     }
 
     /// A step of the cut of `source` has landed.

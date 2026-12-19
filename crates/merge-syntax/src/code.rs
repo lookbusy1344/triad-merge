@@ -1,10 +1,12 @@
 //! Which bytes of a text are code: outside its comments and strings (spec §5, lookalike
 //! characters).
 
+use std::borrow::Cow;
+
 use merge_core::text::Text;
 
 use crate::language::Language;
-use crate::syntax::{self, Grammar, Span};
+use crate::syntax::{self, Checked, Grammar, SharedCheck, Span};
 
 /// The most bytes that [`in_code`] parses as one chunk. A tree-sitter tree costs about 90 bytes
 /// for each byte of text, so the tree of one such parse holds about 45 MB.
@@ -44,7 +46,27 @@ pub fn in_code(
     points: &[(usize, usize)],
     chunk_lines: usize,
 ) -> Vec<bool> {
-    classify(grammar, text, points, chunk_lines, WHOLE_PARSE_MAX_BYTES)
+    classify(grammar, text, points, Chunks::Lines(chunk_lines), WHOLE_PARSE_MAX_BYTES)
+}
+
+/// [`in_code`] for the text of `check`, in the chunks of that check. The check runs here
+/// unless another use of the text ran it before.
+#[must_use]
+pub fn in_code_shared(
+    grammar: &Grammar,
+    check: &SharedCheck,
+    points: &[(usize, usize)],
+) -> Vec<bool> {
+    classify(grammar, check.text(), points, Chunks::Shared(check), WHOLE_PARSE_MAX_BYTES)
+}
+
+/// Where [`classify`] gets the chunks of a text.
+#[derive(Clone, Copy)]
+enum Chunks<'a> {
+    /// Chunks of about this many lines, with each cut through the last point checked.
+    Lines(usize),
+    /// The chunks of a check of each cut of the text, shared with other uses of it.
+    Shared(&'a SharedCheck),
 }
 
 /// [`in_code`], with at most `whole_bytes` in a parse as one chunk.
@@ -52,7 +74,7 @@ fn classify(
     grammar: &Grammar,
     text: &Text,
     points: &[(usize, usize)],
-    chunk_lines: usize,
+    chunks: Chunks<'_>,
     whole_bytes: usize,
 ) -> Vec<bool> {
     if points.is_empty() {
@@ -60,7 +82,7 @@ fn classify(
     }
     let count = text.line_count();
     let last = points.last().map_or(0, |&(line, _)| line);
-    let starts = starts_for_points(grammar, text, last, chunk_lines, whole_bytes);
+    let starts = starts_for_points(grammar, text, last, chunks, whole_bytes);
     let mut parsed: Option<(usize, syntax::LineSpans)> = None;
     points
         .iter()
@@ -82,25 +104,36 @@ fn classify(
 }
 
 /// The first line of each chunk that [`classify`] parses, through the chunk of line `last`.
-fn starts_for_points(
+fn starts_for_points<'a>(
     grammar: &Grammar,
     text: &Text,
     last: usize,
-    chunk_lines: usize,
+    chunks: Chunks<'a>,
     whole_bytes: usize,
-) -> Vec<usize> {
+) -> Cow<'a, [usize]> {
     let count = text.line_count();
     let fits = |from: usize| text.span(from..count).len() <= whole_bytes;
     if grammar.language() == &Language::Yaml.grammar() && fits(0) {
-        return vec![0];
+        return Cow::Owned(vec![0]);
     }
-    let checked =
-        syntax::checked_starts(grammar, text, syntax::chunk_starts(text, chunk_lines), last);
-    let mut starts = checked.starts;
-    if let Some(unproven) = checked.unproven.filter(|&cut| fits(cut)) {
-        starts.retain(|&start| start < unproven);
+    // From an unproven cut that fits, the text parses as one chunk to its end.
+    let kept = |checked: &Checked| {
+        checked.unproven.filter(|&cut| fits(cut)).map_or(checked.starts.len(), |cut| {
+            checked.starts.partition_point(|&start| start < cut)
+        })
+    };
+    match chunks {
+        Chunks::Lines(chunk_lines) => {
+            let starts = syntax::chunk_starts(text, chunk_lines);
+            let mut checked = syntax::checked_starts(grammar, text, starts, last);
+            checked.starts.truncate(kept(&checked));
+            Cow::Owned(checked.starts)
+        }
+        Chunks::Shared(check) => {
+            let checked = check.get(grammar);
+            Cow::Borrowed(&checked.starts[..kept(checked)])
+        }
     }
-    starts
 }
 
 #[cfg(test)]
@@ -155,6 +188,15 @@ let s = \"a - b\";
         // Four-line chunks cut before line 4, inside the block comment over lines 2..6.
         let source = "fn a() {}\n\n/* one\n\ntwo - three\n*/\nlet b = c - d;\n";
         let code = in_code(&rust(), &text(source), &[(4, 4), (6, 10)], 4);
+        assert_eq!(code, [false, true]);
+    }
+
+    #[test]
+    fn a_shared_check_classifies_its_text_by_its_checked_chunks() {
+        // Four-line chunks cut before line 4, inside the block comment over lines 2..6.
+        let source = "fn a() {}\n\n/* one\n\ntwo - three\n*/\nlet b = c - d;\n";
+        let check = SharedCheck::new(text(source), 4);
+        let code = in_code_shared(&rust(), &check, &[(4, 4), (6, 10)]);
         assert_eq!(code, [false, true]);
     }
 
@@ -250,7 +292,7 @@ let s = \"a - b\";
     fn yaml_parses_as_one_file_up_to_the_byte_limit() {
         // The chunk [3, 4) alone holds no block scalar, so a chunked parse calls the point code.
         let source = "# a\n# b\nnote: |\n  &name\u{2013} value\n";
-        let at = |limit| classify(&yaml(), &text(source), &[(3, 7)], 3, limit);
+        let at = |limit| classify(&yaml(), &text(source), &[(3, 7)], Chunks::Lines(3), limit);
         assert_eq!(at(source.len()), [false]);
         assert_eq!(at(source.len() - 1), [true]);
     }
@@ -261,9 +303,9 @@ let s = \"a - b\";
         // cut on is over the limit. No chunk that holds line 15 reaches back to the `"` on
         // line 0, so line 15 parses as code.
         let source = format!("echo \"a\n{}x \u{2013} y\n\"\necho b \u{2013} c\n", "x\n".repeat(14));
-        assert_eq!(classify(&bash(), &text(&source), &[(15, 2)], 3, 1), [true]);
+        assert_eq!(classify(&bash(), &text(&source), &[(15, 2)], Chunks::Lines(3), 1), [true]);
         let whole = text(&source).span(0..text(&source).line_count()).len();
-        assert_eq!(classify(&bash(), &text(&source), &[(15, 2)], 3, whole), [false]);
+        assert_eq!(classify(&bash(), &text(&source), &[(15, 2)], Chunks::Lines(3), whole), [false]);
     }
 
     #[test]

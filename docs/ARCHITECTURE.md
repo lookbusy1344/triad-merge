@@ -275,7 +275,7 @@ Languages and their tree-sitter grammars, for three users: syntax colours in the
 
 `syntax::Grammar` wraps a tree-sitter language with its highlight and injection queries. A tree-sitter tree costs about 90 bytes for each byte of text. Thus a whole 100k-line input does not fit the memory target. `syntax::highlight` parses the text in chunks of about `CHUNK_LINES` lines, each cut before a top-level line. It keeps only the spans: `LineSpans`, one list of `Span`s for each line. A span keeps all captures over it, outermost first, so that the theme can use an outer colour if necessary. Injections parse one level deep: Rust macro bodies as Rust, HTML scripts as JavaScript.
 
-`chunk_starts`, `cut` and `highlight_lines` serve `merge-view::chunks`, which parses the chunks on the screen when they are necessary (§7). A cut can fall inside a block comment or a multi-line string. `clean_starts` checks the cuts in one pass and removes each cut that a node crosses (`DESIGN.md` §F4). `checked_starts` also gives the first cut that it keeps without proof.
+`chunk_starts`, `cut` and `highlight_lines` serve `merge-view::chunks`, which parses the chunks on the screen when they are necessary (§7). A cut can fall inside a block comment or a multi-line string. `clean_starts` checks the cuts in one pass and removes each cut that a node crosses (`DESIGN.md` §F4). `checked_starts` also gives the first cut that it keeps without proof. `SharedCheck` runs the check of a text one time for the colours and the lookalike search of an input.
 
 ### 5.3 Code and prose
 
