@@ -307,7 +307,7 @@ Built: `JjRepository::route` lists and writes for both presets. `split` calls it
 
 ### L12 One command line
 
-Open. `split` gets `--into`, `--move` and `--keep`. `absorb` gets `-r` as a second name of `--from`. Both print the same list format. The list of a split shows `stays` reasons only when existing commits are in the request. `--json` has one schema.
+Built: `absorb` takes `-r` and `--revision` as second names of `--from`. `absorb -m` with `--to` is the command line that absorbs and splits in one operation. The two lists keep their formats: the `--json` schema of `split` is the same in git, which has no existing commits.
 
 ### L13 One window
 
