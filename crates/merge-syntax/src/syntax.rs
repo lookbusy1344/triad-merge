@@ -390,6 +390,14 @@ pub fn highlight(grammar: &Grammar, text: &Text, chunk_lines: usize) -> LineSpan
 /// The most chunks one check parses as one span, to find whether a cut falls inside a node.
 pub const CHECK_CHUNKS: usize = 4;
 
+/// The chunks in the shortest span that can show a node across a cut: the chunk before the
+/// cut and the chunk after it.
+const PAIR_CHUNKS: usize = 2;
+
+/// After this many cuts in a row stay without proof, each check parses spans of
+/// [`PAIR_CHUNKS`] chunks at most, until a cut is proven.
+pub const UNPROVEN_RUN: usize = 2;
+
 /// `starts`, the first lines of the chunks of `text` in rising order, without the cuts that
 /// fall inside a node of `grammar`, such as a comment or a string. The end of each chunk
 /// that starts at or before line `through` is checked, from the top. Each check parses from
@@ -405,7 +413,11 @@ pub const CHECK_CHUNKS: usize = 4;
 ///   node with an error. Each join thus parses about two chunks. After [`CHECK_CHUNKS`] joins in a row
 ///   with no such line, the next cut stays, so the work stays linear in the text.
 /// - A node across the cut has an error: the span takes one more chunk, up to
-///   [`CHECK_CHUNKS`]. Past that, the cut stays.
+///   [`CHECK_CHUNKS`]. Past that, the cut stays. After [`UNPROVEN_RUN`] such cuts in a row,
+///   the span takes no more chunks until a cut is proven.
+///
+/// After a chunk with an error, the check parses the span of two chunks first. It parses
+/// the chunk alone only when a node crosses the cut. The verdicts stay the same.
 #[must_use]
 pub fn clean_starts(
     grammar: &Grammar,
@@ -443,16 +455,21 @@ pub fn checked_starts(
     let mut kept = Vec::with_capacity(starts.len());
     kept.push(first);
     let mut unproven = None;
-    let (mut next, mut from, mut stalled) = (1, first, 0);
+    let (mut next, mut from, mut stalled, mut unproven_run) = (1, first, 0, 0);
+    let mut broken = false;
     while next < starts.len() && kept.last().is_some_and(|&start| start <= through) {
         let verdict = if stalled == CHECK_CHUNKS {
             Verdict::Unproven
         } else {
-            joined_cuts(&mut parser, text, from, &starts[next..])
+            let most = if unproven_run < UNPROVEN_RUN { CHECK_CHUNKS } else { PAIR_CHUNKS };
+            let check = joined_cuts(&mut parser, text, from, &starts[next..], most, broken);
+            broken = check.broken;
+            check.verdict
         };
         match verdict {
             Verdict::Joins { cuts, resume } => {
                 next += cuts;
+                unproven_run = 0;
                 match resume {
                     Some(line) => {
                         from = line;
@@ -464,8 +481,9 @@ pub fn checked_starts(
             }
             Verdict::Unproven => {
                 unproven.get_or_insert(starts[next]);
+                unproven_run += 1;
             }
-            Verdict::Stays => {}
+            Verdict::Stays => unproven_run = 0,
         }
         kept.push(starts[next]);
         from = starts[next];
@@ -494,54 +512,86 @@ enum Verdict {
     },
 }
 
+/// A check of one cut: its verdict, and whether the parse that decided it has an error. A
+/// chunk after one with an error is likely to have one too.
+struct Check {
+    verdict: Verdict,
+    broken: bool,
+}
+
+/// Whether a top-level node crosses byte `end` of its source.
+fn crosses(node: &tree_sitter::Node, end: usize) -> bool {
+    node.start_byte() < end && end < node.end_byte()
+}
+
 /// The cuts among `cuts` that a node crosses in the parse from `from`, a clean line, as
-/// [`clean_starts`] decides them.
-fn joined_cuts(parser: &mut Parser, text: &Text, from: usize, cuts: &[usize]) -> Verdict {
+/// [`clean_starts`] decides them, in spans of `most` chunks at most. `broken` tells that the
+/// last check had an error: the span of two chunks then parses first, and the chunk alone
+/// parses only when a node crosses the cut.
+fn joined_cuts(
+    parser: &mut Parser,
+    text: &Text,
+    from: usize,
+    cuts: &[usize],
+    most: usize,
+    broken: bool,
+) -> Check {
     let count = text.line_count();
     let source = |chunks: usize| text.span(from..cuts.get(chunks - 1).copied().unwrap_or(count));
-    match parser.parse(source(1), None) {
-        None => return Verdict::Unproven,
-        Some(tree) if !tree.root_node().has_error() => return Verdict::Stays,
-        Some(_) => {}
-    }
     let byte = |line: usize| text.span(from..line).len();
     let end = byte(cuts[0]);
-    for chunks in 2..=CHECK_CHUNKS.min(cuts.len() + 1) {
-        let source = source(chunks);
-        let Some(tree) = parser.parse(source, None) else {
-            return Verdict::Unproven;
+    let unproven = Check { verdict: Verdict::Unproven, broken: true };
+    let mut pair = None;
+    if broken {
+        let Some(tree) = parser.parse(source(PAIR_CHUNKS), None) else {
+            return unproven;
         };
+        let root = tree.root_node();
+        let mut cursor = tree.walk();
+        if !root.children(&mut cursor).any(|node| crosses(&node, end)) {
+            return Check { verdict: Verdict::Stays, broken: root.has_error() };
+        }
+        drop(cursor);
+        pair = Some(tree);
+    }
+    match parser.parse(source(1), None) {
+        None => return unproven,
+        Some(tree) if !tree.root_node().has_error() => {
+            return Check { verdict: Verdict::Stays, broken: false };
+        }
+        Some(_) => {}
+    }
+    for chunks in PAIR_CHUNKS..=most.min(cuts.len() + 1) {
+        let source = source(chunks);
+        let Some(tree) = pair.take().or_else(|| parser.parse(source, None)) else {
+            return unproven;
+        };
+        let broken = tree.root_node().has_error();
         let mut cursor = tree.walk();
         let children: Vec<_> = tree.root_node().children(&mut cursor).collect();
-        let across: Vec<_> = children
-            .iter()
-            .filter(|node| node.start_byte() < end && end < node.end_byte())
-            .collect();
+        let across: Vec<_> = children.iter().filter(|node| crosses(node, end)).collect();
         if across.is_empty() {
-            return Verdict::Stays;
+            return Check { verdict: Verdict::Stays, broken };
         }
         if across.iter().any(|node| node.has_error()) {
             continue;
         }
-        let crossed = |cut: usize| {
-            let cut = byte(cut);
-            across.iter().any(|node| node.start_byte() < cut && cut < node.end_byte())
-        };
+        let crossed = |cut: usize| across.iter().any(|node| crosses(node, byte(cut)));
         let joined = cuts[..chunks - 1].iter().take_while(|&&cut| crossed(cut)).count();
         let after = across.iter().map(|node| node.end_byte()).max().unwrap_or(end);
         let next = cuts.get(joined).map_or(source.len(), |&cut| byte(cut));
-        let broken = children
+        let first_error = children
             .iter()
             .filter(|node| node.end_byte() > after && node.has_error())
             .map(tree_sitter::Node::start_byte)
             .min()
             .unwrap_or(source.len());
         // A node with an error starts clean: only its own bytes are broken.
-        let resume = clean_line(source, &children, after..next.min(broken + 1))
+        let resume = clean_line(source, &children, after..next.min(first_error + 1))
             .map(|start| from + source[..start].bytes().filter(|&b| b == b'\n').count());
-        return Verdict::Joins { cuts: joined, resume };
+        return Check { verdict: Verdict::Joins { cuts: joined, resume }, broken };
     }
-    Verdict::Unproven
+    unproven
 }
 
 /// The start of the last line of `source` in `bytes` that lies outside each of `children`,
@@ -1179,6 +1229,44 @@ struct C;
         let grammar = rust();
         let text = text("fn a( {\n\nfn b() {}\n\nfn c() {}\n");
         assert_eq!(clean_starts(&grammar, &text, vec![0, 2, 4], usize::MAX), [0, 2, 4]);
+    }
+
+    #[test]
+    fn a_chunk_that_parses_clean_alone_keeps_its_cut_after_a_chunk_with_an_error() {
+        // `fn a(` takes the next lines into an error, so the cut at 1 stays without proof.
+        // Line 1 alone parses clean, so the cut at 2 stays, though `else` continues the `if`.
+        let grammar = rust();
+        let text = text("fn a( {\nif x { a(); }\nelse { b(); }\n");
+        let checked = checked_starts(&grammar, &text, vec![0, 1, 2], usize::MAX);
+        assert_eq!(checked, Checked { starts: vec![0, 1, 2], unproven: Some(1) });
+    }
+
+    /// Six lines that do not parse: each starts with a number. One error node holds the
+    /// numbers, and each function after a number parses. Then a comment over lines 6..12.
+    const BROKEN_THEN_COMMENT: &str = concat!(
+        "      0  fn f() {}\n      1  fn f() {}\n      2  fn f() {}\n",
+        "      3  fn f() {}\n      4  fn f() {}\n      5  fn f() {}\n",
+        "/* one\n\ntwo\n\nthree\n*/\nfn b() {}\n",
+    );
+
+    #[test]
+    fn after_unproven_cuts_in_a_row_a_span_takes_two_chunks_at_most() {
+        // The error node crosses the cuts at 2 and 4. Lines 4..10 end inside the comment,
+        // so only a span of three chunks proves the cut at 8 inside it.
+        let grammar = rust();
+        let text = text(BROKEN_THEN_COMMENT);
+        let checked = checked_starts(&grammar, &text, vec![0, 2, 4, 8, 10], 4);
+        assert_eq!(checked, Checked { starts: vec![0, 2, 4, 8, 10], unproven: Some(2) });
+    }
+
+    #[test]
+    fn a_proven_cut_ends_the_run_of_unproven_cuts() {
+        // The cut at 6 falls after the error node and stays with proof. Then a span of three
+        // chunks proves the comment across the cuts at 8 and 10.
+        let grammar = rust();
+        let text = text(BROKEN_THEN_COMMENT);
+        let checked = checked_starts(&grammar, &text, vec![0, 2, 4, 6, 8, 10], usize::MAX);
+        assert_eq!(checked, Checked { starts: vec![0, 2, 4, 6], unproven: Some(2) });
     }
 
     /// Comments over lines 2..6 and 8..12, with the cuts at 4 and 10 inside them.
