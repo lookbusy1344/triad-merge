@@ -1251,13 +1251,17 @@ mod jj_repo {
         let fixture = one_file(b"1\n2\n3\n4\n", b"1\nX\n4\n");
         let (started, _) = start(cx, &fixture);
         press_on_selection(cx, &started, Side::Left, 4..5, "1");
-        let commit_one = cx.read(|cx| {
+        assert_eq!(current(cx, &started.view), Some(0), "the hunk stays current");
+        // STYLE.md: @- takes grey 737373 light and a6a6a6 dark, under bands of 0.18 light and
+        // 0.28 dark. @- stays grey, as in absorb: the commit colour is on the @ side alone.
+        let grey = cx.read(|cx| {
             use gpui_kit::component::ActiveTheme as _;
-            let alpha = if cx.theme().is_dark() { 0.28 } else { 0.18 };
-            gpui_kit::Hsla { a: alpha, ..split_window::COMMIT_COLOURS[0] }
+            let (hex, alpha) =
+                if cx.theme().is_dark() { (0xa6_a6_a6, 0.28) } else { (0x73_73_73, 0.18) };
+            gpui_kit::Hsla { a: alpha, ..gpui_kit::Hsla::from(gpui_kit::rgb(hex)) }
         });
-        assert_eq!(band_at(cx, &started, Side::Left, 2), Some(commit_one), "3 goes");
-        assert_ne!(band_at(cx, &started, Side::Left, 1), Some(commit_one), "2 stays");
+        assert_eq!(band_at(cx, &started, Side::Left, 2), Some(grey), "3 goes");
+        assert_eq!(band_at(cx, &started, Side::Left, 1), Some(grey), "2 stays");
         describe(cx, &started, 1, "Drop three");
         click(cx, started.window, SPLIT_ID);
         let first = named(&fixture, "Drop three");

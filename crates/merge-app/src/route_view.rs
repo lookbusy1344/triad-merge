@@ -150,6 +150,9 @@ pub(crate) const STAYS_IN_WORKING_COPY: &str = "@";
 /// in the source is hollow, as jj marks a commit. A change that stays in a source other than
 /// `@` takes the hollow mark with more targets too.
 const CHOSEN_MARK: &str = "●";
+
+/// The index of the `@` pane in the panes' marks: the right pane, which holds the changes.
+const AT_SIDE: usize = 1;
 pub(crate) const UNCHOSEN_MARK: &str = "○";
 
 /// The colour of the `@-` pane: grey at the lightness of the tones (spec §6.4), so the side
@@ -550,31 +553,37 @@ impl RouteView {
     /// The marks of the shown file's changes, left then right.
     fn line_marks(&self, file: usize, lines: [usize; 2], cx: &App) -> [Vec<LineMark>; 2] {
         let single = self.names.len() == 1;
-        let mark = |lines: Range<usize>, to: Option<usize>| {
+        let mark = |lines: Range<usize>, to: Option<usize>, side: usize| {
             let label: SharedString = match to {
                 None if single => UNCHOSEN_MARK.into(),
                 None => self.names.stays_mark.clone(),
                 Some(_) if single => CHOSEN_MARK.into(),
                 Some(target) => target.to_string().into(),
             };
-            let tint = to.is_some();
+            let tint = to.is_some() && side == AT_SIDE;
             // A number would read as a line number beside them: it stands on a badge.
-            LineMark { lines, label, colour: colour(to, cx), tint, badge: tint && !single }
+            let badge = to.is_some() && !single;
+            LineMark { lines, label, colour: colour(to, cx), tint, badge }
         };
         // The marks stand on the @ side, which holds the changes. A change sent to a target
         // takes the target's colour there. One in @ keeps the colour of what @ adds, and @-
         // keeps the colour of what @ removes. A hunk divided by its lines also marks its
-        // removed lines on the @- side, by the target of each.
+        // removed lines on the @- side, by the target of each: a label in the target's
+        // colour, on the grey of @-.
         let mut marks = [Vec::new(), Vec::new()];
         for change in self.files[file].clone() {
             let Some(held) = change_lines(&self.changes[change], lines) else {
                 continue;
             };
             match &self.line_targets[change] {
-                None => marks[1].push(mark(held[1].clone(), self.targets[change])),
+                None => {
+                    let to = self.targets[change];
+                    marks[AT_SIDE].push(mark(held[AT_SIDE].clone(), to, AT_SIDE));
+                }
                 Some(sides) => {
                     for (side, (held, targets)) in held.iter().zip(sides).enumerate() {
-                        marks[side].extend(runs(held, targets).map(|(lines, to)| mark(lines, to)));
+                        let runs = runs(held, targets).map(|(lines, to)| mark(lines, to, side));
+                        marks[side].extend(runs);
                     }
                 }
             }
