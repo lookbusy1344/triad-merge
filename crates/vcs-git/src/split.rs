@@ -44,9 +44,7 @@ pub enum GitSplitError {
     NoIdentity,
     /// A write that would replace an index entry whose bytes are neither in `HEAD` nor on
     /// disk.
-    #[error(
-        "{0} has a staged change that is not on disk; stage the file or unstage the change first"
-    )]
+    #[error("{0} has a staged change that is not on disk; stage or unstage it first")]
     StagedOnly(Utf8PathBuf),
 }
 

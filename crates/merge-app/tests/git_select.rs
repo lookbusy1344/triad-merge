@@ -26,7 +26,7 @@ const BIN: usize = 1;
 const PARENT: usize = 0;
 /// The row of `a.txt`'s first change.
 const FIRST: RowIx = RowIx::new(1);
-const STAGE_NOTE: &str = "The changes you keep go into the index, and your files stay as they are";
+const STAGE_NOTE: &str = "Kept changes go into the index, and your files stay as they are";
 
 struct Opened {
     window: AnyWindowHandle,

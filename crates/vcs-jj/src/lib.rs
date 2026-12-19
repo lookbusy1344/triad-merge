@@ -122,9 +122,7 @@ pub enum JjError {
     #[error("change {change} would conflict in {commit}, which changes its path later")]
     WholePathChanged { change: usize, commit: String },
     /// Line choices of a hunk that goes into an existing commit.
-    #[error(
-        "change {0} goes into an existing commit; a hunk with line choices stays or goes into a new commit"
-    )]
+    #[error("change {0}: a hunk with line choices can only stay or go into a new commit")]
     LinesIntoExisting(usize),
     /// `split --parallel` of a commit with children, which would lose the changes it moves:
     /// `@`, or the change ID of the commit `-r` names.
@@ -132,7 +130,7 @@ pub enum JjError {
     ParallelWithChildren(String),
     /// A source of `split -r` or `absorb --from` whose commit ID names a hidden commit. A
     /// write into it would give its change one more visible commit.
-    #[error("{0} names a hidden commit, which a later operation rewrote or abandoned")]
+    #[error("{0} names a hidden commit: a later operation rewrote or abandoned it")]
     HiddenSource(String),
     /// `absorb --apply` at an operation the repository has moved past: the hunk numbers may
     /// name other hunks now.

@@ -36,7 +36,7 @@ prompt-no-output = To okno nie ma pliku wyjściowego.
 prompt-quit = Zakończ
 prompt-try-again = Spróbuj ponownie
 prompt-restore-session = Przywrócić poprzednią sesję?
-prompt-restore-detail = Sesja pracy z tymi plikami zakończyła się przed rozwiązaniem scalania. Możesz przywrócić wybory i edycje.
+prompt-restore-detail = Poprzednia sesja z tymi plikami zakończyła się bez rozwiązania. Możesz przywrócić wybory i edycje.
 prompt-restore = Przywróć
 prompt-start-over = Zacznij od nowa
 prompt-cannot-restore = Nie można przywrócić sesji
@@ -48,14 +48,14 @@ prompt-refresh-choices-detail = Odświeżenie odrzuci wybory dokonane od ostatni
 prompt-cannot-save = Nie można zapisać pliku
 prompt-cannot-open = Nie można otworzyć pliku
 prompt-ok = OK
-prompt-changed-detail = Wczytaj go ponownie i utrać edycje albo zachowaj swoją wersję i zapisz ją na nim później.
+prompt-changed-detail = Wczytaj go ponownie i utrać edycje albo zachowaj je i nadpisz go później.
 prompt-reload = Wczytaj ponownie
-prompt-output-changed-detail = Inny program zmienił go od otwarcia scalania. Zapisz i zakończ zastąpi te zmiany scaleniem.
+prompt-output-changed-detail = Inny program zmienił go po otwarciu scalania. Zapisz i zakończ nadpisze te zmiany.
 prompt-keep-mine = Zachowaj moją
 prompt-working-copy-stale = Zapisano, ale kopia robocza jest nieaktualna
-prompt-working-copy-stale-detail = jj nie mógł zaktualizować plików na dysku po zapisie. Usuń przyczynę, na przykład folder tylko do odczytu, a potem zaktualizuj kopię roboczą.
+prompt-working-copy-stale-detail = jj nie mógł zaktualizować plików na dysku. Usuń przyczynę, na przykład folder tylko do odczytu, a potem zaktualizuj kopię roboczą.
 prompt-index-left-alone = Zapisano, ale indeks gita pozostaje bez zmian
-prompt-index-left-alone-detail = Konflikt zmienił się poza triad od otwarcia scalania: git add, git merge --abort, commit lub nowe scalanie. Plik zawiera wynik; uruchom git add, aby go dodać do indeksu.
+prompt-index-left-alone-detail = Konflikt zmienił się poza triad, na przykład przez git add lub git merge --abort. Uruchom git add, aby dodać wynik do indeksu.
 prompt-cannot-update-working-copy = Nie można zaktualizować kopii roboczej
 prompt-update-working-copy = Zaktualizuj kopię roboczą
 prompt-not-now = Nie teraz
@@ -67,15 +67,15 @@ prompt-descendants-changed =
     }
 prompt-unresolved-detail =
     { $count ->
-        [one] { $count } konflikt zachowuje swoje znaczniki, a git lub jj uznają scalanie za nierozwiązane.
-        [few] { $count } konflikty zachowują swoje znaczniki, a git lub jj uznają scalanie za nierozwiązane.
-       *[many] { $count } konfliktów zachowuje swoje znaczniki, a git lub jj uznają scalanie za nierozwiązane.
+        [one] { $count } konflikt zachowuje znaczniki, więc scalanie pozostaje nierozwiązane.
+        [few] { $count } konflikty zachowują znaczniki, więc scalanie pozostaje nierozwiązane.
+       *[many] { $count } konfliktów zachowuje znaczniki, więc scalanie pozostaje nierozwiązane.
     }
 prompt-unresolved-detail-git =
     { $count ->
-        [one] { $count } konflikt zachowuje swoje znaczniki, a git lub jj uznają scalanie za nierozwiązane. Potem git mergetool przywróci własną kopię pliku; uruchom go ponownie, aby przywrócić tę sesję.
-        [few] { $count } konflikty zachowują swoje znaczniki, a git lub jj uznają scalanie za nierozwiązane. Potem git mergetool przywróci własną kopię pliku; uruchom go ponownie, aby przywrócić tę sesję.
-       *[many] { $count } konfliktów zachowuje swoje znaczniki, a git lub jj uznają scalanie za nierozwiązane. Potem git mergetool przywróci własną kopię pliku; uruchom go ponownie, aby przywrócić tę sesję.
+        [one] { $count } konflikt zachowuje znaczniki, więc scalanie pozostaje nierozwiązane. Potem git mergetool cofnie zmiany w pliku; uruchom go ponownie, aby przywrócić tę sesję.
+        [few] { $count } konflikty zachowują znaczniki, więc scalanie pozostaje nierozwiązane. Potem git mergetool cofnie zmiany w pliku; uruchom go ponownie, aby przywrócić tę sesję.
+       *[many] { $count } konfliktów zachowuje znaczniki, więc scalanie pozostaje nierozwiązane. Potem git mergetool cofnie zmiany w pliku; uruchom go ponownie, aby przywrócić tę sesję.
     }
 
 ## Counts
@@ -137,7 +137,7 @@ stack-title = Commity z konfliktami
 stack-empty = Brak commitów z konfliktami
 refresh = Odśwież
 stack-preview = Podgląd zapisu
-preview-running = Ustalanie skutków zapisu…
+preview-running = Podgląd zapisu…
 working-copy = kopia robocza
 no-description = (brak opisu)
 commit-tooltip =
@@ -194,7 +194,7 @@ dirs-since = { $files } od { $short }
 interdiff-rebased = { $change } w { $short }, po przebazowaniu
 interdiff-version = { $change } w { $short }
 evolog-no-difference = Brak różnic względem bieżącej wersji
-evolog-select-version = Wybierz wersję, aby zobaczyć pliki, które zmiana od tamtej pory edytowała
+evolog-select-version = Wybierz wersję, aby zobaczyć, co zmiana od tamtej pory edytowała
 version-absent = (brak)
 version-current = bieżąca
 version-no-changes = (bez zmian)
@@ -412,7 +412,7 @@ role-result = Wynik
 role-parent = Rodzic
 role-change = Zmiana
 role-selected = Wybór
-selection-markers = Ten plik zawiera znaczniki konfliktu: zachowaj lub odrzuć każdy konflikt w całości, bo jj odczyta je ponownie
+selection-markers = Ten plik zawiera znaczniki konfliktu: zachowaj lub odrzuć każdy konflikt w całości
 select-title = Wybierz zmiany
 select-title-stage = Dodaj zmiany do indeksu
 select-title-unstage = Usuń zmiany z indeksu
@@ -488,9 +488,9 @@ show-diff = Pokaż jako diff
 resolve-here = { $path } zawiera konflikt, więc otwiera się tutaj do rozwiązania
 stored-merge = Tylko do odczytu: konflikt w { $title }
 resolved-merge = Tylko do odczytu: konflikt w { $conflicted }, tak jak rozwiązała go wersja { $resolved }
-resolved-merge-unmatched = Tylko do odczytu: konflikt w { $conflicted }, tak jak rozwiązała go wersja { $resolved }, poza miejscami, gdzie { $resolved } zmieniła wiersze obok konfliktu
+resolved-merge-unmatched = Tylko do odczytu: konflikt w { $conflicted }, tak jak rozwiązała go wersja { $resolved }, poza konfliktami ze zmienionymi sąsiednimi wierszami
 read-failed-banner = Nie udało się ponownie wczytać { $name }, więc panel zachowuje swój tekst: { $error }
-output-changed-banner = { $name } zmienił się na dysku od otwarcia scalania: Zapisz i zakończ go zastąpi
+output-changed-banner = { $name } zmienił się na dysku: Zapisz i zakończ go nadpisze
 copy-to-right = Skopiuj tę różnicę na prawo
 copy-to-left = Skopiuj tę różnicę na lewo
 initial-base = B
@@ -525,7 +525,7 @@ lookalike-count =
     }
 lookalike-count-tooltip = To nie ASCII, choć tak wygląda. Wskaż znak, aby zobaczyć, co to jest.
 lookalike-unchecked = Interpunkcja niesprawdzona: { $panes }
-lookalike-unchecked-tooltip = triad nie mógł sprawdzić dużej części tekstu jako kodu: tekstu, którego nie da się przetworzyć, albo bardzo długiego ciągu lub komentarza. Mylące myślniki i cudzysłowy od tego miejsca nie są oznaczane. Mylące litery nadal są.
+lookalike-unchecked-tooltip = Po dużej części, której nie da się przetworzyć jako kodu, albo po bardzo długim ciągu lub komentarzu mylące myślniki i cudzysłowy nie są oznaczane. Mylące litery nadal są.
 lookalike-character = { $code } { $name }, nie ASCII { $ascii }
 journal-off-shared = brak dziennika: to scalanie jest otwarte w innym oknie
 journal-off-unlocked = brak dziennika: nie można go zablokować
@@ -620,7 +620,7 @@ err-no-working-copy-at = obszar roboczy nie ma @ w operacji { $op }
 err-no-hunk = brak fragmentu { $hunk }; liczba fragmentów: { $count }
 err-not-a-destination = { $rev } nie jest zmiennym przodkiem @ w --into
 err-whole-path-changed = zmiana { $change } dałaby konflikt w { $commit }, który później zmienia jej ścieżkę
-err-lines-into-existing = zmiana { $change } trafia do istniejącego commita; fragment z wybranymi wierszami zostaje albo trafia do nowego commita
+err-lines-into-existing = zmiana { $change }: fragment z wybranymi wierszami może tylko zostać albo trafić do nowego commita
 err-not-a-hunk = zmiana { $change } nie jest fragmentem; tylko fragment ma wiersze
 err-no-line = zmiana { $change } nie ma { $side ->
         [removed] usuniętego
@@ -634,7 +634,7 @@ err-no-change = brak zmiany { $change }; liczba zmian: { $count }
 err-no-commit = brak commita { $commit }; liczba commitów: { $count }
 err-empty-commit = commit { $commit } nie dostaje żadnej zmiany
 err-parallel-with-children = { $commit } ma potomków; --parallel dzieli tylko commit bez potomków
-err-hidden-source = { $rev } wskazuje ukryty commit, który późniejsza operacja przepisała lub porzuciła
+err-hidden-source = { $rev } wskazuje ukryty commit: późniejsza operacja go przepisała lub porzuciła
 err-dragged-path = { $path } też by się zmienił: przenieś razem plik i katalog, który go zastępuje
 err-repository-moved = repozytorium zmieniło się od operacji { $op }; wyświetl fragmenty ponownie
 err-git-in-progress = git { $command } nie został ukończony; najpierw go ukończ lub przerwij
@@ -642,13 +642,13 @@ err-index-conflicted = indeks zawiera konflikty; najpierw je rozwiąż
 err-working-copy-moved = kopia robocza zmieniła się od listy { $id }; wyświetl zmiany ponownie
 err-cannot-sign = commit.gpgsign jest włączone, a triad nie umie podpisywać commitów
 err-git-no-identity = user.name i user.email nie są ustawione; git potrzebuje ich do commitów
-err-git-staged-only = { $path } ma zmianę w indeksie, której nie ma na dysku; najpierw dodaj plik do indeksu albo usuń zmianę z indeksu
-err-sparse-index = indeks jest indeksem rzadkim, którego triad nie umie odczytać; najpierw uruchom git sparse-checkout reapply --no-sparse-index
+err-git-staged-only = { $path } ma zmianę w indeksie, której nie ma na dysku; najpierw dodaj go do indeksu albo z niego usuń
+err-sparse-index = triad nie umie odczytać indeksu rzadkiego; uruchom git sparse-checkout reapply --no-sparse-index
 -see-op-log = zobacz jj op log
 err-changed-since-absorb = repozytorium zmieniło się od wchłonięcia, które nie zostaje cofnięte; { -see-op-log }
 err-changed-since-split = repozytorium zmieniło się od podziału, który nie zostaje cofnięty; { -see-op-log }
 err-absorb-parallel-with-children = @ ma dzieci; absorb --parallel wymaga @ bez dzieci
-err-changed-since-preview = repozytorium zmieniło się od podglądu przy operacji { $op }; nic nie zapisano. Zapisz ponownie, aby zobaczyć nowy podgląd
+err-changed-since-preview = repozytorium zmieniło się od podglądu przy operacji { $op }; { -nothing-written }
 err-same-file = nie można zapisać { $path }: obie strony to ten plik, z różnymi zmianami
 err-edited-while-stale = kopia robocza zawiera zmiany wprowadzone, gdy była nieaktualna; uruchom jj workspace update-stale, aby je zapisać
 -nothing-written = niczego nie zapisano
@@ -674,8 +674,8 @@ err-kind-symlink = dowiązanie symboliczne
 err-kind-submodule = podmoduł
 err-kind-directory = katalog
 err-deleted-everywhere = { $path } jest usunięty po każdej stronie; nie ma czego scalać
-err-resolved-in-tree = { $path } nie ma już znaczników konfliktu w drzewie roboczym, więc wygląda na rozwiązany; oznacz go jako rozwiązany albo przywróć znaczniki, aby scalić go ponownie
-err-tree-not-text = { $path }: plik w drzewie roboczym nie jest tekstem ({ $detail }), więc może zawierać zmiany, które zapis by nadpisał; przywróć tekst ze znacznikami konfliktu albo rozwiąż go ręcznie
+err-resolved-in-tree = { $path } nie ma już znaczników konfliktu w drzewie roboczym; oznacz go jako rozwiązany albo przywróć znaczniki, aby scalić go ponownie
+err-tree-not-text = { $path }: plik w drzewie roboczym nie jest tekstem ({ $detail }); przywróć znaczniki konfliktu albo rozwiąż go ręcznie
 err-not-a-directory = { $path } nie jest katalogiem
 err-mixed = diff przyjmuje dwa pliki albo dwa katalogi: { $dir } jest katalogiem, { $other } nie
 err-overlap = nie można zachować jednocześnie { $file } i { $below }: { $file } byłby plikiem i katalogiem
@@ -719,5 +719,5 @@ component-replace = Zamień
 component-replace-all = Zamień wszystko
 component-clear = Wyczyść
 
-err-content-limit = Plik ma { $actual } bajtów lub więcej i przekracza limit { $mib } MiB ustawiony przez max-file-size-mib.
-err-marker-limit = znaczniki konfliktu o szerokości { $width } znaków zajęłyby { $actual } bajtów i przekroczyłyby limit { $mib } MiB ustawiony przez max-file-size-mib
+err-content-limit = plik ma { $actual } bajtów lub więcej, ponad limit { $mib } MiB (max-file-size-mib)
+err-marker-limit = znaczniki konfliktu o szerokości { $width } znaków zajęłyby { $actual } bajtów, ponad limit { $mib } MiB (max-file-size-mib)

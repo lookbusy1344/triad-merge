@@ -519,10 +519,7 @@ fn a_journal_whose_markers_pass_the_limit_is_kept_for_a_run_with_a_higher_limit(
     cx.simulate_prompt_answer(RESTORE);
     cx.run_until_parked();
     let (_, detail) = cx.pending_prompt().expect("an alert says the restore failed");
-    assert!(
-        detail.starts_with("the conflict markers, 300000 characters wide, would take "),
-        "{detail}"
-    );
+    assert!(detail.starts_with("conflict markers 300000 characters wide would take "), "{detail}");
     cx.simulate_prompt_answer(OK);
     cx.run_until_parked();
     let length = cx.read(|cx| view.read(cx).document().marker_length());

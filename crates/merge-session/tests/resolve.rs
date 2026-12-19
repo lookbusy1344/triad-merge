@@ -501,8 +501,8 @@ fn a_git_conflict_resolved_by_hand_in_the_working_tree_is_refused() {
     );
     assert_eq!(
         error.to_string(),
-        "a.txt has no conflict markers left in the working tree, so it looks resolved; \
-         mark it resolved, or put its markers back to merge it again"
+        "a.txt has no conflict markers left in the working tree; mark it resolved, or restore \
+         the markers to merge it again"
     );
     assert!(error.is_refusal());
 }

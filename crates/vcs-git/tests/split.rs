@@ -522,9 +522,7 @@ fn a_staged_change_is_listed() {
 
 /// The refusal of a write that would drop a staged change the files on disk do not hold.
 fn staged_only(path: &str) -> String {
-    format!(
-        "{path} has a staged change that is not on disk; stage the file or unstage the change first"
-    )
+    format!("{path} has a staged change that is not on disk; stage or unstage it first")
 }
 
 /// A staged change that no commit takes stays staged, also when the file on disk holds
@@ -658,7 +656,7 @@ fn a_sparse_index_is_refused_with_the_command_that_expands_it() {
     match result {
         Err(VcsError::Backend { source, .. }) => assert_eq!(
             source.to_string(),
-            "the index is a sparse index, which triad cannot read; run git sparse-checkout reapply --no-sparse-index first"
+            "triad cannot read a sparse index; run git sparse-checkout reapply --no-sparse-index"
         ),
         other => panic!("a refusal, got {other:?}"),
     }

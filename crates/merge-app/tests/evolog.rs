@@ -142,7 +142,7 @@ mod jj_repo {
         let started = start(cx, &fixture, &child.change_id);
         assert_eq!(
             label(cx, started.window, FILES_NOTE_ID),
-            "Select a version to see the files the change edited since"
+            "Select a version to see what the change edited since"
         );
         // The oldest version: the rebase's edit to `a.txt` is taken out.
         click(cx, started.window, version_id(2));

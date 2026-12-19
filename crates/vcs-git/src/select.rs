@@ -92,9 +92,7 @@ pub enum Pick {
 /// An index with directory entries, as `git sparse-checkout set --sparse-index` writes it.
 /// gix cannot compare it with a tree or with the files on disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error(
-    "the index is a sparse index, which triad cannot read; run git sparse-checkout reapply --no-sparse-index first"
-)]
+#[error("triad cannot read a sparse index; run git sparse-checkout reapply --no-sparse-index")]
 pub struct SparseIndex;
 
 #[derive(Debug, thiserror::Error)]

@@ -552,11 +552,11 @@ pub enum ResolveError {
     #[error("{0} is deleted on every side; nothing to merge")]
     DeletedEverywhere(Utf8PathBuf),
     #[error(
-        "{0} has no conflict markers left in the working tree, so it looks resolved; mark it resolved, or put its markers back to merge it again"
+        "{0} has no conflict markers left in the working tree; mark it resolved, or restore the markers to merge it again"
     )]
     ResolvedInWorkingTree(Utf8PathBuf),
     #[error(
-        "{path}: the working-tree file is not text ({source}), so it may hold edits a save would overwrite; put text with its conflict markers back, or resolve it by hand"
+        "{path}: the working-tree file is not text ({source}); restore its conflict markers, or resolve it by hand"
     )]
     WorkingTreeNotText { path: Utf8PathBuf, source: DecodeError },
     #[error("cannot read {path}: {source}")]

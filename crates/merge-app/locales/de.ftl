@@ -34,7 +34,7 @@ prompt-no-output = Dieses Fenster hat keine Ausgabedatei.
 prompt-quit = Beenden
 prompt-try-again = Erneut versuchen
 prompt-restore-session = Vorige Sitzung wiederherstellen?
-prompt-restore-detail = Eine Sitzung für diese Dateien endete, bevor die Merge-Konflikte gelöst waren. Die Auswahl und die Bearbeitungen lassen sich wiederherstellen.
+prompt-restore-detail = Eine frühere Sitzung für diese Dateien endete ungelöst. Ihre Auswahl und Bearbeitungen lassen sich wiederherstellen.
 prompt-restore = Wiederherstellen
 prompt-start-over = Neu beginnen
 prompt-cannot-restore = Die Sitzung kann nicht wiederhergestellt werden
@@ -46,14 +46,14 @@ prompt-refresh-choices-detail = Aktualisieren verwirft die Auswahl seit der letz
 prompt-cannot-save = Die Datei kann nicht gespeichert werden
 prompt-cannot-open = Die Datei lässt sich nicht öffnen
 prompt-ok = OK
-prompt-changed-detail = Neu laden und die Bearbeitungen verlieren, oder die eigene Fassung behalten und sie später darüber speichern.
+prompt-changed-detail = Neu laden und die Bearbeitungen verlieren, oder die eigenen behalten und später darüber speichern.
 prompt-reload = Neu laden
-prompt-output-changed-detail = Ein anderes Programm hat sie geändert, seit die Zusammenführung geöffnet wurde. Speichern und beenden ersetzt diese Änderungen durch die Zusammenführung.
+prompt-output-changed-detail = Ein anderes Programm hat sie seit dem Öffnen geändert. Speichern und beenden überschreibt diese Änderungen.
 prompt-keep-mine = Meine behalten
 prompt-working-copy-stale = Gespeichert, aber die Arbeitskopie ist veraltet
-prompt-working-copy-stale-detail = jj konnte die Dateien auf der Festplatte nach dem Speichern nicht aktualisieren. Beheben Sie die Ursache, etwa einen schreibgeschützten Ordner, und aktualisieren Sie dann die Arbeitskopie.
+prompt-working-copy-stale-detail = jj konnte die Dateien auf der Festplatte nicht aktualisieren. Beheben Sie die Ursache, etwa einen schreibgeschützten Ordner, und aktualisieren Sie dann die Arbeitskopie.
 prompt-index-left-alone = Gespeichert, aber der Git-Index bleibt unverändert
-prompt-index-left-alone-detail = Der Konflikt hat sich seit dem Öffnen außerhalb von triad geändert: git add, git merge --abort, ein Commit oder ein neuer Merge. Die Datei enthält das Ergebnis; führen Sie git add aus, um sie vorzumerken.
+prompt-index-left-alone-detail = Der Konflikt wurde außerhalb von triad geändert, etwa durch git add oder git merge --abort. Führen Sie git add aus, um das Ergebnis vorzumerken.
 prompt-cannot-update-working-copy = Die Arbeitskopie kann nicht aktualisiert werden
 prompt-update-working-copy = Arbeitskopie aktualisieren
 prompt-not-now = Nicht jetzt
@@ -65,13 +65,13 @@ prompt-descendants-changed =
     }
 prompt-unresolved-detail =
     { $count ->
-        [one] { $count } Konflikt behält seine Markierungen, und git oder jj sehen den Merge als ungelöst.
-       *[other] { $count } Konflikte behalten ihre Markierungen, und git oder jj sehen den Merge als ungelöst.
+        [one] { $count } Konflikt behält seine Markierungen, der Merge bleibt also ungelöst.
+       *[other] { $count } Konflikte behalten ihre Markierungen, der Merge bleibt also ungelöst.
     }
 prompt-unresolved-detail-git =
     { $count ->
-        [one] { $count } Konflikt behält seine Markierungen, und git oder jj sehen den Merge als ungelöst. git mergetool legt danach seine eigene Kopie der Datei zurück; ein erneuter Aufruf stellt diese Sitzung wieder her.
-       *[other] { $count } Konflikte behalten ihre Markierungen, und git oder jj sehen den Merge als ungelöst. git mergetool legt danach seine eigene Kopie der Datei zurück; ein erneuter Aufruf stellt diese Sitzung wieder her.
+        [one] { $count } Konflikt behält seine Markierungen, der Merge bleibt also ungelöst. git mergetool setzt die Datei danach zurück; ein erneuter Aufruf stellt diese Sitzung wieder her.
+       *[other] { $count } Konflikte behalten ihre Markierungen, der Merge bleibt also ungelöst. git mergetool setzt die Datei danach zurück; ein erneuter Aufruf stellt diese Sitzung wieder her.
     }
 
 ## Counts
@@ -129,7 +129,7 @@ stack-title = Commits mit Konflikten
 stack-empty = Keine Commits mit Konflikten
 refresh = Aktualisieren
 stack-preview = Speichervorschau
-preview-running = Ermittle, was das Speichern bewirkt…
+preview-running = Vorschau des Speicherns…
 working-copy = Arbeitskopie
 no-description = (keine Beschreibung)
 commit-tooltip =
@@ -186,7 +186,7 @@ dirs-since = { $files } seit { $short }
 interdiff-rebased = { $change } bei { $short } (nach Rebase)
 interdiff-version = { $change } bei { $short }
 evolog-no-difference = Kein Unterschied zur aktuellen Version
-evolog-select-version = Eine Version auswählen, um die Dateien zu sehen, die die Änderung seitdem bearbeitet hat
+evolog-select-version = Eine Version auswählen, um die Bearbeitungen der Änderung seitdem zu sehen
 version-absent = (fehlt)
 version-current = aktuell
 version-no-changes = (keine Änderungen)
@@ -401,7 +401,7 @@ role-result = Ergebnis
 role-parent = Vorher
 role-change = Änderung
 role-selected = Auswahl
-selection-markers = Diese Datei enthält Konfliktmarkierungen: jeden Konflikt ganz behalten oder verwerfen, da jj sie wieder einliest
+selection-markers = Diese Datei enthält Konfliktmarkierungen: jeden Konflikt ganz behalten oder verwerfen
 select-title = Änderungen auswählen
 select-title-stage = Änderungen vormerken
 select-title-unstage = Vormerkung aufheben
@@ -472,9 +472,9 @@ show-diff = Als Diff zeigen
 resolve-here = { $path } hat einen Konflikt und öffnet sich deshalb hier zum Lösen
 stored-merge = Schreibgeschützt: der Konflikt in { $title }
 resolved-merge = Schreibgeschützt: der Konflikt in { $conflicted }, wie { $resolved } ihn gelöst hat
-resolved-merge-unmatched = Schreibgeschützt: der Konflikt in { $conflicted }, wie { $resolved } ihn gelöst hat, außer wo { $resolved } die Zeilen neben einem Konflikt geändert hat
+resolved-merge-unmatched = Schreibgeschützt: der Konflikt in { $conflicted }, wie { $resolved } ihn gelöst hat, außer Konflikten mit geänderten Nachbarzeilen
 read-failed-banner = { $name } konnte nicht neu geladen werden, der Bereich behält seinen Text: { $error }
-output-changed-banner = { $name } wurde auf der Festplatte geändert, seit die Zusammenführung geöffnet wurde: Speichern und beenden ersetzt die Datei
+output-changed-banner = { $name } wurde auf der Festplatte geändert: Speichern und beenden überschreibt die Datei
 copy-to-right = Diesen Unterschied nach rechts kopieren
 copy-to-left = Diesen Unterschied nach links kopieren
 initial-base = B
@@ -508,7 +508,7 @@ lookalike-count =
     }
 lookalike-count-tooltip = Kein ASCII, sieht aber so aus. Zeigen Sie auf eines, um es zu sehen.
 lookalike-unchecked = Satzzeichen nicht geprüft: { $panes }
-lookalike-unchecked-tooltip = triad konnte einen großen Teil des Texts nicht als Code prüfen: Text, der sich nicht lesen lässt, oder eine sehr lange Zeichenkette oder ein sehr langer Kommentar. Doppelgänger unter den Strichen und Anführungszeichen ab dieser Stelle werden nicht markiert, Doppelgänger unter den Buchstaben schon.
+lookalike-unchecked-tooltip = Nach einem großen Teil, der sich nicht als Code lesen lässt, oder einer sehr langen Zeichenkette oder einem Kommentar werden Doppelgänger unter Strichen und Anführungszeichen nicht markiert. Unter Buchstaben schon.
 lookalike-character = { $code } { $name }, kein ASCII { $ascii }
 journal-off-shared = kein Journal: diese Zusammenführung ist in einem anderen Fenster offen
 journal-off-unlocked = kein Journal: es lässt sich nicht sperren
@@ -603,7 +603,7 @@ err-no-working-copy-at = der Workspace hat bei Operation { $op } kein @
 err-no-hunk = kein Hunk { $hunk }; es gibt { $count }
 err-not-a-destination = { $rev } ist in --into kein veränderlicher Vorfahre von @
 err-whole-path-changed = Änderung { $change } würde in { $commit } einen Konflikt ergeben, der ihren Pfad später ändert
-err-lines-into-existing = Änderung { $change } geht in einen bestehenden Commit; ein Hunk mit Zeilenwahl bleibt oder geht in einen neuen Commit
+err-lines-into-existing = Änderung { $change }: ein Hunk mit Zeilenwahl kann nur bleiben oder in einen neuen Commit gehen
 err-not-a-hunk = Änderung { $change } ist kein Hunk; nur ein Hunk hat Zeilen
 err-no-line = Änderung { $change } hat keine { $side ->
         [removed] entfernte
@@ -617,7 +617,7 @@ err-no-change = keine Änderung { $change }; es gibt { $count }
 err-no-commit = kein Commit { $commit }; es gibt { $count }
 err-empty-commit = Commit { $commit } erhält keine Änderung
 err-parallel-with-children = { $commit } hat Kinder; --parallel teilt nur einen Commit ohne Kinder
-err-hidden-source = { $rev } bezeichnet einen verborgenen Commit, den eine spätere Operation umgeschrieben oder aufgegeben hat
+err-hidden-source = { $rev } bezeichnet einen verborgenen Commit: eine spätere Operation hat ihn umgeschrieben oder aufgegeben
 err-dragged-path = { $path } würde sich auch ändern: Datei und ersetzendes Verzeichnis gemeinsam verschieben
 err-repository-moved = das Repository hat sich seit Operation { $op } geändert; Hunks erneut auflisten
 err-git-in-progress = git { $command } ist nicht abgeschlossen; zuerst abschließen oder abbrechen
@@ -625,13 +625,13 @@ err-index-conflicted = der Index enthält Konflikte; zuerst auflösen
 err-working-copy-moved = die Arbeitskopie hat sich seit Liste { $id } geändert; Änderungen erneut auflisten
 err-cannot-sign = commit.gpgsign ist aktiv, und triad kann Commits nicht signieren
 err-git-no-identity = user.name und user.email sind nicht gesetzt; git benötigt sie für Commits
-err-git-staged-only = { $path } enthält eine vorgemerkte Änderung, die auf dem Datenträger fehlt. Zuerst die Datei vormerken oder die Vormerkung der Änderung aufheben
-err-sparse-index = der Index ist ein Sparse-Index, den triad nicht lesen kann; zuerst git sparse-checkout reapply --no-sparse-index ausführen
+err-git-staged-only = { $path } enthält eine vorgemerkte Änderung, die auf dem Datenträger fehlt; zuerst vormerken oder Vormerkung aufheben
+err-sparse-index = triad kann keinen Sparse-Index lesen; git sparse-checkout reapply --no-sparse-index ausführen
 -see-op-log = siehe jj op log
 err-changed-since-absorb = das Repository hat sich seit dem Absorbieren geändert, das nicht widerrufen wird; { -see-op-log }
 err-changed-since-split = das Repository hat sich seit dem Aufteilen geändert, das nicht widerrufen wird; { -see-op-log }
 err-absorb-parallel-with-children = @ hat Kinder; absorb --parallel braucht @ ohne Kinder
-err-changed-since-preview = das Repository hat sich seit der Vorschau bei Operation { $op } geändert; nichts wurde geschrieben. Erneut speichern, um eine neue Vorschau zu erhalten
+err-changed-since-preview = das Repository hat sich seit der Vorschau bei Operation { $op } geändert; { -nothing-written }
 err-same-file = { $path } kann nicht gespeichert werden: beide Seiten sind diese Datei, mit unterschiedlichen Änderungen
 err-edited-while-stale = die Arbeitskopie enthält Änderungen, die gemacht wurden, während sie veraltet war; führen Sie jj workspace update-stale aus, um sie zu erfassen
 -nothing-written = nichts wurde geschrieben
@@ -657,8 +657,8 @@ err-kind-symlink = symbolischer Link
 err-kind-submodule = Submodul
 err-kind-directory = Verzeichnis
 err-deleted-everywhere = { $path } ist auf jeder Seite gelöscht; nichts zusammenzuführen
-err-resolved-in-tree = { $path } hat im Arbeitsbaum keine Konfliktmarker mehr und wirkt daher gelöst; markieren Sie es als gelöst oder setzen Sie die Marker zurück, um es erneut zusammenzuführen
-err-tree-not-text = { $path }: die Datei im Arbeitsbaum ist kein Text ({ $detail }) und kann daher Änderungen enthalten, die ein Speichern überschreiben würde; stellen Sie Text mit den Konfliktmarkern wieder her oder lösen Sie es von Hand
+err-resolved-in-tree = { $path } hat im Arbeitsbaum keine Konfliktmarker mehr; markieren Sie es als gelöst oder setzen Sie die Marker zurück, um es erneut zusammenzuführen
+err-tree-not-text = { $path }: die Datei im Arbeitsbaum ist kein Text ({ $detail }); stellen Sie die Konfliktmarker wieder her oder lösen Sie es von Hand
 err-not-a-directory = { $path } ist kein Verzeichnis
 err-mixed = diff nimmt zwei Dateien oder zwei Verzeichnisse: { $dir } ist ein Verzeichnis, { $other } nicht
 err-overlap = { $file } und { $below } lassen sich nicht beide behalten: { $file } wäre Datei und Verzeichnis zugleich
@@ -702,5 +702,5 @@ component-replace = Ersetzen
 component-replace-all = Alle ersetzen
 component-clear = Leeren
 
-err-content-limit = Die Datei enthält { $actual } Bytes oder mehr und überschreitet die Grenze von { $mib } MiB, die max-file-size-mib festlegt.
-err-marker-limit = die Konfliktmarkierungen, { $width } Zeichen breit, würden { $actual } Bytes belegen und die Grenze von { $mib } MiB überschreiten, die max-file-size-mib festlegt
+err-content-limit = die Datei enthält { $actual } Bytes oder mehr, über der Grenze von { $mib } MiB (max-file-size-mib)
+err-marker-limit = Konfliktmarkierungen mit { $width } Zeichen Breite würden { $actual } Bytes belegen, über der Grenze von { $mib } MiB (max-file-size-mib)

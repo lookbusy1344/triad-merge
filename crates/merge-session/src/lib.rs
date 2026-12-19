@@ -265,7 +265,7 @@ pub fn language(names: Option<Language>, inputs: &Inputs) -> Option<Language> {
 /// `<` repeated past half the limit would otherwise multiply into every conflict.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
-    "the conflict markers, {width} characters wide, would take {} bytes, past the {} MiB limit set by {}",
+    "conflict markers {width} characters wide would take {} bytes, past the {} MiB limit ({})",
     .bytes.actual,
     .bytes.mib(),
     merge_content::KEY

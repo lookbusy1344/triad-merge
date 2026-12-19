@@ -325,8 +325,8 @@ mod jj_repo {
             assert_eq!(message, STALE);
             assert_eq!(
                 detail,
-                "jj could not update the files on disk after the save. Fix the cause, such as a \
-                 read-only folder, then update the working copy."
+                "jj could not update the files on disk. Fix the cause, such as a read-only \
+                 folder, then update the working copy."
             );
             assert_eq!(finished.codes(), [], "the window waits for the answer");
             assert_eq!(

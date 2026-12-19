@@ -3247,21 +3247,20 @@ mod tests {
     fn the_save_detail_counts_the_conflicts_left() {
         assert_eq!(
             prompt::save_unresolved_detail(1, Semantics::Jj),
-            "1 conflict keeps its markers, and git or jj sees the merge as unresolved."
+            "1 conflict keeps its markers, so the merge stays unresolved."
         );
         assert_eq!(
             prompt::save_unresolved_detail(3, Semantics::Jj),
-            "3 conflicts keep their markers, and git or jj sees the merge as unresolved."
+            "3 conflicts keep their markers, so the merge stays unresolved."
         );
     }
 
     #[test]
-    fn under_git_the_save_detail_says_git_mergetool_puts_back_its_file() {
+    fn under_git_the_save_detail_says_git_mergetool_reverts_the_file() {
         assert_eq!(
             prompt::save_unresolved_detail(2, Semantics::Git),
-            "2 conflicts keep their markers, and git or jj sees the merge as unresolved. \
-             git mergetool then puts back its own copy of the file; run it again to restore \
-             this session."
+            "2 conflicts keep their markers, so the merge stays unresolved. git mergetool then \
+             reverts the file; run it again to restore this session."
         );
     }
 

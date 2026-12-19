@@ -209,9 +209,9 @@ fn without_a_path_a_file_whose_markers_pass_the_limit_is_skipped_with_its_reason
     let (code, stdout, stderr) = outcome(&result);
     assert_eq!((code, stdout.as_str()), (Some(CONFLICTS), "a.txt\nb.txt\n"), "{stderr}");
     assert!(
-        stderr.starts_with(
-            "triad-merge: a.txt: the conflict markers, 300001 characters wide, would take "
-        ) && stderr.ends_with(" bytes, past the 1 MiB limit set by max-file-size-mib\n"),
+        stderr
+            .starts_with("triad-merge: a.txt: conflict markers 300001 characters wide would take ")
+            && stderr.ends_with(" bytes, past the 1 MiB limit (max-file-size-mib)\n"),
         "{stderr}"
     );
     assert!(!fixture.root().join("a.txt").exists(), "a.txt is not written");
@@ -228,8 +228,8 @@ fn without_a_path_a_file_resolved_by_hand_is_skipped_and_kept() {
         (
             Some(CONFLICTS),
             "a.txt\nb.txt\n".to_owned(),
-            "triad-merge: a.txt has no conflict markers left in the working tree, so it looks \
-             resolved; mark it resolved, or put its markers back to merge it again\n"
+            "triad-merge: a.txt has no conflict markers left in the working tree; mark it \
+             resolved, or restore the markers to merge it again\n"
                 .to_owned()
         )
     );

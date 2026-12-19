@@ -901,10 +901,7 @@ mod tests {
         let marked = "<<<<<<< a\nx\n=======\ny\n>>>>>>> b\n";
         assert_eq!(
             notice(marked).as_deref(),
-            Some(
-                "This file holds conflict markers: keep or drop each conflict whole, as jj reads \
-                 them back"
-            )
+            Some("This file holds conflict markers: keep or drop each conflict whole")
         );
         assert_eq!(notice("x\n"), None);
     }

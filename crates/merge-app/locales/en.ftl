@@ -39,7 +39,7 @@ prompt-no-output = This window has no output file.
 prompt-quit = Quit
 prompt-try-again = Try Again
 prompt-restore-session = Restore the previous session?
-prompt-restore-detail = A session on these files ended before its merge was resolved. Its picks and edits can come back.
+prompt-restore-detail = An earlier session on these files ended unresolved. Its picks and edits can come back.
 prompt-restore = Restore
 prompt-start-over = Start Over
 prompt-cannot-restore = Cannot restore the session
@@ -51,14 +51,14 @@ prompt-refresh-choices-detail = Refresh drops the choices made since the last li
 prompt-cannot-save = Cannot save the file
 prompt-cannot-open = Cannot open the file
 prompt-ok = OK
-prompt-changed-detail = Reload it and lose your edits, or keep your version and save over it later.
+prompt-changed-detail = Reload it and lose your edits, or keep yours and save over it later.
 prompt-reload = Reload
-prompt-output-changed-detail = Another program changed it since the merge opened. Save & Exit replaces its changes with the merge.
+prompt-output-changed-detail = Another program changed it after the merge opened. Save & Exit overwrites those changes.
 prompt-keep-mine = Keep Mine
 prompt-working-copy-stale = Saved, but the working copy is stale
-prompt-working-copy-stale-detail = jj could not update the files on disk after the save. Fix the cause, such as a read-only folder, then update the working copy.
+prompt-working-copy-stale-detail = jj could not update the files on disk. Fix the cause, such as a read-only folder, then update the working copy.
 prompt-index-left-alone = Saved, but git's index is left as it is
-prompt-index-left-alone-detail = The conflict changed outside triad since the merge opened: git add, git merge --abort, a commit or a new merge. The file holds the result; run git add to stage it.
+prompt-index-left-alone-detail = The conflict changed outside triad, such as by git add or git merge --abort. Run git add to stage the result.
 prompt-cannot-update-working-copy = Cannot update the working copy
 prompt-update-working-copy = Update Working Copy
 prompt-not-now = Not Now
@@ -70,13 +70,13 @@ prompt-descendants-changed =
     }
 prompt-unresolved-detail =
     { $count ->
-        [one] { $count } conflict keeps its markers, and git or jj sees the merge as unresolved.
-       *[other] { $count } conflicts keep their markers, and git or jj sees the merge as unresolved.
+        [one] { $count } conflict keeps its markers, so the merge stays unresolved.
+       *[other] { $count } conflicts keep their markers, so the merge stays unresolved.
     }
 prompt-unresolved-detail-git =
     { $count ->
-        [one] { $count } conflict keeps its markers, and git or jj sees the merge as unresolved. git mergetool then puts back its own copy of the file; run it again to restore this session.
-       *[other] { $count } conflicts keep their markers, and git or jj sees the merge as unresolved. git mergetool then puts back its own copy of the file; run it again to restore this session.
+        [one] { $count } conflict keeps its markers, so the merge stays unresolved. git mergetool then reverts the file; run it again to restore this session.
+       *[other] { $count } conflicts keep their markers, so the merge stays unresolved. git mergetool then reverts the file; run it again to restore this session.
     }
 
 ## Counts
@@ -134,7 +134,7 @@ stack-title = Conflicted commits
 stack-empty = No conflicted commits
 refresh = Refresh
 stack-preview = Preview Save
-preview-running = Working out what the save would do…
+preview-running = Previewing the save…
 working-copy = working copy
 no-description = (no description set)
 commit-tooltip =
@@ -191,7 +191,7 @@ dirs-since = { $files } since { $short }
 interdiff-rebased = { $change } at { $short }, rebased
 interdiff-version = { $change } at { $short }
 evolog-no-difference = No difference from the current version
-evolog-select-version = Select a version to see the files the change edited since
+evolog-select-version = Select a version to see what the change edited since
 version-absent = (absent)
 version-current = current
 version-no-changes = (no changes)
@@ -406,14 +406,14 @@ role-result = Result
 role-parent = Parent
 role-change = Change
 role-selected = Selected
-selection-markers = This file holds conflict markers: keep or drop each conflict whole, as jj reads them back
+selection-markers = This file holds conflict markers: keep or drop each conflict whole
 select-title = Select changes
 select-title-stage = Stage changes
 select-title-unstage = Unstage changes
 select-title-discard = Discard changes
-select-note-stage = The changes you keep go into the index, and your files stay as they are
-select-note-unstage = The changes you drop leave the index, and your files stay as they are
-select-note-discard = The changes you drop are removed from your files, and git keeps no copy of them
+select-note-stage = Kept changes go into the index, and your files stay as they are
+select-note-unstage = Dropped changes leave the index, and your files stay as they are
+select-note-discard = Dropped changes are deleted from your files, and git keeps no copy
 side-index = Index
 side-working-tree = Working tree
 left-out-conflict = { $path } is left out: it has a conflict, which triad-merge resolve takes
@@ -477,9 +477,9 @@ show-diff = Show as diff
 resolve-here = { $path } holds a conflict, so it opens here to resolve
 stored-merge = Read-only: the conflict in { $title }
 resolved-merge = Read-only: the conflict in { $conflicted }, as { $resolved } resolved it
-resolved-merge-unmatched = Read-only: the conflict in { $conflicted }, as { $resolved } resolved it, except where { $resolved } changed the lines beside a conflict
+resolved-merge-unmatched = Read-only: the conflict in { $conflicted }, as { $resolved } resolved it, except conflicts with changed neighbouring lines
 read-failed-banner = { $name } could not be reloaded, so its pane keeps its text: { $error }
-output-changed-banner = { $name } changed on disk since the merge opened: Save & Exit replaces it
+output-changed-banner = { $name } changed on disk: Save & Exit overwrites it
 copy-to-right = Copy this difference to the right
 copy-to-left = Copy this difference to the left
 initial-base = B
@@ -513,7 +513,7 @@ lookalike-count =
     }
 lookalike-count-tooltip = Not ASCII, but looks like it. Hover one to see what it is.
 lookalike-unchecked = Punctuation not checked: { $panes }
-lookalike-unchecked-tooltip = triad could not check a large part of this text as code: text that does not parse, or a very long string or comment. Lookalike dashes and quotes past that point are not marked. Lookalike letters still are.
+lookalike-unchecked-tooltip = Lookalike dashes and quotes are not marked after a large part that does not parse as code, or a very long string or comment. Lookalike letters still are.
 lookalike-character = { $code } { $name }, not ASCII { $ascii }
 journal-off-shared = no journal: this merge is open in another window
 journal-off-unlocked = no journal: it cannot be locked
@@ -610,7 +610,7 @@ err-no-working-copy-at = the workspace has no @ at operation { $op }
 err-no-hunk = no hunk { $hunk }; there are { $count }
 err-not-a-destination = { $rev } is not a mutable ancestor of @ in --into
 err-whole-path-changed = change { $change } would conflict in { $commit }, which changes its path later
-err-lines-into-existing = change { $change } goes into an existing commit; a hunk with line choices stays or goes into a new commit
+err-lines-into-existing = change { $change }: a hunk with line choices can only stay or go into a new commit
 err-not-a-hunk = change { $change } is not a hunk; only a hunk has lines
 err-no-line = change { $change } holds no { $side ->
         [removed] removed
@@ -624,7 +624,7 @@ err-no-change = no change { $change }; there are { $count }
 err-no-commit = no commit { $commit }; there are { $count }
 err-empty-commit = commit { $commit } takes no change
 err-parallel-with-children = { $commit } has children; --parallel splits only a commit without children
-err-hidden-source = { $rev } names a hidden commit, which a later operation rewrote or abandoned
+err-hidden-source = { $rev } names a hidden commit: a later operation rewrote or abandoned it
 err-dragged-path = { $path } would change too: move a file and the directory that replaces it together
 err-repository-moved = the repository changed since operation { $op }; list the hunks again
 err-git-in-progress = git { $command } has not finished; finish it or abort it first
@@ -632,13 +632,13 @@ err-index-conflicted = the index holds conflicts; resolve them first
 err-working-copy-moved = the working copy changed since listing { $id }; list the changes again
 err-cannot-sign = commit.gpgsign is on, and triad cannot sign commits
 err-git-no-identity = user.name and user.email are not set; git needs them to commit
-err-git-staged-only = { $path } has a staged change that is not on disk; stage the file or unstage the change first
-err-sparse-index = the index is a sparse index, which triad cannot read; run git sparse-checkout reapply --no-sparse-index first
+err-git-staged-only = { $path } has a staged change that is not on disk; stage or unstage it first
+err-sparse-index = triad cannot read a sparse index; run git sparse-checkout reapply --no-sparse-index
 -see-op-log = see jj op log
 err-changed-since-absorb = the repository changed since the absorb, which is not undone; { -see-op-log }
 err-changed-since-split = the repository changed since the split, which is not undone; { -see-op-log }
 err-absorb-parallel-with-children = @ has children; absorb --parallel needs @ without children
-err-changed-since-preview = the repository changed since the preview at operation { $op }; nothing is written. Save again to preview it afresh
+err-changed-since-preview = the repository changed since the preview at operation { $op }; { -nothing-written }
 err-same-file = cannot save { $path }: both sides are this file, with different edits
 err-edited-while-stale = the working copy holds edits made while it was stale; run jj workspace update-stale to record them
 -nothing-written = nothing is written
@@ -664,8 +664,8 @@ err-kind-symlink = symlink
 err-kind-submodule = submodule
 err-kind-directory = directory
 err-deleted-everywhere = { $path } is deleted on every side; nothing to merge
-err-resolved-in-tree = { $path } has no conflict markers left in the working tree, so it looks resolved; mark it resolved, or put its markers back to merge it again
-err-tree-not-text = { $path }: the working-tree file is not text ({ $detail }), so it may hold edits a save would overwrite; put text with its conflict markers back, or resolve it by hand
+err-resolved-in-tree = { $path } has no conflict markers left in the working tree; mark it resolved, or restore the markers to merge it again
+err-tree-not-text = { $path }: the working-tree file is not text ({ $detail }); restore its conflict markers, or resolve it by hand
 err-not-a-directory = { $path } is not a directory
 err-mixed = diff takes two files or two directories: { $dir } is a directory, { $other } is not
 err-overlap = cannot keep both { $file } and { $below }: { $file } would be a file and a directory
@@ -710,5 +710,5 @@ component-replace = Replace
 component-replace-all = Replace All
 component-clear = Clear
 
-err-content-limit = The file holds { $actual } bytes or more, past the { $mib } MiB limit set by max-file-size-mib.
-err-marker-limit = the conflict markers, { $width } characters wide, would take { $actual } bytes, past the { $mib } MiB limit set by max-file-size-mib
+err-content-limit = the file holds { $actual } bytes or more, past the { $mib } MiB limit (max-file-size-mib)
+err-marker-limit = conflict markers { $width } characters wide would take { $actual } bytes, past the { $mib } MiB limit (max-file-size-mib)

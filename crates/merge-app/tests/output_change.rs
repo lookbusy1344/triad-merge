@@ -12,7 +12,7 @@ use tempfile::TempDir;
 
 const KEEP_EDITING: &str = "Keep Editing";
 const QUIT: &str = "Quit";
-const BANNER: &str = "out changed on disk since the merge opened: Save & Exit replaces it";
+const BANNER: &str = "out changed on disk: Save & Exit overwrites it";
 /// What the merge of [`clean`] writes.
 const MERGED: &str = "A\nb\nC\n";
 
