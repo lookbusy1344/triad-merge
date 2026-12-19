@@ -1578,6 +1578,19 @@ absorbed 3 hunks into 2 commits
 - [ ] Escape in the hunk list closes the window. The shell prints `0`.
 - [ ] `cd "$("$TRIAD_ROOT/script/gen-jj-repo" absorb-functions "$TEST/absorb-functions")"` and run `triad-merge absorb`: seven hunks of whole Python functions and one new file, which scroll. ↓ brings each selected hunk into view. `docs/test-repos.md` lists where each goes. Open hunk 6 in the diff window: it opens on `parse_amount`.
 
+### 15.5 Absorb from Split into commits
+
+```sh
+cd "$("$TRIAD_ROOT/script/gen-jj-repo" absorb-functions "$TEST/absorb-split")"
+triad-merge split
+```
+
+- [ ] The header holds Refresh, **Absorb**, Undo, Save and Done.
+- [ ] Send `cli.py` to commit 1 and type `Add a command line for invoices` as its description. Click **Absorb**. The title becomes `Absorb`. New commit 1 holds `cli.py` and keeps its description. The other hunks go to their commits, as in §15.4.
+- [ ] Done. `jj log` shows the new commit under `@`, and `jj op log -n 1` names `absorb in triad`. `jj undo` reverts all of it.
+- [ ] On a new copy, send `cli.py` to commit 1, describe it and click Save. Then click **Absorb**. The saved commit lists as a commit that a hunk can go into. Click Undo. It says `The split is undone.`, and the new commit is gone.
+- [ ] On a new copy, send a change to commit 1. In another terminal, run `touch new.txt; jj st`. Click **Absorb**. Split into commits stays open with the change sent, and says that the repository changed. Refresh lists `new.txt`.
+
 ## 16. Split a change
 
 Divide one change that mixes edits, an added file, a deleted file, a binary file and an executable bit.

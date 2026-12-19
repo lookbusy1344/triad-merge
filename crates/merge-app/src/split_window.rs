@@ -20,21 +20,28 @@
 //! to a commit, Done ends the run and writes nothing. Cancel or closing the window ends the
 //! run with 0. A close or Refresh with choices asks first ([`route_host::request_close`]).
 //! The files, the panes and the keys that route a change are in [`crate::route_view`].
+//! In jj, Absorb lists the hunks of the source with the choices, at the operation of this
+//! view's listing. Each change that the choices keep in the source then goes into the commit
+//! that wrote its lines (spec §7.5.6). The absorb window takes the place of this view in the
+//! window, with the listing, the new commits, their descriptions and the writes. When the
+//! repository moved, this view stays with its choices.
 
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, FocusHandle, IntoElement,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, IntoElement,
     ParentElement as _, Render, SharedString, Window,
 };
 use merge_session::jj_native::{
-    LineTo, Placement, Split, SplitChange, SplitRequest, SplitState, Undoable,
+    AbsorbRequest, Absorbed, HunkChoice, LineTo, Placement, Split, SplitChange, SplitRequest,
+    SplitState, Undoable,
 };
 use merge_session::repository::Discovery;
 use merge_session::resolve::ResolveError;
 use vcs::{ChangeInfo, IdKind, RepoKind};
 
+use crate::absorb_window::{self, AbsorbStart, AbsorbWindow, Handed};
 use crate::diff_window::DiffWindow;
 use crate::file_list::RouteMenu;
 use crate::new_commits::{self, NewCommits};
@@ -58,6 +65,7 @@ pub const KEEP_ID: &str = "split-keep";
 pub const NOTE_ID: &str = "split-note";
 pub const SUMMARY_ID: &str = "split-summary";
 pub const CURRENT_ID: &str = "split-current";
+pub const ABSORB_ID: &str = "split-absorb";
 
 /// A split has one new commit or more.
 const FEWEST_COMMITS: usize = 1;
@@ -84,6 +92,8 @@ pub struct SplitWindow {
     close_after_write: bool,
     /// The revset of the source before the last write, which Undo brings back.
     rev_before_write: Option<String>,
+    /// The absorb view that took the place of this view; none before Absorb.
+    absorb: Option<Entity<AbsorbWindow>>,
 }
 
 /// Open the split window on `start` and list the changes. `report` takes what Split did, for
@@ -120,6 +130,7 @@ pub fn start(
             listed: None,
             close_after_write: true,
             rev_before_write: None,
+            absorb: None,
         },
         |this, cx| match this.start.listed.take() {
             Some(listed) => this.ran(Ok(listed), LISTED, cx),
@@ -198,6 +209,94 @@ impl SplitWindow {
         self.host.changes_focus.clone()
     }
 
+    /// The absorb view that took the place of this view after Absorb.
+    #[must_use]
+    pub fn absorb_view(&self) -> Option<Entity<AbsorbWindow>> {
+        self.absorb.clone()
+    }
+
+    /// List the hunks of the source for absorb with the choices, off the UI thread, checked
+    /// against the operation of this view's listing. Then [`Self::absorb_listed`]. In jj only,
+    /// with a listing and no job.
+    fn absorb(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(listed) = self.listed.as_ref().filter(|listed| listed.repo == RepoKind::Jj) else {
+            return;
+        };
+        if self.host.busy || self.absorb.is_some() {
+            return;
+        }
+        let operation = listed.operation.clone();
+        let (to, lines) = self.host.routing.choices(cx);
+        let choices = absorb_choices(&to, &lines);
+        let commits = self.host.commits.typed(cx);
+        self.host.start_read(cx);
+        let SplitStart { cwd, rev, paths, discovery, .. } = &self.start;
+        let (cwd, rev, paths, discovery) =
+            (cwd.clone(), rev.clone(), paths.clone(), discovery.clone());
+        let placement = self.host.placement;
+        let listing = cx.background_spawn(async move {
+            let request = AbsorbRequest {
+                from: rev.as_deref(),
+                choices: &choices,
+                commits: &commits,
+                lines: &lines,
+                placement,
+                listed_at: Some(&operation),
+                ..AbsorbRequest::default()
+            };
+            merge_session::jj_native::absorb(&cwd, &paths, &request, &discovery)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let listing = listing.await;
+            crate::ignore_closed_view(
+                this.update_in(cx, |this, window, cx| this.absorb_listed(listing, window, cx)),
+            );
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Hand the new commits, their descriptions, the writes and `listing` to the absorb
+    /// window, which takes the place of this view in `window`. On an error this view stays,
+    /// with its choices, and shows the error. While the close question waits, this view also
+    /// stays: the answer is for it, and a second Absorb lists again.
+    fn absorb_listed(
+        &mut self,
+        listing: Result<Absorbed, ResolveError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.host.end_read(cx);
+        if self.host.end_if_closing(cx) {
+            return;
+        }
+        let listed = match listing {
+            Ok(_) if self.host.asking() => return cx.notify(),
+            Ok(listed) => listed,
+            Err(error) => {
+                self.host.set_note(Note::failed(&error));
+                return cx.notify();
+            }
+        };
+        let handed = Handed {
+            commits: self.host.commits.typed(cx),
+            placement: self.host.placement,
+            from_before_write: self.rev_before_write.take(),
+        };
+        let start = AbsorbStart {
+            cwd: self.start.cwd.clone(),
+            paths: self.start.paths.clone(),
+            into: None,
+            from: self.start.rev.clone(),
+            listed: Some(listed),
+            handed: Some(handed),
+            settings: self.start.settings.clone(),
+            discovery: self.start.discovery.clone(),
+        };
+        let ending = self.host.hand_over();
+        self.absorb = Some(absorb_window::take_window(start, ending, window, cx));
+    }
+
     /// Whether Split has what it writes: each commit takes a change and has a description,
     /// and no listing or write runs.
     fn can_split(&self, cx: &App) -> bool {
@@ -207,7 +306,7 @@ impl SplitWindow {
     /// Whether Done closes without a write: Save wrote commits, no change or line of a change
     /// goes to a commit now, and no new commit is added or described.
     fn finishes_unwritten(&self, cx: &App) -> bool {
-        !self.host.saved.is_empty()
+        self.host.has_saved()
             && !self.host.commits.changed(cx)
             && (1..=self.host.commits.count()).all(|commit| self.host.count(Some(commit), cx) == 0)
     }
@@ -290,8 +389,8 @@ impl SplitWindow {
             }
             (Ok(split), Some(note)) => {
                 // git keeps no operation log to undo from (spec §1.2).
-                self.host.applied_at =
-                    (split.repo == RepoKind::Jj).then(|| split.operation.clone());
+                self.host
+                    .set_applied((split.repo == RepoKind::Jj).then(|| split.operation.clone()));
                 self.keep_saved(&split, cx);
                 self.host.set_note(Note::Outcome(note.into()));
                 self.rev_before_write = match split.relist {
@@ -473,6 +572,21 @@ fn pane_titles(listed: &Split) -> [String; 2] {
     [parents, source]
 }
 
+/// The absorb choices of the split choices `to` and `lines`: each change sent whole goes into
+/// its new commit, and each divided hunk stays, so that its lines that go to no new commit
+/// stay. A split and an absorb of one source at one operation number the changes the same.
+fn absorb_choices(to: &[(usize, usize)], lines: &[LineTo]) -> Vec<HunkChoice> {
+    let mut kept: Vec<usize> = lines
+        .iter()
+        .map(|line| line.change)
+        .filter(|change| !to.iter().any(|(sent, _)| sent == change))
+        .collect();
+    kept.sort_unstable();
+    kept.dedup();
+    let new = to.iter().map(|&(hunk, commit)| HunkChoice::New { hunk, commit });
+    new.chain(kept.into_iter().map(HunkChoice::Keep)).collect()
+}
+
 impl Render for SplitWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.host.prepare(window, cx);
@@ -508,8 +622,22 @@ impl Render for SplitWindow {
             Self::finish,
             cx,
         );
-        let buttons =
-            std::iter::once(refresh.into_any_element()).chain(undo).chain([save, split]).collect();
+        // git rewrites no earlier commit, so absorb is for jj (spec §1.2).
+        let absorb = (!in_git).then(|| {
+            tool_window::button(
+                ABSORB_ID,
+                strings::absorb_title(),
+                busy || self.listed.is_none(),
+                cx,
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.absorb(window, cx)))
+            .into_any_element()
+        });
+        let buttons = std::iter::once(refresh.into_any_element())
+            .chain(absorb)
+            .chain(undo)
+            .chain([save, split])
+            .collect();
         // The buttons that add or place the new commits stand over them.
         let commit_buttons = (!in_git).then_some(placement).into_iter().chain([add]).collect();
         let skipped = self.listed.as_ref().and_then(|l| route_host::skipped_footer(&l.skipped, cx));

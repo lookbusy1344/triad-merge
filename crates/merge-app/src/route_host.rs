@@ -131,7 +131,8 @@ pub(crate) fn request_close<T: RouteHost>(
     if host.asking {
         return false;
     }
-    if host.busy || !host.has_choices(cx) {
+    // A write takes the choices, so a close waits for it. A read leaves them to lose.
+    if (host.busy && !host.reading) || !host.has_choices(cx) {
         return this.host_mut().close_requested(cx);
     }
     let answers = closing_answers(this.can_finish(cx));
@@ -288,6 +289,21 @@ impl Routing {
         }
     }
 
+    /// Lock the choices while a read of them runs, or open them again.
+    pub(crate) fn set_locked(&self, locked: bool, cx: &mut App) {
+        if let Some(view) = self.view() {
+            view.update(cx, |view, _| view.set_locked(locked));
+        }
+    }
+
+    /// Divide the hunks that `lines` names, each line choice going to its new commit, new
+    /// commit 1 at target `first_new` ([`RouteView::divide`]).
+    pub(crate) fn divide(&self, lines: &[LineTo], first_new: usize, cx: &mut App) {
+        if let Some(view) = self.view() {
+            view.update(cx, |view, cx| view.divide(lines, first_new, cx));
+        }
+    }
+
     /// Load the panes of the shown file.
     pub(crate) fn prepare(&self, window: &mut Window, cx: &mut App) {
         if let Some(view) = self.view().cloned() {
@@ -319,15 +335,37 @@ pub(crate) struct Host {
     pub placement: Placement,
     /// The write the window makes, which Undo takes back.
     write: Undoable,
-    /// The operation the last write that kept the window was made on, for Undo; none once
-    /// undone, and in git.
-    pub applied_at: Option<String>,
-    /// The new commits that writes kept, newest first, each with the number of its changes.
-    pub saved: Vec<(ChangeInfo, usize)>,
-    /// The number of rows of `saved` that the last write added, which Undo removes.
-    last_saved: usize,
+    written: Written,
     /// A question before a close or a refresh waits for its answer.
     asking: bool,
+    /// A read of the choices runs: they are locked, and a close asks first as without a job.
+    reading: bool,
+}
+
+/// A write that Undo takes back: the operation it made, and its kind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Applied {
+    operation: String,
+    write: Undoable,
+}
+
+/// The writes that kept a window, which Undo and the rows of the saved commits show.
+#[derive(Default)]
+pub(crate) struct Written {
+    /// The last write, for Undo; none once undone, and in git.
+    applied: Option<Applied>,
+    /// The new commits that writes kept, newest first, each with the number of its changes.
+    saved: Vec<(ChangeInfo, usize)>,
+    /// The number of rows of `saved` that the last write added, which Undo removes.
+    last_saved: usize,
+}
+
+/// What a host hands to the view that takes its window over: the report of the run's writes,
+/// the close that ends the run, and the writes so far.
+pub(crate) struct Ending {
+    pub report: Box<dyn Fn(&str)>,
+    pub exit: tool_window::Close,
+    pub written: Written,
 }
 
 /// What a window gives its [`Host`].
@@ -353,6 +391,7 @@ pub(crate) fn open<V: Render>(
     cx: &mut App,
 ) -> Opening<V> {
     let band_opacity = settings.colours.band_opacity;
+    let parts = HostParts { commits, report, exit, write };
     let opening = tool_window::open(
         settings.theme,
         settings.colours,
@@ -360,29 +399,37 @@ pub(crate) fn open<V: Render>(
         Some(title),
         close,
         cx,
-        move |changes_focus, cx| {
-            build(Host {
-                report,
-                close: exit,
-                fit: Fit::default(),
-                routing: Routing::default(),
-                commits,
-                busy: false,
-                note: None,
-                changes_focus,
-                commits_focus: cx.focus_handle(),
-                commits_scroll: ScrollHandle::new(),
-                band_opacity,
-                placement: Placement::default(),
-                write,
-                applied_at: None,
-                saved: Vec::new(),
-                last_saved: 0,
-                asking: false,
-            })
-        },
+        move |changes_focus, cx| build(Host::new(parts, changes_focus, band_opacity, cx)),
     );
     crate::window::then_update(opening, cx, move |view, cx| view.update(cx, opened))
+}
+
+/// Make the routing view that `build` makes from the [`Host`] of `parts` the root of `window`,
+/// in place of the view there, titled `title`. The host keeps `written`, so that Undo takes
+/// back the last write of the view it replaces. A close of the window then asks `close` of the
+/// new view. `opened` takes the view, as in [`open`].
+pub(crate) fn take_window<V: Render>(
+    (title, band_opacity): (SharedString, merge_config::settings::Themed<f32>),
+    (parts, written): (HostParts, Written),
+    close: fn(&mut V, &mut Window, &mut Context<V>) -> bool,
+    build: impl FnOnce(Host) -> V,
+    opened: impl FnOnce(&mut V, &mut Context<V>),
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<V> {
+    let changes_focus = cx.focus_handle();
+    let focus = changes_focus.clone();
+    let view =
+        cx.new(|cx| build(Host { written, ..Host::new(parts, changes_focus, band_opacity, cx) }));
+    window.set_window_title(&title);
+    crate::conflict_view::swap(&view, window, cx);
+    let weak = view.downgrade();
+    window.on_window_should_close(cx, move |window, cx| {
+        weak.update(cx, |view, cx| close(view, window, cx)).unwrap_or(true)
+    });
+    focus.focus(window, cx);
+    view.update(cx, opened);
+    view
 }
 
 /// The parts of a routing window's frame that a host fills.
@@ -400,6 +447,79 @@ pub(crate) struct Frame {
 }
 
 impl Host {
+    fn new(
+        HostParts { commits, report, exit, write }: HostParts,
+        changes_focus: FocusHandle,
+        band_opacity: merge_config::settings::Themed<f32>,
+        cx: &mut App,
+    ) -> Self {
+        Self {
+            report,
+            close: exit,
+            fit: Fit::default(),
+            routing: Routing::default(),
+            commits,
+            busy: false,
+            note: None,
+            changes_focus,
+            commits_focus: cx.focus_handle(),
+            commits_scroll: ScrollHandle::new(),
+            band_opacity,
+            placement: Placement::default(),
+            write,
+            written: Written::default(),
+            asking: false,
+            reading: false,
+        }
+    }
+
+    /// The report, the end of the run and the writes, for the view that takes this window
+    /// over. This host keeps a report that prints nothing, a close that ends nothing, and no
+    /// write.
+    pub(crate) fn hand_over(&mut self) -> Ending {
+        let report = std::mem::replace(&mut self.report, Box::new(|_| {}));
+        let exit = std::mem::replace(&mut self.close, tool_window::Close::new(|_, _| {}));
+        Ending { report, exit, written: std::mem::take(&mut self.written) }
+    }
+
+    /// Start a job that reads the choices and the descriptions: lock them until
+    /// [`Self::end_read`]. A close meanwhile asks first, as it does with no job.
+    pub(crate) fn start_read(&mut self, cx: &mut App) {
+        self.busy = true;
+        self.reading = true;
+        self.routing.set_locked(true, cx);
+        self.commits.set_locked(true, cx);
+    }
+
+    /// End the job of [`Self::start_read`] and open the choices again.
+    pub(crate) fn end_read(&mut self, cx: &mut App) {
+        self.busy = false;
+        self.reading = false;
+        self.routing.set_locked(false, cx);
+        self.commits.set_locked(false, cx);
+    }
+
+    /// Whether a question before a close or a refresh waits for its answer.
+    pub(crate) fn asking(&self) -> bool {
+        self.asking
+    }
+
+    /// The operation of the last write, which Undo takes back; none once undone, and in git.
+    pub(crate) fn applied_at(&self) -> Option<&str> {
+        self.written.applied.as_ref().map(|applied| applied.operation.as_str())
+    }
+
+    /// Keep `operation`, made by the write of this window, for Undo; none in git.
+    pub(crate) fn set_applied(&mut self, operation: Option<String>) {
+        let write = self.write;
+        self.written.applied = operation.map(|operation| Applied { operation, write });
+    }
+
+    /// Whether a write kept new commits.
+    pub(crate) fn has_saved(&self) -> bool {
+        !self.written.saved.is_empty()
+    }
+
     /// Show `note` in place of the last note and of a refusal of a whole path.
     pub(crate) fn set_note(&mut self, note: Note) {
         self.routing.refused = None;
@@ -550,7 +670,7 @@ impl Host {
         cx: &Context<T>,
     ) -> AnyElement {
         let source = (cwd.clone(), discovery.clone());
-        let off = self.busy || self.applied_at.is_none();
+        let off = self.busy || self.written.applied.is_none();
         let label = strings::absorb_undo();
         tool_window::icon_button(
             UNDO_ID,
@@ -571,8 +691,8 @@ impl Host {
         written: impl DoubleEndedIterator<Item = (ChangeInfo, usize)>,
     ) {
         let written: Vec<_> = written.rev().collect();
-        self.last_saved = written.len();
-        self.saved.splice(0..0, written);
+        self.written.last_saved = written.len();
+        self.written.saved.splice(0..0, written);
     }
 
     /// A row for each new commit that a write kept, newest first, except those `listed`
@@ -583,7 +703,7 @@ impl Host {
         cx: &'a Context<T>,
     ) -> impl Iterator<Item = AnyElement> + 'a {
         let state = State { disabled: true, ..State::default() };
-        self.saved.iter().filter(move |(commit, _)| !listed(commit)).enumerate().map(
+        self.written.saved.iter().filter(move |(commit, _)| !listed(commit)).enumerate().map(
             move |(ix, (commit, changes))| {
                 let row = strings::split_saved(commit, *changes);
                 pick_list::row(saved_id(ix), &row, state, cx).into_any_element()
@@ -636,17 +756,15 @@ pub(crate) fn write_button<T: 'static>(
 /// Undo the last write of `this` in the repository at `cwd`, off the UI thread.
 fn undo<T: RouteHost>(this: &mut T, (cwd, discovery): (PathBuf, Discovery), cx: &mut Context<T>) {
     let host = this.host_mut();
-    let Some(applied_at) = host.applied_at.clone().filter(|_| !host.busy) else {
+    let Some(Applied { operation, write }) = host.written.applied.clone().filter(|_| !host.busy)
+    else {
         return;
     };
     host.busy = true;
-    let write = host.write;
     let undone = cx.background_spawn(async move {
         match write {
-            Undoable::Absorb => {
-                merge_session::jj_native::undo_absorb(&cwd, &applied_at, &discovery)
-            }
-            Undoable::Split => merge_session::jj_native::undo_split(&cwd, &applied_at, &discovery),
+            Undoable::Absorb => merge_session::jj_native::undo_absorb(&cwd, &operation, &discovery),
+            Undoable::Split => merge_session::jj_native::undo_split(&cwd, &operation, &discovery),
         }
     });
     tool_window::receive(undone, undone_in, cx);
@@ -661,11 +779,13 @@ fn undone_in<T: RouteHost>(
 ) {
     let host = this.host_mut();
     host.busy = false;
-    if let Ok(Undone { stale }) = undone {
-        let note = strings::undone(host.write, stale);
+    if let Ok(Undone { stale }) = undone
+        && let Some(Applied { write, .. }) = host.written.applied.take()
+    {
+        let note = strings::undone(write, stale);
         (host.report)(&note);
-        host.applied_at = None;
-        host.saved.drain(..std::mem::take(&mut host.last_saved));
+        let written = &mut host.written;
+        written.saved.drain(..std::mem::take(&mut written.last_saved));
         host.set_note(if stale { Note::warning(note) } else { Note::Outcome(note.into()) });
     }
     if this.host().end_if_closing(cx) {

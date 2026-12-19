@@ -358,6 +358,7 @@ fn run_absorb(
         into: absorb.into,
         from: absorb.from,
         listed: listing.and_then(Listing::absorb),
+        handed: None,
         settings,
         discovery: repo.discovery().clone(),
     };

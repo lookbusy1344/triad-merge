@@ -57,7 +57,8 @@ struct PathChange {
     path: Utf8PathBuf,
     before: Value,
     after: Value,
-    /// For a file that holds text on both sides: the text in `HEAD` and on disk.
+    /// For a file that holds text in `HEAD` and on disk, or that a deletion empties: the
+    /// text in `HEAD` and on disk.
     text: Option<[Vec<u8>; 2]>,
 }
 
@@ -209,6 +210,13 @@ impl GitRepository {
             match (before, after) {
                 (Version::Absent, Version::Absent) => continue,
                 (Version::Absent, _) => items.push(whole(ChangeKind::Added)),
+                // A deleted text file is a file with no lines on disk, so that its lines
+                // divide as the lines of a changed file do.
+                (Version::File { bytes: left, .. }, Version::Absent) if !left.is_empty() => {
+                    let right = Vec::new();
+                    items.extend(Item::hunks(index, [&left, &right], hunks(&left, &right)));
+                    text = Some([left, right]);
+                }
                 (_, Version::Absent) => items.push(whole(ChangeKind::Deleted)),
                 (
                     Version::File { bytes: left, executable: left_exec },

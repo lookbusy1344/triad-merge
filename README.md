@@ -40,9 +40,9 @@ jj records conflicts in commits, so a rebase never stops. `triad-merge stack` sh
 
 ### Split into commits
 
-`triad-merge split` divides the work in `@` into up to nine new commits. The files of `@` and the new commits share a column, and the panes show the current file. Send each hunk or file to a commit with a key, or click its dot to step it to the next commit. Give each commit a description. Colours show the commit of each change. The new commits go in order below `@`, or in parallel on its parents. In git, `split` divides the working tree against `HEAD` into new commits on `HEAD`. ([Guide](docs/USER-GUIDE.md#split-into-commits))
+`triad-merge split` divides the work in `@` into up to nine new commits. The files of `@` and the new commits share a column, and the panes show the current file. Send each hunk or file to a commit with a key, or click its dot to step it to the next commit. Give each commit a description. Colours show the commit of each change. The new commits go in order below `@`, or in parallel on its parents. In jj, **Absorb** keeps the new commits and sends each other hunk to the commit that last changed its lines, in one operation. In git, `split` divides the working tree against `HEAD` into new commits on `HEAD`. ([Guide](docs/USER-GUIDE.md#split-into-commits))
 
-![Split into commits: a column with four files over @ and three new commits with their descriptions, and the panes of discounts.py with one line of a rewritten function going to commit 3 on a purple band and its other lines to commit 2 on an orange band](images/split.png)
+![Split into commits: Absorb in the header, a column with four files over @ and three new commits with their descriptions, and the panes of discounts.py with one line of a rewritten function going to commit 3 on a purple band and its other lines to commit 2 on an orange band](images/split.png)
 
 ### Absorb
 

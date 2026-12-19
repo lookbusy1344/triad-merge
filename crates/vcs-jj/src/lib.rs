@@ -16,7 +16,7 @@ pub mod tool_config;
 mod undo;
 
 pub use absorb::{
-    AbsorbHunk, AbsorbRequest, Absorbed, DEFAULT_INTO, Destination, Goes, HunkChoice, Stay,
+    AbsorbHunk, AbsorbRequest, Absorbed, DEFAULT_INTO, Destination, Goes, HunkChoice, Start, Stay,
 };
 pub use evolog::{ChangeVersion, Evolog, ResolvedPair, VersionOperation};
 pub use history::{FileVersion, PreviousVersion, VersionState};
@@ -111,9 +111,6 @@ pub enum JjError {
     /// `diff --op` at an operation before the workspace had a working copy.
     #[error("the workspace has no @ at operation {0}")]
     NoWorkingCopyAt(String),
-    /// `absorb --move` or `--keep` of a hunk that does not exist.
-    #[error("no hunk {hunk}; there are {count}")]
-    NoHunk { hunk: usize, count: usize },
     /// `absorb --move` to a commit outside the ones a hunk may go into.
     #[error("{0} is not a mutable ancestor of @ in --into")]
     NotADestination(String),
@@ -124,8 +121,8 @@ pub enum JjError {
     /// Line choices of a hunk that goes into an existing commit.
     #[error("change {0}: a hunk with line choices can only stay or go into a new commit")]
     LinesIntoExisting(usize),
-    /// `split --parallel` of a commit with children, which would lose the changes it moves:
-    /// `@`, or the change ID of the commit `-r` names.
+    /// `--parallel` with a source that has children, which would lose the changes it moves:
+    /// `@`, or the change ID of the source that `-r` or `--from` names.
     #[error("{0} has children; --parallel splits only a commit without children")]
     ParallelWithChildren(String),
     /// A source of `split -r` or `absorb --from` whose commit ID names a hidden commit. A
@@ -136,10 +133,6 @@ pub enum JjError {
     /// name other hunks now.
     #[error("the repository changed since operation {0}; list the hunks again")]
     RepositoryMoved(String),
-    /// `absorb --parallel` of a working-copy commit with children, which would lose the
-    /// changes the new commits take.
-    #[error("@ has children; absorb --parallel needs @ without children")]
-    AbsorbParallelWithChildren,
     /// The undo of a write that is no longer the repository's last operation.
     #[error("the repository changed since the {0}, which is not undone; see jj op log")]
     ChangedSince(Undoable),

@@ -1,7 +1,9 @@
-//! `absorb`: each hunk of the working-copy commit against its parents, with the ancestor it
-//! goes into, moved there on request. A whole path stays until a choice moves it into a
-//! commit that no later commit changes it in. A hunk, or a whole path, can also go into a new
-//! commit between `@` and its parents (`DESIGN.md` §I4).
+//! The routing of the changes of one source, `@` by default, that `absorb` and `split` share:
+//! each hunk of the source against its parents, with the ancestor it goes into, moved there
+//! on request. A whole path stays until a choice moves it into a commit that no later commit
+//! changes it in. A hunk, or a whole path, can also go into a new commit between the source
+//! and its parents (`DESIGN.md` §I4, §I8). `split` is a routing with no existing commits,
+//! with each change in the source at the start.
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -26,7 +28,7 @@ use pollster::FutureExt as _;
 use vcs::{ChangeInfo, IdKind, VcsError};
 
 use crate::native::{Mutated, Rewrite};
-use crate::{JjError, JjRepository, Revsets, backend};
+use crate::{JjError, JjRepository, Revsets, Undoable, backend};
 use vcs::split::{
     ChangeKind, LineCounter, LineTargets, LineTo, Placement, RangePair, SplitError, assign_lines,
     push_hunk,
@@ -138,6 +140,17 @@ pub enum HunkChoice {
     New { hunk: usize, commit: usize },
 }
 
+/// Where each change of a routing is before the choices apply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Start {
+    /// Each hunk is in the commit that wrote its lines, where one commit did. This reads the
+    /// annotation of each changed file.
+    #[default]
+    Annotated,
+    /// Each change is in the source, as [`Stay::Kept`]. No annotation is read.
+    Source,
+}
+
 /// What an `absorb` call lists and writes.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AbsorbRequest<'a> {
@@ -156,6 +169,8 @@ pub struct AbsorbRequest<'a> {
     pub placement: Placement,
     /// The revset of the one commit to absorb from; `@` without one.
     pub from: Option<&'a str>,
+    /// Where each change is before the choices apply.
+    pub start: Start,
     pub apply: bool,
     /// The operation a listing read; the write refuses when the repository moved past it.
     pub listed_at: Option<&'a str>,
@@ -194,6 +209,15 @@ pub struct Absorbed {
 /// The operation an apply writes.
 pub(crate) const DESCRIPTION: &str = "absorb in triad";
 
+/// The revset of the commits a split may move changes into: none.
+pub(crate) const NO_COMMITS: &str = "none()";
+
+/// What a routing found: the report of the call, and the source as it read it.
+pub(crate) struct Routed {
+    pub(crate) absorbed: Absorbed,
+    pub(crate) source: ChangeInfo,
+}
+
 /// `paths` as paths in the repository.
 fn repo_paths(paths: &[Utf8PathBuf]) -> Result<Vec<RepoPathBuf>, VcsError> {
     paths
@@ -203,6 +227,31 @@ fn repo_paths(paths: &[Utf8PathBuf]) -> Result<Vec<RepoPathBuf>, VcsError> {
                 .map_err(|_| VcsError::OutsideRepository(path.clone()))
         })
         .collect()
+}
+
+/// The compacted annotation of the parents' text of `file` over `domain`: each commit with
+/// the byte range of the lines it wrote.
+fn annotate(
+    repo: &MutableRepo,
+    source: &Commit,
+    file: &ChangedFile,
+    domain: &std::sync::Arc<jj_lib::revset::ResolvedRevsetExpression>,
+) -> Result<Vec<(CommitId, Range<usize>)>, VcsError> {
+    let mut annotator = FileAnnotator::with_file_content(source, &file.path, file.left.clone());
+    annotator.compute(repo, domain).block_on().map_err(backend("annotating a file"))?;
+    // A line no commit in the domain wrote is the source's own when a commit outside the
+    // domain sits between them: it has no commit to go into either.
+    Ok(annotator
+        .to_annotation()
+        .compact_line_ranges()
+        .filter_map(|(commit, range)| Some((commit.ok()?.id().clone(), range)))
+        .filter(|(commit, _)| commit != source.id())
+        .collect())
+}
+
+/// The paths under `paths`; every path without any.
+fn matcher(paths: &[RepoPathBuf]) -> Box<dyn Matcher> {
+    if paths.is_empty() { Box::new(EverythingMatcher) } else { Box::new(PrefixMatcher::new(paths)) }
 }
 
 /// The source of an absorb: its commit, whether it is `@` and divergent, and its parents.
@@ -320,14 +369,17 @@ fn check_write(
     planned: &[Planned],
     request: &AbsorbRequest<'_>,
     has_children: bool,
+    source_name: &str,
 ) -> Result<(), VcsError> {
     if let Some(empty) =
         (1..=request.commits.len()).find(|k| !planned.iter().any(|change| change.feeds(*k)))
     {
-        return Err(backend("choosing a hunk")(SplitError::EmptyCommit(empty)));
+        return Err(backend("choosing the changes")(SplitError::EmptyCommit(empty)));
     }
     if request.placement == Placement::Parallel && has_children {
-        return Err(backend("absorbing in parallel")(JjError::AbsorbParallelWithChildren));
+        return Err(backend("routing in parallel")(JjError::ParallelWithChildren(
+            source_name.to_owned(),
+        )));
     }
     Ok(())
 }
@@ -356,6 +408,15 @@ impl JjRepository {
     /// [`JjError::RepositoryMoved`] when the repository has moved past it;
     /// [`VcsError::Immutable`]; and the errors of a write ([`JjRepository::write_conflict`]).
     pub fn absorb(&mut self, request: &AbsorbRequest<'_>) -> Result<Absorbed, VcsError> {
+        Ok(self.route(request, Undoable::Absorb)?.absorbed)
+    }
+
+    /// The routing of [`JjRepository::absorb`], written as the operation of `kind`.
+    pub(crate) fn route(
+        &mut self,
+        request: &AbsorbRequest<'_>,
+        kind: Undoable,
+    ) -> Result<Routed, VcsError> {
         let repo_paths = repo_paths(request.paths)?;
         let into = request.into.unwrap_or(DEFAULT_INTO);
         let revsets = self.revsets()?;
@@ -383,11 +444,7 @@ impl JjRepository {
                 .parent_tree(repo.index())
                 .block_on()
                 .map_err(backend("merging the parents"))?;
-            let matcher: Box<dyn Matcher> = if repo_paths.is_empty() {
-                Box::new(EverythingMatcher)
-            } else {
-                Box::new(PrefixMatcher::new(&repo_paths))
-            };
+            let matcher = matcher(&repo_paths);
             let (changed, skipped) =
                 this.changed_files(&parent_tree, &source.tree(), matcher.as_ref(), &source_name)?;
             let children = this.evaluate(
@@ -395,13 +452,14 @@ impl JjRepository {
                 &format!("children({})", source.id().hex()),
                 &Revsets::default(),
             )?;
-            let mut planned = this.plan(repo, &source, &changed, (&domain, &destinations))?;
+            let mut planned =
+                this.plan(repo, &source, &changed, (&domain, &destinations), request.start)?;
             for choice in request.choices {
                 this.choose(repo, choice, &destinations, &revsets, &mut planned, request)?;
             }
             choose_lines(&changed, &mut planned, request)?;
             if request.apply {
-                check_write(&planned, request, !children.is_empty())?;
+                check_write(&planned, request, !children.is_empty(), &source_name)?;
             }
             let targets: BTreeSet<&CommitId> =
                 planned.iter().filter_map(|change| destination(&change.goes)).collect();
@@ -425,7 +483,7 @@ impl JjRepository {
             let parents = this.change_infos(repo, source.parent_ids())?;
             let divergent = crate::native::is_divergent(repo, &source)?;
             let mutated = Mutated {
-                description: DESCRIPTION.to_owned(),
+                description: kind.description().to_owned(),
                 target: source.clone(),
                 path: None,
                 roots,
@@ -446,7 +504,8 @@ impl JjRepository {
         ) = listed;
         let commits = self.change_infos(self.repo.as_ref(), &written)?;
         let relist = crate::native::relist(&source, divergent, &rewrite);
-        Ok(Absorbed {
+        let source_info = self.change_info(&source)?;
+        let absorbed = Absorbed {
             operation,
             at: crate::commit_id(source.id()),
             working_copy,
@@ -458,7 +517,8 @@ impl JjRepository {
             has_children,
             rewrite,
             relist,
-        })
+        };
+        Ok(Routed { absorbed, source: source_info })
     }
 
     /// The source of an absorb: the one commit `from` names, or `@` without it. Whether it is
@@ -573,38 +633,44 @@ impl JjRepository {
         planned: &mut [Planned],
         request: &AbsorbRequest<'_>,
     ) -> Result<(), VcsError> {
-        let refuse = |error| backend("choosing a hunk")(error);
-        let (number, goes) = match choice {
-            HunkChoice::Keep(number) => (*number, Goes::Stays(Stay::Kept)),
-            HunkChoice::New { hunk, commit } => {
+        let refuse = |error| backend("choosing the changes")(error);
+        let number = match choice {
+            HunkChoice::Keep(hunk)
+            | HunkChoice::New { hunk, .. }
+            | HunkChoice::Move { hunk, .. } => *hunk,
+        };
+        let count = planned.len();
+        let index = number
+            .checked_sub(1)
+            .filter(|index| *index < count)
+            .ok_or_else(|| refuse(SplitError::NoChange { change: number, count }))?;
+        let goes = match choice {
+            HunkChoice::Keep(_) => Goes::Stays(Stay::Kept),
+            HunkChoice::New { commit, .. } => {
                 let count = request.commits.len();
                 if !(1..=count).contains(commit) {
-                    return Err(backend("choosing a hunk")(SplitError::NoCommit {
-                        commit: *commit,
-                        count,
-                    }));
+                    return Err(refuse(SplitError::NoCommit { commit: *commit, count }));
                 }
-                (*hunk, Goes::New(*commit))
+                Goes::New(*commit)
             }
-            HunkChoice::Move { hunk, rev } => {
+            HunkChoice::Move { rev, .. } => {
                 let commit = self.one_commit(repo, rev, revsets)?;
                 if !destinations.iter().any(|d| d.id() == commit.id()) {
-                    return Err(backend("choosing a hunk's commit")(JjError::NotADestination(
+                    return Err(backend("choosing the changes")(JjError::NotADestination(
                         rev.clone(),
                     )));
                 }
-                (*hunk, Goes::Into(commit.id().clone()))
+                Goes::Into(commit.id().clone())
             }
         };
-        let count = planned.len();
-        let change = number
-            .checked_sub(1)
-            .and_then(|index| planned.get_mut(index))
-            .ok_or_else(|| refuse(JjError::NoHunk { hunk: number, count }))?;
+        let change = &mut planned[index];
         if let Some(blocker) = destination(&goes).and_then(|target| change.blocked.get(target)) {
             let blocker = repo.store().get_commit(blocker).map_err(backend("reading a commit"))?;
             let commit = self.change_info(&blocker)?.id(IdKind::Change).to_owned();
-            return Err(refuse(JjError::WholePathChanged { change: number, commit }));
+            return Err(backend("choosing the changes")(JjError::WholePathChanged {
+                change: number,
+                commit,
+            }));
         }
         change.goes = goes;
         Ok(())
@@ -613,7 +679,7 @@ impl JjRepository {
     /// Each file's hunks, each with the commit its annotation over `domain` gives, kept
     /// only where jj's merge takes the hunk into that commit's file without a conflict;
     /// then a file's change of the executable bit; each whole path in its place, staying,
-    /// with the `destinations` it does not fit.
+    /// with the `destinations` it does not fit. With [`Start::Source`], each hunk stays.
     fn plan(
         &self,
         repo: &MutableRepo,
@@ -623,6 +689,7 @@ impl JjRepository {
             &std::sync::Arc<jj_lib::revset::ResolvedRevsetExpression>,
             &[Commit],
         ),
+        start: Start,
     ) -> Result<Vec<Planned>, VcsError> {
         let mut planned = Vec::new();
         for entry in &changed.order {
@@ -640,17 +707,10 @@ impl JjRepository {
                 PathEntry::File(index) => index,
             };
             let file = &changed.files[index];
-            let mut annotator =
-                FileAnnotator::with_file_content(source, &file.path, file.left.clone());
-            annotator.compute(repo, domain).block_on().map_err(backend("annotating a file"))?;
-            let annotation = annotator.to_annotation();
-            // A line no commit in the domain wrote is the source's own when a commit outside
-            // the domain sits between them: it has no commit to go into either.
-            let ranges: Vec<(CommitId, Range<usize>)> = annotation
-                .compact_line_ranges()
-                .filter_map(|(commit, range)| Some((commit.ok()?.id().clone(), range)))
-                .filter(|(commit, _)| commit != source.id())
-                .collect();
+            let ranges = match start {
+                Start::Annotated => annotate(repo, source, file, domain)?,
+                Start::Source => Vec::new(),
+            };
             // Each target's text of the file, read once; none when it holds no plain file.
             let mut texts: BTreeMap<CommitId, Option<Vec<u8>>> = BTreeMap::new();
             // The hunks of the file each target takes so far, in line order: a hunk goes in
@@ -659,7 +719,11 @@ impl JjRepository {
             let diff = ContentDiff::by_line([&file.left, &file.right]);
             for hunk in diff.hunk_ranges().filter(|hunk| hunk.kind == DiffHunkKind::Different) {
                 let (left, right) = (hunk.ranges[0].clone(), hunk.ranges[1].clone());
-                let goes = match target(&ranges, &left) {
+                let found = match start {
+                    Start::Annotated => target(&ranges, &left),
+                    Start::Source => None,
+                };
+                let goes = match found {
                     Some(commit) => {
                         let text = match texts.entry(commit.clone()) {
                             Entry::Occupied(found) => found.into_mut(),
@@ -681,6 +745,7 @@ impl JjRepository {
                             None => Goes::Stays(Stay::NoCommit),
                         }
                     }
+                    None if start == Start::Source => Goes::Stays(Stay::Kept),
                     None => Goes::Stays(Stay::NoCommit),
                 };
                 let part = Part::Hunk { file: index, left, right };
@@ -835,7 +900,11 @@ impl JjRepository {
                     skipped.push((shown(), vcs::split::BINARY_REASON.to_owned()));
                     continue;
                 }
-                let kind = if before.is_none() { ChangeKind::Added } else { ChangeKind::Other };
+                let kind = match (before, after) {
+                    (None, _) => ChangeKind::Added,
+                    (_, None) => ChangeKind::Deleted,
+                    _ => ChangeKind::Other,
+                };
                 changed.order.push(PathEntry::Whole(changed.wholes.len()));
                 changed.wholes.push(WholePath {
                     path: entry.path,
@@ -854,6 +923,17 @@ impl JjRepository {
             let left = self.read_file(&entry.path, left_id)?;
             if vcs::split::is_binary(&left) || vcs::split::is_binary(&right) {
                 skipped.push((shown(), vcs::split::BINARY_REASON.to_owned()));
+                continue;
+            }
+            // An empty file has no lines: its deletion is one whole change.
+            if deleted && left.is_empty() {
+                changed.order.push(PathEntry::Whole(changed.wholes.len()));
+                changed.wholes.push(WholePath {
+                    path: entry.path,
+                    kind: ChangeKind::Deleted,
+                    before: before.clone(),
+                    after: None,
+                });
                 continue;
             }
             changed.order.push(PathEntry::File(changed.files.len()));
@@ -900,7 +980,13 @@ impl JjRepository {
                 .collect::<Result<BTreeMap<_, _>, VcsError>>()?;
             let mut builder = MergedTreeBuilder::new(parent.clone());
             for (path, value) in &values {
-                builder.set_or_remove((*path).clone(), value.clone());
+                // A path with no file stays as the parents hold it: a removal would also
+                // remove a directory there, which a later check could then not see.
+                let base = parent.path_value(path).block_on().map_err(backend("reading a tree"))?;
+                let directory = matches!(base.as_resolved(), Some(Some(TreeValue::Tree(_))));
+                if value.is_some() || !directory {
+                    builder.set_or_remove((*path).clone(), value.clone());
+                }
             }
             let tree = builder.write_tree().block_on().map_err(backend("writing a tree"))?;
             check_written(&tree, &values)?;
@@ -940,6 +1026,8 @@ impl JjRepository {
                 ]))
                 .block_on()
                 .map_err(backend("merging the tree of @"))?;
+                let moved: HashSet<&RepoPath> = paths.iter().map(AsRef::as_ref).collect();
+                crate::split::confined(&at.tree(), &tree, &moved)?;
                 Some(tree)
             }
         };
@@ -1117,16 +1205,15 @@ fn choose_lines(
     let count = planned.len();
     for choice in request.lines {
         let hunk = choice.change;
-        let index = hunk
-            .checked_sub(1)
-            .filter(|index| *index < count)
-            .ok_or_else(|| backend("choosing lines")(JjError::NoHunk { hunk, count }))?;
+        let index = hunk.checked_sub(1).filter(|index| *index < count).ok_or_else(|| {
+            backend("choosing the changes")(SplitError::NoChange { change: hunk, count })
+        })?;
         let change = &mut planned[index];
         let to = match change.goes {
             Goes::New(commit) => Some(commit),
             Goes::Stays(_) => None,
             Goes::Into(_) => {
-                return Err(backend("choosing lines")(JjError::LinesIntoExisting(hunk)));
+                return Err(backend("choosing the changes")(JjError::LinesIntoExisting(hunk)));
             }
         };
         assign_lines(
@@ -1136,7 +1223,7 @@ fn choose_lines(
             &mut change.line_to,
             request.commits.len(),
         )
-        .map_err(backend("choosing lines"))?;
+        .map_err(backend("choosing the changes"))?;
     }
     Ok(())
 }

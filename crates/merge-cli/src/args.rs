@@ -475,8 +475,9 @@ enum Command {
         /// ancestors.
         #[arg(long, value_name = "REVSET")]
         into: Option<String>,
-        /// The commit to absorb from, in place of `@`.
-        #[arg(short = 'f', long, value_name = "REV")]
+        /// The commit to absorb from, in place of `@`. `-r` and `--revision` name it as
+        /// `split` does.
+        #[arg(short = 'f', long, short_alias = 'r', alias = "revision", value_name = "REV")]
         from: Option<String>,
         /// Send hunk N into the commit REV names.
         #[arg(long = "move", value_name = "N=REV", value_parser = hunk_move)]
@@ -1834,6 +1835,20 @@ mod tests {
             ok(&["absorb", "-f", "xyz", "--list"]),
             Invocation::Batch(Batch::Jj(JjBatch::Absorb { from: Some(rev), .. })) if rev == "xyz"
         ));
+    }
+
+    #[test]
+    fn absorb_takes_the_source_option_of_split_as_a_second_name() {
+        for args in [["absorb", "-r", "@-"], ["absorb", "--revision", "@-"]] {
+            assert_eq!(
+                ok(&args),
+                Invocation::Window(Window::Absorb(Absorb {
+                    paths: vec![],
+                    into: None,
+                    from: Some("@-".to_owned()),
+                }))
+            );
+        }
     }
 
     #[test]

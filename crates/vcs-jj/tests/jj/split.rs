@@ -206,8 +206,81 @@ fn text_in(fixture: &Fixture, name: &str, path: &str) -> Stored {
     fixture.tree_entries(&commit.commit)[path].clone()
 }
 
+/// `base` holds `d.txt`, three lines, and the empty `e.txt`. `@` on it deletes both.
+fn deleted_files() -> Fixture {
+    let fixture = Fixture::new();
+    let base = fixture.commit_entries_on(
+        &[],
+        "base",
+        &[("d.txt", Entry::File(b"1\n2\n3\n")), ("e.txt", Entry::File(b""))],
+    );
+    let wc = fixture.commit_over(&[&base], "work in progress", &[("d.txt", None), ("e.txt", None)]);
+    fixture.edit(&wc);
+    fixture.check_out_to_disk();
+    fixture
+}
+
 mod jj_repo {
     use super::*;
+
+    #[test]
+    fn a_deleted_text_file_is_a_hunk_and_a_deleted_empty_file_is_whole() {
+        assert_eq!(
+            rows(&listed(&deleted_files())),
+            [
+                (1, "d.txt".into(), ChangeKind::Hunk, Some([0, 3, 0, 0]), None),
+                (2, "e.txt".into(), ChangeKind::Deleted, None, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_deleted_symlink_is_a_whole_deletion() {
+        let fixture = Fixture::new();
+        let base = fixture.commit_entries_on(&[], "base", &[("link", Entry::Symlink("elsewhere"))]);
+        let wc = fixture.commit_over(&[&base], "work in progress", &[("link", None)]);
+        fixture.edit(&wc);
+        fixture.check_out_to_disk();
+        assert_eq!(rows(&listed(&fixture)), [(1, "link".into(), ChangeKind::Deleted, None, None)]);
+    }
+
+    #[test]
+    fn a_commit_that_takes_some_removed_lines_of_a_deleted_file_keeps_the_others() {
+        let fixture = deleted_files();
+        let lines = [line(LineSide::Removed, 0..1, 1)];
+        lines_applied(&fixture, &["first"], &[], &lines, Placement::UnderWorkingCopy)
+            .expect("the split is written");
+        assert_eq!(text_in(&fixture, "first", "d.txt"), file("2\n3\n"));
+        let at = fixture.tree_entries(&fixture.working_copy_commit());
+        assert!(!at.contains_key("d.txt"));
+    }
+
+    #[test]
+    fn in_parallel_at_keeps_the_removed_lines_of_a_deleted_file_that_stay() {
+        let fixture = deleted_files();
+        let lines = [line(LineSide::Removed, 0..1, 1)];
+        lines_applied(&fixture, &["first"], &[], &lines, Placement::Parallel)
+            .expect("the split is written");
+        assert_eq!(text_in(&fixture, "first", "d.txt"), file("2\n3\n"));
+        assert_eq!(text_in(&fixture, "work in progress", "d.txt"), file("1\n"));
+    }
+
+    #[test]
+    fn a_commit_that_takes_every_removed_line_of_a_deleted_file_deletes_it() {
+        let fixture = deleted_files();
+        let lines = [line(LineSide::Removed, 0..3, 1)];
+        lines_applied(&fixture, &["first"], &[], &lines, Placement::Parallel)
+            .expect("the split is written");
+        let first = fixture
+            .visible_commits()
+            .into_iter()
+            .find(|v| v.description == "first")
+            .expect("the new commit");
+        let entries = fixture.tree_entries(&first.commit);
+        assert!(!entries.contains_key("d.txt"));
+        assert_eq!(entries["e.txt"], file(""));
+        assert_eq!(text_in(&fixture, "work in progress", "d.txt"), file("1\n2\n3\n"));
+    }
 
     #[test]
     fn a_commit_takes_the_removed_lines_it_does_not_take_then_the_added_lines_it_takes() {
@@ -338,7 +411,7 @@ mod jj_repo {
                 (1, "a.txt".into(), ChangeKind::Hunk, Some([1, 2, 1, 2]), None),
                 (2, "a.txt".into(), ChangeKind::Hunk, Some([7, 8, 7, 8]), None),
                 (3, "b.txt".into(), ChangeKind::Hunk, Some([1, 2, 1, 2]), None),
-                (4, "gone.txt".into(), ChangeKind::Deleted, None, None),
+                (4, "gone.txt".into(), ChangeKind::Hunk, Some([0, 1, 0, 0]), None),
                 (5, "new.txt".into(), ChangeKind::Added, None, None),
                 (6, "run.sh".into(), ChangeKind::Hunk, Some([1, 2, 1, 2]), None),
                 (7, "run.sh".into(), ChangeKind::Mode, None, None),
@@ -637,8 +710,8 @@ mod jj_repo {
             listed,
             [
                 (1, "dir".into(), ChangeKind::Added),
-                (2, "dir/child".into(), ChangeKind::Deleted),
-                (3, "node".into(), ChangeKind::Deleted),
+                (2, "dir/child".into(), ChangeKind::Hunk),
+                (3, "node".into(), ChangeKind::Hunk),
                 (4, "node/child".into(), ChangeKind::Added),
             ]
         );

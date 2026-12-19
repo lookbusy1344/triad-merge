@@ -16,9 +16,9 @@ mod jj_repo {
     use gpui_kit::{Entity, TestAppContext};
     use merge_app::file_list::{LIST_ID, count_id, dot_id, file_id, rest_count_id};
     use merge_app::split_window::{
-        self, ADD_ID, COMMITS_COUNT_ID, COMMITS_ID, CURRENT_ID, KEEP_ID, PLACEMENT_ID, REFRESH_ID,
-        SAVE_ID, SPLIT_ID, SUMMARY_ID, SplitStart, SplitWindow, UNDO_ID, commit_id, description_id,
-        remove_id, saved_id,
+        self, ABSORB_ID, ADD_ID, COMMITS_COUNT_ID, COMMITS_ID, CURRENT_ID, KEEP_ID, PLACEMENT_ID,
+        REFRESH_ID, SAVE_ID, SPLIT_ID, SUMMARY_ID, SplitStart, SplitWindow, UNDO_ID, commit_id,
+        description_id, remove_id, saved_id,
     };
     use merge_app::{ExitCode, WindowSettings};
     use merge_core::diff2::Side;
@@ -1186,6 +1186,204 @@ mod jj_repo {
         assert_eq!(targets(cx, &started.view), [None, None, None]);
     }
 
+    #[gpui_kit::test]
+    fn absorb_keeps_the_new_commits_and_sends_the_other_hunks_to_the_commits_that_wrote_them(
+        cx: &mut TestAppContext,
+    ) {
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        describe(cx, &started, 1, "Spell out two");
+        send(cx, &started, "1");
+        click(cx, started.window, ABSORB_ID);
+        let absorb = cx.read(|cx| started.view.read(cx).absorb_view()).expect("the absorb view");
+        // The window shows the absorb view in place of the split view.
+        assert!(shown(cx, started.window, merge_app::absorb_window::DONE_ID));
+        assert!(!shown(cx, started.window, SPLIT_ID));
+        let destinations = cx.read(|cx| absorb.read(cx).destinations().len());
+        assert_eq!(destinations, 1, "base");
+        click(cx, started.window, merge_app::absorb_window::DONE_ID);
+        // One operation: change 1 into the new commit, the rest into base.
+        let base = named(&fixture, "base");
+        assert_eq!(
+            fixture.held_in(&base.commit, "a.txt"),
+            Held::File(b"1\n2\n3\n4\n5\nSIX\n7\n".to_vec())
+        );
+        assert_eq!(fixture.held_in(&base.commit, "b.txt"), Held::File(B_AFTER.to_vec()));
+        let first = named(&fixture, "Spell out two");
+        assert_eq!(first.parents, std::slice::from_ref(&base.commit.commit));
+        assert_eq!(fixture.held_in(&first.commit, "a.txt"), Held::File(A_AFTER.to_vec()));
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn absorb_keeps_the_lines_sent_to_a_new_commit_and_the_other_lines_in_at(
+        cx: &mut TestAppContext,
+    ) {
+        // One hunk: 2 becomes A, B and C. In @, A is bytes 2..4 and B 4..6.
+        let fixture = one_file(b"1\n2\n3\n", b"1\nA\nB\nC\n3\n");
+        let (started, _) = start(cx, &fixture);
+        press_on_selection(cx, &started, Side::Right, 2..5, "1");
+        describe(cx, &started, 1, "A and B");
+        click(cx, started.window, ABSORB_ID);
+        click(cx, started.window, merge_app::absorb_window::DONE_ID);
+        let first = named(&fixture, "A and B");
+        assert_eq!(
+            fixture.held_in(&first.commit, "c.txt"),
+            Held::File(b"1\n2\nA\nB\n3\n".to_vec())
+        );
+        let base = named(&fixture, "base");
+        assert_eq!(fixture.held_in(&base.commit, "c.txt"), Held::File(b"1\n2\n3\n".to_vec()));
+        let at = fixture.working_copy_commit();
+        assert_eq!(fixture.held_in(&at, "c.txt"), Held::File(b"1\nA\nB\nC\n3\n".to_vec()));
+    }
+
+    #[gpui_kit::test]
+    fn absorb_after_the_repository_moved_on_keeps_the_split_view_and_its_choices(
+        cx: &mut TestAppContext,
+    ) {
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        let operation = fixture.operation_ids()[0].clone();
+        // Change 3, in b.txt, goes to commit 1.
+        press(cx, started.window, "secondary-down");
+        press(cx, started.window, "secondary-down");
+        send(cx, &started, "1");
+        describe(cx, &started, 1, "Shout x");
+        assert_eq!(targets(cx, &started.view), [None, None, Some(1)]);
+        // A file added since the listing is change 1 now, and b.txt change 4.
+        std::fs::write(fixture.root().join("0.txt"), b"0\n").expect("0.txt is written");
+        let mut repo = vcs_jj::JjRepository::discover(fixture.root()).expect("the repository");
+        vcs::Repository::snapshot(&mut repo).expect("the snapshot");
+        click(cx, started.window, ABSORB_ID);
+        assert!(cx.read(|cx| started.view.read(cx).absorb_view()).is_none());
+        assert!(shown(cx, started.window, SPLIT_ID));
+        let short = &operation[..vcs_jj::SHORT_ID];
+        let note = cx.read(|cx| started.view.read(cx).note().map(str::to_owned));
+        assert_eq!(
+            note,
+            Some(format!(
+                "checking the listing's operation: the repository changed since operation \
+                 {short}; list the hunks again"
+            ))
+        );
+        assert_eq!(targets(cx, &started.view), [None, None, Some(1)], "the choices stay");
+        assert!(fixture.visible_commits().iter().all(|v| v.description != "Shout x"));
+        assert_eq!(started.finished.codes(), []);
+    }
+
+    #[gpui_kit::test]
+    fn routes_and_descriptions_wait_while_the_absorb_listing_runs(cx: &mut TestAppContext) {
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        send(cx, &started, "1");
+        describe(cx, &started, 1, "Spell out two");
+        // One update holds the click and the edits, so the listing cannot land between them.
+        let changes = cx.read(|cx| started.view.read(cx).changes_focus_handle());
+        crate::common::act(cx, started.window, gpui_kit::test::TestWindowExt::render_frame);
+        crate::common::act(cx, started.window, |window, cx| {
+            use gpui_kit::test::TestWindowExt as _;
+            window.click(ABSORB_ID, cx);
+            window.click(description_id(1), cx);
+            window.input(" later", cx);
+            window.focus(&changes, cx);
+            window.press("1", cx);
+        });
+        assert_eq!(targets(cx, &started.view), [Some(1), None, None], "change 2 stays");
+        cx.run_until_parked();
+        assert!(cx.read(|cx| started.view.read(cx).absorb_view()).is_some());
+        click(cx, started.window, merge_app::absorb_window::DONE_ID);
+        let first = named(&fixture, "Spell out two");
+        assert_eq!(fixture.held_in(&first.commit, "a.txt"), Held::File(A_AFTER.to_vec()));
+        let base = named(&fixture, "base");
+        assert_eq!(
+            fixture.held_in(&base.commit, "a.txt"),
+            Held::File(b"1\n2\n3\n4\n5\nSIX\n7\n".to_vec()),
+            "change 2 goes into base, where its lines were written"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn closing_while_the_absorb_listing_runs_asks_and_discard_ends_the_run(
+        cx: &mut TestAppContext,
+    ) {
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        let commits = fixture.visible_commits().len();
+        send(cx, &started, "1");
+        crate::common::click_rendered(cx, started.window, ABSORB_ID);
+        assert!(!gpui_kit::VisualTestContext::from_window(started.window, cx).simulate_close());
+        assert_eq!(cx.pending_prompt(), Some(close_question()));
+        // The listing lands while the question waits: the split view stays.
+        cx.run_until_parked();
+        assert_eq!(started.finished.codes(), [], "the question holds the run");
+        cx.simulate_prompt_answer("Discard");
+        cx.run_until_parked();
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+        assert!(!is_open(cx, &started));
+        assert_eq!(fixture.visible_commits().len(), commits, "nothing is written");
+    }
+
+    #[gpui_kit::test]
+    fn keep_editing_while_the_absorb_listing_runs_keeps_the_split_view_and_its_choices(
+        cx: &mut TestAppContext,
+    ) {
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        send(cx, &started, "1");
+        describe(cx, &started, 1, "Spell out two");
+        crate::common::click_rendered(cx, started.window, ABSORB_ID);
+        assert!(!gpui_kit::VisualTestContext::from_window(started.window, cx).simulate_close());
+        cx.run_until_parked();
+        cx.simulate_prompt_answer("Keep Editing");
+        cx.run_until_parked();
+        assert_eq!(started.finished.codes(), []);
+        assert!(cx.read(|cx| started.view.read(cx).absorb_view()).is_none());
+        assert!(shown(cx, started.window, SPLIT_ID));
+        assert_eq!(targets(cx, &started.view), [Some(1), None, None]);
+        // The draft is open again: a route and a second Absorb take effect.
+        send(cx, &started, "1");
+        assert_eq!(targets(cx, &started.view), [Some(1), Some(1), None]);
+        click(cx, started.window, ABSORB_ID);
+        assert!(cx.read(|cx| started.view.read(cx).absorb_view()).is_some());
+    }
+
+    #[gpui_kit::test]
+    fn undo_in_the_absorb_view_undoes_the_save_of_the_split_view(cx: &mut TestAppContext) {
+        let (fixture, base) = working_copy();
+        let (started, reports) = start(cx, &fixture);
+        let before = fixture.working_copy_commit();
+        send(cx, &started, "1");
+        describe(cx, &started, 1, "Spell out two");
+        click(cx, started.window, SAVE_ID);
+        click(cx, started.window, ABSORB_ID);
+        let absorb = cx.read(|cx| started.view.read(cx).absorb_view()).expect("the absorb view");
+        click(cx, started.window, UNDO_ID);
+        let at = fixture.working_copy_commit();
+        assert_eq!(at.commit, before.commit);
+        assert_eq!(fixture.parents_of(&at), std::slice::from_ref(&base.commit));
+        assert!(fixture.visible_commits().iter().all(|v| v.description != "Spell out two"));
+        assert_eq!(reports.borrow()[1..], ["The split is undone"]);
+        let note = cx.read(|cx| absorb.read(cx).note().map(str::to_owned));
+        assert_eq!(note.as_deref(), Some("The split is undone"));
+        assert_eq!(cx.read(|cx| absorb.read(cx).hunks().len()), 3, "the absorb view lists again");
+        assert_eq!(started.finished.codes(), [], "the run goes on");
+    }
+
+    #[gpui_kit::test]
+    fn the_absorb_view_keeps_the_rows_of_the_commits_that_save_wrote(cx: &mut TestAppContext) {
+        let (fixture, _) = working_copy();
+        // In parallel, the saved commit stands beside @: absorb lists it as no destination.
+        let (started, _) = start(cx, &fixture);
+        send(cx, &started, "1");
+        describe(cx, &started, 1, "Spell out two");
+        click(cx, started.window, PLACEMENT_ID);
+        click(cx, started.window, SAVE_ID);
+        let first = named(&fixture, "Spell out two");
+        click(cx, started.window, ABSORB_ID);
+        let id = &first.commit.change_id[..8];
+        assert_eq!(label(cx, started.window, saved_id(0)), format!("{id} Spell out two · 1 hunk"));
+    }
+
     /// `base` holds `c.txt`; `@` on it changes the file on disk to `after`.
     fn one_file(before: &[u8], after: &[u8]) -> Fixture {
         let fixture = Fixture::new();
@@ -1815,8 +2013,8 @@ mod git_repo {
     };
     use gpui_kit::TestAppContext;
     use merge_app::split_window::{
-        self, KEEP_ID, PLACEMENT_ID, SAVE_ID, SPLIT_ID, SplitStart, SplitWindow, UNDO_ID,
-        description_id,
+        self, ABSORB_ID, KEEP_ID, PLACEMENT_ID, SAVE_ID, SPLIT_ID, SplitStart, SplitWindow,
+        UNDO_ID, description_id,
     };
     use merge_app::{ExitCode, WindowSettings};
     use merge_core::diff2::Side;
@@ -1940,5 +2138,14 @@ mod git_repo {
         click(cx, started.window, SAVE_ID);
         assert_eq!(label(cx, started.window, split_window::SUMMARY_ID), "1 hunk");
         assert!(!shown(cx, started.window, UNDO_ID));
+    }
+
+    #[gpui_kit::test]
+    fn the_window_in_git_has_no_absorb(cx: &mut TestAppContext) {
+        // git rewrites no earlier commit: absorb is for jj (spec §1.2).
+        let (fixture, _) = changed();
+        let started = start(cx, &fixture);
+        assert!(shown(cx, started.window, SPLIT_ID));
+        assert!(!shown(cx, started.window, ABSORB_ID));
     }
 }
