@@ -1673,6 +1673,30 @@ texts! {
     /// The status bar's warning, in the conflict tone, that the saved output mixes line
     /// endings.
     mixed_endings = "mixed-endings";
+    /// The tooltip of the status bar's count of lookalike characters: what they are.
+    lookalike_count_tooltip = "lookalike-count-tooltip";
+}
+
+/// The status bar's warning, in the warning colour, that the text holds `count` lookalike
+/// characters (spec §5).
+pub(crate) fn lookalike_count(count: usize) -> SharedString {
+    t!("lookalike-count", count = count).into()
+}
+
+/// The tooltip of a lookalike character: its code point and name, and the ASCII it looks
+/// like. None for a character that is not a lookalike.
+pub(crate) fn lookalike_character(c: char) -> Option<SharedString> {
+    let resemblance = merge_core::lookalike::resemblance(c)?;
+    let code = format!("U+{:04X}", u32::from(c));
+    Some(
+        t!(
+            "lookalike-character",
+            code = code.as_str(),
+            name = resemblance.name,
+            ascii = resemblance.ascii,
+        )
+        .into(),
+    )
 }
 
 /// The status bar's warning that the session keeps no recovery journal, and why.
@@ -2814,6 +2838,26 @@ mod tests {
         );
         let three = Status { word_merged: 3, ..with(3, 0, 0) };
         assert!(status(None, &three).contains(" · 3 word-merged · "), "{}", status(None, &three));
+    }
+
+    #[test]
+    fn a_lookalike_tooltip_names_the_character_and_the_ascii_it_looks_like() {
+        assert_eq!(
+            lookalike_character('\u{0430}').as_deref(),
+            Some("U+0430 CYRILLIC SMALL LETTER A, not ASCII a")
+        );
+        assert_eq!(
+            lookalike_character('\u{FF58}').as_deref(),
+            Some("U+FF58 FULLWIDTH LATIN SMALL LETTER X, not ASCII x")
+        );
+        assert_eq!(lookalike_character('a'), None);
+        assert_eq!(lookalike_character('\u{043F}'), None);
+    }
+
+    #[test]
+    fn the_lookalike_count_takes_the_plural_after_one() {
+        assert_eq!(lookalike_count(1), "1 lookalike");
+        assert_eq!(lookalike_count(2), "2 lookalikes");
     }
 
     #[test]

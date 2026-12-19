@@ -53,6 +53,7 @@ use merge_view::diff::MOVE_TONE;
 use merge_view::heights::Heights;
 use merge_view::highlight::{CellSpans, Highlights};
 use merge_view::line_pick::{self, LineTarget};
+use merge_view::lookalikes::Lookalikes;
 use merge_view::marks::{self, Band, Tone};
 use merge_view::merge_fold::{self, MergeFold, MergeOpened};
 use merge_view::moves::{self, MoveEnd};
@@ -81,6 +82,7 @@ use crate::input_find::{self};
 use crate::input_select::{
     self, AUTOSCROLL_MAX_ROWS, AUTOSCROLL_TICK, CellHit, INPUT_PANES_CONTEXT, InputSelect,
 };
+use crate::lookalike_frames::{self, EditorFrames, Finder};
 use crate::measure::{self, Measure, Measurement, Mode};
 use crate::move_pill::{MOVE_PILL_INSET, label_pill, move_pill};
 use crate::origin_column::{
@@ -243,6 +245,8 @@ pub const TOOLBAR_ID: &str = "toolbar";
 pub const CONFLICT_BADGE_ID: &str = "conflict-badge";
 /// The status bar's warning that the saved output mixes line endings.
 pub const MIXED_ENDINGS_ID: &str = "mixed-endings";
+/// The status bar's count of lookalike characters (spec §5), in the merge and diff windows.
+pub const LOOKALIKE_COUNT_ID: &str = "lookalike-count";
 /// The status bar's warning that the session keeps no recovery journal.
 pub const JOURNAL_OFF_ID: &str = "journal-off";
 /// The status bar's note after Save or Save Copy As.
@@ -318,6 +322,19 @@ pub fn cell_text_id(pane: usize, row: RowIx) -> ElementId {
 #[must_use]
 pub fn cell_frame_id(pane: usize, row: RowIx, sub: usize) -> ElementId {
     ElementId::Name(format!("cell-frame-{pane}-{row}-{sub}").into())
+}
+
+/// The frames around the lookalike characters of display row `sub` of `pane`'s cell on `row`.
+#[must_use]
+pub fn lookalike_frames_id(pane: usize, row: RowIx, sub: usize) -> ElementId {
+    ElementId::Name(format!("lookalike-frames-{pane}-{row}-{sub}").into())
+}
+
+/// The text of display row `sub` of `pane`'s cell on `row` while it holds lookalike characters:
+/// it shows their tooltips.
+#[must_use]
+pub fn lookalike_text_id(pane: usize, row: RowIx, sub: usize) -> ElementId {
+    ElementId::Name(format!("lookalike-text-{pane}-{row}-{sub}").into())
 }
 
 /// Display row `sub` of `pane`'s cell on `row` while it wraps, after its first.
@@ -400,6 +417,8 @@ pub struct WindowSettings {
     pub soft_wrap: bool,
     /// Whether every pane opens with its whitespace shown (spec §5).
     pub whitespace: Visibility,
+    /// Whether every pane frames its lookalike characters (spec §5).
+    pub lookalikes: Visibility,
     /// Whether the diff window opens with its unchanged regions collapsed (spec §5).
     pub collapsing: Collapsing,
     /// How the diff window lays out the two sides (spec §5).
@@ -435,8 +454,6 @@ pub struct WindowSettings {
     pub line_ending: OutputEnding,
     /// The result colours its text by the language its file names name (spec §6.4).
     pub syntax: Syntax,
-    /// The longest result, in lines, its editor colours by syntax (spec §6.4).
-    pub syntax_max_lines: usize,
     /// The most bytes a file the window's run reads may hold (spec §4.1).
     pub limit: ByteLimit,
     /// Where the inputs' line origins come from; none for a merge no VCS started.
@@ -509,6 +526,7 @@ impl Default for WindowSettings {
             title: None,
             soft_wrap: false,
             whitespace: Visibility::Hidden,
+            lookalikes: Visibility::Shown,
             collapsing: Collapsing::default(),
             diff_layout: merge_config::settings::DiffLayout::SideBySide,
             destination: None,
@@ -526,7 +544,6 @@ impl Default for WindowSettings {
             unresolved_save: UnresolvedSave::Confirm,
             line_ending: OutputEnding::Keep,
             syntax: Syntax::Highlighted,
-            syntax_max_lines: merge_config::settings::DEFAULT_SYNTAX_MAX_LINES,
             limit: ByteLimit::DEFAULT,
             origins: None,
             options: MergeOptions::default(),
@@ -619,15 +636,6 @@ fn with_rows(doc: MergeDocument, panes: PaneSet) -> Result<(MergeDocument, RowMa
     Ok((doc, rows))
 }
 
-/// How the result editor colours by syntax.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Highlighter {
-    /// gpui-component's highlighter parses the whole file.
-    Whole,
-    /// Past `syntax-whole-file-max-lines`, a chunk at a time (`editor_syntax`).
-    Chunked,
-}
-
 pub struct MergeWindow {
     menu_bar: crate::menu_bar::WindowMenu,
     /// Keeps the window at `window_size` across a frame triad draws.
@@ -642,8 +650,11 @@ pub struct MergeWindow {
     highlights: Highlights,
     /// The inputs' syntax spans, as their parses land.
     syntax: InputSyntax,
+    /// Each input's lookalike characters, once found (spec §5).
+    input_lookalikes: Vec<(Source, Lookalikes)>,
+    /// Whether the search of the inputs' lookalike characters is under way.
+    finding_input_lookalikes: bool,
     colouring: Colouring,
-    result_highlighter: Highlighter,
     /// The inputs' parse has started; it runs once, when the colours first show.
     parsing: bool,
     headings: Vec<Heading>,
@@ -667,6 +678,8 @@ pub struct MergeWindow {
     flash: Flash<()>,
     /// The fill a step through the result's search blinks over the match it reached.
     found_flash: RangeDecorationCollection,
+    /// The frames around the result's lookalike characters (spec §5).
+    result_frames: EditorFrames,
     /// The steps the result's search takes.
     result_steps: SearchSteps,
     /// The blink of the match a search step reached.
@@ -842,8 +855,8 @@ fn language(doc: &MergeDocument, settings: &WindowSettings) -> Option<Language> 
     merge_session::language(names, doc.inputs())
 }
 
-/// The result editor on `doc`'s text, recording its edits in `recorded`, and whether it
-/// colours a chunk at a time.
+/// The result editor on `doc`'s text, recording its edits in `recorded`. It colours a chunk
+/// at a time (`editor_syntax`).
 fn result_editor(
     doc: &MergeDocument,
     settings: &WindowSettings,
@@ -852,7 +865,7 @@ fn result_editor(
     recorded: &Recorded,
     window: &mut Window,
     cx: &mut Context<MergeWindow>,
-) -> (Entity<EditorState>, Highlighter) {
+) -> Entity<EditorState> {
     // The editor needs its own copy of the starting text.
     let text = doc.text();
     let presentation = editor_sync::Presentation {
@@ -861,16 +874,14 @@ fn result_editor(
         whitespace: settings.whitespace.shown(),
         tabs: settings.typography.tab_size(),
     };
-    let chunked = colouring.chunked_factory(doc.line_count());
-    let highlighter = if chunked.is_some() { Highlighter::Chunked } else { Highlighter::Whole };
-    let editor = cx.new(|cx| {
+    let factory = colouring.editor_factory();
+    cx.new(|cx| {
         let mut state = presentation.editor(text, recorded, window, cx);
-        if let Some(factory) = chunked {
+        if let Some(factory) = factory {
             state.set_highlighter_factory(factory, cx);
         }
         state
-    });
-    (editor, highlighter)
+    })
 }
 
 impl MergeWindow {
@@ -904,10 +915,8 @@ impl MergeWindow {
         let inherited = Inherited::find(&doc, &settings.parents);
         let bands = marks::bands(&doc, &inherited);
         let decorations = region_decorations(&bands, tones);
-        let colouring =
-            Colouring::new(language(&doc, settings), settings.syntax, settings.syntax_max_lines);
-        let (result, result_highlighter) =
-            result_editor(&doc, settings, wrap, colouring, &recorded, window, cx);
+        let colouring = Colouring::new(language(&doc, settings), settings.syntax);
+        let result = result_editor(&doc, settings, wrap, colouring, &recorded, window, cx);
         // `show_folds` sets the spacers once the window stands.
         let (regions, [edge, frame, found_flash]) = result.update(cx, |state, cx| {
             let regions = state.create_range_decorations_collection(decorations, cx);
@@ -915,6 +924,13 @@ impl MergeWindow {
                 std::array::from_fn(|_| state.create_range_decorations_collection(vec![], cx));
             (regions, empty)
         });
+        let finder = Finder::new(settings.lookalikes.shown(), colouring.detected());
+        let mut result_frames = EditorFrames::new(&result, finder.clone(), tones.lookalike(), cx);
+        result_frames.refresh(&result, cx);
+        let finding_input_lookalikes = finder.is_some();
+        if let Some(finder) = finder {
+            Self::find_input_lookalikes(finder, &doc, cx);
+        }
         let go_to_line = go_to_line::Field::new(window, cx);
         let input_focus = cx.focus_handle();
         let subscriptions = Self::subscribe(&result, go_to_line.input(), &input_focus, window, cx);
@@ -950,8 +966,9 @@ impl MergeWindow {
             conflict_sides: None,
             highlights: Highlights::new(panes),
             syntax,
+            input_lookalikes: Vec::new(),
+            finding_input_lookalikes,
             colouring,
-            result_highlighter,
             parsing: colouring.language().is_some(),
             headings: headings(&doc, panes, &settings.file_names),
             result_heading: result_heading(&doc, settings),
@@ -973,6 +990,7 @@ impl MergeWindow {
             highlighted: None,
             flash: Flash::default(),
             found_flash,
+            result_frames,
             result_steps: SearchSteps::default(),
             found: Flash::default(),
             recorded,
@@ -1011,6 +1029,54 @@ impl MergeWindow {
         this
     }
 
+    /// Find each input's lookalike characters off the UI thread; the top panes frame them
+    /// once they land.
+    fn find_input_lookalikes(finder: Finder, doc: &MergeDocument, cx: &mut Context<Self>) {
+        let inputs = doc.inputs();
+        let sides = (0..inputs.sides().len()).map(Source::Side);
+        let bases = (0..inputs.bases().len()).map(Source::Base);
+        // Texts share their content, so the copies are O(1).
+        let texts: Vec<_> =
+            sides.chain(bases).map(|source| (source, inputs.text(source).clone())).collect();
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_spawn(async move {
+                    texts
+                        .iter()
+                        .map(|(source, text)| (*source, finder.find(text)))
+                        .filter(|(_, marks)| !marks.is_empty())
+                        .collect()
+                })
+                .await;
+            ignore_closed_view(this.update(cx, |this, cx| {
+                this.input_lookalikes = found;
+                this.finding_input_lookalikes = false;
+                cx.notify();
+            }));
+        })
+        .detach();
+    }
+
+    /// The frames of the top pane `pane`'s cell on row `row`, in bytes of the text it
+    /// draws; none for a filler row.
+    #[must_use]
+    pub fn cell_frames(&self, pane: usize, row: RowIx) -> Option<Vec<Range<usize>>> {
+        let cells = self.rows.get_row(self.session.document(), row)?;
+        let line = (*cells.cells.get(pane)?)?;
+        let source = *self.panes.sources().get(pane)?;
+        let text = self.session.document().inputs().text(source).line(line);
+        let lookalikes = line_lookalikes(&self.input_lookalikes, source, line);
+        let (_, _, frames) =
+            runs::cell::<()>(text, &CellSpans::None, &[], &[], None, lookalikes, self.drawing());
+        Some(frames)
+    }
+
+    /// The bytes of the result that its lookalike frames cover now.
+    #[must_use]
+    pub fn result_lookalike_frames(&self, cx: &App) -> Vec<Range<usize>> {
+        self.result_frames.ranges(cx)
+    }
+
     /// Count each input's widest line off the UI thread, for the top panes' sideways scroll.
     fn count_widest(doc: &MergeDocument, drawing: Drawing, cx: &mut Context<Self>) {
         let inputs = doc.inputs();
@@ -1030,26 +1096,43 @@ impl MergeWindow {
         .detach();
     }
 
-    /// The inputs' syntax under `language`, none parsed yet: each chunk parses when its rows
-    /// show (`docs/DESIGN.md` §F4).
+    /// The inputs' syntax under `language`, none cut or parsed yet: each chunk parses when
+    /// its rows show (`docs/DESIGN.md` §F4).
     fn input_syntax(language: Language, doc: &MergeDocument) -> InputSyntax {
-        let grammar = match syntax::grammar(language) {
-            Ok(grammar) => grammar,
-            Err(error) => {
-                tracing::warn!(%error, "the top panes show plain");
-                return InputSyntax::default();
-            }
-        };
         let inputs = doc.inputs();
         let sides = (0..inputs.sides().len()).map(Source::Side);
         let bases = (0..inputs.bases().len()).map(Source::Base);
         let texts = sides.chain(bases).map(|source| (source, inputs.text(source)));
-        InputSyntax::new(grammar, texts, merge_syntax::syntax::CHUNK_LINES, Limits::DEFAULT)
+        InputSyntax::building(language, texts, merge_syntax::syntax::CHUNK_LINES, Limits::DEFAULT)
     }
 
-    /// Parse the queued chunks off the UI thread, as many as each input has parses free. A
-    /// chunk's rows draw in colour when it lands.
+    /// Build the grammar, cut the inputs into chunks and check the cuts, and parse the queued
+    /// chunks, as many as each input has parses free, off the UI thread. A chunk's rows draw in colour when
+    /// it lands.
     fn start_parses(&mut self, cx: &mut Context<Self>) {
+        if let Some(language) = self.syntax.take_grammar() {
+            cx.spawn(async move |this, cx| {
+                let grammar = cx.background_spawn(async move { syntax::grammar(language) }).await;
+                ignore_closed_view(this.update(cx, |this, cx| {
+                    this.syntax.grammar_landed(grammar);
+                    this.start_parses(cx);
+                    cx.notify();
+                }));
+            })
+            .detach();
+        }
+        for step in self.syntax.take_cut_steps() {
+            cx.spawn(async move |this, cx| {
+                let source = step.source;
+                let landed = cx.background_spawn(async move { step.run() }).await;
+                ignore_closed_view(this.update(cx, |this, cx| {
+                    this.syntax.cut_landed(source, landed);
+                    this.start_parses(cx);
+                    cx.notify();
+                }));
+            })
+            .detach();
+        }
         while let Some(parse) = self.syntax.next_parse() {
             cx.spawn(async move |this, cx| {
                 let (source, chunk) = (parse.source, parse.chunk);
@@ -1066,15 +1149,18 @@ impl MergeWindow {
     }
 
     /// Note that chunk `chunk` of `source` has landed; a run measuring syntax reports when.
-    fn chunk_landed(&self, source: Source, chunk: merge_view::chunks::ChunkId) {
-        let Some(run) = self.measurement.running().filter(|run| run.mode() == Mode::Syntax) else {
+    fn chunk_landed(&mut self, source: Source, chunk: merge_view::chunks::ChunkId) {
+        let pending = self.syntax.pending();
+        let Some(run) = self.measurement.running_mut().filter(|run| run.mode() == Mode::Syntax)
+        else {
             return;
         };
         let took = run.started().elapsed();
         let what = format!("parsed {source:?} {chunk:?}");
         eprintln!("{}: {}", strings::MEASURE, measure::span(&what, took));
-        if self.syntax.pending() == 0 {
+        if pending == 0 {
             eprintln!("{}: {}", strings::MEASURE, measure::span(measure::PARSED, took));
+            run.note_parsed(took);
         }
     }
 
@@ -1147,7 +1233,10 @@ impl MergeWindow {
             unusual: UnusualPaint::of(cx),
             drawing,
         };
-        Some(line_highlights(text.line(line), spans, &syntax, &matched, selected, changed, &paint))
+        let overlays = Overlays { matched: &matched, selected, lookalikes: [] };
+        let (text, highlights, _) =
+            line_highlights(text.line(line), spans, &syntax, overlays, changed, &paint);
+        Some((text, highlights))
     }
 
     /// The panes' titles, in pane order.
@@ -1172,12 +1261,6 @@ impl MergeWindow {
     #[must_use]
     pub fn result_title(&self) -> &SharedString {
         &self.result_heading.title
-    }
-
-    /// Whether the result editor colours a chunk at a time, past `syntax-whole-file-max-lines`.
-    #[must_use]
-    pub fn result_chunked(&self) -> bool {
-        self.result_highlighter == Highlighter::Chunked
     }
 
     /// Whether the go-to-line field shows.
@@ -1511,6 +1594,7 @@ impl MergeWindow {
     /// Redraw the region bands, marks and status from the core.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.save_note = None;
+        self.result_frames.refresh(&self.result, cx);
         let dark = cx.theme().is_dark();
         let bands = marks::bands(self.session.document(), &self.inherited);
         let (shown, shown_dark) = &self.shown_bands;
@@ -2125,7 +2209,7 @@ impl MergeWindow {
     }
 
     /// Turn the syntax colours off or on (spec §6.4). The inputs parse the first time they
-    /// show; the result editor colours only within `syntax-whole-file-max-lines`.
+    /// show; the result editor parses the chunks it draws.
     fn toggle_syntax(&mut self, _: &ToggleSyntax, _: &mut Window, cx: &mut Context<Self>) {
         self.colouring.toggle();
         let language = self.colouring.editor_language();
@@ -2440,6 +2524,8 @@ impl MergeWindow {
             if head && kind != Kind::Unchanged { doc.line_selection(region) } else { Vec::new() };
         // The theme is borrowed from `cx`, which the pick targets take mutably.
         let highlight_theme = Arc::clone(&theme.highlight_theme);
+        let frame_colour = tones.lookalike();
+        let input_lookalikes = &self.input_lookalikes;
         let colouring = self.colouring;
         let left = self.scroll.sideways().left();
         let cells = self
@@ -2500,27 +2586,48 @@ impl MergeWindow {
                 let origin = origins.as_mut().map(|o| o.next().flatten());
                 let text = cell.and_then(|(n, text)| {
                     let selected = self.input_select.in_line(doc, source, n);
-                    let (text, highlights) = line_highlights(
-                        text,
-                        spans,
-                        &syntax,
-                        &matches[pane],
+                    let overlays = Overlays {
+                        matched: &matches[pane],
                         selected,
-                        changed,
-                        &paints[pane],
-                    );
+                        lookalikes: line_lookalikes(input_lookalikes, source, n),
+                    };
+                    let (text, highlights, frames) =
+                        line_highlights(text, spans, &syntax, overlays, changed, &paints[pane]);
                     let segment = self.scroll.row_wrap().segment(index.get(), pane, sub, &text)?;
-                    Some((segment.start, segment_text(text, highlights, segment)))
+                    let frames = segment_frames(frames, &segment);
+                    Some((segment.start, segment_text(text, highlights, segment), frames))
                 });
-                let segment_start = text.as_ref().map_or(0, |(start, _)| *start);
-                let text = text.map(|(_, (text, highlights))| {
-                    StyledText::new(text).with_highlights(highlights)
-                });
+                let segment_start = text.as_ref().map_or(0, |(start, _, _)| *start);
+                let (text, frames) =
+                    text.map_or((None, None), |(_, (text, highlights), frames)| {
+                        let styled = StyledText::new(text.clone()).with_highlights(highlights);
+                        let layout = styled.layout().clone();
+                        let text = if frames.is_empty() {
+                            styled.into_any_element()
+                        } else {
+                            let id = lookalike_text_id(pane, index, sub);
+                            lookalike_frames::with_tooltips(id, text, styled, frames.clone())
+                                .into_any_element()
+                        };
+                        let frames = (!frames.is_empty()).then(|| {
+                            div()
+                                .id(lookalike_frames_id(pane, index, sub))
+                                .test_support()
+                                .absolute()
+                                .size_full()
+                                .child(lookalike_frames::text_frames(
+                                    layout.clone(),
+                                    frames,
+                                    frame_colour,
+                                ))
+                        });
+                        (Some((text, layout)), frames)
+                    });
                 let hit = CellHit {
                     source,
                     row: index,
                     segment_start,
-                    layout: text.as_ref().map(|text| text.layout().clone()),
+                    layout: text.as_ref().map(|(_, layout)| layout.clone()),
                 };
                 let moved = hit.clone();
                 let (cell_id, text_id) = display.ids(pane);
@@ -2579,7 +2686,8 @@ impl MergeWindow {
                     .child(input_mark_cell(input_mark))
                     .child(cell_text(
                         text_id,
-                        text,
+                        text.map(|(text, _)| text),
+                        frames,
                         deleted_colour.zip(note).map(|(colour, note)| deletion_note(colour, note)),
                         left,
                         probed.then(|| self.scroll.sideways().probe(pane)),
@@ -3091,7 +3199,8 @@ impl MatchFills {
 /// row shares: the panes wrap at it.
 fn cell_text(
     id: ElementId,
-    line: Option<StyledText>,
+    line: Option<AnyElement>,
+    lookalikes: Option<impl IntoElement>,
     note: Option<impl IntoElement>,
     left: Pixels,
     probe: Option<impl IntoElement>,
@@ -3107,7 +3216,9 @@ fn cell_text(
         .h_full()
         .overflow_hidden()
         .when_some(line, |d, line| {
-            d.child(div().relative().left(-left).whitespace_nowrap().child(line))
+            d.child(
+                div().relative().left(-left).whitespace_nowrap().child(line).children(lookalikes),
+            )
         })
         .children(note)
         .children(probe)
@@ -3135,17 +3246,39 @@ fn segment_text(
     (SharedString::from(text[segment].to_owned()), clipped)
 }
 
-/// The text a cell draws and its highlights, with `changed` behind the characters that differ.
+/// The lookalike characters of `source`'s line `line` in `found`, in bytes of the line.
+fn line_lookalikes(
+    found: &[(Source, Lookalikes)],
+    source: Source,
+    line: usize,
+) -> impl Iterator<Item = Range<usize>> + '_ {
+    found
+        .iter()
+        .filter(move |(input, _)| *input == source)
+        .flat_map(move |(_, marks)| marks.line(line))
+}
+
+/// What a cell draws over its line's text, in bytes of the line.
+struct Overlays<'a, L> {
+    matched: &'a [(Range<usize>, Matched)],
+    selected: Option<Range<usize>>,
+    /// The lookalike characters, which take frames.
+    lookalikes: L,
+}
+
+/// The text a cell draws and its highlights, with `changed` behind the characters that
+/// differ, and the lookalike characters to frame, in bytes of that text.
 fn line_highlights(
     line: &str,
     spans: &CellSpans,
     syntax: &[(Range<usize>, HighlightStyle)],
-    matched: &[(Range<usize>, Matched)],
-    selected: Option<Range<usize>>,
+    overlays: Overlays<'_, impl IntoIterator<Item = Range<usize>>>,
     changed: Option<Hsla>,
     paint: &CellPaint,
-) -> (SharedString, CellHighlights) {
-    let (text, runs) = runs::cell(line, spans, syntax, matched, selected, paint.drawing);
+) -> (SharedString, CellHighlights, Vec<Range<usize>>) {
+    let Overlays { matched, selected, lookalikes } = overlays;
+    let (text, runs, frames) =
+        runs::cell(line, spans, syntax, matched, selected, lookalikes, paint.drawing);
     (
         SharedString::from(text.into_owned()),
         runs.into_iter()
@@ -3163,7 +3296,18 @@ fn line_highlights(
                 (run.range, style)
             })
             .collect(),
+        frames,
     )
+}
+
+/// The frames that lie in the part `segment` of a cell's text, in the part's own bytes. A
+/// row wraps between characters, so each frame lies in one part.
+fn segment_frames(frames: Vec<Range<usize>>, segment: &Range<usize>) -> Vec<Range<usize>> {
+    frames
+        .into_iter()
+        .filter(|frame| segment.start <= frame.start && frame.end <= segment.end)
+        .map(|frame| frame.start - segment.start..frame.end - segment.start)
+        .collect()
 }
 
 /// A run's style with the mark it shows: an odd space on grey, an invisible character's code
@@ -3469,6 +3613,7 @@ impl MergeWindow {
                     .aria_label(note.clone())
                     .child(note)
             }))
+            .children(lookalike_frames::count_item(self.result_frames.count(), warning_tone))
             .when(self.counts.mixed_endings, |d| {
                 d.child(
                     div()

@@ -212,6 +212,13 @@ impl Language {
         }
     }
 
+    /// Whether the language's text is prose, where dashes and curly quotes are usual: no
+    /// lookalike punctuation is marked in it (spec §5).
+    #[must_use]
+    pub const fn is_prose(self) -> bool {
+        matches!(self, Self::Markdown | Self::Html)
+    }
+
     /// The language of a file named `path`: by its whole name, else by its extension in any
     /// case.
     #[must_use]

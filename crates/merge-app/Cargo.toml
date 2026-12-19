@@ -51,6 +51,8 @@ merge-core.workspace = true
 merge-syntax.workspace = true
 merge-view.workspace = true
 notify.workspace = true
+# The editors' hover text on a lookalike character.
+lsp-types.workspace = true
 # The core's texts, read in place when several edits go to it as one patch.
 ropey.workspace = true
 serde_json.workspace = true
@@ -63,6 +65,7 @@ vcs.workspace = true
 
 [dev-dependencies]
 dunce.workspace = true
+lsp-types.workspace = true
 fluent-syntax.workspace = true
 tempfile.workspace = true
 tracing-subscriber.workspace = true

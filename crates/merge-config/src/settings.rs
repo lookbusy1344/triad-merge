@@ -74,7 +74,6 @@ const TOOLBAR_FONT_SIZE_KEY: &str = "toolbar-font-size";
 const WINDOW_SIZE_KEY: &str = "window-size";
 const TAB_WIDTH_KEY: &str = "tab-width";
 const CONTEXT_LINES_KEY: &str = "context-lines";
-const SYNTAX_WHOLE_FILE_MAX_LINES_KEY: &str = "syntax-whole-file-max-lines";
 const SYNTAX_BOUNDARIES_KEY: &str = "syntax-boundaries";
 const MERGE_IGNORE_LINE_ENDINGS_KEY: &str = "merge-ignore-line-endings";
 const DIFF_IGNORE_LINE_ENDINGS_KEY: &str = "diff-ignore-line-endings";
@@ -85,10 +84,6 @@ const INTRALINE_SIMILARITY_KEY: &str = "intraline-similarity";
 /// Intra-line similarity floors: 0 marks every changed line pair, 1 only pairs that differ
 /// in whitespace alone.
 pub const INTRALINE_SIMILARITIES: RangeInclusive<f32> = 0.0..=1.0;
-/// An editor's whole syntax tree costs about 90 bytes per byte of text
-/// (`docs/DESIGN.md` §F6.3): some 60 MB for 20 000 lines of Rust. A longer file parses a
-/// chunk at a time (§4.1).
-pub const DEFAULT_SYNTAX_MAX_LINES: usize = 20_000;
 
 /// Every setting, with its default where the file has none.
 #[derive(Debug, Clone, PartialEq)]
@@ -153,13 +148,14 @@ pub struct Settings {
     pub confirm_unresolved_save: bool,
     /// Each pane colours its text by its language's syntax.
     pub syntax: bool,
-    /// The longest file, in lines, the result and diff editors colour by syntax.
-    pub syntax_max_lines: usize,
     /// Long lines wrap in the result, input and diff panes when a window opens; else they scroll
     /// sideways.
     pub soft_wrap: bool,
     /// Every pane shows its whitespace when a window opens (spec §5).
     pub show_whitespace: bool,
+    /// Every pane marks the characters other than ASCII that look like ASCII characters
+    /// (spec §5).
+    pub mark_lookalikes: bool,
     /// The diff window opens with its unchanged regions collapsed (spec §5).
     pub collapse_unchanged: bool,
     /// The lines a collapsed unchanged region keeps at each end that faces a change.
@@ -278,6 +274,8 @@ pub struct Colours {
     pub commit_id: Themed<Colour>,
     /// The background of a jj operation ID's chip.
     pub operation_id: Themed<Colour>,
+    /// The frame and fill on lookalike characters.
+    pub lookalike: Themed<Colour>,
     pub band_opacity: Themed<f32>,
 }
 
@@ -289,7 +287,8 @@ const fn themed_colour(light: u32, dark: u32) -> Themed<Colour> {
 /// The colours of spec §6.4: each tone's hue at HSL saturation 0.7 and lightness 0.45 in the
 /// light theme, 0.65 in the dark; the current region's lime at saturation 0.85 and lightness
 /// 0.4 (light), 0.75 and 0.55 (dark). The ID chips' backgrounds are pale or dark shades of the
-/// magenta and blue `jj log` gives a change and a commit ID, and grey for an operation's.
+/// magenta and blue `jj log` gives a change and a commit ID, and grey for an operation's. The
+/// lookalike colour is the warning colour of the GPUI component theme.
 pub const DEFAULT_COLOURS: Colours = Colours {
     left: themed_colour(0x22_73_c3, 0x67_a6_e4),
     right: themed_colour(0x30_22_c3, 0x72_67_e4),
@@ -305,6 +304,7 @@ pub const DEFAULT_COLOURS: Colours = Colours {
     change_id: themed_colour(0xec_da_fb, 0x3a_22_50),
     commit_id: themed_colour(0xd8_e3_fb, 0x17_2c_4d),
     operation_id: themed_colour(0xe4_e4_e7, 0x3f_3f_46),
+    lookalike: themed_colour(0xea_b3_08, 0xfa_cc_15),
     band_opacity: Themed { light: 0.18, dark: 0.28 },
 };
 
@@ -457,9 +457,9 @@ impl Default for Settings {
             line_ending: OutputEnding::Keep,
             confirm_unresolved_save: true,
             syntax: true,
-            syntax_max_lines: DEFAULT_SYNTAX_MAX_LINES,
             soft_wrap: false,
             show_whitespace: false,
+            mark_lookalikes: true,
             collapse_unchanged: false,
             context_lines: DEFAULT_CONTEXT_LINES,
             diff_layout: DiffLayout::SideBySide,
@@ -1087,6 +1087,11 @@ const KEYS: &[Key] = &[
     colour_key!("color-change-id", change_id, "The background of a jj change ID"),
     colour_key!("color-commit-id", commit_id, "The background of a commit ID"),
     colour_key!("color-operation-id", operation_id, "The background of a jj operation ID"),
+    colour_key!(
+        "color-lookalike",
+        lookalike,
+        "The frame on lookalike characters, and the fill inside it at half opacity"
+    ),
     key!(
         BAND_OPACITY_KEY,
         ["The opacity of the bands behind changed rows,", BAND_OPACITIES, ", or light:N,dark:N."],
@@ -1142,13 +1147,6 @@ const KEYS: &[Key] = &[
         "Colour each pane's text by its language's syntax when a window opens.",
         syntax
     ),
-    key!(
-        SYNTAX_WHOLE_FILE_MAX_LINES_KEY,
-        "The longest file the result and diff editors parse whole for syntax colours, in lines; a longer one parses a chunk at a time.",
-        syntax_max_lines = DEFAULT_SYNTAX_MAX_LINES,
-        |v| v.parse().map_err(|_| invalid(SYNTAX_WHOLE_FILE_MAX_LINES_KEY, v, "a whole number")),
-        |s| s.syntax_max_lines.to_string()
-    ),
     bool_key!(
         "soft-wrap",
         "Long lines wrap in the result, input and diff panes when a window opens; false scrolls them sideways.",
@@ -1158,6 +1156,11 @@ const KEYS: &[Key] = &[
         "show-whitespace",
         "Every pane shows spaces, tabs, carriage returns and a missing final newline as symbols when a window opens.",
         show_whitespace,
+    ),
+    bool_key!(
+        "mark-lookalikes",
+        "Every pane frames the characters other than ASCII that look like ASCII characters, such as Cyrillic а for a; false shows them plain.",
+        mark_lookalikes,
     ),
     bool_key!(
         "collapse-unchanged",
@@ -1526,9 +1529,9 @@ mod tests {
                 line_ending: OutputEnding::Keep,
                 confirm_unresolved_save: true,
                 syntax: true,
-                syntax_max_lines: 20_000,
                 soft_wrap: false,
                 show_whitespace: false,
+                mark_lookalikes: true,
                 collapse_unchanged: false,
                 context_lines: 3,
                 diff_layout: DiffLayout::SideBySide,
@@ -1579,14 +1582,15 @@ mod tests {
             color-change-id = #222324
             color-commit-id = #252627
             color-operation-id = #28292a
+            color-lookalike = #2b2c2d
             band-opacity = 0.5
             conflict-style = merge
             output-line-ending = crlf
             confirm-unresolved-save = false
             syntax-highlighting = false
-            syntax-whole-file-max-lines = 0
             soft-wrap = true
             show-whitespace = true
+            mark-lookalikes = false
             collapse-unchanged = true
             context-lines = 12
             diff-layout = unified
@@ -1642,15 +1646,16 @@ mod tests {
                     change_id: Themed::both(Colour::rgb(0x22_23_24)),
                     commit_id: Themed::both(Colour::rgb(0x25_26_27)),
                     operation_id: Themed::both(Colour::rgb(0x28_29_2a)),
+                    lookalike: Themed::both(Colour::rgb(0x2b_2c_2d)),
                     band_opacity: Themed::both(0.5),
                 },
                 conflict_style: Some(ConflictStyle::Merge),
                 line_ending: OutputEnding::CrLf,
                 confirm_unresolved_save: false,
                 syntax: false,
-                syntax_max_lines: 0,
                 soft_wrap: true,
                 show_whitespace: true,
+                mark_lookalikes: false,
                 collapse_unchanged: true,
                 context_lines: 12,
                 diff_layout: DiffLayout::Unified,
@@ -1685,7 +1690,6 @@ mod tests {
             output-line-ending = lf
             confirm-unresolved-save = false
             syntax-highlighting = false
-            syntax-whole-file-max-lines = 5
             merge-semantics =
             same-change =
             hunk-level =
@@ -1708,7 +1712,6 @@ mod tests {
             output-line-ending =
             confirm-unresolved-save =
             syntax-highlighting =
-            syntax-whole-file-max-lines =
         ";
         assert_eq!(settings(text), Settings::default());
     }
@@ -1774,6 +1777,7 @@ mod tests {
         "refine",
         "syntax",
         "syntax-max-lines",
+        "syntax-whole-file-max-lines",
         "line-ending",
         "base-pane",
         "origin-column",
@@ -1903,19 +1907,6 @@ mod tests {
             );
         }
         assert!(settings(r#"show-origin-column = "true""#).origin_column, "quotes drop");
-    }
-
-    #[test]
-    fn syntax_max_lines_reads_a_whole_number() {
-        assert_eq!(settings("syntax-whole-file-max-lines = 0").syntax_max_lines, 0);
-        assert_eq!(settings("syntax-whole-file-max-lines = 1000000").syntax_max_lines, 1_000_000);
-        for value in ["-1", "1.5", "many"] {
-            assert_eq!(
-                problem(&format!("syntax-whole-file-max-lines = {value}")),
-                (1, invalid("syntax-whole-file-max-lines", value, "a whole number")),
-                "{value}"
-            );
-        }
     }
 
     #[test]
@@ -2053,6 +2044,17 @@ mod tests {
         assert!(settings("soft-wrap = true").soft_wrap);
         assert!(!settings("soft-wrap = true\nsoft-wrap =").soft_wrap);
         assert_eq!(problem("soft-wrap = yes"), (1, invalid("soft-wrap", "yes", "true or false")));
+    }
+
+    #[test]
+    fn mark_lookalikes_reads_a_boolean_and_is_on_by_default() {
+        assert!(Settings::default().mark_lookalikes);
+        assert!(!settings("mark-lookalikes = false").mark_lookalikes);
+        assert!(settings("mark-lookalikes = false\nmark-lookalikes =").mark_lookalikes);
+        assert_eq!(
+            problem("mark-lookalikes = no"),
+            (1, invalid("mark-lookalikes", "no", "true or false"))
+        );
     }
 
     #[test]
@@ -2372,7 +2374,7 @@ mod tests {
              color-same-change = #000004\ncolor-word-merged = #000005\ncolor-current-region = #000006\n\
              color-deleted = #000007\ncolor-inherited = #000008\n\
              color-change-id = #000009\ncolor-commit-id = #00000a\n\
-             color-operation-id = #00000b",
+             color-operation-id = #00000b\ncolor-lookalike = #00000c",
         )
         .colours;
         let got = [
@@ -2387,8 +2389,9 @@ mod tests {
             colours.change_id,
             colours.commit_id,
             colours.operation_id,
+            colours.lookalike,
         ];
-        let want = (1..=11).map(|n| Themed::both(Colour::rgb(n)));
+        let want = (1..=12).map(|n| Themed::both(Colour::rgb(n)));
         assert!(got.into_iter().eq(want), "{got:?}");
         assert_eq!(colours.left, DEFAULT_COLOURS.left);
         assert_eq!(colours.conflict, DEFAULT_COLOURS.conflict);
@@ -2460,6 +2463,7 @@ mod tests {
                 change_id: pair(0xec_da_fb, 0x3a_22_50),
                 commit_id: pair(0xd8_e3_fb, 0x17_2c_4d),
                 operation_id: pair(0xe4_e4_e7, 0x3f_3f_46),
+                lookalike: pair(0xea_b3_08, 0xfa_cc_15),
                 band_opacity: Themed { light: 0.18, dark: 0.28 },
             }
         );
@@ -2641,6 +2645,7 @@ color-inherited = light:#737373,dark:#a6a6a6
 color-change-id = light:#ecdafb,dark:#3a2250
 color-commit-id = light:#d8e3fb,dark:#172c4d
 color-operation-id = light:#e4e4e7,dark:#3f3f46
+color-lookalike = light:#eab308,dark:#facc15
 band-opacity = light:0.18,dark:0.28
 conflict-style =
 output-line-ending = keep
@@ -2680,9 +2685,9 @@ keybind = cmd+q=save-and-exit
 keybind = cmd+w=cancel
 keybind = cmd+,=open-settings
 syntax-highlighting = true
-syntax-whole-file-max-lines = 20000
 soft-wrap = false
 show-whitespace = false
+mark-lookalikes = true
 collapse-unchanged = false
 context-lines = 3
 diff-layout = side-by-side
@@ -2752,15 +2757,16 @@ max-file-size-mib = 256
                 change_id: Themed::both(Colour::rgb(0x00_00_0a)),
                 commit_id: Themed::both(Colour::rgb(0x00_00_0b)),
                 operation_id: Themed::both(Colour::rgb(0x00_00_0c)),
+                lookalike: Themed::both(Colour::rgb(0x00_00_0d)),
                 band_opacity: Themed { light: 0.5, dark: 0.75 },
             },
             conflict_style: Some(ConflictStyle::Merge),
             line_ending: OutputEnding::Base,
             confirm_unresolved_save: false,
             syntax: false,
-            syntax_max_lines: 123,
             soft_wrap: true,
             show_whitespace: true,
+            mark_lookalikes: false,
             collapse_unchanged: true,
             context_lines: 0,
             diff_layout: DiffLayout::Unified,
@@ -2827,6 +2833,7 @@ color-inherited = #000009
 color-change-id = #00000a
 color-commit-id = #00000b
 color-operation-id = #00000c
+color-lookalike = #00000d
 band-opacity = light:0.5,dark:0.75
 conflict-style = merge
 output-line-ending = base
@@ -2834,9 +2841,9 @@ confirm-unresolved-save = false
 DEFAULT_KEYBINDS
 keybind = ctrl+j=next-conflict
 syntax-highlighting = false
-syntax-whole-file-max-lines = 123
 soft-wrap = true
 show-whitespace = true
+mark-lookalikes = false
 collapse-unchanged = true
 context-lines = 0
 diff-layout = unified
@@ -2920,14 +2927,14 @@ diff-algorithm = histogram
         assert!(
             text.ends_with(
                 "\
-# The longest file the result and diff editors parse whole for syntax colours, in lines; a longer one parses a chunk at a time.
-syntax-whole-file-max-lines = 20000
-
 # Long lines wrap in the result, input and diff panes when a window opens; false scrolls them sideways.
 soft-wrap = false
 
 # Every pane shows spaces, tabs, carriage returns and a missing final newline as symbols when a window opens.
 show-whitespace = false
+
+# Every pane frames the characters other than ASCII that look like ASCII characters, such as Cyrillic а for a; false shows them plain.
+mark-lookalikes = true
 
 # The diff window opens with each unchanged region collapsed to its context lines.
 collapse-unchanged = false

@@ -148,6 +148,15 @@ Some characters draw nothing, or change how the text around them draws. The two 
 
 A bidirectional control does not change the order of the text. Thus text that hides a Trojan Source trick shows in its true order. A space that is not an ordinary space, for example a no-break space, also shows on grey. A badge is one character. The caret moves over it in one step, and a copy copies the character. `fixtures/demo/README.md` has a merge that you can try.
 
+### Lookalike characters
+
+Some characters look like ASCII characters, for example the Cyrillic `а` in `is_аdmin`, the en dash and the curly quotes. Each pane, the editors included, marks such a character with an amber frame and fill.
+
+- A lookalike letter or digit is marked when its word also holds ASCII. A word in another script, such as `проверка`, shows plain.
+- A dash or a quotation mark is marked only in code: outside the comments and strings of a language that triad knows. Markdown and HTML count as prose, so their punctuation shows plain.
+
+Point at a mark to see the name of the character and its ASCII: `U+0430 CYRILLIC SMALL LETTER A, not ASCII a`. The status bar counts the marks: the result in the merge window, both sides in the diff window. `mark-lookalikes = false` stops the marks, and `color-lookalike` sets their colour. `fixtures/demo/README.md` has a merge that you can try.
+
 ## 3. jj
 
 Sections without a mark operate the same in git (§4). Sections with the mark *jj-enabled* use data that only jj records: conflicts in commits, the operation log, the evolog, and the commits that wrote each line. git has no equivalent of these features.
@@ -714,6 +723,8 @@ triad uses JSON escapes for unusual characters in terminal output, reports and e
 ## 7. Settings
 
 The config file is `~/.config/triad/config.triad` on macOS and Linux. If `$XDG_CONFIG_HOME` is set, the file is below it. On Windows, the file is `%APPDATA%\triad\config.triad`. `TRIAD_CONFIG` gives a different file. Each line has one `key = value`. Settings… (⌘,) opens the file.
+
+[`SETTINGS.md`](SETTINGS.md) gives each key, with an example, its default and what it does.
 
 Six keys are also flags. A flag overrides the file for one run: `--diff-algorithm`, `--ignore-whitespace`, `--merge-semantics`, `--same-change`, `--hunk-level` and `--max-file-size-mib`. The diff window accepts the first two flags. All commands accept the last flag.
 

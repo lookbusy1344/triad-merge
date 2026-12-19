@@ -10,6 +10,7 @@ use std::ops::Range;
 use merge_core::diff2::{Kind2, Region2, RopeSlice, Side};
 use merge_core::index::RegionIx;
 
+use crate::lookalikes::Lookalikes;
 use crate::rows::number_digits;
 
 /// What a unified line shows.
@@ -32,6 +33,8 @@ struct Run {
     /// sides the kind shows are read.
     left: usize,
     right: usize,
+    /// The byte where the run's first line starts in the side it shows.
+    source: usize,
     region: RegionIx,
 }
 
@@ -69,19 +72,20 @@ impl Unified {
                 if !text.is_empty() && !text.ends_with('\n') {
                     text.push('\n');
                 }
+                let source = match side {
+                    Side::Left => left,
+                    Side::Right => right,
+                };
+                let bytes = source.line_to_byte(span.start)..source.line_to_byte(span.end);
                 runs.push(Run {
                     line: lines,
                     byte: text.len(),
                     kind,
                     left: region.left.start,
                     right: region.right.start,
+                    source: bytes.start,
                     region: region_ix,
                 });
-                let source = match side {
-                    Side::Left => left,
-                    Side::Right => right,
-                };
-                let bytes = source.line_to_byte(span.start)..source.line_to_byte(span.end);
                 source.byte_slice(bytes).chunks().for_each(|chunk| text.push_str(chunk));
                 lines += span.len();
             }
@@ -152,6 +156,26 @@ impl Unified {
             .zip(ends)
             .filter(move |(run, _)| run.kind == kind)
             .map(|(run, end)| run.byte..end)
+    }
+
+    /// The marks of `left` and `right`, each found on its own text, in bytes of the unified
+    /// text: the left marks on the deleted lines and the right marks on the others.
+    #[must_use]
+    pub fn marks(&self, left: &Lookalikes, right: &Lookalikes) -> Vec<Range<usize>> {
+        let ends = self.runs.iter().skip(1).map(|run| run.line).chain([self.lines]);
+        self.runs
+            .iter()
+            .zip(ends)
+            .flat_map(|(run, end)| {
+                let (side, first) = match run.kind {
+                    LineKind::Deleted => (left, run.left),
+                    LineKind::Unchanged | LineKind::Inserted => (right, run.right),
+                };
+                let shift = |byte: usize| byte - run.source + run.byte;
+                side.in_lines(first..first + (end - run.line))
+                    .map(move |bytes| shift(bytes.start)..shift(bytes.end))
+            })
+            .collect()
     }
 
     /// The region unified line `line` belongs to.
@@ -302,6 +326,55 @@ mod tests {
         assert_eq!((view.line_count(), text.as_str()), (0, ""));
         assert_eq!(view.region_at(0), None);
         assert_eq!(view.first_line(RegionIx::new(0)), None);
+    }
+
+    fn rust() -> merge_syntax::syntax::Grammar {
+        merge_syntax::syntax::Grammar::new(
+            merge_syntax::language::Language::Rust.grammar(),
+            "rust",
+            "[(line_comment) (block_comment)] @comment (string_literal) @string",
+            "",
+        )
+        .expect("the query compiles")
+    }
+
+    /// The marks of the unified view of `left` and `right`, each side searched as Rust.
+    fn unified_marks(left: &str, right: &str) -> (String, Vec<Range<usize>>) {
+        let (view, unified_text) = unified(left, right);
+        let grammar = rust();
+        let [left, right] = [left, right].map(|side| Lookalikes::find(&text(side), Some(&grammar)));
+        (unified_text, view.marks(&left, &right))
+    }
+
+    #[test]
+    #[expect(clippy::single_range_in_vec_init, reason = "the view holds one mark")]
+    fn an_unchanged_line_takes_the_marks_of_the_right_side() {
+        // The right side drops the block comment around a line with an en dash: the dash
+        // is code on the right, so the unified line marks it, at bytes 13..16 of "let a = b – c;".
+        let (text, marks) =
+            unified_marks("/*\nlet a = b \u{2013} c;\n*/\n", "let a = b \u{2013} c;\n");
+        assert_eq!(text, "/*\nlet a = b \u{2013} c;\n*/\n");
+        assert_eq!(marks, [3 + 10..3 + 13]);
+    }
+
+    #[test]
+    #[expect(clippy::single_range_in_vec_init, reason = "the view holds one mark")]
+    fn a_deleted_line_takes_the_marks_of_the_left_side() {
+        // The left side puts the dash in code, the right side in a comment.
+        // Text: "x\n" 0..2, the left line 2..19, the right line 19..39.
+        let (text, marks) =
+            unified_marks("x\nlet a = b \u{2013} c;\n", "x\n// let a = b \u{2013} c;\n");
+        assert_eq!(text, "x\nlet a = b \u{2013} c;\n// let a = b \u{2013} c;\n");
+        assert_eq!(marks, [2 + 10..2 + 13]);
+    }
+
+    #[test]
+    fn letters_map_from_both_sides_in_byte_order() {
+        // Left line 1 `is_аdmin`, right line 1 `is_admin_о`, an unchanged line 2 `о_x`.
+        // Text: "a\n" 0..2, left 2..12, right 12..24, "\u{043E}_x\n" 24..29.
+        let (_, marks) =
+            unified_marks("a\nis_\u{0430}dmin\n\u{043E}_x\n", "a\nis_admin_\u{043E}\n\u{043E}_x\n");
+        assert_eq!(marks, [2 + 3..2 + 5, 12 + 9..12 + 11, 24..26]);
     }
 
     #[test]

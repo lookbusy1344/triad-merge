@@ -510,6 +510,13 @@ unresolved =
        *[other] { $count } não resolvidos
     }
 mixed-endings = finais de linha mistos
+lookalike-count =
+    { $count ->
+        [one] { $count } caractere enganoso
+       *[other] { $count } caracteres enganosos
+    }
+lookalike-count-tooltip = Não é ASCII, mas parece. Passe o ponteiro sobre um para ver qual é.
+lookalike-character = { $code } { $name }, não é o ASCII { $ascii }
 journal-off-shared = sem diário: esta mesclagem está aberta em outra janela
 journal-off-unlocked = sem diário: não é possível bloqueá-lo
 journal-off-kept = sem diário: o diário de uma sessão anterior é mantido para restauração

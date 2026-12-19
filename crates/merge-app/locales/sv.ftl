@@ -509,6 +509,13 @@ unresolved =
        *[other] { $count } olösta
     }
 mixed-endings = blandade radslut
+lookalike-count =
+    { $count ->
+        [one] { $count } förväxlingsbart tecken
+       *[other] { $count } förväxlingsbara tecken
+    }
+lookalike-count-tooltip = Inte ASCII, men ser ut så. Peka på ett för att se vilket.
+lookalike-character = { $code } { $name }, inte ASCII { $ascii }
 journal-off-shared = ingen journal: den här sammanslagningen är öppen i ett annat fönster
 journal-off-unlocked = ingen journal: den kan inte låsas
 journal-off-kept = ingen journal: en tidigare sessions journal sparas för återställning

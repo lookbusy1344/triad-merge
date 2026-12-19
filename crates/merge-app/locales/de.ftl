@@ -501,6 +501,13 @@ inputs-differ = { $encoding } (Eingaben unterscheiden sich)
 word-merged = { $count } nach Wörtern gemergt
 unresolved = { $count } ungelöst
 mixed-endings = gemischte Zeilenenden
+lookalike-count =
+    { $count ->
+        [one] { $count } Doppelgänger
+       *[other] { $count } Doppelgänger
+    }
+lookalike-count-tooltip = Kein ASCII, sieht aber so aus. Zeigen Sie auf eines, um es zu sehen.
+lookalike-character = { $code } { $name }, kein ASCII { $ascii }
 journal-off-shared = kein Journal: diese Zusammenführung ist in einem anderen Fenster offen
 journal-off-unlocked = kein Journal: es lässt sich nicht sperren
 journal-off-kept = kein Journal: das Journal einer früheren Sitzung bleibt für eine Wiederherstellung

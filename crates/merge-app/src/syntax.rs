@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use gpui_kit::HighlightStyle;
 use gpui_kit::base::input::InputHighlighterFactory;
@@ -50,18 +50,17 @@ pub(crate) fn editor_language(language: Option<Language>) -> &'static str {
     language.map_or(PLAIN, registry_name)
 }
 
-/// A window's syntax colours: the language its file names give, whether the colours show,
-/// and the longest text its editors colour (spec §6.4).
+/// A window's syntax colours: the language its file names give and whether the colours show
+/// (spec §6.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Colouring {
     language: Option<Language>,
     shown: Syntax,
-    max_lines: usize,
 }
 
 impl Colouring {
-    pub(crate) const fn new(language: Option<Language>, shown: Syntax, max_lines: usize) -> Self {
-        Self { language, shown, max_lines }
+    pub(crate) const fn new(language: Option<Language>, shown: Syntax) -> Self {
+        Self { language, shown }
     }
 
     /// The language the panes colour by; none while the colours are off.
@@ -84,20 +83,12 @@ impl Colouring {
         editor_language(self.language())
     }
 
-    /// Whether an editor whose longest text has `lines` lines colours a chunk at a time,
-    /// past `syntax-whole-file-max-lines` (spec §6.4).
-    pub(crate) const fn chunked(self, lines: usize) -> bool {
-        lines > self.max_lines
-    }
-
-    /// The chunked highlighter for an editor whose longest text has `lines` lines, past
-    /// `syntax-whole-file-max-lines`, of the language the file names give whether or not the colours
-    /// show; none within the limit, without a language, or when its grammar does not load.
-    pub(crate) fn chunked_factory(self, lines: usize) -> Option<InputHighlighterFactory> {
-        let language = self.language.filter(|_| self.chunked(lines))?;
-        let grammar = grammar(language)
-            .inspect_err(|error| tracing::warn!(%error, "the editors show plain"))
-            .ok()?;
+    /// The editors' chunked highlighter, of the language the file names give whether or not
+    /// the colours show; none without a language. Its grammar builds off the UI thread, at
+    /// the first parse.
+    pub(crate) fn editor_factory(self) -> Option<InputHighlighterFactory> {
+        let language = self.language?;
+        let grammar = Arc::new(LazyGrammar::new(language));
         Some(crate::editor_syntax::factory(registry_name(language), grammar))
     }
 
@@ -227,14 +218,75 @@ fn resolve_name(name: &str) -> Option<&'static str> {
 struct Input {
     source: Source,
     text: Text,
-    chunks: ChunkedSpans,
+    /// None until the cut lands.
+    chunks: Option<ChunkedSpans>,
+    stage: Stage,
+}
+
+/// How far an input's cut has come. Each step runs off the UI thread.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Uncut,
+    Cutting,
+    /// The chunks colour, and the check of the cuts is due.
+    Cut,
+    Checking,
+    Checked,
+}
+
+/// The grammar of a language, built at its first use. That use runs off the UI thread.
+pub(crate) struct LazyGrammar {
+    language: Language,
+    built: OnceLock<Option<Arc<Grammar>>>,
+}
+
+impl LazyGrammar {
+    pub(crate) const fn new(language: Language) -> Self {
+        Self { language, built: OnceLock::new() }
+    }
+
+    /// The grammar, built now if it is not yet. Slow the first time. None when it does not
+    /// build: the text shows plain.
+    pub(crate) fn get(&self) -> Option<Arc<Grammar>> {
+        self.built
+            .get_or_init(|| {
+                grammar(self.language)
+                    .inspect_err(|error| tracing::warn!(%error, "the editors show plain"))
+                    .ok()
+            })
+            .clone()
+    }
+
+    /// The grammar when it is built.
+    pub(crate) fn built(&self) -> Option<&Grammar> {
+        self.built.get()?.as_deref()
+    }
 }
 
 /// The inputs' syntax: each input's spans, chunk by chunk, and the grammar they index.
-#[derive(Default)]
 pub(crate) struct InputSyntax {
+    /// None until the grammar lands, and when it fails.
     grammar: Option<Arc<Grammar>>,
+    /// The language whose grammar to build off the UI thread, until the build starts.
+    wanted: Option<Language>,
+    building: bool,
     inputs: Vec<Input>,
+    chunk_lines: usize,
+    limits: Limits,
+}
+
+impl Default for InputSyntax {
+    /// No grammar: every line shows plain.
+    fn default() -> Self {
+        Self {
+            grammar: None,
+            wanted: None,
+            building: false,
+            inputs: Vec::new(),
+            chunk_lines: syntax::CHUNK_LINES,
+            limits: Limits::DEFAULT,
+        }
+    }
 }
 
 /// The parse of one chunk of one input, to run off the UI thread.
@@ -253,9 +305,48 @@ impl ChunkParse {
     }
 }
 
+/// One step of the cut of one input, to run off the UI thread: the cut into chunks, then
+/// the check of the cuts (`syntax::clean_starts`).
+pub(crate) struct CutStep {
+    pub(crate) source: Source,
+    text: Text,
+    step: Step,
+}
+
+enum Step {
+    /// The cut into chunks of about this many lines.
+    Cut(usize),
+    /// The check of the chunks that start at these lines.
+    Check(Arc<Grammar>, Vec<usize>),
+}
+
+/// What a [`CutStep`] gives.
+pub(crate) enum CutLanded {
+    /// The first line of each chunk.
+    Starts(Vec<usize>),
+    /// The first line of each chunk, without the cuts that fall inside a node.
+    Checked(Vec<usize>),
+}
+
+impl CutStep {
+    /// The step's result. The check parses the whole input once.
+    pub(crate) fn run(&self) -> CutLanded {
+        match &self.step {
+            Step::Cut(chunk_lines) => {
+                CutLanded::Starts(syntax::chunk_starts(&self.text, *chunk_lines))
+            }
+            Step::Check(grammar, starts) => {
+                let count = self.text.line_count();
+                CutLanded::Checked(syntax::clean_starts(grammar, &self.text, starts.clone(), count))
+            }
+        }
+    }
+}
+
 impl InputSyntax {
-    /// `inputs` under `grammar`, cut into chunks of about `chunk_lines` lines, none parsed.
-    /// Texts share their content, so a clone is O(1).
+    /// `inputs` under `grammar`, a grammar built before, to cut into chunks of about
+    /// `chunk_lines` lines, none cut or parsed. Texts share their content, so a clone is O(1).
+    #[cfg(test)]
     pub(crate) fn new<'a>(
         grammar: Arc<Grammar>,
         inputs: impl IntoIterator<Item = (Source, &'a Text)>,
@@ -267,14 +358,48 @@ impl InputSyntax {
             .map(|(source, text)| Input {
                 source,
                 text: text.clone(),
-                chunks: ChunkedSpans::new(
-                    syntax::chunk_starts(text, chunk_lines),
-                    text.line_count(),
-                    limits,
-                ),
+                chunks: None,
+                stage: Stage::Uncut,
             })
             .collect();
-        Self { grammar: Some(grammar), inputs }
+        Self { grammar: Some(grammar), wanted: None, building: false, inputs, chunk_lines, limits }
+    }
+
+    /// `inputs` as [`InputSyntax::new`] takes them, under the grammar of `language`, which
+    /// builds off the UI thread ([`InputSyntax::take_grammar`]). Lines show plain until it
+    /// lands.
+    pub(crate) fn building<'a>(
+        language: Language,
+        inputs: impl IntoIterator<Item = (Source, &'a Text)>,
+        chunk_lines: usize,
+        limits: Limits,
+    ) -> Self {
+        let inputs = inputs
+            .into_iter()
+            .map(|(source, text)| Input {
+                source,
+                text: text.clone(),
+                chunks: None,
+                stage: Stage::Uncut,
+            })
+            .collect();
+        Self { grammar: None, wanted: Some(language), building: false, inputs, chunk_lines, limits }
+    }
+
+    /// The language whose grammar to build now, the first time it is asked.
+    pub(crate) fn take_grammar(&mut self) -> Option<Language> {
+        let language = self.wanted.take()?;
+        self.building = true;
+        Some(language)
+    }
+
+    /// The grammar build has landed. When it failed, every line shows plain.
+    pub(crate) fn grammar_landed(&mut self, grammar: Result<Arc<Grammar>, GrammarError>) {
+        self.building = false;
+        match grammar {
+            Ok(grammar) => self.grammar = Some(grammar),
+            Err(error) => tracing::warn!(%error, "the top panes show plain"),
+        }
     }
 
     fn input(&self, source: Source) -> Option<&Input> {
@@ -287,8 +412,8 @@ impl InputSyntax {
 
     /// `source`'s line `line` shows; its chunk queues unless it is parsed.
     pub(crate) fn want(&mut self, source: Source, line: usize) {
-        if let Some(input) = self.input_mut(source) {
-            input.chunks.want(line);
+        if let Some(chunks) = self.input_mut(source).and_then(|input| input.chunks.as_mut()) {
+            chunks.want(line);
         }
     }
 
@@ -296,7 +421,7 @@ impl InputSyntax {
     pub(crate) fn next_parse(&mut self) -> Option<ChunkParse> {
         let grammar = self.grammar.as_ref()?;
         self.inputs.iter_mut().find_map(|input| {
-            let (chunk, lines) = input.chunks.next_parse()?;
+            let (chunk, lines) = input.chunks.as_mut()?.next_parse()?;
             Some(ChunkParse {
                 source: input.source,
                 chunk,
@@ -307,16 +432,63 @@ impl InputSyntax {
         })
     }
 
-    /// Chunk `chunk` of `source` has landed with its spans, or failed with none.
-    pub(crate) fn landed(&mut self, source: Source, chunk: ChunkId, spans: Option<LineSpans>) {
-        if let Some(input) = self.input_mut(source) {
-            input.chunks.landed(chunk, spans);
+    /// The next step of the cut of each input that has one due and none running. An input
+    /// draws plain until its cut lands, and colours before the check of its cuts lands.
+    pub(crate) fn take_cut_steps(&mut self) -> Vec<CutStep> {
+        let grammar = &self.grammar;
+        self.inputs
+            .iter_mut()
+            .filter_map(|input| {
+                let step = match (input.stage, &input.chunks) {
+                    (Stage::Uncut, _) => {
+                        input.stage = Stage::Cutting;
+                        Step::Cut(self.chunk_lines)
+                    }
+                    (Stage::Cut, Some(chunks)) => {
+                        let grammar = Arc::clone(grammar.as_ref()?);
+                        input.stage = Stage::Checking;
+                        Step::Check(grammar, chunks.starts().collect())
+                    }
+                    _ => return None,
+                };
+                Some(CutStep { source: input.source, text: input.text.clone(), step })
+            })
+            .collect()
+    }
+
+    /// A step of the cut of `source` has landed.
+    pub(crate) fn cut_landed(&mut self, source: Source, landed: CutLanded) {
+        let (count, limits) =
+            (self.input(source).map(|input| input.text.line_count()), self.limits);
+        let Some(input) = self.input_mut(source) else {
+            return;
+        };
+        match landed {
+            CutLanded::Starts(starts) => {
+                let single = starts.len() <= 1;
+                input.chunks = count.map(|count| ChunkedSpans::new(starts, count, limits));
+                input.stage = if single { Stage::Checked } else { Stage::Cut };
+            }
+            CutLanded::Checked(starts) => {
+                if let (Some(chunks), Some(count)) = (&mut input.chunks, count) {
+                    chunks.recut(0..count, &starts);
+                }
+                input.stage = Stage::Checked;
+            }
         }
     }
 
-    /// Chunks queued or parsing, over every input.
+    /// Chunk `chunk` of `source` has landed with its spans, or failed with none.
+    pub(crate) fn landed(&mut self, source: Source, chunk: ChunkId, spans: Option<LineSpans>) {
+        if let Some(chunks) = self.input_mut(source).and_then(|input| input.chunks.as_mut()) {
+            chunks.landed(chunk, spans);
+        }
+    }
+
+    /// Chunks queued or parsing over every input, and one for each input whose cut has not
+    /// landed. A queued chunk waits for the grammar.
     pub(crate) fn pending(&self) -> usize {
-        self.inputs.iter().map(|input| input.chunks.pending()).sum()
+        self.inputs.iter().map(|input| input.chunks.as_ref().map_or(1, ChunkedSpans::pending)).sum()
     }
 
     /// The syntax styles of `source`'s line `line`, without its terminator, in byte ranges
@@ -331,7 +503,7 @@ impl InputSyntax {
         let (Some(grammar), Some(input)) = (&self.grammar, self.input(source)) else {
             return Vec::new();
         };
-        let Some(spans) = input.chunks.line(line) else {
+        let Some(spans) = input.chunks.as_ref().and_then(|chunks| chunks.line(line)) else {
             return Vec::new();
         };
         spans
@@ -363,8 +535,22 @@ mod tests {
         theme.style.syntax.style(capture).expect("the theme styles the capture")
     }
 
+    /// Each step of each input's cut run and landed.
+    fn finish_cuts(syntax: &mut InputSyntax) {
+        loop {
+            let steps = syntax.take_cut_steps();
+            if steps.is_empty() {
+                return;
+            }
+            for step in steps {
+                syntax.cut_landed(step.source, step.run());
+            }
+        }
+    }
+
     /// Every chunk of every input queued, parsed and landed, as rows on every line ask.
     fn parse_all(syntax: &mut InputSyntax, inputs: &[(Source, &Text)]) {
+        finish_cuts(syntax);
         for &(source, text) in inputs {
             for line in 0..text.line_count() {
                 syntax.want(source, line);
@@ -423,6 +609,9 @@ mod tests {
         let grammar = grammar(Language::Rust).expect("Rust is built in");
         let inputs = [(Source::Side(0), &left), (Source::Side(1), &right)];
         let mut syntax = InputSyntax::new(grammar, inputs, syntax::CHUNK_LINES, ALL);
+        syntax.want(Source::Side(1), 0);
+        assert!(syntax.next_parse().is_none(), "nothing parses before the cut lands");
+        finish_cuts(&mut syntax);
         assert_eq!(syntax.line(Source::Side(1), 0, &theme), []);
         syntax.want(Source::Side(1), 0);
         let parse = syntax.next_parse().expect("the right's chunk is queued");
@@ -440,12 +629,28 @@ mod tests {
     }
 
     #[test]
+    fn a_comment_across_a_cut_colours_as_a_comment() {
+        // Four-line chunks cut before line 4, inside the block comment over lines 2..6.
+        let theme = HighlightTheme::default_light();
+        let left = text("fn a() {}\n\n/* one\n\ntwo - three\n*/\nfn b() {}\n");
+        let grammar = grammar(Language::Rust).expect("Rust is built in");
+        let mut syntax = InputSyntax::new(grammar, [(Source::Side(0), &left)], 4, ALL);
+        finish_cuts(&mut syntax);
+        syntax.want(Source::Side(0), 4);
+        while let Some(parse) = syntax.next_parse() {
+            syntax.landed(parse.source, parse.chunk, Some(parse.run()));
+        }
+        assert_eq!(syntax.line(Source::Side(0), 4, &theme), [(0..11, style(&theme, "comment"))]);
+    }
+
+    #[test]
     fn a_failed_chunk_shows_plain() {
         let theme = HighlightTheme::default_light();
         let left = text(RUST);
         let grammar = grammar(Language::Rust).expect("Rust is built in");
         let mut syntax =
             InputSyntax::new(grammar, [(Source::Side(0), &left)], syntax::CHUNK_LINES, ALL);
+        finish_cuts(&mut syntax);
         syntax.want(Source::Side(0), 0);
         let parse = syntax.next_parse().expect("queued");
         syntax.landed(parse.source, parse.chunk, None);
@@ -693,7 +898,7 @@ mod tests {
 
     #[test]
     fn a_toggle_turns_the_language_off_and_on() {
-        let mut colouring = Colouring::new(Some(Language::Go), Syntax::Highlighted, 2);
+        let mut colouring = Colouring::new(Some(Language::Go), Syntax::Highlighted);
         assert_eq!(colouring.language(), Some(Language::Go));
         colouring.toggle();
         assert_eq!(colouring.language(), None);
@@ -704,26 +909,23 @@ mod tests {
     }
 
     #[test]
-    fn past_the_line_limit_the_editors_colour_a_chunk_at_a_time() {
-        let colouring = Colouring::new(Some(Language::Rust), Syntax::Highlighted, 2);
+    fn the_editors_colour_their_language_a_chunk_at_a_time() {
+        let colouring = Colouring::new(Some(Language::Rust), Syntax::Highlighted);
         assert_eq!(colouring.editor_language(), "rust");
-        assert!(!colouring.chunked(2));
-        assert!(colouring.chunked(3));
-        assert!(colouring.chunked_factory(2).is_none());
-        let factory = colouring.chunked_factory(3).expect("Rust is built in");
+        let factory = colouring.editor_factory().expect("Rust is built in");
         let highlighter = factory("rust").expect("a Rust editor takes it");
         assert_eq!(highlighter.language().as_ref(), "rust");
         assert!(factory("plain").is_none(), "an editor turned plain takes none");
         // Off, the factory still serves the language for when the colours turn on.
-        let off = Colouring::new(Some(Language::Rust), Syntax::Plain, 2);
-        assert!(off.chunked_factory(3).is_some());
-        let none = Colouring::new(None, Syntax::Highlighted, 2);
-        assert!(none.chunked_factory(3).is_none());
+        let off = Colouring::new(Some(Language::Rust), Syntax::Plain);
+        assert!(off.editor_factory().is_some());
+        let none = Colouring::new(None, Syntax::Highlighted);
+        assert!(none.editor_factory().is_none());
     }
 
     #[test]
     fn without_a_language_a_toggle_colours_nothing() {
-        let mut colouring = Colouring::new(None, Syntax::Plain, usize::MAX);
+        let mut colouring = Colouring::new(None, Syntax::Plain);
         colouring.toggle();
         assert_eq!(colouring.language(), None);
         assert_eq!(colouring.editor_language(), "plain");
@@ -732,11 +934,8 @@ mod tests {
     #[test]
     fn syntax_off_detects_nothing() {
         let rust = Language::detect([Path::new("a.rs")]);
-        assert_eq!(Colouring::new(rust, Syntax::Plain, usize::MAX).language(), None);
-        assert_eq!(
-            Colouring::new(rust, Syntax::Highlighted, usize::MAX).language(),
-            Some(Language::Rust)
-        );
+        assert_eq!(Colouring::new(rust, Syntax::Plain).language(), None);
+        assert_eq!(Colouring::new(rust, Syntax::Highlighted).language(), Some(Language::Rust));
     }
 
     #[test]

@@ -247,37 +247,44 @@ A change to the alignment options re-aligns the open merge while every region ke
 
 #### A6.7 Performance
 
-`merge_app::measure`: `TRIAD_MEASURE=open|scroll-rows|scroll-result|type|pick|syntax` makes the window act once a frame for 300 frames, reports frame intervals and each action's time on stderr, and exits with 2 without writing. `script/measure-app` runs every mode at 100k and 1M lines and fails on a missed spec §9 target. A window in the background gets 41.7 ms frames and keystrokes three to four times slower, from macOS; keep it frontmost. `script/ax-tree.swift` prints and presses the accessibility tree; GPUI builds it on the first query, so that query can return an empty window.
+`merge_app::measure`: `TRIAD_MEASURE=open|scroll-rows|scroll-result|type|pick|syntax|lookalikes` makes the window act once a frame for 300 frames, reports frame intervals and each action's time on stderr, and exits with 2 without writing. `syntax` ends when the chunks on screen have parsed, and `lookalikes` when the lookalike searches of the inputs and the result have landed. `script/measure-app` runs every mode at 100k and 1M lines and fails on a missed spec §9 target. Its `lookalike` inputs put a Cyrillic `а` on each line and an en dash in each comment. A window in the background gets 41.7 ms frames and keystrokes three to four times slower, from macOS; keep it frontmost. `script/ax-tree.swift` prints and presses the accessibility tree; GPUI builds it on the first query, so that query can return an empty window.
 
-`script/measure-app 120`, 2026-12-17, gpui-kit 1.0.0 on GPUI 0.3.0:
+`script/measure-app 120`, 2026-12-19, gpui-kit 1.0.0 on GPUI 0.3.0, plain text unless the row names other inputs:
 
 | Measure | 100k lines | 1M lines |
 |---|--:|--:|
-| Load and merge | 51–57 ms | 531–549 ms |
-| First frame | 187–236 ms | 723–866 ms |
-| Scroll the top panes, frame p95 | 8.8 ms | 8.4 ms |
-| Scroll the result, frame p95 | 8.5 ms | 8.5 ms |
-| Keystroke work, mean | 0.4 ms | 2.6 ms |
-| Keystroke work, max | 0.6 ms | 5.7 ms |
-| Pick work, mean | 0.6 ms | 5.6 ms |
-| Pick work, max | 1.3 ms | 7.2 ms |
-| Peak RSS | 206 MB | 952 MB |
+| Load and merge | 51–56 ms | 534–548 ms |
+| First frame | 183–231 ms | 732–874 ms |
+| Scroll the top panes, frame p95 | 8.3 ms | 8.3 ms |
+| Scroll the result, frame p95 | 8.3 ms | 8.3 ms |
+| Keystroke work, mean | 0.4 ms | 2.5 ms |
+| Keystroke work, max | 0.7 ms | 6.1 ms |
+| Pick work, mean | 0.6 ms | 5.7 ms |
+| Pick work, max | 1.2 ms | 7.1 ms |
+| Peak RSS | 205 MB | 950 MB |
+| Chunks on screen parsed, `rs` | 277 ms | 824 ms |
+| Peak RSS, `rs` | 277 MB | 965 MB |
+| Lookalikes found, ASCII | 318 ms | 866 ms |
+| Lookalikes found, `lookalike` inputs, one mark a line | 366 ms | 1.57 s |
+| Peak RSS, `lookalike` inputs | 219 MB | 1037 MB |
 
-The first run after a release build is a cold start: its first frame at 100k lines costs 404 ms. The runs after it meet the target.
+The lookalike times run from the command, so they hold the first frame and the 100 ms rest of the result editor. With `lookalike` inputs, a keystroke costs at most 1.2 ms at 100k lines and 5.8 ms at 1M, and the scroll p95 stays at 8.6 ms or less. `rs lookalike` inputs have a parse error in each chunk: `PLAN.md` §3.1.1 gives their cost.
 
-`script/check-bench`, 2026-12-11:
+`script/check-bench`, 2026-12-19:
 
 | Benchmark | 100k lines | 1M lines |
 |---|--:|--:|
-| `load` | 21 ms | 375 ms |
-| `load-braced`, git's histogram on `}` repeated in every other unit | 20 ms | 229 ms |
-| `load-jj` | 41 ms | 507 ms |
-| `load-word-small`, a one-line conflict every 20 lines | 55 ms | 650 ms |
-| `load-word-large`, one conflict over the whole file | 1.57 s | 15.8 s |
-| `load-word-small-rust-bounded` | 49 ms | 534 ms |
-| `load-deep-rust-bounded` | 47 ms | 500 ms |
-| `toggle` | 0.7 µs | 0.9 µs |
-| `keystroke` | 0.8 µs | 0.9 µs |
+| `load` | 21 ms | 374 ms |
+| `load-braced`, git's histogram on `}` repeated in every other unit | 20 ms | 231 ms |
+| `load-jj` | 41 ms | 503 ms |
+| `load-word-small`, a one-line conflict every 20 lines | 55 ms | 643 ms |
+| `load-word-large`, one conflict over the whole file | 1.58 s | 15.6 s |
+| `load-word-small-rust-bounded` | 49 ms | 532 ms |
+| `load-deep-rust-bounded` | 48 ms | 505 ms |
+| `diff-load` | 9.4 ms | 174 ms |
+| `diff-load-braced` | 6.0 ms | 75 ms |
+| `toggle` | 0.7 µs | 0.8 µs |
+| `keystroke` | 0.8 µs | 0.8 µs |
 | Session heap, git | 32 MB | 363 MB |
 | Session heap, jj | 56 MB | 607 MB |
 
@@ -304,7 +311,13 @@ What sets these figures:
 - **Editors.** The vendored editor takes a `CharMarker` (`EditorState::char_marks`). A badge character is shaped as spaces of its byte length, so bytes and glyph indices stay aligned and no bidirectional control reaches the shaper; its glyphs then become one, as wide as its label in `0`s plus 2 px each side, the way tab stops widen tabs. A line's badges cost one pass over its glyphs, with offsets read in rising order as tab stops read them, and a binary search over the badges for each glyph, since glyphs need not come in index order: O(G log B) on a line of G glyphs and B badges. The wrapper measures with the same steps. A `\r` that ends a line is left to the line ending. The fills paint with the line backgrounds and the labels after the text.
 - **Colours.** `gpui_base::input::char_mark_colours` gives both the editors and the top panes the muted text colour and that colour at 25 % opacity, which shows on white, on dark and on the change bands.
 - **Chrome.** Text from outside reaches the chrome through six places, each of which passes it through `escaped`: `merge_view::status`'s pane and result headings, a text argument of any catalogue message (`i18n::try_format`), `pick_list`'s rows and their accessible names, `tooltip::tooltip`, `error_text::describe_in`, which every error a window shows passes through, and the settings banner. Window titles built from `--title` or a file name call it directly. The catalogues hold no unusual characters and Fluent's isolation marks are off, so escaping every text argument changes only outside text.
-- **Not marked.** Lookalike letters need a confusables table and a rule for text in other scripts; spec §5 leaves them out.
+- **Lookalike table.** `merge_core::lookalike` holds 2247 sorted rows in `lookalike/table.rs`, which `script/gen-lookalikes` writes from `confusables.txt` (Unicode 18.0.0). The table keeps a character whose prototype is printable ASCII, the filter of VS Code's ambiguous characters. Each row holds the character, its prototype and its Unicode name, for the tooltips. `resemblance` and `classify` do a binary search. A test holds the table apart from `unusual`, so each character has one mark.
+- **Word rule.** VS Code leaves a lookalike unmarked when its word has no ASCII and holds a character other than ASCII that is not a lookalike, and it marks the rest except in the allowed locales of the user. triad has no locale for a file, so a line rule takes the place of the locale: a word of lookalikes alone is unmarked on a line that holds a word in another script. This keeps the Ukrainian `і` and the Russian `о` and `с`, one-letter words, unmarked in a translation. A cost: `ѕеt(x)  # проверка` hides its `ѕеt`. A word with ASCII is marked on any line. `in_line` returns at once for an ASCII line, and otherwise reads the line two times, once for the words and once for the marks.
+- **Code and prose.** `merge_view::lookalikes::Lookalikes::find` marks punctuation only with a grammar. `merge_syntax::code::in_code` keeps a point outside a `comment` or `string` capture. YAML parses as one file up to 512 KiB. Other languages use chunks of about 2 000 lines (§F4). Markdown and HTML count as prose (`Language::is_prose`). The grammar loads on the first text that is not ASCII, so an ASCII file costs no parse.
+- **Top panes.** The merge window finds the marks of its inputs on a background task when it opens. `runs::cell` moves each mark to its drawn bytes, as it moves the badges. A canvas after the text of a cell paints each mark: a frame and a fill over the text. The fill must lie over the text, because the changed-word tints are backgrounds of the text runs and would cover it.
+- **Editors.** `lookalike_frames::EditorFrames` holds two decoration collections, the fills and then the frames, so the editor paints the fills under the frames. After each edit, it waits 100 ms (`SETTLE`) for the text to rest, then searches a clone of the rope on the background executor. A rope clone is O(1), and an ASCII rope returns at once. Until the new marks land, the editor moves the old marks with its edits. Thus a keystroke adds no search to the UI thread, which spec §9 holds under 8 ms. The result editor, the two diff panes and the unified pane each have one. When a search lands, the owner window redraws, for its count. The editor holds only the marks near its viewport: each run of lines it shows, and as many lines again above and below the run (`near`). Hidden lines between runs, as in a collapsed diff, hold no marks, so a folded text holds no more than three times the lines it shows. A viewport observer (`EditorState::set_viewport_observer`, a patch to `gpui-base`) loads the marks again when the viewport leaves those lines. A search loads them too. While the marks are stale, the observer loads nothing, so no frame shows at an old place. Thus the decorations, their memory and the cost of each edit follow the size of the window, not the count of marks. A 14 MB text can hold 1 000 000 marks. The hover finds its mark by a binary search. One line that the editor does not wrap loads all of its marks: the viewport holds whole lines, so 2 000 marks on one long line make 4 000 decorations.
+- **Names.** A top pane wraps a line that holds marks in an `InteractiveText`, whose tooltip names the mark under the pointer. An editor names a mark through the `HoverProvider` of the vendored editor. The provider runs while the editor is borrowed, so it reads a shared copy of the last search, and it checks the character in the current text. The hover popover renders Markdown, so the provider escapes each ASCII punctuation mark.
+- **Colours.** The frame takes `color-lookalike`, and the fill takes it at 50 % opacity (`FILL_OPACITY`). The defaults are the warning colour of the GPUI component theme, as VS Code takes `editorWarning.foreground`. A frame alone, without the fill, does not show on the changed-word tints.
 
 #### A6.9 Directory diff
 
@@ -888,15 +901,15 @@ An editor holds one highlighter, and gpui-component's tree-sitter highlighter is
 
 The top panes are rows triad draws, and their texts never change.
 
-- Each input is cut into chunks of about 2 000 lines (`CHUNK_LINES`, `merge_syntax::syntax::chunk_starts`). A chunk ends before the first top-level line at or after its 2 000th: a line at column 0, after a blank line, not starting with `}`, `)`, `]` or `</`; without one, at its 2 000th line. A chunk's spans equal those of the whole parse unless a construct crosses a forced cut. A long HTML document is one element and a long JSON document one value, so the first closing tags or brackets after each cut draw plain.
+- Each input is cut into chunks of about 2 000 lines (`CHUNK_LINES`, `merge_syntax::syntax::chunk_starts`). A chunk ends before the first top-level line at or after its 2 000th: a line at column 0, after a blank line, not starting with `}`, `)`, `]` or `</`; without one, at its 2 000th line. Each chunk parses alone. A cut can fall inside a block comment or a multi-line string that holds a blank line and then a line at column 0. A check of the cuts, off the UI thread, removes such a cut (`clean_starts`). It parses from the top, one chunk at a time, and each chunk starts clean. A chunk that parses without an error ends clean. A chunk with an error parses with the chunk after it, and the top-level nodes across the cut between them decide. When no node crosses the cut, the error is the chunk's own, and the cut stays. When each node across the cut parses without an error, the cut goes, with each later cut that these nodes cross, and the chunks join. The check then continues from the last line after these nodes that starts outside each top-level node, before the next cut and up to the start of the first node with an error. Thus each join parses about two chunks. After four joins in a row with no such line, the next cut stays. That cut can fall inside a node, but the check stays one pass over the text. On 128 000 lines with a comment across each cut, the check costs 124 ms, and 128 ms with each function indented. With each comment closed on the line that opens the next, it costs 31 ms and keeps 31 of 64 cuts. Without the four-join limit that text costs 2.06 s (release build). When a node across the cut has an error, the span takes one more chunk, up to four (`CHECK_CHUNKS`). Past that, the cut stays. Thus an open comment at the end of the longer span does not hide the comment across the cut. A parse that ends inside an open comment or string has an error in each grammar tested, except a YAML block scalar, which has no closing token. Thus a span that parses without an error does not prove its end clean, and a cut inside a block scalar stays. The top panes build the grammar, cut each input and check its cuts, all off the UI thread. An input draws plain until its grammar and its cut land, and colours before its check lands. The editors check all cuts when the cut of the text lands. After an edit, the check starts three chunks (`CHECK_CHUNKS` − 1) before the chunk that holds the first edited line. A span of four chunks that holds the edit can decide each of these cuts. The check reads to four chunks past the chunk that holds the last edited line. The check copies the lines it reads off the UI thread, as each chunk parse does. The lookalike search parses YAML as one file (`in_code`), because a chunk that ends inside a block scalar parses without an error. In other languages, the search checks the end of each chunk through its last point. The check gives the first cut that it keeps without proof (`checked_starts`). From that cut, the search parses the text to its end as one chunk, so each point gets the class of a whole parse. Thus a string longer than four chunks stays a string. A parse as one chunk, YAML included, holds at most 512 KiB (`WHOLE_PARSE_MAX_BYTES`): its tree costs about 45 MB. Past that, the search keeps the checked chunks. Without the limit, 100k lines with a parse error in each chunk took 591 MB, and 1M lines took 4.8 GB. With it they take 289 MB and 1.04 GB, but the search lands after 12.9 s and 127.5 s (`PLAN.md` §3.1.1). A search with one point on the last line costs 126 ms over 110 001 lines of YAML, and 83 ms over 121 001 lines of Rust (release build). The cut of 126 414 lines of Rust costs 1.7 ms. The check of its 61 chunks costs 344 ms, and a whole-file highlight 1.05 s (release build). The result lands through `ChunkedSpans::recut` in one pass over the chunks: 7 µs for 8 192 unchanged chunks, and 0.4 ms to remove half of them (release build). A chunk's spans equal those of the whole parse unless a construct crosses a forced cut, a node across a cut has an error in each span up to four chunks, or four joins in a row leave no line outside each node. A long HTML document is one element and a long JSON document one value, so the first closing tags or brackets after each cut draw plain.
 - A chunk parses alone, off the UI thread, when a row of it shows. A row on screen queues its chunk and one on each side; the nearest parses first; each input runs at most two parses at once; a queued chunk more than two from the screen drops when the rows move. Each input keeps 16 chunks' spans, dropping the farthest. A failed chunk draws plain and does not parse again.
 - Each line keeps capture spans: byte ranges with up to three captures, outermost first. Overlaps follow gpui-component: of two captures of one node in a row the first wins, and a capture an earlier match gave the same bytes counts once, since a pattern with several captures under one node matches once per combination of them; a capture paints over those starting before it; an injection parses one level deep when its language is built in (Rust macros, HTML scripts and styles, JavaScript `html`, `css`, `json` and `yaml` templates, Markdown's inline text, HTML blocks and fences).
 - A Markdown fence names its language in its info string. The name resolves as gpui-component's registry resolves it, aliases such as `rs` and `py` included. Each language a fence may name builds its grammar the first time a parse meets it, off the UI thread, and reserves 1 024 capture indexes: Markdown's grammar builds in 5 ms, against 214 ms with all 17 others built at once (release build).
 - A combined injection, Markdown's inline text, parses the ranges of all its matches as one text. As in the editors, inline Markdown leaves out the ranges with no markup byte and keeps the bytes between the rest.
 
-#### F4.1 The editors past `syntax-whole-file-max-lines`
+#### F4.1 The editors
 
-Below `syntax-whole-file-max-lines` (20 000) gpui-component's highlighter parses the editor whole. Above it, triad's (`editor_syntax.rs`) cuts the rope by §F4's rule in one pass, off the UI thread, and parses chunks as the editor draws them. An edit merges the chunks it touches into one with a new id; a late parse of an old chunk drops; a chunk past twice `CHUNK_LINES` cuts again; an edit whose rows do not match the chunks cuts afresh. The editor's first update carries an edit, so a rebuilt highlighter takes the whole text as a fresh cut.
+The result editor, the two diff panes and the unified pane colour with triad's highlighter (`editor_syntax.rs`) at every length. The diff panes and the unified pane share one factory and its grammar. The editors use the grammar, query and cut rule of the top panes. gpui-component's highlighter compiles its highlight query on the UI thread for each editor: 128 ms for Swift, 33 ms for TypeScript and 15 ms for Rust. triad does not install it. triad's highlighter cuts the rope by §F4's rule in one pass, off the UI thread, and parses chunks as the editor draws them. An edit merges the chunks it touches into one with a new id; a late parse of an old chunk drops; the check after an edit cuts each chunk past twice `CHUNK_LINES` again, off the UI thread, and the chunks it gives replace those it read (`ChunkedSpans::recut`); an edit whose rows do not match the chunks cuts afresh. The grammar builds at the first parse or check, off the UI thread (`LazyGrammar`). Swift's grammar takes 132 ms to build, TypeScript's 31 ms and Rust's 12 ms (debug build). The editor's first update carries an edit, so a rebuilt highlighter takes the whole text as a fresh cut. The editor draws plain until the parse of a chunk lands. After an edit, the chunk keeps its old spans, with none on the edited lines, until it parses again.
 
 ### F5 Language detection
 
@@ -910,7 +923,7 @@ gpui-component's light comment colour `#007fff` is 3.83:1 on white and 2.8–3.4
 
 #### F6.3 Measured cost
 
-A full parse costs about 90 bytes per byte of text: one 3.2 MB file of real Rust takes about 290 MB, and full parses of three 100k-line inputs reached 1 GB. Colouring costs about 31 µs per generated line and 10 µs per line of real Rust, parse, query and paint together. Hence chunks on screen only (§F4) and whole-file editors only up to 20 000 lines (§F4.1).
+A full parse costs about 90 bytes per byte of text: one 3.2 MB file of real Rust takes about 290 MB, and full parses of three 100k-line inputs reached 1 GB. Colouring costs about 31 µs per generated line and 10 µs per line of real Rust, parse, query and paint together. Hence chunks on screen only, in the top panes (§F4) and the editors (§F4.1).
 
 `script/measure-app 120 rs`, 2026-12-11, the range over six runs. The `rs` run names the output `out.rs`, so all four texts parse as Rust; the generated lines parse with error nodes.
 
@@ -924,7 +937,7 @@ A full parse costs about 90 bytes per byte of text: one 3.2 MB file of real Rust
 
 At 1M lines the first frame takes 875–901 ms in the `type` and `pick` modes and 755–797 ms in the others.
 
-The editors parse inline Markdown as one text from the first range with markup to the last, so a block line between two, such as a link reference definition, takes inline colours from text a chunk of the top panes may not hold. There the two can differ; whole, they match.
+gpui-component's highlighter parses inline Markdown as one text from the first range with markup to the last, so a block line between two, such as a link reference definition, takes inline colours from text a chunk of triad's may not hold. There the two can differ; whole, they match.
 
 The rows on screen colour 24–71 ms after the first frame; a chunk scrolled to parses in about 60 ms. Spans take about 12 bytes per capture run: the top panes stay within about 50 MB of plain text at 1M lines, the chunked result within 70 MB.
 
@@ -932,10 +945,10 @@ The rows on screen colour 24–71 ms after the first frame; a chunk scrolled to 
 
 1. Razor is deferred. Further grammars wait for a requested language (PLAN.md §3.3), one per commit.
 2. The edit recorder moves to a gpui-base edit observer (§F3).
-3. The top panes keep chunked capture spans; the editors highlight whole files up to `syntax-whole-file-max-lines` (owner, 2026-11-03).
+3. The top panes keep chunked capture spans (owner, 2026-11-03).
 4. triad sets its own light colours for captures under 3:1 on a band (owner, 2026-11-03).
 5. The top panes parse only the chunks on screen and their neighbours, and keep 16 per input (owner, 2026-11-04).
-6. Past `syntax-whole-file-max-lines` the editors parse a chunk at a time with triad's highlighter (owner, 2026-11-04).
+6. The editors parse a chunk at a time with triad's highlighter at every length. `syntax-whole-file-max-lines` is retired (owner, 2026-12-18).
 
 ## H. Diff editor
 

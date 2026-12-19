@@ -518,6 +518,14 @@ inputs-differ = { $encoding } (входы различаются)
 word-merged = Слито по словам: { $count }
 unresolved = Не разрешено: { $count }
 mixed-endings = смешанные концы строк
+lookalike-count =
+    { $count ->
+        [one] { $count } похожий символ
+        [few] { $count } похожих символа
+       *[many] { $count } похожих символов
+    }
+lookalike-count-tooltip = Не ASCII, хотя похоже. Наведите указатель, чтобы узнать, что это.
+lookalike-character = { $code } { $name }, не ASCII { $ascii }
 journal-off-shared = без журнала: это слияние открыто в другом окне
 journal-off-unlocked = без журнала: его не удаётся заблокировать
 journal-off-kept = без журнала: журнал прежнего сеанса сохранён для восстановления

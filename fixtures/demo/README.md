@@ -24,6 +24,18 @@ target/debug/triad-merge diff fixtures/demo/unusual_{left,right}.py             
 target/debug/triad-merge inspect fixtures/demo/unusual_{base,left,right}.py                     # exit 1: 1 conflict
 ```
 
+## Lookalike characters
+
+`lookalike_base.rs`, `lookalike_left.rs` and `lookalike_right.rs` are a 16-line Rust module, for checking the marks on lookalike characters (spec §5). Left puts a Cyrillic `а` in a function name, a minus sign in code and a curly quote in a comment. Right puts a Cyrillic `о` in a field name, an en dash in code, an em dash in a string and a fullwidth `ｘ` in a name. Both sides change `discount`, so the merge has two conflicts. The quote in the comment, the dash in the string and the Ukrainian text stay unmarked.
+
+`script/gen-lookalike-demo` writes the three files again. It names each character by its code point.
+
+```sh
+cargo build --workspace
+target/debug/triad-merge fixtures/demo/lookalike_{base,left,right}.rs target/lookalike-merged.rs   # the merge window
+target/debug/triad-merge diff fixtures/demo/lookalike_{left,right}.rs                                 # the diff window
+```
+
 ## Moved code
 
 `moved_base.py`, `moved_left.py` and `moved_right.py` are a 70-line Python module of small functions, for checking moved and duplicated blocks (spec §4.3, §4.6, §5). Each function is a block of four lines; a function neither side touches stands between any two changes, so each change is a region of its own.

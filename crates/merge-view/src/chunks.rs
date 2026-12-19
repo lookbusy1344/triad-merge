@@ -8,6 +8,7 @@
 //! left behind; at most [`Limits::cached`] chunks keep their spans, and the one farthest
 //! from the focus goes first.
 
+use std::collections::HashSet;
 use std::ops::Range;
 
 use merge_syntax::syntax::{LineSpans, Span};
@@ -103,6 +104,59 @@ impl ChunkedSpans {
             // One over the limit before the cache drops a chunk.
             cached: Vec::with_capacity(limits.cached.min(count).saturating_add(1)),
         }
+    }
+
+    /// The first line of each chunk, in order.
+    pub fn starts(&self) -> impl Iterator<Item = usize> + '_ {
+        self.chunks.iter().map(|chunk| chunk.start)
+    }
+
+    /// The chunks of lines `lines`, from the start of a chunk to the start of another or the
+    /// end of the text, become the chunks that start at `starts`, in rising order, the first
+    /// `lines.start`. A chunk with the same lines as before keeps its id, its spans and its
+    /// place in the queue. Each other chunk is new, without spans, and a parse of an old one
+    /// lands on nothing. Starts that do not fit `lines` change nothing. Costs one pass over
+    /// the chunks and the starts.
+    pub fn recut(&mut self, lines: Range<usize>, starts: &[usize]) {
+        let first = self.chunks.partition_point(|chunk| chunk.start < lines.start);
+        let last = self.chunks.partition_point(|chunk| chunk.start < lines.end);
+        let fits = starts.first() == Some(&lines.start)
+            && starts.is_sorted_by(|a, b| a < b)
+            && starts.last().is_some_and(|&start| start < lines.end)
+            && self.chunks.get(first).is_some_and(|chunk| chunk.start == lines.start)
+            && (lines.end == self.line_count
+                || self.chunks.get(last).is_some_and(|chunk| chunk.start == lines.end));
+        if !fits {
+            tracing::warn!(?lines, ?starts, "a recut does not fit the chunks; they stay");
+            return;
+        }
+        if self.chunks[first..last].iter().map(|chunk| chunk.start).eq(starts.iter().copied()) {
+            return;
+        }
+        let old_starts: Vec<usize> =
+            self.chunks[first..last].iter().map(|chunk| chunk.start).collect();
+        let end_of = |starts: &[usize], at: usize| starts.get(at + 1).copied().unwrap_or(lines.end);
+        let mut old: Vec<Option<Chunk>> = self.chunks.drain(first..last).map(Some).collect();
+        let mut at = 0;
+        let mut parts = Vec::with_capacity(starts.len());
+        for (index, &start) in starts.iter().enumerate() {
+            at += old_starts[at..].partition_point(|&old| old < start);
+            let same = old_starts.get(at) == Some(&start)
+                && end_of(&old_starts, at) == end_of(starts, index);
+            let kept = if same { old[at].take() } else { None };
+            parts.push(kept.unwrap_or_else(|| Chunk {
+                id: self.new_id(),
+                start,
+                status: Status::Absent,
+                spans: None,
+            }));
+        }
+        let gone: HashSet<ChunkId> = old.into_iter().flatten().map(|chunk| chunk.id).collect();
+        self.queued.retain(|id| !gone.contains(id));
+        self.cached.retain(|id| !gone.contains(id));
+        self.chunks.splice(first..first, parts);
+        // Indices moved; the next row on screen sets the focus.
+        self.focus = None;
     }
 
     fn chunk_of(&self, line: usize) -> Option<usize> {
@@ -294,43 +348,6 @@ impl ChunkedSpans {
         self.focus = queue.then_some(first);
         self.evict(first);
         id
-    }
-
-    /// When chunk `id` is longer than `max_lines`, it becomes the chunks that start where
-    /// `cut` says for its lines, none parsed; `cut` gives their starts in order, the first
-    /// the chunk's own.
-    pub fn split(
-        &mut self,
-        id: ChunkId,
-        max_lines: usize,
-        cut: impl FnOnce(Range<usize>) -> Vec<usize>,
-    ) {
-        let Some(index) = self.index(id) else {
-            return;
-        };
-        let lines = self.lines(index);
-        if lines.len() <= max_lines {
-            return;
-        }
-        let starts = cut(lines.clone());
-        if starts.first() != Some(&lines.start) || starts.iter().any(|start| !lines.contains(start))
-        {
-            tracing::warn!(?lines, ?starts, "a cut does not fit its chunk; the chunk stays whole");
-            return;
-        }
-        self.queued.retain(|&queued| queued != id);
-        self.cached.retain(|&cached| cached != id);
-        let first = self.next_id;
-        self.next_id += u64::try_from(starts.len()).unwrap_or(u64::MAX);
-        let parts = starts.into_iter().zip(first..).map(|(start, id)| Chunk {
-            id: ChunkId(id),
-            start,
-            status: Status::Absent,
-            spans: None,
-        });
-        self.chunks.splice(index..=index, parts);
-        // Indices moved; the next row on screen sets the focus and queues.
-        self.focus = None;
     }
 
     /// The lines of the text, as edits leave it.
@@ -608,6 +625,59 @@ mod tests {
     }
 
     #[test]
+    fn a_recut_splits_and_joins_and_keeps_the_chunks_it_leaves() {
+        let mut chunks = chunks(Limits { cached: 16, in_flight: 8 });
+        land(&mut chunks, 5, spans(5));
+        land(&mut chunks, 35, spans(5));
+        land(&mut chunks, 45, spans(5));
+        chunks.recut(10..LINES, &[10, 15, 30, 40, 50]);
+        assert_eq!(chunks.starts().collect::<Vec<_>>(), [0, 10, 15, 30, 40, 50]);
+        for line in [5, 35, 45] {
+            assert_eq!(
+                chunks.line(line).map(<[Span]>::len),
+                Some(1),
+                "line {line} keeps its spans"
+            );
+        }
+        assert_eq!(chunks.line(12), None);
+        assert_eq!(chunks.line(25), None);
+    }
+
+    #[test]
+    fn a_recut_to_the_same_starts_keeps_the_queue_and_the_spans() {
+        let mut chunks = chunks(Limits { cached: 16, in_flight: 1 });
+        land(&mut chunks, 5, spans(5));
+        chunks.want(25);
+        let pending = chunks.pending();
+        chunks.recut(0..LINES, &[0, 10, 20, 30, 40, 50]);
+        assert_eq!(chunks.pending(), pending);
+        assert_eq!(chunks.line(5).map(<[Span]>::len), Some(1));
+        assert_eq!(chunks.next_parse().map(|(_, lines)| lines), Some(20..30));
+    }
+
+    #[test]
+    fn a_parse_of_a_chunk_that_a_recut_replaces_lands_on_nothing() {
+        let mut chunks = chunks(Limits::DEFAULT);
+        chunks.want(15);
+        let (id, _) = chunks.next_parse().expect("chunk 1 is queued");
+        chunks.recut(10..30, &[10]);
+        chunks.landed(id, Some(spans(5)));
+        assert_eq!(chunks.line(15), None);
+        assert_eq!(chunks.starts().collect::<Vec<_>>(), [0, 10, 30, 40, 50]);
+    }
+
+    #[test]
+    fn a_recut_that_does_not_fit_changes_nothing() {
+        let mut chunks = chunks(Limits::DEFAULT);
+        let all = [0, 10, 20, 30, 40, 50];
+        chunks.recut(10..30, &[12, 20]);
+        chunks.recut(10..30, &[10, 35]);
+        chunks.recut(10..25, &[10, 20]);
+        chunks.recut(10..30, &[10, 25, 20]);
+        assert_eq!(chunks.starts().collect::<Vec<_>>(), all);
+    }
+
+    #[test]
     fn an_edit_across_chunks_merges_them_without_spans() {
         let mut chunks = chunks(Limits { cached: 16, in_flight: 3 });
         land(&mut chunks, 15, spans(0));
@@ -636,38 +706,6 @@ mod tests {
         assert_eq!(chunks.line(44), None);
         chunks.want(55);
         assert_eq!(chunks.next_parse(), Some((ChunkId(5), 51..61)));
-    }
-
-    #[test]
-    fn a_long_chunk_splits_where_the_cut_says() {
-        let mut chunks = chunks(Limits::DEFAULT);
-        land(&mut chunks, 5, spans(0));
-        // Line 5 becomes 30 lines: chunk 0 covers 0..39.
-        let edited = chunks.edit(5..6, 30);
-        chunks.split(edited, 20, |lines| {
-            assert_eq!(lines, 0..39);
-            vec![0, 15, 30]
-        });
-        assert_eq!(chunks.line(5), None, "the parts have no spans");
-        chunks.want(16);
-        assert_eq!(chunks.next_parse().map(|(_, lines)| lines), Some(15..30));
-        assert_eq!(chunks.next_parse().map(|(_, lines)| lines), Some(0..15));
-        chunks.want(39);
-        assert_eq!(chunks.next_parse(), None, "two parses run");
-        // 30..39, 39..49 and 49..59 queued; 15..30 and 0..15 parsing.
-        assert_eq!(chunks.pending(), 5);
-    }
-
-    #[test]
-    fn a_chunk_within_the_limit_or_a_bad_cut_stays_whole() {
-        let mut chunks = chunks(Limits::DEFAULT);
-        let edited = chunks.edit(5..6, 2);
-        chunks.split(edited, 20, |_| panic!("11 lines fit"));
-        let edited = chunks.edit(5..6, 30);
-        chunks.split(edited, 20, |_| vec![1, 15]);
-        chunks.split(edited, 20, |_| vec![0, 50]);
-        chunks.want(5);
-        assert_eq!(chunks.next_parse(), Some((edited, 0..40)));
     }
 
     #[test]

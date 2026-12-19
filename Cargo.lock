@@ -5799,6 +5799,7 @@ dependencies = [
  "fluent-syntax",
  "gpui-kit",
  "image",
+ "lsp-types",
  "merge-config",
  "merge-content",
  "merge-core",

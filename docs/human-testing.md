@@ -317,6 +317,24 @@ changes: 4
 1
 ```
 
+### Lookalike characters
+
+`lookalike_base.rs` is a 16-line Rust module. `script/gen-lookalike-demo` writes the three files. Left puts a Cyrillic `а` in `is_аdmin`, a minus sign in `discount` and a curly quote in the first comment. Right puts a Cyrillic `о` in `user.rоle`, an en dash in `discount`, an em dash in a string and a fullwidth `ｘ` in a name.
+
+```sh
+triad-merge fixtures/demo/lookalike_{base,left,right}.rs "$TEST/lookalike-merged.rs"
+```
+
+- [ ] Left line 2 marks the `а` of `is_аdmin` with an amber frame and fill. Right line 3 marks the `о` of `user.rоle`.
+- [ ] The minus sign on left line 7 and the en dash on right line 7 are marked.
+- [ ] Right line 16 marks the fullwidth `ｘ`.
+- [ ] The curly quote in the comment on left line 1 and the em dash in the string on right line 12 are not marked.
+- [ ] The Ukrainian comment on line 10 and the string on line 15 are not marked.
+- [ ] Point at the `а` on left line 2. The tooltip reads `U+0430 CYRILLIC SMALL LETTER A, not ASCII a`. Point at a mark in the result: the hover reads the same for its character.
+- [ ] The status bar shows `5 lookalikes` in orange. Its tooltip tells what they are.
+- [ ] The result marks the same characters. Type `о` (Cyrillic) into a word of the result: a mark shows after a short pause, and the count goes up by 1.
+- [ ] Cancel with ⌘W.
+
 ## 4. Moved and duplicated blocks
 
 The same 70-line module as §1.2. Each function is four lines. `script/gen-moved-demo --layout` prints the position of each function.

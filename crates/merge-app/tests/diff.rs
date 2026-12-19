@@ -34,6 +34,7 @@ mod collapse;
 mod copy;
 mod editing;
 mod encoding;
+mod lookalikes;
 mod moves;
 mod navigation;
 mod navigation_feedback;

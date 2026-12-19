@@ -4,9 +4,10 @@
 
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::base::ScrollbarMode;
-use gpui_kit::base::input::LineNumbers;
+use gpui_kit::base::input::{InputHighlighterFactory, LineNumbers};
 use gpui_kit::component::input::{
     EditorState, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, RopeExt as _,
 };
@@ -16,6 +17,7 @@ use merge_view::diff::tone;
 use merge_view::unified::{LineKind, Unified};
 
 use crate::blink::EdgeBar;
+use crate::lookalike_frames::{EditorFrames, Finder};
 use crate::sideways::sticky_edge;
 use crate::tones::Tones;
 use crate::{Typography, scrollbars};
@@ -29,14 +31,20 @@ pub(crate) struct UnifiedLook<'a> {
     pub tones: &'a Tones,
     /// The editor's language name, the panes'.
     pub language: &'static str,
+    /// The chunked highlighter of the panes; none without a language.
+    pub highlighter: Option<InputHighlighterFactory>,
+    /// Finds the lookalike characters the pane frames; none while the setting is off.
+    pub finder: Option<Finder>,
 }
 
 pub(crate) struct UnifiedPane {
     editor: Entity<EditorState>,
     bands: RangeDecorationCollection,
+    /// The frames around the lookalike characters (spec §5).
+    lookalikes: EditorFrames,
     /// The bar beside the current difference (spec §5).
     edge: EdgeBar,
-    view: Rc<Unified>,
+    view: Arc<Unified>,
     /// The document version the pane shows.
     version: u64,
     /// Calls the owner back on each redraw of the editor, its caret's moves among them.
@@ -68,6 +76,9 @@ impl UnifiedPane {
                 .tab_size(look.typography.tab_size())
                 .default_value(text);
             state.set_sideways_filter(sticky_edge());
+            if let Some(factory) = &look.highlighter {
+                state.set_highlighter_factory(Rc::clone(factory), cx);
+            }
             scrollbars::install(&mut state, look.scrollbars, None);
             state
         });
@@ -78,10 +89,14 @@ impl UnifiedPane {
             state.set_line_numbers(Some(numbers(&view)), cx);
             (bands, edge)
         });
+        let mut lookalikes =
+            EditorFrames::new(&editor, look.finder.clone(), look.tones.lookalike(), cx);
+        refresh_lookalikes(&mut lookalikes, doc, &view, cx);
         let observed = cx.observe(&editor, move |this, _, cx| observe(this, cx));
         Self {
             editor,
             bands,
+            lookalikes,
             edge: EdgeBar::new(edge),
             view,
             version: doc.version(),
@@ -110,6 +125,7 @@ impl UnifiedPane {
             state.set_line_numbers(Some(numbers(&view)), cx);
         });
         self.bands.set(decorations(&view, tones), cx);
+        refresh_lookalikes(&mut self.lookalikes, doc, &view, cx);
         self.view = view;
         self.version = doc.version();
     }
@@ -120,6 +136,11 @@ impl UnifiedPane {
 
     pub(crate) fn view(&self) -> &Unified {
         &self.view
+    }
+
+    /// The bytes the lookalike frames cover now.
+    pub(crate) fn lookalike_frames(&self, cx: &App) -> Vec<Range<usize>> {
+        self.lookalikes.ranges(cx)
     }
 
     /// The bands as the editor holds them.
@@ -161,13 +182,28 @@ impl UnifiedPane {
     }
 }
 
-fn build(doc: &DiffDocument) -> (Rc<Unified>, String) {
+fn build(doc: &DiffDocument) -> (Arc<Unified>, String) {
     let (view, text) = Unified::build(doc.text(Side::Left), doc.text(Side::Right), doc.regions());
-    (Rc::new(view), text)
+    (Arc::new(view), text)
 }
 
-fn numbers(view: &Rc<Unified>) -> LineNumbers {
-    let view = Rc::clone(view);
+/// Find the marks of each side of `doc` on its own text and frame them where `view` shows
+/// them. A parse of the unified text would read the deleted and inserted lines as one text.
+fn refresh_lookalikes<V: 'static>(
+    frames: &mut EditorFrames,
+    doc: &DiffDocument,
+    view: &Arc<Unified>,
+    cx: &mut Context<V>,
+) {
+    let [left, right] = [Side::Left, Side::Right].map(|side| doc.snapshot(side));
+    let view = Arc::clone(view);
+    frames.refresh_with(cx, move |finder| {
+        view.marks(&finder.find_in_side(&left), &finder.find_in_side(&right))
+    });
+}
+
+fn numbers(view: &Arc<Unified>) -> LineNumbers {
+    let view = Arc::clone(view);
     LineNumbers::new(view.label_width(), move |line| view.label(line).into())
 }
 

@@ -82,7 +82,7 @@ triad also has the usual functions of a merge and diff tool, in jj, git and for 
 - **Resolve from the repository** with `jj resolve`, `git mergetool` or `triad-merge resolve`.
 - **Line origins**: the commit, author and jj change of each line.
 - **Editor**: syntax highlighting for 20 languages, search and replace, soft wrap, scroll sync and recovery journals.
-- **Text**: UTF-8, UTF-16 and Windows-1252, saved back byte for byte. Invisible and bidirectional characters show as badges, so a Trojan Source trick shows in its true order.
+- **Text**: UTF-8, UTF-16 and Windows-1252, saved back byte for byte. Invisible and bidirectional characters show as badges, so a Trojan Source trick shows in its true order. Characters that look like ASCII, such as the Cyrillic `а` in `is_аdmin`, get a frame.
 - **14 UI languages**, which follow the system or `ui-language` in the config file.
 
 ## Performance
@@ -91,12 +91,12 @@ These values are for a release build on a Mac M4 Pro, with a 120 Hz display and 
 
 | Operation | 100k lines | Target | 1M lines | Target |
 |---|--:|--:|--:|--:|
-| Load and merge | 50–53 ms | 100 ms | 525–544 ms | 1 s |
-| Command to first frame | 169–212 ms | 300 ms | 706–854 ms | 1.5 s |
-| Scroll, frame interval p95 | 8.3 ms | one refresh | 8.4 ms | one refresh |
-| Pick a side, max | 0.7 ms | 16 ms | 7.4 ms | 16 ms |
-| Keystroke, max | 0.7 ms | 8 ms | 4.7 ms | 8 ms |
-| Peak resident memory | 216 MB | 300 MB | 955 MB | 2 GB |
+| Load and merge | 51–56 ms | 100 ms | 534–548 ms | 1 s |
+| Command to first frame | 183–231 ms | 300 ms | 732–874 ms | 1.5 s |
+| Scroll, frame interval p95 | 8.3 ms | one refresh | 8.3 ms | one refresh |
+| Pick a side, max | 1.2 ms | 16 ms | 7.1 ms | 16 ms |
+| Keystroke, max | 0.7 ms | 8 ms | 6.1 ms | 8 ms |
+| Peak resident memory | 205 MB | 300 MB | 950 MB | 2 GB |
 
 An idle window draws nothing.
 
@@ -198,6 +198,7 @@ The GPUI shell, `merge-app`, has 25,000 lines of product code. `merge-core` has 
 | File | Contents |
 |---|---|
 | [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md) | How to use triad, jj then git |
+| [`docs/SETTINGS.md`](docs/SETTINGS.md) | Each key of the config file, with an example |
 | [`docs/json-schema.md`](docs/json-schema.md) | JSON output and merge commands |
 | [`CHANGELOG.md`](CHANGELOG.md) | The changes in each release |
 | [`docs/human-testing.md`](docs/human-testing.md) | Tests by hand, step by step: diff, merge and the jj features, with the expected output |

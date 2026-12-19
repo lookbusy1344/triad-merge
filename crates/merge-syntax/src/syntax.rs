@@ -178,6 +178,11 @@ impl Grammar {
         })
     }
 
+    /// The parser language of this grammar.
+    pub(crate) fn language(&self) -> &Language {
+        &self.language
+    }
+
     /// Map the language names the text gives through `resolver`.
     pub fn set_resolver(&mut self, resolver: Resolver) {
         self.resolver = Some(resolver);
@@ -367,18 +372,190 @@ impl LineSpans {
     }
 }
 
-/// The spans of every line of `text` under `grammar`, parsed `chunk_lines` lines at a time.
+/// The spans of every line of `text` under `grammar`, parsed a chunk at a time. The chunks
+/// are those of [`chunk_starts`], less the cuts that [`clean_starts`] takes out.
 #[must_use]
 pub fn highlight(grammar: &Grammar, text: &Text, chunk_lines: usize) -> LineSpans {
     let mut parser = parser(grammar);
     let count = text.line_count();
     let mut spans = LineSpans { ends: Vec::with_capacity(count), spans: Vec::new() };
-    let starts = chunk_starts(text, chunk_lines);
+    let starts = clean_starts(grammar, text, chunk_starts(text, chunk_lines), count);
     let ends = starts.iter().skip(1).copied().chain([count]);
     for (start, end) in starts.iter().copied().zip(ends) {
         highlight_chunk(grammar, &mut parser, text.span(start..end), &mut spans);
     }
     spans
+}
+
+/// The most chunks one check parses as one span, to find whether a cut falls inside a node.
+pub const CHECK_CHUNKS: usize = 4;
+
+/// `starts`, the first lines of the chunks of `text` in rising order, without the cuts that
+/// fall inside a node of `grammar`, such as a comment or a string. The end of each chunk
+/// that starts at or before line `through` is checked, from the top. Each check parses from
+/// a clean line: the start of a chunk, or a line where a top-level node starts. A span from
+/// a clean line to the next cut that parses without an error ends clean. A span with an
+/// error parses with the chunk after it, and the top-level nodes that cross the cut between
+/// them decide:
+///
+/// - No node crosses the cut: the error is the code's, and the cut stays.
+/// - Each node across the cut parses without an error: the cut, and each later cut that
+///   these nodes cross, goes. The check continues from the last line after these nodes that
+///   starts outside each top-level node, before the next cut, up to the start of the first
+///   node with an error. Each join thus parses about two chunks. After [`CHECK_CHUNKS`] joins in a row
+///   with no such line, the next cut stays, so the work stays linear in the text.
+/// - A node across the cut has an error: the span takes one more chunk, up to
+///   [`CHECK_CHUNKS`]. Past that, the cut stays.
+#[must_use]
+pub fn clean_starts(
+    grammar: &Grammar,
+    text: &Text,
+    starts: Vec<usize>,
+    through: usize,
+) -> Vec<usize> {
+    checked_starts(grammar, text, starts, through).starts
+}
+
+/// The chunks of a text after a check of their cuts ([`checked_starts`]).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Checked {
+    /// The first line of each chunk.
+    pub starts: Vec<usize>,
+    /// The first cut that stays with no proof that it falls outside each node: a node
+    /// across it has an error in each span up to [`CHECK_CHUNKS`] chunks, or
+    /// [`CHECK_CHUNKS`] joins in a row leave no clean line before it. The chunks from this
+    /// cut on can parse otherwise than the whole text. None when each checked cut is clean.
+    pub unproven: Option<usize>,
+}
+
+/// [`clean_starts`], with the first cut that it keeps without proof.
+#[must_use]
+pub fn checked_starts(
+    grammar: &Grammar,
+    text: &Text,
+    starts: Vec<usize>,
+    through: usize,
+) -> Checked {
+    let mut parser = parser(grammar);
+    let Some(&first) = starts.first() else {
+        return Checked { starts, unproven: None };
+    };
+    let mut kept = Vec::with_capacity(starts.len());
+    kept.push(first);
+    let mut unproven = None;
+    let (mut next, mut from, mut stalled) = (1, first, 0);
+    while next < starts.len() && kept.last().is_some_and(|&start| start <= through) {
+        let verdict = if stalled == CHECK_CHUNKS {
+            Verdict::Unproven
+        } else {
+            joined_cuts(&mut parser, text, from, &starts[next..])
+        };
+        match verdict {
+            Verdict::Joins { cuts, resume } => {
+                next += cuts;
+                match resume {
+                    Some(line) => {
+                        from = line;
+                        stalled = 0;
+                    }
+                    None => stalled += 1,
+                }
+                continue;
+            }
+            Verdict::Unproven => {
+                unproven.get_or_insert(starts[next]);
+            }
+            Verdict::Stays => {}
+        }
+        kept.push(starts[next]);
+        from = starts[next];
+        next += 1;
+        stalled = 0;
+    }
+    kept.extend_from_slice(&starts[next..]);
+    Checked { starts: kept, unproven }
+}
+
+/// What a check decides of the next cut.
+#[derive(Debug)]
+enum Verdict {
+    /// The cut falls outside each node.
+    Stays,
+    /// The cut stays, but a node can cross it.
+    Unproven,
+    /// The cut goes, with the cuts after it that the same nodes cross.
+    Joins {
+        /// How many cuts join, from the first. Each node across the first cut holds it,
+        /// so the cuts it crosses come in a row from the first.
+        cuts: usize,
+        /// A clean line after the nodes that cross the cuts, before the next cut that
+        /// stays.
+        resume: Option<usize>,
+    },
+}
+
+/// The cuts among `cuts` that a node crosses in the parse from `from`, a clean line, as
+/// [`clean_starts`] decides them.
+fn joined_cuts(parser: &mut Parser, text: &Text, from: usize, cuts: &[usize]) -> Verdict {
+    let count = text.line_count();
+    let source = |chunks: usize| text.span(from..cuts.get(chunks - 1).copied().unwrap_or(count));
+    match parser.parse(source(1), None) {
+        None => return Verdict::Unproven,
+        Some(tree) if !tree.root_node().has_error() => return Verdict::Stays,
+        Some(_) => {}
+    }
+    let byte = |line: usize| text.span(from..line).len();
+    let end = byte(cuts[0]);
+    for chunks in 2..=CHECK_CHUNKS.min(cuts.len() + 1) {
+        let source = source(chunks);
+        let Some(tree) = parser.parse(source, None) else {
+            return Verdict::Unproven;
+        };
+        let mut cursor = tree.walk();
+        let children: Vec<_> = tree.root_node().children(&mut cursor).collect();
+        let across: Vec<_> = children
+            .iter()
+            .filter(|node| node.start_byte() < end && end < node.end_byte())
+            .collect();
+        if across.is_empty() {
+            return Verdict::Stays;
+        }
+        if across.iter().any(|node| node.has_error()) {
+            continue;
+        }
+        let crossed = |cut: usize| {
+            let cut = byte(cut);
+            across.iter().any(|node| node.start_byte() < cut && cut < node.end_byte())
+        };
+        let joined = cuts[..chunks - 1].iter().take_while(|&&cut| crossed(cut)).count();
+        let after = across.iter().map(|node| node.end_byte()).max().unwrap_or(end);
+        let next = cuts.get(joined).map_or(source.len(), |&cut| byte(cut));
+        let broken = children
+            .iter()
+            .filter(|node| node.end_byte() > after && node.has_error())
+            .map(tree_sitter::Node::start_byte)
+            .min()
+            .unwrap_or(source.len());
+        // A node with an error starts clean: only its own bytes are broken.
+        let resume = clean_line(source, &children, after..next.min(broken + 1))
+            .map(|start| from + source[..start].bytes().filter(|&b| b == b'\n').count());
+        return Verdict::Joins { cuts: joined, resume };
+    }
+    Verdict::Unproven
+}
+
+/// The start of the last line of `source` in `bytes` that lies outside each of `children`,
+/// the top-level nodes in order.
+fn clean_line(source: &str, children: &[tree_sitter::Node], bytes: Range<usize>) -> Option<usize> {
+    let inside = |byte: usize| {
+        let before = children.partition_point(|node| node.start_byte() < byte);
+        before > 0 && byte < children[before - 1].end_byte()
+    };
+    let head = &source.as_bytes()[..bytes.end];
+    let starts = head.iter().enumerate().rev().filter(|&(_, &b)| b == b'\n').map(|(at, _)| at + 1);
+    starts
+        .take_while(|&start| start >= bytes.start)
+        .find(|&start| start < bytes.end && !inside(start))
 }
 
 /// The first line of each chunk of `text`, `chunk_lines` lines or a little more each, as
@@ -731,6 +908,7 @@ fn paint_items(paint: &mut [[u16; CAPTURE_DEPTH]], mut items: Vec<(Range<usize>,
     }
 }
 
+/// Push the spans of each line of `text` onto `spans`.
 fn highlight_chunk(grammar: &Grammar, parser: &mut Parser, text: &str, spans: &mut LineSpans) {
     let source = text.as_bytes();
     let mut paint = vec![NO_CAPTURES; source.len()];
@@ -943,6 +1121,138 @@ struct C;
         // `fn` of `fn b` on line 5 of the text is line 1 of its chunk, at bytes 0..2.
         let chunk = highlight_lines(&grammar, &text, 4..10);
         assert_eq!(named(&grammar, &chunk, 1).first(), Some(&(0..2, "keyword")));
+    }
+
+    /// A block comment over lines 2..6. Line 4 starts at column 0 after a blank line, so
+    /// four-line chunks cut before it, inside the comment.
+    const CROSSING: &str = "fn a() {}\n\n/* one\n\ntwo - three\n*/\nfn b() {}\n";
+
+    fn bash() -> Grammar {
+        Grammar::new(
+            tree_sitter_bash::LANGUAGE.into(),
+            "bash",
+            "(comment) @comment (string) @string",
+            "",
+        )
+        .expect("the query compiles")
+    }
+
+    #[test]
+    fn a_cut_inside_a_comment_goes() {
+        let grammar = rust();
+        let text = text(CROSSING);
+        assert_eq!(chunk_starts(&text, 4), [0, 4]);
+        assert_eq!(clean_starts(&grammar, &text, vec![0, 4], usize::MAX), [0]);
+        let whole = highlight(&grammar, &text, CHUNK_LINES);
+        assert_eq!(named(&grammar, &whole, 4), [(0..11, "comment")]);
+        assert_eq!(highlight(&grammar, &text, 4), whole);
+    }
+
+    #[test]
+    fn a_cut_inside_a_string_goes_when_the_chunk_after_parses_clean() {
+        // A string over lines 0..5, then a comment. Three-line chunks cut before line 3,
+        // and lines 3..6 alone parse clean: the `"` on line 4 opens a string that the `"` in
+        // the comment closes.
+        let grammar = bash();
+        let text = text("echo \"a\nb\n\nx - y\n\"\n# \"\necho b\n");
+        assert_eq!(chunk_starts(&text, 3), [0, 3, 6]);
+        assert_eq!(clean_starts(&grammar, &text, vec![0, 3, 6], usize::MAX), [0, 6]);
+        let whole = highlight(&grammar, &text, CHUNK_LINES);
+        assert_eq!(named(&grammar, &whole, 5), [(0..3, "comment")]);
+        assert_eq!(highlight(&grammar, &text, 3), whole);
+    }
+
+    #[test]
+    fn a_string_that_closes_after_a_cut_leaves_the_next_chunk_code() {
+        // A string from line 1 closes on line 4, after the cut at line 3. The chunk from
+        // line 6 is code: a parse from line 3 would read the closing `"` as an opening one.
+        let grammar = bash();
+        let text = text("echo a\necho \"b\n\nc\n\"\n\necho \"d\" e\nf\n");
+        assert_eq!(chunk_starts(&text, 3), [0, 3, 6]);
+        assert_eq!(clean_starts(&grammar, &text, vec![0, 3, 6], usize::MAX), [0, 6]);
+        assert_eq!(highlight(&grammar, &text, 3), highlight(&grammar, &text, CHUNK_LINES));
+    }
+
+    #[test]
+    fn a_cut_after_a_chunk_with_its_own_error_stays() {
+        // `fn a(` never closes, in the chunk or past the cut: the error is the code's.
+        let grammar = rust();
+        let text = text("fn a( {\n\nfn b() {}\n\nfn c() {}\n");
+        assert_eq!(clean_starts(&grammar, &text, vec![0, 2, 4], usize::MAX), [0, 2, 4]);
+    }
+
+    /// Comments over lines 2..6 and 8..12, with the cuts at 4 and 10 inside them.
+    const TWO_COMMENTS: &str =
+        "fn a() {}\n\n/* one\n\ntwo\n*/\n\nfn b() {}\n/* three\n\nfour\n*/\n";
+
+    #[test]
+    fn only_the_cuts_through_a_line_are_checked() {
+        let grammar = rust();
+        let text = text(TWO_COMMENTS);
+        assert_eq!(clean_starts(&grammar, &text, vec![0, 4, 7, 10], 4), [0, 7, 10]);
+        assert_eq!(clean_starts(&grammar, &text, vec![0, 4, 7, 10], usize::MAX), [0, 7]);
+    }
+
+    #[test]
+    fn short_comments_across_many_cuts_each_join() {
+        // Each comment crosses one cut, and each longer span ends inside the next comment.
+        let grammar = rust();
+        let comment = "/*\n\nx\n*/\n";
+        let text = text(&format!("fn a() {{}}\n{}", comment.repeat(6)));
+        let starts = (0..6).map(|n| 3 + 4 * n);
+        let starts: Vec<usize> = [0].into_iter().chain(starts).collect();
+        assert_eq!(clean_starts(&grammar, &text, starts, usize::MAX), [0]);
+    }
+
+    #[test]
+    fn the_check_after_a_join_finds_the_next_node_across_a_cut() {
+        // The comment over lines 1..5 crosses the cut at 3, and the check continues from a
+        // function after it. The comment over lines 7..11 crosses the cut at 9.
+        let grammar = rust();
+        let text = text("fn a() {}\n/*\n\nx\n*/\nfn b() {}\nfn c() {}\n/*\n\nx\n*/\nfn d() {}\n");
+        assert_eq!(clean_starts(&grammar, &text, vec![0, 3, 9], usize::MAX), [0]);
+    }
+
+    #[test]
+    fn the_check_continues_after_a_join_from_an_indented_node() {
+        let grammar = rust();
+        let text = text(
+            "fn a() {}\n/*\n\nx\n*/\n    fn b() {}\n    fn c() {}\n/*\n\nx\n*/\n    fn d() {}\n",
+        );
+        assert_eq!(clean_starts(&grammar, &text, vec![0, 3, 9], usize::MAX), [0]);
+    }
+
+    #[test]
+    fn the_check_continues_from_a_line_outside_each_node() {
+        // After the join at 3, lines 6 and 7 lie in the string of `b`. From line 7, the
+        // `/*` in that string reads as a comment to the `*/` in the string after the cut at
+        // 8. The check continues from line 5, and the cut at 8 stays.
+        let grammar = rust();
+        let text = text(concat!(
+            "fn a() {}\n/*\n\nx\n*/\nfn b() {\n    let s = \"\n/*\"; }\n",
+            "fn c() -> &'static str { \"*/\" }\nfn d() {}\n",
+        ));
+        assert_eq!(clean_starts(&grammar, &text, vec![0, 3, 8], usize::MAX), [0, 8]);
+    }
+
+    #[test]
+    fn joins_with_no_clean_line_after_them_stop_after_check_chunks() {
+        // Five comments, each closed on the line that opens the next: every line from 2
+        // lies in a comment. The cuts at 3, 6, 9 and 12 join, and the cut at 15 stays.
+        let grammar = rust();
+        let comments = "\nx\n*/ /*\n".repeat(4);
+        let text = text(&format!("fn a() {{}}\n/*\n{comments}\nx\n*/\n"));
+        let starts = vec![0, 3, 6, 9, 12, 15];
+        assert_eq!(CHECK_CHUNKS, 4);
+        assert_eq!(clean_starts(&grammar, &text, starts, usize::MAX), [0, 15]);
+    }
+
+    #[test]
+    fn a_span_that_ends_inside_the_next_comment_parses_longer() {
+        // Lines 0..7 end inside the second comment: the cut at 4 goes by the parse to the end.
+        let grammar = rust();
+        let text = text(TWO_COMMENTS);
+        assert_eq!(clean_starts(&grammar, &text, vec![0, 4, 10], usize::MAX), [0]);
     }
 
     #[test]

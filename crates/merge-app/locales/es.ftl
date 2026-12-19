@@ -505,6 +505,13 @@ word-merged =
     }
 unresolved = { $count } sin resolver
 mixed-endings = finales mixtos
+lookalike-count =
+    { $count ->
+        [one] { $count } carácter engañoso
+       *[other] { $count } caracteres engañosos
+    }
+lookalike-count-tooltip = No es ASCII, aunque lo parece. Pase el puntero sobre uno para ver cuál es.
+lookalike-character = { $code } { $name }, no es ASCII { $ascii }
 journal-off-shared = sin diario: esta fusión está abierta en otra ventana
 journal-off-unlocked = sin diario: no se puede bloquear
 journal-off-kept = sin diario: se conserva el diario de una sesión anterior para restaurarlo

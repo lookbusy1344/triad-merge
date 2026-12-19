@@ -34,6 +34,7 @@ pub(crate) struct Tones {
     deleted: Hsla,
     resolved: Hsla,
     inherited: Hsla,
+    lookalike: Hsla,
     band_opacity: f32,
 }
 
@@ -54,6 +55,7 @@ impl Tones {
             deleted: pick(colours.deleted),
             resolved: pick(colours.resolved),
             inherited: pick(colours.inherited),
+            lookalike: pick(colours.lookalike),
             band_opacity: colours.band_opacity.get(dark),
         }
     }
@@ -101,6 +103,11 @@ impl Tones {
     /// The colour of a deletion's note and marks in the input panes.
     pub(crate) const fn deleted(&self) -> Hsla {
         self.deleted
+    }
+
+    /// The colour of the frame on a lookalike character, and of the fill inside it.
+    pub(crate) const fn lookalike(&self) -> Hsla {
+        self.lookalike
     }
 
     /// The conflict badge's background: the conflict band while any conflict is unresolved,
@@ -265,6 +272,7 @@ mod tests {
             change_id: DEFAULT_COLOURS.change_id,
             commit_id: DEFAULT_COLOURS.commit_id,
             operation_id: DEFAULT_COLOURS.operation_id,
+            lookalike: Themed::both(Colour::rgb(0x0c_00_00)),
             band_opacity: Themed::both(0.5),
         };
         let palette = Palette::new(&colours);
@@ -283,6 +291,7 @@ mod tests {
         ];
         assert!(got.into_iter().eq((1..=9).map(red)), "{got:?}");
         assert_eq!(tones.mark(Tone::Inherited), red(11));
+        assert_eq!(tones.lookalike(), red(12));
         assert_eq!(tones.conflict_badge(true), Hsla { a: 0.5, ..red(10) });
         assert_eq!(tones.conflict_badge(false), Hsla { a: 0.5, ..red(4) });
     }

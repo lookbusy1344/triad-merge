@@ -517,6 +517,14 @@ inputs-differ = { $encoding } (wejścia się różnią)
 word-merged = Scalone po słowach: { $count }
 unresolved = Nierozwiązane: { $count }
 mixed-endings = mieszane końce wierszy
+lookalike-count =
+    { $count ->
+        [one] { $count } mylący znak
+        [few] { $count } mylące znaki
+       *[many] { $count } mylących znaków
+    }
+lookalike-count-tooltip = To nie ASCII, choć tak wygląda. Wskaż znak, aby zobaczyć, co to jest.
+lookalike-character = { $code } { $name }, nie ASCII { $ascii }
 journal-off-shared = brak dziennika: to scalanie jest otwarte w innym oknie
 journal-off-unlocked = brak dziennika: nie można go zablokować
 journal-off-kept = brak dziennika: dziennik wcześniejszej sesji zostaje zachowany do przywrócenia

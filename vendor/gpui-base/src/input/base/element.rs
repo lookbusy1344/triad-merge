@@ -723,6 +723,19 @@ fn decoration_rows(text: &Rope, display_map: &DisplayMap, range: &Range<usize>) 
     }
 }
 
+/// Triad: the runs of consecutive lines in `lines`, which rise.
+fn line_runs(lines: &[usize]) -> Vec<Range<usize>> {
+    let mut runs: Vec<Range<usize>> = Vec::new();
+    for &line in lines {
+        match runs.last_mut() {
+            Some(run) if run.end == line => run.end += 1,
+            Some(run) if run.end > line => {}
+            _ => runs.push(line..line + 1),
+        }
+    }
+    runs
+}
+
 /// The buffer bytes behind the visible rows, folded text included, so a query
 /// finds every decoration that can paint in them. The end is the start of the
 /// first line below the viewport, so it also takes a fold whose row is the last
@@ -4989,6 +5002,15 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                     last_layout.gutter_side,
                 )
             });
+            // Triad: the viewport observer.
+            if let Some(observer) = &state.viewport_observer {
+                let lines = line_runs(&last_layout.visible_buffer_lines);
+                if state.observed_lines.as_ref() != Some(&lines) {
+                    let observer = observer.clone();
+                    state.observed_lines = Some(lines.clone());
+                    cx.defer(move |cx| observer(&lines, cx));
+                }
+            }
             state.last_layout = Some(last_layout.clone());
             state.last_bounds = Some(bounds);
             state.last_cursor = Some(state.cursor());
