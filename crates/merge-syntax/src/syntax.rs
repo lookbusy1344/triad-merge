@@ -178,6 +178,11 @@ impl Grammar {
         })
     }
 
+    /// The parser language of this grammar.
+    pub(crate) fn language(&self) -> &Language {
+        &self.language
+    }
+
     /// Map the language names the text gives through `resolver`.
     pub fn set_resolver(&mut self, resolver: Resolver) {
         self.resolver = Some(resolver);
@@ -408,63 +413,103 @@ pub fn clean_starts(
     starts: Vec<usize>,
     through: usize,
 ) -> Vec<usize> {
+    checked_starts(grammar, text, starts, through).starts
+}
+
+/// The chunks of a text after a check of their cuts ([`checked_starts`]).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Checked {
+    /// The first line of each chunk.
+    pub starts: Vec<usize>,
+    /// The first cut that stays with no proof that it falls outside each node: a node
+    /// across it has an error in each span up to [`CHECK_CHUNKS`] chunks, or
+    /// [`CHECK_CHUNKS`] joins in a row leave no clean line before it. The chunks from this
+    /// cut on can parse otherwise than the whole text. None when each checked cut is clean.
+    pub unproven: Option<usize>,
+}
+
+/// [`clean_starts`], with the first cut that it keeps without proof.
+#[must_use]
+pub fn checked_starts(
+    grammar: &Grammar,
+    text: &Text,
+    starts: Vec<usize>,
+    through: usize,
+) -> Checked {
     let mut parser = parser(grammar);
     let Some(&first) = starts.first() else {
-        return starts;
+        return Checked { starts, unproven: None };
     };
     let mut kept = Vec::with_capacity(starts.len());
     kept.push(first);
+    let mut unproven = None;
     let (mut next, mut from, mut stalled) = (1, first, 0);
     while next < starts.len() && kept.last().is_some_and(|&start| start <= through) {
-        let joined = if stalled == CHECK_CHUNKS {
-            Joined { cuts: 0, resume: None }
+        let verdict = if stalled == CHECK_CHUNKS {
+            Verdict::Unproven
         } else {
             joined_cuts(&mut parser, text, from, &starts[next..])
         };
-        if joined.cuts == 0 {
-            kept.push(starts[next]);
-            from = starts[next];
-            next += 1;
-            stalled = 0;
-        } else {
-            next += joined.cuts;
-            match joined.resume {
-                Some(line) => {
-                    from = line;
-                    stalled = 0;
+        match verdict {
+            Verdict::Joins { cuts, resume } => {
+                next += cuts;
+                match resume {
+                    Some(line) => {
+                        from = line;
+                        stalled = 0;
+                    }
+                    None => stalled += 1,
                 }
-                None => stalled += 1,
+                continue;
             }
+            Verdict::Unproven => {
+                unproven.get_or_insert(starts[next]);
+            }
+            Verdict::Stays => {}
         }
+        kept.push(starts[next]);
+        from = starts[next];
+        next += 1;
+        stalled = 0;
     }
     kept.extend_from_slice(&starts[next..]);
-    kept
+    Checked { starts: kept, unproven }
 }
 
-/// The cuts that a check joins, and the clean line to continue from.
-struct Joined {
-    /// How many cuts join, from the first. Each node across the first cut holds it, so the
-    /// cuts it crosses come in a row from the first.
-    cuts: usize,
-    /// A clean line after the nodes that cross the cuts, before the next cut that stays.
-    resume: Option<usize>,
+/// What a check decides of the next cut.
+#[derive(Debug)]
+enum Verdict {
+    /// The cut falls outside each node.
+    Stays,
+    /// The cut stays, but a node can cross it.
+    Unproven,
+    /// The cut goes, with the cuts after it that the same nodes cross.
+    Joins {
+        /// How many cuts join, from the first. Each node across the first cut holds it,
+        /// so the cuts it crosses come in a row from the first.
+        cuts: usize,
+        /// A clean line after the nodes that cross the cuts, before the next cut that
+        /// stays.
+        resume: Option<usize>,
+    },
 }
 
 /// The cuts among `cuts` that a node crosses in the parse from `from`, a clean line, as
 /// [`clean_starts`] decides them.
-fn joined_cuts(parser: &mut Parser, text: &Text, from: usize, cuts: &[usize]) -> Joined {
-    let none = Joined { cuts: 0, resume: None };
+fn joined_cuts(parser: &mut Parser, text: &Text, from: usize, cuts: &[usize]) -> Verdict {
     let count = text.line_count();
     let source = |chunks: usize| text.span(from..cuts.get(chunks - 1).copied().unwrap_or(count));
-    if parser.parse(source(1), None).is_none_or(|tree| !tree.root_node().has_error()) {
-        return none;
+    match parser.parse(source(1), None) {
+        None => return Verdict::Unproven,
+        Some(tree) if !tree.root_node().has_error() => return Verdict::Stays,
+        Some(_) => {}
     }
     let byte = |line: usize| text.span(from..line).len();
     let end = byte(cuts[0]);
     for chunks in 2..=CHECK_CHUNKS.min(cuts.len() + 1) {
         let source = source(chunks);
         let Some(tree) = parser.parse(source, None) else {
-            return none;
+            return Verdict::Unproven;
         };
         let mut cursor = tree.walk();
         let children: Vec<_> = tree.root_node().children(&mut cursor).collect();
@@ -473,7 +518,7 @@ fn joined_cuts(parser: &mut Parser, text: &Text, from: usize, cuts: &[usize]) ->
             .filter(|node| node.start_byte() < end && end < node.end_byte())
             .collect();
         if across.is_empty() {
-            return none;
+            return Verdict::Stays;
         }
         if across.iter().any(|node| node.has_error()) {
             continue;
@@ -494,9 +539,9 @@ fn joined_cuts(parser: &mut Parser, text: &Text, from: usize, cuts: &[usize]) ->
         // A node with an error starts clean: only its own bytes are broken.
         let resume = clean_line(source, &children, after..next.min(broken + 1))
             .map(|start| from + source[..start].bytes().filter(|&b| b == b'\n').count());
-        return Joined { cuts: joined, resume };
+        return Verdict::Joins { cuts: joined, resume };
     }
-    none
+    Verdict::Unproven
 }
 
 /// The start of the last line of `source` in `bytes` that lies outside each of `children`,

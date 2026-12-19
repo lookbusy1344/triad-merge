@@ -362,8 +362,10 @@ impl EditorSyntax {
     }
 
     /// The check of the ends of the chunks that hold the unchecked lines, when one is due
-    /// and none runs. It reads from the start of the chunk that holds the first line to
-    /// [`syntax::CHECK_CHUNKS`] chunks past the chunk that holds the last.
+    /// and none runs. A check span of [`syntax::CHECK_CHUNKS`] chunks that holds an edited
+    /// line can decide another cut. Thus the check reads from `CHECK_CHUNKS - 1` chunks
+    /// before the chunk that holds the first line to `CHECK_CHUNKS` chunks past the chunk
+    /// that holds the last.
     pub(crate) fn take_check(&mut self) -> Option<EditorCheck> {
         if self.checking {
             return None;
@@ -374,7 +376,7 @@ impl EditorSyntax {
         let through = lines.end.saturating_sub(1).max(lines.start);
         let chunk_of =
             |line: usize| starts.partition_point(|&start| start <= line).saturating_sub(1);
-        let first = chunk_of(lines.start);
+        let first = chunk_of(lines.start).saturating_sub(syntax::CHECK_CHUNKS - 1);
         let last = (chunk_of(through) + 1 + syntax::CHECK_CHUNKS).min(starts.len());
         self.checking = true;
         Some(EditorCheck {
@@ -779,6 +781,21 @@ mod tests {
         parse_all(&mut syntax);
         // `*/` on the blank line 1999 closes the comment before the cut at line 2000.
         let (edit, new) = insert(&syntax.text.clone(), CHUNK_LINES - 1, "*/");
+        syntax.update(&edit, &new);
+        parse_all(&mut syntax);
+        assert_eq!(first_difference(&mut syntax), None);
+    }
+
+    #[test]
+    fn an_edit_that_closes_a_comment_after_a_cut_joins_the_chunks() {
+        crate::syntax::register_queries();
+        // A block comment opens on line 1998 and stays open, so the cut at line 2000 stays.
+        // `*/` typed on line 2003, in the second chunk, closes it.
+        let head = "fn a() {}\n".repeat(CHUNK_LINES - 2);
+        let tail = "fn b() {}\n".repeat(10);
+        let mut syntax = opened(&format!("{head}/* one\n\ntwo - three\nfour\n\n{tail}"));
+        assert_eq!(parse_all(&mut syntax), 2, "the cut stays while the comment is open");
+        let (edit, new) = insert(&syntax.text.clone(), CHUNK_LINES + 3, "*/");
         syntax.update(&edit, &new);
         parse_all(&mut syntax);
         assert_eq!(first_difference(&mut syntax), None);
