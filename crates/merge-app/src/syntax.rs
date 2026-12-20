@@ -308,7 +308,7 @@ impl ChunkParse {
 }
 
 /// One step of the cut of one input, to run off the UI thread: the cut into chunks, then
-/// the check of the cuts (`syntax::clean_starts`).
+/// the check of the cuts (`SharedCheck::get_until`).
 pub(crate) struct CutStep {
     pub(crate) source: Source,
     text: Text,
@@ -331,13 +331,17 @@ pub(crate) enum CutLanded {
 }
 
 impl CutStep {
-    /// The step's result. The check parses the whole input once.
+    /// The step's result. The check parses the input one time, to its end or to the cut
+    /// where the unproven text reaches [`syntax::UNPROVEN_BYTES`]. The cuts after that cut
+    /// stay unchecked.
     pub(crate) fn run(&self) -> CutLanded {
         match &self.step {
             Step::Cut(chunk_lines) => {
                 CutLanded::Starts(syntax::chunk_starts(&self.text, *chunk_lines))
             }
-            Step::Check(grammar, check) => CutLanded::Checked(check.get(grammar).starts),
+            Step::Check(grammar, check) => {
+                CutLanded::Checked(check.get_until(grammar, usize::MAX).starts)
+            }
         }
     }
 }
@@ -581,6 +585,31 @@ mod tests {
         let text = text(s);
         let syntax = chunked(Language::Rust, source, &text, syntax::CHUNK_LINES);
         (syntax, text)
+    }
+
+    /// Five chunks of two lines, each with a parse error and a third of
+    /// [`syntax::UNPROVEN_BYTES`], then a comment across the cut at line 12. The unproven
+    /// text reaches the budget at the cut at line 6.
+    fn broken_then_comment() -> String {
+        let broken =
+            format!("      0  fn f() {{}}\n// {}\n", "x".repeat(syntax::UNPROVEN_BYTES / 3));
+        format!("{}/*\n\n*/\nfn a() {{}}\n", broken.repeat(5))
+    }
+
+    #[test]
+    fn the_colours_stop_the_check_of_the_cuts_where_the_unproven_text_reaches_the_budget() {
+        let theme = HighlightTheme::default_light();
+        let text = text(&broken_then_comment());
+        let source = Source::Side(0);
+        let syntax = chunked(Language::Rust, source, &text, 2);
+        // The cut at line 12 stays unchecked, so its chunk parses alone.
+        let (alone, _) = parsed(source, "*/\nfn a() {}\n");
+        assert_eq!(syntax.line(source, 12, &theme), alone.line(source, 0, &theme));
+        assert_ne!(
+            syntax.line(source, 12, &theme),
+            [(0..2, style(&theme, "comment"))],
+            "a check to the end joins the comment"
+        );
     }
 
     #[test]

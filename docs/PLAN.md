@@ -30,8 +30,7 @@ Toolchain: stable Rust 1.100, `rust-version` 1.100. Dependencies: jj-lib and jj-
 
 Performance has the highest priority.
 
-1. Stop the colour check of a large file with parse errors at a limit (§3.1.1).
-2. Prepare 1.0.
+1. Prepare 1.0.
 
 Dependency upgrades follow `jj-upgrade.md` and `gpui-kit-upgrade.md`. `script/check-pins` compares the jj-lib and gpui-kit pins with crates.io. Optional work in §3.3 goes into this list only for a reported need, a bug that a test shows, or a measured cost. At the request of the owner, VoiceOver and part J stay postponed.
 
@@ -46,13 +45,6 @@ Escape and Return in the macOS alerts have only a manual check with a hardware k
 - The close question of Split and Absorb passes: Escape takes Keep Editing and keeps the draft, and Return does nothing while Done is off.
 - The Refresh question of Split and Absorb has the same Keep Editing cancel button. Test its keys by hand.
 - The other prompts, such as the save, output-change and tree-window questions, give Keep Editing or Cancel an ordinary button. Escape probably does nothing in them, but spec §2.2 says that Escape takes Keep Editing. Test each by hand, then make its safe answer the cancel button.
-
-### 3.1.1 Colour check of a large file with parse errors
-
-The colours of each input check all its cuts off the UI thread (`DESIGN.md` §F4). In a file whose grammar gives a parse error in each chunk, this costs 2 or 3 chunk parses for each chunk. On the `rs lookalike` measure inputs, each input costs 2.4 s to 3.6 s of CPU at 100k lines, and 27 s to 42 s at 1M lines (release build). The lookalike search stops its part of the check after 1 MiB of unproven text and lands after 2.1 s at 1M lines. The colours continue to the end. Things to examine:
-
-- Stop the colours at the same cut. Past it, they take the cuts as they are, as the editors do before their check lands. A string or comment longer than four chunks then shows plain colours past the stop.
-- Check the cuts past the stop only near the viewport, as the result editor checks windows of its text (`EditorCheck`).
 
 ### 3.1.2 Peak RSS of the diff window after recomputes
 

@@ -172,7 +172,8 @@ pub(crate) struct Checked {
 
 impl EditorCheck {
     /// The chunks of the lines the check reads: each long chunk to the edited lines cut
-    /// again, without the cuts that fall inside a node.
+    /// again, without the cuts that fall inside a node, to the cut where the unproven text
+    /// reaches [`syntax::UNPROVEN_BYTES`].
     pub(crate) fn run(&self) -> Checked {
         let lines = self.starts.first().copied().unwrap_or(0)..self.end;
         let ends = self.starts.iter().skip(1).copied().chain([self.end]);
@@ -192,8 +193,11 @@ impl EditorCheck {
         let Some(grammar) = self.grammar.get() else {
             return Checked { lines, starts };
         };
-        let clean = syntax::clean_starts(&grammar, &window, relative, through.saturating_sub(base));
-        Checked { lines, starts: clean.into_iter().map(|start| start + base).collect() }
+        // The check stops at the cut where the unproven text reaches the budget, as the top
+        // panes' check does. The cuts after it stay as they are.
+        let clean =
+            syntax::checked_starts_until(&grammar, &window, relative, through.saturating_sub(base));
+        Checked { lines, starts: clean.starts.into_iter().map(|start| start + base).collect() }
     }
 }
 
@@ -722,6 +726,41 @@ mod tests {
         let mut syntax = opened(&format!("{head}/* one\n\ntwo - three\n*/\nfn b() {{}}\n"));
         assert_eq!(parse_all(&mut syntax), 1, "the cut inside the comment goes");
         assert_eq!(first_difference(&mut syntax), None);
+    }
+
+    /// The styles of row `row`, from its start to its end.
+    fn row_styles(syntax: &mut EditorSyntax, row: usize) -> Vec<(Range<usize>, HighlightStyle)> {
+        let theme = HighlightTheme::default_light();
+        let start = syntax.text.line_start_offset(row);
+        let end = start + syntax.text.slice_line(row).len();
+        let styles = syntax.styles(&(start..end), &*theme);
+        styles
+            .into_iter()
+            .map(|(bytes, style)| (bytes.start - start..bytes.end - start, style))
+            .collect()
+    }
+
+    #[test]
+    fn the_check_stops_where_the_unproven_text_reaches_the_budget() {
+        crate::syntax::register_queries();
+        // Five chunks, each with a parse error on its first line and a third of the budget
+        // in comments, and a blank last line. The unproven text reaches the budget at the
+        // cut at line 6000. The last chunk opens a comment, and the cut at line 10000 falls
+        // inside it.
+        let comment = format!("// {}\n", "x".repeat(180));
+        let chunk =
+            |end: &str| format!("      0  fn f() {{}}\n{}{end}", comment.repeat(CHUNK_LINES - 3));
+        assert!(comment.len() * (CHUNK_LINES - 3) > syntax::UNPROVEN_BYTES / 3);
+        let source = format!(
+            "{}{}*/\nfn a() {{}}\n",
+            chunk(&format!("{comment}\n")).repeat(4),
+            chunk("/*\n\n")
+        );
+        let mut syntax = opened(&source);
+        parse_all(&mut syntax);
+        let mut alone = opened("*/\nfn a() {}\n");
+        parse_all(&mut alone);
+        assert_eq!(row_styles(&mut syntax, 5 * CHUNK_LINES), row_styles(&mut alone, 0));
     }
 
     /// Rust lines with a blank line before each multiple of `CHUNK_LINES`, and a block
