@@ -249,21 +249,24 @@ A change to the alignment options re-aligns the open merge while every region ke
 
 `merge_app::measure`: `TRIAD_MEASURE=open|scroll-rows|scroll-result|type|pick|syntax` makes the merge window act once a frame for 300 frames, reports frame intervals and each action's time on stderr, and exits with 2 without writing. `TRIAD_MEASURE=diff-recompute` drives the diff window. After two frames of warm-up, it types one character at the middle change and waits for the recompute to land, 50 times. The action's time is the work on the UI thread as a recompute lands (`DiffWindow::start_recompute`). A window refuses a mode of the other window with a message, and measures nothing. `syntax` ends when the chunks on screen have parsed. `script/measure-app` runs every mode at 100k and 1M lines and fails on a missed spec §9 target. Its `lookalike` inputs put a Cyrillic `а` on each line and an en dash in each comment. A window in the background gets 41.7 ms frames and keystrokes three to four times slower, from macOS; keep it frontmost. `script/ax-tree.swift` prints and presses the accessibility tree; GPUI builds it on the first query, so that query can return an empty window.
 
-`script/measure-app 120`, 2026-12-19, gpui-kit 1.0.0 on GPUI 0.3.0, plain text unless the row names other inputs:
+`script/measure-app 120`, 2026-12-20, gpui-kit 1.0.0 on GPUI 0.3.0, plain text unless the row names other inputs:
 
 | Measure | 100k lines | 1M lines |
 |---|--:|--:|
-| Load and merge | 51–56 ms | 534–548 ms |
-| First frame | 183–231 ms | 732–874 ms |
-| Scroll the top panes, frame p95 | 8.3 ms | 8.3 ms |
-| Scroll the result, frame p95 | 8.3 ms | 8.3 ms |
+| Load and merge | 51–55 ms | 534–554 ms |
+| First frame | 184–289 ms | 730–864 ms |
+| Scroll the top panes, frame p95 | 8.4 ms | 8.3 ms |
+| Scroll the result, frame p95 | 8.4 ms | 8.3 ms |
 | Keystroke work, mean | 0.5 ms | 2.8 ms |
-| Keystroke work, max | 0.9 ms | 4.1 ms |
-| Pick work, mean | 0.5 ms | 3.1 ms |
-| Pick work, max | 0.9 ms | 4.5 ms |
-| Peak RSS | 205 MB | 950 MB |
-| Chunks on screen parsed, `rs` | 277 ms | 824 ms |
-| Peak RSS, `rs` | 277 MB | 965 MB |
+| Keystroke work, max | 0.9 ms | 3.9 ms |
+| Pick work, mean | 0.5 ms | 2.9 ms |
+| Pick work, max | 0.7 ms | 4.2 ms |
+| Peak RSS | 202 MB | 948 MB |
+| Chunks on screen parsed, `rs` | 266 ms | 810 ms |
+| Peak RSS, `rs` | 301 MB | 958 MB |
+| Keystroke work, mean and max, `lookalike` | 0.5, 0.9 ms | 2.8, 4.1 ms |
+| Keystroke work, mean and max, `rs` `lookalike` | 0.4, 0.9 ms | 3.2, 4.0 ms |
+| Scroll, frame p95, `lookalike` and `rs` `lookalike` | 8.3 ms | 8.3 ms |
 
 `diff-recompute` on `base.txt` and `left.txt`, plain text, 120 Hz:
 
@@ -272,29 +275,31 @@ A change to the alignment options re-aligns the open merge while every region ke
 | Recompute landing, mean | 0.2 ms | 0.9 ms |
 | Recompute landing, max | 0.2 ms | 0.9 ms |
 | Frame p95 | 8.3 ms | 8.3 ms |
-| Frame max, the first frame after warm-up, which jumps to the middle change | 13.9 ms | 22.5 ms |
-| Frame max of the others | 10.7–12.8 ms | 11.6 ms |
-| Peak RSS | 605 MB | 2979 MB |
+| Frame max, the first frame after warm-up, which jumps to the middle change | 14.0 ms | 21.9 ms |
+| Frame max of the others | 11.7 ms | 18.3 ms |
+| Peak RSS | 580 MB | 2834 MB |
 
 The landing does no rope lookup for each band. The recompute builds each side's bands off the UI thread, with the line index of the `Text` it diffed (`diff::bands_in`). `RangeDecorationCollection::reconcile` compares the new bands with the bands the editor holds, which its edits moved. It clips and stores only the span between their shared start and shared end. At 1M lines the measure inputs have 7536 bands on each side. A full rebuild of them cost 4.4 ms on each side: 1.75 ms of line lookups in the rope and 1.75 ms of clips in the editor.
 
 The idle window has a peak RSS of 1300 MB at 1M lines, and the heap holds 761 MB after 20 recomputes. The rest is freed large blocks that the macOS allocator keeps resident ("Malloc Large (empty)" in `vmmap`, 1.7 GB). Each recompute flattens both sides and allocates the large arrays of the diff. The peak RSS increases with each recompute until that cache is full: 1297 MB after 1 recompute, 1960 MB after 5 and 2972 MB after 20. With `MallocLargeCache=0` in the environment, 50 recomputes have a peak RSS of 1154 MB (`PLAN.md` §3.1.2).
 
-With `lookalike` inputs, each editor finds the marks of the lines near its viewport at each layout that leaves them and at each edit (§A6.8, Editors). `PLAN.md` §2 holds the measurement of this cost.
+With `lookalike` inputs, each editor finds the marks of the lines near its viewport at each layout that leaves them and at each edit (§A6.8, Editors). The keystroke and scroll figures are the same as with plain inputs, within the spread of runs.
 
-`script/check-bench`, 2026-12-19:
+The peak RSS of `rs` at 100k lines is 289–305 MB in the `type` and `pick` modes, over the 300 MB target. Before commit `00830a84`, which stops the colour check of the cuts at the unproven-text budget, it is 269–292 MB (`PLAN.md` §2).
+
+`script/check-bench`, 2026-12-20:
 
 | Benchmark | 100k lines | 1M lines |
 |---|--:|--:|
-| `load` | 21 ms | 374 ms |
-| `load-braced`, git's histogram on `}` repeated in every other unit | 20 ms | 231 ms |
-| `load-jj` | 41 ms | 503 ms |
-| `load-word-small`, a one-line conflict every 20 lines | 55 ms | 643 ms |
-| `load-word-large`, one conflict over the whole file | 1.58 s | 15.6 s |
-| `load-word-small-rust-bounded` | 49 ms | 532 ms |
-| `load-deep-rust-bounded` | 48 ms | 505 ms |
-| `diff-load` | 9.4 ms | 174 ms |
-| `diff-load-braced` | 6.0 ms | 75 ms |
+| `load` | 20 ms | 370 ms |
+| `load-braced`, git's histogram on `}` repeated in every other unit | 20 ms | 227 ms |
+| `load-jj` | 39 ms | 490 ms |
+| `load-word-small`, a one-line conflict every 20 lines | 53 ms | 630 ms |
+| `load-word-large`, one conflict over the whole file | 1.56 s | 15.6 s |
+| `load-word-small-rust-bounded` | 49 ms | 526 ms |
+| `load-deep-rust-bounded` | 46 ms | 486 ms |
+| `diff-load` | 9.3 ms | 173 ms |
+| `diff-load-braced` | 5.9 ms | 74 ms |
 | `toggle` | 0.7 µs | 0.8 µs |
 | `keystroke` | 0.8 µs | 0.8 µs |
 | Session heap, git | 32 MB | 363 MB |
@@ -308,7 +313,7 @@ What sets these figures:
 - **Journal hashing** runs once per input on its own thread, so the window shows first.
 - **Incremental refresh.** The editor moves its decorations with each edit. `refresh` builds the decorations of all bands and gives them to `RangeDecorationCollection::reconcile`. It clips and stores only the span between the shared start and the shared end of the old and new lists. At 1M lines the measure inputs have 15015 bands. A full `set` of them cost 3.0 ms for each pick, and `reconcile` costs 0.2 ms. The build of the decorations costs 0.2 ms more for each keystroke than a compare of the core bands with the moved ranges. Bands, placeholders and status counts still scan every region for each command.
 - **Ruler.** `ruler::painted` gives each whole pixel the style of the last mark on it and joins equal neighbours, so a long file paints no more runs than the strip has pixels. One quad per mark took a third of the main thread at 1M.
-- **Alignment** is most of load. Benched alone (`align`) it takes 20 ms at 100k and 382 ms at 1M, which grows faster than linear: the first place to look if load nears 1 s.
+- **Alignment** is most of load. Benched alone (`align`) it takes 13 ms at 100k and 287 ms at 1M, which grows faster than linear: the first place to look if load nears 1 s.
 - **Known whole-text copies**, each a few milliseconds and one file's size at 1M: `Recompute::run` copies both diff texts twice; `MergeDocument::output` copies the rope to save; `Text` keeps an 8-byte line start per line where `u32` would do under 4 GiB.
 
 **Idle memory.** The caret's blink draws every 500 ms, which keeps the Metal driver's reclaimable blocks in use: a bare GPUI window takes 52 MB idle and 185 MB blinking. Triad sets the theme's `cursor_blink` to rest, shown, after 10 s without a key, click or focus. At rest the demo diff of `fixtures/demo/code_a.py` and `code_b.py` takes 98 MB of physical footprint (p4merge: 121 MB): 37 MB of drawables, 33 MB of heap, and the binary. GPUI counts a window losing the front as a blur, which stops the blink. GPUI's per-window path texture and the drawables remain.

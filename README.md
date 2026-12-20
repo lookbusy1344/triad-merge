@@ -21,7 +21,7 @@ triad is a fast native merge and diff tool for [Jujutsu](https://www.jj-vcs.dev/
 ## Why triad
 
 - **Made for jj.** In a jj repository, triad merges with the rules of jj. It reads and writes conflicts in commits, the operation log and the evolog.
-- **Fast.** A merge of 1M lines opens in 1.3 s. VS Code takes 13–17 s. triad uses less than half of the memory, with syntax highlighting on and smooth scroll (§ Performance).
+- **Fast.** A merge of 1M lines opens in 1.3 s. VS Code takes 12 s. triad uses less than half of the memory, with syntax highlighting on and smooth scroll (§ Performance).
 - **Git parity.** In a git repository, triad merges as `git merge-file` does, byte for byte. Each feature that git can support operates in both.
 - **Checked semantics.** Two oracle corpora lock the behaviour of the engine: approximately 1,970 merges from jj-lib and 1,950 triples from `git merge-file`.
 - **No jj or git binaries.** triad reads and writes repositories in its own process, through jj-lib and gix.
@@ -91,25 +91,25 @@ These values are for a release build on a Mac M4 Pro, with a 120 Hz display and 
 
 | Operation | 100k lines | Target | 1M lines | Target |
 |---|--:|--:|--:|--:|
-| Load and merge | 51–56 ms | 100 ms | 534–548 ms | 1 s |
-| Command to first frame | 183–231 ms | 300 ms | 732–874 ms | 1.5 s |
-| Scroll, frame interval p95 | 8.3 ms | one refresh | 8.3 ms | one refresh |
-| Pick a side, max | 1.2 ms | 16 ms | 7.1 ms | 16 ms |
-| Keystroke, max | 0.7 ms | 8 ms | 6.1 ms | 8 ms |
-| Peak resident memory | 205 MB | 300 MB | 950 MB | 2 GB |
+| Load and merge | 51–55 ms | 100 ms | 534–554 ms | 1 s |
+| Command to first frame | 184–289 ms | 300 ms | 730–864 ms | 1.5 s |
+| Scroll, frame interval p95 | 8.4 ms | one refresh | 8.3 ms | one refresh |
+| Pick a side, max | 0.7 ms | 16 ms | 4.2 ms | 16 ms |
+| Keystroke, max | 0.9 ms | 8 ms | 3.9 ms | 8 ms |
+| Peak resident memory | 202 MB | 300 MB | 948 MB | 2 GB |
 
 An idle window draws nothing.
 
 ### Against VS Code
 
-These values are for the same merges in the merge editor of VS Code 1.150, with extensions off, on the same machine. The open time is from the start of the app until the app is idle. The memory value includes all processes of each app.
+These values are for the same merges in the merge editor of VS Code 1.151, with extensions off, on the same machine. The open time is from the start of the app until the app is idle. The memory value includes all processes of each app.
 
 | | triad | VS Code |
 |---|--:|--:|
-| Open 100k lines, 261 conflicts | 0.3–0.4 s | 4.1–7.5 s |
-| Open 1M lines, 2537 conflicts | 1.3 s | 13–14 s |
-| Memory, 100k lines | 294–299 MB | 1.2 GB |
-| Memory, 1M lines | 889 MB | 2.3 GB |
+| Open 100k lines, 261 conflicts | 0.3–0.4 s | 4.4–4.5 s |
+| Open 1M lines, 2537 conflicts | 1.3 s | 12.1–12.4 s |
+| Memory, 100k lines | 294–298 MB | 1.2 GB |
+| Memory, 1M lines | 888–892 MB | 2.4–2.5 GB |
 
 At 1M lines, VS Code stops syntax highlighting. triad keeps it on.
 
@@ -183,15 +183,15 @@ Exit codes: 0 all conflicts resolved, 1 conflicts left, 2 cancelled, 3 error.
 
 ## Code size
 
-`crates/` contains approximately 133,000 lines of Rust, without blank lines and comments, as `script/code-size` counts them. Tests are more than half of the lines.
+`crates/` contains approximately 139,000 lines of Rust, without blank lines and comments, as `script/code-size` counts them. Tests are more than half of the lines.
 
 | Part | Lines |
 |---|---|
-| Product code | 55,000 |
-| Tests: `tests/`, `#[cfg(test)]` modules and test-support modules | 76,000 |
+| Product code | 59,000 |
+| Tests: `tests/`, `#[cfg(test)]` modules and test-support modules | 77,000 |
 | Benchmarks and examples | 2,000 |
 
-The GPUI shell, `merge-app`, has 25,000 lines of product code. `merge-core` has 7,000. The count does not include `vendor/`.
+The GPUI shell, `merge-app`, has 26,000 lines of product code. `merge-core` has 9,000. The count does not include `vendor/`.
 
 ## Documents
 

@@ -20,7 +20,7 @@ The merge and diff tool is built and stable in regular use. v0.7.0, the workspac
 | Beta, macOS | Open: testers install `triad.app` from a release, or build it with `script/macos-app` | §A7.4 |
 | Select changes | `edit` selects changes in many files, down to single lines. When an input tree is OUTPUT, it keeps the original inputs through saves. `install --jj` configures the directory mode of jj, and `--diff-editor` makes it the default. `stage`, `unstage` and `discard` select changes for the index and working tree of git. Scoped commands check the named paths. `discard` checks each replacement before it writes it. The read-only directory view (§H10) is optional | `DESIGN.md` part H. §2 |
 
-The conformance suite covers git, jj and internal jj repositories, with six checks on the experimental simple store of jj. The recorded measurements meet spec §9 on the macOS reference machine (`DESIGN.md` §A6.7). The measurements on the Linux and Windows reference machines run from `release-checklist.md`.
+The conformance suite covers git, jj and internal jj repositories, with six checks on the experimental simple store of jj. The recorded measurements meet spec §9 on the macOS reference machine, except the peak RSS of 100k lines with Rust highlighting (`DESIGN.md` §A6.7, §2). The measurements on the Linux and Windows reference machines run from `release-checklist.md`.
 
 Toolchain: stable Rust 1.100, `rust-version` 1.100. Dependencies: jj-lib and jj-core 0.48.0, gix 0.90, gpui-kit 1.0.0 on GPUI 0.3.0. Their `PATCHES.md` files document the vendored `gpui-base` editor patch and the test-only `jj-local-util` flush patch. Dependency issues are in `gpui-kit-issues.md` and `gix-issues.md`.
 
@@ -30,7 +30,7 @@ Toolchain: stable Rust 1.100, `rust-version` 1.100. Dependencies: jj-lib and jj-
 
 Performance has the highest priority.
 
-1. Measure the lookalike marks of the viewport: `script/measure-app 120 txt lookalike` and `script/measure-app 120 rs lookalike`. Record the keystroke and scroll figures in `DESIGN.md` §A6.7.
+1. The peak RSS of 100k lines with Rust highlighting is 289–305 MB in the `type` and `pick` modes of `script/measure-app 120 rs`. The target is 300 MB. Commit `00830a84` adds approximately 20 MB (`DESIGN.md` §A6.7). Find the cause and decrease the peak below the target.
 2. The top panes find the lookalikes of each drawn line in each frame, over the whole line. They also expand and shape the whole line in each frame. Measure a line of 16 MiB, then window or cache both.
 3. `SharedCheck` has one use, the colours of an input. Measure whether its `Relay` can go.
 4. Prepare 1.0.
