@@ -35,19 +35,6 @@ impl MergeWindow {
             // The next parse to land draws again.
             return;
         }
-        if run.mode() == Mode::Lookalikes && !run.first() {
-            if self.finding_input_lookalikes || !self.result_frames.current() {
-                // The next search to land draws again.
-                return;
-            }
-            let took = run.started().elapsed();
-            eprintln!("{}: {}", strings::MEASURE, measure::span(measure::FOUND, took));
-            eprintln!(
-                "{}: lookalikes in the result {}",
-                strings::MEASURE,
-                self.result_frames.count()
-            );
-        }
         if run.first() {
             let started = run.started();
             window.on_next_frame(move |_, _| {
@@ -69,7 +56,7 @@ impl MergeWindow {
             return;
         }
         // The merge window takes only its own modes (`Measure::parse`).
-        if matches!(mode, Mode::Open | Mode::Syntax | Mode::Lookalikes | Mode::DiffRecompute) {
+        if matches!(mode, Mode::Open | Mode::Syntax | Mode::DiffRecompute) {
             window.request_animation_frame();
             return;
         }
@@ -84,7 +71,7 @@ impl MergeWindow {
     /// One action of a measured run.
     pub(super) fn measure_step(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
         match mode {
-            Mode::Open | Mode::Syntax | Mode::Lookalikes | Mode::DiffRecompute => {}
+            Mode::Open | Mode::Syntax | Mode::DiffRecompute => {}
             Mode::ScrollRows => {
                 let top = self.scroll.top() + measure::SCROLL_STEP;
                 self.scroll.set_top(f32::from(top));

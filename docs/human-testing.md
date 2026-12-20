@@ -328,11 +328,10 @@ triad-merge fixtures/demo/lookalike_{base,left,right}.rs "$TEST/lookalike-merged
 - [ ] Left line 2 marks the `а` of `is_аdmin` with an amber frame and fill. Right line 3 marks the `о` of `user.rоle`.
 - [ ] The minus sign on left line 7 and the en dash on right line 7 are marked.
 - [ ] Right line 16 marks the fullwidth `ｘ`.
-- [ ] The curly quote in the comment on left line 1 and the em dash in the string on right line 12 are not marked.
+- [ ] The curly quote in the comment on left line 1 and the em dash in the string on right line 12 are marked.
 - [ ] The Ukrainian comment on line 10 and the string on line 15 are not marked.
 - [ ] Point at the `а` on left line 2. The tooltip reads `U+0430 CYRILLIC SMALL LETTER A, not ASCII a`. Point at a mark in the result: the hover reads the same for its character.
-- [ ] The status bar shows `5 lookalikes` in orange. Its tooltip tells what they are.
-- [ ] The result marks the same characters. Type `о` (Cyrillic) into a word of the result: a mark shows after a short pause, and the count goes up by 1.
+- [ ] The result marks the same characters. Type `о` (Cyrillic) into a word of the result: a mark shows at once.
 - [ ] Cancel with ⌘W.
 
 ## 4. Moved and duplicated blocks

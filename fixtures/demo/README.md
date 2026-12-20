@@ -26,7 +26,7 @@ target/debug/triad-merge inspect fixtures/demo/unusual_{base,left,right}.py     
 
 ## Lookalike characters
 
-`lookalike_base.rs`, `lookalike_left.rs` and `lookalike_right.rs` are a 16-line Rust module, for checking the marks on lookalike characters (spec §5). Left puts a Cyrillic `а` in a function name, a minus sign in code and a curly quote in a comment. Right puts a Cyrillic `о` in a field name, an en dash in code, an em dash in a string and a fullwidth `ｘ` in a name. Both sides change `discount`, so the merge has two conflicts. The quote in the comment, the dash in the string and the Ukrainian text stay unmarked.
+`lookalike_base.rs`, `lookalike_left.rs` and `lookalike_right.rs` are a 16-line Rust module, for checking the marks on lookalike characters (spec §5). Left puts a Cyrillic `а` in a function name, a minus sign in code and a curly quote in a comment. Right puts a Cyrillic `о` in a field name, an en dash in code, an em dash in a string and a fullwidth `ｘ` in a name. Both sides change `discount`, so the merge has two conflicts. The quote in the comment and the dash in the string are marked. The Ukrainian text stays unmarked.
 
 `script/gen-lookalike-demo` writes the three files again. It names each character by its code point.
 

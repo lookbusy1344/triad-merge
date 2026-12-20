@@ -514,14 +514,6 @@ unresolved =
        *[other] { $count } non résolus
     }
 mixed-endings = fins de ligne mixtes
-lookalike-count =
-    { $count ->
-        [one] { $count } caractère trompeur
-       *[other] { $count } caractères trompeurs
-    }
-lookalike-count-tooltip = Pas de l’ASCII, mais y ressemble. Survolez-en un pour voir lequel.
-lookalike-unchecked = Ponctuation non vérifiée : { $panes }
-lookalike-unchecked-tooltip = Après une grande partie qui ne s’analyse pas comme du code, ou une chaîne ou un commentaire très long, les tirets et guillemets trompeurs ne sont pas signalés. Les lettres trompeuses le sont toujours.
 lookalike-character = { $code } { $name }, pas l’ASCII { $ascii }
 journal-off-shared = pas de journal : cette fusion est ouverte dans une autre fenêtre
 journal-off-unlocked = pas de journal : il ne peut pas être verrouillé

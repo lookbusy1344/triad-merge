@@ -65,7 +65,7 @@ use vcs::{Annotation, IdKind, RepoKind, VcsError};
 use crate::blink::{self, EdgeBar, Flash, SearchSteps};
 use crate::editor_sync::{self, Caret};
 use crate::file_watch::Watch;
-use crate::lookalike_frames::{self, EditorFrames, Finder};
+use crate::lookalike_frames::{self, EditorFrames};
 use crate::move_pill::{MOVE_PILL_INSET, move_pill};
 use crate::origin_column::{
     Annotated, Described, HeadingText, OriginCell, OriginColumn, RevisionChip, Visibility,
@@ -91,6 +91,7 @@ use crate::{
     ToggleSoftWrap, ToggleSyntax, ToggleUnified, ToggleWhitespace, Typography, Undo, alert,
     ignore_closed_view,
 };
+use merge_view::lookalikes;
 
 use resolving::Resolving;
 pub(crate) use resolving::held_markers;
@@ -851,7 +852,7 @@ impl DiffWindow {
             tones: palette.tones(cx.theme().is_dark()),
             highlighter: colouring.editor_factory(),
             host_marks: settings.chrome == Chrome::Embedded,
-            finder: Finder::new(settings.lookalikes.shown(), language),
+            lookalikes: lookalike_frames::marking(settings.lookalikes.shown(), language),
         };
         let resolving = Resolving::new(settings, [&left.text, &right.text]);
         let mut subscriptions = Vec::with_capacity(SIDES.len());
@@ -1309,8 +1310,7 @@ impl DiffWindow {
             window,
             cx,
         );
-        let pane = self.pane_mut(side);
-        pane.lookalikes.refresh(&pane.editor, cx);
+        self.pane(side).lookalikes.refresh(cx);
         if edited.version != before {
             self.pinned = None;
             self.held_top = None;
@@ -1325,7 +1325,7 @@ impl DiffWindow {
         let text = self.session.document().text(side).to_string();
         let pane = self.pane_mut(side);
         editor_sync::reload(&pane.editor, &pane.recorded, text, caret, window, cx);
-        pane.lookalikes.refresh(&pane.editor, cx);
+        pane.lookalikes.refresh(cx);
     }
 
     /// Recompute the regions [`DIFF_DEBOUNCE`] after the last edit, or at once while a
@@ -1539,7 +1539,7 @@ impl DiffWindow {
             tones,
             language: self.colouring.editor_language(),
             highlighter: self.highlighter.clone(),
-            finder: self.pane(Side::Left).lookalikes.finder(),
+            lookalikes: self.pane(Side::Left).lookalikes.marking(),
         };
         let pane = UnifiedPane::new(self.session.document(), &look, Self::mark_current, window, cx);
         pane.editor().update(cx, |state, cx| state.focus(window, cx));
@@ -2882,8 +2882,8 @@ struct Look<'a> {
     /// Whether the gutter holds the host's marks before the line numbers, in place of the
     /// mark column after them.
     host_marks: bool,
-    /// Finds the lookalike characters the panes frame; none while the setting is off.
-    finder: Option<Finder>,
+    /// Which lookalike characters the panes frame; none while the setting is off.
+    lookalikes: Option<lookalikes::Marking>,
 }
 
 /// The pane's spacer notes: each fold row's count of hidden lines in `colour`, and the edge
@@ -2962,9 +2962,7 @@ fn new_pane(
             state.create_range_decorations_collection(Vec::new(), cx),
         )
     });
-    let mut lookalikes =
-        EditorFrames::new(&editor, look.finder.clone(), look.tones.lookalike(), cx);
-    lookalikes.refresh(&editor, cx);
+    let lookalikes = EditorFrames::new(&editor, look.lookalikes, look.tones.lookalike(), cx);
     Pane {
         title: title(&file.origin, false),
         origin: file.origin,
@@ -3197,26 +3195,10 @@ impl Render for DiffWindow {
         let ticks = self.view_ticks();
         self.menu_bar.show(ticks, window, cx);
         self.drive_measure(window, cx);
-        // The warning tone of the merge window's status bar.
-        let warning_tone =
-            self.palette.tones(cx.theme().is_dark()).mark(merge_view::marks::Tone::Conflict);
-        let lookalikes = self.panes.iter().map(|pane| pane.lookalikes.count()).sum();
-        let unchecked: Vec<_> = SIDES
-            .into_iter()
-            .filter(|&side| self.pane(side).lookalikes.punctuation_unchecked())
-            .map(|side| {
-                strings::role(match side {
-                    Side::Left => merge_view::status::Role::Left,
-                    Side::Right => merge_view::status::Role::Right,
-                })
-            })
-            .collect();
         let theme = cx.theme();
         let ui_font = theme.font_family.clone();
         let status = status_bar::bar(STATUS_ID, self.status.clone(), theme)
-            .child(status_bar::item(STATUS_TEXT_ID, self.status.clone()))
-            .children(lookalike_frames::count_item(lookalikes, warning_tone))
-            .children(lookalike_frames::unchecked_item(&unchecked, warning_tone));
+            .child(status_bar::item(STATUS_TEXT_ID, self.status.clone()));
         Self::on_go_actions(self.on_view_actions(v_flex(), cx), cx)
             .size_full()
             .child(self.fit.probe(Pixels::ZERO))

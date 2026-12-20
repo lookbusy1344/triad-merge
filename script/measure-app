@@ -5,20 +5,18 @@
 # Usage: script/measure-app [refresh-hz] [output-extension] [inputs]   (defaults 60, txt, plain)
 # The output's extension picks the panes' language: rs highlights the generated lines as Rust.
 # inputs is plain or lookalike. lookalike writes the generated lines with Cyrillic a in each
-# `value:`, a lookalike letter on each line, and an en dash in each comment, which stays
-# unmarked in code.
+# `value:`, a lookalike letter on each line, and an en dash in each comment.
 # Then it runs the diff window's diff-recompute mode on base and left of each size. Spec §9 has
 # no target for it, so it reports and fails only when no report comes.
 # The syntax mode ends once the chunks on screen and their neighbours have parsed; "parsed" is
-# the time from the command to the last of them. The lookalikes mode ends once the lookalike
-# searches of the inputs and the result have landed; "found" is the time to the last of them.
+# the time from the command to the last of them.
 # A window opens for each run. Keep it frontmost and leave the machine alone until the run
 # ends: macOS slows a background app's frames and work, which shows as 41.7 ms intervals.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 SIZES=(100000 1000000)
-MODES=(open scroll-rows scroll-result type pick syntax lookalikes)
+MODES=(open scroll-rows scroll-result type pick syntax)
 DEFAULT_REFRESH_HZ=60
 DEFAULT_EXTENSION=txt
 DEFAULT_INPUTS=plain
@@ -74,7 +72,7 @@ field() {
 }
 above() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a >= b) }'; }
 
-printf '%-8s %-14s %-10s %-12s %-10s %-10s %-10s %-10s %-10s\n' lines mode load first-frame frame-p95 work-max rss-mb parsed found
+printf '%-8s %-14s %-10s %-12s %-10s %-10s %-10s %-10s\n' lines mode load first-frame frame-p95 work-max rss-mb parsed
 for entry in "${targets[@]}"; do
   read -r lines load_ms frame_ms memory_mb <<<"$entry"
   dir=target/measure/$lines
@@ -88,9 +86,8 @@ for entry in "${targets[@]}"; do
     p95=$(field "$mode: frames" "p95 " <<<"$out")
     work=$(field "$mode: work" "max " <<<"$out")
     parsed=$(field "chunks on screen parsed" "chunks on screen parsed " <<<"$out")
-    found=$(field "lookalikes found" "lookalikes found " <<<"$out")
     rss=$(awk -v mb="$BYTES_PER_MB" '/maximum resident set size/ { printf "%d", $1 / mb }' <<<"$out")
-    printf '%-8s %-14s %-10s %-12s %-10s %-10s %-10s %-10s %-10s\n' "$lines" "$mode" "$load" "$first" "$p95" "$work" "$rss" "${parsed:--}" "${found:--}"
+    printf '%-8s %-14s %-10s %-12s %-10s %-10s %-10s %-10s\n' "$lines" "$mode" "$load" "$first" "$p95" "$work" "$rss" "${parsed:--}"
     if [[ -z $load || -z $first || -z $p95 || -z $rss ]]; then
       fail "$lines $mode: no report; see $log"
       continue

@@ -510,14 +510,6 @@ unresolved =
        *[other] { $count } não resolvidos
     }
 mixed-endings = finais de linha mistos
-lookalike-count =
-    { $count ->
-        [one] { $count } caractere enganoso
-       *[other] { $count } caracteres enganosos
-    }
-lookalike-count-tooltip = Não é ASCII, mas parece. Passe o ponteiro sobre um para ver qual é.
-lookalike-unchecked = Pontuação não verificada: { $panes }
-lookalike-unchecked-tooltip = Após uma grande parte que não pode ser analisada como código, ou uma string ou um comentário muito longos, traços e aspas enganosos não são marcados. Letras enganosas continuam marcadas.
 lookalike-character = { $code } { $name }, não é o ASCII { $ascii }
 journal-off-shared = sem diário: esta mesclagem está aberta em outra janela
 journal-off-unlocked = sem diário: não é possível bloqueá-lo

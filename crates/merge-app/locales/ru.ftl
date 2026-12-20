@@ -518,15 +518,6 @@ inputs-differ = { $encoding } (входы различаются)
 word-merged = Слито по словам: { $count }
 unresolved = Не разрешено: { $count }
 mixed-endings = смешанные концы строк
-lookalike-count =
-    { $count ->
-        [one] { $count } похожий символ
-        [few] { $count } похожих символа
-       *[many] { $count } похожих символов
-    }
-lookalike-count-tooltip = Не ASCII, хотя похоже. Наведите указатель, чтобы узнать, что это.
-lookalike-unchecked = Пунктуация не проверена: { $panes }
-lookalike-unchecked-tooltip = После большого фрагмента, который не разбирается как код, или очень длинной строки или комментария похожие тире и кавычки не отмечаются. Похожие буквы отмечаются.
 lookalike-character = { $code } { $name }, не ASCII { $ascii }
 journal-off-shared = без журнала: это слияние открыто в другом окне
 journal-off-unlocked = без журнала: его не удаётся заблокировать

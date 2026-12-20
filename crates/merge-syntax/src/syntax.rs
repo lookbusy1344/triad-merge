@@ -178,11 +178,6 @@ impl Grammar {
         })
     }
 
-    /// The parser language of this grammar.
-    pub(crate) fn language(&self) -> &Language {
-        &self.language
-    }
-
     /// Map the language names the text gives through `resolver`.
     pub fn set_resolver(&mut self, resolver: Resolver) {
         self.resolver = Some(resolver);
@@ -398,7 +393,7 @@ const PAIR_CHUNKS: usize = 2;
 /// [`PAIR_CHUNKS`] chunks at most, until a cut is proven.
 pub const UNPROVEN_RUN: usize = 2;
 
-/// The bytes of unproven text after which the lookalike search stops its check
+/// The bytes of unproven text after which the colours stop their check
 /// ([`SharedCheck::get_until`]). Unproven text is a chunk with a parse error of its own,
 /// or a chunk before a cut that stays without proof. A string longer than
 /// [`CHECK_CHUNKS`] chunks is unproven, and so are the chunks inside it. A chunk with an error costs two or
@@ -455,9 +450,8 @@ pub struct Checked {
     pub past_budget: Option<usize>,
 }
 
-/// The check of each cut of one text, run one time for all uses of the text: the colours of
-/// an input and its lookalike search share it. Clones share the check. Each use continues
-/// the check from where the last use left it.
+/// The check of each cut of one text, run one time for all uses of the text. Clones share
+/// the check. Each use continues the check from where the last use left it.
 #[derive(Clone)]
 pub struct SharedCheck {
     text: Text,

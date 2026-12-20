@@ -45,8 +45,8 @@ pub fn classify(c: char) -> Option<Lookalike> {
 
 /// The lookalikes of `line` to mark, in byte order (spec §5). A letter or digit is left out
 /// when its word is text in another script, or when it is in a word of lookalikes alone on a
-/// line that holds such a word. Every other lookalike is listed: the caller keeps it only in
-/// code.
+/// line that holds such a word. Every other lookalike is listed: the caller keeps the
+/// punctuation only in code.
 #[must_use]
 pub fn in_line(line: &str) -> Vec<(Range<usize>, Lookalike)> {
     if line.is_ascii() {
