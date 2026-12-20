@@ -714,6 +714,20 @@ impl RangeDecorationCollection {
         });
     }
 
+    /// Triad: replace this collection's decorations with `decorations`, as
+    /// [`Self::set`] does. Only the decorations between the longest shared start and
+    /// the longest shared end of the two lists are clipped and stored, so a small
+    /// change to a long list costs little. The others keep the ranges that edits gave them.
+    pub fn reconcile(&self, decorations: Vec<RangeDecoration>, cx: &mut App) {
+        let _ = self.state.update(cx, |state, cx| {
+            let text = &state.text;
+            let collections = &mut state.extras.range_decorations;
+            if collections.reconcile(self.id, decorations, |changed| normalize(text, changed)) {
+                cx.notify();
+            }
+        });
+    }
+
     /// Empty this collection without invalidating its handles.
     pub fn clear(&self, cx: &mut App) {
         self.set(Vec::new(), cx);
@@ -732,6 +746,20 @@ impl RangeDecorationCollection {
                 cx.notify();
             }
         });
+    }
+
+    /// Triad: read the decorations, with their tracked ranges, in insertion order.
+    pub fn get_decorations(&self, cx: &App) -> Vec<RangeDecoration> {
+        self.state
+            .read_with(cx, |state, _| {
+                state
+                    .extras
+                    .range_decorations
+                    .get(self.id)
+                    .unwrap_or_default()
+                    .to_vec()
+            })
+            .unwrap_or_default()
     }
 
     /// Read tracked UTF-8 byte ranges in insertion order.
@@ -1085,6 +1113,44 @@ impl<T: TrackedDecoration> DecorationCollections<T> {
             return false;
         };
         current.decorations.extend(decorations);
+        current.reindex();
+        self.revision += 1;
+        true
+    }
+
+    /// Triad: give `id` the decorations `decorations`. Only the span that differs from
+    /// the current ones goes through `normalize`. Returns whether anything changed.
+    fn reconcile(
+        &mut self,
+        id: DecorationCollectionId,
+        mut decorations: Vec<T>,
+        normalize: impl FnOnce(Vec<T>) -> Vec<T>,
+    ) -> bool
+    where
+        T: PartialEq,
+    {
+        let Some(current) = self.entries.get_mut(&id) else {
+            return false;
+        };
+        let old = &current.decorations;
+        let start = old
+            .iter()
+            .zip(&decorations)
+            .take_while(|(old, new)| old == new)
+            .count();
+        let end = old[start..]
+            .iter()
+            .rev()
+            .zip(decorations[start..].iter().rev())
+            .take_while(|(old, new)| old == new)
+            .count();
+        if start + end == old.len() && old.len() == decorations.len() {
+            return false;
+        }
+        let replaced = start..old.len() - end;
+        decorations.truncate(decorations.len() - end);
+        let changed = normalize(decorations.split_off(start));
+        current.decorations.splice(replaced, changed);
         current.reindex();
         self.revision += 1;
         true

@@ -30,9 +30,8 @@ Toolchain: stable Rust 1.100, `rust-version` 1.100. Dependencies: jj-lib and jj-
 
 Performance has the highest priority.
 
-1. Stop the dropped frame at each recompute that lands in the diff window at 1M lines, and find the cause of its peak RSS (§3.1.2).
-2. Stop the colour check of a large file with parse errors at a limit (§3.1.1).
-3. Prepare 1.0.
+1. Stop the colour check of a large file with parse errors at a limit (§3.1.1).
+2. Prepare 1.0.
 
 Dependency upgrades follow `jj-upgrade.md` and `gpui-kit-upgrade.md`. `script/check-pins` compares the jj-lib and gpui-kit pins with crates.io. Optional work in §3.3 goes into this list only for a reported need, a bug that a test shows, or a measured cost. At the request of the owner, VoiceOver and part J stay postponed.
 
@@ -55,14 +54,22 @@ The colours of each input check all its cuts off the UI thread (`DESIGN.md` §F4
 - Stop the colours at the same cut. Past it, they take the cuts as they are, as the editors do before their check lands. A string or comment longer than four chunks then shows plain colours past the stop.
 - Check the cuts past the stop only near the viewport, as the result editor checks windows of its text (`EditorCheck`).
 
-### 3.1.2 Recompute landing in the diff window at 1M lines
+### 3.1.2 Peak RSS of the diff window after recomputes
 
-`TRIAD_MEASURE=diff-recompute` gives 9.1 ms on the UI thread for each recompute that lands at 1M lines, and 1.2 ms at 100k (`DESIGN.md` §A6.7). At 120 Hz, the frame that holds a landing drops one frame. The run also has a peak RSS of 2840 MB at 1M lines, more than the memory target of the merge window in spec §9. Things to examine:
+With 50 recomputes at 1M lines, `TRIAD_MEASURE=diff-recompute` has a peak RSS of 2998 MB. This is more than the memory target of the merge window in spec §9. The idle window has 1300 MB, and the live heap stays near 761 MB. The macOS allocator keeps the freed large blocks of each recompute resident, up to 1.7 GB (`DESIGN.md` §A6.7). With `MallocLargeCache=0` in the environment, the same run has a peak RSS of 1154 MB and a landing of 1.1 ms. A resident `Text` of each side lowers the peak by 44 MB only, because the cache fills to its limit all the same. `malloc_zone_pressure_relief` after each recompute gives back 0 bytes on macOS 27.3, so it does not empty this cache.
 
-- Profile the landing. `refresh` rebuilds the intra-line mark decorations of each side and the spacers of all regions. The merge window rebuilds only the bands that changed (§A6.7, incremental refresh).
-- Measure the RSS of the diff window without edits, to find if the recomputes or the window itself hold the memory.
+mimalloc 0.1.52 as the global allocator of both binaries (macOS, 2026-12-20) fails spec §9. The merge window with `rs` output at 100k lines has a peak RSS of 333–348 MB, against the 300 MB target. The system allocator gives 271–277 MB. The cost comes from the parse threads, and `v2`, `MIMALLOC_PURGE_DELAY=0` and `MIMALLOC_ARENA_EAGER_COMMIT=0` do not change it. Its gains, for a later allocator or a later version of mimalloc:
 
-Watch these merge window figures at 1M lines (`DESIGN.md` §A6.7). Each passes its target, but has a small margin. A pick has a maximum of 7.1 ms, against an 8.3 ms frame at 120 Hz. Bands, placeholders and status counts scan every region for each command. A keystroke has a maximum of 6.1 ms, against the 8 ms target. A regression in one of them is a measured failure.
+- Peak RSS of the diff window after 50 recomputes: 1214 MB against 2979 MB at 1M lines.
+- Peak RSS of the merge window at 1M lines, plain text: 800–830 MB against 950 MB.
+- Load and merge at 1M lines: 488–502 ms against 534–548 ms. First frame: 676–777 ms against 732–874 ms.
+- The pick maximum at 1M lines is 1 ms higher, and the other command times do not change.
+
+The system allocator with `MallocLargeCache=0` decreases the peak RSS everywhere. At 1M lines: the diff window 1154 MB against 2979 MB, the merge window 813 MB against 948 MB. With `rs` output at 100k lines: 259 MB against 277 MB. It costs time at 1M lines: load and merge 582–597 ms against 548–561 ms, first frame 778–954 ms against 762–894 ms, and 0.3 ms more for each keystroke and pick. The variable must be in the environment before the process starts. Thus the binary must start itself again on macOS, or the release must set it in the launcher of `triad.app` and in the configuration that `install` writes for jj and git.
+
+Decision of the owner, 2026-12-20: no change until a user reports the memory. Each fix makes the usual case slower, for a diff of 1M lines after many edits. If a user reports it, the binary starts itself again on macOS with `MallocLargeCache=0`, because a launcher does not reach a `triad-merge` that the user starts by hand.
+
+Watch these merge window figures at 1M lines (`DESIGN.md` §A6.7). Each passes its target. A pick has a maximum of 4.5 ms, against an 8.3 ms frame at 120 Hz. Bands, placeholders and status counts scan every region for each command. A keystroke has a maximum of 4.1 ms, against the 8 ms target. A regression in one of them is a measured failure.
 
 ### 3.2 Release checks and packaging
 
@@ -92,6 +99,7 @@ The items have no sequence. An item moves to §2 when a user need, a bug that a 
 | `diff --since` with more than one revision on each side, as `jj interdiff` 0.48 takes them | A workflow that compares a rewritten stack | spec §7.5.4. `DESIGN.md` §I6 |
 | A diff of two versions with conflicts, one term at a time. The later version opens as a merge, and Show as diff shows `snapshot` markers | A workflow where the marker diff hides which term changed | spec §6.1, §7.5.4. `DESIGN.md` §A7.1 |
 | A separate region state for a resolution that a read-only merge takes from a later version. It shows as edited (`E`) | A reader who thinks that the mark shows their own edit | spec §7.5.4. `DESIGN.md` §I6 |
+| Peak RSS of the diff window after recomputes at 1M lines | A reported need. The owner chose the fix | §3.1.2 |
 | git resolve-undo records | A gix writer that keeps and writes `REUC` | `gix-issues.md` |
 
 Performance work starts only after a measured failure. Error-type cleanup occurs together with work in the affected path. Neither is a separate task for the whole project.

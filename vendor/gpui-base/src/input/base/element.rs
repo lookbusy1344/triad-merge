@@ -11388,6 +11388,56 @@ mod tests {
         SpacerNote,
     };
 
+    #[gpui::test]
+    fn a_reconcile_leaves_the_collection_as_a_set_would(cx: &mut TestAppContext) {
+        // Bytes: a 0, é 1..3, b 4, c 6, d 8; the text ends at 9.
+        let (editor, window) = decoration_editor(cx, "aé b c d", false);
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        let (red, blue) = (gpui::red(), gpui::blue());
+        let band = |range: Range<usize>, colour| RangeDecoration::new(range).with_color(colour);
+        let cases = [
+            // A change between shared ends. 2..3 starts inside é and widens to 1..3.
+            (
+                vec![band(0..1, red), band(4..5, red), band(6..7, red)],
+                vec![band(0..1, red), band(2..3, blue), band(8..9, blue), band(6..7, red)],
+                vec![band(0..1, red), band(1..3, blue), band(8..9, blue), band(6..7, red)],
+            ),
+            // The same ranges in another colour.
+            (vec![band(4..5, red)], vec![band(4..5, blue)], vec![band(4..5, blue)]),
+            // An insertion at the start, and a removal at the end.
+            (vec![band(4..5, red)], vec![band(0..1, red), band(4..5, red)], vec![
+                band(0..1, red),
+                band(4..5, red),
+            ]),
+            (vec![band(0..1, red), band(4..5, red)], vec![band(0..1, red)], vec![band(
+                0..1, red,
+            )]),
+            // The same decoration on both sides of an insertion.
+            (vec![band(0..1, red), band(0..1, red)], vec![
+                band(0..1, red),
+                band(0..1, red),
+                band(0..1, red),
+            ], vec![band(0..1, red), band(0..1, red), band(0..1, red)]),
+            // A range past the end is dropped.
+            (vec![band(0..1, red)], vec![band(20..21, red)], vec![]),
+            (vec![], vec![band(6..7, red)], vec![band(6..7, red)]),
+            (vec![band(6..7, red)], vec![], vec![]),
+        ];
+        for (before, after, expected) in cases {
+            cx.update(|_, cx| {
+                let collection = editor.update(cx, |state, cx| {
+                    state.create_range_decorations_collection(before.clone(), cx)
+                });
+                collection.reconcile(after.clone(), cx);
+                let state = editor.read(cx);
+                let found: Vec<_> =
+                    state.extras.range_decorations(&[0..9]).into_iter().cloned().collect();
+                assert_eq!(found, expected, "{before:?} to {after:?}");
+                collection.dispose(cx);
+            });
+        }
+    }
+
     /// An editor with folding on, `text`, laid out, and its spacers held by a
     /// fixed provider.
     struct TriadEditor {

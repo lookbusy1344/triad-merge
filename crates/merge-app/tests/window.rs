@@ -6,6 +6,7 @@ use merge_core::index::RegionIx;
 use common::{act, caret, doc, open, open_with, set_caret, texts};
 use gpui_kit::Action as _;
 use gpui_kit::base::input::AddCursorBelow;
+use gpui_kit::component::input::RangeDecoration;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, Pixels, Size, TestAppContext, px, size};
 use merge_app::window::{
@@ -597,18 +598,14 @@ fn a_clean_reload_closes_the_settings_banner(cx: &mut TestAppContext) {
     assert_eq!(element(cx, window, BANNER_ID), None);
 }
 
-/// The result's band ranges as the editor tracks them, and as a rebuild from the core gives.
+/// The result's bands as the editor tracks them, and as a rebuild from the core gives them.
 fn bands_and_rebuild(
     cx: &mut TestAppContext,
     view: &gpui_kit::Entity<merge_app::MergeWindow>,
-) -> (Vec<std::ops::Range<usize>>, Vec<std::ops::Range<usize>>) {
+) -> (Vec<RangeDecoration>, Vec<RangeDecoration>) {
     cx.read(|cx| {
         let window = view.read(cx);
-        let rebuilt = merge_view::marks::bands(window.document(), window.inherited())
-            .into_iter()
-            .map(|band| band.bytes)
-            .collect();
-        (window.result_band_ranges(cx), rebuilt)
+        (window.result_bands(cx), window.core_result_bands(cx))
     })
 }
 

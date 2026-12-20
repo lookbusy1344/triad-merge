@@ -75,22 +75,6 @@ pub struct Band {
     pub inherited: bool,
 }
 
-/// Whether `bands` paint as `shown` does once the editor has moved `shown` to `tracked`: as
-/// many bands, each with the same looks and bytes equal to its tracked range. The editor moves
-/// its decorations with each edit, so then they need no rebuild.
-#[must_use]
-pub fn bands_unchanged(shown: &[Band], tracked: &[Range<usize>], bands: &[Band]) -> bool {
-    shown.len() == bands.len()
-        && tracked.len() == bands.len()
-        && shown.iter().zip(tracked).zip(bands).all(|((old, at), new)| {
-            new.bytes == *at
-                && new.tone == old.tone
-                && new.mark == old.mark
-                && new.border == old.border
-                && new.inherited == old.inherited
-        })
-}
-
 /// The result pane's bands, in order, skipping regions without text. A picked or unresolved
 /// region gets one band per source, in that source's tone; an unresolved one marks each with
 /// [`UNRESOLVED`] and borders it in the conflict tone, or with [`INHERITED`] in the inherited
@@ -734,65 +718,5 @@ mod tests {
             placeholder_mark(&d, RegionIx::new(1), &[], &Inherited::NONE),
             placeholder(Tone::Cleared, CLEARED, None)
         );
-    }
-
-    fn bordered(bytes: Range<usize>, tone: Tone, mark: Mark, border: Option<Tone>) -> Band {
-        Band { bytes, tone, mark, border, inherited: false }
-    }
-
-    #[test]
-    fn bands_that_match_the_tracked_ranges_and_looks_need_no_rebuild() {
-        let shown = [
-            bordered(0..4, Tone::Left, LEFT, None),
-            bordered(4..8, Tone::Conflict, UNRESOLVED, Some(Tone::Conflict)),
-            bordered(10..12, Tone::Edited, EDITED, None),
-        ];
-        // Nothing moved.
-        let tracked = shown.each_ref().map(|b| b.bytes.clone());
-        assert!(bands_unchanged(&shown, &tracked, &shown));
-        // A key typed inside the edited band: the editor grew it and the core agrees.
-        let tracked = [0..4, 4..8, 10..13];
-        let typed = [
-            bordered(0..4, Tone::Left, LEFT, None),
-            bordered(4..8, Tone::Conflict, UNRESOLVED, Some(Tone::Conflict)),
-            bordered(10..13, Tone::Edited, EDITED, None),
-        ];
-        assert!(bands_unchanged(&shown, &tracked, &typed));
-    }
-
-    #[test]
-    fn bands_that_differ_from_the_tracked_ranges_or_looks_need_a_rebuild() {
-        let shown = [
-            bordered(0..4, Tone::Left, LEFT, None),
-            bordered(4..8, Tone::Conflict, UNRESOLVED, Some(Tone::Conflict)),
-        ];
-        let tracked = [0..4, 4..8];
-        let with = |b: Band| [shown[0].clone(), b];
-        // A key typed at a band's edge: the editor kept it out, the core took it in.
-        assert!(!bands_unchanged(
-            &shown,
-            &tracked,
-            &with(bordered(4..9, Tone::Conflict, UNRESOLVED, Some(Tone::Conflict)))
-        ));
-        // Typing into a conflict makes it edited: same bytes, another tone, mark and border.
-        assert!(!bands_unchanged(
-            &shown,
-            &tracked,
-            &with(bordered(4..8, Tone::Edited, UNRESOLVED, Some(Tone::Conflict)))
-        ));
-        assert!(!bands_unchanged(
-            &shown,
-            &tracked,
-            &with(bordered(4..8, Tone::Conflict, EDITED, Some(Tone::Conflict)))
-        ));
-        assert!(!bands_unchanged(
-            &shown,
-            &tracked,
-            &with(bordered(4..8, Tone::Conflict, UNRESOLVED, None))
-        ));
-        // The editor dropped a band whose text went.
-        assert!(!bands_unchanged(&shown, &tracked[..1], &shown[..1]));
-        // A new band.
-        assert!(!bands_unchanged(&shown[..1], &tracked[..1], &shown));
     }
 }

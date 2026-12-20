@@ -107,7 +107,7 @@ The undo and redo stacks hold one `Step` per command: its text patches, its spli
 
 #### A4.7 Two-way diff (`merge_core::diff2`)
 
-`DiffDocument` holds two buffers, each a rope with its own history and read-only flag, and the regions with a version. `recompute` takes O(1) rope clones for a background diff. The diff reads each side as a `Text`, one string with a line index. Jobs alive at the same time on the same text share each side's `Text`; the first to need it builds it. The buffer holds the opened file's `Text` until the first job takes it, so the first marks job flattens neither side, and afterwards only a weak reference, so the `Text` drops with the last job that holds it. An idle window keeps one copy of each side, its rope, and a recompute after an edit flattens both sides again. A resident `Text` would spare the unchanged side's flattening and cost the file's bytes and 8 bytes a line per side. On the seeded generator's pairs on an M4 Pro, a recompute after one keystroke on the left (`diff-recompute`) against the same recompute with an earlier job still holding both texts (`diff-recompute-held`), median of 10 samples, each within ±4%: 10k lines, 0.58 MB a side, 1.03 ms against 0.88 ms; 100k lines, 6.0 MB, 12.7 ms against 10.2 ms; 1M lines, 62 MB, 210 ms against 196 ms. At 1M lines a resident `Text` would hold 70 MB a side to save 15 ms, 7%, on a recompute that runs after the edit debounce, so the buffer keeps a weak reference. `install` takes the result only when its version still matches, which gives spec §4.6's debounce. `copy_region` recomputes first when the regions lag the text.
+`DiffDocument` holds two buffers, each a rope with its own history and read-only flag, and the regions with a version. `recompute` takes O(1) rope clones for a background diff. The diff reads each side as a `Text`, one string with a line index. Jobs alive at the same time on the same text share each side's `Text`; the first to need it builds it. The buffer holds the opened file's `Text` until the first job takes it, so the first marks job flattens neither side, and afterwards only a weak reference, so the `Text` drops with the last job that holds it. An idle window keeps one copy of each side, its rope, and a recompute after an edit flattens both sides again. A resident `Text` would spare the unchanged side's flattening and cost the file's bytes and 8 bytes a line per side. On the seeded generator's pairs on an M4 Pro, a recompute after one keystroke on the left (`diff-recompute`) against the same recompute with an earlier job still holding both texts (`diff-recompute-held`), median of 10 samples, each within ±4%: 10k lines, 0.58 MB a side, 1.03 ms against 0.88 ms; 100k lines, 6.0 MB, 12.7 ms against 10.2 ms; 1M lines, 62 MB, 210 ms against 196 ms. At 1M lines a resident `Text` would hold 70 MB a side to save 15 ms, 7%, on a recompute that runs after the edit debounce, so the buffer keeps a weak reference. `Recompute::run_with` also gives the result and both texts to a closure in the same job. The diff window builds its bands there (§A6.7). `install` takes the result only when its version still matches, which gives spec §4.6's debounce. `copy_region` recomputes first when the regions lag the text.
 
 The moves (spec §4.6) run with the regions in each recompute and install with them as one `Diffed`, so they never name regions of another version. `diff2::moves` keys every right line of a `Changed` region once, by `line_key`, into a map from key to its places. Each block checks only the places of its line with the fewest, shifted back by that line's offset and kept inside the region; a block that matches twice stops at the second. A block of lines that each repeat many times among the inserted lines still checks every place of the rarest. Anchoring on the first line instead is quadratic where many blocks start with `}` or a blank line: 4.3 s at 100k lines. The benchmark `diff-load-braced` (`testing::generate_braced_changes`) builds that case: every block starts with `}`. On an M4 Pro the search costs 1.2 ms at 100k lines and 19 ms at 1M, of a load of 6.0 ms and 75 ms; on the generated pair, 0.1 ms and 1.1 ms of 9.3 ms and 173 ms. Every split of git's histogram on the braced pair takes one run off its region's front (§B6). Places that overlap another block's, found by a sweep in order of start with the largest end so far, drop out. `suggest::carried_edit` keeps its own search: it compares bytes, inside one-side regions of a merge, and needs no map for one conflict.
 
@@ -257,10 +257,10 @@ A change to the alignment options re-aligns the open merge while every region ke
 | First frame | 183–231 ms | 732–874 ms |
 | Scroll the top panes, frame p95 | 8.3 ms | 8.3 ms |
 | Scroll the result, frame p95 | 8.3 ms | 8.3 ms |
-| Keystroke work, mean | 0.4 ms | 2.5 ms |
-| Keystroke work, max | 0.7 ms | 6.1 ms |
-| Pick work, mean | 0.6 ms | 5.7 ms |
-| Pick work, max | 1.2 ms | 7.1 ms |
+| Keystroke work, mean | 0.5 ms | 2.8 ms |
+| Keystroke work, max | 0.9 ms | 4.1 ms |
+| Pick work, mean | 0.5 ms | 3.1 ms |
+| Pick work, max | 0.9 ms | 4.5 ms |
 | Peak RSS | 205 MB | 950 MB |
 | Chunks on screen parsed, `rs` | 277 ms | 824 ms |
 | Peak RSS, `rs` | 277 MB | 965 MB |
@@ -272,14 +272,16 @@ A change to the alignment options re-aligns the open merge while every region ke
 
 | Measure | 100k lines | 1M lines |
 |---|--:|--:|
-| Recompute landing, mean | 1.2 ms | 9.1 ms |
-| Recompute landing, max | 1.4 ms | 9.3 ms |
-| Frame p95 | 8.4 ms | 8.3 ms |
-| Frame max, the first frame after warm-up, which jumps to the middle change | 13.4 ms | 21.9 ms |
-| Frame max of the others | 11.8 ms | 17.4 ms |
-| Peak RSS | 579 MB | 2840 MB |
+| Recompute landing, mean | 0.2 ms | 0.9 ms |
+| Recompute landing, max | 0.2 ms | 0.9 ms |
+| Frame p95 | 8.3 ms | 8.3 ms |
+| Frame max, the first frame after warm-up, which jumps to the middle change | 13.9 ms | 22.5 ms |
+| Frame max of the others | 10.7–12.8 ms | 11.6 ms |
+| Peak RSS | 605 MB | 2979 MB |
 
-At 1M lines, each landing is longer than one 120 Hz frame, so the frame that holds it drops one frame (`PLAN.md` §3.1.2).
+The landing does no rope lookup for each band. The recompute builds each side's bands off the UI thread, with the line index of the `Text` it diffed (`diff::bands_in`). `RangeDecorationCollection::reconcile` compares the new bands with the bands the editor holds, which its edits moved. It clips and stores only the span between their shared start and shared end. At 1M lines the measure inputs have 7536 bands on each side. A full rebuild of them cost 4.4 ms on each side: 1.75 ms of line lookups in the rope and 1.75 ms of clips in the editor.
+
+The idle window has a peak RSS of 1300 MB at 1M lines, and the heap holds 761 MB after 20 recomputes. The rest is freed large blocks that the macOS allocator keeps resident ("Malloc Large (empty)" in `vmmap`, 1.7 GB). Each recompute flattens both sides and allocates the large arrays of the diff. The peak RSS increases with each recompute until that cache is full: 1297 MB after 1 recompute, 1960 MB after 5 and 2972 MB after 20. With `MallocLargeCache=0` in the environment, 50 recomputes have a peak RSS of 1154 MB (`PLAN.md` §3.1.2).
 
 The lookalike times run from the command, so they hold the first frame and the 100 ms rest of the result editor. With `lookalike` inputs, a keystroke costs at most 1.2 ms at 100k lines and 5.8 ms at 1M, and the scroll p95 stays at 8.6 ms or less. `rs lookalike` inputs have a parse error in each chunk, so the search stops its check after 1 MiB of them (§F4). Their marks land after 1.5 s at 100k lines and 2.1 s at 1M. The colours continue the checks of the inputs after that: 2.4 s to 3.6 s of CPU for each input at 100k lines, and 27 s to 42 s at 1M (`PLAN.md` §3.1.1).
 
@@ -307,7 +309,7 @@ What sets these figures:
 
 - **First frame.** Interval 0 holds the editor's line layout; the editor reads the lines in one pass through `LinesFrom`. Interval 1 (32–35 ms) fills the glyph atlas and builds Metal pipelines, once.
 - **Journal hashing** runs once per input on its own thread, so the window shows first.
-- **Incremental refresh.** The editor moves its decorations with each edit; `refresh` compares the new bands with the moved ranges (`marks::bands_unchanged`) and rebuilds only when a range or look differs. The keystroke maximum at 1M is the first key into a region, which changes its look. A pick always rebuilds. Bands, placeholders and status counts still scan every region per command.
+- **Incremental refresh.** The editor moves its decorations with each edit. `refresh` builds the decorations of all bands and gives them to `RangeDecorationCollection::reconcile`. It clips and stores only the span between the shared start and the shared end of the old and new lists. At 1M lines the measure inputs have 15015 bands. A full `set` of them cost 3.0 ms for each pick, and `reconcile` costs 0.2 ms. The build of the decorations costs 0.2 ms more for each keystroke than a compare of the core bands with the moved ranges. Bands, placeholders and status counts still scan every region for each command.
 - **Ruler.** `ruler::painted` gives each whole pixel the style of the last mark on it and joins equal neighbours, so a long file paints no more runs than the strip has pixels. One quad per mark took a third of the main thread at 1M.
 - **Alignment** is most of load. Benched alone (`align`) it takes 20 ms at 100k and 382 ms at 1M, which grows faster than linear: the first place to look if load nears 1 s.
 - **Known whole-text copies**, each a few milliseconds and one file's size at 1M: `Recompute::run` copies both diff texts twice; `MergeDocument::output` copies the rope to save; `Text` keeps an 8-byte line start per line where `u32` would do under 4 GiB.

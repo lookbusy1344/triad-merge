@@ -1145,7 +1145,7 @@
 +                    triad_outer_mark_column: None,
                      ghost_lines: None,
                      spacer_rows: Vec::new(),
-@@ -11032,4 +11198,1528 @@
+@@ -11032,4 +11198,1578 @@
          assert_eq!(selected, offset..offset);
          cx.update(|_, cx| assert_eq!(editor.read(cx).context_menu_offset(), Some(offset)));
 +    }
@@ -1338,6 +1338,56 @@
 +        GutterMark, GutterMarkColumn, InputEvent, LineLabel, LineLabels, LineNumbers, Spacer,
 +        SpacerNote,
 +    };
++
++    #[gpui::test]
++    fn a_reconcile_leaves_the_collection_as_a_set_would(cx: &mut TestAppContext) {
++        // Bytes: a 0, é 1..3, b 4, c 6, d 8; the text ends at 9.
++        let (editor, window) = decoration_editor(cx, "aé b c d", false);
++        let mut cx = VisualTestContext::from_window(window.into(), cx);
++        let (red, blue) = (gpui::red(), gpui::blue());
++        let band = |range: Range<usize>, colour| RangeDecoration::new(range).with_color(colour);
++        let cases = [
++            // A change between shared ends. 2..3 starts inside é and widens to 1..3.
++            (
++                vec![band(0..1, red), band(4..5, red), band(6..7, red)],
++                vec![band(0..1, red), band(2..3, blue), band(8..9, blue), band(6..7, red)],
++                vec![band(0..1, red), band(1..3, blue), band(8..9, blue), band(6..7, red)],
++            ),
++            // The same ranges in another colour.
++            (vec![band(4..5, red)], vec![band(4..5, blue)], vec![band(4..5, blue)]),
++            // An insertion at the start, and a removal at the end.
++            (vec![band(4..5, red)], vec![band(0..1, red), band(4..5, red)], vec![
++                band(0..1, red),
++                band(4..5, red),
++            ]),
++            (vec![band(0..1, red), band(4..5, red)], vec![band(0..1, red)], vec![band(
++                0..1, red,
++            )]),
++            // The same decoration on both sides of an insertion.
++            (vec![band(0..1, red), band(0..1, red)], vec![
++                band(0..1, red),
++                band(0..1, red),
++                band(0..1, red),
++            ], vec![band(0..1, red), band(0..1, red), band(0..1, red)]),
++            // A range past the end is dropped.
++            (vec![band(0..1, red)], vec![band(20..21, red)], vec![]),
++            (vec![], vec![band(6..7, red)], vec![band(6..7, red)]),
++            (vec![band(6..7, red)], vec![], vec![]),
++        ];
++        for (before, after, expected) in cases {
++            cx.update(|_, cx| {
++                let collection = editor.update(cx, |state, cx| {
++                    state.create_range_decorations_collection(before.clone(), cx)
++                });
++                collection.reconcile(after.clone(), cx);
++                let state = editor.read(cx);
++                let found: Vec<_> =
++                    state.extras.range_decorations(&[0..9]).into_iter().cloned().collect();
++                assert_eq!(found, expected, "{before:?} to {after:?}");
++                collection.dispose(cx);
++            });
++        }
++    }
 +
 +    /// An editor with folding on, `text`, laid out, and its spacers held by a
 +    /// fixed provider.
@@ -4667,11 +4717,9 @@
 +            edge: None,
          }
      }
-@@ -61,4 +415,52 @@
-     pub fn with_color(mut self, color: Hsla) -> Self {
-         self.color = Some(color);
-+        self
-+    }
+@@ -63,4 +417,52 @@
+         self
+     }
 +
 +    /// The mark shown in the gutter beside the range, if any.
 +    pub fn gutter_mark(&self) -> Option<&GutterMark> {
@@ -4718,8 +4766,91 @@
 +    /// that the strip does not show.
 +    pub fn with_edge(mut self, color: Hsla) -> Self {
 +        self.edge = Some(color);
-         self
++        self
++    }
+ }
+ 
+@@ -313,4 +715,18 @@
      }
+ 
++    /// Triad: replace this collection's decorations with `decorations`, as
++    /// [`Self::set`] does. Only the decorations between the longest shared start and
++    /// the longest shared end of the two lists are clipped and stored, so a small
++    /// change to a long list costs little. The others keep the ranges that edits gave them.
++    pub fn reconcile(&self, decorations: Vec<RangeDecoration>, cx: &mut App) {
++        let _ = self.state.update(cx, |state, cx| {
++            let text = &state.text;
++            let collections = &mut state.extras.range_decorations;
++            if collections.reconcile(self.id, decorations, |changed| normalize(text, changed)) {
++                cx.notify();
++            }
++        });
++    }
++
+     /// Empty this collection without invalidating its handles.
+     pub fn clear(&self, cx: &mut App) {
+@@ -333,4 +749,18 @@
+     }
+ 
++    /// Triad: read the decorations, with their tracked ranges, in insertion order.
++    pub fn get_decorations(&self, cx: &App) -> Vec<RangeDecoration> {
++        self.state
++            .read_with(cx, |state, _| {
++                state
++                    .extras
++                    .range_decorations
++                    .get(self.id)
++                    .unwrap_or_default()
++                    .to_vec()
++            })
++            .unwrap_or_default()
++    }
++
+     /// Read tracked UTF-8 byte ranges in insertion order.
+     pub fn get_ranges(&self, cx: &App) -> Vec<Range<usize>> {
+@@ -684,4 +1114,42 @@
+         };
+         current.decorations.extend(decorations);
++        current.reindex();
++        self.revision += 1;
++        true
++    }
++
++    /// Triad: give `id` the decorations `decorations`. Only the span that differs from
++    /// the current ones goes through `normalize`. Returns whether anything changed.
++    fn reconcile(
++        &mut self,
++        id: DecorationCollectionId,
++        mut decorations: Vec<T>,
++        normalize: impl FnOnce(Vec<T>) -> Vec<T>,
++    ) -> bool
++    where
++        T: PartialEq,
++    {
++        let Some(current) = self.entries.get_mut(&id) else {
++            return false;
++        };
++        let old = &current.decorations;
++        let start = old
++            .iter()
++            .zip(&decorations)
++            .take_while(|(old, new)| old == new)
++            .count();
++        let end = old[start..]
++            .iter()
++            .rev()
++            .zip(decorations[start..].iter().rev())
++            .take_while(|(old, new)| old == new)
++            .count();
++        if start + end == old.len() && old.len() == decorations.len() {
++            return false;
++        }
++        let replaced = start..old.len() - end;
++        decorations.truncate(decorations.len() - end);
++        let changed = normalize(decorations.split_off(start));
++        current.decorations.splice(replaced, changed);
+         current.reindex();
+         self.revision += 1;
 --- a/src/input/editor/display_map/display_map.rs
 +++ b/src/input/editor/display_map/display_map.rs
 @@ -1,2 +1,3 @@

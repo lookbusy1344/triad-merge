@@ -30,6 +30,7 @@ use merge_session::diff_tool::Tool as DiffTool;
 use tempfile::TempDir;
 
 mod alignment;
+mod bands;
 mod collapse;
 mod copy;
 mod editing;

@@ -447,18 +447,20 @@ impl Recompute {
     /// The regions, moves and marks, and the version they belong to.
     #[must_use]
     pub fn run(self) -> Diffed {
-        self.run_with(|_| ()).0
+        self.run_with(|_, _| ()).0
     }
 
-    /// [`Recompute::run`], also handing the snapshot's texts, left then right, to `also`. Its
-    /// result belongs to the same version.
+    /// [`Recompute::run`], also handing the result and the snapshot's texts, left then right,
+    /// to `also`. Its result belongs to the same version.
     #[must_use]
-    pub fn run_with<T>(self, also: impl FnOnce([&Text; 2]) -> T) -> (Diffed, T) {
+    pub fn run_with<T>(self, also: impl FnOnce(&Diffed, [&Text; 2]) -> T) -> (Diffed, T) {
         let (left, right) = (self.left.text(), self.right.text());
         let regions = regions(left, right, &self.options);
         let moves = moves(left, right, &regions, &self.options);
         let marks = marks(left, right, &regions, &moves, self.options.intraline);
-        (Diffed { version: self.version, regions, moves, marks }, also([left, right]))
+        let diffed = Diffed { version: self.version, regions, moves, marks };
+        let also = also(&diffed, [left, right]);
+        (diffed, also)
     }
 }
 
@@ -705,7 +707,7 @@ mod tests {
     }
 
     fn run_places(job: Recompute) -> [*const u8; 2] {
-        job.run_with(places).1
+        job.run_with(|_, texts| places(texts)).1
     }
 
     #[test]
@@ -731,7 +733,7 @@ mod tests {
     fn jobs_alive_together_share_each_side() {
         let d = doc("a\n", "b\n");
         let ([outer_left, outer_right], [inner_left, inner_right]) =
-            d.recompute().run_with(|texts| (places(texts), run_places(d.recompute()))).1;
+            d.recompute().run_with(|_, texts| (places(texts), run_places(d.recompute()))).1;
         assert_eq!(inner_left, outer_left, "left");
         assert_eq!(inner_right, outer_right, "right");
     }
@@ -742,8 +744,10 @@ mod tests {
         let held = d.recompute();
         d.edit(Side::Right, insert(0, "z\n")).expect("edits");
         let contents = held
-            .run_with(|_| {
-                d.recompute().run_with(|[l, r]| [l.content().to_owned(), r.content().to_owned()]).1
+            .run_with(|_, _| {
+                d.recompute()
+                    .run_with(|_, [l, r]| [l.content().to_owned(), r.content().to_owned()])
+                    .1
             })
             .1;
         assert_eq!(contents, ["a\n".to_owned(), "z\nb\n".to_owned()]);
@@ -777,7 +781,7 @@ mod tests {
     fn recomputed(d: &mut DiffDocument) -> (String, String) {
         let (diffed, texts) = d
             .recompute()
-            .run_with(|[left, right]| (left.content().to_owned(), right.content().to_owned()));
+            .run_with(|_, [left, right]| (left.content().to_owned(), right.content().to_owned()));
         assert!(d.install(diffed));
         texts
     }
@@ -789,7 +793,7 @@ mod tests {
         assert_eq!(recomputed(&mut d), pair("a\n", "a\n"));
         let stale = d.recompute();
         d.edit(Side::Left, insert(0, "x")).expect("edits");
-        let (_, before) = stale.run_with(|[left, _]| left.content().to_owned());
+        let (_, before) = stale.run_with(|_, [left, _]| left.content().to_owned());
         assert_eq!(before, "a\n", "a snapshot keeps its text");
         assert_eq!(recomputed(&mut d), pair("xa\n", "a\n"));
         d.undo(Side::Left);
@@ -1112,8 +1116,8 @@ mod tests {
         let mut d = doc("a\n", "b\n");
         let job = d.recompute();
         d.edit(Side::Left, insert(0, "x")).expect("edit");
-        let (diffed, seen) =
-            job.run_with(|[left, right]| (left.content().to_owned(), right.content().to_owned()));
+        let (diffed, seen) = job
+            .run_with(|_, [left, right]| (left.content().to_owned(), right.content().to_owned()));
         assert_eq!(diffed.version, 0);
         assert_eq!(diffed.regions, [changed(0..1, 0..1)]);
         assert_eq!(seen, ("a\n".to_owned(), "b\n".to_owned()));

@@ -1357,9 +1357,13 @@ impl DiffWindow {
             }) else {
                 return;
             };
-            let (diffed, (carried, markers)) = cx
+            let (diffed, (carried, markers, bands)) = cx
                 .background_spawn(async move {
-                    job.run_with(|texts| (carried(&origins, texts), held_markers(texts)))
+                    job.run_with(|diffed, texts| {
+                        let bands =
+                            SIDES.map(|side| diff::bands_in(diffed, texts[index(side)], side));
+                        (carried(&origins, texts), held_markers(texts), bands)
+                    })
                 })
                 .await;
             ignore_closed_view(this.update_in(cx, |this, window, cx| {
@@ -1368,7 +1372,7 @@ impl DiffWindow {
                 if this.session.install(diffed) {
                     this.install_origins(carried);
                     this.resolving.install(markers);
-                    this.refresh(cx);
+                    this.refresh(bands, cx);
                     if this.layout == DiffLayout::Unified {
                         this.show_unified(window, cx);
                     }
@@ -1558,11 +1562,13 @@ impl DiffWindow {
         }
     }
 
-    /// Redraw both panes' bands, spacers, origins and the status from the core.
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    /// Redraw both panes' bands, spacers, origins and the status from the core, with each
+    /// side's bands, left then right, from the recompute that installed. It built them off
+    /// the UI thread.
+    fn refresh(&mut self, bands: [Vec<diff::Band>; 2], cx: &mut Context<Self>) {
         self.refresh_labels(cx);
-        for side in SIDES {
-            self.refresh_bands(side, cx);
+        for (side, bands) in SIDES.into_iter().zip(bands) {
+            self.set_bands(side, bands, cx);
             self.refresh_marks(side, cx);
         }
         self.collapse.opened.renew(self.session.document());
@@ -1662,12 +1668,17 @@ impl DiffWindow {
     }
 
     fn refresh_bands(&mut self, side: Side, cx: &mut Context<Self>) {
+        self.set_bands(side, diff::bands(self.session.document(), side), cx);
+    }
+
+    /// Paint `bands` on `side`. The editor stores only the span that differs from the
+    /// bands it holds, which its edits have moved.
+    fn set_bands(&mut self, side: Side, bands: Vec<diff::Band>, cx: &mut Context<Self>) {
         let tones = self.palette.tones(cx.theme().is_dark());
-        let bands = bands(self.session.document(), side, tones, &self.pane(side).tints);
+        let decorations = decorations(bands, tones, &self.pane(side).tints);
         let pane = self.pane_mut(side);
-        pane.painted = painted(&bands);
-        pane.bands.clear(cx);
-        pane.bands.append(bands, cx);
+        pane.painted = painted(&decorations);
+        pane.bands.reconcile(decorations, cx);
     }
 
     /// Fill the characters the core marks on `side`. While the regions lag the text, the
@@ -2918,7 +2929,7 @@ fn new_pane(
     cx: &mut Context<DiffWindow>,
 ) -> Pane {
     let recorded = Recorded::default();
-    let decorations = bands(doc, side, look.tones, &[]);
+    let decorations = decorations(diff::bands(doc, side), look.tones, &[]);
     let first_painted = painted(&decorations);
     // The editor needs its own copy of the starting text.
     let text = doc.text(side).to_string();
@@ -2998,13 +3009,12 @@ fn carried(origins: &[Option<Carried>; 2], texts: [&Text; 2]) -> [Option<Annotat
 
 /// A full-line band over each of `side`'s changed regions, with each end of a move in the
 /// move tone and the move mark.
-fn bands(
-    doc: &DiffDocument,
-    side: Side,
+fn decorations(
+    bands: Vec<diff::Band>,
     tones: &Tones,
     tints: &[(Range<usize>, Hsla)],
 ) -> Vec<RangeDecoration> {
-    diff::bands(doc, side)
+    bands
         .into_iter()
         .flat_map(|band| {
             let moved = band.other_end.is_some();

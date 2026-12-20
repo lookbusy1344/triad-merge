@@ -3,8 +3,9 @@
 
 use std::ops::Range;
 
-use merge_core::diff2::{DiffDocument, Kind2, Move, Region2, Side};
+use merge_core::diff2::{DiffDocument, Diffed, Kind2, Move, Region2, Side};
 use merge_core::index::RegionIx;
+use merge_core::text::Text;
 
 use crate::marks::{Mark, Tone};
 use crate::spacer::{LineSpacer, RegionSpacer};
@@ -81,12 +82,15 @@ pub struct Piece {
 /// on this side is one empty piece; a region with lines gives no empty piece.
 #[must_use]
 pub fn pieces(doc: &DiffDocument, side: Side) -> Vec<Piece> {
-    let mut ends: Vec<(Range<usize>, RegionIx)> =
-        doc.moves().iter().map(|m| end(m, side)).collect();
+    pieces_of(doc.regions(), doc.moves(), side)
+}
+
+fn pieces_of(regions: &[Region2], moves: &[Move], side: Side) -> Vec<Piece> {
+    let mut ends: Vec<(Range<usize>, RegionIx)> = moves.iter().map(|m| end(m, side)).collect();
     ends.sort_by_key(|(lines, _)| lines.start);
     let mut ends = ends.into_iter().peekable();
     let mut pieces = Vec::new();
-    for (index, r) in doc.regions().iter().enumerate().filter(|(_, r)| r.kind == Kind2::Changed) {
+    for (index, r) in regions.iter().enumerate().filter(|(_, r)| r.kind == Kind2::Changed) {
         let region = RegionIx::new(index);
         let lines = r.lines(side);
         let piece = |lines: Range<usize>, tone, other_end| Piece { region, lines, tone, other_end };
@@ -109,18 +113,29 @@ pub fn pieces(doc: &DiffDocument, side: Side) -> Vec<Piece> {
     pieces
 }
 
+/// The bands of `side`'s changed regions in `text`, the text a recompute diffed to give
+/// `diffed`. Each line lookup is O(1), so a recompute builds its bands off the UI thread.
+#[must_use]
+pub fn bands_in(diffed: &Diffed, text: &Text, side: Side) -> Vec<Band> {
+    banded(pieces_of(&diffed.regions, &diffed.moves, side), |lines| {
+        text.line_start(lines.start)..text.line_start(lines.end)
+    })
+}
+
 /// The bands of `side`'s changed regions in its current text: its [`pieces`] in bytes.
 /// Lines a region does not have on this side, or that lie past the text while the regions
 /// lag it, get no band.
 #[must_use]
 pub fn bands(doc: &DiffDocument, side: Side) -> Vec<Band> {
-    pieces(doc, side)
+    banded(pieces(doc, side), |lines| line_bytes(doc, side, lines))
+}
+
+/// `pieces` as bands, with `bytes` giving each run of lines its bytes. An empty run gets no
+/// band.
+fn banded(pieces: Vec<Piece>, bytes: impl Fn(Range<usize>) -> Range<usize>) -> Vec<Band> {
+    pieces
         .into_iter()
-        .map(|p| Band {
-            bytes: line_bytes(doc, side, p.lines),
-            tone: p.tone,
-            other_end: p.other_end,
-        })
+        .map(|p| Band { bytes: bytes(p.lines), tone: p.tone, other_end: p.other_end })
         .filter(|band| !band.bytes.is_empty())
         .collect()
 }
@@ -398,6 +413,58 @@ mod tests {
         assert_eq!(bands(&d, Side::Left), [band(2..4, Tone::Left, None)]);
         assert_eq!(bands(&d, Side::Right), [band(2..5, Tone::Right, None)]);
         assert_eq!(bands(&doc("a\n", "a\nb\n"), Side::Left), []);
+    }
+
+    /// `bands_in` for both sides of `d`'s next recompute, in the job that computes it.
+    fn bands_in_job(d: &DiffDocument) -> [Vec<Band>; 2] {
+        d.recompute()
+            .run_with(|diffed, [left, right]| {
+                [bands_in(diffed, left, Side::Left), bands_in(diffed, right, Side::Right)]
+            })
+            .1
+    }
+
+    #[test]
+    fn a_recompute_bands_its_moves_from_its_own_texts() {
+        let [left, right] = bands_in_job(&moved());
+        assert_eq!(left, [band(0..6, Tone::Moved, Some(2))]);
+        assert_eq!(
+            right,
+            [
+                band(6..8, Tone::Right, None),
+                band(8..14, Tone::Moved, Some(0)),
+                band(14..16, Tone::Right, None)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_recompute_bands_a_last_line_without_a_newline_to_the_end() {
+        // Left "a\nb": b at 2..3. Right "a\ncc": cc at 2..4.
+        let [left, right] = bands_in_job(&doc("a\nb", "a\ncc"));
+        assert_eq!(left, [band(2..3, Tone::Left, None)]);
+        assert_eq!(right, [band(2..4, Tone::Right, None)]);
+    }
+
+    #[test]
+    fn a_recompute_gives_no_band_to_a_side_without_the_lines() {
+        let [left, right] = bands_in_job(&doc("", "a\n"));
+        assert_eq!(left, []);
+        assert_eq!(right, [band(0..2, Tone::Right, None)]);
+    }
+
+    #[test]
+    fn a_recompute_bands_the_text_it_diffed_after_an_edit() {
+        let mut d = doc("a\nb\n", "a\nc\n");
+        d.edit(
+            Side::Left,
+            EditBatch(vec![merge_core::diff2::TextPatch { range: 0..0, text: "zz\n".to_owned() }]),
+        )
+        .expect("edits");
+        // Left "zz\na\nb\n": zz at 0..3, b at 5..7. Right "a\nc\n": c at 2..4.
+        let [left, right] = bands_in_job(&d);
+        assert_eq!(left, [band(0..3, Tone::Left, None), band(5..7, Tone::Left, None)]);
+        assert_eq!(right, [band(2..4, Tone::Right, None)]);
     }
 
     #[test]

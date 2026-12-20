@@ -450,6 +450,21 @@ impl Text {
         &content[at(lines.start)..at(lines.end)]
     }
 
+    /// The byte where line `n` starts, or the length of the text for `n` equal to
+    /// [`Text::line_count`]. The lookup is O(1).
+    ///
+    /// # Panics
+    ///
+    /// If `n` is above [`Text::line_count`].
+    #[must_use]
+    pub fn line_start(&self, n: usize) -> usize {
+        let count = self.line_count();
+        // A line past the end is a caller's bug, as with slice indexing.
+        assert!(n <= count, "line {n} out of range for {count} lines");
+        let Shared { content, line_starts } = &*self.shared;
+        line_starts.get(n).copied().unwrap_or(content.len())
+    }
+
     /// The lines a byte range spans. Both ends must lie on line boundaries.
     #[must_use]
     pub(crate) fn lines_at(&self, bytes: &Range<usize>) -> Range<usize> {
@@ -867,6 +882,21 @@ mod tests {
         assert_eq!(t.span(0..3), "a\nb\r\nc");
         assert_eq!(t.span(3..3), "");
         assert_eq!(decoded(b"").span(0..0), "");
+    }
+
+    #[test]
+    fn line_start_gives_each_lines_first_byte_and_the_end_after_the_last() {
+        let t = decoded(b"a\nb\r\nc");
+        assert_eq!([0, 1, 2, 3].map(|n| t.line_start(n)), [0, 2, 5, 6]);
+        let terminated = decoded(b"a\n\n");
+        assert_eq!([0, 1, 2].map(|n| terminated.line_start(n)), [0, 2, 3]);
+        assert_eq!(decoded(b"").line_start(0), 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "line 4 out of range for 3 lines")]
+    fn line_start_past_the_end_panics() {
+        let _ = decoded(b"a\nb\nc\n").line_start(4);
     }
 
     #[test]

@@ -669,9 +669,6 @@ pub struct MergeWindow {
     journal: JournalTasks,
     result: Entity<EditorState>,
     regions: RangeDecorationCollection,
-    /// The bands `regions` was last given, and whether in the dark theme's tones; the editor
-    /// moves them with each edit.
-    shown_bands: (Vec<Band>, bool),
     /// The bar at the result's left edge beside the highlighted region.
     edge: EdgeBar,
     /// The frame a jump blinks around the highlighted region in the result.
@@ -914,11 +911,9 @@ impl MergeWindow {
         let recorded = Recorded::default();
         let wrap = input_wrap(&doc, settings.soft_wrap);
         let palette = Palette::new(&settings.colours);
-        let dark = cx.theme().is_dark();
-        let tones = palette.tones(dark);
+        let tones = palette.tones(cx.theme().is_dark());
         let inherited = Inherited::find(&doc, &settings.parents);
-        let bands = marks::bands(&doc, &inherited);
-        let decorations = region_decorations(&bands, tones);
+        let decorations = region_decorations(&marks::bands(&doc, &inherited), tones);
         let colouring = Colouring::new(language(&doc, settings), settings.syntax);
         let result = result_editor(&doc, settings, wrap, colouring, &recorded, window, cx);
         // `show_folds` sets the spacers once the window stands.
@@ -988,7 +983,6 @@ impl MergeWindow {
             rows,
             result,
             regions,
-            shown_bands: (bands, dark),
             edge: EdgeBar::new(edge),
             frame,
             highlighted: None,
@@ -1203,6 +1197,19 @@ impl MergeWindow {
     #[must_use]
     pub fn result_band_ranges(&self, cx: &App) -> Vec<Range<usize>> {
         self.regions.get_ranges(cx)
+    }
+
+    /// The result's region bands, as the editor holds them after moving them with each edit.
+    #[must_use]
+    pub fn result_bands(&self, cx: &App) -> Vec<RangeDecoration> {
+        self.regions.get_decorations(cx)
+    }
+
+    /// The result's region bands as the core gives them now.
+    #[must_use]
+    pub fn core_result_bands(&self, cx: &App) -> Vec<RangeDecoration> {
+        let bands = marks::bands(self.session.document(), &self.inherited);
+        region_decorations(&bands, self.palette.tones(cx.theme().is_dark()))
     }
 
     #[must_use]
@@ -1621,16 +1628,8 @@ impl MergeWindow {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.save_note = None;
         self.result_frames.refresh(&self.result, cx);
-        let dark = cx.theme().is_dark();
-        let bands = marks::bands(self.session.document(), &self.inherited);
-        let (shown, shown_dark) = &self.shown_bands;
-        let moved = dark == *shown_dark
-            && marks::bands_unchanged(shown, &self.regions.get_ranges(cx), &bands);
-        if !moved {
-            let decorations = region_decorations(&bands, self.palette.tones(dark));
-            self.regions.set(decorations, cx);
-        }
-        self.shown_bands = (bands, dark);
+        // The editor stores only the span that differs from the bands its edits moved.
+        self.regions.reconcile(self.core_result_bands(cx), cx);
         self.show_folds(cx);
         self.refresh_result_labels(Some(ORIGIN_DEBOUNCE), cx);
         self.counts = status::status(self.session.document(), self.session.line_ending());
