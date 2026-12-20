@@ -1,3 +1,5 @@
+// Modified for Triad: `word_range` counts bytes in one pass, `word_range_within` bounds the
+// scan, and `offset_to_position` reads the index of the rope. See PATCHES.md.
 use std::ops::Range;
 
 use ropey::{LineType, Rope, RopeSlice};
@@ -211,6 +213,10 @@ pub trait RopeExt {
     /// Get the word byte range at the given byte offset (0-based).
     fn word_range(&self, offset: usize) -> Option<Range<usize>>;
 
+    /// Triad: [`RopeExt::word_range`], reading at most `limit` bytes on each side of `offset`.
+    /// The range of a longer word stops there.
+    fn word_range_within(&self, offset: usize, limit: usize) -> Option<Range<usize>>;
+
     /// Get word at the given byte offset (0-based).
     fn word_at(&self, offset: usize) -> String;
 
@@ -339,7 +345,8 @@ impl RopeExt for Rope {
         let point = self.offset_to_point(offset);
         let line = self.slice_line(point.row);
         let offset = line.utf16_to_byte_idx(line.byte_to_utf16_idx(point.column));
-        let character = line.slice(..offset).chars().count();
+        // Triad: the index of the rope, in place of a count of the characters before `offset`.
+        let character = line.byte_to_char_idx(offset);
         Position::new(point.row as u32, character as u32)
     }
 
@@ -368,23 +375,27 @@ impl RopeExt for Rope {
             return None;
         }
 
-        let mut left = String::new();
-        let offset = self.clip_offset(offset, Bias::Left);
-        for c in self.chars_at(offset).reversed() {
-            if is_word_char(c) {
-                left.insert(0, c);
-            } else {
-                break;
-            }
+        self.word_range_within(offset, usize::MAX)
+    }
+
+    fn word_range_within(&self, offset: usize, limit: usize) -> Option<Range<usize>> {
+        if offset >= self.len() {
+            return None;
         }
-        let start = offset.saturating_sub(left.len());
 
-        let right = self
-            .chars_at(offset)
-            .take_while(|c| is_word_char(*c))
-            .collect::<String>();
-
-        let end = offset + right.len();
+        let offset = self.clip_offset(offset, Bias::Left);
+        let word_bytes = |chars: &mut dyn Iterator<Item = char>| {
+            let mut bytes = 0;
+            for c in chars.take_while(|c| is_word_char(*c)) {
+                if bytes + c.len_utf8() > limit {
+                    break;
+                }
+                bytes += c.len_utf8();
+            }
+            bytes
+        };
+        let start = offset - word_bytes(&mut self.chars_at(offset).reversed());
+        let end = offset + word_bytes(&mut self.chars_at(offset));
 
         if start == end { None } else { Some(start..end) }
     }
@@ -883,6 +894,52 @@ mod tests {
         assert_eq!(rope.char_at(34), Some('🎉'));
         assert_eq!(rope.char_at(38), Some('\n'));
         assert_eq!(rope.char_at(50), None);
+    }
+
+    // Triad: a long word.
+    #[test]
+    fn test_word_range_within_stops_at_the_limit() {
+        let rope = Rope::from(format!("{} b", "a".repeat(10_000)));
+        assert_eq!(rope.word_range(5_000), Some(0..10_000));
+        assert_eq!(rope.word_range_within(5_000, 256), Some(4_744..5_256));
+        assert_eq!(rope.word_range_within(100, 256), Some(0..356));
+        assert_eq!(rope.word_range_within(10_001, 256), Some(10_001..10_002));
+        // A character that does not fit stays out: `中` is 3 bytes.
+        let rope = Rope::from("中中中");
+        assert_eq!(rope.word_range_within(3, 4), Some(0..6));
+        assert_eq!(rope.word_range_within(3, 2), None);
+    }
+
+    // Triad: a word of 4 MiB. A scan that puts each character at the front of a string takes
+    // 135 s on it in a debug build and passes the 30 s limit of `.config/nextest.toml`. A scan
+    // in one pass takes 0.16 s.
+    #[test]
+    fn test_word_range_of_a_long_word_takes_one_pass() {
+        const WORD_BYTES: usize = 4 * 1024 * 1024;
+        let rope = Rope::from("a".repeat(WORD_BYTES));
+        assert_eq!(rope.word_range(WORD_BYTES - 1), Some(0..WORD_BYTES));
+    }
+
+    // Triad: the position of an offset far into a long line. 2,000 conversions at the end of
+    // a line of 4 MiB take over 30 s with a count of the characters before the offset, and
+    // milliseconds with the index of the rope.
+    #[test]
+    fn test_offset_to_position_far_into_a_long_line_reads_the_index() {
+        const CHARS: usize = 2 * 1024 * 1024;
+        const CONVERSIONS: usize = 2_000;
+        // `é` is 2 bytes and 1 UTF-16 unit.
+        let rope = Rope::from(format!("ab\n{}", "é".repeat(CHARS)));
+        let line_start = 3;
+        for k in 0..CONVERSIONS {
+            let character = CHARS - 1 - k;
+            let offset = line_start + 2 * character;
+            assert_eq!(
+                rope.offset_to_position(offset),
+                Position::new(1, character as u32)
+            );
+        }
+        // Inside a character, the position is that of the character.
+        assert_eq!(rope.offset_to_position(line_start + 5), Position::new(1, 2));
     }
 
     #[test]

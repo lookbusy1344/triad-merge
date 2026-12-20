@@ -501,14 +501,6 @@ inputs-differ = { $encoding } (invoer verschilt)
 word-merged = { $count } per woord samengevoegd
 unresolved = { $count } onopgelost
 mixed-endings = gemengde regeleinden
-lookalike-count =
-    { $count ->
-        [one] { $count } verwarrend teken
-       *[other] { $count } verwarrende tekens
-    }
-lookalike-count-tooltip = Geen ASCII, maar lijkt erop. Wijs er een aan om te zien welk teken.
-lookalike-unchecked = Leestekens niet gecontroleerd: { $panes }
-lookalike-unchecked-tooltip = Na een groot deel dat niet als code te lezen is, of een zeer lange string of opmerking, worden verwarrende streepjes en aanhalingstekens niet gemarkeerd. Verwarrende letters wel.
 lookalike-character = { $code } { $name }, geen ASCII { $ascii }
 journal-off-shared = geen journaal: deze samenvoeging is in een ander venster open
 journal-off-unlocked = geen journaal: het kan niet worden vergrendeld

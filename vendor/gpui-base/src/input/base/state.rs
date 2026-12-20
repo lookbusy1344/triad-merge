@@ -525,7 +525,7 @@ pub struct InputBaseState<M: InputModeKind> {
     sideways_filter: Option<crate::input::SidewaysFilter>,
     pub(super) viewport_observer: Option<crate::input::ViewportObserver>,
     /// The lines the viewport observer got last.
-    pub(super) observed_lines: Option<Vec<std::ops::Range<usize>>>,
+    pub(super) observed_lines: Option<crate::input::Viewport>,
     pub(super) wrapping_indent: WrappingIndent,
     /// When false, Tab inserts a literal tab instead of indenting.
     pub(super) indent_with_tab: bool,
@@ -1323,9 +1323,9 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.sideways_filter = Some(filter);
     }
 
-    /// Triad: send the buffer lines the editor shows, as runs `[start, end)` without its hidden
-    /// lines, to `observer` after the next layout, and after each later layout that shows
-    /// other lines than the observer got last. The observer runs after the frame, so it can
+    /// Triad: send what the editor shows (`Viewport`) to `observer` after the next layout, and
+    /// after each later layout that shows other lines, or other bytes of a long line, than the
+    /// observer got last. The observer runs after the frame, so it can
     /// change the editor.
     pub fn set_viewport_observer(&mut self, observer: crate::input::ViewportObserver) {
         self.viewport_observer = Some(observer);
@@ -16031,8 +16031,8 @@ mod tests {
         let seen = Rc::new(RefCell::new(Vec::new()));
         view.input.update(&mut cx, |state, _| {
             let seen = seen.clone();
-            state.set_viewport_observer(Rc::new(move |lines, _| {
-                seen.borrow_mut().push(lines.to_vec());
+            state.set_viewport_observer(Rc::new(move |viewport, _| {
+                seen.borrow_mut().push(viewport.lines.clone());
             }));
         });
         let draw = |cx: &mut VisualTestContext| {
@@ -16071,8 +16071,8 @@ mod tests {
         let seen = Rc::new(RefCell::new(Vec::new()));
         view.input.update(&mut cx, |state, cx| {
             let seen = seen.clone();
-            state.set_viewport_observer(Rc::new(move |lines, _| {
-                seen.borrow_mut().push(lines.to_vec());
+            state.set_viewport_observer(Rc::new(move |viewport, _| {
+                seen.borrow_mut().push(viewport.lines.clone());
             }));
             state.set_hidden_lines(vec![3..40], cx);
         });
@@ -16082,6 +16082,159 @@ mod tests {
         let shown = shown.expect("the editor is laid out");
         assert!(shown.end > 40, "rows past the hidden lines show: {shown:?}");
         assert_eq!(seen.borrow().last(), Some(&vec![0..3, 40..shown.end]));
+    }
+
+    #[gpui::test]
+    fn test_viewport_observer_gets_the_shown_columns_of_a_long_line(cx: &mut TestAppContext) {
+        use std::{cell::RefCell, rc::Rc};
+
+        // Each character is one 8 px cell.
+        const ADVANCE: f32 = 8.;
+        let view = InputView::build_editor(cx, |state| {
+            let mut long_lines = state.long_lines.borrow_mut();
+            long_lines.forced_advance = Some(px(ADVANCE));
+            long_lines.trust_shaped_windows = true;
+            drop(long_lines);
+            state.soft_wrap(false)
+        });
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let long = "abcdefghij".repeat(1000);
+        view.input.update_in(&mut cx, |state, window, cx| {
+            let seen = seen.clone();
+            state.set_viewport_observer(Rc::new(move |viewport, _| {
+                seen.borrow_mut().push(viewport.long_lines.clone());
+            }));
+            state.set_value(format!("short\n{long}\n").as_str(), window, cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        // Each end lies at the character nearest an edge of the text: the left edge, and the
+        // left edge and the text width.
+        let at_edges = |cx: &mut VisualTestContext, left: Pixels| {
+            let seen = seen.borrow().last().cloned().expect("the observer ran");
+            let [(1, shown)] = seen.as_slice() else {
+                panic!("line 1 alone is long: {seen:?}")
+            };
+            view.input.read_with(cx, |state, _| {
+                let layout = state.last_layout.as_ref().expect("laid out");
+                let row = &layout.line(1).expect("line 1 is laid out").wrapped_lines[0];
+                let near = |index: usize, x: Pixels| {
+                    row.x_for_index(index.saturating_sub(1)) <= x
+                        && x <= row.x_for_index(index + 1)
+                };
+                assert!(near(shown.start, left), "{shown:?} from {left:?}");
+                assert!(near(shown.end, left + layout.text_width), "{shown:?} from {left:?}");
+                assert!(shown.len() < long.len(), "the text shows part of the line");
+            });
+            shown.clone()
+        };
+        let first = at_edges(&mut cx, px(0.));
+        assert_eq!(first.start, 0);
+        // Scrolled 50 cells to the right.
+        let scroll = px(50. * ADVANCE);
+        cx.update(|window, cx| {
+            view.input.update(cx, |state, cx| {
+                state.on_scroll_wheel(
+                    &ScrollEvent {
+                        delta: gpui::ScrollDelta::Pixels(point(-scroll, px(0.))),
+                        ..Default::default()
+                    },
+                    window,
+                    cx,
+                )
+            })
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        let scrolled = at_edges(&mut cx, scroll);
+        assert!(scrolled.start > first.start && scrolled.end > first.end);
+    }
+
+    #[gpui::test]
+    fn test_viewport_observer_gets_the_rows_on_screen_of_a_wrapped_long_line(
+        cx: &mut TestAppContext,
+    ) {
+        use std::{cell::RefCell, rc::Rc};
+
+        // One line of 20 000 bytes, which wraps into far more rows than the window holds.
+        let long = "word ".repeat(4000);
+        let view = InputView::build_textarea(cx, {
+            let long = long.clone();
+            move |state| state.soft_wrap(true).default_value(long)
+        });
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        view.input.update(&mut cx, |state, _| {
+            let seen = seen.clone();
+            state.set_viewport_observer(Rc::new(move |viewport, _| {
+                seen.borrow_mut().push(viewport.long_lines.clone());
+            }));
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        let first = seen.borrow().last().cloned().expect("the observer ran");
+        let [(0, top)] = first.as_slice() else {
+            panic!("one long line: {first:?}")
+        };
+        assert_eq!(top.start, 0);
+        assert!(top.end < long.len(), "the rows on screen hold part of the line: {top:?}");
+        cx.update(|window, cx| {
+            view.input.update(cx, |state, cx| {
+                state.on_scroll_wheel(
+                    &ScrollEvent {
+                        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-200.))),
+                        ..Default::default()
+                    },
+                    window,
+                    cx,
+                )
+            })
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        let second = seen.borrow().last().cloned().expect("the observer ran");
+        let [(0, lower)] = second.as_slice() else {
+            panic!("one long line: {second:?}")
+        };
+        assert!(lower.start > 0 && lower.end > top.end, "{top:?} then {lower:?}");
+    }
+
+    // Triad: the hover of a long word.
+    #[gpui::test]
+    fn test_a_hover_in_a_long_word_reads_a_bounded_part_of_it(cx: &mut TestAppContext) {
+        struct Answer;
+        impl crate::input::HoverProvider for Answer {
+            fn hover(
+                &self,
+                _text: &Rope,
+                _offset: usize,
+                _window: &mut Window,
+                _cx: &mut App,
+            ) -> gpui::Task<anyhow::Result<Option<lsp_types::Hover>>> {
+                gpui::Task::ready(Ok(Some(lsp_types::Hover {
+                    contents: lsp_types::HoverContents::Markup(lsp_types::MarkupContent {
+                        kind: lsp_types::MarkupKind::PlainText,
+                        value: "a".into(),
+                    }),
+                    range: None,
+                })))
+            }
+        }
+
+        let word = "a".repeat(100_000);
+        let view = InputView::build_editor(cx, move |state| state.default_value(word));
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.input.update_in(&mut cx, |state, window, cx| {
+            state.extras.lsp.hover_provider = Some(std::rc::Rc::new(Answer));
+            state.set_selected_range(50_000..50_000, cx);
+            state.show_hover(window, cx);
+        });
+        cx.run_until_parked();
+        let range = view.input.read_with(&cx, |state, _| state.extras.hover_symbol_range());
+        // 256 bytes on each side: `HOVER_WORD_BYTES` of the hover.
+        assert_eq!(range, Some(49_744..50_256));
     }
 
     // Triad: the edit observer.

@@ -509,14 +509,6 @@ unresolved =
        *[other] { $count } olösta
     }
 mixed-endings = blandade radslut
-lookalike-count =
-    { $count ->
-        [one] { $count } förväxlingsbart tecken
-       *[other] { $count } förväxlingsbara tecken
-    }
-lookalike-count-tooltip = Inte ASCII, men ser ut så. Peka på ett för att se vilket.
-lookalike-unchecked = Skiljetecken inte kontrollerade: { $panes }
-lookalike-unchecked-tooltip = Efter en stor del som inte kan tolkas som kod, eller en mycket lång sträng eller kommentar, markeras inte förväxlingsbara streck och citattecken. Förväxlingsbara bokstäver markeras fortfarande.
 lookalike-character = { $code } { $name }, inte ASCII { $ascii }
 journal-off-shared = ingen journal: den här sammanslagningen är öppen i ett annat fönster
 journal-off-unlocked = ingen journal: den kan inte låsas

@@ -5,7 +5,6 @@
 //! them to the core and applies the core's corrections. Picks, undo and redo come from the
 //! core as patches, which the window applies to the editor with recording muted.
 
-use std::borrow::Cow;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -54,7 +53,7 @@ use merge_view::diff::MOVE_TONE;
 use merge_view::heights::Heights;
 use merge_view::highlight::{CellSpans, Highlights};
 use merge_view::line_pick::{self, LineTarget};
-use merge_view::lookalikes::Lookalikes;
+use merge_view::lookalikes::Marking;
 use merge_view::marks::{self, Band, Tone};
 use merge_view::merge_fold::{self, MergeFold, MergeOpened};
 use merge_view::moves::{self, MoveEnd};
@@ -83,7 +82,7 @@ use crate::input_find::{self};
 use crate::input_select::{
     self, AUTOSCROLL_MAX_ROWS, AUTOSCROLL_TICK, CellHit, INPUT_PANES_CONTEXT, InputSelect,
 };
-use crate::lookalike_frames::{self, EditorFrames, Finder};
+use crate::lookalike_frames::{self, EditorFrames};
 use crate::measure::{self, Measure, Measurement, Mode};
 use crate::move_pill::{MOVE_PILL_INSET, label_pill, move_pill};
 use crate::origin_column::{
@@ -246,11 +245,6 @@ pub const TOOLBAR_ID: &str = "toolbar";
 pub const CONFLICT_BADGE_ID: &str = "conflict-badge";
 /// The status bar's warning that the saved output mixes line endings.
 pub const MIXED_ENDINGS_ID: &str = "mixed-endings";
-/// The status bar's count of lookalike characters (spec §5), in the merge and diff windows.
-pub const LOOKALIKE_COUNT_ID: &str = "lookalike-count";
-/// The status bar's note that the lookalike punctuation of a text that does not parse is
-/// not checked (spec §5), in the merge and diff windows.
-pub const LOOKALIKE_UNCHECKED_ID: &str = "lookalike-unchecked";
 /// The status bar's warning that the session keeps no recovery journal.
 pub const JOURNAL_OFF_ID: &str = "journal-off";
 /// The status bar's note after Save or Save Copy As.
@@ -654,10 +648,8 @@ pub struct MergeWindow {
     highlights: Highlights,
     /// The inputs' syntax spans, as their parses land.
     syntax: InputSyntax,
-    /// Each input's lookalike characters, once found (spec §5).
-    input_lookalikes: Vec<(Source, Lookalikes)>,
-    /// Whether the search of the inputs' lookalike characters is under way.
-    finding_input_lookalikes: bool,
+    /// Which lookalike characters the top panes mark (spec §5); none while the setting is off.
+    lookalikes: Option<Marking>,
     colouring: Colouring,
     /// The inputs' parse has started; it runs once, when the colours first show.
     parsing: bool,
@@ -923,15 +915,11 @@ impl MergeWindow {
                 std::array::from_fn(|_| state.create_range_decorations_collection(vec![], cx));
             (regions, empty)
         });
-        let finder = Finder::new(settings.lookalikes.shown(), colouring.detected());
-        let mut result_frames = EditorFrames::new(&result, finder.clone(), tones.lookalike(), cx);
-        result_frames.refresh(&result, cx);
+        let lookalikes =
+            lookalike_frames::marking(settings.lookalikes.shown(), colouring.detected());
+        let result_frames = EditorFrames::new(&result, lookalikes, tones.lookalike(), cx);
         let syntax =
             colouring.language().map_or_default(|language| Self::input_syntax(language, &doc));
-        let finding_input_lookalikes = finder.is_some();
-        if let Some(finder) = finder {
-            Self::find_input_lookalikes(finder, &doc, &syntax, cx);
-        }
         let go_to_line = go_to_line::Field::new(window, cx);
         let input_focus = cx.focus_handle();
         let subscriptions = Self::subscribe(&result, go_to_line.input(), &input_focus, window, cx);
@@ -965,8 +953,7 @@ impl MergeWindow {
             conflict_sides: None,
             highlights: Highlights::new(panes),
             syntax,
-            input_lookalikes: Vec::new(),
-            finding_input_lookalikes,
+            lookalikes,
             colouring,
             parsing: colouring.language().is_some(),
             headings: headings(&doc, panes, &settings.file_names),
@@ -1027,56 +1014,6 @@ impl MergeWindow {
         this
     }
 
-    /// Find each input's lookalike characters off the UI thread, each input in its own
-    /// task. The top panes frame them once all land. An input with colours shares the check of its cuts with them.
-    fn find_input_lookalikes(
-        finder: Finder,
-        doc: &MergeDocument,
-        syntax: &InputSyntax,
-        cx: &mut Context<Self>,
-    ) {
-        let inputs = doc.inputs();
-        let sides = (0..inputs.sides().len()).map(Source::Side);
-        let bases = (0..inputs.bases().len()).map(Source::Base);
-        // Texts and checks share their content, so the copies are O(1).
-        let texts: Vec<_> = sides
-            .chain(bases)
-            .map(|source| {
-                let check = syntax.checks().find(|(of, _)| *of == source);
-                (source, inputs.text(source).clone(), check.map(|(_, check)| check.clone()))
-            })
-            .collect();
-        cx.spawn(async move |this, cx| {
-            // One search for each input, all at the same time.
-            let searches: Vec<_> = texts
-                .into_iter()
-                .map(|(source, text, check)| {
-                    let finder = finder.clone();
-                    cx.background_spawn(async move {
-                        let marks = match &check {
-                            Some(check) => finder.find_shared(check),
-                            None => finder.find(&text),
-                        };
-                        (source, marks)
-                    })
-                })
-                .collect();
-            let mut found = Vec::with_capacity(searches.len());
-            for search in searches {
-                let (source, marks) = search.await;
-                if !marks.is_empty() || marks.punctuation_unchecked().is_some() {
-                    found.push((source, marks));
-                }
-            }
-            ignore_closed_view(this.update(cx, |this, cx| {
-                this.input_lookalikes = found;
-                this.finding_input_lookalikes = false;
-                cx.notify();
-            }));
-        })
-        .detach();
-    }
-
     /// The frames of the top pane `pane`'s cell on row `row`, in bytes of the text it
     /// draws; none for a filler row.
     #[must_use]
@@ -1085,7 +1022,7 @@ impl MergeWindow {
         let line = (*cells.cells.get(pane)?)?;
         let source = *self.panes.sources().get(pane)?;
         let text = self.session.document().inputs().text(source).line(line);
-        let lookalikes = line_lookalikes(&self.input_lookalikes, source, line);
+        let lookalikes = line_lookalikes(self.lookalikes, text);
         let (_, _, frames) =
             runs::cell::<()>(text, &CellSpans::None, &[], &[], None, lookalikes, self.drawing());
         Some(frames)
@@ -1627,7 +1564,7 @@ impl MergeWindow {
     /// Redraw the region bands, marks and status from the core.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.save_note = None;
-        self.result_frames.refresh(&self.result, cx);
+        self.result_frames.refresh(cx);
         // The editor stores only the span that differs from the bands its edits moved.
         self.regions.reconcile(self.core_result_bands(cx), cx);
         self.show_folds(cx);
@@ -2550,7 +2487,7 @@ impl MergeWindow {
         // The theme is borrowed from `cx`, which the pick targets take mutably.
         let highlight_theme = Arc::clone(&theme.highlight_theme);
         let frame_colour = tones.lookalike();
-        let input_lookalikes = &self.input_lookalikes;
+        let lookalikes = self.lookalikes;
         let colouring = self.colouring;
         let left = self.scroll.sideways().left();
         let cells = self
@@ -2614,7 +2551,7 @@ impl MergeWindow {
                     let overlays = Overlays {
                         matched: &matches[pane],
                         selected,
-                        lookalikes: line_lookalikes(input_lookalikes, source, n),
+                        lookalikes: line_lookalikes(lookalikes, text),
                     };
                     let (text, highlights, frames) =
                         line_highlights(text, spans, &syntax, overlays, changed, &paints[pane]);
@@ -3271,16 +3208,9 @@ fn segment_text(
     (SharedString::from(text[segment].to_owned()), clipped)
 }
 
-/// The lookalike characters of `source`'s line `line` in `found`, in bytes of the line.
-fn line_lookalikes(
-    found: &[(Source, Lookalikes)],
-    source: Source,
-    line: usize,
-) -> impl Iterator<Item = Range<usize>> + '_ {
-    found
-        .iter()
-        .filter(move |(input, _)| *input == source)
-        .flat_map(move |(_, marks)| marks.line(line))
+/// The lookalike characters of the line `text` that `marking` marks, in bytes of the line.
+fn line_lookalikes(marking: Option<Marking>, text: &str) -> impl Iterator<Item = Range<usize>> {
+    marking.into_iter().flat_map(move |marking| marking.line(text))
 }
 
 /// What a cell draws over its line's text, in bytes of the line.
@@ -3627,23 +3557,6 @@ fn region_decorations(bands: &[Band], tones: &Tones) -> Vec<RangeDecoration> {
 impl MergeWindow {
     /// The status bar: the counts, the save note, the mixed-endings warning and the warning
     /// that the session keeps no journal.
-    /// The roles of the panes whose lookalike punctuation is not checked: the inputs, then
-    /// the result.
-    fn unchecked_panes(&self) -> Vec<Cow<'static, str>> {
-        let doc = self.session.document();
-        let inputs = self
-            .input_lookalikes
-            .iter()
-            .filter(|(_, marks)| marks.punctuation_unchecked().is_some());
-        let result =
-            self.result_frames.punctuation_unchecked().then(|| status::Role::of_result(doc));
-        inputs
-            .map(|&(source, _)| status::Role::of(doc, source))
-            .chain(result)
-            .map(strings::role)
-            .collect()
-    }
-
     fn render_status(&self, warning_tone: Hsla, theme: &Theme) -> impl IntoElement + use<> {
         status_bar::bar(STATUS_ID, self.status.clone(), theme)
             .child(status_bar::item(STATUS_TEXT_ID, self.status.clone()))
@@ -3655,8 +3568,6 @@ impl MergeWindow {
                     .aria_label(note.clone())
                     .child(note)
             }))
-            .children(lookalike_frames::count_item(self.result_frames.count(), warning_tone))
-            .children(lookalike_frames::unchecked_item(&self.unchecked_panes(), warning_tone))
             .when(self.counts.mixed_endings, |d| {
                 d.child(
                     div()

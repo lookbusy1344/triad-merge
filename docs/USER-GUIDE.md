@@ -153,9 +153,9 @@ A bidirectional control does not change the order of the text. Thus text that hi
 Some characters look like ASCII characters, for example the Cyrillic `а` in `is_аdmin`, the en dash and the curly quotes. Each pane, the editors included, marks such a character with an amber frame and fill.
 
 - A lookalike letter or digit is marked when its word also holds ASCII. A word in another script, such as `проверка`, shows plain.
-- A dash or a quotation mark is marked only in code: outside the comments and strings of a language that triad knows. Markdown and HTML count as prose, so their punctuation shows plain.
+- A dash or a quotation mark is marked only in code, in a language that triad knows. Comments and strings in code are marked too. Markdown, HTML and plain text count as prose, so their punctuation shows plain.
 
-Point at a mark to see the name of the character and its ASCII: `U+0430 CYRILLIC SMALL LETTER A, not ASCII a`. The status bar counts the marks: the result in the merge window, both sides in the diff window. When triad cannot check more than 1 MiB of a file as code, it stops the check of dashes and quotes there. The cause is text that does not parse, or a very long string or comment. The status bar then names the panes, for example `Punctuation not checked: Left, Result`. Letters and digits stay marked. `mark-lookalikes = false` stops the marks, and `color-lookalike` sets their colour. `fixtures/demo/README.md` has a merge that you can try.
+Point at a mark to see the name of the character and its ASCII: `U+0430 CYRILLIC SMALL LETTER A, not ASCII a`. `mark-lookalikes = false` stops the marks, and `color-lookalike` sets their colour. `fixtures/demo/README.md` has a merge that you can try.
 
 ## 3. jj
 

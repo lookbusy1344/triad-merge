@@ -501,14 +501,6 @@ inputs-differ = { $encoding } (Eingaben unterscheiden sich)
 word-merged = { $count } nach Wörtern gemergt
 unresolved = { $count } ungelöst
 mixed-endings = gemischte Zeilenenden
-lookalike-count =
-    { $count ->
-        [one] { $count } Doppelgänger
-       *[other] { $count } Doppelgänger
-    }
-lookalike-count-tooltip = Kein ASCII, sieht aber so aus. Zeigen Sie auf eines, um es zu sehen.
-lookalike-unchecked = Satzzeichen nicht geprüft: { $panes }
-lookalike-unchecked-tooltip = Nach einem großen Teil, der sich nicht als Code lesen lässt, oder einer sehr langen Zeichenkette oder einem Kommentar werden Doppelgänger unter Strichen und Anführungszeichen nicht markiert. Unter Buchstaben schon.
 lookalike-character = { $code } { $name }, kein ASCII { $ascii }
 journal-off-shared = kein Journal: diese Zusammenführung ist in einem anderen Fenster offen
 journal-off-unlocked = kein Journal: es lässt sich nicht sperren

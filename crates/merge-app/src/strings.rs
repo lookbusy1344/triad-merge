@@ -1673,23 +1673,6 @@ texts! {
     /// The status bar's warning, in the conflict tone, that the saved output mixes line
     /// endings.
     mixed_endings = "mixed-endings";
-    /// The tooltip of the status bar's count of lookalike characters: what they are.
-    lookalike_count_tooltip = "lookalike-count-tooltip";
-    /// The tooltip of the note of [`lookalike_unchecked`]: why, and what stays marked.
-    lookalike_unchecked_tooltip = "lookalike-unchecked-tooltip";
-}
-
-/// The status bar's note, in the conflict tone, that the lookalike punctuation of `panes`,
-/// texts that do not parse, is not checked (spec §5).
-pub(crate) fn lookalike_unchecked<'a>(panes: impl IntoIterator<Item = &'a str>) -> SharedString {
-    let panes = panes.into_iter().collect::<Vec<_>>().join(", ");
-    t!("lookalike-unchecked", panes = &panes).into()
-}
-
-/// The status bar's warning, in the warning colour, that the text holds `count` lookalike
-/// characters (spec §5).
-pub(crate) fn lookalike_count(count: usize) -> SharedString {
-    t!("lookalike-count", count = count).into()
 }
 
 /// The tooltip of a lookalike character: its code point and name, and the ASCII it looks
@@ -2861,12 +2844,6 @@ mod tests {
         );
         assert_eq!(lookalike_character('a'), None);
         assert_eq!(lookalike_character('\u{043F}'), None);
-    }
-
-    #[test]
-    fn the_lookalike_count_takes_the_plural_after_one() {
-        assert_eq!(lookalike_count(1), "1 lookalike");
-        assert_eq!(lookalike_count(2), "2 lookalikes");
     }
 
     #[test]

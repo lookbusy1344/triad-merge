@@ -87,10 +87,24 @@ pub type EditObserver = Rc<dyn Fn(&[(InputEdit, Rope)])>;
 /// packet's own delta (`EditorState::set_sideways_filter`).
 pub type SidewaysFilter =
     Rc<dyn Fn(gpui::TouchPhase, gpui::Pixels, gpui::Point<gpui::Pixels>) -> gpui::Pixels>;
-/// Triad: receives the buffer lines an editor shows, as runs `[start, end)` in order without
-/// its hidden lines, after each layout that shows other lines than the last
-/// (`EditorState::set_viewport_observer`).
-pub type ViewportObserver = Rc<dyn Fn(&[std::ops::Range<usize>], &mut gpui::App)>;
+/// Triad: what an editor shows (`EditorState::set_viewport_observer`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Viewport {
+    /// The buffer lines, as runs `[start, end)` in order, without the hidden lines.
+    pub lines: Vec<std::ops::Range<usize>>,
+    /// Each shown line of [`Viewport::LONG_LINE_BYTES`] or more, in order, with the bytes of
+    /// the line that its shown part covers: the window it shapes, or its rows on screen.
+    pub long_lines: Vec<(usize, std::ops::Range<usize>)>,
+}
+
+impl Viewport {
+    /// The length from which a line has its shown bytes in [`Viewport::long_lines`].
+    pub const LONG_LINE_BYTES: usize = crate::input::display_map::WINDOWED_LINE_MIN_BYTES;
+}
+
+/// Triad: receives what an editor shows after each layout that shows other lines, or other
+/// bytes of a long line, than the last (`EditorState::set_viewport_observer`).
+pub type ViewportObserver = Rc<dyn Fn(&Viewport, &mut gpui::App)>;
 pub type SharedHighlightStyleResolver = Arc<dyn HighlightStyleResolver>;
 pub type FoldIconRenderer = Rc<dyn Fn(usize, bool) -> AnyElement>;
 pub type FoldPlaceholderRenderer = Rc<dyn Fn(usize) -> AnyElement>;

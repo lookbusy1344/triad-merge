@@ -1,37 +1,29 @@
 //! The marks on lookalike characters (spec §5): a 1 px frame in the `color-lookalike`
 //! colour, as VS Code frames its ambiguous characters, over a translucent fill of it. The fill
-//! keeps the mark visible on the diff tints. [`Finder`] finds the marks
-//! of a text off the UI thread. [`EditorFrames`] keeps an editor's frames: it finds them
-//! again a short time after each change to the text, and until they land the editor moves
-//! the old frames with its edits. A mark names its character and the ASCII it looks like in
-//! a tooltip in the top panes, and in the hover of the editors. The status bar counts the
-//! marks.
+//! keeps the mark visible on the diff tints. A line's marks depend on that line alone
+//! ([`Marking`]), so each pane finds the marks of the lines it shows. [`EditorFrames`] keeps
+//! an editor's frames for the lines near its viewport. A mark names its character and the
+//! ASCII it looks like in a tooltip in the top panes, and in the hover of the editors.
 
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
-use std::sync::{Arc, OnceLock};
-use std::time::Duration;
 
-use gpui_kit::base::input::ViewportObserver;
+use gpui_kit::base::input::{Viewport, ViewportObserver};
 use gpui_kit::component::input::{
     EditorState, HoverProvider, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle,
     Rope, RopeExt as _,
 };
 use gpui_kit::{
-    App, AppContext as _, BorderStyle, Bounds, Context, ElementId, Entity, Hsla,
-    InteractiveElement as _, InteractiveText, IntoElement, ParentElement as _, Pixels, Point, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, Task,
-    TestSupportExt as _, TextLayout, WeakEntity, Window, canvas, div, outline, point, px,
+    App, BorderStyle, Bounds, ElementId, Entity, Hsla, InteractiveText, IntoElement, Pixels, Point,
+    SharedString, Styled as _, StyledText, Task, TextLayout, WeakEntity, Window, canvas, outline,
+    point, px,
 };
-use merge_core::text::Text;
-use merge_syntax::language::Language;
-use merge_syntax::syntax::{Grammar, SharedCheck};
-use merge_view::lookalikes::Lookalikes;
+use merge_core::lookalike;
+use merge_view::lookalikes::Marking;
 
-use crate::window::{LOOKALIKE_COUNT_ID, LOOKALIKE_UNCHECKED_ID};
-use crate::{strings, syntax, tooltip};
+use crate::{strings, tooltip};
 
 /// How far a frame stands out from its character on each side, as the editors' frames do.
 const FRAME_PAD: Pixels = px(1.);
@@ -39,105 +31,78 @@ const FRAME_PAD: Pixels = px(1.);
 /// The opacity of the fill inside a frame. The text shows through a fill that lies over it.
 const FILL_OPACITY: f32 = 0.5;
 
-/// How long an editor's text rests before its marks are found again.
-const SETTLE: Duration = Duration::from_millis(100);
-
-/// Finds a window's lookalike characters. Clones share the grammar, which loads on first use.
-#[derive(Clone)]
-pub(crate) struct Finder {
-    /// The language of code whose comments and strings keep punctuation unmarked; none for
-    /// prose and plain text, which mark no punctuation.
-    code: Option<Language>,
-    grammar: Arc<OnceLock<Option<Arc<Grammar>>>>,
+/// The marking of a window whose file names give `language`; none while the
+/// `mark-lookalikes` setting is off.
+pub(crate) fn marking(
+    on: bool,
+    language: Option<merge_syntax::language::Language>,
+) -> Option<Marking> {
+    on.then(|| Marking::of(language))
 }
 
-impl Finder {
-    /// The finder of a window whose file names give `language`; none while the
-    /// `mark-lookalikes` setting is off.
-    pub(crate) fn new(on: bool, language: Option<Language>) -> Option<Self> {
-        on.then(|| Self {
-            code: language.filter(|language| !language.is_prose()),
-            grammar: Arc::default(),
-        })
+/// The marks of line `line` of `text`, in bytes of the text. A line of
+/// [`Viewport::LONG_LINE_BYTES`] or more gives the marks of the parts that `bytes` touches,
+/// in bytes of the line, and reads only those parts. A shorter line gives all its marks.
+fn line_marks(
+    marking: Marking,
+    text: &Rope,
+    line: usize,
+    bytes: &Range<usize>,
+) -> Vec<Range<usize>> {
+    let start = text.line_start_offset(line);
+    let line_len = text.line_end_offset(line) - start;
+    let bytes = if line_len < Viewport::LONG_LINE_BYTES { 0..line_len } else { bytes.clone() };
+    let held = lookalike::window(line_len, bytes.clone());
+    let from = text.floor_char_boundary(start + held.start);
+    let to = text.ceil_char_boundary(start + held.end);
+    let content = text.slice(from..to);
+    if content.chunks().all(str::is_ascii) {
+        return Vec::new();
     }
+    marking
+        .in_window(&Cow::from(content), from - start, line_len, bytes)
+        .map(|marked| start + marked.start..start + marked.end)
+        .collect()
+}
 
-    /// The marks of `text`. Slow: run it off the UI thread.
-    pub(crate) fn find(&self, text: &Text) -> Lookalikes {
-        if text.content().is_ascii() {
-            return Lookalikes::default();
-        }
-        Lookalikes::find(text, self.grammar().as_deref())
-    }
+/// `bytes` of a long line, and as many bytes again on each side, at least a part of the
+/// lookalike rule: a scroll sideways of less than a screen stays inside them.
+fn widened(bytes: &Range<usize>) -> Range<usize> {
+    let margin = bytes.len().max(lookalike::PART_BYTES);
+    bytes.start.saturating_sub(margin)..bytes.end + margin
+}
 
-    /// The grammar of the language of code, built at its first use. None for prose and
-    /// plain text, and when it does not build.
-    fn grammar(&self) -> Option<Arc<Grammar>> {
-        self.code.and_then(|language| {
-            self.grammar
-                .get_or_init(|| {
-                    syntax::grammar(language)
-                        .inspect_err(|error| {
-                            tracing::warn!(%error, "lookalike punctuation is not marked");
-                        })
-                        .ok()
+/// The bytes the editor holds marks for, around the viewport.
+struct Loaded {
+    /// The runs of lines, in order and apart.
+    lines: Vec<Range<usize>>,
+    /// The bytes of each long line among them, in line order.
+    long_lines: Vec<(usize, Range<usize>)>,
+}
+
+impl Loaded {
+    /// Whether the marks of `viewport` are all held.
+    fn covers(&self, viewport: &Viewport) -> bool {
+        let lines = viewport.lines.iter().all(|run| {
+            self.lines.iter().any(|held| held.start <= run.start && run.end <= held.end)
+        });
+        lines
+            && viewport.long_lines.iter().all(|(line, shown)| {
+                let at = self.long_lines.partition_point(|(held, _)| held < line);
+                self.long_lines.get(at).is_some_and(|(held, bytes)| {
+                    held == line && bytes.start <= shown.start && shown.end <= bytes.end
                 })
-                .clone()
-        })
-    }
-
-    /// The marks of the text of `check`, whose chunks the colours of the text share. Slow:
-    /// run it off the UI thread.
-    pub(crate) fn find_shared(&self, check: &SharedCheck) -> Lookalikes {
-        if check.text().content().is_ascii() {
-            return Lookalikes::default();
-        }
-        Lookalikes::find_shared(check, self.grammar().as_deref())
-    }
-
-    /// The marks of `text`. Slow: run it off the UI thread.
-    pub(crate) fn find_in_side(&self, text: &merge_core::diff2::Rope) -> Lookalikes {
-        if text.chunks().all(str::is_ascii) {
-            return Lookalikes::default();
-        }
-        self.find(&Text::from_utf8(text.to_string()))
-    }
-
-    /// The marks of `text`, in bytes of the text. Slow: run it off the UI thread.
-    fn find_in_rope(&self, text: &Rope) -> Found {
-        if text.chunks().all(str::is_ascii) {
-            return Found::default();
-        }
-        let found = self.find(&Text::from_utf8(text.to_string()));
-        Found {
-            marks: found.bytes().collect(),
-            punctuation_unchecked: found.punctuation_unchecked().is_some(),
-        }
+            })
     }
 }
 
-/// What a search of an editor's text finds.
-#[derive(Default)]
-pub(crate) struct Found {
-    /// Each mark, in bytes of the text, in byte order.
-    pub(crate) marks: Vec<Range<usize>>,
-    /// Whether the search leaves punctuation unchecked in text that does not parse.
-    pub(crate) punctuation_unchecked: bool,
-}
-
-/// What an editor's frames know, shared with its hover and its viewport observer.
+/// What an editor's frames know, shared with its viewport observer.
 #[derive(Default)]
 struct Marks {
-    /// Each mark as the last search found it, in byte order.
-    found: Vec<Range<usize>>,
-    /// The runs of buffer lines the editor showed at its last layout, in order.
-    viewport: Option<Vec<Range<usize>>>,
-    /// The runs of lines whose marks the editor holds, in order and apart.
-    loaded: Option<Vec<Range<usize>>>,
-    /// Whether the text changed after the last search. Until the next search lands, `found`
-    /// and `loaded` are old, and the editor moves the frames it holds with each edit.
-    stale: bool,
-    /// Whether the last search left punctuation unchecked.
-    punctuation_unchecked: bool,
+    /// What the editor showed at its last layout.
+    viewport: Option<Viewport>,
+    /// What the editor holds marks for.
+    loaded: Option<Loaded>,
 }
 
 type Shared = Rc<RefCell<Marks>>;
@@ -146,6 +111,7 @@ type Shared = Rc<RefCell<Marks>>;
 #[derive(Clone)]
 struct Painter {
     editor: WeakEntity<EditorState>,
+    marking: Marking,
     /// Made before `frames`, so that the editor paints the fills under them.
     fills: RangeDecorationCollection,
     frames: RangeDecorationCollection,
@@ -153,57 +119,63 @@ struct Painter {
 }
 
 impl Painter {
-    /// Give the editor the marks of the lines [`near`] the runs of `viewport`.
-    fn load(&self, marks: &mut Marks, viewport: &[Range<usize>], cx: &mut App) {
-        let Ok(text) = self.editor.read_with(cx, |state, _| state.text().clone()) else {
+    /// Give the editor the marks of the lines [`near`] the runs of `viewport`. A long line
+    /// gets the marks [`widened`] around its shown bytes. A long line near the viewport that
+    /// it does not show takes the shown bytes of the first long line, as the text scrolls
+    /// sideways as one, or the start of the line.
+    fn load(&self, marks: &mut Marks, viewport: &Viewport, cx: &mut App) {
+        let marking = self.marking;
+        let Ok((loaded, shown)) = self.editor.read_with(cx, |state, _| {
+            let text = state.text();
+            let lines = near(&viewport.lines, text.lines_len());
+            let other = viewport
+                .long_lines
+                .first()
+                .map_or(0..Viewport::LONG_LINE_BYTES, |(_, bytes)| bytes.clone());
+            let mut long_lines = Vec::new();
+            let mut shown = Vec::new();
+            for line in lines.iter().flat_map(Clone::clone) {
+                let length = text.line_end_offset(line) - text.line_start_offset(line);
+                let bytes = if length < Viewport::LONG_LINE_BYTES {
+                    0..length
+                } else {
+                    let at = viewport.long_lines.partition_point(|(held, _)| *held < line);
+                    let bytes = match viewport.long_lines.get(at) {
+                        Some((held, bytes)) if *held == line => widened(bytes),
+                        _ => widened(&other),
+                    };
+                    long_lines.push((line, bytes.clone()));
+                    bytes
+                };
+                shown.extend(line_marks(marking, text, line, &bytes));
+            }
+            (Loaded { lines, long_lines }, shown)
+        }) else {
             return;
         };
-        let count = text.lines_len();
-        let lines = near(viewport, count);
-        let byte =
-            |line: usize| if line < count { text.line_start_offset(line) } else { text.len() };
-        let shown: Vec<_> = lines
-            .iter()
-            .flat_map(|lines| {
-                let bytes = byte(lines.start)..byte(lines.end);
-                let first = marks.found.partition_point(|mark| mark.start < bytes.start);
-                let end = marks.found.partition_point(|mark| mark.start < bytes.end);
-                marks.found[first..end.max(first)].iter().cloned()
-            })
-            .collect();
-        self.show(&shown, cx);
-        marks.loaded = Some(lines);
-    }
-
-    fn show(&self, marks: &[Range<usize>], cx: &mut App) {
         let fill = self.colour.opacity(FILL_OPACITY);
-        self.fills.set(decorations(marks, RangeDecorationStyle::Fill, fill), cx);
-        self.frames.set(decorations(marks, RangeDecorationStyle::Frame, self.colour), cx);
+        self.fills.set(decorations(&shown, RangeDecorationStyle::Fill, fill), cx);
+        self.frames.set(decorations(&shown, RangeDecorationStyle::Frame, self.colour), cx);
+        marks.loaded = Some(loaded);
     }
 
-    /// The observer that loads the marks near each new viewport. It waits while the marks
-    /// are stale: the search that lands next loads them.
+    /// The observer that loads the marks near each new viewport.
     fn observer(self, shared: Shared) -> ViewportObserver {
         Rc::new(move |viewport, cx| {
             let mut marks = shared.borrow_mut();
-            let covered = marks.loaded.as_deref().is_some_and(|loaded| {
-                viewport.iter().all(|run| {
-                    loaded.iter().any(|held| held.start <= run.start && run.end <= held.end)
-                })
-            });
-            if !marks.stale && !covered {
+            if !marks.loaded.as_ref().is_some_and(|loaded| loaded.covers(viewport)) {
                 self.load(&mut marks, viewport, cx);
             }
-            marks.viewport = Some(viewport.to_vec());
+            marks.viewport = Some(viewport.clone());
         })
     }
 }
 
 /// The lines whose marks an editor holds while it shows the runs `viewport`, in a text of
 /// `count` lines: each run and as many lines again above and below it, joined where they
-/// meet. A scroll of less than a screen stays inside them, and an edit moves only the
-/// frames that they hold. Hidden lines between runs hold none, so a folded text holds no
-/// more than three times the lines it shows.
+/// meet. A scroll of less than a screen stays inside them, and an edit finds the marks of
+/// these lines alone. Hidden lines between runs hold none, so a folded text holds no more
+/// than three times the lines it shows.
 fn near(viewport: &[Range<usize>], count: usize) -> Vec<Range<usize>> {
     let mut lines: Vec<Range<usize>> = Vec::with_capacity(viewport.len());
     for run in viewport {
@@ -218,117 +190,66 @@ fn near(viewport: &[Range<usize>], count: usize) -> Vec<Range<usize>> {
 }
 
 /// The lookalike frames of one editor. The editor holds only the frames [`near`] the lines
-/// it shows, so that a text with very many marks costs the editor no more than a few
-/// screens of them, at each search and at each edit.
+/// it shows, so the cost of each layout and each edit follows the size of the window, not
+/// the size of the text or the count of its marks.
 pub(crate) struct EditorFrames {
-    finder: Option<Finder>,
+    /// None while the setting is off.
+    painter: Option<Painter>,
     shared: Shared,
-    painter: Painter,
-    /// The search under way; a new one drops it.
-    job: Option<Task<()>>,
 }
 
 impl EditorFrames {
-    /// No frames in `editor` yet; [`Self::refresh`] finds them and draws them in `colour`.
-    /// While `finder` is some, the editor's hover names the marked characters.
+    /// The frames of `editor` in `colour`, marked by `marking`; none while it is none. The
+    /// editor's hover names the marked characters.
     pub(crate) fn new(
         editor: &Entity<EditorState>,
-        finder: Option<Finder>,
+        marking: Option<Marking>,
         colour: Hsla,
         cx: &mut App,
     ) -> Self {
         let shared = Shared::default();
-        let painter = editor.update(cx, |state, cx| Painter {
-            editor: editor.downgrade(),
-            fills: state.create_range_decorations_collection(vec![], cx),
-            frames: state.create_range_decorations_collection(vec![], cx),
-            colour,
-        });
-        if finder.is_some() {
-            editor.update(cx, |state, _| {
-                state.lsp_mut().hover_provider = Some(Rc::new(Hover(Rc::clone(&shared))));
+        let painter = marking.map(|marking| {
+            editor.update(cx, |state, cx| {
+                let painter = Painter {
+                    editor: editor.downgrade(),
+                    marking,
+                    fills: state.create_range_decorations_collection(vec![], cx),
+                    frames: state.create_range_decorations_collection(vec![], cx),
+                    colour,
+                };
+                state.lsp_mut().hover_provider = Some(Rc::new(Hover(marking)));
                 state.set_viewport_observer(painter.clone().observer(Rc::clone(&shared)));
-            });
-        }
-        Self { finder, shared, painter, job: None }
+                painter
+            })
+        });
+        Self { painter, shared }
     }
 
-    /// Find the frames of `editor`'s text as it is now, once it rests for [`SETTLE`]. Call
-    /// it after each change to the text. The owner redraws when they land, for its count.
-    pub(crate) fn refresh<V: 'static>(
-        &mut self,
-        editor: &Entity<EditorState>,
-        cx: &mut Context<V>,
-    ) {
-        let text = editor.read(cx).text().clone();
-        self.refresh_with(cx, move |finder| finder.find_in_rope(&text));
-    }
-
-    /// Show the marks that `find` gives, in bytes of the editor's text, once the text rests
-    /// for [`SETTLE`]. `find` runs off the UI thread.
-    pub(crate) fn refresh_with<V: 'static>(
-        &mut self,
-        cx: &mut Context<V>,
-        find: impl FnOnce(&Finder) -> Found + Send + 'static,
-    ) {
-        let Some(finder) = self.finder.clone() else {
+    /// Find the frames of the lines near the viewport again. Call it after each change to
+    /// the editor's text.
+    pub(crate) fn refresh(&self, cx: &mut App) {
+        let Some(painter) = &self.painter else {
             return;
         };
-        self.shared.borrow_mut().stale = true;
-        let (shared, painter) = (Rc::clone(&self.shared), self.painter.clone());
-        self.job = Some(cx.spawn(async move |owner, cx| {
-            cx.background_executor().timer(SETTLE).await;
-            let found = cx.background_spawn(async move { find(&finder) }).await;
-            cx.update(|cx| {
-                let mut marks = shared.borrow_mut();
-                *marks = Marks {
-                    found: found.marks,
-                    viewport: marks.viewport.take(),
-                    loaded: None,
-                    stale: false,
-                    punctuation_unchecked: found.punctuation_unchecked,
-                };
-                match marks.viewport.clone() {
-                    Some(viewport) => painter.load(&mut marks, &viewport, cx),
-                    None => painter.show(&[], cx),
-                }
-            });
-            crate::ignore_closed_view(owner.update(cx, |_, cx| cx.notify()));
-        }));
+        let mut marks = self.shared.borrow_mut();
+        if let Some(viewport) = marks.viewport.clone() {
+            painter.load(&mut marks, &viewport, cx);
+        }
     }
 
-    /// Whether the last search has landed and the text has not changed since: always while
-    /// the setting is off.
-    pub(crate) fn current(&self) -> bool {
-        self.finder.is_none() || !self.shared.borrow().stale
-    }
-
-    /// How many characters the last search marked.
-    pub(crate) fn count(&self) -> usize {
-        self.shared.borrow().found.len()
-    }
-
-    /// Whether the last search left the punctuation of a text that does not parse
-    /// unchecked.
-    pub(crate) fn punctuation_unchecked(&self) -> bool {
-        self.shared.borrow().punctuation_unchecked
-    }
-
-    /// What finds the frames; none while the setting is off.
-    pub(crate) fn finder(&self) -> Option<Finder> {
-        self.finder.clone()
+    /// The marking of the frames; none while the setting is off.
+    pub(crate) fn marking(&self) -> Option<Marking> {
+        self.painter.as_ref().map(|painter| painter.marking)
     }
 
     /// The bytes the frames that the editor holds cover now.
     pub(crate) fn ranges(&self, cx: &App) -> Vec<Range<usize>> {
-        self.painter.frames.get_ranges(cx)
+        self.painter.as_ref().map_or_default(|painter| painter.frames.get_ranges(cx))
     }
 }
 
-/// The hover of an editor: the name of the marked character under the pointer. It reads the
-/// marks of the last search, and checks the character in the current text, since an edit can
-/// move the text before the next search lands.
-struct Hover(Shared);
+/// The hover of an editor: the name of the marked character under the pointer.
+struct Hover(Marking);
 
 impl HoverProvider for Hover {
     fn hover(
@@ -338,9 +259,10 @@ impl HoverProvider for Hover {
         _window: &mut Window,
         _cx: &mut App,
     ) -> Task<anyhow::Result<Option<lsp_types::Hover>>> {
-        let marks = self.0.borrow();
-        let at = marks.found.partition_point(|mark| mark.end <= offset);
-        let mark = marks.found.get(at).filter(|mark| mark.contains(&offset));
+        let line = text.offset_to_point(offset).row;
+        let at = offset - text.line_start_offset(line);
+        let marks = line_marks(self.0, text, line, &(at..at + 1));
+        let mark = marks.into_iter().find(|mark| mark.contains(&offset));
         let hover = mark.and_then(|mark| {
             let named = strings::lookalike_character(text.char_at(mark.start)?)?;
             Some(lsp_types::Hover {
@@ -386,42 +308,6 @@ pub(crate) fn with_tooltips(
 ) -> InteractiveText {
     InteractiveText::new(id, styled).tooltip(move |index, window, cx| {
         tooltip_at(&text, &marks, index).map(|named| tooltip::tooltip(named).build(window, cx))
-    })
-}
-
-/// The status bar's count of `count` lookalike characters in `colour`, with a tooltip that
-/// tells what they are; none for none.
-pub(crate) fn count_item(count: usize, colour: Hsla) -> Option<impl IntoElement> {
-    (count > 0).then(|| {
-        let text = strings::lookalike_count(count);
-        div()
-            .id(LOOKALIKE_COUNT_ID)
-            .test_support()
-            .role(Role::Status)
-            .aria_label(text.clone())
-            .whitespace_nowrap()
-            .text_color(colour)
-            .child(text)
-            .tooltip(tooltip::build(strings::lookalike_count_tooltip()))
-    })
-}
-
-/// The status bar's note that punctuation is not checked, in `colour`, while `shown`.
-pub(crate) fn unchecked_item(
-    panes: &[Cow<'static, str>],
-    colour: Hsla,
-) -> Option<impl IntoElement> {
-    (!panes.is_empty()).then(|| {
-        let text = strings::lookalike_unchecked(panes.iter().map(AsRef::as_ref));
-        div()
-            .id(LOOKALIKE_UNCHECKED_ID)
-            .test_support()
-            .role(Role::Status)
-            .aria_label(text.clone())
-            .whitespace_nowrap()
-            .text_color(colour)
-            .child(text)
-            .tooltip(tooltip::build(strings::lookalike_unchecked_tooltip()))
     })
 }
 

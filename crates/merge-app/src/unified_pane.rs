@@ -17,10 +17,11 @@ use merge_view::diff::tone;
 use merge_view::unified::{LineKind, Unified};
 
 use crate::blink::EdgeBar;
-use crate::lookalike_frames::{EditorFrames, Finder, Found};
+use crate::lookalike_frames::EditorFrames;
 use crate::sideways::sticky_edge;
 use crate::tones::Tones;
 use crate::{Typography, scrollbars};
+use merge_view::lookalikes::Marking;
 
 /// How the pane's editor looks when it is made; the window's View toggles change it after.
 pub(crate) struct UnifiedLook<'a> {
@@ -33,8 +34,9 @@ pub(crate) struct UnifiedLook<'a> {
     pub language: &'static str,
     /// The chunked highlighter of the panes; none without a language.
     pub highlighter: Option<InputHighlighterFactory>,
-    /// Finds the lookalike characters the pane frames; none while the setting is off.
-    pub finder: Option<Finder>,
+    /// Which lookalike characters the pane frames; none while the setting is off. Each line
+    /// of the unified text is a line of one side, so the pane marks its own text.
+    pub lookalikes: Option<Marking>,
 }
 
 pub(crate) struct UnifiedPane {
@@ -89,9 +91,7 @@ impl UnifiedPane {
             state.set_line_numbers(Some(numbers(&view)), cx);
             (bands, edge)
         });
-        let mut lookalikes =
-            EditorFrames::new(&editor, look.finder.clone(), look.tones.lookalike(), cx);
-        refresh_lookalikes(&mut lookalikes, doc, &view, cx);
+        let lookalikes = EditorFrames::new(&editor, look.lookalikes, look.tones.lookalike(), cx);
         let observed = cx.observe(&editor, move |this, _, cx| observe(this, cx));
         Self {
             editor,
@@ -125,7 +125,7 @@ impl UnifiedPane {
             state.set_line_numbers(Some(numbers(&view)), cx);
         });
         self.bands.set(decorations(&view, tones), cx);
-        refresh_lookalikes(&mut self.lookalikes, doc, &view, cx);
+        self.lookalikes.refresh(cx);
         self.view = view;
         self.version = doc.version();
     }
@@ -185,27 +185,6 @@ impl UnifiedPane {
 fn build(doc: &DiffDocument) -> (Arc<Unified>, String) {
     let (view, text) = Unified::build(doc.text(Side::Left), doc.text(Side::Right), doc.regions());
     (Arc::new(view), text)
-}
-
-/// Find the marks of each side of `doc` on its own text and frame them where `view` shows
-/// them. A parse of the unified text would read the deleted and inserted lines as one text.
-fn refresh_lookalikes<V: 'static>(
-    frames: &mut EditorFrames,
-    doc: &DiffDocument,
-    view: &Arc<Unified>,
-    cx: &mut Context<V>,
-) {
-    let [left, right] = [Side::Left, Side::Right].map(|side| doc.snapshot(side));
-    let view = Arc::clone(view);
-    frames.refresh_with(cx, move |finder| {
-        let [left, right] = [&left, &right].map(|side| finder.find_in_side(side));
-        Found {
-            marks: view.marks(&left, &right),
-            punctuation_unchecked: [&left, &right]
-                .iter()
-                .any(|side| side.punctuation_unchecked().is_some()),
-        }
-    });
 }
 
 fn numbers(view: &Arc<Unified>) -> LineNumbers {

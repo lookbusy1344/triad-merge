@@ -506,14 +506,6 @@ inputs-differ = { $encoding } (inputs differ)
 word-merged = { $count } word-merged
 unresolved = { $count } unresolved
 mixed-endings = mixed endings
-lookalike-count =
-    { $count ->
-        [one] { $count } lookalike
-       *[other] { $count } lookalikes
-    }
-lookalike-count-tooltip = Not ASCII, but looks like it. Hover one to see what it is.
-lookalike-unchecked = Punctuation not checked: { $panes }
-lookalike-unchecked-tooltip = Lookalike dashes and quotes are not marked after a large part that does not parse as code, or a very long string or comment. Lookalike letters still are.
 lookalike-character = { $code } { $name }, not ASCII { $ascii }
 journal-off-shared = no journal: this merge is open in another window
 journal-off-unlocked = no journal: it cannot be locked

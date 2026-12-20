@@ -218,7 +218,7 @@ fn resolve_name(name: &str) -> Option<&'static str> {
 struct Input {
     source: Source,
     text: Text,
-    /// The check of the cuts, shared with the lookalike search of the input.
+    /// The check of the cuts.
     check: SharedCheck,
     /// None until the cut lands.
     chunks: Option<ChunkedSpans>,
@@ -318,7 +318,7 @@ pub(crate) struct CutStep {
 enum Step {
     /// The cut into chunks of about this many lines.
     Cut(usize),
-    /// The check of the chunks, shared with the lookalike search of the input.
+    /// The check of the chunks.
     Check(Arc<Grammar>, SharedCheck),
 }
 
@@ -459,11 +459,6 @@ impl InputSyntax {
                 Some(CutStep { source: input.source, text: input.text.clone(), step })
             })
             .collect()
-    }
-
-    /// The check of the cuts of each input, which its lookalike search shares.
-    pub(crate) fn checks(&self) -> impl Iterator<Item = (Source, &SharedCheck)> {
-        self.inputs.iter().map(|input| (input.source, &input.check))
     }
 
     /// A step of the cut of `source` has landed.

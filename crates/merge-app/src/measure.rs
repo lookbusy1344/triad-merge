@@ -21,9 +21,6 @@ pub const SCROLL_STEP: Pixels = px(37.);
 /// The report line's label for the time from the command to the last chunk on screen
 /// landing.
 pub const PARSED: &str = "chunks on screen parsed";
-/// The report line's label for the time from the command to the last lookalike search
-/// landing.
-pub const FOUND: &str = "lookalikes found";
 /// The frames a report lists as the slowest.
 const SLOWEST: usize = 5;
 const PERCENTILE: usize = 95;
@@ -46,9 +43,6 @@ pub enum Mode {
     /// Nothing, as [`Mode::Open`], but the run ends only once the chunks the top panes show
     /// and their neighbours have parsed, for the cost of the syntax colours on opening.
     Syntax,
-    /// Nothing, as [`Mode::Open`], but the run ends only once the lookalike searches of the
-    /// inputs and the result have landed, for the cost of the lookalike marks on opening.
-    Lookalikes,
     /// Diff window: type one character at the middle change, then wait for the regions to
     /// recompute. The action's time is the work on the UI thread as the recompute lands.
     DiffRecompute,
@@ -70,14 +64,13 @@ impl fmt::Display for Measured {
     }
 }
 
-const MODES: [Mode; 8] = [
+const MODES: [Mode; 7] = [
     Mode::Open,
     Mode::ScrollRows,
     Mode::ScrollResult,
     Mode::Type,
     Mode::Pick,
     Mode::Syntax,
-    Mode::Lookalikes,
     Mode::DiffRecompute,
 ];
 
@@ -92,7 +85,6 @@ impl Mode {
             Mode::Type => "type",
             Mode::Pick => "pick",
             Mode::Syntax => "syntax",
-            Mode::Lookalikes => "lookalikes",
             Mode::DiffRecompute => "diff-recompute",
         }
     }
@@ -107,15 +99,14 @@ impl Mode {
             | Mode::ScrollResult
             | Mode::Type
             | Mode::Pick
-            | Mode::Syntax
-            | Mode::Lookalikes => Measured::Merge,
+            | Mode::Syntax => Measured::Merge,
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
-    "{ENV}: unknown mode `{0}`; expected open, scroll-rows, scroll-result, type, pick, syntax, lookalikes or diff-recompute"
+    "{ENV}: unknown mode `{0}`; expected open, scroll-rows, scroll-result, type, pick, syntax or diff-recompute"
 )]
 pub struct UnknownMode(pub String);
 
@@ -148,12 +139,11 @@ pub struct Measure {
 }
 
 impl Measure {
-    /// `mode` for [`FRAMES`] frames, for one frame in [`Mode::Open`], [`Mode::Syntax`] and
-    /// [`Mode::Lookalikes`], or for [`RECOMPUTES`] recomputes in [`Mode::DiffRecompute`].
+    /// `mode` for [`FRAMES`] frames, for one frame in [`Mode::Open`] and [`Mode::Syntax`], or for [`RECOMPUTES`] recomputes in [`Mode::DiffRecompute`].
     #[must_use]
     pub fn new(mode: Mode, started: Instant) -> Self {
         let frames = match mode {
-            Mode::Open | Mode::Syntax | Mode::Lookalikes => 1,
+            Mode::Open | Mode::Syntax => 1,
             Mode::ScrollRows | Mode::ScrollResult | Mode::Type | Mode::Pick => FRAMES,
             Mode::DiffRecompute => RECOMPUTES,
         };
@@ -418,16 +408,8 @@ mod tests {
 
     #[test]
     fn every_mode_parses_from_its_name() {
-        let names = [
-            "open",
-            "scroll-rows",
-            "scroll-result",
-            "type",
-            "pick",
-            "syntax",
-            "lookalikes",
-            "diff-recompute",
-        ];
+        let names =
+            ["open", "scroll-rows", "scroll-result", "type", "pick", "syntax", "diff-recompute"];
         assert_eq!(names.len(), MODES.len());
         for (name, mode) in names.into_iter().zip(MODES) {
             assert_eq!(name.parse::<Mode>(), Ok(mode));
@@ -486,7 +468,6 @@ mod tests {
         let now = Instant::now();
         assert_eq!(Measure::new(Mode::Open, now).frames, 1);
         assert_eq!(Measure::new(Mode::Syntax, now).frames, 1);
-        assert_eq!(Measure::new(Mode::Lookalikes, now).frames, 1);
         for mode in [Mode::ScrollRows, Mode::ScrollResult, Mode::Type, Mode::Pick] {
             assert_eq!(Measure::new(mode, now).frames, FRAMES);
         }
