@@ -31,8 +31,9 @@ Toolchain: stable Rust 1.100, `rust-version` 1.100. Dependencies: jj-lib and jj-
 Performance has the highest priority.
 
 1. Measure the lookalike marks of the viewport: `script/measure-app 120 txt lookalike` and `script/measure-app 120 rs lookalike`. Record the keystroke and scroll figures in `DESIGN.md` §A6.7.
-2. `SharedCheck` has one use, the colours of an input. Measure whether its `Relay` can go.
-3. Prepare 1.0.
+2. The top panes find the lookalikes of each drawn line in each frame, over the whole line. They also expand and shape the whole line in each frame. Measure a line of 16 MiB, then window or cache both.
+3. `SharedCheck` has one use, the colours of an input. Measure whether its `Relay` can go.
+4. Prepare 1.0.
 
 Dependency upgrades follow `jj-upgrade.md` and `gpui-kit-upgrade.md`. `script/check-pins` compares the jj-lib and gpui-kit pins with crates.io. Optional work in §3.3 goes into this list only for a reported need, a bug that a test shows, or a measured cost. At the request of the owner, VoiceOver and part J stay postponed.
 

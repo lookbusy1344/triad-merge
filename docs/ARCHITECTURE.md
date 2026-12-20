@@ -137,7 +137,7 @@ Typed edits that cross region boundaries merge regions. `Edited` marks text that
 - `inherited`: the conflict regions that a commit gets from the conflict of a parent. The bands and the ruler of the merge window mark them.
 - `rename`: rename and copy detection by content, as the git backend of jj does it.
 - `unusual`: characters that draw as nothing or as a plain space.
-- `lookalike`: the characters that Unicode's `confusables.txt` maps to printable ASCII, with their prototypes and names (`lookalike/table.rs`, from `script/gen-lookalikes`). `in_line` gives the lookalikes of a line to mark, after the word rule (`DESIGN.md` §A6.8).
+- `lookalike`: the characters that Unicode's `confusables.txt` maps to printable ASCII, with their prototypes and names (`lookalike/table.rs`, from `script/gen-lookalikes`). `in_line` gives the lookalikes of a line to mark, after the word rule (`DESIGN.md` §A6.8). `in_window` gives those of a window of a long line, from the parts of the rule that it touches.
 - `testing` (feature): a seeded generator of large triples for benchmarks and app measurement.
 
 ## 3. `vcs`

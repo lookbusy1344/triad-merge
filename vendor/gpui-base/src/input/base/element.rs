@@ -723,6 +723,51 @@ fn decoration_rows(text: &Rope, display_map: &DisplayMap, range: &Range<usize>) 
     }
 }
 
+/// Triad: each laid-out line of `Viewport::LONG_LINE_BYTES` or more, with the bytes of the
+/// line that its shown part covers, in a viewport `height` high with the text scrolled `left`
+/// to the right: the bytes of each row on screen between the left and right edges of the
+/// text.
+fn shown_long_lines(
+    layout: &LastLayout,
+    height: Pixels,
+    left: Pixels,
+) -> Vec<(usize, Range<usize>)> {
+    let mut y = layout.visible_top;
+    let mut shown = Vec::new();
+    for (ix, (&buffer_line, line)) in layout
+        .visible_buffer_lines
+        .iter()
+        .zip(layout.lines.iter())
+        .enumerate()
+    {
+        let (above, below) = layout.spacers(ix);
+        y += above;
+        let rows_top = y;
+        y += layout.line_height * line.wrapped_lines.len();
+        y += below;
+        if line.len() < crate::input::Viewport::LONG_LINE_BYTES {
+            continue;
+        }
+        let mut offset = 0;
+        let mut top = rows_top;
+        let mut on_screen: Option<Range<usize>> = None;
+        for (ix, row) in line.wrapped_lines.iter().enumerate() {
+            if top < height && top + layout.line_height > px(0.) {
+                let row_x = line.row_x(ix, layout.content_width);
+                let start = offset + row.closest_index_for_x(left - row_x);
+                let end = offset + row.closest_index_for_x(left + layout.text_width - row_x);
+                on_screen = Some(on_screen.map_or(start..end, |seen| seen.start..end));
+            }
+            offset += row.len;
+            top += layout.line_height;
+        }
+        if let Some(bytes) = on_screen {
+            shown.push((buffer_line, bytes));
+        }
+    }
+    shown
+}
+
 /// Triad: the runs of consecutive lines in `lines`, which rise.
 fn line_runs(lines: &[usize]) -> Vec<Range<usize>> {
     let mut runs: Vec<Range<usize>> = Vec::new();
@@ -5004,11 +5049,18 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             });
             // Triad: the viewport observer.
             if let Some(observer) = &state.viewport_observer {
-                let lines = line_runs(&last_layout.visible_buffer_lines);
-                if state.observed_lines.as_ref() != Some(&lines) {
+                let viewport = crate::input::Viewport {
+                    lines: line_runs(&last_layout.visible_buffer_lines),
+                    long_lines: shown_long_lines(
+                        &last_layout,
+                        bounds.size.height,
+                        -cursor_scroll_offset.x,
+                    ),
+                };
+                if state.observed_lines.as_ref() != Some(&viewport) {
                     let observer = observer.clone();
-                    state.observed_lines = Some(lines.clone());
-                    cx.defer(move |cx| observer(&lines, cx));
+                    state.observed_lines = Some(viewport.clone());
+                    cx.defer(move |cx| observer(&viewport, cx));
                 }
             }
             state.last_layout = Some(last_layout.clone());

@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui_kit::base::input::ViewportObserver;
+use gpui_kit::base::input::{Viewport, ViewportObserver};
 use gpui_kit::component::input::{
     EditorState, HoverProvider, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle,
     Rope, RopeExt as _,
@@ -20,6 +20,7 @@ use gpui_kit::{
     SharedString, Styled as _, StyledText, Task, TextLayout, WeakEntity, Window, canvas, outline,
     point, px,
 };
+use merge_core::lookalike;
 use merge_view::lookalikes::Marking;
 
 use crate::{strings, tooltip};
@@ -39,23 +40,69 @@ pub(crate) fn marking(
     on.then(|| Marking::of(language))
 }
 
-/// The marks of line `line` of `text`, in bytes of the text.
-fn line_marks(marking: Marking, text: &Rope, line: usize) -> Vec<Range<usize>> {
-    let content = text.slice_line(line);
+/// The marks of line `line` of `text`, in bytes of the text. A line of
+/// [`Viewport::LONG_LINE_BYTES`] or more gives the marks of the parts that `bytes` touches,
+/// in bytes of the line, and reads only those parts. A shorter line gives all its marks.
+fn line_marks(
+    marking: Marking,
+    text: &Rope,
+    line: usize,
+    bytes: &Range<usize>,
+) -> Vec<Range<usize>> {
+    let start = text.line_start_offset(line);
+    let line_len = text.line_end_offset(line) - start;
+    let bytes = if line_len < Viewport::LONG_LINE_BYTES { 0..line_len } else { bytes.clone() };
+    let held = lookalike::window(line_len, bytes.clone());
+    let from = text.floor_char_boundary(start + held.start);
+    let to = text.ceil_char_boundary(start + held.end);
+    let content = text.slice(from..to);
     if content.chunks().all(str::is_ascii) {
         return Vec::new();
     }
-    let start = text.line_start_offset(line);
-    marking.line(&Cow::from(content)).map(|bytes| start + bytes.start..start + bytes.end).collect()
+    marking
+        .in_window(&Cow::from(content), from - start, line_len, bytes)
+        .map(|marked| start + marked.start..start + marked.end)
+        .collect()
+}
+
+/// `bytes` of a long line, and as many bytes again on each side, at least a part of the
+/// lookalike rule: a scroll sideways of less than a screen stays inside them.
+fn widened(bytes: &Range<usize>) -> Range<usize> {
+    let margin = bytes.len().max(lookalike::PART_BYTES);
+    bytes.start.saturating_sub(margin)..bytes.end + margin
+}
+
+/// The bytes the editor holds marks for, around the viewport.
+struct Loaded {
+    /// The runs of lines, in order and apart.
+    lines: Vec<Range<usize>>,
+    /// The bytes of each long line among them, in line order.
+    long_lines: Vec<(usize, Range<usize>)>,
+}
+
+impl Loaded {
+    /// Whether the marks of `viewport` are all held.
+    fn covers(&self, viewport: &Viewport) -> bool {
+        let lines = viewport.lines.iter().all(|run| {
+            self.lines.iter().any(|held| held.start <= run.start && run.end <= held.end)
+        });
+        lines
+            && viewport.long_lines.iter().all(|(line, shown)| {
+                let at = self.long_lines.partition_point(|(held, _)| held < line);
+                self.long_lines.get(at).is_some_and(|(held, bytes)| {
+                    held == line && bytes.start <= shown.start && shown.end <= bytes.end
+                })
+            })
+    }
 }
 
 /// What an editor's frames know, shared with its viewport observer.
 #[derive(Default)]
 struct Marks {
-    /// The runs of buffer lines the editor showed at its last layout, in order.
-    viewport: Option<Vec<Range<usize>>>,
-    /// The runs of lines whose marks the editor holds, in order and apart.
-    loaded: Option<Vec<Range<usize>>>,
+    /// What the editor showed at its last layout.
+    viewport: Option<Viewport>,
+    /// What the editor holds marks for.
+    loaded: Option<Loaded>,
 }
 
 type Shared = Rc<RefCell<Marks>>;
@@ -72,40 +119,54 @@ struct Painter {
 }
 
 impl Painter {
-    /// Give the editor the marks of the lines [`near`] the runs of `viewport`.
-    fn load(&self, marks: &mut Marks, viewport: &[Range<usize>], cx: &mut App) {
+    /// Give the editor the marks of the lines [`near`] the runs of `viewport`. A long line
+    /// gets the marks [`widened`] around its shown bytes. A long line near the viewport that
+    /// it does not show takes the shown bytes of the first long line, as the text scrolls
+    /// sideways as one, or the start of the line.
+    fn load(&self, marks: &mut Marks, viewport: &Viewport, cx: &mut App) {
         let marking = self.marking;
-        let Ok((lines, shown)) = self.editor.read_with(cx, |state, _| {
+        let Ok((loaded, shown)) = self.editor.read_with(cx, |state, _| {
             let text = state.text();
-            let lines = near(viewport, text.lines_len());
-            let shown: Vec<_> = lines
-                .iter()
-                .flat_map(Clone::clone)
-                .flat_map(|line| line_marks(marking, text, line))
-                .collect();
-            (lines, shown)
+            let lines = near(&viewport.lines, text.lines_len());
+            let other = viewport
+                .long_lines
+                .first()
+                .map_or(0..Viewport::LONG_LINE_BYTES, |(_, bytes)| bytes.clone());
+            let mut long_lines = Vec::new();
+            let mut shown = Vec::new();
+            for line in lines.iter().flat_map(Clone::clone) {
+                let length = text.line_end_offset(line) - text.line_start_offset(line);
+                let bytes = if length < Viewport::LONG_LINE_BYTES {
+                    0..length
+                } else {
+                    let at = viewport.long_lines.partition_point(|(held, _)| *held < line);
+                    let bytes = match viewport.long_lines.get(at) {
+                        Some((held, bytes)) if *held == line => widened(bytes),
+                        _ => widened(&other),
+                    };
+                    long_lines.push((line, bytes.clone()));
+                    bytes
+                };
+                shown.extend(line_marks(marking, text, line, &bytes));
+            }
+            (Loaded { lines, long_lines }, shown)
         }) else {
             return;
         };
         let fill = self.colour.opacity(FILL_OPACITY);
         self.fills.set(decorations(&shown, RangeDecorationStyle::Fill, fill), cx);
         self.frames.set(decorations(&shown, RangeDecorationStyle::Frame, self.colour), cx);
-        marks.loaded = Some(lines);
+        marks.loaded = Some(loaded);
     }
 
     /// The observer that loads the marks near each new viewport.
     fn observer(self, shared: Shared) -> ViewportObserver {
         Rc::new(move |viewport, cx| {
             let mut marks = shared.borrow_mut();
-            let covered = marks.loaded.as_deref().is_some_and(|loaded| {
-                viewport.iter().all(|run| {
-                    loaded.iter().any(|held| held.start <= run.start && run.end <= held.end)
-                })
-            });
-            if !covered {
+            if !marks.loaded.as_ref().is_some_and(|loaded| loaded.covers(viewport)) {
                 self.load(&mut marks, viewport, cx);
             }
-            marks.viewport = Some(viewport.to_vec());
+            marks.viewport = Some(viewport.clone());
         })
     }
 }
@@ -199,7 +260,8 @@ impl HoverProvider for Hover {
         _cx: &mut App,
     ) -> Task<anyhow::Result<Option<lsp_types::Hover>>> {
         let line = text.offset_to_position(offset).line as usize;
-        let marks = line_marks(self.0, text, line);
+        let at = offset - text.line_start_offset(line);
+        let marks = line_marks(self.0, text, line, &(at..at + 1));
         let mark = marks.into_iter().find(|mark| mark.contains(&offset));
         let hover = mark.and_then(|mark| {
             let named = strings::lookalike_character(text.char_at(mark.start)?)?;

@@ -49,6 +49,101 @@ pub fn classify(c: char) -> Option<Lookalike> {
 /// punctuation only in code.
 #[must_use]
 pub fn in_line(line: &str) -> Vec<(Range<usize>, Lookalike)> {
+    in_range(line, 0..line.len())
+}
+
+/// The bytes of a part of a line that the word rule reads alone.
+pub const PART_BYTES: usize = 4096;
+
+/// The lookalikes to mark in the parts of `line` that `bytes` touches, in byte order. A
+/// line of [`PART_BYTES`] or less is one part. A longer line has a part from each multiple of
+/// [`PART_BYTES`]: it starts at the first character outside a word in the [`PART_BYTES`]
+/// from that multiple, or at the multiple when a word fills them. The cost thus follows the
+/// size of `bytes`, not the length of the line. A range past the line gives its last part.
+#[must_use]
+pub fn in_range(line: &str, bytes: Range<usize>) -> Vec<(Range<usize>, Lookalike)> {
+    in_window(line, 0, line.len(), bytes)
+}
+
+/// The bytes of a line of `line_len` bytes that [`in_window`] must hold to give the marks of
+/// `bytes`: at most four parts and a character more.
+#[must_use]
+pub fn window(line_len: usize, bytes: Range<usize>) -> Range<usize> {
+    let end = bytes.end.min(line_len);
+    let start = bytes.start.min(end);
+    let first = (start / PART_BYTES).saturating_sub(1) * PART_BYTES;
+    let last = ((end / PART_BYTES + 2) * PART_BYTES + MAX_CHAR_BYTES).min(line_len);
+    first..last
+}
+
+/// The bytes of the longest UTF-8 character.
+const MAX_CHAR_BYTES: usize = 4;
+
+/// [`in_range`] for a line of `line_len` bytes of which `text` holds the bytes from `offset`:
+/// at least [`window`] of `bytes`, from a character boundary. The marks are in bytes of the
+/// line.
+#[must_use]
+pub fn in_window(
+    text: &str,
+    offset: usize,
+    line_len: usize,
+    bytes: Range<usize>,
+) -> Vec<(Range<usize>, Lookalike)> {
+    let line = Window { text, offset, line_len };
+    let end = bytes.end.min(line_len);
+    let start = bytes.start.min(end);
+    let mut part = start / PART_BYTES;
+    if line.part_start(part) > start {
+        part -= 1;
+    }
+    let mut marks = Vec::new();
+    loop {
+        let from = line.part_start(part);
+        let to = line.part_start(part + 1);
+        let shift = |bytes: Range<usize>| from + bytes.start..from + bytes.end;
+        marks.extend(
+            in_part(&text[from - offset..to - offset])
+                .into_iter()
+                .map(|(bytes, kind)| (shift(bytes), kind)),
+        );
+        if to >= end {
+            return marks;
+        }
+        part += 1;
+    }
+}
+
+/// The bytes of a line of `line_len` bytes from `offset`.
+struct Window<'a> {
+    text: &'a str,
+    offset: usize,
+    line_len: usize,
+}
+
+impl Window<'_> {
+    /// The first byte of part `part`, as [`in_range`] cuts it: the end of the line for a part
+    /// past it.
+    fn part_start(&self, part: usize) -> usize {
+        let multiple = part * PART_BYTES;
+        if part == 0 {
+            return 0;
+        }
+        if multiple >= self.line_len {
+            return self.line_len;
+        }
+        let from = self.text.ceil_char_boundary(multiple - self.offset);
+        let limit = multiple - self.offset + PART_BYTES;
+        let at = self.text[from..]
+            .char_indices()
+            .take_while(|&(at, _)| from + at < limit)
+            .find(|&(_, c)| !in_word(c))
+            .map_or(from, |(at, _)| from + at);
+        self.offset + at
+    }
+}
+
+/// The lookalikes of one part of a line to mark, in bytes of the part.
+fn in_part(line: &str) -> Vec<(Range<usize>, Lookalike)> {
     if line.is_ascii() {
         return Vec::new();
     }
@@ -235,6 +330,76 @@ mod tests {
     fn punctuation_is_listed_wherever_it_is() {
         // En dash at 6..9, then a curly quote in a Russian word's line at 12..15.
         assert_eq!(in_line("x = 1 \u{2013} 2 \u{2019}привет"), [(6..9, P), (12..15, P)]);
+    }
+
+    /// `x_а ` again and again: 5 bytes, Cyrillic а at 2..4, a space at 4.
+    fn spaced(units: usize) -> String {
+        "x_\u{0430} ".repeat(units)
+    }
+
+    #[test]
+    fn a_long_line_takes_the_word_rule_in_parts() {
+        // `проверка` (16 bytes) is text in another script. Spaces put Cyrillic о two parts
+        // after it, at 16 + 8192, so the word of lookalikes alone is marked.
+        let line = format!("проверка{}\u{043E}", " ".repeat(2 * PART_BYTES));
+        assert_eq!(in_line(&line), [(8208..8210, L)]);
+    }
+
+    #[test]
+    fn a_range_gives_the_marks_of_the_parts_it_touches() {
+        // The part from 4096 starts at the first space at or after it, 4099, and the part
+        // from 8192 at 8194. The а of each unit lies at 5m + 2: from 4102 to 8192.
+        let line = spaced(3 * PART_BYTES / 5);
+        let marks = in_range(&line, 5000..5001);
+        assert_eq!(marks.len(), 819);
+        assert_eq!(marks.first(), Some(&(4102..4104, L)));
+        assert_eq!(marks.last(), Some(&(8192..8194, L)));
+    }
+
+    #[test]
+    fn a_range_over_two_parts_gives_the_marks_of_both() {
+        let line = spaced(3 * PART_BYTES / 5);
+        let marks = in_range(&line, 4000..4200);
+        // The first part holds 820 units, from 2..4 to 4097..4099.
+        assert_eq!(marks.first(), Some(&(2..4, L)));
+        assert_eq!(marks.last(), Some(&(8192..8194, L)));
+        assert_eq!(marks.len(), 820 + 819);
+    }
+
+    #[test]
+    fn a_word_longer_than_a_part_is_cut_at_a_character() {
+        // `x_а` again and again with no space: 4 bytes, а at 2..4. The part from 8192 holds
+        // the а of each unit from 8194 to 12286.
+        let line = "x_\u{0430}".repeat(PART_BYTES);
+        let marks = in_range(&line, 9000..9000);
+        assert_eq!(marks.len(), 1024);
+        assert_eq!(marks.first(), Some(&(8194..8196, L)));
+        assert_eq!(marks.last(), Some(&(12286..12288, L)));
+    }
+
+    #[test]
+    fn a_window_of_a_line_gives_the_marks_of_the_whole_line() {
+        // Units of 7 bytes with a 2-byte character first, so a multiple of a part can fall
+        // inside a character.
+        let line = "\u{043E}x_\u{0430} ".repeat(2000);
+        for bytes in [0..1, 5000..5001, 4096..4096, 9000..13_000, 13_990..14_000] {
+            let held = window(line.len(), bytes.clone());
+            assert!(held.len() <= 5 * PART_BYTES, "{held:?}");
+            let start = line.floor_char_boundary(held.start);
+            let end = line.ceil_char_boundary(held.end);
+            assert_eq!(
+                in_window(&line[start..end], start, line.len(), bytes.clone()),
+                in_range(&line, bytes.clone()),
+                "{bytes:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_range_past_the_line_gives_its_last_part() {
+        let line = spaced(2);
+        assert_eq!(in_range(&line, 50..60), [(2..4, L), (7..9, L)]);
+        assert_eq!(in_range("", 0..0), []);
     }
 
     #[test]

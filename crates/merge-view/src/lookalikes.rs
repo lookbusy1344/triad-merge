@@ -28,12 +28,29 @@ impl Marking {
         }
     }
 
-    /// The marked characters of `line`, in bytes of the line, in byte order.
-    pub fn line(self, line: &str) -> impl Iterator<Item = Range<usize>> {
-        lookalike::in_line(line)
+    /// The marked characters in the parts of a line of `line_len` bytes that `bytes` touches,
+    /// in bytes of the line, in byte order. `text` holds the bytes of the line from `offset`:
+    /// at least [`lookalike::window`] of `bytes`, from a character boundary.
+    pub fn in_window(
+        self,
+        text: &str,
+        offset: usize,
+        line_len: usize,
+        bytes: Range<usize>,
+    ) -> impl Iterator<Item = Range<usize>> {
+        self.kept(lookalike::in_window(text, offset, line_len, bytes))
+    }
+
+    fn kept(self, marks: Vec<(Range<usize>, Lookalike)>) -> impl Iterator<Item = Range<usize>> {
+        marks
             .into_iter()
             .filter(move |(_, kind)| self == Self::All || *kind == Lookalike::Letter)
             .map(|(bytes, _)| bytes)
+    }
+
+    /// The marked characters of `line`, in bytes of the line, in byte order.
+    pub fn line(self, line: &str) -> impl Iterator<Item = Range<usize>> {
+        self.kept(lookalike::in_line(line))
     }
 }
 

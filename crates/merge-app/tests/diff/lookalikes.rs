@@ -186,3 +186,23 @@ fn a_collapsed_dense_file_frames_the_lookalikes_of_the_lines_it_shows(cx: &mut T
     }
     assert!(shown.len() < DENSE_LINES / 10, "{} frames", shown.len());
 }
+
+/// One line of `x_а ` units, 5 bytes each, with Cyrillic а at bytes 2..4 of each: 100 000
+/// bytes, far wider than the pane.
+const LONG_UNITS: usize = 20_000;
+const LONG_UNIT: &str = "x_\u{0430} ";
+
+#[gpui_kit::test]
+fn a_long_line_frames_the_lookalikes_near_the_part_it_shows(cx: &mut TestAppContext) {
+    let o = open(cx, &Files::new(&format!("{}\n", LONG_UNIT.repeat(LONG_UNITS)), "plain\n"));
+    cx.run_until_parked();
+    let [shown, _] = frames(cx, &o);
+    let units: Vec<_> = (0..shown.len()).map(|m| 5 * m + 2..5 * m + 4).collect();
+    assert_eq!(shown, units, "the marks from the start of the line, in a row");
+    assert!(shown.len() < LONG_UNITS / 4, "{} frames", shown.len());
+    // The hover reads only the part under the pointer, far past the frames.
+    let far = 5 * (LONG_UNITS - 10) + 2;
+    let named = "U\\+0430 CYRILLIC SMALL LETTER A\\, not ASCII a";
+    assert_eq!(hover(cx, &o, Side::Left, far).as_deref(), Some(named));
+    assert_eq!(hover(cx, &o, Side::Left, far + 2), None);
+}
