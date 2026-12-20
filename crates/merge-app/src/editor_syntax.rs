@@ -153,7 +153,6 @@ impl EditorParse {
 /// copies the lines it reads, and cuts each chunk longer than [`MAX_CHUNK_LINES`] again,
 /// there too.
 pub(crate) struct EditorCheck {
-    version: u64,
     grammar: Arc<LazyGrammar>,
     /// The editor's text, whose clone is O(1).
     text: Rope,
@@ -225,9 +224,74 @@ pub(crate) struct EditorSyntax {
     cut_wanted: bool,
     cutting: bool,
     /// The lines whose cuts, and the first cut after them, a check must read; none when all
-    /// are checked.
+    /// are checked or in the check that runs.
     unchecked: Option<Range<usize>>,
-    checking: bool,
+    check: Check,
+}
+
+/// The state of the check of the cuts.
+enum Check {
+    Idle,
+    /// A check runs. Its result applies to the text after the edits since it started.
+    Running(Running),
+    /// A check runs on chunks that a reset has removed. Its result applies to nothing.
+    Stale,
+}
+
+/// A check that runs, and what the text has done since it started.
+struct Running {
+    /// The unchecked lines that the check reads, moved by the edits since.
+    unchecked: Range<usize>,
+    /// The edits since the check started, in order.
+    edits: Vec<RowEdit>,
+}
+
+/// An edit of the lines of a text: lines `old` became `count` lines from `old.start`.
+#[derive(Debug)]
+struct RowEdit {
+    old: Range<usize>,
+    count: usize,
+}
+
+impl RowEdit {
+    /// The last line of the edit, after it.
+    const fn new_end(&self) -> usize {
+        self.old.start + self.count - 1
+    }
+
+    /// Where line `line` is after the edit. A line inside the edit goes to its last line.
+    fn moved(&self, line: usize) -> usize {
+        match line {
+            _ if line <= self.old.start => line,
+            _ if line >= self.old.end => line + self.count - self.old.len(),
+            _ => self.new_end(),
+        }
+    }
+
+    /// Lines `lines`, moved by the edit and widened to hold the edited lines.
+    fn widened(&self, lines: &Range<usize>) -> Range<usize> {
+        self.moved(lines.start).min(self.old.start)..self.moved(lines.end).max(self.new_end() + 1)
+    }
+
+    /// Where the chunk that starts at line `start` starts after the edit. None when the
+    /// edit joins it to the chunk before it, as `ChunkedSpans::edit` does.
+    fn chunk_start(&self, start: usize) -> Option<usize> {
+        (start <= self.old.start || start >= self.old.end).then(|| self.moved(start))
+    }
+}
+
+/// `checked`, moved by `edits` in order. Each chunk start inside an edit goes. None when an
+/// edit joins the first line of `checked.lines`, or the line after them, to a chunk before.
+fn moved_through(mut checked: Checked, edits: &[RowEdit]) -> Option<Checked> {
+    for edit in edits {
+        checked.lines =
+            edit.chunk_start(checked.lines.start)?..edit.chunk_start(checked.lines.end)?;
+        checked.starts.retain(|&start| edit.chunk_start(start).is_some());
+        for start in &mut checked.starts {
+            *start = edit.moved(*start);
+        }
+    }
+    Some(checked)
 }
 
 impl EditorSyntax {
@@ -240,7 +304,7 @@ impl EditorSyntax {
             cut_wanted: false,
             cutting: false,
             unchecked: None,
-            checking: false,
+            check: Check::Idle,
         }
     }
 
@@ -254,19 +318,18 @@ impl EditorSyntax {
             return;
         };
         let start = edit.start_position.row;
-        let old = start..edit.old_end_position.row + 1;
-        let new_end = edit.new_end_position.row;
-        let count = new_end.saturating_sub(start) + 1;
-        chunks.edit(old.clone(), count);
-        let moved = |line: usize| match line {
-            _ if line <= start => line,
-            _ if line >= old.end => line + count - old.len(),
-            _ => new_end,
-        };
+        let new_end = edit.new_end_position.row.max(start);
+        let row_edit =
+            RowEdit { old: start..edit.old_end_position.row + 1, count: new_end - start + 1 };
+        chunks.edit(row_edit.old.clone(), row_edit.count);
         self.unchecked = Some(match self.unchecked.take() {
-            Some(lines) => moved(lines.start).min(start)..moved(lines.end).max(new_end + 1),
+            Some(lines) => row_edit.widened(&lines),
             None => start..new_end + 1,
         });
+        if let Check::Running(running) = &mut self.check {
+            running.unchecked = row_edit.widened(&running.unchecked);
+            running.edits.push(row_edit);
+        }
         if chunks.line_count() != text.lines_len() {
             tracing::debug!("an edit's rows do not match the text; the chunks cut afresh");
             self.reset(text);
@@ -280,6 +343,9 @@ impl EditorSyntax {
         self.chunks = None;
         self.cut_wanted = true;
         self.unchecked = None;
+        if let Check::Running(_) = self.check {
+            self.check = Check::Stale;
+        }
     }
 
     /// The cut to run, when one is wanted and none runs.
@@ -371,20 +437,19 @@ impl EditorSyntax {
     /// before the chunk that holds the first line to `CHECK_CHUNKS` chunks past the chunk
     /// that holds the last.
     pub(crate) fn take_check(&mut self) -> Option<EditorCheck> {
-        if self.checking {
+        if !matches!(self.check, Check::Idle) {
             return None;
         }
-        let lines = self.unchecked.clone()?;
         let chunks = self.chunks.as_ref()?;
+        let lines = self.unchecked.take()?;
         let starts: Vec<usize> = chunks.starts().collect();
         let through = lines.end.saturating_sub(1).max(lines.start);
         let chunk_of =
             |line: usize| starts.partition_point(|&start| start <= line).saturating_sub(1);
         let first = chunk_of(lines.start).saturating_sub(syntax::CHECK_CHUNKS - 1);
         let last = (chunk_of(through) + 1 + syntax::CHECK_CHUNKS).min(starts.len());
-        self.checking = true;
+        self.check = Check::Running(Running { unchecked: lines, edits: Vec::new() });
         Some(EditorCheck {
-            version: self.version,
             grammar: Arc::clone(&self.grammar),
             text: self.text.clone(),
             end: starts.get(last).copied().unwrap_or(chunks.line_count()),
@@ -393,17 +458,27 @@ impl EditorSyntax {
         })
     }
 
-    /// The check of version `version` has landed: its lines take the chunks it gives. After
-    /// a later edit, the lines check again, with the edit's lines.
-    pub(crate) fn check_landed(&mut self, version: u64, checked: &Checked) {
-        self.checking = false;
-        if version != self.version {
+    /// The check has landed: its lines take the chunks it gives, moved by the edits since it
+    /// started. The edited lines stay unchecked. When an edit joins an end of its lines to
+    /// another chunk, the chunks stay, and its lines check again.
+    pub(crate) fn check_landed(&mut self, checked: Checked) {
+        let Check::Running(running) = std::mem::replace(&mut self.check, Check::Idle) else {
             return;
-        }
-        self.unchecked = None;
-        if let Some(chunks) = &mut self.chunks {
-            chunks.recut(checked.lines.clone(), &checked.starts);
-        }
+        };
+        let Some(chunks) = &mut self.chunks else {
+            return;
+        };
+        let Some(checked) = moved_through(checked, &running.edits) else {
+            tracing::debug!("an edit joined an end of the checked lines; they check again");
+            self.unchecked = Some(match self.unchecked.take() {
+                Some(lines) => {
+                    lines.start.min(running.unchecked.start)..lines.end.max(running.unchecked.end)
+                }
+                None => running.unchecked,
+            });
+            return;
+        };
+        chunks.recut(checked.lines, &checked.starts);
     }
 
     pub(crate) fn landed(&mut self, id: ChunkId, spans: Option<LineSpans>) {
@@ -459,9 +534,8 @@ fn start(syntax: &Rc<RefCell<EditorSyntax>>, spawner: &Spawner) {
             .cx
             .clone()
             .spawn(async move |cx| {
-                let version = check.version;
                 let checked = cx.background_executor().spawn(async move { check.run() }).await;
-                syntax.borrow_mut().check_landed(version, &checked);
+                syntax.borrow_mut().check_landed(checked);
                 start(&syntax, &spawner);
                 if spawner.editor.update(cx, |_, cx| cx.notify()).is_err() {
                     // The editor has closed; nothing shows the colours.
@@ -586,22 +660,37 @@ mod tests {
         }
         while let Some(check) = syntax.take_check() {
             let checked = check.run();
-            syntax.check_landed(check.version, &checked);
+            syntax.check_landed(checked);
         }
     }
 
     fn opened(text: &str) -> EditorSyntax {
-        let mut syntax = EditorSyntax::new(rust());
-        syntax.update(&any_edit(), &Rope::from_str(text));
+        let mut syntax = cut_unchecked(text);
         finish_cut(&mut syntax);
         syntax
     }
 
-    /// Every chunk queued, parsed and landed, as styles over each line ask. Returns the
-    /// parses run.
+    /// `text`, its cut landed and no check run.
+    fn cut_unchecked(text: &str) -> EditorSyntax {
+        let mut syntax = EditorSyntax::new(rust());
+        syntax.update(&any_edit(), &Rope::from_str(text));
+        let cut = syntax.take_cut().expect("the first text cuts");
+        let (starts, count) = cut.run();
+        syntax.cut_landed(cut.version, starts, count);
+        syntax
+    }
+
+    /// Every chunk queued, parsed and landed, as styles over each line ask, after the cut
+    /// and the checks. Returns the parses run.
     fn parse_all(syntax: &mut EditorSyntax) -> usize {
-        let theme = HighlightTheme::default_light();
         finish_cut(syntax);
+        parse_chunks(syntax)
+    }
+
+    /// Every chunk queued, parsed and landed, as styles over each line ask, with no check
+    /// run. Returns the parses run.
+    fn parse_chunks(syntax: &mut EditorSyntax) -> usize {
+        let theme = HighlightTheme::default_light();
         let mut parses = 0;
         for row in 0..syntax.text.lines_len() {
             let start = syntax.text.line_start_offset(row);
@@ -617,15 +706,20 @@ mod tests {
     /// `s` inserted at the start of row `row` of `old`: the edit and the text after it.
     fn insert(old: &Rope, row: usize, s: &str) -> (InputEdit, Rope) {
         let at = old.line_start_offset(row);
+        replace(old, at..at, s)
+    }
+
+    /// Bytes `bytes` of `old` replaced with `s`: the edit and the text after it.
+    fn replace(old: &Rope, bytes: Range<usize>, s: &str) -> (InputEdit, Rope) {
         let mut new = old.clone();
-        new.replace(at..at, s);
+        new.replace(bytes.clone(), s);
         let edit = InputEdit {
-            start_byte: at,
-            old_end_byte: at,
-            new_end_byte: at + s.len(),
-            start_position: old.offset_to_point(at),
-            old_end_position: old.offset_to_point(at),
-            new_end_position: new.offset_to_point(at + s.len()),
+            start_byte: bytes.start,
+            old_end_byte: bytes.end,
+            new_end_byte: bytes.start + s.len(),
+            start_position: old.offset_to_point(bytes.start),
+            old_end_position: old.offset_to_point(bytes.end),
+            new_end_position: new.offset_to_point(bytes.start + s.len()),
         };
         (edit, new)
     }
@@ -725,6 +819,45 @@ mod tests {
         let head = "fn a() {}\n".repeat(CHUNK_LINES - 2);
         let mut syntax = opened(&format!("{head}/* one\n\ntwo - three\n*/\nfn b() {{}}\n"));
         assert_eq!(parse_all(&mut syntax), 1, "the cut inside the comment goes");
+        assert_eq!(first_difference(&mut syntax), None);
+    }
+
+    #[test]
+    fn checks_that_land_after_an_edit_each_time_still_join_a_comment_across_a_cut() {
+        crate::syntax::register_queries();
+        // The comment over lines 1998..2002 of `a_comment_across_a_cut_…`. An edit in the
+        // first chunk comes before each check lands, as when a user types without a pause.
+        let head = "fn a() {}\n".repeat(CHUNK_LINES - 2);
+        let mut syntax = cut_unchecked(&format!("{head}/* one\n\ntwo - three\n*/\n"));
+        for _ in 0..3 {
+            let check = syntax.take_check().expect("a check is due");
+            let (edit, new) = insert(&syntax.text.clone(), 5, "fn x() {}\n");
+            syntax.update(&edit, &new);
+            let checked = check.run();
+            syntax.check_landed(checked);
+        }
+        parse_chunks(&mut syntax);
+        assert_eq!(first_difference(&mut syntax), None);
+    }
+
+    #[test]
+    fn a_check_that_lands_after_an_edit_over_its_cut_keeps_the_cut_out() {
+        crate::syntax::register_queries();
+        // A clean cut at line 2000, after the blank line 1999. While the check runs, `/* a`
+        // replaces lines 1998 and 1999. It opens a comment that `*/` on line 2001 closes, and
+        // the cut is now inside the comment, on old line 2000.
+        let head = "fn a() {}\n".repeat(CHUNK_LINES - 1);
+        let tail = "fn b() {}\n".repeat(10);
+        let mut syntax = cut_unchecked(&format!("{head}\nfn c() {{}}\nd */\n{tail}"));
+        let check = syntax.take_check().expect("a check is due");
+        let old = syntax.text.clone();
+        let lines = old.line_start_offset(CHUNK_LINES - 2)..old.line_start_offset(CHUNK_LINES);
+        let (edit, new) = replace(&old, lines, "/* a\n");
+        syntax.update(&edit, &new);
+        let checked = check.run();
+        assert!(checked.starts.contains(&CHUNK_LINES), "the check keeps the clean cut");
+        syntax.check_landed(checked);
+        parse_chunks(&mut syntax);
         assert_eq!(first_difference(&mut syntax), None);
     }
 
