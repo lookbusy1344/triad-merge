@@ -1,0 +1,9 @@
+# Triad: the time limits of the workspace (`.config/nextest.toml`). A test that passes 30 s
+# stops and fails, so a scan that grows with the square of its input fails its test.
+[profile.default]
+slow-timeout = { period = "10s", terminate-after = 3 }
+
+# The exhaustive wrap sweeps take 38 s and 47 s. The quick gate leaves them out.
+[[profile.default.overrides]]
+filter = 'test(/(fast|table)_resize_matches_cold_wrapping_at_fractional_thresholds$/)'
+slow-timeout = { period = "30s", terminate-after = 3 }

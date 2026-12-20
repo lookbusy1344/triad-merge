@@ -1,9 +1,15 @@
+// Modified for Triad: the word under the pointer is read at most `HOVER_WORD_BYTES` on each
+// side. See PATCHES.md.
 use anyhow::Result;
 use gpui::{App, Context, MouseMoveEvent, Task, Window};
 use ropey::Rope;
 use std::time::Duration;
 
 use crate::input::{EditorMode, HoverPopoverState, InputBaseState, RopeExt, ShowHover};
+
+/// Triad: the most bytes of the word under the pointer that a hover reads on each side, so a
+/// mouse move over a long word costs a bounded scan.
+const HOVER_WORD_BYTES: usize = 256;
 
 /// Hover provider
 ///
@@ -44,7 +50,7 @@ impl InputBaseState<EditorMode> {
         }
 
         let text = self.text.clone();
-        let symbol_range = self.text.word_range(offset).unwrap_or(offset..offset);
+        let symbol_range = self.text.word_range_within(offset, HOVER_WORD_BYTES).unwrap_or(offset..offset);
         let editor = cx.entity();
         let should_delay = self.extras.hover_popover.is_none();
         // Ask the provider only after the delay: every mouse move replaces this
@@ -133,7 +139,7 @@ impl InputBaseState<EditorMode> {
             }
         }
 
-        let symbol_range = self.text.word_range(offset).unwrap_or(offset..offset);
+        let symbol_range = self.text.word_range_within(offset, HOVER_WORD_BYTES).unwrap_or(offset..offset);
         let revision = self.document_revision;
         let task = provider.hover(&self.text, offset, window, cx);
         self.extras.lsp._show_hover_task = cx.spawn_in(window, async move |editor, cx| {

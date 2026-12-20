@@ -16200,6 +16200,43 @@ mod tests {
         assert!(lower.start > 0 && lower.end > top.end, "{top:?} then {lower:?}");
     }
 
+    // Triad: the hover of a long word.
+    #[gpui::test]
+    fn test_a_hover_in_a_long_word_reads_a_bounded_part_of_it(cx: &mut TestAppContext) {
+        struct Answer;
+        impl crate::input::HoverProvider for Answer {
+            fn hover(
+                &self,
+                _text: &Rope,
+                _offset: usize,
+                _window: &mut Window,
+                _cx: &mut App,
+            ) -> gpui::Task<anyhow::Result<Option<lsp_types::Hover>>> {
+                gpui::Task::ready(Ok(Some(lsp_types::Hover {
+                    contents: lsp_types::HoverContents::Markup(lsp_types::MarkupContent {
+                        kind: lsp_types::MarkupKind::PlainText,
+                        value: "a".into(),
+                    }),
+                    range: None,
+                })))
+            }
+        }
+
+        let word = "a".repeat(100_000);
+        let view = InputView::build_editor(cx, move |state| state.default_value(word));
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.input.update_in(&mut cx, |state, window, cx| {
+            state.extras.lsp.hover_provider = Some(std::rc::Rc::new(Answer));
+            state.set_selected_range(50_000..50_000, cx);
+            state.show_hover(window, cx);
+        });
+        cx.run_until_parked();
+        let range = view.input.read_with(&cx, |state, _| state.extras.hover_symbol_range());
+        // 256 bytes on each side: `HOVER_WORD_BYTES` of the hover.
+        assert_eq!(range, Some(49_744..50_256));
+    }
+
     // Triad: the edit observer.
 
     /// Each call the observer gets: every edit's start, old end and new end in bytes, and

@@ -259,7 +259,7 @@ impl HoverProvider for Hover {
         _window: &mut Window,
         _cx: &mut App,
     ) -> Task<anyhow::Result<Option<lsp_types::Hover>>> {
-        let line = text.offset_to_position(offset).line as usize;
+        let line = text.offset_to_point(offset).row;
         let at = offset - text.line_start_offset(line);
         let marks = line_marks(self.0, text, line, &(at..at + 1));
         let mark = marks.into_iter().find(|mark| mark.contains(&offset));
