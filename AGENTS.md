@@ -16,7 +16,7 @@ Load the `gpui` skill before you write, style, review or test a view, window or 
 
 ## Writing style
 
-Write all docs, `AGENTS.md` included, commit message bodies and doc comments (`///`, `//!`) in ASD-STE100 Simplified Technical English. Other code comments follow only the content rules. Rewrite non-compliant text that a change touches. Rewrite an old comment only when a change touches it.
+Write all docs, `AGENTS.md` included, commit messages (subject and body) and doc comments (`///`, `//!`) in ASD-STE100 Simplified Technical English. This rule is mandatory. Write for a reader who has not seen the code. Other code comments follow only the content rules. Rewrite non-compliant text that a change touches. Rewrite an old comment only when a change touches it.
 
 - Sentences: at most 20 words in a procedure, 25 in a description. One instruction for each sentence. Active voice.
 - No semicolons, no phrasal verbs, no `-ing` verb forms. Technical names such as `binding` are correct.
@@ -31,6 +31,8 @@ Content rules, for all comments too:
 - Give a measurement as a present fact ("costs 9.7 ms").
 - Remove filler (`deliberately`, `intentionally`, `genuinely`, `precisely`, `simply`, `actually`, `carefully`, `entirely`). Remove each adjective or adverb that does not change the meaning.
 - Use the real terms of the domain. Remove buzzwords and unexplained shorthand.
+- Do not use the names of the code as words of the text. `land`, `cut` and `relay` are names in the code, and a reader does not know them. Say what occurs in plain words, then give the code name in backticks if it helps.
+- A commit subject tells what the change does for the user or the developer. Bad: `land the editor's check of the cuts after edits`. Good: `keep the syntax check of the result editor when the user types`.
 - Write plain, literal headings. No introductions, no "worth noting", no text about the document itself.
 
 ## jj first, git parity
