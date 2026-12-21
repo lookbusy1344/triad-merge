@@ -17,12 +17,12 @@ mod jj_repo {
     use merge_app::file_list::{LIST_ID, count_id, dot_id, file_id, rest_count_id};
     use merge_app::split_window::{
         self, ABSORB_ID, ADD_ID, COMMITS_COUNT_ID, COMMITS_ID, CURRENT_ID, KEEP_ID, PLACEMENT_ID,
-        REFRESH_ID, SAVE_ID, SPLIT_ID, SUMMARY_ID, SplitStart, SplitWindow, UNDO_ID, commit_id,
-        description_id, remove_id, saved_id,
+        Proposal, REASON_ID, REFRESH_ID, SAVE_ID, SPLIT_ID, SUMMARY_ID, SplitStart, SplitWindow,
+        UNDO_ID, commit_id, description_id, remove_id, saved_id,
     };
     use merge_app::{ExitCode, WindowSettings};
     use merge_core::diff2::Side;
-    use merge_session::jj_native::{Placement, SplitRequest};
+    use merge_session::jj_native::{LineSide, LineTo, Placement, SplitRequest};
     use vcs_jj::config::ConfigEnv;
     use vcs_jj::testing::{Committed, Fixture, Held};
 
@@ -59,11 +59,23 @@ mod jj_repo {
         fixture: &Fixture,
         rev: Option<&str>,
     ) -> (Started, Reports) {
+        start_reporting(cx, fixture, rev, false)
+    }
+
+    /// The split window as [`start_on`] opens it, reporting JSON lines when `json` holds.
+    fn start_reporting(
+        cx: &mut TestAppContext,
+        fixture: &Fixture,
+        rev: Option<&str>,
+        json: bool,
+    ) -> (Started, Reports) {
         let start = SplitStart {
             cwd: fixture.root().as_std_path().to_owned(),
             rev: rev.map(str::to_owned),
             paths: Vec::new(),
             listed: None,
+            proposal: None,
+            json,
             settings: WindowSettings::default(),
             discovery: merge_session::repository::Discovery::new(ConfigEnv::default()),
         };
@@ -100,6 +112,8 @@ mod jj_repo {
             rev: None,
             paths: Vec::new(),
             listed: Some(listed),
+            proposal: None,
+            json: false,
             settings: WindowSettings::default(),
             discovery,
         };
@@ -466,6 +480,136 @@ mod jj_repo {
         assert_eq!(fixture.parents_of(&at), std::slice::from_ref(&first.commit.commit));
         assert_eq!(*reports.borrow(), ["Split 1 change into 1 commit"]);
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    /// `split --review` (spec §7.5.6): the window opens with the new commits, the choices and
+    /// the placement of the proposal, and Done writes them.
+    #[gpui_kit::test]
+    fn a_proposal_opens_with_its_commits_choices_and_placement_and_done_writes_it(
+        cx: &mut TestAppContext,
+    ) {
+        let (fixture, base) = working_copy();
+        let root = fixture.root().as_std_path();
+        let discovery = merge_session::repository::Discovery::new(ConfigEnv::default());
+        let plain = SplitRequest {
+            rev: None,
+            paths: &[],
+            commits: &[],
+            to: &[],
+            lines: &[],
+            placement: Placement::default(),
+            apply: false,
+            listed_at: None,
+        };
+        let operation = merge_session::jj_native::split(root, &[], &plain, &discovery)
+            .expect("the changes of @ list")
+            .listing;
+        let commits = ["Spell out the numbers".to_owned(), "Shout x".to_owned()];
+        // Change 2 stays, but its line 6 of a.txt, removed and added as SIX, goes into
+        // commit 1.
+        let six = [
+            LineTo { change: 2, side: LineSide::Removed, lines: 5..6, commit: 1 },
+            LineTo { change: 2, side: LineSide::Added, lines: 5..6, commit: 1 },
+        ];
+        let proposed = SplitRequest {
+            commits: &commits,
+            to: &[(1, 1), (3, 2)],
+            lines: &six,
+            placement: Placement::Parallel,
+            listed_at: Some(&operation),
+            ..plain
+        };
+        let listed = merge_session::jj_native::split(root, &[], &proposed, &discovery)
+            .expect("the proposal lists");
+        let start = SplitStart {
+            cwd: root.to_owned(),
+            rev: None,
+            paths: Vec::new(),
+            listed: Some(listed),
+            proposal: Some(Proposal {
+                commits: commits.to_vec(),
+                placement: Placement::Parallel,
+                notes: Vec::new(),
+            }),
+            json: false,
+            settings: WindowSettings::default(),
+            discovery,
+        };
+        let reports = Reports::default();
+        let record = std::rc::Rc::clone(&reports);
+        let report = move |text: &str| record.borrow_mut().push(text.to_owned());
+        let started = crate::common::start_tool(cx, start, |start, exit, cx| {
+            split_window::start(start, report, exit, cx)
+        });
+        // Each line of change 2 goes into commit 1, so the window shows it there.
+        assert_eq!(targets(cx, &started.view), [Some(1), Some(1), Some(2)]);
+        let blocked = cx.read(|cx| started.view.read(cx).split_blocked(cx).map(|t| t.to_string()));
+        assert_eq!(blocked, None, "each commit has a change and a description");
+        let focus = cx.read(|cx| started.view.read(cx).changes_focus_handle());
+        crate::common::act(cx, started.window, |window, cx| window.focus(&focus, cx));
+        press(cx, started.window, "enter");
+        assert_eq!(*reports.borrow(), ["Split 3 changes into 2 commits"]);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+        let (numbers, shout) =
+            (named(&fixture, "Spell out the numbers"), named(&fixture, "Shout x"));
+        assert_eq!(fixture.held_in(&numbers.commit, "a.txt"), Held::File(A_AFTER.to_vec()));
+        assert_eq!(fixture.held_in(&numbers.commit, "b.txt"), Held::File(B_BEFORE.to_vec()));
+        assert_eq!(fixture.held_in(&shout.commit, "a.txt"), Held::File(A_BEFORE.to_vec()));
+        assert_eq!(fixture.held_in(&shout.commit, "b.txt"), Held::File(B_AFTER.to_vec()));
+        // In parallel, each new commit is a child of the parent of @, and @ stays on it.
+        let at = fixture.working_copy_commit();
+        for commit in [&numbers.commit, &shout.commit, &at] {
+            assert_eq!(fixture.parents_of(commit), std::slice::from_ref(&base.commit));
+        }
+    }
+
+    /// `split --review --note` (spec §7.5.6): the row over the panes shows the reason for the
+    /// choice of the current change, escaped, until the window lists again.
+    #[gpui_kit::test]
+    fn the_reason_of_the_current_change_shows_over_the_panes_until_a_refresh(
+        cx: &mut TestAppContext,
+    ) {
+        let (fixture, _) = working_copy();
+        let root = fixture.root().as_std_path();
+        let discovery = merge_session::repository::Discovery::new(ConfigEnv::default());
+        let request = SplitRequest {
+            rev: None,
+            paths: &[],
+            commits: &[],
+            to: &[],
+            lines: &[],
+            placement: Placement::default(),
+            apply: false,
+            listed_at: None,
+        };
+        let listed = merge_session::jj_native::split(root, &[], &request, &discovery)
+            .expect("the changes of @ list");
+        let notes = vec![(1, "Spells out the number".to_owned()), (3, "\u{202e}x".to_owned())];
+        let start = SplitStart {
+            cwd: root.to_owned(),
+            rev: None,
+            paths: Vec::new(),
+            listed: Some(listed),
+            proposal: Some(Proposal {
+                commits: vec!["One".to_owned()],
+                placement: Placement::UnderWorkingCopy,
+                notes,
+            }),
+            json: false,
+            settings: WindowSettings::default(),
+            discovery,
+        };
+        let started = crate::common::start_tool(cx, start, |start, exit, cx| {
+            split_window::start(start, |_| {}, exit, cx)
+        });
+        assert_eq!(label(cx, started.window, REASON_ID), "Spells out the number");
+        press(cx, started.window, "secondary-down");
+        assert!(!shown(cx, started.window, REASON_ID), "change 2 has no reason");
+        press(cx, started.window, "secondary-down");
+        assert_eq!(label(cx, started.window, REASON_ID), "\\u202ex");
+        click(cx, started.window, REFRESH_ID);
+        assert_eq!(current(cx, &started.view), Some(0));
+        assert!(!shown(cx, started.window, REASON_ID), "a new listing has new numbers");
     }
 
     #[gpui_kit::test]
@@ -1001,6 +1145,45 @@ mod jj_repo {
         let before = (reports.borrow().len(), note(cx));
         click(cx, started.window, UNDO_ID);
         before == (reports.borrow().len(), note(cx))
+    }
+
+    /// `--review --json` (spec §7.5.6): each write and each Undo prints one JSON line, a
+    /// write as `--apply --json` prints it.
+    #[gpui_kit::test]
+    fn under_json_each_write_and_undo_reports_one_json_line(cx: &mut TestAppContext) {
+        let (fixture, _) = working_copy();
+        let (started, reports) = start_reporting(cx, &fixture, None, true);
+        send(cx, &started, "1");
+        describe(cx, &started, 1, "Spell out two");
+        click(cx, started.window, SAVE_ID);
+        click(cx, started.window, UNDO_ID);
+        send(cx, &started, "1");
+        describe(cx, &started, 1, "Spell it out");
+        click(cx, started.window, SPLIT_ID);
+        let lines = reports.borrow().clone();
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(lines.iter().all(|line| !line.contains('\n')), "{lines:?}");
+        let parsed: Vec<serde_json::Value> =
+            lines.iter().map(|line| serde_json::from_str(line).expect("JSON")).collect();
+        let [saved, undone, done] = &parsed[..] else { panic!("three lines") };
+        assert_eq!((&saved["event"], &saved["command"]), (&"write".into(), &"split".into()));
+        assert_eq!(saved["written"], true);
+        assert_eq!(saved["changes"][0]["to"], 1);
+        assert_eq!(saved["changes"][2]["to"], serde_json::Value::Null);
+        assert_eq!(saved["commits"][0]["description"], "Spell out two");
+        assert_eq!(
+            *undone,
+            serde_json::json!({
+                "event": "undo",
+                "command": "split",
+                "operation": saved["operation"],
+                "stale": false,
+            })
+        );
+        assert_eq!(done["event"], "write");
+        assert_eq!(done["changes"][0]["to"], 1);
+        assert_eq!(done["commits"][0]["description"], "Spell it out");
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 
     #[gpui_kit::test]
@@ -1616,6 +1799,40 @@ mod jj_repo {
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 
+    /// A refresh that finds children of the source keeps `Parallel` and blocks the write
+    /// until the user chooses `Under @` (spec §7.5.6).
+    #[gpui_kit::test]
+    fn a_source_that_gains_children_blocks_parallel_until_the_user_changes_it(
+        cx: &mut TestAppContext,
+    ) {
+        const BLOCKED: &str = "@ has children: choose “Under @”, not “Parallel”";
+        let (fixture, base) = working_copy();
+        let (started, reports) = start(cx, &fixture);
+        click(cx, started.window, PLACEMENT_ID);
+        let at = fixture.working_copy_commit();
+        fixture.commit_over(&[&at], "child", &[]);
+        click(cx, started.window, REFRESH_ID);
+        send(cx, &started, "1");
+        describe(cx, &started, 1, "Spell out two");
+        assert_eq!(label(cx, started.window, PLACEMENT_ID), "Parallel");
+        assert_eq!(label(cx, started.window, split_window::NOTE_ID), BLOCKED);
+        for write in [SAVE_ID, SPLIT_ID] {
+            click(cx, started.window, write);
+        }
+        assert_eq!(*reports.borrow(), Vec::<String>::new(), "nothing is written");
+        assert_eq!(started.finished.codes(), []);
+        click(cx, started.window, PLACEMENT_ID);
+        assert_eq!(label(cx, started.window, PLACEMENT_ID), "Under @");
+        click(cx, started.window, PLACEMENT_ID);
+        assert_eq!(label(cx, started.window, PLACEMENT_ID), "Under @", "Parallel is off");
+        click(cx, started.window, SPLIT_ID);
+        let written = named(&fixture, "Spell out two");
+        assert_eq!(written.parents, std::slice::from_ref(&base.commit));
+        let at = fixture.working_copy_commit();
+        assert_eq!(fixture.parents_of(&at), std::slice::from_ref(&written.commit.commit));
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
     /// `base` holds `a.txt` and `c.txt`. `work` on it changes line 2 of `a.txt` and deletes
     /// lines 2 and 3 of `c.txt`: changes 1 and 2. `@` on `work` adds `top.txt`.
     fn stack() -> (Fixture, Committed, Committed) {
@@ -2064,6 +2281,8 @@ mod git_repo {
             rev: None,
             paths: Vec::new(),
             listed: Some(listed),
+            proposal: None,
+            json: false,
             settings: WindowSettings::default(),
             discovery,
         };

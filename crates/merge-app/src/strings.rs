@@ -877,6 +877,13 @@ pub(crate) fn split_placement(placement: Placement) -> SharedString {
     }
 }
 
+/// Why the write is off while the new commits go beside `source`, which has children.
+pub(crate) fn parallel_blocked(source: &str) -> SharedString {
+    let under = split_placement(Placement::UnderWorkingCopy);
+    let parallel = split_placement(Placement::Parallel);
+    t!("route-blocked-parallel", source = source, under = &*under, parallel = &*parallel).into()
+}
+
 /// A listed change with the commit chosen for it now, after `→`, or `Stays in` `source`.
 pub(crate) fn split_change(change: &SplitChange, to: Option<usize>, source: &str) -> Row {
     let goes = to.map_or_else(
@@ -2289,6 +2296,8 @@ mod tests {
     fn the_apply_note_counts_moved_hunks_and_distinct_commits() {
         let absorbed = |hunks| Absorbed {
             operation: String::new(),
+            listing: String::new(),
+            messages: Vec::new(),
             at: vcs::CommitId::new(String::new()),
             hunks,
             destinations: Vec::new(),
@@ -2389,6 +2398,8 @@ mod tests {
         };
         let absorbed = Absorbed {
             operation: String::new(),
+            listing: String::new(),
+            messages: Vec::new(),
             at: vcs::CommitId::new(String::new()),
             hunks: vec![hunk(1, Goes::Into(change("kkkk", None)))],
             destinations: Vec::new(),
@@ -2438,6 +2449,8 @@ mod tests {
     fn the_apply_note_says_how_to_update_a_stale_working_copy() {
         let absorbed = Absorbed {
             operation: String::new(),
+            listing: String::new(),
+            messages: Vec::new(),
             at: vcs::CommitId::new(String::new()),
             hunks: vec![hunk(1, Goes::Into(change("kkkk", None)))],
             destinations: Vec::new(),

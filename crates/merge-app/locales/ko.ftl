@@ -211,6 +211,7 @@ route-count-rest = { $changes }은(는) 다른 { $commits }로
 count-other-commits = 커밋 { $count }개
 split-blocked-change = 커밋 { $commit }에 변경이 없습니다
 split-blocked-description = 커밋 { $commit }에 설명이 없습니다
+route-blocked-parallel = { $source }에 자식이 있습니다. ‘{ $parallel }’ 대신 ‘{ $under }’를 선택하세요
 
 ## Open dialog
 
@@ -545,6 +546,8 @@ err-parallel-with-children = { $commit }에 자식이 있습니다. --parallel�
 err-hidden-source = { $rev }는 숨겨진 커밋을 가리킵니다: 이후 작업이 다시 쓰거나 버렸습니다
 err-dragged-path = { $path }도 변경됩니다. 파일과 그 파일을 대체하는 디렉터리를 함께 옮기세요
 err-repository-moved = 작업 { $op } 이후 저장소가 바뀌었습니다. 헝크를 다시 나열하세요
+err-not-listing-token = { $token }은(는) 목록의 토큰이 아닙니다. 변경을 다시 나열하세요
+err-listing-changed = 변경이 목록 { $token }과(와) 다릅니다. 변경을 다시 나열하세요
 err-git-in-progress = git { $command }이(가) 끝나지 않았습니다. 먼저 끝내거나 중단하세요
 err-index-conflicted = 인덱스에 충돌이 있습니다. 먼저 해결하세요
 err-working-copy-moved = 목록 { $id } 이후 작업 사본이 바뀌었습니다. 변경을 다시 나열하세요

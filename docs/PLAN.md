@@ -4,7 +4,7 @@
 
 ## 1. Status
 
-At 2026-12-19.
+At 2026-12-21.
 
 The merge and diff tool is built and stable in regular use. v0.7.0, the workspace version, is the latest release. No open work prevents 1.0.
 
@@ -13,6 +13,7 @@ The merge and diff tool is built and stable in regular use. v0.7.0, the workspac
 | Engine and front ends | Built: headless CLI, merge and diff windows, directory diff, a read-only image window, native saves, recovery, file watches and bounded reads | Parts A, B, D |
 | Review tools | Built: folds, comparison filters, line picks, unified diff, patch export, moved blocks, duplicate suggestions and marks on lookalike characters | §A4, §A6. Spec §4–§6 |
 | Line origins and syntax | Built: revision chips and 20 highlighted languages | Parts C, F |
+| Agent review | Built: split, absorb and merge windows open with the proposal of an agent, with its reasons. JSON lines report what the user accepted | `DESIGN.md` §A15. `USER-GUIDE.md` §6 |
 | jj-native tools | Built: stack resolution, operation history, absorb and split into commits on one routing, with Absorb in the split window, evolog, interdiff and headless reuse of resolutions. Conflicts in diffs open as merges | Part I |
 | Platforms | macOS, Linux and Windows builds. GNOME Wayland checked in a software-rendered VM. Windows x64 windows and tool integration checked on hardware | §E7 |
 | Accessibility and languages | Labelled controls and 14 UI languages. The catalogues share the English message IDs and arguments. Merge menus identify region picks, picks for all unresolved conflicts and whole-file picks. Diff menus identify the unified view. Labels for git stage and unstage identify changes to the index. The release checklist asks for a review by native speakers. Spoken screen-reader checks are postponed. | §A6.6, §E3.6, part J below |
@@ -296,3 +297,7 @@ Built: split and absorb are two presets of one routing tool. Split is absorb wit
 - Tests in `vcs-jj/tests/jj/split.rs`, `vcs-jj/tests/jj/absorb.rs`, `vcs-git/tests/split.rs`, `merge-cli/src/args.rs` and `merge-app/tests/split.rs`.
 
 Open: lines of a hunk into an existing commit (§L6).
+
+## M. Review of agent proposals
+
+Built: `--review`, `--note` and `--json` on split and absorb, and `--commands` in the merge window. Spec §6.1, §7.5.3, §7.5.6. `DESIGN.md` §A15. `USER-GUIDE.md` §6. `examples/agent-skill/SKILL.md` is an example skill that tells an agent how to use triad. `resolve PATH --inspect` prints the regions of a conflicted file, numbered as `--commands` numbers them (spec §7.4).

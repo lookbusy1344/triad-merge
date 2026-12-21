@@ -274,6 +274,7 @@ count-other-commits =
     }
 split-blocked-change = Commit { $commit } hat keine Änderung
 split-blocked-description = Commit { $commit } hat keine Beschreibung
+route-blocked-parallel = { $source } hat Kinder: „{ $under }“ statt „{ $parallel }“ wählen
 
 ## Open dialog
 
@@ -611,6 +612,8 @@ err-parallel-with-children = { $commit } hat Kinder; --parallel teilt nur einen 
 err-hidden-source = { $rev } bezeichnet einen verborgenen Commit: eine spätere Operation hat ihn umgeschrieben oder aufgegeben
 err-dragged-path = { $path } würde sich auch ändern: Datei und ersetzendes Verzeichnis gemeinsam verschieben
 err-repository-moved = das Repository hat sich seit Operation { $op } geändert; Hunks erneut auflisten
+err-not-listing-token = { $token } ist kein Token einer Auflistung; Änderungen erneut auflisten
+err-listing-changed = die Änderungen weichen von Auflistung { $token } ab; Änderungen erneut auflisten
 err-git-in-progress = git { $command } ist nicht abgeschlossen; zuerst abschließen oder abbrechen
 err-index-conflicted = der Index enthält Konflikte; zuerst auflösen
 err-working-copy-moved = die Arbeitskopie hat sich seit Liste { $id } geändert; Änderungen erneut auflisten

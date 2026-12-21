@@ -30,13 +30,14 @@ use merge_session::jj_native::{
 };
 use merge_session::repository::Discovery;
 use merge_session::resolve::ResolveError;
+use merge_session::route_json::ReviewEvent;
 use vcs::{ChangeInfo, IdKind};
 
 use crate::diff_window::DiffWindow;
 use crate::file_list::RouteMenu;
 use crate::new_commits::{self, NewCommits};
 use crate::pick_list;
-use crate::route_host::{self, Frame, Host, HostParts, LISTED, PARENTS_TITLE, RouteHost};
+use crate::route_host::{self, Frame, Host, HostParts, LISTED, PARENTS_TITLE, Reporter, RouteHost};
 use crate::route_view::{self, RoutedChange, Source, Targets};
 use crate::strings::AbsorbTo;
 use crate::tool_window::{self, Note};
@@ -59,6 +60,7 @@ pub const NOTE_ID: &str = "absorb-note";
 pub const EMPTY_ID: &str = "absorb-empty";
 pub const SUMMARY_ID: &str = "absorb-summary";
 pub const CURRENT_ID: &str = "absorb-current";
+pub const REASON_ID: &str = "absorb-reason";
 
 /// The id of the row of destination `destination`, counted from 0, children first.
 #[must_use]
@@ -91,6 +93,10 @@ pub struct AbsorbStart {
     /// The new commits and choices of the split window that this window takes over; none for
     /// a window that `absorb` opens.
     pub handed: Option<Handed>,
+    /// Report each write and Undo as a JSON line, as `--review --json` asks.
+    pub json: bool,
+    /// The reason for the choice of each `(hunk, text)` of `listed`, hunk from 1.
+    pub notes: Vec<(usize, String)>,
     pub settings: WindowSettings,
     pub discovery: Discovery,
 }
@@ -133,11 +139,11 @@ pub fn start(
     exit: impl Fn(ExitCode, &mut App) + 'static,
     cx: &mut App,
 ) -> Opening<AbsorbWindow> {
-    let settings = start.settings.clone();
+    let (settings, json) = (start.settings.clone(), start.json);
     route_host::open(
         &settings,
         strings::absorb_title(),
-        parts(Box::new(report), tool_window::Close::new(exit)),
+        parts(Reporter::new(Box::new(report), json), tool_window::Close::new(exit)),
         route_host::request_close::<AbsorbWindow>,
         move |host| AbsorbWindow::new(start, host),
         AbsorbWindow::opened,
@@ -166,7 +172,7 @@ pub(crate) fn take_window(
 }
 
 /// The parts of an absorb window's host, with its new commits.
-fn parts(report: Box<dyn Fn(&str)>, exit: tool_window::Close) -> HostParts {
+fn parts(report: Reporter, exit: tool_window::Close) -> HostParts {
     let labels = new_commits::Labels {
         row: strings::absorb_new_commit,
         description: strings::absorb_new_description,
@@ -273,6 +279,7 @@ impl AbsorbWindow {
     /// Take the new commits and the writes that the split window handed over, then show the
     /// listing made before the window opened, or list.
     fn opened(&mut self, cx: &mut Context<Self>) {
+        self.host.set_notes(std::mem::take(&mut self.start.notes));
         if let Some(handed) = self.start.handed.take() {
             self.host.commits.preset(handed.commits);
             self.host.placement = handed.placement;
@@ -402,7 +409,7 @@ impl AbsorbWindow {
         if !self.can_apply(cx) {
             return;
         }
-        let operation = listed.operation.clone();
+        let listing = listed.listing.clone();
         let (to, lines) = self.host.routing.choices(cx);
         // A hunk with no target of its own, a divided one included, stays in @.
         let mut choices: Vec<HunkChoice> = (1..=self.hunks().len()).map(HunkChoice::Keep).collect();
@@ -420,7 +427,7 @@ impl AbsorbWindow {
         let lines = lines.into_iter().map(|line| LineTo { commit: line.commit - new, ..line });
         let commits = self.host.commits.typed(cx);
         self.close_after_write = close;
-        self.run((choices, lines.collect()), commits, true, Some(operation), cx);
+        self.run((choices, lines.collect()), commits, true, Some(listing), cx);
     }
 
     /// `absorb` with `choices` and the new commits `commits` describes, writing when `apply`
@@ -434,6 +441,7 @@ impl AbsorbWindow {
         cx: &mut Context<Self>,
     ) {
         self.host.busy = true;
+        self.host.clear_notes();
         let AbsorbStart { cwd, paths, into, from, discovery, .. } = &self.start;
         let (cwd, paths, into, from, discovery) =
             (cwd.clone(), paths.clone(), into.clone(), from.clone(), discovery.clone());
@@ -459,8 +467,10 @@ impl AbsorbWindow {
     fn ran(&mut self, ran: Result<Absorbed, ResolveError>, applied: bool, cx: &mut Context<Self>) {
         self.host.busy = false;
         let applied = applied.then(|| ran.as_ref().ok().map(strings::absorb_note)).flatten();
-        if let Some(note) = &applied {
-            (self.host.report)(note);
+        if let (Some(note), Ok(absorbed)) = (&applied, &ran) {
+            self.host
+                .report
+                .tell(note, &ReviewEvent::AbsorbWrite { absorbed, placement: self.host.placement });
         }
         if self.host.end_if_closing(cx) {
             if let Err(error) = &ran {
@@ -528,9 +538,7 @@ impl AbsorbWindow {
     /// that `--from` names lists again by its change ID, or by its commit ID while the change
     /// is divergent. A move of `@` thus keeps the window on it.
     fn listed(&mut self, listed: Absorbed, cx: &mut Context<Self>) {
-        if listed.has_children {
-            self.host.placement = Placement::UnderWorkingCopy;
-        }
+        self.host.set_children(listed.has_children, strings::absorb_source(&listed));
         if self.start.from.is_some()
             && let Some(relist) = &listed.relist
         {
@@ -600,8 +608,7 @@ impl AbsorbWindow {
     fn render_changes(&self, cx: &mut Context<Self>) -> AnyElement {
         let busy_or_unlisted = self.host.busy || self.listed.is_none();
         let add = self.host.commits.add_button(busy_or_unlisted, Self::add_commit, cx);
-        let has_children = self.listed.as_ref().is_some_and(|listed| listed.has_children);
-        let placement = self.host.placement_button(busy_or_unlisted || has_children, cx);
+        let placement = self.host.placement_button(busy_or_unlisted, cx);
         let targets = self.destinations().len() + self.host.commits.count();
         let rows = self.render_commits(cx);
         let commits = self.host.commit_list(targets, vec![placement, add], rows);
@@ -624,7 +631,8 @@ impl AbsorbWindow {
             let to = self.host.routing.targets(cx)[hunk]
                 .and_then(|to| absorb_to(self.destinations(), to));
             let row = strings::absorb_hunk(&self.hunks()[hunk], to, &self.source_name());
-            route_view::current_row(CURRENT_ID, &row, cx).into_any_element()
+            let reason = self.host.reason(hunk).map(|text| (REASON_ID, text));
+            route_view::current_row(CURRENT_ID, &row, reason, cx).into_any_element()
         });
         self.host.changes_area(current, commits, Self::finish, cx).map_or_else(
             || self.host.changes_placeholder().into_any_element(),

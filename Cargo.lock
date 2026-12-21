@@ -9488,6 +9488,7 @@ dependencies = [
  "merge-app",
  "merge-cli",
  "merge-config",
+ "merge-content",
  "merge-core",
  "merge-session",
  "serde_json",

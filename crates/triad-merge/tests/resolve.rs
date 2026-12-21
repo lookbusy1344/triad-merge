@@ -24,6 +24,22 @@ fn triad(dir: &Utf8Path, args: &[&str]) -> Output {
     triad_with_jj_config(dir, &LOGS.path().join("no-jjconfig.toml"), args)
 }
 
+/// The token on the first line of the text of `resolve --inspect`, and the lines after it.
+fn listing_line(text: &str) -> (&str, &str) {
+    let (first, rest) = text.split_once('\n').expect("a first line");
+    let token = first.strip_prefix("at listing ").expect("the listing line first");
+    assert!(merge_content::digest::is_digest(token), "{token}");
+    (token, rest)
+}
+
+/// The token that the JSON of `resolve --inspect` gives, taken out of `json`.
+fn take_listing(json: &mut serde_json::Value) -> String {
+    let token = json.as_object_mut().and_then(|object| object.remove("listing"));
+    let token = token.and_then(|token| token.as_str().map(str::to_owned)).expect("a listing");
+    assert!(merge_content::digest::is_digest(&token), "{token}");
+    token
+}
+
 static LOGS: std::sync::LazyLock<tempfile::TempDir> =
     std::sync::LazyLock::new(|| tempfile::tempdir().expect("log dir"));
 
@@ -346,9 +362,238 @@ fn a_git_save_of_one_of_three_conflicts_reopens_with_the_two_left() {
     assert_eq!(staged(&fixture, "a.txt"), ALL_TAKEN);
 }
 
+/// Spec §7.4: `resolve PATH --inspect` prints the regions in the numbers of `--commands`.
+#[test]
+fn inspect_prints_the_regions_of_a_git_conflict_and_writes_nothing() {
+    let (fixture, _) = git_stopped(&["a.txt"], [b"a\nb\nc\n", b"a\nL\nc\n", b"a\nR\nc\n"]);
+    let result = triad(fixture.root(), &["resolve", "a.txt", "--inspect"]);
+    let text = "unchanged bases 0..1 sides 0..1 0..1\n\
+                conflict bases 1..2 sides 1..2 1..2\n\
+                unchanged bases 2..3 sides 2..3 2..3\n\
+                conflicts: 1\n";
+    let (code, out, err) = outcome(&result);
+    assert_eq!((code, err.as_str()), (Some(CONFLICTS), ""));
+    let (text_token, regions) = listing_line(&out);
+    assert_eq!(regions, text);
+    assert!(!fixture.root().join("a.txt").exists(), "nothing written");
+    let terms_held = terms(&fixture.open(), "a.txt");
+    assert_eq!(terms_held, [file(b"a\nL\nc\n"), file(b"a\nR\nc\n"), file(b"a\nb\nc\n")]);
+
+    let result = triad(fixture.root(), &["resolve", "a.txt", "--inspect", "--json"]);
+    assert_eq!(result.status.code(), Some(CONFLICTS));
+    let mut json: serde_json::Value = serde_json::from_slice(&result.stdout).expect("JSON");
+    assert_eq!(take_listing(&mut json), text_token);
+    let range = |start: u32| serde_json::json!([start, start + 1]);
+    let region = |kind: &str, start| serde_json::json!({"kind": kind, "bases": [range(start)], "sides": [range(start), range(start)]});
+    assert_eq!(
+        json,
+        serde_json::json!({
+            "schema": 1,
+            "command": "resolve",
+            "path": "a.txt",
+            "sides": 2,
+            "conflicts": 1,
+            "regions": [region("unchanged", 0), region("conflict", 1), region("unchanged", 2)],
+        })
+    );
+}
+
+/// The index that `--inspect` prints is the index that `--commands` picks.
+#[test]
+fn a_region_that_inspect_numbers_is_the_region_that_commands_pick() {
+    let (fixture, _) = git_stopped(&["a.txt"], [b"a\nb\nc\n", b"a\nL\nc\n", b"a\nR\nc\n"]);
+    let result = triad(fixture.root(), &["resolve", "a.txt", "--inspect", "--json"]);
+    let json: serde_json::Value = serde_json::from_slice(&result.stdout).expect("JSON");
+    let regions = json["regions"].as_array().expect("regions");
+    let conflict = regions.iter().position(|r| r["kind"] == "conflict").expect("a conflict");
+    let pick = format!(r#"{{"Pick":{{"region":{conflict},"sources":[{{"Side":1}}]}}}}"#);
+    let commands = fixture.write("commands.jsonl", pick.as_bytes());
+    let args = ["resolve", "a.txt", "--headless", "--commands", commands.as_str()];
+    assert_eq!(
+        outcome(&triad(fixture.root(), &args)),
+        (Some(RESOLVED), String::new(), String::new())
+    );
+    assert_eq!(read(fixture.root(), "a.txt"), b"a\nR\nc\n");
+}
+
+/// The token of `--inspect` lets `--commands` apply to the merge that it listed.
+#[test]
+fn commands_with_the_token_of_the_inspect_apply() {
+    let (fixture, _) = git_stopped(&["a.txt"], [b"a b\n", b"A b\n", b"a B\n"]);
+    let result = triad(fixture.root(), &["resolve", "a.txt", "--inspect", "--json"]);
+    let mut json: serde_json::Value = serde_json::from_slice(&result.stdout).expect("JSON");
+    let token = take_listing(&mut json);
+    let commands =
+        fixture.write("commands.jsonl", br#"{"Pick":{"region":0,"sources":[{"Side":1}]}}"#);
+    let args =
+        ["resolve", "a.txt", "--headless", "--commands", commands.as_str(), "--listed-at", &token];
+    assert_eq!(
+        outcome(&triad(fixture.root(), &args)),
+        (Some(RESOLVED), String::new(), String::new())
+    );
+    assert_eq!(read(fixture.root(), "a.txt"), b"a B\n");
+}
+
+/// Other flags give other regions: the token of `--inspect` without them is refused, in
+/// the window and without it, before anything is written.
+#[test]
+fn commands_with_the_token_of_another_merge_are_refused_before_any_window_or_write() {
+    let (fixture, _) = git_stopped(&["a.txt"], [b"a b\n", b"A b\n", b"a B\n"]);
+    let result = triad(fixture.root(), &["resolve", "a.txt", "--inspect", "--json"]);
+    let mut json: serde_json::Value = serde_json::from_slice(&result.stdout).expect("JSON");
+    let token = take_listing(&mut json);
+    let commands =
+        fixture.write("commands.jsonl", br#"{"Pick":{"region":0,"sources":[{"Side":1}]}}"#);
+    let refused = format!(
+        "triad-merge: the merge differs from listing {token}; \
+         run resolve --inspect again with the flags of this resolve\n"
+    );
+    let by_word = ["--hunk-level", "word", "--commands", commands.as_str(), "--listed-at", &token];
+    for headless in [&["--headless"][..], &[]] {
+        let args = [&["resolve", "a.txt"][..], headless, &by_word].concat();
+        assert_eq!(
+            outcome(&triad(fixture.root(), &args)),
+            (Some(ERROR), String::new(), refused.clone()),
+            "{headless:?}"
+        );
+        assert!(!fixture.root().join("a.txt").exists(), "nothing written");
+    }
+}
+
+/// The window applies `--commands` only with the token of `--inspect`.
+#[test]
+fn commands_in_the_window_without_a_token_are_refused() {
+    let (fixture, _) = git_stopped(&["a.txt"], [b"a\nb\nc\n", b"a\nL\nc\n", b"a\nR\nc\n"]);
+    let commands =
+        fixture.write("commands.jsonl", br#"{"Pick":{"region":1,"sources":[{"Side":1}]}}"#);
+    let (code, out, err) =
+        outcome(&triad(fixture.root(), &["resolve", "a.txt", "--commands", commands.as_str()]));
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (
+            Some(ERROR),
+            "",
+            "triad-merge: resolve --commands in the window needs --listed-at TOKEN, the listing \
+             that resolve --inspect printed\n"
+        )
+    );
+}
+
+/// The flags of `resolve` set the regions: by word, both edits of the line merge.
+#[test]
+fn inspect_merges_with_the_flags_of_resolve() {
+    let (fixture, _) = git_stopped(&["a.txt"], [b"a b\n", b"A b\n", b"a B\n"]);
+    let args = ["resolve", "a.txt", "--inspect", "--json", "--hunk-level", "word"];
+    let result = triad(fixture.root(), &args);
+    assert_eq!(result.status.code(), Some(RESOLVED), "{}", outcome(&result).2);
+    let json: serde_json::Value = serde_json::from_slice(&result.stdout).expect("JSON");
+    assert_eq!(json["conflicts"], 0);
+    assert_eq!(
+        json["regions"],
+        serde_json::json!([{"kind": "word-merged", "bases": [[0, 1]], "sides": [[0, 1], [0, 1]], "text": "A B\n"}])
+    );
+}
+
+/// A file that `resolve PATH` refuses gives the same error under `--inspect`.
+#[test]
+fn inspect_refuses_what_resolve_refuses_with_its_error() {
+    let fixture = vcs_git::testing::Fixture::new();
+    fixture.commit("one", &[("a.txt", b"a\n")]);
+    let headless = outcome(&triad(fixture.root(), &["resolve", "a.txt", "--headless"]));
+    assert_eq!(headless.0, Some(ERROR));
+    let inspect = outcome(&triad(fixture.root(), &["resolve", "a.txt", "--inspect"]));
+    assert_eq!(inspect, (Some(ERROR), String::new(), headless.2));
+}
+
 mod jj_repo {
     use super::*;
     use vcs_jj::testing::{Held, Op, ToolOutcome};
+
+    /// A conflict of three sides gives two bases and three sides in each region.
+    #[test]
+    fn inspect_prints_each_side_of_a_jj_conflict_of_three_sides() {
+        let fixture = vcs_jj::testing::Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[("a.txt", b"a\n")]);
+        let sides = [b"1\n", b"2\n", b"3\n"]
+            .map(|text| fixture.commit_on(&[&base], "side", &[("a.txt", text)]));
+        fixture.check_out(&sides.each_ref());
+        fixture.check_out_to_disk();
+        let result = triad(fixture.root(), &["resolve", "a.txt", "--inspect", "--json"]);
+        assert_eq!(result.status.code(), Some(CONFLICTS), "{}", outcome(&result).2);
+        let json: serde_json::Value = serde_json::from_slice(&result.stdout).expect("JSON");
+        assert_eq!((&json["sides"], &json["conflicts"]), (&3.into(), &1.into()));
+        assert_eq!(
+            json["regions"],
+            serde_json::json!([{"kind": "conflict", "bases": [[0, 1], [0, 1]], "sides": [[0, 1], [0, 1], [0, 1]]}])
+        );
+    }
+
+    /// With `-r`, the conflict comes from that commit, and the repository does not change.
+    #[test]
+    fn inspect_of_a_jj_commit_reads_its_conflict_and_writes_nothing() {
+        let fixture = vcs_jj::testing::Fixture::new();
+        let parent = fixture.commit_on(&[], "parent", &[("a.txt", b"x\n1\n")]);
+        let child = fixture.commit_on(&[&parent], "child", &[("a.txt", b"x\n2\n")]);
+        fixture.amend(&parent, &[("a.txt", b"x\n3\n")]);
+        let operations = fixture.operation_count();
+        let args = ["resolve", "a.txt", "-r", &child.change_id, "--inspect"];
+        let text = "unchanged bases 0..1 sides 0..1 0..1\nconflict bases 1..2 sides 1..2 1..2\nconflicts: 1\n";
+        let (code, out, err) = outcome(&triad(fixture.root(), &args));
+        assert_eq!((code, err.as_str()), (Some(CONFLICTS), ""));
+        assert_eq!(listing_line(&out).1, text);
+        assert_eq!(fixture.operation_count(), operations, "nothing written");
+    }
+
+    /// Spec §7.4: `--listed-at` holds in a jj commit too. A token of another merge writes
+    /// nothing into the commit.
+    #[test]
+    fn commands_in_a_jj_commit_with_the_token_of_another_merge_are_refused() {
+        let fixture = vcs_jj::testing::Fixture::new();
+        let parent = fixture.commit_on(&[], "parent", &[("a.txt", b"x\n1\n")]);
+        let child = fixture.commit_on(&[&parent], "child", &[("a.txt", b"x\n2\n")]);
+        fixture.amend(&parent, &[("a.txt", b"x\n3\n")]);
+        let inspect = ["resolve", "a.txt", "-r", &child.change_id, "--inspect", "--json"];
+        let result = triad(fixture.root(), &inspect);
+        let mut json: serde_json::Value = serde_json::from_slice(&result.stdout).expect("JSON");
+        let token = take_listing(&mut json);
+        let other =
+            if token == "0000000000000000" { "1111111111111111" } else { "0000000000000000" };
+        // Outside the working copy, so no snapshot records it.
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let commands = dir.path().join("commands.jsonl");
+        std::fs::write(&commands, br#"{"Pick":{"region":1,"sources":[{"Side":1}]}}"#)
+            .expect("written");
+        let commands = commands.to_str().expect("UTF-8");
+        let operations = fixture.operation_count();
+        let write = |listed_at: &str| {
+            let args = [
+                "resolve",
+                "a.txt",
+                "-r",
+                &child.change_id,
+                "--headless",
+                "--commands",
+                commands,
+                "--listed-at",
+                listed_at,
+            ];
+            outcome(&triad(fixture.root(), &args))
+        };
+        assert_eq!(
+            write(other),
+            (
+                Some(ERROR),
+                String::new(),
+                format!(
+                    "triad-merge: the merge differs from listing {other}; \
+                     run resolve --inspect again with the flags of this resolve\n"
+                )
+            )
+        );
+        assert_eq!(fixture.operation_count(), operations, "nothing written");
+        let (code, _, err) = write(&token);
+        assert_eq!((code, err.as_str()), (Some(RESOLVED), ""));
+    }
 
     /// A jj conflict in `a.txt` between `left` and `right` over `a\n`, checked out to disk.
     /// Returns jj's labels for the base, left and right.

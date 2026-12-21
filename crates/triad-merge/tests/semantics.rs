@@ -418,6 +418,9 @@ mod jj_repo {
         assert_eq!(code(&inspect(repo.root().as_std_path(), &[])), CONFLICTS);
         assert_eq!(code(&inspect(world.dir.path(), &["--merge-semantics", "jj"])), CONFLICTS);
         assert_eq!(code(&inspect(repo.root().as_std_path(), &["--merge-semantics", "git"])), ERROR);
+        // Outside each repository, the output's directory gives the semantics, as for a merge.
+        let output = repo.root().join("out.txt");
+        assert_eq!(code(&inspect(world.dir.path(), &["-o", output.as_str()])), CONFLICTS);
     }
 
     #[test]

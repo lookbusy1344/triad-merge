@@ -4,10 +4,11 @@
 use std::ops::Range;
 use std::path::Path;
 
+use camino::Utf8Path;
 use merge_content::ByteLimit;
 use merge_core::diff::DiffOptions;
 use merge_core::diff2::{self, Kind2};
-use merge_core::document::{Labels, MergeOptions, OutputEnding};
+use merge_core::document::{Labels, MergeDocument, MergeOptions, OutputEnding};
 use merge_core::merge3::{Kind, LEFT, RIGHT, word_merge};
 use merge_core::patch::{self, Scope, Titles, Unified};
 use merge_core::text::{Encoding, Text, output_encoding, share_fallback};
@@ -29,6 +30,8 @@ const ENCODING_MISMATCH: &str = "encoding-mismatch";
 struct MergeReport {
     schema: u32,
     command: &'static str,
+    /// The token that `--commands FILE --listed-at` takes for the same files and flags.
+    listing: String,
     encodings: MergeEncodings,
     output_encoding: &'static str,
     /// The saved merge's line endings: `lf`, `crlf`, `mixed` or `none`.
@@ -61,6 +64,30 @@ struct MergeEncodings {
     base: &'static str,
     left: &'static str,
     right: &'static str,
+}
+
+/// The regions of a conflict that `resolve PATH --inspect` prints (spec §7.4).
+#[derive(Serialize)]
+struct ResolveReport<'a> {
+    schema: u32,
+    command: &'static str,
+    path: &'a str,
+    /// The token that `resolve PATH --commands FILE --listed-at` takes.
+    listing: String,
+    sides: usize,
+    conflicts: usize,
+    regions: Vec<ResolveRegion>,
+}
+
+/// A region with one line range for each base and one for each side.
+#[derive(Serialize)]
+struct ResolveRegion {
+    kind: &'static str,
+    bases: Vec<[usize; 2]>,
+    sides: Vec<[usize; 2]>,
+    /// A word-merged region's text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -128,14 +155,16 @@ struct DiffRegion {
 
 /// The merge's regions under `options` and the semantics of `mode`, and the exit code: 0
 /// without conflicts, 1 with. The regions are the ones a headless merge with the same
-/// options numbers its commands by: syntax boundaries included, in the language the inputs'
-/// names give. Each input holds at most `limit` bytes.
+/// options numbers its commands by: syntax boundaries included, in `language`, or without one
+/// in the language that the first line of an input names. Each input holds at most `limit`
+/// bytes.
 ///
 /// # Errors
 ///
 /// [`CliError`] when an input cannot be read, passes `limit` or cannot be decoded.
 pub fn inspect(
     files: &MergeFiles,
+    language: Option<Language>,
     options: MergeOptions,
     mode: Mode,
     ending: OutputEnding,
@@ -148,7 +177,6 @@ pub fn inspect(
         hunk_level: mode.hunk_level,
         ..options
     };
-    let language = Language::of_run(files.paths(), None, None);
     let document = load(files, options, Labels::none(), language, limit)?;
     let inputs = document.inputs();
     let (base, left, right) = (&inputs.bases()[0], &inputs.sides()[LEFT], &inputs.sides()[RIGHT]);
@@ -170,6 +198,7 @@ pub fn inspect(
     let report = MergeReport {
         schema: SCHEMA,
         command: "inspect",
+        listing: merge_session::replay::listing(&document),
         encodings: MergeEncodings {
             base: encoding_name(encodings[0]),
             left: encoding_name(encodings[1]),
@@ -218,6 +247,59 @@ pub fn inspect(
             .map(|d| format!("duplicate left {} right {}", dots(d.left), dots(d.right)));
         let lines = regions.chain(moves).chain(duplicates);
         to_text(&report.warnings, lines, &format!("conflicts: {}", report.conflicts))
+    };
+    Ok((text, code))
+}
+
+/// The token of the listing of `document`, the conflict at `path` that `resolve` loaded, then
+/// its regions, numbered as `--commands` numbers them, and the exit code: 0 without
+/// conflicts, 1 with (spec §7.4).
+///
+/// # Errors
+///
+/// [`CliError`] when the JSON cannot be written.
+pub fn resolve_regions(
+    document: &MergeDocument,
+    path: &Utf8Path,
+    json: bool,
+) -> Result<(String, ExitCode), CliError> {
+    let spans = |ranges: &[Range<usize>]| ranges.iter().map(span).collect::<Vec<_>>();
+    let same_change = document.options().same_change;
+    let regions: Vec<ResolveRegion> = document
+        .regions()
+        .iter()
+        .map(|r| ResolveRegion {
+            kind: merge_kind(r.kind),
+            bases: spans(&r.bases),
+            sides: spans(&r.sides),
+            text: (r.kind == Kind::WordMerged)
+                .then(|| word_merge(document.inputs(), r, same_change))
+                .flatten(),
+        })
+        .collect();
+    let path = path.components().map(|name| name.as_str()).collect::<Vec<_>>().join("/");
+    let report = ResolveReport {
+        schema: SCHEMA,
+        command: "resolve",
+        path: &path,
+        listing: merge_session::replay::listing(document),
+        sides: document.inputs().sides().len(),
+        conflicts: regions.iter().filter(|r| r.kind == CONFLICT).count(),
+        regions,
+    };
+    let code = exit_code(report.conflicts);
+    let text = if json {
+        to_json(&report)?
+    } else {
+        let ranges = |ranges: &[[usize; 2]]| {
+            ranges.iter().map(|&range| dots(range)).collect::<Vec<_>>().join(" ")
+        };
+        let lines = report
+            .regions
+            .iter()
+            .map(|r| format!("{} bases {} sides {}", r.kind, ranges(&r.bases), ranges(&r.sides)));
+        let lines = std::iter::once(format!("at listing {}", report.listing)).chain(lines);
+        to_text(&[], lines, &format!("conflicts: {}", report.conflicts))
     };
     Ok((text, code))
 }
@@ -515,6 +597,7 @@ mod tests {
         let endings = |ending| {
             let (out, _) = inspect(
                 &files.merge(),
+                None,
                 MergeOptions::default(),
                 GIT,
                 ending,
@@ -530,6 +613,7 @@ mod tests {
         let unbroken = three(b"a", b"a", b"a");
         let (out, _) = inspect(
             &unbroken.merge(),
+            None,
             MergeOptions::default(),
             GIT,
             KEEP,
@@ -544,6 +628,7 @@ mod tests {
     fn inspect_json_lists_regions_and_conflicts() {
         let (out, code) = inspect(
             &conflict().merge(),
+            None,
             MergeOptions::default(),
             GIT,
             KEEP,
@@ -552,8 +637,11 @@ mod tests {
         )
         .expect("ok");
         assert_eq!(code, ExitCode::Conflicts);
+        let mut json = json_of(&out);
+        let listing = json.as_object_mut().and_then(|o| o.remove("listing")).expect("a listing");
+        assert!(merge_content::digest::is_digest(listing.as_str().expect("a string")));
         assert_eq!(
-            json_of(&out),
+            json,
             json!({
                 "schema": 1,
                 "command": "inspect",
@@ -582,6 +670,7 @@ mod tests {
     fn inspect_json_lists_each_sides_moves() {
         let (out, code) = inspect(
             &moved_twice().merge(),
+            None,
             MergeOptions::default(),
             GIT,
             KEEP,
@@ -603,6 +692,7 @@ mod tests {
     fn inspect_json_lists_blocks_the_merge_takes_twice() {
         let (out, _) = inspect(
             &moved_twice().merge(),
+            None,
             MergeOptions::default(),
             GIT,
             KEEP,
@@ -617,6 +707,7 @@ mod tests {
     fn inspect_text_prints_moves_after_the_regions() {
         let (out, _) = inspect(
             &moved_twice().merge(),
+            None,
             MergeOptions::default(),
             GIT,
             KEEP,
@@ -644,6 +735,7 @@ mod tests {
         let by_word = Mode { hunk_level: merge_core::merge3::HunkLevel::Word, ..GIT };
         let (out, code) = inspect(
             &files.merge(),
+            None,
             MergeOptions::default(),
             by_word,
             KEEP,
@@ -660,9 +752,16 @@ mod tests {
                   "text": "y = 2;\n" }
             ])
         );
-        let (line, code) =
-            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, true, ByteLimit::DEFAULT)
-                .expect("ok");
+        let (line, code) = inspect(
+            &files.merge(),
+            None,
+            MergeOptions::default(),
+            GIT,
+            KEEP,
+            true,
+            ByteLimit::DEFAULT,
+        )
+        .expect("ok");
         assert_eq!(code, ExitCode::Conflicts);
         assert_eq!(json_of(&line)["regions"][1]["kind"], "conflict");
     }
@@ -671,9 +770,16 @@ mod tests {
     fn inspect_keeps_the_same_change_a_conflict_when_the_mode_says_so() {
         let files = three(b"a\nb\n", b"a\nX\n", b"a\nX\n");
         let keep = Mode { same_change: merge_core::merge3::SameChange::Keep, ..GIT };
-        let (out, code) =
-            inspect(&files.merge(), MergeOptions::default(), keep, KEEP, false, ByteLimit::DEFAULT)
-                .expect("ok");
+        let (out, code) = inspect(
+            &files.merge(),
+            None,
+            MergeOptions::default(),
+            keep,
+            KEEP,
+            false,
+            ByteLimit::DEFAULT,
+        )
+        .expect("ok");
         assert_eq!(code, ExitCode::Conflicts);
         assert_eq!(
             out,
@@ -681,9 +787,16 @@ mod tests {
              conflict base 1..2 left 1..2 right 1..2\n\
              conflicts: 1\n"
         );
-        let (_, code) =
-            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, false, ByteLimit::DEFAULT)
-                .expect("ok");
+        let (_, code) = inspect(
+            &files.merge(),
+            None,
+            MergeOptions::default(),
+            GIT,
+            KEEP,
+            false,
+            ByteLimit::DEFAULT,
+        )
+        .expect("ok");
         assert_eq!(code, ExitCode::Resolved, "accepted by default");
     }
 
@@ -691,6 +804,7 @@ mod tests {
     fn inspect_text_prints_one_line_per_region() {
         let (out, code) = inspect(
             &conflict().merge(),
+            None,
             MergeOptions::default(),
             GIT,
             KEEP,
@@ -711,9 +825,16 @@ mod tests {
     #[test]
     fn inspect_names_every_kind_and_exits_0_without_conflicts() {
         let files = three(b"a\nb\nc\nd\ne\n", b"A\nb\nC\nd\ne\n", b"a\nb\nC\nd\nE\n");
-        let (out, code) =
-            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, false, ByteLimit::DEFAULT)
-                .expect("ok");
+        let (out, code) = inspect(
+            &files.merge(),
+            None,
+            MergeOptions::default(),
+            GIT,
+            KEEP,
+            false,
+            ByteLimit::DEFAULT,
+        )
+        .expect("ok");
         assert_eq!(code, ExitCode::Resolved);
         assert_eq!(
             out,
@@ -729,9 +850,16 @@ mod tests {
     #[test]
     fn inspect_ranges_follow_each_input() {
         let files = three(b"a\nb\n", b"a\nX\nY\nb\n", b"a\nb\n");
-        let (out, _) =
-            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, false, ByteLimit::DEFAULT)
-                .expect("ok");
+        let (out, _) = inspect(
+            &files.merge(),
+            None,
+            MergeOptions::default(),
+            GIT,
+            KEEP,
+            false,
+            ByteLimit::DEFAULT,
+        )
+        .expect("ok");
         assert_eq!(
             out,
             "unchanged base 0..1 left 0..1 right 0..1\n\
@@ -748,6 +876,7 @@ mod tests {
         let trailing = DiffOptions { whitespace: Whitespace::Trailing, ..DiffOptions::default() };
         let (out, code) = inspect(
             &files.merge(),
+            None,
             MergeOptions { diff: trailing, ..MergeOptions::default() },
             GIT,
             KEEP,
@@ -762,18 +891,32 @@ mod tests {
              right-only base 1..2 left 1..2 right 1..2\n\
              conflicts: 0\n"
         );
-        let (_, code) =
-            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, false, ByteLimit::DEFAULT)
-                .expect("ok");
+        let (_, code) = inspect(
+            &files.merge(),
+            None,
+            MergeOptions::default(),
+            GIT,
+            KEEP,
+            false,
+            ByteLimit::DEFAULT,
+        )
+        .expect("ok");
         assert_eq!(code, ExitCode::Conflicts);
     }
 
     #[test]
     fn mixed_encodings_give_a_warning() {
         let files = three(b"a\n", &utf16le("a\n"), b"\xEF\xBB\xBFa\n");
-        let (out, code) =
-            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, true, ByteLimit::DEFAULT)
-                .expect("ok");
+        let (out, code) = inspect(
+            &files.merge(),
+            None,
+            MergeOptions::default(),
+            GIT,
+            KEEP,
+            true,
+            ByteLimit::DEFAULT,
+        )
+        .expect("ok");
         assert_eq!(code, ExitCode::Resolved);
         let value = json_of(&out);
         assert_eq!(
@@ -782,9 +925,16 @@ mod tests {
         );
         assert_eq!(value["output_encoding"], json!("utf-8"));
         assert_eq!(value["warnings"], json!(["encoding-mismatch"]));
-        let (text, _) =
-            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, false, ByteLimit::DEFAULT)
-                .expect("ok");
+        let (text, _) = inspect(
+            &files.merge(),
+            None,
+            MergeOptions::default(),
+            GIT,
+            KEEP,
+            false,
+            ByteLimit::DEFAULT,
+        )
+        .expect("ok");
         assert_eq!(
             text,
             "warning: encoding-mismatch\nunchanged base 0..1 left 0..1 right 0..1\nconflicts: 0\n"
@@ -796,9 +946,16 @@ mod tests {
         let le: Vec<u8> = "a\n".encode_utf16().flat_map(u16::to_le_bytes).collect();
         let be: Vec<u8> = "a\n".encode_utf16().flat_map(u16::to_be_bytes).collect();
         let files = three(&le, &be, &utf16le("a\n"));
-        let (out, _) =
-            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, true, ByteLimit::DEFAULT)
-                .expect("ok");
+        let (out, _) = inspect(
+            &files.merge(),
+            None,
+            MergeOptions::default(),
+            GIT,
+            KEEP,
+            true,
+            ByteLimit::DEFAULT,
+        )
+        .expect("ok");
         let value = json_of(&out);
         assert_eq!(
             value["encodings"],
@@ -810,18 +967,32 @@ mod tests {
     #[test]
     fn an_empty_base_takes_lefts_output_encoding() {
         let files = three(b"", &utf16le("x\n"), b"x\n");
-        let (out, _) =
-            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, true, ByteLimit::DEFAULT)
-                .expect("ok");
+        let (out, _) = inspect(
+            &files.merge(),
+            None,
+            MergeOptions::default(),
+            GIT,
+            KEEP,
+            true,
+            ByteLimit::DEFAULT,
+        )
+        .expect("ok");
         assert_eq!(json_of(&out)["output_encoding"], json!("utf-16le-bom"));
     }
 
     #[test]
     fn inspect_reports_a_bad_input() {
         let files = three(b"a\n", b"a\0\n", b"a\n");
-        let error =
-            inspect(&files.merge(), MergeOptions::default(), GIT, KEEP, true, ByteLimit::DEFAULT)
-                .expect_err("binary");
+        let error = inspect(
+            &files.merge(),
+            None,
+            MergeOptions::default(),
+            GIT,
+            KEEP,
+            true,
+            ByteLimit::DEFAULT,
+        )
+        .expect_err("binary");
         assert_eq!(
             error.to_string(),
             format!(

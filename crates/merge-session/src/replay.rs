@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::path::{Path, PathBuf};
 
+use merge_content::digest::Digest;
 use merge_core::document::{Command, CommandError, MergeDocument};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -60,6 +61,97 @@ pub fn apply(document: &mut MergeDocument, lines: &[u8]) -> Result<(), ReplayErr
         let (line, command) = parsed?;
         apply_line(document, command, line)
     })
+}
+
+/// The commands in the file at `path`, read under `limit`, once each applies in order to a
+/// copy of `document`. The merge window then applies them, each one step of Undo (spec §6.1).
+///
+/// # Errors
+///
+/// [`SessionError::Read`] when the file cannot be read, [`SessionError::Commands`] for the
+/// first line that does not parse or apply.
+pub fn checked_file(
+    document: &MergeDocument,
+    path: &Path,
+    limit: merge_content::ByteLimit,
+) -> Result<Vec<Command>, SessionError> {
+    let bytes = limit
+        .read_file(path)
+        .map_err(|source| SessionError::Read { path: path.to_owned(), source })?;
+    checked(document, &bytes)
+        .map_err(|source| SessionError::Commands { path: path.to_owned(), source })
+}
+
+/// Each line of `lines` as a [`Command`], once each applies in order to a copy of `document`.
+///
+/// # Errors
+///
+/// [`ReplayError`] for the first line that does not parse or apply.
+pub fn checked(document: &MergeDocument, lines: &[u8]) -> Result<Vec<Command>, ReplayError> {
+    // The copy takes the commands, so the window applies them to `document` as its own steps.
+    let mut copy = document.clone();
+    parsed::<Command>(lines)
+        .map(|parsed| {
+            let (line, command) = parsed?;
+            apply_line(&mut copy, command.clone(), line)?;
+            Ok(command)
+        })
+        .collect()
+}
+
+/// The token of `document` that `resolve --inspect` prints: a digest of its inputs, of the
+/// line ranges of its regions and of its text. A command file numbers the regions of the
+/// merge with this token only.
+#[must_use]
+pub fn listing(document: &MergeDocument) -> String {
+    let mut digest = Digest::default();
+    let inputs = document.inputs();
+    for text in inputs.sides().iter().chain(inputs.bases()) {
+        digest.field(&text.bytes());
+    }
+    for region in document.regions() {
+        for range in region.bases.iter().chain(&region.sides) {
+            digest.number(range.start).number(range.end);
+        }
+    }
+    digest.field(document.text().as_bytes());
+    digest.hex()
+}
+
+/// The command that lists the regions of a merge and gives its token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListedBy {
+    /// `inspect BASE LEFT RIGHT`.
+    Inspect,
+    /// `resolve PATH --inspect`.
+    Resolve,
+}
+
+impl ListedBy {
+    /// How to get the token of the merge that refused another one.
+    pub(crate) fn advice(self) -> &'static str {
+        match self {
+            Self::Inspect => "run inspect again with the -o, --title and merge flags of this merge",
+            Self::Resolve => "run resolve --inspect again with the flags of this resolve",
+        }
+    }
+}
+
+/// Refuse `document` when its token is not `token`, which `listed_by` gives.
+///
+/// # Errors
+///
+/// [`SessionError::ListingChanged`] when [`listing`] of `document` differs from `token`.
+pub fn check_listing(
+    document: &MergeDocument,
+    token: &str,
+    listed_by: ListedBy,
+) -> Result<(), SessionError> {
+    if listing(document) == token {
+        Ok(())
+    } else {
+        Err(SessionError::ListingChanged { token: token.to_owned(), listed_by })
+    }
 }
 
 /// A line of a command file for [`Tree`]: the path below the trees, with `/` between its
@@ -148,6 +240,73 @@ mod tests {
         let mut doc = conflict();
         apply(&mut doc, lines.as_bytes()).expect("the commands apply");
         doc.output()
+    }
+
+    #[test]
+    fn the_token_of_a_merge_is_its_own() {
+        let token = listing(&conflict());
+        assert!(merge_content::digest::is_digest(&token), "{token}");
+        check_listing(&conflict(), &token, ListedBy::Inspect).expect("the same merge");
+    }
+
+    #[test]
+    fn a_merge_whose_regions_moved_has_another_token() {
+        // A line above the conflict: region 1 starts one line lower.
+        let moved = doc("0\na\nb\nc\n", "0\na\nL\nc\n", "0\na\nR\nc\n");
+        let token = listing(&conflict());
+        assert_eq!(
+            check_listing(&moved, &token, ListedBy::Inspect)
+                .expect_err("another merge")
+                .to_string(),
+            format!(
+                "the merge differs from listing {token}; \
+                 run inspect again with the -o, --title and merge flags of this merge"
+            )
+        );
+    }
+
+    #[test]
+    fn a_merge_of_other_text_in_the_same_regions_has_another_token() {
+        let other = doc("a\nb\nc\n", "a\nL\nc\n", "a\nX\nc\n");
+        assert_ne!(listing(&other), listing(&conflict()));
+    }
+
+    #[test]
+    fn other_merge_options_give_another_token() {
+        use merge_core::document::MergeOptions;
+        use merge_core::merge3::Refine;
+        use merge_core::testing::doc_with;
+        // Both sides add X first. Refinement splits X from the conflict into its own region.
+        let (base, left, right) = ("a\nb\n", "X\nL\nb\n", "X\nR\nb\n");
+        let refined = doc_with(base, left, right, MergeOptions::default());
+        let whole = doc_with(
+            base,
+            left,
+            right,
+            MergeOptions { refine: Refine::Off, ..MergeOptions::default() },
+        );
+        assert_ne!(
+            refined.regions().len(),
+            whole.regions().len(),
+            "the fixture gives other regions"
+        );
+        assert_ne!(listing(&refined), listing(&whole));
+    }
+
+    #[test]
+    fn a_check_gives_the_commands_and_leaves_the_document_as_it_was() {
+        let document = conflict();
+        let lines = concat!(r#"{"Clear":{"region":1}}"#, "\n\n\"Undo\"\n");
+        let commands = checked(&document, lines.as_bytes()).expect("the commands apply");
+        assert_eq!(commands, [Command::Clear { region: RegionIx::new(1) }, Command::Undo]);
+        assert_eq!(document.output(), conflict().output());
+    }
+
+    #[test]
+    fn a_check_names_the_first_line_that_does_not_apply() {
+        let lines = concat!(r#"{"Clear":{"region":1}}"#, "\n", r#"{"Clear":{"region":7}}"#);
+        let error = checked(&conflict(), lines.as_bytes()).expect_err("region 7 is not there");
+        assert!(matches!(error, ReplayError::Apply { line: 2, .. }), "{error}");
     }
 
     #[test]

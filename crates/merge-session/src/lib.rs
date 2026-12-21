@@ -25,6 +25,7 @@ pub mod recovery;
 pub mod replay;
 pub mod repository;
 pub mod resolve;
+pub mod route_json;
 pub mod semantics;
 pub mod session;
 pub mod stamp;
@@ -125,6 +126,10 @@ pub enum SessionError {
     JjConfig(#[from] vcs_jj::config::ConfigError),
     #[error("{}: {source}", path.display())]
     Commands { path: PathBuf, source: replay::ReplayError },
+    /// A merge whose token differs from the one that `--listed-at` gives: the region numbers
+    /// of the command file may name other regions.
+    #[error("the merge differs from listing {token}; {}", listed_by.advice())]
+    ListingChanged { token: String, listed_by: replay::ListedBy },
     /// Both sides of a diff save to one file and hold different text: neither is written.
     #[error("cannot save {}: both sides are this file, with different edits", path.display())]
     SameFile { path: PathBuf },

@@ -274,6 +274,7 @@ count-other-commits =
     }
 split-blocked-change = Commit { $commit } har ingen ändring
 split-blocked-description = Commit { $commit } har ingen beskrivning
+route-blocked-parallel = { $source } har barn: välj ”{ $under }” i stället för ”{ $parallel }”
 
 ## Open dialog
 
@@ -619,6 +620,8 @@ err-parallel-with-children = { $commit } har barn; --parallel delar bara en comm
 err-hidden-source = { $rev } anger en dold commit: en senare operation har skrivit om eller övergett den
 err-dragged-path = { $path } skulle också ändras: flytta en fil och katalogen som ersätter den tillsammans
 err-repository-moved = förrådet har ändrats sedan operation { $op }; lista styckena igen
+err-not-listing-token = { $token } är inte en listas token; lista ändringarna igen
+err-listing-changed = ändringarna skiljer sig från listan { $token }; lista ändringarna igen
 err-git-in-progress = git { $command } är inte klart; slutför eller avbryt det först
 err-index-conflicted = indexet innehåller konflikter; lös dem först
 err-working-copy-moved = arbetskopian har ändrats sedan lista { $id }; lista ändringarna igen

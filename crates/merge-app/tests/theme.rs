@@ -71,6 +71,8 @@ fn the_absorb_window_holds_the_theme_setting(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().expect("tempdir");
     holds_its_theme(cx, |settings, cx| {
         let start = AbsorbStart {
+            json: false,
+            notes: Vec::new(),
             cwd: dir.path().to_owned(),
             paths: Vec::new(),
             into: None,

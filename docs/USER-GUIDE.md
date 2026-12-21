@@ -448,14 +448,14 @@ Absorb and Split into commits share the layout, the dots, the gutter marks, the 
 `absorb --list` prints the list. It writes only with `--apply`:
 
 ```
-at operation 6c1e0e2b
+at listing 6c1e0e2b-3f9a0c41d27e85b6
 1 lib.rs left 0..1 right 0..1 -> womuzyvr 9843b8e4
 2 notes.txt left 2..3 right 2..3 -> qpnysvsn 14ede62f
 3 notes.txt left 9..10 right 9..11 stays: would conflict in qpnysvsn
 4 todo.md added stays: a whole path goes only where you send it
 ```
 
-The first line gives the operation that the list read. Each subsequent line is a change. A hunk line shows the number, the path, the lines that the hunk replaces and the lines that it has now. The ranges start at 0 and do not include the end. A new file, a change of the executable bit (`mode`) and a symlink (`other`) are whole paths, with their kind in place of the lines. Then the line gives the target commit, `-> new K`, or `stays:` and the reason. Change the targets, then apply:
+The first line gives the token of the list: the operation that the list read, and a digest of the source and its changes. Each subsequent line is a change. A hunk line shows the number, the path, the lines that the hunk replaces and the lines that it has now. The ranges start at 0 and do not include the end. A new file, a change of the executable bit (`mode`) and a symlink (`other`) are whole paths, with their kind in place of the lines. Then the line gives the target commit, `-> new K`, or `stays:` and the reason. Change the targets, then apply:
 
 ```sh
 triad-merge absorb src/                      # only these paths
@@ -465,16 +465,16 @@ triad-merge absorb --move 1=xyz              # hunk 1 into xyz, a mutable ancest
 triad-merge absorb --move 1='@--'            # hunk 1 into the grandparent of @
 triad-merge absorb -m 'Add the to-do list' --to 3=1 --to 4=1   # 3 and 4 into a new commit
 triad-merge absorb -m 'Fix a typo' --keep 2 --to 2:+5=1      # line 5 of hunk 2 into a new commit
-triad-merge absorb -m 'Add the to-do list' --to 4=1 --parallel --apply --listed-at 6c1e0e2b   # a new commit beside @
+triad-merge absorb -m 'Add the to-do list' --to 4=1 --parallel --apply --listed-at 6c1e0e2b-3f9a0c41d27e85b6   # a new commit beside @
 triad-merge absorb --apply                   # write, as listed
-triad-merge absorb --keep 2 --apply --listed-at 6c1e0e2b   # write with choices
+triad-merge absorb --keep 2 --apply --listed-at 6c1e0e2b-3f9a0c41d27e85b6   # write with choices
 ```
 
 `--move N=REV` also sends a whole path into a commit. No commit between that commit and `@` can change the path. Otherwise triad refuses: `change N would conflict in CHANGE, which changes its path later`. For a change of the executable bit, only a change of the bit counts. `--json` gives the commits that take each whole path as `fits`.
 
 Each `-m` describes a new commit under `@`: the first `-m` is commit 1. `--to N=K` sends change N, a hunk or a whole path, into new commit K. `--to N:+A-B=K` sends only the added lines A to B of hunk N, by their numbers in the file in `@`, and `--to N:-A-B=K` sends removed lines, as `split` does. The other lines of the hunk stay in `@`, or go into the new commit that its own `--to` names. A hunk with line choices must stay or go into a new commit, so give it `--keep N` or `--to N=K`. Commit 1 goes on the parents of `@`, each next commit on the one before, and `@` on the last. Each commit holds the changes of the commits under it and its own. `@` keeps its files. With `--parallel`, each new commit goes on the parents of `@` and holds only its own changes, and `@` keeps only the changes that stay. `--parallel` refuses a `@` that has children.
 
-`--into` accepts all revsets. The `REV` of `--move` is a revset that gives one commit. The two options use your revset aliases. Change numbers are correct only for the list that printed them. With `--apply`, `--move`, `--keep` and `--to` must have `--listed-at`, the operation of the list. If the repository moved past that operation, triad refuses. An edit or a jj command after the list moves the repository. Make the list again, and choose again.
+`--into` accepts all revsets. The `REV` of `--move` is a revset that gives one commit. The two options use your revset aliases. Change numbers are correct only for the list that printed them. With `--apply`, `--move`, `--keep` and `--to` must have `--listed-at`, the token of the list. If the repository moved past the operation of the token, triad refuses. An edit or a jj command after the list moves the repository. triad also refuses when the changes are different from the list, for example for other paths or another `-r`. Make the list again, and choose again.
 
 ```
 absorbed 1 hunks into 1 commits
@@ -509,9 +509,9 @@ triad-merge split --list                          # number each change of @
 triad-merge split src/ --list                     # only the changes under src/
 triad-merge split -r @-                           # split the parent of @
 triad-merge split -m "Validate rows" -m "Format the output" \
-  --to 1=1 --to 2=1 --to 3=2 --apply --listed-at OP   # changes 1 and 2 into commit 1, change 3 into commit 2
+  --to 1=1 --to 2=1 --to 3=2 --apply --listed-at TOKEN   # changes 1 and 2 into commit 1, change 3 into commit 2
 triad-merge split -m "Add the header" \
-  --to 4:+12-14=1 --apply --listed-at OP         # added lines 12 to 14 of hunk 4 into commit 1
+  --to 4:+12-14=1 --apply --listed-at TOKEN      # added lines 12 to 14 of hunk 4 into commit 1
 ```
 
 Each line of the list gives the number and the path of a change. A hunk then gives its lines, and a whole file gives its kind: `added`, `deleted`, `mode` or `other`. A deleted text file gives one hunk, so you can send some of its lines to a commit. A binary file stays in the source, and the list shows it as `skipped`. `--to N=K` sends change N into commit K. The first `-m` is commit 1. Changes without `--to` stay in `@`. `--to N:+A-B=K` sends the added lines A to B of hunk N, by their numbers in the file in `@`. `--to N:-A-B=K` sends removed lines, by their numbers in the parent. A commit gets the removed lines that it does not take, then the added lines that it takes.
@@ -524,7 +524,7 @@ A column at the left holds the files of `@`, with `@` and the new commits under 
 - **Assign lines.** Select lines of a hunk in the `@` pane, or removed lines in the `@-` pane, then press 1 to 9, or 0 to keep them in `@`. Only those lines move, and the hunk stays current. Each line in `@` shows the colour of its commit. In `@-`, each line stays grey, and its mark shows its commit.
 - **Assign a file.** Press ⇧1 to ⇧9 to send all its changes to a commit. Press ⇧0 to keep them in `@`. The context menus in the file list and `@` pane offer the same commands for a file or a change.
 - **Read the marks.** The dots and gutter marks show the commit colours. With one new commit, the marks are `●` for that commit and `○` for `@`. With more commits, the marks show a commit number or `@`. The `@-` pane shows the original lines in grey.
-- **Set the placement.** The button next to **Add commit** sets the placement. **Under @** puts the new commits in order between `@` and its parents. **Parallel** puts each new commit on the parents of `@`. The footer shows the result.
+- **Set the placement.** The button next to **Add commit** sets the placement. **Under @** puts the new commits in order between `@` and its parents. **Parallel** puts each new commit on the parents of `@`. The footer shows the result. If `@` has children, only **Under @** is possible. If `@` gets children while the button shows **Parallel**, Save and Done are off after a refresh until you click the button.
 - **Skipped paths.** Conflicted paths and binary files stay in `@`. The window lists them over the footer with the reason.
 - **Write the commits.** **Done** or Enter in the files or panes writes the commits and closes the window. **Save** writes the commits, lists them with their change IDs and keeps the window open. You can then assign the changes that stay in `@`. Each new commit must have a change and a description. The status line and the tooltip of **Done** name the first commit that lacks one.
 - **Undo a Save.** In a jj repository, **Undo** is off until a Save. It then puts back the commits and the files from before the last Save, and lists the changes again. It is available until something else changes the repository. git has no operation log, so in git the window has no Undo.
@@ -535,7 +535,7 @@ A column at the left holds the files of `@`, with `@` and the new commits under 
 
 By default, commit 1 goes on the parents of `@`, commit 2 goes on commit 1, and `@` goes on the last commit. With `--parallel`, each commit goes on the parents of `@`, and `@` keeps only the changes that stay. `--parallel` refuses a `@` that has children.
 
-For `--apply`, give `--listed-at` the operation from the list. If the repository changes after the list, list the changes again before you apply them. Use `jj undo` to revert a split.
+For `--apply`, give `--listed-at` the token from the first line of the list. If the repository changes after the list, list the changes again before you apply them. Use `jj undo` to revert a split.
 
 To split a different mutable commit, give `-r REV`. The text above then applies to that commit in place of `@`. The new commits go between the commit and its parents. The descendants of the commit, `@` among them, rebase onto it and keep their files. The window shows the change ID of the commit where it shows `@`. A change that stays has the mark `○`. In the report, the last line starts with `source` in place of `@`. triad refuses an immutable commit. `--parallel` refuses a commit that has children.
 
@@ -691,10 +691,11 @@ Each command has a form without a window.
 
 ```sh
 triad-merge --headless BASE LEFT RIGHT -o OUTPUT                   # the automatic merge, markers for conflicts
-triad-merge --headless BASE LEFT RIGHT -o OUTPUT --commands FILE   # then the picks and edits of FILE
+triad-merge --headless BASE LEFT RIGHT -o OUTPUT --commands FILE   # then the picks and edits of FILE; --listed-at TOKEN checks the inputs
 triad-merge edit --headless LEFT RIGHT OUTPUT --commands FILE      # RIGHT without the changes that FILE drops, as the jj diff editor; files or directories
 triad-merge stage PATH --headless --commands FILE                  # git: the changes of PATH into the index, without those that FILE drops; the same for unstage and discard
-triad-merge inspect --json BASE LEFT RIGHT                         # the regions of the merge
+triad-merge inspect --json BASE LEFT RIGHT -o OUTPUT               # the regions of the merge into OUTPUT; does not write OUTPUT
+triad-merge resolve PATH --inspect --json                          # the regions of a conflicted file of jj or git; -r REV for a jj commit
 triad-merge diff --inspect --json LEFT RIGHT                       # the regions of the diff
 triad-merge diff --inspect --unified LEFT RIGHT                    # the diff as a patch, 3 lines of context; --unified=N for N; > a file keeps the bytes of each line, so git apply accepts it
 triad-merge diff --inspect --json LEFT_DIR RIGHT_DIR               # the files that are different between two directories
@@ -712,9 +713,11 @@ triad-merge absorb --list
 triad-merge absorb --json
 triad-merge split --list
 triad-merge split --json
+triad-merge split -m MSG --to N=K --review --listed-at TOKEN # the window with these choices; Done writes them
+triad-merge absorb --move N=REV --review --listed-at TOKEN    # the same for absorb
 ```
 
-`--commands` accepts JSON Lines, with one command on each line. Each command identifies a region by its index in the output of `inspect`. `docs/json-schema.md` defines the commands and all JSON output.
+`--commands` accepts JSON Lines, with one command on each line. Each command identifies a region by its index in the output of `inspect` or `resolve --inspect`. `docs/json-schema.md` defines the commands and all JSON output.
 
 Under `edit` on directories, `stage`, `unstage` and `discard`, each line also gives its file. This line drops a change. It picks the side of the Parent pane:
 
@@ -725,6 +728,39 @@ Under `edit` on directories, `stage`, `unstage` and `discard`, each line also gi
 A file that no line names keeps its changes. Thus `stage --headless` without `--commands` stages all changes that it shows. In the same conditions, `unstage` and `discard` write nothing.
 
 triad uses JSON escapes for unusual characters in terminal output, reports and errors included. For example, it prints `\u202e` for a right-to-left override. Thus a path or a commit description cannot change the terminal or the order of its text.
+
+### Examine what an agent proposes
+
+An agent, such as Claude Code, can propose a split, an absorb or a conflict resolution. triad opens the window with the proposal, and you change it as necessary. Only Done or a save in the window writes. The agent runs the command, and the command stops until you close the window. In Claude Code, give the command a timeout longer than your review, or run it in the background.
+
+For a split or an absorb, the agent lists the changes, then gives its choices with `--review` in place of `--apply`:
+
+```sh
+triad-merge split --json                                   # the agent reads the changes and the token
+triad-merge split -m "Validate rows" -m "Format the output" \
+  --to 1=1 --to 2=2 --note 2="Only formats the output" \
+  --review --listed-at TOKEN --json                        # the window opens with this proposal
+triad-merge absorb --keep 3 --note 3="A new function" --review --listed-at TOKEN --json
+```
+
+- The window opens with the commits, the descriptions, the choices and the placement already made. Change them as in the window without a proposal.
+- `--note N=TEXT` gives the reason for the choice of change N. The window shows it under the row over the panes while change N is current. Refresh, Save and Undo list again, and the reasons go.
+- Done writes what the window shows. A close without Done writes nothing and exits 0.
+- If the repository changed after the listing, or a choice or a note names a change that the listing does not have, triad exits with code 3 and opens no window.
+- With `--json`, each Save and Done prints one line with the JSON of `--apply --json`, and `"event": "write"`. The line gives the placement, the full description of each new commit as `message`, and for absorb, the conflicts that the write added or removed in each rewritten commit (`rewritten`). Each Undo prints a line with `"event": "undo"`. The agent compares the lines with its proposal to find what you changed. A close without a write prints nothing.
+- `split --review` operates in jj and in git. `absorb --review` must have jj.
+- `--review --parallel` refuses a source with children before the window opens. The agent must propose another placement.
+
+For a conflict, the agent reads the regions and writes merge commands to a file. `resolve PATH --inspect --json` gives the regions of a conflicted file in the repository, with one line range for each side and each base. `inspect --json BASE LEFT RIGHT -o OUTPUT` gives them for three files, and does not write OUTPUT:
+
+```sh
+triad-merge BASE LEFT RIGHT -o OUTPUT --commands FILE --listed-at TOKEN   # three files
+triad-merge resolve PATH --commands FILE --listed-at TOKEN   # a conflicted file of jj or git
+```
+
+Give `--listed-at` the `listing` field of `inspect --json` or `resolve PATH --inspect --json`, with the same flags. For three files, give `inspect` the same `-o` and `--title` as the merge. Their names can give the language, which can change the regions. If the merge changed since the inspect, for example after an edit of the file or with other flags, triad exits with code 3 and opens no window. The message names the command and the flags that give the correct token. The merge window opens with the commands applied. Undo takes them back one at a time, from the last. A save writes the result that the window shows. If a line of FILE does not apply, triad exits with code 3 and opens no window.
+
+`examples/agent-skill/SKILL.md` is an example skill that gives an agent these steps. Copy it to `.claude/skills/triad-review/SKILL.md` in a project.
 
 ## 7. Settings
 

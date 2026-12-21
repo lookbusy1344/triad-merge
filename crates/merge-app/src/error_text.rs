@@ -159,7 +159,9 @@ impl Namer {
                 )
             }
             // Label counts and command files come from the command line.
-            SessionError::Labels(_) | SessionError::Commands { .. } => error.to_string(),
+            SessionError::Labels(_)
+            | SessionError::Commands { .. }
+            | SessionError::ListingChanged { .. } => error.to_string(),
         }
     }
 
@@ -309,6 +311,12 @@ impl Namer {
                 self.say("err-hidden-source", &[("rev", rev.as_str().into())])
             }
             JjError::RepositoryMoved(op) => self.say("err-repository-moved", &[("op", op.into())]),
+            JjError::NotListingToken(token) => {
+                self.say("err-not-listing-token", &[("token", token.into())])
+            }
+            JjError::ListingChanged(token) => {
+                self.say("err-listing-changed", &[("token", token.into())])
+            }
             JjError::ChangedSince(Undoable::Absorb) => self.say("err-changed-since-absorb", &[]),
             JjError::ChangedSince(Undoable::Split) => self.say("err-changed-since-split", &[]),
             JjError::EditedWhileStale => self.say("err-edited-while-stale", &[]),

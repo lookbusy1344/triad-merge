@@ -36,6 +36,7 @@ mod open_dialog;
 mod origins;
 mod output_change;
 mod placeholders;
+mod proposed;
 mod read_only;
 mod resolve_queue;
 mod ruler;

@@ -121,6 +121,18 @@ fn the_journal_waits_for_a_pause(cx: &mut TestAppContext) {
     assert_eq!(journal.commands().len(), 2);
 }
 
+/// The commands of `--commands` go into the journal as the user's own do (spec §6.1, §6.2).
+#[gpui_kit::test]
+fn proposed_commands_go_into_the_journal(cx: &mut TestAppContext) {
+    let session = Session::new();
+    let pick = Command::Pick { region: RegionIx::new(1), sources: vec![Source::Side(1)] };
+    let settings = WindowSettings { proposed: vec![pick.clone()], ..session.settings() };
+    let _opened = open_with(cx, conflict(MergeOptions::default()), &settings);
+    wait(cx, JOURNAL_DEBOUNCE);
+    let journal = session.journal().expect("written after the pause");
+    assert_eq!(journal.commands(), [pick]);
+}
+
 #[gpui_kit::test]
 fn a_session_restores_after_a_crash(cx: &mut TestAppContext) {
     let session = Session::new();

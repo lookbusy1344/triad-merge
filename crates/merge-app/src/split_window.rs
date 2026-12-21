@@ -39,6 +39,7 @@ use merge_session::jj_native::{
 };
 use merge_session::repository::Discovery;
 use merge_session::resolve::ResolveError;
+use merge_session::route_json::ReviewEvent;
 use vcs::{ChangeInfo, IdKind, RepoKind};
 
 use crate::absorb_window::{self, AbsorbStart, AbsorbWindow, Handed};
@@ -46,7 +47,7 @@ use crate::diff_window::DiffWindow;
 use crate::file_list::RouteMenu;
 use crate::new_commits::{self, NewCommits};
 use crate::pick_list;
-use crate::route_host::{self, Frame, Host, HostParts, LISTED, PARENTS_TITLE, RouteHost};
+use crate::route_host::{self, Frame, Host, HostParts, LISTED, PARENTS_TITLE, Reporter, RouteHost};
 use crate::route_view::{self, RoutedChange, Source, Targets};
 use crate::tool_window::{self, Note};
 use crate::window::{Opening, WindowSettings};
@@ -65,6 +66,7 @@ pub const KEEP_ID: &str = "split-keep";
 pub const NOTE_ID: &str = "split-note";
 pub const SUMMARY_ID: &str = "split-summary";
 pub const CURRENT_ID: &str = "split-current";
+pub const REASON_ID: &str = "split-reason";
 pub const ABSORB_ID: &str = "split-absorb";
 
 /// A split has one new commit or more.
@@ -79,8 +81,22 @@ pub struct SplitStart {
     pub paths: Vec<PathBuf>,
     /// The changes listed before the window opened, shown first; none to list them.
     pub listed: Option<Split>,
+    /// The new commits and the placement of `split --review`; none for one new commit with
+    /// an empty description. The choices of the proposal are in `listed`.
+    pub proposal: Option<Proposal>,
+    /// Report each write and Undo as a JSON line, as `--review --json` asks.
+    pub json: bool,
     pub settings: WindowSettings,
     pub discovery: Discovery,
+}
+
+/// What `split --review` opens the window with, in addition to the choices of its listing.
+pub struct Proposal {
+    /// The description of each new commit, commit 1 first.
+    pub commits: Vec<String>,
+    pub placement: Placement,
+    /// The reason for the choice of each `(change, text)`, change from 1.
+    pub notes: Vec<(usize, String)>,
 }
 
 pub struct SplitWindow {
@@ -114,7 +130,7 @@ pub fn start(
     };
     let shared = HostParts {
         commits: NewCommits::new(FEWEST_COMMITS, labels),
-        report: Box::new(report),
+        report: Reporter::new(Box::new(report), start.json),
         exit: tool_window::Close::new(exit),
         write: Undoable::Split,
     };
@@ -132,9 +148,16 @@ pub fn start(
             rev_before_write: None,
             absorb: None,
         },
-        |this, cx| match this.start.listed.take() {
-            Some(listed) => this.ran(Ok(listed), LISTED, cx),
-            None => this.refresh(cx),
+        |this, cx| {
+            if let Some(Proposal { commits, placement, notes }) = this.start.proposal.take() {
+                this.host.commits.preset(commits);
+                this.host.placement = placement;
+                this.host.set_notes(notes);
+            }
+            match this.start.listed.take() {
+                Some(listed) => this.ran(Ok(listed), LISTED, cx),
+                None => this.refresh(cx),
+            }
         },
         cx,
     )
@@ -225,7 +248,7 @@ impl SplitWindow {
         if self.host.busy || self.absorb.is_some() {
             return;
         }
-        let operation = listed.operation.clone();
+        let listing = listed.listing.clone();
         let (to, lines) = self.host.routing.choices(cx);
         let choices = absorb_choices(&to, &lines);
         let commits = self.host.commits.typed(cx);
@@ -241,7 +264,7 @@ impl SplitWindow {
                 commits: &commits,
                 lines: &lines,
                 placement,
-                listed_at: Some(&operation),
+                listed_at: Some(&listing),
                 ..AbsorbRequest::default()
             };
             merge_session::jj_native::absorb(&cwd, &paths, &request, &discovery)
@@ -284,6 +307,8 @@ impl SplitWindow {
             from_before_write: self.rev_before_write.take(),
         };
         let start = AbsorbStart {
+            json: self.start.json,
+            notes: Vec::new(),
             cwd: self.start.cwd.clone(),
             paths: self.start.paths.clone(),
             into: None,
@@ -324,11 +349,11 @@ impl SplitWindow {
         if !self.can_split(cx) {
             return;
         }
-        let operation = listed.operation.clone();
+        let listing = listed.listing.clone();
         let choices = self.host.routing.choices(cx);
         let commits = self.host.commits.typed(cx);
         self.close_after_write = close;
-        self.run(commits, choices, true, Some(operation), cx);
+        self.run(commits, choices, true, Some(listing), cx);
     }
 
     /// `split` with `commits` and the choices of changes and of lines, writing when `apply`
@@ -342,6 +367,7 @@ impl SplitWindow {
         cx: &mut Context<Self>,
     ) {
         self.host.busy = true;
+        self.host.clear_notes();
         let SplitStart { cwd, rev, paths, discovery, .. } = &self.start;
         let (cwd, rev, paths, discovery) =
             (cwd.clone(), rev.clone(), paths.clone(), discovery.clone());
@@ -373,8 +399,10 @@ impl SplitWindow {
                 .count();
             strings::split_note(moved, split.commits.len(), split.state == SplitState::Stale)
         });
-        if let Some(note) = &written {
-            (self.host.report)(note);
+        if let (Some(note), Ok(split)) = (&written, &ran) {
+            self.host
+                .report
+                .tell(note, &ReviewEvent::SplitWrite { split, placement: self.host.placement });
         }
         if self.host.end_if_closing(cx) {
             if let Err(error) = &ran {
@@ -419,13 +447,13 @@ impl SplitWindow {
         self.name_commits(cx);
     }
 
-    /// Show `listed`: every change in the source, on the first change. A source that `-r`
+    /// Show `listed`: each change in the commit that the listing gives, on the first change.
+    /// Only a listing with choices, such as that of `--review`, sends a change to a commit.
+    /// A source that `-r`
     /// names lists again by its change ID, or by its commit ID while the change is divergent.
     /// A move of `@` thus keeps the window on it.
     fn listed(&mut self, listed: Split, cx: &mut Context<Self>) {
-        if listed.has_children {
-            self.host.placement = Placement::UnderWorkingCopy;
-        }
+        self.host.set_children(listed.has_children, strings::split_source(&listed));
         if self.start.rev.is_some()
             && let Some(relist) = &listed.relist
         {
@@ -446,10 +474,15 @@ impl SplitWindow {
             titles: pane_titles(&listed),
             settings: self.start.settings.clone(),
         };
-        let targets = vec![None; listed.changes.len()];
+        let commits = &self.host.commits;
+        let targets =
+            listed.changes.iter().map(|change| change.to.map(|k| commits.target(k))).collect();
         let names = self.names(&listed);
         let band_opacity = self.host.band_opacity;
         self.host.routing.show(source, changes, targets, names, band_opacity, cx);
+        let lines: Vec<LineTo> =
+            listed.changes.iter().flat_map(|change| change.lines.iter().cloned()).collect();
+        self.host.routing.divide(&lines, self.host.commits.target(1), cx);
         self.listed = Some(listed);
     }
 
@@ -492,7 +525,8 @@ impl SplitWindow {
         let current = self.current(cx).map(|change| {
             let to = self.targets(cx)[change];
             let row = strings::split_change(&self.changes()[change], to, &self.source_name());
-            route_view::current_row(CURRENT_ID, &row, cx).into_any_element()
+            let reason = self.host.reason(change).map(|text| (REASON_ID, text));
+            route_view::current_row(CURRENT_ID, &row, reason, cx).into_any_element()
         });
         let rows = self.render_commits(cx);
         let commits = self.host.commit_list(self.host.commits.count(), buttons, rows);
@@ -600,10 +634,9 @@ impl Render for SplitWindow {
                 route_host::request_refresh(this, window, cx);
             }),
         );
-        let has_children = self.listed.as_ref().is_some_and(|listed| listed.has_children);
         // git has no data to put the new commits beside one another (spec §1.2).
         let in_git = self.listed.as_ref().is_some_and(|listed| listed.repo == RepoKind::Git);
-        let placement = self.host.placement_button(has_children, cx);
+        let placement = self.host.placement_button(false, cx);
         let add = self.host.commits.add_button(busy, Self::add_commit, cx);
         let blocked = self.host.blocked(cx);
         let save = Host::save_button(

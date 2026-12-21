@@ -10,6 +10,8 @@ use merge_syntax::language::Language;
 
 use vcs_git::select::Action;
 
+use crate::jj_native::{HunkChoice, LineTo, Placement};
+
 use merge_config::settings::Choice;
 use merge_config::settings::Settings;
 
@@ -91,6 +93,26 @@ pub struct Absorb {
     pub into: Option<String>,
     /// The revset of the commit to absorb from; none for `@`.
     pub from: Option<String>,
+    /// The proposal that `--review` opens the window with; none for a window with the
+    /// choices of the listing.
+    pub review: Option<AbsorbReview>,
+}
+
+/// The choices of `absorb --review`, which the window shows first (spec §7.5.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AbsorbReview {
+    pub choices: Vec<HunkChoice>,
+    /// The description of each new commit, commit 1 first.
+    pub commits: Vec<String>,
+    /// Lines of hunks that go into new commits.
+    pub lines: Vec<LineTo>,
+    pub placement: Placement,
+    /// The operation of the listing that the proposal numbers its hunks by.
+    pub listed_at: String,
+    /// The reason for the choice of each `(change, text)`, change from 1.
+    pub notes: Vec<(usize, String)>,
+    /// Report each write and Undo of the window as a JSON line.
+    pub json: bool,
 }
 
 /// `split [PATH...] [-r REV]` in a window (spec §7.5.6).
@@ -100,6 +122,27 @@ pub struct Split {
     pub rev: Option<String>,
     /// Only the changes under these paths; none for every path.
     pub paths: Vec<PathBuf>,
+    /// The proposal that `--review` opens the window with; none for a window where every
+    /// change stays.
+    pub review: Option<SplitReview>,
+}
+
+/// The choices of `split --review`, which the window shows first (spec §7.5.6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SplitReview {
+    /// The description of each new commit, commit 1 first.
+    pub commits: Vec<String>,
+    /// Each `(change, commit)`, both from 1.
+    pub to: Vec<(usize, usize)>,
+    /// Lines of hunks that go into a commit other than their hunk's.
+    pub lines: Vec<LineTo>,
+    pub placement: Placement,
+    /// The operation of the listing that the proposal numbers its changes by.
+    pub listed_at: String,
+    /// The reason for the choice of each `(change, text)`, change from 1.
+    pub notes: Vec<(usize, String)>,
+    /// Report each write and Undo of the window as a JSON line.
+    pub json: bool,
 }
 
 /// `history PATH` in a window (spec §7.5.2).
@@ -159,6 +202,12 @@ pub struct Merge {
     pub semantics: SemanticsFlags,
     pub labels: Labels,
     pub title: Option<String>,
+    /// The merge commands to apply to the automatic merge: before the write without a
+    /// window, else in the window, each one step of Undo (spec §6.1).
+    pub commands: Option<PathBuf>,
+    /// `--listed-at`: the token of the merge that `inspect --json` listed. The commands apply
+    /// only to a merge with this token.
+    pub listed_at: Option<String>,
 }
 
 impl MergeFiles {
@@ -167,13 +216,20 @@ impl MergeFiles {
     pub fn paths(&self) -> [&Path; 3] {
         [&self.left, &self.base, &self.right]
     }
+
+    /// The language of a merge of these files into `output`, titled `title`, as
+    /// [`Language::of_run`] finds it.
+    #[must_use]
+    pub fn language(&self, output: Option<&Path>, title: Option<&str>) -> Option<Language> {
+        Language::of_run(self.paths(), output, title)
+    }
 }
 
 impl Merge {
     /// The language the file names give, as [`Language::of_run`] finds it.
     #[must_use]
     pub fn language(&self) -> Option<Language> {
-        Language::of_run(self.files.paths(), Some(&self.output), self.title.as_deref())
+        self.files.language(Some(&self.output), self.title.as_deref())
     }
 
     /// The options this merge takes from `settings`: the settings file's, with the command
@@ -233,6 +289,9 @@ pub struct Resolve {
     pub target: Option<PathBuf>,
     /// With `--headless`: the merge commands applied to each file before it is written.
     pub commands: Option<PathBuf>,
+    /// `--listed-at`: the token of the merge that `resolve --inspect` listed. The commands
+    /// apply only to a merge with this token.
+    pub listed_at: Option<String>,
     pub options: MergeOptions,
     /// The diff flags given, which hold over the settings file for the whole run.
     pub flags: DiffFlags,

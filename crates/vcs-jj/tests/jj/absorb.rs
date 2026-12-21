@@ -451,7 +451,7 @@ fn a_listing_names_the_operation_it_read_and_apply_at_it_takes_its_choices() {
         .absorb(&AbsorbRequest {
             choices: &[HunkChoice::Keep(2)],
             apply: true,
-            listed_at: Some(&listing.operation[..12]),
+            listed_at: Some(&listing.listing),
             ..AbsorbRequest::default()
         })
         .expect("the hunks move");
@@ -477,7 +477,7 @@ fn apply_after_the_repository_moved_past_the_listing_is_refused_before_any_write
     let refused = refusal(open(&fixture).absorb(&AbsorbRequest {
         choices: &[HunkChoice::Keep(2)],
         apply: true,
-        listed_at: Some(&listing.operation),
+        listed_at: Some(&listing.listing),
         ..AbsorbRequest::default()
     }));
     assert_eq!(
@@ -496,11 +496,46 @@ fn apply_after_the_repository_moved_past_the_listing_is_refused_before_any_write
 }
 
 #[test]
+fn apply_with_the_token_of_a_listing_of_other_paths_is_refused_before_any_write() {
+    let (fixture, _, two) = stack(b"1\n2\nTHREE\n4\n5\n", b"x\nY\nz\n");
+    // Change 1 is the a.txt hunk in this listing, and the b.txt hunk in a listing of b.txt.
+    let listing = listed(&fixture, &[], false);
+    let operations = fixture.operation_count();
+    let refused = refusal(open(&fixture).absorb(&AbsorbRequest {
+        paths: &[Utf8PathBuf::from("b.txt")],
+        apply: true,
+        listed_at: Some(&listing.listing),
+        ..AbsorbRequest::default()
+    }));
+    assert_eq!(
+        refused,
+        format!("the changes differ from listing {}; list the changes again", listing.listing)
+    );
+    assert_eq!(fixture.operation_count(), operations);
+    assert_eq!(fixture.held_in(&fixture.latest(&two), "b.txt"), Held::File(b"x\ny\nz\n".to_vec()));
+}
+
+#[test]
+fn apply_with_an_operation_in_place_of_a_listing_token_is_refused() {
+    let (fixture, ..) = stack(b"1\n2\nTHREE\n4\n5\n", b"x\nY\nz\n");
+    let listing = listed(&fixture, &[], false);
+    let refused = refusal(open(&fixture).absorb(&AbsorbRequest {
+        apply: true,
+        listed_at: Some(&listing.operation),
+        ..AbsorbRequest::default()
+    }));
+    assert_eq!(
+        refused,
+        format!("{} is not the token of a listing; list the changes again", listing.operation)
+    );
+}
+
+#[test]
 fn apply_at_an_unknown_operation_is_refused() {
     let (fixture, ..) = stack(b"1\n2\nTHREE\n4\n5\n", b"x\nY\nz\n");
     let refused = refusal(open(&fixture).absorb(&AbsorbRequest {
         apply: true,
-        listed_at: Some("not-an-op"),
+        listed_at: Some("not-an-op-0011223344556677"),
         ..AbsorbRequest::default()
     }));
     assert!(refused.starts_with("no operation not-an-op: "), "{refused}");
@@ -603,7 +638,7 @@ fn apply_reports_each_commit_it_moved_hunks_into_with_its_conflicts() {
         .absorb(&AbsorbRequest {
             choices: &[HunkChoice::Move { hunk: 1, rev: one.commit.clone() }],
             apply: true,
-            listed_at: Some(&listing.operation),
+            listed_at: Some(&listing.listing),
             ..AbsorbRequest::default()
         })
         .expect("the hunk moves");
@@ -681,7 +716,7 @@ fn a_moved_new_file_goes_into_the_chosen_commit_and_leaves_at() {
     assert_eq!(fits(&listing), [(1, vec![into(&two), into(&one)])]);
     let moved = [HunkChoice::Move { hunk: 1, rev: one.commit.clone() }];
     let applied =
-        open(&fixture).absorb(&written(&moved, &[], &listing.operation)).expect("it is written");
+        open(&fixture).absorb(&written(&moved, &[], &listing.listing)).expect("it is written");
     assert_eq!(kinds(&applied), [(1, "aa.txt", ChangeKind::Added, into(&one))]);
     let one = fixture.latest(&one);
     assert_eq!(fixture.held_in(&one, "aa.txt"), Held::File(b"new\n".to_vec()));
@@ -710,7 +745,7 @@ fn a_moved_mode_change_goes_into_the_chosen_commit_with_the_hunk_that_goes_there
     );
     assert_eq!(fits(&listing), [(2, vec![into(&base)])]);
     let moved = [HunkChoice::Move { hunk: 2, rev: base.commit.clone() }];
-    open(&fixture).absorb(&written(&moved, &[], &listing.operation)).expect("it is written");
+    open(&fixture).absorb(&written(&moved, &[], &listing.listing)).expect("it is written");
     assert_eq!(
         fixture.tree_entries(&fixture.latest(&base)).into_iter().collect::<Vec<_>>(),
         [("run.sh".to_owned(), Stored::Executable("echo begin\n".to_owned()))]
@@ -732,7 +767,7 @@ fn a_mode_change_moved_alone_keeps_the_text_of_the_commit() {
     fixture.check_out_to_disk();
     let listing = listed(&fixture, &[], false);
     let choices = [HunkChoice::Keep(1), HunkChoice::Move { hunk: 2, rev: base.commit.clone() }];
-    open(&fixture).absorb(&written(&choices, &[], &listing.operation)).expect("it is written");
+    open(&fixture).absorb(&written(&choices, &[], &listing.listing)).expect("it is written");
     assert_eq!(
         fixture.tree_entries(&fixture.latest(&base)).into_iter().collect::<Vec<_>>(),
         [("run.sh".to_owned(), Stored::Executable("echo\n".to_owned()))]
@@ -778,7 +813,7 @@ fn a_whole_path_goes_only_into_a_commit_after_the_last_commit_that_changes_it() 
     for change in [1, 2] {
         let moved = [HunkChoice::Move { hunk: change, rev: base.commit.clone() }];
         assert_eq!(
-            refusal(open(&fixture).absorb(&written(&moved, &[], &listing.operation))),
+            refusal(open(&fixture).absorb(&written(&moved, &[], &listing.listing))),
             format!(
                 "change {change} would conflict in {}, which changes its path later",
                 &mid.change_id[..vcs_jj::SHORT_ID]
@@ -804,7 +839,7 @@ fn a_whole_path_goes_only_into_a_commit_after_the_last_commit_that_changes_a_par
     let tree_before = fixture.tree_entries(&base);
     let moved = [HunkChoice::Move { hunk: 1, rev: base.commit.clone() }];
     assert_eq!(
-        refusal(open(&fixture).absorb(&written(&moved, &[], &listing.operation))),
+        refusal(open(&fixture).absorb(&written(&moved, &[], &listing.listing))),
         format!(
             "change 1 would conflict in {}, which changes its path later",
             &mid.change_id[..vcs_jj::SHORT_ID]
@@ -850,7 +885,7 @@ fn an_existing_commit_cannot_take_a_file_without_the_deletion_of_the_directory_i
     let operations = fixture.operation_count();
     let file_alone = [HunkChoice::Move { hunk: 1, rev: base.commit.clone() }, HunkChoice::Keep(2)];
     assert_eq!(
-        refusal(open(&fixture).absorb(&written(&file_alone, &[], &listing.operation))),
+        refusal(open(&fixture).absorb(&written(&file_alone, &[], &listing.listing))),
         "dir/file would change too: move a file and the directory that replaces it together"
     );
     assert_eq!(fixture.working_copy_id(), before);
@@ -858,7 +893,7 @@ fn an_existing_commit_cannot_take_a_file_without_the_deletion_of_the_directory_i
     // The file and the deletion go into `base` together.
     let both = [HunkChoice::Move { hunk: 1, rev: base.commit.clone() }];
     open(&fixture)
-        .absorb(&written(&both, &[], &listing.operation))
+        .absorb(&written(&both, &[], &listing.listing))
         .expect("the replacement is written");
     assert_eq!(
         fixture.tree_entries(&fixture.latest(&base)).into_iter().collect::<Vec<_>>(),
@@ -891,7 +926,7 @@ fn hunks_go_into_existing_and_new_commits_in_one_operation() {
     ];
     let commits = ["first".to_owned()];
     let applied = open(&fixture)
-        .absorb(&written(&choices, &commits, &listing.operation))
+        .absorb(&written(&choices, &commits, &listing.listing))
         .expect("the hunks are written");
     assert_eq!(
         kinds(&applied)[1..],
@@ -935,11 +970,11 @@ fn choices_of_new_commits_that_name_nothing_are_refused_before_any_write() {
     let before = fixture.working_copy_id();
     let to_two = [HunkChoice::New { hunk: 1, commit: 2 }];
     assert_eq!(
-        refusal(open(&fixture).absorb(&written(&to_two, &one, &listing.operation))),
+        refusal(open(&fixture).absorb(&written(&to_two, &one, &listing.listing))),
         "no commit 2; there are 1"
     );
     assert_eq!(
-        refusal(open(&fixture).absorb(&written(&[], &one, &listing.operation))),
+        refusal(open(&fixture).absorb(&written(&[], &one, &listing.listing))),
         "commit 1 takes no change"
     );
     assert_eq!(fixture.working_copy_id(), before);
@@ -971,7 +1006,7 @@ fn a_new_commit_cannot_take_a_directory_without_the_deletion_of_the_file_it_repl
     let operations = fixture.operation_count();
     let child_alone = [HunkChoice::Keep(1), HunkChoice::New { hunk: 2, commit: 1 }];
     assert_eq!(
-        refusal(open(&fixture).absorb(&written(&child_alone, &commits, &listing.operation))),
+        refusal(open(&fixture).absorb(&written(&child_alone, &commits, &listing.listing))),
         "node would change too: move a file and the directory that replaces it together"
     );
     assert_eq!(fixture.working_copy_id(), before);
@@ -979,7 +1014,7 @@ fn a_new_commit_cannot_take_a_directory_without_the_deletion_of_the_file_it_repl
     // The deletion and the directory go into a new commit together.
     let both = [HunkChoice::New { hunk: 1, commit: 1 }, HunkChoice::New { hunk: 2, commit: 1 }];
     open(&fixture)
-        .absorb(&written(&both, &commits, &listing.operation))
+        .absorb(&written(&both, &commits, &listing.listing))
         .expect("the replacement is written");
     let child = fixture
         .visible_commits()
@@ -1009,7 +1044,7 @@ fn a_directory_cannot_go_on_a_file_that_keeps_some_of_its_lines() {
     let first_line = [LineTo { change: 1, side: LineSide::Removed, lines: 0..1, commit: 1 }];
     let choices = [HunkChoice::Keep(1), HunkChoice::New { hunk: 2, commit: 2 }];
     let request =
-        AbsorbRequest { lines: &first_line, ..written(&choices, &commits, &listing.operation) };
+        AbsorbRequest { lines: &first_line, ..written(&choices, &commits, &listing.listing) };
     assert_eq!(
         refusal(open(&fixture).absorb(&request)),
         "node would change too: move a file and the directory that replaces it together"
@@ -1019,7 +1054,7 @@ fn a_directory_cannot_go_on_a_file_that_keeps_some_of_its_lines() {
     // With all three lines in commit 1, commit 2 takes the directory.
     let all_lines = [LineTo { change: 1, side: LineSide::Removed, lines: 0..3, commit: 1 }];
     let request =
-        AbsorbRequest { lines: &all_lines, ..written(&choices, &commits, &listing.operation) };
+        AbsorbRequest { lines: &all_lines, ..written(&choices, &commits, &listing.listing) };
     open(&fixture).absorb(&request).expect("the replacement is written");
     assert_eq!(fixture.tree_entries(&described(&fixture, "one")).len(), 0);
     let two = fixture.tree_entries(&described(&fixture, "two"));
@@ -1041,7 +1076,7 @@ fn a_new_commit_takes_the_deletion_of_a_file_without_the_directory_in_its_place(
     let commits = ["gone".to_owned()];
     let deletion = [HunkChoice::New { hunk: 1, commit: 1 }];
     open(&fixture)
-        .absorb(&written(&deletion, &commits, &listing.operation))
+        .absorb(&written(&deletion, &commits, &listing.listing))
         .expect("the deletion is written");
     let gone =
         fixture.visible_commits().into_iter().find(|v| v.description == "gone").expect("written");
@@ -1064,7 +1099,7 @@ fn a_forced_move_and_a_new_commit_share_a_file() {
     ];
     let commits = ["first".to_owned()];
     open(&fixture)
-        .absorb(&written(&choices, &commits, &listing.operation))
+        .absorb(&written(&choices, &commits, &listing.listing))
         .expect("the hunks are written");
     assert_eq!(fixture.held_in(&fixture.latest(&two), "a.txt"), Held::File(b"A\nB\nc\n".to_vec()));
     let first = fixture
@@ -1118,7 +1153,7 @@ fn each_new_commit_takes_its_changes_and_those_of_the_commits_before_it() {
     ];
     let commits = ["first".to_owned(), "second".to_owned()];
     let applied = open(&fixture)
-        .absorb(&written(&choices, &commits, &listing.operation))
+        .absorb(&written(&choices, &commits, &listing.listing))
         .expect("the changes are written");
     let summaries: Vec<Option<&str>> =
         applied.commits.iter().map(|c| c.summary.as_deref()).collect();
@@ -1174,7 +1209,7 @@ fn described(fixture: &Fixture, description: &str) -> Committed {
 #[test]
 fn lines_of_a_kept_hunk_go_into_a_new_commit() {
     let (fixture, one, _) = stack(TWO_LINES, b"x\ny\nz\n");
-    let operation = listed(&fixture, &[], false).operation;
+    let operation = listed(&fixture, &[], false).listing;
     let commits = ["just A".to_owned()];
     let lines = [added(1..2, 1)];
     let request =
@@ -1196,7 +1231,7 @@ fn lines_of_a_kept_hunk_go_into_a_new_commit() {
 #[test]
 fn lines_go_into_a_new_commit_below_the_one_their_hunk_goes_into() {
     let (fixture, ..) = stack(TWO_LINES, b"x\ny\nz\n");
-    let operation = listed(&fixture, &[], false).operation;
+    let operation = listed(&fixture, &[], false).listing;
     let commits = ["just B".to_owned(), "the rest".to_owned()];
     let lines = [added(2..3, 1)];
     let choices = [HunkChoice::New { hunk: 1, commit: 2 }];
@@ -1212,7 +1247,7 @@ fn lines_go_into_a_new_commit_below_the_one_their_hunk_goes_into() {
 fn line_choices_of_a_hunk_that_goes_into_an_existing_commit_are_refused() {
     let (fixture, ..) = stack(TWO_LINES, b"x\ny\nz\n");
     std::fs::write(fixture.root().join("aa.txt"), b"new\n").expect("aa.txt is written");
-    let operation = listed(&fixture, &[], false).operation;
+    let operation = listed(&fixture, &[], false).listing;
     let before = fixture.working_copy_commit().commit;
     let commits = ["one".to_owned()];
     let refuse = |choices: &[HunkChoice], lines: &[LineTo]| {
@@ -1245,7 +1280,7 @@ fn in_parallel_each_new_commit_takes_only_its_changes_and_at_keeps_the_rest() {
     let commits = ["first".to_owned(), "second".to_owned()];
     let request = AbsorbRequest {
         placement: Placement::Parallel,
-        ..written(&choices, &commits, &listing.operation)
+        ..written(&choices, &commits, &listing.listing)
     };
     let applied = open(&fixture).absorb(&request).expect("the hunks are written");
     assert_eq!(applied.commits.len(), 2);
@@ -1274,7 +1309,7 @@ fn in_parallel_each_new_commit_takes_only_its_changes_and_at_keeps_the_rest() {
 #[test]
 fn in_parallel_lines_of_a_kept_hunk_go_into_a_new_commit_and_the_rest_stays() {
     let (fixture, one, two) = stack(TWO_LINES, b"x\ny\nz\n");
-    let operation = listed(&fixture, &[], false).operation;
+    let operation = listed(&fixture, &[], false).listing;
     let commits = ["just A".to_owned()];
     let lines = [added(1..2, 1)];
     let request = AbsorbRequest {
@@ -1311,7 +1346,7 @@ fn in_parallel_absorb_refuses_a_working_copy_with_children() {
     let commits = ["first".to_owned()];
     let request = AbsorbRequest {
         placement: Placement::Parallel,
-        ..written(&choices, &commits, &listing.operation)
+        ..written(&choices, &commits, &listing.listing)
     };
     assert_eq!(
         refusal(open(&fixture).absorb(&request)),
@@ -1488,7 +1523,7 @@ fn the_deletion_of_an_empty_file_is_a_whole_path_that_a_new_commit_takes() {
     assert_eq!(kinds(&listing), [(1, "e.txt", ChangeKind::Deleted, WHOLE_PATH.to_owned())]);
     let choices = [HunkChoice::New { hunk: 1, commit: 1 }];
     let commits = ["Remove e".to_owned()];
-    open(&fixture).absorb(&written(&choices, &commits, &listing.operation)).expect("written");
+    open(&fixture).absorb(&written(&choices, &commits, &listing.listing)).expect("written");
     let removed = fixture
         .visible_commits()
         .into_iter()

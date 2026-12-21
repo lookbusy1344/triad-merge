@@ -155,15 +155,19 @@ impl GitRepository {
             (change.path.clone(), change.text.as_ref().map(|[l, r]| [&l[..], &r[..]]))
         });
         let parents = head.as_ref().map(change_info).transpose()?.into_iter().collect();
-        let commits = written
+        let (commits, messages) = written
             .iter()
             .map(|id| {
-                change_info(&self.repo.find_commit(*id).map_err(backend("reading a commit"))?)
+                let commit = self.repo.find_commit(*id).map_err(backend("reading a commit"))?;
+                let message =
+                    commit.message_raw().map_err(backend("reading a commit's message"))?;
+                Ok((change_info(&commit)?, message.to_string()))
             })
-            .collect::<Result<Vec<_>, VcsError>>()?;
+            .collect::<Result<(Vec<_>, Vec<_>), VcsError>>()?;
         let snapshot = self.repo.find_commit(source).map_err(backend("reading the snapshot"))?;
         Ok(Split {
             repo: vcs::RepoKind::Git,
+            listing: operation.chars().take(SHORT_ID).collect(),
             operation,
             source: change_info(&snapshot)?,
             source_id: commit_id(&source),
@@ -173,6 +177,7 @@ impl GitRepository {
             changes: listed,
             skipped,
             commits,
+            messages,
             written_source: None,
             relist: None,
             state: SplitState::of(request.apply, false),

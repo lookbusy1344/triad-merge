@@ -70,6 +70,12 @@ fn listed(fixture: &Fixture) -> Split {
     split(fixture, &request(&[], &[])).expect("the changes are listed")
 }
 
+/// The listing of the commit that `rev` names.
+fn listed_rev(fixture: &Fixture, rev: &str) -> Split {
+    split(fixture, &SplitRequest { rev: Some(rev), ..request(&[], &[]) })
+        .expect("the changes are listed")
+}
+
 fn applied(
     fixture: &Fixture,
     commits: &[&str],
@@ -77,7 +83,7 @@ fn applied(
     placement: Placement,
 ) -> Split {
     let commits: Vec<String> = commits.iter().map(|&c| c.to_owned()).collect();
-    let operation = listed(fixture).operation;
+    let operation = listed(fixture).listing;
     let request = SplitRequest {
         placement,
         apply: true,
@@ -188,7 +194,7 @@ fn lines_applied(
     placement: Placement,
 ) -> Result<Split, VcsError> {
     let commits: Vec<String> = commits.iter().map(|&c| c.to_owned()).collect();
-    let operation = listed(fixture).operation;
+    let operation = listed(fixture).listing;
     let request = SplitRequest {
         lines,
         placement,
@@ -526,6 +532,17 @@ mod jj_repo {
         assert_eq!(listed, [(1, "b.txt".to_owned()), (2, "new.txt".to_owned())]);
     }
 
+    /// The report of a write gives the full description of each new commit, body included.
+    #[test]
+    fn a_written_split_gives_the_full_description_of_each_new_commit() {
+        let (fixture, _) = working_copy();
+        let message = "Spell out two\n\nThe body tells why.\n";
+        let split =
+            applied(&fixture, &[message, "second"], &[(1, 1), (2, 2)], Placement::default());
+        assert_eq!(split.messages, [message, "second"]);
+        assert_eq!(split.commits[0].summary.as_deref(), Some("Spell out two"));
+    }
+
     #[test]
     fn under_the_working_copy_each_commit_holds_its_own_changes_and_those_below() {
         let (fixture, _) = working_copy();
@@ -803,7 +820,7 @@ mod jj_repo {
     fn choices_that_name_nothing_are_refused_before_anything_is_written() {
         let (fixture, _) = working_copy();
         let one = ["one".to_owned()];
-        let operation = listed(&fixture).operation;
+        let operation = listed(&fixture).listing;
         let write = |to: &[(usize, usize)]| {
             split(
                 &fixture,
@@ -821,7 +838,7 @@ mod jj_repo {
     #[test]
     fn a_write_after_another_operation_is_refused() {
         let (fixture, _) = working_copy();
-        let operation = listed(&fixture).operation;
+        let operation = listed(&fixture).listing;
         std::fs::write(fixture.root().join("b.txt"), b"x\nY\nZ\n").expect("b.txt is written");
         let one = ["one".to_owned()];
         let result = split(
@@ -845,7 +862,7 @@ mod jj_repo {
             &SplitRequest {
                 placement: Placement::Parallel,
                 apply: true,
-                listed_at: Some(&split_listed.operation),
+                listed_at: Some(&split_listed.listing),
                 ..request(&one, &[(1, 1)])
             },
         );
@@ -897,7 +914,7 @@ mod jj_repo {
         let tree_of_work = fixture.tree_entries(&work);
         let tree_of_top = fixture.tree_entries(&top);
         let commits = ["first".to_owned()];
-        let operation = listed(&fixture).operation;
+        let operation = listed_rev(&fixture, &work.commit).listing;
         let split = split(
             &fixture,
             &SplitRequest {
@@ -965,7 +982,7 @@ mod jj_repo {
         };
         let listed = with(&work.commit, false, None).expect("work lists by commit ID");
         assert_eq!(listed.relist.as_deref(), Some(work.commit.as_str()));
-        let written = with(&work.commit, true, Some(&listed.operation)).expect("work splits");
+        let written = with(&work.commit, true, Some(&listed.listing)).expect("work splits");
         let visible = fixture.visible_commits();
         let rewritten = visible
             .iter()
@@ -1026,7 +1043,7 @@ mod jj_repo {
         )]);
         let mut repo =
             fixture.open().with_config(ConfigEnv { environment, ..ConfigEnv::default() });
-        let operation = listed(&fixture).operation;
+        let operation = listed_rev(&fixture, "@-").listing;
         let commits = ["first".to_owned()];
         let refused = repo.split(&SplitRequest {
             rev: Some("@-"),
@@ -1045,7 +1062,7 @@ mod jj_repo {
     fn parallel_refuses_a_revision_with_children_by_its_change_id() {
         let Stack { fixture, work, .. } = stack();
         let commits = ["one".to_owned()];
-        let operation = listed(&fixture).operation;
+        let operation = listed_rev(&fixture, "@-").listing;
         let result = split(
             &fixture,
             &SplitRequest {

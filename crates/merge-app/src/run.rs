@@ -23,6 +23,7 @@ use merge_session::invocation::{
 };
 use merge_session::jj_native::Listing;
 use merge_session::native::InterdiffFile;
+use merge_session::replay::{self, ListedBy};
 use merge_session::repository::{Handoff, RunRepository};
 use merge_session::resolve::{Destination, Snapshot};
 use merge_session::semantics::Caller;
@@ -30,7 +31,7 @@ use merge_view::local_time::LocalOffset;
 use merge_view::status::FileNames;
 use vcs::RepoKind;
 
-use crate::absorb_window::{self, AbsorbStart};
+use crate::absorb_window::{self, AbsorbStart, Handed};
 use crate::assets::AppAssets;
 use crate::conflict_view::Opened;
 use crate::diff_window::{
@@ -42,7 +43,7 @@ use crate::evolog_window::{self, EvologStart};
 use crate::history_window::{self, HistoryStart};
 use crate::measure::{self, Measure, Measured};
 use crate::resolve_queue::{self, Queue};
-use crate::split_window::{self, SplitStart};
+use crate::split_window::{self, Proposal, SplitStart};
 use crate::stack_window::{self, StackStart};
 use crate::tree_window::{self, TreeStart};
 use crate::whole_window::{self, WholeStart};
@@ -90,6 +91,15 @@ pub fn run(form: WindowForm) -> ExitCode {
                 let loaded = measure::span("load and merge", started.elapsed());
                 eprintln!("{}: {loaded}", strings::MEASURE);
             }
+            if let Some(token) = &merge.listed_at
+                && let Err(error) = replay::check_listing(&doc, token, ListedBy::Inspect)
+            {
+                return report(&error.to_string());
+            }
+            let proposed = match proposed(&doc, merge.commands.as_deref(), base.limit) {
+                Ok(proposed) => proposed,
+                Err(error) => return report(&error.to_string()),
+            };
             let files = &merge.files;
             let settings = WindowSettings {
                 repo: repo.kind(),
@@ -102,6 +112,7 @@ pub fn run(form: WindowForm) -> ExitCode {
                 destination: Some(merge_session::resolve::Destination::file_at(merge.output)),
                 measure,
                 file_names: FileNames::three_way(&files.base, &files.left, &files.right),
+                proposed,
                 ..base
             };
             launch_merge(doc, settings, errors, bindings)
@@ -345,7 +356,7 @@ fn run_evolog(
 /// whose hunks' lines take `settings`' font and colours, showing `listing` first when it is
 /// the hunks'.
 fn run_absorb(
-    absorb: Absorb,
+    mut absorb: Absorb,
     listing: Option<Listing>,
     repo: &RunRepository,
     cwd: PathBuf,
@@ -358,7 +369,16 @@ fn run_absorb(
         into: absorb.into,
         from: absorb.from,
         listed: listing.and_then(Listing::absorb),
-        handed: None,
+        json: absorb.review.as_ref().is_some_and(|review| review.json),
+        notes: absorb
+            .review
+            .as_mut()
+            .map_or_else(Vec::new, |review| std::mem::take(&mut review.notes)),
+        handed: absorb.review.map(|review| Handed {
+            commits: review.commits,
+            placement: review.placement,
+            from_before_write: None,
+        }),
         settings,
         discovery: repo.discovery().clone(),
     };
@@ -382,6 +402,12 @@ fn run_split(
         rev: split.rev,
         paths: split.paths,
         listed: listing.and_then(Listing::split),
+        json: split.review.as_ref().is_some_and(|review| review.json),
+        proposal: split.review.map(|review| Proposal {
+            commits: review.commits,
+            placement: review.placement,
+            notes: review.notes,
+        }),
         settings,
         discovery: repo.discovery().clone(),
     };
@@ -639,8 +665,32 @@ fn run_resolve(
         Ok(opened) => opened,
         Err(error) => return report(&error),
     };
-    let (doc, settings) = resolve_queue::window_settings(opened, &cwd, repo, base);
+    let (doc, mut settings) = resolve_queue::window_settings(opened, &cwd, repo, base);
+    if let Some(token) = &resolve.listed_at
+        && let Err(error) = replay::check_listing(&doc, token, ListedBy::Resolve)
+    {
+        return report(&error.to_string());
+    }
+    settings.proposed = match proposed(&doc, resolve.commands.as_deref(), settings.limit) {
+        Ok(proposed) => proposed,
+        Err(error) => return report(&error.to_string()),
+    };
     launch_merge(doc, settings, errors, bindings)
+}
+
+/// The commands of `--commands` at `commands`, read under `limit`, once each applies to a copy
+/// of `doc`; none without the option.
+///
+/// # Errors
+///
+/// [`merge_session::SessionError`] when the file cannot be read, or for its first line that
+/// does not parse or apply.
+fn proposed(
+    doc: &MergeDocument,
+    commands: Option<&Path>,
+    limit: ByteLimit,
+) -> Result<Vec<merge_core::document::Command>, merge_session::SessionError> {
+    commands.map_or_else(|| Ok(Vec::new()), |path| replay::checked_file(doc, path, limit))
 }
 
 /// Open the merge window on `doc`, with the config file's bad lines, `errors`, in its banner.
