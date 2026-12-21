@@ -83,10 +83,10 @@ triad-merge resolve PATH --commands FILE --listed-at TOKEN
 
 TOKEN comes from the list that the agent read. If the changes or the merge are different from that list, triad opens no window. Split and conflict resolution operate in jj and in git, and absorb in jj.
 
-To use this with Claude Code, copy the [example skill](examples/agent-skill/SKILL.md) from a clone of triad:
+To use this with Claude Code, copy the [agent skill](agent-skill/triad-merge/SKILL.md) from a clone of triad:
 
 ```sh
-mkdir -p ~/.claude/skills/triad-review && cp examples/agent-skill/SKILL.md ~/.claude/skills/triad-review/
+mkdir -p ~/.claude/skills/triad-merge && cp agent-skill/triad-merge/SKILL.md ~/.claude/skills/triad-merge/
 ```
 
 Then ask, for example: "Split my changes into commits, and let me review them first." The guide has examples of a split, an absorb and a conflict that you can run. ([Guide](docs/USER-GUIDE.md#use-triad-with-your-agent))
@@ -219,7 +219,7 @@ The GPUI shell, `merge-app`, has 26,000 lines of product code. `merge-core` has 
 | [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md) | How to use triad, jj then git |
 | [`docs/SETTINGS.md`](docs/SETTINGS.md) | Each key of the config file, with an example |
 | [`docs/json-schema.md`](docs/json-schema.md) | JSON output and merge commands |
-| [`examples/agent-skill/SKILL.md`](examples/agent-skill/SKILL.md) | An example skill that tells an agent, such as Claude Code, how to propose changes with triad |
+| [`agent-skill/triad-merge/SKILL.md`](agent-skill/triad-merge/SKILL.md) | A skill that tells an agent, such as Claude Code, how to propose changes with triad |
 | [`CHANGELOG.md`](CHANGELOG.md) | The changes in each release |
 | [`docs/human-testing.md`](docs/human-testing.md) | Tests by hand, step by step: diff, merge and the jj features, with the expected output |
 | [`fixtures/demo/README.md`](fixtures/demo/README.md), [`fixtures/conflict-repo/README.md`](fixtures/conflict-repo/README.md) | Inputs to try triad by hand |

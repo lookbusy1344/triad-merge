@@ -731,18 +731,18 @@ triad uses JSON escapes for unusual characters in terminal output, reports and e
 
 ### Use triad with your agent
 
-The example skill `examples/agent-skill/SKILL.md` tells an agent when to use triad and which commands to run. These steps are for Claude Code. For a different agent, put the text of the skill in its instructions.
+The skill `agent-skill/triad-merge/SKILL.md` tells an agent when to use triad and which commands to run. These steps are for Claude Code. For a different agent, put the text of the skill in its instructions.
 
 1. Make sure that `triad-merge` is on the `PATH` of the agent.
 2. Copy the skill from a clone of triad. Use one of these directories:
 
 ```sh
-SKILL=~/.claude/skills/triad-review          # for all your projects
-SKILL=PROJECT/.claude/skills/triad-review    # or for one project
-mkdir -p "$SKILL" && cp examples/agent-skill/SKILL.md "$SKILL/"
+SKILL=~/.claude/skills/triad-merge          # for all your projects
+SKILL=PROJECT/.claude/skills/triad-merge    # or for one project
+mkdir -p "$SKILL" && cp agent-skill/triad-merge/SKILL.md "$SKILL/"
 ```
 
-3. Start a new session, then ask for a result that you want to examine. `/triad-review` starts the skill by name.
+3. Start a new session, then ask for a result that you want to examine. `/triad-merge` starts the skill by name.
 
 | You can ask | The agent opens |
 |---|---|

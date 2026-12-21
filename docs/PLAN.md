@@ -300,4 +300,4 @@ Open: lines of a hunk into an existing commit (§L6).
 
 ## M. Review of agent proposals
 
-Built: `--review`, `--note` and `--json` on split and absorb, and `--commands` in the merge window. Spec §6.1, §7.5.3, §7.5.6. `DESIGN.md` §A15. `USER-GUIDE.md` §6. `examples/agent-skill/SKILL.md` is an example skill that tells an agent how to use triad. `resolve PATH --inspect` prints the regions of a conflicted file, numbered as `--commands` numbers them (spec §7.4).
+Built: `--review`, `--note` and `--json` on split and absorb, and `--commands` in the merge window. Spec §6.1, §7.5.3, §7.5.6. `DESIGN.md` §A15. `USER-GUIDE.md` §6. `agent-skill/triad-merge/SKILL.md` is a skill that tells an agent how to use triad. `resolve PATH --inspect` prints the regions of a conflicted file, numbered as `--commands` numbers them (spec §7.4).
