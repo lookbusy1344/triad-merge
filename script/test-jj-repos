@@ -65,6 +65,19 @@ same() {
   fail "$what"
   diff <(printf '%s\n' "$want") <(printf '%s\n' "$got") | sed 's/^/    /' || true
 }
+
+# Check the listing $3 under the name $1: its first line is `at listing OP-DIGEST`, with the
+# head operation and a digest of 16 hex digits, and the other lines are $2.
+same_listing() {
+  local first=${3%%$'\n'*} op
+  op=$(jjr op log --no-graph -n 1 -T "id.short($SHORT_ID)")
+  if [[ $first =~ ^at\ listing\ $op-[0-9a-f]{16}$ ]]; then
+    same "$1 token" "at listing $op" "${first%-*}"
+  else
+    same "$1 token" "at listing $op-DIGEST" "$first"
+  fi
+  same "$1" "$2" "${3#*$'\n'}"
+}
 jjr() { (cd "$repo" && jj --quiet "$@"); }
 change() { jjr log --no-graph -r "$1" -T "change_id.short($SHORT_ID)"; }
 commit() { jjr log --no-graph -r "$1" -T "commit_id.short($SHORT_ID)"; }
@@ -216,8 +229,7 @@ test_absorb() {
 
   triad absorb --list
   same "absorb --list exit" 0 "$code"
-  same "absorb --list" "at operation $(jjr op log --no-graph -n 1 -T "id.short($SHORT_ID)")
-$hunks" "$out"
+  same_listing "absorb --list" "$hunks" "$out"
 
   local before
   before=$(jjr op log --no-graph -n 1 -T 'id.short()')
@@ -253,8 +265,7 @@ test_absorb-functions() {
 8 invoice/report.py left 4..13 right 4..14 -> $c"
   triad absorb --list
   same "absorb --list exit" 0 "$code"
-  same "absorb --list" "at operation $(jjr op log --no-graph -n 1 -T "id.short($SHORT_ID)")
-$hunks" "$out"
+  same_listing "absorb --list" "$hunks" "$out"
 
   triad absorb --apply
   same "absorb --apply exit" 0 "$code"
@@ -379,7 +390,7 @@ test_split-functions() {
   triad split --json
   same "split --json exit" 0 "$code"
   listing=$out
-  operation=$(jq -r .operation <<<"$listing")
+  operation=$(jq -r .listing <<<"$listing")
   parser=$(jq -r '.changes[] | select(.path == "invoice/parser.py") | .change' <<<"$listing")
   rest=$(jq -r '.changes[] | select(.path != "invoice/parser.py") | .change' <<<"$listing")
   for n in $parser; do args+=(--to "$n=1"); done

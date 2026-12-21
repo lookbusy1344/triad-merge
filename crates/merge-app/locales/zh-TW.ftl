@@ -211,6 +211,7 @@ route-count-rest = { $changes }進入其他 { $commits }
 count-other-commits = { $count } 個提交
 split-blocked-change = 提交 { $commit } 沒有變更
 split-blocked-description = 提交 { $commit } 沒有描述
+route-blocked-parallel = { $source } 有子提交：請選擇「{ $under }」，而不是「{ $parallel }」
 
 ## Open dialog
 
@@ -533,6 +534,8 @@ err-parallel-with-children = { $commit } 有子提交；--parallel 只拆分沒�
 err-hidden-source = { $rev } 指向隱藏的提交：後來的操作已重寫或放棄了它
 err-dragged-path = { $path } 也會改變：請將檔案和取代它的目錄一起移動
 err-repository-moved = 自操作 { $op } 以來儲存庫已變更；請重新列出差異區塊
+err-not-listing-token = { $token } 不是清單的權杖；請重新列出變更
+err-listing-changed = 變更與清單 { $token } 不同；請重新列出變更
 err-git-in-progress = git { $command } 尚未完成；請先完成或中止它
 err-index-conflicted = 索引中有衝突；請先解決
 err-working-copy-moved = 自清單 { $id } 以來工作副本已變更；請重新列出變更

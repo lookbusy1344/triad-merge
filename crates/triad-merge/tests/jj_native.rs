@@ -186,6 +186,19 @@ mod jj_repo {
         (fixture, merge, child)
     }
 
+    /// The token on the first line of the listing `out`, which must name `operation`: its
+    /// first characters, then a digest of 16 hex digits.
+    fn listing_token(out: &str, operation: &str) -> String {
+        const DIGEST_LEN: usize = 16;
+        assert!(out.starts_with("at listing "), "{out}");
+        let first = out.lines().next().expect("a first line");
+        let token = first.strip_prefix("at listing ").expect("a listing token");
+        let (op, digest) = token.split_once('-').expect("an operation and a digest");
+        assert_eq!(op, &operation[..vcs_jj::SHORT_ID]);
+        assert!(digest.len() == DIGEST_LEN && digest.bytes().all(|b| b.is_ascii_hexdigit()));
+        token.to_owned()
+    }
+
     fn short(id: &str) -> &str {
         &id[..SHORT]
     }
@@ -401,11 +414,11 @@ mod jj_repo {
         std::fs::write(fixture.root().join("b.txt"), b"x\nY\n").expect("written");
         let (code, out, err) = outcome(&triad(fixture.root(), &["absorb", "--list"]));
         assert_eq!((code, err.as_str()), (Some(RESOLVED), ""), "{out}");
-        let operation = &fixture.operation_ids()[0][..vcs_jj::SHORT_ID];
+        let operation = listing_token(&out, &fixture.operation_ids()[0]);
         assert_eq!(
             out,
             format!(
-                "at operation {operation}\n\
+                "at listing {operation}\n\
                  1 a.txt left 1..2 right 1..2 -> {} {}\n2 b.txt left 1..2 right 1..2 -> {} {}\n",
                 short(&one.change_id),
                 short(&one.commit),
@@ -413,7 +426,7 @@ mod jj_repo {
                 short(&two.commit),
             )
         );
-        let args = ["absorb", "--keep", "2", "--apply", "--listed-at", operation];
+        let args = ["absorb", "--keep", "2", "--apply", "--listed-at", &operation];
         let (code, out, _) = outcome(&triad(fixture.root(), &args));
         assert_eq!(code, Some(RESOLVED));
         assert_eq!(out.lines().nth(2), Some("absorbed 1 hunks into 1 commits"), "{out}");
@@ -435,7 +448,8 @@ mod jj_repo {
                 "",
                 format!(
                     "triad-merge: checking the listing's operation: the repository changed since \
-                     operation {operation}; list the hunks again\n"
+                     operation {}; list the hunks again\n",
+                    &operation[..vcs_jj::SHORT_ID]
                 )
                 .as_str()
             )
@@ -452,11 +466,11 @@ mod jj_repo {
         std::fs::write(fixture.root().join("b.txt"), b"X\n").expect("written");
         let (code, out, err) = outcome(&triad(fixture.root(), &["split", "--list"]));
         assert_eq!((code, err.as_str()), (Some(RESOLVED), ""), "{out}");
-        let operation = fixture.operation_ids()[0][..vcs_jj::SHORT_ID].to_owned();
+        let operation = listing_token(&out, &fixture.operation_ids()[0]);
         assert_eq!(
             out,
             format!(
-                "at operation {operation}\n\
+                "at listing {operation}\n\
                  1 a.txt left 1..2 right 1..2 stays\n\
                  2 b.txt left 0..1 right 0..1 stays\n"
             )
@@ -504,7 +518,8 @@ mod jj_repo {
                 "",
                 format!(
                     "triad-merge: checking the listing's operation: the repository changed since \
-                     operation {operation}; list the hunks again\n"
+                     operation {}; list the hunks again\n",
+                    &operation[..vcs_jj::SHORT_ID]
                 )
                 .as_str()
             )
@@ -520,7 +535,7 @@ mod jj_repo {
         std::fs::write(fixture.root().join("a.txt"), b"1\nA\nB\nC\n3\n").expect("written");
         let (code, out, err) = outcome(&triad(fixture.root(), &["split", "--list"]));
         assert_eq!((code, err.as_str()), (Some(RESOLVED), ""), "{out}");
-        let operation = fixture.operation_ids()[0][..vcs_jj::SHORT_ID].to_owned();
+        let operation = listing_token(&out, &fixture.operation_ids()[0]);
         assert!(out.ends_with("1 a.txt left 1..2 right 1..4 stays\n"), "{out}");
         // Commit 1 takes A and B, lines 2 and 3 of a.txt in @; 2 and C stay.
         let args =
@@ -558,7 +573,7 @@ mod jj_repo {
         std::fs::write(fixture.root().join("a.txt"), b"1\nA\nB\n3\n").expect("written");
         let (code, out, err) = outcome(&triad(fixture.root(), &["absorb", "--list"]));
         assert_eq!((code, err.as_str()), (Some(RESOLVED), ""), "{out}");
-        let operation = fixture.operation_ids()[0][..vcs_jj::SHORT_ID].to_owned();
+        let operation = listing_token(&out, &fixture.operation_ids()[0]);
         // Hunk 1 stays in @; the new commit takes B, line 3 of a.txt in @, and keeps 2.
         let args = [
             "absorb",
@@ -607,11 +622,11 @@ mod jj_repo {
         fixture.check_out_to_disk();
         let (code, out, err) = outcome(&triad(fixture.root(), &["split", "-r", "@-", "--list"]));
         assert_eq!((code, err.as_str()), (Some(RESOLVED), ""), "{out}");
-        let operation = fixture.operation_ids()[0][..vcs_jj::SHORT_ID].to_owned();
+        let operation = listing_token(&out, &fixture.operation_ids()[0]);
         assert_eq!(
             out,
             format!(
-                "at operation {operation}\n\
+                "at listing {operation}\n\
                  1 a.txt left 0..1 right 0..1 stays\n\
                  2 a.txt left 2..3 right 2..3 stays\n"
             )
@@ -669,12 +684,12 @@ mod jj_repo {
         std::fs::write(fixture.root().join("new.txt"), b"n\n").expect("new.txt");
         let (code, out, err) = outcome(&triad(fixture.root(), &["absorb", "--list"]));
         assert_eq!((code, err.as_str()), (Some(RESOLVED), ""), "{out}");
-        let operation = fixture.operation_ids()[0][..vcs_jj::SHORT_ID].to_owned();
+        let operation = listing_token(&out, &fixture.operation_ids()[0]);
         let base_names = format!("{} {}", short(&base.change_id), short(&base.commit));
         assert_eq!(
             out,
             format!(
-                "at operation {operation}\n\
+                "at listing {operation}\n\
                  1 a.txt left 0..1 right 0..1 -> {base_names}\n\
                  2 a.txt left 3..3 right 3..4 -> {base_names}\n\
                  3 new.txt added stays: a whole path goes only where you send it\n"

@@ -1139,13 +1139,20 @@ pub(crate) fn commit_with_field(
 }
 
 /// The row over the panes that names the current change, as its listing line.
-pub(crate) fn current_row(id: &'static str, row: &pick_list::Row, cx: &App) -> impl IntoElement {
+pub(crate) fn current_row(
+    id: &'static str,
+    row: &pick_list::Row,
+    reason: Option<(&'static str, SharedString)>,
+    cx: &App,
+) -> impl IntoElement {
+    let muted = cx.theme().muted_foreground;
     div()
         .flex_none()
         .border_b_1()
         .border_color(cx.theme().border)
         .p(pick_list::LIST_INSET)
         .child(pick_list::inert(pick_list::row(id, row, State::default(), cx)))
+        .children(reason.map(|(id, text)| pick_list::note(id, text, muted)))
 }
 
 /// The commit list of a host: the targets it counts, the buttons of its heading, its focus,

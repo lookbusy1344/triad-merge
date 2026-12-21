@@ -95,6 +95,8 @@ mod jj_repo {
         into: Option<&str>,
     ) -> (Started, Reports) {
         let start = AbsorbStart {
+            json: false,
+            notes: Vec::new(),
             cwd: fixture.root().as_std_path().to_owned(),
             paths: Vec::new(),
             into: into.map(str::to_owned),
@@ -132,6 +134,8 @@ mod jj_repo {
                 .expect("a.txt's hunk lists");
         assert_eq!(listed.hunks.len(), 1, "a.txt's hunk alone");
         let start = AbsorbStart {
+            json: false,
+            notes: Vec::new(),
             cwd: root.to_owned(),
             paths: Vec::new(),
             into: None,
@@ -1194,6 +1198,35 @@ mod jj_repo {
         let started = start(cx, &fixture);
         click(cx, started.window, PLACEMENT_ID);
         assert_eq!(label(cx, started.window, PLACEMENT_ID), "Under @");
+    }
+
+    /// A refresh that finds children of the source keeps `Parallel` and blocks the write
+    /// until the user chooses `Under @` (spec §7.5.3).
+    #[gpui_kit::test]
+    fn a_source_that_gains_children_blocks_parallel_until_the_user_changes_it(
+        cx: &mut TestAppContext,
+    ) {
+        const BLOCKED: &str = "@ has children: choose “Under @”, not “Parallel”";
+        let (fixture, _, two) = stack();
+        let started = start(cx, &fixture);
+        click(cx, started.window, PLACEMENT_ID);
+        let at = fixture.working_copy_commit();
+        fixture.commit_over(&[&at], "child", &[]);
+        click(cx, started.window, REFRESH_ID);
+        assert_eq!(label(cx, started.window, PLACEMENT_ID), "Parallel");
+        assert_eq!(label(cx, started.window, absorb_window::NOTE_ID), BLOCKED);
+        for write in [SAVE_ID, DONE_ID] {
+            click(cx, started.window, write);
+        }
+        assert_eq!(fixture.latest(&two).commit, two.commit, "nothing is written");
+        assert_eq!(started.finished.codes(), []);
+        click(cx, started.window, PLACEMENT_ID);
+        assert_eq!(label(cx, started.window, PLACEMENT_ID), "Under @");
+        click(cx, started.window, PLACEMENT_ID);
+        assert_eq!(label(cx, started.window, PLACEMENT_ID), "Under @", "Parallel is off");
+        click(cx, started.window, DONE_ID);
+        assert_eq!(fixture.held_in(&fixture.latest(&two), "b.txt"), Held::File(B_AFTER.to_vec()));
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 
     #[gpui_kit::test]

@@ -286,6 +286,7 @@ count-other-commits =
     }
 split-blocked-change = Коммит { $commit } не содержит изменений
 split-blocked-description = У коммита { $commit } нет описания
+route-blocked-parallel = У { $source } есть потомки: выберите «{ $under }» вместо «{ $parallel }»
 
 ## Open dialog
 
@@ -628,6 +629,8 @@ err-parallel-with-children = у { $commit } есть потомки; --parallel 
 err-hidden-source = { $rev } указывает на скрытый коммит: более поздняя операция переписала или отбросила его
 err-dragged-path = { $path } тоже изменится: переносите файл и заменяющий его каталог вместе
 err-repository-moved = репозиторий изменился после операции { $op }; получите список фрагментов заново
+err-not-listing-token = { $token } не является токеном списка; получите список изменений заново
+err-listing-changed = изменения отличаются от списка { $token }; получите список изменений заново
 err-git-in-progress = git { $command } не завершён; сначала завершите или прервите его
 err-index-conflicted = индекс содержит конфликты; сначала разрешите их
 err-working-copy-moved = рабочая копия изменилась после списка { $id }; получите список изменений заново

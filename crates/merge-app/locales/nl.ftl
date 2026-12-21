@@ -274,6 +274,7 @@ count-other-commits =
     }
 split-blocked-change = Commit { $commit } heeft geen wijziging
 split-blocked-description = Commit { $commit } heeft geen beschrijving
+route-blocked-parallel = { $source } heeft kinderen: kies ‘{ $under }’ in plaats van ‘{ $parallel }’
 
 ## Open dialog
 
@@ -611,6 +612,8 @@ err-parallel-with-children = { $commit } heeft kinderen; --parallel splitst alle
 err-hidden-source = { $rev } noemt een verborgen commit: een latere operatie heeft hem herschreven of opgegeven
 err-dragged-path = { $path } zou ook veranderen: verplaats een bestand en de map die het vervangt samen
 err-repository-moved = de repository is gewijzigd sinds bewerking { $op }; toon de blokken opnieuw
+err-not-listing-token = { $token } is geen token van een lijst; toon de wijzigingen opnieuw
+err-listing-changed = de wijzigingen wijken af van lijst { $token }; toon de wijzigingen opnieuw
 err-git-in-progress = git { $command } is niet voltooid; voltooi of breek het eerst af
 err-index-conflicted = de index bevat conflicten; los ze eerst op
 err-working-copy-moved = de werkkopie is gewijzigd sinds lijst { $id }; toon de wijzigingen opnieuw

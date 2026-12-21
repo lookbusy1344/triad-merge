@@ -17,8 +17,8 @@ use merge_content::ByteLimit;
 use merge_session::git_select::Action;
 use merge_session::install::DiffEditor;
 use merge_session::invocation::{
-    Absorb, Diff, DiffFlags, DiffSince, Edit, Evolog as EvologForm, History, Merge, MergeFiles,
-    Resolve, Select, SemanticsFlags, Split, Stack, Window,
+    Absorb, AbsorbReview, Diff, DiffFlags, DiffSince, Edit, Evolog as EvologForm, History, Merge,
+    MergeFiles, Resolve, Select, SemanticsFlags, Split, SplitReview, Stack, Window,
 };
 use merge_session::jj_native::{HunkChoice, LineSide, LineTo, Placement};
 
@@ -152,6 +152,12 @@ pub enum UsageError {
     ToWithoutListing,
     #[error("split --apply needs one -m MESSAGE or more, one for each new commit")]
     SplitWithoutCommits,
+    #[error("--review needs --listed-at OP, the operation the listing printed")]
+    ReviewWithoutListing,
+    #[error("split --review needs one -m MESSAGE or more, one for each new commit")]
+    ReviewWithoutCommits,
+    #[error("--note shows in the window of --review: add --review")]
+    NoteWithoutReview,
 }
 
 /// Parse the arguments, program name first, over the default settings.
@@ -218,6 +224,17 @@ const MIN_MARKER_LENGTH: usize = 1;
 const MAX_MARKER_LENGTH: usize = 65_536;
 
 /// A conflict marker length: a whole number from [`MIN_MARKER_LENGTH`] to [`MAX_MARKER_LENGTH`].
+/// `--note N=TEXT`: the number of a change, from 1, and the reason for its choice.
+fn change_note(value: &str) -> Result<(usize, String), String> {
+    let expected = || "expected N=TEXT, with N from 1".to_owned();
+    let (change, text) = value.split_once('=').ok_or_else(expected)?;
+    let change = change.parse::<usize>().ok().filter(|&n| n > 0).ok_or_else(expected)?;
+    if text.is_empty() {
+        return Err(expected());
+    }
+    Ok((change, text.to_owned()))
+}
+
 /// `--move N=REV`: a hunk's number and a revision.
 fn hunk_move(value: &str) -> Result<(usize, String), String> {
     let (hunk, rev) = value.split_once('=').ok_or_else(|| "expected N=REV".to_owned())?;
@@ -238,23 +255,54 @@ struct AbsorbChoices {
     messages: Vec<String>,
     to: Vec<ToChoice>,
     parallel: bool,
+    notes: Vec<(usize, String)>,
 }
 
-/// `absorb`: the window with nothing chosen and no `batch` flag, else the batch run.
+/// How `absorb` and `split` run: in a window, in a window with a proposal, or as a batch.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RouteMode {
+    Window,
+    Review,
+    Batch { apply: bool },
+}
+
+impl RouteMode {
+    fn new(review: bool, batch: bool, apply: bool) -> Self {
+        match (review, batch) {
+            (true, _) => Self::Review,
+            (false, true) => Self::Batch { apply },
+            (false, false) => Self::Window,
+        }
+    }
+
+    fn apply(self) -> bool {
+        self == Self::Batch { apply: true }
+    }
+}
+
+/// The placement that `--parallel` asks for.
+fn placement(parallel: bool) -> Placement {
+    if parallel { Placement::Parallel } else { Placement::UnderWorkingCopy }
+}
+
+/// `absorb`: the window with nothing chosen and no `batch` flag, the window with a proposal
+/// under `--review`, else the batch run.
 fn absorb_invocation(
     choices: AbsorbChoices,
-    batch: bool,
-    apply: bool,
+    mode: RouteMode,
     listed_at: Option<String>,
     json: bool,
 ) -> Result<Invocation, UsageError> {
-    let AbsorbChoices { paths, into, from, moves, keeps, messages, to, parallel } = choices;
+    let AbsorbChoices { paths, into, from, moves, keeps, messages, to, parallel, notes } = choices;
+    if mode != RouteMode::Review && !notes.is_empty() {
+        return Err(UsageError::NoteWithoutReview);
+    }
     let chosen = !(moves.is_empty() && keeps.is_empty() && to.is_empty());
     let (to, lines) = divide(to);
-    if !(batch || chosen) && messages.is_empty() {
-        return Ok(Invocation::Window(Window::Absorb(Absorb { paths, into, from })));
+    if mode == RouteMode::Window && !chosen && messages.is_empty() {
+        return Ok(Invocation::Window(Window::Absorb(Absorb { paths, into, from, review: None })));
     }
-    if apply && listed_at.is_none() && chosen {
+    if mode.apply() && listed_at.is_none() && chosen {
         return Err(UsageError::ChoicesWithoutListing);
     }
     let choices = moves
@@ -263,6 +311,24 @@ fn absorb_invocation(
         .chain(to.into_iter().map(|(hunk, commit)| HunkChoice::New { hunk, commit }))
         .chain(keeps.into_iter().map(HunkChoice::Keep))
         .collect();
+    if mode == RouteMode::Review {
+        let listed_at = listed_at.ok_or(UsageError::ReviewWithoutListing)?;
+        let review = AbsorbReview {
+            choices,
+            commits: messages,
+            lines,
+            placement: placement(parallel),
+            listed_at,
+            notes,
+            json,
+        };
+        return Ok(Invocation::Window(Window::Absorb(Absorb {
+            paths,
+            into,
+            from,
+            review: Some(review),
+        })));
+    }
     Ok(Invocation::Batch(Batch::Jj(JjBatch::Absorb {
         paths,
         into,
@@ -270,7 +336,67 @@ fn absorb_invocation(
         choices,
         commits: messages,
         lines,
-        placement: if parallel { Placement::Parallel } else { Placement::UnderWorkingCopy },
+        placement: placement(parallel),
+        apply: mode.apply(),
+        listed_at,
+        json,
+    })))
+}
+
+/// What `split` names on its command line, before the choices are built.
+struct SplitChoices {
+    messages: Vec<String>,
+    to: Vec<ToChoice>,
+    parallel: bool,
+    notes: Vec<(usize, String)>,
+}
+
+/// `split`: the window with nothing chosen and no `batch` flag, the window with a proposal
+/// under `--review`, else the batch run.
+fn split_invocation(
+    (rev, paths): (Option<String>, Vec<PathBuf>),
+    SplitChoices { messages, to, parallel, notes }: SplitChoices,
+    mode: RouteMode,
+    listed_at: Option<String>,
+    json: bool,
+) -> Result<Invocation, UsageError> {
+    if mode != RouteMode::Review && !notes.is_empty() {
+        return Err(UsageError::NoteWithoutReview);
+    }
+    if mode == RouteMode::Window && messages.is_empty() && to.is_empty() {
+        return Ok(Invocation::Window(Window::Split(Split { rev, paths, review: None })));
+    }
+    let (to, lines) = divide(to);
+    if mode == RouteMode::Review {
+        let listed_at = listed_at.ok_or(UsageError::ReviewWithoutListing)?;
+        if messages.is_empty() {
+            return Err(UsageError::ReviewWithoutCommits);
+        }
+        let review = SplitReview {
+            commits: messages,
+            to,
+            lines,
+            placement: placement(parallel),
+            listed_at,
+            notes,
+            json,
+        };
+        return Ok(Invocation::Window(Window::Split(Split { rev, paths, review: Some(review) })));
+    }
+    let apply = mode.apply();
+    if apply && messages.is_empty() {
+        return Err(UsageError::SplitWithoutCommits);
+    }
+    if apply && listed_at.is_none() && !(to.is_empty() && lines.is_empty()) {
+        return Err(UsageError::ToWithoutListing);
+    }
+    Ok(Invocation::Batch(Batch::Jj(JjBatch::Split {
+        rev,
+        paths,
+        commits: messages,
+        to,
+        lines,
+        placement: placement(parallel),
         apply,
         listed_at,
         json,
@@ -467,6 +593,7 @@ enum Command {
     },
     /// The hunks of `@`, each with the commit that wrote its lines, in a window to
     /// send them there; or listed, and moved with --apply (jj only).
+    #[command(group(ArgGroup::new("write").args(["apply", "review"])))]
     Absorb {
         /// Only the hunks under these paths.
         #[arg(value_name = "PATH")]
@@ -499,23 +626,30 @@ enum Command {
         #[arg(long = "to", value_name = "N=K", value_parser = to_choice)]
         to: Vec<ToChoice>,
         /// Put each new commit on the parents of `@`, beside it, in place of under it.
-        #[arg(long, requires = "apply")]
+        #[arg(long, requires = "write")]
         parallel: bool,
         /// Move the hunks; without it, only list them.
         #[arg(long)]
         apply: bool,
+        /// Open the window with these choices already made, for the user to examine.
+        #[arg(long, conflicts_with = "list")]
+        review: bool,
+        /// Show TEXT as the reason for the choice of change N, in the window of --review.
+        #[arg(long = "note", value_name = "N=TEXT", value_parser = change_note)]
+        notes: Vec<(usize, String)>,
         /// Print the list instead of opening the window.
         #[arg(long)]
         list: bool,
-        /// The operation the listing printed: --apply refuses when the repository has moved
-        /// past it, so hunk numbers mean what the listing showed.
-        #[arg(long, value_name = "OP", requires = "apply")]
+        /// The operation the listing printed: --apply and --review refuse when the repository
+        /// has moved past it, so hunk numbers mean what the listing showed.
+        #[arg(long, value_name = "OP", requires = "write")]
         listed_at: Option<String>,
         #[arg(long)]
         json: bool,
     },
     /// Divide the changes of a commit between new commits, in a window or with --apply (jj
     /// only).
+    #[command(group(ArgGroup::new("write").args(["apply", "review"])))]
     Split {
         /// Only the changes under these paths.
         #[arg(value_name = "PATH")]
@@ -532,17 +666,23 @@ enum Command {
         #[arg(long = "to", value_name = "N=K", value_parser = to_choice)]
         to: Vec<ToChoice>,
         /// Put each new commit beside the commit split, on its parents, in place of under it.
-        #[arg(long, requires = "apply")]
+        #[arg(long, requires = "write")]
         parallel: bool,
         /// Write the commits without a window.
         #[arg(long)]
         apply: bool,
+        /// Open the window with these choices already made, for the user to examine.
+        #[arg(long, conflicts_with = "list")]
+        review: bool,
+        /// Show TEXT as the reason for the choice of change N, in the window of --review.
+        #[arg(long = "note", value_name = "N=TEXT", value_parser = change_note)]
+        notes: Vec<(usize, String)>,
         /// Print the list in place of the window.
         #[arg(long)]
         list: bool,
-        /// The operation the listing printed: --apply refuses when the repository has moved
-        /// past it, so change numbers mean what the listing showed.
-        #[arg(long, value_name = "OP", requires = "apply")]
+        /// The operation the listing printed: --apply and --review refuse when the repository
+        /// has moved past it, so change numbers mean what the listing showed.
+        #[arg(long, value_name = "OP", requires = "write")]
         listed_at: Option<String>,
         #[arg(long)]
         json: bool,
@@ -874,13 +1014,14 @@ impl Cli {
                 to,
                 parallel,
                 apply,
+                review,
+                notes,
                 list,
                 listed_at,
                 json,
             }) => absorb_invocation(
-                AbsorbChoices { paths, into, from, moves, keeps, messages, to, parallel },
-                list || json || apply,
-                apply,
+                AbsorbChoices { paths, into, from, moves, keeps, messages, to, parallel, notes },
+                RouteMode::new(review, list || json || apply, apply),
                 listed_at,
                 json,
             ),
@@ -891,34 +1032,18 @@ impl Cli {
                 to,
                 parallel,
                 apply,
+                review,
+                notes,
                 list,
                 listed_at,
                 json,
-            }) => {
-                if !(list || json || apply) && messages.is_empty() && to.is_empty() {
-                    return Ok(Invocation::Window(Window::Split(Split { rev, paths })));
-                }
-                let (to, lines) = divide(to);
-                if apply && messages.is_empty() {
-                    return Err(UsageError::SplitWithoutCommits);
-                }
-                if apply && listed_at.is_none() && !(to.is_empty() && lines.is_empty()) {
-                    return Err(UsageError::ToWithoutListing);
-                }
-                let placement =
-                    if parallel { Placement::Parallel } else { Placement::UnderWorkingCopy };
-                Ok(Invocation::Batch(Batch::Jj(JjBatch::Split {
-                    rev,
-                    paths,
-                    commits: messages,
-                    to,
-                    lines,
-                    placement,
-                    apply,
-                    listed_at,
-                    json,
-                })))
-            }
+            }) => split_invocation(
+                (rev, paths),
+                SplitChoices { messages, to, parallel, notes },
+                RouteMode::new(review, list || json || apply, apply),
+                listed_at,
+                json,
+            ),
             Some(Command::Evolog { rev, limit, list, json }) => Ok(if list || json {
                 Invocation::Batch(Batch::Jj(JjBatch::Evolog { rev, limit, json }))
             } else {
@@ -1834,6 +1959,7 @@ mod tests {
                 paths: vec![],
                 into: None,
                 from: Some("@-".to_owned()),
+                review: None,
             }))
         );
         assert!(matches!(
@@ -1851,6 +1977,7 @@ mod tests {
                     paths: vec![],
                     into: None,
                     from: Some("@-".to_owned()),
+                    review: None,
                 }))
             );
         }
@@ -1860,7 +1987,12 @@ mod tests {
     fn absorb_without_choices_opens_the_window() {
         assert_eq!(
             ok(&["absorb"]),
-            Invocation::Window(Window::Absorb(Absorb { paths: vec![], into: None, from: None }))
+            Invocation::Window(Window::Absorb(Absorb {
+                paths: vec![],
+                into: None,
+                from: None,
+                review: None
+            }))
         );
         assert_eq!(
             ok(&["absorb", "a.txt", "--into", "@-"]),
@@ -1868,6 +2000,7 @@ mod tests {
                 paths: vec!["a.txt".into()],
                 into: Some("@-".to_owned()),
                 from: None,
+                review: None,
             }))
         );
     }
@@ -2036,13 +2169,14 @@ mod tests {
         assert_eq!(usage(&["split", "--apply"]), UsageError::SplitWithoutCommits);
         assert_eq!(
             ok(&["split"]),
-            Invocation::Window(Window::Split(Split { rev: None, paths: vec![] }))
+            Invocation::Window(Window::Split(Split { rev: None, paths: vec![], review: None }))
         );
         assert_eq!(
             ok(&["split", "a.txt", "--revision", "xyz"]),
             Invocation::Window(Window::Split(Split {
                 rev: Some("xyz".to_owned()),
-                paths: vec!["a.txt".into()]
+                paths: vec!["a.txt".into()],
+                review: None,
             }))
         );
         for bare in [&["split", "--parallel"][..], &["split", "--listed-at", "abc"]] {
@@ -2054,6 +2188,162 @@ mod tests {
         ] {
             assert_eq!(clap_kind(&["split", "--to", bad]), ErrorKind::ValueValidation, "{bad}");
         }
+    }
+
+    #[test]
+    fn split_review_opens_the_window_with_the_proposal() {
+        assert_eq!(
+            ok(&[
+                "split",
+                "a.txt",
+                "-m",
+                "one",
+                "-m",
+                "two",
+                "--to",
+                "1=1",
+                "--to",
+                "2:+3-4=2",
+                "--parallel",
+                "--review",
+                "--listed-at",
+                "abc",
+                "--json",
+            ]),
+            Invocation::Window(Window::Split(Split {
+                rev: None,
+                paths: vec!["a.txt".into()],
+                review: Some(SplitReview {
+                    commits: vec!["one".to_owned(), "two".to_owned()],
+                    to: vec![(1, 1)],
+                    lines: vec![LineTo {
+                        change: 2,
+                        side: LineSide::Added,
+                        lines: 2..4,
+                        commit: 2
+                    }],
+                    placement: Placement::Parallel,
+                    listed_at: "abc".to_owned(),
+                    notes: vec![],
+                    json: true,
+                }),
+            }))
+        );
+        assert_eq!(usage(&["split", "-m", "one", "--review"]), UsageError::ReviewWithoutListing);
+        assert_eq!(
+            usage(&["split", "--review", "--listed-at", "abc"]),
+            UsageError::ReviewWithoutCommits
+        );
+        for other in ["--apply", "--list"] {
+            let args = ["split", "-m", "one", "--review", "--listed-at", "abc", other];
+            assert_eq!(clap_kind(&args), ErrorKind::ArgumentConflict, "{other}");
+        }
+    }
+
+    #[test]
+    fn review_takes_a_reason_for_each_change() {
+        let notes = vec![(1, "Because x".to_owned()), (3, "a = b".to_owned())];
+        let Invocation::Window(Window::Split(Split { review: Some(review), .. })) = ok(&[
+            "split",
+            "-m",
+            "one",
+            "--note",
+            "1=Because x",
+            "--note",
+            "3=a = b",
+            "--review",
+            "--listed-at",
+            "abc",
+        ]) else {
+            panic!("the split window with a proposal");
+        };
+        assert_eq!(review.notes, notes);
+        let Invocation::Window(Window::Absorb(Absorb { review: Some(review), .. })) = ok(&[
+            "absorb",
+            "--note",
+            "1=Because x",
+            "--note",
+            "3=a = b",
+            "--review",
+            "--listed-at",
+            "abc",
+        ]) else {
+            panic!("the absorb window with a proposal");
+        };
+        assert_eq!(review.notes, notes);
+        for command in ["split", "absorb"] {
+            for without in [&["--apply"][..], &[]] {
+                let args = [&[command, "-m", "one", "--note", "1=x"][..], without].concat();
+                assert_eq!(usage(&args), UsageError::NoteWithoutReview, "{args:?}");
+            }
+            for bad in ["1", "x=a", "=a", "0=a", "1="] {
+                assert_eq!(
+                    clap_kind(&[command, "--note", bad, "--review", "--listed-at", "abc"]),
+                    ErrorKind::ValueValidation,
+                    "{command} {bad}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn absorb_review_opens_the_window_with_the_proposal() {
+        assert_eq!(
+            ok(&[
+                "absorb",
+                "--move",
+                "1=xyz",
+                "--keep",
+                "2",
+                "-m",
+                "one",
+                "--to",
+                "3=1",
+                "--to",
+                "4:-2=1",
+                "--review",
+                "--listed-at",
+                "abc",
+            ]),
+            Invocation::Window(Window::Absorb(Absorb {
+                paths: vec![],
+                into: None,
+                from: None,
+                review: Some(AbsorbReview {
+                    choices: vec![
+                        HunkChoice::Move { hunk: 1, rev: "xyz".to_owned() },
+                        HunkChoice::New { hunk: 3, commit: 1 },
+                        HunkChoice::Keep(2),
+                    ],
+                    commits: vec!["one".to_owned()],
+                    lines: vec![LineTo {
+                        change: 4,
+                        side: LineSide::Removed,
+                        lines: 1..2,
+                        commit: 1
+                    }],
+                    placement: Placement::UnderWorkingCopy,
+                    listed_at: "abc".to_owned(),
+                    notes: vec![],
+                    json: false,
+                }),
+            }))
+        );
+        let Invocation::Window(Window::Absorb(Absorb { review: Some(review), .. })) =
+            ok(&["absorb", "--parallel", "--review", "--listed-at", "abc"])
+        else {
+            panic!("the absorb window with a proposal");
+        };
+        assert_eq!(review.placement, Placement::Parallel);
+        assert_eq!(usage(&["absorb", "--keep", "1", "--review"]), UsageError::ReviewWithoutListing);
+        for other in ["--apply", "--list"] {
+            let args = ["absorb", "--review", "--listed-at", "abc", other];
+            assert_eq!(clap_kind(&args), ErrorKind::ArgumentConflict, "{other}");
+        }
+        assert_eq!(
+            clap_kind(&["absorb", "--listed-at", "abc"]),
+            ErrorKind::MissingRequiredArgument
+        );
     }
 
     #[test]

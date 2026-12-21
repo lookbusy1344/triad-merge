@@ -134,6 +134,10 @@ pub struct Split {
     /// moved past it: in jj the full ID of the operation after the snapshot, in git the ID
     /// of a commit of the files on disk on `HEAD`.
     pub operation: String,
+    /// The token that `--listed-at` takes. In jj, the first characters of the operation ID
+    /// and a digest of the source and of its changes in order. In git, the ID of the commit
+    /// of the files.
+    pub listing: String,
     /// The commit split, as the listing read it.
     pub source: crate::ChangeInfo,
     pub source_id: crate::CommitId,
@@ -148,6 +152,8 @@ pub struct Split {
     pub skipped: Vec<(Utf8PathBuf, String)>,
     /// The new commits, commit 1 first; empty before a write.
     pub commits: Vec<crate::ChangeInfo>,
+    /// The full description of each new commit, in the order of [`Split::commits`].
+    pub messages: Vec<String>,
     /// The source after a write; none before it.
     pub written_source: Option<crate::ChangeInfo>,
     /// The revset that names the source in a later call, after this call: its change ID, or

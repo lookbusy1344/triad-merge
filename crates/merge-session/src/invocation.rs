@@ -10,6 +10,8 @@ use merge_syntax::language::Language;
 
 use vcs_git::select::Action;
 
+use crate::jj_native::{HunkChoice, LineTo, Placement};
+
 use merge_config::settings::Choice;
 use merge_config::settings::Settings;
 
@@ -91,6 +93,26 @@ pub struct Absorb {
     pub into: Option<String>,
     /// The revset of the commit to absorb from; none for `@`.
     pub from: Option<String>,
+    /// The proposal that `--review` opens the window with; none for a window with the
+    /// choices of the listing.
+    pub review: Option<AbsorbReview>,
+}
+
+/// The choices of `absorb --review`, which the window shows first (spec §7.5.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AbsorbReview {
+    pub choices: Vec<HunkChoice>,
+    /// The description of each new commit, commit 1 first.
+    pub commits: Vec<String>,
+    /// Lines of hunks that go into new commits.
+    pub lines: Vec<LineTo>,
+    pub placement: Placement,
+    /// The operation of the listing that the proposal numbers its hunks by.
+    pub listed_at: String,
+    /// The reason for the choice of each `(change, text)`, change from 1.
+    pub notes: Vec<(usize, String)>,
+    /// Report each write and Undo of the window as a JSON line.
+    pub json: bool,
 }
 
 /// `split [PATH...] [-r REV]` in a window (spec §7.5.6).
@@ -100,6 +122,27 @@ pub struct Split {
     pub rev: Option<String>,
     /// Only the changes under these paths; none for every path.
     pub paths: Vec<PathBuf>,
+    /// The proposal that `--review` opens the window with; none for a window where every
+    /// change stays.
+    pub review: Option<SplitReview>,
+}
+
+/// The choices of `split --review`, which the window shows first (spec §7.5.6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SplitReview {
+    /// The description of each new commit, commit 1 first.
+    pub commits: Vec<String>,
+    /// Each `(change, commit)`, both from 1.
+    pub to: Vec<(usize, usize)>,
+    /// Lines of hunks that go into a commit other than their hunk's.
+    pub lines: Vec<LineTo>,
+    pub placement: Placement,
+    /// The operation of the listing that the proposal numbers its changes by.
+    pub listed_at: String,
+    /// The reason for the choice of each `(change, text)`, change from 1.
+    pub notes: Vec<(usize, String)>,
+    /// Report each write and Undo of the window as a JSON line.
+    pub json: bool,
 }
 
 /// `history PATH` in a window (spec §7.5.2).

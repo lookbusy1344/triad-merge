@@ -60,6 +60,7 @@ impl JjRepository {
             repo: vcs::RepoKind::Jj,
             state: SplitState::of(rewrite.written, rewrite.stale),
             operation: absorbed.operation,
+            listing: absorbed.listing,
             source,
             source_id: absorbed.at,
             working_copy: absorbed.working_copy,
@@ -68,6 +69,7 @@ impl JjRepository {
             changes: absorbed.hunks.into_iter().map(split_change).collect(),
             skipped: absorbed.skipped,
             commits: absorbed.commits,
+            messages: absorbed.messages,
             written_source,
             relist: absorbed.relist,
         })

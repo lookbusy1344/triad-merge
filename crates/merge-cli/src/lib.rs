@@ -7,6 +7,7 @@ pub mod inspect;
 pub mod install;
 pub mod jj_native;
 use jj_native::STALE_WORKING_COPY;
+use merge_session::jj_native::WORKING_COPY;
 pub mod logging;
 
 use std::borrow::Cow;
@@ -89,6 +90,44 @@ pub enum CliError {
     Reuse(#[source] merge_core::document::CommandError),
     #[error("cannot write to stdout: {0}")]
     Output(#[source] io::Error),
+    #[error("--note {change}=…: no change {change}; there are {count}")]
+    NoteWithoutChange { change: usize, count: usize },
+    #[error(
+        "{0} has children; --parallel puts new commits beside a commit without children: \
+         propose another placement"
+    )]
+    ParallelWithChildren(String),
+}
+
+/// Refuse a proposal of `--review` with `placement` [`Placement::Parallel`] for a source with
+/// children: the window would put the new commits under the source in its place. `rev`
+/// names the source, `@` without it.
+///
+/// # Errors
+///
+/// [`CliError::ParallelWithChildren`] for such a proposal.
+fn check_placement(
+    placement: Placement,
+    has_children: bool,
+    rev: Option<&str>,
+) -> Result<(), CliError> {
+    if placement == Placement::Parallel && has_children {
+        Err(CliError::ParallelWithChildren(rev.unwrap_or(WORKING_COPY).to_owned()))
+    } else {
+        Ok(())
+    }
+}
+
+/// Refuse a note of `--review` for a change past the `count` changes of the listing.
+///
+/// # Errors
+///
+/// [`CliError::NoteWithoutChange`] for the first such note.
+fn check_notes(notes: &[(usize, String)], count: usize) -> Result<(), CliError> {
+    match notes.iter().find(|(change, _)| *change > count) {
+        Some(&(change, _)) => Err(CliError::NoteWithoutChange { change, count }),
+        None => Ok(()),
+    }
 }
 
 /// [`apply_semantics`] for `merge`, reading the run's repository `repo`.
@@ -365,6 +404,10 @@ fn prepare_window(
         Window::Absorb(absorb) => {
             let cwd = need_cwd()?;
             let listed = absorb_list(&absorb, cwd, run.discovery)?;
+            if let Some(review) = &absorb.review {
+                check_notes(&review.notes, listed.hunks.len())?;
+                check_placement(review.placement, listed.has_children, absorb.from.as_deref())?;
+            }
             if listed.hunks.is_empty() {
                 return Ok(None);
             }
@@ -377,6 +420,10 @@ fn prepare_window(
         Window::Split(split) => {
             let cwd = need_cwd()?;
             let listed = split_list(&split, cwd, run.discovery)?;
+            if let Some(review) = &split.review {
+                check_notes(&review.notes, listed.changes.len())?;
+                check_placement(review.placement, listed.has_children, split.rev.as_deref())?;
+            }
             if listed.changes.is_empty() {
                 return Ok(None);
             }
@@ -646,36 +693,47 @@ fn resolve_prepare(
     Ok((targets, repo))
 }
 
-/// `absorb`'s hunks, listed once before its window opens, which shows them first.
+/// `absorb`'s hunks, listed once before its window opens, which shows them first. Under
+/// `--review`, the listing has the choices of the proposal.
 ///
 /// # Errors
 ///
 /// [`CliError`] outside a jj repository, for a path outside it, or when `--into` does not
-/// resolve.
+/// resolve. Under `--review`, also for a repository that moved past `--listed-at` and for a
+/// choice that the listing refuses.
 fn absorb_list(absorb: &Absorb, cwd: &Path, discovery: &Discovery) -> Result<Absorbed, CliError> {
+    let review = absorb.review.as_ref();
     let request = AbsorbRequest {
         into: absorb.into.as_deref(),
         from: absorb.from.as_deref(),
+        choices: review.map_or(&[], |review| &review.choices),
+        commits: review.map_or(&[], |review| &review.commits),
+        lines: review.map_or(&[], |review| &review.lines),
+        placement: review.map_or_else(Placement::default, |review| review.placement),
+        listed_at: review.map(|review| review.listed_at.as_str()),
         ..AbsorbRequest::default()
     };
     Ok(merge_session::jj_native::absorb(cwd, &absorb.paths, &request, discovery)?)
 }
 
-/// `split`'s changes, listed once before its window opens, which shows them first.
+/// `split`'s changes, listed once before its window opens, which shows them first. Under
+/// `--review`, the listing has the choices of the proposal.
 ///
 /// # Errors
 ///
-/// [`CliError`] outside a jj repository or for a path outside it.
+/// [`CliError`] outside a jj repository or for a path outside it. Under `--review`, also for
+/// a repository that moved past `--listed-at` and for a choice that the listing refuses.
 fn split_list(split: &Split, cwd: &Path, discovery: &Discovery) -> Result<SplitListed, CliError> {
+    let review = split.review.as_ref();
     let request = SplitRequest {
         rev: split.rev.as_deref(),
         paths: &[],
-        commits: &[],
-        to: &[],
-        lines: &[],
-        placement: Placement::default(),
+        commits: review.map_or(&[], |review| &review.commits),
+        to: review.map_or(&[], |review| &review.to),
+        lines: review.map_or(&[], |review| &review.lines),
+        placement: review.map_or_else(Placement::default, |review| review.placement),
         apply: false,
-        listed_at: None,
+        listed_at: review.map(|review| review.listed_at.as_str()),
     };
     Ok(merge_session::jj_native::split(cwd, &split.paths, &request, discovery)?)
 }
@@ -1540,5 +1598,237 @@ mod tests {
 
     fn os(args: &[&str]) -> Vec<OsString> {
         args.iter().map(OsString::from).collect()
+    }
+
+    /// `--review` lists the proposal before its window opens, as `--apply` checks it
+    /// (spec §7.5.3, §7.5.6).
+    mod review {
+        use merge_session::invocation::{Absorb, AbsorbReview, Split, SplitReview};
+        use merge_session::jj_native::{Goes, HunkChoice, Placement, Stay};
+
+        use super::*;
+
+        /// The window form `window` prepares in `cwd`, without the user's config.
+        fn prepared(window: Window, cwd: &Path) -> Result<Option<Prepared>, CliError> {
+            let env = Env::default();
+            let discovery = Discovery::from_env(&env);
+            let run = Run { env: &env, discovery: &discovery, reader: Reader::Program };
+            prepare_window(window, &Settings::default(), Some(cwd), run, &mut Vec::new())
+        }
+
+        fn split_review(listed_at: String) -> Window {
+            let review = SplitReview {
+                commits: vec!["Spell out two".to_owned()],
+                to: vec![(2, 1)],
+                lines: Vec::new(),
+                placement: Placement::UnderWorkingCopy,
+                listed_at,
+                notes: Vec::new(),
+                json: false,
+            };
+            Window::Split(Split { rev: None, paths: Vec::new(), review: Some(review) })
+        }
+
+        /// The files on disk against `HEAD` change in `a.txt` and `b.txt`.
+        fn git_changed() -> vcs_git::testing::Fixture {
+            let fixture = vcs_git::testing::Fixture::new();
+            fixture.commit("base", &[("a.txt", b"1\n2\n3\n"), ("b.txt", b"x\n")]);
+            fixture.write("a.txt", b"1\nTWO\n3\n");
+            fixture.write("b.txt", b"X\n");
+            fixture
+        }
+
+        fn split_operation(cwd: &Path) -> String {
+            let plain = Split { rev: None, paths: Vec::new(), review: None };
+            let env = Env::default();
+            split_list(&plain, cwd, &Discovery::from_env(&env)).expect("listed").operation
+        }
+
+        #[test]
+        fn split_review_lists_the_proposal_for_the_window() {
+            let fixture = git_changed();
+            let cwd = fixture.root().as_std_path();
+            let window = split_review(split_operation(cwd));
+            let Ok(Some(Prepared { window: shown, listing: Some(listing), .. })) =
+                prepared(window.clone(), cwd)
+            else {
+                panic!("a window with a listing");
+            };
+            assert_eq!(shown, window);
+            let listed = listing.split().expect("the listing of split");
+            let to: Vec<_> = listed.changes.iter().map(|c| (c.path.as_str(), c.to)).collect();
+            assert_eq!(to, [("a.txt", None), ("b.txt", Some(1))]);
+        }
+
+        #[test]
+        fn split_review_refuses_files_that_changed_since_the_listing() {
+            let fixture = git_changed();
+            let cwd = fixture.root().as_std_path();
+            let operation = split_operation(cwd);
+            fixture.write("b.txt", b"Y\n");
+            let Err(error) = prepared(split_review(operation.clone()), cwd) else {
+                panic!("a refusal before the window");
+            };
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "splitting the working copy: the working copy changed since listing {}; \
+                     list the changes again",
+                    &operation[..vcs_git::split::SHORT_ID]
+                )
+            );
+        }
+
+        #[test]
+        fn split_review_refuses_a_change_that_does_not_exist() {
+            let fixture = git_changed();
+            let cwd = fixture.root().as_std_path();
+            let Window::Split(mut split) = split_review(split_operation(cwd)) else {
+                panic!("a split");
+            };
+            split.review.as_mut().expect("a review").to = vec![(3, 1)];
+            let Err(error) = prepared(Window::Split(split), cwd) else {
+                panic!("a refusal before the window");
+            };
+            assert!(error.to_string().ends_with("no change 3; there are 2"), "{error}");
+        }
+
+        #[test]
+        fn a_note_for_a_change_that_does_not_exist_is_refused_before_the_window() {
+            let fixture = git_changed();
+            let cwd = fixture.root().as_std_path();
+            let Window::Split(mut split) = split_review(split_operation(cwd)) else {
+                panic!("a split");
+            };
+            split.review.as_mut().expect("a review").notes =
+                vec![(2, "Shouts".to_owned()), (3, "Gone".to_owned())];
+            let Err(error) = prepared(Window::Split(split), cwd) else {
+                panic!("a refusal before the window");
+            };
+            assert_eq!(error.to_string(), "--note 3=…: no change 3; there are 2");
+        }
+
+        mod jj_repo {
+            use vcs_jj::testing::Fixture;
+
+            use super::*;
+
+            /// `one` writes `a.txt`, `two` on it writes `b.txt`, and the files on disk
+            /// change a line of each.
+            fn changed() -> Fixture {
+                let fixture = Fixture::new();
+                let one = fixture.commit_on(&[], "one", &[("a.txt", b"1\n2\n3\n")]);
+                let two = fixture.commit_merged(&[&one], "two", &[("b.txt", b"x\ny\n")]);
+                fixture.check_out(&[&two]);
+                fixture.check_out_to_disk();
+                std::fs::write(fixture.root().join("a.txt"), b"1\nTWO\n3\n").expect("written");
+                std::fs::write(fixture.root().join("b.txt"), b"x\nY\n").expect("written");
+                fixture
+            }
+
+            fn absorb_review(listed_at: String) -> Window {
+                let review = AbsorbReview {
+                    choices: vec![HunkChoice::Keep(1), HunkChoice::New { hunk: 2, commit: 1 }],
+                    commits: vec!["Shout y".to_owned()],
+                    lines: Vec::new(),
+                    placement: Placement::UnderWorkingCopy,
+                    listed_at,
+                    notes: Vec::new(),
+                    json: false,
+                };
+                Window::Absorb(Absorb {
+                    paths: Vec::new(),
+                    into: None,
+                    from: None,
+                    review: Some(review),
+                })
+            }
+
+            fn absorb_operation(cwd: &Path) -> String {
+                let plain = Absorb { paths: Vec::new(), into: None, from: None, review: None };
+                let env = Env::default();
+                absorb_list(&plain, cwd, &Discovery::from_env(&env)).expect("listed").listing
+            }
+
+            #[test]
+            fn absorb_review_lists_the_proposal_for_the_window() {
+                let fixture = changed();
+                let cwd = fixture.root().as_std_path();
+                let window = absorb_review(absorb_operation(cwd));
+                let Ok(Some(Prepared { listing: Some(listing), .. })) = prepared(window, cwd)
+                else {
+                    panic!("a window with a listing");
+                };
+                let listed = listing.absorb().expect("the listing of absorb");
+                let goes: Vec<_> = listed.hunks.iter().map(|h| h.goes.clone()).collect();
+                assert_eq!(goes, [Goes::Stays(Stay::Kept), Goes::New(1)]);
+            }
+
+            /// Spec §7.5.6: `--parallel` refuses a source with children. A proposal with it
+            /// does not open a window that would switch the placement.
+            #[test]
+            fn a_parallel_review_of_a_commit_with_children_is_refused_before_the_window() {
+                let fixture = changed();
+                let cwd = fixture.root().as_std_path();
+                let discovery = Discovery::from_env(&Env::default());
+                let source = Some("@-".to_owned());
+                let refused = "@- has children; --parallel puts new commits beside a commit \
+                               without children: propose another placement";
+                let plain = Split { rev: source.clone(), paths: Vec::new(), review: None };
+                let listed_at = split_list(&plain, cwd, &discovery).expect("listed").listing;
+                let review = SplitReview {
+                    commits: vec!["Add b".to_owned()],
+                    to: vec![(1, 1)],
+                    lines: Vec::new(),
+                    placement: Placement::Parallel,
+                    listed_at,
+                    notes: Vec::new(),
+                    json: false,
+                };
+                let split = Split { rev: source.clone(), paths: Vec::new(), review: Some(review) };
+                let Err(error) = prepared(Window::Split(split), cwd) else {
+                    panic!("a refusal before the window");
+                };
+                assert_eq!(error.to_string(), refused);
+
+                let plain =
+                    Absorb { paths: Vec::new(), into: None, from: source.clone(), review: None };
+                let listed_at = absorb_list(&plain, cwd, &discovery).expect("listed").listing;
+                let review = AbsorbReview {
+                    choices: vec![HunkChoice::New { hunk: 1, commit: 1 }],
+                    commits: vec!["Add b".to_owned()],
+                    lines: Vec::new(),
+                    placement: Placement::Parallel,
+                    listed_at,
+                    notes: Vec::new(),
+                    json: false,
+                };
+                let absorb =
+                    Absorb { paths: Vec::new(), into: None, from: source, review: Some(review) };
+                let Err(error) = prepared(Window::Absorb(absorb), cwd) else {
+                    panic!("a refusal before the window");
+                };
+                assert_eq!(error.to_string(), refused);
+            }
+
+            #[test]
+            fn absorb_review_refuses_a_repository_that_moved_since_the_listing() {
+                let fixture = changed();
+                let cwd = fixture.root().as_std_path();
+                let operation = absorb_operation(cwd);
+                std::fs::write(fixture.root().join("b.txt"), b"x\nZ\n").expect("written");
+                let Err(error) = prepared(absorb_review(operation.clone()), cwd) else {
+                    panic!("a refusal before the window");
+                };
+                assert_eq!(
+                    error.to_string(),
+                    format!(
+                        "checking the listing's operation: the repository changed since \
+                         operation {}; list the hunks again",
+                        &operation[..vcs_jj::SHORT_ID]
+                    )
+                );
+            }
+        }
     }
 }

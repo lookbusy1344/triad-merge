@@ -7,6 +7,7 @@ pub mod config;
 mod evolog;
 mod history;
 mod interdiff;
+mod listing;
 mod native;
 mod prefix;
 mod split;
@@ -133,6 +134,13 @@ pub enum JjError {
     /// name other hunks now.
     #[error("the repository changed since operation {0}; list the hunks again")]
     RepositoryMoved(String),
+    /// A `--listed-at` value without the digest of a listing.
+    #[error("{0} is not the token of a listing; list the changes again")]
+    NotListingToken(String),
+    /// A write whose source or changes differ from those of the listing that `--listed-at`
+    /// names, at the same operation: the change numbers may name other changes.
+    #[error("the changes differ from listing {0}; list the changes again")]
+    ListingChanged(String),
     /// The undo of a write that is no longer the repository's last operation.
     #[error("the repository changed since the {0}, which is not undone; see jj op log")]
     ChangedSince(Undoable),

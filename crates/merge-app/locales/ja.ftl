@@ -211,6 +211,7 @@ route-count-rest = { $changes }は他の{ $commits }へ
 count-other-commits = { $count } 件のコミット
 split-blocked-change = コミット { $commit } に変更がありません
 split-blocked-description = コミット { $commit } に説明がありません
+route-blocked-parallel = { $source } に子があります。「{ $parallel }」ではなく「{ $under }」を選択してください
 
 ## Open dialog
 
@@ -533,6 +534,8 @@ err-parallel-with-children = { $commit } に子があります。--parallel は�
 err-hidden-source = { $rev } は非表示のコミットを指しています: 後の操作が書き換えたか破棄しました
 err-dragged-path = { $path } も変更されます。ファイルとそれを置き換えるディレクトリは一緒に移動してください
 err-repository-moved = 操作 { $op } 以降にリポジトリが変更されました。ハンクを一覧し直してください
+err-not-listing-token = { $token } は一覧のトークンではありません。変更を一覧し直してください
+err-listing-changed = 変更が一覧 { $token } と異なります。変更を一覧し直してください
 err-git-in-progress = git { $command } が完了していません。先に完了するか中止してください
 err-index-conflicted = インデックスに競合があります。先に解決してください
 err-working-copy-moved = 一覧 { $id } 以降に作業コピーが変更されました。変更を一覧し直してください

@@ -9,6 +9,7 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, PromptButton, PromptLevel,
     Render, ScrollHandle, SharedString, Stateful, Styled as _, Subscription, Window, div, px,
 };
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use camino::Utf8PathBuf;
@@ -16,6 +17,7 @@ use camino::Utf8PathBuf;
 use merge_session::jj_native::{LineTo, Placement, Undoable, Undone};
 use merge_session::repository::Discovery;
 use merge_session::resolve::ResolveError;
+use merge_session::route_json::{ReviewEvent, review_line};
 use vcs::ChangeInfo;
 
 use crate::decorations::Fit;
@@ -315,8 +317,8 @@ impl Routing {
 /// What a host shares: the report of its writes, its close, its routing and new commits, the
 /// state of its job, its status line and its focus.
 pub(crate) struct Host {
-    /// Takes what a write did, for the terminal.
-    pub report: Box<dyn Fn(&str)>,
+    /// Takes what a write or an Undo did, for the terminal.
+    pub report: Reporter,
     close: tool_window::Close,
     fit: Fit,
     pub routing: Routing,
@@ -333,6 +335,9 @@ pub(crate) struct Host {
     pub band_opacity: merge_config::settings::Themed<f32>,
     /// Where the new commits go.
     pub placement: Placement,
+    /// The name of the source while it has children; none without children. The new commits
+    /// then cannot go beside it.
+    parent_source: Option<SharedString>,
     /// The write the window makes, which Undo takes back.
     write: Undoable,
     written: Written,
@@ -340,6 +345,9 @@ pub(crate) struct Host {
     asking: bool,
     /// A read of the choices runs: they are locked, and a close asks first as without a job.
     reading: bool,
+    /// The reason for the choice of each change of the first listing, by its number from 1,
+    /// as `--review --note` gives it, escaped. Empty after any other listing.
+    notes: BTreeMap<usize, SharedString>,
 }
 
 /// A write that Undo takes back: the operation it made, and its kind.
@@ -363,16 +371,46 @@ pub(crate) struct Written {
 /// What a host hands to the view that takes its window over: the report of the run's writes,
 /// the close that ends the run, and the writes so far.
 pub(crate) struct Ending {
-    pub report: Box<dyn Fn(&str)>,
+    pub report: Reporter,
     pub exit: tool_window::Close,
     pub written: Written,
+}
+
+/// Where a routing window tells the terminal what a write or an Undo did: as a line of text,
+/// or under `--review --json` as one JSON object on one line (spec §7.5.3, §7.5.6).
+pub(crate) struct Reporter {
+    print: Box<dyn Fn(&str)>,
+    json: bool,
+}
+
+impl Reporter {
+    pub(crate) fn new(print: Box<dyn Fn(&str)>, json: bool) -> Self {
+        Self { print, json }
+    }
+
+    /// A reporter that prints nothing.
+    fn silent() -> Self {
+        Self { print: Box::new(|_| {}), json: false }
+    }
+
+    /// Print `text`, or the JSON line of `event` under `--json`.
+    pub(crate) fn tell(&self, text: &str, event: &ReviewEvent<'_>) {
+        if !self.json {
+            return (self.print)(text);
+        }
+        match review_line(event) {
+            Ok(line) => (self.print)(&line),
+            // The write is in the repository: only its report is lost.
+            Err(error) => tracing::warn!(%error, "the JSON report could not be written"),
+        }
+    }
 }
 
 /// What a window gives its [`Host`].
 pub(crate) struct HostParts {
     pub commits: NewCommits,
-    /// Takes what a write did, for the terminal.
-    pub report: Box<dyn Fn(&str)>,
+    /// Takes what a write or an Undo did, for the terminal.
+    pub report: Reporter,
     /// Ends the run.
     pub exit: tool_window::Close,
     pub write: Undoable,
@@ -466,18 +504,38 @@ impl Host {
             commits_scroll: ScrollHandle::new(),
             band_opacity,
             placement: Placement::default(),
+            parent_source: None,
             write,
             written: Written::default(),
             asking: false,
             reading: false,
+            notes: BTreeMap::new(),
         }
+    }
+
+    /// Show `notes`, each the reason for the choice of a change of the listing shown next.
+    pub(crate) fn set_notes(&mut self, notes: Vec<(usize, String)>) {
+        self.notes = notes
+            .into_iter()
+            .map(|(change, text)| (change, merge_core::unusual::escaped_owned(text).into()))
+            .collect();
+    }
+
+    /// Drop the notes: a new listing numbers its changes again.
+    pub(crate) fn clear_notes(&mut self) {
+        self.notes.clear();
+    }
+
+    /// The reason for the choice of the change at `index`, from 0.
+    pub(crate) fn reason(&self, index: usize) -> Option<SharedString> {
+        self.notes.get(&(index + 1)).cloned()
     }
 
     /// The report, the end of the run and the writes, for the view that takes this window
     /// over. This host keeps a report that prints nothing, a close that ends nothing, and no
     /// write.
     pub(crate) fn hand_over(&mut self) -> Ending {
-        let report = std::mem::replace(&mut self.report, Box::new(|_| {}));
+        let report = std::mem::replace(&mut self.report, Reporter::silent());
         let exit = std::mem::replace(&mut self.close, tool_window::Close::new(|_, _| {}));
         Ending { report, exit, written: std::mem::take(&mut self.written) }
     }
@@ -541,9 +599,20 @@ impl Host {
         self.routing.count(to, cx)
     }
 
-    /// Why the write is off: a new commit with no change or no description.
+    /// Keep whether the source of a new listing, which `name` names, has children. The
+    /// placement stays: the user changes it ([`Self::blocked`]).
+    pub(crate) fn set_children(&mut self, has_children: bool, name: SharedString) {
+        self.parent_source = has_children.then_some(name);
+    }
+
+    /// Why the write is off: `Parallel` for a source with children, or a new commit with no
+    /// change or no description.
     pub(crate) fn blocked(&self, cx: &App) -> Option<SharedString> {
-        self.commits.blocked(&|target| self.count(Some(target), cx), cx)
+        self.parent_source
+            .as_ref()
+            .filter(|_| self.placement == Placement::Parallel)
+            .map(|source| strings::parallel_blocked(source))
+            .or_else(|| self.commits.blocked(&|target| self.count(Some(target), cx), cx))
     }
 
     /// Whether a choice differs from the last listing: a change or a line goes elsewhere, a
@@ -626,14 +695,16 @@ impl Host {
     }
 
     /// The button that puts the new commits under the source or beside it; off with
-    /// `disabled`.
+    /// `disabled`, and off under a source with children, which lets no commit go beside it.
     pub(crate) fn placement_button<T: RouteHost>(
         &self,
         disabled: bool,
         cx: &Context<T>,
     ) -> AnyElement {
         let label = strings::split_placement(self.placement);
-        tool_window::button(PLACEMENT_ID, label, self.busy || disabled, cx)
+        let only_under =
+            self.parent_source.is_some() && self.placement == Placement::UnderWorkingCopy;
+        tool_window::button(PLACEMENT_ID, label, self.busy || disabled || only_under, cx)
             .on_click(cx.listener(|this: &mut T, _: &ClickEvent, _, cx| {
                 let host = this.host_mut();
                 host.placement = match host.placement {
@@ -780,10 +851,10 @@ fn undone_in<T: RouteHost>(
     let host = this.host_mut();
     host.busy = false;
     if let Ok(Undone { stale }) = undone
-        && let Some(Applied { write, .. }) = host.written.applied.take()
+        && let Some(Applied { write, operation }) = host.written.applied.take()
     {
         let note = strings::undone(write, stale);
-        (host.report)(&note);
+        host.report.tell(&note, &ReviewEvent::Undo { write, operation: &operation, stale });
         let written = &mut host.written;
         written.saved.drain(..std::mem::take(&mut written.last_saved));
         host.set_note(if stale { Note::warning(note) } else { Note::Outcome(note.into()) });
@@ -947,6 +1018,15 @@ mod tests {
                 text("absorb-blocked-change", &[("commit", 9.into())]).into_owned(),
                 text("split-blocked-description", &[("commit", 9.into())]).into_owned(),
                 text("split-blocked-change", &[("commit", 9.into())]).into_owned(),
+                text(
+                    "route-blocked-parallel",
+                    &[
+                        ("source", "kkkkkkkk".into()),
+                        ("under", (&*text("split-under", &[])).into()),
+                        ("parallel", (&*text("split-parallel", &[])).into()),
+                    ],
+                )
+                .into_owned(),
             ];
             for note in notes {
                 assert!(

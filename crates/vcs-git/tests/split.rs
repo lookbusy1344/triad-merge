@@ -189,6 +189,7 @@ fn a_write_puts_a_chain_on_head_moves_the_branch_and_keeps_the_files() {
         .expect("written");
     assert_eq!(written.state, SplitState::Written);
     assert_eq!(written.commits.len(), 2);
+    assert_eq!(written.messages, ["Add B", "Add c"]);
     let second = head(&fixture);
     let (parents, message) = commit(&fixture, second);
     assert_eq!(message, "Add c");

@@ -413,6 +413,7 @@ Both front ends then drive it as a merge.
 
 - `install` writes tool entries through the backend. `Backend::user_config` names the file, and `Backend::install` writes it, through the `tool_config` of the backend crate.
 - `jj_native` opens the jj repository for `stack`, `history`, `evolog` and `absorb`, and refuses a git repository. It reads the earlier resolutions of a conflict.
+- `route_json` builds the JSON of `split` and `absorb`. The command line prints it for `--json`. The windows print one line of it for each write and Undo under `--review --json`.
 - `stamp` makes a fingerprint of OUTPUT, so that the window can tell if a different program changed it.
 - `env` captures the environment variables that locate the config of git, jj and triad.
 
@@ -428,7 +429,7 @@ The command line and all forms that run without a window. It is a library with n
   `parse_with` takes the loaded `Settings`, so the default of a flag is the value of the config file. Flag names and values come from `merge-config::named`.
 - **`lib`**: `run(args, settings_path, stdout, reader, stderr) -> Outcome` is the entry point. It loads the settings and parses. Then it runs a batch form to an `ExitCode`, or settles a window form (repository, semantics, `resolve` target) and returns `Outcome::Window(WindowForm)`. stdout and stderr are parameters, so the tests capture them. `Reader` tells if a terminal or a program reads stdout. A `--unified` patch goes to a terminal escaped, and to a program byte for byte. `headless` writes the automatic merge, with replayed commands, without a window. `resolve --reuse` matches earlier resolutions with `merge_core::earlier`.
 - **`inspect`** prints the regions of a merge, or a two-way diff, as text, as the JSON of `docs/json-schema.md`, or as a unified patch.
-- **`jj_native`** formats the reports of the jj-native batch forms as text or JSON.
+- **`jj_native`** formats the reports of the jj-native batch forms as text or JSON. The JSON of `split` and `absorb` comes from `merge_session::route_json`.
 - **`install`** names this program and reports what `merge_session::install` wrote.
 - **`logging`** configures `tracing` to stderr and to a daily file in the platform cache directory. `TRIAD_LOG` filters both.
 - **`forward`** is the part of a GUI start in the Windows console binary. It starts `triad-merge-gui`, waits, and gives its exit code.

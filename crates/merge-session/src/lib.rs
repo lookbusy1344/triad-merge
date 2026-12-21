@@ -25,6 +25,7 @@ pub mod recovery;
 pub mod replay;
 pub mod repository;
 pub mod resolve;
+pub mod route_json;
 pub mod semantics;
 pub mod session;
 pub mod stamp;

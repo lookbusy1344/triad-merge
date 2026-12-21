@@ -27,8 +27,9 @@ use jj_lib::repo_path::{RepoPath, RepoPathBuf};
 use pollster::FutureExt as _;
 use vcs::{ChangeInfo, IdKind, VcsError};
 
+use crate::listing::{self, Digest, ListedAt};
 use crate::native::{Mutated, Rewrite};
-use crate::{JjError, JjRepository, Revsets, Undoable, backend};
+use crate::{JjError, JjRepository, Revsets, SHORT_ID, Undoable, backend};
 use vcs::split::{
     ChangeKind, LineCounter, LineTargets, LineTo, Placement, RangePair, SplitError, assign_lines,
     push_hunk,
@@ -182,6 +183,9 @@ pub struct Absorbed {
     /// The full ID of the operation the hunks were read at, after the snapshot. `--apply`
     /// with choices names it, so the hunk numbers mean what the listing showed.
     pub operation: String,
+    /// The token that `--listed-at` takes: the first [`crate::SHORT_ID`] characters of
+    /// [`Absorbed::operation`] and a digest of the source and of its changes in order.
+    pub listing: String,
     /// The full ID of the source whose changes the hunks are, after the snapshot: `@`, or the
     /// commit `--from` names.
     pub at: vcs::CommitId,
@@ -197,6 +201,8 @@ pub struct Absorbed {
     pub skipped: Skipped,
     /// The new commits, commit 1 first; empty before a write.
     pub commits: Vec<ChangeInfo>,
+    /// The full description of each new commit, in the order of [`Absorbed::commits`].
+    pub messages: Vec<String>,
     /// The source has children, so `--parallel` refuses.
     pub has_children: bool,
     pub rewrite: Rewrite,
@@ -363,6 +369,45 @@ struct Changed {
     order: Vec<PathEntry>,
 }
 
+/// The token of `--listed-at` in `request`, parsed.
+fn listed_at<'a>(request: &AbsorbRequest<'a>) -> Result<Option<ListedAt<'a>>, VcsError> {
+    request.listed_at.map(ListedAt::parse).transpose().map_err(backend("reading --listed-at"))
+}
+
+/// The token of the listing at `operation` whose digest is `digest`. Refused when `listed_at`
+/// names another listing.
+fn checked_listing(
+    operation: &str,
+    listed_at: Option<ListedAt<'_>>,
+    digest: &str,
+) -> Result<String, VcsError> {
+    if let Some(listed_at) = listed_at {
+        listed_at.agrees(digest).map_err(backend("checking the listing"))?;
+    }
+    Ok(listing::token(operation.get(..SHORT_ID).unwrap_or(operation), digest))
+}
+
+/// The digest of a listing: the source, then each change in order, by its path and its
+/// part of the path.
+fn listing_digest(source: &Commit, changed: &Changed, planned: &[Planned]) -> String {
+    let mut digest = Digest::new();
+    digest.field(source.id().as_bytes());
+    for change in planned {
+        digest.field(change.path.as_internal_file_string().as_bytes());
+        match &change.part {
+            Part::Hunk { left, right, .. } => digest
+                .field(ChangeKind::Hunk.name().as_bytes())
+                .number(left.start)
+                .number(left.end)
+                .number(right.start)
+                .number(right.end),
+            Part::Mode { .. } => digest.field(ChangeKind::Mode.name().as_bytes()),
+            Part::Whole { whole } => digest.field(changed.wholes[*whole].kind.name().as_bytes()),
+        };
+    }
+    digest.hex()
+}
+
 /// Refuse a write with a new commit that takes no change, or in parallel with an `@` that
 /// has children.
 fn check_write(
@@ -418,16 +463,11 @@ impl JjRepository {
         kind: Undoable,
     ) -> Result<Routed, VcsError> {
         let repo_paths = repo_paths(request.paths)?;
+        let listed_at = listed_at(request)?;
         let into = request.into.unwrap_or(DEFAULT_INTO);
         let revsets = self.revsets()?;
         let (rewrite, listed) = self.rewrite_with(&revsets, !request.apply, |this, repo| {
-            if let Some(op) = request.listed_at {
-                this.check_at_operation(
-                    op,
-                    "checking the listing's operation",
-                    JjError::RepositoryMoved,
-                )?;
-            }
+            this.check_listed_operation(listed_at)?;
             let operation = this.repo.op_id().hex();
             let (source, is_working_copy, source_name) =
                 this.source(repo, request.from, &revsets)?;
@@ -447,19 +487,20 @@ impl JjRepository {
             let matcher = matcher(&repo_paths);
             let (changed, skipped) =
                 this.changed_files(&parent_tree, &source.tree(), matcher.as_ref(), &source_name)?;
-            let children = this.evaluate(
-                repo,
-                &format!("children({})", source.id().hex()),
-                &Revsets::default(),
-            )?;
+            let has_children = this.has_children(repo, &source)?;
             let mut planned =
                 this.plan(repo, &source, &changed, (&domain, &destinations), request.start)?;
+            let listing = checked_listing(
+                &operation,
+                listed_at,
+                &listing_digest(&source, &changed, &planned),
+            )?;
             for choice in request.choices {
                 this.choose(repo, choice, &destinations, &revsets, &mut planned, request)?;
             }
             choose_lines(&changed, &mut planned, request)?;
             if request.apply {
-                check_write(&planned, request, !children.is_empty(), &source_name)?;
+                check_write(&planned, request, has_children, &source_name)?;
             }
             let targets: BTreeSet<&CommitId> =
                 planned.iter().filter_map(|change| destination(&change.goes)).collect();
@@ -490,11 +531,14 @@ impl JjRepository {
             };
             let source =
                 Source { commit: source, working_copy: is_working_copy, divergent, parents };
-            let has_children = !children.is_empty();
-            Ok((mutated, (operation, source, hunks, destinations, skipped, written, has_children)))
+            Ok((
+                mutated,
+                (operation, listing, source, hunks, destinations, skipped, written, has_children),
+            ))
         })?;
         let (
             operation,
+            listing,
             Source { commit: source, working_copy, divergent, parents },
             hunks,
             destinations,
@@ -502,11 +546,12 @@ impl JjRepository {
             written,
             has_children,
         ) = listed;
-        let commits = self.change_infos(self.repo.as_ref(), &written)?;
+        let (commits, messages) = self.new_commits(&written)?;
         let relist = crate::native::relist(&source, divergent, &rewrite);
         let source_info = self.change_info(&source)?;
         let absorbed = Absorbed {
             operation,
+            listing,
             at: crate::commit_id(source.id()),
             working_copy,
             parents,
@@ -514,11 +559,40 @@ impl JjRepository {
             destinations,
             skipped,
             commits,
+            messages,
             has_children,
             rewrite,
             relist,
         };
         Ok(Routed { absorbed, source: source_info })
+    }
+
+    /// The new commits `ids` as a report names them, and the full description of each.
+    fn new_commits(&self, ids: &[CommitId]) -> Result<(Vec<ChangeInfo>, Vec<String>), VcsError> {
+        ids.iter()
+            .map(|id| {
+                let commit =
+                    self.repo.store().get_commit(id).map_err(backend("reading a commit"))?;
+                Ok((self.change_info(&commit)?, commit.description().to_owned()))
+            })
+            .collect()
+    }
+
+    /// Whether `source` has children in `repo`.
+    fn has_children(&self, repo: &MutableRepo, source: &Commit) -> Result<bool, VcsError> {
+        let children = format!("children({})", source.id().hex());
+        Ok(!self.evaluate(repo, &children, &Revsets::default())?.is_empty())
+    }
+
+    /// Refuse a repository that moved past the operation of `listed_at`.
+    fn check_listed_operation(&self, listed_at: Option<ListedAt<'_>>) -> Result<(), VcsError> {
+        listed_at.map_or(Ok(()), |listed_at| {
+            self.check_at_operation(
+                listed_at.operation,
+                "checking the listing's operation",
+                JjError::RepositoryMoved,
+            )
+        })
     }
 
     /// The source of an absorb: the one commit `from` names, or `@` without it. Whether it is

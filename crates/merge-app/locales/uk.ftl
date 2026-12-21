@@ -285,6 +285,7 @@ count-other-commits =
     }
 split-blocked-change = Коміт { $commit } не має змін
 split-blocked-description = Коміт { $commit } не має опису
+route-blocked-parallel = { $source } має нащадків: виберіть «{ $under }» замість «{ $parallel }»
 
 ## Open dialog
 
@@ -627,6 +628,8 @@ err-parallel-with-children = { $commit } має нащадків; --parallel д�
 err-hidden-source = { $rev } вказує на прихований коміт: пізніша операція переписала або відкинула його
 err-dragged-path = { $path } теж зміниться: переносьте файл і каталог, що його замінює, разом
 err-repository-moved = репозиторій змінився після операції { $op }; отримайте список фрагментів знову
+err-not-listing-token = { $token } не є токеном списку; отримайте список змін знову
+err-listing-changed = зміни відрізняються від списку { $token }; отримайте список змін знову
 err-git-in-progress = git { $command } не завершено; спершу завершіть або перервіть його
 err-index-conflicted = індекс містить конфлікти; спершу розв’яжіть їх
 err-working-copy-moved = робоча копія змінилася після списку { $id }; отримайте список змін знову
