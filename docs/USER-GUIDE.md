@@ -729,6 +729,86 @@ A file that no line names keeps its changes. Thus `stage --headless` without `--
 
 triad uses JSON escapes for unusual characters in terminal output, reports and errors included. For example, it prints `\u202e` for a right-to-left override. Thus a path or a commit description cannot change the terminal or the order of its text.
 
+### Use triad with your agent
+
+The example skill `examples/agent-skill/SKILL.md` tells an agent when to use triad and which commands to run. These steps are for Claude Code. For a different agent, put the text of the skill in its instructions.
+
+1. Make sure that `triad-merge` is on the `PATH` of the agent.
+2. Copy the skill from a clone of triad. Use one of these directories:
+
+```sh
+SKILL=~/.claude/skills/triad-review          # for all your projects
+SKILL=PROJECT/.claude/skills/triad-review    # or for one project
+mkdir -p "$SKILL" && cp examples/agent-skill/SKILL.md "$SKILL/"
+```
+
+3. Start a new session, then ask for a result that you want to examine. `/triad-review` starts the skill by name.
+
+| You can ask | The agent opens |
+|---|---|
+| "Split my changes into commits, and let me review them first." | Split into commits, with the commits, the descriptions and the choices |
+| "Absorb these fixes into the commits that they belong to, and show me." (jj) | The absorb window, with a target for each hunk |
+| "Resolve the conflict in `a.txt`, and let me check it before you save." | The merge window, with the picks and edits applied |
+
+4. Examine the proposal in the window, and change what you do not want. Then click Done, or save the merge. To refuse the proposal, close the window.
+5. For a split or an absorb, the agent reads what you accepted, and can tell you what you changed. For a merge, it reads the exit code and the file.
+
+#### Example: a split
+
+You can run the commands of the agent yourself. The examples use `jq` to read the token. This one makes a repository with two changes in one file:
+
+```sh
+cd "$(mktemp -d)" && jj git init     # in git: git init
+printf 'def total(rows):\n    return sum(rows)\n\n\ndef show(value):\n    print(value)\n' > invoice.py
+jj commit -m "Add invoices"          # in git: git add . && git commit -m "Add invoices"
+printf 'def total(rows):\n    if not rows:\n        raise ValueError("no rows")\n    return sum(rows)\n\n\ndef show(value):\n    print(f"{value:.2f}")\n' > invoice.py
+```
+
+The agent lists the changes, then opens the window with one commit for each:
+
+```sh
+TOKEN=$(triad-merge split --json | jq -r .listing)
+triad-merge split -m "Refuse an empty invoice" -m "Show two decimals" \
+  --to 1=1 --to 2=2 --note 2="Only changes the output" \
+  --review --listed-at "$TOKEN" --json
+```
+
+Click Done. `jj log` or `git log` then shows the two commits.
+
+#### Example: an absorb (jj)
+
+Continue in the jj repository of the split. Edit a line that the first commit wrote. The agent proposes that commit as the target:
+
+```sh
+sed 's/no rows/an invoice must have rows/' invoice.py > new.py && mv new.py invoice.py
+TOKEN=$(triad-merge absorb --json | jq -r .listing)
+triad-merge absorb --note 1="Edits the message of that commit" --review --listed-at "$TOKEN" --json
+```
+
+#### Example: a conflict
+
+This makes a jj conflict between two values of a timeout:
+
+```sh
+cd "$(mktemp -d)" && jj git init
+echo 'timeout = 10' > a.txt && jj commit -m "Add the timeout"
+echo 'timeout = 30' > a.txt && jj commit -m "Raise the timeout"
+jj new 'subject("Add the timeout")'
+echo 'timeout = 5' > a.txt && jj commit -m "Lower the timeout"
+jj new 'subject("Raise the timeout")' 'subject("Lower the timeout")'
+```
+
+The agent reads the regions. Region 0 is the conflict, and side 0 is `timeout = 30`. The agent picks that side and opens the merge window:
+
+```sh
+TOKEN=$(triad-merge resolve a.txt --inspect --json | jq -r .listing)
+PICKS=$(mktemp)
+echo '{"Pick":{"region":0,"sources":[{"Side":0}]}}' > "$PICKS"
+triad-merge resolve a.txt --commands "$PICKS" --listed-at "$TOKEN"
+```
+
+Save, and `a.txt` contains `timeout = 30`. Undo takes back the pick.
+
 ### Examine what an agent proposes
 
 An agent, such as Claude Code, can propose a split, an absorb or a conflict resolution. triad opens the window with the proposal, and you change it as necessary. Only Done or a save in the window writes. The agent runs the command, and the command stops until you close the window. In Claude Code, give the command a timeout longer than your review, or run it in the background.
@@ -759,8 +839,6 @@ triad-merge resolve PATH --commands FILE --listed-at TOKEN   # a conflicted file
 ```
 
 Give `--listed-at` the `listing` field of `inspect --json` or `resolve PATH --inspect --json`, with the same flags. For three files, give `inspect` the same `-o` and `--title` as the merge. Their names can give the language, which can change the regions. If the merge changed since the inspect, for example after an edit of the file or with other flags, triad exits with code 3 and opens no window. The message names the command and the flags that give the correct token. The merge window opens with the commands applied. Undo takes them back one at a time, from the last. A save writes the result that the window shows. If a line of FILE does not apply, triad exits with code 3 and opens no window.
-
-`examples/agent-skill/SKILL.md` is an example skill that gives an agent these steps. Copy it to `.claude/skills/triad-review/SKILL.md` in a project.
 
 ## 7. Settings
 

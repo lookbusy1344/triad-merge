@@ -81,7 +81,15 @@ triad-merge split -m "Validate rows" --to 1=1 --note 1="Only the check" --review
 triad-merge resolve PATH --commands FILE --listed-at TOKEN
 ```
 
-TOKEN comes from the list that the agent read. If the changes or the merge are different from that list, triad opens no window. Split and conflict resolution operate in jj and in git, and absorb in jj. [`examples/agent-skill/SKILL.md`](examples/agent-skill/SKILL.md) is an example skill for the agent. ([Guide](docs/USER-GUIDE.md#examine-what-an-agent-proposes))
+TOKEN comes from the list that the agent read. If the changes or the merge are different from that list, triad opens no window. Split and conflict resolution operate in jj and in git, and absorb in jj.
+
+To use this with Claude Code, copy the [example skill](examples/agent-skill/SKILL.md) from a clone of triad:
+
+```sh
+mkdir -p ~/.claude/skills/triad-review && cp examples/agent-skill/SKILL.md ~/.claude/skills/triad-review/
+```
+
+Then ask, for example: "Split my changes into commits, and let me review them first." The guide has examples of a split, an absorb and a conflict that you can run. ([Guide](docs/USER-GUIDE.md#use-triad-with-your-agent))
 
 ## Merge and diff
 
