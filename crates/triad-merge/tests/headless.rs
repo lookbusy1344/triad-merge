@@ -697,3 +697,30 @@ mod jj_repo {
         );
     }
 }
+
+/// Spec §6.1: without `--headless`, a command file that does not apply exits 3 before the
+/// merge window opens, and writes nothing.
+#[test]
+fn a_bad_command_for_the_window_fails_with_3_before_the_window_opens() {
+    let dir = fixtures().join("conflict-bare-markers");
+    let tmp = tempfile::tempdir().expect("tempdir");
+    fs::write(tmp.path().join("commands"), "\"Undo\"\n{\"Clear\":{\"region\":7}}\n")
+        .expect("command file");
+    fs::write(tmp.path().join("out"), STALE_OUTPUT).expect("stale output");
+    let result = command()
+        .args(["base", "left", "right"].map(|f| dir.join(f)))
+        .arg("-o")
+        .arg(tmp.path().join("out"))
+        .arg("--commands")
+        .arg(tmp.path().join("commands"))
+        .output()
+        .expect("binary runs");
+    assert_failed(
+        &result,
+        &format!(
+            "triad-merge: {}: line 2 does not apply: no region 7: the merge has 3 regions\n",
+            tmp.path().join("commands").display()
+        ),
+    );
+    assert_eq!(fs::read(tmp.path().join("out")).expect("output"), STALE_OUTPUT.as_bytes());
+}

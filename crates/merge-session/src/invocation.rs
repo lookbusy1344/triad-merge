@@ -202,6 +202,9 @@ pub struct Merge {
     pub semantics: SemanticsFlags,
     pub labels: Labels,
     pub title: Option<String>,
+    /// The merge commands to apply to the automatic merge: before the write without a
+    /// window, else in the window, each one step of Undo (spec §6.1).
+    pub commands: Option<PathBuf>,
 }
 
 impl MergeFiles {

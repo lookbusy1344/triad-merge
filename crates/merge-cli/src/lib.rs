@@ -496,10 +496,10 @@ fn batch_form(
 ) -> Result<ExitCode, CliError> {
     let limit = run.discovery.limit();
     match batch {
-        Batch::Headless { mut merge, commands } => {
+        Batch::Headless { mut merge } => {
             let mut repo = run.discovery.of_merge(cwd, Some(&merge.output));
             choose_for(&mut merge, settings, cwd, &mut repo, run)?;
-            headless(&merge, commands.as_deref(), settings.line_ending, limit)
+            headless(&merge, merge.commands.as_deref(), settings.line_ending, limit)
         }
         Batch::Edit { edit, commands } => edit_headless(&edit, commands.as_deref(), cwd, limit),
         Batch::Select { select, commands } => {
@@ -1279,6 +1279,7 @@ mod tests {
             semantics: SemanticsFlags::default(),
             labels: Labels::new(vec!["l".to_owned()], vec![]),
             title: None,
+            commands: None,
         };
         let error = headless(&merge, None, OutputEnding::Keep, ByteLimit::DEFAULT)
             .expect_err("one label for two sides");

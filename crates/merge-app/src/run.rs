@@ -90,6 +90,10 @@ pub fn run(form: WindowForm) -> ExitCode {
                 let loaded = measure::span("load and merge", started.elapsed());
                 eprintln!("{}: {loaded}", strings::MEASURE);
             }
+            let proposed = match proposed(&doc, merge.commands.as_deref(), base.limit) {
+                Ok(proposed) => proposed,
+                Err(error) => return report(&error.to_string()),
+            };
             let files = &merge.files;
             let settings = WindowSettings {
                 repo: repo.kind(),
@@ -102,6 +106,7 @@ pub fn run(form: WindowForm) -> ExitCode {
                 destination: Some(merge_session::resolve::Destination::file_at(merge.output)),
                 measure,
                 file_names: FileNames::three_way(&files.base, &files.left, &files.right),
+                proposed,
                 ..base
             };
             launch_merge(doc, settings, errors, bindings)
@@ -654,8 +659,30 @@ fn run_resolve(
         Ok(opened) => opened,
         Err(error) => return report(&error),
     };
-    let (doc, settings) = resolve_queue::window_settings(opened, &cwd, repo, base);
+    let (doc, mut settings) = resolve_queue::window_settings(opened, &cwd, repo, base);
+    settings.proposed = match proposed(&doc, resolve.commands.as_deref(), settings.limit) {
+        Ok(proposed) => proposed,
+        Err(error) => return report(&error.to_string()),
+    };
     launch_merge(doc, settings, errors, bindings)
+}
+
+/// The commands of `--commands` at `commands`, read under `limit`, once each applies to a copy
+/// of `doc`; none without the option.
+///
+/// # Errors
+///
+/// [`merge_session::SessionError`] when the file cannot be read, or for its first line that
+/// does not parse or apply.
+fn proposed(
+    doc: &MergeDocument,
+    commands: Option<&Path>,
+    limit: ByteLimit,
+) -> Result<Vec<merge_core::document::Command>, merge_session::SessionError> {
+    commands.map_or_else(
+        || Ok(Vec::new()),
+        |path| merge_session::replay::checked_file(doc, path, limit),
+    )
 }
 
 /// Open the merge window on `doc`, with the config file's bad lines, `errors`, in its banner.

@@ -426,6 +426,9 @@ pub struct WindowSettings {
     pub destination: Option<Destination>,
     /// Where the recovery journal goes; none without one.
     pub journal_dir: Option<PathBuf>,
+    /// The commands of `--commands`, checked against the document, which the window applies
+    /// when it opens, each one step of Undo and of the journal (spec §6.1).
+    pub proposed: Vec<Command>,
     /// The path that names the journal from one run to the next (spec §6.2); `output` without
     /// one.
     pub journal_name: Option<PathBuf>,
@@ -529,6 +532,7 @@ impl Default for WindowSettings {
             diff_layout: merge_config::settings::DiffLayout::SideBySide,
             destination: None,
             journal_dir: None,
+            proposed: Vec::new(),
             journal_name: None,
             typography: Typography::default(),
             window_size: crate::window_size(merge_config::settings::DEFAULT_WINDOW_SIZE),
@@ -807,6 +811,11 @@ pub fn open(doc: MergeDocument, settings: WindowSettings, cx: &mut App) -> Openi
     open_window(options, cx, move |window, cx| {
         let view = cx.new(|cx| MergeWindow::new(doc, panes, rows, &settings, window, cx));
         show(&view, window, cx);
+        view.update(cx, |this, cx| {
+            for command in settings.proposed {
+                this.propose(command, window, cx);
+            }
+        });
         // A measured run starts at the top, so runs compare with the ones in DESIGN.md §A6.7.
         if settings.measure.is_none() {
             view.update(cx, |this, cx| this.open_on_first_target(window, cx));
@@ -1501,6 +1510,16 @@ impl MergeWindow {
                 self.refresh(cx);
             }
             Err(error) => log_refused(&error, "a command"),
+        }
+    }
+
+    /// Run a command of `--commands`. The core takes an edit as one that the result editor
+    /// has made, so the editor then loads the text of the core.
+    fn propose(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        let edit = matches!(command, Command::Edit(_));
+        self.run(command, window, cx);
+        if edit {
+            self.reload_result(window, cx);
         }
     }
 

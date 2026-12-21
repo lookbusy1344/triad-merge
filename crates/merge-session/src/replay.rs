@@ -62,6 +62,42 @@ pub fn apply(document: &mut MergeDocument, lines: &[u8]) -> Result<(), ReplayErr
     })
 }
 
+/// The commands in the file at `path`, read under `limit`, once each applies in order to a
+/// copy of `document`. The merge window then applies them, each one step of Undo (spec §6.1).
+///
+/// # Errors
+///
+/// [`SessionError::Read`] when the file cannot be read, [`SessionError::Commands`] for the
+/// first line that does not parse or apply.
+pub fn checked_file(
+    document: &MergeDocument,
+    path: &Path,
+    limit: merge_content::ByteLimit,
+) -> Result<Vec<Command>, SessionError> {
+    let bytes = limit
+        .read_file(path)
+        .map_err(|source| SessionError::Read { path: path.to_owned(), source })?;
+    checked(document, &bytes)
+        .map_err(|source| SessionError::Commands { path: path.to_owned(), source })
+}
+
+/// Each line of `lines` as a [`Command`], once each applies in order to a copy of `document`.
+///
+/// # Errors
+///
+/// [`ReplayError`] for the first line that does not parse or apply.
+pub fn checked(document: &MergeDocument, lines: &[u8]) -> Result<Vec<Command>, ReplayError> {
+    // The copy takes the commands, so the window applies them to `document` as its own steps.
+    let mut copy = document.clone();
+    parsed::<Command>(lines)
+        .map(|parsed| {
+            let (line, command) = parsed?;
+            apply_line(&mut copy, command.clone(), line)?;
+            Ok(command)
+        })
+        .collect()
+}
+
 /// A line of a command file for [`Tree`]: the path below the trees, with `/` between its
 /// names, and the command for that path.
 #[derive(Deserialize)]
@@ -148,6 +184,22 @@ mod tests {
         let mut doc = conflict();
         apply(&mut doc, lines.as_bytes()).expect("the commands apply");
         doc.output()
+    }
+
+    #[test]
+    fn a_check_gives_the_commands_and_leaves_the_document_as_it_was() {
+        let document = conflict();
+        let lines = concat!(r#"{"Clear":{"region":1}}"#, "\n\n\"Undo\"\n");
+        let commands = checked(&document, lines.as_bytes()).expect("the commands apply");
+        assert_eq!(commands, [Command::Clear { region: RegionIx::new(1) }, Command::Undo]);
+        assert_eq!(document.output(), conflict().output());
+    }
+
+    #[test]
+    fn a_check_names_the_first_line_that_does_not_apply() {
+        let lines = concat!(r#"{"Clear":{"region":1}}"#, "\n", r#"{"Clear":{"region":7}}"#);
+        let error = checked(&conflict(), lines.as_bytes()).expect_err("region 7 is not there");
+        assert!(matches!(error, ReplayError::Apply { line: 2, .. }), "{error}");
     }
 
     #[test]

@@ -36,8 +36,8 @@ pub enum Invocation {
 /// A form that runs without a window, its report on stdout.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Batch {
-    /// The automatic merge, with the commands in `commands` applied, written without a window.
-    Headless { merge: Merge, commands: Option<PathBuf> },
+    /// The automatic merge, with the commands of `merge` applied, written without a window.
+    Headless { merge: Merge },
     /// `edit --headless`: every change kept but those `commands` drop, written without a
     /// window.
     Edit { edit: Edit, commands: Option<PathBuf> },
@@ -518,9 +518,9 @@ struct Cli {
     files: Vec<PathBuf>,
     #[arg(short, long, value_name = "OUTPUT")]
     output: Option<PathBuf>,
-    /// With --headless: apply the merge commands in FILE, one JSON object per line, before
-    /// writing the output.
-    #[arg(long, value_name = "FILE", requires = "headless")]
+    /// Apply the merge commands in FILE, one JSON object per line: before the output is
+    /// written with --headless, else in the window, each one step of Undo.
+    #[arg(long, value_name = "FILE")]
     commands: Option<PathBuf>,
     #[command(flatten)]
     diff: DiffArgs,
@@ -799,9 +799,9 @@ struct ResolveCli {
     /// Write the automatic merge to the working-tree file without opening a window.
     #[arg(long)]
     headless: bool,
-    /// With --headless and a PATH: apply the merge commands in FILE, one JSON object per
-    /// line, before writing.
-    #[arg(long, value_name = "FILE", requires = "headless")]
+    /// With a PATH: apply the merge commands in FILE, one JSON object per line: before the
+    /// write with --headless, else in the window, each one step of Undo.
+    #[arg(long, value_name = "FILE")]
     commands: Option<PathBuf>,
     /// Resolve PATH in the commit REV names, without checking it out (jj only).
     #[arg(short = 'r', long = "revision", value_name = "REV", requires = "path")]
@@ -1092,10 +1092,11 @@ impl Cli {
                 &label(&self.label_right),
             ),
             title: self.title,
+            commands: self.commands,
         };
         merge.options = merge.options_with(settings);
         Ok(if self.headless {
-            Invocation::Batch(Batch::Headless { merge, commands: self.commands })
+            Invocation::Batch(Batch::Headless { merge })
         } else {
             Invocation::Window(Window::Merge(merge))
         })
@@ -1267,6 +1268,7 @@ mod tests {
             semantics: SemanticsFlags::default(),
             labels: Labels::three_way("", "", ""),
             title: None,
+            commands: None,
         }
     }
 
@@ -1321,8 +1323,7 @@ mod tests {
 
     fn headless(output: &str, commands: Option<&str>) -> Invocation {
         Invocation::Batch(Batch::Headless {
-            merge: merge(output),
-            commands: commands.map(PathBuf::from),
+            merge: Merge { commands: commands.map(PathBuf::from), ..merge(output) },
         })
     }
 
@@ -1338,11 +1339,15 @@ mod tests {
         );
     }
 
+    /// Spec §6.1: without --headless, the merge window opens with the commands applied.
     #[test]
-    fn a_command_file_needs_headless() {
+    fn a_command_file_opens_the_window_with_its_commands() {
         assert_eq!(
-            clap_kind(&["b", "l", "r", "o", "--commands", "c"]),
-            ErrorKind::MissingRequiredArgument
+            ok(&["b", "l", "r", "o", "--commands", "c"]),
+            Invocation::Window(Window::Merge(Merge {
+                commands: Some(PathBuf::from("c")),
+                ..merge("o")
+            }))
         );
         assert_eq!(
             clap_kind(&["inspect", "b", "l", "r", "--commands", "c"]),
@@ -2466,10 +2471,13 @@ mod tests {
             usage(&["resolve", "--headless", "--commands", "c.jsonl"]),
             UsageError::CommandsWithoutPath
         );
-        assert_eq!(
-            clap_kind(&["resolve", "a.txt", "--commands", "c.jsonl"]),
-            ErrorKind::MissingRequiredArgument
-        );
+        let Invocation::Window(Window::Resolve(resolve)) =
+            ok(&["resolve", "a.txt", "--commands", "c.jsonl"])
+        else {
+            panic!("a resolve window with commands");
+        };
+        assert_eq!(resolve.commands, Some(PathBuf::from("c.jsonl")));
+        assert_eq!(usage(&["resolve", "--commands", "c.jsonl"]), UsageError::CommandsWithoutPath);
     }
 
     #[test]
