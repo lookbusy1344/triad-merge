@@ -707,12 +707,21 @@ fn a_bad_command_for_the_window_fails_with_3_before_the_window_opens() {
     fs::write(tmp.path().join("commands"), "\"Undo\"\n{\"Clear\":{\"region\":7}}\n")
         .expect("command file");
     fs::write(tmp.path().join("out"), STALE_OUTPUT).expect("stale output");
+    let listing = command()
+        .arg("inspect")
+        .args(["base", "left", "right"].map(|f| dir.join(f)))
+        .arg("--json")
+        .output()
+        .expect("binary runs");
+    let listing: serde_json::Value = serde_json::from_slice(&listing.stdout).expect("JSON");
+    let token = listing["listing"].as_str().expect("a listing");
     let result = command()
         .args(["base", "left", "right"].map(|f| dir.join(f)))
         .arg("-o")
         .arg(tmp.path().join("out"))
         .arg("--commands")
         .arg(tmp.path().join("commands"))
+        .args(["--listed-at", token])
         .output()
         .expect("binary runs");
     assert_failed(
@@ -723,4 +732,98 @@ fn a_bad_command_for_the_window_fails_with_3_before_the_window_opens() {
         ),
     );
     assert_eq!(fs::read(tmp.path().join("out")).expect("output"), STALE_OUTPUT.as_bytes());
+}
+
+/// Spec §6.1: the token of `inspect --json` binds `--commands` to the files that it listed.
+/// Other files fail with 3, in the window before it opens and without it, and write nothing.
+#[test]
+fn commands_with_the_token_of_other_files_fail_with_3_before_any_write() {
+    let listed = fixtures().join("conflict-bare-markers");
+    let other = fixtures().join("clean-merge");
+    let tmp = tempfile::tempdir().expect("tempdir");
+    fs::write(tmp.path().join("commands"), "\"Undo\"\n").expect("command file");
+    fs::write(tmp.path().join("out"), STALE_OUTPUT).expect("stale output");
+    let listing = command()
+        .arg("inspect")
+        .args(["base", "left", "right"].map(|f| listed.join(f)))
+        .arg("--json")
+        .output()
+        .expect("binary runs");
+    let listing: serde_json::Value = serde_json::from_slice(&listing.stdout).expect("JSON");
+    let token = listing["listing"].as_str().expect("a listing");
+    for headless in [&["--headless"][..], &[]] {
+        let result = command()
+            .args(headless)
+            .args(["base", "left", "right"].map(|f| other.join(f)))
+            .arg("-o")
+            .arg(tmp.path().join("out"))
+            .arg("--commands")
+            .arg(tmp.path().join("commands"))
+            .args(["--listed-at", token])
+            .output()
+            .expect("binary runs");
+        assert_failed(
+            &result,
+            &format!(
+                "triad-merge: the merge differs from listing {token}; \
+                 run inspect again with the -o, --title and merge flags of this merge\n"
+            ),
+        );
+        assert_eq!(fs::read(tmp.path().join("out")).expect("output"), STALE_OUTPUT.as_bytes());
+    }
+}
+
+/// Spec §6.1: `inspect` takes the `-o` and `--title` of the merge, because their names can give
+/// the language (spec §4.3). Its token then fits that merge.
+#[test]
+fn inspect_with_the_output_or_title_of_a_merge_gives_the_token_of_that_merge() {
+    // The inputs have no extension, so only `result.rs` names Rust. Its syntax boundaries keep
+    // each body whole, so the merge has one conflict, at region 1.
+    let dir = fixtures().join("syntax-boundaries-keep-a-shared-brace-whole");
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let config = tmp.path().join("config.triad");
+    fs::write(&config, "refine-conflicts = \"deep\"\nsyntax-boundaries = true\n").expect("config");
+    let commands = tmp.path().join("commands");
+    fs::write(&commands, "{\"Pick\":{\"region\":1,\"sources\":[{\"Side\":0}]}}\n")
+        .expect("command file");
+    let inputs = ["base", "left", "right"].map(|name| dir.join(name));
+    let run = |form: &str, names: &[&str], rest: &[&str]| {
+        command()
+            .current_dir(tmp.path())
+            .env("TRIAD_CONFIG", &config)
+            .arg(form)
+            .args(&inputs)
+            .args(names)
+            .args(rest)
+            .output()
+            .expect("binary runs")
+    };
+    let token = |names: &[&str]| {
+        let listed = run("inspect", names, &["--json"]);
+        assert_eq!(stderr(&listed), "");
+        let listed: serde_json::Value = serde_json::from_slice(&listed.stdout).expect("JSON");
+        listed["listing"].as_str().expect("a listing").to_owned()
+    };
+    let merge = |names: &[&str], token: &str| {
+        run("--headless", names, &["--commands", "commands", "--listed-at", token])
+    };
+    let unnamed = token(&[]);
+    for (names, output) in
+        [(&["-o", "result.rs"][..], "result.rs"), (&["-o", "out", "--title", "result.rs"], "out")]
+    {
+        assert_failed(
+            &merge(names, &unnamed),
+            &format!(
+                "triad-merge: the merge differs from listing {unnamed}; \
+                 run inspect again with the -o, --title and merge flags of this merge\n"
+            ),
+        );
+        let merged = merge(names, &token(names));
+        assert_eq!((merged.status.code(), stderr(&merged).as_str()), (Some(0), ""), "{names:?}");
+        assert_eq!(
+            fs::read(tmp.path().join(output)).expect("output"),
+            fs::read(&inputs[1]).expect("left"),
+            "the pick of left at the one conflict gives left"
+        );
+    }
 }

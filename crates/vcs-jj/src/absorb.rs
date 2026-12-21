@@ -27,9 +27,10 @@ use jj_lib::repo_path::{RepoPath, RepoPathBuf};
 use pollster::FutureExt as _;
 use vcs::{ChangeInfo, IdKind, VcsError};
 
-use crate::listing::{self, Digest, ListedAt};
+use crate::listing::{self, ListedAt};
 use crate::native::{Mutated, Rewrite};
 use crate::{JjError, JjRepository, Revsets, SHORT_ID, Undoable, backend};
+use merge_content::digest::Digest;
 use vcs::split::{
     ChangeKind, LineCounter, LineTargets, LineTo, Placement, RangePair, SplitError, assign_lines,
     push_hunk,
@@ -390,7 +391,7 @@ fn checked_listing(
 /// The digest of a listing: the source, then each change in order, by its path and its
 /// part of the path.
 fn listing_digest(source: &Commit, changed: &Changed, planned: &[Planned]) -> String {
-    let mut digest = Digest::new();
+    let mut digest = Digest::default();
     digest.field(source.id().as_bytes());
     for change in planned {
         digest.field(change.path.as_internal_file_string().as_bytes());

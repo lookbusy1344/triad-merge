@@ -23,6 +23,7 @@ use merge_session::invocation::{
 };
 use merge_session::jj_native::Listing;
 use merge_session::native::InterdiffFile;
+use merge_session::replay::{self, ListedBy};
 use merge_session::repository::{Handoff, RunRepository};
 use merge_session::resolve::{Destination, Snapshot};
 use merge_session::semantics::Caller;
@@ -89,6 +90,11 @@ pub fn run(form: WindowForm) -> ExitCode {
             if measure.is_some() {
                 let loaded = measure::span("load and merge", started.elapsed());
                 eprintln!("{}: {loaded}", strings::MEASURE);
+            }
+            if let Some(token) = &merge.listed_at
+                && let Err(error) = replay::check_listing(&doc, token, ListedBy::Inspect)
+            {
+                return report(&error.to_string());
             }
             let proposed = match proposed(&doc, merge.commands.as_deref(), base.limit) {
                 Ok(proposed) => proposed,
@@ -660,6 +666,11 @@ fn run_resolve(
         Err(error) => return report(&error),
     };
     let (doc, mut settings) = resolve_queue::window_settings(opened, &cwd, repo, base);
+    if let Some(token) = &resolve.listed_at
+        && let Err(error) = replay::check_listing(&doc, token, ListedBy::Resolve)
+    {
+        return report(&error.to_string());
+    }
     settings.proposed = match proposed(&doc, resolve.commands.as_deref(), settings.limit) {
         Ok(proposed) => proposed,
         Err(error) => return report(&error.to_string()),
@@ -679,10 +690,7 @@ fn proposed(
     commands: Option<&Path>,
     limit: ByteLimit,
 ) -> Result<Vec<merge_core::document::Command>, merge_session::SessionError> {
-    commands.map_or_else(
-        || Ok(Vec::new()),
-        |path| merge_session::replay::checked_file(doc, path, limit),
-    )
+    commands.map_or_else(|| Ok(Vec::new()), |path| replay::checked_file(doc, path, limit))
 }
 
 /// Open the merge window on `doc`, with the config file's bad lines, `errors`, in its banner.

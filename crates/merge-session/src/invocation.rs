@@ -205,6 +205,9 @@ pub struct Merge {
     /// The merge commands to apply to the automatic merge: before the write without a
     /// window, else in the window, each one step of Undo (spec §6.1).
     pub commands: Option<PathBuf>,
+    /// `--listed-at`: the token of the merge that `inspect --json` listed. The commands apply
+    /// only to a merge with this token.
+    pub listed_at: Option<String>,
 }
 
 impl MergeFiles {
@@ -213,13 +216,20 @@ impl MergeFiles {
     pub fn paths(&self) -> [&Path; 3] {
         [&self.left, &self.base, &self.right]
     }
+
+    /// The language of a merge of these files into `output`, titled `title`, as
+    /// [`Language::of_run`] finds it.
+    #[must_use]
+    pub fn language(&self, output: Option<&Path>, title: Option<&str>) -> Option<Language> {
+        Language::of_run(self.paths(), output, title)
+    }
 }
 
 impl Merge {
     /// The language the file names give, as [`Language::of_run`] finds it.
     #[must_use]
     pub fn language(&self) -> Option<Language> {
-        Language::of_run(self.files.paths(), Some(&self.output), self.title.as_deref())
+        self.files.language(Some(&self.output), self.title.as_deref())
     }
 
     /// The options this merge takes from `settings`: the settings file's, with the command
@@ -279,6 +289,9 @@ pub struct Resolve {
     pub target: Option<PathBuf>,
     /// With `--headless`: the merge commands applied to each file before it is written.
     pub commands: Option<PathBuf>,
+    /// `--listed-at`: the token of the merge that `resolve --inspect` listed. The commands
+    /// apply only to a merge with this token.
+    pub listed_at: Option<String>,
     pub options: MergeOptions,
     /// The diff flags given, which hold over the settings file for the whole run.
     pub flags: DiffFlags,

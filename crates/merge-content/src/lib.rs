@@ -1,5 +1,7 @@
 //! The byte limit on content triad reads: a file, a pipe or a repository blob. The engine,
-//! the session and the repository backends share it.
+//! the session and the repository backends share it. Also the digest of a listing token.
+
+pub mod digest;
 
 use std::io::{self, Read};
 use std::path::Path;

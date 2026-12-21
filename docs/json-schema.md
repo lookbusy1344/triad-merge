@@ -1,6 +1,6 @@
 # JSON output of `inspect` and `diff --inspect`, and merge commands
 
-`triad-merge inspect BASE LEFT RIGHT --json`, `triad-merge diff --inspect LEFT RIGHT --json` and `triad-merge diff --inspect LEFT_DIR RIGHT_DIR --json` print one JSON object on stdout. `triad-merge --headless … --commands FILE` reads one merge command per line. This file defines both.
+`triad-merge inspect BASE LEFT RIGHT --json`, `triad-merge resolve PATH --inspect --json`, `triad-merge diff --inspect LEFT RIGHT --json` and `triad-merge diff --inspect LEFT_DIR RIGHT_DIR --json` print one JSON object on stdout. `triad-merge --headless … --commands FILE` reads one merge command per line. This file defines both.
 
 ## Versioning
 
@@ -11,12 +11,12 @@ Each object has `"schema": 1`. A change that removes or renames a field, or chan
 | Field | Type | Meaning |
 |---|---|---|
 | `schema` | integer | Schema version, `1`. |
-| `command` | string | `"inspect"`, `"diff"`, `"diff-dirs"` or `"diff-changes"`. |
+| `command` | string | `"inspect"`, `"resolve"`, `"diff"`, `"diff-dirs"` or `"diff-changes"`. |
 | `encodings` | object | The encoding of each input, with the input name as key. |
 | `warnings` | array of strings | Warning codes, in the order below. Empty when there are none. |
 | `regions` | array of objects | The regions in file order. Together they cover all lines of all inputs. |
 
-Of these fields, `"diff-dirs"` and `"diff-changes"` have only `schema` and `command`. Their section lists their fields.
+Of these fields, `"diff-dirs"` and `"diff-changes"` have only `schema` and `command`. `"resolve"` has only `schema`, `command` and `regions`. Their section lists their fields.
 
 Encodings: `"utf-8"`, `"utf-8-bom"`, `"utf-16le"`, `"utf-16le-bom"`, `"utf-16be"`, `"utf-16be-bom"`, `"windows-1252"`, `"utf-8-as-windows-1252"`. A `-bom` name has a byte order mark. The other names have no byte order mark. `"utf-8-as-windows-1252"` is a UTF-8 file that triad reads as one byte for each character, because a different input is Windows-1252 (spec §4.1).
 
@@ -28,10 +28,11 @@ A line range is an array `[start, end]` of two 0-based line numbers. The range i
 
 ## `inspect`
 
-The regions follow the merge semantics, the same-change rule and the hunk level. `--merge-semantics`, `--same-change`, `--hunk-level`, the settings file and the repository of the working directory set them (spec §6.1).
+The regions follow the merge semantics, the same-change rule and the hunk level. `--merge-semantics`, `--same-change`, `--hunk-level`, the settings file and the repository of the working directory, or without one the repository of `-o`, set them (spec §6.1).
 
 | Field | Type | Meaning |
 |---|---|---|
+| `listing` | string | The token of this merge: 16 hex digits. `BASE LEFT RIGHT -o OUTPUT --commands FILE --listed-at` takes it, with the same flags. Give `inspect` the `-o` and `--title` of that merge: their names can give the language, and the output can give the semantics (spec §6.1). |
 | `output_encoding` | string | The encoding of the output: the encoding of base, or of left when base is empty. |
 | `line_endings` | string | The line endings of the output under the `output-line-ending` setting: `"lf"`, `"crlf"`, `"mixed"`, or `"none"` if it has no line break. |
 | `conflicts` | integer | The number of `conflict` regions. |
@@ -65,6 +66,7 @@ Exit code: 0 with no conflicts, 1 with conflicts, 3 on error.
 {
   "schema": 1,
   "command": "inspect",
+  "listing": "3f9a0c41d27e85b6",
   "encodings": { "base": "utf-8", "left": "utf-8", "right": "utf-8" },
   "output_encoding": "utf-8",
   "line_endings": "lf",
@@ -77,6 +79,42 @@ Exit code: 0 with no conflicts, 1 with conflicts, 3 on error.
   ],
   "moves": [],
   "duplicates": []
+}
+```
+
+## `resolve --inspect`
+
+The regions of the conflict at PATH, with the index that `--commands` gives each region (spec §7.4). A jj conflict can have more than two sides, so each region gives a list of ranges for the bases and a list for the sides.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `path` | string | The conflicted path, relative to the root of the repository, with `/` between its names. |
+| `listing` | string | The token of this merge: 16 hex digits. `resolve PATH --commands FILE --listed-at` takes it. |
+| `sides` | integer | The number of sides. The conflict has one base less than this number. |
+| `conflicts` | integer | The number of `conflict` regions. |
+| `regions` | array of objects | The regions in file order. |
+
+Each region has these fields:
+
+- `kind`: as in `inspect`.
+- `bases`: one line range for each base, in the order of the bases.
+- `sides`: one line range for each side, in the order of the sides. Side `i` is the source `{"Side":i}` of a merge command, and base `i` is `{"Base":i}`.
+- `text`: only in a `word-merged` region, its merged text.
+
+Exit code: 0 with no conflicts, 1 with conflicts, 3 on error.
+
+```json
+{
+  "schema": 1,
+  "command": "resolve",
+  "path": "src/a.txt",
+  "listing": "3f9a0c41d27e85b6",
+  "sides": 2,
+  "conflicts": 1,
+  "regions": [
+    { "kind": "unchanged", "bases": [[0, 1]], "sides": [[0, 1], [0, 1]] },
+    { "kind": "conflict", "bases": [[1, 2]], "sides": [[1, 2], [1, 3]] }
+  ]
 }
 ```
 

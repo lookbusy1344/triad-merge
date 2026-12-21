@@ -19,7 +19,7 @@ triad is a Cargo workspace of twelve crates in six layers. Layer 0 holds the sha
 | 2 | `vcs-jj` | `Repository` over jj-lib, and the jj-native operations. | `vcs`, `merge-content` |
 | 1 | `merge-core` | The engine: text decode, line diff, n-way alignment, resolution, undo, output. No I/O, no VCS, no UI. | none |
 | 1 | `vcs` | The `Repository` trait and the types that both backends fill. | `merge-content` |
-| 0 | `merge-content` | `ByteLimit`, `LimitError`, bounded file and stream reads. | none |
+| 0 | `merge-content` | `ByteLimit`, `LimitError`, bounded file and stream reads, the digest of a listing token. | none |
 
 Read the diagram from the top down. The binaries are at the top. The shared content limits are below the engine and the VCS contract. Each arrow points from a crate to a crate that it uses. The diagram shows the main uses. The table lists all dependencies.
 
@@ -65,7 +65,7 @@ The exit codes are those of spec §6.2. They are in `merge_session::ExitCode`: 0
 
 ### 1.2 Shared content resources
 
-`merge-content` holds `ByteLimit` and `LimitError`. `ByteLimit` is the maximum number of bytes that triad reads from one file, pipe or blob.
+`merge-content` holds `ByteLimit` and `LimitError`. `ByteLimit` is the maximum number of bytes that triad reads from one file, pipe or blob. `merge_content::digest` holds the digest of the token of a listing, which `vcs-jj` and `merge-session` share.
 
 - `merge-config` parses `max-file-size-mib` into a `ByteLimit`.
 - The front ends put the limit on `Discovery`, which the backends read. They also give it to the reads of plain files.
@@ -428,7 +428,7 @@ The command line and all forms that run without a window. It is a library with n
 
   `parse_with` takes the loaded `Settings`, so the default of a flag is the value of the config file. Flag names and values come from `merge-config::named`.
 - **`lib`**: `run(args, settings_path, stdout, reader, stderr) -> Outcome` is the entry point. It loads the settings and parses. Then it runs a batch form to an `ExitCode`, or settles a window form (repository, semantics, `resolve` target) and returns `Outcome::Window(WindowForm)`. stdout and stderr are parameters, so the tests capture them. `Reader` tells if a terminal or a program reads stdout. A `--unified` patch goes to a terminal escaped, and to a program byte for byte. `headless` writes the automatic merge, with replayed commands, without a window. `resolve --reuse` matches earlier resolutions with `merge_core::earlier`.
-- **`inspect`** prints the regions of a merge, or a two-way diff, as text, as the JSON of `docs/json-schema.md`, or as a unified patch.
+- **`inspect`** prints the regions of a merge, of a conflict that `resolve` loads (`resolve_regions`), or of a two-way diff, as text, as the JSON of `docs/json-schema.md`, or as a unified patch.
 - **`jj_native`** formats the reports of the jj-native batch forms as text or JSON. The JSON of `split` and `absorb` comes from `merge_session::route_json`.
 - **`install`** names this program and reports what `merge_session::install` wrote.
 - **`logging`** configures `tracing` to stderr and to a daily file in the platform cache directory. `TRIAD_LOG` filters both.

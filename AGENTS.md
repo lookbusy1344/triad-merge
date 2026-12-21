@@ -167,7 +167,7 @@ Push only on explicit request. `script/agent-pre-push-hook` is a `PreToolUse` ho
 
 | Path | Contents |
 |---|---|
-| `crates/merge-content` | `ByteLimit` (`max-file-size-mib`), `LimitError` and bounded readers, shared by session, config and backends |
+| `crates/merge-content` | `ByteLimit` (`max-file-size-mib`), `LimitError`, bounded readers and the digest of a listing token, shared by session, config and backends |
 | `crates/merge-core` | Engine: text, diff, alignment, resolution, edits, undo, output. `testing` feature: seeded fixture generator |
 | `crates/merge-syntax` | Languages, tree-sitter grammars, highlight spans, syntax-aware merge boundaries. No UI |
 | `crates/merge-view` | View model. No GPUI |

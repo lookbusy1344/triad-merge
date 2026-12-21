@@ -159,7 +159,9 @@ impl Namer {
                 )
             }
             // Label counts and command files come from the command line.
-            SessionError::Labels(_) | SessionError::Commands { .. } => error.to_string(),
+            SessionError::Labels(_)
+            | SessionError::Commands { .. }
+            | SessionError::ListingChanged { .. } => error.to_string(),
         }
     }
 

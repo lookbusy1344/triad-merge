@@ -38,6 +38,8 @@ gix.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 toml.workspace = true
+# Checks the form of the token of a listing.
+merge-content.workspace = true
 merge-core = { workspace = true, features = ["testing"] }
 vcs = { workspace = true, features = ["testing"] }
 vcs-git = { workspace = true, features = ["testing"] }

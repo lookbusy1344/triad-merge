@@ -47,9 +47,21 @@ pub enum Batch {
     /// `resolve --headless`: each conflicted file's automatic merge, with `commands`
     /// applied, written to its working-tree file.
     Resolve(Resolve),
+    /// `resolve PATH --inspect`: print the regions of the conflict at the path, numbered as
+    /// `--commands` numbers them; no window.
+    ResolveInspect { resolve: Resolve, json: bool },
     /// Print the merge's regions; no output file. `options` are the settings file's with the
     /// flags over them, as a merge's; the semantics come from `merge-semantics` when the run starts.
-    Inspect { files: MergeFiles, options: MergeOptions, semantics: SemanticsFlags, json: bool },
+    /// `output` and `title` are those of the merge that the listing is for: `output` gives the
+    /// semantics and both give the language, as in that merge.
+    Inspect {
+        files: MergeFiles,
+        output: Option<PathBuf>,
+        title: Option<String>,
+        options: MergeOptions,
+        semantics: SemanticsFlags,
+        json: bool,
+    },
     /// Print the two-way regions, or with `unified` their unified diff at that context size;
     /// no window.
     DiffInspect {
@@ -94,7 +106,7 @@ pub enum JjBatch {
         lines: Vec<LineTo>,
         placement: Placement,
         apply: bool,
-        /// The operation the listing read; `apply` with `choices` needs it.
+        /// The token of the listing; `apply` with `choices` needs it.
         listed_at: Option<String>,
         json: bool,
     },
@@ -111,7 +123,7 @@ pub enum JjBatch {
         lines: Vec<LineTo>,
         placement: Placement,
         apply: bool,
-        /// The operation the listing read; `apply` with `to` needs it.
+        /// The token of the listing; `apply` with `to` needs it.
         listed_at: Option<String>,
         json: bool,
     },
@@ -145,14 +157,22 @@ pub enum UsageError {
     #[error("--commands applies to one file: give resolve a PATH")]
     CommandsWithoutPath,
     #[error(
-        "--move and --keep with --apply need --listed-at OP, the operation the listing printed"
+        "resolve --commands in the window needs --listed-at TOKEN, the listing that resolve \
+         --inspect printed"
     )]
+    CommandsWithoutListing,
+    #[error(
+        "--commands in the window needs --listed-at TOKEN, the listing that inspect --json \
+         printed"
+    )]
+    MergeCommandsWithoutListing,
+    #[error("--move and --keep with --apply need --listed-at TOKEN, the token the listing printed")]
     ChoicesWithoutListing,
-    #[error("--to with --apply needs --listed-at OP, the operation the listing printed")]
+    #[error("--to with --apply needs --listed-at TOKEN, the token the listing printed")]
     ToWithoutListing,
     #[error("split --apply needs one -m MESSAGE or more, one for each new commit")]
     SplitWithoutCommits,
-    #[error("--review needs --listed-at OP, the operation the listing printed")]
+    #[error("--review needs --listed-at TOKEN, the token the listing printed")]
     ReviewWithoutListing,
     #[error("split --review needs one -m MESSAGE or more, one for each new commit")]
     ReviewWithoutCommits,
@@ -522,6 +542,10 @@ struct Cli {
     /// written with --headless, else in the window, each one step of Undo.
     #[arg(long, value_name = "FILE")]
     commands: Option<PathBuf>,
+    /// With --commands: the listing that inspect --json printed for the same files and flags.
+    /// The commands apply only to the merge of that listing. The window must have it.
+    #[arg(long, value_name = "TOKEN", requires = "commands")]
+    listed_at: Option<String>,
     #[command(flatten)]
     diff: DiffArgs,
     #[command(flatten)]
@@ -554,6 +578,13 @@ enum Command {
     Inspect {
         #[arg(value_name = "FILE", num_args = MERGE_INPUTS, required = true)]
         files: Vec<PathBuf>,
+        /// The output of the merge that takes the listing. Its name can give the language, and
+        /// its repository the semantics. Nothing is written to it.
+        #[arg(short, long, value_name = "OUTPUT")]
+        output: Option<PathBuf>,
+        /// The title of the merge that takes the listing. Its name can give the language.
+        #[arg(long)]
+        title: Option<String>,
         #[command(flatten)]
         diff: DiffArgs,
         #[command(flatten)]
@@ -640,15 +671,15 @@ enum Command {
         /// Print the list instead of opening the window.
         #[arg(long)]
         list: bool,
-        /// The operation the listing printed: --apply and --review refuse when the repository
-        /// has moved past it, so hunk numbers mean what the listing showed.
-        #[arg(long, value_name = "OP", requires = "write")]
+        /// The token the listing printed: --apply and --review refuse when the changes differ
+        /// from that listing, so hunk numbers mean what the listing showed.
+        #[arg(long, value_name = "TOKEN", requires = "write")]
         listed_at: Option<String>,
         #[arg(long)]
         json: bool,
     },
-    /// Divide the changes of a commit between new commits, in a window or with --apply (jj
-    /// only).
+    /// Divide the changes of a commit between new commits, in a window or with
+    /// --apply; in git, the changes of the working tree.
     #[command(group(ArgGroup::new("write").args(["apply", "review"])))]
     Split {
         /// Only the changes under these paths.
@@ -680,9 +711,9 @@ enum Command {
         /// Print the list in place of the window.
         #[arg(long)]
         list: bool,
-        /// The operation the listing printed: --apply and --review refuse when the repository
-        /// has moved past it, so change numbers mean what the listing showed.
-        #[arg(long, value_name = "OP", requires = "write")]
+        /// The token the listing printed: --apply and --review refuse when the changes differ
+        /// from that listing, so change numbers mean what the listing showed.
+        #[arg(long, value_name = "TOKEN", requires = "write")]
         listed_at: Option<String>,
         #[arg(long)]
         json: bool,
@@ -792,6 +823,7 @@ impl SelectCli {
 }
 
 #[derive(Debug, clap::Args)]
+#[expect(clippy::struct_excessive_bools, reason = "each bool is a command-line flag")]
 #[command(group(ArgGroup::new("dry_run_target").multiple(true).args(["revision", "reuse"])))]
 struct ResolveCli {
     #[arg(value_name = "PATH")]
@@ -803,6 +835,10 @@ struct ResolveCli {
     /// write with --headless, else in the window, each one step of Undo.
     #[arg(long, value_name = "FILE")]
     commands: Option<PathBuf>,
+    /// With --commands: the listing that resolve PATH --inspect printed. The commands apply
+    /// only to the merge of that listing. The window must have it.
+    #[arg(long, value_name = "TOKEN", requires = "commands")]
+    listed_at: Option<String>,
     /// Resolve PATH in the commit REV names, without checking it out (jj only).
     #[arg(short = 'r', long = "revision", value_name = "REV", requires = "path")]
     revision: Option<String>,
@@ -814,6 +850,13 @@ struct ResolveCli {
     /// change's evolog, before any --commands (jj only).
     #[arg(long, requires_all = ["headless", "path"])]
     reuse: bool,
+    /// Print the regions of the conflict at PATH, numbered as --commands numbers them; open
+    /// no window.
+    #[arg(long, requires = "path", conflicts_with_all = ["headless", "commands", "reuse", "dry_run"])]
+    inspect: bool,
+    /// With --inspect: print the regions as JSON.
+    #[arg(long, requires = "inspect")]
+    json: bool,
     #[command(flatten)]
     diff: DiffArgs,
     #[command(flatten)]
@@ -828,6 +871,9 @@ impl ResolveCli {
         if self.commands.is_some() && self.path.is_none() {
             return Err(UsageError::CommandsWithoutPath);
         }
+        if self.commands.is_some() && !self.headless && self.listed_at.is_none() {
+            return Err(UsageError::CommandsWithoutListing);
+        }
         let flags = self.diff.flags();
         let chosen = MergeOptions {
             marker_length: self.marker_length.unwrap_or(MergeOptions::default().marker_length),
@@ -837,6 +883,7 @@ impl ResolveCli {
             path: self.path,
             target: None,
             commands: self.commands,
+            listed_at: self.listed_at,
             options: flags.merge_options(settings, &chosen),
             flags,
             semantics: self.semantics.flags(),
@@ -844,7 +891,9 @@ impl ResolveCli {
             dry_run: self.dry_run,
             reuse: self.reuse,
         };
-        Ok(if self.headless {
+        Ok(if self.inspect {
+            Invocation::Batch(Batch::ResolveInspect { resolve, json: self.json })
+        } else if self.headless {
             Invocation::Batch(Batch::Resolve(resolve))
         } else {
             Invocation::Window(Window::Resolve(resolve))
@@ -980,11 +1029,13 @@ impl DiffArgs {
 impl Cli {
     fn invocation(self, settings: &Settings) -> Result<Invocation, UsageError> {
         match self.command {
-            Some(Command::Inspect { files, diff, semantics, json }) => {
+            Some(Command::Inspect { files, output, title, diff, semantics, json }) => {
                 let [base, left, right] = <[PathBuf; MERGE_INPUTS]>::try_from(files)
                     .map_err(|files| UsageError::MergeFiles(files.len()))?;
                 Ok(Invocation::Batch(Batch::Inspect {
                     files: MergeFiles { base, left, right },
+                    output,
+                    title,
                     options: diff.flags().merge_options(settings, &MergeOptions::default()),
                     semantics: semantics.flags(),
                     json,
@@ -1093,7 +1144,11 @@ impl Cli {
             ),
             title: self.title,
             commands: self.commands,
+            listed_at: self.listed_at,
         };
+        if merge.commands.is_some() && !self.headless && merge.listed_at.is_none() {
+            return Err(UsageError::MergeCommandsWithoutListing);
+        }
         merge.options = merge.options_with(settings);
         Ok(if self.headless {
             Invocation::Batch(Batch::Headless { merge })
@@ -1269,6 +1324,7 @@ mod tests {
             labels: Labels::three_way("", "", ""),
             title: None,
             commands: None,
+            listed_at: None,
         }
     }
 
@@ -1343,11 +1399,20 @@ mod tests {
     #[test]
     fn a_command_file_opens_the_window_with_its_commands() {
         assert_eq!(
-            ok(&["b", "l", "r", "o", "--commands", "c"]),
+            ok(&["b", "l", "r", "o", "--commands", "c", "--listed-at", "t"]),
             Invocation::Window(Window::Merge(Merge {
                 commands: Some(PathBuf::from("c")),
+                listed_at: Some("t".to_owned()),
                 ..merge("o")
             }))
+        );
+        assert_eq!(
+            usage(&["b", "l", "r", "o", "--commands", "c"]),
+            UsageError::MergeCommandsWithoutListing
+        );
+        assert_eq!(
+            clap_kind(&["b", "l", "r", "o", "--listed-at", "t"]),
+            ErrorKind::MissingRequiredArgument
         );
         assert_eq!(
             clap_kind(&["inspect", "b", "l", "r", "--commands", "c"]),
@@ -1476,15 +1541,19 @@ mod tests {
             ok(&["inspect", "b", "l", "r", "--json"]),
             Invocation::Batch(Batch::Inspect {
                 files: files(),
+                output: None,
+                title: None,
                 options: MergeOptions { refine: Refine::Ends, ..MergeOptions::default() },
                 semantics: SemanticsFlags::default(),
                 json: true,
             })
         );
         assert_eq!(
-            ok(&["inspect", "b", "l", "r"]),
+            ok(&["inspect", "b", "l", "r", "-o", "o.rs", "--title", "t.py"]),
             Invocation::Batch(Batch::Inspect {
                 files: files(),
+                output: Some(PathBuf::from("o.rs")),
+                title: Some("t.py".to_owned()),
                 options: MergeOptions { refine: Refine::Ends, ..MergeOptions::default() },
                 semantics: SemanticsFlags::default(),
                 json: false,
@@ -1785,6 +1854,7 @@ mod tests {
                 path: None,
                 target: None,
                 commands: None,
+                listed_at: None,
                 options: MergeOptions::default(),
                 flags: DiffFlags::default(),
                 semantics: SemanticsFlags::default(),
@@ -1813,6 +1883,7 @@ mod tests {
                 path: Some("src/a.rs".into()),
                 target: None,
                 commands: None,
+                listed_at: None,
                 options: MergeOptions {
                     diff: DiffOptions {
                         whitespace: diff::Whitespace::Amount,
@@ -2471,13 +2542,62 @@ mod tests {
             usage(&["resolve", "--headless", "--commands", "c.jsonl"]),
             UsageError::CommandsWithoutPath
         );
+        assert_eq!(usage(&["resolve", "--commands", "c.jsonl"]), UsageError::CommandsWithoutPath);
+    }
+
+    /// Spec §7.4: the window applies the commands only to the merge that `--inspect` listed.
+    #[test]
+    fn resolve_commands_in_the_window_need_the_token_of_the_inspect() {
+        assert_eq!(
+            usage(&["resolve", "a.txt", "--commands", "c.jsonl"]),
+            UsageError::CommandsWithoutListing
+        );
         let Invocation::Window(Window::Resolve(resolve)) =
-            ok(&["resolve", "a.txt", "--commands", "c.jsonl"])
+            ok(&["resolve", "a.txt", "--commands", "c.jsonl", "--listed-at", "t"])
         else {
             panic!("a resolve window with commands");
         };
-        assert_eq!(resolve.commands, Some(PathBuf::from("c.jsonl")));
-        assert_eq!(usage(&["resolve", "--commands", "c.jsonl"]), UsageError::CommandsWithoutPath);
+        assert_eq!(
+            (resolve.commands, resolve.listed_at),
+            (Some(PathBuf::from("c.jsonl")), Some("t".to_owned()))
+        );
+        let Invocation::Batch(Batch::Resolve(resolve)) =
+            ok(&["resolve", "a.txt", "--headless", "--commands", "c.jsonl", "--listed-at", "t"])
+        else {
+            panic!("a headless resolve");
+        };
+        assert_eq!(resolve.listed_at.as_deref(), Some("t"));
+        assert_eq!(
+            clap_kind(&["resolve", "a.txt", "--listed-at", "t"]),
+            ErrorKind::MissingRequiredArgument
+        );
+    }
+
+    #[test]
+    fn resolve_inspect_prints_the_regions_of_one_path() {
+        let Invocation::Batch(Batch::ResolveInspect { resolve, json: true }) =
+            ok(&["resolve", "a.txt", "--inspect", "--json"])
+        else {
+            panic!("a resolve inspect with JSON");
+        };
+        assert_eq!((resolve.path, resolve.rev), (Some(PathBuf::from("a.txt")), None));
+        let Invocation::Batch(Batch::ResolveInspect { resolve, json: false }) =
+            ok(&["resolve", "a.txt", "-r", "x", "--inspect"])
+        else {
+            panic!("a resolve inspect in a commit");
+        };
+        assert_eq!(resolve.rev.as_deref(), Some("x"));
+        assert_eq!(clap_kind(&["resolve", "--inspect"]), ErrorKind::MissingRequiredArgument);
+        assert_eq!(clap_kind(&["resolve", "a.txt", "--json"]), ErrorKind::MissingRequiredArgument);
+        for other in [
+            &["--headless"][..],
+            &["--commands", "c.jsonl"],
+            &["--headless", "--reuse"],
+            &["--headless", "-r", "x", "--dry-run"],
+        ] {
+            let args = [&["resolve", "a.txt", "--inspect"][..], other].concat();
+            assert_eq!(clap_kind(&args), ErrorKind::ArgumentConflict, "{other:?}");
+        }
     }
 
     #[test]

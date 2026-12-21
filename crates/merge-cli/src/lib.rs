@@ -100,8 +100,7 @@ pub enum CliError {
 }
 
 /// Refuse a proposal of `--review` with `placement` [`Placement::Parallel`] for a source with
-/// children: the window would put the new commits under the source in its place. `rev`
-/// names the source, `@` without it.
+/// children: the window could not write it. `rev` names the source, `@` without it.
 ///
 /// # Errors
 ///
@@ -535,17 +534,18 @@ fn batch_form(
                 streams,
             )
         }
-        Batch::Inspect { files, options, semantics, json } => {
-            let chosen = choose_semantics(
-                semantics,
-                settings,
-                &run.discovery.of_merge(cwd, None),
-                None,
-                cwd,
-                run.env,
-            )?;
+        Batch::ResolveInspect { resolve, json } => {
+            let cwd = cwd.ok_or(CliError::NoWorkingDirectory)?;
+            resolve_inspect(resolve, json, settings, cwd, run, stdout)
+        }
+        Batch::Inspect { files, output, title, options, semantics, json } => {
+            let output = output.as_deref();
+            let repo = run.discovery.of_merge(cwd, output);
+            let mode = choose_semantics(semantics, settings, &repo, output, cwd, run.env)?;
+            let language = files.language(output, title.as_deref());
+            let ending = settings.line_ending;
             let (text, code) =
-                inspect::inspect(&files, options, chosen, settings.line_ending, json, limit)?;
+                inspect::inspect(&files, language, options, mode, ending, json, limit)?;
             show(stdout, &text, code)
         }
         Batch::DiffInspect { left, right, diff, json, unified } => {
@@ -693,6 +693,31 @@ fn resolve_prepare(
     Ok((targets, repo))
 }
 
+/// `resolve PATH --inspect`: print the regions of the conflict at the path, loaded as
+/// `resolve` loads it, on `stdout`: 0 without conflicts, 1 with (spec §7.4).
+///
+/// # Errors
+///
+/// [`CliError`] when the conflict cannot be loaded, as for `resolve PATH`.
+fn resolve_inspect(
+    mut resolve: Resolve,
+    json: bool,
+    settings: &Settings,
+    cwd: &Path,
+    run: Run<'_>,
+    stdout: &mut impl Write,
+) -> Result<ExitCode, CliError> {
+    let (targets, mut repo) = resolve_prepare(&mut resolve, settings, cwd, run, stdout)?;
+    let loaded = match (resolve.in_commit(), &resolve.path, targets.first()) {
+        (Some(rev), Some(path), _) => resolve::load_at_commit(cwd, rev, path, run.discovery),
+        (None, _, Some(target)) => resolve::load(&mut repo, cwd, target, resolve::Snapshot::Take),
+        _ => return Ok(ExitCode::Resolved),
+    };
+    let opened = loaded?.open(resolve.options)?;
+    let (text, code) = inspect::resolve_regions(&opened.doc, &opened.path, json)?;
+    show(stdout, &text, code)
+}
+
 /// `absorb`'s hunks, listed once before its window opens, which shows them first. Under
 /// `--review`, the listing has the choices of the proposal.
 ///
@@ -757,6 +782,9 @@ fn resolve_in_commit(
 ) -> Result<ExitCode, CliError> {
     let loaded = resolve::load_at_commit(cwd, rev, path, discovery)?;
     let mut opened = loaded.open(resolve.options.clone())?;
+    if let Some(token) = &resolve.listed_at {
+        replay::check_listing(&opened.doc, token, replay::ListedBy::Resolve)?;
+    }
     if resolve.reuse {
         let taken = reuse(&mut opened)?;
         show(stdout, &reuse_line(taken, resolve.dry_run), ExitCode::Resolved)?;
@@ -809,6 +837,9 @@ fn resolve_headless(
             }
             opened => opened?,
         };
+        if let Some(token) = &resolve.listed_at {
+            replay::check_listing(&opened.doc, token, replay::ListedBy::Resolve)?;
+        }
         if resolve.reuse {
             let taken = reuse(&mut opened)?;
             show(stdout, &reuse_line(taken, resolve.dry_run), ExitCode::Resolved)?;
@@ -962,6 +993,9 @@ pub fn headless(
     merge_session::check_output_dir(&merge.output)?;
     let mut document =
         load(&merge.files, merge.options.clone(), merge.labels.clone(), merge.language(), limit)?;
+    if let Some(token) = &merge.listed_at {
+        replay::check_listing(&document, token, replay::ListedBy::Inspect)?;
+    }
     if let Some(path) = commands {
         replay::apply_file(&mut document, path, limit.for_own_files())?;
     }
@@ -1280,6 +1314,7 @@ mod tests {
             labels: Labels::new(vec!["l".to_owned()], vec![]),
             title: None,
             commands: None,
+            listed_at: None,
         };
         let error = headless(&merge, None, OutputEnding::Keep, ByteLimit::DEFAULT)
             .expect_err("one label for two sides");
