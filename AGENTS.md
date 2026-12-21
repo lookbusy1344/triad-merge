@@ -183,6 +183,7 @@ Push only on explicit request. `script/agent-pre-push-hook` is a `PreToolUse` ho
 | `fixtures/conflict-repo` | Sources for `script/gen-conflict-repo` |
 | `fixtures/demo` | Inputs to try by hand (`fixtures/demo/README.md`) |
 | `images` | Mark, logo, app icon, from `script/gen-images.swift`. README and guide screenshots: 64-colour PNGs (`pngquant`), metadata stripped, a thin outline in place of the window shadow |
+| `examples/agent-skill` | An example agent skill for review of proposals. Keep it in step with `USER-GUIDE.md` §6 |
 | `packaging/linux` | Desktop entry of the Linux packages |
 | `docs` | The documents README § Documents lists |
 | `vendor/gpui-base` | `gpui-base` 1.0.0 with the triad editor patch (`[patch.crates-io]`). Outside the workspace: no workspace lints, `cargo fmt` or `jj fix`. See its `PATCHES.md` |

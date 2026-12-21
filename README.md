@@ -25,7 +25,7 @@ triad is a fast native merge and diff tool for [Jujutsu](https://www.jj-vcs.dev/
 - **Git parity.** In a git repository, triad merges as `git merge-file` does, byte for byte. Each feature that git can support operates in both.
 - **Checked semantics.** Two oracle corpora lock the behaviour of the engine: approximately 1,970 merges from jj-lib and 1,950 triples from `git merge-file`.
 - **No jj or git binaries.** triad reads and writes repositories in its own process, through jj-lib and gix.
-- **Scriptable.** Each window has a form for scripts and agents: `--list`, `--json` or `--headless`.
+- **Scriptable.** Each window has a form for scripts and agents: `--list`, `--json` or `--headless`. An agent can also open a window with its proposal, for you to examine (§ Review what an agent proposes).
 - **No unsafe code.** The workspace forbids it.
 
 ## Jujutsu features
@@ -71,6 +71,17 @@ A change can return to a conflict that it had before. `resolve PATH --reuse --he
 `jj split --tool triad`, `jj squash -i` and the other interactive jj commands open Select changes. Keep or drop each file, change or line. `triad-merge stage`, `unstage` and `discard` use the same window for the git index and working tree. ([Guide](docs/USER-GUIDE.md#select-changes))
 
 ![Select changes under jj split: the changed files in a list, one of them kept in part, with the parent, the change and the selected result beside it](images/edit.png)
+
+## Review what an agent proposes
+
+An agent, such as Claude Code, can propose a split, an absorb or a conflict resolution. triad opens the window with the choices of the agent already made, and shows its reason for each choice in a split or an absorb. You change what you do not want. Only Done or a save in the window writes. JSON lines then tell the agent which split or absorb you accepted.
+
+```sh
+triad-merge split -m "Validate rows" --to 1=1 --note 1="Only the check" --review --listed-at TOKEN --json
+triad-merge resolve PATH --commands FILE --listed-at TOKEN
+```
+
+TOKEN comes from the list that the agent read. If the changes or the merge are different from that list, triad opens no window. Split and conflict resolution operate in jj and in git, and absorb in jj. [`examples/agent-skill/SKILL.md`](examples/agent-skill/SKILL.md) is an example skill for the agent. ([Guide](docs/USER-GUIDE.md#examine-what-an-agent-proposes))
 
 ## Merge and diff
 
@@ -183,7 +194,7 @@ Exit codes: 0 all conflicts resolved, 1 conflicts left, 2 cancelled, 3 error.
 
 ## Code size
 
-`crates/` contains approximately 139,000 lines of Rust, without blank lines and comments, as `script/code-size` counts them. Tests are more than half of the lines.
+`crates/` contains approximately 141,000 lines of Rust, without blank lines and comments, as `script/code-size` counts them. Tests are more than half of the lines.
 
 | Part | Lines |
 |---|---|
@@ -200,6 +211,7 @@ The GPUI shell, `merge-app`, has 26,000 lines of product code. `merge-core` has 
 | [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md) | How to use triad, jj then git |
 | [`docs/SETTINGS.md`](docs/SETTINGS.md) | Each key of the config file, with an example |
 | [`docs/json-schema.md`](docs/json-schema.md) | JSON output and merge commands |
+| [`examples/agent-skill/SKILL.md`](examples/agent-skill/SKILL.md) | An example skill that tells an agent, such as Claude Code, how to propose changes with triad |
 | [`CHANGELOG.md`](CHANGELOG.md) | The changes in each release |
 | [`docs/human-testing.md`](docs/human-testing.md) | Tests by hand, step by step: diff, merge and the jj features, with the expected output |
 | [`fixtures/demo/README.md`](fixtures/demo/README.md), [`fixtures/conflict-repo/README.md`](fixtures/conflict-repo/README.md) | Inputs to try triad by hand |
