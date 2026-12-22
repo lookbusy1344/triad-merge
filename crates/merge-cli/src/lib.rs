@@ -1626,6 +1626,79 @@ mod tests {
     }
 
     #[test]
+    fn the_blame_flag_shows_the_origins_and_its_value_sets_their_id() {
+        use merge_config::settings::RevisionId::{self, Change, Commit};
+        let shown = |args: &[&str], stored: RevisionId| {
+            let stored = Settings { revision_id: stored, ..Settings::default() };
+            let (_, settings) =
+                args::parse_over(os(&[&[PROGRAM], args].concat()), stored).expect("a window");
+            (settings.origin_column, settings.revision_id)
+        };
+        assert_eq!(shown(&["diff", "l", "r"], Commit), (false, Commit), "no flag");
+        // The bare flag keeps the ID of the file, and takes no file for its value.
+        assert_eq!(shown(&["diff", "--blame", "a.rs"], Change), (true, Change));
+        assert_eq!(shown(&["diff", "--blame", "a.rs"], Commit), (true, Commit));
+        assert_eq!(shown(&["diff", "a.rs", "--blame=commit"], Change), (true, Commit));
+        assert_eq!(shown(&["--blame=change", "b", "l", "r", "o"], Commit), (true, Change));
+        for form in [&["diff"][..], &["resolve"], &["stack"], &["history", "a.rs"], &[]] {
+            assert_eq!(shown(&[form, &["--blame"]].concat(), Change), (true, Change), "{form:?}");
+        }
+    }
+
+    #[test]
+    fn the_blame_flag_is_refused_without_a_window_that_shows_origins() {
+        for form in [
+            &["--headless", "b", "l", "r", "o"][..],
+            &["diff", "--inspect", "l", "r"],
+            &["diff", "--since", "x"],
+            &["resolve", "--headless"],
+            &["stack", "--list"],
+            &["history", "a.rs", "--json"],
+        ] {
+            let parsed = args::parse_with(
+                os(&[&[PROGRAM], form, &["--blame"]].concat()),
+                &Settings::default(),
+            );
+            assert!(
+                matches!(parsed, Err(ParseError::Usage(args::UsageError::BlameWithoutOrigins))),
+                "{form:?}: {parsed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_command_whose_windows_show_no_origins_does_not_know_the_blame_flag() {
+        for form in [
+            &["inspect", "b", "l", "r"][..],
+            &["edit", "l", "r", "o"],
+            &["stage"],
+            &["evolog"],
+            &["absorb"],
+            &["split"],
+            &["install", "--jj"],
+            &["show-config"],
+        ] {
+            let parsed = args::parse_with(
+                os(&[&[PROGRAM], form, &["--blame"]].concat()),
+                &Settings::default(),
+            );
+            let Err(ParseError::Clap(error)) = parsed else {
+                panic!("{form:?}: {parsed:?}");
+            };
+            assert_eq!(error.kind(), clap::error::ErrorKind::UnknownArgument, "{form:?}");
+        }
+    }
+
+    #[test]
+    fn a_blame_value_other_than_change_or_commit_exits_3() {
+        for value in ["", "x", "Change"] {
+            let (outcome, out, err) = run_args(&["diff", &format!("--blame={value}"), "l", "r"]);
+            assert_eq!((outcome.exit_code(), out.as_str()), (Some(ExitCode::Error), ""), "{value}");
+            assert!(err.contains("--blame"), "{err}");
+        }
+    }
+
+    #[test]
     fn a_config_key_on_the_command_line_exits_3_and_writes_nothing_to_stdout() {
         let (outcome, out, err) = run_args(&["--font-size=12", "b", "l", "r", "o"]);
         assert_eq!((outcome.exit_code(), out.as_str()), (Some(ExitCode::Error), ""));

@@ -11,7 +11,7 @@ use merge_core::patch;
 use vcs::RepoKind;
 
 use merge_config::named::Named;
-use merge_config::settings::{Algorithm, Settings, Whitespace};
+use merge_config::settings::{Algorithm, RevisionId, Settings, Whitespace};
 use merge_config::settings::{Choice, HunkLevelArg, SameChangeArg};
 use merge_content::ByteLimit;
 use merge_session::git_select::Action;
@@ -178,6 +178,11 @@ pub enum UsageError {
     ReviewWithoutCommits,
     #[error("--note shows in the window of --review: add --review")]
     NoteWithoutReview,
+    #[error(
+        "--blame needs a window that shows line origins: it does not apply with --headless, \
+         --inspect, --list, --json or --since"
+    )]
+    BlameWithoutOrigins,
 }
 
 /// Parse the arguments, program name first, over the default settings.
@@ -208,7 +213,7 @@ where
     parse_over(args, settings.clone()).map(|(invocation, _)| invocation)
 }
 
-/// [`parse_with`], and `settings` with the read limit flag applied, which every form takes.
+/// [`parse_with`], and `settings` with the read limit and blame flags applied.
 ///
 /// # Errors
 ///
@@ -222,10 +227,25 @@ where
     T: Into<OsString> + Clone,
 {
     let cli = Cli::try_parse_from(args)?;
-    let settings =
-        Settings { max_file_size: cli.max_file_size.unwrap_or(settings.max_file_size), ..settings };
+    let blame = cli.blame();
+    let settings = Settings {
+        max_file_size: cli.max_file_size.unwrap_or(settings.max_file_size),
+        origin_column: blame.is_some() || settings.origin_column,
+        revision_id: blame.flatten().unwrap_or(settings.revision_id),
+        ..settings
+    };
     let invocation = cli.invocation(&settings).map_err(ParseError::Usage)?;
+    if blame.is_some() && !shows_origins(&invocation) {
+        return Err(ParseError::Usage(UsageError::BlameWithoutOrigins));
+    }
     Ok((invocation, settings))
+}
+
+/// Whether `invocation`, of a command that takes `--blame`, opens a window that shows line
+/// origins (spec §7.3): the report forms open none, and `diff --since` compares two commits,
+/// which show none.
+fn shows_origins(invocation: &Invocation) -> bool {
+    matches!(invocation, Invocation::Window(window) if !matches!(window, Window::DiffSince(_)))
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -516,7 +536,8 @@ fn named<T: Named + Send + Sync>() -> impl TypedValueParser<Value = T> {
 
 /// The help text's note on the config file.
 const SETTINGS_HELP: &str = "--diff-algorithm, --ignore-whitespace, --merge-semantics, \
---same-change, --hunk-level and --max-file-size-mib override the config file for one run. \
+--same-change, --hunk-level, --max-file-size-mib and --blame override the config file for one \
+run. \
 `triad-merge show-config --docs` lists every setting.";
 
 #[derive(Debug, Parser)]
@@ -550,6 +571,8 @@ struct Cli {
     diff: DiffArgs,
     #[command(flatten)]
     semantics: SemanticsArgs,
+    #[command(flatten)]
+    blame: BlameArgs,
     /// Conflict marker length. Markers grow past marker-like input lines.
     #[arg(long, value_name = "N", value_parser = marker_length)]
     marker_length: Option<usize>,
@@ -606,6 +629,8 @@ enum Command {
         /// Print the list as JSON instead of opening the window.
         #[arg(long)]
         json: bool,
+        #[command(flatten)]
+        blame: BlameArgs,
     },
     /// The versions of a change across jj's evolog, newest first (jj only).
     Evolog {
@@ -745,6 +770,8 @@ enum Command {
         /// Print the list as JSON instead of opening the window.
         #[arg(long)]
         json: bool,
+        #[command(flatten)]
+        blame: BlameArgs,
     },
     /// Print the settings in effect, in the config file's form.
     ShowConfig {
@@ -861,6 +888,8 @@ struct ResolveCli {
     diff: DiffArgs,
     #[command(flatten)]
     semantics: SemanticsArgs,
+    #[command(flatten)]
+    blame: BlameArgs,
     /// Conflict marker length. Markers grow past marker-like input lines.
     #[arg(long, value_name = "N", value_parser = marker_length)]
     marker_length: Option<usize>,
@@ -971,6 +1000,8 @@ struct DiffCli {
     unified: Option<Option<usize>>,
     #[command(flatten)]
     diff: DiffArgs,
+    #[command(flatten)]
+    blame: BlameArgs,
     #[arg(long)]
     title: Option<String>,
     #[arg(long)]
@@ -986,6 +1017,25 @@ struct DiffArgs {
     algorithm: Option<Algorithm>,
     #[arg(long = "ignore-whitespace", value_parser = named::<Whitespace>(), value_name = "W")]
     whitespace: Option<Whitespace>,
+}
+
+/// Without the flag, the settings hold. Without a value, the ID of the settings holds.
+#[derive(Debug, Clone, Copy, clap::Args)]
+struct BlameArgs {
+    /// Show the commit that wrote each line, by its jj change ID or its commit ID; without a
+    /// value, by the ID the config file sets.
+    #[arg(
+        long,
+        value_name = "ID",
+        num_args = 0..=1,
+        require_equals = true,
+        value_parser = named::<RevisionId>()
+    )]
+    #[expect(
+        clippy::option_option,
+        reason = "clap's form of a flag whose value is optional: absent, bare, or with an ID"
+    )]
+    blame: Option<Option<RevisionId>>,
 }
 
 /// Without a flag, the setting holds: `auto`, and jj's config or `accept` for the same change.
@@ -1027,6 +1077,19 @@ impl DiffArgs {
 }
 
 impl Cli {
+    /// `--blame` of the form given; none for a command that does not take it.
+    #[expect(clippy::option_option, reason = "as `BlameArgs::blame`")]
+    fn blame(&self) -> Option<Option<RevisionId>> {
+        let args = match &self.command {
+            None => self.blame,
+            Some(Command::Diff(diff)) => diff.blame,
+            Some(Command::Resolve(resolve)) => resolve.blame,
+            Some(Command::Stack { blame, .. } | Command::History { blame, .. }) => *blame,
+            Some(_) => return None,
+        };
+        args.blame
+    }
+
     fn invocation(self, settings: &Settings) -> Result<Invocation, UsageError> {
         match self.command {
             Some(Command::Inspect { files, output, title, diff, semantics, json }) => {
@@ -1048,7 +1111,7 @@ impl Cli {
             Some(Command::Discard(select)) => Ok(select.invocation(Action::Discard)),
             Some(Command::Resolve(resolve)) => resolve.invocation(settings),
             Some(Command::Install(install)) => Ok(install.invocation()),
-            Some(Command::Stack { revset, list, json }) => Ok(if list || json {
+            Some(Command::Stack { revset, list, json, blame: _ }) => Ok(if list || json {
                 Invocation::Batch(Batch::Jj(JjBatch::Stack { revset, json }))
             } else {
                 let options =
@@ -1100,7 +1163,7 @@ impl Cli {
             } else {
                 Invocation::Window(Window::Evolog(EvologForm { rev, limit }))
             }),
-            Some(Command::History { path, limit, list, json }) => Ok(if list || json {
+            Some(Command::History { path, limit, list, json, blame: _ }) => Ok(if list || json {
                 Invocation::Batch(Batch::Jj(JjBatch::History { path, limit, json }))
             } else {
                 Invocation::Window(Window::History(History { path, limit }))
@@ -1788,7 +1851,7 @@ mod tests {
         assert!(
             help.render().to_string().contains(
                 "--diff-algorithm, --ignore-whitespace, --merge-semantics, --same-change, \
---hunk-level and --max-file-size-mib override the config file for one run."
+--hunk-level, --max-file-size-mib and --blame override the config file for one run."
             ),
             "{}",
             help.render()

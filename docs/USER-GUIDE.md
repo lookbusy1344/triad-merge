@@ -127,7 +127,17 @@ The directory list also opens images in this window. This applies under `jj diff
 
 ### Line origins
 
-Line origins (⌘I) show the commit, the author and the jj change that wrote each line. They are available in the two windows.
+Line origins (⌘I) show the commit, the author and the jj change that wrote each line. They are available in the two windows. Each change has its own colour. Put the pointer on an ID to see the author, the time and the summary.
+
+To open a window with the line origins, use `--blame`:
+
+```sh
+triad-merge diff --blame src/lib.rs          # the ID that the revision-id setting gives
+triad-merge diff --blame=commit src/lib.rs   # commit IDs
+triad-merge resolve --blame=change           # jj change IDs
+```
+
+`--blame` also operates with a merge, `stack` and `history`. git always shows commit IDs. To show the line origins each time, set `show-origin-column = true`.
 
 ### Text encodings
 
@@ -846,7 +856,7 @@ The config file is `~/.config/triad/config.triad` on macOS and Linux. If `$XDG_C
 
 [`SETTINGS.md`](SETTINGS.md) gives each key, with an example, its default and what it does.
 
-Six keys are also flags. A flag overrides the file for one run: `--diff-algorithm`, `--ignore-whitespace`, `--merge-semantics`, `--same-change`, `--hunk-level` and `--max-file-size-mib`. The diff window accepts the first two flags. All commands accept the last flag.
+Six keys are also flags. A flag overrides the file for one run: `--diff-algorithm`, `--ignore-whitespace`, `--merge-semantics`, `--same-change`, `--hunk-level` and `--max-file-size-mib`. The diff window accepts the first two flags. All commands accept the last flag. `--blame` shows the line origins for one run (§2, Line origins).
 
 ```sh
 triad-merge show-config --default --docs   # each key, its default and what it does

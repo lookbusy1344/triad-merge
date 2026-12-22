@@ -45,7 +45,14 @@ Six keys are also flags. A flag overrides the file for one run:
 triad-merge diff --ignore-whitespace=all --max-file-size-mib=1024 left.log right.log
 ```
 
-The flags are `--merge-semantics`, `--same-change`, `--hunk-level`, `--diff-algorithm`, `--ignore-whitespace` and `--max-file-size-mib`. Other keys are in the file only. For other settings in one run, point `TRIAD_CONFIG` at a different file.
+The flags are `--merge-semantics`, `--same-change`, `--hunk-level`, `--diff-algorithm`, `--ignore-whitespace` and `--max-file-size-mib`. `--blame` is one flag for two keys. It sets `show-origin-column = true`, and `--blame=change` or `--blame=commit` also sets `revision-id`:
+
+```sh
+triad-merge diff --blame src/lib.rs
+triad-merge diff --blame=commit src/lib.rs
+```
+
+Other keys are in the file only. For other settings in one run, point `TRIAD_CONFIG` at a different file.
 
 ## Merge
 

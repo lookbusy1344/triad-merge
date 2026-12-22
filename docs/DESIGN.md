@@ -828,7 +828,7 @@ Each bad line is reported as `PATH:LINE: message`, and its key keeps the value b
 #### E3.5 Commands
 
 - Settings… opens the file with `open -t` on macOS, `xdg-open` on Linux, Notepad on Windows; Launch Services has no handler for `.triad`, so `open_with_system` cannot. A missing file is first written with every key commented out at its default. If no editor opens, stderr names the file and the file manager reveals it.
-- The command line takes only the five merge options and `--max-file-size-mib`, a global flag for a one-off large file; every other setting is in the file only, so `--help` stays short and a caller cannot change how the window looks. `args::parse_over` applies the flag to the settings, so the windows and `Discovery` read one limit. Tests set `TRIAD_CONFIG`.
+- The command line takes the five merge options, `--max-file-size-mib`, a global flag for one large file, and `--blame`, for one question about who wrote the lines. Every other setting is in the file only, so `--help` stays short. `args::parse_over` applies the last two to the settings, so the windows and `Discovery` read one limit. Only the commands whose windows show line origins declare `--blame` (`args::BlameArgs`), as for the merge options. `args::shows_origins` refuses it for their forms that would ignore it. Tests set `TRIAD_CONFIG`.
 - One table in `merge_config::settings` holds each key's description and drives `show-config --docs`, the file Settings… writes, and spec §6.4's table.
 
 #### E3.6 Languages
