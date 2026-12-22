@@ -656,12 +656,16 @@ mod jj_repo {
         let Two { fixture, first, last, .. } = two(Fixture::new(), ["one", "two"]);
         fixture.commit_merged(&[&first], "above", &[]);
         let operations = fixture.operation_count();
-        let preview = converged(run(&fixture, &DRY_RUN));
+        // The IDs of the commits have the time of the write in them, so each run has one time.
+        let environment = [("JJ_TIMESTAMP".to_owned(), "2001-02-03T04:05:07+00:00".to_owned())];
+        let config = ConfigEnv { environment: environment.into(), ..ConfigEnv::default() };
+        let run = |request| converged(fixture.open().with_config(config.clone()).converge(request));
+        let preview = run(&DRY_RUN);
         assert!(!preview.rewrite.written);
         assert_eq!(preview.rewrite.latest, None);
         assert_eq!(fixture.operation_count(), operations);
         assert_eq!(visible(&fixture, &first), sorted(&[&first, &last]));
-        let written = converged(run(&fixture, &WRITE));
+        let written = run(&WRITE);
         let values = |found: &Converged| {
             let solution = found.solution.clone();
             (solution.description, solution.parents, solution.author, solution.conflicts)
