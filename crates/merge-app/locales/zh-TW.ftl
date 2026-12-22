@@ -213,6 +213,37 @@ split-blocked-change = 提交 { $commit } 沒有變更
 split-blocked-description = 提交 { $commit } 沒有描述
 route-blocked-parallel = { $source } 有子提交：請選擇「{ $under }」，而不是「{ $parallel }」
 
+## Converge window
+converge-changes = { $count } 個分歧的變更
+converge-copies = { $count } 個副本
+converge-rebases = { $count } 個後代將重定基底
+converge-gains = { $count } 個將出現衝突
+converge-title = 收斂分歧的變更
+converge-write = 收斂
+converge-empty = 沒有分歧的變更
+converge-solution = 解決結果
+converge-parents = 父提交
+converge-description = 描述
+converge-author = 作者
+converge-choose = 請選擇
+converge-choose-parents = 選擇父提交：點擊某個副本上的「父提交」，或按 P
+converge-choose-description = 選擇描述：點擊某個副本上的「描述」，按 D，或自行輸入
+converge-choose-author = 選擇作者：點擊某個副本上的「作者」，或按 A
+converge-use-parents = 使用父提交
+converge-use-description = 使用描述
+converge-use-author = 使用作者
+converge-parents-descend = 此副本是另一個副本的後代；它的父提交不能作為解決結果的父提交
+converge-parents-first = 選擇父提交以檢視檔案
+converge-field = 解決結果的描述
+converge-field-prompt = 選擇或輸入描述
+converge-previewing = 正在預覽解決結果…
+converge-moved = 列出之後儲存庫已變更：請重新整理後再收斂
+converge-choice-gone = 所選的副本已不存在：請檢查父提交和作者
+converge-clean = 沒有衝突，沒有需要重定基底的後代
+converge-immutable = 不可變
+converge-not-in-revset = 不在 revset 中
+converge-no-difference = 與解決結果沒有差異
+
 ## Open dialog
 
 open-title-merge = 開啟合併
@@ -532,6 +563,9 @@ err-no-commit = 沒有提交 { $commit }；共有 { $count } 個
 err-empty-commit = 提交 { $commit } 沒有分到任何變更
 err-parallel-with-children = { $commit } 有子提交；--parallel 只拆分沒有子提交的提交
 err-hidden-source = { $rev } 指向隱藏的提交：後來的操作已重寫或放棄了它
+err-several-divergent = 有 { $count } 個分歧的變更；請用 -r 'change_id(CHANGE)' 指定一個：{ $changes }
+err-not-a-copy = { $copy } 未指定 { $change } 的唯一副本
+err-copy-descends = { $copy } 是另一個副本的後代；其父提交不能作為解決結果的父提交
 err-dragged-path = { $path } 也會改變：請將檔案和取代它的目錄一起移動
 err-repository-moved = 自操作 { $op } 以來儲存庫已變更；請重新列出差異區塊
 err-not-listing-token = { $token } 不是清單的權杖；請重新列出變更
@@ -547,6 +581,7 @@ err-sparse-index = triad 無法讀取稀疏索引；請執行 git sparse-checkou
 err-changed-since-absorb = 吸收之後儲存庫已變更，因此未復原；{ -see-op-log }
 err-changed-since-split = 拆分之後儲存庫已變更，因此未復原；{ -see-op-log }
 err-changed-since-preview = 自操作 { $op } 的預覽以來儲存庫已變更；{ -nothing-written }
+err-changed-during-write = 寫入期間儲存庫已變更；{ -nothing-written }；請重試
 err-same-file = 無法儲存 { $path }：兩側是同一個檔案，且編輯不同
 err-edited-while-stale = 工作副本含有在過時期間所做的編輯；請執行 jj workspace update-stale 以記錄它們
 -nothing-written = 未寫入任何內容

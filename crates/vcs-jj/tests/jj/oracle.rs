@@ -1,13 +1,13 @@
-//! triad against jj's own CLI (`DESIGN.md` §I1, §I4): the default revset aliases and
-//! `absorb`, from corpora `script/gen-jj-cli-oracle` writes with the jj release whose jj-lib
+//! triad against jj's own CLI (`DESIGN.md` §I1, §I4, §I9): the default revset aliases,
+//! `absorb`, `resolve -r` and `converge`, from corpora `script/gen-jj-cli-oracle` writes with the jj release whose jj-lib
 //! `Cargo.lock` pins.
 
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
-use vcs_jj::AbsorbRequest;
 use vcs_jj::config::ConfigEnv;
 use vcs_jj::testing::{Committed, Fixture, Held, locked_jj_lib_version, without_conflict_labels};
+use vcs_jj::{AbsorbRequest, ConvergeMode, ConvergeOutcome, ConvergeRequest, DEFAULT_CONVERGE};
 
 const ALIASES: &str =
     concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/oracle/jj-cli-aliases.json");
@@ -72,6 +72,11 @@ fn the_corpora_come_from_the_jj_release_cargo_lock_pins() {
     assert_eq!(read::<Corpus>(ABSORB).jj, version, "regenerate with script/gen-jj-cli-oracle");
     assert_eq!(
         read::<ResolveCorpus>(RESOLVE).jj,
+        version,
+        "regenerate with script/gen-jj-cli-oracle"
+    );
+    assert_eq!(
+        read::<ConvergeCorpus>(CONVERGE).jj,
         version,
         "regenerate with script/gen-jj-cli-oracle"
     );
@@ -551,4 +556,176 @@ resolve_shards!(
     resolve_matches_jj_6 = 6,
     resolve_matches_jj_7 = 7,
     resolve_matches_jj_8 = 8,
+);
+
+const CONVERGE: &str =
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/oracle/jj-cli-converge.json");
+/// The change that each converge case makes divergent.
+const CHANGE: &str = "X";
+const CONVERGE_CASES: usize = 10;
+
+#[derive(Deserialize)]
+struct ConvergeCorpus {
+    jj: String,
+    /// jj's default of `revsets.converge`.
+    default_revset: String,
+    cases: Vec<ConvergeCase>,
+}
+
+/// A repository with one divergent change, built step by step, then converged by
+/// `jj converge --no-interactive` and by triad.
+#[derive(Deserialize)]
+struct ConvergeCase {
+    id: String,
+    layout: Layout,
+    /// The copies come from a clone, without predecessors, on the first commit.
+    fetched: bool,
+    /// Each commit in order, [`CHANGE`] the last: its parents' trees merged, `files` written
+    /// over them.
+    commits: Vec<Step>,
+    /// The copies that replace [`CHANGE`], oldest first, `files` the whole tree.
+    copies: Vec<Step>,
+    /// The second copy then moves onto the first.
+    stacked: bool,
+    /// Commits made after the copies.
+    children: Vec<Step>,
+    /// A copy goes by its description, or by `#N`, its place in `copies`.
+    bookmarks: BTreeMap<String, String>,
+    tags: BTreeMap<String, String>,
+    working_copy: WorkingCopy,
+    after: After,
+}
+
+/// `@` as `jj edit` or `jj new` leaves it, with `files` written to disk and not yet
+/// snapshotted.
+#[derive(Deserialize)]
+struct WorkingCopy {
+    edit: Option<String>,
+    #[serde(default)]
+    parents: Vec<String>,
+    files: Tree,
+}
+
+fn entries(files: &Tree) -> Vec<(&str, &[u8])> {
+    files.iter().map(|(path, text)| (path.as_str(), text.as_bytes())).collect()
+}
+
+/// Commit `step` on its parents among `made`.
+fn commit_step(fixture: &Fixture, made: &BTreeMap<String, Committed>, step: &Step) -> Committed {
+    let parents: Vec<&Committed> = step.parents.iter().map(|p| &made[p]).collect();
+    let files = entries(&step.files);
+    if parents.is_empty() {
+        fixture.commit_on(&[], &step.name, &files)
+    } else {
+        fixture.commit_merged(&parents, &step.name, &files)
+    }
+}
+
+/// The copies of `case`, in its order, on the commits of `made`.
+fn build_copies(
+    fixture: &Fixture,
+    made: &BTreeMap<String, Committed>,
+    case: &ConvergeCase,
+) -> Vec<Committed> {
+    let files: Vec<Vec<(&str, &[u8])>> =
+        case.copies.iter().map(|copy| entries(&copy.files)).collect();
+    let parents: Vec<Vec<&Committed>> = case
+        .copies
+        .iter()
+        .map(|copy| copy.parents.iter().map(|parent| &made[parent]).collect())
+        .collect();
+    let copies: Vec<_> = case
+        .copies
+        .iter()
+        .zip(&parents)
+        .zip(&files)
+        .map(|((copy, parents), files)| (parents.as_slice(), copy.name.as_str(), files.as_slice()))
+        .collect();
+    let mut built = if case.fetched {
+        fixture.fetch_copies(&copies)
+    } else {
+        fixture.diverge(&made[CHANGE], &copies)
+    };
+    if case.stacked {
+        built[1] = fixture.rebase(&built[1], &built[0]);
+    }
+    built
+}
+
+/// Build `case` through jj-lib, converge with triad, and give the repository after.
+fn converged_by_triad(case: &ConvergeCase) -> After {
+    let fixture = match case.layout {
+        Layout::Colocated => Fixture::colocated(),
+        Layout::Internal => Fixture::internal(),
+    };
+    let mut made: BTreeMap<String, Committed> = BTreeMap::new();
+    let steps = if case.fetched { &case.commits[..1] } else { &case.commits };
+    for step in steps {
+        made.insert(step.name.clone(), commit_step(&fixture, &made, step));
+    }
+    for (index, copy) in build_copies(&fixture, &made, case).into_iter().enumerate() {
+        made.insert(format!("#{index}"), copy.clone());
+        made.insert(case.copies[index].name.clone(), copy);
+    }
+    for step in &case.children {
+        made.insert(step.name.clone(), commit_step(&fixture, &made, step));
+    }
+    for (bookmark, commit) in &case.bookmarks {
+        fixture.set_bookmark(bookmark, &made[commit]);
+    }
+    for (tag, commit) in &case.tags {
+        fixture.set_tag(tag, &made[commit]);
+    }
+    let WorkingCopy { edit, parents, files } = &case.working_copy;
+    match edit {
+        Some(edited) => fixture.edit(&made[edited]),
+        None => fixture.check_out(&parents.iter().map(|p| &made[p]).collect::<Vec<_>>()),
+    }
+    fixture.check_out_to_disk();
+    for (path, text) in files {
+        fixture.write(path, text.as_bytes());
+    }
+    let before = fixture.operation_count();
+    let request = ConvergeRequest { mode: ConvergeMode::Write, ..ConvergeRequest::default() };
+    let refused = match fixture.open().with_config(ConfigEnv::default()).converge(&request) {
+        Ok(ConvergeOutcome::Converged(_) | ConvergeOutcome::NoDivergence(_)) => false,
+        Ok(ConvergeOutcome::NeedsChoice { .. }) => true,
+        Err(error) => panic!("{}: {error:?}", case.id),
+    };
+    after(&fixture, refused, fixture.operation_count() - before)
+}
+
+#[test]
+fn the_default_converge_revset_is_jj_s() {
+    assert_eq!(DEFAULT_CONVERGE, read::<ConvergeCorpus>(CONVERGE).default_revset);
+}
+
+fn converge_case(index: usize) {
+    let corpus = read::<ConvergeCorpus>(CONVERGE);
+    assert_eq!(corpus.cases.len(), CONVERGE_CASES, "each case has a test");
+    let case = &corpus.cases[index];
+    assert_eq!(converged_by_triad(case), case.after, "{}", case.id);
+}
+
+macro_rules! converge_cases {
+    ($($name:ident = $index:literal),* $(,)?) => {$(
+        /// `converge` leaves the repository as `jj converge --no-interactive` does.
+        #[test]
+        fn $name() {
+            converge_case($index);
+        }
+    )*};
+}
+
+converge_cases!(
+    converge_matches_jj_0 = 0,
+    converge_matches_jj_1 = 1,
+    converge_matches_jj_2 = 2,
+    converge_matches_jj_3 = 3,
+    converge_matches_jj_4 = 4,
+    converge_matches_jj_5 = 5,
+    converge_matches_jj_6 = 6,
+    converge_matches_jj_7 = 7,
+    converge_matches_jj_8 = 8,
+    converge_matches_jj_9 = 9,
 );

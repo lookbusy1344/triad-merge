@@ -50,6 +50,8 @@ const INDENT: Pixels = px(12.);
 pub(crate) const LIST_INSET: Pixels = px(4.);
 /// The element ID of a row's status icon, unique within its row.
 const STATUS_ID: &str = "status";
+/// The element ID of a row's main text, unique within its row.
+const TEXT_ID: &str = "text";
 /// The separator of the paths a row shows: `dir_diff::display` and jj's repository paths.
 const SEPARATOR: char = '/';
 
@@ -225,6 +227,8 @@ pub(crate) enum Part {
     Operation(ShortId),
     /// Anything else, such as a time or a hunk's number: muted.
     Plain(SharedString),
+    /// What the user has yet to choose, in the warning colour.
+    Open(SharedString),
 }
 
 impl Part {
@@ -232,7 +236,8 @@ impl Part {
         match self {
             Self::Id(_, ShortId { text, .. })
             | Self::Operation(ShortId { text, .. })
-            | Self::Plain(text) => text,
+            | Self::Plain(text)
+            | Self::Open(text) => text,
         }
     }
 
@@ -247,13 +252,22 @@ impl Part {
         match self {
             Self::Id(kind, id) => chip(id, Named::Revision(*kind)),
             Self::Operation(id) => chip(id, Named::Operation),
-            Self::Plain(_) => div()
-                .flex_none()
-                .text_color(cx.theme().muted_foreground)
-                .child(text)
-                .into_any_element(),
+            Self::Plain(_) | Self::Open(_) => {
+                let theme = cx.theme();
+                let open = matches!(self, Self::Open(_));
+                let colour = if open { open_text(theme) } else { theme.muted_foreground };
+                div().flex_none().text_color(colour).child(text).into_any_element()
+            }
         }
     }
+}
+
+/// The share of `warning` in the text of a value that needs a choice, over `foreground`.
+const OPEN_SHARE: f32 = 0.55;
+
+/// The colour of a value that needs a choice (`docs/STYLE.md` § Tool windows).
+pub(crate) fn open_text(theme: &Theme) -> Hsla {
+    theme.warning.mix_oklab(theme.foreground, OPEN_SHARE)
 }
 
 /// `parts` as elements, numbered from `first` among the parts of their row.
@@ -278,7 +292,7 @@ pub(crate) struct Row {
     pub goes: Vec<Part>,
     /// The accessible name, where the parts do not read as one.
     pub label: Option<SharedString>,
-    /// A heading's tooltip.
+    /// The tooltip of a heading, or of a row's main text.
     pub hover: Option<SharedString>,
     /// The text stands in for missing content, such as `(no description set)`: muted, and in
     /// a heading at normal weight.
@@ -448,11 +462,14 @@ pub(crate) fn row_with(
                 .children(icon)
                 .children(content.mark.as_ref().map(|mark| marked(mark, theme)))
                 .children(elements(&content.lead, 0, cx))
-                .child(if content.quiet || content.placeholder {
-                    main_text(content, muted).text_color(muted)
-                } else {
+                .child(
                     main_text(content, muted)
-                })
+                        .when(content.quiet || content.placeholder, |text| text.text_color(muted))
+                        .id(TEXT_ID)
+                        .when_some(content.hover.as_ref().map(strings::visible), |text, hover| {
+                            text.tooltip(crate::tooltip::build(hover))
+                        }),
+                )
                 .children(content.trail.as_ref().map(part))
                 .children(elements(&content.goes, content.lead.len(), cx))
                 .children(button),
@@ -575,6 +592,25 @@ mod tests {
 
     use super::*;
     use crate::contrast::{contrast, over};
+
+    #[gpui_kit::test]
+    fn a_value_that_needs_a_choice_reads_on_a_selected_row_in_both_themes(cx: &mut TestAppContext) {
+        /// WCAG's least contrast for text.
+        const READABLE: f32 = 4.5;
+        cx.update(gpui_kit::init);
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            cx.update(|cx| {
+                Theme::change(mode, None, cx);
+                let theme = cx.theme();
+                let background = theme.background.into();
+                let fill = over(selected_fill(theme), background);
+                for (place, behind) in [("list", background), ("selected row", fill)] {
+                    let ratio = contrast(open_text(theme).into(), behind);
+                    assert!(ratio >= READABLE, "{place}, {mode:?}: {ratio:.2}");
+                }
+            });
+        }
+    }
 
     #[gpui_kit::test]
     fn a_selected_row_stands_out_in_a_dark_theme_and_its_text_reads(cx: &mut TestAppContext) {

@@ -17,6 +17,8 @@ use jj_lib::merge::Merge;
 use jj_lib::merged_tree::MergedTree;
 use jj_lib::merged_tree_builder::MergedTreeBuilder;
 use jj_lib::object_id::ObjectId as _;
+use jj_lib::op_heads_store::{OpHeadsStore, OpHeadsStoreLock};
+use jj_lib::op_store::OperationId;
 use jj_lib::repo::{MutableRepo, ReadonlyRepo, Repo};
 use jj_lib::repo_path::{RepoPath, RepoPathBuf};
 use jj_lib::revset::RevsetAliasesMap;
@@ -299,6 +301,9 @@ enum Mode<'a> {
 pub struct CommitEffect {
     /// The commit, as it was.
     pub change: ChangeInfo,
+    /// The commit in its place, itself when the rewrite left it. None when the rewrite
+    /// abandoned it. After a dry run, only the store holds this commit.
+    pub now: Option<vcs::CommitId>,
     pub before: Vec<Utf8PathBuf>,
     pub after: Vec<Utf8PathBuf>,
 }
@@ -330,7 +335,22 @@ pub(crate) struct Mutated {
     /// of the whole commit.
     pub path: Option<RepoPathBuf>,
     pub roots: Vec<Commit>,
+    /// The commits that the target's successor also replaces. The report leaves them out of
+    /// the rewritten commits, as it does the target.
+    pub replaced: Vec<Commit>,
     pub description: String,
+}
+
+impl Mutated {
+    /// A rewrite whose target replaces no other commit.
+    pub(crate) fn new(
+        target: Commit,
+        path: Option<RepoPathBuf>,
+        roots: Vec<Commit>,
+        description: String,
+    ) -> Self {
+        Self { target, path, roots, replaced: Vec::new(), description }
+    }
 }
 
 impl JjRepository {
@@ -472,7 +492,7 @@ impl JjRepository {
         id: &vcs::CommitId,
         path: &Utf8Path,
     ) -> Result<Option<vcs::Conflict>, VcsError> {
-        self.conflict_in(&self.commit_by_id(id)?, path)
+        self.conflict_in(&self.stored_commit(id)?, path)
     }
 
     /// The conflict each parent of the commit `id` holds at `path`, in parent order: none for
@@ -601,12 +621,7 @@ impl JjRepository {
                 format!("resolve {path} in {} in triad", change.id(vcs::IdKind::Change));
             // Markers that read back as the conflict jj holds leave the commit as it is.
             if tree.tree_ids_and_labels() == commit.tree().tree_ids_and_labels() {
-                return Ok(Mutated {
-                    target: commit,
-                    path: Some(repo_path),
-                    roots: Vec::new(),
-                    description,
-                });
+                return Ok(Mutated::new(commit, Some(repo_path), Vec::new(), description));
             }
             repo.rewrite_commit(&commit)
                 .block_on()
@@ -614,12 +629,8 @@ impl JjRepository {
                 .write()
                 .block_on()
                 .map_err(backend("rewriting the commit"))?;
-            Ok(Mutated {
-                roots: vec![commit.clone()],
-                target: commit,
-                path: Some(repo_path),
-                description,
-            })
+            let roots = vec![commit.clone()];
+            Ok(Mutated::new(commit, Some(repo_path), roots, description))
         })
     }
 
@@ -693,20 +704,24 @@ impl JjRepository {
         }
     }
 
-    /// `roots` and their descendants in `repo`, except `target`, parents first, each with
-    /// its conflicted paths.
+    /// The roots of `mutated` and their descendants in `repo`, except its target and the
+    /// commits it replaces, parents first, each with its conflicted paths.
     fn affected(
         &self,
         repo: &dyn jj_lib::repo::Repo,
-        roots: &[Commit],
-        target: &Commit,
+        Mutated { target, roots, replaced, .. }: &Mutated,
     ) -> Result<Vec<(Commit, Vec<Utf8PathBuf>)>, VcsError> {
         if roots.is_empty() {
             return Ok(Vec::new());
         }
-        let ids: Vec<String> = roots.iter().map(|commit| commit.id().hex()).collect();
-        let set = ids.join(" | ");
-        let expr = format!("descendants({set}) ~ {}", target.id().hex());
+        let union = |commits: &mut dyn Iterator<Item = &Commit>| {
+            commits.map(|commit| commit.id().hex()).collect::<Vec<_>>().join(" | ")
+        };
+        let expr = format!(
+            "descendants({}) ~ ({})",
+            union(&mut roots.iter()),
+            union(&mut std::iter::once(target).chain(replaced))
+        );
         let mut found = self.evaluate(repo, &expr, &Revsets::default())?;
         found.reverse();
         found
@@ -721,7 +736,8 @@ impl JjRepository {
     /// rewrote, which must be mutable under `revsets`. In a colocated workspace jj's git
     /// import and export lock is held from before the snapshot loads the head operation
     /// until the checkout, as jj-cli holds it, so no jj command commits between the load and
-    /// the write.
+    /// the write. In each layout, an operation that another program publishes after the load
+    /// stops the write with [`JjError::ChangedDuringWrite`].
     pub(crate) fn rewrite(
         &mut self,
         revsets: &Revsets,
@@ -753,14 +769,18 @@ impl JjRepository {
         let old_wc = self.working_copy_commit()?;
         let mut tx = repo.start_transaction();
         tx.set_workspace_name(&self.workspace);
-        let (Mutated { target, path, roots, description }, found) = mutate(self, tx.repo_mut())?;
-        self.check_mutable(&roots, revsets)?;
-        let before = self.affected(repo.as_ref(), &roots, &target)?;
+        let (mutated, found) = mutate(self, tx.repo_mut())?;
+        self.check_mutable(&mutated.roots, revsets)?;
+        let before = self.affected(repo.as_ref(), &mutated)?;
         tx.repo_mut()
             .rebase_descendants()
             .block_on()
             .map_err(backend("rebasing the descendants"))?;
         let written = !dry_run && tx.repo().has_changes();
+        // The lock is held from here until the operation is published, so git's refs and
+        // the operation heads change only when no other operation came first.
+        let heads = std::sync::Arc::clone(repo.loader().op_heads_store());
+        let head_lock = written.then(|| lock_head(heads.as_ref(), repo.op_id())).transpose()?;
         let new_wc = if written {
             let new_wc_id = tx
                 .repo()
@@ -789,37 +809,28 @@ impl JjRepository {
         // each copy of a divergent change maps to its own rewrite. A dry run writes the
         // operation without publishing it, as it writes the commits.
         let after = if tx.repo().has_changes() {
-            let unpublished =
-                tx.write(description).block_on().map_err(backend("writing the operation"))?;
+            let unpublished = tx
+                .write(mutated.description)
+                .block_on()
+                .map_err(backend("writing the operation"))?;
             if written {
-                unpublished.publish().block_on().map_err(backend("writing the operation"))?
-            } else {
-                unpublished.leave_unpublished()
+                // `UnpublishedOperation::publish` takes the lock itself.
+                let operation = unpublished.operation();
+                heads
+                    .update_op_heads(operation.parent_ids(), operation.id())
+                    .block_on()
+                    .map_err(backend("writing the operation"))?;
             }
+            unpublished.leave_unpublished()
         } else {
             std::sync::Arc::clone(&repo)
         };
-        let now = successor(&after, &target)?;
+        drop(head_lock);
+        let now = successor(&after, &mutated.target)?;
         let latest =
             now.as_ref().filter(|_| !dry_run).map(|now| vcs::CommitId::new(now.id().hex()));
-        let (resolved, sides) = match now {
-            Some(now) => {
-                let sides = path
-                    .map(|path| {
-                        now.tree()
-                            .path_value(&path)
-                            .block_on()
-                            .map(|value| value.simplify().num_sides())
-                            .map_err(backend("finding a path in a tree"))
-                    })
-                    .transpose()?;
-                (sides.map_or(!now.has_conflict(), |sides| sides == 1), sides)
-            }
-            // `absorb` abandons a working-copy commit it empties; an abandoned commit holds
-            // no conflict.
-            None => (true, None),
-        };
-        let target = self.change_info(&target)?;
+        let (resolved, sides) = conflict_left(now.as_ref(), mutated.path.as_deref())?;
+        let target = self.change_info(&mutated.target)?;
         let rewritten = self.effects(before, &after)?;
         let report = |stale| Rewrite {
             target,
@@ -850,6 +861,42 @@ impl JjRepository {
     }
 }
 
+/// Lock the operation heads while `loaded` is the only one.
+fn lock_head<'a>(
+    heads: &'a dyn OpHeadsStore,
+    loaded: &OperationId,
+) -> Result<Box<dyn OpHeadsStoreLock + 'a>, VcsError> {
+    const DOING: &str = "checking the operation heads";
+    let lock = heads.lock().block_on().map_err(backend(DOING))?;
+    let now = heads.get_op_heads().block_on().map_err(backend(DOING))?;
+    if now == [loaded.clone()] {
+        Ok(lock)
+    } else {
+        Err(backend(DOING)(JjError::ChangedDuringWrite))
+    }
+}
+
+/// Whether `now` holds no conflict, at `path` or, without one, in the whole tree, and the
+/// number of its sides at `path`.
+fn conflict_left(
+    now: Option<&Commit>,
+    path: Option<&RepoPath>,
+) -> Result<(bool, Option<usize>), VcsError> {
+    // `absorb` abandons a working-copy commit it empties; an abandoned commit holds no
+    // conflict.
+    let Some(now) = now else { return Ok((true, None)) };
+    let sides = path
+        .map(|path| {
+            now.tree()
+                .path_value(path)
+                .block_on()
+                .map(|value| value.simplify().num_sides())
+                .map_err(backend("finding a path in a tree"))
+        })
+        .transpose()?;
+    Ok((sides.map_or(!now.has_conflict(), |sides| sides == 1), sides))
+}
+
 impl JjRepository {
     /// Each commit of `before`, with its conflicted paths then, beside its successor's in
     /// `after`; none for a commit the rewrite abandoned.
@@ -861,11 +908,10 @@ impl JjRepository {
         before
             .into_iter()
             .map(|(commit, before)| {
-                let after = successor(after, &commit)?
-                    .map(|now| conflicted_paths(&now))
-                    .transpose()?
-                    .unwrap_or_default();
-                Ok(CommitEffect { change: self.change_info(&commit)?, before, after })
+                let now = successor(after, &commit)?;
+                let after = now.as_ref().map(conflicted_paths).transpose()?.unwrap_or_default();
+                let now = now.map(|now| crate::commit_id(now.id()));
+                Ok(CommitEffect { change: self.change_info(&commit)?, now, before, after })
             })
             .collect()
     }
@@ -901,7 +947,10 @@ pub(crate) fn revsets_from(settings: &UserSettings) -> Result<Revsets, VcsError>
 }
 
 /// The visible commits of `change_id` in `repo`.
-fn visible_ids(repo: &dyn Repo, change_id: &ChangeId) -> Result<Vec<CommitId>, VcsError> {
+pub(crate) fn visible_ids(
+    repo: &dyn Repo,
+    change_id: &ChangeId,
+) -> Result<Vec<CommitId>, VcsError> {
     let targets =
         repo.resolve_change_id(change_id).block_on().map_err(backend("looking up a change"))?;
     Ok(targets.map_or_default(|targets| {
@@ -1229,15 +1278,46 @@ mod tests {
                     .write()
                     .block_on()
                     .map_err(backend("rewriting the commit"))?;
-                Ok(Mutated {
-                    target: wc.clone(),
-                    path: None,
-                    roots: vec![wc],
-                    description: "rewrite".to_owned(),
-                })
+                Ok(Mutated::new(wc.clone(), None, vec![wc], "rewrite".to_owned()))
             })
             .expect("the rewrite is written");
             assert_eq!(fixture.op_heads().len(), 1);
+        }
+
+        #[test]
+        fn an_operation_written_during_a_rewrite_stops_the_rewrite() {
+            for fixture in [Fixture::colocated(), Fixture::internal()] {
+                let base = fixture.commit("base", &[("a.txt", b"a\n")]);
+                fixture.check_out(&[&base]);
+                fixture.check_out_to_disk();
+                let mut repo = fixture.open().with_config(config::ConfigEnv::default());
+                let revsets = repo.revsets().expect("the revsets read");
+                let mut concurrent = Vec::new();
+                let refused = repo.rewrite(&revsets, false, |this, tx| {
+                    let base = this.one_commit(tx, &base.commit, &revsets)?;
+                    tx.rewrite_commit(&base)
+                        .block_on()
+                        .set_description("rewritten")
+                        .write()
+                        .block_on()
+                        .map_err(backend("rewriting the commit"))?;
+                    fixture.commit_on(&[], "concurrent", &[("b.txt", b"b\n")]);
+                    concurrent = fixture.op_heads();
+                    Ok(Mutated::new(base.clone(), None, vec![base], "rewrite".to_owned()))
+                });
+                let store = fixture.store();
+                let Err(VcsError::Backend { source, .. }) = refused else {
+                    panic!("{store:?}: {refused:?}")
+                };
+                assert!(
+                    matches!(source.downcast_ref(), Some(JjError::ChangedDuringWrite)),
+                    "{store:?}: {source}"
+                );
+                assert_eq!(fixture.op_heads(), concurrent, "{store:?}");
+                // git's HEAD stays on the parent of `@`.
+                let head = (store == crate::testing::Store::Colocated).then(|| base.commit.clone());
+                assert_eq!(fixture.git_head(), head, "{store:?}");
+            }
         }
     }
 }

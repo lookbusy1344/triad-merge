@@ -351,6 +351,48 @@ A conflicted version opens in a read-only merge window. This applies to the evol
 
 The `--inspect` list exits with code 0 if nothing is different, for example after only a rebase. It exits with code 1 if files are different. A file that the rebase leaves conflicted opens in the merge window. Its diff, under **Show as diff**, shows jj conflict markers in the `snapshot` style, with each side whole. `ui.conflict-marker-style` does not change this style.
 
+### Converge a divergent change (jj-enabled)
+
+A change is divergent when two or more visible commits have its change ID. `jj log` shows `/0`, `/1` and so on after the ID of each copy. This occurs, for example, when you edit a change on two computers. `converge` replaces these copies with one commit, as `jj converge` does.
+
+```sh
+triad-merge converge                             # a window with the divergent changes
+triad-merge converge -r 'change_id(xyz)'         # only change xyz
+```
+
+<img src="../images/converge.png" width="521" alt="The converge window: two divergent changes; the selected one shows its solution with a description over two copies, one with the filled dot of the description; below them a file with a conflict and an added file">
+
+The window lists the changes. The selected change shows its solution, which is the new commit, and its copies. jj finds the parents, the description, the author and the files from the evolog of the change. If only one copy changed a value, that value goes into the solution. If the copies changed a value in different ways, you must choose:
+
+1. Read the line under the header. It names the value to choose.
+2. Click the button of that value on a copy: `parents`, `description` or `author`. You can also select a copy with ↑ and ↓, then press P, D or A. The dot `●` shows which copies have the value of the solution.
+3. Edit the description, if necessary. Tab moves between the copies, the description and the files.
+4. Examine the files. They are the files that are different between the selected copy and the solution. Click a file to open it. A file with a conflict comes first.
+5. Click Converge, or press Enter on a copy.
+
+You can also replace a value that jj found. The line at the bottom counts the conflicts and the descendants that rebase. To select a different change, click its row.
+
+The descendants of each copy rebase onto the new commit. The local bookmarks of the copies and `@` move to it. If the copies changed the same lines, the new commit contains a conflict. The window then changes to the list of conflicted commits, where you resolve it (`triad-merge stack`). `jj undo` reverts the converge.
+
+The same operation without a window:
+
+```sh
+triad-merge converge --list                      # each divergent change, with its copies
+triad-merge converge --headless --dry-run        # what the converge does; writes nothing
+triad-merge converge --headless                  # write it
+triad-merge converge --headless -r 'change_id(xyz)' --description-of 0123abcd
+```
+
+If a value needs a choice, `--headless` names its flag and shows the value of each copy:
+
+- `--parents-of COPY` takes the parents of a copy.
+- `--description-of COPY` takes the description of a copy, and `-m MESSAGE` gives a new one.
+- `--author-of COPY` takes the author of a copy.
+
+`COPY` is a commit ID, or a different revset that gives one copy. If the new commit contains a conflict, the exit code is 1. Resolve it with `triad-merge stack` or `triad-merge resolve -r CHANGE`.
+
+`converge` does not change an immutable copy. If you pushed one copy to `main`, `--list` names that copy, and there is nothing to converge. `jj abandon` then removes the copy that you do not want.
+
 ### Reuse an earlier resolution (jj-enabled)
 
 A change can return to a conflict that it had before, for example after `jj restore --from` an earlier version. The resolution that you gave then is in the evolog of the change. `--reuse` uses it.
@@ -555,7 +597,7 @@ In a jj repository, triad merges as jj does. It uses the jj diff, and `merge.sam
 
 ## 4. git
 
-The jj-enabled features of §3 have no git equivalent. These features are conflicts in commits (`stack`, `resolve -r`), the operation log (`history`, `diff --op`), the evolog (`evolog`, `diff --since`, `resolve --reuse`) and `absorb`. In a git repository, each of these commands prints `COMMAND needs a jj repository` and exits with code 3. All other features operate the same in git.
+The jj-enabled features of §3 have no git equivalent. These features are conflicts in commits (`stack`, `resolve -r`), the operation log (`history`, `diff --op`), the evolog (`evolog`, `diff --since`, `resolve --reuse`), divergent changes (`converge`) and `absorb`. In a git repository, each of these commands prints `COMMAND needs a jj repository` and exits with code 3. All other features operate the same in git.
 
 ### Split the working copy into commits
 
@@ -719,6 +761,9 @@ triad-merge history PATH --list
 triad-merge history PATH --json
 triad-merge evolog --list
 triad-merge evolog --json
+triad-merge converge --list
+triad-merge converge --json
+triad-merge converge --headless --json --dry-run                   # jj: the commit that replaces the copies of a divergent change, not written
 triad-merge absorb --list
 triad-merge absorb --json
 triad-merge split --list
@@ -727,7 +772,7 @@ triad-merge split -m MSG --to N=K --review --listed-at TOKEN # the window with t
 triad-merge absorb --move N=REV --review --listed-at TOKEN    # the same for absorb
 ```
 
-`--commands` accepts JSON Lines, with one command on each line. Each command identifies a region by its index in the output of `inspect` or `resolve --inspect`. `docs/json-schema.md` defines the commands and all JSON output.
+`--commands` accepts JSON Lines, with one command on each line. Each command identifies a region by its index in the output of `inspect` or `resolve --inspect`. `docs/json-schema.md` defines the commands and the JSON of `inspect` and `diff --inspect`. Spec §7.5 defines the JSON of the jj-enabled commands.
 
 Under `edit` on directories, `stage`, `unstage` and `discard`, each line also gives its file. This line drops a change. It picks the side of the Parent pane:
 
@@ -759,9 +804,10 @@ mkdir -p "$SKILL" && cp agent-skill/triad-merge/SKILL.md "$SKILL/"
 | "Split my changes into commits, and let me review them first." | Split into commits, with the commits, the descriptions and the choices |
 | "Absorb these fixes into the commits that they belong to, and show me." (jj) | The absorb window, with a target for each hunk |
 | "Resolve the conflict in `a.txt`, and let me check it before you save." | The merge window, with the picks and edits applied |
+| "This change is divergent. Help me converge it." (jj) | The converge window. The agent first tells you which copy it recommends for each value |
 
 4. Examine the proposal in the window, and change what you do not want. Then click Done, or save the merge. To refuse the proposal, close the window.
-5. For a split or an absorb, the agent reads what you accepted, and can tell you what you changed. For a merge, it reads the exit code and the file.
+5. For a split or an absorb, the agent reads what you accepted, and can tell you what you changed. For a merge, it reads the exit code and the file. For a converge, it reads the printed report.
 
 #### Example: a split
 
@@ -840,6 +886,14 @@ triad-merge absorb --keep 3 --note 3="A new function" --review --listed-at TOKEN
 - With `--json`, each Save and Done prints one line with the JSON of `--apply --json`, and `"event": "write"`. The line gives the placement, the full description of each new commit as `message`, and for absorb, the conflicts that the write added or removed in each rewritten commit (`rewritten`). Each Undo prints a line with `"event": "undo"`. The agent compares the lines with its proposal to find what you changed. A close without a write prints nothing.
 - `split --review` operates in jj and in git. `absorb --review` must have jj.
 - `--review --parallel` refuses a source with children before the window opens. The agent must propose another placement.
+
+For a divergent change, the agent reads the copies, then previews the solution with its choices. `converge` has no `--review`, so the window opens without these choices. The agent tells you what it recommends, and you choose in the window:
+
+```sh
+triad-merge converge --json                                # the copies, and the values that need a choice
+triad-merge converge -r 'change_id(xyz)' --headless --dry-run --json --description-of COPY   # the solution, not written
+triad-merge converge -r 'change_id(xyz)'                   # the window; Converge writes and prints the report
+```
 
 For a conflict, the agent reads the regions and writes merge commands to a file. `resolve PATH --inspect --json` gives the regions of a conflicted file in the repository, with one line range for each side and each base. `inspect --json BASE LEFT RIGHT -o OUTPUT` gives them for three files, and does not write OUTPUT:
 

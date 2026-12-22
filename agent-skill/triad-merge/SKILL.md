@@ -1,23 +1,23 @@
 ---
 name: triad-merge
-description: Propose a split, an absorb or a conflict resolution with triad-merge, and let the user examine and change it in a window before anything is written. Use when the user asks to split a change into commits, absorb changes into earlier commits, or resolve a merge conflict, and wants to see the result first.
+description: Propose a split, an absorb or a conflict resolution with triad-merge, or converge a divergent jj change, and let the user examine and change it in a window before anything is written. Use when the user asks to split a change into commits, absorb changes into earlier commits, resolve a merge conflict, or merge the copies of a divergent change, and wants to see the result first.
 ---
 
 # Propose changes with triad, and let the user decide
 
-`triad-merge` is a merge and diff tool for jj and git. You list the changes, decide what to do, and open a window with your proposal. The user changes it as necessary, then clicks Done. Only the window writes. You read what the user accepted from JSON lines.
+`triad-merge` is a merge and diff tool for jj and git. You list the changes, decide what to do, and open a window with your proposal. The user changes it as necessary, then clicks Done. Only the window writes. You read what the user accepted from JSON lines. `converge` is different: its window takes no proposal, so you tell the user what you recommend.
 
 `triad-merge` must be on the `PATH`.
 
 ## Rules
 
-- Never write the result yourself with `--apply` when the user asked to see it. Use `--review`.
+- Never write the result yourself with `--apply` when the user asked to see it. Use `--review`. For `converge`, open the window and do not use `--headless` without `--dry-run`.
 - Give a reason for each choice that is not obvious, with `--note N=TEXT`. Keep each reason to one short line.
 - The command stops until the user closes the window. Run it in the background. If you cannot, give it the longest timeout that you have. Do not send a second command while the window is open.
 - Exit code 3 with no window means that triad refused the command. Read stderr:
   - If the listing is old, list again and make a new proposal. The numbers can be different.
   - If a choice, a note or a merge command is not correct, correct it and try again.
-  - For all other causes, stop and tell the user the message. Examples are `absorb` in git, a rebase that is not complete, and `commit.gpgsign` in git.
+  - For all other causes, stop and tell the user the message. Examples are `absorb` or `converge` in git, a rebase that is not complete, and `commit.gpgsign` in git.
 
 ## Split a change into commits
 
@@ -103,4 +103,37 @@ Under `--json`, each Save and Done prints one line. The line is the object of `-
 
    Each command is one step of Undo. The user takes back the picks that they do not want, then saves. Exit code 0 means all conflicts are resolved, 1 means some stay, and 2 means the user cancelled.
 
-The [JSON schema](https://github.com/lookbusy1344/triad-merge/blob/main/docs/json-schema.md) defines all merge commands and JSON output. The [user guide](https://github.com/lookbusy1344/triad-merge/blob/main/docs/USER-GUIDE.md) §6 gives all commands for scripts and agents.
+## Converge a divergent change
+
+Works in jj only. In git, triad exits with code 3. A change is divergent when two or more visible commits, its copies, have its change ID. `jj log` shows `(divergent)`. `converge` replaces the copies with one commit, the solution.
+
+1. List the divergent changes:
+
+   ```sh
+   triad-merge converge --json
+   ```
+
+   Exit code 1 is normal here: it means that there are divergent changes. Each item of `changes` has `change_id`, `copies` and `needs`. `needs` names the values that jj cannot find: `parents`, `description` or `author`. Each copy has `commit`, `description`, `parents`, `author`, `conflicts` and `parents_allowed`. A copy with `"parents_allowed": false` cannot give the parents. `outside` and `skipped` name the commits that the converge leaves as they are, with the reason.
+
+2. Preview the solution of one change. This writes no commit:
+
+   ```sh
+   triad-merge converge -r 'change_id(CHANGE)' --headless --dry-run --json \
+     --parents-of COPY --description-of COPY
+   ```
+
+   Give a flag for each value in `needs`: `--parents-of`, `--description-of` (or `-m MESSAGE`) and `--author-of`. `COPY` is the `commit` of a copy. In the result, `solution.conflicts` gives the files that get a conflict, and `rewritten` gives each descendant with `conflicts_added`. Exit code 1 means that the solution has a conflict. If `solution` is null, `needs` names a value without a flag, and the exit code is 3. To compare two copies, use `jj interdiff --from COPY --to COPY --git`.
+
+3. Tell the user which copy you recommend for each value, with one short reason, and which files get a conflict. Then open the window:
+
+   ```sh
+   triad-merge converge -r 'change_id(CHANGE)'
+   ```
+
+   The window does not show your recommendation. The user takes each value from a copy, or types a description, then clicks Converge.
+
+4. Read stdout. `converged N copies of CHANGE into COMMIT` means that the window wrote the solution. The lines `conflict in PATH` give its conflicts. No output means that the user closed the window without a write. After a write with a conflict, the same window shows the conflicted commits, and the user can resolve them there. `no divergent changes` means that there was nothing to converge, and no window opened. Exit code 0 means that CHANGE is no longer divergent and its conflicts are resolved. Exit code 1 means that a part of this stays.
+
+If the user asks for the result without a window, run the command of step 2 without `--dry-run`. `jj undo` reverts a converge.
+
+The [JSON schema](https://github.com/lookbusy1344/triad-merge/blob/main/docs/json-schema.md) defines the merge commands and the JSON of `inspect` and `diff --inspect`. The [specification](https://github.com/lookbusy1344/triad-merge/blob/main/docs/SPEC.md) §7.5.7 defines the JSON of `converge`. The [user guide](https://github.com/lookbusy1344/triad-merge/blob/main/docs/USER-GUIDE.md) §6 gives all commands for scripts and agents.

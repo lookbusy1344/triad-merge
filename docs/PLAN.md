@@ -6,7 +6,7 @@
 
 At 2026-12-21.
 
-The merge and diff tool is built and stable in regular use. v0.7.0, the workspace version, is the latest release. One feature is open before 1.0: `converge` (part N).
+The merge and diff tool is built and stable in regular use. v0.7.0, the workspace version, is the latest release. All features for 1.0 are built.
 
 | Area | State | Design |
 |---|---|---|
@@ -14,7 +14,7 @@ The merge and diff tool is built and stable in regular use. v0.7.0, the workspac
 | Review tools | Built: folds, comparison filters, line picks, unified diff, patch export, moved blocks, duplicate suggestions and marks on lookalike characters | §A4, §A6. Spec §4–§6 |
 | Line origins and syntax | Built: revision chips and 20 highlighted languages | Parts C, F |
 | Agent review | Built: split, absorb and merge windows open with the proposal of an agent, with its reasons. JSON lines report what the user accepted | `DESIGN.md` §A15. `USER-GUIDE.md` §6 |
-| jj-native tools | Built: stack resolution, operation history, absorb and split into commits on one routing, with Absorb in the split window, evolog, interdiff and headless reuse of resolutions. Conflicts in diffs open as merges | Part I |
+| jj-native tools | Built: stack resolution, operation history, absorb and split into commits on one routing, with Absorb in the split window, evolog, interdiff, converge and headless reuse of resolutions. Conflicts in diffs open as merges | Part I |
 | Platforms | macOS, Linux and Windows builds. GNOME Wayland checked in a software-rendered VM. Windows x64 windows and tool integration checked on hardware | §E7 |
 | Accessibility and languages | Labelled controls and 14 UI languages. The catalogues share the English message IDs and arguments. Merge menus identify region picks, picks for all unresolved conflicts and whole-file picks. Diff menus identify the unified view. Labels for git stage and unstage identify changes to the index. The release checklist asks for a review by native speakers. Spoken screen-reader checks are postponed. | §A6.6, §E3.6, part J below |
 | Release checks | Routine checks are in `release-checklist.md`. The owner postponed the VoiceOver work | §A7 |
@@ -33,8 +33,7 @@ Performance has the highest priority.
 
 1. The top panes find the lookalikes of each drawn line in each frame, over the whole line. They also expand and shape the whole line in each frame. Measure a line of 16 MiB, then window or cache both.
 2. `SharedCheck` has one use, the colours of an input. Measure whether its `Relay` can go.
-3. Build `converge`, which merges the copies of a divergent change (part N). It is the only new feature before 1.0.
-4. Prepare 1.0.
+3. Prepare 1.0.
 
 Dependency upgrades follow `jj-upgrade.md` and `gpui-kit-upgrade.md`. `script/check-pins` compares the jj-lib and gpui-kit pins with crates.io. Optional work in §3.3 goes into this list only for a reported need, a bug that a test shows, or a measured cost. At the request of the owner, VoiceOver and part J stay postponed.
 
@@ -312,30 +311,25 @@ Built: `--review`, `--note` and `--json` on split and absorb, and `--commands` i
 
 ## N. Converge divergent changes
 
-Open, before 1.0. A change is divergent when two or more visible commits have its change ID. `converge` replaces these copies with one commit, as `jj converge` does. It is jj-native: in a git repository it exits with 3.
+Built. A change is divergent when two or more visible commits have its change ID. `converge` replaces these copies with one commit, as `jj converge` does. It is jj-native: in a git repository it exits with 3.
 
-`jj_lib::converge` supplies the rules: `find_divergent_changes`, `TruncatedEvolutionGraph`, `converge_change` and `apply_solution`. The base of the merge comes from the evolog of the change, and the sides are the copies.
+`jj_lib::converge` supplies the rules: `TruncatedEvolutionGraph`, `converge_change` and `apply_solution`. The base of the merge comes from the evolog of the change, and the sides are the copies.
 
 ### N1 Specification
 
-Write the spec section and the design section first. Set these points:
-
-- The default revset is the `revsets.converge` setting of jj, `mutable() & divergent()`.
-- The commands and flags: `--list`, `--json`, `--headless` and `--dry-run`.
-- The choices when jj finds no single value for the description, the parents or the author. The tree depends on the parents, so the user chooses the parents first.
-- The result of a headless run that must have a choice: it writes nothing and names the choice.
+Written: spec §7.5.7 and `DESIGN.md` §I9. The owner approved them on 2026-12-22.
 
 ### N2 Backend
 
-`vcs-jj` lists the divergent changes, and writes the solution through `JjRepository::rewrite`. The report shows the conflicted paths of the solution and of each rebased descendant. Oracle cases compare the result with `jj converge` (`DESIGN.md` §I5). They include three copies, a copy that is a descendant of another copy, bookmarks on the copies, and `@` on a copy.
+Built. `JjRepository::divergences` lists the divergent changes. `JjRepository::converge` previews the solution or writes it, with the choices of the user. The report shows the conflicted paths of the solution and of each rebased descendant. Ten oracle cases compare the result with `jj converge` (`DESIGN.md` §I5).
 
 ### N3 Command line
 
-Build `--list`, `--json`, `--headless` and `--dry-run` on §N2.
+Built. `--list`, `--json`, `--headless` and `--dry-run` operate on §N2, with the choices as flags.
 
 ### N4 Window
 
-The window lists the divergent changes and their copies. It shows the choices of §N1 and a preview of the conflicts. Done writes the solution in one operation. The conflicts that stay in the solution then open as `resolve -r` opens them (spec §7.5.1).
+Built. The window lists the divergent changes and their copies. It shows the choices of spec §7.5.7 and a preview of the conflicts. Converge writes the solution in one operation. The conflicts that stay then show in the stack window (spec §7.5.1).
 
 ### N5 Limit of the scope
 

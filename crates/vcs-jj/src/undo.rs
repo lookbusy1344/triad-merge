@@ -93,12 +93,9 @@ impl JjRepository {
             let restored = this.original(parent)?;
             let view = restored.view().block_on().map_err(backend("reading an operation"))?;
             repo.set_view(restored_view(view.store_view(), this.repo.view().store_view()));
-            let mutated = Mutated {
-                description: format!("{UNDO_PREFIX}{}", restored.id().hex()),
-                target: this.working_copy_commit()?,
-                path: None,
-                roots: Vec::new(),
-            };
+            let description = format!("{UNDO_PREFIX}{}", restored.id().hex());
+            let target = this.working_copy_commit()?;
+            let mutated = Mutated::new(target, None, Vec::new(), description);
             Ok((mutated, ()))
         })?;
         Ok(Undone { stale: rewrite.stale })

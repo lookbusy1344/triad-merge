@@ -23,9 +23,10 @@ use merge_session::edit;
 use merge_session::edit_tree;
 use merge_session::git_select::{Action, Left, Skipped};
 use merge_session::jj_native::{
-    AbsorbHunk, Absorbed, ChangeKind, ChangeVersion, CommitEffect, Destination, FileVersion, Goes,
-    Placement, Rewrite, SHORT_ID, Split, SplitChange, StackCommit, StackPath, Stay, Undoable,
-    VersionState,
+    AbsorbHunk, Absorbed, ChangeKind, ChangeVersion, CommitEffect, ConvergeAuthor, ConvergeValue,
+    Converged, Destination, DivergentChange, DivergentCopy, FileVersion, Goes, Outside,
+    OutsideReason, Placement, Rewrite, SHORT_ID, Split, SplitChange, StackCommit, StackPath, Stay,
+    Undoable, VersionState,
 };
 use merge_session::native::{LeftAt, Revision};
 use merge_session::recovery::Off;
@@ -307,18 +308,32 @@ const WORKING_COPY_MARK: &str = "@";
 /// A listed commit's tooltip: its full change and commit IDs, the time `jj log` shows, and
 /// the whole description.
 pub(crate) fn stack_commit_tooltip(commit: &StackCommit) -> String {
-    let description = commit.description.trim_end();
+    commit_tooltip(&commit.change_id, &commit.id, commit.time, &commit.description)
+}
+
+fn commit_tooltip(
+    change_id: &str,
+    id: &vcs::CommitId,
+    time: vcs::Timestamp,
+    description: &str,
+) -> String {
+    let description = description.trim_end();
     let ids = t!(
         "commit-tooltip",
-        change = &commit.change_id,
-        commit = commit.id.as_str(),
-        date = local_offset().show(commit.time).as_str(),
+        change = change_id,
+        commit = id.as_str(),
+        date = local_offset().show(time).as_str(),
     );
     if description.is_empty() {
         format!("{ids}\n\n{}", t!("no-description"))
     } else {
         format!("{ids}\n\n{description}")
     }
+}
+
+/// The accessible name of a listed file, named `file`, that is in conflict.
+pub(crate) fn conflicted_file(file: &str) -> String {
+    format!("{file}, {}", t!("status-conflicted"))
 }
 
 /// A listed path, conflicted, marked when a parent holds a conflict there too.
@@ -579,6 +594,187 @@ pub(crate) fn interdiff_side(change: &str, at: &str, rebased: bool) -> String {
     } else {
         t!("interdiff-version", change = change, short = at)
     }
+}
+
+texts! {
+    /// The converge window's title (spec §7.5.7).
+    converge_title = "converge-title";
+    /// The button that writes the solution.
+    converge_write = "converge-write";
+    converge_empty = "converge-empty";
+    /// The tooltip of the button for the parents of a copy that descends from another.
+    converge_parents_descend = "converge-parents-descend";
+    converge_parents_first = "converge-parents-first";
+    /// The accessible name of the solution's description field.
+    converge_field = "converge-field";
+    /// The text in that field while it is empty and jj finds no description.
+    converge_field_prompt = "converge-field-prompt";
+    converge_previewing = "converge-previewing";
+    converge_moved = "converge-moved";
+    converge_choice_gone = "converge-choice-gone";
+    converge_no_difference = "converge-no-difference";
+    /// What to do about a stale working copy, after a write.
+    working_copy_stale = "working-copy-stale";
+}
+
+/// The converge window's summary: the divergent changes listed.
+pub(crate) fn converge_summary(changes: usize) -> String {
+    t!("converge-changes", count = changes)
+}
+
+/// The heading of the selected divergent change: its change ID. Its copies give the text.
+pub(crate) fn divergent_heading(change: &DivergentChange) -> Row {
+    Row { lead: change.copies.first().map(change_part).into_iter().collect(), ..Row::default() }
+}
+
+/// A divergent change on one row: its change ID, the summary of its first copy and the
+/// number of its copies.
+pub(crate) fn divergent_row(change: &DivergentChange) -> Row {
+    let trail = Some(t!("converge-copies", count = change.copies.len()).into());
+    match change.copies.first() {
+        Some(first) => Row { trail, ..described(&first.change, false) },
+        None => Row { trail, ..Row::default() },
+    }
+}
+
+fn change_part(copy: &DivergentCopy) -> Part {
+    Part::Id(IdKind::Change, ShortId::of(&copy.change, IdKind::Change))
+}
+
+/// The commit of a copy and its summary.
+fn commit_row(commit: &ChangeInfo) -> Row {
+    let lead = vec![Part::Id(IdKind::Commit, ShortId::of(commit, IdKind::Commit))];
+    Row { lead, ..described(commit, false) }
+}
+
+/// A copy of the selected change: its commit, its bookmarks and its summary, with `@` for the
+/// working-copy commit. The tooltip is that of a commit in the stack window.
+pub(crate) fn divergent_copy(copy: &DivergentCopy) -> Row {
+    let mut row = commit_row(&copy.change);
+    row.lead.extend(copy.bookmarks.iter().map(|name| Part::Plain(name.clone().into())));
+    let change_id = copy.change.full.change.as_deref().unwrap_or_default();
+    let hover = commit_tooltip(change_id, &copy.id, copy.time, &copy.description);
+    let row = Row {
+        trail: (!copy.conflicts.is_empty()).then(|| t!("version-conflict")),
+        hover: Some(hover.into()),
+        ..row
+    };
+    if copy.working_copy { marked_working_copy(row) } else { row }
+}
+
+/// A copy that the revset leaves out, and why.
+pub(crate) fn divergent_outside(outside: &Outside) -> Row {
+    let reason = match outside.reason {
+        OutsideReason::Immutable => t!("converge-immutable"),
+        OutsideReason::Revset => t!("converge-not-in-revset"),
+    };
+    Row { trail: Some(reason), quiet: true, ..commit_row(&outside.commit) }
+}
+
+/// The row of the solution: its `parents` and its `author`. A value that needs a choice says
+/// so, as does the one that `parents_open` tells of.
+pub(crate) fn solution(
+    parents: Option<&[ChangeInfo]>,
+    parents_open: bool,
+    author: Option<&ConvergeAuthor>,
+) -> Row {
+    let name = |value| Part::Plain(format!("{}:", value_name(value)).into());
+    let choose = || Part::Open(t!("converge-choose"));
+    let parents = match parents {
+        Some(parents) => parents
+            .iter()
+            .map(|parent| Part::Id(IdKind::Commit, ShortId::of(parent, IdKind::Commit)))
+            .collect(),
+        None if parents_open => vec![choose()],
+        None => Vec::new(),
+    };
+    let author = author.map_or_else(choose, |author| Part::Plain(author.name.clone().into()));
+    Row {
+        text: t!("converge-solution"),
+        goes: [name(ConvergeValue::Parents)]
+            .into_iter()
+            .chain(parents)
+            .chain([name(ConvergeValue::Author), author])
+            .collect(),
+        ..Row::default()
+    }
+}
+
+fn value_name(value: ConvergeValue) -> SharedString {
+    match value {
+        ConvergeValue::Parents => t!("converge-parents"),
+        ConvergeValue::Description => t!("converge-description"),
+        ConvergeValue::Author => t!("converge-author"),
+    }
+}
+
+/// What the status line asks for while `value` needs a choice.
+pub(crate) fn converge_choose_value(value: ConvergeValue) -> SharedString {
+    match value {
+        ConvergeValue::Parents => t!("converge-choose-parents"),
+        ConvergeValue::Description => t!("converge-choose-description"),
+        ConvergeValue::Author => t!("converge-choose-author"),
+    }
+}
+
+/// The menu item that takes `value` from a copy.
+pub(crate) fn converge_use(value: ConvergeValue) -> SharedString {
+    match value {
+        ConvergeValue::Parents => t!("converge-use-parents"),
+        ConvergeValue::Description => t!("converge-use-description"),
+        ConvergeValue::Author => t!("converge-use-author"),
+    }
+}
+
+/// The marks of a value that the solution has, and of one that it does not have.
+const TAKEN: &str = "●";
+const NOT_TAKEN: &str = "○";
+
+/// The label of the button that takes `value` from a copy.
+pub(crate) fn take_label(value: ConvergeValue, taken: bool) -> String {
+    format!("{} {}", if taken { TAKEN } else { NOT_TAKEN }, value_name(value))
+}
+
+/// The accessible name of that button: what it takes, and the value `shown`.
+pub(crate) fn take_name(value: ConvergeValue, shown: &str) -> String {
+    format!("{}: {shown}", converge_use(value))
+}
+
+/// The `value` of `copy`, for the tooltip of its button.
+pub(crate) fn copy_value(copy: &DivergentCopy, value: ConvergeValue) -> String {
+    match value {
+        ConvergeValue::Parents => {
+            let parent = |parent: &ChangeInfo| {
+                let summary = parent.summary.clone();
+                let summary = summary.unwrap_or_else(|| t!("no-description").to_string());
+                format!("{} {summary}", parent.id(IdKind::Commit))
+            };
+            copy.parents.iter().map(parent).collect::<Vec<_>>().join("\n")
+        }
+        ConvergeValue::Description => match copy.description.trim_end() {
+            "" => t!("no-description").to_string(),
+            text => text.to_owned(),
+        },
+        ConvergeValue::Author => {
+            let ConvergeAuthor { name, email, time } = &copy.author;
+            format!("{name} <{email}>\n{}", local_offset().show(*time))
+        }
+    }
+}
+
+/// What a write of `converged` does: the conflicts of the solution, the descendants that
+/// rebase, and those that get a conflict.
+pub(crate) fn converge_effects(converged: &Converged) -> SharedString {
+    let rewritten = &converged.rewrite.rewritten;
+    let conflicts = converged.solution.conflicts.len();
+    let gains = rewritten.iter().filter(|effect| !effect.gained().is_empty()).count();
+    let counts = [
+        (conflicts > 0).then(|| t!("count-conflicts", count = conflicts)),
+        (!rewritten.is_empty()).then(|| t!("converge-rebases", count = rewritten.len())),
+        (gains > 0).then(|| t!("converge-gains", count = gains)),
+    ];
+    let counts: Vec<String> = counts.into_iter().flatten().collect();
+    if counts.is_empty() { t!("converge-clean") } else { counts.join(ITEMS).into() }
 }
 
 texts! {
@@ -2362,6 +2558,7 @@ mod tests {
     #[test]
     fn the_window_note_of_new_conflicts_names_their_commits_in_one_line() {
         let effect = |id: &str, before: &[&str], after: &[&str]| CommitEffect {
+            now: None,
             change: change(id, None),
             before: before.iter().map(Into::into).collect(),
             after: after.iter().map(Into::into).collect(),
@@ -2392,6 +2589,7 @@ mod tests {
     #[test]
     fn the_apply_note_lists_each_commit_whose_conflicts_changed() {
         let effect = |id: &str, before: &[&str], after: &[&str]| CommitEffect {
+            now: None,
             change: change(id, None),
             before: before.iter().map(Into::into).collect(),
             after: after.iter().map(Into::into).collect(),
@@ -2883,6 +3081,7 @@ mod tests {
     fn effect(change: &str, before: &[&str], after: &[&str]) -> CommitEffect {
         let paths = |paths: &[&str]| paths.iter().map(|&p| p.into()).collect();
         CommitEffect {
+            now: None,
             change: vcs::ChangeInfo {
                 commit: "c0ffee12".to_owned(),
                 change_id: Some(change.to_owned()),

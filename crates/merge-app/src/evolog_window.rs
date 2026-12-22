@@ -6,30 +6,27 @@
 //! from it in no file; their rows go muted, `(no changes)`. Closing the window, or Escape or
 //! Cancel in the versions, ends the run with 0.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Div, ElementId, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Styled as _, Window,
-    div, px,
+    AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Render, Styled as _, Window, div, px,
 };
 use merge_core::diff::DiffOptions;
 use merge_session::jj_native::{ChangeVersion, Evolog};
-use merge_session::native::{InterdiffListing, NativeError};
+use merge_session::native::NativeError;
 use merge_session::repository::Discovery;
 use merge_session::resolve::ResolveError;
 use vcs::CommitId;
 
-use crate::conflict_view::Opened;
 use crate::decorations::Fit;
-use crate::dir_window;
-use crate::load_error::LoadError;
-use crate::pick_list::{self, Activate, Leave, SelectNext, SelectPrevious, State};
+use crate::pick_list::{self, Activate, State};
 use crate::strings::Standing;
 use crate::tool_window::{self, Note};
-use crate::window::{OpenError, Opening, WindowSettings};
+use crate::version_files::{self, FilesHost, Opens, VersionFiles};
+use crate::window::{Opening, WindowSettings};
 use crate::{ExitCode, strings};
 use gpui_kit::SharedString;
 
@@ -44,6 +41,14 @@ pub const FILES_SUMMARY_ID: &str = "evolog-files-summary";
 pub const FILES_NOTE_ID: &str = "evolog-files-note";
 pub const FILES_ID: &str = "evolog-files";
 const LIST_ID: &str = "evolog-list";
+
+/// The files under the versions.
+const FILES: version_files::Ids = version_files::Ids {
+    list: FILES_ID,
+    summary: FILES_SUMMARY_ID,
+    note: FILES_NOTE_ID,
+    file: file_id,
+};
 
 /// The id of the row of version `version`, counted from 0, newest first.
 #[must_use]
@@ -79,13 +84,6 @@ pub struct EvologStart {
     pub watch: bool,
 }
 
-/// The files of one version, as far as they have listed.
-enum Files {
-    Listing,
-    Listed(Box<InterdiffListing>),
-    Failed(SharedString),
-}
-
 pub struct EvologWindow {
     start: EvologStart,
     close: tool_window::Close,
@@ -93,16 +91,10 @@ pub struct EvologWindow {
     /// The versions listed; none before the first list lands.
     evolog: Option<Evolog>,
     listing: bool,
-    /// The diff window open on a file.
-    open: Option<AnyWindowHandle>,
-    /// A file is loading for its diff window.
-    loading: bool,
     note: Option<Note>,
     selection: pick_list::Selection,
-    /// Each version's files, by commit, from the listing of the versions on.
-    files: HashMap<CommitId, Files>,
-    file_selection: pick_list::Selection,
-    files_focus: FocusHandle,
+    /// Each version's files, against the version listed on top.
+    files: VersionFiles,
     unchanged: Unchanged,
 }
 
@@ -130,26 +122,22 @@ pub fn start(
         |this: &mut EvologWindow, _, cx| this.close_requested(cx),
         cx,
         move |focus, cx| {
-            let files_focus = cx.focus_handle();
+            let files = VersionFiles::new(FILES, cx);
             EvologWindow {
                 start,
                 close: tool_window::Close::new(exit),
                 fit: Fit::default(),
                 evolog: None,
                 listing: false,
-                open: None,
-                loading: false,
                 note: None,
                 selection: pick_list::Selection::new(focus),
-                files: HashMap::new(),
-                file_selection: pick_list::Selection::new(files_focus.clone()),
-                files_focus,
+                files,
                 unchanged: Unchanged::default(),
             }
         },
     );
     crate::window::then_update(opening, cx, move |view, cx| {
-        tool_window::on_finish(view, |view, _, cx| EvologWindow::compared(view, cx), cx);
+        tool_window::on_finish(view, |view, _, cx| version_files::finished(view, cx), cx);
         view.update(cx, |this, cx| match this.start.listed.take() {
             Some(listed) => this.listed(Ok(listed), cx),
             None => this.refresh(cx),
@@ -167,16 +155,13 @@ impl EvologWindow {
     /// The files the change edited since the selected version, once they have listed.
     #[must_use]
     pub fn files(&self) -> &[merge_session::dir_diff::ChangedFile] {
-        match self.shown_files() {
-            Some(Files::Listed(listing)) => &listing.files,
-            Some(Files::Listing | Files::Failed(_)) | None => &[],
-        }
+        version_files::shown(self)
     }
 
     /// The diff window open on a file, if any.
     #[must_use]
     pub fn diff_window(&self) -> Option<AnyWindowHandle> {
-        self.open
+        self.files.open()
     }
 
     #[must_use]
@@ -194,10 +179,6 @@ impl EvologWindow {
     /// The selected version's commit.
     fn shown(&self) -> Option<&CommitId> {
         self.selection.selected().and_then(|v| self.versions().get(v)).map(|v| &v.commit)
-    }
-
-    fn shown_files(&self) -> Option<&Files> {
-        self.shown().and_then(|commit| self.files.get(commit))
     }
 
     /// List the versions again, off the UI thread.
@@ -230,9 +211,8 @@ impl EvologWindow {
                 self.evolog = Some(evolog);
                 // A version's files are against the current version, which may have moved.
                 self.files.clear();
-                self.file_selection.clear();
                 self.check_unchanged(cx);
-                self.list_files(cx);
+                version_files::list(self, cx);
             }
             Err(error) => self.note = Some(Note::failed(&error)),
         }
@@ -277,145 +257,20 @@ impl EvologWindow {
         cx.notify();
     }
 
-    /// List the selected version's files off the UI thread, unless they have listed or are
-    /// listing. They are against the version listed on top, as the rows' marks are, though
-    /// the change has moved on since.
-    fn list_files(&mut self, cx: &mut Context<Self>) {
-        let (Some(since), Some(current)) = (self.shown(), self.versions().first()) else {
-            return;
-        };
-        if self.files.contains_key(since) {
-            return;
-        }
-        let (since, current) = (since.clone(), current.commit.clone());
-        self.files.insert(since.clone(), Files::Listing);
-        let (cwd, discovery) = (self.start.cwd.clone(), self.start.discovery.clone());
-        let listed = cx.background_spawn(async move {
-            let listing = merge_session::native::interdiff_of(&cwd, &since, &current, &discovery);
-            (since, current, listing)
-        });
-        tool_window::receive(listed, Self::files_listed, cx);
-        cx.notify();
-    }
-
-    fn files_listed(
-        &mut self,
-        (since, current, listing): (CommitId, CommitId, Result<InterdiffListing, NativeError>),
-        cx: &mut Context<Self>,
-    ) {
-        // A new listing of the versions may have moved what this version's files are against.
-        if self.versions().first().map(|v| &v.commit) != Some(&current) {
-            return;
-        }
-        let Some(files) = self.files.get_mut(&since) else {
-            return;
-        };
-        *files = match listing {
-            Ok(listing) => Files::Listed(Box::new(listing)),
-            Err(error) => Files::Failed(crate::error_text::describe(&error).into()),
-        };
-        cx.notify();
-    }
-
     /// Select version `version` and show its files.
     fn select_version(&mut self, version: usize, cx: &mut Context<Self>) {
         if self.selection.selected() != Some(version) {
-            self.file_selection.clear();
+            self.files.deselect();
         }
         self.selection.select(version);
-        self.list_files(cx);
-        cx.notify();
-    }
-
-    /// Open file `file` of the selected version in the diff window, loaded off the UI
-    /// thread. While a diff window is open, bring it forward instead. A file that does not
-    /// open does nothing.
-    fn open_file(&mut self, file: usize, cx: &mut Context<Self>) {
-        if tool_window::raise(self.open, cx) || self.loading {
-            return;
-        }
-        let Some(Files::Listed(listing)) = self.shown_files() else {
-            return;
-        };
-        let Some(listed) = listing.files.get(file).filter(|file| file.opens()).cloned() else {
-            return;
-        };
-        let (root, interdiff) = (listing.root.clone(), listing.interdiff.clone());
-        let discovery = self.start.discovery.clone();
-        let loaded = cx.background_spawn(async move {
-            dir_window::load_interdiff(&listed, &root, &interdiff, &discovery)
-        });
-        self.loading = true;
-        tool_window::receive(loaded, Self::arrived_file, cx);
-        cx.notify();
-    }
-
-    fn arrived_file(
-        &mut self,
-        loaded: Result<dir_window::LoadedFile, LoadError>,
-        cx: &mut Context<Self>,
-    ) {
-        self.loading = false;
-        if self.end_if_closing(cx) {
-            if let Err(error) = &loaded {
-                tracing::warn!(%error, "a file failed to load as the window closed");
-            }
-            return;
-        }
-        let loaded = match loaded {
-            Ok(loaded) => loaded,
-            Err(error) => {
-                self.note = Some(Note::failed(&error));
-                return cx.notify();
-            }
-        };
-        let (diff, base) = (self.start.diff.clone(), self.start.settings.clone());
-        self.loading = true;
-        let opening = dir_window::open_loaded(loaded, diff, base, self.start.watch, cx);
-        tool_window::receive(opening, Self::opened, cx);
-        cx.notify();
-    }
-
-    /// The diff window opened, or did not. While this window closes, the diff window closes
-    /// with it.
-    fn opened(
-        &mut self,
-        opened: Result<(AnyWindowHandle, Opened), OpenError>,
-        cx: &mut Context<Self>,
-    ) {
-        self.loading = false;
-        let Some(opened) = self.close.settle_child(opened, self.busy(), ExitCode::Resolved, cx)
-        else {
-            return;
-        };
-        match opened {
-            Ok((window, _)) => {
-                self.open = Some(window);
-                self.note = None;
-            }
-            Err(error) => self.note = Some(Note::failed(&error)),
-        }
-        cx.notify();
-    }
-
-    /// The open diff window finished: close it. Both of its sides are versions, which a
-    /// diff window cannot change, so nothing lists again.
-    fn compared(&mut self, cx: &mut Context<Self>) {
-        if let Some(window) = self.open.take() {
-            tool_window::remove(window, cx);
-        }
+        version_files::list(self, cx);
         cx.notify();
     }
 
     /// Whether the window may close: not while a diff window is open, which comes forward
     /// instead. Closing ends the run with 0.
     fn close_requested(&mut self, cx: &mut Context<Self>) -> bool {
-        self.close.request(self.open, self.busy(), ExitCode::Resolved, cx)
-    }
-
-    /// A listing of the versions or a file's load runs off the UI thread.
-    fn busy(&self) -> bool {
-        self.listing || self.loading
+        self.close.request(self.files.open(), self.busy(), ExitCode::Resolved, cx)
     }
 
     /// End the run when a close waits and no job runs: a loaded file opens no window.
@@ -426,38 +281,8 @@ impl EvologWindow {
     fn step(&mut self, step: pick_list::Step, cx: &mut Context<Self>) {
         let len = self.versions().len();
         self.selection.step(step, len, Some);
-        self.file_selection.clear();
-        self.list_files(cx);
-        cx.notify();
-    }
-
-    /// Enter on a version: move to its files, on the first that opens.
-    fn enter_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(first) = self.files().iter().position(merge_session::dir_diff::ChangedFile::opens)
-        else {
-            return;
-        };
-        self.file_selection.select(first);
-        self.file_selection.focus(window, cx);
-        cx.notify();
-    }
-
-    fn step_file(&mut self, step: pick_list::Step, cx: &mut Context<Self>) {
-        let len = self.files().len();
-        self.file_selection.step(step, len, Some);
-        cx.notify();
-    }
-
-    fn open_selected_file(&mut self, _: &Activate, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(file) = self.file_selection.selected() {
-            self.open_file(file, cx);
-        }
-    }
-
-    /// Escape in the files: back to the versions.
-    fn leave_files(&mut self, _: &Leave, window: &mut Window, cx: &mut Context<Self>) {
-        self.file_selection.clear();
-        self.selection.focus(window, cx);
+        self.files.deselect();
+        version_files::list(self, cx);
         cx.notify();
     }
 
@@ -478,45 +303,47 @@ impl EvologWindow {
             )
         })
     }
+}
 
-    fn render_files(&self, cx: &mut Context<Self>) -> impl Iterator<Item = impl IntoElement> {
-        self.files().iter().enumerate().map(|(ix, file)| {
-            let state = State {
-                selected: self.file_selection.is_selected(ix),
-                disabled: !file.opens(),
-                ..State::default()
-            };
-            pick_list::row(file_id(ix), &strings::dir_file(file), state, cx).on_click(cx.listener(
-                move |this, _: &ClickEvent, window, cx| {
-                    this.file_selection.select(ix);
-                    this.file_selection.focus(window, cx);
-                    this.open_file(ix, cx);
-                },
-            ))
-        })
+impl FilesHost for EvologWindow {
+    fn files(&self) -> &VersionFiles {
+        &self.files
     }
 
-    /// The files' header, once they have listed, and the line in their place.
-    fn files_header(&self, cx: &mut Context<Self>) -> (Option<Div>, Option<SharedString>) {
-        let summary = match self.shown_files() {
-            Some(Files::Listed(listing)) => {
-                let since = &listing.interdiff.old_info.commit;
-                Some(strings::interdiff_summary(listing.files.len(), since).into())
-            }
-            Some(Files::Listing | Files::Failed(_)) | None => None,
-        };
-        let note = match self.shown_files() {
-            None => Some(strings::evolog_select_version()),
-            Some(Files::Listed(listing)) if listing.files.is_empty() => {
-                Some(strings::evolog_no_difference())
-            }
-            Some(Files::Failed(reason)) => Some(reason.clone()),
-            Some(Files::Listed(_) | Files::Listing) => None,
-        };
-        let header = summary.map(|summary| {
-            tool_window::header(FILES_SUMMARY_ID, Some(summary), [] as [Div; 0], cx)
-        });
-        (header, note)
+    fn files_mut(&mut self) -> &mut VersionFiles {
+        &mut self.files
+    }
+
+    fn opens(&self) -> Opens<'_> {
+        let EvologStart { cwd, discovery, diff, settings, watch, .. } = &self.start;
+        Opens { cwd, discovery, diff, settings, watch: *watch }
+    }
+
+    /// The files are against the version listed on top, as the marks of the rows are, though
+    /// the change has moved on since.
+    fn compared(&self) -> Option<(&CommitId, &CommitId)> {
+        Some((self.shown()?, &self.versions().first()?.commit))
+    }
+
+    fn set_note(&mut self, note: Option<Note>) {
+        self.note = note;
+    }
+
+    fn close(&self) -> &tool_window::Close {
+        &self.close
+    }
+
+    /// A listing of the versions or a file's load runs off the UI thread.
+    fn busy(&self) -> bool {
+        self.listing || self.files.loading()
+    }
+
+    fn code(&self) -> ExitCode {
+        ExitCode::Resolved
+    }
+
+    fn leave_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.selection.focus(window, cx);
     }
 }
 
@@ -530,8 +357,7 @@ impl Render for EvologWindow {
         if !title.is_empty() {
             window.set_window_title(&title);
         }
-        let theme = cx.theme();
-        let (muted, border) = (theme.muted_foreground, theme.border);
+        let muted = cx.theme().muted_foreground;
         let listed = self.evolog.is_some() && !self.listing;
         let summary = listed.then(|| strings::history_summary(self.versions().len()).into());
         let empty = (self.versions().is_empty() && listed)
@@ -541,24 +367,18 @@ impl Render for EvologWindow {
             self.listing,
             cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx)),
         );
-        let (files_header, files_note) = self.files_header(cx);
-        let files_note = files_note.map(|text| pick_list::note(FILES_NOTE_ID, text, muted));
-        let files = pick_list::list(FILES_ID, &self.files_focus, self.file_selection.scroll())
-            .flex_1()
-            .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
-                this.step_file(pick_list::next, cx);
-            }))
-            .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| {
-                this.step_file(pick_list::previous, cx);
-            }))
-            .on_action(cx.listener(Self::open_selected_file))
-            .on_action(cx.listener(Self::leave_files))
-            .children(self.render_files(cx))
-            .children(files_note);
+        let files = version_files::render(
+            self,
+            strings::evolog_select_version(),
+            strings::evolog_no_difference(),
+            cx,
+        );
         let versions = self
             .selection
             .render_in(LIST_ID, |this: &mut Self, step, _, cx| this.step(step, cx), cx)
-            .on_action(cx.listener(|this, _: &Activate, window, cx| this.enter_files(window, cx)))
+            .on_action(cx.listener(|this, _: &Activate, window, cx| {
+                version_files::enter(this, window, cx);
+            }))
             .children(self.render_versions(cx))
             .children(empty);
         let this = cx.entity().downgrade();
@@ -571,17 +391,7 @@ impl Render for EvologWindow {
             tool_window::body()
                 .flex_col()
                 .child(div().flex().flex_1().min_h_0().child(versions))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_h_0()
-                        .border_t_1()
-                        .border_color(border)
-                        .children(files_header)
-                        .child(div().flex().flex_1().min_h_0().child(files)),
-                ),
+                .child(files),
         )
     }
 }

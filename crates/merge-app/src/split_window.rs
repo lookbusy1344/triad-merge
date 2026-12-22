@@ -652,7 +652,7 @@ impl Render for SplitWindow {
             SPLIT_ID,
             strings::split_write(),
             (!self.can_finish(cx), blocked.clone()),
-            Self::finish,
+            |this, _, cx| this.finish(cx),
             cx,
         );
         // git rewrites no earlier commit, so absorb is for jj (spec §1.2).

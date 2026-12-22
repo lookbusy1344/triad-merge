@@ -213,6 +213,37 @@ split-blocked-change = 커밋 { $commit }에 변경이 없습니다
 split-blocked-description = 커밋 { $commit }에 설명이 없습니다
 route-blocked-parallel = { $source }에 자식이 있습니다. ‘{ $parallel }’ 대신 ‘{ $under }’를 선택하세요
 
+## Converge window
+converge-changes = 분기된 변경 { $count }개
+converge-copies = 사본 { $count }개
+converge-rebases = 자손 { $count }개 리베이스
+converge-gains = { $count }개에 충돌 발생
+converge-title = 분기된 변경 수렴
+converge-write = 수렴
+converge-empty = 분기된 변경이 없습니다
+converge-solution = 결과
+converge-parents = 부모
+converge-description = 설명
+converge-author = 작성자
+converge-choose = 선택
+converge-choose-parents = 부모 선택: 사본의 “부모”를 클릭하거나 P를 누르세요
+converge-choose-description = 설명 선택: 사본의 “설명”을 클릭하거나 D를 누르거나 직접 입력하세요
+converge-choose-author = 작성자 선택: 사본의 “작성자”를 클릭하거나 A를 누르세요
+converge-use-parents = 부모 사용
+converge-use-description = 설명 사용
+converge-use-author = 작성자 사용
+converge-parents-descend = 이 사본은 다른 사본의 자손이므로 그 부모는 결과의 부모가 될 수 없습니다
+converge-parents-first = 파일을 보려면 부모를 선택하세요
+converge-field = 결과의 설명
+converge-field-prompt = 설명 선택 또는 입력
+converge-previewing = 결과 미리 보는 중…
+converge-moved = 목록을 만든 뒤 저장소가 바뀌었습니다: 수렴하려면 새로 고치세요
+converge-choice-gone = 선택한 사본이 없어졌습니다: 부모와 작성자를 확인하세요
+converge-clean = 충돌 없음, 리베이스할 자손 없음
+converge-immutable = 변경 불가
+converge-not-in-revset = revset에 없음
+converge-no-difference = 결과와 차이가 없습니다
+
 ## Open dialog
 
 open-title-merge = 병합 열기
@@ -544,6 +575,9 @@ err-no-commit = 커밋 { $commit }이(가) 없습니다. 커밋은 { $count }개
 err-empty-commit = 커밋 { $commit }에 들어가는 변경이 없습니다
 err-parallel-with-children = { $commit }에 자식이 있습니다. --parallel은 자식이 없는 커밋만 나눕니다
 err-hidden-source = { $rev }는 숨겨진 커밋을 가리킵니다: 이후 작업이 다시 쓰거나 버렸습니다
+err-several-divergent = 분기된 변경이 { $count }개 있습니다. -r 'change_id(CHANGE)'로 하나를 지정하세요: { $changes }
+err-not-a-copy = { $copy }은(는) { $change }의 사본 하나를 가리키지 않습니다
+err-copy-descends = { $copy }은(는) 다른 사본의 자손이므로 그 부모를 해결 결과의 부모로 쓸 수 없습니다
 err-dragged-path = { $path }도 변경됩니다. 파일과 그 파일을 대체하는 디렉터리를 함께 옮기세요
 err-repository-moved = 작업 { $op } 이후 저장소가 바뀌었습니다. 헝크를 다시 나열하세요
 err-not-listing-token = { $token }은(는) 목록의 토큰이 아닙니다. 변경을 다시 나열하세요
@@ -559,6 +593,7 @@ err-sparse-index = triad는 스파스 인덱스를 읽을 수 없습니다. git 
 err-changed-since-absorb = 흡수 이후 저장소가 바뀌어 되돌리지 않습니다. { -see-op-log }
 err-changed-since-split = 분할 이후 저장소가 바뀌어 되돌리지 않습니다. { -see-op-log }
 err-changed-since-preview = 작업 { $op }에서 미리 본 이후 저장소가 바뀌었습니다. { -nothing-written }
+err-changed-during-write = 쓰는 동안 저장소가 바뀌었습니다. { -nothing-written }. 다시 시도하세요
 err-same-file = { $path }을(를) 저장할 수 없습니다: 양쪽이 이 파일이며 편집 내용이 다릅니다
 err-edited-while-stale = 작업 사본에 오래된 동안 만든 편집이 있습니다. 기록하려면 jj workspace update-stale을 실행하세요
 -nothing-written = 아무것도 쓰지 않았습니다

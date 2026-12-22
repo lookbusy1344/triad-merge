@@ -12,6 +12,7 @@ mod choices;
 mod chrome;
 mod collapse;
 mod common;
+mod converge;
 mod diff;
 mod diff_resolve;
 mod dirs;

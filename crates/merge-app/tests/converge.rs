@@ -1,0 +1,1044 @@
+//! Headless tests of the converge window (spec §7.5.7): the divergent changes with their
+//! copies, the values the user chooses, the files of the solution, the write and the exit
+//! code.
+
+mod jj_repo {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+    use merge_app::MergeWindow;
+    use merge_app::converge_window::{
+        self, ConvergeStart, ConvergeWindow, EMPTY_ID, FIELD_ID, FILES_NOTE_ID, FILES_SUMMARY_ID,
+        FOOTER_ID, NOTE_ID, REFRESH_ID, SOLUTION_ID, SUMMARY_ID, WRITE_ID, change_id, copy_id,
+        file_id, outside_id, take_id,
+    };
+    use merge_app::diff_window::DiffWindow;
+    use merge_app::stack_window::StackWindow;
+    use merge_app::{ExitCode, WindowSettings};
+    use merge_core::diff::DiffOptions;
+    use merge_core::diff2::Side;
+    use merge_core::document::MergeOptions;
+    use merge_session::jj_native::ConvergeValue::{Author, Description, Parents};
+    use merge_session::jj_native::{ConvergeMode, ConvergeRequest, DescriptionChoice, converge};
+    use vcs_jj::config::ConfigEnv;
+    use vcs_jj::testing::{Committed, Copied, Fixture};
+
+    use crate::common::tool_window::{
+        Kind, LIST_INSET, ROW_HEIGHT, SIDE, assert_frame, assert_refresh,
+    };
+    use crate::common::{
+        act, bounds, click_and_wait as click, is_enabled, is_selected, is_toggled, label,
+        only_window, press_and_wait as press, right_click, shown, type_text, viewport_width,
+        windows,
+    };
+
+    const SHORT: usize = 8;
+    const G: &[u8] = b"a\nb\nc\nd\ne\n";
+    const G_FIRST: &[u8] = b"A\nb\nc\nd\ne\n";
+    const G_LAST: &[u8] = b"a\nb\nc\nd\nE\n";
+
+    /// ⌘ on macOS, Ctrl elsewhere.
+    const SECONDARY: &str = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
+
+    fn short(commit: &Committed) -> &str {
+        &commit.commit[..SHORT]
+    }
+
+    /// A change on `base` with two copies, in the order that the window lists them.
+    struct Copies {
+        fixture: Fixture,
+        base: Committed,
+        one: Committed,
+        top: Committed,
+        low: Committed,
+    }
+
+    /// The copies hold these descriptions and these versions of `g`.
+    fn copies([top, low]: [(&str, &[u8]); 2]) -> Copies {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base\n", &[("g", G)]);
+        let one = fixture.commit_on(&[&base], "one\n", &[("g", G)]);
+        let (top, low) = add_copies(&fixture, &base, &one, [top, low]);
+        Copies { fixture, base, one, top, low }
+    }
+
+    fn add_copies(
+        fixture: &Fixture,
+        base: &Committed,
+        one: &Committed,
+        [top, low]: [(&str, &[u8]); 2],
+    ) -> (Committed, Committed) {
+        let copies = [(&[base][..], low.0, &[("g", low.1)][..]), (&[base], top.0, &[("g", top.1)])];
+        let mut made = fixture.diverge(one, &copies);
+        let top = made.remove(1);
+        (top, made.remove(0))
+    }
+
+    /// jj finds each value, and the files merge.
+    fn solvable() -> Copies {
+        copies([("one\n", G_FIRST), ("one\n", G_LAST)])
+    }
+
+    /// The description needs a choice.
+    fn undescribed() -> Copies {
+        copies([("top\n\nmore\n", G_FIRST), ("low\n", G_LAST)])
+    }
+
+    /// The files conflict in `g`.
+    fn conflicting() -> Copies {
+        copies([("one\n", b"x\nb\nc\nd\ne\n"), ("one\n", b"y\nb\nc\nd\ne\n")])
+    }
+
+    /// The parents need a choice: the change moved onto `left` and onto `right`.
+    fn moved() -> (Copies, Committed, Committed) {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base\n", &[("g", G)]);
+        let left = fixture.commit_on(&[&base], "left\n", &[("g", G)]);
+        let right = fixture.commit_on(&[&base], "right\n", &[("g", G)]);
+        let one = fixture.commit_on(&[&base], "one\n", &[("g", G)]);
+        let copies: [Copied<'_>; 2] =
+            [(&[&right], "one\n", &[("g", G_LAST)]), (&[&left], "one\n", &[("g", G_FIRST)])];
+        let mut made = fixture.diverge(&one, &copies);
+        let top = made.remove(1);
+        let low = made.remove(0);
+        (Copies { fixture, base, one, top, low }, left, right)
+    }
+
+    struct Started {
+        window: AnyWindowHandle,
+        view: Entity<ConvergeWindow>,
+        finished: crate::common::Finished,
+        reports: Rc<RefCell<Vec<String>>>,
+        /// Keeps the user's jj config on disk, because each command of the window reads it.
+        _config: Option<tempfile::TempDir>,
+    }
+
+    impl Started {
+        fn reports(&self) -> Vec<String> {
+            self.reports.borrow().clone()
+        }
+    }
+
+    fn start(cx: &mut TestAppContext, fixture: &Fixture) -> Started {
+        start_on(cx, fixture, &[])
+    }
+
+    fn start_on(cx: &mut TestAppContext, fixture: &Fixture, revsets: &[&str]) -> Started {
+        start_and(cx, fixture, revsets, || ())
+    }
+
+    /// Start with `revset` as the user's `revsets.converge`, and no revset as an argument.
+    fn start_with_setting(cx: &mut TestAppContext, fixture: &Fixture, revset: &str) -> Started {
+        let config = tempfile::tempdir().expect("a temporary directory");
+        let path = config.path().join("config.toml");
+        std::fs::write(&path, format!("revsets.converge = \"{revset}\"\n")).expect("written");
+        let path = path.to_str().expect("UTF-8").to_owned();
+        let environment = std::collections::HashMap::from([("JJ_CONFIG".to_owned(), path)]);
+        let env = ConfigEnv { environment, ..ConfigEnv::default() };
+        let started = start_in(cx, fixture, &[], env, || ());
+        Started { _config: Some(config), ..started }
+    }
+
+    /// `written` runs after each write, before the window lists again.
+    fn start_and(
+        cx: &mut TestAppContext,
+        fixture: &Fixture,
+        revsets: &[&str],
+        written: impl Fn() + 'static,
+    ) -> Started {
+        start_in(cx, fixture, revsets, ConfigEnv::default(), written)
+    }
+
+    fn start_in(
+        cx: &mut TestAppContext,
+        fixture: &Fixture,
+        revsets: &[&str],
+        env: ConfigEnv,
+        written: impl Fn() + 'static,
+    ) -> Started {
+        let start = ConvergeStart {
+            cwd: fixture.root().as_std_path().to_owned(),
+            revsets: revsets.iter().map(|&revset| revset.to_owned()).collect(),
+            options: MergeOptions::default(),
+            listed: None,
+            diff: DiffOptions::default(),
+            settings: WindowSettings::default(),
+            discovery: merge_session::repository::Discovery::new(env),
+            watch: false,
+        };
+        let reports = Rc::new(RefCell::new(Vec::new()));
+        let record = Rc::clone(&reports);
+        let print = move |report: &str| {
+            record.borrow_mut().push(report.to_owned());
+            written();
+        };
+        let started = crate::common::start_tool(cx, start, |start, exit, cx| {
+            converge_window::start(start, print, exit, cx)
+        });
+        let crate::common::Started { window, view, finished } = started;
+        Started { window, view, finished, reports, _config: None }
+    }
+
+    /// The visible commits of `commit`'s change.
+    fn visible(fixture: &Fixture, commit: &Committed) -> Vec<Committed> {
+        let all = fixture.visible_commits().into_iter().map(|one| one.commit);
+        all.filter(|one| one.change_id == commit.change_id).collect()
+    }
+
+    /// The one visible commit of `commit`'s change, with its description.
+    fn solution(fixture: &Fixture, commit: &Committed) -> (Committed, String) {
+        let mut found = visible(fixture, commit);
+        assert_eq!(found.len(), 1, "the commits of the change: {found:?}");
+        let found = found.remove(0);
+        let description = fixture.description(&found);
+        (found, description)
+    }
+
+    fn dots(
+        cx: &mut TestAppContext,
+        started: &Started,
+        value: merge_session::jj_native::ConvergeValue,
+    ) -> [bool; 2] {
+        [0, 1].map(|copy| is_toggled(cx, started.window, take_id(copy, value)))
+    }
+
+    #[gpui_kit::test]
+    fn the_window_lists_a_change_with_its_solution_and_its_copies(cx: &mut TestAppContext) {
+        let Copies { fixture, base, top, low, .. } = solvable();
+        fixture.set_bookmark("topic", &low);
+        let started = start(cx, &fixture);
+        let window = started.window;
+        assert_eq!(label(cx, window, SUMMARY_ID), "1 divergent change");
+        assert_eq!(label(cx, window, change_id(0)), top.change_id[..SHORT]);
+        let solution = label(cx, window, SOLUTION_ID);
+        assert!(
+            solution.starts_with(&format!("Solution parents: {} author: ", short(&base))),
+            "{solution}"
+        );
+        assert_eq!(label(cx, window, copy_id(0)), format!("{} one", short(&top)));
+        assert_eq!(label(cx, window, copy_id(1)), format!("{} topic one", short(&low)));
+        assert!(is_selected(cx, window, copy_id(0)));
+        assert_eq!(cx.read(|cx| started.view.read(cx).description(cx)), "one");
+        // The first copy lacks the edit of the other to `g`.
+        assert_eq!(label(cx, window, FILES_SUMMARY_ID), format!("1 file since {}", short(&top)));
+        assert_eq!(label(cx, window, file_id(0)), "g modified");
+        assert_eq!(label(cx, window, FOOTER_ID), "No conflicts, no descendants to rebase");
+        assert!(is_enabled(cx, window, WRITE_ID));
+    }
+
+    #[gpui_kit::test]
+    fn converge_writes_the_solution_and_ends_the_run(cx: &mut TestAppContext) {
+        let Copies { fixture, top, .. } = solvable();
+        let started = start(cx, &fixture);
+        click(cx, started.window, WRITE_ID);
+        let (commit, description) = solution(&fixture, &top);
+        assert_eq!(description, "one\n");
+        assert_eq!(fixture.tree_text(&commit)["g"], "A\nb\nc\nd\nE\n");
+        assert_eq!(
+            started.reports(),
+            [format!("converged 2 copies of {} into {}", &top.change_id[..SHORT], short(&commit))]
+        );
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn a_description_that_needs_a_choice_keeps_converge_off_until_a_copy_gives_it(
+        cx: &mut TestAppContext,
+    ) {
+        let Copies { fixture, top, low, .. } = undescribed();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        assert_eq!(
+            label(cx, window, NOTE_ID),
+            "Choose the description: click “description” on a copy, press D, or type one"
+        );
+        assert!(!is_enabled(cx, window, WRITE_ID));
+        assert_eq!(dots(cx, &started, Description), [false, false]);
+        // Enter on the copy does nothing yet.
+        press(cx, window, "enter");
+        assert_eq!(visible(&fixture, &top).len(), 2);
+        // The files need no description.
+        assert_eq!(label(cx, window, file_id(0)), "g modified");
+
+        click(cx, window, take_id(1, Description));
+        assert_eq!(dots(cx, &started, Description), [false, true]);
+        assert_eq!(cx.read(|cx| started.view.read(cx).description(cx)), "low");
+        click(cx, window, take_id(0, Description));
+        assert_eq!(dots(cx, &started, Description), [true, false]);
+        assert!(is_enabled(cx, window, WRITE_ID));
+        // A button takes a value and leaves the selection.
+        assert!(is_selected(cx, window, copy_id(0)));
+        press(cx, window, "enter");
+        assert_eq!(solution(&fixture, &low).1, "top\n\nmore\n");
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn a_description_that_jj_does_not_find_starts_empty_and_takes_a_typed_text(
+        cx: &mut TestAppContext,
+    ) {
+        let Copies { fixture, top, .. } = undescribed();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        assert_eq!(cx.read(|cx| started.view.read(cx).description(cx)), "");
+        click(cx, window, FIELD_ID);
+        // P, D and A are text in the field.
+        type_text(cx, window, "pda typed");
+        cx.run_until_parked();
+        assert_eq!(cx.read(|cx| started.view.read(cx).description(cx)), "pda typed");
+        assert_eq!(dots(cx, &started, Description), [false, false]);
+        assert!(is_enabled(cx, window, WRITE_ID));
+        // An empty field is no choice again.
+        press(cx, window, &format!("{SECONDARY}-a"));
+        press(cx, window, "backspace");
+        assert!(!is_enabled(cx, window, WRITE_ID));
+        type_text(cx, window, "typed again");
+        cx.run_until_parked();
+        click(cx, window, WRITE_ID);
+        assert_eq!(solution(&fixture, &top).1, "typed again\n");
+    }
+
+    #[gpui_kit::test]
+    fn an_empty_description_of_a_copy_is_a_choice(cx: &mut TestAppContext) {
+        let Copies { fixture, low, .. } = copies([("top", b"1\n"), ("", b"1\n")]);
+        let started = start(cx, &fixture);
+        let window = started.window;
+        assert_eq!(dots(cx, &started, Description), [false, false]);
+        assert!(!is_enabled(cx, window, WRITE_ID));
+        click(cx, window, take_id(1, Description));
+        assert_eq!(dots(cx, &started, Description), [false, true]);
+        click(cx, window, WRITE_ID);
+        assert_eq!(solution(&fixture, &low).1, "");
+    }
+
+    #[gpui_kit::test]
+    fn an_undo_in_the_field_takes_back_the_description_of_a_copy(cx: &mut TestAppContext) {
+        let Copies { fixture, .. } = undescribed();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        click(cx, window, FIELD_ID);
+        press(cx, window, &format!("{SECONDARY}-a"));
+        type_text(cx, window, "typed");
+        cx.run_until_parked();
+        click(cx, window, take_id(0, Description));
+        assert_eq!(cx.read(|cx| started.view.read(cx).description(cx)), "top\n\nmore");
+        click(cx, window, FIELD_ID);
+        press(cx, window, &format!("{SECONDARY}-z"));
+        assert_eq!(cx.read(|cx| started.view.read(cx).description(cx)), "typed");
+        assert_eq!(dots(cx, &started, Description), [false, false]);
+    }
+
+    #[gpui_kit::test]
+    fn the_parents_come_first_and_give_the_files(cx: &mut TestAppContext) {
+        let (Copies { fixture, top, .. }, left, right) = moved();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        assert_eq!(
+            label(cx, window, NOTE_ID),
+            "Choose the parents: click “parents” on a copy, or press P"
+        );
+        assert!(label(cx, window, SOLUTION_ID).starts_with("Solution parents: choose author: "));
+        assert_eq!(label(cx, window, FILES_NOTE_ID), "Choose the parents to see the files");
+        press(cx, window, "down");
+        press(cx, window, "p");
+        let label_of = |cx: &mut TestAppContext| label(cx, window, SOLUTION_ID);
+        assert!(label_of(cx).starts_with(&format!("Solution parents: {} ", short(&right))));
+        assert_eq!(dots(cx, &started, Parents), [false, true]);
+        assert_eq!(label(cx, window, file_id(0)), "g modified");
+        click(cx, window, take_id(0, Parents));
+        assert!(label_of(cx).starts_with(&format!("Solution parents: {} ", short(&left))));
+        click(cx, window, WRITE_ID);
+        let (commit, _) = solution(&fixture, &top);
+        assert_eq!(fixture.parents_of(&commit), [left.commit]);
+        assert_eq!(fixture.tree_text(&commit)["g"], "A\nb\nc\nd\nE\n");
+    }
+
+    #[gpui_kit::test]
+    fn a_copy_that_descends_from_another_cannot_give_the_parents(cx: &mut TestAppContext) {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base\n", &[("g", G)]);
+        let one = fixture.commit_on(&[&base], "one\n", &[("g", G_FIRST)]);
+        let _child = fixture.divergent_copy(&one, &[&one], "one\n");
+        let started = start(cx, &fixture);
+        let window = started.window;
+        assert!(!is_enabled(cx, window, take_id(0, Parents)));
+        assert!(is_enabled(cx, window, take_id(1, Parents)));
+        press(cx, window, "p");
+        assert!(!is_toggled(cx, window, take_id(0, Parents)));
+    }
+
+    #[gpui_kit::test]
+    fn the_author_of_a_copy_goes_into_the_solution(cx: &mut TestAppContext) {
+        let Copies { fixture, low, .. } = solvable();
+        let renamed = fixture.reauthor(&low, "Other", "other@example.com");
+        let started = start(cx, &fixture);
+        let window = started.window;
+        // jj finds the author: one copy alone changed it.
+        assert!(label(cx, window, SOLUTION_ID).ends_with("author: Other"));
+        let other = usize::from(!is_toggled(cx, window, take_id(0, Author)));
+        assert!(is_toggled(cx, window, take_id(other, Author)));
+        press(cx, window, if other == 0 { "down" } else { "up" });
+        press(cx, window, "a");
+        assert!(!label(cx, window, SOLUTION_ID).ends_with("author: Other"));
+        assert!(is_enabled(cx, window, WRITE_ID));
+        click(cx, window, WRITE_ID);
+        assert_eq!(visible(&fixture, &renamed).len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn a_file_opens_with_the_copy_beside_the_solution(cx: &mut TestAppContext) {
+        let Copies { fixture, .. } = solvable();
+        let started = start(cx, &fixture);
+        click(cx, started.window, copy_id(1));
+        click(cx, started.window, file_id(0));
+        let (_, diff) = only_window::<DiffWindow>(cx);
+        let texts = [Side::Left, Side::Right]
+            .map(|side| cx.read(|cx| diff.read(cx).document().text(side).to_string()));
+        assert_eq!(texts, ["a\nb\nc\nd\nE\n", "A\nb\nc\nd\nE\n"]);
+        // Close brings the open window forward and stays.
+        press(cx, started.window, "escape");
+        assert_eq!(started.finished.codes(), []);
+    }
+
+    #[gpui_kit::test]
+    fn a_conflicted_file_comes_first_and_opens_in_the_merge_window(cx: &mut TestAppContext) {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base\n", &[("a", b"1\n"), ("g", b"1\n")]);
+        let one = fixture.commit_on(&[&base], "one\n", &[("a", b"1\n"), ("g", b"1\n")]);
+        let copies: [Copied<'_>; 2] = [
+            (&[&base], "one\n", &[("a", b"2\n"), ("g", b"x\n")]),
+            (&[&base], "one\n", &[("a", b"1\n"), ("g", b"y\n")]),
+        ];
+        let _ = fixture.diverge(&one, &copies);
+        let started = start(cx, &fixture);
+        let window = started.window;
+        assert_eq!(label(cx, window, file_id(0)), "g modified, Conflicted");
+        assert_eq!(label(cx, window, file_id(1)), "a modified");
+        assert_eq!(label(cx, window, FOOTER_ID), "1 conflict");
+        click(cx, window, file_id(0));
+        assert_eq!(windows::<MergeWindow>(cx).len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn the_footer_counts_the_descendants_and_their_new_conflicts(cx: &mut TestAppContext) {
+        let Copies { fixture, top, low, .. } = solvable();
+        // The solution changes the first line under the child of `low`, which changes it too.
+        fixture.commit_on(&[&low], "clash\n", &[("g", b"z\nb\nc\nd\nE\n")]);
+        fixture.commit_on(&[&top], "clean\n", &[("g", G_FIRST), ("h", b"h\n")]);
+        let started = start(cx, &fixture);
+        assert_eq!(
+            label(cx, started.window, FOOTER_ID),
+            "2 descendants rebase · 1 gets a conflict"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_repository_that_moved_since_the_preview_is_not_written(cx: &mut TestAppContext) {
+        let Copies { fixture, base, top, .. } = undescribed();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        click(cx, window, take_id(0, Description));
+        fixture.commit_on(&[&base], "elsewhere\n", &[("g", G)]);
+        click(cx, window, WRITE_ID);
+        assert_eq!(visible(&fixture, &top).len(), 2);
+        assert_eq!(started.reports(), [""; 0]);
+        let note = label(cx, window, NOTE_ID);
+        assert!(note.contains("nothing is written"), "{note}");
+        assert!(!is_enabled(cx, window, WRITE_ID));
+        // Refresh keeps the choice.
+        click(cx, window, REFRESH_ID);
+        assert_eq!(dots(cx, &started, Description), [true, false]);
+        click(cx, window, WRITE_ID);
+        assert_eq!(solution(&fixture, &top).1, "top\n\nmore\n");
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn a_conflict_in_the_solution_opens_the_stack_window_in_the_same_window(
+        cx: &mut TestAppContext,
+    ) {
+        let Copies { fixture, top, .. } = conflicting();
+        // A conflict elsewhere is not listed.
+        let other = fixture.commit_on(&[], "other\n", &[("g", b"o\n")]);
+        let clash = fixture.commit_on(&[], "clash\n", &[("g", b"p\n")]);
+        fixture.commit_merged(&[&other, &clash], "elsewhere\n", &[]);
+        let started = start(cx, &fixture);
+        click(cx, started.window, WRITE_ID);
+        let (window, stack) = only_window::<StackWindow>(cx);
+        assert_eq!(window, started.window);
+        assert_eq!(windows::<ConvergeWindow>(cx).len(), 0);
+        let listed: Vec<String> = cx.read(|cx| {
+            stack.read(cx).commits().iter().map(|commit| commit.change_id.clone()).collect()
+        });
+        assert_eq!(listed, [top.change_id]);
+        assert_eq!(started.finished.codes(), []);
+        assert!(started.reports()[0].ends_with("\n  conflict in g"), "{:?}", started.reports());
+        press(cx, window, "escape");
+        assert_eq!(started.finished.codes(), [ExitCode::Conflicts]);
+    }
+
+    /// Two divergent changes, the later one first.
+    fn both() -> (Fixture, [Committed; 2]) {
+        let Copies { fixture, base, top, .. } = undescribed();
+        let next = fixture.commit_on(&[&base], "next\n", &[("g", G)]);
+        let made = [("next\n", G_FIRST), ("next\n", G_LAST)];
+        let (next, _) = add_copies(&fixture, &base, &next, made);
+        (fixture, [next, top])
+    }
+
+    #[gpui_kit::test]
+    fn another_change_shows_on_one_row_until_it_is_selected(cx: &mut TestAppContext) {
+        let (fixture, [next, first]) = both();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        assert_eq!(label(cx, window, SUMMARY_ID), "2 divergent changes");
+        assert_eq!(label(cx, window, change_id(0)), next.change_id[..SHORT]);
+        let row = label(cx, window, change_id(1));
+        assert_eq!(row, format!("{} top 2 copies", &first.change_id[..SHORT]));
+        press(cx, window, "down");
+        press(cx, window, "down");
+        assert!(is_selected(cx, window, change_id(1)));
+        // The files stay on the last copy until Enter selects the change.
+        press(cx, window, "enter");
+        assert_eq!(label(cx, window, change_id(1)), first.change_id[..SHORT]);
+        assert_eq!(
+            label(cx, window, change_id(0)),
+            format!("{} next 2 copies", &next.change_id[..SHORT])
+        );
+        assert!(is_selected(cx, window, copy_id(0)));
+        click(cx, window, take_id(0, Description));
+        press(cx, window, "enter");
+        assert_eq!(visible(&fixture, &first).len(), 1);
+        assert_eq!(visible(&fixture, &next).len(), 2);
+        // The window lists again, and the next write ends the run.
+        assert_eq!(label(cx, window, SUMMARY_ID), "1 divergent change");
+        assert_eq!(started.finished.codes(), []);
+        press(cx, window, "enter");
+        assert_eq!(visible(&fixture, &next).len(), 1);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn a_listing_that_fails_after_a_write_leaves_no_files_of_the_written_change(
+        cx: &mut TestAppContext,
+    ) {
+        let (fixture, [next, first]) = both();
+        let root = fixture.root().as_std_path().to_owned();
+        let away = root.with_extension("away");
+        let (from, to) = (root.clone(), away.clone());
+        let started =
+            start_and(cx, &fixture, &[], move || std::fs::rename(&from, &to).expect("moved"));
+        let window = started.window;
+        // The last change of the list, so that no change takes its place.
+        click(cx, window, change_id(1));
+        click(cx, window, take_id(0, Description));
+        assert!(shown(cx, window, file_id(0)));
+        click(cx, window, WRITE_ID);
+        assert_eq!(started.reports().len(), 1);
+        assert_eq!(label(cx, window, SUMMARY_ID), "1 divergent change");
+        assert_eq!(label(cx, window, change_id(0)), next.change_id[..SHORT]);
+        assert!(is_selected(cx, window, copy_id(0)));
+        assert!(!shown(cx, window, file_id(0)));
+        assert!(!is_enabled(cx, window, WRITE_ID));
+        std::fs::rename(&away, &root).expect("moved back");
+        assert_eq!(visible(&fixture, &first).len(), 1);
+        click(cx, window, REFRESH_ID);
+        assert!(shown(cx, window, file_id(0)));
+        assert!(is_enabled(cx, window, WRITE_ID));
+    }
+
+    #[gpui_kit::test]
+    fn a_file_does_not_open_while_the_solution_is_written(cx: &mut TestAppContext) {
+        let (fixture, [next, _]) = both();
+        let started = start(cx, &fixture);
+        act(cx, started.window, |window, cx| {
+            window.click(WRITE_ID, cx);
+            window.click(file_id(0), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(visible(&fixture, &next).len(), 1);
+        assert_eq!(windows::<DiffWindow>(cx).len(), 0);
+        // The files of the next change open again.
+        click(cx, started.window, take_id(0, Description));
+        click(cx, started.window, file_id(0));
+        assert_eq!(windows::<DiffWindow>(cx).len(), 1);
+    }
+
+    #[gpui_kit::test(iterations = 5)]
+    fn no_file_window_stays_when_the_stack_window_takes_over(cx: &mut TestAppContext) {
+        let Copies { fixture, .. } = conflicting();
+        let started = start(cx, &fixture);
+        act(cx, started.window, |window, cx| {
+            window.click(WRITE_ID, cx);
+            window.click(file_id(0), cx);
+        });
+        cx.run_until_parked();
+        let (window, _) = only_window::<StackWindow>(cx);
+        assert_eq!(cx.update(|cx| cx.windows()), [window]);
+    }
+
+    #[gpui_kit::test]
+    fn the_author_of_the_working_copy_stays_chosen_after_an_edit_on_disk(cx: &mut TestAppContext) {
+        let Copies { fixture, top, low, .. } = solvable();
+        let _ = fixture.reauthor(&low, "Other", "other@example.com");
+        fixture.edit(&top);
+        fixture.check_out_to_disk();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        assert!(label(cx, window, SOLUTION_ID).ends_with("author: Other"));
+        let mine = usize::from(is_toggled(cx, window, take_id(0, Author)));
+        click(cx, window, take_id(mine, Author));
+        assert!(label(cx, window, SOLUTION_ID).ends_with("author: triad"));
+        // The next snapshot gives `@` another commit ID.
+        fixture.write("new", b"new\n");
+        click(cx, window, WRITE_ID);
+        assert_eq!(visible(&fixture, &top).len(), 2);
+        click(cx, window, REFRESH_ID);
+        assert!(label(cx, window, SOLUTION_ID).ends_with("author: triad"));
+        assert!(!shown(cx, window, NOTE_ID));
+        assert!(is_enabled(cx, window, WRITE_ID));
+    }
+
+    #[gpui_kit::test]
+    fn the_parents_of_the_working_copy_stay_chosen_after_an_edit_on_disk(cx: &mut TestAppContext) {
+        let (Copies { fixture, top, .. }, left, _) = moved();
+        fixture.edit(&top);
+        fixture.check_out_to_disk();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        let mine = usize::from(!label(cx, window, copy_id(0)).contains(short(&top)));
+        click(cx, window, take_id(mine, Parents));
+        fixture.write("new", b"new\n");
+        click(cx, window, WRITE_ID);
+        assert_eq!(visible(&fixture, &top).len(), 2);
+        click(cx, window, REFRESH_ID);
+        assert!(!shown(cx, window, NOTE_ID));
+        click(cx, window, WRITE_ID);
+        let (solution, _) = solution(&fixture, &top);
+        assert_eq!(fixture.parents_of(&solution), [left.commit]);
+    }
+
+    #[gpui_kit::test]
+    fn a_refresh_says_that_a_chosen_copy_is_gone(cx: &mut TestAppContext) {
+        let Copies { fixture, top, low, .. } = solvable();
+        let _ = fixture.reauthor(&low, "Other", "other@example.com");
+        let started = start(cx, &fixture);
+        let window = started.window;
+        let mine = usize::from(is_toggled(cx, window, take_id(0, Author)));
+        click(cx, window, take_id(mine, Author));
+        let _ = fixture.reauthor(&top, "Other", "other@example.com");
+        click(cx, window, REFRESH_ID);
+        assert_eq!(
+            label(cx, window, NOTE_ID),
+            "A copy that you chose is gone: check the parents and the author"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_conflict_that_the_stack_window_cannot_list_ends_the_run_with_1(cx: &mut TestAppContext) {
+        let Copies { fixture, .. } = conflicting();
+        let root = fixture.root().as_std_path().to_owned();
+        let away = root.with_extension("away");
+        let (from, to) = (root.clone(), away.clone());
+        let started =
+            start_and(cx, &fixture, &[], move || std::fs::rename(&from, &to).expect("moved"));
+        click(cx, started.window, WRITE_ID);
+        let (window, stack) = only_window::<StackWindow>(cx);
+        assert!(cx.read(|cx| stack.read(cx).note().is_some()));
+        press(cx, window, "escape");
+        std::fs::rename(&away, &root).expect("moved back");
+        assert_eq!(started.finished.codes(), [ExitCode::Conflicts]);
+    }
+
+    #[gpui_kit::test]
+    fn copies_named_by_commit_id_converge_and_end_the_run(cx: &mut TestAppContext) {
+        let Copies { fixture, top, low, .. } = solvable();
+        let started = start_on(cx, &fixture, &[&top.commit, &low.commit]);
+        click(cx, started.window, WRITE_ID);
+        assert_eq!(visible(&fixture, &top).len(), 1);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    /// Where the user names the commits.
+    #[derive(Clone, Copy)]
+    enum Named {
+        Argument,
+        Setting,
+    }
+
+    /// Converge the two changes that have the copies `ids`, the lower one first.
+    fn converge_both(
+        cx: &mut TestAppContext,
+        fixture: &Fixture,
+        ids: &[&str],
+        named: Named,
+    ) -> Started {
+        let started = match named {
+            Named::Argument => start_on(cx, fixture, ids),
+            Named::Setting => start_with_setting(cx, fixture, &ids.join(" | ")),
+        };
+        let window = started.window;
+        assert_eq!(label(cx, window, SUMMARY_ID), "2 divergent changes");
+        click(cx, window, change_id(1));
+        click(cx, window, WRITE_ID);
+        assert_eq!(label(cx, window, SUMMARY_ID), "1 divergent change");
+        assert!(!shown(cx, window, NOTE_ID));
+        click(cx, window, REFRESH_ID);
+        assert!(!shown(cx, window, NOTE_ID));
+        assert_eq!(started.finished.codes(), []);
+        click(cx, window, WRITE_ID);
+        started
+    }
+
+    fn converge_two_changes(cx: &mut TestAppContext, named: Named) {
+        let Copies { fixture, base, top, low, .. } = solvable();
+        let next = fixture.commit_on(&[&base], "next\n", &[("g", G)]);
+        let made = [("next\n", G_FIRST), ("next\n", G_LAST)];
+        let (next, other) = add_copies(&fixture, &base, &next, made);
+        let ids = [&top, &low, &next, &other].map(|copy| copy.commit.as_str());
+        let started = converge_both(cx, &fixture, &ids, named);
+        assert_eq!([&top, &next].map(|one| visible(&fixture, one).len()), [1, 1]);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn two_changes_named_by_commit_id_converge_one_after_the_other(cx: &mut TestAppContext) {
+        converge_two_changes(cx, Named::Argument);
+    }
+
+    #[gpui_kit::test]
+    fn two_changes_that_the_setting_names_converge_one_after_the_other(cx: &mut TestAppContext) {
+        converge_two_changes(cx, Named::Setting);
+    }
+
+    fn converge_a_change_that_the_first_write_rebases(cx: &mut TestAppContext, named: Named) {
+        let Copies { fixture, top, low, .. } = solvable();
+        let above = fixture.commit_on(&[&top], "above\n", &[("g", G_FIRST)]);
+        let copies: [Copied<'_>; 2] = [
+            (&[&top], "above\n", &[("g", G_FIRST), ("h", b"h\n")]),
+            (&[&top], "above\n", &[("g", G_FIRST), ("i", b"i\n")]),
+        ];
+        let made = fixture.diverge(&above, &copies);
+        let ids = [&top, &low, &made[0], &made[1]].map(|copy| copy.commit.as_str());
+        let started = converge_both(cx, &fixture, &ids, named);
+        let (below, _) = solution(&fixture, &top);
+        let (above, _) = solution(&fixture, &above);
+        assert_eq!(fixture.parents_of(&above), [below.commit]);
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn a_change_that_the_first_write_rebases_stays_named_by_its_commit_ids(
+        cx: &mut TestAppContext,
+    ) {
+        converge_a_change_that_the_first_write_rebases(cx, Named::Argument);
+    }
+
+    #[gpui_kit::test]
+    fn a_change_that_the_first_write_rebases_stays_named_by_the_setting(cx: &mut TestAppContext) {
+        converge_a_change_that_the_first_write_rebases(cx, Named::Setting);
+    }
+
+    #[gpui_kit::test]
+    fn escape_closes_the_window_after_the_field_with_the_focus_goes(cx: &mut TestAppContext) {
+        let Copies { fixture, top, .. } = undescribed();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        click(cx, window, FIELD_ID);
+        // Another program converges the change.
+        let elsewhere = ConvergeRequest {
+            revsets: &[],
+            change: None,
+            parents_of: None,
+            description: Some(DescriptionChoice::Text("elsewhere\n")),
+            author_of: None,
+            replaced: &[],
+            mode: ConvergeMode::Write,
+        };
+        let discovery = merge_session::repository::Discovery::new(ConfigEnv::default());
+        converge(fixture.root().as_std_path(), &elsewhere, &discovery).expect("converged");
+        assert_eq!(visible(&fixture, &top).len(), 1);
+        click(cx, window, REFRESH_ID);
+        assert!(shown(cx, window, EMPTY_ID));
+        press(cx, window, "escape");
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    /// Click Converge, then press Escape before the write ends.
+    fn converge_and_close(cx: &mut TestAppContext, window: AnyWindowHandle) {
+        act(cx, window, |window, cx| {
+            window.click(WRITE_ID, cx);
+            window.press("escape", cx);
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn a_close_during_a_write_asks_about_the_choice_of_another_change(cx: &mut TestAppContext) {
+        let (fixture, [next, first]) = both();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        click(cx, window, change_id(1));
+        click(cx, window, take_id(0, Description));
+        click(cx, window, change_id(0));
+        converge_and_close(cx, window);
+        assert_eq!(visible(&fixture, &next).len(), 1);
+        assert_eq!(started.finished.codes(), []);
+        assert!(cx.has_pending_prompt());
+        cx.simulate_prompt_answer("Keep Editing");
+        cx.run_until_parked();
+        click(cx, window, WRITE_ID);
+        assert_eq!(solution(&fixture, &first).1, "top\n\nmore\n");
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn a_close_during_a_write_that_loses_nothing_ends_the_run(cx: &mut TestAppContext) {
+        let (fixture, [next, _]) = both();
+        let started = start(cx, &fixture);
+        converge_and_close(cx, started.window);
+        assert_eq!(visible(&fixture, &next).len(), 1);
+        assert_eq!(started.finished.codes(), [ExitCode::Conflicts]);
+    }
+
+    #[gpui_kit::test]
+    fn a_close_during_a_write_that_is_refused_keeps_the_window(cx: &mut TestAppContext) {
+        let Copies { fixture, base, top, .. } = undescribed();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        click(cx, window, take_id(0, Description));
+        fixture.commit_on(&[&base], "elsewhere\n", &[("g", G)]);
+        converge_and_close(cx, window);
+        assert_eq!(visible(&fixture, &top).len(), 2);
+        assert_eq!(started.finished.codes(), []);
+        let note = label(cx, window, NOTE_ID);
+        assert!(note.contains("nothing is written"), "{note}");
+        // The choice stays, so the next close asks.
+        press(cx, window, "escape");
+        assert!(cx.has_pending_prompt());
+    }
+
+    /// Unix only: a read-only directory makes the checkout fail.
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn a_stale_working_copy_after_a_write_shows_the_warning(cx: &mut TestAppContext) {
+        use std::os::unix::fs::PermissionsExt as _;
+        const READ_ONLY_DIR: u32 = 0o555;
+        const WRITABLE_DIR: u32 = 0o755;
+        let Copies { fixture, top, .. } = solvable();
+        fixture.edit(&top);
+        fixture.check_out_to_disk();
+        let started = start(cx, &fixture);
+        let mode = |mode| {
+            std::fs::set_permissions(fixture.root(), std::fs::Permissions::from_mode(mode))
+                .expect("chmod");
+        };
+        mode(READ_ONLY_DIR);
+        click(cx, started.window, WRITE_ID);
+        mode(WRITABLE_DIR);
+        assert_eq!(visible(&fixture, &top).len(), 1);
+        assert_eq!(started.finished.codes(), []);
+        assert_eq!(
+            label(cx, started.window, NOTE_ID),
+            "The working copy is stale: run jj workspace update-stale"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_new_conflict_in_a_descendant_opens_the_stack_window(cx: &mut TestAppContext) {
+        let Copies { fixture, low, .. } = solvable();
+        let clash = fixture.commit_on(&[&low], "clash\n", &[("g", b"z\nb\nc\nd\nE\n")]);
+        let started = start(cx, &fixture);
+        click(cx, started.window, WRITE_ID);
+        let (_, stack) = only_window::<StackWindow>(cx);
+        let listed: Vec<String> = cx.read(|cx| {
+            stack.read(cx).commits().iter().map(|commit| commit.change_id.clone()).collect()
+        });
+        assert_eq!(listed, [clash.change_id]);
+    }
+
+    #[gpui_kit::test]
+    fn the_preview_of_a_change_that_is_not_selected_now_is_dropped(cx: &mut TestAppContext) {
+        let (fixture, [next, _]) = both();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        act(cx, window, |window, cx| {
+            window.click(change_id(1), cx);
+            window.click(change_id(0), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(label(cx, window, change_id(0)), next.change_id[..SHORT]);
+        assert!(!shown(cx, window, NOTE_ID));
+        assert!(is_enabled(cx, window, WRITE_ID));
+    }
+
+    #[gpui_kit::test]
+    fn a_preview_of_other_copies_than_the_list_waits_for_refresh(cx: &mut TestAppContext) {
+        let Copies { fixture, base, low, .. } = undescribed();
+        let next = fixture.commit_on(&[&base], "next\n", &[("g", G)]);
+        add_copies(&fixture, &base, &next, [("next\n", G_FIRST), ("next\n", G_LAST)]);
+        let started = start(cx, &fixture);
+        let window = started.window;
+        // A copy gets another commit ID.
+        let _ = fixture.reauthor(&low, "Other", "other@example.com");
+        click(cx, window, change_id(1));
+        assert_eq!(
+            label(cx, window, NOTE_ID),
+            "The repository changed since the list: refresh it to converge"
+        );
+        assert!(!is_enabled(cx, window, WRITE_ID));
+        click(cx, window, REFRESH_ID);
+        click(cx, window, take_id(0, Description));
+        assert!(is_enabled(cx, window, WRITE_ID));
+    }
+
+    #[gpui_kit::test]
+    fn the_choices_of_a_change_stay_while_another_is_selected(cx: &mut TestAppContext) {
+        let (fixture, _) = both();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        click(cx, window, change_id(1));
+        click(cx, window, take_id(1, Description));
+        click(cx, window, change_id(0));
+        assert_eq!(cx.read(|cx| started.view.read(cx).description(cx)), "next");
+        click(cx, window, change_id(1));
+        assert_eq!(cx.read(|cx| started.view.read(cx).description(cx)), "low");
+        assert_eq!(dots(cx, &started, Description), [false, true]);
+    }
+
+    #[gpui_kit::test]
+    fn a_close_without_a_choice_ends_the_run_with_1(cx: &mut TestAppContext) {
+        let Copies { fixture, top, .. } = undescribed();
+        let started = start(cx, &fixture);
+        press(cx, started.window, "escape");
+        assert!(!cx.has_pending_prompt());
+        assert_eq!(started.finished.codes(), [ExitCode::Conflicts]);
+        assert_eq!(visible(&fixture, &top).len(), 2);
+    }
+
+    #[gpui_kit::test]
+    fn a_close_with_a_choice_asks_and_keep_editing_stays(cx: &mut TestAppContext) {
+        let Copies { fixture, top, .. } = undescribed();
+        let started = start(cx, &fixture);
+        click(cx, started.window, take_id(0, Description));
+        press(cx, started.window, "escape");
+        assert!(cx.has_pending_prompt());
+        cx.simulate_prompt_answer("Keep Editing");
+        cx.run_until_parked();
+        assert_eq!(started.finished.codes(), []);
+        press(cx, started.window, "escape");
+        cx.simulate_prompt_answer("Discard");
+        cx.run_until_parked();
+        assert_eq!(started.finished.codes(), [ExitCode::Conflicts]);
+        assert_eq!(visible(&fixture, &top).len(), 2);
+    }
+
+    #[gpui_kit::test]
+    fn converge_as_the_answer_writes_and_closes(cx: &mut TestAppContext) {
+        let Copies { fixture, top, .. } = undescribed();
+        let started = start(cx, &fixture);
+        click(cx, started.window, take_id(0, Description));
+        press(cx, started.window, "escape");
+        cx.simulate_prompt_answer("Converge");
+        cx.run_until_parked();
+        assert_eq!(solution(&fixture, &top).1, "top\n\nmore\n");
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    /// The first answer offers no write that would leave the choice of the other change out.
+    #[gpui_kit::test]
+    #[should_panic(expected = "Cannot respond with Converge")]
+    fn a_close_offers_no_write_for_the_choice_of_another_change(cx: &mut TestAppContext) {
+        let (fixture, _) = both();
+        let started = start(cx, &fixture);
+        click(cx, started.window, change_id(1));
+        click(cx, started.window, take_id(1, Description));
+        click(cx, started.window, change_id(0));
+        press(cx, started.window, "escape");
+        // The test platform panics for an answer that the question does not give.
+        cx.simulate_prompt_answer("Converge");
+    }
+
+    #[gpui_kit::test]
+    fn a_copy_outside_the_revset_shows_the_reason(cx: &mut TestAppContext) {
+        let Copies { fixture, base, one, top, low } = solvable();
+        let third = fixture.divergent_copy(&top, &[&base], "third\n");
+        let revset = format!("{} | {}", top.commit, low.commit);
+        let started = start_on(cx, &fixture, &[&revset]);
+        assert_eq!(
+            label(cx, started.window, outside_id(0)),
+            format!("{} third not in the revset", short(&third))
+        );
+        assert_eq!(one.change_id, third.change_id);
+    }
+
+    #[gpui_kit::test]
+    fn the_menu_of_a_copy_takes_its_values(cx: &mut TestAppContext) {
+        let Copies { fixture, .. } = undescribed();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        right_click(cx, window, copy_id(1));
+        assert_eq!(label(cx, window, gpui_kit::ElementId::Integer(0)), "Use description");
+        click(cx, window, gpui_kit::ElementId::Integer(0));
+        assert_eq!(dots(cx, &started, Description), [false, true]);
+    }
+
+    #[gpui_kit::test]
+    fn tab_goes_round_the_copies_the_description_and_the_files(cx: &mut TestAppContext) {
+        let Copies { fixture, .. } = solvable();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        press(cx, window, "tab");
+        type_text(cx, window, "x");
+        cx.run_until_parked();
+        let text = cx.read(|cx| started.view.read(cx).description(cx));
+        assert!(text.contains('x') && text.len() == 4, "{text}");
+        press(cx, window, "tab");
+        assert!(is_selected(cx, window, file_id(0)));
+        press(cx, window, "tab");
+        press(cx, window, "down");
+        assert!(is_selected(cx, window, copy_id(1)));
+        press(cx, window, "shift-tab");
+        press(cx, window, "enter");
+        assert_eq!(windows::<DiffWindow>(cx).len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn a_refresh_that_finds_no_divergent_change_says_so_and_closes_with_0(cx: &mut TestAppContext) {
+        let Copies { fixture, .. } = solvable();
+        let started = start(cx, &fixture);
+        let request = merge_session::jj_native::ConvergeRequest {
+            mode: merge_session::jj_native::ConvergeMode::Write,
+            ..Default::default()
+        };
+        fixture.open().converge(&request).expect("the converge writes");
+        click(cx, started.window, REFRESH_ID);
+        assert_eq!(label(cx, started.window, EMPTY_ID), "No divergent changes");
+        assert!(!is_enabled(cx, started.window, WRITE_ID));
+        press(cx, started.window, "escape");
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    /// STYLE.md § Tool windows.
+    #[gpui_kit::test]
+    fn the_layout_follows_the_style(cx: &mut TestAppContext) {
+        let Copies { fixture, .. } = solvable();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        assert_frame(cx, window, SUMMARY_ID, (WRITE_ID, Kind::Text), change_id(0));
+        assert_refresh(cx, window, REFRESH_ID);
+        let width = viewport_width(cx, window);
+        assert_eq!(width, gpui_kit::px(520.));
+        for row in [SOLUTION_ID.into(), copy_id(0), copy_id(1)] {
+            let at = bounds(cx, window, row);
+            assert_eq!((at.left(), at.right()), (LIST_INSET, width - LIST_INSET));
+            assert_eq!(at.size.height, ROW_HEIGHT);
+        }
+        let field = bounds(cx, window, FIELD_ID);
+        assert_eq!((field.left(), field.right()), (SIDE, width - SIDE));
+        assert!(field.top() >= bounds(cx, window, SOLUTION_ID).bottom());
+        assert!(field.bottom() <= bounds(cx, window, copy_id(0)).top());
+    }
+}

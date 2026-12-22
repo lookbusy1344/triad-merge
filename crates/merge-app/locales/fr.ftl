@@ -277,6 +277,53 @@ split-blocked-change = Le commit { $commit } n’a aucune modification
 split-blocked-description = Le commit { $commit } n’a pas de description
 route-blocked-parallel = { $source } a des enfants : choisissez « { $under } » au lieu de « { $parallel } »
 
+## Converge window
+converge-changes =
+    { $count ->
+        [one] { $count } modification divergente
+       *[other] { $count } modifications divergentes
+    }
+converge-copies =
+    { $count ->
+        [one] { $count } copie
+       *[other] { $count } copies
+    }
+converge-rebases =
+    { $count ->
+        [one] { $count } descendant est rebasé
+       *[other] { $count } descendants sont rebasés
+    }
+converge-gains =
+    { $count ->
+        [one] { $count } reçoit un conflit
+       *[other] { $count } reçoivent un conflit
+    }
+converge-title = Faire converger les modifications divergentes
+converge-write = Converger
+converge-empty = Aucune modification divergente
+converge-solution = Solution
+converge-parents = parents
+converge-description = description
+converge-author = auteur
+converge-choose = à choisir
+converge-choose-parents = Choisissez les parents : cliquez sur « parents » sur une copie ou appuyez sur P
+converge-choose-description = Choisissez la description : cliquez sur « description » sur une copie, appuyez sur D ou saisissez-en une
+converge-choose-author = Choisissez l’auteur : cliquez sur « auteur » sur une copie ou appuyez sur A
+converge-use-parents = Utiliser les parents
+converge-use-description = Utiliser la description
+converge-use-author = Utiliser l’auteur
+converge-parents-descend = Cette copie descend d’une autre copie ; ses parents ne peuvent pas être ceux de la solution
+converge-parents-first = Choisissez les parents pour voir les fichiers
+converge-field = Description de la solution
+converge-field-prompt = Choisissez ou saisissez une description
+converge-previewing = Aperçu de la solution…
+converge-moved = Le dépôt a changé depuis la liste : actualisez-la pour converger
+converge-choice-gone = Une copie choisie n’existe plus : vérifiez les parents et l’auteur
+converge-clean = Aucun conflit, aucun descendant à rebaser
+converge-immutable = immuable
+converge-not-in-revset = hors du revset
+converge-no-difference = Aucune différence avec la solution
+
 ## Open dialog
 
 open-title-merge = Ouvrir une fusion
@@ -623,6 +670,9 @@ err-no-commit = aucun commit { $commit } ; il y en a { $count }
 err-empty-commit = le commit { $commit } ne reçoit aucune modification
 err-parallel-with-children = { $commit } a des enfants ; --parallel ne divise qu’un commit sans enfants
 err-hidden-source = { $rev } désigne un commit masqué : une opération ultérieure l’a réécrit ou abandonné
+err-several-divergent = { $count } changements sont divergents ; indiquez-en un avec -r 'change_id(CHANGE)' : { $changes }
+err-not-a-copy = { $copy } ne désigne pas une seule copie de { $change }
+err-copy-descends = { $copy } descend d’une autre copie ; ses parents ne peuvent pas être ceux de la solution
 err-dragged-path = { $path } changerait aussi : déplacez ensemble un fichier et le répertoire qui le remplace
 err-repository-moved = le dépôt a changé depuis l’opération { $op } ; listez de nouveau les blocs
 err-not-listing-token = { $token } n’est pas le jeton d’une liste ; listez de nouveau les modifications
@@ -638,6 +688,7 @@ err-sparse-index = triad ne peut pas lire un index clairsemé ; exécutez git sp
 err-changed-since-absorb = le dépôt a changé depuis l’absorption, qui n’est pas annulée ; { -see-op-log }
 err-changed-since-split = le dépôt a changé depuis la division, qui n’est pas annulée ; { -see-op-log }
 err-changed-since-preview = le dépôt a changé depuis l’aperçu à l’opération { $op } ; { -nothing-written }
+err-changed-during-write = le dépôt a changé pendant l’écriture ; { -nothing-written } ; réessayez
 err-same-file = impossible d’enregistrer { $path } : les deux côtés sont ce fichier, avec des modifications différentes
 err-edited-while-stale = la copie de travail contient des modifications faites pendant qu’elle était périmée ; lancez jj workspace update-stale pour les enregistrer
 -nothing-written = rien n’est écrit

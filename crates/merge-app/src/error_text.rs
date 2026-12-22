@@ -310,6 +310,17 @@ impl Namer {
             JjError::HiddenSource(rev) => {
                 self.say("err-hidden-source", &[("rev", rev.as_str().into())])
             }
+            JjError::SeveralDivergent(changes) => {
+                let named = changes.join(", ");
+                self.say(
+                    "err-several-divergent",
+                    &[("count", changes.len().into()), ("changes", Arg::Text(&named))],
+                )
+            }
+            JjError::NotACopy { copy, change } => {
+                self.say("err-not-a-copy", &[("copy", copy.into()), ("change", change.into())])
+            }
+            JjError::CopyDescends(copy) => self.say("err-copy-descends", &[("copy", copy.into())]),
             JjError::RepositoryMoved(op) => self.say("err-repository-moved", &[("op", op.into())]),
             JjError::NotListingToken(token) => {
                 self.say("err-not-listing-token", &[("token", token.into())])
@@ -323,6 +334,7 @@ impl Namer {
             JjError::ChangedSincePreview(op) => {
                 self.say("err-changed-since-preview", &[("op", op.into())])
             }
+            JjError::ChangedDuringWrite => self.say("err-changed-during-write", &[]),
             JjError::ConflictChanged { path, change } => self.say(
                 "err-conflict-changed",
                 &[("path", path.as_str().into()), ("change", change.into())],
@@ -678,6 +690,10 @@ mod tests {
             Box::new(VcsError::BadConfig { key: "merge.conflictStyle", value: "Merge".to_owned() }),
             Box::new(SplitError::NoChange { change: 4, count: 3 }),
             Box::new(JjError::ConcurrentOperations(2)),
+            Box::new(JjError::ChangedDuringWrite),
+            Box::new(JjError::SeveralDivergent(vec!["kxyz".into(), "mnop".into()])),
+            Box::new(JjError::NotACopy { copy: "main".into(), change: "kxyz".into() }),
+            Box::new(JjError::CopyDescends("abc12345".into())),
             Box::new(SemanticsError::GitInJjRepository(PathBuf::from("repo"))),
             Box::new(CannotSave::NoOutput),
             Box::new(Refused::Saving),

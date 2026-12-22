@@ -453,6 +453,31 @@ pub fn viewport_width(cx: &mut TestAppContext, window: AnyWindowHandle) -> gpui_
     act(cx, window, |window, _| window.viewport_size().width)
 }
 
+/// Whether the control takes a click: it does not report itself off.
+pub fn is_enabled(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    id: impl Into<ElementId>,
+) -> bool {
+    rendered(cx, window, |window| window.find(id).disabled() != Some(true))
+}
+
+pub fn is_toggled(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    id: impl Into<ElementId>,
+) -> bool {
+    rendered(cx, window, |window| window.find(id).checked() == Some(true))
+}
+
+pub fn right_click(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<ElementId>) {
+    act(cx, window, |window, cx| {
+        window.render_frame(cx);
+        window.right_click(id, cx);
+    });
+    cx.run_until_parked();
+}
+
 pub fn is_selected(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,

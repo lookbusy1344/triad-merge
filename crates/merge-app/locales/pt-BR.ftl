@@ -277,6 +277,53 @@ split-blocked-change = O commit { $commit } não tem alteração
 split-blocked-description = O commit { $commit } não tem descrição
 route-blocked-parallel = { $source } tem filhos: escolha “{ $under }” em vez de “{ $parallel }”
 
+## Converge window
+converge-changes =
+    { $count ->
+        [one] { $count } alteração divergente
+       *[other] { $count } alterações divergentes
+    }
+converge-copies =
+    { $count ->
+        [one] { $count } cópia
+       *[other] { $count } cópias
+    }
+converge-rebases =
+    { $count ->
+        [one] { $count } descendente é rebaseado
+       *[other] { $count } descendentes são rebaseados
+    }
+converge-gains =
+    { $count ->
+        [one] { $count } recebe um conflito
+       *[other] { $count } recebem um conflito
+    }
+converge-title = Convergir alterações divergentes
+converge-write = Convergir
+converge-empty = Nenhuma alteração divergente
+converge-solution = Solução
+converge-parents = pais
+converge-description = descrição
+converge-author = autor
+converge-choose = escolher
+converge-choose-parents = Escolha os pais: clique em “pais” em uma cópia ou pressione P
+converge-choose-description = Escolha a descrição: clique em “descrição” em uma cópia, pressione D ou digite uma
+converge-choose-author = Escolha o autor: clique em “autor” em uma cópia ou pressione A
+converge-use-parents = Usar os pais
+converge-use-description = Usar a descrição
+converge-use-author = Usar o autor
+converge-parents-descend = Esta cópia descende de outra cópia; os pais dela não podem ser os pais da solução
+converge-parents-first = Escolha os pais para ver os arquivos
+converge-field = Descrição da solução
+converge-field-prompt = Escolha ou digite uma descrição
+converge-previewing = Gerando prévia da solução…
+converge-moved = O repositório mudou desde a lista: atualize-a para convergir
+converge-choice-gone = Uma cópia escolhida não existe mais: verifique os pais e o autor
+converge-clean = Sem conflitos, sem descendentes para rebasear
+converge-immutable = imutável
+converge-not-in-revset = fora do revset
+converge-no-difference = Nenhuma diferença em relação à solução
+
 ## Open dialog
 
 open-title-merge = Abrir uma mesclagem
@@ -619,6 +666,9 @@ err-no-commit = nenhum commit { $commit }; há { $count }
 err-empty-commit = o commit { $commit } não recebe nenhuma alteração
 err-parallel-with-children = { $commit } tem filhos; --parallel divide apenas um commit sem filhos
 err-hidden-source = { $rev } nomeia um commit oculto: uma operação posterior o reescreveu ou abandonou
+err-several-divergent = { $count } mudanças são divergentes; indique uma com -r 'change_id(CHANGE)': { $changes }
+err-not-a-copy = { $copy } não nomeia uma única cópia de { $change }
+err-copy-descends = { $copy } descende de outra cópia; os pais dela não podem ser os da solução
 err-dragged-path = { $path } também mudaria: mova juntos um arquivo e o diretório que o substitui
 err-repository-moved = o repositório mudou desde a operação { $op }; liste os blocos novamente
 err-not-listing-token = { $token } não é o token de uma listagem; liste as mudanças novamente
@@ -634,6 +684,7 @@ err-sparse-index = o triad não consegue ler um índice esparso; execute git spa
 err-changed-since-absorb = o repositório mudou desde a absorção, que não é desfeita; { -see-op-log }
 err-changed-since-split = o repositório mudou desde a divisão, que não é desfeita; { -see-op-log }
 err-changed-since-preview = o repositório mudou desde a prévia na operação { $op }; { -nothing-written }
+err-changed-during-write = o repositório mudou durante a gravação; { -nothing-written }; tente novamente
 err-same-file = não é possível salvar { $path }: os dois lados são este arquivo, com edições diferentes
 err-edited-while-stale = a cópia de trabalho tem edições feitas enquanto estava desatualizada; execute jj workspace update-stale para registrá-las
 -nothing-written = nada foi gravado

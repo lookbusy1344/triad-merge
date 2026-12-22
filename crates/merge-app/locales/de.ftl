@@ -276,6 +276,53 @@ split-blocked-change = Commit { $commit } hat keine Änderung
 split-blocked-description = Commit { $commit } hat keine Beschreibung
 route-blocked-parallel = { $source } hat Kinder: „{ $under }“ statt „{ $parallel }“ wählen
 
+## Converge window
+converge-changes =
+    { $count ->
+        [one] { $count } divergente Änderung
+       *[other] { $count } divergente Änderungen
+    }
+converge-copies =
+    { $count ->
+        [one] { $count } Kopie
+       *[other] { $count } Kopien
+    }
+converge-rebases =
+    { $count ->
+        [one] { $count } Nachfahre wird rebased
+       *[other] { $count } Nachfahren werden rebased
+    }
+converge-gains =
+    { $count ->
+        [one] { $count } bekommt einen Konflikt
+       *[other] { $count } bekommen einen Konflikt
+    }
+converge-title = Divergente Änderungen zusammenführen
+converge-write = Zusammenführen
+converge-empty = Keine divergenten Änderungen
+converge-solution = Lösung
+converge-parents = Eltern
+converge-description = Beschreibung
+converge-author = Autor
+converge-choose = wählen
+converge-choose-parents = Eltern wählen: bei einer Kopie auf „Eltern“ klicken oder P drücken
+converge-choose-description = Beschreibung wählen: bei einer Kopie auf „Beschreibung“ klicken, D drücken oder eine eingeben
+converge-choose-author = Autor wählen: bei einer Kopie auf „Autor“ klicken oder A drücken
+converge-use-parents = Eltern verwenden
+converge-use-description = Beschreibung verwenden
+converge-use-author = Autor verwenden
+converge-parents-descend = Diese Kopie stammt von einer anderen Kopie ab; ihre Eltern können nicht die Eltern der Lösung sein
+converge-parents-first = Eltern wählen, um die Dateien zu sehen
+converge-field = Beschreibung der Lösung
+converge-field-prompt = Beschreibung wählen oder eingeben
+converge-previewing = Vorschau der Lösung…
+converge-moved = Das Repository hat sich seit der Auflistung geändert: zum Zusammenführen aktualisieren
+converge-choice-gone = Eine gewählte Kopie ist nicht mehr vorhanden: prüfen Sie die Eltern und den Autor
+converge-clean = Keine Konflikte, keine Nachfahren zum Rebasen
+converge-immutable = unveränderlich
+converge-not-in-revset = nicht im Revset
+converge-no-difference = Kein Unterschied zur Lösung
+
 ## Open dialog
 
 open-title-merge = Merge öffnen
@@ -610,6 +657,9 @@ err-no-commit = kein Commit { $commit }; es gibt { $count }
 err-empty-commit = Commit { $commit } erhält keine Änderung
 err-parallel-with-children = { $commit } hat Kinder; --parallel teilt nur einen Commit ohne Kinder
 err-hidden-source = { $rev } bezeichnet einen verborgenen Commit: eine spätere Operation hat ihn umgeschrieben oder aufgegeben
+err-several-divergent = { $count } Änderungen sind divergent; eine mit -r 'change_id(CHANGE)' angeben: { $changes }
+err-not-a-copy = { $copy } bezeichnet nicht genau eine Kopie von { $change }
+err-copy-descends = { $copy } ist ein Nachfahre einer anderen Kopie; seine Eltern können nicht die Eltern der Lösung sein
 err-dragged-path = { $path } würde sich auch ändern: Datei und ersetzendes Verzeichnis gemeinsam verschieben
 err-repository-moved = das Repository hat sich seit Operation { $op } geändert; Hunks erneut auflisten
 err-not-listing-token = { $token } ist kein Token einer Auflistung; Änderungen erneut auflisten
@@ -625,6 +675,7 @@ err-sparse-index = triad kann keinen Sparse-Index lesen; git sparse-checkout rea
 err-changed-since-absorb = das Repository hat sich seit dem Absorbieren geändert, das nicht widerrufen wird; { -see-op-log }
 err-changed-since-split = das Repository hat sich seit dem Aufteilen geändert, das nicht widerrufen wird; { -see-op-log }
 err-changed-since-preview = das Repository hat sich seit der Vorschau bei Operation { $op } geändert; { -nothing-written }
+err-changed-during-write = das Repository hat sich während des Schreibens geändert; { -nothing-written }; versuchen Sie es erneut
 err-same-file = { $path } kann nicht gespeichert werden: beide Seiten sind diese Datei, mit unterschiedlichen Änderungen
 err-edited-while-stale = die Arbeitskopie enthält Änderungen, die gemacht wurden, während sie veraltet war; führen Sie jj workspace update-stale aus, um sie zu erfassen
 -nothing-written = nichts wurde geschrieben

@@ -6,15 +6,15 @@ use std::process::{Command, Output};
 use camino::Utf8Path;
 
 const BINARY: &str = env!("CARGO_BIN_EXE_triad-merge");
-const RESOLVED: i32 = 0;
-const CONFLICTS: i32 = 1;
-const ERROR: i32 = 3;
+pub(crate) const RESOLVED: i32 = 0;
+pub(crate) const CONFLICTS: i32 = 1;
+pub(crate) const ERROR: i32 = 3;
 
 static SCRATCH: std::sync::LazyLock<tempfile::TempDir> =
     std::sync::LazyLock::new(|| tempfile::tempdir().expect("a scratch directory"));
 
 /// The binary in `dir`, with no settings file, no git config and no user jj config.
-fn triad(dir: &Utf8Path, args: &[&str]) -> Output {
+pub(crate) fn triad(dir: &Utf8Path, args: &[&str]) -> Output {
     triad_with_jj_config(dir, &SCRATCH.path().join("no-jjconfig.toml"), args)
 }
 
@@ -34,7 +34,7 @@ fn triad_with_jj_config(dir: &Utf8Path, jj_config: &std::path::Path, args: &[&st
         .expect("binary runs")
 }
 
-fn outcome(output: &Output) -> (Option<i32>, String, String) {
+pub(crate) fn outcome(output: &Output) -> (Option<i32>, String, String) {
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
     (output.status.code(), text(&output.stdout), text(&output.stderr))
 }

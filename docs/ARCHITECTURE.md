@@ -204,6 +204,7 @@ The jj-native API (`DESIGN.md` part I) is on `JjRepository`, outside the trait:
 
 - `native`: `stack(revset)` lists the commits with conflicts and their paths. `conflict_at` and `parent_conflicts_at` read a conflict in a commit. `write_conflict` writes a resolution into a commit in one transaction and rebases its descendants. `CommitEffect` reports what a write does to each descendant, for the preview of the stack window.
 - `history`: the versions of a file in the working-copy commit through the operation log, each with the version that it replaced. `version_content` gives the text of a version, with conflicts written with the markers of jj in the `Markers` style that the caller chooses. Also `working_copy_at(op)`.
+- `converge`: the divergent changes of a repository, and the one commit that replaces the copies of a change.
 - `evolog`: the versions of a change through the operations that rewrote it, and the earlier resolutions of a conflict among them.
 - `interdiff`: an earlier version of a change, rebased onto the parents of the change, by revset or by commit ID (`interdiff_of`), as `jj interdiff` builds it. It gives the paths that are different and what each side holds, with conflicts written with the markers of jj. `interdiff_conflict` gives the conflict on the old side as terms.
 - `absorb`: the hunks of the working copy against its parents, each with the ancestor that it goes into, and the moves that the user chose.
@@ -412,7 +413,8 @@ Both front ends then drive it as a merge.
 ### 8.6 Other services
 
 - `install` writes tool entries through the backend. `Backend::user_config` names the file, and `Backend::install` writes it, through the `tool_config` of the backend crate.
-- `jj_native` opens the jj repository for `stack`, `history`, `evolog` and `absorb`, and refuses a git repository. It reads the earlier resolutions of a conflict.
+- `jj_native` opens the jj repository for `stack`, `history`, `evolog`, `absorb` and `converge`, and refuses a git repository. It reads the earlier resolutions of a conflict.
+- `converge_report` writes the text that `converge` prints. The other jj-native reports share its lines for descendants and times.
 - `route_json` builds the JSON of `split` and `absorb`. The command line prints it for `--json`. The windows print one line of it for each write and Undo under `--review --json`.
 - `stamp` makes a fingerprint of OUTPUT, so that the window can tell if a different program changed it.
 - `env` captures the environment variables that locate the config of git, jj and triad.
@@ -423,13 +425,14 @@ The command line and all forms that run without a window. It is a library with n
 
 - **`args`** parses the command line of spec §6.1 with the derive API of clap into an `Invocation`:
   - `Window(merge_session::invocation::Window)`
-  - `Batch`: `Headless`, `Edit` (headless), `Resolve` (headless), `Inspect`, `DiffInspect`, `ChangesInspect`, `Install`, or `Jj(JjBatch)` with `Stack`, `History`, `Evolog`, `Interdiff` and `Absorb`
+  - `Batch`: `Headless`, `Edit` (headless), `Resolve` (headless), `Inspect`, `DiffInspect`, `ChangesInspect`, `Install`, or `Jj(JjBatch)` with `Stack`, `History`, `Evolog`, `Interdiff`, `Absorb`, `Split`, `Divergences` and `Converge`
   - `ShowConfig`
 
   `parse_with` takes the loaded `Settings`, so the default of a flag is the value of the config file. Flag names and values come from `merge-config::named`.
 - **`lib`**: `run(args, settings_path, stdout, reader, stderr) -> Outcome` is the entry point. It loads the settings and parses. Then it runs a batch form to an `ExitCode`, or settles a window form (repository, semantics, `resolve` target) and returns `Outcome::Window(WindowForm)`. stdout and stderr are parameters, so the tests capture them. `Reader` tells if a terminal or a program reads stdout. A `--unified` patch goes to a terminal escaped, and to a program byte for byte. `headless` writes the automatic merge, with replayed commands, without a window. `resolve --reuse` matches earlier resolutions with `merge_core::earlier`.
 - **`inspect`** prints the regions of a merge, of a conflict that `resolve` loads (`resolve_regions`), or of a two-way diff, as text, as the JSON of `docs/json-schema.md`, or as a unified patch.
 - **`jj_native`** formats the reports of the jj-native batch forms as text or JSON. The JSON of `split` and `absorb` comes from `merge_session::route_json`.
+- **`converge`** runs the batch forms of `converge` and formats their JSON. The text comes from `merge_session::converge_report`.
 - **`install`** names this program and reports what `merge_session::install` wrote.
 - **`logging`** configures `tracing` to stderr and to a daily file in the platform cache directory. `TRIAD_LOG` filters both.
 - **`forward`** is the part of a GUI start in the Windows console binary. It starts `triad-merge-gui`, waits, and gives its exit code.
@@ -475,13 +478,15 @@ The top panes are rows, not editors. `pane_scroll`, `row_wrap` and `sideways` sc
   - the `MergeSource` and `ConflictMerge` types, which tell where the stored conflicts of a diff come from. The history and evolog windows, `diff PATH`, `diff --since` and the `diff` list give them through `DiffSettings::merge`.
 - `conflict_view`: opens the diffs of triad. If the conflict of a side opens as a merge (spec §7.5.4), it opens the merge window in place of the diff window. That window holds a `StandIn`, the diff that Show as diff puts in as the root view of the window. All other diffs open `diff_window`.
 - `child_window`: a window that a window opens over itself and waits on, such as the merge window of Resolve over the diff. The parent takes the `Finish` of the app while the child is open, and gives it back when the child ends.
-- `dir_window`, `stack_window`, `history_window`, `absorb_window`, `split_window`, `whole_window`, `image_window`: tool windows. `whole_window` keeps or drops a path that `edit` offers whole. `image_window` shows two versions of an image, from `diff LEFT RIGHT` or the directory and evolog windows. `ImagePair::decode` decodes each side to one frame before the window opens, off the UI thread. The directory window lists two directories, the changes of the working copy, or the edits of a jj change since an earlier version (`diff --since`).
+- `dir_window`, `stack_window`, `history_window`, `absorb_window`, `split_window`, `converge_window`, `whole_window`, `image_window`: tool windows. `whole_window` keeps or drops a path that `edit` offers whole. `image_window` shows two versions of an image, from `diff LEFT RIGHT` or the directory and evolog windows. `ImagePair::decode` decodes each side to one frame before the window opens, off the UI thread. The directory window lists two directories, the changes of the working copy, or the edits of a jj change since an earlier version (`diff --since`).
 - `tree_window`: `edit` on three directories, and `stage`, `unstage` and `discard` of git (`git_start`). It holds a merge window for each file as a page (`window/page.rs`), and saves and closes for all of them. `file_list` is the list next to the panes.
 - `route_view`: the changes of `@`, each sent to a target commit or kept in `@`. It holds a `file_list` with a dot for each change, and a `DiffWindow` in `Chrome::Embedded` for each file, which draws only its panes. It binds the digit keys and the change menus. `split_window` and `absorb_window` use it.
 - `route_host`: the parts that `split_window` and `absorb_window` share round `route_view`. `Host` holds the window, its frame, the state of a job, the status line, the focus, the `Routing` of the last listing and the `NewCommits`. Each window keeps its request, its targets before the new commits, its own buttons and its footer. `route_host::take_window` makes a new routing view the root of an open window. The split window uses it for Absorb: The split window first lists the source for absorb with its choices, at the operation of its own listing. `Host::hand_over` then gives the report, the end of the run and the writes (`Written`, for Undo and the saved rows) to the absorb window. `absorb_window::Handed` carries the new commits and the placement.
 - `new_commits`: the new commits of a routing window, each a target with a row and a description field. It adds a commit while a digit reaches it, removes the last one while it takes no change, and gives the reason a write is off.
 - `evolog_window`: the versions of a jj change over the edits of the change since the selected version. A file opens in `diff_window` through the loader of `dir_window`.
-- `tool_window` opens all five tools under the `theme` setting and frames them. It gives the results of job and child-window tasks to the tool. It postpones a close until the tasks finish. `pick_list` draws the lists, and handles selection, keyboard navigation and scroll for the tools with one list.
+- `converge_window`: the divergent changes of a repository, with the choices for the solution of one change. A dry run gives the files. After a write that leaves a conflict, `stack_window::take_window` makes the stack window the root of the same window.
+- `version_files`: the file list that `evolog_window` and `converge_window` have under their commits. `FilesHost` gives it the two commits to compare. It lists off the UI thread and opens a file in `diff_window` or the merge window.
+- `tool_window` opens the tools under the `theme` setting and frames them. It gives the results of job and child-window tasks to the tool. It postpones a close until the tasks finish. `pick_list` draws the lists, and handles selection, keyboard navigation and scroll for the tools with one list.
 - `open_dialog`, `about`, `prompt_view` (Linux alerts), `menu_bar` (menus in the window on Linux and Windows).
 - `decorations`: the part of its frame that a window draws under client-side decorations on Linux. `Fit` makes each window larger by the space that the frame of gpui-component and a title bar take. Thus the content keeps the size at which the window opened. `plain_root` gives a window without a toolbar its title bar there. `tool_window`, `open_dialog` and `about` use `plain_root`. The merge and diff windows hold a `Fit`.
 

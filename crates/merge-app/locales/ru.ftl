@@ -288,6 +288,57 @@ split-blocked-change = Коммит { $commit } не содержит измен
 split-blocked-description = У коммита { $commit } нет описания
 route-blocked-parallel = У { $source } есть потомки: выберите «{ $under }» вместо «{ $parallel }»
 
+## Converge window
+converge-changes =
+    { $count ->
+        [one] { $count } разошедшееся изменение
+        [few] { $count } разошедшихся изменения
+       *[many] { $count } разошедшихся изменений
+    }
+converge-copies =
+    { $count ->
+        [one] { $count } копия
+        [few] { $count } копии
+       *[many] { $count } копий
+    }
+converge-rebases =
+    { $count ->
+        [one] { $count } потомок перебазируется
+        [few] { $count } потомка перебазируются
+       *[many] { $count } потомков перебазируются
+    }
+converge-gains =
+    { $count ->
+        [one] { $count } получит конфликт
+        [few] { $count } получат конфликт
+       *[many] { $count } получат конфликт
+    }
+converge-title = Сведение разошедшихся изменений
+converge-write = Свести
+converge-empty = Нет разошедшихся изменений
+converge-solution = Решение
+converge-parents = родители
+converge-description = описание
+converge-author = автор
+converge-choose = выбрать
+converge-choose-parents = Выберите родителей: щёлкните «родители» у копии или нажмите P
+converge-choose-description = Выберите описание: щёлкните «описание» у копии, нажмите D или введите своё
+converge-choose-author = Выберите автора: щёлкните «автор» у копии или нажмите A
+converge-use-parents = Взять родителей
+converge-use-description = Взять описание
+converge-use-author = Взять автора
+converge-parents-descend = Эта копия — потомок другой копии; её родители не могут быть родителями решения
+converge-parents-first = Выберите родителей, чтобы увидеть файлы
+converge-field = Описание решения
+converge-field-prompt = Выберите или введите описание
+converge-previewing = Предпросмотр решения…
+converge-moved = Репозиторий изменился после построения списка: обновите его, чтобы свести
+converge-choice-gone = Выбранной копии больше нет: проверьте родительские коммиты и автора
+converge-clean = Нет конфликтов, нет потомков для перебазирования
+converge-immutable = неизменяемый
+converge-not-in-revset = вне revset
+converge-no-difference = Нет отличий от решения
+
 ## Open dialog
 
 open-title-merge = Открыть слияние
@@ -627,6 +678,9 @@ err-no-commit = нет коммита { $commit }; всего коммитов: 
 err-empty-commit = коммит { $commit } не получает ни одного изменения
 err-parallel-with-children = у { $commit } есть потомки; --parallel делит только коммит без потомков
 err-hidden-source = { $rev } указывает на скрытый коммит: более поздняя операция переписала или отбросила его
+err-several-divergent = расходящихся изменений: { $count }; укажите одно через -r 'change_id(CHANGE)': { $changes }
+err-not-a-copy = { $copy } не указывает на одну копию изменения { $change }
+err-copy-descends = { $copy } — потомок другой копии; его родительские коммиты не могут быть родительскими для решения
 err-dragged-path = { $path } тоже изменится: переносите файл и заменяющий его каталог вместе
 err-repository-moved = репозиторий изменился после операции { $op }; получите список фрагментов заново
 err-not-listing-token = { $token } не является токеном списка; получите список изменений заново
@@ -642,6 +696,7 @@ err-sparse-index = triad не может прочитать разреженны
 err-changed-since-absorb = репозиторий изменился после поглощения, поэтому оно не отменено; { -see-op-log }
 err-changed-since-split = репозиторий изменился после разделения, поэтому оно не отменено; { -see-op-log }
 err-changed-since-preview = репозиторий изменился после предпросмотра на операции { $op }; { -nothing-written }
+err-changed-during-write = репозиторий изменился во время записи; { -nothing-written }; попробуйте ещё раз
 err-same-file = не удаётся сохранить { $path }: обе стороны — этот файл, с разными правками
 err-edited-while-stale = в рабочей копии есть правки, сделанные, пока она была устаревшей; выполните jj workspace update-stale, чтобы записать их
 -nothing-written = ничего не записано

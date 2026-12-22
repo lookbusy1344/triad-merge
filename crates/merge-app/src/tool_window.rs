@@ -79,6 +79,11 @@ impl Close {
         Self { exit: Rc::new(exit), requested: false }
     }
 
+    /// The close of a view that takes the window over: the run ends through the same exit.
+    pub(crate) fn handed_over(&self) -> Self {
+        Self { exit: Rc::clone(&self.exit), requested: false }
+    }
+
     pub(crate) fn request(
         &mut self,
         child: Option<AnyWindowHandle>,
@@ -91,6 +96,11 @@ impl Close {
         }
         self.requested = true;
         self.finish_if_ready(busy, code, cx)
+    }
+
+    /// Take back a close that waits. Tells whether one did.
+    pub(crate) fn withdraw(&mut self) -> bool {
+        std::mem::take(&mut self.requested)
     }
 
     pub(crate) fn finish_if_ready(&self, busy: bool, code: ExitCode, cx: &mut App) -> bool {

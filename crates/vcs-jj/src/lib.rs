@@ -4,6 +4,7 @@
 
 mod absorb;
 pub mod config;
+mod converge;
 mod evolog;
 mod history;
 mod interdiff;
@@ -18,6 +19,11 @@ mod undo;
 
 pub use absorb::{
     AbsorbHunk, AbsorbRequest, Absorbed, DEFAULT_INTO, Destination, Goes, HunkChoice, Start, Stay,
+};
+pub use converge::{
+    ConvergeAuthor, ConvergeMode, ConvergeOutcome, ConvergeRequest, ConvergeValue, Converged,
+    DEFAULT_CONVERGE, DescriptionChoice, Divergences, DivergentChange, DivergentCopy, Found,
+    Outside, OutsideReason, Replaced, Solution,
 };
 pub use evolog::{ChangeVersion, Evolog, ResolvedPair, VersionOperation};
 pub use history::{FileVersion, PreviousVersion, VersionState};
@@ -38,6 +44,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use camino::{Utf8Path, Utf8PathBuf};
 use futures::{AsyncReadExt as _, StreamExt as _, TryStreamExt as _};
 use jj_lib::annotate::FileAnnotator;
+use jj_lib::backend::BackendError;
 use jj_lib::backend::{ChangeId, FileId, MergedTreeValue, TreeValue};
 use jj_lib::commit::Commit;
 use jj_lib::config::StackedConfig;
@@ -126,8 +133,8 @@ pub enum JjError {
     /// `@`, or the change ID of the source that `-r` or `--from` names.
     #[error("{0} has children; --parallel splits only a commit without children")]
     ParallelWithChildren(String),
-    /// A source of `split -r` or `absorb --from` whose commit ID names a hidden commit. A
-    /// write into it would give its change one more visible commit.
+    /// A source of `split -r` or `absorb --from`, or a copy of `converge`, whose commit ID
+    /// names a hidden commit. The write would leave its change one more visible commit.
     #[error("{0} names a hidden commit: a later operation rewrote or abandoned it")]
     HiddenSource(String),
     /// `absorb --apply` at an operation the repository has moved past: the hunk numbers may
@@ -141,6 +148,23 @@ pub enum JjError {
     /// names, at the same operation: the change numbers may name other changes.
     #[error("the changes differ from listing {0}; list the changes again")]
     ListingChanged(String),
+    /// A converge of a revset with more than one divergent change, by full change ID.
+    #[error(
+        "{} changes are divergent; name one with -r 'change_id(CHANGE)': {}",
+        .0.len(),
+        .0.join(", ")
+    )]
+    SeveralDivergent(Vec<String>),
+    /// A choice of a converge that names no copy of the change, or several commits.
+    #[error("{copy} does not name one copy of {change}")]
+    NotACopy { copy: String, change: String },
+    /// The parents of a copy that descends from another copy: the solution would be its own
+    /// ancestor.
+    #[error(
+        "{0} is a descendant of another copy; \
+         its parents cannot be the parents of the solution"
+    )]
+    CopyDescends(String),
     /// The undo of a write that is no longer the repository's last operation.
     #[error("the repository changed since the {0}, which is not undone; see jj op log")]
     ChangedSince(Undoable),
@@ -148,6 +172,10 @@ pub enum JjError {
     /// write could change commits the preview did not name.
     #[error("the repository changed since the preview at operation {0}; nothing is written")]
     ChangedSincePreview(String),
+    /// Another program wrote an operation after the write read the repository. A write now
+    /// would leave two operation heads.
+    #[error("the repository changed during the write; nothing is written; try again")]
+    ChangedDuringWrite,
     /// An update of a stale working copy that holds edits made since it went stale: jj's
     /// `jj workspace update-stale` records them first.
     #[error(
@@ -660,16 +688,29 @@ impl JjRepository {
 
     /// The commit `id` names: the full ID of a commit jj's index holds. No revset is parsed.
     fn commit_by_id(&self, id: &vcs::CommitId) -> Result<Commit, VcsError> {
-        let unknown = || VcsError::UnknownRevision(id.to_string());
-        let jj_id = jj_lib::backend::CommitId::try_from_hex(id.as_str())
-            .filter(|jj_id| jj_id.as_bytes().len() == self.repo.store().commit_id_length())
-            .ok_or_else(unknown)?;
+        let jj_id = self.full_id(id)?;
         let indexed =
             self.repo.index().has_id(&jj_id).block_on().map_err(backend("looking up a commit"))?;
         if !indexed {
-            return Err(unknown());
+            return Err(VcsError::UnknownRevision(id.to_string()));
         }
         self.repo.store().get_commit(&jj_id).map_err(backend("reading a commit"))
+    }
+
+    /// The commit `id` names: the full ID of a commit that the store holds, such as one that
+    /// a dry run leaves out of the index.
+    pub(crate) fn stored_commit(&self, id: &vcs::CommitId) -> Result<Commit, VcsError> {
+        self.repo.store().get_commit(&self.full_id(id)?).map_err(|error| match error {
+            BackendError::ObjectNotFound { .. } => VcsError::UnknownRevision(id.to_string()),
+            error => backend("reading a commit")(error),
+        })
+    }
+
+    /// `id` as jj holds it, when it has the length of a full ID.
+    fn full_id(&self, id: &vcs::CommitId) -> Result<jj_lib::backend::CommitId, VcsError> {
+        jj_lib::backend::CommitId::try_from_hex(id.as_str())
+            .filter(|jj_id| jj_id.as_bytes().len() == self.repo.store().commit_id_length())
+            .ok_or_else(|| VcsError::UnknownRevision(id.to_string()))
     }
 
     /// The one nearest common ancestor of `one` and `two`; none when there is none, or

@@ -4,7 +4,7 @@ These are checks to do by hand for a release, and for a change that affects the 
 
 ## Window and language checks
 
-Use the scenario repositories in `test-repos.md`. Check the directory, stack, history, absorb and evolog windows for layout, keys, focus and the accessibility tree.
+Use the scenario repositories in `test-repos.md`. Check the directory, stack, history, absorb, evolog and converge windows for layout, keys, focus and the accessibility tree.
 
 On macOS, open a tool window in these conditions:
 

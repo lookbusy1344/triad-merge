@@ -276,6 +276,53 @@ split-blocked-change = Commit { $commit } heeft geen wijziging
 split-blocked-description = Commit { $commit } heeft geen beschrijving
 route-blocked-parallel = { $source } heeft kinderen: kies ‘{ $under }’ in plaats van ‘{ $parallel }’
 
+## Converge window
+converge-changes =
+    { $count ->
+        [one] { $count } uiteenlopende wijziging
+       *[other] { $count } uiteenlopende wijzigingen
+    }
+converge-copies =
+    { $count ->
+        [one] { $count } kopie
+       *[other] { $count } kopieën
+    }
+converge-rebases =
+    { $count ->
+        [one] { $count } afstammeling wordt gerebased
+       *[other] { $count } afstammelingen worden gerebased
+    }
+converge-gains =
+    { $count ->
+        [one] { $count } krijgt een conflict
+       *[other] { $count } krijgen een conflict
+    }
+converge-title = Uiteenlopende wijzigingen samenvoegen
+converge-write = Samenvoegen
+converge-empty = Geen uiteenlopende wijzigingen
+converge-solution = Oplossing
+converge-parents = ouders
+converge-description = beschrijving
+converge-author = auteur
+converge-choose = kiezen
+converge-choose-parents = Kies de ouders: klik op ‘ouders’ bij een kopie of druk op P
+converge-choose-description = Kies de beschrijving: klik op ‘beschrijving’ bij een kopie, druk op D of typ er een
+converge-choose-author = Kies de auteur: klik op ‘auteur’ bij een kopie of druk op A
+converge-use-parents = Ouders gebruiken
+converge-use-description = Beschrijving gebruiken
+converge-use-author = Auteur gebruiken
+converge-parents-descend = Deze kopie stamt af van een andere kopie; de ouders ervan kunnen niet de ouders van de oplossing zijn
+converge-parents-first = Kies de ouders om de bestanden te zien
+converge-field = Beschrijving van de oplossing
+converge-field-prompt = Kies of typ een beschrijving
+converge-previewing = Voorbeeld van de oplossing maken…
+converge-moved = De repository is gewijzigd sinds de lijst: vernieuw om samen te voegen
+converge-choice-gone = Een gekozen kopie bestaat niet meer: controleer de ouders en de auteur
+converge-clean = Geen conflicten, geen afstammelingen om te rebasen
+converge-immutable = onveranderlijk
+converge-not-in-revset = niet in de revset
+converge-no-difference = Geen verschil met de oplossing
+
 ## Open dialog
 
 open-title-merge = Een samenvoeging openen
@@ -610,6 +657,9 @@ err-no-commit = geen commit { $commit }; er zijn er { $count }
 err-empty-commit = commit { $commit } krijgt geen wijziging
 err-parallel-with-children = { $commit } heeft kinderen; --parallel splitst alleen een commit zonder kinderen
 err-hidden-source = { $rev } noemt een verborgen commit: een latere operatie heeft hem herschreven of opgegeven
+err-several-divergent = { $count } wijzigingen zijn divergent; geef er één op met -r 'change_id(CHANGE)': { $changes }
+err-not-a-copy = { $copy } benoemt niet één kopie van { $change }
+err-copy-descends = { $copy } stamt af van een andere kopie; de ouders ervan kunnen niet de ouders van de oplossing zijn
 err-dragged-path = { $path } zou ook veranderen: verplaats een bestand en de map die het vervangt samen
 err-repository-moved = de repository is gewijzigd sinds bewerking { $op }; toon de blokken opnieuw
 err-not-listing-token = { $token } is geen token van een lijst; toon de wijzigingen opnieuw
@@ -625,6 +675,7 @@ err-sparse-index = triad kan geen sparse index lezen; voer git sparse-checkout r
 err-changed-since-absorb = de repository is gewijzigd sinds het absorberen, dat niet ongedaan wordt gemaakt; { -see-op-log }
 err-changed-since-split = de repository is gewijzigd sinds het splitsen, dat niet ongedaan wordt gemaakt; { -see-op-log }
 err-changed-since-preview = de repository is gewijzigd sinds de voorvertoning bij bewerking { $op }; { -nothing-written }
+err-changed-during-write = de repository is gewijzigd tijdens het schrijven; { -nothing-written }; probeer het opnieuw
 err-same-file = kan { $path } niet opslaan: beide kanten zijn dit bestand, met verschillende wijzigingen
 err-edited-while-stale = de werkkopie bevat wijzigingen die zijn gemaakt terwijl ze verouderd was; voer jj workspace update-stale uit om ze vast te leggen
 -nothing-written = er is niets geschreven

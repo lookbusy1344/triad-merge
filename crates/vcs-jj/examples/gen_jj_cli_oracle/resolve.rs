@@ -25,7 +25,7 @@ const MARKER_LENGTH: usize = 7;
 const SAME_CONFLICT: &str = "<<<<<<< conflict 1 of 1\n+++++++ side #1\nleft\n------- base #1\na\n+++++++ side #2\nright\n>>>>>>> conflict 1 of 1 ends\n";
 const KEEPS_CONFLICT: &str = "<<<<<<< conflict 1 of 1\n+++++++ side #1\nleft2\n------- base #1\na\n+++++++ side #2\nright\n>>>>>>> conflict 1 of 1 ends\n";
 
-fn commit(name: &str, parents: &[&str], files: &[(&str, &str)]) -> Value {
+pub fn commit(name: &str, parents: &[&str], files: &[(&str, &str)]) -> Value {
     json!({ "name": name, "parents": parents, "files": files.iter().copied().collect::<BTreeMap<_, _>>() })
 }
 
@@ -156,17 +156,17 @@ fn cases() -> Vec<Value> {
     ]
 }
 
-fn write_files(dir: &Path, files: &Value) {
+pub fn write_files(dir: &Path, files: &Value) {
     for (path, text) in files.as_object().expect("files") {
         fs::write(dir.join(path), text.as_str().expect("text")).expect("a file is written");
     }
 }
 
-fn strs(value: &Value) -> Vec<&str> {
+pub fn strs(value: &Value) -> Vec<&str> {
     value.as_array().expect("an array").iter().map(|v| v.as_str().expect("a string")).collect()
 }
 
-fn operations(jj: &Jj<'_>) -> usize {
+pub fn operations(jj: &Jj<'_>) -> usize {
     jj.run(&["op", "log", "--ignore-working-copy", "--no-graph", "-T", "id ++ \"\\n\""])
         .lines()
         .count()
@@ -201,7 +201,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 }
 
 /// The repository in `dir` after the write, as the corpus records it.
-fn after(jj: &Jj<'_>, dir: &Path, colocated: bool, refused: bool, operations: usize) -> Value {
+pub fn after(jj: &Jj<'_>, dir: &Path, colocated: bool, refused: bool, operations: usize) -> Value {
     const LOG: &str = r#"commit_id ++ "\t" ++ description.first_line() ++ "\t" ++ parents.map(|c| c.commit_id()).join(",") ++ "\t" ++ if(current_working_copy, "@", "-") ++ "\n""#;
     let listed =
         jj.run(&["log", "--ignore-working-copy", "--no-graph", "-r", "all() ~ root()", "-T", LOG]);

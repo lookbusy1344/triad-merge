@@ -1,6 +1,7 @@
 //! Writes `fixtures/oracle/jj-cli-aliases.json`, `jj-cli-absorb.json`, `jj-cli-absorb-edges.json`,
-//! `jj-cli-resolve.json`, `jj-cli-renames.json` and `jj-cli-interdiff.json` from jj's own CLI (`DESIGN.md` §I5). Dev-time only; `script/gen-jj-cli-oracle` runs
-//! it. The `jj` on `PATH` must be the release whose jj-lib `Cargo.lock` pins.
+//! `jj-cli-resolve.json`, `jj-cli-renames.json`, `jj-cli-interdiff.json` and
+//! `jj-cli-converge.json` from jj's own CLI (`DESIGN.md` §I5). With the argument `converge`,
+//! it writes only the last. Dev-time only; `script/gen-jj-cli-oracle` runs it. The `jj` on `PATH` must be the release whose jj-lib `Cargo.lock` pins.
 //!
 //! The aliases are jj's defaults for `revset-aliases`. Each absorb case is a seeded random
 //! history of commits on the root, `base` first, and a working copy on it; the case records
@@ -8,7 +9,7 @@
 //! case come from three seeded streams: linear stacks with jj's default `--into`, histories
 //! that merge two branches, in a commit or in the working copy, and linear stacks with a
 //! narrower `--into`. The hand-written absorb cases are in `absorb_edges.rs`, the resolve cases in `resolve.rs`, the rename cases in `renames.rs`,
-//! the interdiff cases in `interdiff.rs`.
+//! the interdiff cases in `interdiff.rs`, the converge cases in `converge.rs`.
 #![expect(
     clippy::expect_used,
     clippy::panic,
@@ -27,6 +28,7 @@ use serde::Serialize;
 use vcs_jj::testing::locked_jj_lib_version;
 
 mod absorb_edges;
+mod converge;
 mod interdiff;
 mod renames;
 mod resolve;
@@ -504,6 +506,14 @@ fn main() {
     let scratch = tempfile::tempdir().expect("a temporary directory");
     let config = scratch.path().join("config.toml");
     fs::write(&config, CONFIG).expect("the config is written");
+    let converged = converge::corpus(scratch.path(), &config, &version);
+    fs::write(oracle.join("jj-cli-converge.json"), converged)
+        .expect("the converge corpus is written");
+    match std::env::args().nth(1).as_deref() {
+        None => {}
+        Some("converge") => return,
+        Some(other) => panic!("unknown corpus {other}: give `converge` or nothing"),
+    }
     fs::write(oracle.join("jj-cli-aliases.json"), aliases(scratch.path(), &config, &version))
         .expect("the aliases are written");
 

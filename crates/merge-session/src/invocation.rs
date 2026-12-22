@@ -60,6 +60,9 @@ pub enum Window {
     DiffSince(DiffSince),
     /// `evolog [-r REV]`: a jj change's versions, each opening `DiffSince` in a list.
     Evolog(Evolog),
+    /// `converge [-r REVSET]`: the divergent jj changes, each with the commit that replaces
+    /// its copies.
+    Converge(Converge),
 }
 
 /// `diff [PATH] --since OLD [-r REV]` in a window (spec §7.5.4).
@@ -160,6 +163,16 @@ pub struct Stack {
     pub revset: Option<String>,
     /// The options each conflict merges with; the semantics are settled before the window
     /// opens.
+    pub options: MergeOptions,
+}
+
+/// `converge [-r REVSET]...` in a window (spec §7.5.7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Converge {
+    /// The search space, joined; empty for jj's `revsets.converge`.
+    pub revsets: Vec<String>,
+    /// The merge options of the stack window that opens on a conflict of the write. The
+    /// semantics are settled before the window opens.
     pub options: MergeOptions,
 }
 

@@ -287,6 +287,57 @@ split-blocked-change = Коміт { $commit } не має змін
 split-blocked-description = Коміт { $commit } не має опису
 route-blocked-parallel = { $source } має нащадків: виберіть «{ $under }» замість «{ $parallel }»
 
+## Converge window
+converge-changes =
+    { $count ->
+        [one] { $count } розбіжна зміна
+        [few] { $count } розбіжні зміни
+       *[many] { $count } розбіжних змін
+    }
+converge-copies =
+    { $count ->
+        [one] { $count } копія
+        [few] { $count } копії
+       *[many] { $count } копій
+    }
+converge-rebases =
+    { $count ->
+        [one] { $count } нащадок перебазується
+        [few] { $count } нащадки перебазуються
+       *[many] { $count } нащадків перебазуються
+    }
+converge-gains =
+    { $count ->
+        [one] { $count } отримає конфлікт
+        [few] { $count } отримають конфлікт
+       *[many] { $count } отримають конфлікт
+    }
+converge-title = Зведення розбіжних змін
+converge-write = Звести
+converge-empty = Немає розбіжних змін
+converge-solution = Рішення
+converge-parents = батьки
+converge-description = опис
+converge-author = автор
+converge-choose = вибрати
+converge-choose-parents = Виберіть батьків: клацніть «батьки» біля копії або натисніть P
+converge-choose-description = Виберіть опис: клацніть «опис» біля копії, натисніть D або введіть свій
+converge-choose-author = Виберіть автора: клацніть «автор» біля копії або натисніть A
+converge-use-parents = Взяти батьків
+converge-use-description = Взяти опис
+converge-use-author = Взяти автора
+converge-parents-descend = Ця копія — нащадок іншої копії; її батьки не можуть бути батьками рішення
+converge-parents-first = Виберіть батьків, щоб побачити файли
+converge-field = Опис рішення
+converge-field-prompt = Виберіть або введіть опис
+converge-previewing = Попередній перегляд рішення…
+converge-moved = Репозиторій змінився після побудови списку: оновіть його, щоб звести
+converge-choice-gone = Вибраної копії вже немає: перевірте батьківські коміти й автора
+converge-clean = Немає конфліктів, немає нащадків для перебазування
+converge-immutable = незмінний
+converge-not-in-revset = поза revset
+converge-no-difference = Немає відмінностей від рішення
+
 ## Open dialog
 
 open-title-merge = Відкрити злиття
@@ -626,6 +677,9 @@ err-no-commit = немає коміту { $commit }; усього комітів
 err-empty-commit = коміт { $commit } не отримує жодної зміни
 err-parallel-with-children = { $commit } має нащадків; --parallel ділить лише коміт без нащадків
 err-hidden-source = { $rev } вказує на прихований коміт: пізніша операція переписала або відкинула його
+err-several-divergent = розбіжних змін: { $count }; укажіть одну через -r 'change_id(CHANGE)': { $changes }
+err-not-a-copy = { $copy } не вказує на одну копію зміни { $change }
+err-copy-descends = { $copy } — нащадок іншої копії; його батьківські коміти не можуть бути батьківськими для розв’язку
 err-dragged-path = { $path } теж зміниться: переносьте файл і каталог, що його замінює, разом
 err-repository-moved = репозиторій змінився після операції { $op }; отримайте список фрагментів знову
 err-not-listing-token = { $token } не є токеном списку; отримайте список змін знову
@@ -641,6 +695,7 @@ err-sparse-index = triad не може прочитати розріджений
 err-changed-since-absorb = репозиторій змінився після поглинання, тому його не скасовано; { -see-op-log }
 err-changed-since-split = репозиторій змінився після розділення, тому його не скасовано; { -see-op-log }
 err-changed-since-preview = репозиторій змінився після попереднього перегляду на операції { $op }; { -nothing-written }
+err-changed-during-write = репозиторій змінився під час запису; { -nothing-written }; спробуйте ще раз
 err-same-file = не вдається зберегти { $path }: обидві сторони — цей файл, з різними правками
 err-edited-while-stale = робоча копія містить правки, зроблені, поки вона була застарілою; виконайте jj workspace update-stale, щоб записати їх
 -nothing-written = нічого не записано

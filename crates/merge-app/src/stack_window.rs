@@ -10,7 +10,8 @@ use std::path::PathBuf;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId, Entity,
-    IntoElement, ParentElement as _, Pixels, Render, SharedString, WeakEntity, Window, px,
+    FocusHandle, IntoElement, ParentElement as _, Pixels, Render, SharedString, WeakEntity, Window,
+    px,
 };
 use merge_core::document::MergeOptions;
 use merge_session::jj_native::{Origin, Rewrite, StackCommit, Stacked};
@@ -118,9 +119,45 @@ pub fn start(
         Some(title),
         |this: &mut StackWindow, _, cx| this.close_requested(cx),
         cx,
-        move |focus, _| StackWindow {
+        move |focus, _| StackWindow::new(start, tool_window::Close::new(exit), focus),
+    );
+    crate::window::then_update(opening, cx, begin)
+}
+
+/// Take over the app's [`crate::Finish`] for `view`, and list the commits.
+fn begin(view: &Entity<StackWindow>, cx: &mut App) {
+    tool_window::on_finish(view, StackWindow::merged, cx);
+    view.update(cx, |this, cx| match this.start.listed.take() {
+        Some(listed) => this.listed(Ok(listed), cx),
+        None => this.refresh(cx),
+    });
+}
+
+/// Make the stack window on `start` the root of `window`, in place of the view there, and
+/// list the commits. `close` ends the run.
+pub(crate) fn take_window(
+    start: StackStart,
+    close: tool_window::Close,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let focus = cx.focus_handle();
+    let view = cx.new(|_| StackWindow::new(start, close, focus.clone()));
+    window.set_window_title(&strings::stack_title());
+    crate::conflict_view::swap(&view, window, cx);
+    let weak = view.downgrade();
+    window.on_window_should_close(cx, move |_, cx| {
+        weak.update(cx, StackWindow::close_requested).unwrap_or(true)
+    });
+    focus.focus(window, cx);
+    begin(&view, cx);
+}
+
+impl StackWindow {
+    fn new(start: StackStart, close: tool_window::Close, focus: FocusHandle) -> Self {
+        Self {
             start,
-            close: tool_window::Close::new(exit),
+            close,
             fit: Fit::default(),
             root: None,
             commits: Vec::new(),
@@ -130,18 +167,9 @@ pub fn start(
             preview: None,
             note: None,
             selection: pick_list::Selection::new(focus),
-        },
-    );
-    crate::window::then_update(opening, cx, move |view, cx| {
-        tool_window::on_finish(view, StackWindow::merged, cx);
-        view.update(cx, |this, cx| match this.start.listed.take() {
-            Some(listed) => this.listed(Ok(listed), cx),
-            None => this.refresh(cx),
-        });
-    })
-}
+        }
+    }
 
-impl StackWindow {
     /// The commits listed, children first.
     #[must_use]
     pub fn commits(&self) -> &[StackCommit] {
@@ -164,9 +192,14 @@ impl StackWindow {
         self.note.as_ref().map(Note::text)
     }
 
-    /// The code the run ends with now: 0 when no conflicted commit is left, else 1.
+    /// The code the run ends with now: 0 when the list has no conflicted commit, else 1. A
+    /// list that never loaded tells of no conflict that is gone, so it is 1 too.
     fn code(&self) -> ExitCode {
-        if self.commits.is_empty() { ExitCode::Resolved } else { ExitCode::Conflicts }
+        if self.root.is_some() && self.commits.is_empty() {
+            ExitCode::Resolved
+        } else {
+            ExitCode::Conflicts
+        }
     }
 
     /// List the commits again, off the UI thread.

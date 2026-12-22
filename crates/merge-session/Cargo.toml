@@ -18,6 +18,8 @@ merge-content.workspace = true
 camino.workspace = true
 directories.workspace = true
 dunce.workspace = true
+# The times that the reports print.
+jiff.workspace = true
 merge-config.workspace = true
 merge-core.workspace = true
 # Syntax-aware merging: languages and their boundaries.

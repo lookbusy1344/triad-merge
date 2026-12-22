@@ -276,6 +276,53 @@ split-blocked-change = Commit { $commit } har ingen ändring
 split-blocked-description = Commit { $commit } har ingen beskrivning
 route-blocked-parallel = { $source } har barn: välj ”{ $under }” i stället för ”{ $parallel }”
 
+## Converge window
+converge-changes =
+    { $count ->
+        [one] { $count } divergerande ändring
+       *[other] { $count } divergerande ändringar
+    }
+converge-copies =
+    { $count ->
+        [one] { $count } kopia
+       *[other] { $count } kopior
+    }
+converge-rebases =
+    { $count ->
+        [one] { $count } ättling ombaseras
+       *[other] { $count } ättlingar ombaseras
+    }
+converge-gains =
+    { $count ->
+        [one] { $count } får en konflikt
+       *[other] { $count } får en konflikt
+    }
+converge-title = Sammanför divergerande ändringar
+converge-write = Sammanför
+converge-empty = Inga divergerande ändringar
+converge-solution = Lösning
+converge-parents = föräldrar
+converge-description = beskrivning
+converge-author = författare
+converge-choose = välj
+converge-choose-parents = Välj föräldrar: klicka på ”föräldrar” vid en kopia eller tryck P
+converge-choose-description = Välj beskrivning: klicka på ”beskrivning” vid en kopia, tryck D eller skriv en egen
+converge-choose-author = Välj författare: klicka på ”författare” vid en kopia eller tryck A
+converge-use-parents = Använd föräldrar
+converge-use-description = Använd beskrivning
+converge-use-author = Använd författare
+converge-parents-descend = Kopian härstammar från en annan kopia; dess föräldrar kan inte vara lösningens föräldrar
+converge-parents-first = Välj föräldrar för att se filerna
+converge-field = Lösningens beskrivning
+converge-field-prompt = Välj eller skriv en beskrivning
+converge-previewing = Förhandsvisar lösningen…
+converge-moved = Förrådet har ändrats sedan listan gjordes: uppdatera den för att sammanföra
+converge-choice-gone = En kopia som du valde finns inte längre: kontrollera föräldrarna och författaren
+converge-clean = Inga konflikter, inga ättlingar att ombasera
+converge-immutable = oföränderlig
+converge-not-in-revset = inte i revset
+converge-no-difference = Ingen skillnad mot lösningen
+
 ## Open dialog
 
 open-title-merge = Öppna en sammanslagning
@@ -618,6 +665,9 @@ err-no-commit = ingen commit { $commit }; det finns { $count }
 err-empty-commit = commit { $commit } får ingen ändring
 err-parallel-with-children = { $commit } har barn; --parallel delar bara en commit utan barn
 err-hidden-source = { $rev } anger en dold commit: en senare operation har skrivit om eller övergett den
+err-several-divergent = { $count } ändringar är divergenta; ange en med -r 'change_id(CHANGE)': { $changes }
+err-not-a-copy = { $copy } anger inte exakt en kopia av { $change }
+err-copy-descends = { $copy } härstammar från en annan kopia; dess föräldrar kan inte vara lösningens föräldrar
 err-dragged-path = { $path } skulle också ändras: flytta en fil och katalogen som ersätter den tillsammans
 err-repository-moved = förrådet har ändrats sedan operation { $op }; lista styckena igen
 err-not-listing-token = { $token } är inte en listas token; lista ändringarna igen
@@ -633,6 +683,7 @@ err-sparse-index = triad kan inte läsa ett glest index; kör git sparse-checkou
 err-changed-since-absorb = förrådet har ändrats sedan absorberingen, som inte ångras; { -see-op-log }
 err-changed-since-split = förrådet har ändrats sedan uppdelningen, som inte ångras; { -see-op-log }
 err-changed-since-preview = förrådet har ändrats sedan förhandsvisningen vid operation { $op }; { -nothing-written }
+err-changed-during-write = förrådet ändrades under skrivningen; { -nothing-written }; försök igen
 err-same-file = kan inte spara { $path }: båda sidorna är den här filen, med olika ändringar
 err-edited-while-stale = arbetskopian har ändringar gjorda medan den var inaktuell; kör jj workspace update-stale för att registrera dem
 -nothing-written = inget har skrivits

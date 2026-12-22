@@ -287,6 +287,57 @@ split-blocked-change = Commit { $commit } nie ma żadnej zmiany
 split-blocked-description = Commit { $commit } nie ma opisu
 route-blocked-parallel = { $source } ma potomków: wybierz „{ $under }” zamiast „{ $parallel }”
 
+## Converge window
+converge-changes =
+    { $count ->
+        [one] { $count } rozbieżna zmiana
+        [few] { $count } rozbieżne zmiany
+       *[many] { $count } rozbieżnych zmian
+    }
+converge-copies =
+    { $count ->
+        [one] { $count } kopia
+        [few] { $count } kopie
+       *[many] { $count } kopii
+    }
+converge-rebases =
+    { $count ->
+        [one] { $count } potomek zostanie przebazowany
+        [few] { $count } potomkowie zostaną przebazowani
+       *[many] { $count } potomków zostanie przebazowanych
+    }
+converge-gains =
+    { $count ->
+        [one] { $count } otrzyma konflikt
+        [few] { $count } otrzymają konflikt
+       *[many] { $count } otrzyma konflikt
+    }
+converge-title = Uzgadnianie rozbieżnych zmian
+converge-write = Uzgodnij
+converge-empty = Brak rozbieżnych zmian
+converge-solution = Rozwiązanie
+converge-parents = rodzice
+converge-description = opis
+converge-author = autor
+converge-choose = wybierz
+converge-choose-parents = Wybierz rodziców: kliknij „rodzice” przy kopii lub naciśnij P
+converge-choose-description = Wybierz opis: kliknij „opis” przy kopii, naciśnij D lub wpisz własny
+converge-choose-author = Wybierz autora: kliknij „autor” przy kopii lub naciśnij A
+converge-use-parents = Użyj rodziców
+converge-use-description = Użyj opisu
+converge-use-author = Użyj autora
+converge-parents-descend = Ta kopia jest potomkiem innej kopii; jej rodzice nie mogą być rodzicami rozwiązania
+converge-parents-first = Wybierz rodziców, aby zobaczyć pliki
+converge-field = Opis rozwiązania
+converge-field-prompt = Wybierz lub wpisz opis
+converge-previewing = Podgląd rozwiązania…
+converge-moved = Repozytorium zmieniło się od czasu listy: odśwież ją, aby uzgodnić
+converge-choice-gone = Wybrana kopia już nie istnieje: sprawdź rodziców i autora
+converge-clean = Brak konfliktów, brak potomków do rebase
+converge-immutable = niezmienny
+converge-not-in-revset = poza revsetem
+converge-no-difference = Brak różnic względem rozwiązania
+
 ## Open dialog
 
 open-title-merge = Otwórz scalanie
@@ -626,6 +677,9 @@ err-no-commit = brak commita { $commit }; liczba commitów: { $count }
 err-empty-commit = commit { $commit } nie dostaje żadnej zmiany
 err-parallel-with-children = { $commit } ma potomków; --parallel dzieli tylko commit bez potomków
 err-hidden-source = { $rev } wskazuje ukryty commit: późniejsza operacja go przepisała lub porzuciła
+err-several-divergent = liczba rozbieżnych zmian: { $count }; wskaż jedną przez -r 'change_id(CHANGE)': { $changes }
+err-not-a-copy = { $copy } nie wskazuje jednej kopii zmiany { $change }
+err-copy-descends = { $copy } jest potomkiem innej kopii; jego rodzice nie mogą być rodzicami rozwiązania
 err-dragged-path = { $path } też by się zmienił: przenieś razem plik i katalog, który go zastępuje
 err-repository-moved = repozytorium zmieniło się od operacji { $op }; wyświetl fragmenty ponownie
 err-not-listing-token = { $token } nie jest tokenem listy; wyświetl zmiany ponownie
@@ -641,6 +695,7 @@ err-sparse-index = triad nie umie odczytać indeksu rzadkiego; uruchom git spars
 err-changed-since-absorb = repozytorium zmieniło się od wchłonięcia, które nie zostaje cofnięte; { -see-op-log }
 err-changed-since-split = repozytorium zmieniło się od podziału, który nie zostaje cofnięty; { -see-op-log }
 err-changed-since-preview = repozytorium zmieniło się od podglądu przy operacji { $op }; { -nothing-written }
+err-changed-during-write = repozytorium zmieniło się podczas zapisu; { -nothing-written }; spróbuj ponownie
 err-same-file = nie można zapisać { $path }: obie strony to ten plik, z różnymi zmianami
 err-edited-while-stale = kopia robocza zawiera zmiany wprowadzone, gdy była nieaktualna; uruchom jj workspace update-stale, aby je zapisać
 -nothing-written = niczego nie zapisano

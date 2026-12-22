@@ -281,6 +281,53 @@ split-blocked-change = Commit { $commit } has no change
 split-blocked-description = Commit { $commit } has no description
 route-blocked-parallel = { $source } has children: choose “{ $under }”, not “{ $parallel }”
 
+## Converge window
+converge-changes =
+    { $count ->
+        [one] { $count } divergent change
+       *[other] { $count } divergent changes
+    }
+converge-copies =
+    { $count ->
+        [one] { $count } copy
+       *[other] { $count } copies
+    }
+converge-rebases =
+    { $count ->
+        [one] { $count } descendant rebases
+       *[other] { $count } descendants rebase
+    }
+converge-gains =
+    { $count ->
+        [one] { $count } gets a conflict
+       *[other] { $count } get a conflict
+    }
+converge-title = Converge divergent changes
+converge-write = Converge
+converge-empty = No divergent changes
+converge-solution = Solution
+converge-parents = parents
+converge-description = description
+converge-author = author
+converge-choose = choose
+converge-choose-parents = Choose the parents: click “parents” on a copy, or press P
+converge-choose-description = Choose the description: click “description” on a copy, press D, or type one
+converge-choose-author = Choose the author: click “author” on a copy, or press A
+converge-use-parents = Use parents
+converge-use-description = Use description
+converge-use-author = Use author
+converge-parents-descend = This copy is a descendant of another copy; its parents cannot be the parents of the solution
+converge-parents-first = Choose the parents to see the files
+converge-field = Description of the solution
+converge-field-prompt = Choose or type a description
+converge-previewing = Previewing the solution…
+converge-moved = The repository changed since the list: refresh it to converge
+converge-choice-gone = A copy that you chose is gone: check the parents and the author
+converge-clean = No conflicts, no descendants to rebase
+converge-immutable = immutable
+converge-not-in-revset = not in the revset
+converge-no-difference = No difference from the solution
+
 ## Open dialog
 
 open-title-merge = Open a merge
@@ -617,6 +664,9 @@ err-no-commit = no commit { $commit }; there are { $count }
 err-empty-commit = commit { $commit } takes no change
 err-parallel-with-children = { $commit } has children; --parallel splits only a commit without children
 err-hidden-source = { $rev } names a hidden commit: a later operation rewrote or abandoned it
+err-several-divergent = { $count } changes are divergent; name one with -r 'change_id(CHANGE)': { $changes }
+err-not-a-copy = { $copy } does not name one copy of { $change }
+err-copy-descends = { $copy } is a descendant of another copy; its parents cannot be the parents of the solution
 err-dragged-path = { $path } would change too: move a file and the directory that replaces it together
 err-repository-moved = the repository changed since operation { $op }; list the hunks again
 err-not-listing-token = { $token } is not the token of a listing; list the changes again
@@ -632,6 +682,7 @@ err-sparse-index = triad cannot read a sparse index; run git sparse-checkout rea
 err-changed-since-absorb = the repository changed since the absorb, which is not undone; { -see-op-log }
 err-changed-since-split = the repository changed since the split, which is not undone; { -see-op-log }
 err-changed-since-preview = the repository changed since the preview at operation { $op }; { -nothing-written }
+err-changed-during-write = the repository changed during the write; { -nothing-written }; try again
 err-same-file = cannot save { $path }: both sides are this file, with different edits
 err-edited-while-stale = the working copy holds edits made while it was stale; run jj workspace update-stale to record them
 -nothing-written = nothing is written

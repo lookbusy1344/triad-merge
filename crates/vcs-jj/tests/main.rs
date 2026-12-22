@@ -9,6 +9,8 @@
 mod absorb;
 #[path = "jj/absorb_edges.rs"]
 mod absorb_edges;
+#[path = "jj/converge.rs"]
+mod converge;
 #[path = "jj/evolog.rs"]
 mod evolog;
 #[path = "jj/history.rs"]
