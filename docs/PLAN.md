@@ -6,7 +6,7 @@
 
 At 2026-12-21.
 
-The merge and diff tool is built and stable in regular use. v0.7.0, the workspace version, is the latest release. No open work prevents 1.0.
+The merge and diff tool is built and stable in regular use. v0.7.0, the workspace version, is the latest release. One feature is open before 1.0: `converge` (part N).
 
 | Area | State | Design |
 |---|---|---|
@@ -33,7 +33,8 @@ Performance has the highest priority.
 
 1. The top panes find the lookalikes of each drawn line in each frame, over the whole line. They also expand and shape the whole line in each frame. Measure a line of 16 MiB, then window or cache both.
 2. `SharedCheck` has one use, the colours of an input. Measure whether its `Relay` can go.
-3. Prepare 1.0.
+3. Build `converge`, which merges the copies of a divergent change (part N). It is the only new feature before 1.0.
+4. Prepare 1.0.
 
 Dependency upgrades follow `jj-upgrade.md` and `gpui-kit-upgrade.md`. `script/check-pins` compares the jj-lib and gpui-kit pins with crates.io. Optional work in §3.3 goes into this list only for a reported need, a bug that a test shows, or a measured cost. At the request of the owner, VoiceOver and part J stay postponed.
 
@@ -80,7 +81,10 @@ The items have no sequence. An item moves to §2 when a user need, a bug that a 
 |---|---|---|
 | File list next to the panes of `diff` on two directories | The decision of the owner, after users have used the window of the diff editor | `PLAN-diff-editor.md` §H10 |
 | Restore of choices made after Save in `stage`, `unstage` and `discard` | A reported need. The limit is accepted and documented | spec §7.6. `DESIGN.md` §H9 |
-| Lines of a hunk into an existing commit in absorb | jj has no rule for it. Lines into new commits are built (§L6) | `DESIGN.md` §I4 |
+| `op-diff`: the changes that a range of operations made in the repository | After 1.0. A read-only window lists the changes, then the files of each change. It shows what an agent did after the fact | §O1 |
+| Lines of a hunk into an existing commit in absorb | The first feature after 1.0. Lines into new commits are built | §L6. `DESIGN.md` §I4 |
+| `squash` of hunks and lines into a mutable commit | After 1.0, on the backend of §L6 | §O2 |
+| Forecast of the conflicts of a rebase | After 1.0. Headless output first | §O4 |
 | The files beside embedded panes in the evolog and directory windows, as in split and absorb | The embedded diff view must keep the toolbar, the status line and the merge view of a conflict. The directory window must also own the save of an editable side | spec §7.5.4. `DESIGN.md` §I6, §I8 |
 | Review conveniences: alignment points, swap sides, reload of merge inputs, stdin and clipboard inputs, fold navigation, and a horizontal scrollbar in the top panes | A workflow or navigation problem that they solve | §G2, §G7, §G12–§G14. `DESIGN.md` §E4.4 |
 | Blank-line filter in a merge. Edited moves. Aligned intra-line pairs | Define the semantics of the merge and filter, or supply a bad pair. Output bytes do not change. For indentation changes in a whole file, use `ignore-whitespace = amount` | §G4, §G5. `DESIGN.md` §A4.7 |
@@ -91,7 +95,7 @@ The items have no sequence. An item moves to §2 when a user need, a bug that a 
 | Windows MSI, signing and winget distribution | Requests for an installer. A certificate, and permission to install `cargo-wix` | `DESIGN.md` §E7.2 |
 | gpui-kit upgrade, or a new location for the editor patch | A dependency fix that is necessary. A new location and upstream submissions must have the approval of the owner | `gpui-kit-issues.md`. `vendor/gpui-base/PATCHES.md` |
 | Use the `WorkspaceOperationRunner` of jj for snapshot, import and export, transaction end and stale recovery | The runner becomes public in `jj-frontend`. Check at each jj upgrade | `jj-upgrade.md` §5. `DESIGN.md` part I |
-| `diff --since` with more than one revision on each side, as `jj interdiff` 0.48 takes them | A workflow that compares a rewritten stack | spec §7.5.4. `DESIGN.md` §I6 |
+| `diff --since` with more than one revision on each side, as `jj interdiff` 0.48 takes them | After 1.0. A comparison of a stack with its pushed version, with commits paired by change ID | §O3. Spec §7.5.4. `DESIGN.md` §I6 |
 | A diff of two versions with conflicts, one term at a time. The later version opens as a merge, and Show as diff shows `snapshot` markers | A workflow where the marker diff hides which term changed | spec §6.1, §7.5.4. `DESIGN.md` §A7.1 |
 | A separate region state for a resolution that a read-only merge takes from a later version. It shows as edited (`E`) | A reader who thinks that the mark shows their own edit | spec §7.5.4. `DESIGN.md` §I6 |
 | Peak RSS of the diff window after recomputes at 1M lines | A reported need. The owner chose the fix | §3.1.2 |
@@ -276,7 +280,11 @@ Built: `absorb --to N:+A-B=K` and `N:-A-B=K` send lines of a hunk that stays or 
 
 The absorb window routes the lines of a selection into its new commits.
 
-Open: lines of a hunk into an existing commit. jj has no rule for it, and the rebase of the commits above can conflict where absorb's trial merge does not look.
+Open, the first feature after 1.0: lines of a hunk into an existing commit. When a hunk replaces lines of two commits, absorb keeps it in the source. The user must then divide it by hand.
+
+- Now, a selection that the user sends to an existing commit in the window moves the whole hunk. The command line refuses the line choice. The alternative is to send the lines into a new commit, then absorb that commit.
+- `jj absorb` has no rule for lines, but `jj squash -i --into` sets the semantics, through `rewrite::squash_commits` and `CommitWithSelection` of jj-lib.
+- The rebase of the commits above can conflict where absorb's trial merge does not look. Thus a preview must show the conflicts of the descendants before the write, as `resolve -r` does.
 
 ### L7 Split in git
 
@@ -301,3 +309,54 @@ Open: lines of a hunk into an existing commit (§L6).
 ## M. Review of agent proposals
 
 Built: `--review`, `--note` and `--json` on split and absorb, and `--commands` in the merge window. Spec §6.1, §7.5.3, §7.5.6. `DESIGN.md` §A15. `USER-GUIDE.md` §6. `agent-skill/triad-merge/SKILL.md` is a skill that tells an agent how to use triad. `resolve PATH --inspect` prints the regions of a conflicted file, numbered as `--commands` numbers them (spec §7.4).
+
+## N. Converge divergent changes
+
+Open, before 1.0. A change is divergent when two or more visible commits have its change ID. `converge` replaces these copies with one commit, as `jj converge` does. It is jj-native: in a git repository it exits with 3.
+
+`jj_lib::converge` supplies the rules: `find_divergent_changes`, `TruncatedEvolutionGraph`, `converge_change` and `apply_solution`. The base of the merge comes from the evolog of the change, and the sides are the copies.
+
+### N1 Specification
+
+Write the spec section and the design section first. Set these points:
+
+- The default revset is the `revsets.converge` setting of jj, `mutable() & divergent()`.
+- The commands and flags: `--list`, `--json`, `--headless` and `--dry-run`.
+- The choices when jj finds no single value for the description, the parents or the author. The tree depends on the parents, so the user chooses the parents first.
+- The result of a headless run that must have a choice: it writes nothing and names the choice.
+
+### N2 Backend
+
+`vcs-jj` lists the divergent changes, and writes the solution through `JjRepository::rewrite`. The report shows the conflicted paths of the solution and of each rebased descendant. Oracle cases compare the result with `jj converge` (`DESIGN.md` §I5). They include three copies, a copy that is a descendant of another copy, bookmarks on the copies, and `@` on a copy.
+
+### N3 Command line
+
+Build `--list`, `--json`, `--headless` and `--dry-run` on §N2.
+
+### N4 Window
+
+The window lists the divergent changes and their copies. It shows the choices of §N1 and a preview of the conflicts. Done writes the solution in one operation. The conflicts that stay in the solution then open as `resolve -r` opens them (spec §7.5.1).
+
+### N5 Limit of the scope
+
+The first version writes what `jj converge` writes, then resolves the conflicts in the new commit. A resolution before the write is not in scope.
+
+## O. jj-native features after 1.0
+
+Each is a proposal. Write its spec section before the code. Lines of a hunk into an existing commit in absorb (§L6) come first.
+
+### O1 Changes of an operation range
+
+`op-diff --from OP [--to OP]` lists the changes that are different between two operations: new, rewritten and abandoned. For a rewritten change, it shows the interdiff of its files, so a rebase alone shows no difference. The window is read-only and uses the layout of the evolog window.
+
+### O2 Squash by hunk and line
+
+`squash` moves hunks and lines of a commit into one mutable commit, also a commit that is not an ancestor. It uses the backend and the preview of §L6, and adds the other destinations.
+
+### O3 Interdiff of a stack
+
+`diff --since` compares a stack with an earlier version of it, such as its remote bookmark. It pairs the commits by change ID, and shows commits that are new, removed or in a different sequence. `jj interdiff` treats each side as one squashed commit and does not show these.
+
+### O4 Forecast of a rebase
+
+A dry run rebases a stack onto a destination, such as `trunk()`, in an operation that it does not publish. It reports the conflicted paths of each commit before and after, as `resolve -r --dry-run` does.
