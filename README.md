@@ -66,7 +66,7 @@ jj records a snapshot of the working copy at each jj command. `triad-merge histo
 
 When two copies of a change exist, for example after you edit it on two computers, `triad-merge converge` replaces them with one commit. The window shows the values and files that are different, and you choose each value that jj cannot find. ([Guide](docs/USER-GUIDE.md#converge-a-divergent-change-jj-enabled))
 
-<img src="images/converge.png" width="521" alt="The triad converge window: two divergent changes; the selected one shows its solution with a description over two copies, one with the filled dot of the description; below them a file with a conflict and an added file">
+<img src="images/converge.png" width="521" alt="The triad converge window: two divergent changes; the open one has an outline round its solution and its two copies, with a button for each copy at the description; below them a file with a conflict and an added file">
 
 ### Reuse an earlier resolution
 

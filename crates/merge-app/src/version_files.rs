@@ -78,6 +78,15 @@ pub(crate) trait FilesHost: Render + Sized {
     fn conflicts(&self) -> &[Utf8PathBuf] {
         &[]
     }
+    /// The heading of the `files` that differ, where the host has its own. It is on the shade
+    /// of a form, and it stays while no files are listed.
+    fn heading(&self, _files: usize) -> Option<String> {
+        None
+    }
+    /// Whether the host gives [`Self::heading`].
+    fn has_heading(&self) -> bool {
+        false
+    }
     fn set_note(&mut self, note: Option<Note>);
     fn close(&self) -> &Close;
     /// A job runs that a close waits for.
@@ -315,16 +324,23 @@ pub(crate) fn render<T: FilesHost>(
     let compared = host.compared();
     let (summary, note) = match compared.and_then(|(version, _)| files.files.get(version)) {
         Some(Files::Listed(listing)) => {
-            let since = &listing.interdiff.old_info.commit;
-            let summary = strings::interdiff_summary(listing.files.len(), since);
+            let count = listing.files.len();
+            let summary = host.heading(count).unwrap_or_else(|| {
+                strings::interdiff_summary(count, &listing.interdiff.old_info.commit)
+            });
             (Some(summary), listing.files.is_empty().then_some(same))
         }
         Some(Files::Failed(reason)) => (None, Some(reason.clone())),
         Some(Files::Listing) => (None, None),
+        None if host.has_heading() => (Some(absent.into()), None),
         None => (None, Some(absent)),
     };
-    let header = summary
-        .map(|summary| tool_window::header(ids.summary, Some(summary.into()), [] as [Div; 0], cx));
+    let summary = summary.map(SharedString::from);
+    let header = if host.has_heading() {
+        Some(tool_window::shaded_header(ids.summary, summary, cx))
+    } else {
+        summary.map(|text| tool_window::header(ids.summary, Some(text), [] as [Div; 0], cx))
+    };
     let rows = pick_list::list(ids.list, &files.focus, files.selection.scroll())
         .flex_1()
         .on_action(cx.listener(|host, _: &SelectNext, _, cx| step(host, pick_list::next, cx)))

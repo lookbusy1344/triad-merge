@@ -7,6 +7,7 @@
 use std::rc::Rc;
 
 use crate::decorations::{self, Fit};
+use crate::pick_list;
 use crate::window::{OpenError, Opening};
 use crate::{ExitCode, Finish, alert, ignore_closed_view};
 use gpui_kit::assets::IconName;
@@ -15,8 +16,8 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, Div, ElementId, Entity,
-    FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role,
-    SharedString, Size, Stateful, StatefulInteractiveElement as _, Styled as _, Task,
+    FocusHandle, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
+    Role, SharedString, Size, Stateful, StatefulInteractiveElement as _, Styled as _, Task,
     TestSupportExt as _, Window, WindowBounds, WindowOptions, canvas, div, px,
 };
 
@@ -217,6 +218,38 @@ pub(crate) fn header(
     header_with_note(id, summary, None, buttons, cx)
 }
 
+/// [`header`] without buttons, over a form or a list of its own: on the shade of a form.
+pub(crate) fn shaded_header(id: &'static str, summary: Option<SharedString>, cx: &App) -> Div {
+    let theme = cx.theme();
+    let bar = h_flex().h(HEADER_HEIGHT).px(SIDE);
+    div()
+        .flex_none()
+        .border_b_1()
+        .border_color(theme.border)
+        .bg(pick_list::shade(theme))
+        .child(bar.child(summary_line(id, summary, pick_list::shaded_muted(theme))))
+}
+
+/// The summary of a header, in `muted`.
+fn summary_line(
+    id: &'static str,
+    summary: Option<SharedString>,
+    muted: Hsla,
+) -> impl IntoElement + use<> {
+    let summary = summary.unwrap_or_default();
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::Status)
+        .aria_label(summary.clone())
+        .flex()
+        .items_center()
+        .h(SUMMARY_HEIGHT)
+        .min_w_0()
+        .text_color(muted)
+        .child(div().min_w_0().truncate().child(summary))
+}
+
 /// [`header`] with `note`, from [`header_note`], before the buttons.
 pub(crate) fn header_with_note(
     id: &'static str,
@@ -226,24 +259,11 @@ pub(crate) fn header_with_note(
     cx: &App,
 ) -> Div {
     let theme = cx.theme();
-    let summary = summary.unwrap_or_default();
     let bar = h_flex().h(HEADER_HEIGHT).px(SIDE).gap_2().justify_between();
     let end = h_flex().flex_1().min_w_0().justify_end().gap_2().children(note);
     div().flex_none().border_b_1().border_color(theme.border).child(
-        bar.child(
-            div()
-                .id(id)
-                .test_support()
-                .role(Role::Status)
-                .aria_label(summary.clone())
-                .flex()
-                .items_center()
-                .h(SUMMARY_HEIGHT)
-                .min_w_0()
-                .text_color(theme.muted_foreground)
-                .child(div().min_w_0().truncate().child(summary)),
-        )
-        .child(end.child(h_flex().flex_none().gap_1().children(buttons))),
+        bar.child(summary_line(id, summary, theme.muted_foreground))
+            .child(end.child(h_flex().flex_none().gap_1().children(buttons))),
     )
 }
 

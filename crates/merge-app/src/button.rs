@@ -3,9 +3,15 @@
 //! label, a faint 1 px edge and a grey hover, as Zed's `ButtonStyle::Outlined` draws them. Icon
 //! buttons stay ghost, as Zed's `IconButton`s are subtle (`docs/STYLE.md` § Controls).
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Colorize as _, Sizable as _};
-use gpui_kit::{App, ElementId, Hsla, Pixels, SharedString, Styled as _, px};
+use gpui_kit::component::{ActiveTheme as _, Colorize as _, Icon, Sizable as _};
+use gpui_kit::{
+    App, Div, ElementId, Hsla, IntoElement, ParentElement as _, Pixels, SharedString, Styled as _,
+    div, px,
+};
+
+use crate::id_chip;
 
 /// Zed's `ButtonSize::Default`.
 pub(crate) const HEIGHT: Pixels = px(22.);
@@ -43,6 +49,57 @@ pub(crate) fn default_fill(id: impl Into<ElementId>, cx: &App) -> Button {
     let fill = grey_fill(cx);
     // A custom variant draws its resting fill at a fifth of its colour; `bg` sets it whole.
     sized(id).custom(fill.variant).bg(fill.rest).border_color(faint_edge(cx))
+}
+
+/// How far each segment lies over the next, so that the two share one edge.
+const SHARED_EDGE: Pixels = px(1.);
+/// The tick of the selected segment, and the room for it in the others.
+const TICK: Pixels = px(10.);
+
+/// One button of [`segments`], after Zed's `ToggleButtonGroup`
+/// (`crates/ui/src/components/button/toggle_button.rs`): a copy of a commit by its number, on
+/// the colours of a commit's chip with a tick while it is selected.
+pub(crate) fn segment(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    selected: bool,
+    cx: &App,
+) -> Button {
+    let theme = cx.theme();
+    let (fill, text) = if selected {
+        id_chip::commit_colours(cx)
+    } else {
+        (theme.background, theme.muted_foreground)
+    };
+    let variant = ButtonCustomVariant::new(cx)
+        .color(fill)
+        .foreground(text)
+        .hover(if selected { fill } else { theme.secondary })
+        .active(if selected { fill } else { theme.secondary_active });
+    let tick = div()
+        .flex_none()
+        .size(TICK)
+        .children(selected.then(|| Icon::new(IconName::Check).size(TICK).text_color(text)));
+    let label = div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .pr_1()
+        .font_family(theme.mono_font_family.clone())
+        .text_size(id_chip::TEXT_SIZE)
+        .text_color(text)
+        .child(tick)
+        .child(label.into());
+    // A custom variant draws its resting fill at a fifth of its colour; `bg` sets it whole.
+    sized(id).custom(variant).bg(fill).border_color(theme.border).toggled(selected).child(label)
+}
+
+/// A segmented control of `segments`, each from [`segment`]. A long one wraps.
+pub(crate) fn segments(segments: impl IntoIterator<Item = impl IntoElement>) -> Div {
+    let segments = segments
+        .into_iter()
+        .map(|segment| div().flex_none().mr(-SHARED_EDGE).mb(-SHARED_EDGE).child(segment));
+    div().flex().flex_wrap().min_w_0().pr(SHARED_EDGE).pb(SHARED_EDGE).children(segments)
 }
 
 /// The default action's fill.

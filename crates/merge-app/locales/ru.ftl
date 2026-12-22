@@ -316,17 +316,51 @@ converge-gains =
 converge-title = Сведение разошедшихся изменений
 converge-write = Свести
 converge-empty = Нет разошедшихся изменений
-converge-solution = Решение
-converge-parents = родители
-converge-description = описание
-converge-author = автор
-converge-choose = выбрать
-converge-choose-parents = Выберите родителей: щёлкните «родители» у копии или нажмите P
-converge-choose-description = Выберите описание: щёлкните «описание» у копии, нажмите D или введите своё
-converge-choose-author = Выберите автора: щёлкните «автор» у копии или нажмите A
+converge-parents = Родители
+converge-description = Описание
+converge-author = Автор
+converge-choose-one = Выберите { $a }
+converge-choose-two = Выберите { $a } и { $b }
+converge-choose-three = Выберите { $a }, { $b } и { $c }
+converge-the-parents = родителей
+converge-the-description = описание
+converge-the-author = автора
+converge-same-both = одинаково в обеих копиях
+converge-same-all = одинаково во всех копиях
+converge-copies-heading = Копии
+converge-reason = Причина от агента: { $reason }
+converge-no-result = Результата пока нет
+converge-files =
+    { $count ->
+        [one] { $count } файл отличается между { $copy } и решением
+        [few] { $count } файла отличаются между { $copy } и решением
+       *[many] { $count } файлов отличаются между { $copy } и решением
+    }
+converge-age-now = только что
+converge-age-minutes =
+    { $count ->
+        [one] { $count } минуту назад
+        [few] { $count } минуты назад
+       *[many] { $count } минут назад
+    }
+converge-age-hours =
+    { $count ->
+        [one] { $count } час назад
+        [few] { $count } часа назад
+       *[many] { $count } часов назад
+    }
+converge-age-days =
+    { $count ->
+        [one] { $count } день назад
+        [few] { $count } дня назад
+       *[many] { $count } дней назад
+    }
 converge-use-parents = Взять родителей
 converge-use-description = Взять описание
 converge-use-author = Взять автора
+converge-take-parents = Помещает решение поверх родителей { $copy }. Это может изменить файлы.
+converge-take-description = Берёт только описание из { $copy }. Файлы не меняются.
+converge-take-author = Берёт только автора из { $copy }. Файлы не меняются.
 converge-parents-descend = Эта копия — потомок другой копии; её родители не могут быть родителями решения
 converge-parents-first = Выберите родителей, чтобы увидеть файлы
 converge-field = Описание решения

@@ -300,17 +300,47 @@ converge-gains =
 converge-title = Converger cambios divergentes
 converge-write = Converger
 converge-empty = No hay cambios divergentes
-converge-solution = Solución
-converge-parents = padres
-converge-description = descripción
-converge-author = autor
-converge-choose = elegir
-converge-choose-parents = Elige los padres: haz clic en «padres» en una copia o pulsa P
-converge-choose-description = Elige la descripción: haz clic en «descripción» en una copia, pulsa D o escribe una
-converge-choose-author = Elige el autor: haz clic en «autor» en una copia o pulsa A
+converge-parents = Padres
+converge-description = Descripción
+converge-author = Autor
+converge-choose-one = Elige { $a }
+converge-choose-two = Elige { $a } y { $b }
+converge-choose-three = Elige { $a }, { $b } y { $c }
+converge-the-parents = los padres
+converge-the-description = la descripción
+converge-the-author = el autor
+converge-same-both = igual en ambas copias
+converge-same-all = igual en todas las copias
+converge-copies-heading = Copias
+converge-reason = Motivo del agente: { $reason }
+converge-no-result = Aún no hay resultado
+converge-files =
+    { $count ->
+        [one] { $count } archivo difiere entre { $copy } y la solución
+       *[other] { $count } archivos difieren entre { $copy } y la solución
+    }
+converge-age-now = ahora mismo
+converge-age-minutes =
+    { $count ->
+        [one] hace { $count } minuto
+       *[other] hace { $count } minutos
+    }
+converge-age-hours =
+    { $count ->
+        [one] hace { $count } hora
+       *[other] hace { $count } horas
+    }
+converge-age-days =
+    { $count ->
+        [one] hace { $count } día
+       *[other] hace { $count } días
+    }
 converge-use-parents = Usar los padres
 converge-use-description = Usar la descripción
 converge-use-author = Usar el autor
+converge-take-parents = Coloca la solución sobre los padres de { $copy }. Esto puede cambiar los archivos.
+converge-take-description = Toma solo la descripción de { $copy }. Los archivos no cambian.
+converge-take-author = Toma solo el autor de { $copy }. Los archivos no cambian.
 converge-parents-descend = Esta copia desciende de otra copia; sus padres no pueden ser los padres de la solución
 converge-parents-first = Elige los padres para ver los archivos
 converge-field = Descripción de la solución

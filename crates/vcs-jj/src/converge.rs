@@ -19,7 +19,7 @@ use pollster::FutureExt as _;
 use vcs::{ChangeInfo, Timestamp, VcsError};
 
 use crate::listing::{self, ListedAt};
-use crate::native::{Mutated, conflicted_paths, revsets_from, visible_ids};
+use crate::native::{Mutated, conflicted_paths, revsets_from, visible_ids, visible_offsets};
 use crate::{JjError, JjRepository, Revsets, Rewrite, backend, config};
 
 /// jj's default of `revsets.converge`. `fixtures/oracle/jj-cli-converge.json` holds jj's.
@@ -40,7 +40,7 @@ pub struct Divergences {
 pub struct DivergentChange {
     /// The full change ID, in jj's reverse hex.
     pub change_id: String,
-    /// The commits in the revset, children first.
+    /// The commits in the revset, in the order of their [`DivergentCopy::offset`].
     pub copies: Vec<DivergentCopy>,
     /// The other visible commits of the change.
     pub outside: Vec<Outside>,
@@ -63,6 +63,8 @@ impl DivergentChange {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DivergentCopy {
     pub id: vcs::CommitId,
+    /// The number that jj gives the commit in its change: `CHANGE/0`.
+    pub offset: usize,
     pub change: ChangeInfo,
     /// The whole description, as jj stores it.
     pub description: String,
@@ -94,6 +96,8 @@ pub struct Outside {
     /// The full change ID, in jj's reverse hex.
     pub change_id: String,
     pub commit: ChangeInfo,
+    /// As [`DivergentCopy::offset`].
+    pub offset: usize,
     pub reason: OutsideReason,
 }
 
@@ -380,7 +384,9 @@ impl JjRepository {
         }
         commit
             .and_then(|commit| {
-                copies.iter().zip(&change.copies).find(|(copy, _)| copy.id() == commit.id())
+                let id = commit.id().hex();
+                let copy = copies.iter().find(|copy| copy.id() == commit.id())?;
+                Some((copy, change.copies.iter().find(|copy| copy.id.as_str() == id)?))
             })
             .ok_or_else(|| {
                 backend(DOING)(JjError::NotACopy {
@@ -589,10 +595,11 @@ impl JjRepository {
         copies: &[Commit],
         revsets: &Revsets,
     ) -> Result<Vec<Outside>, VcsError> {
-        let left: Vec<CommitId> = visible_ids(self.repo.as_ref(), first.change_id())?
-            .into_iter()
-            .filter(|id| copies.iter().all(|copy| copy.id() != id))
-            .collect();
+        let (offsets, left): (Vec<usize>, Vec<CommitId>) =
+            visible_offsets(self.repo.as_ref(), first.change_id())?
+                .into_iter()
+                .filter(|(_, id)| copies.iter().all(|copy| copy.id() != id))
+                .unzip();
         if left.is_empty() {
             return Ok(Vec::new());
         }
@@ -603,9 +610,11 @@ impl JjRepository {
         Ok(left
             .iter()
             .zip(commits)
-            .map(|(id, commit)| Outside {
+            .zip(offsets)
+            .map(|((id, commit), offset)| Outside {
                 change_id: first.change_id().reverse_hex(),
                 commit,
+                offset,
                 reason: if immutable.iter().any(|held| held.id() == id) {
                     OutsideReason::Immutable
                 } else {
@@ -645,11 +654,14 @@ impl JjRepository {
         let ids: Vec<CommitId> = copies.iter().map(|copy| copy.id().clone()).collect();
         let roots = remove_descendants(&self.repo, &ids).block_on().map_err(backend(DOING))?;
         let Values { parents, description, author: found } = &evolution.values;
+        let offsets = visible_offsets(self.repo.as_ref(), first.change_id())?;
+        let numbered = offsets.into_iter().filter_map(|(offset, id)| {
+            copies.iter().find(|copy| *copy.id() == id).map(|copy| (offset, copy))
+        });
         let mut change = DivergentChange {
             change_id: first.change_id().reverse_hex(),
-            copies: copies
-                .iter()
-                .map(|copy| self.divergent_copy(copy, roots.contains(copy.id())))
+            copies: numbered
+                .map(|(offset, copy)| self.divergent_copy(copy, offset, roots.contains(copy.id())))
                 .collect::<Result<_, _>>()?,
             outside,
             found: Found {
@@ -668,11 +680,13 @@ impl JjRepository {
     fn divergent_copy(
         &self,
         copy: &Commit,
+        offset: usize,
         parents_allowed: bool,
     ) -> Result<DivergentCopy, VcsError> {
         let view = self.repo.view();
         Ok(DivergentCopy {
             id: crate::commit_id(copy.id()),
+            offset,
             change: self.change_info(copy)?,
             description: copy.description().to_owned(),
             time: crate::timestamp(&copy.committer().timestamp),

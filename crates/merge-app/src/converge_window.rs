@@ -9,17 +9,17 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use camino::Utf8PathBuf;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId, Entity,
+    AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity,
     FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, KeyBinding, KeyContext,
-    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, TestSupportExt as _, Window, actions, div, px,
+    ParentElement as _, Pixels, Render, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, TestSupportExt as _, Window, actions, div, px, relative,
 };
 use merge_core::diff::DiffOptions;
 use merge_core::document::MergeOptions;
@@ -31,17 +31,17 @@ use merge_session::jj_native::{
 use merge_session::repository::Discovery;
 use merge_session::resolve::ResolveError;
 use merge_session::{converge_json, converge_report};
-use vcs::CommitId;
+use vcs::{CommitId, IdKind};
 
 use crate::decorations::Fit;
 use crate::menu_button::{Item as MenuItem, RightClickMenu, Run};
-use crate::pick_list::{self, Activate, State};
+use crate::pick_list::{self, Activate, Framed, Part, State};
 use crate::route_host::{Closing, ask_close, write_button};
 use crate::stack_window::{self, StackStart};
 use crate::tool_window::{self, Note};
 use crate::version_files::{self, FilesHost, Opens, VersionFiles};
 use crate::window::{Opening, WindowSettings};
-use crate::{ExitCode, ignore_closed_view, strings, tooltip};
+use crate::{ExitCode, button, ignore_closed_view, strings, tooltip};
 
 actions!(converge_window, [TakeParents, TakeDescription, TakeAuthor, FocusNext, FocusPrevious]);
 
@@ -58,8 +58,6 @@ pub const WRITE_ID: &str = "converge-write";
 pub const NOTE_ID: &str = "converge-note";
 pub const EMPTY_ID: &str = "converge-empty";
 pub const SUMMARY_ID: &str = "converge-summary";
-/// The row of the selected change's solution.
-pub const SOLUTION_ID: &str = "converge-solution";
 /// The description of the solution.
 pub const FIELD_ID: &str = "converge-description";
 /// What the write does, counted from the preview.
@@ -102,6 +100,13 @@ pub fn take_id(copy: usize, value: ConvergeValue) -> ElementId {
     ElementId::Name(format!("converge-take-{copy}-{value}").into())
 }
 
+/// The id of the row that shows `value` of the solution.
+#[must_use]
+pub fn value_id(value: ConvergeValue) -> ElementId {
+    let value = converge_report::value_name(value);
+    ElementId::Name(format!("converge-value-{value}").into())
+}
+
 /// The id of the reason that a proposal gives for the choice of `value`.
 #[must_use]
 pub fn reason_id(value: ConvergeValue) -> ElementId {
@@ -118,14 +123,29 @@ pub fn file_id(file: usize) -> ElementId {
 /// The window's size, as the evolog window's (`docs/STYLE.md` § Window sizes).
 const WINDOW_WIDTH: Pixels = px(520.);
 const WINDOW_HEIGHT: Pixels = px(720.);
-/// The space under the solution's row round its description field, as under a new commit.
-const FIELD_INSET: Pixels = px(8.);
+/// The space round the description field, and under the form.
+const FORM_INSET: Pixels = px(8.);
+/// The space between the open change and the change on each side of it.
+const FRAME_GAP: Pixels = px(4.);
+/// The space over and under the row of a value.
+const VALUE_GAP: Pixels = px(2.);
+/// The space under the reason of a proposal.
+const REASON_GAP: Pixels = px(4.);
+/// The column of the names of the values, with the space after them.
+const VALUE_COLUMN: Pixels = px(80.);
+/// The most of the window's lists that the changes take. The files have the rest.
+const CHANGES_SHARE: f32 = 0.65;
 /// The lines of text that the description field shows before it scrolls. The copies under it
 /// stay in view.
 const FIELD_ROWS: usize = 6;
-/// The rows of the selected change before its first copy: its heading, the solution and the
-/// description field.
-const ROWS_BEFORE_COPIES: usize = 3;
+/// The space over and under that text, which makes a field of one line 24 px tall, as an input.
+const FIELD_PADDING: Pixels = px(1.);
+/// The rows of the selected change before its first copy: its form and the heading of its
+/// copies.
+const ROWS_BEFORE_COPIES: usize = 2;
+/// The order of the values in the form, which ends with the description over its field.
+const FORM: [ConvergeValue; 3] =
+    [ConvergeValue::Parents, ConvergeValue::Author, ConvergeValue::Description];
 
 /// Bind the keys of the copies, and Tab between the lists and the description field.
 pub(crate) fn init(cx: &mut App) {
@@ -300,9 +320,9 @@ pub fn start(
     })
 }
 
-/// `description` as the field shows it: without the line end that jj gives each one.
+/// `description` as the field shows it: without the line ends after the text.
 fn field_text(description: &str) -> &str {
-    description.strip_suffix('\n').unwrap_or(description)
+    description.trim_end_matches('\n')
 }
 
 /// The text that the field of `change` starts from: what jj finds, else none.
@@ -378,6 +398,11 @@ fn has_parents(copy: &DivergentCopy, ids: &[CommitId]) -> bool {
     copy.parents.iter().map(|p| p.full.commit.as_str()).eq(ids.iter().map(CommitId::as_str))
 }
 
+/// Whether two authors are one person. Their times can be different: jj then takes one itself.
+fn same_person(a: &ConvergeAuthor, b: &ConvergeAuthor) -> bool {
+    (&a.name, &a.email) == (&b.name, &b.email)
+}
+
 /// Whether two of the copies have a different `value`.
 fn differs(change: &DivergentChange, value: ConvergeValue) -> bool {
     change.copies.windows(2).any(|pair| {
@@ -389,7 +414,7 @@ fn differs(change: &DivergentChange, value: ConvergeValue) -> bool {
                 .map(|p| &p.full.commit)
                 .eq(b.parents.iter().map(|p| &p.full.commit)),
             ConvergeValue::Description => a.description != b.description,
-            ConvergeValue::Author => a.author != b.author,
+            ConvergeValue::Author => !same_person(&a.author, &b.author),
         }
     })
 }
@@ -478,13 +503,15 @@ impl ConvergeWindow {
                 !self.open_value(change, value)
                     && field_text(&copy.description) == self.text(change)
             }
-            ConvergeValue::Author => self.author(change) == Some(&copy.author),
+            ConvergeValue::Author => {
+                self.author(change).is_some_and(|author| same_person(author, &copy.author))
+            }
         }
     }
 
-    /// The first value of `change` that needs a choice.
-    fn needs(&self, change: &DivergentChange) -> Option<ConvergeValue> {
-        ConvergeValue::ALL.into_iter().find(|&value| self.open_value(change, value))
+    /// The values of `change` that need a choice.
+    fn needs(&self, change: &DivergentChange) -> Vec<ConvergeValue> {
+        ConvergeValue::ALL.into_iter().filter(|&value| self.open_value(change, value)).collect()
     }
 
     /// Whether the user made a choice for any change that is not written.
@@ -492,11 +519,12 @@ impl ConvergeWindow {
         self.choices.keys().any(|change_id| self.changed(change_id))
     }
 
-    /// Whether the choices for the change `change_id` are the user's: neither none nor those
-    /// of the proposal.
+    /// Whether the user changed the choices for the change `change_id` from those that the
+    /// window opened with: the proposal, else none.
     fn changed(&self, change_id: &str) -> bool {
-        self.choices.get(change_id).is_some_and(|choices| {
-            *choices != Choices::default() && self.proposed.get(change_id) != Some(choices)
+        self.choices.get(change_id).is_some_and(|choices| match self.proposed.get(change_id) {
+            Some(proposed) => choices != proposed,
+            None => *choices != Choices::default(),
         })
     }
 
@@ -600,17 +628,23 @@ impl ConvergeWindow {
             // The reasons are for the copies of the first list.
             self.reasons.clear();
         }
-        let mut reverted = false;
-        self.choices = std::mem::take(&mut self.choices)
-            .into_iter()
-            .filter_map(|(id, choices)| {
-                let now = change_of(&listed, &id)?;
-                let was = before.as_ref().and_then(|before| change_of(before, &id));
-                let carried = choices.carried(was, now);
-                reverted |= carried.reverted;
-                Some((id, carried.choices))
-            })
-            .collect();
+        let carry = |choices: &mut HashMap<String, Choices>| {
+            let mut reverted = false;
+            *choices = std::mem::take(choices)
+                .into_iter()
+                .filter_map(|(id, choices)| {
+                    let now = change_of(&listed, &id)?;
+                    let was = before.as_ref().and_then(|before| change_of(before, &id));
+                    let carried = choices.carried(was, now);
+                    reverted |= carried.reverted;
+                    Some((id, carried.choices))
+                })
+                .collect();
+            reverted
+        };
+        // The user has no news of a copy that the proposal alone names.
+        carry(&mut self.proposed);
+        let reverted = carry(&mut self.choices);
         if reverted {
             self.note = Some(Note::warning(strings::converge_choice_gone()));
         }
@@ -784,7 +818,8 @@ impl ConvergeWindow {
                 self.start_preview(cx);
             }
             ConvergeValue::Author => {
-                let taken = taken(change.found.author.as_ref() == Some(&from.author));
+                let found = change.found.author.as_ref();
+                let taken = taken(found.is_some_and(|author| same_person(author, &from.author)));
                 self.choices.entry(id).or_default().author = taken;
             }
             ConvergeValue::Description => {
@@ -854,9 +889,11 @@ impl ConvergeWindow {
     /// empty text that a copy gave stays a choice.
     fn typed(&mut self, text: SharedString) {
         if let Some(Field { change_id, initial, .. }) = &self.field {
+            let proposed = self.proposed.get(change_id).and_then(|first| first.text.as_ref());
             let choice = &mut self.choices.entry(change_id.clone()).or_default().text;
             if choice.as_ref() != Some(&text) {
-                *choice = (text.as_ref() != initial).then_some(text);
+                let chosen = text.as_ref() != initial || proposed == Some(&text);
+                *choice = chosen.then_some(text);
             }
         }
     }
@@ -893,8 +930,8 @@ impl ConvergeWindow {
         if self.moved {
             return Some(strings::converge_moved());
         }
-        if let Some(value) = self.needs(change) {
-            return Some(strings::converge_choose_value(value));
+        if let Some(ask) = strings::converge_choose_values(&self.needs(change)) {
+            return Some(ask);
         }
         match &self.preview {
             Some(Preview::Ready(_)) => None,
@@ -911,17 +948,14 @@ impl ConvergeWindow {
         !self.busy() && self.selected().is_some() && self.blocked().is_none()
     }
 
-    /// The description to write: that of jj or of a copy, byte for byte, when the field shows
-    /// one, else the text of the field with jj's line end.
+    /// The description to write: that of jj while the field shows it, else the text of the
+    /// field with one line end.
     fn written_description<'a>(&'a self, change: &'a DivergentChange) -> Cow<'a, str> {
-        let text = self.text(change);
-        change
-            .found
-            .description
-            .iter()
-            .chain(change.copies.iter().map(|copy| &copy.description))
-            .find(|description| field_text(description) == text)
-            .map_or_else(|| described(text), |description| Cow::Borrowed(description.as_str()))
+        let text = field_text(self.text(change));
+        match &change.found.description {
+            Some(found) if field_text(found) == text => Cow::Borrowed(found),
+            _ => described(text),
+        }
     }
 
     /// Write the solution of the selected change, off the UI thread, while the repository is
@@ -982,6 +1016,7 @@ impl ConvergeWindow {
     /// before the write.
     fn forget(&mut self, change_id: &str) {
         self.choices.remove(change_id);
+        self.proposed.remove(change_id);
         self.run += 1;
         self.preview = None;
         self.files.clear();
@@ -1120,74 +1155,178 @@ impl ConvergeWindow {
         let mut rows = Vec::new();
         for (ix, change) in self.changes().iter().enumerate() {
             if ix == self.change {
-                rows.push(
-                    pick_list::heading(change_id(ix), &strings::divergent_heading(change), cx)
-                        .into_any_element(),
-                );
-                rows.push(self.render_solution(change, cx));
-                rows.push(self.render_field(cx));
-                rows.extend(
-                    change.copies.iter().enumerate().map(|copy| self.render_copy(change, copy, cx)),
-                );
-                rows.extend(change.outside.iter().enumerate().map(|(n, outside)| {
-                    let row = strings::divergent_outside(outside);
-                    let row = pick_list::row(outside_id(n), &row, State::default(), cx);
-                    pick_list::inert(row).into_any_element()
-                }));
-            } else {
-                let state =
-                    State { selected: selected == Some(Item::Change(ix)), ..State::default() };
-                let row = pick_list::row(change_id(ix), &strings::divergent_row(change), state, cx);
-                rows.push(
-                    row.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.copies_focus.focus(window, cx);
-                        this.select_change(ix, cx);
-                    }))
-                    .into_any_element(),
-                );
+                rows.extend(self.render_open(ix, change, cx));
+                continue;
             }
+            let state = State { selected: selected == Some(Item::Change(ix)), ..State::default() };
+            let row = pick_list::row(change_id(ix), &strings::divergent_row(change), state, cx);
+            rows.push(
+                row.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.copies_focus.focus(window, cx);
+                    this.select_change(ix, cx);
+                }))
+                .into_any_element(),
+            );
         }
         rows
     }
 
-    /// The row of the solution: its parents and its author, each `choose` while it is open.
-    fn render_solution(&self, change: &DivergentChange, cx: &App) -> AnyElement {
+    /// The rows of the selected change, `change` at place `ix`, in one frame: its form, then
+    /// its copies.
+    fn render_open(
+        &self,
+        ix: usize,
+        change: &DivergentChange,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let muted = cx.theme().muted_foreground;
+        let heading = div()
+            .flex()
+            .items_center()
+            .h(pick_list::ROW_HEIGHT)
+            .px(pick_list::ROW_PADDING)
+            .text_color(muted)
+            .child(strings::converge_copies_heading());
+        let copies =
+            change.copies.iter().enumerate().map(|copy| self.render_copy(change, copy, cx));
+        let outside = change.outside.iter().enumerate().map(|(n, outside)| {
+            let row = strings::divergent_outside(outside);
+            let row = pick_list::row(outside_id(n), &row, State::default(), cx);
+            pick_list::inert(row).into_any_element()
+        });
+        let mut rows: Vec<_> = copies.chain(outside).map(|row| div().child(row)).collect();
+        let last = rows.pop().map(|row| {
+            let row = pick_list::framed(row.pb(pick_list::LIST_INSET), Framed::Bottom, cx);
+            if ix + 1 < self.changes().len() { row.mb(FRAME_GAP) } else { row }
+        });
+        let form = pick_list::framed(self.render_form(ix, change, cx), Framed::Top, cx);
+        [if ix > 0 { form.mt(FRAME_GAP) } else { form }]
+            .into_iter()
+            .chain(
+                [heading]
+                    .into_iter()
+                    .chain(rows)
+                    .map(|row| pick_list::framed(row, Framed::Middle, cx)),
+            )
+            .chain(last)
+            .map(IntoElement::into_any_element)
+            .collect()
+    }
+
+    /// The solution of `change`: its heading, then each value with the reason of a proposal
+    /// for it, and the description field.
+    fn render_form(&self, ix: usize, change: &DivergentChange, cx: &Context<Self>) -> Div {
+        let theme = cx.theme();
+        let muted = pick_list::shaded_muted(theme);
+        let open = self.open_value(change, ConvergeValue::Description);
+        let title = strings::divergent_heading(change, (!open).then(|| self.text(change)));
+        let reason = |value| {
+            let (_, reason) = self.reasons.iter().rfind(|(of, _)| *of == value)?;
+            Some(
+                pick_list::note(reason_id(value), strings::converge_reason(reason), muted)
+                    .pb(REASON_GAP)
+                    .into_any_element(),
+            )
+        };
+        let values = FORM.into_iter().flat_map(|value| {
+            let reason = reason(value);
+            // Parents or an author that all the copies have give nothing to decide or to edit.
+            let shows =
+                value == ConvergeValue::Description || differs(change, value) || reason.is_some();
+            let row = shows.then(|| self.render_value(change, value, cx));
+            [row, reason].into_iter().flatten()
+        });
+        let field = self.field.as_ref().map(|field| {
+            div().id(FIELD_ID).test_support().bg(theme.background).rounded(theme.radius).child(
+                pick_list::field_text(Textarea::new(&field.state).small())
+                    .aria_label(strings::converge_field())
+                    .readonly(self.writing())
+                    .py(FIELD_PADDING),
+            )
+        });
+        div()
+            .rounded_t(theme.radius)
+            .bg(pick_list::shade(theme))
+            .pb(FORM_INSET)
+            .child(pick_list::heading_in(change_id(ix), &title, muted, cx))
+            .children(values)
+            .child(div().px(FORM_INSET).children(field))
+    }
+
+    /// The row of `value`: its name, one button for each copy where the copies differ, and
+    /// what the solution takes.
+    fn render_value(
+        &self,
+        change: &DivergentChange,
+        value: ConvergeValue,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let muted = pick_list::shaded_muted(cx.theme());
+        let differs = differs(change, value);
+        let mut parts = match value {
+            ConvergeValue::Parents => {
+                self.parents(change).iter().map(strings::commit_part).collect()
+            }
+            ConvergeValue::Author => self
+                .author(change)
+                .map(|author| Part::Text(author.name.clone().into()))
+                .into_iter()
+                .collect(),
+            ConvergeValue::Description => Vec::new(),
+        };
+        let shared =
+            !differs && change.copies.first().is_some_and(|copy| self.takes(change, copy, value));
+        if shared {
+            parts.push(strings::converge_same(change.copies.len()));
+        }
+        let control = differs.then(|| {
+            let copies = change.copies.iter().enumerate();
+            button::segments(copies.map(|copy| self.take_button(change, copy, value, cx)))
+        });
+        div()
+            .id(value_id(value))
+            .test_support()
+            .role(Role::Group)
+            .aria_label(strings::converge_value(value, &parts))
+            .flex()
+            .mx(pick_list::ROW_PADDING)
+            .py(VALUE_GAP)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .w(VALUE_COLUMN)
+                    .h(button::HEIGHT)
+                    .text_color(muted)
+                    .child(strings::value_name(value)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .flex_wrap()
+                    .items_center()
+                    .min_w_0()
+                    .min_h(button::HEIGHT)
+                    .gap_x_2()
+                    .children(control)
+                    .children(parts.iter().enumerate().map(|(n, part)| part.element(n, cx))),
+            )
+            .into_any_element()
+    }
+
+    /// The parents of the solution, as far as they are known.
+    fn parents<'a>(&'a self, change: &'a DivergentChange) -> &'a [vcs::ChangeInfo] {
         let chosen = self.parents_copy(change).or_else(|| {
             let ids = change.found.parents.as_ref()?;
             change.copies.iter().find(|copy| has_parents(copy, ids))
         });
         let previewed = || self.solved().map(|solved| solved.solution.parents.as_slice());
-        let parents = chosen.map(|copy| copy.parents.as_slice()).or_else(previewed);
-        let open = self.open_value(change, ConvergeValue::Parents);
-        let row = strings::solution(parents.filter(|_| !open), open, self.author(change));
-        pick_list::inert(pick_list::row(SOLUTION_ID, &row, State::default(), cx)).into_any_element()
+        chosen.map(|copy| copy.parents.as_slice()).or_else(previewed).unwrap_or_default()
     }
 
-    /// The reasons of the proposal over the description field. They are one row of the list,
-    /// so [`ROWS_BEFORE_COPIES`] counts them with the field.
-    fn render_field(&self, cx: &App) -> AnyElement {
-        let muted = cx.theme().muted_foreground;
-        let reasons = ConvergeValue::ALL.into_iter().filter_map(|value| {
-            let (_, reason) = self.reasons.iter().rfind(|(of, _)| *of == value)?;
-            let reason = strings::converge_reason(value, reason);
-            Some(pick_list::note(reason_id(value), reason, muted))
-        });
-        let reasons = (!self.reasons.is_empty())
-            .then(|| div().flex().flex_col().pb(FIELD_INSET).children(reasons));
-        let field =
-            div().px(FIELD_INSET).pb(FIELD_INSET).children(self.field.as_ref().map(|field| {
-                div().id(FIELD_ID).test_support().child(
-                    Textarea::new(&field.state)
-                        .aria_label(strings::converge_field())
-                        .readonly(self.writing())
-                        .small(),
-                )
-            }));
-        div().children(reasons).child(field).into_any_element()
-    }
-
-    /// The row of a copy, which ends with a button for each value that is different between
-    /// the copies. Its menu has the same choices.
+    /// The row of a copy. Its menu takes each value that is different between the copies.
     fn render_copy(
         &self,
         change: &DivergentChange,
@@ -1195,21 +1334,17 @@ impl ConvergeWindow {
         cx: &Context<Self>,
     ) -> AnyElement {
         let state = State { selected: self.item() == Some(Item::Copy(n)), ..State::default() };
-        let content = strings::divergent_copy(copy);
-        let values: Vec<_> =
-            ConvergeValue::ALL.into_iter().filter(|&value| differs(change, value)).collect();
-        let buttons = values.iter().map(|&value| self.take_button(change, (n, copy), value, cx));
-        let buttons = div().flex().flex_none().children(buttons).into_any_element();
-        let row = pick_list::row_with(copy_id(n), &content, state, Some(buttons), cx).on_click(
-            cx.listener(move |this, _: &ClickEvent, window, cx| {
+        let content = strings::divergent_copy(copy, SystemTime::now());
+        let row = pick_list::row(copy_id(n), &content, state, cx).on_click(cx.listener(
+            move |this, _: &ClickEvent, window, cx| {
                 this.copies_focus.focus(window, cx);
                 this.select_copy(n, cx);
-            }),
-        );
+            },
+        ));
         let allowed = |value| value != ConvergeValue::Parents || copy.parents_allowed;
-        let items: Vec<_> = values
+        let items: Vec<_> = ConvergeValue::ALL
             .into_iter()
-            .filter(|&value| allowed(value))
+            .filter(|&value| differs(change, value) && allowed(value))
             .map(|value| {
                 let this = cx.entity().downgrade();
                 MenuItem {
@@ -1231,7 +1366,7 @@ impl ConvergeWindow {
             .into_any_element()
     }
 
-    /// The button that takes `value` from `copy`: `●` while the solution has it.
+    /// The button that takes `value` from `copy`, selected while the solution has it.
     fn take_button(
         &self,
         change: &DivergentChange,
@@ -1239,23 +1374,19 @@ impl ConvergeWindow {
         value: ConvergeValue,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let theme = cx.theme();
         let taken = self.takes(change, copy, value);
         let off = value == ConvergeValue::Parents && !copy.parents_allowed;
         let shown = strings::copy_value(copy, value);
-        let tip = if off { strings::converge_parents_descend() } else { shown.clone().into() };
+        let tip = if off {
+            strings::converge_parents_descend()
+        } else {
+            strings::take_tip(copy.offset, value, &shown).into()
+        };
         let id = take_id(n, value);
-        let open = self.open_value(change, value) && !off;
-        let button = Button::new(id.clone())
-            .ghost()
-            .xsmall()
-            .label(strings::take_label(value, taken))
-            .accessibility_label(strings::take_name(value, &shown))
-            .toggled(taken)
+        let button = button::segment(id.clone(), strings::take_label(copy.offset), taken, cx)
+            .accessibility_label(strings::take_name(copy.offset, value, &shown))
             .disabled(off || self.writing())
-            .text_color(if open { pick_list::open_text(theme) } else { theme.muted_foreground })
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                cx.stop_propagation();
                 this.take(value, n, window, cx);
             }));
         tooltip::wrap(id, button, tooltip::build(tip)).into_any_element()
@@ -1263,7 +1394,15 @@ impl ConvergeWindow {
 
     /// What the write does, once the preview has landed. Its tooltip gives each descendant.
     fn render_footer(&self, cx: &App) -> Option<AnyElement> {
-        let (text, effects) = match self.preview.as_ref()? {
+        let preview = match &self.preview {
+            Some(preview) => preview,
+            None if self.selected().is_some() => {
+                let text = strings::converge_no_result();
+                return Some(tool_window::footer(FOOTER_ID, text, cx).into_any_element());
+            }
+            None => return None,
+        };
+        let (text, effects) = match preview {
             Preview::Running => (strings::converge_previewing(), None),
             Preview::Ready(converged) => {
                 let effects = strings::descendant_effects(&converged.rewrite.rewritten);
@@ -1291,7 +1430,7 @@ impl ConvergeWindow {
             _ => None,
         };
         let running = matches!(self.preview, Some(Preview::Running))
-            && self.selected().is_some_and(|change| self.needs(change).is_none())
+            && self.selected().is_some_and(|change| self.needs(change).is_empty())
             && !self.moved;
         let blocked = self.blocked().filter(|_| !running);
         tool_window::note_or_blocked(self.note.as_ref().or(failed.as_ref()), blocked)
@@ -1319,6 +1458,15 @@ impl FilesHost for ConvergeWindow {
 
     fn conflicts(&self) -> &[Utf8PathBuf] {
         self.solved().map_or(&[], |solved| solved.solution.conflicts.as_slice())
+    }
+
+    fn heading(&self, files: usize) -> Option<String> {
+        let copy = self.shown_copy()?;
+        Some(strings::converge_files(files, copy.change.id(IdKind::Change), copy.offset))
+    }
+
+    fn has_heading(&self) -> bool {
+        true
     }
 
     fn set_note(&mut self, note: Option<Note>) {
@@ -1413,7 +1561,7 @@ impl Render for ConvergeWindow {
                     this.move_focus(false, window, cx);
                 }))
                 .flex_col()
-                .child(div().flex().flex_1().min_h_0().child(changes))
+                .child(div().flex().min_h_0().max_h(relative(CHANGES_SHARE)).child(changes))
                 .child(files),
         )
         .children(self.render_footer(cx))

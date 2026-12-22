@@ -362,12 +362,12 @@ triad-merge converge                             # a window with the divergent c
 triad-merge converge -r 'change_id(xyz)'         # only change xyz
 ```
 
-<img src="../images/converge.png" width="521" alt="The converge window: two divergent changes; the selected one shows its solution with a description over two copies, one with the filled dot of the description; below them a file with a conflict and an added file">
+<img src="../images/converge.png" width="521" alt="The converge window: two divergent changes; the open one has an outline round its solution and its two copies, with a button for each copy at the description; below them a file with a conflict and an added file">
 
-The window lists the changes. The selected change shows its solution, which is the new commit, and its copies. jj finds the parents, the description, the author and the files from the evolog of the change. If only one copy changed a value, that value goes into the solution. If the copies changed a value in different ways, you must choose:
+The window lists the changes. An outline marks the selected change, which shows its solution, the new commit, over its copies. The copies have the numbers of jj: `/0` is `CHANGE/0` on the command line. jj finds the parents, the description, the author and the files from the evolog of the change. If only one copy changed a value, that value goes into the solution. If the copies changed a value in different ways, you must choose:
 
-1. Read the line under the header. It names the value to choose.
-2. Click the button of that value on a copy: `parents`, `description` or `author`. You can also select a copy with ↑ and ↓, then press P, D or A. The dot `●` shows which copies have the value of the solution.
+1. Read the line under the header. It names each value to choose.
+2. In the row of that value, click the number of the copy that has the value you want. You can also select a copy with ↑ and ↓, then press P, D or A for its parents, description or author. A tick shows which copy gives the value of the solution. The choice of a description or an author does not change the files, which are the merge of all the copies. Parents or an author that all the copies have do not show, because there is no choice to make.
 3. Edit the description, if necessary. Tab moves between the copies, the description and the files.
 4. Examine the files. They are the files that are different between the selected copy and the solution. Click a file to open it. A file with a conflict comes first.
 5. Click Converge, or press Enter on a copy.
@@ -900,8 +900,8 @@ triad-merge converge -r 'change_id(xyz)' --description-of COPY \
   --review --listed-at TOKEN --json                        # the window opens with this proposal
 ```
 
-- The dots show the copy that the agent chose for each value. Change them, or type a description, as in the window without a proposal.
-- `--note VALUE=TEXT` gives the reason for the choice of `parents`, `description` or `author`. The window shows the reasons over the description. Refresh removes them and keeps the choices.
+- The ticks show the copy that the agent chose for each value. Click a different number, or type a description, as in the window without a proposal.
+- `--note VALUE=TEXT` gives the reason for the choice of `parents`, `description` or `author`. The window shows each reason under its value, as `Agent’s reason: TEXT`. Refresh removes them and keeps the choices.
 - The agent can leave a value without a choice. The window then asks you for it.
 - Converge writes what the window shows. A close without Converge writes nothing and exits 1, because the change is still divergent. The window asks first only when you changed the proposal.
 - If the repository changed after the list, or a choice names no copy, triad exits with code 3 and opens no window.

@@ -13,7 +13,7 @@ use gpui_kit::component::{ActiveTheme as _, Colorize as _, Icon, Sizable as _, T
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, FocusHandle, FontWeight, Hsla,
     InteractiveElement as _, IntoElement as _, KeyBinding, ParentElement as _, Pixels, Role,
-    ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _, Styled,
     TestSupportExt as _, Toggled, Window, actions, div, prelude::FluentBuilder as _, px,
 };
 use vcs::IdKind;
@@ -227,8 +227,8 @@ pub(crate) enum Part {
     Operation(ShortId),
     /// Anything else, such as a time or a hunk's number: muted.
     Plain(SharedString),
-    /// What the user has yet to choose, in the warning colour.
-    Open(SharedString),
+    /// A value, in the text colour. It ends in an ellipsis.
+    Text(SharedString),
 }
 
 impl Part {
@@ -237,12 +237,12 @@ impl Part {
             Self::Id(_, ShortId { text, .. })
             | Self::Operation(ShortId { text, .. })
             | Self::Plain(text)
-            | Self::Open(text) => text,
+            | Self::Text(text) => text,
         }
     }
 
     /// The part at place `n` of its row: an ID on its chip, which takes `chip_id(n)`.
-    fn element(&self, n: usize, cx: &App) -> AnyElement {
+    pub(crate) fn element(&self, n: usize, cx: &App) -> AnyElement {
         let text = strings::visible(self.text());
         let chip = |id: &ShortId, named| {
             let shown = ShortId { text: text.clone(), unique: id.unique, full: None };
@@ -252,22 +252,13 @@ impl Part {
         match self {
             Self::Id(kind, id) => chip(id, Named::Revision(*kind)),
             Self::Operation(id) => chip(id, Named::Operation),
-            Self::Plain(_) | Self::Open(_) => {
-                let theme = cx.theme();
-                let open = matches!(self, Self::Open(_));
-                let colour = if open { open_text(theme) } else { theme.muted_foreground };
+            Self::Text(_) => div().min_w_0().truncate().child(text).into_any_element(),
+            Self::Plain(_) => {
+                let colour = cx.theme().muted_foreground;
                 div().flex_none().text_color(colour).child(text).into_any_element()
             }
         }
     }
-}
-
-/// The share of `warning` in the text of a value that needs a choice, over `foreground`.
-const OPEN_SHARE: f32 = 0.55;
-
-/// The colour of a value that needs a choice (`docs/STYLE.md` § Tool windows).
-pub(crate) fn open_text(theme: &Theme) -> Hsla {
-    theme.warning.mix_oklab(theme.foreground, OPEN_SHARE)
 }
 
 /// `parts` as elements, numbered from `first` among the parts of their row.
@@ -400,6 +391,47 @@ pub(crate) fn choice_in(
     div().group(CHOICE_GROUP).relative().child(row).children(below).child(outline)
 }
 
+/// The part of a frame that a row of the list draws. The rows stay children of the list, so
+/// that the list scrolls to each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Framed {
+    Top,
+    Middle,
+    Bottom,
+}
+
+/// `row` in the frame of the open item of a list, which has rows of its own: the outline of
+/// a standing choice round all of them. It lies over the rows, so it takes no room.
+pub(crate) fn framed(row: Div, part: Framed, cx: &App) -> Div {
+    let theme = cx.theme();
+    let outline = div()
+        .absolute()
+        .inset_0()
+        .border_l(CHOSEN_OUTLINE)
+        .border_r(CHOSEN_OUTLINE)
+        .border_color(chosen_outline(theme))
+        .when(part == Framed::Top, |edge| edge.border_t(CHOSEN_OUTLINE).rounded_t(theme.radius))
+        .when(part == Framed::Bottom, |edge| edge.border_b(CHOSEN_OUTLINE).rounded_b(theme.radius));
+    row.flex_none().relative().child(outline)
+}
+
+/// The share of `muted` in the shade of a form in a dark theme, over the background. The
+/// whole of it is as strong as a button.
+const DARK_SHADE: f32 = 0.6;
+
+/// The fill of a form, a shade off the background (`docs/STYLE.md` § Tool windows).
+pub(crate) fn shade(theme: &Theme) -> Hsla {
+    if theme.is_dark() { theme.muted.mix_oklab(theme.background, DARK_SHADE) } else { theme.muted }
+}
+
+/// The share of `muted_foreground` in muted text on [`shade`], over `foreground`.
+const SHADED_MUTED: f32 = 0.85;
+
+/// The colour of muted text on [`shade`].
+pub(crate) fn shaded_muted(theme: &Theme) -> Hsla {
+    theme.muted_foreground.mix_oklab(theme.foreground, SHADED_MUTED)
+}
+
 /// `row` with no hover fill, for a row that takes no click.
 pub(crate) fn inert(row: ListItem) -> ListItem {
     // An active `ListItem` paints no hover fill. `confirmed` is active and paints nothing else.
@@ -508,8 +540,17 @@ pub(crate) fn heading(
     content: &Row,
     cx: &App,
 ) -> ObservedElement<Stateful<Div>> {
+    heading_in(id, content, cx.theme().muted_foreground, cx)
+}
+
+/// [`heading`] with its muted text in `muted`, such as [`shaded_muted`] on a form.
+pub(crate) fn heading_in(
+    id: impl Into<ElementId>,
+    content: &Row,
+    muted: Hsla,
+    cx: &App,
+) -> ObservedElement<Stateful<Div>> {
     let theme = cx.theme();
-    let muted = theme.muted_foreground;
     let part =
         |text: &SharedString| div().flex_none().text_color(muted).child(strings::visible(text));
     let hover = content.hover.as_ref().map(strings::visible);
@@ -585,6 +626,15 @@ pub(crate) fn note(
         .child(text)
 }
 
+/// A line of the text of a description field.
+const FIELD_LINE: Pixels = px(16.);
+
+/// A description `field` with the text of the lists round it: 12 px on 16 px lines.
+/// gpui-component gives a small field 14 px text.
+pub(crate) fn field_text<F: Styled>(field: F) -> F {
+    field.text_xs().line_height(FIELD_LINE)
+}
+
 #[cfg(test)]
 mod tests {
     use gpui_kit::TestAppContext;
@@ -610,7 +660,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn a_value_that_needs_a_choice_reads_on_a_selected_row_in_both_themes(cx: &mut TestAppContext) {
+    fn a_form_is_a_shade_off_the_list_and_its_muted_text_reads(cx: &mut TestAppContext) {
         /// WCAG's least contrast for text.
         const READABLE: f32 = 4.5;
         cx.update(gpui_kit::init);
@@ -618,12 +668,12 @@ mod tests {
             cx.update(|cx| {
                 Theme::change(mode, None, cx);
                 let theme = cx.theme();
-                let background = theme.background.into();
-                let fill = over(selected_fill(theme), background);
-                for (place, behind) in [("list", background), ("selected row", fill)] {
-                    let ratio = contrast(open_text(theme).into(), behind);
-                    assert!(ratio >= READABLE, "{place}, {mode:?}: {ratio:.2}");
-                }
+                let fill = shade(theme).into();
+                let ratio = contrast(shaded_muted(theme).into(), fill);
+                assert!(ratio >= READABLE, "{mode:?}: {ratio:.2}");
+                // Less than the fill of a button, which stands out more.
+                let step = contrast(fill, theme.background.into());
+                assert!((1.05..1.2).contains(&step), "{mode:?}: {step:.2}");
             });
         }
     }

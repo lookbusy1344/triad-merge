@@ -296,6 +296,35 @@ mod jj_repo {
         );
     }
 
+    /// `CHANGE/N` in jj names the commit with the number `N`, also when the revset leaves one out.
+    #[test]
+    fn the_copies_have_the_numbers_that_jj_gives_them() {
+        let Two { fixture, base, first, last } = two(Fixture::new(), ["two", "three"]);
+        let newest = fixture.divergent_copy(&first, &[&base], "four");
+        let change = only(&fixture, &[&format!("{} | {}", first.commit, newest.commit)]);
+        let copies: Vec<(usize, &str)> =
+            change.copies.iter().map(|copy| (copy.offset, copy.id.as_str())).collect();
+        let left: Vec<(usize, &str)> = change
+            .outside
+            .iter()
+            .map(|one| (one.offset, one.commit.full.commit.as_str()))
+            .collect();
+        assert_eq!(copies.len(), 2);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].1, last.commit);
+        assert!(copies[0].0 < copies[1].0, "{copies:?}");
+        let mut numbers: Vec<usize> =
+            copies.iter().chain(&left).map(|&(number, _)| number).collect();
+        numbers.sort_unstable();
+        assert_eq!(numbers, [0, 1, 2]);
+        let repo = open(&fixture);
+        for (number, commit) in copies.into_iter().chain(left) {
+            let named = vcs::Repository::commits(&repo, &format!("{}/{number}", change.change_id))
+                .expect("jj resolves it");
+            assert_eq!(named.iter().map(vcs::CommitId::as_str).collect::<Vec<_>>(), [commit]);
+        }
+    }
+
     #[test]
     fn a_copy_outside_the_revset_is_named() {
         let fixture = Fixture::new();

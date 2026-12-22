@@ -300,17 +300,47 @@ converge-gains =
 converge-title = Uiteenlopende wijzigingen samenvoegen
 converge-write = Samenvoegen
 converge-empty = Geen uiteenlopende wijzigingen
-converge-solution = Oplossing
-converge-parents = ouders
-converge-description = beschrijving
-converge-author = auteur
-converge-choose = kiezen
-converge-choose-parents = Kies de ouders: klik op ‘ouders’ bij een kopie of druk op P
-converge-choose-description = Kies de beschrijving: klik op ‘beschrijving’ bij een kopie, druk op D of typ er een
-converge-choose-author = Kies de auteur: klik op ‘auteur’ bij een kopie of druk op A
+converge-parents = Ouders
+converge-description = Beschrijving
+converge-author = Auteur
+converge-choose-one = Kies { $a }
+converge-choose-two = Kies { $a } en { $b }
+converge-choose-three = Kies { $a }, { $b } en { $c }
+converge-the-parents = de ouders
+converge-the-description = de beschrijving
+converge-the-author = de auteur
+converge-same-both = gelijk in beide kopieën
+converge-same-all = gelijk in alle kopieën
+converge-copies-heading = Kopieën
+converge-reason = Reden van de agent: { $reason }
+converge-no-result = Nog geen resultaat
+converge-files =
+    { $count ->
+        [one] { $count } bestand verschilt tussen { $copy } en de oplossing
+       *[other] { $count } bestanden verschillen tussen { $copy } en de oplossing
+    }
+converge-age-now = zojuist
+converge-age-minutes =
+    { $count ->
+        [one] { $count } minuut geleden
+       *[other] { $count } minuten geleden
+    }
+converge-age-hours =
+    { $count ->
+        [one] { $count } uur geleden
+       *[other] { $count } uur geleden
+    }
+converge-age-days =
+    { $count ->
+        [one] { $count } dag geleden
+       *[other] { $count } dagen geleden
+    }
 converge-use-parents = Ouders gebruiken
 converge-use-description = Beschrijving gebruiken
 converge-use-author = Auteur gebruiken
+converge-take-parents = Plaatst de oplossing op de ouders van { $copy }. Dit kan de bestanden wijzigen.
+converge-take-description = Neemt alleen de beschrijving van { $copy } over. De bestanden blijven gelijk.
+converge-take-author = Neemt alleen de auteur van { $copy } over. De bestanden blijven gelijk.
 converge-parents-descend = Deze kopie stamt af van een andere kopie; de ouders ervan kunnen niet de ouders van de oplossing zijn
 converge-parents-first = Kies de ouders om de bestanden te zien
 converge-field = Beschrijving van de oplossing

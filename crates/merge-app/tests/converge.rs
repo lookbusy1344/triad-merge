@@ -7,12 +7,12 @@ mod jj_repo {
     use std::rc::Rc;
 
     use gpui_kit::test::TestWindowExt;
-    use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+    use gpui_kit::{AnyWindowHandle, Entity, Pixels, TestAppContext};
     use merge_app::MergeWindow;
     use merge_app::converge_window::{
-        self, ConvergeStart, ConvergeWindow, EMPTY_ID, FIELD_ID, FILES_NOTE_ID, FILES_SUMMARY_ID,
-        FOOTER_ID, NOTE_ID, REFRESH_ID, SOLUTION_ID, SUMMARY_ID, WRITE_ID, change_id, copy_id,
-        file_id, outside_id, reason_id, take_id,
+        self, ConvergeStart, ConvergeWindow, EMPTY_ID, FIELD_ID, FILES_SUMMARY_ID, FOOTER_ID,
+        NOTE_ID, REFRESH_ID, SUMMARY_ID, WRITE_ID, change_id, copy_id, file_id, outside_id,
+        reason_id, take_id, value_id,
     };
     use merge_app::diff_window::DiffWindow;
     use merge_app::stack_window::StackWindow;
@@ -21,13 +21,14 @@ mod jj_repo {
     use merge_core::diff2::Side;
     use merge_core::document::MergeOptions;
     use merge_session::invocation::{ConvergeChoices, ConvergeReview};
+    use merge_session::jj_native::ConvergeValue;
     use merge_session::jj_native::ConvergeValue::{Author, Description, Parents};
     use merge_session::jj_native::{ConvergeMode, ConvergeRequest, DescriptionChoice, converge};
     use vcs_jj::config::ConfigEnv;
     use vcs_jj::testing::{Committed, Copied, Fixture};
 
     use crate::common::tool_window::{
-        Kind, LIST_INSET, ROW_HEIGHT, SIDE, assert_frame, assert_refresh,
+        Kind, LIST_INSET, ROW_HEIGHT, SIDE, TEXT_LINE_HEIGHT, assert_frame, assert_refresh,
     };
     use crate::common::{
         act, bounds, click_and_wait as click, is_enabled, is_selected, is_toggled, label,
@@ -36,6 +37,16 @@ mod jj_repo {
     };
 
     const SHORT: usize = 8;
+    /// The day of each commit of a fixture, which is too long ago for an age.
+    const DATE: &str = "2001-02-03";
+    /// STYLE.md § Controls: the height of a segmented control.
+    const SEGMENT: Pixels = gpui_kit::px(22.);
+    /// STYLE.md § Controls: the height of an input.
+    const INPUT: Pixels = gpui_kit::px(24.);
+    /// STYLE.md § Tool windows: the column of the names of the values.
+    const VALUE_COLUMN: Pixels = gpui_kit::px(80.);
+    /// More copies than the space over the files shows.
+    const MANY: usize = 20;
     const G: &[u8] = b"a\nb\nc\nd\ne\n";
     const G_FIRST: &[u8] = b"A\nb\nc\nd\ne\n";
     const G_LAST: &[u8] = b"a\nb\nc\nd\nE\n";
@@ -167,7 +178,7 @@ mod jj_repo {
         cx: &mut TestAppContext,
         fixture: &Fixture,
         choices: ConvergeChoices,
-        notes: &[(merge_session::jj_native::ConvergeValue, &str)],
+        notes: &[(ConvergeValue, &str)],
         json: bool,
     ) -> Started {
         let start = conditions(fixture, &[], ConfigEnv::default());
@@ -227,33 +238,32 @@ mod jj_repo {
         (found, description)
     }
 
-    fn dots(
-        cx: &mut TestAppContext,
-        started: &Started,
-        value: merge_session::jj_native::ConvergeValue,
-    ) -> [bool; 2] {
+    fn dots(cx: &mut TestAppContext, started: &Started, value: ConvergeValue) -> [bool; 2] {
         [0, 1].map(|copy| is_toggled(cx, started.window, take_id(copy, value)))
     }
 
     #[gpui_kit::test]
     fn the_window_lists_a_change_with_its_solution_and_its_copies(cx: &mut TestAppContext) {
-        let Copies { fixture, base, top, low, .. } = solvable();
+        let Copies { fixture, top, low, .. } = solvable();
         fixture.set_bookmark("topic", &low);
         let started = start(cx, &fixture);
         let window = started.window;
         assert_eq!(label(cx, window, SUMMARY_ID), "1 divergent change");
-        assert_eq!(label(cx, window, change_id(0)), top.change_id[..SHORT]);
-        let solution = label(cx, window, SOLUTION_ID);
-        assert!(
-            solution.starts_with(&format!("Solution parents: {} author: ", short(&base))),
-            "{solution}"
-        );
-        assert_eq!(label(cx, window, copy_id(0)), format!("{} one", short(&top)));
-        assert_eq!(label(cx, window, copy_id(1)), format!("{} topic one", short(&low)));
+        let change = &top.change_id[..SHORT];
+        assert_eq!(label(cx, window, change_id(0)), format!("{change} one 2 copies"));
+        assert_eq!(label(cx, window, value_id(Description)), "Description: same in both copies");
+        // Parents and an author that the copies share give nothing to decide.
+        assert!(!shown(cx, window, value_id(Parents)));
+        assert!(!shown(cx, window, value_id(Author)));
+        assert_eq!(label(cx, window, copy_id(0)), format!("/0 {} one {DATE}", short(&top)));
+        assert_eq!(label(cx, window, copy_id(1)), format!("/1 {} topic one {DATE}", short(&low)));
         assert!(is_selected(cx, window, copy_id(0)));
         assert_eq!(cx.read(|cx| started.view.read(cx).description(cx)), "one");
         // The first copy lacks the edit of the other to `g`.
-        assert_eq!(label(cx, window, FILES_SUMMARY_ID), format!("1 file since {}", short(&top)));
+        assert_eq!(
+            label(cx, window, FILES_SUMMARY_ID),
+            format!("1 file differs between {change}/0 and the solution")
+        );
         assert_eq!(label(cx, window, file_id(0)), "g modified");
         assert_eq!(label(cx, window, FOOTER_ID), "No conflicts, no descendants to rebase");
         assert!(is_enabled(cx, window, WRITE_ID));
@@ -281,10 +291,7 @@ mod jj_repo {
         let Copies { fixture, top, low, .. } = undescribed();
         let started = start(cx, &fixture);
         let window = started.window;
-        assert_eq!(
-            label(cx, window, NOTE_ID),
-            "Choose the description: click “description” on a copy, press D, or type one"
-        );
+        assert_eq!(label(cx, window, NOTE_ID), "Choose the description");
         assert!(!is_enabled(cx, window, WRITE_ID));
         assert_eq!(dots(cx, &started, Description), [false, false]);
         // Enter on the copy does nothing yet.
@@ -366,20 +373,18 @@ mod jj_repo {
         let (Copies { fixture, top, .. }, left, right) = moved();
         let started = start(cx, &fixture);
         let window = started.window;
-        assert_eq!(
-            label(cx, window, NOTE_ID),
-            "Choose the parents: click “parents” on a copy, or press P"
-        );
-        assert!(label(cx, window, SOLUTION_ID).starts_with("Solution parents: choose author: "));
-        assert_eq!(label(cx, window, FILES_NOTE_ID), "Choose the parents to see the files");
+        assert_eq!(label(cx, window, NOTE_ID), "Choose the parents");
+        assert_eq!(label(cx, window, value_id(Parents)), "Parents:");
+        assert_eq!(label(cx, window, FILES_SUMMARY_ID), "Choose the parents to see the files");
+        assert_eq!(label(cx, window, FOOTER_ID), "No result yet");
         press(cx, window, "down");
         press(cx, window, "p");
-        let label_of = |cx: &mut TestAppContext| label(cx, window, SOLUTION_ID);
-        assert!(label_of(cx).starts_with(&format!("Solution parents: {} ", short(&right))));
+        let label_of = |cx: &mut TestAppContext| label(cx, window, value_id(Parents));
+        assert_eq!(label_of(cx), format!("Parents: {}", short(&right)));
         assert_eq!(dots(cx, &started, Parents), [false, true]);
         assert_eq!(label(cx, window, file_id(0)), "g modified");
         click(cx, window, take_id(0, Parents));
-        assert!(label_of(cx).starts_with(&format!("Solution parents: {} ", short(&left))));
+        assert_eq!(label_of(cx), format!("Parents: {}", short(&left)));
         click(cx, window, WRITE_ID);
         let (commit, _) = solution(&fixture, &top);
         assert_eq!(fixture.parents_of(&commit), [left.commit]);
@@ -407,12 +412,12 @@ mod jj_repo {
         let started = start(cx, &fixture);
         let window = started.window;
         // jj finds the author: one copy alone changed it.
-        assert!(label(cx, window, SOLUTION_ID).ends_with("author: Other"));
+        assert!(label(cx, window, value_id(Author)).ends_with("Author: Other"));
         let other = usize::from(!is_toggled(cx, window, take_id(0, Author)));
         assert!(is_toggled(cx, window, take_id(other, Author)));
         press(cx, window, if other == 0 { "down" } else { "up" });
         press(cx, window, "a");
-        assert!(!label(cx, window, SOLUTION_ID).ends_with("author: Other"));
+        assert!(!label(cx, window, value_id(Author)).ends_with("Author: Other"));
         assert!(is_enabled(cx, window, WRITE_ID));
         click(cx, window, WRITE_ID);
         assert_eq!(visible(&fixture, &renamed).len(), 1);
@@ -525,7 +530,10 @@ mod jj_repo {
         let started = start(cx, &fixture);
         let window = started.window;
         assert_eq!(label(cx, window, SUMMARY_ID), "2 divergent changes");
-        assert_eq!(label(cx, window, change_id(0)), next.change_id[..SHORT]);
+        assert_eq!(
+            label(cx, window, change_id(0)),
+            format!("{} next 2 copies", &next.change_id[..SHORT])
+        );
         let row = label(cx, window, change_id(1));
         assert_eq!(row, format!("{} top 2 copies", &first.change_id[..SHORT]));
         press(cx, window, "down");
@@ -533,7 +541,7 @@ mod jj_repo {
         assert!(is_selected(cx, window, change_id(1)));
         // The files stay on the last copy until Enter selects the change.
         press(cx, window, "enter");
-        assert_eq!(label(cx, window, change_id(1)), first.change_id[..SHORT]);
+        assert!(!is_selected(cx, window, change_id(1)));
         assert_eq!(
             label(cx, window, change_id(0)),
             format!("{} next 2 copies", &next.change_id[..SHORT])
@@ -569,7 +577,7 @@ mod jj_repo {
         click(cx, window, WRITE_ID);
         assert_eq!(started.reports().len(), 1);
         assert_eq!(label(cx, window, SUMMARY_ID), "1 divergent change");
-        assert_eq!(label(cx, window, change_id(0)), next.change_id[..SHORT]);
+        assert!(label(cx, window, change_id(0)).starts_with(&next.change_id[..SHORT]));
         assert!(is_selected(cx, window, copy_id(0)));
         assert!(!shown(cx, window, file_id(0)));
         assert!(!is_enabled(cx, window, WRITE_ID));
@@ -618,16 +626,16 @@ mod jj_repo {
         fixture.check_out_to_disk();
         let started = start(cx, &fixture);
         let window = started.window;
-        assert!(label(cx, window, SOLUTION_ID).ends_with("author: Other"));
+        assert!(label(cx, window, value_id(Author)).ends_with("Author: Other"));
         let mine = usize::from(is_toggled(cx, window, take_id(0, Author)));
         click(cx, window, take_id(mine, Author));
-        assert!(label(cx, window, SOLUTION_ID).ends_with("author: triad"));
+        assert!(label(cx, window, value_id(Author)).ends_with("Author: triad"));
         // The next snapshot gives `@` another commit ID.
         fixture.write("new", b"new\n");
         click(cx, window, WRITE_ID);
         assert_eq!(visible(&fixture, &top).len(), 2);
         click(cx, window, REFRESH_ID);
-        assert!(label(cx, window, SOLUTION_ID).ends_with("author: triad"));
+        assert!(label(cx, window, value_id(Author)).ends_with("Author: triad"));
         assert!(!shown(cx, window, NOTE_ID));
         assert!(is_enabled(cx, window, WRITE_ID));
     }
@@ -900,7 +908,7 @@ mod jj_repo {
             window.click(change_id(0), cx);
         });
         cx.run_until_parked();
-        assert_eq!(label(cx, window, change_id(0)), next.change_id[..SHORT]);
+        assert!(label(cx, window, change_id(0)).starts_with(&next.change_id[..SHORT]));
         assert!(!shown(cx, window, NOTE_ID));
         assert!(is_enabled(cx, window, WRITE_ID));
     }
@@ -994,14 +1002,35 @@ mod jj_repo {
 
     #[gpui_kit::test]
     fn a_copy_outside_the_revset_shows_the_reason(cx: &mut TestAppContext) {
-        let Copies { fixture, base, one, top, low } = solvable();
+        let Copies { fixture, base, one, top, low } = undescribed();
         let third = fixture.divergent_copy(&top, &[&base], "third\n");
         let revset = format!("{} | {}", top.commit, low.commit);
         let started = start_on(cx, &fixture, &[&revset]);
+        // `CHANGE/N` names the same commit in the window and in jj.
+        let numbered = |commit: &Committed| {
+            let repo = fixture.open();
+            let names = |n: &usize| {
+                let named = vcs::Repository::commits(&repo, &format!("{}/{n}", commit.change_id));
+                named.expect("jj resolves it")[0].as_str() == commit.commit
+            };
+            let number = (0..3).find(names).expect("one of three");
+            format!("/{number} {}", short(commit))
+        };
         assert_eq!(
             label(cx, started.window, outside_id(0)),
-            format!("{} third not in the revset", short(&third))
+            format!("{} third not in the revset", numbered(&third))
         );
+        let rows = [0, 1].map(|copy| label(cx, started.window, copy_id(copy)));
+        assert!(rows.is_sorted(), "{rows:?}");
+        // The buttons have the numbers of the rows.
+        for (copy, row) in rows.iter().enumerate() {
+            let button = label(cx, started.window, take_id(copy, Description));
+            assert_eq!(button.split(':').next(), row.split(' ').next());
+        }
+        for copy in [&top, &low] {
+            let start = numbered(copy);
+            assert!(rows.iter().any(|row| row.starts_with(&start)), "{start}: {rows:?}");
+        }
         assert_eq!(one.change_id, third.change_id);
     }
 
@@ -1065,10 +1094,7 @@ mod jj_repo {
         let started = start_review(cx, &fixture, choices, &[], false);
         let window = started.window;
         assert_eq!(dots(cx, &started, Parents), [false, true]);
-        assert!(
-            label(cx, window, SOLUTION_ID)
-                .starts_with(&format!("Solution parents: {} ", short(&right)))
-        );
+        assert_eq!(label(cx, window, value_id(Parents)), format!("Parents: {}", short(&right)));
         assert_eq!(cx.read(|cx| started.view.read(cx).description(cx)), "Say it\n\nin full");
         assert_eq!(visible(&fixture, &top).len(), 2);
         // The user can take another value.
@@ -1105,7 +1131,7 @@ mod jj_repo {
         let choices =
             ConvergeChoices { author_of: Some(top.commit.clone()), ..ConvergeChoices::default() };
         let started = start_review(cx, &fixture, choices, &[], false);
-        assert!(!label(cx, started.window, SOLUTION_ID).ends_with("author: Other"));
+        assert!(!label(cx, started.window, value_id(Author)).ends_with("Author: Other"));
         click(cx, started.window, WRITE_ID);
         assert_eq!(visible(&fixture, &renamed).len(), 1);
     }
@@ -1124,13 +1150,18 @@ mod jj_repo {
         let notes = [(Description, "Names the \u{202e}fix"), (Parents, "Both agree")];
         let started = start_review(cx, &fixture, choices, &notes, false);
         let window = started.window;
-        assert_eq!(label(cx, window, reason_id(Parents)), "parents: Both agree");
-        assert_eq!(label(cx, window, reason_id(Description)), "description: Names the \\u202efix");
+        assert_eq!(label(cx, window, reason_id(Parents)), "Agent’s reason: Both agree");
+        assert_eq!(
+            label(cx, window, reason_id(Description)),
+            "Agent’s reason: Names the \\u202efix"
+        );
         assert!(!shown(cx, window, reason_id(Author)));
         let [parents, description] =
             [Parents, Description].map(|value| bounds(cx, window, reason_id(value)));
-        assert!(parents.top() >= bounds(cx, window, SOLUTION_ID).bottom());
-        assert!(description.top() >= parents.bottom());
+        // Each reason is under its value.
+        assert!(parents.top() >= bounds(cx, window, value_id(Parents)).bottom());
+        assert!(parents.bottom() <= bounds(cx, window, value_id(Description)).top());
+        assert!(description.top() >= bounds(cx, window, value_id(Description)).bottom());
         // The text starts under the text of the rows.
         assert_eq!((parents.left(), description.left()), (LIST_INSET, LIST_INSET));
         assert!(bounds(cx, window, FIELD_ID).top() >= description.bottom());
@@ -1138,6 +1169,25 @@ mod jj_repo {
         assert!(!shown(cx, window, reason_id(Parents)));
         assert!(!shown(cx, window, reason_id(Description)));
         assert_eq!(dots(cx, &started, Description), [false, true]);
+    }
+
+    /// Parents and an author that all the copies have show only with a reason for them.
+    #[gpui_kit::test]
+    fn a_reason_for_a_shared_value_shows_with_the_value(cx: &mut TestAppContext) {
+        let Copies { fixture, base, .. } = solvable();
+        let notes = [(Author, "One person"), (Parents, "No rebase")];
+        let started = start_review(cx, &fixture, ConvergeChoices::default(), &notes, false);
+        let window = started.window;
+        assert_eq!(label(cx, window, value_id(Author)), "Author: triad same in both copies");
+        assert_eq!(label(cx, window, reason_id(Author)), "Agent’s reason: One person");
+        let parents = format!("Parents: {} same in both copies", short(&base));
+        assert_eq!(label(cx, window, value_id(Parents)), parents);
+        assert_eq!(label(cx, window, reason_id(Parents)), "Agent’s reason: No rebase");
+        click(cx, window, REFRESH_ID);
+        for value in [Author, Parents] {
+            assert!(!shown(cx, window, value_id(value)));
+            assert!(!shown(cx, window, reason_id(value)));
+        }
     }
 
     /// To refuse a proposal, the user closes the window. A change of the user asks first.
@@ -1161,6 +1211,118 @@ mod jj_repo {
         cx.simulate_prompt_answer("Converge");
         cx.run_until_parked();
         assert_eq!(solution(&fixture, &top).1, "top\n\nmore\n");
+    }
+
+    /// The value that jj finds is also a change of a proposal that has another.
+    #[gpui_kit::test]
+    fn a_close_asks_when_the_user_takes_the_value_of_jj_over_the_proposal(cx: &mut TestAppContext) {
+        // One copy alone changed the description `one`, so jj finds `two`.
+        let Copies { fixture, top, low, .. } = copies([("one\n", b"x\n"), ("two\n", b"x\n")]);
+        let choices = ConvergeChoices {
+            description_of: Some(top.commit.clone()),
+            ..ConvergeChoices::default()
+        };
+        let started = start_review(cx, &fixture, choices, &[], false);
+        let window = started.window;
+        assert_eq!(cx.read(|cx| started.view.read(cx).description(cx)), "one");
+        let two = usize::from(!label(cx, window, copy_id(0)).contains(short(&low)));
+        click(cx, window, take_id(two, Description));
+        assert_eq!(cx.read(|cx| started.view.read(cx).description(cx)), "two");
+        press(cx, window, "escape");
+        assert!(cx.has_pending_prompt());
+        cx.simulate_prompt_answer("Converge");
+        cx.run_until_parked();
+        assert_eq!(solution(&fixture, &top).1, "two\n");
+    }
+
+    /// A snapshot gives `@` another commit ID, which is no change of the user.
+    #[gpui_kit::test]
+    fn a_refresh_after_an_edit_on_disk_leaves_the_proposal_unchanged(cx: &mut TestAppContext) {
+        let (Copies { fixture, top, .. }, ..) = moved();
+        fixture.edit(&top);
+        fixture.check_out_to_disk();
+        let mut at = top.clone();
+        for changes in [false, true] {
+            let choices = ConvergeChoices {
+                parents_of: Some(at.commit.clone()),
+                ..ConvergeChoices::default()
+            };
+            let before = visible(&fixture, &top);
+            let started = start_review(cx, &fixture, choices, &[], false);
+            let window = started.window;
+            fixture.write("new", if changes { b"2\n" } else { b"1\n" });
+            click(cx, window, REFRESH_ID);
+            let mut now = visible(&fixture, &top);
+            now.retain(|copy| !before.contains(copy));
+            at = now.pop().expect("another commit ID");
+            // The new commit can have another number.
+            let mine = usize::from(!label(cx, window, copy_id(0)).contains(short(&at)));
+            assert!(is_toggled(cx, window, take_id(mine, Parents)));
+            if changes {
+                click(cx, window, take_id(1 - mine, Parents));
+            }
+            press(cx, window, "escape");
+            assert_eq!(cx.has_pending_prompt(), changes);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_refresh_is_silent_about_a_proposed_copy_that_the_user_replaced(cx: &mut TestAppContext) {
+        let Copies { fixture, top, low, .. } = solvable();
+        let _ = fixture.reauthor(&low, "Other", "other@example.com");
+        let choices =
+            ConvergeChoices { author_of: Some(top.commit.clone()), ..ConvergeChoices::default() };
+        let started = start_review(cx, &fixture, choices, &[], false);
+        let window = started.window;
+        let other = usize::from(is_toggled(cx, window, take_id(0, Author)));
+        click(cx, window, take_id(other, Author));
+        assert!(label(cx, window, value_id(Author)).ends_with("Author: Other"));
+        let _ = fixture.reauthor(&top, "Other", "other@example.com");
+        click(cx, window, REFRESH_ID);
+        assert!(!shown(cx, window, NOTE_ID));
+        assert!(is_enabled(cx, window, WRITE_ID));
+    }
+
+    /// The write gives the text of the field one line end, and leaves an empty text empty.
+    #[gpui_kit::test]
+    fn a_proposed_message_is_written_with_one_line_end(cx: &mut TestAppContext) {
+        for (message, written) in [("Agent", "Agent\n"), ("Agent\n\n", "Agent\n"), ("\n", "")] {
+            let Copies { fixture, top, .. } = undescribed();
+            let choices =
+                ConvergeChoices { message: Some(message.to_owned()), ..ConvergeChoices::default() };
+            let started = start_review(cx, &fixture, choices, &[], false);
+            click(cx, started.window, WRITE_ID);
+            assert_eq!(solution(&fixture, &top).1, written);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_description_that_jj_finds_is_written_unchanged(cx: &mut TestAppContext) {
+        for description in ["one\n\n", "one"] {
+            let Copies { fixture, top, .. } =
+                copies([(description, b"x\n"), (description, b"x\ny\n")]);
+            let started = start(cx, &fixture);
+            click(cx, started.window, WRITE_ID);
+            assert_eq!(solution(&fixture, &top).1, description);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn an_undo_brings_back_a_proposed_empty_description(cx: &mut TestAppContext) {
+        let Copies { fixture, low, .. } = copies([("", b"x\n"), ("two\n", b"x\n")]);
+        let choices =
+            ConvergeChoices { message: Some(String::new()), ..ConvergeChoices::default() };
+        let started = start_review(cx, &fixture, choices, &[], false);
+        let window = started.window;
+        let two = usize::from(!label(cx, window, copy_id(0)).contains(short(&low)));
+        click(cx, window, take_id(two, Description));
+        assert_eq!(cx.read(|cx| started.view.read(cx).description(cx)), "two");
+        click(cx, window, FIELD_ID);
+        press(cx, window, &format!("{SECONDARY}-z"));
+        assert_eq!(cx.read(|cx| started.view.read(cx).description(cx)), "");
+        assert!(is_enabled(cx, window, WRITE_ID));
+        press(cx, window, "escape");
+        assert!(!cx.has_pending_prompt());
     }
 
     /// `--review --json`: the write prints one line, the object of `--headless --json`.
@@ -1189,20 +1351,134 @@ mod jj_repo {
     #[gpui_kit::test]
     fn the_layout_follows_the_style(cx: &mut TestAppContext) {
         let Copies { fixture, .. } = solvable();
-        let started = start(cx, &fixture);
+        // A reason shows the row of each value.
+        let notes = ConvergeValue::ALL.map(|value| (value, "reason"));
+        let started = start_review(cx, &fixture, ConvergeChoices::default(), &notes, false);
         let window = started.window;
         assert_frame(cx, window, SUMMARY_ID, (WRITE_ID, Kind::Text), change_id(0));
         assert_refresh(cx, window, REFRESH_ID);
         let width = viewport_width(cx, window);
         assert_eq!(width, gpui_kit::px(520.));
-        for row in [SOLUTION_ID.into(), copy_id(0), copy_id(1)] {
+        for row in [copy_id(0), copy_id(1)] {
             let at = bounds(cx, window, row);
             assert_eq!((at.left(), at.right()), (LIST_INSET, width - LIST_INSET));
             assert_eq!(at.size.height, ROW_HEIGHT);
         }
         let field = bounds(cx, window, FIELD_ID);
         assert_eq!((field.left(), field.right()), (SIDE, width - SIDE));
-        assert!(field.top() >= bounds(cx, window, SOLUTION_ID).bottom());
+        assert!(field.top() >= bounds(cx, window, value_id(Description)).bottom());
         assert!(field.bottom() <= bounds(cx, window, copy_id(0)).top());
+        // The names of the values start under the IDs of the changes.
+        for value in ConvergeValue::ALL {
+            assert_eq!(bounds(cx, window, value_id(value)).left(), SIDE);
+        }
+    }
+
+    /// STYLE.md § Controls, Segmented control.
+    #[gpui_kit::test]
+    fn the_choices_of_a_value_are_one_control(cx: &mut TestAppContext) {
+        let Copies { fixture, .. } = undescribed();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        let at = |cx: &mut TestAppContext| {
+            [0, 1].map(|copy| bounds(cx, window, take_id(copy, Description)))
+        };
+        let open = at(cx);
+        let [first, second] = open;
+        assert_eq!(first.left(), SIDE + VALUE_COLUMN);
+        assert_eq!((first.size.height, second.size.height), (SEGMENT, SEGMENT));
+        // The two share one edge.
+        assert_eq!((second.left(), second.top()), (first.right() - gpui_kit::px(1.), first.top()));
+        // A choice moves no button to the side: the tick has its room before it shows.
+        click(cx, window, take_id(1, Description));
+        let across = |at: [gpui_kit::Bounds<Pixels>; 2]| at.map(|one| (one.left(), one.right()));
+        assert_eq!(across(at(cx)), across(open));
+    }
+
+    /// The window's text is 12 px on 16 px lines, and so is the text of the field.
+    #[gpui_kit::test]
+    fn a_line_of_the_description_is_as_tall_as_the_text_of_the_window(cx: &mut TestAppContext) {
+        let Copies { fixture, .. } = undescribed();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        let height = |cx: &mut TestAppContext| bounds(cx, window, FIELD_ID).size.height;
+        click(cx, window, take_id(1, Description));
+        let one_line = height(cx);
+        assert_eq!(one_line, INPUT);
+        click(cx, window, take_id(0, Description));
+        // "top", an empty line and "more".
+        assert_eq!(height(cx) - one_line, TEXT_LINE_HEIGHT * 2.);
+    }
+
+    /// jj takes an author time itself, so the user has no choice to make.
+    #[gpui_kit::test]
+    fn an_author_with_other_times_is_the_same_author(cx: &mut TestAppContext) {
+        let Copies { fixture, top, low, .. } = solvable();
+        let _ = fixture.author_later(&top, 60);
+        let _ = fixture.author_later(&low, 120);
+        let started = start(cx, &fixture);
+        let window = started.window;
+        assert!(!shown(cx, window, value_id(Author)));
+        assert!(is_enabled(cx, window, WRITE_ID));
+    }
+
+    #[gpui_kit::test]
+    fn the_heading_follows_the_description_of_the_solution(cx: &mut TestAppContext) {
+        let Copies { fixture, top, .. } = undescribed();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        let heading = |title: &str| format!("{} {title} 2 copies", &top.change_id[..SHORT]);
+        // Without a choice, it is that of the first copy.
+        assert_eq!(label(cx, window, change_id(0)), heading("top"));
+        click(cx, window, take_id(1, Description));
+        assert_eq!(label(cx, window, change_id(0)), heading("low"));
+        click(cx, window, FIELD_ID);
+        press(cx, window, &format!("{SECONDARY}-a"));
+        press(cx, window, "backspace");
+        // The user removed the text, which is no choice again.
+        assert_eq!(label(cx, window, change_id(0)), heading("top"));
+    }
+
+    #[gpui_kit::test]
+    fn the_status_line_names_each_value_without_a_choice(cx: &mut TestAppContext) {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base\n", &[("g", G)]);
+        let left = fixture.commit_on(&[&base], "left\n", &[("g", G)]);
+        let right = fixture.commit_on(&[&base], "right\n", &[("g", G)]);
+        let one = fixture.commit_on(&[&base], "one\n", &[("g", G)]);
+        let copies: [Copied<'_>; 2] =
+            [(&[&right], "low\n", &[("g", G_LAST)]), (&[&left], "top\n", &[("g", G_FIRST)])];
+        let _ = fixture.diverge(&one, &copies);
+        let started = start(cx, &fixture);
+        let window = started.window;
+        assert_eq!(label(cx, window, NOTE_ID), "Choose the parents and the description");
+        click(cx, window, take_id(0, Parents));
+        assert_eq!(label(cx, window, NOTE_ID), "Choose the description");
+    }
+
+    /// ↓ to a copy brings it into view under a change with a long form.
+    #[gpui_kit::test]
+    fn a_selected_copy_scrolls_into_view(cx: &mut TestAppContext) {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base\n", &[("g", G)]);
+        let one = fixture.commit_on(&[&base], "one\n", &[("g", G)]);
+        let parents = [&base];
+        let texts: Vec<String> = (0..MANY).map(|copy| format!("{copy}\n")).collect();
+        let files: Vec<_> = texts.iter().map(|text| [("g", text.as_bytes())]).collect();
+        let copies: Vec<Copied<'_>> =
+            files.iter().map(|files| (&parents[..], "one\n", &files[..])).collect();
+        let _ = fixture.diverge(&one, &copies);
+        let started = start(cx, &fixture);
+        let window = started.window;
+        for _ in 1..MANY {
+            press(cx, window, "down");
+        }
+        assert!(is_selected(cx, window, copy_id(MANY - 1)));
+        let row = bounds(cx, window, copy_id(MANY - 1));
+        let files = bounds(cx, window, FILES_SUMMARY_ID);
+        assert!(row.bottom() <= files.top(), "{row:?} over {files:?}");
+        // The files keep a third of the window.
+        let height = gpui_kit::px(720.);
+        assert!(files.top() <= height * 2. / 3., "{files:?}");
     }
 }

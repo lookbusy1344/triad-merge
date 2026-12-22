@@ -5,6 +5,7 @@
 
 use std::borrow::Cow;
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui_kit::SharedString;
 use merge_core::diff::{
@@ -611,6 +612,10 @@ texts! {
     converge_moved = "converge-moved";
     converge_choice_gone = "converge-choice-gone";
     converge_no_difference = "converge-no-difference";
+    /// The footer while there is no preview.
+    converge_no_result = "converge-no-result";
+    /// The heading of the copies.
+    converge_copies_heading = "converge-copies-heading";
     /// What to do about a stale working copy, after a write.
     working_copy_stale = "working-copy-stale";
 }
@@ -620,13 +625,23 @@ pub(crate) fn converge_summary(changes: usize) -> String {
     t!("converge-changes", count = changes)
 }
 
-/// The heading of the selected divergent change: its change ID. Its copies give the text.
-pub(crate) fn divergent_heading(change: &DivergentChange) -> Row {
-    Row { lead: change.copies.first().map(change_part).into_iter().collect(), ..Row::default() }
+/// The heading of the selected divergent change: its change ID, the first line of the
+/// `description` of its solution and its number of copies. Without a description, the text is
+/// that of its row.
+pub(crate) fn divergent_heading(change: &DivergentChange, description: Option<&str>) -> Row {
+    let title = description.and_then(|text| text.lines().next());
+    match title.filter(|title| !title.is_empty()) {
+        Some(title) => {
+            Row { text: title.to_owned().into(), placeholder: false, ..divergent_row(change) }
+        }
+        None if description.is_some() => {
+            Row { text: t!("no-description"), placeholder: true, ..divergent_row(change) }
+        }
+        None => divergent_row(change),
+    }
 }
 
-/// A divergent change on one row: its change ID, the summary of its first copy and the
-/// number of its copies.
+/// Another change: its summary and its number of copies.
 pub(crate) fn divergent_row(change: &DivergentChange) -> Row {
     let trail = Some(t!("converge-copies", count = change.copies.len()).into());
     match change.copies.first() {
@@ -635,25 +650,29 @@ pub(crate) fn divergent_row(change: &DivergentChange) -> Row {
     }
 }
 
-fn change_part(copy: &DivergentCopy) -> Part {
-    Part::Id(IdKind::Change, ShortId::of(&copy.change, IdKind::Change))
+/// The ID of `commit`, on its chip.
+pub(crate) fn commit_part(commit: &ChangeInfo) -> Part {
+    Part::Id(IdKind::Commit, ShortId::of(commit, IdKind::Commit))
 }
 
-/// The commit of a copy and its summary.
-fn commit_row(commit: &ChangeInfo) -> Row {
-    let lead = vec![Part::Id(IdKind::Commit, ShortId::of(commit, IdKind::Commit))];
+/// A commit of a divergent change: the number that jj gives it, `/0`, its ID and its summary.
+fn numbered_commit(commit: &ChangeInfo, offset: usize) -> Row {
+    let text = SharedString::from(format!("/{offset}"));
+    let number = ShortId { unique: Some(text.len()), text, full: Some(FullId::of(commit)) };
+    let lead = vec![Part::Id(IdKind::Change, number), commit_part(commit)];
     Row { lead, ..described(commit, false) }
 }
 
-/// A copy of the selected change: its commit, its bookmarks and its summary, with `@` for the
-/// working-copy commit. The tooltip is that of a commit in the stack window.
-pub(crate) fn divergent_copy(copy: &DivergentCopy) -> Row {
-    let mut row = commit_row(&copy.change);
+/// A copy of the selected change: its number, its commit, its bookmarks, its summary and its
+/// age at `now`, with `@` for the working-copy commit. The tooltip is that of a commit in the stack window.
+pub(crate) fn divergent_copy(copy: &DivergentCopy, now: SystemTime) -> Row {
+    let mut row = numbered_commit(&copy.change, copy.offset);
     row.lead.extend(copy.bookmarks.iter().map(|name| Part::Plain(name.clone().into())));
     let change_id = copy.change.full.change.as_deref().unwrap_or_default();
     let hover = commit_tooltip(change_id, &copy.id, copy.time, &copy.description);
     let row = Row {
         trail: (!copy.conflicts.is_empty()).then(|| t!("version-conflict")),
+        goes: vec![Part::Plain(age(copy.time, now))],
         hover: Some(hover.into()),
         ..row
     };
@@ -666,39 +685,53 @@ pub(crate) fn divergent_outside(outside: &Outside) -> Row {
         OutsideReason::Immutable => t!("converge-immutable"),
         OutsideReason::Revset => t!("converge-not-in-revset"),
     };
-    Row { trail: Some(reason), quiet: true, ..commit_row(&outside.commit) }
+    Row { trail: Some(reason), quiet: true, ..numbered_commit(&outside.commit, outside.offset) }
 }
 
-/// The row of the solution: its `parents` and its `author`. A value that needs a choice says
-/// so, as does the one that `parents_open` tells of.
-pub(crate) fn solution(
-    parents: Option<&[ChangeInfo]>,
-    parents_open: bool,
-    author: Option<&ConvergeAuthor>,
-) -> Row {
-    let name = |value| Part::Plain(format!("{}:", value_name(value)).into());
-    let choose = || Part::Open(t!("converge-choose"));
-    let parents = match parents {
-        Some(parents) => parents
-            .iter()
-            .map(|parent| Part::Id(IdKind::Commit, ShortId::of(parent, IdKind::Commit)))
-            .collect(),
-        None if parents_open => vec![choose()],
-        None => Vec::new(),
-    };
-    let author = author.map_or_else(choose, |author| Part::Plain(author.name.clone().into()));
-    Row {
-        text: t!("converge-solution"),
-        goes: [name(ConvergeValue::Parents)]
-            .into_iter()
-            .chain(parents)
-            .chain([name(ConvergeValue::Author), author])
-            .collect(),
-        ..Row::default()
+const MINUTE: u64 = 60;
+const HOUR: u64 = 60 * MINUTE;
+const DAY: u64 = 24 * HOUR;
+/// From this age, a time shows as its date.
+const DATED: u64 = 30 * DAY;
+
+/// How long before `now` the time `time` is, `20 minutes ago`, or its date from [`DATED`]. A
+/// time after `now`, as another computer's clock can give, is `just now`.
+fn age(time: vcs::Timestamp, now: SystemTime) -> SharedString {
+    let now = now.duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
+    let then = u64::try_from(time.seconds).unwrap_or(0);
+    let count = |unit: u64| usize::try_from(now.saturating_sub(then) / unit).unwrap_or(usize::MAX);
+    match now.saturating_sub(then) {
+        0..MINUTE => t!("converge-age-now"),
+        MINUTE..HOUR => t!("converge-age-minutes", count = count(MINUTE)).into(),
+        HOUR..DAY => t!("converge-age-hours", count = count(HOUR)).into(),
+        DAY..DATED => t!("converge-age-days", count = count(DAY)).into(),
+        _ => {
+            let shown = local_offset().show(time);
+            shown.split_once(' ').map_or(shown.as_str(), |(date, _)| date).to_owned().into()
+        }
     }
 }
 
-fn value_name(value: ConvergeValue) -> SharedString {
+/// What a value of the solution shows in place of a choice: that all of the `copies` have it.
+pub(crate) fn converge_same(copies: usize) -> Part {
+    const BOTH: usize = 2;
+    Part::Plain(if copies == BOTH { t!("converge-same-both") } else { t!("converge-same-all") })
+}
+
+/// The accessible name of the row of `value`, which shows `parts`.
+pub(crate) fn converge_value(value: ConvergeValue, parts: &[Part]) -> SharedString {
+    let parts: Vec<&str> = parts.iter().map(|part| part.text().as_ref()).collect();
+    visible(&format!("{}: {}", value_name(value), parts.join(" ")).trim_end().to_owned().into())
+}
+
+/// The heading of the files that differ between copy `offset` of the change `change` and the
+/// solution.
+pub(crate) fn converge_files(files: usize, change: &str, offset: usize) -> String {
+    let copy = format!("{change}/{offset}");
+    t!("converge-files", count = files, copy = &copy)
+}
+
+pub(crate) fn value_name(value: ConvergeValue) -> SharedString {
     match value {
         ConvergeValue::Parents => t!("converge-parents"),
         ConvergeValue::Description => t!("converge-description"),
@@ -706,18 +739,25 @@ fn value_name(value: ConvergeValue) -> SharedString {
     }
 }
 
-/// The `reason` that `--note` gives for the choice of `value`.
-pub(crate) fn converge_reason(value: ConvergeValue, reason: &str) -> SharedString {
-    format!("{}: {reason}", value_name(value)).into()
+/// The `reason` that `--note` gives for the choice of a value.
+pub(crate) fn converge_reason(reason: &str) -> SharedString {
+    t!("converge-reason", reason = reason).into()
 }
 
-/// What the status line asks for while `value` needs a choice.
-pub(crate) fn converge_choose_value(value: ConvergeValue) -> SharedString {
-    match value {
-        ConvergeValue::Parents => t!("converge-choose-parents"),
-        ConvergeValue::Description => t!("converge-choose-description"),
-        ConvergeValue::Author => t!("converge-choose-author"),
-    }
+/// What the status line asks for while `values` need a choice; none without one.
+pub(crate) fn converge_choose_values(values: &[ConvergeValue]) -> Option<SharedString> {
+    let name = |value: &ConvergeValue| match value {
+        ConvergeValue::Parents => t!("converge-the-parents"),
+        ConvergeValue::Description => t!("converge-the-description"),
+        ConvergeValue::Author => t!("converge-the-author"),
+    };
+    let text = match values {
+        [] => return None,
+        [a] => t!("converge-choose-one", a = &name(a)),
+        [a, b] => t!("converge-choose-two", a = &name(a), b = &name(b)),
+        [a, b, c, ..] => t!("converge-choose-three", a = &name(a), b = &name(b), c = &name(c)),
+    };
+    Some(text.into())
 }
 
 /// The menu item that takes `value` from a copy.
@@ -729,18 +769,26 @@ pub(crate) fn converge_use(value: ConvergeValue) -> SharedString {
     }
 }
 
-/// The marks of a value that the solution has, and of one that it does not have.
-const TAKEN: &str = "●";
-const NOT_TAKEN: &str = "○";
-
-/// The label of the button that takes `value` from a copy.
-pub(crate) fn take_label(value: ConvergeValue, taken: bool) -> String {
-    format!("{} {}", if taken { TAKEN } else { NOT_TAKEN }, value_name(value))
+/// The label of the button that takes a value from copy `offset`, as jj numbers it.
+pub(crate) fn take_label(offset: usize) -> SharedString {
+    format!("/{offset}").into()
 }
 
-/// The accessible name of that button: what it takes, and the value `shown`.
-pub(crate) fn take_name(value: ConvergeValue, shown: &str) -> String {
-    format!("{}: {shown}", converge_use(value))
+/// The accessible name of that button: the copy, what it takes, and the value `shown`.
+pub(crate) fn take_name(offset: usize, value: ConvergeValue, shown: &str) -> String {
+    format!("/{offset}: {}: {shown}", converge_use(value))
+}
+
+/// The tooltip of that button: what it takes, then the value `shown`.
+pub(crate) fn take_tip(offset: usize, value: ConvergeValue, shown: &str) -> String {
+    let copy = take_label(offset);
+    let copy = copy.as_ref();
+    let takes = match value {
+        ConvergeValue::Parents => t!("converge-take-parents", copy = copy),
+        ConvergeValue::Description => t!("converge-take-description", copy = copy),
+        ConvergeValue::Author => t!("converge-take-author", copy = copy),
+    };
+    format!("{takes}\n\n{shown}")
 }
 
 /// The `value` of `copy`, for the tooltip of its button.
@@ -2241,6 +2289,8 @@ pub(crate) mod edit_menu {
 mod tests {
     use merge_session::jj_native::Origin;
 
+    use std::time::Duration;
+
     use super::*;
 
     /// The message ids this file names outside its tests: in `t!`, `texts!`, `format_in` (after
@@ -2297,6 +2347,64 @@ mod tests {
             english.difference(&named).collect::<Vec<_>>(),
             Vec::<&&str>::new(),
             "unused ids"
+        );
+    }
+
+    #[test]
+    fn a_time_shows_its_age_until_a_month_and_then_its_date() {
+        // 2001-02-03T04:05:06Z
+        const THEN: u64 = 981_173_106;
+        let time = vcs::Timestamp { seconds: 981_173_106, offset_seconds: 0 };
+        let after = |seconds: u64| age(time, UNIX_EPOCH + Duration::from_secs(THEN + seconds));
+        for (seconds, shown) in [
+            (0, "just now"),
+            (59, "just now"),
+            (60, "1 minute ago"),
+            (3_599, "59 minutes ago"),
+            (3_600, "1 hour ago"),
+            (86_399, "23 hours ago"),
+            (86_400, "1 day ago"),
+            (2_591_999, "29 days ago"),
+            (2_592_000, "2001-02-03"),
+        ] {
+            assert_eq!(after(seconds), shown, "{seconds} s");
+        }
+        // The clock of another computer can be ahead.
+        assert_eq!(age(time, UNIX_EPOCH + Duration::from_secs(THEN - 500)), "just now");
+    }
+
+    #[test]
+    fn the_copies_agree_in_both_or_in_all() {
+        let texts = [2, 3].map(|copies| converge_same(copies).text().clone());
+        assert_eq!(texts, ["same in both copies", "same in all copies"]);
+    }
+
+    #[test]
+    fn a_choice_tells_what_it_takes_over_the_value() {
+        assert_eq!(
+            take_tip(2, ConvergeValue::Description, "Retry"),
+            "Takes only the description from /2. The files stay the same.\n\nRetry"
+        );
+        assert_eq!(
+            take_tip(0, ConvergeValue::Author, "Sam"),
+            "Takes only the author from /0. The files stay the same.\n\nSam"
+        );
+        assert_eq!(
+            take_tip(1, ConvergeValue::Parents, "d28ebf4a Base"),
+            "Puts the solution on top of the parents of /1. This can change the files.\n\n\
+             d28ebf4a Base"
+        );
+    }
+
+    #[test]
+    fn the_status_line_asks_for_each_open_value() {
+        use ConvergeValue::{Author, Description, Parents};
+        let ask = |values: &[ConvergeValue]| converge_choose_values(values);
+        assert_eq!(ask(&[]), None);
+        assert_eq!(ask(&[Author]).as_deref(), Some("Choose the author"));
+        assert_eq!(
+            ask(&[Parents, Description, Author]).as_deref(),
+            Some("Choose the parents, the description and the author")
         );
     }
 

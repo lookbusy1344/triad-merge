@@ -22,7 +22,7 @@ use crate::strings;
 
 /// The ID's text size in a list: two px under the chrome's 12 px, as a monospace font looks
 /// larger than the UI font beside it. A pane heading sets its own.
-const TEXT_SIZE: Pixels = px(10.);
+pub(crate) const TEXT_SIZE: Pixels = px(10.);
 /// The space either side of the ID.
 const PADDING: Pixels = px(4.);
 /// A background at least this light takes dark text, a darker one light text.
@@ -226,13 +226,24 @@ pub(crate) fn series_chip(id: &ShortId, slot: usize, cx: &App) -> Div {
 
 /// `id`, the ID of what `named` says, on its chip.
 pub(crate) fn id_chip(id: &ShortId, named: Named, cx: &App) -> Div {
+    chip_on(id, fill(named, cx), cx)
+}
+
+/// The background of a chip for what `named` says.
+fn fill(named: Named, cx: &App) -> Hsla {
     let fills = Fills::of(cx);
     let fill = match named {
         Named::Revision(IdKind::Change) => fills.change,
         Named::Revision(IdKind::Commit) => fills.commit,
         Named::Operation => fills.operation,
     };
-    chip_on(id, rgb(fill.get(cx.theme().is_dark()).hex()).into(), cx)
+    rgb(fill.get(cx.theme().is_dark()).hex()).into()
+}
+
+/// The background and the text colour of a commit's chip, for a control that chooses one.
+pub(crate) fn commit_colours(cx: &App) -> (Hsla, Hsla) {
+    let fill = fill(Named::Revision(IdKind::Commit), cx);
+    (fill, text_on(fill))
 }
 
 /// `id` on a chip filled with `fill`.

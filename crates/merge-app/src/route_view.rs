@@ -1117,6 +1117,11 @@ fn directed(base: WindowSettings) -> WindowSettings {
 /// The space under a new commit's row round its description field.
 const FIELD_INSET: Pixels = px(8.);
 
+/// The input for the description of a new commit.
+fn description_input(field: &Entity<InputState>) -> Input {
+    pick_list::field_text(Input::new(field).small())
+}
+
 /// A new commit: `row` over its description `field`, on a band of `colour`. The outline of
 /// the chosen commit goes round both, and a click on the row puts the caret in the field. A
 /// `readonly` field takes no text.
@@ -1131,7 +1136,7 @@ pub(crate) fn commit_with_field(
     let input = div()
         .px(FIELD_INSET)
         .pb(FIELD_INSET)
-        .child(Input::new(field).id(id).aria_label(label).small().readonly(readonly));
+        .child(description_input(field).id(id).aria_label(label).readonly(readonly));
     let focus = field.read(cx).focus_handle(cx);
     let boxed =
         pick_list::choice_in(row, chosen, colour, Some(focus), Some(input.into_any_element()), cx);
@@ -1294,10 +1299,11 @@ fn on_route_actions(root: Div, view: &Entity<RouteView>) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{Hsla, rgb};
+    use gpui_kit::component::input::InputState;
+    use gpui_kit::{AppContext as _, Hsla, Styled as _, TestAppContext, px, rems, rgb};
     use merge_config::settings::DEFAULT_COLOURS;
 
-    use super::{COMMIT_COLOURS, count_fill};
+    use super::{COMMIT_COLOURS, count_fill, description_input};
 
     /// The least distance, in degrees of hue, between a commit's band and the change-ID chip
     /// on it, so the chip stands out from the band.
@@ -1307,6 +1313,19 @@ mod tests {
     fn hue_gap(a: f32, b: f32) -> f32 {
         let gap = (a - b).abs() * FULL_TURN;
         gap.min(FULL_TURN - gap)
+    }
+
+    /// STYLE.md § Controls: 12 px on 16 px lines, as the rows round the field.
+    #[gpui_kit::test]
+    fn the_description_of_a_new_commit_has_the_text_size_of_the_lists(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::component::init);
+        cx.add_empty_window().update(|window, cx| {
+            let field = cx.new(|cx| InputState::new(window, cx));
+            let mut input = description_input(&field);
+            let text = &input.style().text;
+            assert_eq!(text.font_size, Some(rems(0.75).into()));
+            assert_eq!(text.line_height, Some(px(16.).into()));
+        });
     }
 
     #[test]

@@ -951,10 +951,19 @@ pub(crate) fn visible_ids(
     repo: &dyn Repo,
     change_id: &ChangeId,
 ) -> Result<Vec<CommitId>, VcsError> {
+    Ok(visible_offsets(repo, change_id)?.into_iter().map(|(_, id)| id).collect())
+}
+
+/// The visible commits of `change_id` in `repo`, each after the number that jj gives it, as in
+/// `CHANGE/0`. The numbers go up, and a hidden commit can take one.
+pub(crate) fn visible_offsets(
+    repo: &dyn Repo,
+    change_id: &ChangeId,
+) -> Result<Vec<(usize, CommitId)>, VcsError> {
     let targets =
         repo.resolve_change_id(change_id).block_on().map_err(backend("looking up a change"))?;
     Ok(targets.map_or_default(|targets| {
-        targets.visible_with_offsets().map(|(_, id)| id.clone()).collect()
+        targets.visible_with_offsets().map(|(offset, id)| (offset, id.clone())).collect()
     }))
 }
 

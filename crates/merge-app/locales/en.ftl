@@ -305,17 +305,47 @@ converge-gains =
 converge-title = Converge divergent changes
 converge-write = Converge
 converge-empty = No divergent changes
-converge-solution = Solution
-converge-parents = parents
-converge-description = description
-converge-author = author
-converge-choose = choose
-converge-choose-parents = Choose the parents: click “parents” on a copy, or press P
-converge-choose-description = Choose the description: click “description” on a copy, press D, or type one
-converge-choose-author = Choose the author: click “author” on a copy, or press A
+converge-parents = Parents
+converge-description = Description
+converge-author = Author
+converge-choose-one = Choose { $a }
+converge-choose-two = Choose { $a } and { $b }
+converge-choose-three = Choose { $a }, { $b } and { $c }
+converge-the-parents = the parents
+converge-the-description = the description
+converge-the-author = the author
+converge-same-both = same in both copies
+converge-same-all = same in all copies
+converge-copies-heading = Copies
+converge-reason = Agent’s reason: { $reason }
+converge-no-result = No result yet
+converge-files =
+    { $count ->
+        [one] { $count } file differs between { $copy } and the solution
+       *[other] { $count } files differ between { $copy } and the solution
+    }
+converge-age-now = just now
+converge-age-minutes =
+    { $count ->
+        [one] { $count } minute ago
+       *[other] { $count } minutes ago
+    }
+converge-age-hours =
+    { $count ->
+        [one] { $count } hour ago
+       *[other] { $count } hours ago
+    }
+converge-age-days =
+    { $count ->
+        [one] { $count } day ago
+       *[other] { $count } days ago
+    }
 converge-use-parents = Use parents
 converge-use-description = Use description
 converge-use-author = Use author
+converge-take-parents = Puts the solution on top of the parents of { $copy }. This can change the files.
+converge-take-description = Takes only the description from { $copy }. The files stay the same.
+converge-take-author = Takes only the author from { $copy }. The files stay the same.
 converge-parents-descend = This copy is a descendant of another copy; its parents cannot be the parents of the solution
 converge-parents-first = Choose the parents to see the files
 converge-field = Description of the solution

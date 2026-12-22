@@ -300,17 +300,47 @@ converge-gains =
 converge-title = Sammanför divergerande ändringar
 converge-write = Sammanför
 converge-empty = Inga divergerande ändringar
-converge-solution = Lösning
-converge-parents = föräldrar
-converge-description = beskrivning
-converge-author = författare
-converge-choose = välj
-converge-choose-parents = Välj föräldrar: klicka på ”föräldrar” vid en kopia eller tryck P
-converge-choose-description = Välj beskrivning: klicka på ”beskrivning” vid en kopia, tryck D eller skriv en egen
-converge-choose-author = Välj författare: klicka på ”författare” vid en kopia eller tryck A
+converge-parents = Föräldrar
+converge-description = Beskrivning
+converge-author = Författare
+converge-choose-one = Välj { $a }
+converge-choose-two = Välj { $a } och { $b }
+converge-choose-three = Välj { $a }, { $b } och { $c }
+converge-the-parents = föräldrar
+converge-the-description = beskrivning
+converge-the-author = författare
+converge-same-both = samma i båda kopiorna
+converge-same-all = samma i alla kopior
+converge-copies-heading = Kopior
+converge-reason = Agentens skäl: { $reason }
+converge-no-result = Inget resultat än
+converge-files =
+    { $count ->
+        [one] { $count } fil skiljer sig mellan { $copy } och lösningen
+       *[other] { $count } filer skiljer sig mellan { $copy } och lösningen
+    }
+converge-age-now = just nu
+converge-age-minutes =
+    { $count ->
+        [one] för { $count } minut sedan
+       *[other] för { $count } minuter sedan
+    }
+converge-age-hours =
+    { $count ->
+        [one] för { $count } timme sedan
+       *[other] för { $count } timmar sedan
+    }
+converge-age-days =
+    { $count ->
+        [one] för { $count } dag sedan
+       *[other] för { $count } dagar sedan
+    }
 converge-use-parents = Använd föräldrar
 converge-use-description = Använd beskrivning
 converge-use-author = Använd författare
+converge-take-parents = Placerar lösningen på föräldrarna till { $copy }. Det kan ändra filerna.
+converge-take-description = Tar bara beskrivningen från { $copy }. Filerna ändras inte.
+converge-take-author = Tar bara författaren från { $copy }. Filerna ändras inte.
 converge-parents-descend = Kopian härstammar från en annan kopia; dess föräldrar kan inte vara lösningens föräldrar
 converge-parents-first = Välj föräldrar för att se filerna
 converge-field = Lösningens beskrivning

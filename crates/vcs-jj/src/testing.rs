@@ -528,11 +528,28 @@ impl Fixture {
     /// Rewrite `commit` with the author `name` and `email`, at the time it has.
     #[must_use]
     pub fn reauthor(&self, commit: &Committed, name: &str, email: &str) -> Committed {
+        self.change_author(commit, |author| {
+            name.clone_into(&mut author.name);
+            email.clone_into(&mut author.email);
+        })
+    }
+
+    /// Rewrite `commit` with the same author, `seconds` later.
+    #[must_use]
+    pub fn author_later(&self, commit: &Committed, seconds: i64) -> Committed {
+        const MILLIS: i64 = 1000;
+        self.change_author(commit, |author| author.timestamp.timestamp.0 += seconds * MILLIS)
+    }
+
+    fn change_author(
+        &self,
+        commit: &Committed,
+        change: impl FnOnce(&mut jj_lib::backend::Signature),
+    ) -> Committed {
         let repo = self.repo();
         let original = repo.store().get_commit(&commit.id).expect("the commit");
         let mut author = original.author().clone();
-        name.clone_into(&mut author.name);
-        email.clone_into(&mut author.email);
+        change(&mut author);
         let mut tx = repo.start_transaction();
         let rewritten = tx
             .repo_mut()
