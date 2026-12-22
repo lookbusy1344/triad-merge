@@ -644,6 +644,7 @@ err-sparse-index = triad nie umie odczytać indeksu rzadkiego; uruchom git spars
 err-changed-since-absorb = repozytorium zmieniło się od wchłonięcia, które nie zostaje cofnięte; { -see-op-log }
 err-changed-since-split = repozytorium zmieniło się od podziału, który nie zostaje cofnięty; { -see-op-log }
 err-changed-since-preview = repozytorium zmieniło się od podglądu przy operacji { $op }; { -nothing-written }
+err-changed-during-write = repozytorium zmieniło się podczas zapisu; { -nothing-written }; spróbuj ponownie
 err-same-file = nie można zapisać { $path }: obie strony to ten plik, z różnymi zmianami
 err-edited-while-stale = kopia robocza zawiera zmiany wprowadzone, gdy była nieaktualna; uruchom jj workspace update-stale, aby je zapisać
 -nothing-written = niczego nie zapisano

@@ -550,6 +550,7 @@ err-sparse-index = triad はスパースインデックスを読めません。g
 err-changed-since-absorb = 吸収のあとにリポジトリが変わったため、元に戻しません。{ -see-op-log }
 err-changed-since-split = 分割のあとにリポジトリが変わったため、元に戻しません。{ -see-op-log }
 err-changed-since-preview = 操作 { $op } でのプレビュー以降にリポジトリが変更されました。{ -nothing-written }
+err-changed-during-write = 書き込み中にリポジトリが変更されました。{ -nothing-written }。もう一度お試しください
 err-same-file = { $path } を保存できません: 両側がこのファイルで、編集内容が異なります
 err-edited-while-stale = 作業コピーには古くなっている間に加えた編集があります。記録するには jj workspace update-stale を実行してください
 -nothing-written = 何も書き込んでいません

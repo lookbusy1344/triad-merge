@@ -628,6 +628,7 @@ err-sparse-index = triad kan geen sparse index lezen; voer git sparse-checkout r
 err-changed-since-absorb = de repository is gewijzigd sinds het absorberen, dat niet ongedaan wordt gemaakt; { -see-op-log }
 err-changed-since-split = de repository is gewijzigd sinds het splitsen, dat niet ongedaan wordt gemaakt; { -see-op-log }
 err-changed-since-preview = de repository is gewijzigd sinds de voorvertoning bij bewerking { $op }; { -nothing-written }
+err-changed-during-write = de repository is gewijzigd tijdens het schrijven; { -nothing-written }; probeer het opnieuw
 err-same-file = kan { $path } niet opslaan: beide kanten zijn dit bestand, met verschillende wijzigingen
 err-edited-while-stale = de werkkopie bevat wijzigingen die zijn gemaakt terwijl ze verouderd was; voer jj workspace update-stale uit om ze vast te leggen
 -nothing-written = er is niets geschreven

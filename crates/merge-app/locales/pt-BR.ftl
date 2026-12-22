@@ -637,6 +637,7 @@ err-sparse-index = o triad não consegue ler um índice esparso; execute git spa
 err-changed-since-absorb = o repositório mudou desde a absorção, que não é desfeita; { -see-op-log }
 err-changed-since-split = o repositório mudou desde a divisão, que não é desfeita; { -see-op-log }
 err-changed-since-preview = o repositório mudou desde a prévia na operação { $op }; { -nothing-written }
+err-changed-during-write = o repositório mudou durante a gravação; { -nothing-written }; tente novamente
 err-same-file = não é possível salvar { $path }: os dois lados são este arquivo, com edições diferentes
 err-edited-while-stale = a cópia de trabalho tem edições feitas enquanto estava desatualizada; execute jj workspace update-stale para registrá-las
 -nothing-written = nada foi gravado

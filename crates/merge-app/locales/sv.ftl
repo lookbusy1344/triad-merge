@@ -636,6 +636,7 @@ err-sparse-index = triad kan inte läsa ett glest index; kör git sparse-checkou
 err-changed-since-absorb = förrådet har ändrats sedan absorberingen, som inte ångras; { -see-op-log }
 err-changed-since-split = förrådet har ändrats sedan uppdelningen, som inte ångras; { -see-op-log }
 err-changed-since-preview = förrådet har ändrats sedan förhandsvisningen vid operation { $op }; { -nothing-written }
+err-changed-during-write = förrådet ändrades under skrivningen; { -nothing-written }; försök igen
 err-same-file = kan inte spara { $path }: båda sidorna är den här filen, med olika ändringar
 err-edited-while-stale = arbetskopian har ändringar gjorda medan den var inaktuell; kör jj workspace update-stale för att registrera dem
 -nothing-written = inget har skrivits

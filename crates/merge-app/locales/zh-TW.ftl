@@ -550,6 +550,7 @@ err-sparse-index = triad 無法讀取稀疏索引；請執行 git sparse-checkou
 err-changed-since-absorb = 吸收之後儲存庫已變更，因此未復原；{ -see-op-log }
 err-changed-since-split = 拆分之後儲存庫已變更，因此未復原；{ -see-op-log }
 err-changed-since-preview = 自操作 { $op } 的預覽以來儲存庫已變更；{ -nothing-written }
+err-changed-during-write = 寫入期間儲存庫已變更；{ -nothing-written }；請重試
 err-same-file = 無法儲存 { $path }：兩側是同一個檔案，且編輯不同
 err-edited-while-stale = 工作副本含有在過時期間所做的編輯；請執行 jj workspace update-stale 以記錄它們
 -nothing-written = 未寫入任何內容

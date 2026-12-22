@@ -172,6 +172,10 @@ pub enum JjError {
     /// write could change commits the preview did not name.
     #[error("the repository changed since the preview at operation {0}; nothing is written")]
     ChangedSincePreview(String),
+    /// Another program wrote an operation after the write read the repository. A write now
+    /// would leave two operation heads.
+    #[error("the repository changed during the write; nothing is written; try again")]
+    ChangedDuringWrite,
     /// An update of a stale working copy that holds edits made since it went stale: jj's
     /// `jj workspace update-stale` records them first.
     #[error(

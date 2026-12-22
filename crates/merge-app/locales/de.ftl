@@ -628,6 +628,7 @@ err-sparse-index = triad kann keinen Sparse-Index lesen; git sparse-checkout rea
 err-changed-since-absorb = das Repository hat sich seit dem Absorbieren geändert, das nicht widerrufen wird; { -see-op-log }
 err-changed-since-split = das Repository hat sich seit dem Aufteilen geändert, das nicht widerrufen wird; { -see-op-log }
 err-changed-since-preview = das Repository hat sich seit der Vorschau bei Operation { $op } geändert; { -nothing-written }
+err-changed-during-write = das Repository hat sich während des Schreibens geändert; { -nothing-written }; versuchen Sie es erneut
 err-same-file = { $path } kann nicht gespeichert werden: beide Seiten sind diese Datei, mit unterschiedlichen Änderungen
 err-edited-while-stale = die Arbeitskopie enthält Änderungen, die gemacht wurden, während sie veraltet war; führen Sie jj workspace update-stale aus, um sie zu erfassen
 -nothing-written = nichts wurde geschrieben

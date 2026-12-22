@@ -17,6 +17,8 @@ use jj_lib::merge::Merge;
 use jj_lib::merged_tree::MergedTree;
 use jj_lib::merged_tree_builder::MergedTreeBuilder;
 use jj_lib::object_id::ObjectId as _;
+use jj_lib::op_heads_store::{OpHeadsStore, OpHeadsStoreLock};
+use jj_lib::op_store::OperationId;
 use jj_lib::repo::{MutableRepo, ReadonlyRepo, Repo};
 use jj_lib::repo_path::{RepoPath, RepoPathBuf};
 use jj_lib::revset::RevsetAliasesMap;
@@ -734,7 +736,8 @@ impl JjRepository {
     /// rewrote, which must be mutable under `revsets`. In a colocated workspace jj's git
     /// import and export lock is held from before the snapshot loads the head operation
     /// until the checkout, as jj-cli holds it, so no jj command commits between the load and
-    /// the write.
+    /// the write. In each layout, an operation that another program publishes after the load
+    /// stops the write with [`JjError::ChangedDuringWrite`].
     pub(crate) fn rewrite(
         &mut self,
         revsets: &Revsets,
@@ -774,6 +777,10 @@ impl JjRepository {
             .block_on()
             .map_err(backend("rebasing the descendants"))?;
         let written = !dry_run && tx.repo().has_changes();
+        // The lock is held from here until the operation is published, so git's refs and
+        // the operation heads change only when no other operation came first.
+        let heads = std::sync::Arc::clone(repo.loader().op_heads_store());
+        let head_lock = written.then(|| lock_head(heads.as_ref(), repo.op_id())).transpose()?;
         let new_wc = if written {
             let new_wc_id = tx
                 .repo()
@@ -807,13 +814,18 @@ impl JjRepository {
                 .block_on()
                 .map_err(backend("writing the operation"))?;
             if written {
-                unpublished.publish().block_on().map_err(backend("writing the operation"))?
-            } else {
-                unpublished.leave_unpublished()
+                // `UnpublishedOperation::publish` takes the lock itself.
+                let operation = unpublished.operation();
+                heads
+                    .update_op_heads(operation.parent_ids(), operation.id())
+                    .block_on()
+                    .map_err(backend("writing the operation"))?;
             }
+            unpublished.leave_unpublished()
         } else {
             std::sync::Arc::clone(&repo)
         };
+        drop(head_lock);
         let now = successor(&after, &mutated.target)?;
         let latest =
             now.as_ref().filter(|_| !dry_run).map(|now| vcs::CommitId::new(now.id().hex()));
@@ -846,6 +858,21 @@ impl JjRepository {
         });
         self.set_repo(after);
         Ok((report(stale), found))
+    }
+}
+
+/// Lock the operation heads while `loaded` is the only one.
+fn lock_head<'a>(
+    heads: &'a dyn OpHeadsStore,
+    loaded: &OperationId,
+) -> Result<Box<dyn OpHeadsStoreLock + 'a>, VcsError> {
+    const DOING: &str = "checking the operation heads";
+    let lock = heads.lock().block_on().map_err(backend(DOING))?;
+    let now = heads.get_op_heads().block_on().map_err(backend(DOING))?;
+    if now == [loaded.clone()] {
+        Ok(lock)
+    } else {
+        Err(backend(DOING)(JjError::ChangedDuringWrite))
     }
 }
 
@@ -1255,6 +1282,42 @@ mod tests {
             })
             .expect("the rewrite is written");
             assert_eq!(fixture.op_heads().len(), 1);
+        }
+
+        #[test]
+        fn an_operation_written_during_a_rewrite_stops_the_rewrite() {
+            for fixture in [Fixture::colocated(), Fixture::internal()] {
+                let base = fixture.commit("base", &[("a.txt", b"a\n")]);
+                fixture.check_out(&[&base]);
+                fixture.check_out_to_disk();
+                let mut repo = fixture.open().with_config(config::ConfigEnv::default());
+                let revsets = repo.revsets().expect("the revsets read");
+                let mut concurrent = Vec::new();
+                let refused = repo.rewrite(&revsets, false, |this, tx| {
+                    let base = this.one_commit(tx, &base.commit, &revsets)?;
+                    tx.rewrite_commit(&base)
+                        .block_on()
+                        .set_description("rewritten")
+                        .write()
+                        .block_on()
+                        .map_err(backend("rewriting the commit"))?;
+                    fixture.commit_on(&[], "concurrent", &[("b.txt", b"b\n")]);
+                    concurrent = fixture.op_heads();
+                    Ok(Mutated::new(base.clone(), None, vec![base], "rewrite".to_owned()))
+                });
+                let store = fixture.store();
+                let Err(VcsError::Backend { source, .. }) = refused else {
+                    panic!("{store:?}: {refused:?}")
+                };
+                assert!(
+                    matches!(source.downcast_ref(), Some(JjError::ChangedDuringWrite)),
+                    "{store:?}: {source}"
+                );
+                assert_eq!(fixture.op_heads(), concurrent, "{store:?}");
+                // git's HEAD stays on the parent of `@`.
+                let head = (store == crate::testing::Store::Colocated).then(|| base.commit.clone());
+                assert_eq!(fixture.git_head(), head, "{store:?}");
+            }
         }
     }
 }

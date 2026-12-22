@@ -635,6 +635,7 @@ err-sparse-index = triad cannot read a sparse index; run git sparse-checkout rea
 err-changed-since-absorb = the repository changed since the absorb, which is not undone; { -see-op-log }
 err-changed-since-split = the repository changed since the split, which is not undone; { -see-op-log }
 err-changed-since-preview = the repository changed since the preview at operation { $op }; { -nothing-written }
+err-changed-during-write = the repository changed during the write; { -nothing-written }; try again
 err-same-file = cannot save { $path }: both sides are this file, with different edits
 err-edited-while-stale = the working copy holds edits made while it was stale; run jj workspace update-stale to record them
 -nothing-written = nothing is written

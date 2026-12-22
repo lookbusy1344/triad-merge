@@ -562,6 +562,7 @@ err-sparse-index = triad는 스파스 인덱스를 읽을 수 없습니다. git 
 err-changed-since-absorb = 흡수 이후 저장소가 바뀌어 되돌리지 않습니다. { -see-op-log }
 err-changed-since-split = 분할 이후 저장소가 바뀌어 되돌리지 않습니다. { -see-op-log }
 err-changed-since-preview = 작업 { $op }에서 미리 본 이후 저장소가 바뀌었습니다. { -nothing-written }
+err-changed-during-write = 쓰는 동안 저장소가 바뀌었습니다. { -nothing-written }. 다시 시도하세요
 err-same-file = { $path }을(를) 저장할 수 없습니다: 양쪽이 이 파일이며 편집 내용이 다릅니다
 err-edited-while-stale = 작업 사본에 오래된 동안 만든 편집이 있습니다. 기록하려면 jj workspace update-stale을 실행하세요
 -nothing-written = 아무것도 쓰지 않았습니다

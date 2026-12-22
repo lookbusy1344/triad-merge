@@ -334,6 +334,7 @@ impl Namer {
             JjError::ChangedSincePreview(op) => {
                 self.say("err-changed-since-preview", &[("op", op.into())])
             }
+            JjError::ChangedDuringWrite => self.say("err-changed-during-write", &[]),
             JjError::ConflictChanged { path, change } => self.say(
                 "err-conflict-changed",
                 &[("path", path.as_str().into()), ("change", change.into())],
@@ -689,6 +690,7 @@ mod tests {
             Box::new(VcsError::BadConfig { key: "merge.conflictStyle", value: "Merge".to_owned() }),
             Box::new(SplitError::NoChange { change: 4, count: 3 }),
             Box::new(JjError::ConcurrentOperations(2)),
+            Box::new(JjError::ChangedDuringWrite),
             Box::new(JjError::SeveralDivergent(vec!["kxyz".into(), "mnop".into()])),
             Box::new(JjError::NotACopy { copy: "main".into(), change: "kxyz".into() }),
             Box::new(JjError::CopyDescends("abc12345".into())),

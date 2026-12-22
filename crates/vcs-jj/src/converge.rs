@@ -212,10 +212,12 @@ impl JjRepository {
     ///
     /// [`VcsError::Backend`] holding [`JjError::SeveralDivergent`] for more than one
     /// divergent change, [`JjError::NotACopy`] for a choice that names no copy or several
-    /// commits, and [`JjError::CopyDescends`] for the parents of a copy that descends from
-    /// another, and [`JjError::ChangedSincePreview`] for a [`ConvergeMode::WriteAt`] of an
-    /// operation that is not the last; [`VcsError::Immutable`] for a copy or a descendant that jj would not
-    /// rewrite; the errors of [`JjRepository::divergences`]; and the errors of a write
+    /// commits, [`JjError::CopyDescends`] for the parents of a copy that is a descendant of
+    /// another, [`JjError::ChangedSincePreview`] for a [`ConvergeMode::WriteAt`] of an
+    /// operation that is not the last, and [`JjError::ChangedDuringWrite`] for an operation
+    /// that another program writes during the converge. [`VcsError::Immutable`] for a copy or
+    /// a descendant that jj does not rewrite. The errors of [`JjRepository::divergences`] and
+    /// of a write
     /// ([`JjRepository::write_conflict`]).
     pub fn converge(&mut self, request: &ConvergeRequest<'_>) -> Result<ConvergeOutcome, VcsError> {
         let search = Search {

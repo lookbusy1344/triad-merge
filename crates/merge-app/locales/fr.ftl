@@ -641,6 +641,7 @@ err-sparse-index = triad ne peut pas lire un index clairsemé ; exécutez git sp
 err-changed-since-absorb = le dépôt a changé depuis l’absorption, qui n’est pas annulée ; { -see-op-log }
 err-changed-since-split = le dépôt a changé depuis la division, qui n’est pas annulée ; { -see-op-log }
 err-changed-since-preview = le dépôt a changé depuis l’aperçu à l’opération { $op } ; { -nothing-written }
+err-changed-during-write = le dépôt a changé pendant l’écriture ; { -nothing-written } ; réessayez
 err-same-file = impossible d’enregistrer { $path } : les deux côtés sont ce fichier, avec des modifications différentes
 err-edited-while-stale = la copie de travail contient des modifications faites pendant qu’elle était périmée ; lancez jj workspace update-stale pour les enregistrer
 -nothing-written = rien n’est écrit

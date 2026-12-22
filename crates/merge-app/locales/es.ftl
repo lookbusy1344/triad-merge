@@ -632,6 +632,7 @@ err-sparse-index = triad no puede leer un índice disperso; ejecuta git sparse-c
 err-changed-since-absorb = el repositorio cambió desde la absorción, que no se deshace; { -see-op-log }
 err-changed-since-split = el repositorio cambió desde la división, que no se deshace; { -see-op-log }
 err-changed-since-preview = el repositorio cambió desde la vista previa en la operación { $op }; { -nothing-written }
+err-changed-during-write = el repositorio cambió durante la escritura; { -nothing-written }; inténtalo de nuevo
 err-same-file = no se puede guardar { $path }: ambos lados son este archivo, con cambios distintos
 err-edited-while-stale = la copia de trabajo tiene cambios hechos mientras estaba desactualizada; ejecuta jj workspace update-stale para registrarlos
 -nothing-written = no se ha escrito nada

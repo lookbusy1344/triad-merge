@@ -645,6 +645,7 @@ err-sparse-index = triad не может прочитать разреженны
 err-changed-since-absorb = репозиторий изменился после поглощения, поэтому оно не отменено; { -see-op-log }
 err-changed-since-split = репозиторий изменился после разделения, поэтому оно не отменено; { -see-op-log }
 err-changed-since-preview = репозиторий изменился после предпросмотра на операции { $op }; { -nothing-written }
+err-changed-during-write = репозиторий изменился во время записи; { -nothing-written }; попробуйте ещё раз
 err-same-file = не удаётся сохранить { $path }: обе стороны — этот файл, с разными правками
 err-edited-while-stale = в рабочей копии есть правки, сделанные, пока она была устаревшей; выполните jj workspace update-stale, чтобы записать их
 -nothing-written = ничего не записано
