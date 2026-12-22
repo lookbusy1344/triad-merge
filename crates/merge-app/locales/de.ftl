@@ -41,6 +41,14 @@ prompt-cannot-restore = Die Sitzung kann nicht wiederhergestellt werden
 prompt-save-changes = Änderungen speichern?
 prompt-close-choices = Schließen, ohne die Auswahl zu schreiben?
 prompt-close-choices-detail = Verwerfen schließt das Fenster und schreibt nichts.
+prompt-drop-fixes = Deine Korrekturen an den Dateien verwerfen?
+prompt-drop-fixes-detail = Die Dateien werden auf den anderen Eltern neu zusammengeführt.
+prompt-converge-conflicts =
+    { $count ->
+        [one] Mit { $count } Konflikt zusammenführen?
+       *[other] Mit { $count } Konflikten zusammenführen?
+    }
+prompt-converge-conflicts-detail = Die zusammengeführten Commits behalten die Konflikte. Löse sie später mit triad-merge stack.
 prompt-refresh-choices = Die Änderungen erneut auflisten?
 prompt-refresh-choices-detail = Aktualisieren verwirft die Auswahl seit der letzten Auflistung.
 prompt-cannot-save = Die Datei kann nicht gespeichert werden
@@ -299,6 +307,7 @@ converge-gains =
     }
 converge-title = Divergente Änderungen zusammenführen
 converge-write = Zusammenführen
+converge-write-all = Alle zusammenführen
 converge-empty = Keine divergenten Änderungen
 converge-parents = Eltern
 converge-description = Beschreibung
@@ -316,8 +325,8 @@ converge-reason = Begründung des Agenten: { $reason }
 converge-no-result = Noch kein Ergebnis
 converge-files =
     { $count ->
-        [one] { $count } Datei unterscheidet sich zwischen { $copy } und der Lösung
-       *[other] { $count } Dateien unterscheiden sich zwischen { $copy } und der Lösung
+        [one] Zusammengeführter Commit: { $count } Datei geändert
+       *[other] Zusammengeführter Commit: { $count } Dateien geändert
     }
 converge-age-now = gerade eben
 converge-age-minutes =
@@ -338,20 +347,28 @@ converge-age-days =
 converge-use-parents = Eltern verwenden
 converge-use-description = Beschreibung verwenden
 converge-use-author = Autor verwenden
-converge-take-parents = Setzt die Lösung auf die Eltern von { $copy }. Das kann die Dateien ändern.
+converge-take-parents = Setzt den zusammengeführten Commit auf die Eltern von { $copy }. Das kann die Dateien ändern.
 converge-take-description = Übernimmt nur die Beschreibung von { $copy }. Die Dateien bleiben gleich.
 converge-take-author = Übernimmt nur den Autor von { $copy }. Die Dateien bleiben gleich.
-converge-parents-descend = Diese Kopie stammt von einer anderen Kopie ab; ihre Eltern können nicht die Eltern der Lösung sein
+converge-parents-descend = Diese Kopie stammt von einer anderen Kopie ab; ihre Eltern können nicht die Eltern des zusammengeführten Commits sein
 converge-parents-first = Eltern wählen, um die Dateien zu sehen
-converge-field = Beschreibung der Lösung
+converge-field = Beschreibung des zusammengeführten Commits
 converge-field-prompt = Beschreibung wählen oder eingeben
-converge-previewing = Vorschau der Lösung…
+converge-previewing = Vorschau der Zusammenführung…
+converge-preview = Vorschau: { $effects }
 converge-moved = Das Repository hat sich seit der Auflistung geändert: zum Zusammenführen aktualisieren
 converge-choice-gone = Eine gewählte Kopie ist nicht mehr vorhanden: prüfen Sie die Eltern und den Autor
+converge-fix =
+    { $count ->
+        [one] Löse den Konflikt: Klicke auf die rote Datei
+       *[other] Löse { $count } Konflikte: Klicke auf jede rote Datei
+    }
+converge-fixes-gone = Die Zusammenführung hat sich geändert: Korrigiere die Dateien erneut
 converge-clean = Keine Konflikte, keine Nachfahren zum Rebasen
 converge-immutable = unveränderlich
 converge-not-in-revset = nicht im Revset
-converge-no-difference = Kein Unterschied zur Lösung
+converge-no-difference = Der zusammengeführte Commit ändert keine Dateien
+converge-merged = Zusammengeführt
 
 ## Open dialog
 

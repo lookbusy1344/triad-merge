@@ -1,24 +1,29 @@
 //! The files under a list of versions (spec §7.5.4, §7.5.7): those that a change edited
-//! between the selected version and another commit, as `diff --since` compares them. A file
-//! opens in the diff window, one at a time. The evolog and converge windows hold it.
+//! between the selected version and another commit, as `diff --since` compares them, or those
+//! that a commit changes against its parents. A file opens in the diff window, one at a time.
+//! The evolog and converge windows hold it.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use camino::Utf8PathBuf;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Div, ElementId, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity,
+    FocusHandle, InteractiveElement as _, ParentElement as _, Render, SharedString, Styled as _,
     Window, div,
 };
 use merge_core::diff::DiffOptions;
-use merge_session::dir_diff::ChangedFile;
+use merge_core::document::MergeOptions;
+use merge_session::dir_diff::{Change, ChangedFile, Content};
+use merge_session::jj_native::Interdiff;
 use merge_session::native::{InterdiffListing, NativeError};
 use merge_session::repository::Discovery;
+use merge_session::resolve::{Destination, ResolvedMerge};
 use vcs::CommitId;
 
 use crate::conflict_view::Opened;
+use crate::diff_window::DiffWindow;
 use crate::dir_window;
 use crate::load_error::LoadError;
 use crate::pick_list::{self, Activate, Leave, SelectNext, SelectPrevious, State, Status};
@@ -36,6 +41,11 @@ pub(crate) struct Ids {
     /// The row of file `file`, counted from 0 in the listed order.
     pub file: fn(file: usize) -> ElementId,
 }
+
+/// The heading of the files that keep a conflict.
+pub(crate) const CONFLICTED_ID: &str = "files-conflicted";
+/// The heading of the files that merged.
+pub(crate) const MERGED_ID: &str = "files-merged";
 
 /// The files of one version, as far as they have listed.
 enum Files {
@@ -56,6 +66,49 @@ pub(crate) struct VersionFiles {
     open: Option<AnyWindowHandle>,
     /// A file is loading for its window.
     loading: bool,
+    /// The file that the user can edit in the open window.
+    editing: Option<Editing>,
+}
+
+/// A file open for the user to edit: a conflict in a merge window, or a merged file in a diff
+/// window. The window saves to a file of its own, so the repository does not change.
+struct Editing {
+    /// What [`FilesHost::resolves`] named.
+    owner: String,
+    path: Utf8PathBuf,
+    marker_length: usize,
+    /// Holds [`RESULT`], and goes with it.
+    dir: tempfile::TempDir,
+    /// The text of a merged file before an edit. A conflict has none.
+    before: Option<Vec<u8>>,
+    /// The diff window of a merged file.
+    diff: Option<Entity<DiffWindow>>,
+}
+
+impl Editing {
+    fn result(&self) -> std::io::Result<Vec<u8>> {
+        std::fs::read(self.dir.path().join(RESULT))
+    }
+
+    /// Whether a converge now loses work: an open conflict, or an edit that the host does
+    /// not have yet.
+    fn holds_work(&self, cx: &App) -> bool {
+        let Some(before) = &self.before else { return true };
+        let unsaved = self.diff.as_ref().is_some_and(|diff| diff.read(cx).any_modified());
+        // A file that cannot be read stays open, and its close shows the error.
+        unsaved || self.result().map_or(true, |now| now != *before)
+    }
+}
+
+/// The name of the file that the window saves to.
+const RESULT: &str = "result";
+
+/// The text that the user saved for a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Fix {
+    pub path: Utf8PathBuf,
+    pub content: Vec<u8>,
+    pub marker_length: usize,
 }
 
 /// What the window of a file takes from its host.
@@ -74,6 +127,11 @@ pub(crate) trait FilesHost: Render + Sized {
     fn opens(&self) -> Opens<'_>;
     /// The selected version, and the commit that its files are against.
     fn compared(&self) -> Option<(&CommitId, &CommitId)>;
+    /// Whether the files are those that the commit changes against its parents. The version
+    /// is then the commit itself.
+    fn against_parents(&self) -> bool {
+        false
+    }
     /// The paths in conflict in the commit that the files are against. They come first.
     fn conflicts(&self) -> &[Utf8PathBuf] {
         &[]
@@ -97,6 +155,15 @@ pub(crate) trait FilesHost: Render + Sized {
     fn opens_files(&self) -> bool {
         true
     }
+    /// The merge options of the files that the user can edit here, and the name that
+    /// [`Self::fixed`] gets with the result. None opens each file read-only.
+    fn resolves(&self) -> Option<(MergeOptions, String)> {
+        None
+    }
+    /// The conflict at `path` of `owner` cannot open for the user to resolve.
+    fn refused(&mut self, _owner: String, _path: Utf8PathBuf) {}
+    /// The user saved `fix` for a file of `owner`.
+    fn fixed(&mut self, _owner: String, _fix: Fix, _cx: &mut Context<Self>) {}
     /// Escape in the files: the focus goes back to the versions.
     fn leave_files(&mut self, window: &mut Window, cx: &mut Context<Self>);
 }
@@ -112,6 +179,7 @@ impl VersionFiles {
             focus,
             open: None,
             loading: false,
+            editing: None,
         }
     }
 
@@ -123,6 +191,16 @@ impl VersionFiles {
     /// A file is loading, or its window is opening.
     pub(crate) fn loading(&self) -> bool {
         self.loading
+    }
+
+    /// The window in which the user can edit a file.
+    pub(crate) fn editing(&self) -> Option<AnyWindowHandle> {
+        self.open.filter(|_| self.editing.is_some())
+    }
+
+    /// The window with work that the host does not have yet.
+    pub(crate) fn unfinished(&self, cx: &App) -> Option<AnyWindowHandle> {
+        self.open.filter(|_| self.editing.as_ref().is_some_and(|editing| editing.holds_work(cx)))
     }
 
     pub(crate) fn focus(&self) -> &FocusHandle {
@@ -172,8 +250,13 @@ pub(crate) fn list<T: FilesHost>(host: &mut T, cx: &mut Context<T>) {
     files.files.insert(version.clone(), Files::Listing);
     let Opens { cwd, discovery, .. } = host.opens();
     let (cwd, discovery) = (cwd.to_owned(), discovery.clone());
+    let parents = host.against_parents();
     let listed = cx.background_spawn(async move {
-        let listing = merge_session::native::interdiff_of(&cwd, &version, &against, &discovery);
+        let listing = if parents {
+            merge_session::native::changes_of(&cwd, &against, &discovery)
+        } else {
+            merge_session::native::interdiff_of(&cwd, &version, &against, &discovery)
+        };
         (version, against, listing)
     });
     tool_window::receive(listed, arrived::<T>, cx);
@@ -186,6 +269,26 @@ fn arrived<T: FilesHost>(
     cx: &mut Context<T>,
 ) {
     let listing = listing.map(|mut listing| {
+        // A conflict that a parent has too is no change of the commit, but it must show.
+        let inherited: Vec<_> = host
+            .conflicts()
+            .iter()
+            .filter(|path| listing.files.iter().all(|file| file.path != path.as_std_path()))
+            .map(|path| ChangedFile {
+                path: path.clone().into_std_path_buf(),
+                change: Change::Modified,
+                content: Content::Text,
+            })
+            .collect();
+        listing.files.extend(inherited);
+        if host.resolves().is_some() {
+            // Each conflict takes a click, which tells why when it cannot open.
+            for file in &mut listing.files {
+                if in_conflict(file, host.conflicts()) {
+                    file.content = Content::Text;
+                }
+            }
+        }
         // The sort is stable, so each part keeps the order of the paths.
         listing.files.sort_by_key(|file| !in_conflict(file, host.conflicts()));
         listing
@@ -238,6 +341,19 @@ fn open_file<T: FilesHost>(host: &mut T, file: usize, cx: &mut Context<T>) {
         return;
     };
     let (root, interdiff) = (listing.root.clone(), listing.interdiff.clone());
+    if let Some((options, owner)) = host.resolves() {
+        if in_conflict(&listed, host.conflicts()) {
+            return match Utf8PathBuf::from_path_buf(listed.path) {
+                Ok(path) => open_conflict(host, &root, path, options, owner, cx),
+                // A path in conflict comes from the UTF-8 paths of the host.
+                Err(path) => tracing::warn!(?path, "a conflicted path is not UTF-8"),
+            };
+        }
+        if listed.content == Content::Text && listed.change != Change::Deleted {
+            let marker_length = options.marker_length;
+            return open_merged(host, listed, (root, interdiff), (owner, marker_length), cx);
+        }
+    }
     let discovery = host.opens().discovery.clone();
     let loaded = cx.background_spawn(async move {
         dir_window::load_interdiff(&listed, &root, &interdiff, &discovery)
@@ -247,25 +363,154 @@ fn open_file<T: FilesHost>(host: &mut T, file: usize, cx: &mut Context<T>) {
     cx.notify();
 }
 
-fn loaded_file<T: FilesHost>(
+/// Open the conflict at `path` under `root` for the user to resolve, loaded off the UI thread.
+fn open_conflict<T: FilesHost>(
     host: &mut T,
-    loaded: Result<dir_window::LoadedFile, LoadError>,
+    root: &Path,
+    path: Utf8PathBuf,
+    options: MergeOptions,
+    owner: String,
     cx: &mut Context<T>,
 ) {
+    let Some((_, against)) = host.compared() else { return };
+    let file = root.join(&path);
+    let (against, discovery) = (against.clone(), host.opens().discovery.clone());
+    let loaded = cx.background_spawn(async move {
+        let merged = merge_session::resolve::load_stored(&file, &against, options, &discovery)?;
+        let dir = tempfile::tempdir().map_err(LoadError::TemporaryFile)?;
+        Ok::<_, LoadError>((merged, dir))
+    });
+    host.files_mut().loading = true;
+    tool_window::receive(
+        loaded,
+        move |host, loaded, cx| loaded_conflict(host, loaded, (owner, path), cx),
+        cx,
+    );
+    cx.notify();
+}
+
+fn loaded_conflict<T: FilesHost>(
+    host: &mut T,
+    loaded: Result<(ResolvedMerge, tempfile::TempDir), LoadError>,
+    (owner, path): (String, Utf8PathBuf),
+    cx: &mut Context<T>,
+) {
+    if let Err(LoadError::Resolve(error)) = &loaded
+        && error.is_refusal()
+    {
+        host.refused(owner.clone(), path);
+    }
+    let Some((ResolvedMerge { doc, path }, dir)) = landed(host, loaded, cx) else { return };
+    let settings = WindowSettings {
+        title: Some(path.as_str().to_owned()),
+        destination: Some(Destination::file_at(dir.path().join(RESULT))),
+        repo: Some(vcs::RepoKind::Jj),
+        journal_dir: None,
+        journal_name: None,
+        origins: None,
+        ..host.opens().settings.clone()
+    };
+    let marker_length = doc.marker_length();
+    let editing = Editing { owner, path, marker_length, dir, before: None, diff: None };
+    host.files_mut().loading = true;
+    let opening = crate::window::open(doc, settings, cx);
+    let opening = cx
+        .spawn(async move |_, _| opening.await.map(|(window, view)| (window, Opened::Merge(view))));
+    tool_window::receive(
+        opening,
+        move |host, opened, cx| opened_to_edit(host, opened, editing, cx),
+        cx,
+    );
+    cx.notify();
+}
+
+fn opened_to_edit<T: FilesHost>(
+    host: &mut T,
+    opened: Result<(AnyWindowHandle, Opened), OpenError>,
+    editing: Editing,
+    cx: &mut Context<T>,
+) {
+    if let Ok((_, opened)) = &opened {
+        let diff = match opened {
+            Opened::Diff(view) => Some(view.clone()),
+            Opened::Merge(_) | Opened::Image(_) => None,
+        };
+        host.files_mut().editing = Some(Editing { diff, ..editing });
+    }
+    opened_file(host, opened, cx);
+}
+
+/// Open the merged file `file` beside its parents, for the user to edit, loaded off the UI
+/// thread.
+fn open_merged<T: FilesHost>(
+    host: &mut T,
+    file: ChangedFile,
+    (root, interdiff): (PathBuf, Interdiff),
+    (owner, marker_length): (String, usize),
+    cx: &mut Context<T>,
+) {
+    let discovery = host.opens().discovery.clone();
+    let loaded = cx.background_spawn(async move {
+        let dir = tempfile::tempdir().map_err(LoadError::TemporaryFile)?;
+        let result = dir.path().join(RESULT);
+        let (diff, before) = dir_window::load_draft(&file, &root, &interdiff, &result, &discovery)?;
+        let path = Utf8PathBuf::from_path_buf(file.path)
+            .map_err(|path| LoadError::Native(vcs::VcsError::NotUtf8(path).into()))?;
+        let before = Some(before);
+        let editing = Editing { owner, path, marker_length, dir, before, diff: None };
+        Ok::<_, LoadError>((diff, editing))
+    });
+    host.files_mut().loading = true;
+    tool_window::receive(loaded, loaded_merged::<T>, cx);
+    cx.notify();
+}
+
+fn loaded_merged<T: FilesHost>(
+    host: &mut T,
+    loaded: Result<(dir_window::LoadedFile, Editing), LoadError>,
+    cx: &mut Context<T>,
+) {
+    let Some((loaded, editing)) = landed(host, loaded, cx) else { return };
+    let Opens { diff, settings, .. } = host.opens();
+    let (diff, settings) = (diff.clone(), settings.clone());
+    host.files_mut().loading = true;
+    // Only the window writes its own file.
+    let opening = dir_window::open_loaded(loaded, diff, settings, false, cx);
+    tool_window::receive(
+        opening,
+        move |host, opened, cx| opened_to_edit(host, opened, editing, cx),
+        cx,
+    );
+    cx.notify();
+}
+
+/// What a load gave, unless it failed or the window closes now.
+fn landed<T: FilesHost, L>(
+    host: &mut T,
+    loaded: Result<L, LoadError>,
+    cx: &mut Context<T>,
+) -> Option<L> {
     host.files_mut().loading = false;
     if host.close().finish_if_ready(host.busy(), host.code(), cx) {
         if let Err(error) = &loaded {
             tracing::warn!(%error, "a file failed to load as the window closed");
         }
-        return;
+        return None;
     }
-    let loaded = match loaded {
-        Ok(loaded) => loaded,
-        Err(error) => {
+    loaded
+        .map_err(|error| {
             host.set_note(Some(Note::failed(&error)));
-            return cx.notify();
-        }
-    };
+            cx.notify();
+        })
+        .ok()
+}
+
+fn loaded_file<T: FilesHost>(
+    host: &mut T,
+    loaded: Result<dir_window::LoadedFile, LoadError>,
+    cx: &mut Context<T>,
+) {
+    let Some(loaded) = landed(host, loaded, cx) else { return };
     let Opens { diff, settings, watch, .. } = host.opens();
     let (diff, settings) = (diff.clone(), settings.clone());
     host.files_mut().loading = true;
@@ -294,11 +539,27 @@ fn opened_file<T: FilesHost>(
     cx.notify();
 }
 
-/// The window open on a file finished: close it. Both of its sides are commits, which it
-/// cannot change, so nothing lists again.
-pub(crate) fn finished<T: FilesHost>(host: &mut T, cx: &mut Context<T>) {
+/// The window open on a file finished with `code`: close it. The host gets the text of a
+/// file that the user edited. Each other window shows commits, which it cannot change, so
+/// nothing lists again.
+pub(crate) fn finished<T: FilesHost>(host: &mut T, code: ExitCode, cx: &mut Context<T>) {
     if let Some(window) = host.files_mut().open.take() {
         tool_window::remove(window, cx);
+    }
+    // A merge that is cancelled saves nothing. A diff window can save many times before its
+    // close, so its text tells whether it did.
+    let saved = matches!(code, ExitCode::Resolved | ExitCode::Conflicts);
+    let editing = host.files_mut().editing.take();
+    if let Some(editing) = editing.filter(|editing| saved || editing.before.is_some()) {
+        let result = editing.result();
+        let Editing { owner, path, marker_length, before, .. } = editing;
+        match result {
+            Ok(content) if before.as_ref() == Some(&content) => {}
+            Ok(content) => host.fixed(owner, Fix { path, content, marker_length }, cx),
+            Err(error) => {
+                host.set_note(Some(Note::failed(&LoadError::TemporaryFile(error))));
+            }
+        }
     }
     cx.notify();
 }
@@ -370,9 +631,24 @@ pub(crate) fn render<T: FilesHost>(
         .child(div().flex().flex_1().min_h_0().child(rows))
 }
 
-fn render_rows<T: FilesHost>(host: &T, cx: &Context<T>) -> impl Iterator<Item = impl IntoElement> {
+/// The rows of the files. A host that the user can edit files in has them in two groups. The
+/// heading of a group is in the element of its first row, so that the list scrolls to a row
+/// by its place.
+fn render_rows<T: FilesHost>(host: &T, cx: &Context<T>) -> impl Iterator<Item = Div> {
     let files = host.files();
+    let grouped = host.resolves().is_some();
+    let conflicted =
+        |ix: usize| shown(host).get(ix).is_some_and(|file| in_conflict(file, host.conflicts()));
     shown(host).iter().enumerate().map(move |(ix, file)| {
+        let first = ix == 0 || conflicted(ix - 1) != conflicted(ix);
+        let heading = (grouped && first).then(|| {
+            let (id, text) = if conflicted(ix) {
+                (CONFLICTED_ID, strings::converge_conflicted())
+            } else {
+                (MERGED_ID, strings::converge_merged())
+            };
+            pick_list::heading(id, &pick_list::Row { text, ..pick_list::Row::default() }, cx)
+        });
         let state = State {
             selected: files.selection.is_selected(ix),
             disabled: !file.opens(),
@@ -388,13 +664,14 @@ fn render_rows<T: FilesHost>(host: &T, cx: &Context<T>) -> impl Iterator<Item = 
         } else {
             row
         };
-        pick_list::row((files.ids.file)(ix), &row, state, cx).on_click(cx.listener(
+        let row = pick_list::row((files.ids.file)(ix), &row, state, cx).on_click(cx.listener(
             move |host: &mut T, _: &ClickEvent, window, cx| {
                 let selection = &mut host.files_mut().selection;
                 selection.select(ix);
                 selection.focus(window, cx);
                 open_file(host, ix, cx);
             },
-        ))
+        ));
+        div().children(heading).child(row)
     })
 }

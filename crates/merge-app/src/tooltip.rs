@@ -69,9 +69,61 @@ const WRAP_SUFFIX: &str = "tooltip";
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{AbsoluteLength, DefiniteLength, Length};
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::time::Duration;
+
+    use gpui_kit::component::Disableable as _;
+    use gpui_kit::component::button::Button;
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{
+        AbsoluteLength, AppContext as _, Context, DefiniteLength, Length, Render, TestAppContext,
+    };
 
     use super::*;
+
+    const BUTTON: &str = "off";
+    const PAST_DELAY: Duration = Duration::from_secs(2);
+
+    /// A disabled button in a [`wrap`] box, which counts the tooltips built.
+    struct Off {
+        builds: Rc<Cell<usize>>,
+    }
+
+    impl Render for Off {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let builds = Rc::clone(&self.builds);
+            div().size_full().child(wrap(
+                BUTTON,
+                Button::new(BUTTON).label("Off").disabled(true),
+                move |window, cx| {
+                    builds.set(builds.get() + 1);
+                    tooltip("Reason").build(window, cx)
+                },
+            ))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_disabled_button_shows_the_tooltip_of_its_box(cx: &mut TestAppContext) {
+        let builds = Rc::new(Cell::new(0));
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        let counted = Rc::clone(&builds);
+        let window = cx.add_window(|_, _| Off { builds: counted });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.hover(BUTTON, cx);
+        })
+        .expect("window open");
+        cx.executor().advance_clock(PAST_DELAY);
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
+            .expect("window open");
+        assert_eq!(builds.get(), 1);
+    }
 
     #[test]
     fn a_tooltip_takes_zed_s_text_spacing_and_triad_s_width() {

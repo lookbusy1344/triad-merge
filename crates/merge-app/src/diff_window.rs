@@ -223,6 +223,8 @@ pub fn move_pill_id(side: Side, from: RegionIx) -> ElementId {
 pub enum Origin {
     /// A file on disk, which the side saves to and watches.
     File(PathBuf),
+    /// A text that is in no commit yet, named by `title`. The side saves it to `path`.
+    Draft { path: PathBuf, title: String },
     /// A revision of a file in a repository, named by `title` (spec §6.1). It has no file
     /// to save to or watch.
     Revision { title: String },
@@ -231,7 +233,7 @@ pub enum Origin {
 impl Origin {
     fn path(&self) -> Option<&Path> {
         match self {
-            Self::File(path) => Some(path),
+            Self::File(path) | Self::Draft { path, .. } => Some(path),
             Self::Revision { .. } => None,
         }
     }
@@ -239,7 +241,7 @@ impl Origin {
     pub(crate) fn name(&self) -> Cow<'_, str> {
         match self {
             Self::File(path) => path.to_string_lossy(),
-            Self::Revision { title } => Cow::Borrowed(title),
+            Self::Draft { title, .. } | Self::Revision { title } => Cow::Borrowed(title),
         }
     }
 }
@@ -777,6 +779,11 @@ pub(crate) fn window_title(title: Option<&str>) -> SharedString {
 }
 
 impl DiffWindow {
+    /// Whether a side has an edit that is not saved.
+    pub(crate) fn any_modified(&self) -> bool {
+        self.session.any_modified()
+    }
+
     /// Follow `side`'s editor: its edits, spacer and gutter clicks, and search steps.
     fn subscribe_pane(
         editor: &Entity<EditorState>,

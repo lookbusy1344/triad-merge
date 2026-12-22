@@ -25,7 +25,7 @@ use merge_session::edit_tree;
 use merge_session::git_select::{Action, Left, Skipped};
 use merge_session::jj_native::{
     AbsorbHunk, Absorbed, ChangeKind, ChangeVersion, CommitEffect, ConvergeAuthor, ConvergeValue,
-    Converged, Destination, DivergentChange, DivergentCopy, FileVersion, Goes, Outside,
+    ConvergedAll, Destination, DivergentChange, DivergentCopy, FileVersion, Goes, Outside,
     OutsideReason, Placement, Rewrite, SHORT_ID, Split, SplitChange, StackCommit, StackPath, Stay,
     Undoable, VersionState,
 };
@@ -182,6 +182,10 @@ pub(crate) mod prompt {
         save_changes = "prompt-save-changes";
         close_choices = "prompt-close-choices";
         close_choices_detail = "prompt-close-choices-detail";
+        /// The question before other parents drop the files the user fixed.
+        drop_fixes = "prompt-drop-fixes";
+        drop_fixes_detail = "prompt-drop-fixes-detail";
+        converge_conflicts_detail = "prompt-converge-conflicts-detail";
         refresh_choices = "prompt-refresh-choices";
         refresh_choices_detail = "prompt-refresh-choices-detail";
         save = "menu-save";
@@ -598,8 +602,9 @@ pub(crate) fn interdiff_side(change: &str, at: &str, rebased: bool) -> String {
 texts! {
     /// The converge window's title (spec §7.5.7).
     converge_title = "converge-title";
-    /// The button that writes the solution.
+    /// The button that writes the solution of the one change.
     converge_write = "converge-write";
+    converge_write_all = "converge-write-all";
     converge_empty = "converge-empty";
     /// The tooltip of the button for the parents of a copy that descends from another.
     converge_parents_descend = "converge-parents-descend";
@@ -611,7 +616,11 @@ texts! {
     converge_previewing = "converge-previewing";
     converge_moved = "converge-moved";
     converge_choice_gone = "converge-choice-gone";
+    /// The warning after a refresh that drops the files the user fixed.
+    converge_fixes_gone = "converge-fixes-gone";
     converge_no_difference = "converge-no-difference";
+    converge_conflicted = "status-conflicted";
+    converge_merged = "converge-merged";
     /// The footer while there is no preview.
     converge_no_result = "converge-no-result";
     /// The heading of the copies.
@@ -641,9 +650,23 @@ pub(crate) fn divergent_heading(change: &DivergentChange, description: Option<&s
     }
 }
 
-/// Another change: its summary and its number of copies.
-pub(crate) fn divergent_row(change: &DivergentChange) -> Row {
-    let trail = Some(t!("converge-copies", count = change.copies.len()).into());
+/// A change that is not selected: the `conflicts` of its solution, then its number of copies.
+pub(crate) fn other_divergent_row(change: &DivergentChange, conflicts: usize) -> Row {
+    let row = divergent_row(change);
+    if conflicts == 0 {
+        return row;
+    }
+    let counts = [t!("count-conflicts", count = conflicts), copies_count(change)];
+    Row { trail: Some(counts.join(ITEMS).into()), ..row }
+}
+
+fn copies_count(change: &DivergentChange) -> String {
+    t!("converge-copies", count = change.copies.len())
+}
+
+/// A change: its summary and its number of copies.
+fn divergent_row(change: &DivergentChange) -> Row {
+    let trail = Some(copies_count(change).into());
     match change.copies.first() {
         Some(first) => Row { trail, ..described(&first.change, false) },
         None => Row { trail, ..Row::default() },
@@ -724,11 +747,29 @@ pub(crate) fn converge_value(value: ConvergeValue, parts: &[Part]) -> SharedStri
     visible(&format!("{}: {}", value_name(value), parts.join(" ")).trim_end().to_owned().into())
 }
 
-/// The heading of the files that differ between copy `offset` of the change `change` and the
-/// solution.
-pub(crate) fn converge_files(files: usize, change: &str, offset: usize) -> String {
-    let copy = format!("{change}/{offset}");
-    t!("converge-files", count = files, copy = &copy)
+/// The heading of the `files` that the solution changes.
+pub(crate) fn converge_files(files: usize) -> String {
+    t!("converge-files", count = files)
+}
+
+/// The label of the button that writes the solutions of `changes` changes, which keep
+/// `conflicts` conflicted files.
+pub(crate) fn converge_write_label(changes: usize, conflicts: usize) -> SharedString {
+    let write = if changes > 1 { converge_write_all() } else { converge_write() };
+    if conflicts == 0 {
+        return write;
+    }
+    [write.to_string(), t!("count-conflicts", count = conflicts)].join(ITEMS).into()
+}
+
+/// What the user must do about the `conflicts` conflicted files of a change.
+pub(crate) fn converge_fix(conflicts: usize) -> SharedString {
+    t!("converge-fix", count = conflicts).into()
+}
+
+/// The question before a converge that keeps `conflicts` conflicted files.
+pub(crate) fn converge_keep_conflicts(conflicts: usize) -> String {
+    t!("prompt-converge-conflicts", count = conflicts)
 }
 
 pub(crate) fn value_name(value: ConvergeValue) -> SharedString {
@@ -813,11 +854,11 @@ pub(crate) fn copy_value(copy: &DivergentCopy, value: ConvergeValue) -> String {
     }
 }
 
-/// What a write of `converged` does: the conflicts of the solution, the descendants that
+/// The preview of a write of `converged`: the conflicts of the solutions, the descendants that
 /// rebase, and those that get a conflict.
-pub(crate) fn converge_effects(converged: &Converged) -> SharedString {
+pub(crate) fn converge_effects(converged: &ConvergedAll) -> SharedString {
     let rewritten = &converged.rewrite.rewritten;
-    let conflicts = converged.solution.conflicts.len();
+    let conflicts: usize = converged.changes.iter().map(|one| one.solution.conflicts.len()).sum();
     let gains = rewritten.iter().filter(|effect| !effect.gained().is_empty()).count();
     let counts = [
         (conflicts > 0).then(|| t!("count-conflicts", count = conflicts)),
@@ -825,7 +866,9 @@ pub(crate) fn converge_effects(converged: &Converged) -> SharedString {
         (gains > 0).then(|| t!("converge-gains", count = gains)),
     ];
     let counts: Vec<String> = counts.into_iter().flatten().collect();
-    if counts.is_empty() { t!("converge-clean") } else { counts.join(ITEMS).into() }
+    let effects: SharedString =
+        if counts.is_empty() { t!("converge-clean") } else { counts.join(ITEMS).into() };
+    t!("converge-preview", effects = effects.as_ref()).into()
 }
 
 texts! {
@@ -2391,7 +2434,7 @@ mod tests {
         );
         assert_eq!(
             take_tip(1, ConvergeValue::Parents, "d28ebf4a Base"),
-            "Puts the solution on top of the parents of /1. This can change the files.\n\n\
+            "Puts the merged commit on top of the parents of /1. This can change the files.\n\n\
              d28ebf4a Base"
         );
     }

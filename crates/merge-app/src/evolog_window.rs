@@ -137,7 +137,7 @@ pub fn start(
         },
     );
     crate::window::then_update(opening, cx, move |view, cx| {
-        tool_window::on_finish(view, |view, _, cx| version_files::finished(view, cx), cx);
+        tool_window::on_finish(view, version_files::finished, cx);
         view.update(cx, |this, cx| match this.start.listed.take() {
             Some(listed) => this.listed(Ok(listed), cx),
             None => this.refresh(cx),

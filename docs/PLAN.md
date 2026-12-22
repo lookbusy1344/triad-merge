@@ -329,11 +329,11 @@ Built. `--list`, `--json`, `--headless` and `--dry-run` operate on §N2, with th
 
 ### N4 Window
 
-Built. The window lists the divergent changes and their copies. It shows the choices of spec §7.5.7 and a preview of the conflicts. Converge writes the solution in one operation. The conflicts that stay then show in the stack window (spec §7.5.1). `--review` opens it with the choices and the reasons of an agent.
+Built. The window lists the divergent changes and their copies. It shows the choices of spec §7.5.7 and the files of the merged commit. The user resolves the conflicts and edits the merged files there. Converge all then writes all the changes in one operation. `--review` opens it with the choices and the reasons of an agent.
 
 ### N5 Limit of the scope
 
-The first version writes what `jj converge` writes, then resolves the conflicts in the new commit. A resolution before the write is not in scope.
+`--headless` writes what `jj converge` writes, conflicts included. Only the window resolves conflicts before the write.
 
 ## O. jj-native features after 1.0
 

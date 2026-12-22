@@ -380,19 +380,22 @@ triad-merge converge                             # a window with the divergent c
 triad-merge converge -r 'change_id(xyz)'         # only change xyz
 ```
 
-<img src="../images/converge.png" width="521" alt="The converge window: two divergent changes; the open one has an outline round its solution and its two copies, with a button for each copy at the description; below them a file with a conflict and an added file">
+<img src="../images/converge.png" width="521" alt="The converge window: two divergent changes; the open one has an outline round its values and its two copies, with a button for each copy at the description; below them a conflicted file and two merged files">
 
-The window lists the changes. An outline marks the selected change, which shows its solution, the new commit, over its copies. The copies have the numbers of jj: `/0` is `CHANGE/0` on the command line. jj finds the parents, the description, the author and the files from the evolog of the change. If only one copy changed a value, that value goes into the solution. If the copies changed a value in different ways, you must choose:
+The window lists the changes. For each change, triad merges the files of all the copies into one new commit, the merged commit. The window is a preview: triad writes nothing until you click Converge all. An outline marks the selected change, which shows the values of the merged commit over the copies. The copies have the numbers of jj: `/0` is `CHANGE/0` on the command line. jj finds the parents, the description, the author and the files from the evolog of the change. If only one copy changed a value, that value goes into the merged commit. If the copies changed a value in different ways, the window starts with that of the newest copy.
 
-1. Read the line under the header. It names each value to choose.
-2. In the row of that value, click the number of the copy that has the value you want. You can also select a copy with ↑ and ↓, then press P, D or A for its parents, description or author. A tick shows which copy gives the value of the solution. The choice of a description or an author does not change the files, which are the merge of all the copies. Parents or an author that all the copies have do not show, because there is no choice to make.
-3. Edit the description, if necessary. Tab moves between the copies, the description and the files.
-4. Examine the files. They are the files that are different between the selected copy and the solution. Click a file to open it. A file with a conflict comes first.
-5. Click Converge, or press Enter on a copy.
+1. Read the description, and edit it if necessary. To take the value of a different copy, click the number of the copy in the row of the value. You can also select a copy with ↑ and ↓, then press P, D or A for its parents, description or author. The parents and the author show only when they are different between the copies. Other parents can change the files.
+2. Fix each file under `Conflicted`. Click the file, resolve it in the merge window and save. The file then moves to `Merged`. If another change has a conflict, the line under the header gives its change ID. Click the row of that change to see its files.
+3. Examine the files under `Merged`, if you want. Click a file to open it, with the parents on the left and the merged commit on the right. You can edit the right side. Save, then close the window.
+4. Click Converge all, or press Enter on a copy. With one change in the list, the button is Converge.
 
-You can also replace a value that jj found. The line at the bottom counts the conflicts and the descendants that rebase. To select a different change, click its row.
+Converge all writes all the changes in one operation, and the window closes. `jj undo` reverts it. The button is off until each conflict is fixed, and its tooltip gives the reason. The line at the bottom counts the conflicts and the descendants that rebase. To converge only one change, name it with `-r`.
 
-The descendants of each copy rebase onto the new commit. The local bookmarks of the copies and `@` move to it. If the copies changed the same lines, the new commit contains a conflict. The window then changes to the list of conflicted commits, where you resolve it (`triad-merge stack`). `jj undo` reverts the converge.
+If one change is on top of another, fix the lower one first. A change to its files can change the files of the one above, and triad then drops the files that you saved there. A warning tells you.
+
+triad cannot open some conflicts, such as those of binary files. Click the file to see the reason. Converge then asks you before it writes the conflict into the commit. You can resolve it later (`triad-merge stack`).
+
+The descendants of each copy rebase onto the new commit. The local bookmarks of the copies and `@` move to it.
 
 The same operation without a window:
 
@@ -931,7 +934,7 @@ triad-merge converge -r 'change_id(xyz)' --description-of COPY \
 - The agent can leave a value without a choice. The window then asks you for it.
 - Converge writes what the window shows. A close without Converge writes nothing and exits 1, because the change is still divergent. The window asks first only when you changed the proposal.
 - If the repository changed after the list, or a choice names no copy, triad exits with code 3 and opens no window.
-- With `--json`, Converge prints one line with the JSON of `--headless --json`, and `"event": "write"`. If the solution has a conflict, the same window then shows the conflicted commits.
+- With `--json`, Converge prints one line with the JSON of `--headless --json`, and `"event": "write"`. `solution.conflicts` names each conflict that the solution keeps.
 
 For a conflict, the agent reads the regions and writes merge commands to a file. `resolve PATH --inspect --json` gives the regions of a conflicted file in the repository, with one line range for each side and each base. `inspect --json BASE LEFT RIGHT -o OUTPUT` gives them for three files, and does not write OUTPUT:
 

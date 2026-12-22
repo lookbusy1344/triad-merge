@@ -41,6 +41,14 @@ prompt-cannot-restore = Kan inte återställa sessionen
 prompt-save-changes = Spara ändringarna?
 prompt-close-choices = Stäng utan att skriva valen?
 prompt-close-choices-detail = Kassera stänger fönstret och skriver ingenting.
+prompt-drop-fixes = Kasta dina rättningar i filerna?
+prompt-drop-fixes-detail = Filerna slås samman igen på de andra föräldrarna.
+prompt-converge-conflicts =
+    { $count ->
+        [one] Sammanföra med { $count } konflikt?
+       *[other] Sammanföra med { $count } konflikter?
+    }
+prompt-converge-conflicts-detail = De sammanslagna commiterna behåller konflikterna. Lös dem senare med triad-merge stack.
 prompt-refresh-choices = Lista ändringarna igen?
 prompt-refresh-choices-detail = Uppdatera kastar valen som gjorts sedan den senaste listningen.
 prompt-cannot-save = Kan inte spara filen
@@ -299,6 +307,7 @@ converge-gains =
     }
 converge-title = Sammanför divergerande ändringar
 converge-write = Sammanför
+converge-write-all = Sammanför alla
 converge-empty = Inga divergerande ändringar
 converge-parents = Föräldrar
 converge-description = Beskrivning
@@ -316,8 +325,8 @@ converge-reason = Agentens skäl: { $reason }
 converge-no-result = Inget resultat än
 converge-files =
     { $count ->
-        [one] { $count } fil skiljer sig mellan { $copy } och lösningen
-       *[other] { $count } filer skiljer sig mellan { $copy } och lösningen
+        [one] Sammanslagen commit: { $count } fil ändrad
+       *[other] Sammanslagen commit: { $count } filer ändrade
     }
 converge-age-now = just nu
 converge-age-minutes =
@@ -338,20 +347,28 @@ converge-age-days =
 converge-use-parents = Använd föräldrar
 converge-use-description = Använd beskrivning
 converge-use-author = Använd författare
-converge-take-parents = Placerar lösningen på föräldrarna till { $copy }. Det kan ändra filerna.
+converge-take-parents = Placerar den sammanslagna commiten på föräldrarna till { $copy }. Det kan ändra filerna.
 converge-take-description = Tar bara beskrivningen från { $copy }. Filerna ändras inte.
 converge-take-author = Tar bara författaren från { $copy }. Filerna ändras inte.
-converge-parents-descend = Kopian härstammar från en annan kopia; dess föräldrar kan inte vara lösningens föräldrar
+converge-parents-descend = Kopian härstammar från en annan kopia; dess föräldrar kan inte vara den sammanslagna commitens föräldrar
 converge-parents-first = Välj föräldrar för att se filerna
-converge-field = Lösningens beskrivning
+converge-field = Den sammanslagna commitens beskrivning
 converge-field-prompt = Välj eller skriv en beskrivning
-converge-previewing = Förhandsvisar lösningen…
+converge-previewing = Förhandsvisar sammanslagningen…
+converge-preview = Förhandsvisning: { $effects }
 converge-moved = Förrådet har ändrats sedan listan gjordes: uppdatera den för att sammanföra
 converge-choice-gone = En kopia som du valde finns inte längre: kontrollera föräldrarna och författaren
+converge-fix =
+    { $count ->
+        [one] Lös konflikten: klicka på den röda filen
+       *[other] Lös { $count } konflikter: klicka på varje röd fil
+    }
+converge-fixes-gone = Sammanslagningen har ändrats: rätta filerna igen
 converge-clean = Inga konflikter, inga ättlingar att ombasera
 converge-immutable = oföränderlig
 converge-not-in-revset = inte i revset
-converge-no-difference = Ingen skillnad mot lösningen
+converge-no-difference = Den sammanslagna commiten ändrar inga filer
+converge-merged = Sammanslagna
 
 ## Open dialog
 

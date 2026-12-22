@@ -43,6 +43,15 @@ prompt-cannot-restore = Не удаётся восстановить сеанс
 prompt-save-changes = Сохранить изменения?
 prompt-close-choices = Закрыть, не записав выбор?
 prompt-close-choices-detail = «Отбросить» закрывает окно и ничего не записывает.
+prompt-drop-fixes = Отбросить ваши исправления в файлах?
+prompt-drop-fixes-detail = Файлы будут слиты заново поверх других родителей.
+prompt-converge-conflicts =
+    { $count ->
+        [one] Свести с { $count } конфликтом?
+        [few] Свести с { $count } конфликтами?
+       *[many] Свести с { $count } конфликтами?
+    }
+prompt-converge-conflicts-detail = Объединённые коммиты сохранят конфликты. Разрешите их позже с помощью triad-merge stack.
 prompt-refresh-choices = Перечислить изменения заново?
 prompt-refresh-choices-detail = «Обновить» отбрасывает выбор, сделанный после последнего списка.
 prompt-cannot-save = Не удаётся сохранить файл
@@ -315,6 +324,7 @@ converge-gains =
     }
 converge-title = Сведение разошедшихся изменений
 converge-write = Свести
+converge-write-all = Свести все
 converge-empty = Нет разошедшихся изменений
 converge-parents = Родители
 converge-description = Описание
@@ -332,9 +342,9 @@ converge-reason = Причина от агента: { $reason }
 converge-no-result = Результата пока нет
 converge-files =
     { $count ->
-        [one] { $count } файл отличается между { $copy } и решением
-        [few] { $count } файла отличаются между { $copy } и решением
-       *[many] { $count } файлов отличаются между { $copy } и решением
+        [one] Объединённый коммит: { $count } файл изменён
+        [few] Объединённый коммит: { $count } файла изменено
+       *[many] Объединённый коммит: { $count } файлов изменено
     }
 converge-age-now = только что
 converge-age-minutes =
@@ -358,20 +368,29 @@ converge-age-days =
 converge-use-parents = Взять родителей
 converge-use-description = Взять описание
 converge-use-author = Взять автора
-converge-take-parents = Помещает решение поверх родителей { $copy }. Это может изменить файлы.
+converge-take-parents = Помещает объединённый коммит поверх родителей { $copy }. Это может изменить файлы.
 converge-take-description = Берёт только описание из { $copy }. Файлы не меняются.
 converge-take-author = Берёт только автора из { $copy }. Файлы не меняются.
-converge-parents-descend = Эта копия — потомок другой копии; её родители не могут быть родителями решения
+converge-parents-descend = Эта копия — потомок другой копии; её родители не могут быть родителями объединённого коммита
 converge-parents-first = Выберите родителей, чтобы увидеть файлы
-converge-field = Описание решения
+converge-field = Описание объединённого коммита
 converge-field-prompt = Выберите или введите описание
-converge-previewing = Предпросмотр решения…
+converge-previewing = Предпросмотр слияния…
+converge-preview = Предпросмотр: { $effects }
 converge-moved = Репозиторий изменился после построения списка: обновите его, чтобы свести
 converge-choice-gone = Выбранной копии больше нет: проверьте родительские коммиты и автора
+converge-fix =
+    { $count ->
+        [one] Разрешите { $count } конфликт: нажмите красный файл
+        [few] Разрешите { $count } конфликта: нажмите каждый красный файл
+       *[many] Разрешите { $count } конфликтов: нажмите каждый красный файл
+    }
+converge-fixes-gone = Слияние изменилось: исправьте файлы ещё раз
 converge-clean = Нет конфликтов, нет потомков для перебазирования
 converge-immutable = неизменяемый
 converge-not-in-revset = вне revset
-converge-no-difference = Нет отличий от решения
+converge-no-difference = Объединённый коммит не меняет файлов
+converge-merged = Объединённые
 
 ## Open dialog
 

@@ -133,26 +133,6 @@ fn begin(view: &Entity<StackWindow>, cx: &mut App) {
     });
 }
 
-/// Make the stack window on `start` the root of `window`, in place of the view there, and
-/// list the commits. `close` ends the run.
-pub(crate) fn take_window(
-    start: StackStart,
-    close: tool_window::Close,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let focus = cx.focus_handle();
-    let view = cx.new(|_| StackWindow::new(start, close, focus.clone()));
-    window.set_window_title(&strings::stack_title());
-    crate::conflict_view::swap(&view, window, cx);
-    let weak = view.downgrade();
-    window.on_window_should_close(cx, move |_, cx| {
-        weak.update(cx, StackWindow::close_requested).unwrap_or(true)
-    });
-    focus.focus(window, cx);
-    begin(&view, cx);
-}
-
 impl StackWindow {
     fn new(start: StackStart, close: tool_window::Close, focus: FocusHandle) -> Self {
         Self {

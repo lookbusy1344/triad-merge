@@ -42,6 +42,14 @@ prompt-cannot-restore = Impossible de restaurer la session
 prompt-save-changes = Enregistrer les modifications ?
 prompt-close-choices = Fermer sans écrire les choix ?
 prompt-close-choices-detail = Abandonner ferme la fenêtre et n’écrit rien.
+prompt-drop-fixes = Abandonner vos corrections des fichiers ?
+prompt-drop-fixes-detail = Les fichiers fusionnent à nouveau sur les autres parents.
+prompt-converge-conflicts =
+    { $count ->
+        [one] Converger avec { $count } conflit ?
+       *[other] Converger avec { $count } conflits ?
+    }
+prompt-converge-conflicts-detail = Les commits fusionnés gardent les conflits. Résolvez-les plus tard avec triad-merge stack.
 prompt-refresh-choices = Lister de nouveau les modifications ?
 prompt-refresh-choices-detail = L’actualisation annule les choix effectués depuis le dernier affichage de la liste.
 prompt-cannot-save = Impossible d’enregistrer le fichier
@@ -300,6 +308,7 @@ converge-gains =
     }
 converge-title = Faire converger les modifications divergentes
 converge-write = Converger
+converge-write-all = Tout converger
 converge-empty = Aucune modification divergente
 converge-parents = Parents
 converge-description = Description
@@ -317,8 +326,8 @@ converge-reason = Raison de l’agent : { $reason }
 converge-no-result = Pas encore de résultat
 converge-files =
     { $count ->
-        [one] { $count } fichier diffère entre { $copy } et la solution
-       *[other] { $count } fichiers diffèrent entre { $copy } et la solution
+        [one] Commit fusionné : { $count } fichier modifié
+       *[other] Commit fusionné : { $count } fichiers modifiés
     }
 converge-age-now = à l’instant
 converge-age-minutes =
@@ -339,20 +348,28 @@ converge-age-days =
 converge-use-parents = Utiliser les parents
 converge-use-description = Utiliser la description
 converge-use-author = Utiliser l’auteur
-converge-take-parents = Place la solution sur les parents de { $copy }. Cela peut modifier les fichiers.
+converge-take-parents = Place le commit fusionné sur les parents de { $copy }. Cela peut modifier les fichiers.
 converge-take-description = Reprend seulement la description de { $copy }. Les fichiers ne changent pas.
 converge-take-author = Reprend seulement l’auteur de { $copy }. Les fichiers ne changent pas.
-converge-parents-descend = Cette copie descend d’une autre copie ; ses parents ne peuvent pas être ceux de la solution
+converge-parents-descend = Cette copie descend d’une autre copie ; ses parents ne peuvent pas être ceux du commit fusionné
 converge-parents-first = Choisissez les parents pour voir les fichiers
-converge-field = Description de la solution
+converge-field = Description du commit fusionné
 converge-field-prompt = Choisissez ou saisissez une description
-converge-previewing = Aperçu de la solution…
+converge-previewing = Aperçu de la fusion…
+converge-preview = Aperçu : { $effects }
 converge-moved = Le dépôt a changé depuis la liste : actualisez-la pour converger
 converge-choice-gone = Une copie choisie n’existe plus : vérifiez les parents et l’auteur
+converge-fix =
+    { $count ->
+        [one] Résolvez le conflit : cliquez sur le fichier rouge
+       *[other] Résolvez { $count } conflits : cliquez sur chaque fichier rouge
+    }
+converge-fixes-gone = La fusion a changé : corrigez à nouveau les fichiers
 converge-clean = Aucun conflit, aucun descendant à rebaser
 converge-immutable = immuable
 converge-not-in-revset = hors du revset
-converge-no-difference = Aucune différence avec la solution
+converge-no-difference = Le commit fusionné ne modifie aucun fichier
+converge-merged = Fusionnés
 
 ## Open dialog
 

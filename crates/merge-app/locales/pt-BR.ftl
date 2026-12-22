@@ -42,6 +42,14 @@ prompt-cannot-restore = Não é possível restaurar a sessão
 prompt-save-changes = Salvar as alterações?
 prompt-close-choices = Fechar sem gravar as escolhas?
 prompt-close-choices-detail = Descartar fecha a janela e não grava nada.
+prompt-drop-fixes = Descartar suas correções nos arquivos?
+prompt-drop-fixes-detail = Os arquivos são mesclados novamente sobre os outros pais.
+prompt-converge-conflicts =
+    { $count ->
+        [one] Convergir com { $count } conflito?
+       *[other] Convergir com { $count } conflitos?
+    }
+prompt-converge-conflicts-detail = Os commits mesclados mantêm os conflitos. Resolva-os depois com triad-merge stack.
 prompt-refresh-choices = Listar as alterações de novo?
 prompt-refresh-choices-detail = Atualizar descarta as escolhas feitas desde a última listagem.
 prompt-cannot-save = Não é possível salvar o arquivo
@@ -300,6 +308,7 @@ converge-gains =
     }
 converge-title = Convergir alterações divergentes
 converge-write = Convergir
+converge-write-all = Convergir tudo
 converge-empty = Nenhuma alteração divergente
 converge-parents = Pais
 converge-description = Descrição
@@ -317,8 +326,8 @@ converge-reason = Motivo do agente: { $reason }
 converge-no-result = Ainda sem resultado
 converge-files =
     { $count ->
-        [one] { $count } arquivo difere entre { $copy } e a solução
-       *[other] { $count } arquivos diferem entre { $copy } e a solução
+        [one] Commit mesclado: { $count } arquivo alterado
+       *[other] Commit mesclado: { $count } arquivos alterados
     }
 converge-age-now = agora mesmo
 converge-age-minutes =
@@ -339,20 +348,28 @@ converge-age-days =
 converge-use-parents = Usar os pais
 converge-use-description = Usar a descrição
 converge-use-author = Usar o autor
-converge-take-parents = Coloca a solução sobre os pais de { $copy }. Isso pode mudar os arquivos.
+converge-take-parents = Coloca o commit mesclado sobre os pais de { $copy }. Isso pode mudar os arquivos.
 converge-take-description = Usa só a descrição de { $copy }. Os arquivos não mudam.
 converge-take-author = Usa só o autor de { $copy }. Os arquivos não mudam.
-converge-parents-descend = Esta cópia descende de outra cópia; os pais dela não podem ser os pais da solução
+converge-parents-descend = Esta cópia descende de outra cópia; os pais dela não podem ser os pais do commit mesclado
 converge-parents-first = Escolha os pais para ver os arquivos
-converge-field = Descrição da solução
+converge-field = Descrição do commit mesclado
 converge-field-prompt = Escolha ou digite uma descrição
-converge-previewing = Gerando prévia da solução…
+converge-previewing = Gerando prévia da mesclagem…
+converge-preview = Prévia: { $effects }
 converge-moved = O repositório mudou desde a lista: atualize-a para convergir
 converge-choice-gone = Uma cópia escolhida não existe mais: verifique os pais e o autor
+converge-fix =
+    { $count ->
+        [one] Resolva o conflito: clique no arquivo vermelho
+       *[other] Resolva { $count } conflitos: clique em cada arquivo vermelho
+    }
+converge-fixes-gone = A mesclagem mudou: corrija os arquivos novamente
 converge-clean = Sem conflitos, sem descendentes para rebasear
 converge-immutable = imutável
 converge-not-in-revset = fora do revset
-converge-no-difference = Nenhuma diferença em relação à solução
+converge-no-difference = O commit mesclado não altera nenhum arquivo
+converge-merged = Mesclados
 
 ## Open dialog
 
