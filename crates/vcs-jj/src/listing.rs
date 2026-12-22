@@ -1,10 +1,11 @@
-//! The token of a listing of `absorb` or `split` (spec §7.5.3): the operation that the
-//! listing read, and a digest of its source and of its changes in order. A write with a
-//! token refuses a listing of another source or of other paths at the same operation.
+//! The token of a listing (spec §7.5.3, §7.5.7): the operation that the listing read, and a
+//! digest. For `absorb` and `split`, the digest is of the source and of the changes in order.
+//! For `converge`, it is of one divergent change and its copies. A write or a window with a
+//! token refuses another listing at the same operation.
 
 use merge_content::digest;
 
-use crate::JjError;
+use crate::{JjError, SHORT_ID};
 
 /// The character between the operation and the digest.
 const SEPARATOR: char = '-';
@@ -47,6 +48,7 @@ impl<'a> ListedAt<'a> {
 
 /// The token of a listing at `operation` whose digest is `digest`.
 pub(crate) fn token(operation: &str, digest: &str) -> String {
+    let operation = operation.get(..SHORT_ID).unwrap_or(operation);
     format!("{operation}{SEPARATOR}{digest}")
 }
 

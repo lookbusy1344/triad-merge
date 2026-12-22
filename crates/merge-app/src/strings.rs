@@ -706,6 +706,11 @@ fn value_name(value: ConvergeValue) -> SharedString {
     }
 }
 
+/// The `reason` that `--note` gives for the choice of `value`.
+pub(crate) fn converge_reason(value: ConvergeValue, reason: &str) -> SharedString {
+    format!("{}: {reason}", value_name(value)).into()
+}
+
 /// What the status line asks for while `value` needs a choice.
 pub(crate) fn converge_choose_value(value: ConvergeValue) -> SharedString {
     match value {

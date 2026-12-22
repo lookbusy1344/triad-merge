@@ -21,9 +21,9 @@ pub use absorb::{
     AbsorbHunk, AbsorbRequest, Absorbed, DEFAULT_INTO, Destination, Goes, HunkChoice, Start, Stay,
 };
 pub use converge::{
-    ConvergeAuthor, ConvergeMode, ConvergeOutcome, ConvergeRequest, ConvergeValue, Converged,
-    DEFAULT_CONVERGE, DescriptionChoice, Divergences, DivergentChange, DivergentCopy, Found,
-    Outside, OutsideReason, Replaced, Solution,
+    ConvergeAuthor, ConvergeMode, ConvergeOutcome, ConvergeProposal, ConvergeRequest,
+    ConvergeValue, Converged, DEFAULT_CONVERGE, DescriptionChoice, Divergences, DivergentChange,
+    DivergentCopy, Found, Outside, OutsideReason, ProposalRequest, Replaced, Solution,
 };
 pub use evolog::{ChangeVersion, Evolog, ResolvedPair, VersionOperation};
 pub use history::{FileVersion, PreviousVersion, VersionState};
@@ -141,6 +141,10 @@ pub enum JjError {
     /// name other hunks now.
     #[error("the repository changed since operation {0}; list the hunks again")]
     RepositoryMoved(String),
+    /// `converge --review` at an operation the repository has moved past: the user would
+    /// examine a proposal for other commits.
+    #[error("the repository changed since operation {0}; list the divergent changes again")]
+    DivergencesMoved(String),
     /// A `--listed-at` value without the digest of a listing.
     #[error("{0} is not the token of a listing; list the changes again")]
     NotListingToken(String),

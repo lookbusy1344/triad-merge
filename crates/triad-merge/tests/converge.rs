@@ -367,6 +367,11 @@ mod jj_repo {
         let change = &report["changes"][0];
         assert_eq!(change["change_id"], lower.change_id.as_str());
         assert_eq!(change["outside"], json!([]));
+        // The token of --listed-at: the operation at 8 characters, and a digest.
+        let listing = change["listing"].as_str().expect("a token");
+        let (operation, digest) = listing.split_once('-').expect("two parts");
+        assert_eq!(operation, short(&fixture.operation_ids()[0]));
+        assert_eq!(digest.len(), 16);
         // The upper copy comes first, and its parents hold the lower one.
         let brief = |copy: &Value| {
             json!([

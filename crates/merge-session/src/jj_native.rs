@@ -19,9 +19,9 @@ pub use vcs_jj::{
     ChangeKind, LineSide, LineTo, Placement, Split, SplitChange, SplitRequest, SplitState,
 };
 pub use vcs_jj::{
-    ConvergeAuthor, ConvergeMode, ConvergeOutcome, ConvergeRequest, ConvergeValue, Converged,
-    DescriptionChoice, Divergences, DivergentChange, DivergentCopy, Found, Outside, OutsideReason,
-    Replaced, Solution,
+    ConvergeAuthor, ConvergeMode, ConvergeOutcome, ConvergeProposal, ConvergeRequest,
+    ConvergeValue, Converged, DescriptionChoice, Divergences, DivergentChange, DivergentCopy,
+    Found, Outside, OutsideReason, ProposalRequest, Replaced, Solution,
 };
 
 use crate::repository::Discovery;
@@ -401,6 +401,20 @@ pub fn divergences_after(
     discovery: &Discovery,
 ) -> Result<Divergences, ResolveError> {
     Ok(open(cwd, discovery, CONVERGE)?.divergences_after(revsets, replaced)?)
+}
+
+/// The one divergent change and the copies that the proposal `request` chooses, in the jj
+/// repository holding `cwd` (`converge --review`).
+///
+/// # Errors
+///
+/// As [`open`], and [`ResolveError::Vcs`] as [`JjRepository::converge_proposal`] fails.
+pub fn converge_proposal(
+    cwd: &Path,
+    request: &ProposalRequest<'_>,
+    discovery: &Discovery,
+) -> Result<ConvergeProposal, ResolveError> {
+    Ok(open(cwd, discovery, CONVERGE)?.converge_proposal(request)?)
 }
 
 /// Converge the one divergent change of `request` in the jj repository holding `cwd`

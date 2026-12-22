@@ -669,6 +669,7 @@ err-not-a-copy = { $copy } does not name one copy of { $change }
 err-copy-descends = { $copy } is a descendant of another copy; its parents cannot be the parents of the solution
 err-dragged-path = { $path } would change too: move a file and the directory that replaces it together
 err-repository-moved = the repository changed since operation { $op }; list the hunks again
+err-divergences-moved = the repository changed since operation { $op }; list the divergent changes again
 err-not-listing-token = { $token } is not the token of a listing; list the changes again
 err-listing-changed = the changes differ from listing { $token }; list the changes again
 err-git-in-progress = git { $command } has not finished; finish it or abort it first

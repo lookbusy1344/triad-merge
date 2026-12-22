@@ -10,7 +10,7 @@ use merge_syntax::language::Language;
 
 use vcs_git::select::Action;
 
-use crate::jj_native::{HunkChoice, LineTo, Placement};
+use crate::jj_native::{ConvergeValue, HunkChoice, LineTo, Placement};
 
 use merge_config::settings::Choice;
 use merge_config::settings::Settings;
@@ -174,6 +174,33 @@ pub struct Converge {
     /// The merge options of the stack window that opens on a conflict of the write. The
     /// semantics are settled before the window opens.
     pub options: MergeOptions,
+    /// The proposal that `--review` opens the window with; none for a window with the values
+    /// that jj finds.
+    pub review: Option<ConvergeReview>,
+}
+
+/// The values that a converge takes from the user. Each `*_of` is a revset that names one
+/// copy.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ConvergeChoices {
+    pub parents_of: Option<String>,
+    pub description_of: Option<String>,
+    /// The description itself, in place of that of a copy.
+    pub message: Option<String>,
+    pub author_of: Option<String>,
+}
+
+/// The choices of `converge --review`, which the window shows first (spec §7.5.7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConvergeReview {
+    /// Once the window is prepared, each `*_of` is the full commit ID of a copy.
+    pub choices: ConvergeChoices,
+    /// The token of the change that the proposal is for.
+    pub listed_at: String,
+    /// The reason for the choice of each `(value, text)`.
+    pub notes: Vec<(ConvergeValue, String)>,
+    /// Report each write of the window as a JSON line.
+    pub json: bool,
 }
 
 /// `stage`, `unstage` or `discard`, with `[PATH...]` (spec §7.6).

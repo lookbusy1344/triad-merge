@@ -682,6 +682,7 @@ err-not-a-copy = { $copy } nie wskazuje jednej kopii zmiany { $change }
 err-copy-descends = { $copy } jest potomkiem innej kopii; jego rodzice nie mogą być rodzicami rozwiązania
 err-dragged-path = { $path } też by się zmienił: przenieś razem plik i katalog, który go zastępuje
 err-repository-moved = repozytorium zmieniło się od operacji { $op }; wyświetl fragmenty ponownie
+err-divergences-moved = repozytorium zmieniło się od operacji { $op }; wyświetl rozbieżne zmiany ponownie
 err-not-listing-token = { $token } nie jest tokenem listy; wyświetl zmiany ponownie
 err-listing-changed = zmiany różnią się od listy { $token }; wyświetl zmiany ponownie
 err-git-in-progress = git { $command } nie został ukończony; najpierw go ukończ lub przerwij

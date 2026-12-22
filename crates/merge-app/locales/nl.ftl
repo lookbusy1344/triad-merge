@@ -662,6 +662,7 @@ err-not-a-copy = { $copy } benoemt niet één kopie van { $change }
 err-copy-descends = { $copy } stamt af van een andere kopie; de ouders ervan kunnen niet de ouders van de oplossing zijn
 err-dragged-path = { $path } zou ook veranderen: verplaats een bestand en de map die het vervangt samen
 err-repository-moved = de repository is gewijzigd sinds bewerking { $op }; toon de blokken opnieuw
+err-divergences-moved = de repository is gewijzigd sinds bewerking { $op }; toon de uiteenlopende wijzigingen opnieuw
 err-not-listing-token = { $token } is geen token van een lijst; toon de wijzigingen opnieuw
 err-listing-changed = de wijzigingen wijken af van lijst { $token }; toon de wijzigingen opnieuw
 err-git-in-progress = git { $command } is niet voltooid; voltooi of breek het eerst af

@@ -1,22 +1,23 @@
 ---
 name: triad-merge
-description: Propose a split, an absorb or a conflict resolution with triad-merge, or converge a divergent jj change, and let the user examine and change it in a window before anything is written. Use when the user asks to split a change into commits, absorb changes into earlier commits, resolve a merge conflict, or merge the copies of a divergent change, and wants to see the result first.
+description: Propose a split, an absorb, a conflict resolution or the converge of a divergent jj change with triad-merge, and let the user examine and change it in a window before anything is written. Use when the user asks to split a change into commits, absorb changes into earlier commits, resolve a merge conflict, or merge the copies of a divergent change, and wants to see the result first.
 ---
 
 # Propose changes with triad, and let the user decide
 
-`triad-merge` is a merge and diff tool for jj and git. You list the changes, decide what to do, and open a window with your proposal. The user changes it as necessary, then clicks Done. Only the window writes. You read what the user accepted from JSON lines. `converge` is different: its window takes no proposal, so you tell the user what you recommend.
+`triad-merge` is a merge and diff tool for jj and git. You list the changes, decide what to do, and open a window with your proposal. The user changes it as necessary, then clicks Done, or Converge for a divergent change. Only the window writes. You read what the user accepted from JSON lines.
 
 `triad-merge` must be on the `PATH`.
 
 ## Rules
 
-- Never write the result yourself with `--apply` when the user asked to see it. Use `--review`. For `converge`, open the window and do not use `--headless` without `--dry-run`.
-- Give a reason for each choice that is not obvious, with `--note N=TEXT`. Keep each reason to one short line.
+- Never write the result yourself with `--apply` when the user asked to see it. Use `--review`. For `converge`, `--headless` without `--dry-run` also writes.
+- Give a reason for each choice that is not obvious, with `--note N=TEXT`, or `--note VALUE=TEXT` for `converge`. Keep each reason to one short line.
 - The command stops until the user closes the window. Run it in the background. If you cannot, give it the longest timeout that you have. Do not send a second command while the window is open.
 - Exit code 3 with no window means that triad refused the command. Read stderr:
   - If the listing is old, list again and make a new proposal. The numbers can be different.
   - If a choice, a note or a merge command is not correct, correct it and try again.
+  - `the repository changed during the write` means that another program wrote to the repository, and triad wrote nothing. Try again one time.
   - For all other causes, stop and tell the user the message. Examples are `absorb` or `converge` in git, a rebase that is not complete, and `commit.gpgsign` in git.
 
 ## Split a change into commits
@@ -62,7 +63,7 @@ triad-merge absorb --keep 3 --move 5=REV --note 3="A new function: no earlier co
 
 ## Read what the user accepted
 
-Under `--json`, each Save and Done prints one line. The line is the object of `--apply --json`, with `"event": "write"` and `placement` (`chain` or `parallel`). Each item of `commits` has `message`, the full description that the user accepted. After absorb, `rewritten` gives each rewritten commit with `conflicts_added`. Tell the user about each new conflict. Each Undo prints a line with `"event": "undo"` and the operation that it reverts. Compare the last state with your proposal, and tell the user what they changed. No line and exit code 0 means that the user closed the window without a write.
+This section is for split and absorb. Under `--json`, each Save and Done prints one line. The line is the object of `--apply --json`, with `"event": "write"` and `placement` (`chain` or `parallel`). Each item of `commits` has `message`, the full description that the user accepted. After absorb, `rewritten` gives each rewritten commit with `conflicts_added`. Tell the user about each new conflict. Each Undo prints a line with `"event": "undo"` and the operation that it reverts. Compare the last state with your proposal, and tell the user what they changed. No line and exit code 0 means that the user closed the window without a write.
 
 ## Resolve a conflict
 
@@ -101,6 +102,8 @@ Under `--json`, each Save and Done prints one line. The line is the object of `-
 
    Give `resolve` the same flags as `--inspect`. Give the merge of three files the same flags as `inspect`, `-o` and `--title` included. Exit code 3 with `the merge differs from listing` means that the conflict or the flags changed: inspect again with the flags of the merge.
 
+   Add `--blame` to show the user which change last wrote each line, when the history helps the user to decide. `--blame` also operates with `stack`, `history` and the window of `diff`. It does not apply to `split`, `absorb`, `converge` or a form without a window.
+
    Each command is one step of Undo. The user takes back the picks that they do not want, then saves. Exit code 0 means all conflicts are resolved, 1 means some stay, and 2 means the user cancelled.
 
 ## Converge a divergent change
@@ -113,7 +116,7 @@ Works in jj only. In git, triad exits with code 3. A change is divergent when tw
    triad-merge converge --json
    ```
 
-   Exit code 1 is normal here: it means that there are divergent changes. Each item of `changes` has `change_id`, `copies` and `needs`. `needs` names the values that jj cannot find: `parents`, `description` or `author`. Each copy has `commit`, `description`, `parents`, `author`, `conflicts` and `parents_allowed`. A copy with `"parents_allowed": false` cannot give the parents. `outside` and `skipped` name the commits that the converge leaves as they are, with the reason.
+   Exit code 1 is normal here: it means that there are divergent changes. Each item of `changes` has `change_id`, `listing`, `copies` and `needs`. Record `listing`, the token of this change for `--listed-at`. `needs` names the values that jj cannot find: `parents`, `description` or `author`. Each copy has `commit`, `description`, `parents`, `author`, `conflicts` and `parents_allowed`. A copy with `"parents_allowed": false` cannot give the parents. `outside` and `skipped` name the commits that the converge leaves as they are, with the reason.
 
 2. Preview the solution of one change. This writes no commit:
 
@@ -124,15 +127,18 @@ Works in jj only. In git, triad exits with code 3. A change is divergent when tw
 
    Give a flag for each value in `needs`: `--parents-of`, `--description-of` (or `-m MESSAGE`) and `--author-of`. `COPY` is the `commit` of a copy. In the result, `solution.conflicts` gives the files that get a conflict, and `rewritten` gives each descendant with `conflicts_added`. Exit code 1 means that the solution has a conflict. If `solution` is null, `needs` names a value without a flag, and the exit code is 3. To compare two copies, use `jj interdiff --from COPY --to COPY --git`.
 
-3. Tell the user which copy you recommend for each value, with one short reason, and which files get a conflict. Then open the window:
+3. Open the window with your proposal. Use the choices of step 2:
 
    ```sh
-   triad-merge converge -r 'change_id(CHANGE)'
+   triad-merge converge -r 'change_id(CHANGE)' \
+     --parents-of COPY --description-of COPY \
+     --note parents="On the current trunk" --note description="Names the fix" \
+     --review --listed-at LISTING --json
    ```
 
-   The window does not show your recommendation. The user takes each value from a copy, or types a description, then clicks Converge.
+   `VALUE` in `--note VALUE=TEXT` is `parents`, `description` or `author`. If you are not sure about a value, give no flag for it, and put the reason in its note. The window then asks the user for that value. If the preview gave a conflict, tell the user which files have it before you open the window.
 
-4. Read stdout. `converged N copies of CHANGE into COMMIT` means that the window wrote the solution. The lines `conflict in PATH` give its conflicts. No output means that the user closed the window without a write. After a write with a conflict, the same window shows the conflicted commits, and the user can resolve them there. `no divergent changes` means that there was nothing to converge, and no window opened. Exit code 0 means that CHANGE is no longer divergent and its conflicts are resolved. Exit code 1 means that a part of this stays.
+4. Read stdout. One line with `"event": "write"` means that the window wrote the solution. It is the object of step 2. Compare `solution` with your proposal, and tell the user what they changed. Tell the user about each path in `solution.conflicts` and each `conflicts_added`. After a write with a conflict, the same window shows the conflicted commits, and the user can resolve them there. No line means that the user closed the window without a write. Exit code 0 means that CHANGE is no longer divergent and its conflicts are resolved. Exit code 1 means that a part of this stays.
 
 If the user asks for the result without a window, run the command of step 2 without `--dry-run`. `jj undo` reverts a converge.
 

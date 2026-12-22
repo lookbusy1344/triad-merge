@@ -670,6 +670,7 @@ err-not-a-copy = { $copy } anger inte exakt en kopia av { $change }
 err-copy-descends = { $copy } härstammar från en annan kopia; dess föräldrar kan inte vara lösningens föräldrar
 err-dragged-path = { $path } skulle också ändras: flytta en fil och katalogen som ersätter den tillsammans
 err-repository-moved = förrådet har ändrats sedan operation { $op }; lista styckena igen
+err-divergences-moved = förrådet har ändrats sedan operation { $op }; lista de divergerande ändringarna igen
 err-not-listing-token = { $token } är inte en listas token; lista ändringarna igen
 err-listing-changed = ändringarna skiljer sig från listan { $token }; lista ändringarna igen
 err-git-in-progress = git { $command } är inte klart; slutför eller avbryt det först

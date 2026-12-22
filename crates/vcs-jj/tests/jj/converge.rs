@@ -7,8 +7,9 @@ use vcs::VcsError;
 use vcs_jj::config::ConfigEnv;
 use vcs_jj::testing::{Committed, Fixture, Held};
 use vcs_jj::{
-    ConvergeMode, ConvergeOutcome, ConvergeRequest, ConvergeValue, Converged, DescriptionChoice,
-    Divergences, DivergentChange, InterdiffSide, JjError, JjRepository, Outside, OutsideReason,
+    ConvergeMode, ConvergeOutcome, ConvergeProposal, ConvergeRequest, ConvergeValue, Converged,
+    DescriptionChoice, Divergences, DivergentChange, InterdiffSide, JjError, JjRepository, Outside,
+    OutsideReason, ProposalRequest,
 };
 
 const G: &[u8] = b"a\nb\nc\nd\ne\n";
@@ -119,6 +120,18 @@ fn on_disk(fixture: &Fixture, path: &str) -> Vec<u8> {
 /// The message of a refusal by the backend.
 fn refusal(outcome: Result<ConvergeOutcome, VcsError>) -> String {
     match outcome {
+        Err(VcsError::Backend { source, .. }) => source.to_string(),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+fn propose(fixture: &Fixture, request: &ProposalRequest<'_>) -> Result<ConvergeProposal, VcsError> {
+    open(fixture).converge_proposal(request)
+}
+
+/// The message of a refused proposal.
+fn refused_proposal(fixture: &Fixture, request: &ProposalRequest<'_>) -> String {
+    match propose(fixture, request) {
         Err(VcsError::Backend { source, .. }) => source.to_string(),
         other => panic!("expected a refusal, got {other:?}"),
     }
@@ -786,5 +799,119 @@ mod jj_repo {
         let refused = run(&fixture, &ConvergeRequest { revsets: &revsets, ..WRITE });
         assert_eq!(hidden(refused), old.commit);
         assert_eq!(visible(&fixture, &new), [new.commit]);
+    }
+
+    #[test]
+    fn a_proposal_names_the_copy_of_each_choice_and_writes_nothing() {
+        let Open { fixture, two, three, .. } = open_values();
+        let change = only(&fixture, &[]);
+        let operations = fixture.operation_count();
+        let request = ProposalRequest {
+            revsets: &[],
+            listed_at: &change.listing,
+            parents_of: Some(&two.commit[..12]),
+            description_of: Some(&three.commit),
+            author_of: None,
+        };
+        let proposal = propose(&fixture, &request).expect("a proposal");
+        assert_eq!(proposal.listed.changes, std::slice::from_ref(&change));
+        assert_eq!(proposal.parents.as_ref().map(vcs::CommitId::as_str), Some(&*two.commit));
+        assert_eq!(proposal.description.as_ref().map(vcs::CommitId::as_str), Some(&*three.commit));
+        assert_eq!(proposal.author, None);
+        assert_eq!(fixture.operation_count(), operations);
+    }
+
+    #[test]
+    fn a_proposal_takes_the_token_of_its_change_from_a_list_of_several() {
+        let Two { fixture, base, first, .. } = two(Fixture::new(), ["two", "three"]);
+        let other = fixture.commit_on(&[&base], "other", &[("g", G)]);
+        fixture.divergent_copy(&other, &[&base], "again");
+        let listed = list(&fixture, &[]);
+        assert_eq!(listed.changes.len(), 2);
+        let change = listed
+            .changes
+            .iter()
+            .find(|change| change.change_id == first.change_id)
+            .expect("the change is listed");
+        let all = ProposalRequest {
+            revsets: &[],
+            listed_at: &change.listing,
+            parents_of: None,
+            description_of: None,
+            author_of: None,
+        };
+        assert!(refused_proposal(&fixture, &all).starts_with("2 changes are divergent; name one"));
+        let revsets = [format!("change_id({})", first.change_id)];
+        let one = ProposalRequest { revsets: &revsets, ..all };
+        let proposal = propose(&fixture, &one).expect("a proposal");
+        assert_eq!(proposal.listed.changes, std::slice::from_ref(change));
+        let revsets = [format!("change_id({})", other.change_id)];
+        assert_eq!(
+            refused_proposal(&fixture, &ProposalRequest { revsets: &revsets, ..all }),
+            format!("the changes differ from listing {}; list the changes again", change.listing)
+        );
+    }
+
+    #[test]
+    fn a_proposal_for_an_earlier_or_unknown_listing_is_refused() {
+        let Two { fixture, base, .. } = two(Fixture::new(), ["two", "three"]);
+        let listed = list(&fixture, &[]);
+        let token = listed.changes[0].listing.clone();
+        let request = ProposalRequest {
+            revsets: &[],
+            listed_at: &token,
+            parents_of: None,
+            description_of: None,
+            author_of: None,
+        };
+        assert_eq!(
+            refused_proposal(&fixture, &ProposalRequest { listed_at: "abc", ..request }),
+            "abc is not the token of a listing; list the changes again"
+        );
+        fixture.set_bookmark("moved", &base);
+        assert_eq!(
+            refused_proposal(&fixture, &request),
+            format!(
+                "the repository changed since operation {}; list the divergent changes again",
+                &listed.operation[..vcs_jj::SHORT_ID]
+            )
+        );
+    }
+
+    #[test]
+    fn a_proposal_with_a_choice_that_cannot_be_written_is_refused() {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[("g", G)]);
+        let lower = fixture.commit_on(&[&base], "one", &[("g", G)]);
+        let upper = fixture.divergent_copy(&lower, &[&lower], "one");
+        let token = only(&fixture, &[]).listing;
+        let request = ProposalRequest {
+            revsets: &[],
+            listed_at: &token,
+            parents_of: None,
+            description_of: None,
+            author_of: None,
+        };
+        assert_eq!(
+            refused_proposal(
+                &fixture,
+                &ProposalRequest { parents_of: Some(&upper.commit), ..request }
+            ),
+            format!(
+                "{} is a descendant of another copy; its parents cannot be the parents of the \
+                 solution",
+                upper.commit
+            )
+        );
+        for named in [
+            ProposalRequest { parents_of: Some(&base.commit), ..request },
+            ProposalRequest { description_of: Some(&base.commit), ..request },
+            ProposalRequest { author_of: Some(&base.commit), ..request },
+        ] {
+            assert_eq!(
+                refused_proposal(&fixture, &named),
+                format!("{} does not name one copy of {}", base.commit, lower.change_id)
+            );
+        }
     }
 }

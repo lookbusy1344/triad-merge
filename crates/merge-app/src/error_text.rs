@@ -322,6 +322,9 @@ impl Namer {
             }
             JjError::CopyDescends(copy) => self.say("err-copy-descends", &[("copy", copy.into())]),
             JjError::RepositoryMoved(op) => self.say("err-repository-moved", &[("op", op.into())]),
+            JjError::DivergencesMoved(op) => {
+                self.say("err-divergences-moved", &[("op", op.into())])
+            }
             JjError::NotListingToken(token) => {
                 self.say("err-not-listing-token", &[("token", token.into())])
             }

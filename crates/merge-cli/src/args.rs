@@ -14,14 +14,15 @@ use merge_config::named::Named;
 use merge_config::settings::{Algorithm, RevisionId, Settings, Whitespace};
 use merge_config::settings::{Choice, HunkLevelArg, SameChangeArg};
 use merge_content::ByteLimit;
+use merge_session::converge_report::value_name;
 use merge_session::git_select::Action;
 use merge_session::install::DiffEditor;
 use merge_session::invocation::{
-    Absorb, AbsorbReview, Converge as ConvergeForm, Diff, DiffFlags, DiffSince, Edit,
-    Evolog as EvologForm, History, Merge, MergeFiles, Resolve, Select, SemanticsFlags, Split,
-    SplitReview, Stack, Window,
+    Absorb, AbsorbReview, Converge as ConvergeForm, ConvergeChoices, ConvergeReview, Diff,
+    DiffFlags, DiffSince, Edit, Evolog as EvologForm, History, Merge, MergeFiles, Resolve, Select,
+    SemanticsFlags, Split, SplitReview, Stack, Window,
 };
-use merge_session::jj_native::{HunkChoice, LineSide, LineTo, Placement};
+use merge_session::jj_native::{ConvergeValue, HunkChoice, LineSide, LineTo, Placement};
 
 /// What the command line asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,15 +134,6 @@ pub enum JjBatch {
         listed_at: Option<String>,
         json: bool,
     },
-}
-
-/// The choices of `converge --headless`. Each `*_of` is a revset that names one copy.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ConvergeChoices {
-    pub parents_of: Option<String>,
-    pub description_of: Option<String>,
-    pub message: Option<String>,
-    pub author_of: Option<String>,
 }
 
 /// A command line that parses but asks for no valid form.
@@ -288,6 +280,19 @@ fn change_note(value: &str) -> Result<(usize, String), String> {
         return Err(expected());
     }
     Ok((change, text.to_owned()))
+}
+
+/// `converge --note VALUE=TEXT`: a value of the solution, and the reason for its choice.
+fn value_note(note: &str) -> Result<(ConvergeValue, String), String> {
+    note.split_once('=')
+        .filter(|(_, text)| !text.is_empty())
+        .and_then(|(name, text)| {
+            let value = ConvergeValue::ALL.into_iter().find(|&value| value_name(value) == name)?;
+            Some((value, text.to_owned()))
+        })
+        .ok_or_else(|| {
+            "expected VALUE=TEXT, with VALUE one of parents, description, author".to_owned()
+        })
 }
 
 /// `--move N=REV`: a hunk's number and a revision.
@@ -949,57 +954,89 @@ impl ResolveCli {
 
 #[derive(Debug, clap::Args)]
 #[expect(clippy::struct_excessive_bools, reason = "each bool is a command-line flag")]
+#[command(group(ArgGroup::new("write").args(["headless", "review"])))]
 struct ConvergeCli {
     /// The search space for divergent changes; default jj's `revsets.converge`. More than
     /// one -r joins the revsets.
     #[arg(short = 'r', long = "revision", value_name = "REVSET")]
     revsets: Vec<String>,
     /// Print each divergent change with its copies.
-    #[arg(long, conflicts_with = "headless")]
+    #[arg(long, conflicts_with = "write")]
     list: bool,
     /// Write the solution of one change without a window.
     #[arg(long)]
     headless: bool,
+    /// Open the window with these choices already made, for the user to examine.
+    #[arg(long)]
+    review: bool,
     /// With --headless: report what the converge would do; write nothing.
-    #[arg(long, requires = "headless", conflicts_with = "list")]
+    #[arg(long, requires = "headless", conflicts_with_all = ["list", "review"])]
     dry_run: bool,
-    /// With --headless: take the parents of the copy COPY names.
-    #[arg(long, value_name = "COPY", requires = "headless", conflicts_with = "list")]
+    /// With --headless or --review: take the parents of the copy COPY names.
+    #[arg(long, value_name = "COPY", requires = "write", conflicts_with = "list")]
     parents_of: Option<String>,
-    /// With --headless: take the description of the copy COPY names.
-    #[arg(long, value_name = "COPY", requires = "headless", conflicts_with = "list")]
+    /// With --headless or --review: take the description of the copy COPY names.
+    #[arg(long, value_name = "COPY", requires = "write", conflicts_with = "list")]
     description_of: Option<String>,
-    /// With --headless: the description of the solution.
+    /// With --headless or --review: the description of the solution.
     #[arg(
         short = 'm',
         long = "message",
         value_name = "MESSAGE",
-        requires = "headless",
+        requires = "write",
         conflicts_with_all = ["description_of", "list"]
     )]
     message: Option<String>,
-    /// With --headless: take the author of the copy COPY names.
-    #[arg(long, value_name = "COPY", requires = "headless", conflicts_with = "list")]
+    /// With --headless or --review: take the author of the copy COPY names.
+    #[arg(long, value_name = "COPY", requires = "write", conflicts_with = "list")]
     author_of: Option<String>,
-    /// Print the list or the report as JSON.
+    /// Show TEXT as the reason for the choice of VALUE, in the window of --review. VALUE is
+    /// parents, description or author.
+    #[arg(long = "note", value_name = "VALUE=TEXT", value_parser = value_note)]
+    notes: Vec<(ConvergeValue, String)>,
+    /// The token that the list printed for the change: --review refuses when the repository or
+    /// the copies differ from that list.
+    #[arg(
+        long,
+        value_name = "TOKEN",
+        requires = "review",
+        conflicts_with_all = ["headless", "list"]
+    )]
+    listed_at: Option<String>,
+    /// Print the list or the report as JSON. With --review, print each write as one line.
     #[arg(long)]
     json: bool,
 }
 
 impl ConvergeCli {
-    /// The window without `--list`, `--headless` and `--json`, else the batch form.
-    fn invocation(self, settings: &Settings) -> Invocation {
-        let Self { revsets, list, headless, dry_run, json, .. } = self;
-        let Self { parents_of, description_of, message, author_of, .. } = self;
-        if headless {
-            let choices = ConvergeChoices { parents_of, description_of, message, author_of };
-            Invocation::Batch(Batch::Jj(JjBatch::Converge { revsets, choices, dry_run, json }))
-        } else if list || json {
-            Invocation::Batch(Batch::Jj(JjBatch::Divergences { revsets, json }))
-        } else {
-            let options = DiffFlags::default().merge_options(settings, &MergeOptions::default());
-            Invocation::Window(Window::Converge(ConvergeForm { revsets, options }))
+    /// The window without `--list`, `--headless` and `--json`, the window with a proposal
+    /// under `--review`, else the batch form.
+    fn invocation(self, settings: &Settings) -> Result<Invocation, UsageError> {
+        let Self { revsets, list, headless, review, dry_run, json, .. } = self;
+        let Self { parents_of, description_of, message, author_of, notes, listed_at, .. } = self;
+        if !review && !notes.is_empty() {
+            return Err(UsageError::NoteWithoutReview);
         }
+        let choices = ConvergeChoices { parents_of, description_of, message, author_of };
+        if headless {
+            return Ok(Invocation::Batch(Batch::Jj(JjBatch::Converge {
+                revsets,
+                choices,
+                dry_run,
+                json,
+            })));
+        }
+        if !review && (list || json) {
+            return Ok(Invocation::Batch(Batch::Jj(JjBatch::Divergences { revsets, json })));
+        }
+        let review = review
+            .then(|| {
+                let listed_at = listed_at.ok_or(UsageError::ReviewWithoutListing)?;
+                Ok(ConvergeReview { choices, listed_at, notes, json })
+            })
+            .transpose()?;
+        let options = DiffFlags::default().merge_options(settings, &MergeOptions::default());
+        Ok(Invocation::Window(Window::Converge(ConvergeForm { revsets, options, review })))
     }
 }
 
@@ -1236,7 +1273,7 @@ impl Cli {
             } else {
                 Invocation::Window(Window::Evolog(EvologForm { rev, limit }))
             }),
-            Some(Command::Converge(converge)) => Ok(converge.invocation(settings)),
+            Some(Command::Converge(converge)) => converge.invocation(settings),
             Some(Command::History { path, limit, list, json, blame: _ }) => Ok(if list || json {
                 Invocation::Batch(Batch::Jj(JjBatch::History { path, limit, json }))
             } else {
@@ -2634,11 +2671,89 @@ mod tests {
     }
 
     #[test]
+    fn converge_review_opens_the_window_with_the_proposal() {
+        let review = ["converge", "-r", "x", "--review", "--listed-at", "abc"];
+        let with = |more: &[&str]| {
+            let Invocation::Window(Window::Converge(converge)) = ok(&[&review, more].concat())
+            else {
+                panic!("the converge window");
+            };
+            assert_eq!(converge.revsets, ["x"]);
+            converge.review.expect("a proposal")
+        };
+        assert_eq!(
+            with(&[
+                "--parents-of",
+                "p",
+                "--description-of",
+                "d",
+                "--author-of",
+                "a",
+                "--note",
+                "parents=Newer = better",
+                "--note",
+                "author=The first",
+                "--json",
+            ]),
+            ConvergeReview {
+                choices: ConvergeChoices {
+                    parents_of: Some("p".to_owned()),
+                    description_of: Some("d".to_owned()),
+                    message: None,
+                    author_of: Some("a".to_owned()),
+                },
+                listed_at: "abc".to_owned(),
+                notes: vec![
+                    (ConvergeValue::Parents, "Newer = better".to_owned()),
+                    (ConvergeValue::Author, "The first".to_owned()),
+                ],
+                json: true,
+            }
+        );
+        let message = with(&["-m", "text", "--note", "description=Shorter"]);
+        assert_eq!(message.choices.message.as_deref(), Some("text"));
+        assert_eq!(message.notes, [(ConvergeValue::Description, "Shorter".to_owned())]);
+        assert!(!message.json);
+    }
+
+    #[test]
+    fn converge_review_refuses_a_bad_combination() {
+        assert_eq!(usage(&["converge", "--review"]), UsageError::ReviewWithoutListing);
+        let review = ["converge", "--review", "--listed-at", "abc"];
+        for other in [
+            &["--headless"][..],
+            &["--list"],
+            &["--dry-run"],
+            &["-m", "x", "--description-of", "d"],
+        ] {
+            let args = [&review, other].concat();
+            assert_eq!(clap_kind(&args), ErrorKind::ArgumentConflict, "{other:?}");
+        }
+        for bad in ["1=x", "parents", "parents=", "=x"] {
+            let args = [&review[..], &["--note", bad]].concat();
+            assert_eq!(clap_kind(&args), ErrorKind::ValueValidation, "{bad}");
+        }
+        for form in [&["converge"][..], &["converge", "--headless"], &["converge", "--json"]] {
+            let args = [form, &["--note", "parents=x"]].concat();
+            assert_eq!(usage(&args), UsageError::NoteWithoutReview, "{form:?}");
+        }
+        // clap drops a `requires` whose target conflicts with a flag that is present.
+        for form in ["--headless", "--list"] {
+            let args = ["converge", form, "--listed-at", "abc"];
+            assert_eq!(clap_kind(&args), ErrorKind::ArgumentConflict, "{form}");
+        }
+        assert_eq!(
+            clap_kind(&["converge", "--listed-at", "abc"]),
+            ErrorKind::MissingRequiredArgument
+        );
+    }
+
+    #[test]
     fn converge_opens_a_window_without_list_headless_or_json() {
         let Invocation::Window(Window::Converge(converge)) = ok(&["converge", "-r", "a"]) else {
             panic!("the converge window");
         };
-        assert_eq!(converge.revsets, ["a"]);
+        assert_eq!((converge.revsets, converge.review), (vec!["a".to_owned()], None));
     }
 
     #[test]

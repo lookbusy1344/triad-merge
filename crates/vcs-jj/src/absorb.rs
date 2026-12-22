@@ -29,7 +29,7 @@ use vcs::{ChangeInfo, IdKind, VcsError};
 
 use crate::listing::{self, ListedAt};
 use crate::native::{Mutated, Rewrite};
-use crate::{JjError, JjRepository, Revsets, SHORT_ID, Undoable, backend};
+use crate::{JjError, JjRepository, Revsets, Undoable, backend};
 use merge_content::digest::Digest;
 use vcs::split::{
     ChangeKind, LineCounter, LineTargets, LineTo, Placement, RangePair, SplitError, assign_lines,
@@ -385,7 +385,7 @@ fn checked_listing(
     if let Some(listed_at) = listed_at {
         listed_at.agrees(digest).map_err(backend("checking the listing"))?;
     }
-    Ok(listing::token(operation.get(..SHORT_ID).unwrap_or(operation), digest))
+    Ok(listing::token(operation, digest))
 }
 
 /// The digest of a listing: the source, then each change in order, by its path and its

@@ -80,14 +80,14 @@ A change can return to a conflict that it had before. `resolve PATH --reuse --he
 
 ## Review what an agent proposes
 
-An agent, such as Claude Code, can propose a split, an absorb or a conflict resolution. triad opens the window with the choices of the agent already made, and shows its reason for each choice in a split or an absorb. You change what you do not want. Only Done or a save in the window writes. JSON lines then tell the agent which split or absorb you accepted.
+An agent, such as Claude Code, can propose a split, an absorb, a converge or a conflict resolution. triad opens the window with the choices of the agent already made. In a split, an absorb or a converge, it also shows the reason for each choice. You change what you do not want. Only Done, Converge or a save in the window writes. JSON lines then tell the agent which split or absorb you accepted.
 
 ```sh
 triad-merge split -m "Validate rows" --to 1=1 --note 1="Only the check" --review --listed-at TOKEN --json
 triad-merge resolve PATH --commands FILE --listed-at TOKEN
 ```
 
-TOKEN comes from the list that the agent read. If the changes or the merge are different from that list, triad opens no window. Split and conflict resolution operate in jj and in git, and absorb in jj.
+TOKEN comes from the list that the agent read. If the changes or the merge are different from that list, triad opens no window. Split and conflict resolution operate in jj and in git, and absorb and converge in jj.
 
 To use this with Claude Code, copy the [agent skill](agent-skill/triad-merge/SKILL.md) from a clone of triad:
 

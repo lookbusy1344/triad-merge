@@ -23,13 +23,14 @@ use gpui_kit::{
 };
 use merge_core::diff::DiffOptions;
 use merge_core::document::MergeOptions;
-use merge_session::converge_report;
+use merge_session::invocation::{ConvergeChoices, ConvergeReview};
 use merge_session::jj_native::{
     ConvergeAuthor, ConvergeMode, ConvergeOutcome, ConvergeRequest, ConvergeValue, Converged,
     DescriptionChoice, Divergences, DivergentChange, DivergentCopy, Replaced, described,
 };
 use merge_session::repository::Discovery;
 use merge_session::resolve::ResolveError;
+use merge_session::{converge_json, converge_report};
 use vcs::CommitId;
 
 use crate::decorations::Fit;
@@ -101,6 +102,13 @@ pub fn take_id(copy: usize, value: ConvergeValue) -> ElementId {
     ElementId::Name(format!("converge-take-{copy}-{value}").into())
 }
 
+/// The id of the reason that a proposal gives for the choice of `value`.
+#[must_use]
+pub fn reason_id(value: ConvergeValue) -> ElementId {
+    let value = converge_report::value_name(value);
+    ElementId::Name(format!("converge-reason-{value}").into())
+}
+
 /// The id of the row of file `file`, counted from 0 in the listed order.
 #[must_use]
 pub fn file_id(file: usize) -> ElementId {
@@ -118,9 +126,6 @@ const FIELD_ROWS: usize = 6;
 /// The rows of the selected change before its first copy: its heading, the solution and the
 /// description field.
 const ROWS_BEFORE_COPIES: usize = 3;
-/// The values in the order the user chooses them.
-const VALUES: [ConvergeValue; 3] =
-    [ConvergeValue::Parents, ConvergeValue::Description, ConvergeValue::Author];
 
 /// Bind the keys of the copies, and Tab between the lists and the description field.
 pub(crate) fn init(cx: &mut App) {
@@ -146,6 +151,9 @@ pub struct ConvergeStart {
     pub options: MergeOptions,
     /// The changes listed before the window opened, shown first; none to list them.
     pub listed: Option<Divergences>,
+    /// The proposal of `--review` for the one change of `listed`, each copy by its full commit
+    /// ID.
+    pub review: Option<ConvergeReview>,
     /// The comparison options each diff window takes.
     pub diff: DiffOptions,
     pub settings: WindowSettings,
@@ -225,6 +233,11 @@ pub struct ConvergeWindow {
     copies_focus: FocusHandle,
     /// The choices for each change, by its full change ID.
     choices: HashMap<String, Choices>,
+    /// The choices that the window opened with, by full change ID. They are not the user's, so
+    /// a close with them asks nothing.
+    proposed: HashMap<String, Choices>,
+    /// The reason for the choice of each value, escaped. Empty after the first list.
+    reasons: Vec<(ConvergeValue, SharedString)>,
     field: Option<Field>,
     preview: Option<Preview>,
     /// Counts the dry runs, so that the result of an earlier one is dropped.
@@ -267,6 +280,8 @@ pub fn start(
             selection: pick_list::Selection::new(focus.clone()),
             copies_focus: focus,
             choices: HashMap::new(),
+            proposed: HashMap::new(),
+            reasons: Vec::new(),
             field: None,
             preview: None,
             run: 0,
@@ -276,7 +291,10 @@ pub fn start(
     crate::window::then_update(opening, cx, move |view, cx| {
         tool_window::on_finish(view, |view, _, cx| version_files::finished(view, cx), cx);
         view.update(cx, |this, cx| match this.start.listed.take() {
-            Some(listed) => this.listed(Ok(listed), cx),
+            Some(listed) => {
+                this.propose(&listed);
+                this.listed(Ok(listed), cx);
+            }
             None => this.refresh(cx),
         });
     })
@@ -300,6 +318,30 @@ struct Carried {
 }
 
 impl Choices {
+    /// The choices of `proposed` for `change`. A value that jj finds is no choice.
+    fn proposed(proposed: &ConvergeChoices, change: &DivergentChange) -> Self {
+        let copy = |id: &Option<String>| {
+            let id = id.as_deref()?;
+            change.copies.iter().find(|copy| copy.id.as_str() == id)
+        };
+        let found = &change.found;
+        let text = proposed
+            .message
+            .as_deref()
+            .or_else(|| copy(&proposed.description_of).map(|copy| copy.description.as_str()))
+            .map(field_text)
+            .filter(|&text| found.description.as_deref().map(field_text) != Some(text));
+        let parents = copy(&proposed.parents_of)
+            .filter(|copy| !found.parents.as_ref().is_some_and(|ids| has_parents(copy, ids)));
+        let author =
+            copy(&proposed.author_of).filter(|copy| found.author.as_ref() != Some(&copy.author));
+        Self {
+            parents: parents.map(|copy| copy.id.clone()),
+            author: author.map(|copy| copy.id.clone()),
+            text: text.map(|text| SharedString::from(text.to_owned())),
+        }
+    }
+
     /// These choices, made on `was`, for `now`. A rewrite, such as a snapshot of `@`, gives a
     /// copy another commit ID, so a choice goes to a copy that has the chosen value.
     fn carried(self, was: Option<&DivergentChange>, now: &DivergentChange) -> Carried {
@@ -442,12 +484,34 @@ impl ConvergeWindow {
 
     /// The first value of `change` that needs a choice.
     fn needs(&self, change: &DivergentChange) -> Option<ConvergeValue> {
-        VALUES.into_iter().find(|&value| self.open_value(change, value))
+        ConvergeValue::ALL.into_iter().find(|&value| self.open_value(change, value))
     }
 
-    /// Whether a choice for any change is not written.
+    /// Whether the user made a choice for any change that is not written.
     fn has_choices(&self) -> bool {
-        self.choices.values().any(|choices| *choices != Choices::default())
+        self.choices.keys().any(|change_id| self.changed(change_id))
+    }
+
+    /// Whether the choices for the change `change_id` are the user's: neither none nor those
+    /// of the proposal.
+    fn changed(&self, change_id: &str) -> bool {
+        self.choices.get(change_id).is_some_and(|choices| {
+            *choices != Choices::default() && self.proposed.get(change_id) != Some(choices)
+        })
+    }
+
+    /// Take the choices and the reasons of the proposal for the one change of `listed`.
+    fn propose(&mut self, listed: &Divergences) {
+        let (Some(review), [change]) = (&mut self.start.review, listed.changes.as_slice()) else {
+            return;
+        };
+        let choices = Choices::proposed(&review.choices, change);
+        self.reasons = std::mem::take(&mut review.notes)
+            .into_iter()
+            .map(|(value, text)| (value, merge_core::unusual::escaped_owned(text).into()))
+            .collect();
+        self.proposed.insert(change.change_id.clone(), choices.clone());
+        self.choices.insert(change.change_id.clone(), choices);
     }
 
     /// The rows that the selection stops at, in list order.
@@ -532,6 +596,10 @@ impl ConvergeWindow {
         let change_id = self.selected().map(|change| change.change_id.clone());
         let copy = self.shown_copy().map(|copy| copy.id.clone());
         let before = self.listed.take();
+        if before.is_some() {
+            // The reasons are for the copies of the first list.
+            self.reasons.clear();
+        }
         let mut reverted = false;
         self.choices = std::mem::take(&mut self.choices)
             .into_iter()
@@ -898,6 +966,18 @@ impl ConvergeWindow {
         cx.notify();
     }
 
+    /// Print what a write did: the report, or its JSON line under `--review --json`.
+    fn tell(&self, converged: &Converged) {
+        if !self.start.review.as_ref().is_some_and(|review| review.json) {
+            return (self.report)(converge_report::converged(converged, false).trim_end());
+        }
+        match converge_json::write_line(converged) {
+            Ok(line) => (self.report)(&line),
+            // The write is in the repository: only its report is lost.
+            Err(error) => tracing::warn!(%error, "the JSON report could not be written"),
+        }
+    }
+
     /// Remove the change that a write converged, with the preview, which is of the repository
     /// before the write.
     fn forget(&mut self, change_id: &str) {
@@ -942,7 +1022,7 @@ impl ConvergeWindow {
                 return cx.notify();
             }
         };
-        (self.report)(converge_report::converged(&converged, false).trim_end());
+        self.tell(&converged);
         self.forget(&converged.change.change_id);
         Arc::make_mut(&mut self.replaced).extend_from_slice(&converged.replaced);
         let gained = |effect: &merge_session::jj_native::CommitEffect| !effect.gained().is_empty();
@@ -998,10 +1078,7 @@ impl ConvergeWindow {
         if self.files.open().is_none() && !self.writing() && self.has_choices() {
             self.asking = true;
             // The write is of the selected change alone.
-            let chosen = self
-                .selected()
-                .and_then(|change| self.chosen(change))
-                .is_some_and(|choices| *choices != Choices::default());
+            let chosen = self.selected().is_some_and(|change| self.changed(&change.change_id));
             let can_finish = chosen && self.can_write();
             ask_close(can_finish, &strings::converge_write(), Self::answered, window, cx);
             return false;
@@ -1048,7 +1125,7 @@ impl ConvergeWindow {
                         .into_any_element(),
                 );
                 rows.push(self.render_solution(change, cx));
-                rows.push(self.render_field());
+                rows.push(self.render_field(cx));
                 rows.extend(
                     change.copies.iter().enumerate().map(|copy| self.render_copy(change, copy, cx)),
                 );
@@ -1086,19 +1163,27 @@ impl ConvergeWindow {
         pick_list::inert(pick_list::row(SOLUTION_ID, &row, State::default(), cx)).into_any_element()
     }
 
-    fn render_field(&self) -> AnyElement {
-        div()
-            .px(FIELD_INSET)
-            .pb(FIELD_INSET)
-            .children(self.field.as_ref().map(|field| {
+    /// The reasons of the proposal over the description field. They are one row of the list,
+    /// so [`ROWS_BEFORE_COPIES`] counts them with the field.
+    fn render_field(&self, cx: &App) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let reasons = ConvergeValue::ALL.into_iter().filter_map(|value| {
+            let (_, reason) = self.reasons.iter().rfind(|(of, _)| *of == value)?;
+            let reason = strings::converge_reason(value, reason);
+            Some(pick_list::note(reason_id(value), reason, muted))
+        });
+        let reasons = (!self.reasons.is_empty())
+            .then(|| div().flex().flex_col().pb(FIELD_INSET).children(reasons));
+        let field =
+            div().px(FIELD_INSET).pb(FIELD_INSET).children(self.field.as_ref().map(|field| {
                 div().id(FIELD_ID).test_support().child(
                     Textarea::new(&field.state)
                         .aria_label(strings::converge_field())
                         .readonly(self.writing())
                         .small(),
                 )
-            }))
-            .into_any_element()
+            }));
+        div().children(reasons).child(field).into_any_element()
     }
 
     /// The row of a copy, which ends with a button for each value that is different between
@@ -1111,7 +1196,8 @@ impl ConvergeWindow {
     ) -> AnyElement {
         let state = State { selected: self.item() == Some(Item::Copy(n)), ..State::default() };
         let content = strings::divergent_copy(copy);
-        let values: Vec<_> = VALUES.into_iter().filter(|&value| differs(change, value)).collect();
+        let values: Vec<_> =
+            ConvergeValue::ALL.into_iter().filter(|&value| differs(change, value)).collect();
         let buttons = values.iter().map(|&value| self.take_button(change, (n, copy), value, cx));
         let buttons = div().flex().flex_none().children(buttons).into_any_element();
         let row = pick_list::row_with(copy_id(n), &content, state, Some(buttons), cx).on_click(

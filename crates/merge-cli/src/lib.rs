@@ -25,11 +25,12 @@ use merge_session::edit_tree::{self, Tree, TreeError};
 use merge_session::env::Env;
 use merge_session::git_select::{self, Selection};
 use merge_session::invocation::{
-    Absorb, Converge, Diff, DiffSince, Edit, Merge, Resolve, Select, SemanticsFlags, Split, Window,
+    Absorb, Converge, ConvergeChoices, ConvergeReview, Diff, DiffSince, Edit, Merge, Resolve,
+    Select, SemanticsFlags, Split, Window,
 };
 use merge_session::jj_native::{
-    AbsorbRequest, Absorbed, Listing, Placement, Split as SplitListed, SplitRequest, divergences,
-    file_history, stacked,
+    AbsorbRequest, Absorbed, ConvergeProposal, Divergences, Listing, Placement, ProposalRequest,
+    Split as SplitListed, SplitRequest, converge_proposal, divergences, file_history, stacked,
 };
 use merge_session::repository::{Discovery, RunRepository};
 use merge_session::resolve::Destination;
@@ -471,6 +472,39 @@ fn stack_repository(
     Ok(repo)
 }
 
+/// The one change that `review` is a proposal for. Each choice of `review` then names its copy
+/// by the full commit ID.
+///
+/// # Errors
+///
+/// [`CliError`] outside a jj repository, for a repository that moved past `--listed-at`, and
+/// for a choice that a converge refuses.
+fn converge_proposed(
+    revsets: &[String],
+    review: &mut ConvergeReview,
+    cwd: &Path,
+    discovery: &Discovery,
+) -> Result<Divergences, CliError> {
+    let ConvergeReview { choices, listed_at, .. } = review;
+    let request = ProposalRequest {
+        revsets,
+        listed_at,
+        parents_of: choices.parents_of.as_deref(),
+        description_of: choices.description_of.as_deref(),
+        author_of: choices.author_of.as_deref(),
+    };
+    let ConvergeProposal { listed, parents, description, author } =
+        converge_proposal(cwd, &request, discovery)?;
+    let id = |copy: vcs::CommitId| copy.as_str().to_owned();
+    *choices = ConvergeChoices {
+        parents_of: parents.map(id),
+        description_of: description.map(id),
+        message: choices.message.take(),
+        author_of: author.map(id),
+    };
+    Ok(listed)
+}
+
 /// The converge window; none when no change is divergent, which the report on `stdout` says.
 fn prepare_converge(
     mut converge: Converge,
@@ -479,7 +513,10 @@ fn prepare_converge(
     run: Run<'_>,
     stdout: &mut impl Write,
 ) -> Result<Option<Prepared>, CliError> {
-    let listed = divergences(cwd, &converge.revsets, run.discovery)?;
+    let listed = match &mut converge.review {
+        Some(review) => converge_proposed(&converge.revsets, review, cwd, run.discovery)?,
+        None => divergences(cwd, &converge.revsets, run.discovery)?,
+    };
     if listed.changes.is_empty() {
         show(stdout, &none_listed(&listed), ExitCode::Resolved)?;
         return Ok(None);
@@ -1764,7 +1801,9 @@ mod tests {
     /// `--review` lists the proposal before its window opens, as `--apply` checks it
     /// (spec §7.5.3, §7.5.6).
     mod review {
-        use merge_session::invocation::{Absorb, AbsorbReview, Split, SplitReview};
+        use merge_session::invocation::{
+            Absorb, AbsorbReview, Converge, ConvergeChoices, ConvergeReview, Split, SplitReview,
+        };
         use merge_session::jj_native::{Goes, HunkChoice, Placement, Stay};
 
         use super::*;
@@ -1923,6 +1962,83 @@ mod tests {
                 let listed = listing.absorb().expect("the listing of absorb");
                 let goes: Vec<_> = listed.hunks.iter().map(|h| h.goes.clone()).collect();
                 assert_eq!(goes, [Goes::Stays(Stay::Kept), Goes::New(1)]);
+            }
+
+            /// A change whose copies have the descriptions `low` and `top`.
+            fn diverged() -> (Fixture, [vcs_jj::testing::Committed; 2]) {
+                let fixture = Fixture::new();
+                let base = fixture.commit_on(&[], "base", &[("g", b"g\n")]);
+                let one = fixture.commit_on(&[&base], "one", &[("g", b"g\n")]);
+                let mut copies =
+                    fixture.diverge(&one, &[(&[&base], "low", &[]), (&[&base], "top", &[])]);
+                let top = copies.remove(1);
+                (fixture, [copies.remove(0), top])
+            }
+
+            fn converge_review(choices: ConvergeChoices, listed_at: String) -> Window {
+                let review = ConvergeReview { choices, listed_at, notes: Vec::new(), json: false };
+                Window::Converge(Converge {
+                    revsets: Vec::new(),
+                    options: merge_core::document::MergeOptions::default(),
+                    review: Some(review),
+                })
+            }
+
+            fn converge_listing(cwd: &Path) -> String {
+                let discovery = Discovery::from_env(&Env::default());
+                divergences(cwd, &[], &discovery).expect("listed").changes.remove(0).listing
+            }
+
+            /// Each choice names its copy by the full commit ID, which the window looks for.
+            #[test]
+            fn converge_review_names_each_copy_for_the_window() {
+                let (fixture, [low, top]) = diverged();
+                let cwd = fixture.root().as_std_path();
+                let choices = ConvergeChoices {
+                    parents_of: Some(low.commit[..10].to_owned()),
+                    description_of: Some(format!("{} & description(low)", low.commit)),
+                    message: None,
+                    author_of: Some(top.commit[..10].to_owned()),
+                };
+                let window = converge_review(choices, converge_listing(cwd));
+                let Ok(Some(Prepared {
+                    window: Window::Converge(Converge { review: Some(review), .. }),
+                    listing: Some(listing),
+                    ..
+                })) = prepared(window, cwd)
+                else {
+                    panic!("a window with a listing");
+                };
+                assert_eq!(
+                    review.choices,
+                    ConvergeChoices {
+                        parents_of: Some(low.commit.clone()),
+                        description_of: Some(low.commit),
+                        message: None,
+                        author_of: Some(top.commit),
+                    }
+                );
+                assert_eq!(listing.converge().expect("the changes").changes.len(), 1);
+            }
+
+            #[test]
+            fn converge_review_refuses_a_repository_that_moved_since_the_listing() {
+                let (fixture, [low, _]) = diverged();
+                let cwd = fixture.root().as_std_path();
+                let listed_at = converge_listing(cwd);
+                fixture.set_bookmark("topic", &low);
+                let window = converge_review(ConvergeChoices::default(), listed_at.clone());
+                let Err(error) = prepared(window, cwd) else {
+                    panic!("a refusal before the window");
+                };
+                assert_eq!(
+                    error.to_string(),
+                    format!(
+                        "checking the listing's operation: the repository changed since \
+                         operation {}; list the divergent changes again",
+                        &listed_at[..vcs_jj::SHORT_ID]
+                    )
+                );
             }
 
             /// Spec §7.5.6: `--parallel` refuses a source with children. A proposal with it

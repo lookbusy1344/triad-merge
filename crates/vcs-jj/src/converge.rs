@@ -14,9 +14,11 @@ use jj_lib::converge::{
 };
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::repo::{MutableRepo, Repo as _};
+use merge_content::digest::Digest;
 use pollster::FutureExt as _;
 use vcs::{ChangeInfo, Timestamp, VcsError};
 
+use crate::listing::{self, ListedAt};
 use crate::native::{Mutated, conflicted_paths, revsets_from, visible_ids};
 use crate::{JjError, JjRepository, Revsets, Rewrite, backend, config};
 
@@ -43,6 +45,9 @@ pub struct DivergentChange {
     /// The other visible commits of the change.
     pub outside: Vec<Outside>,
     pub found: Found,
+    /// The token that `--listed-at` takes: the first [`crate::SHORT_ID`] characters of the
+    /// operation read, and a digest of the change and its copies.
+    pub listing: String,
 }
 
 impl DivergentChange {
@@ -117,6 +122,11 @@ pub enum ConvergeValue {
     Author,
 }
 
+impl ConvergeValue {
+    /// The values in the order the user chooses them: the files depend on the parents.
+    pub const ALL: [Self; 3] = [Self::Parents, Self::Description, Self::Author];
+}
+
 /// Which change to converge, and how.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ConvergeRequest<'a> {
@@ -134,6 +144,31 @@ pub struct ConvergeRequest<'a> {
     /// The commits that earlier writes of this run replaced ([`Converged::replaced`]).
     pub replaced: &'a [Replaced],
     pub mode: ConvergeMode<'a>,
+}
+
+/// The choices of `converge --review`, on one change of an earlier listing.
+#[derive(Debug, Clone, Copy)]
+pub struct ProposalRequest<'a> {
+    /// The search space, as for [`JjRepository::divergences`].
+    pub revsets: &'a [String],
+    /// The [`DivergentChange::listing`] of the change.
+    pub listed_at: &'a str,
+    /// The copy that gives each value, as a revset. None leaves the value to jj or to the
+    /// user.
+    pub parents_of: Option<&'a str>,
+    pub description_of: Option<&'a str>,
+    pub author_of: Option<&'a str>,
+}
+
+/// A [`ProposalRequest`] that a window can show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConvergeProposal {
+    /// The one change of the proposal.
+    pub listed: Divergences,
+    /// The copy that gives each value.
+    pub parents: Option<vcs::CommitId>,
+    pub description: Option<vcs::CommitId>,
+    pub author: Option<vcs::CommitId>,
 }
 
 /// A commit that a write hid, and the commit in its place. A revset that names the first by
@@ -405,6 +440,50 @@ impl JjRepository {
         self.listed(&self.named_changes(&search)?, &search)
     }
 
+    /// The one divergent change in `request.revsets`, with the copies that `request` chooses,
+    /// after a snapshot of the working copy. Writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`VcsError::Backend`] holding [`JjError::NotListingToken`] for a `listed_at` that is no
+    /// token, [`JjError::DivergencesMoved`] when the repository has moved past it, and
+    /// [`JjError::ListingChanged`] when it names another change or other copies. The refusals
+    /// of [`JjRepository::converge`] for the change and for each choice.
+    pub fn converge_proposal(
+        &mut self,
+        request: &ProposalRequest<'_>,
+    ) -> Result<ConvergeProposal, VcsError> {
+        let listed_at =
+            ListedAt::parse(request.listed_at).map_err(backend("reading --listed-at"))?;
+        let search = self.search(request.revsets, &[])?;
+        vcs::Repository::snapshot(self)?;
+        self.check_at_operation(
+            listed_at.operation,
+            "checking the listing's operation",
+            JjError::DivergencesMoved,
+        )?;
+        let named = self.named_changes(&search)?;
+        let other =
+            || backend("checking the listing")(JjError::ListingChanged(listed_at.token.to_owned()));
+        let copies = one_divergent(&named)?.ok_or_else(other)?;
+        let listed = self.listed(&named, &search)?;
+        let [change] = listed.changes.as_slice() else { return Err(other()) };
+        listed_at.agrees(&digest(change)).map_err(backend("checking the listing"))?;
+        self.check_mutable(copies, &search.revsets)?;
+        let chosen = |named: Option<&str>, parents: bool| {
+            let Some(named) = named else { return Ok(None) };
+            let (_, copy) = self.chosen_copy(named, change, copies, &search.revsets)?;
+            if parents && !copy.parents_allowed {
+                return Err(backend(DOING)(JjError::CopyDescends(named.to_owned())));
+            }
+            Ok(Some(copy.id.clone()))
+        };
+        let parents = chosen(request.parents_of, true)?;
+        let description = chosen(request.description_of, false)?;
+        let author = chosen(request.author_of, false)?;
+        Ok(ConvergeProposal { listed, parents, description, author })
+    }
+
     /// What `revsets` ask for, with the user's aliases.
     fn search(&self, revsets: &[String], replaced: &[Replaced]) -> Result<Search, VcsError> {
         let env = self.config.clone().unwrap_or_else(config::ConfigEnv::from_process);
@@ -566,7 +645,7 @@ impl JjRepository {
         let ids: Vec<CommitId> = copies.iter().map(|copy| copy.id().clone()).collect();
         let roots = remove_descendants(&self.repo, &ids).block_on().map_err(backend(DOING))?;
         let Values { parents, description, author: found } = &evolution.values;
-        Ok(DivergentChange {
+        let mut change = DivergentChange {
             change_id: first.change_id().reverse_hex(),
             copies: copies
                 .iter()
@@ -580,7 +659,10 @@ impl JjRepository {
                 description: description.clone(),
                 author: found.as_ref().map(author),
             },
-        })
+            listing: String::new(),
+        };
+        change.listing = listing::token(&self.repo.op_id().hex(), &digest(&change));
+        Ok(change)
     }
 
     fn divergent_copy(
@@ -605,6 +687,17 @@ impl JjRepository {
             parents_allowed,
         })
     }
+}
+
+/// The digest of the token of `change`: its ID, then its copies in order. Each other value is
+/// a function of these and of the operation.
+fn digest(change: &DivergentChange) -> String {
+    let mut digest = Digest::default();
+    digest.field(change.change_id.as_bytes());
+    for copy in &change.copies {
+        digest.field(copy.id.as_str().as_bytes());
+    }
+    digest.hex()
 }
 
 /// The commits of `change` and their descendants that `rewrite` replaced. None on a dry run.

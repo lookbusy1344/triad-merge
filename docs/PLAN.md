@@ -13,7 +13,7 @@ The merge and diff tool is built and stable in regular use. v0.7.0, the workspac
 | Engine and front ends | Built: headless CLI, merge and diff windows, directory diff, a read-only image window, native saves, recovery, file watches and bounded reads | Parts A, B, D |
 | Review tools | Built: folds, comparison filters, line picks, unified diff, patch export, moved blocks, duplicate suggestions and marks on lookalike characters | §A4, §A6. Spec §4–§6 |
 | Line origins and syntax | Built: revision chips and 20 highlighted languages | Parts C, F |
-| Agent review | Built: split, absorb and merge windows open with the proposal of an agent, with its reasons. JSON lines report what the user accepted | `DESIGN.md` §A15. `USER-GUIDE.md` §6 |
+| Agent review | Built: split, absorb, converge and merge windows open with the proposal of an agent. Split, absorb and converge show its reasons, and JSON lines report what the user accepted | `DESIGN.md` §A15. `USER-GUIDE.md` §6 |
 | jj-native tools | Built: stack resolution, operation history, absorb and split into commits on one routing, with Absorb in the split window, evolog, interdiff, converge and headless reuse of resolutions. Conflicts in diffs open as merges | Part I |
 | Platforms | macOS, Linux and Windows builds. GNOME Wayland checked in a software-rendered VM. Windows x64 windows and tool integration checked on hardware | §E7 |
 | Accessibility and languages | Labelled controls and 14 UI languages. The catalogues share the English message IDs and arguments. Merge menus identify region picks, picks for all unresolved conflicts and whole-file picks. Diff menus identify the unified view. Labels for git stage and unstage identify changes to the index. The release checklist asks for a review by native speakers. Spoken screen-reader checks are postponed. | §A6.6, §E3.6, part J below |
@@ -307,7 +307,7 @@ Open: lines of a hunk into an existing commit (§L6).
 
 ## M. Review of agent proposals
 
-Built: `--review`, `--note` and `--json` on split and absorb, and `--commands` in the merge window. Spec §6.1, §7.5.3, §7.5.6. `DESIGN.md` §A15. `USER-GUIDE.md` §6. `agent-skill/triad-merge/SKILL.md` is a skill that tells an agent how to use triad. `resolve PATH --inspect` prints the regions of a conflicted file, numbered as `--commands` numbers them (spec §7.4).
+Built: `--review`, `--note` and `--json` on split, absorb and converge, and `--commands` in the merge window. Spec §6.1, §7.5.3, §7.5.6, §7.5.7. `DESIGN.md` §A15. `USER-GUIDE.md` §6. `agent-skill/triad-merge/SKILL.md` is a skill that tells an agent how to use triad. `resolve PATH --inspect` prints the regions of a conflicted file, numbered as `--commands` numbers them (spec §7.4).
 
 ## N. Converge divergent changes
 
@@ -329,7 +329,7 @@ Built. `--list`, `--json`, `--headless` and `--dry-run` operate on §N2, with th
 
 ### N4 Window
 
-Built. The window lists the divergent changes and their copies. It shows the choices of spec §7.5.7 and a preview of the conflicts. Converge writes the solution in one operation. The conflicts that stay then show in the stack window (spec §7.5.1).
+Built. The window lists the divergent changes and their copies. It shows the choices of spec §7.5.7 and a preview of the conflicts. Converge writes the solution in one operation. The conflicts that stay then show in the stack window (spec §7.5.1). `--review` opens it with the choices and the reasons of an agent.
 
 ### N5 Limit of the scope
 

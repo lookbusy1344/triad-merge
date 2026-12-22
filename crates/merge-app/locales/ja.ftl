@@ -568,6 +568,7 @@ err-not-a-copy = { $copy } は { $change } のコピーを 1 つに特定しま�
 err-copy-descends = { $copy } は別のコピーの子孫です。その親を解決結果の親にはできません
 err-dragged-path = { $path } も変更されます。ファイルとそれを置き換えるディレクトリは一緒に移動してください
 err-repository-moved = 操作 { $op } 以降にリポジトリが変更されました。ハンクを一覧し直してください
+err-divergences-moved = 操作 { $op } 以降にリポジトリが変更されました。分岐した変更を一覧し直してください
 err-not-listing-token = { $token } は一覧のトークンではありません。変更を一覧し直してください
 err-listing-changed = 変更が一覧 { $token } と異なります。変更を一覧し直してください
 err-git-in-progress = git { $command } が完了していません。先に完了するか中止してください

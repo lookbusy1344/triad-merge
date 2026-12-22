@@ -1,17 +1,17 @@
-//! `converge` without a window (spec §7.5.7): its JSON, and its exit codes.
+//! `converge` without a window (spec §7.5.7): its report as text or JSON, and its exit codes.
 
 use std::path::Path;
 
-use merge_session::converge_report::{self, rfc3339, value_name};
+use merge_session::converge_json::{list_json, outcome_json};
+use merge_session::converge_report;
+use merge_session::invocation::ConvergeChoices;
 use merge_session::jj_native::{
-    ConvergeMode, ConvergeOutcome, ConvergeRequest, ConvergeValue, Converged, DescriptionChoice,
-    Divergences, DivergentChange, DivergentCopy, Outside, OutsideReason, Rewrite, converge,
-    described, divergences,
+    ConvergeMode, ConvergeOutcome, ConvergeRequest, DescriptionChoice, converge, described,
+    divergences,
 };
 use merge_session::repository::Discovery;
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use crate::args::ConvergeChoices;
 use crate::{CliError, ExitCode};
 
 /// `converge --list` or `--json`: the divergent changes, 0 when none is listed, else 1.
@@ -83,130 +83,4 @@ pub fn headless(
 
 fn pretty(value: &Value) -> Result<String, serde_json::Error> {
     Ok(format!("{}\n", serde_json::to_string_pretty(value)?))
-}
-
-fn list_json(listed: &Divergences) -> Value {
-    json!({
-        "operation": listed.operation,
-        "changes": listed
-            .changes
-            .iter()
-            .map(|change| change_json(change, &change.needs()))
-            .collect::<Vec<_>>(),
-        "skipped": skipped_json(&listed.skipped),
-    })
-}
-
-fn skipped_json(skipped: &[Outside]) -> Vec<Value> {
-    skipped
-        .iter()
-        .map(|one| {
-            json!({
-                "change_id": one.change_id,
-                "commit": one.commit.full.commit,
-                "reason": reason_name(one),
-            })
-        })
-        .collect()
-}
-
-fn outcome_json(outcome: &ConvergeOutcome) -> Value {
-    match outcome {
-        ConvergeOutcome::NoDivergence(listed) => {
-            nothing_json(&listed.operation, &Value::Null, &listed.skipped)
-        }
-        ConvergeOutcome::NeedsChoice { operation, change, needs } => {
-            nothing_json(operation, &change_json(change, needs), &[])
-        }
-        ConvergeOutcome::Converged(done) => {
-            let Converged { change, solution, rewrite, .. } = done.as_ref();
-            json!({
-                "operation": rewrite.operation,
-                "change": change_json(change, &[]),
-                "solution": {
-                    "commit": solution.id.as_str(),
-                    "description": solution.description,
-                    "parents": commits(&solution.parents),
-                    "author": author_json(&solution.author),
-                    "conflicts": paths(&solution.conflicts),
-                },
-                "rewritten": rewritten_json(rewrite),
-                "written": rewrite.written,
-                "stale": rewrite.stale,
-                "skipped": [],
-            })
-        }
-    }
-}
-
-/// The object of a converge that has no solution.
-fn nothing_json(operation: &str, change: &Value, skipped: &[Outside]) -> Value {
-    json!({
-        "operation": operation,
-        "change": change,
-        "solution": null,
-        "rewritten": [],
-        "written": false,
-        "stale": false,
-        "skipped": skipped_json(skipped),
-    })
-}
-
-fn change_json(change: &DivergentChange, needs: &[ConvergeValue]) -> Value {
-    json!({
-        "change_id": change.change_id,
-        "copies": change.copies.iter().map(copy_json).collect::<Vec<_>>(),
-        "outside": change.outside.iter().map(|one| json!({
-            "commit": one.commit.full.commit,
-            "reason": reason_name(one),
-        })).collect::<Vec<_>>(),
-        "needs": needs.iter().copied().map(value_name).collect::<Vec<_>>(),
-    })
-}
-
-fn copy_json(copy: &DivergentCopy) -> Value {
-    json!({
-        "commit": copy.id.as_str(),
-        "working_copy": copy.working_copy,
-        "bookmarks": copy.bookmarks,
-        "description": copy.description,
-        "parents": commits(&copy.parents),
-        "author": author_json(&copy.author),
-        "conflicts": paths(&copy.conflicts),
-        "parents_allowed": copy.parents_allowed,
-    })
-}
-
-fn author_json(author: &merge_session::jj_native::ConvergeAuthor) -> Value {
-    json!({"name": author.name, "email": author.email, "timestamp": rfc3339(author.time)})
-}
-
-fn rewritten_json(rewrite: &Rewrite) -> Vec<Value> {
-    rewrite
-        .rewritten
-        .iter()
-        .map(|effect| {
-            json!({
-                "commit": effect.change.full.commit,
-                "change_id": effect.change.full.change,
-                "conflicts_added": paths(&effect.gained()),
-                "conflicts_removed": paths(&effect.gone()),
-            })
-        })
-        .collect()
-}
-
-fn paths(paths: &[impl AsRef<camino::Utf8Path>]) -> Vec<&str> {
-    paths.iter().map(|path| path.as_ref().as_str()).collect()
-}
-
-fn commits(commits: &[vcs::ChangeInfo]) -> Vec<&str> {
-    commits.iter().map(|commit| commit.full.commit.as_str()).collect()
-}
-
-fn reason_name(outside: &Outside) -> &'static str {
-    match outside.reason {
-        OutsideReason::Immutable => "immutable",
-        OutsideReason::Revset => "revset",
-    }
 }

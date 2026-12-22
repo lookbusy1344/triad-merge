@@ -772,6 +772,7 @@ triad-merge split --list
 triad-merge split --json
 triad-merge split -m MSG --to N=K --review --listed-at TOKEN # the window with these choices; Done writes them
 triad-merge absorb --move N=REV --review --listed-at TOKEN    # the same for absorb
+triad-merge converge --parents-of COPY --review --listed-at TOKEN  # the same for converge; Converge writes them
 ```
 
 `--commands` accepts JSON Lines, with one command on each line. Each command identifies a region by its index in the output of `inspect` or `resolve --inspect`. `docs/json-schema.md` defines the commands and the JSON of `inspect` and `diff --inspect`. Spec §7.5 defines the JSON of the jj-enabled commands.
@@ -806,10 +807,10 @@ mkdir -p "$SKILL" && cp agent-skill/triad-merge/SKILL.md "$SKILL/"
 | "Split my changes into commits, and let me review them first." | Split into commits, with the commits, the descriptions and the choices |
 | "Absorb these fixes into the commits that they belong to, and show me." (jj) | The absorb window, with a target for each hunk |
 | "Resolve the conflict in `a.txt`, and let me check it before you save." | The merge window, with the picks and edits applied |
-| "This change is divergent. Help me converge it." (jj) | The converge window. The agent first tells you which copy it recommends for each value |
+| "This change is divergent. Help me converge it." (jj) | The converge window, with a copy chosen for each value |
 
 4. Examine the proposal in the window, and change what you do not want. Then click Done, or save the merge. To refuse the proposal, close the window.
-5. For a split or an absorb, the agent reads what you accepted, and can tell you what you changed. For a merge, it reads the exit code and the file. For a converge, it reads the printed report.
+5. For a split, an absorb or a converge, the agent reads what you accepted, and can tell you what you changed. For a merge, it reads the exit code and the file.
 
 #### Example: a split
 
@@ -869,7 +870,7 @@ Save, and `a.txt` contains `timeout = 30`. Undo takes back the pick.
 
 ### Examine what an agent proposes
 
-An agent, such as Claude Code, can propose a split, an absorb or a conflict resolution. triad opens the window with the proposal, and you change it as necessary. Only Done or a save in the window writes. The agent runs the command, and the command stops until you close the window. In Claude Code, give the command a timeout longer than your review, or run it in the background.
+An agent, such as Claude Code, can propose a split, an absorb, a converge or a conflict resolution. triad opens the window with the proposal, and you change it as necessary. Only Done, Converge or a save in the window writes. The agent runs the command, and the command stops until you close the window. In Claude Code, give the command a timeout longer than your review, or run it in the background.
 
 For a split or an absorb, the agent lists the changes, then gives its choices with `--review` in place of `--apply`:
 
@@ -889,13 +890,22 @@ triad-merge absorb --keep 3 --note 3="A new function" --review --listed-at TOKEN
 - `split --review` operates in jj and in git. `absorb --review` must have jj.
 - `--review --parallel` refuses a source with children before the window opens. The agent must propose another placement.
 
-For a divergent change, the agent reads the copies, then previews the solution with its choices. `converge` has no `--review`, so the window opens without these choices. The agent tells you what it recommends, and you choose in the window:
+For a divergent change, the agent reads the copies and the token of the change. It can preview the solution, then it opens the window with its choices:
 
 ```sh
-triad-merge converge --json                                # the copies, and the values that need a choice
+triad-merge converge --json                                # the copies, the values that need a choice, and the token (listing) of each change
 triad-merge converge -r 'change_id(xyz)' --headless --dry-run --json --description-of COPY   # the solution, not written
-triad-merge converge -r 'change_id(xyz)'                   # the window; Converge writes and prints the report
+triad-merge converge -r 'change_id(xyz)' --description-of COPY \
+  --note description="Names the fix" \
+  --review --listed-at TOKEN --json                        # the window opens with this proposal
 ```
+
+- The dots show the copy that the agent chose for each value. Change them, or type a description, as in the window without a proposal.
+- `--note VALUE=TEXT` gives the reason for the choice of `parents`, `description` or `author`. The window shows the reasons over the description. Refresh removes them and keeps the choices.
+- The agent can leave a value without a choice. The window then asks you for it.
+- Converge writes what the window shows. A close without Converge writes nothing and exits 1, because the change is still divergent. The window asks first only when you changed the proposal.
+- If the repository changed after the list, or a choice names no copy, triad exits with code 3 and opens no window.
+- With `--json`, Converge prints one line with the JSON of `--headless --json`, and `"event": "write"`. If the solution has a conflict, the same window then shows the conflicted commits.
 
 For a conflict, the agent reads the regions and writes merge commands to a file. `resolve PATH --inspect --json` gives the regions of a conflicted file in the repository, with one line range for each side and each base. `inspect --json BASE LEFT RIGHT -o OUTPUT` gives them for three files, and does not write OUTPUT:
 

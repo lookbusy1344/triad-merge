@@ -12,7 +12,7 @@ mod jj_repo {
     use merge_app::converge_window::{
         self, ConvergeStart, ConvergeWindow, EMPTY_ID, FIELD_ID, FILES_NOTE_ID, FILES_SUMMARY_ID,
         FOOTER_ID, NOTE_ID, REFRESH_ID, SOLUTION_ID, SUMMARY_ID, WRITE_ID, change_id, copy_id,
-        file_id, outside_id, take_id,
+        file_id, outside_id, reason_id, take_id,
     };
     use merge_app::diff_window::DiffWindow;
     use merge_app::stack_window::StackWindow;
@@ -20,6 +20,7 @@ mod jj_repo {
     use merge_core::diff::DiffOptions;
     use merge_core::diff2::Side;
     use merge_core::document::MergeOptions;
+    use merge_session::invocation::{ConvergeChoices, ConvergeReview};
     use merge_session::jj_native::ConvergeValue::{Author, Description, Parents};
     use merge_session::jj_native::{ConvergeMode, ConvergeRequest, DescriptionChoice, converge};
     use vcs_jj::config::ConfigEnv;
@@ -158,7 +159,29 @@ mod jj_repo {
         env: ConfigEnv,
         written: impl Fn() + 'static,
     ) -> Started {
-        let start = ConvergeStart {
+        start_with(cx, conditions(fixture, revsets, env), written)
+    }
+
+    /// Start with the proposal of `--review`.
+    fn start_review(
+        cx: &mut TestAppContext,
+        fixture: &Fixture,
+        choices: ConvergeChoices,
+        notes: &[(merge_session::jj_native::ConvergeValue, &str)],
+        json: bool,
+    ) -> Started {
+        let start = conditions(fixture, &[], ConfigEnv::default());
+        let listed = merge_session::jj_native::divergences(&start.cwd, &[], &start.discovery)
+            .expect("the changes list");
+        let notes = notes.iter().map(|&(value, text)| (value, text.to_owned())).collect();
+        let listed_at = listed.changes[0].listing.clone();
+        let review = ConvergeReview { choices, listed_at, notes, json };
+        let start = ConvergeStart { listed: Some(listed), review: Some(review), ..start };
+        start_with(cx, start, || ())
+    }
+
+    fn conditions(fixture: &Fixture, revsets: &[&str], env: ConfigEnv) -> ConvergeStart {
+        ConvergeStart {
             cwd: fixture.root().as_std_path().to_owned(),
             revsets: revsets.iter().map(|&revset| revset.to_owned()).collect(),
             options: MergeOptions::default(),
@@ -167,7 +190,15 @@ mod jj_repo {
             settings: WindowSettings::default(),
             discovery: merge_session::repository::Discovery::new(env),
             watch: false,
-        };
+            review: None,
+        }
+    }
+
+    fn start_with(
+        cx: &mut TestAppContext,
+        start: ConvergeStart,
+        written: impl Fn() + 'static,
+    ) -> Started {
         let reports = Rc::new(RefCell::new(Vec::new()));
         let record = Rc::clone(&reports);
         let print = move |report: &str| {
@@ -1019,6 +1050,139 @@ mod jj_repo {
         assert!(!is_enabled(cx, started.window, WRITE_ID));
         press(cx, started.window, "escape");
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    /// `--review` (spec §7.5.7): the window opens with the values of the proposal, and only
+    /// Converge writes them.
+    #[gpui_kit::test]
+    fn a_proposal_opens_with_its_choices_and_converge_writes_them(cx: &mut TestAppContext) {
+        let (Copies { fixture, top, low, .. }, left, right) = moved();
+        let choices = ConvergeChoices {
+            parents_of: Some(low.commit.clone()),
+            message: Some("Say it\n\nin full".to_owned()),
+            ..ConvergeChoices::default()
+        };
+        let started = start_review(cx, &fixture, choices, &[], false);
+        let window = started.window;
+        assert_eq!(dots(cx, &started, Parents), [false, true]);
+        assert!(
+            label(cx, window, SOLUTION_ID)
+                .starts_with(&format!("Solution parents: {} ", short(&right)))
+        );
+        assert_eq!(cx.read(|cx| started.view.read(cx).description(cx)), "Say it\n\nin full");
+        assert_eq!(visible(&fixture, &top).len(), 2);
+        // The user can take another value.
+        click(cx, window, take_id(0, Parents));
+        click(cx, window, WRITE_ID);
+        let (commit, description) = solution(&fixture, &top);
+        assert_eq!(fixture.parents_of(&commit), [left.commit]);
+        assert_eq!(description, "Say it\n\nin full\n");
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn a_proposal_takes_the_description_of_a_copy_also_an_empty_one(cx: &mut TestAppContext) {
+        for (low, field) in [("low\n\nmore\n", "low\n\nmore"), ("", "")] {
+            let Copies { fixture, low, .. } = copies([("top\n", G_FIRST), (low, G_LAST)]);
+            let expected = fixture.description(&low);
+            let choices = ConvergeChoices {
+                description_of: Some(low.commit.clone()),
+                ..ConvergeChoices::default()
+            };
+            let started = start_review(cx, &fixture, choices, &[], false);
+            assert_eq!(cx.read(|cx| started.view.read(cx).description(cx)), field);
+            assert_eq!(dots(cx, &started, Description), [false, true]);
+            click(cx, started.window, WRITE_ID);
+            assert_eq!(solution(&fixture, &low).1, expected);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_proposal_takes_the_author_of_a_copy(cx: &mut TestAppContext) {
+        let Copies { fixture, top, low, .. } = solvable();
+        let renamed = fixture.reauthor(&low, "Other", "other@example.com");
+        // jj finds the author that one copy changed, so the proposal takes the other.
+        let choices =
+            ConvergeChoices { author_of: Some(top.commit.clone()), ..ConvergeChoices::default() };
+        let started = start_review(cx, &fixture, choices, &[], false);
+        assert!(!label(cx, started.window, SOLUTION_ID).ends_with("author: Other"));
+        click(cx, started.window, WRITE_ID);
+        assert_eq!(visible(&fixture, &renamed).len(), 1);
+    }
+
+    /// `--note VALUE=TEXT`: the reasons are of the first list, so a refresh removes them. The
+    /// choices stay.
+    #[gpui_kit::test]
+    fn the_reasons_of_a_proposal_show_over_the_description_until_a_refresh(
+        cx: &mut TestAppContext,
+    ) {
+        let Copies { fixture, low, .. } = undescribed();
+        let choices = ConvergeChoices {
+            description_of: Some(low.commit.clone()),
+            ..ConvergeChoices::default()
+        };
+        let notes = [(Description, "Names the \u{202e}fix"), (Parents, "Both agree")];
+        let started = start_review(cx, &fixture, choices, &notes, false);
+        let window = started.window;
+        assert_eq!(label(cx, window, reason_id(Parents)), "parents: Both agree");
+        assert_eq!(label(cx, window, reason_id(Description)), "description: Names the \\u202efix");
+        assert!(!shown(cx, window, reason_id(Author)));
+        let [parents, description] =
+            [Parents, Description].map(|value| bounds(cx, window, reason_id(value)));
+        assert!(parents.top() >= bounds(cx, window, SOLUTION_ID).bottom());
+        assert!(description.top() >= parents.bottom());
+        // The text starts under the text of the rows.
+        assert_eq!((parents.left(), description.left()), (LIST_INSET, LIST_INSET));
+        assert!(bounds(cx, window, FIELD_ID).top() >= description.bottom());
+        click(cx, window, REFRESH_ID);
+        assert!(!shown(cx, window, reason_id(Parents)));
+        assert!(!shown(cx, window, reason_id(Description)));
+        assert_eq!(dots(cx, &started, Description), [false, true]);
+    }
+
+    /// To refuse a proposal, the user closes the window. A change of the user asks first.
+    #[gpui_kit::test]
+    fn a_close_asks_only_when_the_user_changed_the_proposal(cx: &mut TestAppContext) {
+        let Copies { fixture, top, low, .. } = undescribed();
+        let choices = || ConvergeChoices {
+            description_of: Some(low.commit.clone()),
+            ..ConvergeChoices::default()
+        };
+        let started = start_review(cx, &fixture, choices(), &[], true);
+        press(cx, started.window, "escape");
+        assert!(!cx.has_pending_prompt());
+        assert_eq!(started.finished.codes(), [ExitCode::Conflicts]);
+        assert_eq!(started.reports(), [""; 0]);
+
+        let started = start_review(cx, &fixture, choices(), &[], true);
+        click(cx, started.window, take_id(0, Description));
+        press(cx, started.window, "escape");
+        assert!(cx.has_pending_prompt());
+        cx.simulate_prompt_answer("Converge");
+        cx.run_until_parked();
+        assert_eq!(solution(&fixture, &top).1, "top\n\nmore\n");
+    }
+
+    /// `--review --json`: the write prints one line, the object of `--headless --json`.
+    #[gpui_kit::test]
+    fn a_write_of_a_proposal_prints_one_line_of_json(cx: &mut TestAppContext) {
+        let Copies { fixture, base, top, .. } =
+            copies([("one\n", b"x\nb\nc\nd\ne\n"), ("one\n", b"y\nb\nc\nd\ne\n")]);
+        let started = start_review(cx, &fixture, ConvergeChoices::default(), &[], true);
+        click(cx, started.window, WRITE_ID);
+        let (commit, _) = solution(&fixture, &top);
+        let reports = started.reports();
+        assert_eq!((reports.len(), reports[0].lines().count()), (1, 1));
+        let line: serde_json::Value = serde_json::from_str(&reports[0]).expect("JSON");
+        assert_eq!(line["event"], "write");
+        assert_eq!(line["command"], "converge");
+        assert_eq!(line["written"], true);
+        assert_eq!(line["change"]["change_id"], top.change_id.as_str());
+        let solution = &line["solution"];
+        assert_eq!(solution["commit"], commit.commit.as_str());
+        assert_eq!(solution["description"], "one\n");
+        assert_eq!(solution["parents"], serde_json::json!([base.commit]));
+        assert_eq!(solution["conflicts"], serde_json::json!(["g"]));
     }
 
     /// STYLE.md § Tool windows.

@@ -580,6 +580,7 @@ err-not-a-copy = { $copy }은(는) { $change }의 사본 하나를 가리키지 
 err-copy-descends = { $copy }은(는) 다른 사본의 자손이므로 그 부모를 해결 결과의 부모로 쓸 수 없습니다
 err-dragged-path = { $path }도 변경됩니다. 파일과 그 파일을 대체하는 디렉터리를 함께 옮기세요
 err-repository-moved = 작업 { $op } 이후 저장소가 바뀌었습니다. 헝크를 다시 나열하세요
+err-divergences-moved = 작업 { $op } 이후 저장소가 바뀌었습니다. 분기된 변경을 다시 나열하세요
 err-not-listing-token = { $token }은(는) 목록의 토큰이 아닙니다. 변경을 다시 나열하세요
 err-listing-changed = 변경이 목록 { $token }과(와) 다릅니다. 변경을 다시 나열하세요
 err-git-in-progress = git { $command }이(가) 끝나지 않았습니다. 먼저 끝내거나 중단하세요

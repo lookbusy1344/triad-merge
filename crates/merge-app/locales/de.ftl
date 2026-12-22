@@ -662,6 +662,7 @@ err-not-a-copy = { $copy } bezeichnet nicht genau eine Kopie von { $change }
 err-copy-descends = { $copy } ist ein Nachfahre einer anderen Kopie; seine Eltern können nicht die Eltern der Lösung sein
 err-dragged-path = { $path } würde sich auch ändern: Datei und ersetzendes Verzeichnis gemeinsam verschieben
 err-repository-moved = das Repository hat sich seit Operation { $op } geändert; Hunks erneut auflisten
+err-divergences-moved = das Repository hat sich seit Operation { $op } geändert; divergente Änderungen erneut auflisten
 err-not-listing-token = { $token } ist kein Token einer Auflistung; Änderungen erneut auflisten
 err-listing-changed = die Änderungen weichen von Auflistung { $token } ab; Änderungen erneut auflisten
 err-git-in-progress = git { $command } ist nicht abgeschlossen; zuerst abschließen oder abbrechen

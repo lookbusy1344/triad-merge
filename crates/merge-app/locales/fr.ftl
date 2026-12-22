@@ -675,6 +675,7 @@ err-not-a-copy = { $copy } ne désigne pas une seule copie de { $change }
 err-copy-descends = { $copy } descend d’une autre copie ; ses parents ne peuvent pas être ceux de la solution
 err-dragged-path = { $path } changerait aussi : déplacez ensemble un fichier et le répertoire qui le remplace
 err-repository-moved = le dépôt a changé depuis l’opération { $op } ; listez de nouveau les blocs
+err-divergences-moved = le dépôt a changé depuis l’opération { $op } ; listez de nouveau les modifications divergentes
 err-not-listing-token = { $token } n’est pas le jeton d’une liste ; listez de nouveau les modifications
 err-listing-changed = les modifications diffèrent de la liste { $token } ; listez de nouveau les modifications
 err-git-in-progress = git { $command } n’est pas terminé ; terminez-le ou annulez-le d’abord

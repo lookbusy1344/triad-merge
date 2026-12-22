@@ -568,6 +568,7 @@ err-not-a-copy = { $copy } 未指定 { $change } 的唯一副本
 err-copy-descends = { $copy } 是另一個副本的後代；其父提交不能作為解決結果的父提交
 err-dragged-path = { $path } 也會改變：請將檔案和取代它的目錄一起移動
 err-repository-moved = 自操作 { $op } 以來儲存庫已變更；請重新列出差異區塊
+err-divergences-moved = 自操作 { $op } 以來儲存庫已變更；請重新列出分歧的變更
 err-not-listing-token = { $token } 不是清單的權杖；請重新列出變更
 err-listing-changed = 變更與清單 { $token } 不同；請重新列出變更
 err-git-in-progress = git { $command } 尚未完成；請先完成或中止它

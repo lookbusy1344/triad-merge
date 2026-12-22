@@ -371,6 +371,7 @@ fn run_converge(
         cwd: working_dir(base.cwd.as_deref()),
         revsets: converge.revsets,
         options: converge.options,
+        review: converge.review,
         listed: listing.and_then(Listing::converge),
         diff,
         settings: base,
