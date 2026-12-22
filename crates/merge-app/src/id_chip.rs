@@ -33,6 +33,15 @@ const LIGHT_TEXT: f32 = 0.85;
 const DARK_PREFIX: f32 = 0.12;
 const LIGHT_PREFIX: f32 = 0.97;
 
+/// The hue of the first change of an origin column, that of the default `color-change-id`, and
+/// the step to the next change's: the golden angle, which keeps the hues of any few
+/// consecutive changes far apart. Both in turns of the colour wheel.
+const FIRST_HUE: f32 = 0.757;
+const HUE_STEP: f32 = 0.381_966;
+/// The saturation and lightness of those fills in a light and in a dark theme.
+const LIGHT_SERIES: (f32, f32) = (0.75, 0.87);
+const DARK_SERIES: (f32, f32) = (0.45, 0.24);
+
 /// What an ID on a chip names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Named {
@@ -185,16 +194,33 @@ fn prefix(id: &ShortId) -> Option<Range<usize>> {
     id.unique.filter(|&len| len > 0).map(|len| 0..len.min(id.text.len()))
 }
 
+/// The fill of change `slot` of a series that tells changes apart, counted from 0.
+fn series_fill(slot: usize, dark: bool) -> Hsla {
+    #[expect(clippy::cast_precision_loss, reason = "a rounded hue is still a hue")]
+    let h = (HUE_STEP.mul_add(slot as f32, FIRST_HUE)).fract();
+    let (s, l) = if dark { DARK_SERIES } else { LIGHT_SERIES };
+    Hsla { h, s, l, a: 1. }
+}
+
+/// `id` on the chip of change `slot` in its series.
+pub(crate) fn series_chip(id: &ShortId, slot: usize, cx: &App) -> Div {
+    chip_on(id, series_fill(slot, cx.theme().is_dark()), cx)
+}
+
 /// `id`, the ID of what `named` says, on its chip.
 pub(crate) fn id_chip(id: &ShortId, named: Named, cx: &App) -> Div {
-    let theme = cx.theme();
     let fills = Fills::of(cx);
     let fill = match named {
         Named::Revision(IdKind::Change) => fills.change,
         Named::Revision(IdKind::Commit) => fills.commit,
         Named::Operation => fills.operation,
     };
-    let fill = Hsla::from(rgb(fill.get(theme.is_dark()).hex()));
+    chip_on(id, rgb(fill.get(cx.theme().is_dark()).hex()).into(), cx)
+}
+
+/// `id` on a chip filled with `fill`.
+fn chip_on(id: &ShortId, fill: Hsla, cx: &App) -> Div {
+    let theme = cx.theme();
     div()
         .flex_none()
         .px(PADDING)
@@ -257,6 +283,28 @@ mod tests {
             let prefix = prefix_on(fill).color.expect("the prefix has a colour of its own");
             let stronger = contrast(prefix.into(), fill.into());
             assert!(stronger > ratio, "#{hex:06x}: {stronger:.2} against {ratio:.2}");
+        }
+    }
+
+    #[test]
+    fn an_id_reads_on_every_fill_of_the_series() {
+        for (slot, dark) in (0..500).flat_map(|slot| [(slot, false), (slot, true)]) {
+            let fill = series_fill(slot, dark);
+            let ratio = contrast(text_on(fill).into(), fill.into());
+            assert!(ratio >= READABLE, "slot {slot}, dark {dark}: {ratio:.2}");
+        }
+    }
+
+    #[test]
+    fn the_first_changes_of_the_series_have_hues_far_apart() {
+        // An eighth of the wheel between any two of five is 45 degrees.
+        const FAR: f32 = 0.125;
+        let hues = [0, 1, 2, 3, 4].map(|slot| series_fill(slot, false).h);
+        for (n, a) in hues.iter().enumerate() {
+            for b in &hues[n + 1..] {
+                let apart = (a - b).abs();
+                assert!(apart.min(1. - apart) >= FAR, "{a} and {b}");
+            }
         }
     }
 

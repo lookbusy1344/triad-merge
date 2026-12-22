@@ -3004,10 +3004,10 @@ fn origin_column_cell(
 ) -> impl IntoElement + use<> {
     div().id(origin_id(pane, row)).w(size.width).flex_none().overflow_hidden().when_some(
         origin,
-        |d, OriginCell { label, unique, kind, hover }| {
+        |d, OriginCell { label, unique, slot, hover }| {
             let chip = label.map(|text| {
                 let id = ShortId { text, unique, full: None };
-                origin_chip(origin_chip_id(pane, row), &id, kind, size, row_height, cx)
+                origin_chip(origin_chip_id(pane, row), &id, slot, size, row_height, cx)
             });
             d.children(chip).tooltip(crate::tooltip::build(hover))
         },

@@ -2,6 +2,7 @@
 //! the column is turned on, the ID it names a commit by, and the commit each input shows in
 //! its heading.
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -14,7 +15,7 @@ use merge_core::merge3::Source;
 use merge_view::origin::{OriginKey, Origins, hover_text, revision_heading, short_id};
 use vcs::{Annotation, ChangeInfo, IdKind, LineOrigin, VcsError};
 
-use crate::id_chip::{FullId, Named, ShortId, chip_width, id_chip};
+use crate::id_chip::{FullId, ShortId, chip_width, series_chip};
 use crate::local_offset;
 
 /// The space between the line numbers and the chips (`docs/STYLE.md` § Gutter order).
@@ -45,12 +46,12 @@ impl ColumnSize {
     }
 }
 
-/// The chip of the first line of a run, `id`, in a row `row_height` tall: past the gap after
-/// the line numbers, at the middle of the row.
+/// The chip of the first line of a run, `id`, in the colour of `slot` and a row `row_height`
+/// tall: past the gap after the line numbers, at the middle of the row.
 pub(crate) fn origin_chip(
     element: ElementId,
     id: &ShortId,
-    kind: IdKind,
+    slot: usize,
     size: ColumnSize,
     row_height: Pixels,
     cx: &App,
@@ -62,7 +63,7 @@ pub(crate) fn origin_chip(
         .h(row_height)
         .pl(CHIP_GAP)
         .child(
-            id_chip(id, Named::Revision(kind), cx)
+            series_chip(id, slot, cx)
                 .id(element)
                 .test_support()
                 .text_size(size.text)
@@ -75,6 +76,22 @@ pub(crate) fn origin_chip(
 #[must_use]
 pub fn label_chip_id(source: Source, line: usize) -> ElementId {
     ElementId::Name(format!("origin-label-{source:?}-{line}").into())
+}
+
+/// The place of each change in the column's series of colours, by its full ID.
+type Slots = HashMap<String, usize>;
+
+/// The full ID that a column of `kind` colours `change` by.
+fn full_id(change: &ChangeInfo, kind: IdKind) -> &str {
+    match (kind, &change.full.change) {
+        (IdKind::Change, Some(id)) => id,
+        _ => &change.full.commit,
+    }
+}
+
+/// The place of `change` in `slots`, which hold every change of the annotations shown.
+fn slot_of(slots: &Slots, change: &ChangeInfo, kind: IdKind) -> usize {
+    slots.get(full_id(change, kind)).copied().unwrap_or_default()
 }
 
 /// The kind of ID that names `change` when the settings ask for `kind`: a commit's where the
@@ -119,21 +136,10 @@ pub struct OriginCell {
     pub label: Option<SharedString>,
     /// How many leading characters of the label name the commit alone.
     pub unique: Option<usize>,
-    /// Which ID the label is.
-    pub kind: IdKind,
+    /// The change's place in the window's series of colours: one change has one place in
+    /// every pane.
+    pub slot: usize,
     pub hover: SharedString,
-}
-
-impl OriginCell {
-    /// The cell of a line from `origin`, whose run starts there with `label`.
-    pub(crate) fn new(origin: &LineOrigin, label: Option<&str>, kind: IdKind) -> Self {
-        Self {
-            label: label.map(SharedString::new),
-            unique: origin.change.unique(kind),
-            kind: shown_kind(&origin.change, kind),
-            hover: hover_text(origin, local_offset()).into(),
-        }
-    }
 }
 
 /// The chip that names the commit a pane's input shows (spec §5).
@@ -172,6 +178,8 @@ pub(crate) struct OriginColumn {
     origins: Origins,
     column: Visibility,
     kind: IdKind,
+    /// Shared with the editors' labels, which look their colour up when they draw.
+    slots: Arc<Slots>,
     /// The commit each input shows, once loaded.
     revisions: Vec<(Source, LineOrigin)>,
 }
@@ -179,7 +187,13 @@ pub(crate) struct OriginColumn {
 impl OriginColumn {
     /// The column of a window over `sides` sides and `bases` bases, none loaded.
     pub(crate) fn new(sides: usize, bases: usize, column: Visibility, kind: IdKind) -> Self {
-        Self { origins: Origins::new(sides, bases), column, kind, revisions: Vec::new() }
+        Self {
+            origins: Origins::new(sides, bases),
+            column,
+            kind,
+            slots: Arc::default(),
+            revisions: Vec::new(),
+        }
     }
 
     pub(crate) fn origins(&self) -> &Origins {
@@ -209,8 +223,31 @@ impl OriginColumn {
 
     /// Show `annotation` as `source`'s origins. An input the window lacks is a defect, logged.
     pub(crate) fn set(&mut self, source: Source, annotation: Annotation) {
+        self.colour(&annotation);
         if let Err(error) = self.origins.set(source, annotation) {
             tracing::error!(%error, ?source, "an annotation for an input the window lacks");
+        }
+    }
+
+    /// Give each change of `annotation` without a colour the next one. A change keeps its colour
+    /// for the life of the window, so an edit or a reload recolours nothing.
+    fn colour(&mut self, annotation: &Annotation) {
+        for origin in &annotation.origins {
+            let id = full_id(&origin.change, self.kind);
+            if !self.slots.contains_key(id) {
+                let next = self.slots.len();
+                Arc::make_mut(&mut self.slots).insert(id.to_owned(), next);
+            }
+        }
+    }
+
+    /// The cell of a line from `origin`, whose run starts there with `label`.
+    pub(crate) fn origin_cell(&self, origin: &LineOrigin, label: Option<&str>) -> OriginCell {
+        OriginCell {
+            label: label.map(SharedString::new),
+            unique: origin.change.unique(self.kind),
+            slot: slot_of(&self.slots, &origin.change, self.kind),
+            hover: hover_text(origin, local_offset()).into(),
         }
     }
 
@@ -246,7 +283,7 @@ impl OriginColumn {
     pub(crate) fn cell(&self, source: Source, line: Option<usize>) -> Option<OriginCell> {
         let origin = self.origins.cell(source, line)?;
         let label = self.origins.cell_label(source, line, self.kind);
-        Some(OriginCell::new(origin, label, self.kind))
+        Some(self.origin_cell(origin, label))
     }
 
     /// The heading of `source`'s pane, titled `title`.
@@ -276,10 +313,15 @@ impl OriginColumn {
                         unique: origin.change.unique(self.kind),
                         full: None,
                     };
-                    let kind = shown_kind(&origin.change, self.kind);
                     let (source, first) = (key.source, lines.start);
+                    let (slots, kind) = (Arc::clone(&self.slots), self.kind);
+                    let (of, at) = (Arc::clone(annotation), key.index);
                     let chip = move |row_height, _: &mut gpui_kit::Window, cx: &mut App| {
-                        origin_chip(label_chip_id(source, first), &id, kind, size, row_height, cx)
+                        let slot = of
+                            .origins
+                            .get(at)
+                            .map_or_default(|origin| slot_of(&slots, &origin.change, kind));
+                        origin_chip(label_chip_id(source, first), &id, slot, size, row_height, cx)
                     };
                     let (annotation, index) = (Arc::clone(annotation), key.index);
                     let hover = move |window: &mut gpui_kit::Window, cx: &mut App| {
@@ -467,6 +509,25 @@ mod tests {
         let labels = c.run_labels(gone, SIZE).expect("the column shows");
         assert_eq!(labels.labels().len(), 1);
         assert_eq!(labels.labels()[0].lines(), &(1..2));
+    }
+
+    #[test]
+    fn a_change_has_one_colour_in_every_input_and_keeps_it_when_the_origins_change() {
+        let mut c = column(Visibility::Shown);
+        c.annotated(
+            [LEFT, RIGHT],
+            vec![
+                Ok(Some(split_annotation("kone", "ktwo"))),
+                Ok(Some(split_annotation("ktwo", "ksix"))),
+            ],
+        );
+        let slot =
+            |c: &OriginColumn, source, line| c.cell(source, Some(line)).expect("an origin").slot;
+        let [one, two, six] = [(LEFT, 0), (LEFT, 1), (RIGHT, 1)].map(|(s, l)| slot(&c, s, l));
+        assert_eq!([one, two, six], [0, 1, 2], "in order of appearance");
+        assert_eq!(slot(&c, RIGHT, 0), two, "the same change in the other input");
+        c.set(LEFT, split_annotation("knew", "ktwo"));
+        assert_eq!([slot(&c, LEFT, 0), slot(&c, LEFT, 1)], [3, two]);
     }
 
     #[test]

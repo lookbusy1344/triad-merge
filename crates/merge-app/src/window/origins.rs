@@ -98,7 +98,7 @@ impl MergeWindow {
         let origins = self.origin_column.origins();
         let origin = origins.result_line(doc, Line::new(line))?;
         let kind = self.origin_column.kind();
-        Some(OriginCell::new(origin, origins.result_label(doc, line, kind), kind))
+        Some(self.origin_column.origin_cell(origin, origins.result_label(doc, line, kind)))
     }
 
     /// Give the result pane's gutter the origins of the current result after `delay`, while
