@@ -360,6 +360,8 @@ triad-merge converge                             # a window with the divergent c
 triad-merge converge -r 'change_id(xyz)'         # only change xyz
 ```
 
+<img src="../images/converge.png" width="521" alt="The converge window: two divergent changes; the selected one shows its solution with a description over two copies, one with the filled dot of the description; below them a file with a conflict and an added file">
+
 The window lists the changes. The selected change shows its solution, which is the new commit, and its copies. jj finds the parents, the description, the author and the files from the evolog of the change. If only one copy changed a value, that value goes into the solution. If the copies changed a value in different ways, you must choose:
 
 1. Read the line under the header. It names the value to choose.
@@ -770,7 +772,7 @@ triad-merge split -m MSG --to N=K --review --listed-at TOKEN # the window with t
 triad-merge absorb --move N=REV --review --listed-at TOKEN    # the same for absorb
 ```
 
-`--commands` accepts JSON Lines, with one command on each line. Each command identifies a region by its index in the output of `inspect` or `resolve --inspect`. `docs/json-schema.md` defines the commands and all JSON output.
+`--commands` accepts JSON Lines, with one command on each line. Each command identifies a region by its index in the output of `inspect` or `resolve --inspect`. `docs/json-schema.md` defines the commands and the JSON of `inspect` and `diff --inspect`. Spec §7.5 defines the JSON of the jj-enabled commands.
 
 Under `edit` on directories, `stage`, `unstage` and `discard`, each line also gives its file. This line drops a change. It picks the side of the Parent pane:
 
@@ -802,9 +804,10 @@ mkdir -p "$SKILL" && cp agent-skill/triad-merge/SKILL.md "$SKILL/"
 | "Split my changes into commits, and let me review them first." | Split into commits, with the commits, the descriptions and the choices |
 | "Absorb these fixes into the commits that they belong to, and show me." (jj) | The absorb window, with a target for each hunk |
 | "Resolve the conflict in `a.txt`, and let me check it before you save." | The merge window, with the picks and edits applied |
+| "This change is divergent. Help me converge it." (jj) | The converge window. The agent first tells you which copy it recommends for each value |
 
 4. Examine the proposal in the window, and change what you do not want. Then click Done, or save the merge. To refuse the proposal, close the window.
-5. For a split or an absorb, the agent reads what you accepted, and can tell you what you changed. For a merge, it reads the exit code and the file.
+5. For a split or an absorb, the agent reads what you accepted, and can tell you what you changed. For a merge, it reads the exit code and the file. For a converge, it reads the printed report.
 
 #### Example: a split
 
@@ -883,6 +886,14 @@ triad-merge absorb --keep 3 --note 3="A new function" --review --listed-at TOKEN
 - With `--json`, each Save and Done prints one line with the JSON of `--apply --json`, and `"event": "write"`. The line gives the placement, the full description of each new commit as `message`, and for absorb, the conflicts that the write added or removed in each rewritten commit (`rewritten`). Each Undo prints a line with `"event": "undo"`. The agent compares the lines with its proposal to find what you changed. A close without a write prints nothing.
 - `split --review` operates in jj and in git. `absorb --review` must have jj.
 - `--review --parallel` refuses a source with children before the window opens. The agent must propose another placement.
+
+For a divergent change, the agent reads the copies, then previews the solution with its choices. `converge` has no `--review`, so the window opens without these choices. The agent tells you what it recommends, and you choose in the window:
+
+```sh
+triad-merge converge --json                                # the copies, and the values that need a choice
+triad-merge converge -r 'change_id(xyz)' --headless --dry-run --json --description-of COPY   # the solution, not written
+triad-merge converge -r 'change_id(xyz)'                   # the window; Converge writes and prints the report
+```
 
 For a conflict, the agent reads the regions and writes merge commands to a file. `resolve PATH --inspect --json` gives the regions of a conflicted file in the repository, with one line range for each side and each base. `inspect --json BASE LEFT RIGHT -o OUTPUT` gives them for three files, and does not write OUTPUT:
 
