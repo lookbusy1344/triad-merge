@@ -60,7 +60,7 @@ use merge_view::diff::{
 use merge_view::fold::{self, FillerNote, Fold, FoldRow, Opened};
 use merge_view::scroll::{Follow, ScrollSync, TopAnchor};
 use merge_view::spacer::RegionSpacer;
-use vcs::{Annotation, IdKind, LineOrigin, RepoKind, VcsError};
+use vcs::{Annotation, IdKind, LineOrigin, RepoKind, RevSpec, VcsError};
 
 use crate::blink::{self, EdgeBar, Flash, SearchSteps};
 use crate::editor_sync::{self, Caret};
@@ -265,7 +265,7 @@ impl DiffFile {
 #[derive(Debug, Clone)]
 pub enum DiffLookup {
     /// `diff PATH`: the working-tree file, and the revision it is compared with.
-    Native { path: PathBuf, rev: Option<String>, repo: Handoff },
+    Native { path: PathBuf, rev: Option<RevSpec>, repo: Handoff },
     /// `diff LEFT RIGHT`, as `git difftool` and `jj diff --tool` run it, in `cwd`.
     Tool { paths: [PathBuf; 2], title: Option<String>, cwd: PathBuf, repo: Handoff },
 }
@@ -286,7 +286,7 @@ impl DiffLookup {
         let found = match self {
             Self::Native { path, rev, repo } => {
                 let repo = repo.take();
-                merge_session::origin::find_diff(repo, path, rev.as_deref(), inputs)?
+                merge_session::origin::find_diff(repo, path, rev.as_ref(), inputs)?
             }
             Self::Tool { paths, title, cwd, repo } => {
                 let repo = repo.take();

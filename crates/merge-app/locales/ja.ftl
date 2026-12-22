@@ -613,6 +613,8 @@ err-auto-track = `snapshot.auto-track = { $text }` は fileset ではありま�
 err-git-ignores = git の除外ファイルの読み込み
 err-jj-workspace = jj ワークスペースの読み込み
 err-needs-jj = { $command } には jj リポジトリが必要です
+err-never-changed = 作業コピーより前に { $path } を変更したコミットはありません
+err-parallel-changes = 並行する複数のコミットが { $path } を最後に変更しています: { $changes }。いずれかの親を --rev で指定してください: { $example }
 err-not-conflicted = { $path } は競合していません
 err-still-conflicted = { $path } は後のバージョンでも競合しています
 err-no-resolved-file = { $path } は後のバージョンでファイルではありません

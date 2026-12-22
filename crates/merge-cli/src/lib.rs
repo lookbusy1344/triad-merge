@@ -371,9 +371,9 @@ fn prepare_window(
             let repo = changes_repository(need_cwd()?, run.discovery)?;
             Prepared::new(Window::DiffChanges { rev, diff, title }, repo)
         }
-        Window::DiffNative { path, rev, op, diff, title } => {
+        Window::DiffNative { path, rev, op, last_change, diff, title } => {
             let repo = run.discovery.of_file(&path);
-            Prepared::new(Window::DiffNative { path, rev, op, diff, title }, repo)
+            Prepared::new(Window::DiffNative { path, rev, op, last_change, diff, title }, repo)
         }
         Window::Edit(edit) => {
             let repo = run.discovery.of_merge(cwd, None);

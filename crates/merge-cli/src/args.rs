@@ -153,6 +153,8 @@ pub enum UsageError {
     RevWithTwoFiles,
     #[error("--op applies only to diff PATH")]
     OpWithTwoFiles,
+    #[error("--last-change applies only to diff PATH")]
+    LastChangeWithoutPath,
     #[error("--since does not apply to diff LEFT RIGHT")]
     SinceWithTwoFiles,
     #[error("--readonly-left and --readonly-right need a file")]
@@ -1078,6 +1080,10 @@ struct DiffCli {
     /// Compare PATH with its version in `@` at jj operation OP (jj only).
     #[arg(long, value_name = "OP", conflicts_with_all = ["rev", "inspect"])]
     op: Option<String>,
+    /// Compare PATH with its version before the last commit that changed it; `@` in jj and the
+    /// working tree in git do not count.
+    #[arg(long, conflicts_with_all = ["rev", "op", "since", "inspect"])]
+    last_change: bool,
     /// Compare the change with its earlier version OLD, rebased onto the change's parents
     /// (jj only).
     #[arg(
@@ -1335,6 +1341,9 @@ impl Cli {
 impl DiffCli {
     fn invocation(self, settings: &Settings) -> Result<Invocation, UsageError> {
         let count = self.files.len();
+        if self.last_change && count != 1 {
+            return Err(UsageError::LastChangeWithoutPath);
+        }
         let mut files = self.files.into_iter();
         let paths = (files.next(), files.next(), files.next());
         let unified = self.unified.map(|n| n.unwrap_or(patch::DEFAULT_CONTEXT));
@@ -1383,6 +1392,7 @@ impl DiffCli {
                 path,
                 rev,
                 op: self.op,
+                last_change: self.last_change,
                 diff: self.diff.over(&settings.two_way()),
                 title: self.title,
             })),
@@ -1766,6 +1776,7 @@ mod tests {
                 path: "src/a.rs".into(),
                 rev: Some("main".to_owned()),
                 op: None,
+                last_change: false,
                 diff: Settings::default().two_way(),
                 title: None,
             })
@@ -1776,6 +1787,7 @@ mod tests {
                 path: "src/a.rs".into(),
                 rev: None,
                 op: None,
+                last_change: false,
                 diff: Settings::default().two_way(),
                 title: None,
             })
@@ -1786,6 +1798,7 @@ mod tests {
                 path: "src/a.rs".into(),
                 rev: None,
                 op: None,
+                last_change: false,
                 diff: DiffOptions {
                     whitespace: diff::Whitespace::Amount,
                     ..Settings::default().two_way()
@@ -2143,6 +2156,37 @@ mod tests {
             ErrorKind::ArgumentConflict
         );
         assert_eq!(usage(&["diff", "l", "r", "--op", "abc"]), UsageError::OpWithTwoFiles);
+    }
+
+    #[test]
+    fn last_change_applies_to_one_path_and_takes_no_other_revision() {
+        for args in [["diff", "--last-change", "a.rs"], ["diff", "a.rs", "--last-change"]] {
+            assert_eq!(
+                ok(&args),
+                Invocation::Window(Window::DiffNative {
+                    path: "a.rs".into(),
+                    rev: None,
+                    op: None,
+                    last_change: true,
+                    diff: Settings::default().two_way(),
+                    title: None,
+                })
+            );
+        }
+        for other in [&["--rev", "x"][..], &["--op", "x"], &["--since", "x"], &["--inspect"]] {
+            assert_eq!(
+                clap_kind(&[&["diff", "a.rs", "--last-change"], other].concat()),
+                ErrorKind::ArgumentConflict,
+                "{other:?}"
+            );
+        }
+        for files in [&[][..], &["l", "r"], &["a", "b", "c"]] {
+            assert_eq!(
+                usage(&[&["diff", "--last-change"], files].concat()),
+                UsageError::LastChangeWithoutPath,
+                "{files:?}"
+            );
+        }
     }
 
     #[test]

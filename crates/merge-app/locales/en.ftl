@@ -730,6 +730,8 @@ err-auto-track = `snapshot.auto-track = { $text }` is not a fileset
 err-git-ignores = reading git's ignore files
 err-jj-workspace = loading the jj workspace
 err-needs-jj = { $command } needs a jj repository
+err-never-changed = no commit before the working copy changed { $path }
+err-parallel-changes = several parallel commits last changed { $path }: { $changes }. Give the parent of one with --rev: { $example }
 err-not-conflicted = { $path } is not conflicted
 err-still-conflicted = { $path } is still conflicted in the later version
 err-no-resolved-file = { $path } holds no file in the later version

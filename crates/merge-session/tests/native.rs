@@ -385,6 +385,79 @@ fn rev_picks_the_revision_and_titles_the_pane() {
     assert_eq!(diff.left_at, named("HEAD~1"));
 }
 
+/// [`native::load_last_change`] in the repository holding `path`.
+fn last_change(path: &camino::Utf8Path) -> Result<(NativeDiff, vcs::RevSpec), NativeError> {
+    let path = path.as_std_path();
+    native::load_last_change(&mut RunRepository::of_file(path), path)
+}
+
+#[test]
+fn last_change_compares_with_the_parent_of_the_commit_that_changed_the_file() {
+    let fixture = Fixture::new();
+    let one = fixture.commit("one", &[("a.txt", b"one\n")]).to_string();
+    let two = fixture.commit("two", &[("a.txt", b"two\n")]).to_string();
+    let files: &[(&str, &[u8])] = &[("a.txt", b"two\n"), ("b.txt", b"b\n")];
+    fixture.commit("three", files);
+    fixture.stage(files);
+    let path = fixture.write("a.txt", b"edited\n");
+    let (diff, rev) = last_change(&path).expect("the inputs load");
+    assert_eq!(diff.left.content(), "one\n");
+    assert_eq!(diff.left_at, named(&format!("{}^", &two[..7])));
+    assert_eq!(diff.right, path.as_std_path());
+    assert_eq!(rev, vcs::RevSpec::Commit(vcs::CommitId::new(one)));
+}
+
+#[test]
+fn last_change_of_a_file_from_the_first_commit_compares_with_nothing() {
+    let fixture = Fixture::new();
+    let one = fixture.commit("one", &[("a.txt", b"one\n")]).to_string();
+    let path = fixture.write("a.txt", b"one\n");
+    let (diff, _) = last_change(&path).expect("the inputs load");
+    assert_eq!(diff.left.content(), "");
+    assert_eq!(diff.left_at, absent(&format!("{}^", &one[..7])));
+}
+
+#[test]
+fn last_change_at_a_git_merge_compares_with_its_first_parent() {
+    let fixture = Fixture::new();
+    let one = fixture.commit("one", &[("a.txt", b"one\n")]);
+    let left = fixture.commit("left", &[("a.txt", b"left\n")]);
+    let right = fixture.commit_on(&[one], "right", &[("a.txt", b"one\n")]);
+    fixture.merge(&[left, right], "merge", &[("a.txt", b"edited\n")]);
+    let path = fixture.write("a.txt", b"edited\n");
+    assert_eq!(last_change(&path).expect("the inputs load").0.left.content(), "left\n");
+}
+
+#[test]
+fn last_change_of_a_file_no_commit_holds_is_refused() {
+    let fixture = Fixture::new();
+    fixture.commit("one", &[("a.txt", b"one\n")]);
+    let path = fixture.write("src/new.txt", b"new\n");
+    let error = last_change(&path).expect_err("no commit holds the file");
+    assert_eq!(error.to_string(), "no commit before the working copy changed src/new.txt");
+}
+
+#[test]
+fn last_change_on_parallel_branches_names_each_commit_and_a_revision_to_give() {
+    let fixture = Fixture::new();
+    let one = fixture.commit("one", &[("a.txt", b"1\n2\n3\n")]);
+    let left = fixture.commit("fix left", &[("a.txt", b"L\n2\n3\n")]);
+    let right = fixture.commit_on(&[one], "fix right", &[("a.txt", b"1\n2\nR\n")]);
+    fixture.merge(&[left, right], "merge", &[("a.txt", b"L\n2\nR\n")]);
+    let path = fixture.write("a.txt", b"L\n2\nR\n");
+    let error = last_change(&path).expect_err("two commits last changed the file");
+    let NativeError::ParallelChanges { path, mut changes, example } = error else {
+        panic!("expected ParallelChanges, got {error:?}");
+    };
+    let [left, right] = [left, right].map(|id| id.to_string()[..7].to_owned());
+    assert_eq!(path, "a.txt");
+    assert!([format!("{left}^"), format!("{right}^")].contains(&example), "{example}");
+    changes.sort();
+    let mut expected = [format!("{left} fix left"), format!("{right} fix right")];
+    expected.sort();
+    assert_eq!(changes, expected);
+}
+
 #[test]
 fn a_file_absent_from_the_parent_is_compared_with_nothing() {
     let fixture = Fixture::new();
@@ -550,6 +623,33 @@ mod jj_repo {
         // The heading's revision chip names the change (spec §5).
         assert_eq!(diff.left_at, named("@-"));
         assert_eq!(diff.right, path.as_std_path());
+    }
+
+    #[test]
+    fn last_change_is_titled_by_the_change_and_skips_at() {
+        let fixture = Fixture::new();
+        let one = fixture.commit("one", &[("a.txt", b"one\n")]);
+        let two = fixture.commit("two", &[("a.txt", b"two\n")]);
+        fixture.commit("three", &[("a.txt", b"two\n"), ("b.txt", b"b\n")]);
+        fixture.check_out_to_disk();
+        let path = fixture.write("a.txt", b"edited\n");
+        snapshot(&fixture, b"edited\n");
+        let (diff, rev) = super::last_change(&path).expect("the inputs load");
+        assert_eq!(diff.left.content(), "one\n");
+        assert_eq!(diff.left_at, named(&format!("{}-", &two.change_id[..8])));
+        assert_eq!(rev, vcs::RevSpec::Commit(vcs::CommitId::new(one.commit)));
+    }
+
+    #[test]
+    fn last_change_that_resolved_a_conflict_compares_with_the_conflict_in_parent_order() {
+        let (fixture, markers) = conflicted_merge();
+        let merge = fixture.working_copy_commit();
+        let resolved = fixture.amend(&merge, &[("a.txt", b"resolved\n")]);
+        fixture.check_out(&[&resolved]);
+        let path = fixture.write("a.txt", b"resolved\n");
+        let (diff, _) = super::last_change(&path).expect("the inputs load");
+        assert_eq!(diff.left.content(), markers);
+        assert!(matches!(&diff.conflict, Some(vcs::RevSpec::Merge(ids)) if ids.len() == 2));
     }
 
     #[test]

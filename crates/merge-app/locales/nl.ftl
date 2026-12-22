@@ -723,6 +723,8 @@ err-auto-track = `snapshot.auto-track = { $text }` is geen fileset
 err-git-ignores = bij het lezen van de negeerbestanden van git
 err-jj-workspace = bij het laden van de jj-workspace
 err-needs-jj = { $command } heeft een jj-repository nodig
+err-never-changed = geen commit vóór de werkkopie heeft { $path } gewijzigd
+err-parallel-changes = meerdere parallelle commits hebben { $path } het laatst gewijzigd: { $changes }. Geef de parent van een ervan op met --rev: { $example }
 err-not-conflicted = { $path } heeft geen conflicten
 err-still-conflicted = { $path } heeft in de latere versie nog conflicten
 err-no-resolved-file = { $path } is in de latere versie geen bestand

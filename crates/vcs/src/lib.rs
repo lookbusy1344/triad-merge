@@ -465,6 +465,20 @@ pub trait Repository: Send {
     /// [`VcsError::Backend`] when the history cannot be read.
     fn commits(&self, rev: &str) -> Result<Vec<CommitId>, VcsError>;
 
+    /// The full IDs of the latest commits that changed `path`, relative to the repository
+    /// root, among the commits under the working copy: jj's `::@-`, git's `HEAD` and its
+    /// ancestors. None of them is an ancestor of another, so parallel branches of a merge can
+    /// give several, in no set order. Empty when no commit changed `path`.
+    ///
+    /// A merge commit counts as a change when its file differs from the merge of its parents.
+    /// git takes a merge with changes on several branches as no change of its own.
+    ///
+    /// # Errors
+    ///
+    /// [`VcsError::OutsideRepository`] as [`Repository::file_at`], and [`VcsError::Backend`]
+    /// when the history cannot be read.
+    fn last_changes(&self, path: &Utf8Path) -> Result<Vec<CommitId>, VcsError>;
+
     /// The full ID of the nearest common ancestor of the commits `one` and `two`. `None` when
     /// they have none, or several that are not ancestors of one another (a criss-cross merge),
     /// since no one commit is then the base.
@@ -483,6 +497,15 @@ pub trait Repository: Send {
     /// [`VcsError::UnknownRevision`] when the repository holds no commit `id`, and
     /// [`VcsError::Backend`] when the commit cannot be read.
     fn parents(&self, id: &CommitId) -> Result<Vec<CommitId>, VcsError>;
+
+    /// The revision that commit `id` changed, pinned, and named in the backend's syntax by the
+    /// short ID: jj's `ID-`, the merge of all the parents in the order the commit holds them;
+    /// git's `ID^`, the first parent, and the empty tree for a root commit.
+    ///
+    /// # Errors
+    ///
+    /// As [`Repository::describe`].
+    fn before(&self, id: &CommitId) -> Result<Pinned, VcsError>;
 
     /// The conflicted paths in the working copy, in path order, component by component. git:
     /// the paths the index holds at a stage above 0. jj: the working-copy commit's conflicted

@@ -537,6 +537,15 @@ fn native_diff_of_a_missing_file_is_refused() {
 }
 
 #[test]
+fn a_last_change_that_no_commit_made_is_refused_before_any_window() {
+    let fixture = vcs_git::testing::Fixture::new();
+    fixture.commit("one", &[("a.txt", b"a\n")]);
+    let file = fixture.write("new.txt", b"new\n");
+    let result = triad(&[Path::new("diff"), Path::new("--last-change"), file.as_std_path()]);
+    assert_failed(&result, "triad-merge: no commit before the working copy changed new.txt\n");
+}
+
+#[test]
 fn resolve_outside_a_repository_exits_3() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let dir = dunce::canonicalize(tmp.path()).expect("the directory exists");

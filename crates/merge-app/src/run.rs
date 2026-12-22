@@ -29,7 +29,7 @@ use merge_session::resolve::{Destination, Snapshot};
 use merge_session::semantics::Caller;
 use merge_view::local_time::LocalOffset;
 use merge_view::status::FileNames;
-use vcs::RepoKind;
+use vcs::{RepoKind, RevSpec};
 
 use crate::absorb_window::{self, AbsorbStart, Handed};
 use crate::assets::AppAssets;
@@ -137,8 +137,8 @@ pub fn run(form: WindowForm) -> ExitCode {
         Window::DiffChanges { rev, diff, title } => {
             launch_dirs(dir_start(Source::Changes { rev }, title, diff, &repo, base), bindings)
         }
-        Window::DiffNative { path, rev, op, diff, title } => {
-            let window = NativeDiff { path, rev, op, diff, title };
+        Window::DiffNative { path, rev, op, last_change, diff, title } => {
+            let window = NativeDiff { path, rev, op, last_change, diff, title };
             run_native_diff(window, repo, base, errors, bindings)
         }
         Window::History(history) => run_history(history, listing, &repo, base, bindings),
@@ -612,6 +612,7 @@ struct NativeDiff {
     path: PathBuf,
     rev: Option<String>,
     op: Option<String>,
+    last_change: bool,
     diff: DiffOptions,
     title: Option<String>,
 }
@@ -625,13 +626,16 @@ fn run_native_diff(
     errors: Vec<String>,
     bindings: KeyBindings,
 ) -> ExitCode {
-    let NativeDiff { path, rev, op, diff, title } = window;
+    let NativeDiff { path, rev, op, last_change, diff, title } = window;
     let dir = base.cwd.as_deref();
     let kind = repo.kind();
     let loaded = match &op {
         Some(op) => merge_session::native::load_at_operation(&mut repo, &path, op)
-            .map(|(native, commit)| (native, Some(commit.as_str().to_owned()))),
-        None => merge_session::native::load(&mut repo, &path, rev.as_deref()).map(|n| (n, rev)),
+            .map(|(native, commit)| (native, Some(RevSpec::Commit(commit)))),
+        None if last_change => merge_session::native::load_last_change(&mut repo, &path)
+            .map(|(native, rev)| (native, Some(rev))),
+        None => merge_session::native::load(&mut repo, &path, rev.as_deref())
+            .map(|n| (n, rev.map(RevSpec::Expr))),
     };
     let (mut native, rev) = match loaded {
         Ok(loaded) => loaded,

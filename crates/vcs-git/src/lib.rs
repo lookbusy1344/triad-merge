@@ -1,5 +1,6 @@
 //! `Repository` for git, through gix. Pinned to the gix version jj-lib uses, so the build holds one copy.
 
+mod last_change;
 pub mod select;
 pub mod split;
 #[cfg(feature = "testing")]
@@ -758,6 +759,14 @@ impl Repository for GitRepository {
         Ok(vec![vcs::CommitId::new(self.commit(rev)?.to_string())])
     }
 
+    fn last_changes(&self, path: &Utf8Path) -> Result<Vec<vcs::CommitId>, VcsError> {
+        check_inside(path)?;
+        let Some(head) = self.head_id()? else {
+            return Ok(Vec::new());
+        };
+        Ok(self.changes_under(path, head)?.iter().map(commit_id).collect())
+    }
+
     fn merge_base(
         &self,
         one: &CommitId,
@@ -777,6 +786,17 @@ impl Repository for GitRepository {
         let commit =
             self.repo.find_commit(self.commit_by_id(id)?).map_err(backend("reading a commit"))?;
         Ok(commit.parent_ids().map(|parent| commit_id(&parent.detach())).collect())
+    }
+
+    fn before(&self, id: &CommitId) -> Result<Pinned, VcsError> {
+        let commit = self.commit_by_id(id)?;
+        let parent = self.first_parent(commit)?;
+        Ok(Pinned {
+            name: format!("{}^", self.origin(commit)?.change.commit),
+            rev: parent
+                .as_ref()
+                .map_or(RevSpec::Empty, |parent| RevSpec::Commit(commit_id(parent))),
+        })
     }
 
     fn conflicts(&self) -> Result<Vec<Utf8PathBuf>, VcsError> {

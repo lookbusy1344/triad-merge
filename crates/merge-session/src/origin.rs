@@ -217,7 +217,7 @@ fn merge_in(
 pub fn find_diff(
     repo: RunRepository,
     path: &Path,
-    rev: Option<&str>,
+    rev: Option<&RevSpec>,
     inputs: [&Text; 2],
 ) -> Result<Found, VcsError> {
     let Some(repo) = repo.into_open()? else {
@@ -231,7 +231,7 @@ pub fn find_diff(
 fn diff_in(
     owned: Box<dyn Repository>,
     path: &Path,
-    rev: Option<&str>,
+    rev: Option<&RevSpec>,
     [left, right]: [&Text; 2],
 ) -> Result<Found, VcsError> {
     let repo = owned.as_ref();
@@ -239,17 +239,15 @@ fn diff_in(
         return Ok(Found::none(SIDES));
     };
     let parent = repo.default_parent(&path)?.rev;
-    let history = history(repo, &parent)?;
-    let parent = match &parent {
-        RevSpec::Expr(expr) => Some(expr.as_str()),
-        RevSpec::Commit(id) => Some(id.as_str()),
-        RevSpec::Index | RevSpec::Merge(_) | RevSpec::Empty => None,
-    };
-    let read_from = rev.or(parent);
-    let left_revision = read_from.map(|rev| single_commit(repo, rev)).transpose()?.flatten();
-    let left_source = match read_from {
-        Some(_) => first_exact(repo, &path, left, &left_revision)?,
-        None => changed(&path, left, history.clone()),
+    let history = self::history(repo, &parent)?;
+    let read_from = rev.unwrap_or(&parent);
+    // The index is no commit, but its lines take the history of the commit it stages on.
+    let (left_revision, left_source) = if *read_from == RevSpec::Index {
+        (None, changed(&path, left, history.clone()))
+    } else {
+        let revision = self::history(repo, read_from)?;
+        let source = first_exact(repo, &path, left, &revision)?;
+        (revision, source)
     };
     let right_revision = repo.working_copy_id()?;
     let right_source = changed(&path, right, history);

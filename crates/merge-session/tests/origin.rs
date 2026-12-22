@@ -9,7 +9,7 @@ use merge_core::merge3::Inputs;
 use merge_core::text::Text;
 use merge_session::origin::{self, Fit, Found, Source};
 use merge_session::repository::RunRepository;
-use vcs::{Annotation, LineOrigin, VcsError};
+use vcs::{Annotation, LineOrigin, RevSpec, VcsError};
 
 const PATH: &str = "a.txt";
 const BASE: &[u8] = b"a\nb\nc\n";
@@ -73,7 +73,8 @@ fn merge_sources(
 
 /// [`origin::find_diff`] in the repository holding `path`.
 fn find_diff(path: &Path, rev: Option<&str>, inputs: [&Text; 2]) -> Result<Looked<2>, VcsError> {
-    origin::find_diff(RunRepository::of_file(path), path, rev, inputs).map(Looked::new)
+    let rev = rev.map(|rev| RevSpec::Expr(rev.to_owned()));
+    origin::find_diff(RunRepository::of_file(path), path, rev.as_ref(), inputs).map(Looked::new)
 }
 
 fn diff_sources(
@@ -516,6 +517,24 @@ fn a_working_copy_takes_its_parents_origins_on_the_lines_it_kept() {
     let right = right.expect("annotated").expect("the file exists");
     assert_eq!(summaries(&left), [(0..1, "left"), (1..3, "one")]);
     assert_eq!(summaries(&right), [(0..1, "left"), (2..4, "one")]);
+}
+
+#[test]
+fn a_file_from_the_first_commit_keeps_its_origins_on_the_right_against_the_parent_of_that_commit() {
+    let fixture = vcs_git::testing::Fixture::new();
+    fixture.commit("one", &[(PATH, BASE)]);
+    fixture.stage(&[(PATH, BASE)]);
+    let path = fixture.write(PATH, BASE);
+    let [left, right] = [b"".as_slice(), BASE].map(text);
+    let path = path.as_std_path();
+    let repo = RunRepository::of_file(path);
+    let found = origin::find_diff(repo, path, Some(&RevSpec::Empty), [&left, &right])
+        .map(Looked::<2>::new)
+        .expect("the sources are found");
+    assert_eq!(found.revisions, [None, None]);
+    let [left, right] = found.annotate([&left, &right]).map(|result| result.expect("annotated"));
+    assert_eq!(left, None);
+    assert_eq!(summaries(&right.expect("the file exists")), [(0..3, "one")]);
 }
 
 #[test]

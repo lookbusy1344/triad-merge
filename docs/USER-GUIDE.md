@@ -285,6 +285,24 @@ The left side is read-only. The right side is the working-copy file, and edits s
 
 To compare two revisions when neither is the working copy, use `jj diff --tool triad --from abc --to xyz` (§3, "From jj's own commands").
 
+### Diff against the version before the last change
+
+`--last-change` finds the last commit that changed a file, and compares the file with its version before that commit:
+
+```sh
+triad-merge diff --last-change src/lib.rs
+triad-merge diff --last-change --blame src/lib.rs   # also show the commit that wrote each line
+```
+
+The left side is the file in the parent of that commit, and is read-only. Its title is the change ID of the commit and `-`, for example `xyzkmnop-`. The right side is the working-copy file, and edits save there. Thus the diff shows the change of that commit, together with your edits in `@`.
+
+- The search starts at the parents of `@`. An edit in `@` is never the last change.
+- If the commit added the file, the left side is empty, and its title ends with "(no file)".
+- If no commit changed the file, for example a new file, the command gives an error and exits with code 3.
+- Commits on parallel branches can each be the last to change the file. Then the command lists them and exits with code 3. Give the parent of one of them, for example `--rev xyzkmnop-`.
+
+`--last-change` applies to one file, because each file has its own last change. You cannot use it with `--rev`, `--op`, `--since` or `--inspect`.
+
 ### Diff against an earlier state of the working copy (jj-enabled)
 
 jj records a snapshot of the working copy at each jj command. The operation log of jj keeps each snapshot. Thus code that you wrote over between two commits is still available.
@@ -703,6 +721,14 @@ triad-merge diff src/lib.rs --rev v0.1.0
 ```
 
 The left side is read-only. The working-tree file is on the right. To compare two revisions, use `git difftool main feature -- src/lib.rs`.
+
+To compare a file with its version before the last commit that changed it, use `--last-change`:
+
+```sh
+triad-merge diff --last-change src/lib.rs
+```
+
+The search starts at `HEAD`. Thus staged and unstaged edits are never the last change, but the right side shows them. The title of the left side is the commit ID and `^`. If a merge commit made the last change, the left side is the file in its first parent. The other rules are the same as in jj (§3, "Diff against the version before the last change").
 
 ### Merge semantics
 

@@ -618,6 +618,7 @@ fn a_path_outside_the_repository_is_refused(fixture: &dyn Fixture) {
         refused(repo.annotate(path, &latest).map(drop), "annotate");
         refused(repo.read_conflict(path).map(drop), "read_conflict");
         refused(repo.recorded(path).map(drop), "recorded");
+        refused(repo.last_changes(path).map(drop), "last_changes");
     }
 }
 
@@ -779,6 +780,68 @@ fn a_revision_names_its_commits_by_full_id(fixture: &dyn Fixture) {
         Err(VcsError::UnknownRevision(rev)) => assert_eq!(rev, "nope"),
         other => panic!("expected UnknownRevision, got {other:?}"),
     }
+}
+
+/// The full IDs of the commits that last changed `path`, sorted.
+fn last_changes(fixture: &dyn Fixture, path: &str) -> Vec<String> {
+    let changes = fixture.open().last_changes(Utf8Path::new(path)).expect("the history is read");
+    sorted(changes.into_iter().map(CommitId::into_string))
+}
+
+fn sorted(ids: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut ids: Vec<String> = ids.into_iter().collect();
+    ids.sort();
+    ids
+}
+
+fn the_last_change_skips_commits_that_leave_the_file(fixture: &dyn Fixture) {
+    fixture.commit("one", &[("src/a.txt", b"1\n")]);
+    let (two, _) = fixture.commit_ids("two", &[("src/a.txt", b"2\n")]);
+    fixture.commit("three", &[("src/a.txt", b"2\n"), ("src/b.txt", b"b\n")]);
+    assert_eq!(last_changes(fixture, "src/a.txt"), [two]);
+}
+
+fn the_last_change_skips_the_working_copy(fixture: &dyn Fixture) {
+    fixture.change_on_disk(&[("a.txt", b"1\n")], &[("a.txt", b"2\n")], &[("a.txt", b"2\n")]);
+    let one = commit_at(fixture.open().as_ref(), fixture, 0).into_string();
+    assert_eq!(last_changes(fixture, "a.txt"), [one]);
+}
+
+fn a_deletion_is_the_last_change(fixture: &dyn Fixture) {
+    fixture.commit("one", &[("a.txt", b"1\n"), ("b.txt", b"b\n")]);
+    let (two, _) = fixture.commit_ids("two", &[("b.txt", b"b\n")]);
+    fixture.commit("three", &[("b.txt", b"b2\n")]);
+    assert_eq!(last_changes(fixture, "a.txt"), [two]);
+}
+
+fn a_file_no_commit_holds_has_no_last_change(fixture: &dyn Fixture) {
+    assert_eq!(last_changes(fixture, "a.txt"), [""; 0], "before the first commit");
+    fixture.commit("one", &[("b.txt", b"b\n")]);
+    assert_eq!(last_changes(fixture, "a.txt"), [""; 0]);
+}
+
+fn the_last_change_is_on_the_one_branch_that_changed_the_file(fixture: &dyn Fixture) {
+    let [_, left, _] = fixture.fork_and_merge("a.txt", [b"1\n", b"left\n", b"1\n", b"left\n"]);
+    assert_eq!(last_changes(fixture, "a.txt"), [left]);
+}
+
+fn a_change_before_a_fork_is_the_last_one(fixture: &dyn Fixture) {
+    let [one, ..] = fixture.fork_and_merge("a.txt", [b"1\n"; 4]);
+    assert_eq!(last_changes(fixture, "a.txt"), [one]);
+}
+
+fn parallel_branches_each_give_their_last_change(fixture: &dyn Fixture) {
+    let terms: [&[u8]; 4] = [b"1\n2\n3\n", b"L\n2\n3\n", b"1\n2\nR\n", b"L\n2\nR\n"];
+    let [_, left, right] = fixture.fork_and_merge("a.txt", terms);
+    assert_eq!(last_changes(fixture, "a.txt"), sorted([left, right]));
+    let (later, _) = fixture.commit_ids("later", &[("a.txt", b"later\n")]);
+    assert_eq!(last_changes(fixture, "a.txt"), [later]);
+}
+
+fn a_merge_that_edits_the_file_is_the_last_change(fixture: &dyn Fixture) {
+    fixture.fork_and_merge("a.txt", [b"1\n", b"left\n", b"1\n", b"edited\n"]);
+    let merge = commit_at(fixture.open().as_ref(), fixture, 0).into_string();
+    assert_eq!(last_changes(fixture, "a.txt"), [merge]);
 }
 
 fn the_merge_base_is_where_two_lines_fork(fixture: &dyn Fixture) {
@@ -1098,6 +1161,14 @@ macro_rules! suite {
                 a_revision_names_its_commits_by_full_id,
                 a_commit_is_described_by_its_change_author_and_time,
                 describing_a_missing_commit_names_it,
+                the_last_change_skips_commits_that_leave_the_file,
+                the_last_change_skips_the_working_copy,
+                a_deletion_is_the_last_change,
+                a_file_no_commit_holds_has_no_last_change,
+                the_last_change_is_on_the_one_branch_that_changed_the_file,
+                a_change_before_a_fork_is_the_last_one,
+                parallel_branches_each_give_their_last_change,
+                a_merge_that_edits_the_file_is_the_last_change,
                 the_merge_base_is_where_two_lines_fork,
                 a_criss_cross_has_no_single_merge_base,
                 a_commit_names_its_parents_in_order,

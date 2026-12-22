@@ -20,7 +20,7 @@ use merge_session::jj_native::{FileHistory, FileVersion};
 use merge_session::native::{VersionChange, VersionSide};
 use merge_session::repository::{Discovery, Handoff};
 use merge_session::resolve::ResolveError;
-use vcs::RepoKind;
+use vcs::{RepoKind, RevSpec};
 
 use crate::conflict_view::{self, Opened};
 use crate::decorations::Fit;
@@ -167,7 +167,7 @@ fn load(
                 merge_session::native::load_at_operation(&mut repo, &path, &version.operation)?;
             let merge = MergeSource::beside_right(path.clone(), native.conflict.take(), discovery);
             let (left, right) = crate::run::native_sides(native, repo.discovery().limit())?;
-            let rev = Some(commit.as_str().to_owned());
+            let rev = Some(RevSpec::Commit(commit));
             let origins = DiffLookup::Native { path, rev, repo: Handoff::new(repo) };
             Ok(Loaded { left, right, title: None, origins: Some(origins), merge })
         }

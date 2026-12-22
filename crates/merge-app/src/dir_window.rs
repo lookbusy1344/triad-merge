@@ -377,7 +377,7 @@ fn load_changed(
         }
     };
     let kind = repo.kind();
-    let rev = against.pinned().map(str::to_owned);
+    let rev = against.pinned().map(|rev| vcs::RevSpec::Expr(rev.to_owned()));
     let origins = DiffLookup::Native { path, rev, repo: Handoff::new(repo) };
     Ok(LoadedFile::Text(Box::new(ToolDiff {
         left,

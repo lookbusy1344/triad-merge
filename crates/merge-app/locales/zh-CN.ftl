@@ -613,6 +613,8 @@ err-auto-track = `snapshot.auto-track = { $text }` 不是 fileset
 err-git-ignores = 读取 git 的忽略文件
 err-jj-workspace = 加载 jj 工作区
 err-needs-jj = { $command } 需要 jj 仓库
+err-never-changed = 工作副本之前没有提交更改过 { $path }
+err-parallel-changes = 多个并行提交最后更改了 { $path }：{ $changes }。请用 --rev 指定其中一个的父提交：{ $example }
 err-not-conflicted = { $path } 没有冲突
 err-still-conflicted = { $path } 在较新的版本中仍有冲突
 err-no-resolved-file = { $path } 在较新的版本中不是文件

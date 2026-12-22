@@ -406,6 +406,15 @@ impl Namer {
                 )
             }
             NativeError::NeedsJj(command) => self.needs_jj(command),
+            NativeError::NeverChanged(path) => self.about("err-never-changed", path.as_str()),
+            NativeError::ParallelChanges { path, changes, example } => self.say(
+                "err-parallel-changes",
+                &[
+                    ("path", path.as_str().into()),
+                    ("changes", Arg::Text(&changes.join(", "))),
+                    ("example", example.into()),
+                ],
+            ),
         }
     }
 

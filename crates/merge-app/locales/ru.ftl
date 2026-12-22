@@ -748,6 +748,8 @@ err-auto-track = `snapshot.auto-track = { $text }` — не набор файл�
 err-git-ignores = чтение файлов игнорирования git
 err-jj-workspace = загрузка рабочей области jj
 err-needs-jj = { $command } требует репозиторий jj
+err-never-changed = ни один коммит до рабочей копии не менял { $path }
+err-parallel-changes = несколько параллельных коммитов последними изменили { $path }: { $changes }. Укажите родителя одного из них через --rev: { $example }
 err-not-conflicted = в { $path } нет конфликтов
 err-still-conflicted = в { $path } в более поздней версии всё ещё есть конфликты
 err-no-resolved-file = { $path } в более поздней версии не является файлом

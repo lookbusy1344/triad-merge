@@ -736,6 +736,8 @@ err-auto-track = `snapshot.auto-track = { $text }` n’est pas un fileset
 err-git-ignores = lecture des fichiers d’exclusion de git
 err-jj-workspace = chargement de l’espace de travail jj
 err-needs-jj = { $command } nécessite un dépôt jj
+err-never-changed = aucun commit avant la copie de travail n’a modifié { $path }
+err-parallel-changes = plusieurs commits parallèles sont les derniers à avoir modifié { $path } : { $changes }. Indiquez le parent de l’un d’eux avec --rev : { $example }
 err-not-conflicted = { $path } n’est pas en conflit
 err-still-conflicted = { $path } est encore en conflit dans la version suivante
 err-no-resolved-file = { $path } n’est pas un fichier dans la version suivante

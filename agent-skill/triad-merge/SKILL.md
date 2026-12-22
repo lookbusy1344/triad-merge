@@ -1,6 +1,6 @@
 ---
 name: triad-merge
-description: Propose a split, an absorb, a conflict resolution or the converge of a divergent jj change with triad-merge, and let the user examine and change it in a window before anything is written. Use when the user asks to split a change into commits, absorb changes into earlier commits, resolve a merge conflict, or merge the copies of a divergent change, and wants to see the result first.
+description: Propose a split, an absorb, a conflict resolution or the converge of a divergent jj change with triad-merge, and let the user examine and change it in a window before anything is written. Use when the user asks to split a change into commits, absorb changes into earlier commits, resolve a merge conflict, or merge the copies of a divergent change, and wants to see the result first. Use also when the user asks to see what last changed a file.
 ---
 
 # Propose changes with triad, and let the user decide
@@ -141,5 +141,20 @@ Works in jj only. In git, triad exits with code 3. A change is divergent when tw
 4. Read stdout. One line with `"event": "write"` means that the window wrote the solution. It is the object of step 2. Compare `solution` with your proposal, and tell the user what they changed. Tell the user about each path in `solution.conflicts` and each `conflicts_added`. After a write with a conflict, the same window shows the conflicted commits, and the user can resolve them there. No line means that the user closed the window without a write. Exit code 0 means that CHANGE is no longer divergent and its conflicts are resolved. Exit code 1 means that a part of this stays.
 
 If the user asks for the result without a window, run the command of step 2 without `--dry-run`. `jj undo` reverts a converge.
+
+## Show the last change of a file
+
+Works in jj and in git. This opens a diff window and proposes nothing:
+
+```sh
+triad-merge diff --last-change --blame PATH
+```
+
+The left side is the file before the last commit that changed it, and is read-only. The right side is the file on disk, with the edits that are not committed. The user can edit and save it. The search does not include `@` in jj, or the index and the working tree in git.
+
+Give exactly one PATH. `--last-change` does not apply with `--rev`, `--op`, `--since` or `--inspect`. Exit code 3 with no window has two special causes:
+
+- `no commit before the working copy changed PATH`: the file is new. Tell the user.
+- `several parallel commits last changed PATH`: stderr lists the commits. Ask the user which one to see, then give its parent: `--rev ID-` in jj, `--rev ID^` in git.
 
 The [JSON schema](https://github.com/lookbusy1344/triad-merge/blob/main/docs/json-schema.md) defines the merge commands and the JSON of `inspect` and `diff --inspect`. The [specification](https://github.com/lookbusy1344/triad-merge/blob/main/docs/SPEC.md) §7.5.7 defines the JSON of `converge`. The [user guide](https://github.com/lookbusy1344/triad-merge/blob/main/docs/USER-GUIDE.md) §6 gives all commands for scripts and agents.

@@ -52,7 +52,7 @@ use jj_lib::conflicts::MIN_CONFLICT_MARKER_LEN;
 use jj_lib::default_backend_factories::{
     default_backend_factories, default_working_copy_factories,
 };
-use jj_lib::fileset::FilesetAliasesMap;
+use jj_lib::fileset::{FilesetAliasesMap, FilesetExpression};
 use jj_lib::git::{GitImportOptions, REMOTE_NAME_FOR_LOCAL_GIT_REPO};
 use jj_lib::id_prefix::IdPrefixContext;
 use jj_lib::local_working_copy::LocalWorkingCopy;
@@ -65,8 +65,8 @@ use jj_lib::repo::{ReadonlyRepo, Repo as _};
 use jj_lib::repo_path::{RepoPath, RepoPathBuf};
 use jj_lib::revset::{
     self, ResolvedRevsetExpression, RevsetAliasesMap, RevsetDiagnostics, RevsetExtensions,
-    RevsetParseContext, RevsetResolutionError, RevsetStreamExt as _, RevsetWorkspaceContext,
-    SymbolResolver, SymbolResolverExtension, UserRevsetExpression,
+    RevsetFilterPredicate, RevsetParseContext, RevsetResolutionError, RevsetStreamExt as _,
+    RevsetWorkspaceContext, SymbolResolver, SymbolResolverExtension, UserRevsetExpression,
 };
 use jj_lib::rewrite::RebaseOptions;
 use jj_lib::settings::UserSettings;
@@ -77,8 +77,9 @@ use jj_lib::workspace::{DefaultWorkspaceLoaderFactory, Workspace, WorkspaceLoade
 use merge_content::ByteLimit;
 use pollster::FutureExt as _;
 use vcs::{
-    Annotation, ChangeInfo, Conflict, ConflictStyle, ConflictTerm, EntryKind, LineOrigin, Parent,
-    Pinned, Recorded, RepoKind, Repository, RevSpec, Term, TermContent, Timestamp, VcsError,
+    Annotation, ChangeInfo, Conflict, ConflictStyle, ConflictTerm, EntryKind, IdKind, LineOrigin,
+    Parent, Pinned, Recorded, RepoKind, Repository, RevSpec, Term, TermContent, Timestamp,
+    VcsError,
 };
 
 /// The directory that marks a jj workspace's root.
@@ -844,6 +845,14 @@ impl JjRepository {
 /// jj's timestamp, in milliseconds and an offset in minutes, as seconds. Milliseconds round
 /// down, so a time before the epoch keeps its second.
 /// `id` as the `vcs` crate names a commit: its full hex.
+/// The merge of the trees of `ids`, or the commit when there is one.
+fn merge_of(ids: Vec<vcs::CommitId>) -> RevSpec {
+    match <[vcs::CommitId; 1]>::try_from(ids) {
+        Ok([id]) => RevSpec::Commit(id),
+        Err(ids) => RevSpec::Merge(ids),
+    }
+}
+
 fn commit_id(id: &jj_lib::backend::CommitId) -> vcs::CommitId {
     vcs::CommitId::new(id.hex())
 }
@@ -943,6 +952,26 @@ impl Repository for JjRepository {
         self.origin(&self.commit_by_id(id)?)
     }
 
+    /// `heads(::@- & files(path))`. jj's filter compares a merge with the merge of its parents.
+    fn last_changes(&self, path: &Utf8Path) -> Result<Vec<vcs::CommitId>, VcsError> {
+        const CONTEXT: &str = "finding the last change of a file";
+        let repo_path = RepoPathBuf::from_relative_path(path)
+            .map_err(|_| VcsError::OutsideRepository(path.to_owned()))?;
+        let file = RevsetFilterPredicate::File(FilesetExpression::file_path(repo_path));
+        let parents = self.working_copy_commit()?.parent_ids().to_vec();
+        let changes: Vec<jj_lib::backend::CommitId> = ResolvedRevsetExpression::commits(parents)
+            .ancestors()
+            .filtered(file)
+            .heads()
+            .evaluate(self.repo.as_ref())
+            .map_err(backend(CONTEXT))?
+            .stream()
+            .try_collect()
+            .block_on()
+            .map_err(backend(CONTEXT))?;
+        Ok(changes.iter().map(commit_id).collect())
+    }
+
     fn merge_base(
         &self,
         one: &vcs::CommitId,
@@ -954,6 +983,15 @@ impl Repository for JjRepository {
 
     fn parents(&self, id: &vcs::CommitId) -> Result<Vec<vcs::CommitId>, VcsError> {
         Ok(self.commit_by_id(id)?.parent_ids().iter().map(commit_id).collect())
+    }
+
+    fn before(&self, id: &vcs::CommitId) -> Result<Pinned, VcsError> {
+        let commit = self.commit_by_id(id)?;
+        let change = self.change_info(&commit)?;
+        Ok(Pinned {
+            name: format!("{}-", change.id(IdKind::Change)),
+            rev: merge_of(commit.parent_ids().iter().map(commit_id).collect()),
+        })
     }
 
     fn conflicts(&self) -> Result<Vec<Utf8PathBuf>, VcsError> {
@@ -1043,12 +1081,8 @@ impl Repository for JjRepository {
     /// of their trees.
     fn pin(&self, rev: &str) -> Result<Pinned, VcsError> {
         let commits = if rev == PARENT { self.parents()? } else { self.resolve(rev)? };
-        let ids: Vec<vcs::CommitId> = commits.iter().map(|commit| commit_id(commit.id())).collect();
-        let pinned = match <[vcs::CommitId; 1]>::try_from(ids) {
-            Ok([id]) => RevSpec::Commit(id),
-            Err(ids) => RevSpec::Merge(ids),
-        };
-        Ok(Pinned { name: rev.to_owned(), rev: pinned })
+        let ids = commits.iter().map(|commit| commit_id(commit.id())).collect();
+        Ok(Pinned { name: rev.to_owned(), rev: merge_of(ids) })
     }
 
     fn default_base(&self) -> Result<Pinned, VcsError> {

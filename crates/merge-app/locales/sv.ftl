@@ -731,6 +731,8 @@ err-auto-track = `snapshot.auto-track = { $text }` är inget fileset
 err-git-ignores = vid läsning av gits ignore-filer
 err-jj-workspace = vid inläsning av jj-arbetsytan
 err-needs-jj = { $command } kräver ett jj-förråd
+err-never-changed = ingen commit före arbetskopian har ändrat { $path }
+err-parallel-changes = flera parallella commits ändrade { $path } senast: { $changes }. Ange föräldern till en av dem med --rev: { $example }
 err-not-conflicted = { $path } har inga konflikter
 err-still-conflicted = { $path } har fortfarande konflikter i den senare versionen
 err-no-resolved-file = { $path } är ingen fil i den senare versionen

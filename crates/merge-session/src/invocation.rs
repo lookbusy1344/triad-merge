@@ -36,10 +36,12 @@ pub enum Window {
     DiffChanges { rev: Option<String>, diff: DiffOptions, title: Option<String> },
     /// A working-copy file against its parent revision, or `rev`.
     /// `op`: the jj operation whose working-copy commit is the left side, in place of `rev`.
+    /// `last_change`: the left side is the parent of the last commit that changed the file.
     DiffNative {
         path: PathBuf,
         rev: Option<String>,
         op: Option<String>,
+        last_change: bool,
         diff: DiffOptions,
         title: Option<String>,
     },

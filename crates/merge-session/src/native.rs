@@ -1,12 +1,13 @@
 //! The inputs of `diff PATH`: the working-copy file and its parent revision (spec §6.1).
 
+use std::borrow::Cow;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use merge_content::ByteLimit;
 use merge_core::text::{DecodeError, Text};
-use vcs::{CommitId, EntryKind, RepoKind, Repository, RevSpec, TermContent, Tree, VcsError};
+use vcs::{CommitId, EntryKind, RepoKind, Repository, RevSpec, Term, TermContent, Tree, VcsError};
 use vcs_jj::{FileVersion, Interdiff, InterdiffSide, JjRepository, Markers, SHORT_ID};
 
 use crate::backend::{self, BACKENDS};
@@ -55,6 +56,22 @@ pub enum NativeError {
     /// A jj-native option outside a jj repository (spec §1.2).
     #[error("{0} needs a jj repository")]
     NeedsJj(&'static str),
+    /// `diff --last-change` on a file that no commit under the working copy changed.
+    #[error("no commit before the working copy changed {0}")]
+    NeverChanged(Utf8PathBuf),
+    /// `diff --last-change` on a file whose latest changes are on parallel branches.
+    #[error(
+        "several parallel commits last changed {path}: {}. Give the parent of one with --rev: \
+         {example}",
+        changes.join(", ")
+    )]
+    ParallelChanges {
+        path: Utf8PathBuf,
+        /// Each commit's short ID and summary.
+        changes: Vec<String>,
+        /// The parent of the first commit, in the syntax of `--rev`.
+        example: String,
+    },
 }
 
 /// The repository holding `start`, as [`nearest_repo`] finds it from `start` made canonical,
@@ -161,6 +178,50 @@ pub fn load(
         (parent.rev, title)
     };
     read_left(repo, &discovery, relative, &spec, Revision::Named(title), path)
+}
+
+/// Load `path` against the parent of the last commit under the working copy that changed it
+/// (`diff --last-change`), from the run's repository. The left side is titled by the commit
+/// and its VCS's parent suffix. Also returns the parent, the revision the line origins read.
+///
+/// # Errors
+///
+/// [`NativeError::NeverChanged`] when no commit changed the file,
+/// [`NativeError::ParallelChanges`] when several commits on parallel branches did, and the
+/// errors of [`load`].
+pub fn load_last_change(
+    repo: &mut RunRepository,
+    path: &Path,
+) -> Result<(NativeDiff, RevSpec), NativeError> {
+    let absolute = canonical_file(path)?;
+    let discovery = repo.discovery().clone();
+    let repo = repo.require()?;
+    let relative = absolute
+        .strip_prefix(repo.root())
+        .map_err(|_| VcsError::OutsideRepository(absolute.clone()))?;
+    let changes = repo.last_changes(relative)?;
+    let change = match changes.as_slice() {
+        [] => return Err(NativeError::NeverChanged(relative.to_owned())),
+        [change] => change,
+        [first, ..] => {
+            let example = repo.before(first)?.name;
+            let changes = changes
+                .iter()
+                .map(|id| {
+                    let term = Term { label: None, change: Some(repo.describe(id)?.change) };
+                    Ok(term.title().map_or_else(String::new, Cow::into_owned))
+                })
+                .collect::<Result<_, VcsError>>()?;
+            return Err(NativeError::ParallelChanges {
+                path: relative.to_owned(),
+                changes,
+                example,
+            });
+        }
+    };
+    let vcs::Pinned { name, rev } = repo.before(change)?;
+    let diff = read_left(repo, &discovery, relative, &rev, Revision::Named(name), path)?;
+    Ok((diff, rev))
 }
 
 /// Load `path` against the working-copy commit at the jj operation `op` names (`diff

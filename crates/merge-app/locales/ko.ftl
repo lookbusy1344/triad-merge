@@ -625,6 +625,8 @@ err-auto-track = `snapshot.auto-track = { $text }`은(는) fileset이 아닙니�
 err-git-ignores = git 무시 파일 읽기
 err-jj-workspace = jj 작업 공간 불러오기
 err-needs-jj = { $command }에는 jj 저장소가 필요합니다
+err-never-changed = 작업 사본 이전에 { $path }을(를) 변경한 커밋이 없습니다
+err-parallel-changes = 병렬 커밋 여러 개가 { $path }을(를) 마지막으로 변경했습니다: { $changes }. 그중 하나의 부모를 --rev로 지정하세요: { $example }
 err-not-conflicted = { $path }은(는) 충돌하지 않습니다
 err-still-conflicted = { $path }은(는) 이후 버전에서도 충돌합니다
 err-no-resolved-file = { $path }은(는) 이후 버전에서 파일이 아닙니다
