@@ -87,7 +87,8 @@ use crate::lookalike_frames::{self, EditorFrames};
 use crate::measure::{self, Measure, Measurement, Mode};
 use crate::move_pill::{MOVE_PILL_INSET, label_pill, move_pill};
 use crate::origin_column::{
-    ColumnSize, HeadingText, OriginCell, OriginColumn, RevisionChip, Visibility, origin_chip,
+    ColumnSize, HeadingText, OriginCell, OriginColumn, RevisionChip, Stem, Visibility, origin_chip,
+    origin_run,
 };
 use crate::output_watch::OutputWatch;
 use crate::pane_scroll::PaneScroll;
@@ -359,6 +360,13 @@ pub fn revision_chip_id(pane: usize) -> ElementId {
 #[must_use]
 pub fn working_copy_mark_id(pane: usize) -> ElementId {
     ElementId::Name(format!("working-copy-mark-{pane}").into())
+}
+
+/// The part on display row `sub` of `row` of the line that joins a run of `pane`'s origin
+/// column.
+#[must_use]
+pub fn origin_line_id(pane: usize, row: RowIx, sub: usize) -> ElementId {
+    ElementId::Name(format!("origin-line-{pane}-{row}-{sub}").into())
 }
 
 /// The origin column cell of `pane` on `row`, which holds the hover card.
@@ -2499,6 +2507,8 @@ impl MergeWindow {
         let read_only = self.session.is_read_only();
         // Before the spans, which borrow the highlight cache.
         let mut origins = self.row_origins(&row.cells);
+        let last = self.scroll.heights().at(ix + 1).is_none_or(|(next, _)| next != index.get());
+        let stems = if origins.is_some() { self.row_stems(&row, last) } else { Vec::new() };
         let mut pills = self.row_pills(index, head, row.cells.len(), cx).into_iter();
         let matches = self.row_matches(&row.cells);
         let paints = self.cell_paints(row.cells.len(), cx);
@@ -2678,7 +2688,17 @@ impl MergeWindow {
                         line_pick,
                     ))
                     .when_some(origin, |d, origin| {
-                        d.child(display.origin_slot(pane, origin, origin_size, row_height, cx))
+                        let origin = origin.filter(|_| head);
+                        let stem = stems.get(pane).copied().flatten();
+                        d.child(origin_column_cell(
+                            pane,
+                            display,
+                            origin,
+                            stem,
+                            origin_size,
+                            row_height,
+                            cx,
+                        ))
                     })
                     .child(input_mark_cell(input_mark))
                     .child(cell_text(
@@ -2868,23 +2888,6 @@ impl DisplayRow {
             (cell_part_id(pane, row, sub), cell_text_part_id(pane, row, sub))
         }
     }
-
-    /// `pane`'s origin column on this display row: the origin on the row's first, empty on
-    /// the rows it wraps to.
-    fn origin_slot(
-        self,
-        pane: usize,
-        origin: Option<OriginCell>,
-        size: ColumnSize,
-        row_height: Pixels,
-        cx: &App,
-    ) -> AnyElement {
-        if self.sub == 0 {
-            origin_column_cell(pane, self.row, origin, size, row_height, cx).into_any_element()
-        } else {
-            div().w(size.width).flex_none().into_any_element()
-        }
-    }
 }
 
 /// The display rows of each of the result's rows, as its editor lays them out under `wrap`.
@@ -3002,24 +3005,37 @@ fn deletion_note(colour: gpui_kit::Hsla, note: String) -> impl IntoElement {
     div().whitespace_nowrap().italic().text_color(colour).child(note)
 }
 
+/// `pane`'s origin column on `display`: the chip of `origin` on the first line of a run, and
+/// the line `stem` of the run. The rows a line wraps to have no `origin`.
 fn origin_column_cell(
     pane: usize,
-    row: RowIx,
+    display: DisplayRow,
     origin: Option<OriginCell>,
+    stem: Option<Stem>,
     size: ColumnSize,
     row_height: Pixels,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    div().id(origin_id(pane, row)).w(size.width).flex_none().overflow_hidden().when_some(
-        origin,
-        |d, OriginCell { label, unique, slot, hover }| {
-            let chip = label.map(|text| {
-                let id = ShortId { text, unique, full: None };
-                origin_chip(origin_chip_id(pane, row), &id, slot, size, row_height, cx)
-            });
-            d.children(chip).tooltip(crate::tooltip::build(hover))
-        },
-    )
+    let DisplayRow { row, sub, .. } = display;
+    let column = div().w(size.width).h(row_height).flex_none().overflow_hidden();
+    let (label, hover) = origin.map_or((None, None), |origin| {
+        let OriginCell { label, unique, slot, hover } = origin;
+        let chip = label.map(|text| {
+            let id = ShortId { text, unique, full: None };
+            origin_chip(origin_chip_id(pane, row), &id, slot, cx)
+        });
+        (chip, Some(hover))
+    });
+    let run = stem
+        .map(|stem| origin_run(label, origin_line_id(pane, row, sub), stem, size, row_height, cx));
+    match hover {
+        Some(hover) => column
+            .id(origin_id(pane, row))
+            .children(run)
+            .tooltip(crate::tooltip::build(hover))
+            .into_any_element(),
+        None => column.children(run).into_any_element(),
+    }
 }
 
 /// Whether a pick target's source is in its region's pick.

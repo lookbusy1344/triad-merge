@@ -6,17 +6,19 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
+use gpui_kit::base::ObservedElement;
 use gpui_kit::base::input::{LineLabel, LineLabels};
-use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::{ActiveTheme as _, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    Pixels, SharedString, Styled as _, TestSupportExt as _, div, px,
+    AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    Pixels, SharedString, Stateful, Styled as _, TestSupportExt as _, div, px,
 };
 use merge_core::merge3::Source;
 use merge_view::origin::{OriginKey, Origins, gutter_id, hover_text, revision_heading};
 use vcs::{Annotation, ChangeInfo, IdKind, LineOrigin, VcsError};
 
-use crate::id_chip::{FullId, ShortId, chip_width, series_chip};
+use crate::id_chip::{FullId, ShortId, chip_width, series_chip, series_line};
 use crate::local_offset;
 use crate::pick_list::marked;
 
@@ -30,6 +32,10 @@ const ID_CHARACTERS: usize = 8;
 const CHIP_LINE_SCALE: f32 = 1.5;
 /// The least space over and under a chip, so the chips of two adjacent rows stay apart.
 const CHIP_ROW_INSET: Pixels = px(1.);
+/// The width of the line that joins the lines of a run, and of its foot (`docs/STYLE.md`
+/// § Controls).
+const LINE_WIDTH: Pixels = px(1.);
+const FOOT_WIDTH: Pixels = px(7.);
 
 /// The sizes of the origin column in a window's text size.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -48,29 +54,70 @@ impl ColumnSize {
     }
 }
 
-/// The chip of the first line of a run, `id`, in a row `row_height` tall: past the gap after
-/// the line numbers, at the middle of the row. It has the colour of `slot`. Without one it is
+/// The line that joins the lines of a run, under its chip, as the stem of an `I`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Stem {
+    /// The length of the ID that sets the axis of the chip and the line.
+    pub(crate) characters: usize,
+    /// The place of the run's change in the series of colours; none for jj's `@`.
+    pub(crate) slot: Option<usize>,
+    /// Whether the run ends here, where the line has a foot.
+    pub(crate) ends: bool,
+}
+
+/// The chip of the first line of a run, `id`. It has the colour of `slot`. Without one it is
 /// jj's `@`, on the band the lists mark it with.
 pub(crate) fn origin_chip(
     element: ElementId,
     id: &ShortId,
     slot: Option<usize>,
+    cx: &App,
+) -> ObservedElement<Stateful<Div>> {
+    let theme = cx.theme();
+    let chip = match slot {
+        Some(slot) => series_chip(id, slot, cx),
+        None => marked(&id.text, theme)
+            .font_family(theme.mono_font_family.clone())
+            .text_color(theme.foreground),
+    };
+    chip.id(element).test_support()
+}
+
+/// The origin column beside a run or a part of it, as tall as its parent: past the gap after
+/// the line numbers, `chip` at the middle of the first row, `row_height` tall, and `stem`,
+/// named `line`, down the rest. The last line of the run leaves the space under the line that
+/// the first leaves over the chip, so a run of one line shows its chip alone.
+pub(crate) fn origin_run(
+    chip: Option<ObservedElement<Stateful<Div>>>,
+    line: ElementId,
+    stem: Stem,
     size: ColumnSize,
     row_height: Pixels,
     cx: &App,
 ) -> AnyElement {
     let height = (size.text * CHIP_LINE_SCALE).min(row_height - CHIP_ROW_INSET * 2.);
-    let theme = cx.theme();
-    let chip = match slot {
-        Some(slot) => series_chip(id, slot, cx),
-        None => marked(&id.text, theme).text_color(theme.foreground),
-    };
-    div()
-        .flex()
-        .items_center()
-        .h(row_height)
-        .pl(CHIP_GAP)
-        .child(chip.id(element).test_support().text_size(size.text).line_height(height))
+    let inset = (row_height - height) / 2.;
+    let colour = series_line(stem.slot, cx.theme().is_dark());
+    let foot = stem.ends.then(|| div().flex_none().w(FOOT_WIDTH).h(LINE_WIDTH).bg(colour));
+    v_flex()
+        .ml(CHIP_GAP)
+        .w(chip_width(stem.characters, size.text, cx))
+        .h_full()
+        .children(chip.map(|chip| {
+            chip.mt(inset).h(height).self_center().text_size(size.text).line_height(height)
+        }))
+        .child(
+            v_flex()
+                .id(line)
+                .test_support()
+                .flex_1()
+                .min_h_0()
+                .overflow_hidden()
+                .items_center()
+                .when(stem.ends, |stem| stem.mb(inset))
+                .child(div().flex_1().w(LINE_WIDTH).bg(colour))
+                .children(foot),
+        )
         .into_any_element()
 }
 
@@ -78,6 +125,12 @@ pub(crate) fn origin_chip(
 #[must_use]
 pub fn label_chip_id(source: Source, line: usize) -> ElementId {
     ElementId::Name(format!("origin-label-{source:?}-{line}").into())
+}
+
+/// The line under the chip of [`label_chip_id`], down the rest of its run.
+#[must_use]
+pub fn label_line_id(source: Source, line: usize) -> ElementId {
+    ElementId::Name(format!("origin-line-{source:?}-{line}").into())
 }
 
 /// The place of each change in the column's series of colours, by its full ID.
@@ -96,6 +149,12 @@ fn full_id(change: &ChangeInfo, kind: IdKind) -> &str {
 fn slot_of(slots: &Slots, origin: &LineOrigin, kind: IdKind) -> Option<usize> {
     (!origin.working_copy)
         .then(|| slots.get(full_id(&origin.change, kind)).copied().unwrap_or_default())
+}
+
+/// The length of the ID in whose width the chip of `origin` is centred: its own, or for jj's
+/// `@` that of a short ID, so the chips of a column share one axis.
+fn axis_characters(origin: &LineOrigin, kind: IdKind) -> usize {
+    if origin.working_copy { ID_CHARACTERS } else { gutter_id(origin, kind).len() }
 }
 
 /// How many leading characters of `origin`'s [`gutter_id`] name the commit alone; none for
@@ -298,6 +357,21 @@ impl OriginColumn {
         Some(self.origin_cell(origin, label))
     }
 
+    /// The line of the run that holds `source`'s line `line`: none for a line without an
+    /// origin. It ends there unless line `line + 1` comes from the same commit.
+    pub(crate) fn stem(&self, source: Source, line: usize) -> Option<Stem> {
+        let origin = self.origins.line(source, line)?;
+        let goes_on = self
+            .origins
+            .line(source, line + 1)
+            .is_some_and(|next| next.change.commit == origin.change.commit);
+        Some(Stem {
+            characters: axis_characters(origin, self.kind),
+            slot: slot_of(&self.slots, origin, self.kind),
+            ends: !goes_on,
+        })
+    }
+
     /// The heading of `source`'s pane, titled `title`.
     pub(crate) fn heading(&self, source: Source, title: &SharedString) -> HeadingText {
         let revision = self.revisions.iter().find(|(s, _)| *s == source).map(|(_, origin)| origin);
@@ -325,13 +399,17 @@ impl OriginColumn {
                         unique: unique_of(origin, self.kind),
                         full: None,
                     };
+                    let characters = axis_characters(origin, self.kind);
                     let (source, first) = (key.source, lines.start);
                     let (slots, kind) = (Arc::clone(&self.slots), self.kind);
                     let (of, at) = (Arc::clone(annotation), key.index);
                     let chip = move |row_height, _: &mut gpui_kit::Window, cx: &mut App| {
                         let slot =
                             of.origins.get(at).and_then(|origin| slot_of(&slots, origin, kind));
-                        origin_chip(label_chip_id(source, first), &id, slot, size, row_height, cx)
+                        let chip = origin_chip(label_chip_id(source, first), &id, slot, cx);
+                        let stem = Stem { characters, slot, ends: true };
+                        let line = label_line_id(source, first);
+                        origin_run(Some(chip), line, stem, size, row_height, cx)
                     };
                     let (annotation, index) = (Arc::clone(annotation), key.index);
                     let hover = move |window: &mut gpui_kit::Window, cx: &mut App| {

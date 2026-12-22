@@ -11,10 +11,12 @@ use gpui_kit::{
 use merge_app::diff_window::{
     DIFF_DEBOUNCE, DiffFile, DiffLookup, DiffSettings, DiffWindow, Origin as DiffOrigin, pane_id,
 };
-use merge_app::origin_column::{OriginCell, RevisionChip, Visibility, label_chip_id};
+use merge_app::origin_column::{
+    OriginCell, RevisionChip, Visibility, label_chip_id, label_line_id,
+};
 use merge_app::window::{
     ORIGIN_DEBOUNCE, OriginLookup, WindowSettings, cell_id, line_pick_id, origin_chip_id,
-    revision_chip_id, working_copy_mark_id,
+    origin_line_id, revision_chip_id, working_copy_mark_id,
 };
 use merge_app::{MergeWindow, ToggleOriginColumn, Typography};
 use std::ops::Range;
@@ -848,6 +850,119 @@ fn a_diff_panes_chips_of_adjacent_runs_do_not_touch(cx: &mut TestAppContext) {
     assert!(first.size.height < row, "{:?} fills a row of {row:?}", first.size.height);
 }
 
+// The line that joins the lines of one run (docs/STYLE.md § Controls).
+
+/// The bounds of `id` in `window`, when it shows.
+fn try_bounds_of(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    id: &ElementId,
+) -> Option<Bounds<Pixels>> {
+    let mut bounds = None;
+    act(cx, window, |window, cx| {
+        window.render_frame(cx);
+        bounds = window.try_find(id.clone()).map(|found| found.bounds());
+    });
+    bounds
+}
+
+/// Layout rounds to device pixels.
+fn assert_near(found: Pixels, expected: Pixels, what: &str) {
+    assert!((found - expected).abs() <= px(0.5), "{what}: {found:?}, expected {expected:?}");
+}
+
+#[gpui_kit::test]
+fn a_diff_panes_line_runs_from_the_chip_to_the_end_of_its_run(cx: &mut TestAppContext) {
+    let fixture = worked_on();
+    let path = fixture.root().join(PATH).into_std_path_buf();
+    let lookup =
+        DiffLookup::Native { repo: Handoff::new(RunRepository::of_file(&path)), path, rev: None };
+    let d = diff_with_column(cx, Some(lookup));
+    settle(cx);
+    let left = Source::Side(0);
+    // Lines 0 and 1 come from `one`, line 2 from `two`.
+    let [first, next] = [0, 2].map(|line| bounds_of(cx, d.window, &label_chip_id(left, line)));
+    let line = bounds_of(cx, d.window, &label_line_id(left, 0));
+    assert_near(line.top(), first.bottom(), "it starts under the chip");
+    assert_near(line.center().x, first.center().x, "it is at the middle of the chip");
+    let inset = (Typography::default().line_height() - first.size.height) / 2.;
+    assert_near(next.top() - line.bottom(), inset * 2., "it ends as far in as the chip starts");
+    let alone = bounds_of(cx, d.window, &label_line_id(left, 2));
+    assert_near(alone.size.height, px(0.), "a run of one line has no line");
+}
+
+#[gpui_kit::test]
+fn a_top_panes_line_joins_the_rows_of_a_run_over_its_filler_rows(cx: &mut TestAppContext) {
+    const LONGER: &str = "a\nb\nc\nZ\n";
+    const INSERTED: &str = "a\nX\nb\nc\n";
+    let fixture = vcs_git::testing::Fixture::new();
+    let one = fixture.commit("one", &[(PATH, BASE.as_bytes())]);
+    fixture.commit("left", &[(PATH, LONGER.as_bytes())]);
+    let right = fixture.commit_on(&[one], "right", &[(PATH, INSERTED.as_bytes())]);
+    fixture.write_pseudo_ref("MERGE_HEAD", right);
+    fixture.write(PATH, b"<<<<<<< ours\n");
+    let settings = WindowSettings {
+        origins: Some(lookup(&fixture)),
+        origin_column: Visibility::Shown,
+        ..WindowSettings::default()
+    };
+    let (window, _view, _) = open_with(cx, doc(BASE, LONGER, INSERTED), &settings);
+    cx.run_until_parked();
+    // Left: a, filler, b, c, Z. Right: a, X, b, c, filler.
+    let chip = bounds_of(cx, window, &origin_chip_id(0, RowIx::new(0)));
+    let mut line = |pane, row| {
+        let row = RowIx::new(row);
+        let cell = bounds_of(cx, window, &cell_id(pane, row));
+        try_bounds_of(cx, window, &origin_line_id(pane, row, 0)).map(|line| (cell, line))
+    };
+    let (head, start) = line(0, 0).expect("the run of `one` starts");
+    assert_near(start.top(), chip.bottom(), "under the chip");
+    assert_near(start.bottom(), head.bottom(), "to the next row");
+    for row in [1, 2] {
+        let (cell, line) = line(0, row).expect("the run goes on");
+        assert_near(line.top(), cell.top(), "from the row before");
+        assert_near(line.bottom(), cell.bottom(), "to the row after");
+        assert_near(line.center().x, chip.center().x, "at the middle of the chip");
+    }
+    let (last, end) = line(0, 3).expect("the run ends");
+    assert_near(end.top(), last.top(), "from the row before");
+    let inset = (Typography::default().line_height() - chip.size.height) / 2.;
+    assert_near(last.bottom() - end.bottom(), inset, "in from the end of the run");
+    let (_, alone) = line(0, 4).expect("Z is a run");
+    assert_near(alone.size.height, px(0.), "a run of one line has no line");
+    assert!(line(1, 4).is_none(), "no run goes over the filler row under c");
+}
+
+#[gpui_kit::test]
+fn a_top_panes_line_goes_down_each_row_that_a_line_wraps_to(cx: &mut TestAppContext) {
+    let wide = format!("{}\n", "word ".repeat(100));
+    let fixture = vcs_git::testing::Fixture::new();
+    fixture.commit("one", &[(PATH, wide.as_bytes())]);
+    fixture.write(PATH, b"<<<<<<< ours\n");
+    let settings = WindowSettings {
+        origins: Some(lookup(&fixture)),
+        origin_column: Visibility::Shown,
+        soft_wrap: true,
+        ..WindowSettings::default()
+    };
+    let (window, view, _) = open_with(cx, doc(&wide, &wide, &wide), &settings);
+    cx.run_until_parked();
+    act(cx, window, TestWindowExt::render_frame);
+    let rows = cx.read(|cx| view.read(cx).row_heights().of(0).len());
+    assert!(rows > 2, "the line wraps to {rows} rows");
+    let row = RowIx::new(0);
+    let chip = bounds_of(cx, window, &origin_chip_id(0, row));
+    let lines: Vec<_> =
+        (0..rows).map(|sub| bounds_of(cx, window, &origin_line_id(0, row, sub))).collect();
+    assert_near(lines[0].top(), chip.bottom(), "under the chip");
+    for pair in lines.windows(2) {
+        assert_near(pair[1].top(), pair[0].bottom(), "without a gap");
+    }
+    let row_height = Typography::default().line_height();
+    let inset = (row_height - chip.size.height) / 2.;
+    assert_near(lines[rows - 1].size.height, row_height - inset, "the last row has the foot");
+}
+
 /// Whether `window` takes Blame, which its key binding needs.
 fn blame_available(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
     let mut available = false;
@@ -1110,6 +1225,21 @@ mod jj_repo {
             assert_eq!(chip.left() - mark.right(), MARK_GAP, "pane {pane}");
             true
         })
+    }
+
+    #[gpui_kit::test]
+    fn the_at_sign_and_its_line_are_on_the_axis_of_the_ids(cx: &mut TestAppContext) {
+        let (d, _fixture, _) = open_jj_native(cx, |_| "@-".to_owned(), IdKind::Change);
+        act(cx, d.window, |window, cx| {
+            window.dispatch_action(Box::new(ToggleOriginColumn), cx);
+        });
+        let right = Source::Side(1);
+        // Line 0 comes from `@-`, line 1 from `@`.
+        let [id, at] = [0, 1].map(|line| bounds_of(cx, d.window, &label_chip_id(right, line)));
+        assert!(at.size.width < id.size.width, "{at:?} is one character, {id:?} an ID");
+        assert_near(at.center().x, id.center().x, "the chips");
+        let line = bounds_of(cx, d.window, &label_line_id(right, 1));
+        assert_near(line.center().x, id.center().x, "the line");
     }
 
     #[gpui_kit::test]

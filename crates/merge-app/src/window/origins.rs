@@ -8,10 +8,10 @@ use merge_core::index::Line;
 use merge_core::merge3::Source;
 use merge_core::text::Text;
 use merge_session::origin;
-use merge_view::rows::RowIx;
+use merge_view::rows::{self, Row, RowIx};
 use vcs::VcsError;
 
-use crate::origin_column::{Annotated, ColumnSize, Described, OriginCell, RevisionChip};
+use crate::origin_column::{Annotated, ColumnSize, Described, OriginCell, RevisionChip, Stem};
 use crate::{ToggleOriginColumn, ignore_closed_view};
 
 use super::{MergeWindow, OriginLookup};
@@ -89,6 +89,19 @@ impl MergeWindow {
                 .collect::<Vec<_>>()
                 .into_iter()
         })
+    }
+
+    /// The line of the origin column on aligned row `row`, pane by pane, for the last of its
+    /// display rows when `last`. A run that goes on after filler rows has its line on them.
+    pub(super) fn row_stems(&self, row: &Row, last: bool) -> Vec<Option<Stem>> {
+        let region = self.session.document().region(row.region);
+        let stem = |(source, &cell): (Source, &Option<usize>)| {
+            // Filler rows are after a region's lines, so the line over them is its last.
+            let line = cell.or_else(|| rows::range(region, source).end.checked_sub(1))?;
+            let stem = self.origin_column.stem(source, line)?;
+            (cell.is_some() || !stem.ends).then_some(Stem { ends: stem.ends && last, ..stem })
+        };
+        self.panes.sources().into_iter().zip(&row.cells).map(stem).collect()
     }
 
     /// The origin of result line `line`, as its gutter shows it; none for a line without one.

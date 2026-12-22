@@ -279,7 +279,9 @@ pub fn deleted_lines(region: &Region, source: Source) -> Option<usize> {
         .then_some(base)
 }
 
-fn range(region: &Region, source: Source) -> std::ops::Range<usize> {
+/// The lines of `source` in `region`. Its rows show them from the first, then filler rows.
+#[must_use]
+pub fn range(region: &Region, source: Source) -> std::ops::Range<usize> {
     match source {
         Source::Side(i) => region.sides[i].clone(),
         Source::Base(i) => region.bases[i].clone(),

@@ -17,6 +17,7 @@ use merge_config::settings::{Colour, Colours, DEFAULT_COLOURS, Themed};
 use vcs::{ChangeInfo, IdKind};
 
 use crate::menu_button::{Item, RightClickMenu, Run};
+use crate::pick_list::MARKED_BAND;
 use crate::strings;
 
 /// The ID's text size in a list: two px under the chrome's 12 px, as a monospace font looks
@@ -41,6 +42,10 @@ const HUE_STEP: f32 = 0.381_966;
 /// The saturation and lightness of those fills in a light and in a dark theme.
 const LIGHT_SERIES: (f32, f32) = (0.75, 0.87);
 const DARK_SERIES: (f32, f32) = (0.45, 0.24);
+/// The saturation and lightness of the line that joins a run of lines from one change, in a
+/// light and in a dark theme: at least 3:1 on the background, for each hue.
+const LIGHT_LINE: (f32, f32) = (0.55, 0.38);
+const DARK_LINE: (f32, f32) = (0.55, 0.6);
 
 /// What an ID on a chip names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,12 +199,24 @@ fn prefix(id: &ShortId) -> Option<Range<usize>> {
     id.unique.filter(|&len| len > 0).map(|len| 0..len.min(id.text.len()))
 }
 
-/// The fill of change `slot` of a series that tells changes apart, counted from 0.
-fn series_fill(slot: usize, dark: bool) -> Hsla {
+/// The hue of change `slot` of a series that tells changes apart, counted from 0.
+fn series_hue(slot: usize) -> f32 {
     #[expect(clippy::cast_precision_loss, reason = "a rounded hue is still a hue")]
-    let h = (HUE_STEP.mul_add(slot as f32, FIRST_HUE)).fract();
+    let hue = HUE_STEP.mul_add(slot as f32, FIRST_HUE);
+    hue.fract()
+}
+
+/// The fill of change `slot` of the series.
+fn series_fill(slot: usize, dark: bool) -> Hsla {
     let (s, l) = if dark { DARK_SERIES } else { LIGHT_SERIES };
-    Hsla { h, s, l, a: 1. }
+    Hsla { h: series_hue(slot), s, l, a: 1. }
+}
+
+/// The colour of the line that joins the lines of change `slot` of the series, or of jj's `@`
+/// without one.
+pub(crate) fn series_line(slot: Option<usize>, dark: bool) -> Hsla {
+    let (s, l) = if dark { DARK_LINE } else { LIGHT_LINE };
+    Hsla { h: slot.map_or(MARKED_BAND.h, series_hue), s, l, a: 1. }
 }
 
 /// `id` on the chip of change `slot` in its series.
@@ -292,6 +309,24 @@ mod tests {
             let fill = series_fill(slot, dark);
             let ratio = contrast(text_on(fill).into(), fill.into());
             assert!(ratio >= READABLE, "slot {slot}, dark {dark}: {ratio:.2}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_line_of_a_run_shows_on_the_background_in_both_themes(cx: &mut TestAppContext) {
+        /// WCAG's least contrast for a mark.
+        const VISIBLE: f32 = 3.;
+        cx.update(gpui_kit::init);
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            cx.update(|cx| {
+                Theme::change(mode, None, cx);
+                let theme = cx.theme();
+                for slot in (0..500).map(Some).chain([None]) {
+                    let line = series_line(slot, theme.is_dark());
+                    let ratio = contrast(line.into(), theme.background.into());
+                    assert!(ratio >= VISIBLE, "{mode:?}, slot {slot:?}: {ratio:.2}");
+                }
+            });
         }
     }
 
