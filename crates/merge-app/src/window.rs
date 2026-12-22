@@ -58,6 +58,7 @@ use merge_view::marks::{self, Band, Tone};
 use merge_view::merge_fold::{self, MergeFold, MergeOpened};
 use merge_view::moves::{self, MoveEnd};
 use merge_view::nav::{self, Pin, Sides, Target};
+use merge_view::origin::WORKING_COPY_MARK;
 use merge_view::placeholder;
 use merge_view::rows::{self, PaneError, PaneSet, RowIx, RowMap};
 use merge_view::ruler::RulerMark;
@@ -90,6 +91,7 @@ use crate::origin_column::{
 };
 use crate::output_watch::OutputWatch;
 use crate::pane_scroll::PaneScroll;
+use crate::pick_list::marked;
 use crate::recorder::Recorded;
 use crate::recovery::{JournalTasks, Journaled as _};
 use crate::ruler;
@@ -351,6 +353,12 @@ pub fn cell_text_part_id(pane: usize, row: RowIx, sub: usize) -> ElementId {
 #[must_use]
 pub fn revision_chip_id(pane: usize) -> ElementId {
     ElementId::Name(format!("revision-{pane}").into())
+}
+
+/// The `@` before the revision chip of `pane`'s heading, when the pane shows jj's `@`.
+#[must_use]
+pub fn working_copy_mark_id(pane: usize) -> ElementId {
+    ElementId::Name(format!("working-copy-mark-{pane}").into())
 }
 
 /// The origin column cell of `pane` on `row`, which holds the hover card.
@@ -3412,32 +3420,42 @@ fn pane_heading(
                         .text_ellipsis_start()
                         .child(title),
                 )
-                .children(
-                    chip.map(|chip| {
-                        revision_chip_element(text_size, revision_chip_id(pane), chip, cx)
-                    }),
-                )
+                .children(chip.map(|chip| revision_chip_element(text_size, pane, chip, cx)))
                 .children(controls),
         )
         .child(div().h(ACCENT_HEIGHT).w_full().bg(accent))
 }
 
 /// The chip naming the commit a pane's input shows, with its hover card and its copy menu. It
-/// keeps its width while the title loses its start.
+/// keeps its width while the title loses its start. The mark of jj's `@` is before it, as in
+/// the lists.
 pub(crate) fn revision_chip_element(
     text_size: Pixels,
-    id: ElementId,
+    pane: usize,
     chip: RevisionChip,
     cx: &App,
 ) -> AnyElement {
-    let RevisionChip { id: revision, kind, hover } = chip;
+    let RevisionChip { id: revision, kind, hover, working_copy } = chip;
+    let id = revision_chip_id(pane);
     let menu = format!("{id}-menu");
     let element = id_chip(&revision, Named::Revision(kind), cx)
         .id(id)
         .test_support()
         .text_size(text_size * CHIP_TEXT_SCALE)
         .tooltip(crate::tooltip::build(hover));
-    copyable(menu, element, revision.full.as_ref())
+    let element = copyable(menu, element, revision.full.as_ref());
+    if !working_copy {
+        return element;
+    }
+    let theme = cx.theme();
+    let mark = marked(&SharedString::new_static(WORKING_COPY_MARK), theme)
+        .id(working_copy_mark_id(pane))
+        .test_support()
+        .font_family(theme.mono_font_family.clone())
+        .font_weight(FontWeight::NORMAL)
+        .text_size(text_size * CHIP_TEXT_SCALE)
+        .text_color(theme.foreground);
+    h_flex().flex_none().gap_1().child(mark).child(element).into_any_element()
 }
 
 /// A pane's heading, as the window draws it.

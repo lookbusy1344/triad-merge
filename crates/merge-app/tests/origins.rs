@@ -14,6 +14,7 @@ use merge_app::diff_window::{
 use merge_app::origin_column::{OriginCell, RevisionChip, Visibility, label_chip_id};
 use merge_app::window::{
     ORIGIN_DEBOUNCE, OriginLookup, WindowSettings, cell_id, line_pick_id, origin_chip_id,
+    revision_chip_id, working_copy_mark_id,
 };
 use merge_app::{MergeWindow, ToggleOriginColumn, Typography};
 use std::ops::Range;
@@ -1062,5 +1063,95 @@ mod jj_repo {
         assert_eq!(text.title.as_ref(), "two", "the title names neither ID");
         let (left, _) = text.chip.map(chip_parts).expect("the chip names the commit");
         assert!(two.commit.starts_with(&left), "{left} shortens {}", two.commit);
+    }
+
+    /// The labels of `side`'s gutter in the diff window.
+    fn side_labels(cx: &mut TestAppContext, d: &Diff, side: Side) -> Vec<(Range<usize>, String)> {
+        let editor = cx.read(|cx| d.view.read(cx).editor(side).clone());
+        editor_labels(cx, &editor).expect("the column shows")
+    }
+
+    #[gpui_kit::test]
+    fn a_jj_diff_marks_the_working_copys_lines_with_an_at_sign(cx: &mut TestAppContext) {
+        for kind in [IdKind::Change, IdKind::Commit] {
+            let (d, _fixture, _) = open_jj_native(cx, |_| "@-".to_owned(), kind);
+            act(cx, d.window, |window, cx| {
+                window.dispatch_action(Box::new(ToggleOriginColumn), cx);
+            });
+            let marked = |cx: &mut TestAppContext, side| {
+                side_labels(cx, &d, side)
+                    .into_iter()
+                    .filter_map(|(lines, label)| (label == "@").then_some(lines))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(marked(cx, Side::Left), [0..0; 0], "{kind:?}: `@-` holds the left side");
+            assert_eq!(marked(cx, Side::Right), vec![1..2; 1], "{kind:?}");
+            type_at(cx, &d, Side::Right, 0, "new\n");
+            settle(cx);
+            assert_eq!(marked(cx, Side::Right), [0..1, 2..3], "{kind:?}: a typed line");
+        }
+    }
+
+    /// The space between the `@` of a heading and the chip after it (docs/STYLE.md § Controls).
+    const MARK_GAP: Pixels = px(4.);
+
+    /// The panes, of the first two, whose heading shows `@` before its chip.
+    fn marked_headings(cx: &mut TestAppContext, window: AnyWindowHandle) -> [bool; 2] {
+        act(cx, window, TestWindowExt::render_frame);
+        [0, 1].map(|pane| {
+            let mut mark = None;
+            act(cx, window, |window, _| {
+                mark = window.try_find(working_copy_mark_id(pane)).map(|found| found.bounds());
+            });
+            let Some(mark) = mark else {
+                return false;
+            };
+            let chip = bounds_of(cx, window, &revision_chip_id(pane));
+            assert_eq!(chip.left() - mark.right(), MARK_GAP, "pane {pane}");
+            true
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_jj_diff_marks_the_heading_of_the_working_copy(cx: &mut TestAppContext) {
+        for kind in [IdKind::Change, IdKind::Commit] {
+            let (d, _fixture, _) = open_jj_native(cx, |_| "@-".to_owned(), kind);
+            assert_eq!(marked_headings(cx, d.window), [false, true], "{kind:?}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_jj_merge_marks_the_heading_and_the_lines_of_the_working_copy_commit(
+        cx: &mut TestAppContext,
+    ) {
+        let fixture = vcs_jj::testing::Fixture::new();
+        let base = fixture.commit("base", &[(PATH, BASE.as_bytes())]);
+        let working = fixture.commit_on(&[&base], "working", &[(PATH, LEFT.as_bytes())]);
+        fixture.edit(&working);
+        let cwd = fixture.root().as_std_path().to_owned();
+        let output = cwd.join(PATH);
+        let settings = WindowSettings {
+            origins: Some(OriginLookup {
+                repo: Handoff::new(RunRepository::of_merge(Some(&cwd), Some(&output))),
+                output,
+                title: Some(PATH.to_owned()),
+                cwd,
+            }),
+            origin_column: Visibility::Shown,
+            ..WindowSettings::default()
+        };
+        let (window, view, _) = open_with(cx, merge(), &settings);
+        cx.run_until_parked();
+        assert_eq!(marked_headings(cx, window), [true, false], "the left side is `@`");
+        let label = |cx: &mut TestAppContext, row| {
+            cx.read(|cx| view.read(cx).origin_cell(0, RowIx::new(row)))
+                .and_then(|cell| cell.label)
+                .map(String::from)
+        };
+        assert_eq!(label(cx, 0).as_deref(), Some("@"));
+        let below = label(cx, 1).expect("the base wrote the next line");
+        assert!(base.change_id.starts_with(&below), "{below} shortens {}", base.change_id);
+        let result = result_labels(cx, &view).expect("the column shows");
+        assert_eq!(result[0], (0..1, "@".to_owned()));
     }
 }

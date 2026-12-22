@@ -832,6 +832,7 @@ impl JjRepository {
             change: self.change_info(commit)?,
             author: author.name.clone(),
             time: timestamp(&author.timestamp),
+            working_copy: self.repo.view().get_wc_commit_id(&self.workspace) == Some(commit.id()),
         })
     }
 }

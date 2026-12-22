@@ -60,7 +60,7 @@ use merge_view::diff::{
 use merge_view::fold::{self, FillerNote, Fold, FoldRow, Opened};
 use merge_view::scroll::{Follow, ScrollSync, TopAnchor};
 use merge_view::spacer::RegionSpacer;
-use vcs::{Annotation, IdKind, RepoKind, VcsError};
+use vcs::{Annotation, IdKind, LineOrigin, RepoKind, VcsError};
 
 use crate::blink::{self, EdgeBar, Flash, SearchSteps};
 use crate::editor_sync::{self, Caret};
@@ -83,7 +83,6 @@ use crate::toolbar::{self, DIFF_GROUPS, Labels};
 use crate::unified_pane::{UnifiedLook, UnifiedPane};
 use crate::window::{
     INTRALINE_ALPHA, Opening, SCROLL_EPSILON, SOFT_WRAP_MAX_LINES, Syntax, revision_chip_element,
-    revision_chip_id,
 };
 use crate::wrap::Wrap;
 use crate::{
@@ -304,6 +303,9 @@ impl DiffLookup {
 struct Carried {
     text: Text,
     annotation: Arc<Annotation>,
+    /// The origin of the lines the user changes: jj's `@`, when the pane shows it. In each
+    /// other pane a changed line has none.
+    changed: Option<Arc<LineOrigin>>,
 }
 
 #[derive(Debug, Clone)]
@@ -1201,12 +1203,18 @@ impl DiffWindow {
                 return;
             }
         };
+        let working_copies: Vec<Option<Arc<LineOrigin>>> = described
+            .iter()
+            .map(|shown| shown.as_ref().ok()?.as_ref().filter(|origin| origin.working_copy))
+            .map(|origin| origin.cloned().map(Arc::new))
+            .collect();
         self.origin_column.described(SIDES.map(|side| Source::Side(index(side))), described);
-        for ((side, text), annotation) in SIDES.into_iter().zip(texts).zip(annotated) {
+        let sides = SIDES.into_iter().zip(texts).zip(working_copies);
+        for (((side, text), changed), annotation) in sides.zip(annotated) {
             match annotation {
                 Ok(Some(annotation)) => {
                     self.pane_mut(side).annotated =
-                        Some(Carried { text, annotation: Arc::new(annotation) });
+                        Some(Carried { text, annotation: Arc::new(annotation), changed });
                 }
                 Ok(None) => {}
                 Err(error) => {
@@ -2793,12 +2801,7 @@ impl DiffWindow {
                             .child(title),
                     )
                     .children(chip.map(|chip| {
-                        revision_chip_element(
-                            self.typography.size,
-                            revision_chip_id(index(side)),
-                            chip,
-                            cx,
-                        )
+                        revision_chip_element(self.typography.size, index(side), chip, cx)
                     })),
             )
             .child(
@@ -2999,10 +3002,17 @@ fn language_of(files: [&DiffFile; 2], title: Option<&str>) -> Option<Language> {
         .or_else(|| Language::of_scripts(files.map(|file| file.text.content())))
 }
 
-/// Each pane's annotation carried onto its current text, `texts`, left then right.
+/// Each pane's annotation carried onto its current text, `texts`, left then right. Changed
+/// lines take [`Carried::changed`].
 fn carried(origins: &[Option<Carried>; 2], texts: [&Text; 2]) -> [Option<Annotation>; 2] {
     std::array::from_fn(|n| {
-        origins[n].as_ref().map(|from| carry(&from.annotation, &from.text, texts[n]))
+        origins[n].as_ref().map(|from| {
+            let kept = carry(&from.annotation, &from.text, texts[n]);
+            match &from.changed {
+                Some(origin) => kept.filled(texts[n].line_count(), origin),
+                None => kept,
+            }
+        })
     })
 }
 

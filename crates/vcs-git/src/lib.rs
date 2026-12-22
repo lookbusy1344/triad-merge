@@ -251,6 +251,7 @@ impl GitRepository {
             change: change_info(&commit)?,
             author: author.name.to_string(),
             time: Timestamp { seconds: time.seconds, offset_seconds: time.offset },
+            working_copy: false,
         })
     }
 

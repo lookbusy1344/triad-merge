@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::convert::Infallible;
 use std::hash::Hash;
 use std::ops::Range;
 
@@ -22,6 +23,8 @@ pub struct LineOrigin {
     pub author: String,
     /// When the author made the change.
     pub time: Timestamp,
+    /// Whether the commit is jj's working-copy commit, `@`. git's working tree is no commit.
+    pub working_copy: bool,
 }
 
 /// Lines `lines` of a file come from `origins[origin]`.
@@ -34,7 +37,8 @@ pub struct OriginRun {
 /// The origins of one file's lines. Each commit appears once in `origins`, in the order its
 /// first line appears. The runs lie in order without overlapping, and touching runs have
 /// different origins. A line no run covers has no origin: a backend covers every line, and an
-/// annotation carried onto edited text leaves the changed lines out.
+/// annotation carried onto edited text leaves the changed lines out, until
+/// [`Annotation::filled`] gives them one.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Annotation {
     pub origins: Vec<LineOrigin>,
@@ -73,6 +77,30 @@ impl Annotation {
         Ok(annotation)
     }
 
+    /// The annotation of a text of `lines` lines, with `origin` for each line that has none.
+    #[must_use]
+    pub fn filled(self, lines: usize, origin: &LineOrigin) -> Self {
+        let commit = &origin.change.full.commit;
+        let known = self.origins.iter().position(|held| held.change.full.commit == *commit);
+        let fill = known.unwrap_or(self.origins.len());
+        let mut runs = Vec::with_capacity(self.runs.len() * 2 + 1);
+        let mut covered = 0;
+        for run in self.runs {
+            if covered < run.lines.start {
+                runs.push((covered..run.lines.start, fill));
+            }
+            covered = run.lines.end;
+            runs.push((run.lines, run.origin));
+        }
+        if covered < lines {
+            runs.push((covered..lines, fill));
+        }
+        let Ok(filled) = Self::from_runs(runs, |&at| {
+            Ok::<_, Infallible>(self.origins.get(at).unwrap_or(origin).clone())
+        });
+        filled
+    }
+
     /// The origin of line `line`, or `None` past the last line.
     #[must_use]
     pub fn origin(&self, line: usize) -> Option<&LineOrigin> {
@@ -93,12 +121,13 @@ mod tests {
             change: ChangeInfo {
                 commit: format!("c-{summary}"),
                 change_id: None,
-                full: crate::FullIds::default(),
+                full: crate::FullIds { commit: format!("c-{summary}"), change: None },
                 summary: Some(summary.to_owned()),
                 unique: crate::UniquePrefixes::default(),
             },
             author: "triad".to_owned(),
             time: Timestamp { seconds: 0, offset_seconds: 0 },
+            working_copy: false,
         }
     }
 
@@ -146,6 +175,35 @@ mod tests {
             (0..6).map(summary).collect::<Vec<_>>(),
             [Some("a"), Some("a"), Some("b"), Some("a"), Some("a"), None]
         );
+    }
+
+    #[test]
+    fn filling_gives_the_lines_without_an_origin_the_one_given() {
+        let gaps = Annotation {
+            origins: vec![origin("a"), origin("b")],
+            runs: vec![run(1..2, 0), run(4..5, 1)],
+        };
+        let filled = gaps.filled(7, &origin("at"));
+        assert_eq!(filled.origins, [origin("at"), origin("a"), origin("b")]);
+        assert_eq!(
+            filled.runs,
+            [run(0..1, 0), run(1..2, 1), run(2..4, 0), run(4..5, 2), run(5..7, 0)]
+        );
+    }
+
+    #[test]
+    fn filling_joins_the_runs_the_origin_already_has() {
+        let (held, _) = build(&[(0..1, "a"), (1..2, "at")]);
+        let filled = held.filled(4, &origin("at"));
+        assert_eq!(filled.origins, [origin("a"), origin("at")]);
+        assert_eq!(filled.runs, [run(0..1, 0), run(1..4, 1)]);
+    }
+
+    #[test]
+    fn filling_leaves_a_covered_and_an_empty_text_as_they_are() {
+        let (covered, _) = build(&[(0..2, "a")]);
+        assert_eq!(covered.clone().filled(2, &origin("at")), covered);
+        assert_eq!(Annotation::default().filled(0, &origin("at")), Annotation::default());
     }
 
     #[test]

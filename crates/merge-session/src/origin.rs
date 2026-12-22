@@ -37,8 +37,8 @@ pub enum Fit {
     /// same line there.
     Exact,
     /// The input is the working copy, or the index, on top of the revision. Lines the revision
-    /// holds keep their origins, carried by [`carry`]; changed lines have
-    /// none.
+    /// holds keep their origins, carried by [`carry`]. Changed lines come from jj's `@`, which
+    /// the working copy shows. In git they have none.
     Changed,
 }
 
@@ -122,7 +122,9 @@ impl Found {
 
     /// Each input's annotation, `inputs` in the order the lookup took them: none without a
     /// source, or when the file does not exist at its commit. A `Changed` input takes its
-    /// commit's annotation carried onto its text. Each input fails on its own.
+    /// commit's annotation carried onto its text. When the input shows a commit, jj's `@`, that
+    /// commit is the origin of each other line, and of a whole file that the source's commit
+    /// does not hold. Each input fails on its own.
     ///
     /// # Errors
     ///
@@ -131,9 +133,12 @@ impl Found {
     pub fn annotate(&self, inputs: &[&Text]) -> Vec<Result<Option<Annotation>, VcsError>> {
         self.sources
             .iter()
+            .zip(&self.revisions)
             .zip(inputs)
-            .map(|(source, input)| match (&self.repo, source) {
-                (Some(repo), Some(source)) => annotation(repo.as_ref(), source, input),
+            .map(|((source, shown), input)| match (&self.repo, source) {
+                (Some(repo), Some(source)) => {
+                    annotation(repo.as_ref(), source, shown.as_ref(), input)
+                }
                 _ => Ok(None),
             })
             .collect()
@@ -320,24 +325,32 @@ fn diff_tool_in(
     }
 }
 
-/// `source`'s annotation, as [`Found::annotate`] gives it.
+/// `source`'s annotation, as [`Found::annotate`] gives it, for an input that shows the commit
+/// `shown`.
 fn annotation(
     repo: &dyn Repository,
     source: &Source,
+    shown: Option<&CommitId>,
     input: &Text,
 ) -> Result<Option<Annotation>, VcsError> {
-    let Some(annotation) = repo.annotate(&source.path, &source.commit)? else {
-        return Ok(None);
-    };
+    let annotation = repo.annotate(&source.path, &source.commit)?;
     match source.fit {
-        Fit::Exact => Ok(Some(annotation)),
+        Fit::Exact => Ok(annotation),
         Fit::Changed => {
+            let changed = shown.map(|commit| repo.describe(commit)).transpose()?;
+            let fill = |kept: Annotation| match &changed {
+                Some(origin) => kept.filled(input.line_count(), origin),
+                None => kept,
+            };
+            let Some(annotation) = annotation else {
+                return Ok(changed.is_some().then(|| fill(Annotation::default())));
+            };
             let rev = RevSpec::Commit(source.commit.clone());
             let Some(bytes) = repo.file_at(&source.path, &rev)? else {
                 return Ok(None);
             };
             match Text::decode(bytes) {
-                Ok(from) => Ok(Some(carry(&annotation, &from, input))),
+                Ok(from) => Ok(Some(fill(carry(&annotation, &from, input)))),
                 // A binary revision shares no lines with a text input: nothing to carry.
                 Err(error) => {
                     tracing::debug!(%error, path = %source.path, "the revision is not text");
@@ -570,6 +583,7 @@ mod carry_tests {
             },
             author: "Ada".to_owned(),
             time: Timestamp { seconds: 0, offset_seconds: 0 },
+            working_copy: false,
         }
     }
 

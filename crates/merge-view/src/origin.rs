@@ -83,7 +83,7 @@ impl Origins {
         self.line(source, cell?)
     }
 
-    /// The gutter label of a top pane's cell: the short ID of `kind` on the first line of each
+    /// The gutter label of a top pane's cell: the [`gutter_id`] of `kind` on the first line of each
     /// run of lines from one commit.
     #[must_use]
     pub fn cell_label(&self, source: Source, cell: Option<usize>, kind: IdKind) -> Option<&str> {
@@ -157,7 +157,7 @@ impl Origins {
         runs.into_iter().map(|(lines, key, _)| (lines, key)).collect()
     }
 
-    /// The gutter label of result line `line`: the short ID of `kind` on the first line of
+    /// The gutter label of result line `line`: the [`gutter_id`] of `kind` on the first line of
     /// each run of lines from one commit.
     #[must_use]
     pub fn result_label(&self, doc: &MergeDocument, line: usize, kind: IdKind) -> Option<&str> {
@@ -166,7 +166,7 @@ impl Origins {
     }
 }
 
-/// `origin`'s short ID of `kind`, unless the line above comes from the same commit.
+/// `origin`'s [`gutter_id`] of `kind`, unless the line above comes from the same commit.
 fn label<'a>(
     origin: Option<&'a LineOrigin>,
     above: Option<&LineOrigin>,
@@ -174,7 +174,7 @@ fn label<'a>(
 ) -> Option<&'a str> {
     let origin = origin?;
     let continues = above.is_some_and(|above| above.change.commit == origin.change.commit);
-    (!continues).then(|| short_id(origin, kind))
+    (!continues).then(|| gutter_id(origin, kind))
 }
 
 /// The runs of `lines` that come from one commit, each with the origin of its first line, in
@@ -271,7 +271,17 @@ fn lines(region: &Region, source: Source) -> Range<usize> {
     }
 }
 
-/// The ID a gutter shows for `origin` (spec §6.4): of `kind` under jj; git's commit.
+/// jj's mark for the working-copy commit, as `jj log` draws it.
+pub const WORKING_COPY_MARK: &str = "@";
+
+/// What a gutter names `origin` by (spec §5): [`WORKING_COPY_MARK`] for jj's working-copy
+/// commit, the [`short_id`] of `kind` for each other commit.
+#[must_use]
+pub fn gutter_id(origin: &LineOrigin, kind: IdKind) -> &str {
+    if origin.working_copy { WORKING_COPY_MARK } else { short_id(origin, kind) }
+}
+
+/// The short ID of `origin` (spec §6.4): of `kind` under jj; git's commit.
 #[must_use]
 pub fn short_id(origin: &LineOrigin, kind: IdKind) -> &str {
     origin.change.id(kind)
@@ -289,7 +299,8 @@ pub struct RevisionHeading<'t, 'o> {
 
 /// The heading of a pane titled `title` whose input shows the commit `origin`. The chip
 /// holds the short ID of `kind`. A title that starts with one of the commit's IDs as a word,
-/// as the title of a jj or git term without a label does, loses it and the space after it.
+/// as the title of a jj or git term without a label does, loses it and the space after it. A
+/// title that is only [`WORKING_COPY_MARK`] is empty for that commit, whose chip has the mark.
 #[must_use]
 pub fn revision_heading<'t, 'o>(
     origin: &'o LineOrigin,
@@ -306,6 +317,7 @@ pub fn revision_heading<'t, 'o>(
         .as_deref()
         .and_then(after_id)
         .or_else(|| after_id(&change.commit))
+        .or_else(|| (origin.working_copy && title == WORKING_COPY_MARK).then_some(""))
         .unwrap_or(title);
     RevisionHeading { title, id: short_id(origin, kind) }
 }
@@ -355,6 +367,7 @@ mod tests {
             },
             author: "Ada".to_owned(),
             time: Timestamp { seconds: 0, offset_seconds: 0 },
+            working_copy: false,
         }
     }
 
@@ -794,6 +807,19 @@ mod tests {
     }
 
     #[test]
+    fn a_heading_titled_with_the_mark_alone_leaves_the_mark_to_its_chip() {
+        let mut at = jj("1a2b3c4d", "kxqvmnop");
+        let title =
+            |at: &LineOrigin, title| revision_heading(at, title, IdKind::Change).title.to_owned();
+        assert_eq!(title(&at, "@"), "@", "a commit that is not the working copy's");
+        at.working_copy = true;
+        assert_eq!(title(&at, "@"), "");
+        for kept in ["@-", "@ at operation 1f2e", "a@b.txt"] {
+            assert_eq!(title(&at, kept), kept);
+        }
+    }
+
+    #[test]
     fn the_hover_names_the_change_author_time_and_summary() {
         let origin = LineOrigin {
             change: ChangeInfo {
@@ -806,6 +832,7 @@ mod tests {
             author: "Ada".to_owned(),
             // 2001-02-03T04:05:06Z, recorded at UTC+01:00.
             time: Timestamp { seconds: 981_173_106, offset_seconds: 3600 },
+            working_copy: false,
         };
         assert_eq!(
             hover_text(&origin, LocalOffset(jiff::tz::offset(-5))),
@@ -825,6 +852,7 @@ mod tests {
             },
             author: "Ada".to_owned(),
             time: Timestamp { seconds: 0, offset_seconds: -5400 },
+            working_copy: false,
         };
         assert_eq!(hover_text(&origin, LocalOffset::UTC), "1a2b3c4\nAda, 1970-01-01 00:00:00");
     }

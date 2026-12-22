@@ -406,8 +406,8 @@ pub(crate) fn inert(row: ListItem) -> ListItem {
     row.confirmed(true)
 }
 
-/// A row's or heading's mark, on its band.
-fn marked(mark: &SharedString, theme: &Theme) -> Div {
+/// The mark of a row, a heading or an origin column, on its band.
+pub(crate) fn marked(mark: &SharedString, theme: &Theme) -> Div {
     div().flex_none().px(MARK_PADDING).bg(MARKED_BAND).rounded(theme.radius).child(mark.clone())
 }
 
@@ -592,6 +592,22 @@ mod tests {
 
     use super::*;
     use crate::contrast::{contrast, over};
+
+    #[gpui_kit::test]
+    fn a_mark_reads_on_its_band_in_both_themes(cx: &mut TestAppContext) {
+        /// WCAG's least contrast for text.
+        const READABLE: f32 = 4.5;
+        cx.update(gpui_kit::init);
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            cx.update(|cx| {
+                Theme::change(mode, None, cx);
+                let theme = cx.theme();
+                let band = over(MARKED_BAND, theme.background.into());
+                let ratio = contrast(theme.foreground.into(), band);
+                assert!(ratio >= READABLE, "{mode:?}: {ratio:.2}");
+            });
+        }
+    }
 
     #[gpui_kit::test]
     fn a_value_that_needs_a_choice_reads_on_a_selected_row_in_both_themes(cx: &mut TestAppContext) {

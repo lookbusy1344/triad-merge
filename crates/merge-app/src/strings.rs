@@ -31,6 +31,7 @@ use merge_session::jj_native::{
 use merge_session::native::{LeftAt, Revision};
 use merge_session::recovery::Off;
 use merge_view::nav::Sides;
+use merge_view::origin::WORKING_COPY_MARK;
 use merge_view::status::{Divergence, Role, Status};
 use vcs::{ChangeInfo, IdKind, RepoKind};
 
@@ -301,9 +302,6 @@ fn marked_working_copy(row: Row) -> Row {
     let mark = Some(SharedString::new_static(WORKING_COPY_MARK));
     Row { label: Some(label), mark, ..row }
 }
-
-/// jj's mark for the working-copy commit, as `jj log` draws it.
-const WORKING_COPY_MARK: &str = "@";
 
 /// A listed commit's tooltip: its full change and commit IDs, the time `jj log` shows, and
 /// the whole description.

@@ -841,6 +841,68 @@ mod jj_repo {
         );
     }
 
+    /// Each run of the right side of `diff PATH`, with its full commit ID and whether that
+    /// commit is `@`.
+    fn right_runs(
+        path: &Path,
+        inputs: [&[u8]; 2],
+    ) -> Option<Vec<(std::ops::Range<usize>, String, bool)>> {
+        let [left, right] = inputs.map(text);
+        let found = find_diff(path, None, [&left, &right]).expect("the sources are found");
+        let [_, right] = found.annotate([&left, &right]);
+        let annotation = right.expect("the annotation succeeds")?;
+        let run = |run: &vcs::OriginRun| {
+            let origin = &annotation.origins[run.origin];
+            (run.lines.clone(), origin.change.full.commit.clone(), origin.working_copy)
+        };
+        Some(annotation.runs.iter().map(run).collect())
+    }
+
+    #[test]
+    fn the_changed_lines_of_a_jj_working_copy_come_from_its_commit() {
+        let fixture = vcs_jj::testing::Fixture::new();
+        let one = fixture.commit("one", &[(PATH, BASE)]);
+        let path = fixture.write(PATH, b"a\nnew\nb\nC\n");
+        let working = commit_at(fixture.root(), "@").into_string();
+        assert_eq!(
+            right_runs(path.as_std_path(), [BASE, b"a\nnew\nb\nC\n"]),
+            Some(vec![
+                (0..1, one.commit.clone(), false),
+                (1..2, working.clone(), true),
+                (2..3, one.commit, false),
+                (3..4, working, true),
+            ])
+        );
+    }
+
+    #[test]
+    fn every_line_of_a_file_new_in_a_jj_working_copy_comes_from_its_commit() {
+        let fixture = vcs_jj::testing::Fixture::new();
+        fixture.commit("one", &[(PATH, BASE)]);
+        let path = fixture.write("new.txt", b"x\ny\n");
+        let working = commit_at(fixture.root(), "@").into_string();
+        assert_eq!(
+            right_runs(path.as_std_path(), [b"", b"x\ny\n"]),
+            Some(vec![(0..2, working, true)])
+        );
+    }
+
+    #[test]
+    fn a_jj_working_copy_over_a_merge_or_a_binary_parent_has_no_origins() {
+        let fixture = vcs_jj::testing::Fixture::new();
+        fixture.commit("binary", &[(PATH, b"\0\x01\x02")]);
+        let path = fixture.write(PATH, LEFT);
+        assert_eq!(right_runs(path.as_std_path(), [b"", LEFT]), None, "a binary parent");
+
+        let fixture = vcs_jj::testing::Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[(PATH, BASE)]);
+        let left = fixture.commit_on(&[&base], "left", &[(PATH, LEFT)]);
+        let right = fixture.commit_on(&[&base], "right", &[("b.txt", RIGHT)]);
+        fixture.check_out(&[&left, &right]);
+        let path = fixture.write(PATH, LEFT);
+        assert_eq!(right_runs(path.as_std_path(), [LEFT, LEFT]), None, "several parents");
+    }
+
     #[test]
     fn a_jj_diff_against_a_merge_of_parents_shows_only_the_working_copy() {
         let fixture = vcs_jj::testing::Fixture::new();

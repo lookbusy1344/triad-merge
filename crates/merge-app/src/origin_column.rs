@@ -7,16 +7,18 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gpui_kit::base::input::{LineLabel, LineLabels};
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _,
     Pixels, SharedString, Styled as _, TestSupportExt as _, div, px,
 };
 use merge_core::merge3::Source;
-use merge_view::origin::{OriginKey, Origins, hover_text, revision_heading, short_id};
+use merge_view::origin::{OriginKey, Origins, gutter_id, hover_text, revision_heading};
 use vcs::{Annotation, ChangeInfo, IdKind, LineOrigin, VcsError};
 
 use crate::id_chip::{FullId, ShortId, chip_width, series_chip};
 use crate::local_offset;
+use crate::pick_list::marked;
 
 /// The space between the line numbers and the chips (`docs/STYLE.md` § Gutter order).
 const CHIP_GAP: Pixels = px(8.);
@@ -46,29 +48,29 @@ impl ColumnSize {
     }
 }
 
-/// The chip of the first line of a run, `id`, in the colour of `slot` and a row `row_height`
-/// tall: past the gap after the line numbers, at the middle of the row.
+/// The chip of the first line of a run, `id`, in a row `row_height` tall: past the gap after
+/// the line numbers, at the middle of the row. It has the colour of `slot`. Without one it is
+/// jj's `@`, on the band the lists mark it with.
 pub(crate) fn origin_chip(
     element: ElementId,
     id: &ShortId,
-    slot: usize,
+    slot: Option<usize>,
     size: ColumnSize,
     row_height: Pixels,
     cx: &App,
 ) -> AnyElement {
     let height = (size.text * CHIP_LINE_SCALE).min(row_height - CHIP_ROW_INSET * 2.);
+    let theme = cx.theme();
+    let chip = match slot {
+        Some(slot) => series_chip(id, slot, cx),
+        None => marked(&id.text, theme).text_color(theme.foreground),
+    };
     div()
         .flex()
         .items_center()
         .h(row_height)
         .pl(CHIP_GAP)
-        .child(
-            series_chip(id, slot, cx)
-                .id(element)
-                .test_support()
-                .text_size(size.text)
-                .line_height(height),
-        )
+        .child(chip.id(element).test_support().text_size(size.text).line_height(height))
         .into_any_element()
 }
 
@@ -89,9 +91,17 @@ fn full_id(change: &ChangeInfo, kind: IdKind) -> &str {
     }
 }
 
-/// The place of `change` in `slots`, which hold every change of the annotations shown.
-fn slot_of(slots: &Slots, change: &ChangeInfo, kind: IdKind) -> usize {
-    slots.get(full_id(change, kind)).copied().unwrap_or_default()
+/// The place of `origin`'s change in `slots`, which hold every change of the annotations shown;
+/// none for jj's working-copy commit, which has a colour of its own.
+fn slot_of(slots: &Slots, origin: &LineOrigin, kind: IdKind) -> Option<usize> {
+    (!origin.working_copy)
+        .then(|| slots.get(full_id(&origin.change, kind)).copied().unwrap_or_default())
+}
+
+/// How many leading characters of `origin`'s [`gutter_id`] name the commit alone; none for
+/// jj's `@`.
+fn unique_of(origin: &LineOrigin, kind: IdKind) -> Option<usize> {
+    origin.change.unique(kind).filter(|_| !origin.working_copy)
 }
 
 /// The kind of ID that names `change` when the settings ask for `kind`: a commit's where the
@@ -137,8 +147,8 @@ pub struct OriginCell {
     /// How many leading characters of the label name the commit alone.
     pub unique: Option<usize>,
     /// The change's place in the window's series of colours: one change has one place in
-    /// every pane.
-    pub slot: usize,
+    /// every pane. None for jj's `@`, which has the lime of a mark.
+    pub slot: Option<usize>,
     pub hover: SharedString,
 }
 
@@ -148,6 +158,8 @@ pub struct RevisionChip {
     pub id: ShortId,
     /// Which ID `id` is: a commit's where the VCS has no change IDs.
     pub kind: IdKind,
+    /// Whether the commit is jj's `@`, whose mark the heading shows before the chip.
+    pub working_copy: bool,
     /// The hover card's text.
     pub hover: SharedString,
 }
@@ -229,10 +241,10 @@ impl OriginColumn {
         }
     }
 
-    /// Give each change of `annotation` without a colour the next one. A change keeps its colour
+    /// Give each change of `annotation` without a colour the next one, `@` left out. A change keeps its colour
     /// for the life of the window, so an edit or a reload recolours nothing.
     fn colour(&mut self, annotation: &Annotation) {
-        for origin in &annotation.origins {
+        for origin in annotation.origins.iter().filter(|origin| !origin.working_copy) {
             let id = full_id(&origin.change, self.kind);
             if !self.slots.contains_key(id) {
                 let next = self.slots.len();
@@ -245,8 +257,8 @@ impl OriginColumn {
     pub(crate) fn origin_cell(&self, origin: &LineOrigin, label: Option<&str>) -> OriginCell {
         OriginCell {
             label: label.map(SharedString::new),
-            unique: origin.change.unique(self.kind),
-            slot: slot_of(&self.slots, &origin.change, self.kind),
+            unique: unique_of(origin, self.kind),
+            slot: slot_of(&self.slots, origin, self.kind),
             hover: hover_text(origin, local_offset()).into(),
         }
     }
@@ -307,20 +319,18 @@ impl OriginColumn {
                 .filter_map(|(lines, key)| {
                     let annotation = self.origins.annotation(key.source)?;
                     let origin = annotation.origins.get(key.index)?;
-                    let label = SharedString::new(short_id(origin, self.kind));
+                    let label = SharedString::new(gutter_id(origin, self.kind));
                     let id = ShortId {
                         text: label.clone(),
-                        unique: origin.change.unique(self.kind),
+                        unique: unique_of(origin, self.kind),
                         full: None,
                     };
                     let (source, first) = (key.source, lines.start);
                     let (slots, kind) = (Arc::clone(&self.slots), self.kind);
                     let (of, at) = (Arc::clone(annotation), key.index);
                     let chip = move |row_height, _: &mut gpui_kit::Window, cx: &mut App| {
-                        let slot = of
-                            .origins
-                            .get(at)
-                            .map_or_default(|origin| slot_of(&slots, &origin.change, kind));
+                        let slot =
+                            of.origins.get(at).and_then(|origin| slot_of(&slots, origin, kind));
                         origin_chip(label_chip_id(source, first), &id, slot, size, row_height, cx)
                     };
                     let (annotation, index) = (Arc::clone(annotation), key.index);
@@ -377,6 +387,7 @@ fn heading_text(revision: Option<&LineOrigin>, title: &SharedString, kind: IdKin
                 full: Some(FullId::of(&origin.change)),
             },
             kind: shown_kind(&origin.change, kind),
+            working_copy: origin.working_copy,
             hover: hover_text(origin, local_offset()).into(),
         }),
     }
@@ -405,6 +416,7 @@ mod tests {
             },
             author: "A".to_owned(),
             time: Timestamp { seconds: 0, offset_seconds: 0 },
+            working_copy: false,
         }
     }
 
@@ -522,12 +534,35 @@ mod tests {
             ],
         );
         let slot =
-            |c: &OriginColumn, source, line| c.cell(source, Some(line)).expect("an origin").slot;
+            |c: &OriginColumn, source, line| c.cell(source, Some(line)).and_then(|cell| cell.slot);
         let [one, two, six] = [(LEFT, 0), (LEFT, 1), (RIGHT, 1)].map(|(s, l)| slot(&c, s, l));
-        assert_eq!([one, two, six], [0, 1, 2], "in order of appearance");
+        assert_eq!([one, two, six], [Some(0), Some(1), Some(2)], "in order of appearance");
         assert_eq!(slot(&c, RIGHT, 0), two, "the same change in the other input");
         c.set(LEFT, split_annotation("knew", "ktwo"));
-        assert_eq!([slot(&c, LEFT, 0), slot(&c, LEFT, 1)], [3, two]);
+        assert_eq!([slot(&c, LEFT, 0), slot(&c, LEFT, 1)], [Some(3), two]);
+    }
+
+    #[test]
+    fn the_working_copy_commit_shows_as_an_at_sign_and_takes_no_colour_of_the_series() {
+        for kind in [IdKind::Change, IdKind::Commit] {
+            let mut c = OriginColumn::new(2, 1, Visibility::Shown, kind);
+            let mut annotation = split_annotation("kone", "ktwo");
+            annotation.origins[0].working_copy = true;
+            annotation.origins[0].change.unique =
+                vcs::UniquePrefixes { change: Some(2), commit: Some(3) };
+            let ids = hover_text(&annotation.origins[0], local_offset());
+            c.set(LEFT, annotation);
+            let at = c.cell(LEFT, Some(0)).expect("an origin");
+            assert_eq!(
+                at,
+                OriginCell { label: Some("@".into()), unique: None, slot: None, hover: ids.into() },
+                "{kind:?}: the hover card keeps the IDs"
+            );
+            assert_eq!(c.cell(LEFT, Some(1)).expect("an origin").slot, Some(0), "{kind:?}");
+            let labels: Vec<_> = run_label_texts(&c).into_iter().map(|(_, text)| text).collect();
+            assert_eq!([&*labels[0], &*labels[2]], ["@", "@"], "{kind:?}");
+            assert_ne!(labels[1], "@", "{kind:?}");
+        }
     }
 
     #[test]

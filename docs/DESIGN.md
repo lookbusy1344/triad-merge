@@ -653,7 +653,7 @@ A region's text, less surrounding whitespace, is its core; a cut is a byte offse
 ### C1 Goal
 
 - Each line names the commit that last changed it, where the VCS records one: commit, jj change ID, author, author's date (spec §6.5) and summary, in a hover card and an optional gutter column.
-- Lines the VCS has not recorded, and inputs it cannot place (§C3), show no origin.
+- Changed lines of the jj working copy come from `@`. Changed lines of the git working tree, and inputs it cannot place (§C3), show no origin.
 - The window never waits: annotation runs off the UI thread. Its cost grows with history.
 - git and jj fill the same types; jj adds change IDs.
 
@@ -664,7 +664,7 @@ A region's text, less surrounding whitespace, is its core; a cut is a byte offse
 
 ### C3 Which inputs can be annotated
 
-An input gets origins from a revision only when the file there holds exactly the input's bytes, and only when it is UTF-8. This one check covers renames, a `jj resolve -r` triad cannot see, a stopped rebase, and inputs edited before the run. Spec §7.3 holds the table of which revision each input comes from; the row follows the repository's kind, not the semantics. A working-copy side annotates its parent and carries the result onto its text by a line diff (`Fit::Changed`): `with_file_content` on jj, a line diff on git.
+An input gets origins from a revision only when the file there holds exactly the input's bytes, and only when it is UTF-8. This one check covers renames, a `jj resolve -r` triad cannot see, a stopped rebase, and inputs edited before the run. Spec §7.3 holds the table of which revision each input comes from; the row follows the repository's kind, not the semantics. A working-copy side annotates its parent and carries the result onto its text by a line diff (`Fit::Changed`). In jj the working copy shows `@`, so `Annotation::filled` gives `@` to each line without an origin. A file the parent does not hold comes from `@` in full. In git a changed line has no origin. A working copy on several parents has no origins, because triad cannot tell which lines `@` changes.
 
 ### C4 Types
 
@@ -678,11 +678,11 @@ An input gets origins from a revision only when the file there holds exactly the
 
 #### C5.3 View model
 
-`merge_view::origin::Origins` holds one optional `Arc<Annotation>` per input, so a copy for a background task or a hover card costs a reference count per input. A result line takes the origin of the input its region's pick takes it from; an unchanged line prefers base; edited text has none. A run's label goes on its first line. `carry` is a byte-exact line diff, so a line changed only in whitespace loses its origin.
+`merge_view::origin::Origins` holds one optional `Arc<Annotation>` per input, so a copy for a background task or a hover card costs a reference count per input. A result line takes the origin of the input its region's pick takes it from; an unchanged line prefers base; edited text has none. A run's label goes on its first line. `carry` is a byte-exact line diff, so a line changed only in whitespace loses its origin. `LineOrigin::working_copy` tells that the commit is `@`, by its commit ID, so an old version of `@` keeps its ID. `origin::gutter_id` then gives `@` in place of the short ID.
 
 #### C5.4 Window
 
-Each input annotates in a background task; a failure is logged and leaves that input without origins. The diff window carries each pane's annotation onto its current text in each recompute's background step (`Recompute::run_with`), so edits, undo and reloads update origins (§C6, decision 3). The editors' gutters show labels through the vendored `EditorState::set_line_labels`. The result's labels visit every line, 231 ms at 1M lines, so `Origins::result_runs` runs on the background executor over a `MergeDocument::snapshot` and a copy of the `Origins`, and hands back each run's lines and `OriginKey`. A command starts it once commands pause for 100 ms (`ORIGIN_DEBOUNCE`); the load and the toggle start it at once; a newer start cancels it. Until it lands, the labels stay on their lines. The UI thread turns the runs into labels, 65k runs at 1M lines. A diff pane's labels are its annotation's runs (`Origins::runs`), one per run, with no visit of each line. A short ID fits inline in its `SharedString`, a `SmolStr`, so a label allocates nothing; each hover card holds its annotation and builds its text when it shows. Hover cards are GPUI tooltips, which headless tests do not open; the text each shows is tested.
+Each input annotates in a background task; a failure is logged and leaves that input without origins. The diff window carries each pane's annotation onto its current text in each recompute's background step (`Recompute::run_with`), so edits, undo and reloads update origins (§C6, decision 3). A pane that shows `@` gives `@` to its changed lines in the same step (`Carried::changed`). The editors' gutters show labels through the vendored `EditorState::set_line_labels`. The result's labels visit every line, 231 ms at 1M lines, so `Origins::result_runs` runs on the background executor over a `MergeDocument::snapshot` and a copy of the `Origins`, and hands back each run's lines and `OriginKey`. A command starts it once commands pause for 100 ms (`ORIGIN_DEBOUNCE`); the load and the toggle start it at once; a newer start cancels it. Until it lands, the labels stay on their lines. The UI thread turns the runs into labels, 65k runs at 1M lines. A diff pane's labels are its annotation's runs (`Origins::runs`), one per run, with no visit of each line. A short ID fits inline in its `SharedString`, a `SmolStr`, so a label allocates nothing; each hover card holds its annotation and builds its text when it shows. Hover cards are GPUI tooltips, which headless tests do not open; the text each shows is tested.
 
 #### C5.5 Cost
 
@@ -701,13 +701,14 @@ Linear in the commits walked: about 0.2 ms each on git and 0.09 ms on jj. Spec �
 
 #### C5.7 Revision chips
 
-Each pane heading names its input's commit after the title (spec §5). `Found::describe` reads each through `Repository::describe`. `revision-id` (`change`, `commit`) picks jj's ID; git shows commits. The chip is the lists' `id_chip`, whose colour says which ID it holds and whose bold prefix names the commit alone: `RevisionChip::kind` is a commit's wherever the commit has no change ID. A title that starts with the commit's ID (`Term::title` without a label) shows without it beside the chip; markers keep the whole label.
+Each pane heading names its input's commit after the title (spec §5). `Found::describe` reads each through `Repository::describe`. `revision-id` (`change`, `commit`) picks jj's ID; git shows commits. The chip is the lists' `id_chip`, whose colour says which ID it holds and whose bold prefix names the commit alone: `RevisionChip::kind` is a commit's wherever the commit has no change ID. A title that starts with the commit's ID (`Term::title` without a label) shows without it beside the chip; markers keep the whole label. `RevisionChip::working_copy` puts the `@` mark of the lists before the chip.
 
 ### C6 Decisions
 
 1. The result pane shows origins through the region's pick (owner, 2026-10-29).
 2. No rename tracking in git: jj-lib has none, and §C3's byte check drops inputs a rename moved (owner, 2026-10-29).
 3. The diff window's panes take origins by a line diff of the revision's text against the pane's text, with each recompute. A line map shifted by each edit needs its own undo, redo and reload handling; hiding origins after the first edit loses the pane users edit; a fresh `annotate` per pause costs history (owner, 2026-10-29).
+4. The origin column shows the lines of `@` as `@` on the lime band of the lists, not as an ID (owner, 2026-12-22). The pane headings show the same `@` before the ID, which names the commit the pane shows.
 
 ## D. Native resolution
 
