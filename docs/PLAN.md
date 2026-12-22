@@ -6,7 +6,7 @@
 
 At 2026-12-21.
 
-The merge and diff tool is built and stable in regular use. v0.7.0, the workspace version, is the latest release. One feature is open before 1.0: `converge` (part N).
+The merge and diff tool is built and stable in regular use. v0.7.0, the workspace version, is the latest release. One feature is open before 1.0: `converge` (part N). Its backend is built, and its command and window are not.
 
 | Area | State | Design |
 |---|---|---|
@@ -314,20 +314,15 @@ Built: `--review`, `--note` and `--json` on split and absorb, and `--commands` i
 
 Open, before 1.0. A change is divergent when two or more visible commits have its change ID. `converge` replaces these copies with one commit, as `jj converge` does. It is jj-native: in a git repository it exits with 3.
 
-`jj_lib::converge` supplies the rules: `find_divergent_changes`, `TruncatedEvolutionGraph`, `converge_change` and `apply_solution`. The base of the merge comes from the evolog of the change, and the sides are the copies.
+`jj_lib::converge` supplies the rules: `TruncatedEvolutionGraph`, `converge_change` and `apply_solution`. The base of the merge comes from the evolog of the change, and the sides are the copies.
 
 ### N1 Specification
 
-Write the spec section and the design section first. Set these points:
-
-- The default revset is the `revsets.converge` setting of jj, `mutable() & divergent()`.
-- The commands and flags: `--list`, `--json`, `--headless` and `--dry-run`.
-- The choices when jj finds no single value for the description, the parents or the author. The tree depends on the parents, so the user chooses the parents first.
-- The result of a headless run that must have a choice: it writes nothing and names the choice.
+Written: spec §7.5.7 and `DESIGN.md` §I9. The owner approved them on 2026-12-22.
 
 ### N2 Backend
 
-`vcs-jj` lists the divergent changes, and writes the solution through `JjRepository::rewrite`. The report shows the conflicted paths of the solution and of each rebased descendant. Oracle cases compare the result with `jj converge` (`DESIGN.md` §I5). They include three copies, a copy that is a descendant of another copy, bookmarks on the copies, and `@` on a copy.
+Built. `JjRepository::divergences` lists the divergent changes. `JjRepository::converge` previews the solution or writes it, with the choices of the user. The report shows the conflicted paths of the solution and of each rebased descendant. Ten oracle cases compare the result with `jj converge` (`DESIGN.md` §I5).
 
 ### N3 Command line
 
@@ -335,7 +330,7 @@ Build `--list`, `--json`, `--headless` and `--dry-run` on §N2.
 
 ### N4 Window
 
-The window lists the divergent changes and their copies. It shows the choices of §N1 and a preview of the conflicts. Done writes the solution in one operation. The conflicts that stay in the solution then open as `resolve -r` opens them (spec §7.5.1).
+The window lists the divergent changes and their copies. It shows the choices of spec §7.5.7 and a preview of the conflicts. Converge writes the solution in one operation. The conflicts that stay then show in the stack window (spec §7.5.1).
 
 ### N5 Limit of the scope
 

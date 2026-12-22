@@ -508,6 +508,7 @@ mod tests {
             resolved,
             sides: Some(if resolved { 1 } else { 2 }),
             rewritten: vec![CommitEffect {
+                now: None,
                 change: change("llll", None),
                 before: vec!["a.txt".into(), "b.txt".into()],
                 after: vec![],
@@ -920,6 +921,7 @@ mod tests {
     fn a_review_line_of_absorb_names_each_new_conflict_and_the_placement() {
         let mut absorbed = absorbed_with_a_new_commit();
         absorbed.rewrite.rewritten = vec![CommitEffect {
+            now: None,
             change: change("llll", None),
             before: vec!["b.txt".into()],
             after: vec!["a.txt".into(), "b.txt".into()],

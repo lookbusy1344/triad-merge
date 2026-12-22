@@ -1,0 +1,790 @@
+//! `converge` on jj: the copies of a divergent change listed, and replaced with one commit
+//! (spec §7.5.7).
+
+use std::collections::HashMap;
+
+use vcs::VcsError;
+use vcs_jj::config::ConfigEnv;
+use vcs_jj::testing::{Committed, Fixture, Held};
+use vcs_jj::{
+    ConvergeMode, ConvergeOutcome, ConvergeRequest, ConvergeValue, Converged, DescriptionChoice,
+    Divergences, DivergentChange, InterdiffSide, JjError, JjRepository, Outside, OutsideReason,
+};
+
+const G: &[u8] = b"a\nb\nc\nd\ne\n";
+/// `G` with its first line changed.
+const G_FIRST: &[u8] = b"A\nb\nc\nd\ne\n";
+/// `G` with its last line changed.
+const G_LAST: &[u8] = b"a\nb\nc\nd\nE\n";
+/// `G` with both changes.
+const G_BOTH: &[u8] = b"A\nb\nc\nd\nE\n";
+
+/// The repository with jj's defaults and no user config.
+fn open(fixture: &Fixture) -> JjRepository {
+    fixture.open().with_config(ConfigEnv::default())
+}
+
+fn list(fixture: &Fixture, revsets: &[&str]) -> Divergences {
+    let revsets: Vec<String> = revsets.iter().map(|&revset| revset.to_owned()).collect();
+    open(fixture).divergences(&revsets).expect("the changes list")
+}
+
+/// The one divergent change `revsets` name.
+fn only(fixture: &Fixture, revsets: &[&str]) -> DivergentChange {
+    let mut listed = list(fixture, revsets);
+    assert_eq!(listed.changes.len(), 1, "{listed:?}");
+    listed.changes.remove(0)
+}
+
+fn copy_ids(change: &DivergentChange) -> Vec<&str> {
+    let mut ids: Vec<&str> = change.copies.iter().map(|copy| copy.id.as_str()).collect();
+    ids.sort_unstable();
+    ids
+}
+
+fn sorted<'a>(commits: &[&'a Committed]) -> Vec<&'a str> {
+    let mut ids: Vec<&str> = commits.iter().map(|commit| commit.commit.as_str()).collect();
+    ids.sort_unstable();
+    ids
+}
+
+fn outside(found: &[Outside]) -> Vec<(&str, &str, OutsideReason)> {
+    found
+        .iter()
+        .map(|one| (one.change_id.as_str(), one.commit.full.commit.as_str(), one.reason))
+        .collect()
+}
+
+/// A repository whose change `one` on `base` has the copies `two`, with the first line of `g`
+/// changed, and `three`, with the last.
+struct Two {
+    fixture: Fixture,
+    base: Committed,
+    first: Committed,
+    last: Committed,
+}
+
+fn two(fixture: Fixture, [first, last]: [&str; 2]) -> Two {
+    let base = fixture.commit_on(&[], "base", &[("g", G)]);
+    let one = fixture.commit_on(&[&base], "one", &[("g", G)]);
+    let mut copies = fixture
+        .diverge(&one, &[(&[&base], first, &[("g", G_FIRST)]), (&[&base], last, &[("g", G_LAST)])]);
+    let last = copies.remove(1);
+    let first = copies.remove(0);
+    Two { fixture, base, first, last }
+}
+
+fn run(fixture: &Fixture, request: &ConvergeRequest<'_>) -> Result<ConvergeOutcome, VcsError> {
+    open(fixture).converge(request)
+}
+
+const DRY_RUN: ConvergeRequest<'static> = ConvergeRequest { mode: ConvergeMode::DryRun, ..WRITE };
+const WRITE: ConvergeRequest<'static> = ConvergeRequest {
+    revsets: &[],
+    change: None,
+    parents_of: None,
+    description: None,
+    author_of: None,
+    replaced: &[],
+    mode: ConvergeMode::Write,
+};
+
+fn converged(outcome: Result<ConvergeOutcome, VcsError>) -> Converged {
+    match outcome {
+        Ok(ConvergeOutcome::Converged(converged)) => *converged,
+        other => panic!("expected a solution, got {other:?}"),
+    }
+}
+
+/// The visible commits of `commit`'s change.
+fn visible(fixture: &Fixture, commit: &Committed) -> Vec<String> {
+    let mut ids: Vec<String> = fixture
+        .visible_commits()
+        .into_iter()
+        .filter(|one| one.commit.change_id == commit.change_id)
+        .map(|one| one.commit.commit)
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
+fn file(bytes: &[u8]) -> Held {
+    Held::File(bytes.to_vec())
+}
+
+fn on_disk(fixture: &Fixture, path: &str) -> Vec<u8> {
+    std::fs::read(fixture.root().join(path)).expect("the file reads")
+}
+
+/// The message of a refusal by the backend.
+fn refusal(outcome: Result<ConvergeOutcome, VcsError>) -> String {
+    match outcome {
+        Err(VcsError::Backend { source, .. }) => source.to_string(),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+/// Copies on `p` and `q` with the descriptions `two` and `three`: both values need a choice.
+struct Open {
+    fixture: Fixture,
+    base: Committed,
+    p: Committed,
+    q: Committed,
+    two: Committed,
+    three: Committed,
+}
+
+fn open_values() -> Open {
+    let fixture = Fixture::new();
+    let base = fixture.commit_on(&[], "base", &[("g", G)]);
+    let p = fixture.commit_on(&[&base], "p", &[("g", G)]);
+    let q = fixture.commit_on(&[&base], "q", &[("g", G)]);
+    let one = fixture.commit_on(&[&base], "one", &[("g", G)]);
+    let mut copies =
+        fixture.diverge(&one, &[(&[&p], "two", &[("g", G)]), (&[&q], "three", &[("g", G)])]);
+    let three = copies.remove(1);
+    let two = copies.remove(0);
+    Open { fixture, base, p, q, two, three }
+}
+
+/// Two copies that give line 3 of `g` the values `X` and `Y`.
+fn clash() -> (Fixture, Committed) {
+    let fixture = Fixture::new();
+    let base = fixture.commit_on(&[], "base", &[("g", G)]);
+    let one = fixture.commit_on(&[&base], "one", &[("g", G)]);
+    let _copies = fixture.diverge(
+        &one,
+        &[
+            (&[&base], "one", &[("g", b"a\nb\nX\nd\ne\n")]),
+            (&[&base], "one", &[("g", b"a\nb\nY\nd\ne\n")]),
+        ],
+    );
+    (fixture, one)
+}
+
+mod jj_repo {
+    use super::*;
+
+    #[test]
+    fn copies_are_grouped_by_change() {
+        let Two { fixture, base, first, last } = two(Fixture::new(), ["one", "one"]);
+        let other = fixture.commit_on(&[&base], "other", &[("g", G)]);
+        let three = fixture.diverge(
+            &other,
+            &[
+                (&[&base], "x", &[("g", G)]),
+                (&[&base], "y", &[("g", G)]),
+                (&[&base], "z", &[("g", G)]),
+            ],
+        );
+        fixture.commit_on(&[&base], "alone", &[("g", G)]);
+        let listed = list(&fixture, &[]);
+        assert_eq!(listed.skipped, []);
+        let found: HashMap<&str, Vec<&str>> = listed
+            .changes
+            .iter()
+            .map(|change| (change.change_id.as_str(), copy_ids(change)))
+            .collect();
+        let expected = HashMap::from([
+            (first.change_id.as_str(), sorted(&[&first, &last])),
+            (other.change_id.as_str(), sorted(&three.iter().collect::<Vec<_>>())),
+        ]);
+        assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn a_copy_tells_what_the_commit_holds() {
+        let Two { fixture, base, first, last } = two(Fixture::new(), ["two\n\nbody\n", "one"]);
+        fixture.set_bookmark("n", &first);
+        fixture.set_bookmark("m", &first);
+        fixture.edit(&first);
+        fixture.check_out_to_disk();
+        let change = only(&fixture, &[]);
+        let copy = |id: &Committed| {
+            change.copies.iter().find(|copy| copy.id.as_str() == id.commit).expect("the copy")
+        };
+        let found = copy(&first);
+        assert_eq!(found.description, "two\n\nbody\n");
+        assert_eq!(found.bookmarks, ["m", "n"]);
+        assert!(found.working_copy);
+        assert_eq!(found.conflicts, Vec::<camino::Utf8PathBuf>::new());
+        let parents: Vec<&str> = found.parents.iter().map(|p| p.full.commit.as_str()).collect();
+        assert_eq!(parents, [base.commit.as_str()]);
+        assert!(!copy(&last).working_copy);
+        assert_eq!(copy(&last).bookmarks, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_value_that_one_copy_changed_is_found() {
+        let Two { fixture, base, .. } = two(Fixture::new(), ["one", "two"]);
+        let change = only(&fixture, &[]);
+        assert_eq!(change.found.description.as_deref(), Some("two"));
+        assert_eq!(change.found.parents, Some(vec![vcs::CommitId::new(base.commit)]));
+        assert_eq!(change.needs(), []);
+    }
+
+    #[test]
+    fn values_that_the_copies_changed_differently_need_a_choice() {
+        let Open { fixture, .. } = open_values();
+        let change = only(&fixture, &[]);
+        assert_eq!(change.needs(), [ConvergeValue::Parents, ConvergeValue::Description]);
+    }
+
+    #[test]
+    fn a_converge_of_one_change_of_several_leaves_the_others() {
+        let Two { fixture, base, first, last } = two(Fixture::new(), ["one", "one"]);
+        let other = fixture.commit_on(&[&base], "other", &[("g", G)]);
+        let copies = fixture.diverge(
+            &other,
+            &[(&[&base], "other", &[("g", G_FIRST)]), (&[&base], "other", &[("g", G_LAST)])],
+        );
+        let request = ConvergeRequest { change: Some(&first.change_id), ..WRITE };
+        let done = converged(run(&fixture, &request));
+        assert_eq!(copy_ids(&done.change), sorted(&[&first, &last]));
+        assert_eq!(visible(&fixture, &first), [done.solution.id.to_string()]);
+        assert_eq!(visible(&fixture, &other), sorted(&copies.iter().collect::<Vec<_>>()));
+        // The change no longer diverges, and the other one is not taken in its place.
+        assert!(matches!(run(&fixture, &request), Ok(ConvergeOutcome::NoDivergence(_))));
+    }
+
+    #[test]
+    fn fetched_copies_with_different_descriptions_need_a_choice() {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[("g", G)]);
+        let one = fixture.commit_on(&[&base], "one", &[("g", G)]);
+        fixture.divergent_copy(&one, &[&base], "two");
+        assert_eq!(only(&fixture, &[]).needs(), [ConvergeValue::Description]);
+    }
+
+    #[test]
+    fn a_descendant_of_another_copy_cannot_give_the_parents() {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[("g", G)]);
+        let one = fixture.commit_on(&[&base], "one", &[("g", G)]);
+        let between = fixture.commit_on(&[&one], "between", &[("g", G)]);
+        let below = fixture.divergent_copy(&one, &[&between], "one");
+        let allowed: HashMap<String, bool> = only(&fixture, &[])
+            .copies
+            .iter()
+            .map(|copy| (copy.id.as_str().to_owned(), copy.parents_allowed))
+            .collect();
+        assert_eq!(allowed, HashMap::from([(one.commit, true), (below.commit, false)]));
+    }
+
+    #[test]
+    fn an_immutable_copy_hides_the_divergence_and_is_named() {
+        let Two { fixture, first, .. } = two(Fixture::new(), ["one", "two"]);
+        fixture.set_tag("t", &first);
+        let listed = list(&fixture, &[]);
+        assert_eq!(listed.changes, []);
+        assert_eq!(
+            outside(&listed.skipped),
+            [(first.change_id.as_str(), first.commit.as_str(), OutsideReason::Immutable)]
+        );
+    }
+
+    #[test]
+    fn a_copy_outside_the_revset_is_named() {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[("g", G)]);
+        let one = fixture.commit_on(&[&base], "one", &[("g", G)]);
+        let copies = fixture.diverge(
+            &one,
+            &[
+                (&[&base], "x", &[("g", G)]),
+                (&[&base], "y", &[("g", G)]),
+                (&[&base], "z", &[("g", G)]),
+            ],
+        );
+        let revset = format!("{} | {}", copies[0].commit, copies[1].commit);
+        let change = only(&fixture, &[&revset]);
+        assert_eq!(copy_ids(&change), sorted(&[&copies[0], &copies[1]]));
+        assert_eq!(
+            outside(&change.outside),
+            [(one.change_id.as_str(), copies[2].commit.as_str(), OutsideReason::Revset)]
+        );
+    }
+
+    #[test]
+    fn several_revsets_join() {
+        let Two { fixture, first, last, .. } = two(Fixture::new(), ["one", "two"]);
+        let change = only(&fixture, &[&first.commit, &last.commit]);
+        assert_eq!(copy_ids(&change), sorted(&[&first, &last]));
+    }
+
+    #[test]
+    fn the_converge_revset_of_the_user_is_the_default() {
+        let Two { fixture, .. } = two(Fixture::new(), ["one", "two"]);
+        let config = tempfile::tempdir().expect("a temporary directory");
+        let path = config.path().join("config.toml");
+        std::fs::write(&path, "revsets.converge = \"none()\"\n").expect("the config is written");
+        let path = path.to_str().expect("UTF-8").to_owned();
+        let environment = HashMap::from([("JJ_CONFIG".to_owned(), path)]);
+        let listed = fixture
+            .open()
+            .with_config(ConfigEnv { environment, ..ConfigEnv::default() })
+            .divergences(&[])
+            .expect("the changes list");
+        assert_eq!((listed.changes, listed.skipped), (Vec::new(), Vec::new()));
+        assert_eq!(list(&fixture, &[]).changes.len(), 1, "jj's default lists the change");
+    }
+
+    #[test]
+    fn a_revset_that_names_an_unknown_commit_is_refused() {
+        let Two { fixture, .. } = two(Fixture::new(), ["one", "two"]);
+        match open(&fixture).divergences(&["nothing".to_owned()]) {
+            Err(VcsError::UnknownRevision(rev)) => assert_eq!(rev, "nothing"),
+            other => panic!("expected an unknown revision, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_copies_become_one_commit_with_both_edits() {
+        for fixture in [Fixture::colocated(), Fixture::internal()] {
+            let Two { fixture, base, first, .. } = two(fixture, ["one", "two"]);
+            let operations = fixture.operation_count();
+            let found = converged(run(&fixture, &WRITE));
+            assert!(found.rewrite.written && found.rewrite.resolved && !found.rewrite.stale);
+            assert_eq!(found.solution.conflicts, Vec::<camino::Utf8PathBuf>::new());
+            assert_eq!(visible(&fixture, &first), [found.solution.id.as_str()]);
+            let solution = fixture.latest(&first);
+            assert_eq!(fixture.held_in(&solution, "g"), file(G_BOTH));
+            assert_eq!(fixture.parents_of(&solution), [base.commit]);
+            assert_eq!(found.solution.description, "two");
+            assert_eq!(found.rewrite.latest, Some(found.solution.id));
+            assert_eq!(fixture.operation_count(), operations + 1);
+            let change = found.solution.change.id(vcs::IdKind::Change).to_owned();
+            assert_eq!(
+                fixture.operations().first().map(|op| op.description.clone()),
+                Some(format!("converge {change} in triad"))
+            );
+        }
+    }
+
+    #[test]
+    fn edits_of_the_same_line_leave_a_conflict() {
+        let (fixture, one) = clash();
+        let found = converged(run(&fixture, &WRITE));
+        assert_eq!(found.solution.conflicts, ["g"]);
+        assert!(!found.rewrite.resolved);
+        assert_eq!(fixture.held_in(&fixture.latest(&one), "g"), Held::Conflict);
+    }
+
+    #[test]
+    fn three_copies_become_one() {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[("g", G)]);
+        let one = fixture.commit_on(&[&base], "one", &[("g", G)]);
+        let _copies = fixture.diverge(
+            &one,
+            &[
+                (&[&base], "one", &[("g", G_FIRST)]),
+                (&[&base], "one", &[("g", G_LAST)]),
+                (&[&base], "one", &[("g", G), ("h", b"h\n")]),
+            ],
+        );
+        converged(run(&fixture, &WRITE));
+        let solution = fixture.latest(&one);
+        assert_eq!(fixture.held_in(&solution, "g"), file(G_BOTH));
+        assert_eq!(fixture.held_in(&solution, "h"), file(b"h\n"));
+    }
+
+    #[test]
+    fn descendants_of_each_copy_rebase() {
+        let Two { fixture, first, last, .. } = two(Fixture::new(), ["one", "one"]);
+        let above_first = fixture.commit_merged(&[&first], "above first", &[]);
+        let above_last = fixture.commit_merged(&[&last], "above last", &[]);
+        let found = converged(run(&fixture, &WRITE));
+        for child in [&above_first, &above_last] {
+            assert_eq!(
+                fixture.parents_of(&fixture.latest(child)),
+                [found.solution.id.as_str()],
+                "the child is on the solution"
+            );
+        }
+        let mut listed: Vec<&str> =
+            found.rewrite.rewritten.iter().map(|one| one.change.full.commit.as_str()).collect();
+        listed.sort_unstable();
+        assert_eq!(listed, sorted(&[&above_first, &above_last]));
+    }
+
+    #[test]
+    fn bookmarks_and_the_working_copy_move_to_the_solution() {
+        let Two { fixture, first, last, .. } = two(Fixture::new(), ["one", "one"]);
+        fixture.set_bookmark("m", &first);
+        fixture.edit(&last);
+        fixture.check_out_to_disk();
+        let found = converged(run(&fixture, &WRITE));
+        assert_eq!(fixture.bookmark("m").as_deref(), Some(found.solution.id.as_str()));
+        assert_eq!(fixture.working_copy_id(), found.solution.id.as_str());
+        assert_eq!(on_disk(&fixture, "g"), G_BOTH);
+        assert!(!found.rewrite.stale);
+    }
+
+    #[test]
+    fn an_edit_on_disk_goes_into_the_solution() {
+        let Two { fixture, first, last, .. } = two(Fixture::new(), ["one", "one"]);
+        fixture.edit(&last);
+        fixture.check_out_to_disk();
+        fixture.write("h", b"h\n");
+        converged(run(&fixture, &WRITE));
+        let solution = fixture.latest(&first);
+        assert_eq!(fixture.held_in(&solution, "h"), file(b"h\n"));
+        assert_eq!(fixture.held_in(&solution, "g"), file(G_BOTH));
+    }
+
+    #[test]
+    fn fetched_copies_with_one_description_merge_over_the_parents() {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[("g", G)]);
+        let one = fixture.commit_on(&[&base], "one", &[("g", G_FIRST)]);
+        fixture.divergent_copy(&one, &[&base], "one");
+        converged(run(&fixture, &WRITE));
+        assert_eq!(fixture.held_in(&fixture.latest(&one), "g"), file(G_FIRST));
+    }
+
+    #[test]
+    fn a_copy_outside_the_revset_stays() {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[("g", G)]);
+        let one = fixture.commit_on(&[&base], "one", &[("g", G)]);
+        let copies = fixture.diverge(
+            &one,
+            &[
+                (&[&base], "one", &[("g", G_FIRST)]),
+                (&[&base], "one", &[("g", G_LAST)]),
+                (&[&base], "third", &[("g", G)]),
+            ],
+        );
+        let revsets = [copies[0].commit.clone(), copies[1].commit.clone()];
+        let found = converged(run(&fixture, &ConvergeRequest { revsets: &revsets, ..WRITE }));
+        let mut expected = vec![found.solution.id.into_string(), copies[2].commit.clone()];
+        expected.sort_unstable();
+        assert_eq!(visible(&fixture, &one), expected);
+    }
+
+    #[test]
+    fn an_immutable_copy_is_refused() {
+        let Two { fixture, first, last, .. } = two(Fixture::new(), ["one", "one"]);
+        fixture.set_tag("t", &first);
+        let operations = fixture.operation_count();
+        let revsets = ["divergent()".to_owned()];
+        let refused = run(&fixture, &ConvergeRequest { revsets: &revsets, ..WRITE });
+        assert!(
+            matches!(&refused, Err(VcsError::Immutable(id)) if first.commit.starts_with(id)),
+            "{refused:?}"
+        );
+        assert_eq!(fixture.operation_count(), operations);
+        assert_eq!(visible(&fixture, &first), sorted(&[&first, &last]));
+    }
+
+    #[test]
+    fn several_divergent_changes_are_refused() {
+        let Two { fixture, base, first, .. } = two(Fixture::new(), ["one", "one"]);
+        let other = fixture.commit_on(&[&base], "other", &[("g", G)]);
+        fixture.divergent_copy(&other, &[&base], "other copy");
+        let operations = fixture.operation_count();
+        let message = refusal(run(&fixture, &WRITE));
+        let named = message
+            .strip_prefix("2 changes are divergent; name one with -r 'change_id(CHANGE)': ")
+            .unwrap_or_else(|| panic!("{message}"));
+        let mut named: Vec<&str> = named.split(", ").collect();
+        named.sort_unstable();
+        let mut expected = [first.change_id.as_str(), other.change_id.as_str()];
+        expected.sort_unstable();
+        assert_eq!(named, expected);
+        assert_eq!(fixture.operation_count(), operations);
+    }
+
+    #[test]
+    fn no_divergence_writes_nothing() {
+        let fixture = Fixture::new();
+        fixture.commit_on(&[], "base", &[("g", G)]);
+        let operations = fixture.operation_count();
+        match run(&fixture, &WRITE) {
+            Ok(ConvergeOutcome::NoDivergence(found)) => assert_eq!(found.changes, []),
+            other => panic!("expected no divergence, got {other:?}"),
+        }
+        assert_eq!(fixture.operation_count(), operations);
+    }
+
+    #[test]
+    fn a_value_without_a_choice_writes_nothing() {
+        let Open { fixture, two, .. } = open_values();
+        let operations = fixture.operation_count();
+        let needs = |request: &ConvergeRequest<'_>| match run(&fixture, request) {
+            Ok(ConvergeOutcome::NeedsChoice { needs, .. }) => needs,
+            other => panic!("expected a choice, got {other:?}"),
+        };
+        assert_eq!(needs(&WRITE), [ConvergeValue::Parents, ConvergeValue::Description]);
+        let parents = ConvergeRequest { parents_of: Some(&two.commit), ..WRITE };
+        assert_eq!(needs(&parents), [ConvergeValue::Description]);
+        assert_eq!(fixture.operation_count(), operations);
+    }
+
+    #[test]
+    fn the_choices_make_the_solution() {
+        let Open { fixture, q, two, three, .. } = open_values();
+        let found = converged(run(
+            &fixture,
+            &ConvergeRequest {
+                parents_of: Some(&three.commit),
+                description: Some(DescriptionChoice::Of(&two.commit)),
+                ..WRITE
+            },
+        ));
+        assert_eq!(fixture.parents_of(&fixture.latest(&two)), [q.commit]);
+        assert_eq!(found.solution.description, "two");
+    }
+
+    #[test]
+    fn a_text_becomes_the_description() {
+        let Two { fixture, .. } = two(Fixture::new(), ["two", "three"]);
+        let description = Some(DescriptionChoice::Text("new\n"));
+        let found = converged(run(&fixture, &ConvergeRequest { description, ..WRITE }));
+        assert_eq!(found.solution.description, "new\n");
+    }
+
+    #[test]
+    fn a_choice_replaces_a_value_that_jj_found() {
+        let Two { fixture, first, .. } = two(Fixture::new(), ["one", "two"]);
+        let description = Some(DescriptionChoice::Of(&first.commit));
+        let found = converged(run(&fixture, &ConvergeRequest { description, ..WRITE }));
+        assert_eq!(found.solution.description, "one");
+    }
+
+    #[test]
+    fn the_author_of_a_copy_is_taken() {
+        let Two { fixture, first, last, .. } = two(Fixture::new(), ["one", "one"]);
+        let _other = fixture.reauthor(&last, "other", "other@example.com");
+        let author = |author_of| {
+            let mode = ConvergeMode::DryRun;
+            converged(run(&fixture, &ConvergeRequest { author_of, mode, ..WRITE })).solution.author
+        };
+        assert_eq!(author(None).name, "other", "jj finds the author that one copy changed");
+        let chosen = author(Some(first.commit.as_str()));
+        assert_eq!((chosen.name.as_str(), chosen.email.as_str()), ("triad", "triad@example.com"));
+        assert_eq!(chosen.time, vcs::Timestamp { seconds: 981_173_106, offset_seconds: 0 });
+    }
+
+    #[test]
+    fn a_copy_that_descends_from_another_converges_onto_the_parents_of_the_other() {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[("g", G)]);
+        let one = fixture.commit_on(&[&base], "one", &[("g", G_FIRST)]);
+        let below = fixture.divergent_copy(&one, &[&one], "one");
+        let below = fixture.amend(&below, &[("g", G_BOTH)]);
+        let operations = fixture.operation_count();
+        let refused = run(&fixture, &ConvergeRequest { parents_of: Some(&below.commit), ..WRITE });
+        assert_eq!(
+            refusal(refused),
+            format!(
+                "{} is a descendant of another copy; its parents cannot be the parents of the solution",
+                below.commit
+            )
+        );
+        assert_eq!(fixture.operation_count(), operations);
+        let found = converged(run(&fixture, &WRITE));
+        assert_eq!(visible(&fixture, &one), [found.solution.id.as_str()]);
+        let solution = fixture.latest(&one);
+        assert_eq!(fixture.parents_of(&solution), [base.commit]);
+        assert_eq!(fixture.held_in(&solution, "g"), file(G_BOTH));
+    }
+
+    #[test]
+    fn a_commit_that_is_no_copy_is_refused() {
+        let Open { fixture, base, p, two, three, .. } = open_values();
+        let operations = fixture.operation_count();
+        let both = format!("{} | {}", two.commit, three.commit);
+        for copy in [base.commit.as_str(), p.commit.as_str(), &both] {
+            let message = format!("{copy} does not name one copy of {}", two.change_id);
+            for request in [
+                ConvergeRequest { parents_of: Some(copy), ..WRITE },
+                ConvergeRequest { description: Some(DescriptionChoice::Of(copy)), ..WRITE },
+                ConvergeRequest { author_of: Some(copy), ..WRITE },
+            ] {
+                assert_eq!(refusal(run(&fixture, &request)), message);
+            }
+        }
+        assert_eq!(fixture.operation_count(), operations);
+    }
+
+    #[test]
+    fn a_dry_run_changes_nothing_and_reports_the_write() {
+        let Two { fixture, first, last, .. } = two(Fixture::new(), ["one", "two"]);
+        fixture.commit_merged(&[&first], "above", &[]);
+        let operations = fixture.operation_count();
+        let preview = converged(run(&fixture, &DRY_RUN));
+        assert!(!preview.rewrite.written);
+        assert_eq!(preview.rewrite.latest, None);
+        assert_eq!(fixture.operation_count(), operations);
+        assert_eq!(visible(&fixture, &first), sorted(&[&first, &last]));
+        let written = converged(run(&fixture, &WRITE));
+        let values = |found: &Converged| {
+            let solution = found.solution.clone();
+            (solution.description, solution.parents, solution.author, solution.conflicts)
+        };
+        assert_eq!(values(&preview), values(&written));
+        assert_eq!(preview.rewrite.rewritten.len(), 1);
+        assert_eq!(preview.rewrite.rewritten, written.rewrite.rewritten);
+    }
+
+    #[test]
+    fn a_copy_compares_with_the_solution_of_a_dry_run() {
+        let Two { fixture, first, .. } = two(Fixture::new(), ["one", "one"]);
+        let preview = converged(run(&fixture, &DRY_RUN));
+        let repo = open(&fixture);
+        let interdiff = repo
+            .interdiff_of(&vcs::CommitId::new(first.commit), &preview.solution.id)
+            .expect("the comparison");
+        assert_eq!(repo.interdiff_paths(&interdiff).expect("the paths"), ["g"]);
+        assert_eq!(
+            repo.interdiff_sides(&interdiff, "g".into()).expect("the sides"),
+            [InterdiffSide::File(G_FIRST.to_vec()), InterdiffSide::File(G_BOTH.to_vec())]
+        );
+    }
+
+    #[test]
+    fn the_conflict_of_a_dry_run_opens() {
+        let (fixture, _) = clash();
+        let preview = converged(run(&fixture, &DRY_RUN));
+        let conflict = open(&fixture)
+            .conflict_at(&preview.solution.id, "g".into())
+            .expect("the commit reads")
+            .expect("a conflict");
+        let mut sides: Vec<&[u8]> = conflict
+            .sides
+            .iter()
+            .map(|side| match &side.content {
+                vcs::TermContent::File { bytes, .. } => bytes.as_ref(),
+                other => panic!("a file, got {other:?}"),
+            })
+            .collect();
+        sides.sort_unstable();
+        assert_eq!(sides, [b"a\nb\nX\nd\ne\n", b"a\nb\nY\nd\ne\n"]);
+    }
+
+    #[test]
+    fn a_write_at_the_preview_goes_in() {
+        let Two { fixture, first, .. } = two(Fixture::new(), ["one", "one"]);
+        let preview = converged(run(&fixture, &DRY_RUN));
+        let mode = ConvergeMode::WriteAt(&preview.rewrite.operation);
+        let found = converged(run(&fixture, &ConvergeRequest { mode, ..WRITE }));
+        assert!(found.rewrite.written);
+        assert_eq!(visible(&fixture, &first), [found.solution.id.as_str()]);
+    }
+
+    #[test]
+    fn a_write_after_another_operation_is_refused() {
+        let Two { fixture, base, first, last } = two(Fixture::new(), ["one", "one"]);
+        let previewed = converged(run(&fixture, &DRY_RUN)).rewrite.operation;
+        fixture.commit_on(&[&base], "between", &[("g", G)]);
+        let mode = ConvergeMode::WriteAt(&previewed);
+        let refused = run(&fixture, &ConvergeRequest { mode, ..WRITE });
+        let Err(VcsError::Backend { source, .. }) = refused else { panic!("{refused:?}") };
+        match source.downcast_ref::<JjError>() {
+            Some(JjError::ChangedSincePreview(op)) => assert!(previewed.starts_with(op.as_str())),
+            other => panic!("expected a changed repository, got {other:?}"),
+        }
+        assert_eq!(visible(&fixture, &first), sorted(&[&first, &last]));
+    }
+
+    #[test]
+    fn a_list_after_a_write_follows_the_commits_that_it_replaced() {
+        let Two { fixture, base, first, last } = two(Fixture::new(), ["one", "one"]);
+        // Above `first`: a change with two copies in the revset and one outside it.
+        let above = fixture.commit_on(&[&first], "above", &[("g", G_FIRST)]);
+        let above = fixture.diverge(
+            &above,
+            &[
+                (&[&first], "above", &[("g", G_FIRST), ("h", b"h\n")]),
+                (&[&first], "above", &[("g", G_FIRST), ("i", b"i\n")]),
+                (&[&base], "above", &[("g", G)]),
+            ],
+        );
+        let revsets: Vec<String> =
+            [&first, &last, &above[0], &above[1]].map(|one| one.commit.clone()).to_vec();
+        let change = Some(first.change_id.as_str());
+        let request = ConvergeRequest { revsets: &revsets, change, ..WRITE };
+        let done = converged(run(&fixture, &request));
+        let listed =
+            open(&fixture).divergences_after(&revsets, &done.replaced).expect("the changes list");
+        assert_eq!(listed.changes.len(), 1);
+        let [left] = listed.changes.as_slice() else { panic!("{listed:?}") };
+        let rebased: Vec<String> =
+            visible(&fixture, &above[0]).into_iter().filter(|id| *id != above[2].commit).collect();
+        assert_eq!(copy_ids(left), rebased);
+        assert_eq!(
+            outside(&left.outside),
+            [(left.change_id.as_str(), above[2].commit.as_str(), OutsideReason::Revset)]
+        );
+        // The same list without them refuses the hidden commit.
+        assert!(open(&fixture).divergences(&revsets).is_err());
+    }
+
+    #[test]
+    fn a_replaced_commit_that_is_visible_again_stays_itself() {
+        let Two { fixture, first, last, .. } = two(Fixture::new(), ["one", "one"]);
+        let id = |one: &Committed| vcs::CommitId::new(one.commit.clone());
+        let replaced = [vcs_jj::Replaced { old: id(&first), new: id(&last) }];
+        let revsets = [first.commit.clone(), last.commit.clone()];
+        let listed =
+            open(&fixture).divergences_after(&revsets, &replaced).expect("the changes list");
+        assert_eq!(copy_ids(&listed.changes[0]), sorted(&[&first, &last]));
+    }
+
+    #[test]
+    fn an_unknown_commit_is_still_an_unknown_revision() {
+        let Two { fixture, first, .. } = two(Fixture::new(), ["one", "one"]);
+        let unknown = vcs::CommitId::new("1".repeat(40));
+        let repo = open(&fixture);
+        let found = [
+            repo.conflict_at(&unknown, "g".into()).map(|_| ()),
+            repo.interdiff_of(&vcs::CommitId::new(first.commit), &unknown).map(|_| ()),
+        ];
+        for one in found {
+            match one {
+                Err(VcsError::UnknownRevision(rev)) => assert_eq!(rev, unknown.as_str()),
+                other => panic!("expected an unknown revision, got {other:?}"),
+            }
+        }
+    }
+
+    /// The commit that `error` names as hidden.
+    fn hidden<T: std::fmt::Debug>(outcome: Result<T, VcsError>) -> String {
+        let Err(VcsError::Backend { source, .. }) = outcome else { panic!("{outcome:?}") };
+        match source.downcast_ref::<JjError>() {
+            Some(JjError::HiddenSource(rev)) => rev.clone(),
+            other => panic!("expected a hidden commit, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_copy_that_the_snapshot_rewrites_is_refused_by_its_old_id() {
+        let Two { fixture, first, last, .. } = two(Fixture::new(), ["one", "one"]);
+        fixture.edit(&last);
+        fixture.check_out_to_disk();
+        fixture.write("h", b"h\n");
+        let revsets = [first.commit.clone(), last.commit.clone()];
+        let refused = run(&fixture, &ConvergeRequest { revsets: &revsets, ..WRITE });
+        assert_eq!(hidden(refused), last.commit);
+        let now = fixture.working_copy_commit();
+        assert_eq!(visible(&fixture, &first), sorted(&[&first, &now]));
+        assert_eq!(fixture.held_in(&now, "h"), file(b"h\n"));
+        let chosen = ConvergeRequest { parents_of: Some(&last.commit), ..WRITE };
+        assert_eq!(hidden(run(&fixture, &chosen)), last.commit);
+    }
+
+    #[test]
+    fn a_commit_and_its_hidden_version_are_no_divergence() {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[("g", G)]);
+        let old = fixture.commit_on(&[&base], "one", &[("g", G)]);
+        let new = fixture.amend(&old, &[("g", G_FIRST)]);
+        let revsets = [old.commit.clone(), new.commit.clone()];
+        assert_eq!(hidden(open(&fixture).divergences(&revsets)), old.commit);
+        let refused = run(&fixture, &ConvergeRequest { revsets: &revsets, ..WRITE });
+        assert_eq!(hidden(refused), old.commit);
+        assert_eq!(visible(&fixture, &new), [new.commit]);
+    }
+}

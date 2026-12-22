@@ -56,6 +56,33 @@ operation.username = "triad"
 /// Files of a whole tree: each path and its bytes.
 pub type Files<'a> = &'a [(&'a str, &'a [u8])];
 
+fn write_copies(
+    repo: &mut jj_lib::repo::MutableRepo,
+    change_id: &jj_lib::backend::ChangeId,
+    predecessors: &[jj_lib::backend::CommitId],
+    copies: &[Copied<'_>],
+) -> Vec<Committed> {
+    let base = Arc::clone(repo.base_repo());
+    copies
+        .iter()
+        .map(|&(parents, message, files)| {
+            let parents = parents.iter().map(|parent| parent.id.clone()).collect();
+            let copy = repo
+                .new_commit(parents, tree_of(&base, &Entry::files(files)))
+                .set_change_id(change_id.clone())
+                .set_predecessors(predecessors.to_vec())
+                .set_description(message)
+                .write()
+                .block_on()
+                .expect("a copy");
+            Committed::of(&copy)
+        })
+        .collect()
+}
+
+/// A copy of a change for [`Fixture::diverge`]: its parents, description and whole tree.
+pub type Copied<'a> = (&'a [&'a Committed], &'a str, Files<'a>);
+
 /// A commit the fixture made, with full-length IDs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Committed {
@@ -496,6 +523,88 @@ impl Fixture {
         let change_id = jj_lib::backend::ChangeId::try_from_reverse_hex(&commit.change_id)
             .expect("a change ID in reverse hex");
         self.merged_commit(parents, message, &[], Some(change_id))
+    }
+
+    /// Rewrite `commit` with the author `name` and `email`, at the time it has.
+    #[must_use]
+    pub fn reauthor(&self, commit: &Committed, name: &str, email: &str) -> Committed {
+        let repo = self.repo();
+        let original = repo.store().get_commit(&commit.id).expect("the commit");
+        let mut author = original.author().clone();
+        name.clone_into(&mut author.name);
+        email.clone_into(&mut author.email);
+        let mut tx = repo.start_transaction();
+        let rewritten = tx
+            .repo_mut()
+            .rewrite_commit(&original)
+            .block_on()
+            .set_author(author)
+            .write()
+            .block_on()
+            .expect("the rewritten commit");
+        self.finish(tx, "reauthor");
+        Committed::of(&rewritten)
+    }
+
+    /// The whole description of `commit`, as jj stores it.
+    #[must_use]
+    pub fn description(&self, commit: &Committed) -> String {
+        let commit = self.repo().store().get_commit(&commit.id).expect("the commit");
+        commit.description().to_owned()
+    }
+
+    /// The copies of a change that concurrent rewrites of `original` leave: for each of
+    /// `copies` its parents, its description and its whole tree. `original` is the
+    /// predecessor of each copy, and is hidden. Its bookmarks and working copy stay off the
+    /// copies.
+    #[must_use]
+    pub fn diverge(&self, original: &Committed, copies: &[Copied<'_>]) -> Vec<Committed> {
+        let change_id = jj_lib::backend::ChangeId::try_from_reverse_hex(&original.change_id)
+            .expect("a change ID in reverse hex");
+        let repo = self.repo();
+        let mut tx = repo.start_transaction();
+        let commits =
+            write_copies(tx.repo_mut(), &change_id, std::slice::from_ref(&original.id), copies);
+        tx.repo_mut().set_divergent_rewrite(
+            original.id.clone(),
+            commits.iter().map(|copy| copy.id.clone()).collect::<Vec<_>>(),
+        );
+        self.finish(tx, "diverge");
+        commits
+    }
+
+    /// The copies of a new change as a fetch brings them: as [`Fixture::diverge`], with no
+    /// predecessors.
+    #[must_use]
+    pub fn fetch_copies(&self, copies: &[Copied<'_>]) -> Vec<Committed> {
+        let repo = self.repo();
+        let mut tx = repo.start_transaction();
+        // An unwritten commit gives a new change ID.
+        let change_id = tx
+            .repo_mut()
+            .new_commit(
+                vec![repo.store().root_commit_id().clone()],
+                repo.store().empty_merged_tree(),
+            )
+            .change_id()
+            .clone();
+        let commits = write_copies(tx.repo_mut(), &change_id, &[], copies);
+        self.finish(tx, "fetch");
+        commits
+    }
+
+    /// Rebase `commit` alone onto `parent`, as `jj rebase -r` does.
+    #[must_use]
+    pub fn rebase(&self, commit: &Committed, parent: &Committed) -> Committed {
+        let repo = self.repo();
+        let original = repo.store().get_commit(&commit.id).expect("the commit");
+        let mut tx = repo.start_transaction();
+        let rebased =
+            jj_lib::rewrite::rebase_commit(tx.repo_mut(), original, vec![parent.id.clone()])
+                .block_on()
+                .expect("the rebased commit");
+        self.finish(tx, "rebase");
+        Committed::of(&rebased)
     }
 
     fn merged_commit(

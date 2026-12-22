@@ -524,12 +524,7 @@ impl JjRepository {
             let destinations = this.destinations(&destinations)?;
             let parents = this.change_infos(repo, source.parent_ids())?;
             let divergent = crate::native::is_divergent(repo, &source)?;
-            let mutated = Mutated {
-                description: kind.description().to_owned(),
-                target: source.clone(),
-                path: None,
-                roots,
-            };
+            let mutated = Mutated::new(source.clone(), None, roots, kind.description().to_owned());
             let source =
                 Source { commit: source, working_copy: is_working_copy, divergent, parents };
             Ok((

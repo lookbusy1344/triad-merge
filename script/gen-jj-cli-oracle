@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # gen-jj-cli-oracle — generate fixtures/oracle/jj-cli-aliases.json, jj-cli-absorb.json,
-# jj-cli-absorb-edges.json, jj-cli-resolve.json, jj-cli-renames.json and jj-cli-interdiff.json
-# from jj's own CLI (DESIGN.md §I5). Dev-time
-# only. The jj on PATH must be the release whose jj-lib Cargo.lock pins, and git must be on
-# PATH; run it after each jj-lib upgrade.
-# Usage: script/gen-jj-cli-oracle
+# jj-cli-absorb-edges.json, jj-cli-resolve.json, jj-cli-renames.json, jj-cli-interdiff.json
+# and jj-cli-converge.json from jj's own CLI (DESIGN.md §I5). Dev-time only. The jj on PATH
+# must be the release whose jj-lib Cargo.lock pins, and git must be on PATH. Run it after each
+# jj-lib upgrade.
+# Usage: script/gen-jj-cli-oracle             every corpus, 7 min
+#        script/gen-jj-cli-oracle converge    jj-cli-converge.json only
 set -euo pipefail
 cd "$(dirname "$0")/.."
-cargo run --quiet --release -p vcs-jj --example gen_jj_cli_oracle
+cargo run --quiet --release -p vcs-jj --example gen_jj_cli_oracle -- "$@"

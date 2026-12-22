@@ -2362,6 +2362,7 @@ mod tests {
     #[test]
     fn the_window_note_of_new_conflicts_names_their_commits_in_one_line() {
         let effect = |id: &str, before: &[&str], after: &[&str]| CommitEffect {
+            now: None,
             change: change(id, None),
             before: before.iter().map(Into::into).collect(),
             after: after.iter().map(Into::into).collect(),
@@ -2392,6 +2393,7 @@ mod tests {
     #[test]
     fn the_apply_note_lists_each_commit_whose_conflicts_changed() {
         let effect = |id: &str, before: &[&str], after: &[&str]| CommitEffect {
+            now: None,
             change: change(id, None),
             before: before.iter().map(Into::into).collect(),
             after: after.iter().map(Into::into).collect(),
@@ -2883,6 +2885,7 @@ mod tests {
     fn effect(change: &str, before: &[&str], after: &[&str]) -> CommitEffect {
         let paths = |paths: &[&str]| paths.iter().map(|&p| p.into()).collect();
         CommitEffect {
+            now: None,
             change: vcs::ChangeInfo {
                 commit: "c0ffee12".to_owned(),
                 change_id: Some(change.to_owned()),

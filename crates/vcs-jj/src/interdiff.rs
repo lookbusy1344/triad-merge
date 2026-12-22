@@ -73,7 +73,8 @@ impl JjRepository {
     }
 
     /// [`JjRepository::interdiff`] of two commits named by ID. Reads only: the caller has
-    /// snapshotted.
+    /// snapshotted. `current` can be a commit that only the store holds, as a dry run leaves
+    /// it.
     ///
     /// # Errors
     ///
@@ -84,7 +85,7 @@ impl JjRepository {
         since: &vcs::CommitId,
         current: &vcs::CommitId,
     ) -> Result<Interdiff, VcsError> {
-        let (old, new) = (self.commit_by_id(since)?, self.commit_by_id(current)?);
+        let (old, new) = (self.commit_by_id(since)?, self.stored_commit(current)?);
         self.interdiff_between(&old, &new)
     }
 
@@ -157,7 +158,7 @@ impl JjRepository {
     /// The old tree rebased onto the new commit's parents, and the new commit's tree.
     fn interdiff_trees(&self, interdiff: &Interdiff) -> Result<[MergedTree; 2], VcsError> {
         let old: Commit = self.commit_by_id(&interdiff.old)?;
-        let new: Commit = self.commit_by_id(&interdiff.new)?;
+        let new: Commit = self.stored_commit(&interdiff.new)?;
         let rebased = rebase_to_dest_parent(self.repo.index(), std::slice::from_ref(&old), &new)
             .block_on()
             .map_err(backend("rebasing the earlier version"))?;

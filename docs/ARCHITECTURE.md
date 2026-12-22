@@ -204,6 +204,7 @@ The jj-native API (`DESIGN.md` part I) is on `JjRepository`, outside the trait:
 
 - `native`: `stack(revset)` lists the commits with conflicts and their paths. `conflict_at` and `parent_conflicts_at` read a conflict in a commit. `write_conflict` writes a resolution into a commit in one transaction and rebases its descendants. `CommitEffect` reports what a write does to each descendant, for the preview of the stack window.
 - `history`: the versions of a file in the working-copy commit through the operation log, each with the version that it replaced. `version_content` gives the text of a version, with conflicts written with the markers of jj in the `Markers` style that the caller chooses. Also `working_copy_at(op)`.
+- `converge`: the divergent changes of a repository, and the one commit that replaces the copies of a change.
 - `evolog`: the versions of a change through the operations that rewrote it, and the earlier resolutions of a conflict among them.
 - `interdiff`: an earlier version of a change, rebased onto the parents of the change, by revset or by commit ID (`interdiff_of`), as `jj interdiff` builds it. It gives the paths that are different and what each side holds, with conflicts written with the markers of jj. `interdiff_conflict` gives the conflict on the old side as terms.
 - `absorb`: the hunks of the working copy against its parents, each with the ancestor that it goes into, and the moves that the user chose.
