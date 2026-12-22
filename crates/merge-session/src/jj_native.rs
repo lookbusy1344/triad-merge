@@ -19,7 +19,7 @@ pub use vcs_jj::{
     ChangeChoices, ConvergeAllRequest, ConvergeAuthor, ConvergeMode, ConvergeOutcome,
     ConvergeProposal, ConvergeRequest, ConvergeValue, Converged, ConvergedAll, ConvergedChange,
     DescriptionChoice, Divergences, DivergentChange, DivergentCopy, Found, MergedFile, Outside,
-    OutsideReason, ProposalRequest, Replaced, Solution,
+    OutsideReason, ProposalRequest, Solution,
 };
 pub use vcs_jj::{
     ChangeKind, LineSide, LineTo, Placement, Split, SplitChange, SplitRequest, SplitState,
@@ -388,20 +388,6 @@ pub fn divergences(
     discovery: &Discovery,
 ) -> Result<Divergences, ResolveError> {
     Ok(open(cwd, discovery, CONVERGE)?.divergences(revsets)?)
-}
-
-/// [`divergences`] after writes of this run that replaced the commits `replaced`.
-///
-/// # Errors
-///
-/// As [`divergences`].
-pub fn divergences_after(
-    cwd: &Path,
-    revsets: &[String],
-    replaced: &[Replaced],
-    discovery: &Discovery,
-) -> Result<Divergences, ResolveError> {
-    Ok(open(cwd, discovery, CONVERGE)?.divergences_after(revsets, replaced)?)
 }
 
 /// The one divergent change and the copies that the proposal `request` chooses, in the jj

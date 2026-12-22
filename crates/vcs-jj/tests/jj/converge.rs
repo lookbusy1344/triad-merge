@@ -87,7 +87,6 @@ const WRITE: ConvergeRequest<'static> = ConvergeRequest {
     parents_of: None,
     description: None,
     author_of: None,
-    replaced: &[],
     files: &[],
     mode: ConvergeMode::Write,
 };
@@ -788,50 +787,6 @@ mod jj_repo {
             other => panic!("expected a changed repository, got {other:?}"),
         }
         assert_eq!(visible(&fixture, &first), sorted(&[&first, &last]));
-    }
-
-    #[test]
-    fn a_list_after_a_write_follows_the_commits_that_it_replaced() {
-        let Two { fixture, base, first, last } = two(Fixture::new(), ["one", "one"]);
-        // Above `first`: a change with two copies in the revset and one outside it.
-        let above = fixture.commit_on(&[&first], "above", &[("g", G_FIRST)]);
-        let above = fixture.diverge(
-            &above,
-            &[
-                (&[&first], "above", &[("g", G_FIRST), ("h", b"h\n")]),
-                (&[&first], "above", &[("g", G_FIRST), ("i", b"i\n")]),
-                (&[&base], "above", &[("g", G)]),
-            ],
-        );
-        let revsets: Vec<String> =
-            [&first, &last, &above[0], &above[1]].map(|one| one.commit.clone()).to_vec();
-        let change = Some(first.change_id.as_str());
-        let request = ConvergeRequest { revsets: &revsets, change, ..WRITE };
-        let done = converged(run(&fixture, &request));
-        let listed =
-            open(&fixture).divergences_after(&revsets, &done.replaced).expect("the changes list");
-        assert_eq!(listed.changes.len(), 1);
-        let [left] = listed.changes.as_slice() else { panic!("{listed:?}") };
-        let rebased: Vec<String> =
-            visible(&fixture, &above[0]).into_iter().filter(|id| *id != above[2].commit).collect();
-        assert_eq!(copy_ids(left), rebased);
-        assert_eq!(
-            outside(&left.outside),
-            [(left.change_id.as_str(), above[2].commit.as_str(), OutsideReason::Revset)]
-        );
-        // The same list without them refuses the hidden commit.
-        assert!(open(&fixture).divergences(&revsets).is_err());
-    }
-
-    #[test]
-    fn a_replaced_commit_that_is_visible_again_stays_itself() {
-        let Two { fixture, first, last, .. } = two(Fixture::new(), ["one", "one"]);
-        let id = |one: &Committed| vcs::CommitId::new(one.commit.clone());
-        let replaced = [vcs_jj::Replaced { old: id(&first), new: id(&last) }];
-        let revsets = [first.commit.clone(), last.commit.clone()];
-        let listed =
-            open(&fixture).divergences_after(&revsets, &replaced).expect("the changes list");
-        assert_eq!(copy_ids(&listed.changes[0]), sorted(&[&first, &last]));
     }
 
     #[test]

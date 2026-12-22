@@ -1072,7 +1072,6 @@ mod jj_repo {
             parents_of: None,
             description: Some(DescriptionChoice::Text("elsewhere\n")),
             author_of: None,
-            replaced: &[],
             files: &[],
             mode: ConvergeMode::Write,
         };

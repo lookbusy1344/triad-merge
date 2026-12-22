@@ -151,8 +151,6 @@ pub struct ConvergeRequest<'a> {
     pub description: Option<DescriptionChoice<'a>>,
     /// The copy that gives the author, as a revset. None takes the author that jj finds.
     pub author_of: Option<&'a str>,
-    /// The commits that earlier writes of this run replaced ([`Converged::replaced`]).
-    pub replaced: &'a [Replaced],
     /// The files of the solution that the user resolved or edited, in the order of the saves.
     /// The markers of a later save of a path are read against what the earlier one left.
     pub files: &'a [MergedFile<'a>],
@@ -198,8 +196,7 @@ impl ConvergedAll {
         let Self { changes, rewrite } = self;
         match <[ConvergedChange; 1]>::try_from(changes) {
             Ok([ConvergedChange { change, solution, .. }]) => {
-                let replaced = replaced(&change, &solution, &rewrite);
-                Ok(Box::new(Converged { change, solution, rewrite, replaced }))
+                Ok(Box::new(Converged { change, solution, rewrite }))
             }
             Err(changes) => Err(Box::new(Self { changes, rewrite })),
         }
@@ -252,14 +249,6 @@ pub struct ConvergeProposal {
     pub author: Option<vcs::CommitId>,
 }
 
-/// A commit that a write hid, and the commit in its place. A revset that names the first by
-/// its commit ID then names the second.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Replaced {
-    pub old: vcs::CommitId,
-    pub new: vcs::CommitId,
-}
-
 /// The description of a solution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DescriptionChoice<'a> {
@@ -302,8 +291,6 @@ pub struct Converged {
     pub solution: Solution,
     /// Its target is the first copy, and it lists no other copy.
     pub rewrite: Rewrite,
-    /// The copies and the descendants that the write replaced. Empty after a dry run.
-    pub replaced: Vec<Replaced>,
 }
 
 /// The commit that replaces the copies.
@@ -336,10 +323,8 @@ impl JjRepository {
     /// of a write
     /// ([`JjRepository::write_conflict`]).
     pub fn converge(&mut self, request: &ConvergeRequest<'_>) -> Result<ConvergeOutcome, VcsError> {
-        let search = Search {
-            change: request.change.map(str::to_owned),
-            ..self.search(request.revsets, request.replaced)?
-        };
+        let search =
+            Search { change: request.change.map(str::to_owned), ..self.search(request.revsets)? };
         let dry_run = request.mode == ConvergeMode::DryRun;
         let (rewrite, step) = self.rewrite_with(&search.revsets, dry_run, |this, repo| {
             this.converge_in(repo, request, &search)
@@ -348,8 +333,7 @@ impl JjRepository {
             Step::Nothing(outcome) => outcome,
             Step::Solved(solved) => {
                 let (change, solution) = *solved;
-                let replaced = replaced(&change, &solution, &rewrite);
-                let converged = Converged { change, solution, rewrite, replaced };
+                let converged = Converged { change, solution, rewrite };
                 ConvergeOutcome::Converged(Box::new(converged))
             }
         })
@@ -370,7 +354,7 @@ impl JjRepository {
         &mut self,
         request: &ConvergeAllRequest<'_>,
     ) -> Result<Option<ConvergedAll>, VcsError> {
-        let search = self.search(request.revsets, &[])?;
+        let search = self.search(request.revsets)?;
         let dry_run = request.mode == ConvergeMode::DryRun;
         let (rewrite, changes) = self.rewrite_with(&search.revsets, dry_run, |this, repo| {
             this.converge_all_in(repo, request, &search)
@@ -517,13 +501,6 @@ impl JjRepository {
             }
         }
         Ok(false)
-    }
-
-    /// The commit whose full ID is `id`, visible or hidden.
-    fn stored(&self, id: &str) -> Result<Commit, VcsError> {
-        let id =
-            CommitId::try_from_hex(id).ok_or_else(|| VcsError::UnknownRevision(id.to_owned()))?;
-        self.repo.store().get_commit(&id).map_err(backend("reading a commit"))
     }
 
     /// Write the solution of the one change that `search` finds into `repo`.
@@ -678,21 +655,7 @@ impl JjRepository {
     /// holding [`JjError::HiddenSource`] for a hidden commit, or when the config, the
     /// history or the evolog cannot be read.
     pub fn divergences(&mut self, revsets: &[String]) -> Result<Divergences, VcsError> {
-        self.divergences_after(revsets, &[])
-    }
-
-    /// [`JjRepository::divergences`] after writes that replaced the commits `replaced`. A
-    /// commit ID in `revsets` that names a replaced commit names the one in its place.
-    ///
-    /// # Errors
-    ///
-    /// As [`JjRepository::divergences`].
-    pub fn divergences_after(
-        &mut self,
-        revsets: &[String],
-        replaced: &[Replaced],
-    ) -> Result<Divergences, VcsError> {
-        let search = self.search(revsets, replaced)?;
+        let search = self.search(revsets)?;
         vcs::Repository::snapshot(self)?;
         self.listed(&self.named_changes(&search)?, &search)
     }
@@ -712,7 +675,7 @@ impl JjRepository {
     ) -> Result<ConvergeProposal, VcsError> {
         let listed_at =
             ListedAt::parse(request.listed_at).map_err(backend("reading --listed-at"))?;
-        let search = self.search(request.revsets, &[])?;
+        let search = self.search(request.revsets)?;
         vcs::Repository::snapshot(self)?;
         self.check_at_operation(
             listed_at.operation,
@@ -742,7 +705,7 @@ impl JjRepository {
     }
 
     /// What `revsets` ask for, with the user's aliases.
-    fn search(&self, revsets: &[String], replaced: &[Replaced]) -> Result<Search, VcsError> {
+    fn search(&self, revsets: &[String]) -> Result<Search, VcsError> {
         let env = self.config.clone().unwrap_or_else(config::ConfigEnv::from_process);
         let settings = config::load(&env, self.root.as_std_path())
             .map_err(backend("reading jj's config"))?
@@ -758,11 +721,7 @@ impl JjRepository {
             [one] => one.clone(),
             several => format!("({})", several.join(") | (")),
         };
-        let replaced = replaced
-            .iter()
-            .map(|one| (one.old.as_str().to_owned(), one.new.as_str().to_owned()))
-            .collect();
-        Ok(Search { revset, change: None, replaced, revsets: revsets_from(&settings)? })
+        Ok(Search { revset, change: None, revsets: revsets_from(&settings)? })
     }
 
     /// Refuse `copies`, commits of one change, when one of them is hidden, as a commit ID can
@@ -774,24 +733,6 @@ impl JjRepository {
             Some(hidden) => Err(backend(DOING)(JjError::HiddenSource(hidden.id().hex()))),
             None => Ok(()),
         }
-    }
-
-    /// `commit`, or when it is hidden, the commit that the writes in `replaced` put in its
-    /// place. After `jj undo`, a replaced commit is visible again and stays itself.
-    fn in_place_of(
-        &self,
-        mut commit: Commit,
-        replaced: &HashMap<String, String>,
-    ) -> Result<Commit, VcsError> {
-        // Each step uses an entry one time, so a cycle ends.
-        for _ in 0..replaced.len() {
-            let Some(new) = replaced.get(&commit.id().hex()) else { break };
-            if visible_ids(self.repo.as_ref(), commit.change_id())?.contains(commit.id()) {
-                break;
-            }
-            commit = self.stored(new)?;
-        }
-        Ok(commit)
     }
 
     /// The commits that `search` names at the operation the repository is at, one list for
@@ -806,7 +747,6 @@ impl JjRepository {
             if search.change.as_ref().is_some_and(other) {
                 continue;
             }
-            let commit = self.in_place_of(commit, &search.replaced)?;
             if !seen.insert(commit.id().clone()) {
                 continue;
             }
@@ -965,30 +905,12 @@ fn digest(change: &DivergentChange) -> String {
     digest.hex()
 }
 
-/// The commits of `change` and their descendants that `rewrite` replaced. None on a dry run.
-fn replaced(change: &DivergentChange, solution: &Solution, rewrite: &Rewrite) -> Vec<Replaced> {
-    if !rewrite.written {
-        return Vec::new();
-    }
-    let copies = change
-        .copies
-        .iter()
-        .map(|copy| Replaced { old: copy.id.clone(), new: solution.id.clone() });
-    let descendants = rewrite.rewritten.iter().filter_map(|effect| {
-        let old = vcs::CommitId::new(effect.change.full.commit.clone());
-        effect.now.clone().map(|new| Replaced { old, new })
-    });
-    copies.chain(descendants).filter(|one| one.old != one.new).collect()
-}
-
 /// What a search for divergent changes evaluates.
 struct Search {
     revset: String,
     revsets: Revsets,
     /// Only the change with this full ID.
     change: Option<String>,
-    /// The commits that earlier writes replaced, as full IDs, old to new.
-    replaced: HashMap<String, String>,
 }
 
 /// How the copies of a change came to be, and the values that jj finds from that.
