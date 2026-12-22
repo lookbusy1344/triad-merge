@@ -210,6 +210,24 @@ pub(crate) fn id_chip(id: &ShortId, named: Named, cx: &App) -> Div {
         )
 }
 
+/// The width of a chip with an ID of `characters` in `text_size`: the text, then the padding on
+/// each side.
+pub(crate) fn chip_width(characters: usize, text_size: Pixels, cx: &App) -> Pixels {
+    let text = cx.text_system();
+    let font = text.resolve_font(&gpui_kit::font(cx.theme().mono_font_family.clone()));
+    // Each character of a monospace font is as wide as its widest, `m`.
+    let advance = text.advance(font, text_size, 'm').map_or_else(
+        |error| {
+            tracing::warn!(%error, "cannot measure the font of the IDs; its em gives the width");
+            text_size
+        },
+        |advance| advance.width,
+    );
+    #[expect(clippy::cast_precision_loss, reason = "an ID has at most 128 characters")]
+    let characters = characters as f32;
+    (advance * characters).ceil() + PADDING * 2.
+}
+
 #[cfg(test)]
 mod tests {
     use gpui_kit::TestAppContext;

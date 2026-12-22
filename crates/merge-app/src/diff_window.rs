@@ -68,7 +68,8 @@ use crate::file_watch::Watch;
 use crate::lookalike_frames::{self, EditorFrames};
 use crate::move_pill::{MOVE_PILL_INSET, move_pill};
 use crate::origin_column::{
-    Annotated, Described, HeadingText, OriginCell, OriginColumn, RevisionChip, Visibility,
+    Annotated, ColumnSize, Described, HeadingText, OriginCell, OriginColumn, RevisionChip,
+    Visibility,
 };
 use crate::recorder::Recorded;
 use crate::ruler;
@@ -1395,10 +1396,10 @@ impl DiffWindow {
     /// Give each pane's gutter its origins, while the column shows: a label per run of its
     /// annotation, whose hover card builds its text when it shows.
     fn refresh_labels(&self, cx: &mut Context<Self>) {
-        let colour = cx.theme().muted_foreground;
+        let size = ColumnSize::new(self.typography.size, cx);
         for side in SIDES {
             let runs = self.origin_column.origins().runs(Source::Side(index(side)));
-            let labels = self.origin_column.run_labels(runs, colour);
+            let labels = self.origin_column.run_labels(runs, size);
             self.pane(side).editor.update(cx, |state, cx| state.set_line_labels(labels, cx));
         }
     }

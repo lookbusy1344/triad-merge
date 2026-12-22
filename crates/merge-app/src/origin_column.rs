@@ -6,16 +6,82 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gpui_kit::base::input::{LineLabel, LineLabels};
-use gpui_kit::{Hsla, Pixels, SharedString, px};
+use gpui_kit::{
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    Pixels, SharedString, Styled as _, TestSupportExt as _, div, px,
+};
 use merge_core::merge3::Source;
 use merge_view::origin::{OriginKey, Origins, hover_text, revision_heading, short_id};
-use vcs::{Annotation, IdKind, LineOrigin, VcsError};
+use vcs::{Annotation, ChangeInfo, IdKind, LineOrigin, VcsError};
 
-use crate::id_chip::{FullId, ShortId};
+use crate::id_chip::{FullId, Named, ShortId, chip_width, id_chip};
 use crate::local_offset;
 
-/// The origin column's width.
-pub(crate) const ORIGIN_WIDTH: Pixels = px(72.);
+/// The space between the line numbers and the chips (`docs/STYLE.md` § Gutter order).
+const CHIP_GAP: Pixels = px(8.);
+/// The space between the chips and the marks after them.
+const CHIP_END_GAP: Pixels = px(4.);
+/// The characters of a short ID (spec §6.5).
+const ID_CHARACTERS: usize = 8;
+/// A chip's height, relative to its text size.
+const CHIP_LINE_SCALE: f32 = 1.5;
+/// The least space over and under a chip, so the chips of two adjacent rows stay apart.
+const CHIP_ROW_INSET: Pixels = px(1.);
+
+/// The sizes of the origin column in a window's text size.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ColumnSize {
+    pub(crate) width: Pixels,
+    /// The text size of the chips, as in a pane heading.
+    text: Pixels,
+}
+
+impl ColumnSize {
+    /// The column beside panes whose text is `pane_text` in size: as wide as a short ID's chip
+    /// and the gaps around it.
+    pub(crate) fn new(pane_text: Pixels, cx: &App) -> Self {
+        let text = pane_text * crate::window::CHIP_TEXT_SCALE;
+        Self { width: CHIP_GAP + chip_width(ID_CHARACTERS, text, cx) + CHIP_END_GAP, text }
+    }
+}
+
+/// The chip of the first line of a run, `id`, in a row `row_height` tall: past the gap after
+/// the line numbers, at the middle of the row.
+pub(crate) fn origin_chip(
+    element: ElementId,
+    id: &ShortId,
+    kind: IdKind,
+    size: ColumnSize,
+    row_height: Pixels,
+    cx: &App,
+) -> AnyElement {
+    let height = (size.text * CHIP_LINE_SCALE).min(row_height - CHIP_ROW_INSET * 2.);
+    div()
+        .flex()
+        .items_center()
+        .h(row_height)
+        .pl(CHIP_GAP)
+        .child(
+            id_chip(id, Named::Revision(kind), cx)
+                .id(element)
+                .test_support()
+                .text_size(size.text)
+                .line_height(height),
+        )
+        .into_any_element()
+}
+
+/// The chip on line `line` of an editor whose lines come from input `source`.
+#[must_use]
+pub fn label_chip_id(source: Source, line: usize) -> ElementId {
+    ElementId::Name(format!("origin-label-{source:?}-{line}").into())
+}
+
+/// The kind of ID that names `change` when the settings ask for `kind`: a commit's where the
+/// VCS has no change IDs.
+fn shown_kind(change: &ChangeInfo, kind: IdKind) -> IdKind {
+    change.change_id.as_ref().map_or(IdKind::Commit, |_| kind)
+}
 
 /// Whether a column or a view shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -51,7 +117,23 @@ impl From<bool> for Visibility {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OriginCell {
     pub label: Option<SharedString>,
+    /// How many leading characters of the label name the commit alone.
+    pub unique: Option<usize>,
+    /// Which ID the label is.
+    pub kind: IdKind,
     pub hover: SharedString,
+}
+
+impl OriginCell {
+    /// The cell of a line from `origin`, whose run starts there with `label`.
+    pub(crate) fn new(origin: &LineOrigin, label: Option<&str>, kind: IdKind) -> Self {
+        Self {
+            label: label.map(SharedString::new),
+            unique: origin.change.unique(kind),
+            kind: shown_kind(&origin.change, kind),
+            hover: hover_text(origin, local_offset()).into(),
+        }
+    }
 }
 
 /// The chip that names the commit a pane's input shows (spec §5).
@@ -163,10 +245,8 @@ impl OriginColumn {
     /// origin.
     pub(crate) fn cell(&self, source: Source, line: Option<usize>) -> Option<OriginCell> {
         let origin = self.origins.cell(source, line)?;
-        Some(OriginCell {
-            label: self.origins.cell_label(source, line, self.kind).map(SharedString::new),
-            hover: hover_text(origin, local_offset()).into(),
-        })
+        let label = self.origins.cell_label(source, line, self.kind);
+        Some(OriginCell::new(origin, label, self.kind))
     }
 
     /// The heading of `source`'s pane, titled `title`.
@@ -182,27 +262,37 @@ impl OriginColumn {
     pub(crate) fn run_labels(
         &self,
         runs: impl IntoIterator<Item = (Range<usize>, OriginKey)>,
-        colour: Hsla,
+        size: ColumnSize,
     ) -> Option<LineLabels> {
         self.shown().then(|| {
             let labels = runs
                 .into_iter()
                 .filter_map(|(lines, key)| {
                     let annotation = self.origins.annotation(key.source)?;
-                    let label =
-                        SharedString::new(short_id(annotation.origins.get(key.index)?, self.kind));
+                    let origin = annotation.origins.get(key.index)?;
+                    let label = SharedString::new(short_id(origin, self.kind));
+                    let id = ShortId {
+                        text: label.clone(),
+                        unique: origin.change.unique(self.kind),
+                        full: None,
+                    };
+                    let kind = shown_kind(&origin.change, self.kind);
+                    let (source, first) = (key.source, lines.start);
+                    let chip = move |row_height, _: &mut gpui_kit::Window, cx: &mut App| {
+                        origin_chip(label_chip_id(source, first), &id, kind, size, row_height, cx)
+                    };
                     let (annotation, index) = (Arc::clone(annotation), key.index);
-                    let hover = move |window: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+                    let hover = move |window: &mut gpui_kit::Window, cx: &mut App| {
                         let text = annotation
                             .origins
                             .get(index)
                             .map_or_default(|origin| hover_text(origin, local_offset()));
                         crate::tooltip::tooltip(text).build(window, cx)
                     };
-                    Some(LineLabel::new(lines, label).with_tooltip(hover))
+                    Some(LineLabel::new(lines, label).with_content(chip).with_tooltip(hover))
                 })
                 .collect();
-            LineLabels::new(ORIGIN_WIDTH, colour, labels)
+            LineLabels::new(size.width, labels)
         })
     }
 }
@@ -244,7 +334,7 @@ fn heading_text(revision: Option<&LineOrigin>, title: &SharedString, kind: IdKin
                 unique: origin.change.unique(kind),
                 full: Some(FullId::of(&origin.change)),
             },
-            kind: origin.change.change_id.as_ref().map_or(IdKind::Commit, |_| kind),
+            kind: shown_kind(&origin.change, kind),
             hover: hover_text(origin, local_offset()).into(),
         }),
     }
@@ -283,6 +373,8 @@ mod tests {
             runs: vec![OriginRun { lines: 0..2, origin: 0 }],
         }
     }
+
+    const SIZE: ColumnSize = ColumnSize { width: px(60.), text: px(9.) };
 
     fn column(shown: Visibility) -> OriginColumn {
         OriginColumn::new(2, 1, shown, IdKind::Change)
@@ -358,7 +450,7 @@ mod tests {
     ];
 
     fn run_label_texts(c: &OriginColumn) -> Vec<(Range<usize>, String)> {
-        let labels = c.run_labels(SPLIT_RUNS, Hsla::default()).expect("the column shows");
+        let labels = c.run_labels(SPLIT_RUNS, SIZE).expect("the column shows");
         labels.labels().iter().map(|l| (l.lines().clone(), l.label().to_string())).collect()
     }
 
@@ -372,7 +464,7 @@ mod tests {
             [(0..1, "knew".to_owned()), (1..2, "kalt".to_owned()), (2..3, "knew".to_owned())]
         );
         let gone = [(0..1, OriginKey { source: LEFT, index: 2 }), (1..2, SPLIT_RUNS[1].1)];
-        let labels = c.run_labels(gone, Hsla::default()).expect("the column shows");
+        let labels = c.run_labels(gone, SIZE).expect("the column shows");
         assert_eq!(labels.labels().len(), 1);
         assert_eq!(labels.labels()[0].lines(), &(1..2));
     }
@@ -383,8 +475,8 @@ mod tests {
         c.set(LEFT, annotation());
         let runs = [(0..2, OriginKey { source: LEFT, index: 0 })];
         assert_eq!(c.origins().runs(LEFT).collect::<Vec<_>>(), runs);
-        assert!(c.run_labels(runs.clone(), Hsla::default()).is_some());
+        assert!(c.run_labels(runs.clone(), SIZE).is_some());
         c.toggle();
-        assert!(c.run_labels(runs, Hsla::default()).is_none());
+        assert!(c.run_labels(runs, SIZE).is_none());
     }
 }

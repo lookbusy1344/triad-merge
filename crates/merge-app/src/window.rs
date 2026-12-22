@@ -77,7 +77,7 @@ use crate::choice::{self, Choice, MenuChoice};
 use crate::conflict_view::StandIn;
 use crate::diff_window::DiffWindow;
 use crate::editor_sync::{self, Caret};
-use crate::id_chip::{Named, copyable, id_chip};
+use crate::id_chip::{Named, ShortId, copyable, id_chip};
 use crate::input_find::{self};
 use crate::input_select::{
     self, AUTOSCROLL_MAX_ROWS, AUTOSCROLL_TICK, CellHit, INPUT_PANES_CONTEXT, InputSelect,
@@ -86,7 +86,7 @@ use crate::lookalike_frames::{self, EditorFrames};
 use crate::measure::{self, Measure, Measurement, Mode};
 use crate::move_pill::{MOVE_PILL_INSET, label_pill, move_pill};
 use crate::origin_column::{
-    HeadingText, ORIGIN_WIDTH, OriginCell, OriginColumn, RevisionChip, Visibility,
+    ColumnSize, HeadingText, OriginCell, OriginColumn, RevisionChip, Visibility, origin_chip,
 };
 use crate::output_watch::OutputWatch;
 use crate::pane_scroll::PaneScroll;
@@ -357,6 +357,12 @@ pub fn revision_chip_id(pane: usize) -> ElementId {
 #[must_use]
 pub fn origin_id(pane: usize, row: RowIx) -> ElementId {
     ElementId::Name(format!("origin-{pane}-{row}").into())
+}
+
+/// The chip in the origin column cell of `pane` on `row`.
+#[must_use]
+pub fn origin_chip_id(pane: usize, row: RowIx) -> ElementId {
+    ElementId::Name(format!("origin-chip-{pane}-{row}").into())
 }
 
 /// Whether the editors colour their text by its language's syntax (spec §6.4).
@@ -2506,6 +2512,8 @@ impl MergeWindow {
         // The theme is borrowed from `cx`, which the pick targets take mutably.
         let highlight_theme = Arc::clone(&theme.highlight_theme);
         let frame_colour = tones.lookalike();
+        let (origin_size, row_height) =
+            (ColumnSize::new(self.typography.size, cx), self.typography.line_height());
         let lookalikes = self.lookalikes;
         let colouring = self.colouring;
         let left = self.scroll.sideways().left();
@@ -2662,7 +2670,7 @@ impl MergeWindow {
                         line_pick,
                     ))
                     .when_some(origin, |d, origin| {
-                        d.child(display.origin_slot(pane, origin, muted))
+                        d.child(display.origin_slot(pane, origin, origin_size, row_height, cx))
                     })
                     .child(input_mark_cell(input_mark))
                     .child(cell_text(
@@ -2855,11 +2863,18 @@ impl DisplayRow {
 
     /// `pane`'s origin column on this display row: the origin on the row's first, empty on
     /// the rows it wraps to.
-    fn origin_slot(self, pane: usize, origin: Option<OriginCell>, muted: Hsla) -> AnyElement {
+    fn origin_slot(
+        self,
+        pane: usize,
+        origin: Option<OriginCell>,
+        size: ColumnSize,
+        row_height: Pixels,
+        cx: &App,
+    ) -> AnyElement {
         if self.sub == 0 {
-            origin_column_cell(pane, self.row, origin, muted).into_any_element()
+            origin_column_cell(pane, self.row, origin, size, row_height, cx).into_any_element()
         } else {
-            div().w(ORIGIN_WIDTH).flex_none().into_any_element()
+            div().w(size.width).flex_none().into_any_element()
         }
     }
 }
@@ -2983,17 +2998,20 @@ fn origin_column_cell(
     pane: usize,
     row: RowIx,
     origin: Option<OriginCell>,
-    muted: gpui_kit::Hsla,
-) -> impl IntoElement {
-    div()
-        .id(origin_id(pane, row))
-        .w(ORIGIN_WIDTH)
-        .flex_none()
-        .overflow_hidden()
-        .text_color(muted)
-        .when_some(origin, |d, OriginCell { label, hover }| {
-            d.children(label).tooltip(crate::tooltip::build(hover))
-        })
+    size: ColumnSize,
+    row_height: Pixels,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    div().id(origin_id(pane, row)).w(size.width).flex_none().overflow_hidden().when_some(
+        origin,
+        |d, OriginCell { label, unique, kind, hover }| {
+            let chip = label.map(|text| {
+                let id = ShortId { text, unique, full: None };
+                origin_chip(origin_chip_id(pane, row), &id, kind, size, row_height, cx)
+            });
+            d.children(chip).tooltip(crate::tooltip::build(hover))
+        },
+    )
 }
 
 /// Whether a pick target's source is in its region's pick.

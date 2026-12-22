@@ -230,14 +230,19 @@ impl GutterMark {
 /// Builds the hover card of a [`LineLabel`].
 pub type LineLabelTooltip = Rc<dyn Fn(&mut Window, &mut App) -> AnyView>;
 
+/// Builds the element a [`LineLabel`] draws, given the height of a row.
+pub type LineLabelContent = Rc<dyn Fn(Pixels, &mut Window, &mut App) -> gpui::AnyElement>;
+
 /// A label in the editor gutter beside a run of buffer lines.
 ///
-/// The editor draws `label` on the first visible row of the lines, and shows
-/// the hover card anywhere over them.
+/// The editor draws `label`, or the element of `with_content` in its place, on
+/// the first visible row of the lines, and shows the hover card anywhere over
+/// them.
 #[derive(Clone)]
 pub struct LineLabel {
     lines: Range<usize>,
     label: SharedString,
+    content: Option<LineLabelContent>,
     tooltip: Option<LineLabelTooltip>,
 }
 
@@ -247,8 +252,19 @@ impl LineLabel {
         Self {
             lines,
             label: label.into(),
+            content: None,
             tooltip: None,
         }
+    }
+
+    /// Draw the element built by `content` in place of the plain text. The
+    /// editor calls it in each frame, for the labels on screen only.
+    pub fn with_content(
+        mut self,
+        content: impl Fn(Pixels, &mut Window, &mut App) -> gpui::AnyElement + 'static,
+    ) -> Self {
+        self.content = Some(Rc::new(content));
+        self
     }
 
     /// Show a hover card built by `tooltip` over the lines.
@@ -270,6 +286,11 @@ impl LineLabel {
         &self.label
     }
 
+    /// The builder of the element drawn in place of the text, if any.
+    pub fn content(&self) -> Option<&LineLabelContent> {
+        self.content.as_ref()
+    }
+
     /// The hover card's builder, if any.
     pub fn tooltip(&self) -> Option<&LineLabelTooltip> {
         self.tooltip.as_ref()
@@ -281,6 +302,7 @@ impl fmt::Debug for LineLabel {
         f.debug_struct("LineLabel")
             .field("lines", &self.lines)
             .field("label", &self.label)
+            .field("content", &self.content.is_some())
             .field("tooltip", &self.tooltip.is_some())
             .finish()
     }
@@ -330,29 +352,18 @@ impl fmt::Debug for LineNumbers {
 #[derive(Clone, Debug)]
 pub struct LineLabels {
     width: Pixels,
-    color: Hsla,
     labels: Vec<LineLabel>,
 }
 
 impl LineLabels {
-    /// A column `width` wide, its text in `color`. `labels` are in line order
-    /// and do not overlap.
-    pub fn new(width: Pixels, color: Hsla, labels: Vec<LineLabel>) -> Self {
-        Self {
-            width,
-            color,
-            labels,
-        }
+    /// A column `width` wide. `labels` are in line order and do not overlap.
+    pub fn new(width: Pixels, labels: Vec<LineLabel>) -> Self {
+        Self { width, labels }
     }
 
     /// The width of the column.
     pub fn width(&self) -> Pixels {
         self.width
-    }
-
-    /// The color of the labels' text.
-    pub fn color(&self) -> Hsla {
-        self.color
     }
 
     /// The labels, in line order.

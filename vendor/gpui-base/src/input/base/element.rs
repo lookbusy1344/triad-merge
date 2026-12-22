@@ -11989,7 +11989,7 @@ mod tests {
     const LABEL_WIDTH: Pixels = px(40.);
 
     fn line_labels(labels: Vec<LineLabel>) -> Option<LineLabels> {
-        Some(LineLabels::new(LABEL_WIDTH, gpui::red(), labels))
+        Some(LineLabels::new(LABEL_WIDTH, labels))
     }
 
     #[gpui::test]

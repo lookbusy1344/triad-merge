@@ -2,19 +2,17 @@
 
 use std::time::Duration;
 
-use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::{AppContext as _, Context, SharedString, Window};
+use gpui_kit::{AppContext as _, Context, Window};
 use merge_core::document::MergeDocument;
 use merge_core::index::Line;
 use merge_core::merge3::Source;
 use merge_core::text::Text;
 use merge_session::origin;
-use merge_view::origin::hover_text;
 use merge_view::rows::RowIx;
 use vcs::VcsError;
 
-use crate::origin_column::{Annotated, Described, OriginCell, RevisionChip};
-use crate::{ToggleOriginColumn, ignore_closed_view, local_offset};
+use crate::origin_column::{Annotated, ColumnSize, Described, OriginCell, RevisionChip};
+use crate::{ToggleOriginColumn, ignore_closed_view};
 
 use super::{MergeWindow, OriginLookup};
 
@@ -99,12 +97,8 @@ impl MergeWindow {
         let doc = self.session.document();
         let origins = self.origin_column.origins();
         let origin = origins.result_line(doc, Line::new(line))?;
-        Some(OriginCell {
-            label: origins
-                .result_label(doc, line, self.origin_column.kind())
-                .map(SharedString::new),
-            hover: hover_text(origin, local_offset()).into(),
-        })
+        let kind = self.origin_column.kind();
+        Some(OriginCell::new(origin, origins.result_label(doc, line, kind), kind))
     }
 
     /// Give the result pane's gutter the origins of the current result after `delay`, while
@@ -133,7 +127,8 @@ impl MergeWindow {
             let runs = cx.background_spawn(async move { origins.result_runs(&doc) }).await;
             ignore_closed_view(this.update(cx, |this, cx| {
                 this.result_labels = None;
-                let labels = this.origin_column.run_labels(runs, cx.theme().muted_foreground);
+                let labels =
+                    this.origin_column.run_labels(runs, ColumnSize::new(this.typography.size, cx));
                 this.result.update(cx, |state, cx| state.set_line_labels(labels, cx));
             }));
         }));

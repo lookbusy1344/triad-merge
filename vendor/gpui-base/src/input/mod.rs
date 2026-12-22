@@ -111,7 +111,7 @@ pub use blink_cursor::CursorBlink;
 pub use cursor::Selection;
 pub use decorations::{
     GutterDecoration, GutterDecorationCollection, GutterMark, GutterMarkColumn, LineLabel,
-    LineLabelTooltip, LineLabels, LineNumbers, OverviewRulerDecoration, SpacerNote,
+    LineLabelContent, LineLabelTooltip, LineLabels, LineNumbers, OverviewRulerDecoration, SpacerNote,
     OverviewRulerDecorationCollection, OverviewRulerLane, RangeDecoration,
     RangeDecorationCollection, RangeDecorationStyle, TextDecoration, TextDecorationCollection,
 };

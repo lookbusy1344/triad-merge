@@ -5,19 +5,24 @@ use merge_view::rows::RowIx;
 
 use common::{Finished, act, doc, open_with};
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AnyWindowHandle, Entity, OwnedMenuItem, TestAppContext};
+use gpui_kit::{
+    AnyWindowHandle, Bounds, ElementId, Entity, OwnedMenuItem, Pixels, TestAppContext, px,
+};
 use merge_app::diff_window::{
     DIFF_DEBOUNCE, DiffFile, DiffLookup, DiffSettings, DiffWindow, Origin as DiffOrigin, pane_id,
 };
-use merge_app::origin_column::{OriginCell, RevisionChip, Visibility};
-use merge_app::window::{ORIGIN_DEBOUNCE, OriginLookup, WindowSettings};
-use merge_app::{MergeWindow, ToggleOriginColumn};
+use merge_app::origin_column::{OriginCell, RevisionChip, Visibility, label_chip_id};
+use merge_app::window::{
+    ORIGIN_DEBOUNCE, OriginLookup, WindowSettings, cell_id, line_pick_id, origin_chip_id,
+};
+use merge_app::{MergeWindow, ToggleOriginColumn, Typography};
 use std::ops::Range;
 use vcs::IdKind;
 
 use gpui_kit::component::input::EditorState;
 use merge_core::diff2::Side;
 use merge_core::document::MergeDocument;
+use merge_core::merge3::Source;
 use merge_core::testing::text;
 use merge_session::repository::{Handoff, RunRepository};
 
@@ -78,7 +83,7 @@ fn origins_arrive_after_the_window_shows(cx: &mut TestAppContext) {
     cx.run_until_parked();
     // Rows: A | b | C. Left: A from `left`, b and c from `one`. Right: a, b from `one`, C
     // from `right`.
-    let OriginCell { label, hover } = cell(cx, &view, 0, 0).expect("the left side has origins");
+    let OriginCell { label, hover, .. } = cell(cx, &view, 0, 0).expect("the left side has origins");
     let label = label.expect("a run starts here").to_string();
     assert!(left.starts_with(&label), "{label} shortens {left}");
     assert_eq!(hover.as_ref(), format!("{label}\n{FIXTURE_TIME}\nleft"));
@@ -800,6 +805,46 @@ fn the_diff_column_shows_once_the_origins_load(cx: &mut TestAppContext) {
     act(cx, d.window, TestWindowExt::render_frame);
     assert_eq!(pane_labels(cx, &d.view, Side::Left), Some(vec![0..2, 2..3]));
     assert_eq!(blame_item(cx), Some(true), "ticked");
+}
+
+// The chips of the origin column (docs/STYLE.md § Controls, § Gutter order).
+
+/// The space between the line numbers and a chip.
+const CHIP_GAP: Pixels = px(8.);
+
+/// The bounds of `id` in `window`.
+fn bounds_of(cx: &mut TestAppContext, window: AnyWindowHandle, id: &ElementId) -> Bounds<Pixels> {
+    act(cx, window, |window, cx| {
+        window.render_frame(cx);
+        window.find(id.clone()).bounds()
+    })
+}
+
+#[gpui_kit::test]
+fn a_top_panes_chip_stands_clear_of_the_line_number_and_inside_its_row(cx: &mut TestAppContext) {
+    let (_fixture, window, _view) = merge_with_column(cx);
+    let row = RowIx::new(0);
+    let number = bounds_of(cx, window, &line_pick_id(0, row));
+    let cell = bounds_of(cx, window, &cell_id(0, row));
+    let chip = bounds_of(cx, window, &origin_chip_id(0, row));
+    assert_eq!(chip.left() - number.right(), CHIP_GAP);
+    assert!(chip.top() > cell.top() && chip.bottom() < cell.bottom(), "{chip:?} in {cell:?}");
+}
+
+#[gpui_kit::test]
+fn a_diff_panes_chips_of_adjacent_runs_do_not_touch(cx: &mut TestAppContext) {
+    let fixture = worked_on();
+    let path = fixture.root().join(PATH).into_std_path_buf();
+    let lookup =
+        DiffLookup::Native { repo: Handoff::new(RunRepository::of_file(&path)), path, rev: None };
+    let d = diff_with_column(cx, Some(lookup));
+    settle(cx);
+    let left = Source::Side(0);
+    let [first, second] = [0, 2].map(|line| bounds_of(cx, d.window, &label_chip_id(left, line)));
+    assert_eq!(first.left(), second.left());
+    let row = Typography::default().line_height();
+    assert_eq!(second.top() - first.top(), row * 2.);
+    assert!(first.size.height < row, "{:?} fills a row of {row:?}", first.size.height);
 }
 
 /// Whether `window` takes Blame, which its key binding needs.

@@ -518,6 +518,10 @@ pub(super) fn prepaint(
             .map(|label_layout| {
                 let label = &labels.labels()[label_layout.index];
                 let tooltip = label.tooltip().cloned();
+                let content = match label.content() {
+                    Some(content) => content(line_height, window, cx),
+                    None => label.label().clone().into_any_element(),
+                };
                 let element = gpui::div()
                     .id(ElementId::named_usize("line-label", label_layout.index))
                     .w(label_layout.bounds.size.width)
@@ -525,8 +529,7 @@ pub(super) fn prepaint(
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .line_height(line_height)
-                    .text_color(labels.color())
-                    .child(label.label().clone());
+                    .child(content);
                 let mut element = match tooltip {
                     Some(tooltip) => {
                         gpui::StatefulInteractiveElement::tooltip(element, move |window, cx| {
