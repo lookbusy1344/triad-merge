@@ -794,6 +794,7 @@ mod jj_repo {
             description: Some(DescriptionChoice::Text("elsewhere\n")),
             author_of: None,
             replaced: &[],
+            files: &[],
             mode: ConvergeMode::Write,
         };
         let discovery = merge_session::repository::Discovery::new(ConfigEnv::default());

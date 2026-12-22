@@ -7,9 +7,10 @@ use vcs::VcsError;
 use vcs_jj::config::ConfigEnv;
 use vcs_jj::testing::{Committed, Fixture, Held};
 use vcs_jj::{
-    ConvergeMode, ConvergeOutcome, ConvergeProposal, ConvergeRequest, ConvergeValue, Converged,
-    DescriptionChoice, Divergences, DivergentChange, InterdiffSide, JjError, JjRepository, Outside,
-    OutsideReason, ProposalRequest,
+    ChangeChoices, ConvergeAllRequest, ConvergeMode, ConvergeOutcome, ConvergeProposal,
+    ConvergeRequest, ConvergeValue, Converged, ConvergedAll, DescriptionChoice, Divergences,
+    DivergentChange, InterdiffSide, JjError, JjRepository, MergedFile, Outside, OutsideReason,
+    ProposalRequest,
 };
 
 const G: &[u8] = b"a\nb\nc\nd\ne\n";
@@ -87,6 +88,7 @@ const WRITE: ConvergeRequest<'static> = ConvergeRequest {
     description: None,
     author_of: None,
     replaced: &[],
+    files: &[],
     mode: ConvergeMode::Write,
 };
 
@@ -691,6 +693,59 @@ mod jj_repo {
     }
 
     #[test]
+    fn a_solution_compares_with_its_parents() {
+        let Two { fixture, .. } = two(Fixture::new(), ["one", "one"]);
+        let preview = converged(run(&fixture, &DRY_RUN));
+        let repo = open(&fixture);
+        let changes = repo.changes_of(&preview.solution.id).expect("the comparison");
+        assert_eq!(repo.interdiff_paths(&changes).expect("the paths"), ["g"]);
+        assert_eq!(
+            repo.interdiff_sides(&changes, "g".into()).expect("the sides"),
+            [InterdiffSide::File(G.to_vec()), InterdiffSide::File(G_BOTH.to_vec())]
+        );
+    }
+
+    /// The parents of the solution of the upper change are a merge, and one of them is the
+    /// solution of the lower change, which the dry run leaves out of the repository.
+    #[test]
+    fn a_solution_over_a_merge_with_another_solution_compares_with_the_merge() {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[("g", G)]);
+        let side = fixture.commit_on(&[&base], "side", &[("g", G), ("s", b"s\n")]);
+        let lower = fixture.commit_on(&[&base], "lower", &[("g", G)]);
+        let upper = fixture.commit_on(&[&base], "upper", &[("g", G)]);
+        let lowers = fixture.diverge(
+            &lower,
+            &[
+                (&[&base], "lower", &[("g", G_FIRST)]),
+                (&[&base], "lower", &[("g", G_FIRST), ("l", b"l\n")]),
+            ],
+        );
+        let uppers = fixture.diverge(
+            &upper,
+            &[
+                (&[&lowers[0], &side], "upper", &[("g", G_FIRST), ("s", b"s\n"), ("u", b"u\n")]),
+                (
+                    &[&lowers[1], &side],
+                    "upper",
+                    &[("g", G_FIRST), ("l", b"l\n"), ("s", b"s\n"), ("u", b"u\n")],
+                ),
+            ],
+        );
+        let over = ChangeChoices { parents_of: Some(&uppers[0].commit), ..plain(&upper) };
+        let preview = all_converged(&fixture, &[plain(&lower), over], ConvergeMode::DryRun);
+        let solution = &preview
+            .changes
+            .iter()
+            .find(|one| one.change.change_id == upper.change_id)
+            .expect("the upper change")
+            .solution;
+        let repo = open(&fixture);
+        let changes = repo.changes_of(&solution.id).expect("the comparison");
+        assert_eq!(repo.interdiff_paths(&changes).expect("the paths"), ["u"]);
+    }
+
+    #[test]
     fn the_conflict_of_a_dry_run_opens() {
         let (fixture, _) = clash();
         let preview = converged(run(&fixture, &DRY_RUN));
@@ -946,5 +1001,269 @@ mod jj_repo {
                 format!("{} does not name one copy of {}", base.commit, lower.change_id)
             );
         }
+    }
+
+    /// Copies that change the first line of `g` in two ways, and `h` in one copy.
+    fn clashing() -> Two {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[("g", G), ("h", b"old\n")]);
+        let one = fixture.commit_on(&[&base], "one", &[("g", G), ("h", b"old\n")]);
+        let mut copies = fixture.diverge(
+            &one,
+            &[
+                (&[&base], "one", &[("g", G_FIRST), ("h", b"new\n")]),
+                (&[&base], "one", &[("g", b"z\nb\nc\nd\ne\n"), ("h", b"old\n")]),
+            ],
+        );
+        let last = copies.remove(1);
+        let first = copies.remove(0);
+        Two { fixture, base, first, last }
+    }
+
+    fn merged<'a>(path: &'a str, content: &'a [u8]) -> MergedFile<'a> {
+        MergedFile { path: path.into(), content, marker_length: MARKER_LENGTH }
+    }
+
+    const MARKER_LENGTH: usize = 7;
+
+    #[test]
+    fn the_solution_takes_a_resolved_conflict_and_an_edited_merge() {
+        let Two { fixture, first, .. } = clashing();
+        assert_eq!(converged(run(&fixture, &DRY_RUN)).solution.conflicts, ["g"]);
+        let files = [merged("g", b"A and z\nb\nc\nd\ne\n"), merged("h", b"newer\n")];
+        let found = converged(run(&fixture, &ConvergeRequest { files: &files, ..WRITE }));
+        assert_eq!(found.solution.conflicts, Vec::<camino::Utf8PathBuf>::new());
+        assert_eq!(visible(&fixture, &first), [found.solution.id.as_str()]);
+        let written = fixture.visible_commits();
+        let written = written.iter().find(|one| one.commit.change_id == first.change_id);
+        let text = fixture.tree_text(&written.expect("the solution is visible").commit);
+        assert_eq!(text["g"], "A and z\nb\nc\nd\ne\n");
+        assert_eq!(text["h"], "newer\n");
+    }
+
+    #[test]
+    fn an_edited_merge_leaves_the_conflicts_of_other_files() {
+        let Two { fixture, .. } = clashing();
+        let files = [merged("h", b"newer\n")];
+        let found = converged(run(&fixture, &ConvergeRequest { files: &files, ..WRITE }));
+        assert_eq!(found.solution.conflicts, ["g"]);
+    }
+
+    /// The child changes only `h`, so a resolved `g` leaves it no conflict.
+    #[test]
+    fn a_resolved_conflict_does_not_reach_a_descendant() {
+        let Two { fixture, first, .. } = clashing();
+        fixture.commit_on(&[&first], "child", &[("g", G_FIRST), ("h", b"child\n")]);
+        let gained = |files: &[MergedFile<'_>]| {
+            let found = converged(run(&fixture, &ConvergeRequest { files, ..DRY_RUN }));
+            found.rewrite.rewritten.iter().map(|one| one.gained().len()).collect::<Vec<_>>()
+        };
+        assert_eq!(gained(&[]), [1]);
+        assert_eq!(gained(&[merged("g", b"A and z\nb\nc\nd\ne\n")]), [0]);
+    }
+
+    #[test]
+    fn a_file_that_the_solution_does_not_hold_is_refused_and_nothing_is_written() {
+        let Two { fixture, first, last, .. } = clashing();
+        let files = [merged("absent", b"text\n")];
+        let refused = run(&fixture, &ConvergeRequest { files: &files, ..WRITE });
+        assert_eq!(refusal(refused), "absent is not a file in the merged commit");
+        assert_eq!(visible(&fixture, &first), sorted(&[&first, &last]));
+    }
+
+    #[test]
+    fn a_second_save_of_a_file_follows_the_first() {
+        let Two { fixture, first, .. } = clashing();
+        let files = [merged("g", b"fixed\n"), merged("g", b"fixed again\n")];
+        let found = converged(run(&fixture, &ConvergeRequest { files: &files, ..WRITE }));
+        assert_eq!(found.solution.conflicts, Vec::<camino::Utf8PathBuf>::new());
+        let written = fixture.visible_commits();
+        let written = written.iter().find(|one| one.commit.change_id == first.change_id);
+        let text = fixture.tree_text(&written.expect("the solution is visible").commit);
+        assert_eq!(text["g"], "fixed again\n");
+    }
+
+    fn plain(change: &Committed) -> ChangeChoices<'_> {
+        ChangeChoices {
+            change: &change.change_id,
+            parents_of: None,
+            description: None,
+            author_of: None,
+            files: &[],
+        }
+    }
+
+    fn all(
+        fixture: &Fixture,
+        changes: &[ChangeChoices<'_>],
+        mode: ConvergeMode<'_>,
+    ) -> Result<Option<ConvergedAll>, VcsError> {
+        open(fixture).converge_all(&ConvergeAllRequest { revsets: &[], changes, mode })
+    }
+
+    fn all_converged(
+        fixture: &Fixture,
+        changes: &[ChangeChoices<'_>],
+        mode: ConvergeMode<'_>,
+    ) -> ConvergedAll {
+        all(fixture, changes, mode).expect("the changes converge").expect("a solution for each")
+    }
+
+    /// The one visible commit of the change of `commit`, and its files.
+    fn held(
+        fixture: &Fixture,
+        commit: &Committed,
+    ) -> (Committed, std::collections::BTreeMap<String, String>) {
+        assert_eq!(visible(fixture, commit).len(), 1, "one commit is visible");
+        let latest = fixture.latest(commit);
+        let text = fixture.tree_text(&latest);
+        (latest, text)
+    }
+
+    /// A change `upper` over a change `lower`, both copied: the stack was rewritten in two
+    /// places. `lower` changes the first line of `g` in two ways, and `upper` writes `h` in two
+    /// ways.
+    struct Stack {
+        fixture: Fixture,
+        lower: Committed,
+        upper: Committed,
+        upper_copy: Committed,
+    }
+
+    fn stack() -> Stack {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[("g", G), ("h", b"old\n")]);
+        let lower = fixture.commit_on(&[&base], "lower", &[("g", G), ("h", b"old\n")]);
+        // On `base`, so that no child keeps the first version of `lower` visible.
+        let upper = fixture.commit_on(&[&base], "upper", &[("g", G), ("h", b"old\n")]);
+        let z: &[u8] = b"z\nb\nc\nd\ne\n";
+        let lowers = fixture.diverge(
+            &lower,
+            &[
+                (&[&base], "lower", &[("g", G_FIRST), ("h", b"old\n")]),
+                (&[&base], "lower", &[("g", z), ("h", b"old\n")]),
+            ],
+        );
+        let mut uppers = fixture.diverge(
+            &upper,
+            &[
+                (&[&lowers[0]], "upper", &[("g", G_FIRST), ("h", b"one\n")]),
+                (&[&lowers[1]], "upper", &[("g", z), ("h", b"two\n")]),
+            ],
+        );
+        let upper = uppers.remove(0);
+        let upper_copy = uppers.remove(0);
+        Stack { fixture, lower, upper, upper_copy }
+    }
+
+    #[test]
+    fn two_changes_converge_in_one_operation() {
+        let Two { fixture, base, first, .. } = two(Fixture::new(), ["one", "one"]);
+        let other = fixture.commit_on(&[&base], "other", &[("g", G)]);
+        fixture.divergent_copy(&other, &[&base], "other copy");
+        let chosen =
+            ChangeChoices { description: Some(DescriptionChoice::Text("both\n")), ..plain(&other) };
+        let operations = fixture.operation_count();
+        let found = all_converged(&fixture, &[plain(&first), chosen], ConvergeMode::Write);
+        assert_eq!(fixture.operation_count(), operations + 1);
+        let (one, text) = held(&fixture, &first);
+        assert_eq!(text["g"].as_bytes(), G_BOTH);
+        let (both, _) = held(&fixture, &other);
+        let ids: Vec<&str> = found.changes.iter().map(|one| one.solution.id.as_str()).collect();
+        assert_eq!(ids, [one.commit.as_str(), both.commit.as_str()]);
+        assert_eq!(found.changes[1].solution.description, "both\n");
+        assert_eq!(found.rewrite.rewritten, []);
+    }
+
+    #[test]
+    fn a_stack_rewritten_in_two_places_becomes_one_stack() {
+        let Stack { fixture, lower, upper, .. } = stack();
+        let on = ChangeChoices { parents_of: Some(&upper.commit), ..plain(&upper) };
+        // The order of the request does not matter.
+        for changes in [[plain(&lower), on], [on, plain(&lower)]] {
+            let found = all_converged(&fixture, &changes, ConvergeMode::DryRun);
+            let of = |id: &str| {
+                found.changes.iter().find(|one| one.change.change_id == id).expect("listed")
+            };
+            assert_eq!(of(&lower.change_id).over, Vec::<String>::new());
+            assert_eq!(of(&upper.change_id).over, [lower.change_id.as_str()]);
+            assert_eq!(of(&lower.change_id).solution.conflicts, ["g"]);
+        }
+        let _ = all_converged(&fixture, &[plain(&lower), on], ConvergeMode::Write);
+        let (low, _) = held(&fixture, &lower);
+        let (up, _) = held(&fixture, &upper);
+        assert_eq!(fixture.parents_of(&up), [low.commit]);
+    }
+
+    #[test]
+    fn the_fixes_of_a_stack_are_the_files_that_its_commits_hold() {
+        let Stack { fixture, lower, upper, .. } = stack();
+        let low_files = [merged("g", b"A and z\nb\nc\nd\ne\n")];
+        let low = ChangeChoices { files: &low_files, ..plain(&lower) };
+        let on = ChangeChoices { parents_of: Some(&upper.commit), ..plain(&upper) };
+        let seen = all_converged(&fixture, &[low, on], ConvergeMode::DryRun);
+        // The fix below reaches the commit above, which has its own conflict alone.
+        assert_eq!(seen.changes[0].solution.conflicts, Vec::<camino::Utf8PathBuf>::new());
+        assert_eq!(seen.changes[1].solution.conflicts, ["h"]);
+        // The user edits a line of `g` next to the fix below, as the commit above shows it.
+        let up_files = [merged("h", b"one and two\n"), merged("g", b"A and z\nB\nc\nd\ne\n")];
+        let on = ChangeChoices { files: &up_files, ..on };
+        let mode = ConvergeMode::WriteAt(&seen.rewrite.operation);
+        let found = all_converged(&fixture, &[low, on], mode);
+        assert!(found.changes.iter().all(|one| one.solution.conflicts.is_empty()));
+        assert_eq!(held(&fixture, &lower).1["g"], "A and z\nb\nc\nd\ne\n");
+        let (_, text) = held(&fixture, &upper);
+        assert_eq!(text["g"], "A and z\nB\nc\nd\ne\n");
+        assert_eq!(text["h"], "one and two\n");
+    }
+
+    #[test]
+    fn a_change_that_needs_a_choice_stops_the_write_of_all() {
+        let Stack { fixture, lower, upper, upper_copy } = stack();
+        let operations = fixture.operation_count();
+        // The copies of `upper` are on two copies of `lower`.
+        let outcome = all(&fixture, &[plain(&lower), plain(&upper)], ConvergeMode::Write);
+        assert_eq!(outcome.expect("no error"), None);
+        assert_eq!(visible(&fixture, &upper), sorted(&[&upper, &upper_copy]));
+        assert_eq!(visible(&fixture, &lower).len(), 2);
+        assert_eq!(fixture.operation_count(), operations);
+    }
+
+    #[test]
+    fn a_change_that_is_not_divergent_stops_the_write_of_all() {
+        let Two { fixture, base, first, last } = two(Fixture::new(), ["one", "one"]);
+        let outcome = all(&fixture, &[plain(&first), plain(&base)], ConvergeMode::Write);
+        assert_eq!(outcome.expect("no error"), None);
+        assert_eq!(visible(&fixture, &first), sorted(&[&first, &last]));
+    }
+
+    #[test]
+    fn changes_that_descend_from_each_other_are_refused() {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[("g", G)]);
+        let one = fixture.commit_on(&[&base], "one", &[("g", G)]);
+        let other = fixture.commit_on(&[&one], "other", &[("g", G)]);
+        let turned = fixture.divergent_copy(&other, &[&base], "other");
+        fixture.divergent_copy(&one, &[&turned], "one");
+        // Both have a copy on `base`.
+        let changes = [&one, &turned]
+            .map(|commit| ChangeChoices { parents_of: Some(&commit.commit), ..plain(commit) });
+        let operations = fixture.operation_count();
+        let refused = all(&fixture, &changes, ConvergeMode::Write);
+        let Err(VcsError::Backend { source, .. }) = refused else { panic!("{refused:?}") };
+        assert!(matches!(source.downcast_ref(), Some(JjError::CrossedChanges(_))), "{source}");
+        assert_eq!(fixture.operation_count(), operations);
+    }
+
+    #[test]
+    fn a_write_of_all_after_another_operation_is_refused() {
+        let Two { fixture, base, first, last } = two(Fixture::new(), ["one", "one"]);
+        let seen = all_converged(&fixture, &[plain(&first)], ConvergeMode::DryRun);
+        fixture.commit_on(&[&base], "between", &[("g", G)]);
+        let mode = ConvergeMode::WriteAt(&seen.rewrite.operation);
+        let refused = all(&fixture, &[plain(&first)], mode);
+        let Err(VcsError::Backend { source, .. }) = refused else { panic!("{refused:?}") };
+        assert!(matches!(source.downcast_ref(), Some(JjError::ChangedSincePreview(_))));
+        assert_eq!(visible(&fixture, &first), sorted(&[&first, &last]));
     }
 }

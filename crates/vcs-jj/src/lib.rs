@@ -21,13 +21,14 @@ pub use absorb::{
     AbsorbHunk, AbsorbRequest, Absorbed, DEFAULT_INTO, Destination, Goes, HunkChoice, Start, Stay,
 };
 pub use converge::{
-    ConvergeAuthor, ConvergeMode, ConvergeOutcome, ConvergeProposal, ConvergeRequest,
-    ConvergeValue, Converged, DEFAULT_CONVERGE, DescriptionChoice, Divergences, DivergentChange,
-    DivergentCopy, Found, Outside, OutsideReason, ProposalRequest, Replaced, Solution,
+    ChangeChoices, ConvergeAllRequest, ConvergeAuthor, ConvergeMode, ConvergeOutcome,
+    ConvergeProposal, ConvergeRequest, ConvergeValue, Converged, ConvergedAll, ConvergedChange,
+    DEFAULT_CONVERGE, DescriptionChoice, Divergences, DivergentChange, DivergentCopy, Found,
+    MergedFile, Outside, OutsideReason, ProposalRequest, Replaced, Solution,
 };
 pub use evolog::{ChangeVersion, Evolog, ResolvedPair, VersionOperation};
 pub use history::{FileVersion, PreviousVersion, VersionState};
-pub use interdiff::{Interdiff, InterdiffSide, Markers};
+pub use interdiff::{Interdiff, InterdiffSide, Markers, OldSide};
 pub use native::{
     CommitEffect, DEFAULT_ALIASES, Freshness, Origin, Rewrite, StackCommit, StackPath,
 };
@@ -114,6 +115,9 @@ pub enum JjError {
     /// A conflict with a symlink, submodule or directory among its terms.
     #[error("{0} is not a conflict of files")]
     NotAFileConflict(camino::Utf8PathBuf),
+    /// A file for a converge at a path where the solution holds no file.
+    #[error("{0} is not a file in the merged commit")]
+    NotInSolution(camino::Utf8PathBuf),
     /// `diff --op` with an operation jj cannot resolve.
     #[error("no operation {op}: {reason}")]
     UnknownOperation { op: String, reason: String },
@@ -160,6 +164,12 @@ pub enum JjError {
         .0.join(", ")
     )]
     SeveralDivergent(Vec<String>),
+    /// Two changes to converge in one operation that each have a copy over the other.
+    #[error(
+        "a copy of {0} descends from another divergent change, and the other way round; \
+         converge one alone with -r 'change_id(CHANGE)'"
+    )]
+    CrossedChanges(String),
     /// A choice of a converge that names no copy of the change, or several commits.
     #[error("{copy} does not name one copy of {change}")]
     NotACopy { copy: String, change: String },

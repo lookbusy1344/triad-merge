@@ -12,16 +12,17 @@ use vcs_jj::JjRepository;
 /// The reports the front ends show.
 pub use vcs_jj::{
     AbsorbHunk, AbsorbRequest, Absorbed, ChangeVersion, CommitEffect, Destination, Evolog,
-    FileVersion, Goes, HunkChoice, Interdiff, JjError, Origin, Rewrite, SHORT_ID, StackCommit,
-    StackPath, Stay, Undoable, Undone, VersionOperation, VersionState,
+    FileVersion, Goes, HunkChoice, Interdiff, JjError, OldSide, Origin, Rewrite, SHORT_ID,
+    StackCommit, StackPath, Stay, Undoable, Undone, VersionOperation, VersionState,
+};
+pub use vcs_jj::{
+    ChangeChoices, ConvergeAllRequest, ConvergeAuthor, ConvergeMode, ConvergeOutcome,
+    ConvergeProposal, ConvergeRequest, ConvergeValue, Converged, ConvergedAll, ConvergedChange,
+    DescriptionChoice, Divergences, DivergentChange, DivergentCopy, Found, MergedFile, Outside,
+    OutsideReason, ProposalRequest, Replaced, Solution,
 };
 pub use vcs_jj::{
     ChangeKind, LineSide, LineTo, Placement, Split, SplitChange, SplitRequest, SplitState,
-};
-pub use vcs_jj::{
-    ConvergeAuthor, ConvergeMode, ConvergeOutcome, ConvergeProposal, ConvergeRequest,
-    ConvergeValue, Converged, DescriptionChoice, Divergences, DivergentChange, DivergentCopy,
-    Found, Outside, OutsideReason, ProposalRequest, Replaced, Solution,
 };
 
 use crate::repository::Discovery;
@@ -429,6 +430,19 @@ pub fn converge(
     discovery: &Discovery,
 ) -> Result<ConvergeOutcome, ResolveError> {
     Ok(open(cwd, discovery, CONVERGE)?.converge(request)?)
+}
+
+/// Converge each change of `request` in one operation, in the jj repository holding `cwd`.
+///
+/// # Errors
+///
+/// As [`open`], and [`ResolveError::Vcs`] as [`JjRepository::converge_all`] fails.
+pub fn converge_all(
+    cwd: &Path,
+    request: &ConvergeAllRequest<'_>,
+    discovery: &Discovery,
+) -> Result<Option<ConvergedAll>, ResolveError> {
+    Ok(open(cwd, discovery, CONVERGE)?.converge_all(request)?)
 }
 
 const CONVERGE: &str = "converge";

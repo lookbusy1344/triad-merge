@@ -567,6 +567,22 @@ pub fn interdiff_of(
     interdiff_listing(&repo, interdiff, discovery)
 }
 
+/// The files that the commit `id` changes against its parents, in the jj repository holding
+/// `cwd`. Reads only, so `id` can be the commit of a dry run.
+///
+/// # Errors
+///
+/// As [`interdiff_of`].
+pub fn changes_of(
+    cwd: &Path,
+    id: &CommitId,
+    discovery: &Discovery,
+) -> Result<InterdiffListing, NativeError> {
+    let repo = jj_native::jj_at(cwd, discovery)?.ok_or(NativeError::NeedsJj("converge"))?;
+    let interdiff = repo.changes_of(id)?;
+    interdiff_listing(&repo, interdiff, discovery)
+}
+
 /// The files `interdiff` changes, with renames and copies paired.
 fn interdiff_listing(
     repo: &JjRepository,

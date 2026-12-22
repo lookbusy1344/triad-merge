@@ -18,16 +18,28 @@ use vcs::{ChangeInfo, Repository as _, TermContent, VcsError};
 
 use crate::{JjRepository, backend, config};
 
-/// Two versions of a change: `old` to be rebased onto `new`'s parents.
+/// The tree that a commit is compared with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OldSide {
+    /// The earlier version as it is: the two versions have the same parents.
+    Version,
+    /// The earlier version, rebased onto the parents of the commit.
+    Rebased,
+    /// The merge of the parents of the commit.
+    Parents,
+}
+
+/// A commit, `new`, and what it is compared with: an earlier version of its change, or its
+/// parents.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Interdiff {
+    /// The earlier version, or the first parent.
     pub old: vcs::CommitId,
     pub new: vcs::CommitId,
     /// Short IDs and summaries, as titles name them.
     pub old_info: ChangeInfo,
     pub new_info: ChangeInfo,
-    /// `old`'s parents differ from `new`'s, so `old` is rebased before the comparison.
-    pub rebased: bool,
+    pub side: OldSide,
 }
 
 /// What a path holds on one side of an interdiff.
@@ -95,8 +107,26 @@ impl JjRepository {
             new: crate::commit_id(new.id()),
             old_info: self.change_info(old)?,
             new_info: self.change_info(new)?,
-            rebased: old.parent_ids() != new.parent_ids(),
+            side: if old.parent_ids() == new.parent_ids() {
+                OldSide::Version
+            } else {
+                OldSide::Rebased
+            },
         })
+    }
+
+    /// What the commit `id` changes against its parents. Reads only. `id` and its parents can
+    /// be commits that only the store holds, as a dry run leaves them.
+    ///
+    /// # Errors
+    ///
+    /// [`VcsError::UnknownRevision`] when the store holds no such commit, or for the root
+    /// commit, which has no parent. [`VcsError::Backend`] when a commit cannot be read.
+    pub fn changes_of(&self, id: &vcs::CommitId) -> Result<Interdiff, VcsError> {
+        let new = self.stored_commit(id)?;
+        let parents = new.parents().block_on().map_err(backend("reading the parents"))?;
+        let old = parents.first().ok_or_else(|| VcsError::UnknownRevision(format!("{id}-")))?;
+        Ok(Interdiff { side: OldSide::Parents, ..self.interdiff_between(old, &new)? })
     }
 
     /// The paths whose values differ between the rebased old tree and the new one, in path
@@ -157,12 +187,29 @@ impl JjRepository {
 impl JjRepository {
     /// The old tree rebased onto the new commit's parents, and the new commit's tree.
     fn interdiff_trees(&self, interdiff: &Interdiff) -> Result<[MergedTree; 2], VcsError> {
-        let old: Commit = self.commit_by_id(&interdiff.old)?;
         let new: Commit = self.stored_commit(&interdiff.new)?;
+        if interdiff.side == OldSide::Parents {
+            return Ok([self.parents_tree(&new)?, new.tree()]);
+        }
+        let old: Commit = self.commit_by_id(&interdiff.old)?;
         let rebased = rebase_to_dest_parent(self.repo.index(), std::slice::from_ref(&old), &new)
             .block_on()
             .map_err(backend("rebasing the earlier version"))?;
         Ok([rebased, new.tree()])
+    }
+
+    /// The merge of the parents of `commit`. The index must have each parent to merge them, so
+    /// a transaction that is dropped adds those that only the store holds.
+    fn parents_tree(&self, commit: &Commit) -> Result<MergedTree, VcsError> {
+        let parents = commit.parents().block_on().map_err(backend("reading the parents"))?;
+        let mut tx = self.repo.start_transaction();
+        if parents.len() > 1 {
+            tx.repo_mut()
+                .add_heads(&parents)
+                .block_on()
+                .map_err(backend("indexing the parents"))?;
+        }
+        commit.parent_tree(tx.repo().index()).block_on().map_err(backend("merging the parents"))
     }
 
     /// How a conflict is written in the `markers` style; [`Markers::OnDisk`] reads jj's

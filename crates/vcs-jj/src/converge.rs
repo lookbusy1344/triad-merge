@@ -1,25 +1,31 @@
 //! The divergent changes of a repository, and the commit that replaces the copies of one
 //! (`converge`, spec §7.5.7, `DESIGN.md` §I9). `jj_lib::converge` decides each value.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
-use camino::Utf8PathBuf;
-use jj_lib::backend::{ChangeId, CommitId, Signature};
+use camino::{Utf8Path, Utf8PathBuf};
+use jj_lib::backend::{ChangeId, CommitId, MergedTreeValue, Signature, TreeValue};
 use jj_lib::commit::Commit;
 use jj_lib::config::ConfigGetResultExt as _;
 use jj_lib::converge::{
     ConvergedAttribute, TreeIdsAndLabels, TruncatedEvolutionGraph, apply_solution, converge_change,
     remove_descendants,
 };
+use jj_lib::merge::Merge;
+use jj_lib::merged_tree_builder::MergedTreeBuilder;
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::repo::{MutableRepo, Repo as _};
+use jj_lib::repo_path::RepoPathBuf;
+use jj_lib::store::Store;
 use merge_content::digest::Digest;
 use pollster::FutureExt as _;
 use vcs::{ChangeInfo, Timestamp, VcsError};
 
 use crate::listing::{self, ListedAt};
-use crate::native::{Mutated, conflicted_paths, revsets_from, visible_ids, visible_offsets};
+use crate::native::{
+    Mutated, conflicted_paths, parse_back, revsets_from, visible_ids, visible_offsets,
+};
 use crate::{JjError, JjRepository, Revsets, Rewrite, backend, config};
 
 /// jj's default of `revsets.converge`. `fixtures/oracle/jj-cli-converge.json` holds jj's.
@@ -147,7 +153,78 @@ pub struct ConvergeRequest<'a> {
     pub author_of: Option<&'a str>,
     /// The commits that earlier writes of this run replaced ([`Converged::replaced`]).
     pub replaced: &'a [Replaced],
+    /// The files of the solution that the user resolved or edited, in the order of the saves.
+    /// The markers of a later save of a path are read against what the earlier one left.
+    pub files: &'a [MergedFile<'a>],
     pub mode: ConvergeMode<'a>,
+}
+
+/// Which changes to converge in one operation ([`JjRepository::converge_all`]).
+#[derive(Debug, Clone, Copy)]
+pub struct ConvergeAllRequest<'a> {
+    /// The search space, as for [`JjRepository::divergences`].
+    pub revsets: &'a [String],
+    pub changes: &'a [ChangeChoices<'a>],
+    pub mode: ConvergeMode<'a>,
+}
+
+/// One change of a [`ConvergeAllRequest`], with the fields of a [`ConvergeRequest`].
+#[derive(Debug, Clone, Copy)]
+pub struct ChangeChoices<'a> {
+    /// The full change ID.
+    pub change: &'a str,
+    pub parents_of: Option<&'a str>,
+    pub description: Option<DescriptionChoice<'a>>,
+    pub author_of: Option<&'a str>,
+    pub files: &'a [MergedFile<'a>],
+}
+
+/// What [`JjRepository::converge_all`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConvergedAll {
+    /// In the order of the request.
+    pub changes: Vec<ConvergedChange>,
+    /// Its target is a copy of one change, and it lists no other copy.
+    pub rewrite: Rewrite,
+}
+
+impl ConvergedAll {
+    /// The report on the only change, as [`JjRepository::converge`] gives it.
+    ///
+    /// # Errors
+    ///
+    /// The value itself when it holds several changes.
+    pub fn one(self) -> Result<Box<Converged>, Box<Self>> {
+        let Self { changes, rewrite } = self;
+        match <[ConvergedChange; 1]>::try_from(changes) {
+            Ok([ConvergedChange { change, solution, .. }]) => {
+                let replaced = replaced(&change, &solution, &rewrite);
+                Ok(Box::new(Converged { change, solution, rewrite, replaced }))
+            }
+            Err(changes) => Err(Box::new(Self { changes, rewrite })),
+        }
+    }
+}
+
+/// One change of a [`ConvergedAll`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConvergedChange {
+    /// The change as it was.
+    pub change: DivergentChange,
+    /// The commit after all the changes converged.
+    pub solution: Solution,
+    /// The full IDs of the changes of the request that a copy of this one descends from.
+    pub over: Vec<String>,
+}
+
+/// A file of the solution, with the text that replaces what jj merged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MergedFile<'a> {
+    /// Relative to the repository's root.
+    pub path: &'a Utf8Path,
+    /// Conflict markers that jj reads back stay a conflict where jj left one.
+    pub content: &'a [u8],
+    pub marker_length: usize,
 }
 
 /// The choices of `converge --review`, on one change of an earlier listing.
@@ -278,6 +355,170 @@ impl JjRepository {
         })
     }
 
+    /// Replace the copies of each change of `request` with one commit, all in one operation,
+    /// after a snapshot of the working copy. A solution over the solution of another change of
+    /// `request` rebases onto it. Its files are those that the user sees after that rebase.
+    ///
+    /// None when a change is not divergent now, or has a value that needs a choice. Nothing is
+    /// then written.
+    ///
+    /// # Errors
+    ///
+    /// As [`JjRepository::converge`], and [`JjError::CrossedChanges`] for two changes that each
+    /// have a copy that descends from the other.
+    pub fn converge_all(
+        &mut self,
+        request: &ConvergeAllRequest<'_>,
+    ) -> Result<Option<ConvergedAll>, VcsError> {
+        let search = self.search(request.revsets, &[])?;
+        let dry_run = request.mode == ConvergeMode::DryRun;
+        let (rewrite, changes) = self.rewrite_with(&search.revsets, dry_run, |this, repo| {
+            this.converge_all_in(repo, request, &search)
+        })?;
+        Ok(changes.map(|changes| ConvergedAll { changes, rewrite }))
+    }
+
+    fn converge_all_in(
+        &self,
+        repo: &mut MutableRepo,
+        request: &ConvergeAllRequest<'_>,
+        search: &Search,
+    ) -> Result<(Mutated, Option<Vec<ConvergedChange>>), VcsError> {
+        self.check_at_preview(request.mode)?;
+        let named = self.named_changes(search)?;
+        let Some(planned) = self.planned(request, &named, search)? else {
+            return Ok((self.unchanged()?, None));
+        };
+        let Some(first) = planned.first().and_then(|plan| plan.copies.first()) else {
+            return Ok((self.unchanged()?, None));
+        };
+        let order = children_first(&planned)?;
+        for plan in order.iter().filter_map(|&at| planned.get(at)) {
+            let visible = visible_ids(repo, plan.change_id())?;
+            if plan.copies.iter().any(|copy| !visible.contains(copy.id())) {
+                return Err(backend(DOING)(JjError::CrossedChanges(plan.change.change_id.clone())));
+            }
+            plan.apply(repo)?;
+        }
+        // The user fixed the files of the rebased solution, so they go in after the rebase.
+        for plan in order.iter().rev().filter_map(|&at| planned.get(at)) {
+            if !plan.over.is_empty() && !plan.files.is_empty() {
+                let solution = plan.solution(repo)?;
+                let tree = TreeIdsAndLabels::new(solution.tree());
+                let tree = with_files(repo.store(), tree, plan.files)?.to_merged_tree(repo.store());
+                repo.rewrite_commit(&solution)
+                    .block_on()
+                    .set_tree(tree)
+                    .write()
+                    .block_on()
+                    .map_err(backend("writing a merged file"))?;
+                repo.rebase_descendants()
+                    .block_on()
+                    .map_err(backend("rebasing the descendants"))?;
+            }
+        }
+        let copies = || planned.iter().flat_map(|plan| plan.copies);
+        let description = match planned.as_slice() {
+            [one] => {
+                let solution = self.change_info(&one.solution(repo)?)?;
+                format!("converge {} in triad", solution.id(vcs::IdKind::Change))
+            }
+            several => format!("converge {} changes in triad", several.len()),
+        };
+        let mutated = Mutated {
+            target: first.clone(),
+            path: None,
+            roots: copies().cloned().collect(),
+            replaced: copies().skip(1).cloned().collect(),
+            description,
+        };
+        let changes = planned
+            .iter()
+            .map(|plan| {
+                Ok(ConvergedChange {
+                    change: plan.change.clone(),
+                    solution: self.solution(&plan.solution(repo)?)?,
+                    over: plan.over.clone(),
+                })
+            })
+            .collect::<Result<_, VcsError>>()?;
+        Ok((mutated, Some(changes)))
+    }
+
+    /// The solution of each change of `request`, over the parents that the repository has.
+    /// None when a change is not divergent or needs a choice.
+    fn planned<'a>(
+        &self,
+        request: &ConvergeAllRequest<'a>,
+        named: &'a [Vec<Commit>],
+        search: &Search,
+    ) -> Result<Option<Vec<Planned<'a>>>, VcsError> {
+        let copies_of = |id: &str| {
+            named
+                .iter()
+                .map(Vec::as_slice)
+                .filter(|copies| copies.len() > 1)
+                .find(|copies| copies.iter().any(|copy| copy.change_id().reverse_hex() == id))
+        };
+        let Some(asked) = request
+            .changes
+            .iter()
+            .map(|asked| Some((asked, copies_of(asked.change)?)))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return Ok(None);
+        };
+        let mut planned = Vec::with_capacity(asked.len());
+        for (one, copies) in &asked {
+            let Some(first) = copies.first() else { return Ok(None) };
+            self.check_mutable(copies, &search.revsets)?;
+            let outside = self.outside(first, copies, &search.revsets)?;
+            let evolution = self.evolution(first, copies)?;
+            let change = self.divergent_change(first, copies, outside, &evolution)?;
+            let Evolution { graph, values } = evolution;
+            let choices = ConvergeRequest {
+                parents_of: one.parents_of,
+                description: one.description,
+                author_of: one.author_of,
+                ..ConvergeRequest::default()
+            };
+            let values = self.chosen_values(&choices, &change, copies, values, &search.revsets)?;
+            let Values { parents: Some(parents), description: Some(text), author: Some(author) } =
+                values
+            else {
+                return Ok(None);
+            };
+            let mut over = Vec::new();
+            for (other, below) in &asked {
+                if other.change != one.change && self.descends(copies, below)? {
+                    over.push(other.change.to_owned());
+                }
+            }
+            let mut tree = solution_tree(&graph, &parents, &author)?;
+            if over.is_empty() {
+                tree = with_files(self.repo.store(), tree, one.files)?;
+            }
+            let files = one.files;
+            planned.push(Planned { change, copies, over, parents, text, author, tree, files });
+        }
+        Ok(Some(planned))
+    }
+
+    /// Whether one of `copies` is a descendant of one of `below`.
+    fn descends(&self, copies: &[Commit], below: &[Commit]) -> Result<bool, VcsError> {
+        for (copy, low) in copies.iter().flat_map(|copy| below.iter().map(move |low| (copy, low))) {
+            let index = self.repo.index();
+            if index
+                .is_ancestor(low.id(), copy.id())
+                .block_on()
+                .map_err(backend("reading the history"))?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// The commit whose full ID is `id`, visible or hidden.
     fn stored(&self, id: &str) -> Result<Commit, VcsError> {
         let id =
@@ -292,13 +533,7 @@ impl JjRepository {
         request: &ConvergeRequest<'_>,
         search: &Search,
     ) -> Result<(Mutated, Step), VcsError> {
-        if let ConvergeMode::WriteAt(previewed) = request.mode {
-            self.check_at_operation(
-                previewed,
-                "checking the preview's operation",
-                JjError::ChangedSincePreview,
-            )?;
-        }
+        self.check_at_preview(request.mode)?;
         let named = self.named_changes(search)?;
         let Some(copies @ [first, others @ ..]) = one_divergent(&named)? else {
             return self.nothing(ConvergeOutcome::NoDivergence(self.listed(&named, search)?));
@@ -318,6 +553,7 @@ impl JjRepository {
             return self.nothing(ConvergeOutcome::NeedsChoice { operation, change, needs });
         };
         let tree = solution_tree(&graph, &parents, &signature)?;
+        let tree = with_files(repo.store(), tree, request.files)?;
         let ids = copies.iter().map(|copy| copy.id().clone()).collect();
         let change_id = first.change_id().clone();
         let (solution, _) = apply_solution(signature, text, parents, tree, change_id, &ids, repo)
@@ -398,9 +634,24 @@ impl JjRepository {
 
     /// A transaction that writes nothing and gives `outcome`.
     fn nothing(&self, outcome: ConvergeOutcome) -> Result<(Mutated, Step), VcsError> {
-        let target = self.working_copy_commit()?;
-        let mutated = Mutated::new(target, None, Vec::new(), String::new());
-        Ok((mutated, Step::Nothing(outcome)))
+        Ok((self.unchanged()?, Step::Nothing(outcome)))
+    }
+
+    /// What a transaction that writes nothing changed.
+    fn unchanged(&self) -> Result<Mutated, VcsError> {
+        Ok(Mutated::new(self.working_copy_commit()?, None, Vec::new(), String::new()))
+    }
+
+    /// Refuse a write when the repository moved after its preview.
+    fn check_at_preview(&self, mode: ConvergeMode<'_>) -> Result<(), VcsError> {
+        match mode {
+            ConvergeMode::WriteAt(previewed) => self.check_at_operation(
+                previewed,
+                "checking the preview's operation",
+                JjError::ChangedSincePreview,
+            ),
+            ConvergeMode::DryRun | ConvergeMode::Write => Ok(()),
+        }
     }
 
     fn solution(&self, commit: &Commit) -> Result<Solution, VcsError> {
@@ -771,6 +1022,72 @@ fn open_values(parents: bool, description: bool, author: bool) -> Vec<ConvergeVa
     .collect()
 }
 
+/// The solution of one change of a [`ConvergeAllRequest`], before the write.
+struct Planned<'a> {
+    change: DivergentChange,
+    copies: &'a [Commit],
+    /// As [`ConvergedChange::over`].
+    over: Vec<String>,
+    parents: Vec<CommitId>,
+    text: String,
+    author: Signature,
+    /// With the files of the user, unless the solution is over another one.
+    tree: TreeIdsAndLabels,
+    files: &'a [MergedFile<'a>],
+}
+
+impl Planned<'_> {
+    fn change_id(&self) -> &ChangeId {
+        #[expect(clippy::expect_used, reason = "invariant: a divergent change has copies")]
+        self.copies.first().expect("a divergent change has copies").change_id()
+    }
+
+    /// Put the solution in place of the copies, and rebase their descendants.
+    fn apply(&self, repo: &mut MutableRepo) -> Result<(), VcsError> {
+        let ids = self.copies.iter().map(|copy| copy.id().clone()).collect();
+        apply_solution(
+            self.author.clone(),
+            self.text.clone(),
+            self.parents.clone(),
+            self.tree.clone(),
+            self.change_id().clone(),
+            &ids,
+            repo,
+        )
+        .block_on()
+        .map_err(backend(DOING))?;
+        Ok(())
+    }
+
+    /// The solution as it is in `repo`, after [`Self::apply`].
+    fn solution(&self, repo: &MutableRepo) -> Result<Commit, VcsError> {
+        let mut ids = visible_ids(repo, self.change_id())?;
+        ids.retain(|id| !self.change.outside.iter().any(|one| one.commit.full.commit == id.hex()));
+        match ids.as_slice() {
+            [id] => repo.store().get_commit(id).map_err(backend("reading a commit")),
+            // A copy that stays out of the converge was rebased, so it has another ID.
+            _ => Err(VcsError::AmbiguousRevision(self.change.change_id.clone())),
+        }
+    }
+}
+
+/// The places of `planned`, each change before the changes that it descends from.
+fn children_first(planned: &[Planned<'_>]) -> Result<Vec<usize>, VcsError> {
+    let mut order = Vec::with_capacity(planned.len());
+    let mut left: Vec<(usize, &Planned<'_>)> = planned.iter().enumerate().collect();
+    while !left.is_empty() {
+        let top = left.iter().position(|(_, one)| {
+            left.iter().all(|(_, other)| !other.over.contains(&one.change.change_id))
+        });
+        let Some(top) = top else {
+            let crossed = left.first().map(|(_, one)| one.change.change_id.clone());
+            return Err(backend(DOING)(JjError::CrossedChanges(crossed.unwrap_or_default())));
+        };
+        order.push(left.remove(top).0);
+    }
+    Ok(order)
+}
+
 /// What the transaction of a converge gives back.
 enum Step {
     /// The transaction writes nothing.
@@ -812,6 +1129,48 @@ fn solution_tree(
         .map_err(backend(DOING))?;
     #[expect(clippy::expect_used, reason = "invariant: jj gives a tree when it has the parents")]
     Ok(result.tree.expect("jj gives a tree when it has the parents"))
+}
+
+/// `tree` with the text of each of `files` in place of what jj merged there.
+fn with_files(
+    store: &Arc<Store>,
+    tree: TreeIdsAndLabels,
+    files: &[MergedFile<'_>],
+) -> Result<TreeIdsAndLabels, VcsError> {
+    if files.is_empty() {
+        return Ok(tree);
+    }
+    let tree = tree.to_merged_tree(store);
+    let mut values: BTreeMap<RepoPathBuf, MergedTreeValue> = BTreeMap::new();
+    for file in files {
+        let path = RepoPathBuf::from_relative_path(file.path)
+            .map_err(|_| VcsError::OutsideRepository(file.path.to_owned()))?;
+        let value = match values.remove(&path) {
+            Some(value) => value,
+            None => {
+                tree.path_value(&path).block_on().map_err(backend("finding a path in a tree"))?
+            }
+        };
+        let value = match value.as_resolved() {
+            Some(Some(TreeValue::File { executable, copy_id, .. })) => {
+                let id = store
+                    .write_file(&path, &mut &*file.content)
+                    .block_on()
+                    .map_err(backend("writing a file"))?;
+                let (executable, copy_id) = (*executable, copy_id.clone());
+                Merge::normal(TreeValue::File { id, executable, copy_id })
+            }
+            Some(_) => return Err(backend(DOING)(JjError::NotInSolution(file.path.to_owned()))),
+            None => parse_back(store, &path, &value, file.content, file.marker_length)?,
+        };
+        values.insert(path, value);
+    }
+    let mut builder = MergedTreeBuilder::new(tree);
+    for (path, value) in values {
+        builder.set_or_remove_merge(path, value).map_err(backend("writing a merged file"))?;
+    }
+    let tree = builder.write_tree().block_on().map_err(backend("writing a tree"))?;
+    Ok(TreeIdsAndLabels::new(tree))
 }
 
 fn solved<T>(value: ConvergedAttribute<T>) -> Option<T> {

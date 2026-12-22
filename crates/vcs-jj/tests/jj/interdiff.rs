@@ -7,7 +7,7 @@ use camino::Utf8PathBuf;
 use vcs::VcsError;
 use vcs_jj::config::ConfigEnv;
 use vcs_jj::testing::{Committed, Fixture, without_conflict_labels};
-use vcs_jj::{Interdiff, InterdiffSide, JjRepository};
+use vcs_jj::{Interdiff, InterdiffSide, JjRepository, OldSide};
 
 fn open(fixture: &Fixture) -> JjRepository {
     fixture.open().with_config(ConfigEnv::default())
@@ -45,7 +45,7 @@ fn a_rebase_alone_shows_no_difference() {
     for fixture in [Fixture::colocated(), Fixture::internal()] {
         let (old, new) = rebased(&fixture, b"0\n");
         let (repo, interdiff) = interdiff(&fixture, &old.commit, &new.change_id);
-        assert!(interdiff.rebased);
+        assert_eq!(interdiff.side, OldSide::Rebased);
         assert_eq!(paths(&repo, &interdiff), Vec::<Utf8PathBuf>::new());
         assert_eq!((interdiff.old.as_str(), interdiff.new.as_str()), (&*old.commit, &*new.commit));
     }
@@ -70,7 +70,7 @@ fn with_the_same_parents_the_old_tree_is_compared_as_it_is() {
     let old = fixture.commit_on(&[&parent], "child", &[("a.txt", b"2\n")]);
     let new = fixture.amend(&old, &[("a.txt", b"3\n")]);
     let (repo, interdiff) = interdiff(&fixture, &old.commit, &new.commit);
-    assert!(!interdiff.rebased);
+    assert_eq!(interdiff.side, OldSide::Version);
     assert_eq!(interdiff.new.as_str(), new.commit);
     assert_eq!(sides(&repo, &interdiff, "a.txt"), [file(b"2\n"), file(b"3\n")]);
 }

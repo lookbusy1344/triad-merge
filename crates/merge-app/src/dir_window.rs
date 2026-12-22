@@ -17,7 +17,7 @@ use gpui_kit::{
 use merge_core::diff::DiffOptions;
 use merge_core::text::Text;
 use merge_session::dir_diff::{self, Change, ChangedFile, Content};
-use merge_session::jj_native::Interdiff;
+use merge_session::jj_native::{Interdiff, OldSide};
 use merge_session::native::{self, Against, InterdiffListing, LeftAt, Listing, Revision};
 use merge_session::repository::{Discovery, Handoff};
 
@@ -241,8 +241,14 @@ fn interdiff_images(
         Some(bytes) => ImageSide { title, bytes: Some(bytes) },
         None => ImageSide { title: strings::no_file(&shown), bytes: None },
     };
-    let left =
-        side(old, strings::interdiff_side(change, &interdiff.old_info.commit, interdiff.rebased));
+    let left = side(
+        old,
+        strings::interdiff_side(
+            change,
+            &interdiff.old_info.commit,
+            interdiff.side == OldSide::Rebased,
+        ),
+    );
     let right = side(new, strings::interdiff_side(change, &interdiff.new_info.commit, false));
     ImagePair { title: shown, sides: [left, right] }
 }
@@ -282,8 +288,14 @@ pub(crate) fn interdiff_diff(
         Some(text) => DiffFile::revision(text, title),
         None => DiffFile::revision(Text::from_utf8(String::new()), strings::no_file(&shown)),
     };
-    let left =
-        side(old, strings::interdiff_side(change, &interdiff.old_info.commit, interdiff.rebased));
+    let left = side(
+        old,
+        strings::interdiff_side(
+            change,
+            &interdiff.old_info.commit,
+            interdiff.side == OldSide::Rebased,
+        ),
+    );
     let right = side(new, strings::interdiff_side(change, &interdiff.new_info.commit, false));
     ToolDiff {
         left,

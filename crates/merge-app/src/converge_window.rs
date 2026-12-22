@@ -745,6 +745,7 @@ impl ConvergeWindow {
                 description: Some(DescriptionChoice::Of(first.as_str())),
                 author_of: Some(first.as_str()),
                 replaced: &replaced,
+                files: &[],
                 mode: ConvergeMode::DryRun,
             };
             (run, merge_session::jj_native::converge(&cwd, &request, &discovery))
@@ -986,6 +987,7 @@ impl ConvergeWindow {
                 description: Some(DescriptionChoice::Text(&description)),
                 author_of: author.as_ref().map(CommitId::as_str),
                 replaced: &replaced,
+                files: &[],
                 mode: ConvergeMode::WriteAt(&operation),
             };
             merge_session::jj_native::converge(&cwd, &request, &discovery)
