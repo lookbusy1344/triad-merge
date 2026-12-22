@@ -213,6 +213,37 @@ split-blocked-change = 提交 { $commit } 没有更改
 split-blocked-description = 提交 { $commit } 没有描述
 route-blocked-parallel = { $source } 有子提交：请选择“{ $under }”，而不是“{ $parallel }”
 
+## Converge window
+converge-changes = { $count } 个分歧的变更
+converge-copies = { $count } 个副本
+converge-rebases = { $count } 个后代将变基
+converge-gains = { $count } 个将出现冲突
+converge-title = 收敛分歧的变更
+converge-write = 收敛
+converge-empty = 没有分歧的变更
+converge-solution = 解决结果
+converge-parents = 父提交
+converge-description = 描述
+converge-author = 作者
+converge-choose = 请选择
+converge-choose-parents = 选择父提交：点击某个副本上的“父提交”，或按 P
+converge-choose-description = 选择描述：点击某个副本上的“描述”，按 D，或自行输入
+converge-choose-author = 选择作者：点击某个副本上的“作者”，或按 A
+converge-use-parents = 使用父提交
+converge-use-description = 使用描述
+converge-use-author = 使用作者
+converge-parents-descend = 此副本是另一个副本的后代；它的父提交不能作为解决结果的父提交
+converge-parents-first = 选择父提交以查看文件
+converge-field = 解决结果的描述
+converge-field-prompt = 选择或输入描述
+converge-previewing = 正在预览解决结果…
+converge-moved = 列出之后仓库已更改：请刷新后再收敛
+converge-choice-gone = 所选的副本已不存在：请检查父提交和作者
+converge-clean = 没有冲突，没有需要变基的后代
+converge-immutable = 不可变
+converge-not-in-revset = 不在 revset 中
+converge-no-difference = 与解决结果没有差异
+
 ## Open dialog
 
 open-title-merge = 打开合并

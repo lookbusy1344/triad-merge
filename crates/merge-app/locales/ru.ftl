@@ -288,6 +288,57 @@ split-blocked-change = Коммит { $commit } не содержит измен
 split-blocked-description = У коммита { $commit } нет описания
 route-blocked-parallel = У { $source } есть потомки: выберите «{ $under }» вместо «{ $parallel }»
 
+## Converge window
+converge-changes =
+    { $count ->
+        [one] { $count } разошедшееся изменение
+        [few] { $count } разошедшихся изменения
+       *[many] { $count } разошедшихся изменений
+    }
+converge-copies =
+    { $count ->
+        [one] { $count } копия
+        [few] { $count } копии
+       *[many] { $count } копий
+    }
+converge-rebases =
+    { $count ->
+        [one] { $count } потомок перебазируется
+        [few] { $count } потомка перебазируются
+       *[many] { $count } потомков перебазируются
+    }
+converge-gains =
+    { $count ->
+        [one] { $count } получит конфликт
+        [few] { $count } получат конфликт
+       *[many] { $count } получат конфликт
+    }
+converge-title = Сведение разошедшихся изменений
+converge-write = Свести
+converge-empty = Нет разошедшихся изменений
+converge-solution = Решение
+converge-parents = родители
+converge-description = описание
+converge-author = автор
+converge-choose = выбрать
+converge-choose-parents = Выберите родителей: щёлкните «родители» у копии или нажмите P
+converge-choose-description = Выберите описание: щёлкните «описание» у копии, нажмите D или введите своё
+converge-choose-author = Выберите автора: щёлкните «автор» у копии или нажмите A
+converge-use-parents = Взять родителей
+converge-use-description = Взять описание
+converge-use-author = Взять автора
+converge-parents-descend = Эта копия — потомок другой копии; её родители не могут быть родителями решения
+converge-parents-first = Выберите родителей, чтобы увидеть файлы
+converge-field = Описание решения
+converge-field-prompt = Выберите или введите описание
+converge-previewing = Предпросмотр решения…
+converge-moved = Репозиторий изменился после построения списка: обновите его, чтобы свести
+converge-choice-gone = Выбранной копии больше нет: проверьте родительские коммиты и автора
+converge-clean = Нет конфликтов, нет потомков для перебазирования
+converge-immutable = неизменяемый
+converge-not-in-revset = вне revset
+converge-no-difference = Нет отличий от решения
+
 ## Open dialog
 
 open-title-merge = Открыть слияние

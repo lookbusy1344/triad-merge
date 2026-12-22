@@ -276,6 +276,53 @@ split-blocked-change = El commit { $commit } no tiene ningún cambio
 split-blocked-description = El commit { $commit } no tiene descripción
 route-blocked-parallel = { $source } tiene hijos: elige “{ $under }” en lugar de “{ $parallel }”
 
+## Converge window
+converge-changes =
+    { $count ->
+        [one] { $count } cambio divergente
+       *[other] { $count } cambios divergentes
+    }
+converge-copies =
+    { $count ->
+        [one] { $count } copia
+       *[other] { $count } copias
+    }
+converge-rebases =
+    { $count ->
+        [one] { $count } descendiente se rebasa
+       *[other] { $count } descendientes se rebasan
+    }
+converge-gains =
+    { $count ->
+        [one] { $count } recibe un conflicto
+       *[other] { $count } reciben un conflicto
+    }
+converge-title = Converger cambios divergentes
+converge-write = Converger
+converge-empty = No hay cambios divergentes
+converge-solution = Solución
+converge-parents = padres
+converge-description = descripción
+converge-author = autor
+converge-choose = elegir
+converge-choose-parents = Elige los padres: haz clic en «padres» en una copia o pulsa P
+converge-choose-description = Elige la descripción: haz clic en «descripción» en una copia, pulsa D o escribe una
+converge-choose-author = Elige el autor: haz clic en «autor» en una copia o pulsa A
+converge-use-parents = Usar los padres
+converge-use-description = Usar la descripción
+converge-use-author = Usar el autor
+converge-parents-descend = Esta copia desciende de otra copia; sus padres no pueden ser los padres de la solución
+converge-parents-first = Elige los padres para ver los archivos
+converge-field = Descripción de la solución
+converge-field-prompt = Elige o escribe una descripción
+converge-previewing = Previsualizando la solución…
+converge-moved = El repositorio cambió desde la lista: actualízala para converger
+converge-choice-gone = Una copia que elegiste ya no existe: comprueba los padres y el autor
+converge-clean = Sin conflictos, sin descendientes que rebasar
+converge-immutable = inmutable
+converge-not-in-revset = fuera del revset
+converge-no-difference = Sin diferencias con la solución
+
 ## Open dialog
 
 open-title-merge = Abrir una fusión

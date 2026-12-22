@@ -62,6 +62,10 @@ jj records a snapshot of the working copy at each jj command. `triad-merge histo
 
 <img src="images/evolog.png" width="521" alt="The triad evolog window: nine versions of a change, newest first, the top one marked @; below them the three files the change edited since the selected version">
 
+### Converge a divergent change
+
+When two copies of a change exist, for example after you edit it on two computers, `triad-merge converge` replaces them with one commit. The window shows the values and files that are different, and you choose each value that jj cannot find. ([Guide](docs/USER-GUIDE.md#converge-a-divergent-change-jj-enabled))
+
 ### Reuse an earlier resolution
 
 A change can return to a conflict that it had before. `resolve PATH --reuse --headless` then applies the resolution that the evolog kept. ([Guide](docs/USER-GUIDE.md#reuse-an-earlier-resolution-jj-enabled))

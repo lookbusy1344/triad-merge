@@ -277,6 +277,53 @@ split-blocked-change = Le commit { $commit } n’a aucune modification
 split-blocked-description = Le commit { $commit } n’a pas de description
 route-blocked-parallel = { $source } a des enfants : choisissez « { $under } » au lieu de « { $parallel } »
 
+## Converge window
+converge-changes =
+    { $count ->
+        [one] { $count } modification divergente
+       *[other] { $count } modifications divergentes
+    }
+converge-copies =
+    { $count ->
+        [one] { $count } copie
+       *[other] { $count } copies
+    }
+converge-rebases =
+    { $count ->
+        [one] { $count } descendant est rebasé
+       *[other] { $count } descendants sont rebasés
+    }
+converge-gains =
+    { $count ->
+        [one] { $count } reçoit un conflit
+       *[other] { $count } reçoivent un conflit
+    }
+converge-title = Faire converger les modifications divergentes
+converge-write = Converger
+converge-empty = Aucune modification divergente
+converge-solution = Solution
+converge-parents = parents
+converge-description = description
+converge-author = auteur
+converge-choose = à choisir
+converge-choose-parents = Choisissez les parents : cliquez sur « parents » sur une copie ou appuyez sur P
+converge-choose-description = Choisissez la description : cliquez sur « description » sur une copie, appuyez sur D ou saisissez-en une
+converge-choose-author = Choisissez l’auteur : cliquez sur « auteur » sur une copie ou appuyez sur A
+converge-use-parents = Utiliser les parents
+converge-use-description = Utiliser la description
+converge-use-author = Utiliser l’auteur
+converge-parents-descend = Cette copie descend d’une autre copie ; ses parents ne peuvent pas être ceux de la solution
+converge-parents-first = Choisissez les parents pour voir les fichiers
+converge-field = Description de la solution
+converge-field-prompt = Choisissez ou saisissez une description
+converge-previewing = Aperçu de la solution…
+converge-moved = Le dépôt a changé depuis la liste : actualisez-la pour converger
+converge-choice-gone = Une copie choisie n’existe plus : vérifiez les parents et l’auteur
+converge-clean = Aucun conflit, aucun descendant à rebaser
+converge-immutable = immuable
+converge-not-in-revset = hors du revset
+converge-no-difference = Aucune différence avec la solution
+
 ## Open dialog
 
 open-title-merge = Ouvrir une fusion

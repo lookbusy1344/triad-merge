@@ -19,7 +19,7 @@ use merge_session::edit::Target;
 use merge_session::edit_tree::Tree;
 use merge_session::env::Env;
 use merge_session::invocation::{
-    Absorb, DiffSince, Edit, Evolog, History, Resolve, Select, Split, Stack, Window,
+    Absorb, Converge, DiffSince, Edit, Evolog, History, Resolve, Select, Split, Stack, Window,
 };
 use merge_session::jj_native::Listing;
 use merge_session::native::InterdiffFile;
@@ -34,6 +34,7 @@ use vcs::RepoKind;
 use crate::absorb_window::{self, AbsorbStart, Handed};
 use crate::assets::AppAssets;
 use crate::conflict_view::Opened;
+use crate::converge_window::{self, ConvergeStart};
 use crate::diff_window::{
     Chrome, ConflictHelp, ConflictMerge, DiffFile, DiffLookup, DiffSettings, MergeSource, Origin,
     Resolver,
@@ -146,6 +147,10 @@ pub fn run(form: WindowForm) -> ExitCode {
             run_evolog(evolog, listing, &repo, diff, base, bindings)
         }
         Window::DiffSince(since) => run_diff_since(since, listing, &repo, base, errors, bindings),
+        Window::Converge(converge) => {
+            let diff = stored.two_way();
+            run_converge(converge, listing, &repo, diff, base, bindings)
+        }
         Window::Stack(stack) => run_stack(stack, listing, &repo, base, bindings),
         Window::Absorb(absorb) => {
             run_absorb(absorb, listing, &repo, working_dir(dir), base, bindings)
@@ -350,6 +355,31 @@ fn run_evolog(
         watch: WATCH_FILES,
     };
     launch(bindings, move |cx| opened(evolog_window::start(start, |code, _| exit(code), cx), cx))
+}
+
+/// The converge window on the search space of `converge`, whose diff windows compare with
+/// `diff`, showing `listing` first when it is the divergent changes'.
+fn run_converge(
+    converge: Converge,
+    listing: Option<Listing>,
+    repo: &RunRepository,
+    diff: DiffOptions,
+    base: WindowSettings,
+    bindings: KeyBindings,
+) -> ExitCode {
+    let start = ConvergeStart {
+        cwd: working_dir(base.cwd.as_deref()),
+        revsets: converge.revsets,
+        options: converge.options,
+        listed: listing.and_then(Listing::converge),
+        diff,
+        settings: base,
+        discovery: repo.discovery().clone(),
+        watch: WATCH_FILES,
+    };
+    launch(bindings, move |cx| {
+        opened(converge_window::start(start, print_report, |code, _| exit(code), cx), cx)
+    })
 }
 
 /// The absorb window on `absorb`'s paths and `--into`, from the working directory `cwd`,

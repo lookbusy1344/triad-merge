@@ -213,6 +213,37 @@ split-blocked-change = コミット { $commit } に変更がありません
 split-blocked-description = コミット { $commit } に説明がありません
 route-blocked-parallel = { $source } に子があります。「{ $parallel }」ではなく「{ $under }」を選択してください
 
+## Converge window
+converge-changes = 分岐した変更 { $count } 件
+converge-copies = { $count } 個のコピー
+converge-rebases = { $count } 個の子孫をリベース
+converge-gains = { $count } 個に競合が発生
+converge-title = 分岐した変更を収束
+converge-write = 収束
+converge-empty = 分岐した変更はありません
+converge-solution = 解決結果
+converge-parents = 親
+converge-description = 説明
+converge-author = 作者
+converge-choose = 選択
+converge-choose-parents = 親を選択: コピーの「親」をクリックするか P を押します
+converge-choose-description = 説明を選択: コピーの「説明」をクリックするか D を押すか、入力します
+converge-choose-author = 作者を選択: コピーの「作者」をクリックするか A を押します
+converge-use-parents = 親を使用
+converge-use-description = 説明を使用
+converge-use-author = 作者を使用
+converge-parents-descend = このコピーは別のコピーの子孫なので、その親を解決結果の親にできません
+converge-parents-first = ファイルを表示するには親を選択してください
+converge-field = 解決結果の説明
+converge-field-prompt = 説明を選択または入力
+converge-previewing = 解決結果をプレビュー中…
+converge-moved = 一覧の後にリポジトリが変わりました: 収束するには更新してください
+converge-choice-gone = 選択したコピーがなくなりました: 親と作者を確認してください
+converge-clean = 競合なし、リベースする子孫なし
+converge-immutable = 変更不可
+converge-not-in-revset = revset の対象外
+converge-no-difference = 解決結果との差分はありません
+
 ## Open dialog
 
 open-title-merge = マージを開く

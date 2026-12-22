@@ -79,7 +79,7 @@ pub(crate) trait RouteHost: Render + Sized {
 
 /// The answers to the question before a close loses choices.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Closing {
+pub(crate) enum Closing {
     Done,
     Discard,
     KeepEditing,
@@ -137,32 +137,49 @@ pub(crate) fn request_close<T: RouteHost>(
     if (host.busy && !host.reading) || !host.has_choices(cx) {
         return this.host_mut().close_requested(cx);
     }
-    let answers = closing_answers(this.can_finish(cx));
+    let can_finish = this.can_finish(cx);
     this.host_mut().asking = true;
+    let answered = |this: &mut T, answer, window: &mut Window, cx: &mut Context<T>| {
+        this.host_mut().asking = false;
+        match answer {
+            Closing::Done => this.finish(cx),
+            Closing::Discard => {
+                if this.host_mut().close_requested(cx) {
+                    window.remove_window();
+                }
+            }
+            Closing::KeepEditing => {}
+        }
+    };
+    ask_close(can_finish, &T::done_label(), answered, window, cx);
+    false
+}
+
+/// Ask before a close loses choices, with `done` as the label of the answer that writes them,
+/// given only when `can_finish` holds. `answered` takes the answer: Keep Editing when the
+/// question goes without one.
+pub(crate) fn ask_close<T: 'static>(
+    can_finish: bool,
+    done: &SharedString,
+    answered: fn(&mut T, Closing, &mut Window, &mut Context<T>),
+    window: &mut Window,
+    cx: &mut Context<T>,
+) {
+    let answers = closing_answers(can_finish);
     let answer = window.prompt(
         PromptLevel::Warning,
         &strings::prompt::close_choices(),
         Some(&strings::prompt::close_choices_detail()),
-        &answers.iter().map(|&answer| closing_button(answer, T::done_label())).collect::<Vec<_>>(),
+        &answers.iter().map(|&answer| closing_button(answer, done.clone())).collect::<Vec<_>>(),
         cx,
     );
     cx.spawn_in(window, async move |this, cx| {
         let chosen = answer.await.ok().and_then(|answer| answers.get(answer).copied());
-        ignore_closed_view(this.update_in(cx, |this: &mut T, window, cx| {
-            this.host_mut().asking = false;
-            match chosen {
-                Some(Closing::Done) => this.finish(cx),
-                Some(Closing::Discard) => {
-                    if this.host_mut().close_requested(cx) {
-                        window.remove_window();
-                    }
-                }
-                Some(Closing::KeepEditing) | None => {}
-            }
+        ignore_closed_view(this.update_in(cx, |this, window, cx| {
+            answered(this, chosen.unwrap_or(Closing::KeepEditing), window, cx);
         }));
     })
     .detach();
-    false
 }
 
 /// List the changes of `this` again. When a change or a line goes elsewhere than the listing
@@ -813,11 +830,11 @@ pub(crate) fn write_button<T: 'static>(
     id: &'static str,
     label: SharedString,
     (disabled, blocked): (bool, Option<SharedString>),
-    write: fn(&mut T, &mut Context<T>),
+    write: fn(&mut T, &mut Window, &mut Context<T>),
     cx: &Context<T>,
 ) -> AnyElement {
     let button = tool_window::write_button(id, label, disabled, cx)
-        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| write(this, cx)));
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| write(this, window, cx)));
     match blocked {
         Some(reason) => tooltip::wrap(id, button, tooltip::build(reason)).into_any_element(),
         None => button.into_any_element(),

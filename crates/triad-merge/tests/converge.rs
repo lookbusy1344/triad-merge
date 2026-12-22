@@ -6,7 +6,7 @@ use crate::jj_native::{CONFLICTS, ERROR, RESOLVED, outcome, triad};
 fn converge_in_a_git_repository_says_it_needs_jj() {
     let fixture = vcs_git::testing::Fixture::new();
     fixture.commit("one", &[("a.txt", b"a\n")]);
-    for form in [&["converge", "--list"][..], &["converge", "--headless"]] {
+    for form in [&["converge", "--list"][..], &["converge", "--headless"], &["converge"]] {
         assert_eq!(
             outcome(&triad(fixture.root(), form)),
             (
@@ -129,11 +129,11 @@ mod jj_repo {
             short(&x.change_id),
             short(&x.commit)
         );
-        for form in ["--list", "--headless"] {
+        for form in [&["--list"][..], &["--headless"], &[]] {
             assert_eq!(
-                run(&fixture, &[form]),
+                run(&fixture, form),
                 (Some(RESOLVED), expected.clone(), String::new()),
-                "{form}"
+                "{form:?}"
             );
         }
         let (code, out, _) = run(&fixture, &["--headless", "--json"]);

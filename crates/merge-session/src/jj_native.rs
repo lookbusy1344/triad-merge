@@ -21,7 +21,7 @@ pub use vcs_jj::{
 pub use vcs_jj::{
     ConvergeAuthor, ConvergeMode, ConvergeOutcome, ConvergeRequest, ConvergeValue, Converged,
     DescriptionChoice, Divergences, DivergentChange, DivergentCopy, Found, Outside, OutsideReason,
-    Solution,
+    Replaced, Solution,
 };
 
 use crate::repository::Discovery;
@@ -36,6 +36,7 @@ pub enum Listing {
     Split(Split),
     History(FileHistory),
     Evolog(Evolog),
+    Converge(Divergences),
     Interdiff(crate::native::InterdiffListing),
     InterdiffFile(crate::native::InterdiffFile),
     /// The changes git's `stage`, `unstage` or `discard` chooses among.
@@ -93,6 +94,15 @@ impl Listing {
     pub fn evolog(self) -> Option<Evolog> {
         match self {
             Self::Evolog(listed) => Some(listed),
+            _ => None,
+        }
+    }
+
+    /// The converge window's listing; none for another form's.
+    #[must_use]
+    pub fn converge(self) -> Option<Divergences> {
+        match self {
+            Self::Converge(listed) => Some(listed),
             _ => None,
         }
     }
@@ -377,6 +387,20 @@ pub fn divergences(
     discovery: &Discovery,
 ) -> Result<Divergences, ResolveError> {
     Ok(open(cwd, discovery, CONVERGE)?.divergences(revsets)?)
+}
+
+/// [`divergences`] after writes of this run that replaced the commits `replaced`.
+///
+/// # Errors
+///
+/// As [`divergences`].
+pub fn divergences_after(
+    cwd: &Path,
+    revsets: &[String],
+    replaced: &[Replaced],
+    discovery: &Discovery,
+) -> Result<Divergences, ResolveError> {
+    Ok(open(cwd, discovery, CONVERGE)?.divergences_after(revsets, replaced)?)
 }
 
 /// Converge the one divergent change of `request` in the jj repository holding `cwd`

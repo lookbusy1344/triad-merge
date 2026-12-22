@@ -356,21 +356,38 @@ The `--inspect` list exits with code 0 if nothing is different, for example afte
 A change is divergent when two or more visible commits have its change ID. `jj log` shows `/0`, `/1` and so on after the ID of each copy. This occurs, for example, when you edit a change on two computers. `converge` replaces these copies with one commit, as `jj converge` does.
 
 ```sh
+triad-merge converge                             # a window with the divergent changes
+triad-merge converge -r 'change_id(xyz)'         # only change xyz
+```
+
+The window lists the changes. The selected change shows its solution, which is the new commit, and its copies. jj finds the parents, the description, the author and the files from the evolog of the change. If only one copy changed a value, that value goes into the solution. If the copies changed a value in different ways, you must choose:
+
+1. Read the line under the header. It names the value to choose.
+2. Click the button of that value on a copy: `parents`, `description` or `author`. You can also select a copy with ↑ and ↓, then press P, D or A. The dot `●` shows which copies have the value of the solution.
+3. Edit the description, if necessary. Tab moves between the copies, the description and the files.
+4. Examine the files. They are the files that are different between the selected copy and the solution. Click a file to open it. A file with a conflict comes first.
+5. Click Converge, or press Enter on a copy.
+
+You can also replace a value that jj found. The line at the bottom counts the conflicts and the descendants that rebase. To select a different change, click its row.
+
+The descendants of each copy rebase onto the new commit. The local bookmarks of the copies and `@` move to it. If the copies changed the same lines, the new commit contains a conflict. The window then changes to the list of conflicted commits, where you resolve it (`triad-merge stack`). `jj undo` reverts the converge.
+
+The same operation without a window:
+
+```sh
 triad-merge converge --list                      # each divergent change, with its copies
 triad-merge converge --headless --dry-run        # what the converge does; writes nothing
 triad-merge converge --headless                  # write it
 triad-merge converge --headless -r 'change_id(xyz)' --description-of 0123abcd
 ```
 
-jj finds the parents, the description, the author and the files from the evolog of the change. If only one copy changed a value, that value goes into the new commit. If the copies changed a value in different ways, you must choose. The refusal names the flag of each such value and shows the value of each copy:
+If a value needs a choice, `--headless` names its flag and shows the value of each copy:
 
 - `--parents-of COPY` takes the parents of a copy.
 - `--description-of COPY` takes the description of a copy, and `-m MESSAGE` gives a new one.
 - `--author-of COPY` takes the author of a copy.
 
-`COPY` is a commit ID, or a different revset that gives one copy. You can also use a flag to replace a value that jj found.
-
-The descendants of each copy rebase onto the new commit. The local bookmarks of the copies and `@` move to it. If the copies changed the same lines, the new commit contains a conflict, and the exit code is 1. Resolve it with `triad-merge stack` or `triad-merge resolve -r CHANGE`. `jj undo` reverts the converge.
+`COPY` is a commit ID, or a different revset that gives one copy. If the new commit contains a conflict, the exit code is 1. Resolve it with `triad-merge stack` or `triad-merge resolve -r CHANGE`.
 
 `converge` does not change an immutable copy. If you pushed one copy to `main`, `--list` names that copy, and there is nothing to converge. `jj abandon` then removes the copy that you do not want.
 

@@ -7,7 +7,7 @@ pub mod forward;
 pub mod inspect;
 pub mod install;
 pub mod jj_native;
-use merge_session::converge_report::STALE_WORKING_COPY;
+use merge_session::converge_report::{STALE_WORKING_COPY, none_listed};
 use merge_session::jj_native::WORKING_COPY;
 pub mod logging;
 
@@ -25,11 +25,11 @@ use merge_session::edit_tree::{self, Tree, TreeError};
 use merge_session::env::Env;
 use merge_session::git_select::{self, Selection};
 use merge_session::invocation::{
-    Absorb, Diff, DiffSince, Edit, Merge, Resolve, Select, SemanticsFlags, Split, Window,
+    Absorb, Converge, Diff, DiffSince, Edit, Merge, Resolve, Select, SemanticsFlags, Split, Window,
 };
 use merge_session::jj_native::{
-    AbsorbRequest, Absorbed, Listing, Placement, Split as SplitListed, SplitRequest, file_history,
-    stacked,
+    AbsorbRequest, Absorbed, Listing, Placement, Split as SplitListed, SplitRequest, divergences,
+    file_history, stacked,
 };
 use merge_session::repository::{Discovery, RunRepository};
 use merge_session::resolve::Destination;
@@ -395,6 +395,9 @@ fn prepare_window(
                 listing: Some(Listing::Evolog(listed)),
             }
         }
+        Window::Converge(form) => {
+            return prepare_converge(form, settings, need_cwd()?, run, stdout);
+        }
         Window::History(history) => {
             let cwd = need_cwd()?;
             let listed = file_history(cwd, &history.path, history.limit, run.discovery)?;
@@ -442,12 +445,48 @@ fn prepare_window(
             if listed.commits.is_empty() {
                 return Ok(None);
             }
-            let mut repo = run.discovery.of_resolve(cwd, None);
-            let (flags, cwd) = (SemanticsFlags::default(), Some(cwd));
-            apply_semantics(&mut stack.options, flags, settings, &mut repo, None, cwd, run.env)?;
+            let repo = stack_repository(&mut stack.options, settings, cwd, run)?;
             Prepared { window: Window::Stack(stack), repo, listing: Some(Listing::Stack(listed)) }
         }
     }))
+}
+
+/// The repository at `cwd`, whose merge semantics go into the `options` of a stack window.
+fn stack_repository(
+    options: &mut merge_core::document::MergeOptions,
+    settings: &Settings,
+    cwd: &Path,
+    run: Run<'_>,
+) -> Result<RunRepository, CliError> {
+    let mut repo = run.discovery.of_resolve(cwd, None);
+    apply_semantics(
+        options,
+        SemanticsFlags::default(),
+        settings,
+        &mut repo,
+        None,
+        Some(cwd),
+        run.env,
+    )?;
+    Ok(repo)
+}
+
+/// The converge window; none when no change is divergent, which the report on `stdout` says.
+fn prepare_converge(
+    mut converge: Converge,
+    settings: &Settings,
+    cwd: &Path,
+    run: Run<'_>,
+    stdout: &mut impl Write,
+) -> Result<Option<Prepared>, CliError> {
+    let listed = divergences(cwd, &converge.revsets, run.discovery)?;
+    if listed.changes.is_empty() {
+        show(stdout, &none_listed(&listed), ExitCode::Resolved)?;
+        return Ok(None);
+    }
+    let repo = stack_repository(&mut converge.options, settings, cwd, run)?;
+    let listing = Some(Listing::Converge(listed));
+    Ok(Some(Prepared { window: Window::Converge(converge), repo, listing }))
 }
 
 /// The window `diff LEFT RIGHT` opens and its repository: the diff window on two files, in

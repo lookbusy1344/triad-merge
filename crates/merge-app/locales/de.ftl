@@ -276,6 +276,53 @@ split-blocked-change = Commit { $commit } hat keine Änderung
 split-blocked-description = Commit { $commit } hat keine Beschreibung
 route-blocked-parallel = { $source } hat Kinder: „{ $under }“ statt „{ $parallel }“ wählen
 
+## Converge window
+converge-changes =
+    { $count ->
+        [one] { $count } divergente Änderung
+       *[other] { $count } divergente Änderungen
+    }
+converge-copies =
+    { $count ->
+        [one] { $count } Kopie
+       *[other] { $count } Kopien
+    }
+converge-rebases =
+    { $count ->
+        [one] { $count } Nachfahre wird rebased
+       *[other] { $count } Nachfahren werden rebased
+    }
+converge-gains =
+    { $count ->
+        [one] { $count } bekommt einen Konflikt
+       *[other] { $count } bekommen einen Konflikt
+    }
+converge-title = Divergente Änderungen zusammenführen
+converge-write = Zusammenführen
+converge-empty = Keine divergenten Änderungen
+converge-solution = Lösung
+converge-parents = Eltern
+converge-description = Beschreibung
+converge-author = Autor
+converge-choose = wählen
+converge-choose-parents = Eltern wählen: bei einer Kopie auf „Eltern“ klicken oder P drücken
+converge-choose-description = Beschreibung wählen: bei einer Kopie auf „Beschreibung“ klicken, D drücken oder eine eingeben
+converge-choose-author = Autor wählen: bei einer Kopie auf „Autor“ klicken oder A drücken
+converge-use-parents = Eltern verwenden
+converge-use-description = Beschreibung verwenden
+converge-use-author = Autor verwenden
+converge-parents-descend = Diese Kopie stammt von einer anderen Kopie ab; ihre Eltern können nicht die Eltern der Lösung sein
+converge-parents-first = Eltern wählen, um die Dateien zu sehen
+converge-field = Beschreibung der Lösung
+converge-field-prompt = Beschreibung wählen oder eingeben
+converge-previewing = Vorschau der Lösung…
+converge-moved = Das Repository hat sich seit der Auflistung geändert: zum Zusammenführen aktualisieren
+converge-choice-gone = Eine gewählte Kopie ist nicht mehr vorhanden: prüfen Sie die Eltern und den Autor
+converge-clean = Keine Konflikte, keine Nachfahren zum Rebasen
+converge-immutable = unveränderlich
+converge-not-in-revset = nicht im Revset
+converge-no-difference = Kein Unterschied zur Lösung
+
 ## Open dialog
 
 open-title-merge = Merge öffnen

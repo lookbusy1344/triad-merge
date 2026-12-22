@@ -213,6 +213,37 @@ split-blocked-change = 커밋 { $commit }에 변경이 없습니다
 split-blocked-description = 커밋 { $commit }에 설명이 없습니다
 route-blocked-parallel = { $source }에 자식이 있습니다. ‘{ $parallel }’ 대신 ‘{ $under }’를 선택하세요
 
+## Converge window
+converge-changes = 분기된 변경 { $count }개
+converge-copies = 사본 { $count }개
+converge-rebases = 자손 { $count }개 리베이스
+converge-gains = { $count }개에 충돌 발생
+converge-title = 분기된 변경 수렴
+converge-write = 수렴
+converge-empty = 분기된 변경이 없습니다
+converge-solution = 결과
+converge-parents = 부모
+converge-description = 설명
+converge-author = 작성자
+converge-choose = 선택
+converge-choose-parents = 부모 선택: 사본의 “부모”를 클릭하거나 P를 누르세요
+converge-choose-description = 설명 선택: 사본의 “설명”을 클릭하거나 D를 누르거나 직접 입력하세요
+converge-choose-author = 작성자 선택: 사본의 “작성자”를 클릭하거나 A를 누르세요
+converge-use-parents = 부모 사용
+converge-use-description = 설명 사용
+converge-use-author = 작성자 사용
+converge-parents-descend = 이 사본은 다른 사본의 자손이므로 그 부모는 결과의 부모가 될 수 없습니다
+converge-parents-first = 파일을 보려면 부모를 선택하세요
+converge-field = 결과의 설명
+converge-field-prompt = 설명 선택 또는 입력
+converge-previewing = 결과 미리 보는 중…
+converge-moved = 목록을 만든 뒤 저장소가 바뀌었습니다: 수렴하려면 새로 고치세요
+converge-choice-gone = 선택한 사본이 없어졌습니다: 부모와 작성자를 확인하세요
+converge-clean = 충돌 없음, 리베이스할 자손 없음
+converge-immutable = 변경 불가
+converge-not-in-revset = revset에 없음
+converge-no-difference = 결과와 차이가 없습니다
+
 ## Open dialog
 
 open-title-merge = 병합 열기

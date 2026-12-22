@@ -213,6 +213,37 @@ split-blocked-change = 提交 { $commit } 沒有變更
 split-blocked-description = 提交 { $commit } 沒有描述
 route-blocked-parallel = { $source } 有子提交：請選擇「{ $under }」，而不是「{ $parallel }」
 
+## Converge window
+converge-changes = { $count } 個分歧的變更
+converge-copies = { $count } 個副本
+converge-rebases = { $count } 個後代將重定基底
+converge-gains = { $count } 個將出現衝突
+converge-title = 收斂分歧的變更
+converge-write = 收斂
+converge-empty = 沒有分歧的變更
+converge-solution = 解決結果
+converge-parents = 父提交
+converge-description = 描述
+converge-author = 作者
+converge-choose = 請選擇
+converge-choose-parents = 選擇父提交：點擊某個副本上的「父提交」，或按 P
+converge-choose-description = 選擇描述：點擊某個副本上的「描述」，按 D，或自行輸入
+converge-choose-author = 選擇作者：點擊某個副本上的「作者」，或按 A
+converge-use-parents = 使用父提交
+converge-use-description = 使用描述
+converge-use-author = 使用作者
+converge-parents-descend = 此副本是另一個副本的後代；它的父提交不能作為解決結果的父提交
+converge-parents-first = 選擇父提交以檢視檔案
+converge-field = 解決結果的描述
+converge-field-prompt = 選擇或輸入描述
+converge-previewing = 正在預覽解決結果…
+converge-moved = 列出之後儲存庫已變更：請重新整理後再收斂
+converge-choice-gone = 所選的副本已不存在：請檢查父提交和作者
+converge-clean = 沒有衝突，沒有需要重定基底的後代
+converge-immutable = 不可變
+converge-not-in-revset = 不在 revset 中
+converge-no-difference = 與解決結果沒有差異
+
 ## Open dialog
 
 open-title-merge = 開啟合併

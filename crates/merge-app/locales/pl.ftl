@@ -287,6 +287,57 @@ split-blocked-change = Commit { $commit } nie ma żadnej zmiany
 split-blocked-description = Commit { $commit } nie ma opisu
 route-blocked-parallel = { $source } ma potomków: wybierz „{ $under }” zamiast „{ $parallel }”
 
+## Converge window
+converge-changes =
+    { $count ->
+        [one] { $count } rozbieżna zmiana
+        [few] { $count } rozbieżne zmiany
+       *[many] { $count } rozbieżnych zmian
+    }
+converge-copies =
+    { $count ->
+        [one] { $count } kopia
+        [few] { $count } kopie
+       *[many] { $count } kopii
+    }
+converge-rebases =
+    { $count ->
+        [one] { $count } potomek zostanie przebazowany
+        [few] { $count } potomkowie zostaną przebazowani
+       *[many] { $count } potomków zostanie przebazowanych
+    }
+converge-gains =
+    { $count ->
+        [one] { $count } otrzyma konflikt
+        [few] { $count } otrzymają konflikt
+       *[many] { $count } otrzyma konflikt
+    }
+converge-title = Uzgadnianie rozbieżnych zmian
+converge-write = Uzgodnij
+converge-empty = Brak rozbieżnych zmian
+converge-solution = Rozwiązanie
+converge-parents = rodzice
+converge-description = opis
+converge-author = autor
+converge-choose = wybierz
+converge-choose-parents = Wybierz rodziców: kliknij „rodzice” przy kopii lub naciśnij P
+converge-choose-description = Wybierz opis: kliknij „opis” przy kopii, naciśnij D lub wpisz własny
+converge-choose-author = Wybierz autora: kliknij „autor” przy kopii lub naciśnij A
+converge-use-parents = Użyj rodziców
+converge-use-description = Użyj opisu
+converge-use-author = Użyj autora
+converge-parents-descend = Ta kopia jest potomkiem innej kopii; jej rodzice nie mogą być rodzicami rozwiązania
+converge-parents-first = Wybierz rodziców, aby zobaczyć pliki
+converge-field = Opis rozwiązania
+converge-field-prompt = Wybierz lub wpisz opis
+converge-previewing = Podgląd rozwiązania…
+converge-moved = Repozytorium zmieniło się od czasu listy: odśwież ją, aby uzgodnić
+converge-choice-gone = Wybrana kopia już nie istnieje: sprawdź rodziców i autora
+converge-clean = Brak konfliktów, brak potomków do rebase
+converge-immutable = niezmienny
+converge-not-in-revset = poza revsetem
+converge-no-difference = Brak różnic względem rozwiązania
+
 ## Open dialog
 
 open-title-merge = Otwórz scalanie

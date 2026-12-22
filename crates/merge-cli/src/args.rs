@@ -17,8 +17,9 @@ use merge_content::ByteLimit;
 use merge_session::git_select::Action;
 use merge_session::install::DiffEditor;
 use merge_session::invocation::{
-    Absorb, AbsorbReview, Diff, DiffFlags, DiffSince, Edit, Evolog as EvologForm, History, Merge,
-    MergeFiles, Resolve, Select, SemanticsFlags, Split, SplitReview, Stack, Window,
+    Absorb, AbsorbReview, Converge as ConvergeForm, Diff, DiffFlags, DiffSince, Edit,
+    Evolog as EvologForm, History, Merge, MergeFiles, Resolve, Select, SemanticsFlags, Split,
+    SplitReview, Stack, Window,
 };
 use merge_session::jj_native::{HunkChoice, LineSide, LineTo, Placement};
 
@@ -662,43 +663,7 @@ enum Command {
         json: bool,
     },
     /// The divergent changes, and one commit in place of the copies of one (jj only).
-    #[command(group(ArgGroup::new("form").args(["list", "headless", "json"]).multiple(true).required(true)))]
-    Converge {
-        /// The search space for divergent changes; default jj's `revsets.converge`. More than
-        /// one -r joins the revsets.
-        #[arg(short = 'r', long = "revision", value_name = "REVSET")]
-        revsets: Vec<String>,
-        /// Print each divergent change with its copies.
-        #[arg(long, conflicts_with = "headless")]
-        list: bool,
-        /// Write the solution of one change without a window.
-        #[arg(long)]
-        headless: bool,
-        /// With --headless: report what the converge would do; write nothing.
-        #[arg(long, requires = "headless", conflicts_with = "list")]
-        dry_run: bool,
-        /// With --headless: take the parents of the copy COPY names.
-        #[arg(long, value_name = "COPY", requires = "headless", conflicts_with = "list")]
-        parents_of: Option<String>,
-        /// With --headless: take the description of the copy COPY names.
-        #[arg(long, value_name = "COPY", requires = "headless", conflicts_with = "list")]
-        description_of: Option<String>,
-        /// With --headless: the description of the solution.
-        #[arg(
-            short = 'm',
-            long = "message",
-            value_name = "MESSAGE",
-            requires = "headless",
-            conflicts_with_all = ["description_of", "list"]
-        )]
-        message: Option<String>,
-        /// With --headless: take the author of the copy COPY names.
-        #[arg(long, value_name = "COPY", requires = "headless", conflicts_with = "list")]
-        author_of: Option<String>,
-        /// Print the list or the report as JSON.
-        #[arg(long)]
-        json: bool,
-    },
+    Converge(ConvergeCli),
     /// The hunks of `@`, each with the commit that wrote its lines, in a window to
     /// send them there; or listed, and moved with --apply (jj only).
     #[command(group(ArgGroup::new("write").args(["apply", "review"])))]
@@ -983,6 +948,62 @@ impl ResolveCli {
 }
 
 #[derive(Debug, clap::Args)]
+#[expect(clippy::struct_excessive_bools, reason = "each bool is a command-line flag")]
+struct ConvergeCli {
+    /// The search space for divergent changes; default jj's `revsets.converge`. More than
+    /// one -r joins the revsets.
+    #[arg(short = 'r', long = "revision", value_name = "REVSET")]
+    revsets: Vec<String>,
+    /// Print each divergent change with its copies.
+    #[arg(long, conflicts_with = "headless")]
+    list: bool,
+    /// Write the solution of one change without a window.
+    #[arg(long)]
+    headless: bool,
+    /// With --headless: report what the converge would do; write nothing.
+    #[arg(long, requires = "headless", conflicts_with = "list")]
+    dry_run: bool,
+    /// With --headless: take the parents of the copy COPY names.
+    #[arg(long, value_name = "COPY", requires = "headless", conflicts_with = "list")]
+    parents_of: Option<String>,
+    /// With --headless: take the description of the copy COPY names.
+    #[arg(long, value_name = "COPY", requires = "headless", conflicts_with = "list")]
+    description_of: Option<String>,
+    /// With --headless: the description of the solution.
+    #[arg(
+        short = 'm',
+        long = "message",
+        value_name = "MESSAGE",
+        requires = "headless",
+        conflicts_with_all = ["description_of", "list"]
+    )]
+    message: Option<String>,
+    /// With --headless: take the author of the copy COPY names.
+    #[arg(long, value_name = "COPY", requires = "headless", conflicts_with = "list")]
+    author_of: Option<String>,
+    /// Print the list or the report as JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+impl ConvergeCli {
+    /// The window without `--list`, `--headless` and `--json`, else the batch form.
+    fn invocation(self, settings: &Settings) -> Invocation {
+        let Self { revsets, list, headless, dry_run, json, .. } = self;
+        let Self { parents_of, description_of, message, author_of, .. } = self;
+        if headless {
+            let choices = ConvergeChoices { parents_of, description_of, message, author_of };
+            Invocation::Batch(Batch::Jj(JjBatch::Converge { revsets, choices, dry_run, json }))
+        } else if list || json {
+            Invocation::Batch(Batch::Jj(JjBatch::Divergences { revsets, json }))
+        } else {
+            let options = DiffFlags::default().merge_options(settings, &MergeOptions::default());
+            Invocation::Window(Window::Converge(ConvergeForm { revsets, options }))
+        }
+    }
+}
+
+#[derive(Debug, clap::Args)]
 #[command(group(ArgGroup::new("vcs").required(true)))]
 struct InstallCli {
     /// Write to git's global config.
@@ -1215,22 +1236,7 @@ impl Cli {
             } else {
                 Invocation::Window(Window::Evolog(EvologForm { rev, limit }))
             }),
-            Some(Command::Converge {
-                revsets,
-                list: _,
-                headless,
-                dry_run,
-                parents_of,
-                description_of,
-                message,
-                author_of,
-                json,
-            }) => Ok(Invocation::Batch(Batch::Jj(if headless {
-                let choices = ConvergeChoices { parents_of, description_of, message, author_of };
-                JjBatch::Converge { revsets, choices, dry_run, json }
-            } else {
-                JjBatch::Divergences { revsets, json }
-            }))),
+            Some(Command::Converge(converge)) => Ok(converge.invocation(settings)),
             Some(Command::History { path, limit, list, json, blame: _ }) => Ok(if list || json {
                 Invocation::Batch(Batch::Jj(JjBatch::History { path, limit, json }))
             } else {
@@ -2625,6 +2631,14 @@ mod tests {
                 "{both:?}"
             );
         }
+    }
+
+    #[test]
+    fn converge_opens_a_window_without_list_headless_or_json() {
+        let Invocation::Window(Window::Converge(converge)) = ok(&["converge", "-r", "a"]) else {
+            panic!("the converge window");
+        };
+        assert_eq!(converge.revsets, ["a"]);
     }
 
     #[test]

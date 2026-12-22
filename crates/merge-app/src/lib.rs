@@ -11,6 +11,7 @@ mod choice;
 pub mod conflict_view;
 #[cfg(test)]
 mod contrast;
+pub mod converge_window;
 mod corners;
 pub mod decorations;
 pub mod diff_window;
@@ -70,6 +71,7 @@ pub mod toolbar;
 mod tooltip;
 pub mod tree_window;
 mod unified_pane;
+mod version_files;
 pub mod whole_window;
 pub mod window;
 mod wrap;
@@ -317,6 +319,7 @@ pub fn init_with(bindings: &KeyBindings, cx: &mut App) {
     file_list::init(cx);
     route_view::init(cx);
     history_window::init(cx);
+    converge_window::init(cx);
     cx.on_action(|_: &OpenSettings, cx| settings_file::open(cx));
     cx.on_action(|_: &About, cx| about::show(cx));
     cx.set_menus(menus(ViewTicks::default()));

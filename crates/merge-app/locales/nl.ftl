@@ -276,6 +276,53 @@ split-blocked-change = Commit { $commit } heeft geen wijziging
 split-blocked-description = Commit { $commit } heeft geen beschrijving
 route-blocked-parallel = { $source } heeft kinderen: kies ‘{ $under }’ in plaats van ‘{ $parallel }’
 
+## Converge window
+converge-changes =
+    { $count ->
+        [one] { $count } uiteenlopende wijziging
+       *[other] { $count } uiteenlopende wijzigingen
+    }
+converge-copies =
+    { $count ->
+        [one] { $count } kopie
+       *[other] { $count } kopieën
+    }
+converge-rebases =
+    { $count ->
+        [one] { $count } afstammeling wordt gerebased
+       *[other] { $count } afstammelingen worden gerebased
+    }
+converge-gains =
+    { $count ->
+        [one] { $count } krijgt een conflict
+       *[other] { $count } krijgen een conflict
+    }
+converge-title = Uiteenlopende wijzigingen samenvoegen
+converge-write = Samenvoegen
+converge-empty = Geen uiteenlopende wijzigingen
+converge-solution = Oplossing
+converge-parents = ouders
+converge-description = beschrijving
+converge-author = auteur
+converge-choose = kiezen
+converge-choose-parents = Kies de ouders: klik op ‘ouders’ bij een kopie of druk op P
+converge-choose-description = Kies de beschrijving: klik op ‘beschrijving’ bij een kopie, druk op D of typ er een
+converge-choose-author = Kies de auteur: klik op ‘auteur’ bij een kopie of druk op A
+converge-use-parents = Ouders gebruiken
+converge-use-description = Beschrijving gebruiken
+converge-use-author = Auteur gebruiken
+converge-parents-descend = Deze kopie stamt af van een andere kopie; de ouders ervan kunnen niet de ouders van de oplossing zijn
+converge-parents-first = Kies de ouders om de bestanden te zien
+converge-field = Beschrijving van de oplossing
+converge-field-prompt = Kies of typ een beschrijving
+converge-previewing = Voorbeeld van de oplossing maken…
+converge-moved = De repository is gewijzigd sinds de lijst: vernieuw om samen te voegen
+converge-choice-gone = Een gekozen kopie bestaat niet meer: controleer de ouders en de auteur
+converge-clean = Geen conflicten, geen afstammelingen om te rebasen
+converge-immutable = onveranderlijk
+converge-not-in-revset = niet in de revset
+converge-no-difference = Geen verschil met de oplossing
+
 ## Open dialog
 
 open-title-merge = Een samenvoeging openen

@@ -728,7 +728,7 @@ impl Render for AbsorbWindow {
             DONE_ID,
             strings::absorb_done(),
             (!self.can_finish(cx), blocked.clone()),
-            Self::finish,
+            |this, _, cx| this.finish(cx),
             cx,
         );
         let undo = self.host.undo_button((&self.start.cwd, &self.start.discovery), cx);

@@ -281,6 +281,53 @@ split-blocked-change = Commit { $commit } has no change
 split-blocked-description = Commit { $commit } has no description
 route-blocked-parallel = { $source } has children: choose “{ $under }”, not “{ $parallel }”
 
+## Converge window
+converge-changes =
+    { $count ->
+        [one] { $count } divergent change
+       *[other] { $count } divergent changes
+    }
+converge-copies =
+    { $count ->
+        [one] { $count } copy
+       *[other] { $count } copies
+    }
+converge-rebases =
+    { $count ->
+        [one] { $count } descendant rebases
+       *[other] { $count } descendants rebase
+    }
+converge-gains =
+    { $count ->
+        [one] { $count } gets a conflict
+       *[other] { $count } get a conflict
+    }
+converge-title = Converge divergent changes
+converge-write = Converge
+converge-empty = No divergent changes
+converge-solution = Solution
+converge-parents = parents
+converge-description = description
+converge-author = author
+converge-choose = choose
+converge-choose-parents = Choose the parents: click “parents” on a copy, or press P
+converge-choose-description = Choose the description: click “description” on a copy, press D, or type one
+converge-choose-author = Choose the author: click “author” on a copy, or press A
+converge-use-parents = Use parents
+converge-use-description = Use description
+converge-use-author = Use author
+converge-parents-descend = This copy is a descendant of another copy; its parents cannot be the parents of the solution
+converge-parents-first = Choose the parents to see the files
+converge-field = Description of the solution
+converge-field-prompt = Choose or type a description
+converge-previewing = Previewing the solution…
+converge-moved = The repository changed since the list: refresh it to converge
+converge-choice-gone = A copy that you chose is gone: check the parents and the author
+converge-clean = No conflicts, no descendants to rebase
+converge-immutable = immutable
+converge-not-in-revset = not in the revset
+converge-no-difference = No difference from the solution
+
 ## Open dialog
 
 open-title-merge = Open a merge
