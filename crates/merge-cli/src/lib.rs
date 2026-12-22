@@ -2,11 +2,12 @@
 //! codes, over `merge-session`. A library with no GUI dependency.
 
 pub mod args;
+pub mod converge;
 pub mod forward;
 pub mod inspect;
 pub mod install;
 pub mod jj_native;
-use jj_native::STALE_WORKING_COPY;
+use merge_session::converge_report::STALE_WORKING_COPY;
 use merge_session::jj_native::WORKING_COPY;
 pub mod logging;
 
@@ -97,6 +98,9 @@ pub enum CliError {
          propose another placement"
     )]
     ParallelWithChildren(String),
+    /// A converge without a choice for a value that jj does not find.
+    #[error("{0}")]
+    NeedsChoice(String),
 }
 
 /// Refuse a proposal of `--review` with `placement` [`Placement::Parallel`] for a source with
@@ -608,6 +612,15 @@ fn jj_native_batch(
             let evolog = merge_session::jj_native::evolog(cwd, rev.as_deref(), limit, discovery)?;
             let text = jj_native::evolog_report(&evolog, json)?;
             show(stdout, &text, ExitCode::Resolved)
+        }
+        JjBatch::Divergences { revsets, json } => {
+            let (text, code) = converge::list(cwd, &revsets, json, discovery)?;
+            show(stdout, &text, code)
+        }
+        JjBatch::Converge { revsets, choices, dry_run, json } => {
+            let (text, code) =
+                converge::headless(cwd, &revsets, &choices, dry_run, json, discovery)?;
+            show(stdout, &text, code)
         }
         JjBatch::Interdiff { since, rev, json } => {
             let listing = merge_session::native::interdiff(cwd, &since, rev.as_deref(), discovery)?;

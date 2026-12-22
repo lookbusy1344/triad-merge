@@ -6,7 +6,7 @@
 
 At 2026-12-21.
 
-The merge and diff tool is built and stable in regular use. v0.7.0, the workspace version, is the latest release. One feature is open before 1.0: `converge` (part N). Its backend is built, and its command and window are not.
+The merge and diff tool is built and stable in regular use. v0.7.0, the workspace version, is the latest release. One feature is open before 1.0: `converge` (part N). Its backend and its command line are built, and its window is not.
 
 | Area | State | Design |
 |---|---|---|
@@ -326,7 +326,7 @@ Built. `JjRepository::divergences` lists the divergent changes. `JjRepository::c
 
 ### N3 Command line
 
-Build `--list`, `--json`, `--headless` and `--dry-run` on §N2.
+Built. `--list`, `--json`, `--headless` and `--dry-run` operate on §N2, with the choices as flags.
 
 ### N4 Window
 

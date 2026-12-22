@@ -18,6 +18,11 @@ pub use vcs_jj::{
 pub use vcs_jj::{
     ChangeKind, LineSide, LineTo, Placement, Split, SplitChange, SplitRequest, SplitState,
 };
+pub use vcs_jj::{
+    ConvergeAuthor, ConvergeMode, ConvergeOutcome, ConvergeRequest, ConvergeValue, Converged,
+    DescriptionChoice, Divergences, DivergentChange, DivergentCopy, Found, Outside, OutsideReason,
+    Solution,
+};
 
 use crate::repository::Discovery;
 use crate::resolve::ResolveError;
@@ -358,6 +363,46 @@ pub fn evolog(
 ) -> Result<Evolog, ResolveError> {
     let mut repo = open(cwd, discovery, "evolog")?;
     Ok(repo.evolog(rev.unwrap_or(WORKING_COPY), limit)?)
+}
+
+/// The divergent changes that `revsets` name in the jj repository holding `cwd`; without a
+/// revset, those of jj's `revsets.converge` (`converge`).
+///
+/// # Errors
+///
+/// As [`open`], and [`ResolveError::Vcs`] as [`JjRepository::divergences`] fails.
+pub fn divergences(
+    cwd: &Path,
+    revsets: &[String],
+    discovery: &Discovery,
+) -> Result<Divergences, ResolveError> {
+    Ok(open(cwd, discovery, CONVERGE)?.divergences(revsets)?)
+}
+
+/// Converge the one divergent change of `request` in the jj repository holding `cwd`
+/// (`converge --headless`).
+///
+/// # Errors
+///
+/// As [`open`], and [`ResolveError::Vcs`] as [`JjRepository::converge`] fails.
+pub fn converge(
+    cwd: &Path,
+    request: &ConvergeRequest<'_>,
+    discovery: &Discovery,
+) -> Result<ConvergeOutcome, ResolveError> {
+    Ok(open(cwd, discovery, CONVERGE)?.converge(request)?)
+}
+
+const CONVERGE: &str = "converge";
+
+/// `message` as jj stores the description a user gives: with one line end, or empty.
+#[must_use]
+pub fn described(message: &str) -> std::borrow::Cow<'_, str> {
+    if message.is_empty() || message.ends_with('\n') {
+        message.into()
+    } else {
+        format!("{message}\n").into()
+    }
 }
 
 /// An earlier resolution of a conflict (spec §7.5.5): an earlier version of it, the file

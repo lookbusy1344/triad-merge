@@ -1,12 +1,11 @@
 //! Reports of the jj-native commands (spec §7.5).
 
-use std::fmt::Write as _;
-
 use camino::Utf8Path;
+use merge_session::converge_report::{STALE_WORKING_COPY, descendant_lines, line, rfc3339};
 use merge_session::jj_native::stays;
 use merge_session::jj_native::{
-    AbsorbHunk, Absorbed, ChangeKind, CommitEffect, Evolog, FileVersion, Goes, LineSide, LineTo,
-    Origin, Rewrite, SHORT_ID, Split, SplitChange, SplitState, StackCommit, VersionState,
+    AbsorbHunk, Absorbed, ChangeKind, Evolog, FileVersion, Goes, LineSide, LineTo, Origin, Rewrite,
+    SHORT_ID, Split, SplitChange, SplitState, StackCommit, VersionState,
 };
 use serde_json::json;
 use vcs::IdKind;
@@ -94,10 +93,6 @@ pub fn rewrite_report(path: &Utf8Path, rewrite: &Rewrite, dry_run: bool) -> Stri
     text
 }
 
-/// What a stale working copy after a written rewrite needs.
-pub(crate) const STALE_WORKING_COPY: &str =
-    "the working copy is stale; run jj workspace update-stale";
-
 /// [`STALE_WORKING_COPY`] after a rewrite that left the working copy stale; nothing when it
 /// is fresh.
 fn stale_line(text: &mut String, rewrite: &Rewrite) {
@@ -105,43 +100,6 @@ fn stale_line(text: &mut String, rewrite: &Rewrite) {
         line(text, format_args!("{STALE_WORKING_COPY}"));
     }
 }
-
-/// One line per descendant: its change and its conflicted paths before and after.
-fn descendant_lines(text: &mut String, descendants: &[CommitEffect]) {
-    for d in descendants {
-        let change = d.change.id(IdKind::Change);
-        line(text, format_args!("  {change}: {} -> {}", list(&d.before), list(&d.after)));
-    }
-}
-
-/// `paths` joined by commas, or `none`.
-fn list(paths: &[camino::Utf8PathBuf]) -> String {
-    if paths.is_empty() {
-        "none".to_owned()
-    } else {
-        paths
-            .iter()
-            .map(camino::Utf8PathBuf::as_path)
-            .map(Utf8Path::as_str)
-            .collect::<Vec<_>>()
-            .join(", ")
-    }
-}
-
-/// `time` in its own offset, RFC 3339; in UTC when the offset is out of jiff's range, and
-/// seconds since the epoch when the time is.
-fn rfc3339(time: vcs::Timestamp) -> String {
-    let Ok(instant) = jiff::Timestamp::from_second(time.seconds) else {
-        return time.seconds.to_string();
-    };
-    jiff::tz::Offset::from_seconds(time.offset_seconds).map_or_else(
-        |_| instant.to_string(),
-        |offset| instant.to_zoned_datetime(offset.to_time_zone()).strftime(RFC_3339).to_string(),
-    )
-}
-
-/// RFC 3339 to the second, with a numeric offset.
-const RFC_3339: &str = "%Y-%m-%dT%H:%M:%S%:z";
 
 /// `history`'s report: one line per version, newest first: the operation's short ID, its
 /// time and description, and a mark when the file is not a file there; or as JSON.
@@ -393,12 +351,6 @@ fn new_commit_lines(text: &mut String, commits: &[vcs::ChangeInfo]) {
             None => line(text, format_args!("{} {summary}", commit.commit)),
         }
     }
-}
-
-/// Append `args` and a newline to `text`.
-fn line(text: &mut String, args: std::fmt::Arguments<'_>) {
-    // Writing to a `String` cannot fail.
-    let _ = writeln!(text, "{args}");
 }
 
 #[cfg(test)]

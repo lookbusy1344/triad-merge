@@ -351,6 +351,29 @@ A conflicted version opens in a read-only merge window. This applies to the evol
 
 The `--inspect` list exits with code 0 if nothing is different, for example after only a rebase. It exits with code 1 if files are different. A file that the rebase leaves conflicted opens in the merge window. Its diff, under **Show as diff**, shows jj conflict markers in the `snapshot` style, with each side whole. `ui.conflict-marker-style` does not change this style.
 
+### Converge a divergent change (jj-enabled)
+
+A change is divergent when two or more visible commits have its change ID. `jj log` shows `/0`, `/1` and so on after the ID of each copy. This occurs, for example, when you edit a change on two computers. `converge` replaces these copies with one commit, as `jj converge` does.
+
+```sh
+triad-merge converge --list                      # each divergent change, with its copies
+triad-merge converge --headless --dry-run        # what the converge does; writes nothing
+triad-merge converge --headless                  # write it
+triad-merge converge --headless -r 'change_id(xyz)' --description-of 0123abcd
+```
+
+jj finds the parents, the description, the author and the files from the evolog of the change. If only one copy changed a value, that value goes into the new commit. If the copies changed a value in different ways, you must choose. The refusal names the flag of each such value and shows the value of each copy:
+
+- `--parents-of COPY` takes the parents of a copy.
+- `--description-of COPY` takes the description of a copy, and `-m MESSAGE` gives a new one.
+- `--author-of COPY` takes the author of a copy.
+
+`COPY` is a commit ID, or a different revset that gives one copy. You can also use a flag to replace a value that jj found.
+
+The descendants of each copy rebase onto the new commit. The local bookmarks of the copies and `@` move to it. If the copies changed the same lines, the new commit contains a conflict, and the exit code is 1. Resolve it with `triad-merge stack` or `triad-merge resolve -r CHANGE`. `jj undo` reverts the converge.
+
+`converge` does not change an immutable copy. If you pushed one copy to `main`, `--list` names that copy, and there is nothing to converge. `jj abandon` then removes the copy that you do not want.
+
 ### Reuse an earlier resolution (jj-enabled)
 
 A change can return to a conflict that it had before, for example after `jj restore --from` an earlier version. The resolution that you gave then is in the evolog of the change. `--reuse` uses it.
@@ -555,7 +578,7 @@ In a jj repository, triad merges as jj does. It uses the jj diff, and `merge.sam
 
 ## 4. git
 
-The jj-enabled features of §3 have no git equivalent. These features are conflicts in commits (`stack`, `resolve -r`), the operation log (`history`, `diff --op`), the evolog (`evolog`, `diff --since`, `resolve --reuse`) and `absorb`. In a git repository, each of these commands prints `COMMAND needs a jj repository` and exits with code 3. All other features operate the same in git.
+The jj-enabled features of §3 have no git equivalent. These features are conflicts in commits (`stack`, `resolve -r`), the operation log (`history`, `diff --op`), the evolog (`evolog`, `diff --since`, `resolve --reuse`), divergent changes (`converge`) and `absorb`. In a git repository, each of these commands prints `COMMAND needs a jj repository` and exits with code 3. All other features operate the same in git.
 
 ### Split the working copy into commits
 
@@ -719,6 +742,9 @@ triad-merge history PATH --list
 triad-merge history PATH --json
 triad-merge evolog --list
 triad-merge evolog --json
+triad-merge converge --list
+triad-merge converge --json
+triad-merge converge --headless --json --dry-run                   # jj: the commit that replaces the copies of a divergent change, not written
 triad-merge absorb --list
 triad-merge absorb --json
 triad-merge split --list
