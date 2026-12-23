@@ -14,7 +14,7 @@
 [![CodeQL](https://github.com/lookbusy1344/triad-merge/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/lookbusy1344/triad-merge/actions/workflows/github-code-scanning/codeql)
 [![Cargo audit](https://github.com/lookbusy1344/triad-merge/actions/workflows/audit.yml/badge.svg)](https://github.com/lookbusy1344/triad-merge/actions/workflows/audit.yml)
 
-triad is a fast native merge and diff tool for [Jujutsu](https://www.jj-vcs.dev/latest/). It also has windows for jj operations: resolve a conflict in a commit below `@`, split `@` into commits, absorb edits into a stack, and read the history of a file from the operation log. It is written in Rust and GPUI, and runs on macOS, Linux and Windows. It has full git support for merges and diffs. It opens a merge of one million lines x10 faster than VS Code. The binary is `triad-merge`.
+triad is a fast native merge and diff tool for [Jujutsu](https://www.jj-vcs.dev/latest/). It also has windows for jj operations: resolve a conflict in a commit below `@`, split `@` into commits, absorb edits into a stack, and read the history of a file from the operation log. It is written in Rust and GPUI, and runs on macOS, Linux and Windows. It has full git support for merges and diffs. It opens a merge of one million lines x9 faster than VS Code. The binary is `triad-merge`.
 
 ![The triad merge window: left and right inputs above, the result below, with conflict 2 of 20 selected](images/merge.png)
 
@@ -30,7 +30,7 @@ triad is a fast native merge and diff tool for [Jujutsu](https://www.jj-vcs.dev/
 
 ## Jujutsu features
 
-These features use data that only jj records. In a git repository, each command exits with code 3. §3 of [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md) gives each command.
+Most of these features use data that only jj records. In a git repository, their commands exit with code 3. Split into commits and Select changes also operate in git. §3 of [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md) gives each command.
 
 ### Resolve conflicts in mutable commits
 
@@ -46,7 +46,7 @@ jj records conflicts in commits, so a rebase never stops. `triad-merge stack` sh
 
 ### Absorb
 
-`triad-merge absorb` sends each hunk in `@` to the commit that last changed its lines. The window has the layout of Split into commits, with the commits that exist in place of new ones. Each hunk has a dot in the colour of its target. Send a hunk to a different commit with a key or a click on its dot, or keep it in `@`. A hunk that would conflict in its target stays, and the window gives the reason. A new file or a change of the executable bit goes where you send it: into a new commit, or into a commit that no later commit changes it in. `jj undo` reverts the absorb. ([Guide](docs/USER-GUIDE.md#absorb-working-copy-edits-into-the-commits-that-wrote-the-lines-jj-enabled))
+`triad-merge absorb` sends each hunk in `@` to the commit that last changed its lines. The window has the layout of Split into commits, with the commits that exist in place of new ones. Each hunk has a dot in the colour of its target. Send a hunk to a different commit with a key or a click on its dot, or keep it in `@`. A hunk that would conflict in its target stays, and the window gives the reason. A new file or a change of the executable bit goes where you send it: into a new commit, or into a commit after the last one that changes its path. `jj undo` reverts the absorb. ([Guide](docs/USER-GUIDE.md#absorb-working-copy-edits-into-the-commits-that-wrote-the-lines-jj-enabled))
 
 ![The absorb window: a column with four files over @, three commits and a new commit with its description, and the panes of discounts.py with a rewritten function going to commit 2 on an orange band](images/absorb.png)
 
@@ -64,7 +64,7 @@ jj records a snapshot of the working copy at each jj command. `triad-merge histo
 
 ### Converge a divergent change
 
-When two copies of a change exist, for example after you edit it on two computers, `triad-merge converge` replaces them with one commit. The window shows the merged commit before it is written. You fix the conflicted files, change the description or a merged file if necessary, then click Done one time. ([Guide](docs/USER-GUIDE.md#converge-a-divergent-change-jj-enabled))
+A change is divergent when two visible commits have its change ID, for example after you edit it on two computers. Two branches that diverge are different: they have separate changes. `triad-merge converge` replaces the copies of a divergent change with one commit. The window shows the merged commit before it is written. You fix the conflicted files, change the description or a merged file if necessary, then click Done one time. ([Guide](docs/USER-GUIDE.md#converge-a-divergent-change-jj-enabled))
 
 <img src="images/converge.png" width="521" alt="The triad converge window: two divergent changes; the open one has an outline round its values and its two copies, a red triangle with the number of its conflicts, and a button for each copy at the parents and the description; below them a conflicted file and two merged files">
 
@@ -80,7 +80,7 @@ A change can return to a conflict that it had before. `resolve PATH --reuse --he
 
 ## Review what an agent proposes
 
-An agent, such as Claude Code, can propose a split, an absorb, a converge or a conflict resolution. triad opens the window with the choices of the agent already made. In a split, an absorb or a converge, it also shows the reason for each choice. You change what you do not want. Only Done, Converge or a save in the window writes. JSON lines then tell the agent which split or absorb you accepted.
+An agent, such as Claude Code, can propose a split, an absorb, a converge or a conflict resolution. triad opens the window with the choices of the agent already made. In a split, an absorb or a converge, it also shows the reason for each choice. You change what you do not want. Only Done or a save in the window writes. For a split, an absorb or a converge, JSON lines then tell the agent what you accepted.
 
 ```sh
 triad-merge split -m "Validate rows" --to 1=1 --note 1="Only the check" --review --listed-at TOKEN --json
@@ -202,7 +202,7 @@ triad-merge                              # the open dialog
 
 triad follows the repository. It uses the semantics of jj in a jj repository, and the semantics of git in all other locations. In a jj repository, `git mergetool` exits with code 3. Use `jj resolve`.
 
-Exit codes: 0 all conflicts resolved, 1 conflicts left, 2 cancelled, 3 error.
+Exit codes of a merge: 0 all conflicts resolved, 1 conflicts left, 2 cancelled, 3 error. The guide gives the codes of [each command](docs/USER-GUIDE.md#8-exit-codes).
 
 `fixtures/demo` contains merges and directories that you can try by hand ([`fixtures/demo/README.md`](fixtures/demo/README.md)).
 
@@ -235,6 +235,7 @@ The GPUI shell, `merge-app`, has 29,000 lines of product code. `merge-core` has 
 | [`docs/DESIGN.md`](docs/DESIGN.md) | Design: reasons, decisions, measurements |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | The crates, their main types, and how a run moves through them |
 | [`docs/STYLE.md`](docs/STYLE.md) | UI style |
+| [`docs/dock-icon.md`](docs/dock-icon.md) | The steps to build a macOS Dock icon that follows the window theme |
 | [`docs/mark-colours.md`](docs/mark-colours.md) | The colours and geometry of the mark |
 | [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) | How to build and test triad |
 | [`AGENTS.md`](AGENTS.md) | Rules for changes and docs, the commit gate and commands |
