@@ -5,6 +5,7 @@
 use std::ops::Range;
 
 use camino::Utf8PathBuf;
+use merge_content::ByteLimit;
 
 /// git's binary rule: a NUL byte within this many leading bytes makes a file binary.
 pub const BINARY_SNIFF_BYTES: usize = 8000;
@@ -454,6 +455,19 @@ pub fn is_binary(bytes: &[u8]) -> bool {
     bytes.iter().take(BINARY_SNIFF_BYTES).any(|&byte| byte == 0)
 }
 
+/// Why split and absorb skip a changed file with too many lines on either side
+/// ([`has_too_many_lines`]).
+pub const TOO_MANY_LINES_REASON: &str = "too many lines";
+
+/// Whether `bytes` hold more lines than `limit` lets a text hold ([`ByteLimit::max_lines`]).
+/// A line diff holds data for each line, so its cost follows the lines and not the bytes.
+#[must_use]
+pub fn has_too_many_lines(bytes: &[u8], limit: ByteLimit) -> bool {
+    let max_lines = limit.max_lines();
+    // Each line takes a byte or more, so most files need no count.
+    bytes.len() > max_lines && lines_of(bytes).count() > max_lines
+}
+
 /// Gives the lines of byte ranges of one text that come in text order, in one pass over it.
 pub struct LineCounter<'a> {
     text: &'a [u8],
@@ -488,6 +502,19 @@ impl<'a> LineCounter<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_past_the_line_limit_has_too_many_lines_and_one_at_it_has_not() {
+        // 256 MiB / 32 bytes for each line.
+        const MAX_LINES: usize = 8_388_608;
+        let past = |bytes: &[u8]| has_too_many_lines(bytes, ByteLimit::DEFAULT);
+        let mut text = vec![b'\n'; MAX_LINES];
+        assert!(!past(&text));
+        text.push(b'a');
+        assert!(past(&text), "text after the last newline is a line");
+        text[0] = b'a';
+        assert!(!past(&text), "bytes are no lines");
+    }
 
     #[test]
     fn a_nul_byte_after_the_sniff_length_is_text() {

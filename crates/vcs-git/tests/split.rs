@@ -573,6 +573,40 @@ fn a_binary_file_added_changed_or_deleted_is_skipped_and_stays() {
     assert_eq!(split.skipped, [binary("gone.bin"), binary("m.bin"), binary("new.bin")]);
 }
 
+/// An added file goes whole, with no line diff, so its lines have no limit.
+#[test]
+fn a_changed_or_deleted_file_past_the_line_limit_is_skipped_and_an_added_one_is_listed() {
+    let long = vec![b'\n'; merge_content::ByteLimit::DEFAULT.max_lines() + 1];
+    let fixture = checked_out(&[("cut.txt", &long), ("gone.txt", &long), ("grown.txt", BASE)]);
+    fixture.write("cut.txt", BASE);
+    std::fs::remove_file(fixture.root().join("gone.txt")).expect("gone.txt is removed");
+    fixture.write("grown.txt", &long);
+    fixture.write("new.txt", &long);
+    let split = listing(&fixture);
+    assert_eq!(changes(&split), [(1, "new.txt".to_owned(), ChangeKind::Added, None)]);
+    let skipped = |path: &str| (camino::Utf8PathBuf::from(path), "too many lines".to_owned());
+    assert_eq!(split.skipped, [skipped("cut.txt"), skipped("gone.txt"), skipped("grown.txt")]);
+
+    fixture
+        .open()
+        .split(&SplitRequest {
+            apply: true,
+            listed_at: Some(&split.operation),
+            ..request(&["Add new".to_owned()], &[(1, 1)], &[])
+        })
+        .expect("written");
+    // The commit takes the added file alone, and the files on disk stay.
+    let long = Some(long);
+    let base = Some(BASE.to_vec());
+    let written = |path: &str| file_in(&fixture, head(&fixture), path);
+    assert!(written("new.txt") == long, "new.txt goes whole");
+    assert!(written("cut.txt") == long && written("gone.txt") == long, "HEAD's bytes stay");
+    assert_eq!(written("grown.txt"), base);
+    let on_disk = |path: &str| std::fs::read(fixture.root().join(path)).ok();
+    assert_eq!((on_disk("cut.txt"), on_disk("gone.txt")), (base, None));
+    assert!(on_disk("grown.txt") == long && on_disk("new.txt") == long, "the disk is as before");
+}
+
 #[test]
 fn a_staged_change_is_listed() {
     let fixture = checked_out(&[("a.txt", BASE)]);

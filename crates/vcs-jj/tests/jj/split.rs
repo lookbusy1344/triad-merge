@@ -472,6 +472,49 @@ mod jj_repo {
         assert_eq!(fixture.tree_entries(&fixture.working_copy_commit()), tree_before);
     }
 
+    #[test]
+    fn a_split_with_files_past_the_line_limit_moves_the_rest_and_leaves_them() {
+        let long = vec![b'\n'; merge_content::ByteLimit::DEFAULT.max_lines() + 1];
+        let fixture = Fixture::new();
+        let base = fixture.commit_entries_on(
+            &[],
+            "base",
+            &[("cut.txt", Entry::File(&long)), ("grown.txt", Entry::File(b"1\n"))],
+        );
+        let wc = fixture.commit_over(
+            &[&base],
+            "work",
+            &[
+                ("cut.txt", Some(Entry::File(b"1\n"))),
+                ("grown.txt", Some(Entry::File(&long))),
+                ("new.txt", Some(Entry::File(&long))),
+            ],
+        );
+        fixture.edit(&wc);
+        fixture.check_out_to_disk();
+        let split = listed(&fixture);
+        assert_eq!(rows(&split), [(1, "new.txt".into(), ChangeKind::Added, None, None)]);
+        let skipped = |path: &str| (Utf8PathBuf::from(path), "too many lines".to_owned());
+        assert_eq!(split.skipped, [skipped("cut.txt"), skipped("grown.txt")]);
+
+        let tree_before = fixture.tree_entries(&fixture.working_copy_commit());
+        applied(&fixture, &["new"], &[(1, 1)], Placement::UnderWorkingCopy);
+        let commit = fixture
+            .visible_commits()
+            .into_iter()
+            .find(|v| v.description == "new")
+            .expect("the new commit");
+        let entries = fixture.tree_entries(&commit.commit);
+        let long = Stored::File(String::from_utf8(long).expect("line feeds"));
+        // The new commit takes the added file alone; the others stay as the parents hold them.
+        assert!(entries["new.txt"] == long && entries["cut.txt"] == long);
+        assert_eq!(entries["grown.txt"], file("1\n"));
+        let tree_after = fixture.tree_entries(&fixture.working_copy_commit());
+        assert!(tree_after == tree_before, "@ holds what it held");
+        let on_disk = std::fs::read(fixture.root().join("cut.txt")).expect("cut.txt is on disk");
+        assert_eq!(on_disk, b"1\n");
+    }
+
     /// A type change skips the path when either side is a binary file, as git does.
     #[test]
     fn a_binary_file_that_a_symlink_replaces_or_replaces_is_skipped() {

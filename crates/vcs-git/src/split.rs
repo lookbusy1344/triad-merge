@@ -9,7 +9,7 @@ use gix::object::tree::EntryKind;
 use vcs::VcsError;
 use vcs::split::{
     BINARY_REASON, ChangeKind, Held, Item, Placement, RangePair, Split, SplitError, SplitRequest,
-    SplitState, choose, describe, is_binary, text_with,
+    SplitState, TOO_MANY_LINES_REASON, choose, describe, has_too_many_lines, is_binary, text_with,
 };
 
 use crate::select::{Changes, Skipped, Version, committed, held, utf8};
@@ -225,6 +225,19 @@ impl GitRepository {
             let binary = |version: &Version| matches!(version, Version::File { bytes, .. } if is_binary(bytes));
             if binary(&before) || binary(&after) {
                 skipped.push((path.clone(), BINARY_REASON.to_owned()));
+                continue;
+            }
+            let long = |bytes: &[u8]| has_too_many_lines(bytes, self.limit);
+            // Only these two go through a line diff.
+            let too_long = match (&before, &after) {
+                (Version::File { bytes: left, .. }, Version::File { bytes: right, .. }) => {
+                    long(left) || long(right)
+                }
+                (Version::File { bytes, .. }, Version::Absent) => long(bytes),
+                _ => false,
+            };
+            if too_long {
+                skipped.push((path.clone(), TOO_MANY_LINES_REASON.to_owned()));
                 continue;
             }
             let mut text = None;
