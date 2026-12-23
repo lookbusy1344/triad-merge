@@ -351,9 +351,14 @@ impl LineStarts {
 }
 
 /// The lines of `content`: one for each `\n`, and one for text after the last.
-pub(crate) fn count_lines(content: &str) -> usize {
-    let ends = content.bytes().filter(|&byte| byte == b'\n').count();
-    ends + usize::from(!content.is_empty() && !content.ends_with('\n'))
+#[must_use]
+#[expect(
+    clippy::naive_bytecount,
+    reason = "the compiler vectorises the count, so a crate for it saves nothing that shows"
+)]
+pub fn count_lines(content: &[u8]) -> usize {
+    let ends = content.iter().filter(|&&byte| byte == b'\n').count();
+    ends + usize::from(!content.is_empty() && !content.ends_with(b"\n"))
 }
 
 impl Text {
@@ -377,7 +382,7 @@ impl Text {
     /// As [`Text::decode`], and [`DecodeError::TooManyLines`].
     pub fn decode_within(bytes: impl Into<Vec<u8>>, max_lines: usize) -> Result<Text, DecodeError> {
         let (encoding, content) = Self::decode_content(bytes.into())?;
-        let lines = count_lines(&content);
+        let lines = count_lines(content.as_bytes());
         if lines > max_lines {
             return Err(DecodeError::TooManyLines { lines, limit: max_lines });
         }
@@ -442,7 +447,7 @@ impl Text {
     }
 
     pub(crate) fn new(encoding: Encoding, content: String) -> Text {
-        let lines = count_lines(&content);
+        let lines = count_lines(content.as_bytes());
         Text::with_lines(encoding, content, lines)
     }
 

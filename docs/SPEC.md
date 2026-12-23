@@ -407,7 +407,7 @@ Two directories (`triad-merge diff LEFT_DIR RIGHT_DIR`):
   - Candidates go in order of git's blob ID for their bytes, then of their path: first the added files, each paired with a deleted file of the same bytes, then the rest by similarity.
   - Similarity is the share of the deleted file's bytes that a histogram line diff keeps, each line with its terminator, over the larger file's length. A pair needs at least half.
   - The deleted file with the highest score wins; on a tie, one with the added file's name, else the first in order. The same holds among deleted files of the same bytes.
-  - A deleted file renames once. An empty added file never pairs. A binary file pairs only with one of the same bytes.
+  - A deleted file renames once. An empty added file never pairs. A binary file, or a file with more lines than a text can hold (§4.1), pairs only with one of the same bytes.
   - When more than 1000 × 1000 pairs are left after the exact matches, only exact matches count.
   - A rename takes the kind of content of its two sides, by the rule above.
   - Copies search after renames, by the same rules, with the modified files' right sides in place of the deleted files. A modified file can be the source of any number of copies, so the limit counts every modified file. An unchanged or deleted file is no source. A file whose executable bit alone changed is no source either, though jj counts it as modified: the listing compares bytes alone.

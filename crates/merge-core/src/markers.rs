@@ -238,7 +238,7 @@ struct Rebuilt {
 impl Rebuilt {
     /// Add `part`, which starts at the start of a line.
     fn push(&mut self, part: &str, max_lines: usize) {
-        self.lines += count_lines(part);
+        self.lines += count_lines(part.as_bytes());
         if self.lines <= max_lines {
             self.text.push_str(part);
         }
