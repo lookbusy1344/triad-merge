@@ -6,7 +6,7 @@
 
 At 2026-12-23.
 
-The merge and diff tool is built and stable in regular use. v0.7.0, the workspace version, is the latest release. All features for 1.0 are built.
+The merge and diff tool is built and stable in regular use. v0.8.0, the workspace version, is the latest release. All features for 1.0 are built.
 
 | Area | State | Design |
 |---|---|---|

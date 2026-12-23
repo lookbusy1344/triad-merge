@@ -2,6 +2,27 @@
 
 What changed for users in each release, newest first. [docs/release.md](docs/release.md) says how to write a section.
 
+## 0.8.0 — 2026-12-23
+
+- `converge` merges the copies of a divergent jj change. The window shows each change with its copies, a choice for each value and its conflicts. Done writes all the changes in one operation. `--list`, `--json` and `--headless` do the same without a window.
+- An agent can propose a split, an absorb, a converge or the picks of a merge. triad opens the window with the proposal, and only your Done or save writes it.
+- `resolve PATH --inspect` prints the regions of a conflict and a token. `--commands` in the window must have the token in `--listed-at`.
+- Characters that look like ASCII, such as the Cyrillic `а`, get a mark in the merge and diff windows. `mark-lookalikes = false` stops the marks.
+- `diff --last-change PATH` compares a file with its version before the last commit that changed it.
+- `--blame` shows the line origins for one run. The origin column gives each change its own colour, shows IDs on chips and shows the lines of the current change as `@`.
+- The split window can absorb its choices. Split divides the lines of a deleted text file. `absorb` takes `-r` as a second name of `--from`.
+- Syntax colours and long lines cost less time: each editor colours its text off the UI thread.
+- After a resize, soft wrap no longer stops the window: the lines off screen wrap over the next frames.
+- On Linux and Windows, Shift+Delete cuts, Ctrl+Insert copies and Shift+Insert pastes in the editors.
+- Built on gpui-kit 1.1.0 and GPUI 0.3.0.
+
+Fixes:
+
+- triad refuses a write to a jj repository when another program writes an operation first.
+- A list that is longer than its space keeps the height of its rows and shows a scrollbar.
+- The syntax check of the result editor continues when the user types.
+- Long messages are shorter in all languages.
+
 ## 0.7.0 — 2026-12-17
 
 - `split` opens Split into commits: send whole files, hunks or single lines of `@`, or of another commit with `-r`, into new commits. `--list`, `--json` and `--apply` do the same without a window. In git, `split` splits the working tree into commits on `HEAD` and keeps the index.
