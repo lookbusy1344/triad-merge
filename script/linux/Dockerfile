@@ -14,7 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     mesa-vulkan-drivers vulkan-tools xvfb xdotool x11-utils x11-apps imagemagick \
     sway xwayland grim wtype \
     dbus dbus-x11 at-spi2-core python3-gi gir1.2-atspi-2.0 xdg-utils \
-    fonts-dejavu-core \
+    fonts-dejavu-core tzdata \
     && rm -rf /var/lib/apt/lists/*
 
 # The AppImage tools of the machine's architecture, pinned by digest. FUSE is missing in a
