@@ -1130,6 +1130,37 @@ mod jj_repo {
         assert_eq!(found.rewrite.rewritten, []);
     }
 
+    /// The converge rebases the copy that stays out, which gives it another commit ID.
+    #[test]
+    fn a_copy_outside_the_revset_over_a_converged_copy_stays() {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[("g", G)]);
+        let one = fixture.commit_on(&[&base], "one", &[("g", G)]);
+        let copies = fixture.diverge(
+            &one,
+            &[(&[&base], "one", &[("g", G_FIRST)]), (&[&base], "one", &[("g", G_LAST)])],
+        );
+        let _ = fixture.divergent_copy(&one, &[&copies[0]], "third");
+        let revsets = [copies[0].commit.clone(), copies[1].commit.clone()];
+        for mode in [ConvergeMode::DryRun, ConvergeMode::Write] {
+            let request = ConvergeAllRequest { revsets: &revsets, changes: &[plain(&one)], mode };
+            let found = open(&fixture).converge_all(&request).expect("the change converges");
+            let found = found.expect("a solution").changes.remove(0).solution;
+            assert_eq!(found.description, "one");
+            assert_eq!(found.parents[0].full.commit, base.commit);
+            if mode == ConvergeMode::Write {
+                let now = fixture.visible_commits();
+                let of_one = now.iter().filter(|now| now.commit.change_id == one.change_id);
+                let (solution, third): (Vec<_>, Vec<_>) =
+                    of_one.partition(|now| now.commit.commit == found.id.as_str());
+                assert_eq!((solution.len(), third.len()), (1, 1));
+                assert_eq!(fixture.tree_text(&solution[0].commit)["g"].as_bytes(), G_BOTH);
+                assert_eq!(fixture.description(&third[0].commit), "third");
+                assert_eq!(fixture.parents_of(&third[0].commit), [found.id.as_str()]);
+            }
+        }
+    }
+
     #[test]
     fn a_stack_rewritten_in_two_places_becomes_one_stack() {
         let Stack { fixture, lower, upper, .. } = stack();

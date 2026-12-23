@@ -17,6 +17,8 @@ use jj_lib::merged_tree_builder::MergedTreeBuilder;
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::repo::{MutableRepo, Repo as _};
 use jj_lib::repo_path::RepoPathBuf;
+use jj_lib::revset::RevsetExpression;
+use jj_lib::rewrite::{RebaseOptions, RebasedCommit};
 use jj_lib::store::Store;
 use merge_content::digest::Digest;
 use pollster::FutureExt as _;
@@ -377,34 +379,38 @@ impl JjRepository {
             return Ok((self.unchanged()?, None));
         };
         let order = children_first(&planned)?;
+        let mut moves = Moves::default();
+        let mut solutions = HashMap::new();
         for plan in order.iter().filter_map(|&at| planned.get(at)) {
             let visible = visible_ids(repo, plan.change_id())?;
             if plan.copies.iter().any(|copy| !visible.contains(copy.id())) {
                 return Err(backend(DOING)(JjError::CrossedChanges(plan.change.change_id.clone())));
             }
-            plan.apply(repo)?;
+            let solution = plan.apply(repo)?;
+            moves.rebase_descendants(repo)?;
+            solutions.insert(plan.change_id(), solution);
         }
         // The user fixed the files of the rebased solution, so they go in after the rebase.
         for plan in order.iter().rev().filter_map(|&at| planned.get(at)) {
             if !plan.over.is_empty() && !plan.files.is_empty() {
-                let solution = plan.solution(repo)?;
+                let solution = moves.solution(repo, &solutions, plan)?;
                 let tree = TreeIdsAndLabels::new(solution.tree());
                 let tree = with_files(repo.store(), tree, plan.files)?.to_merged_tree(repo.store());
-                repo.rewrite_commit(&solution)
+                let fixed = repo
+                    .rewrite_commit(&solution)
                     .block_on()
                     .set_tree(tree)
                     .write()
                     .block_on()
                     .map_err(backend("writing a merged file"))?;
-                repo.rebase_descendants()
-                    .block_on()
-                    .map_err(backend("rebasing the descendants"))?;
+                moves.0.insert(solution.id().clone(), fixed.id().clone());
+                moves.rebase_descendants(repo)?;
             }
         }
         let copies = || planned.iter().flat_map(|plan| plan.copies);
         let description = match planned.as_slice() {
             [one] => {
-                let solution = self.change_info(&one.solution(repo)?)?;
+                let solution = self.change_info(&moves.solution(repo, &solutions, one)?)?;
                 format!("converge {} in triad", solution.id(vcs::IdKind::Change))
             }
             several => format!("converge {} changes in triad", several.len()),
@@ -421,7 +427,7 @@ impl JjRepository {
             .map(|plan| {
                 Ok(ConvergedChange {
                     change: plan.change.clone(),
-                    solution: self.solution(&plan.solution(repo)?)?,
+                    solution: self.solution(&moves.solution(repo, &solutions, plan)?)?,
                     over: plan.over.clone(),
                 })
             })
@@ -458,6 +464,7 @@ impl JjRepository {
             self.check_mutable(copies, &search.revsets)?;
             let outside = self.outside(first, copies, &search.revsets)?;
             let evolution = self.evolution(first, copies)?;
+            let over = self.over(copies, asked.iter().map(|(_, below)| *below))?;
             let change = self.divergent_change(first, copies, outside, &evolution)?;
             let Evolution { graph, values } = evolution;
             let choices = ConvergeRequest {
@@ -472,12 +479,6 @@ impl JjRepository {
             else {
                 return Ok(None);
             };
-            let mut over = Vec::new();
-            for (other, below) in &asked {
-                if other.change != one.change && self.descends(copies, below)? {
-                    over.push(other.change.to_owned());
-                }
-            }
             let mut tree = solution_tree(&graph, &parents, &author)?;
             if over.is_empty() {
                 tree = with_files(self.repo.store(), tree, one.files)?;
@@ -486,6 +487,26 @@ impl JjRepository {
             planned.push(Planned { change, copies, over, parents, text, author, tree, files });
         }
         Ok(Some(planned))
+    }
+
+    /// The full IDs of the changes of `others`, each a list of copies, that one of `copies`
+    /// descends from.
+    fn over<'a>(
+        &self,
+        copies: &[Commit],
+        others: impl Iterator<Item = &'a [Commit]>,
+    ) -> Result<Vec<String>, VcsError> {
+        let id = |copies: &[Commit]| copies.first().map(|copy| copy.change_id().reverse_hex());
+        let own = id(copies);
+        let mut over = Vec::new();
+        for below in others {
+            if let Some(other) = id(below).filter(|other| Some(other) != own.as_ref())
+                && self.descends(copies, below)?
+            {
+                over.push(other);
+            }
+        }
+        Ok(over)
     }
 
     /// Whether one of `copies` is a descendant of one of `below`.
@@ -964,32 +985,64 @@ impl Planned<'_> {
         self.copies.first().expect("a divergent change has copies").change_id()
     }
 
-    /// Put the solution in place of the copies, and rebase their descendants.
-    fn apply(&self, repo: &mut MutableRepo) -> Result<(), VcsError> {
-        let ids = self.copies.iter().map(|copy| copy.id().clone()).collect();
-        apply_solution(
-            self.author.clone(),
-            self.text.clone(),
-            self.parents.clone(),
-            self.tree.clone(),
-            self.change_id().clone(),
-            &ids,
-            repo,
+    /// Write the solution in place of the copies, and give its ID. The descendants of the
+    /// copies stay as they are until [`Moves::rebase_descendants`]. `apply_solution` of jj-lib
+    /// does the same, but it does not tell which commit each rebase gives.
+    fn apply(&self, repo: &mut MutableRepo) -> Result<CommitId, VcsError> {
+        let copies = || self.copies.iter().map(|copy| copy.id().clone());
+        let tree = self.tree.to_merged_tree(repo.store());
+        let solution = repo
+            .new_commit(self.parents.clone(), tree)
+            .set_change_id(self.change_id().clone())
+            .set_description(self.text.clone())
+            .set_author(self.author.clone())
+            .set_predecessors(copies().collect())
+            .write()
+            .block_on()
+            .map_err(backend(DOING))?;
+        for copy in copies() {
+            repo.set_rewritten_commit(copy, solution.id().clone());
+        }
+        Ok(solution.id().clone())
+    }
+}
+
+/// The commit that replaced each commit of a transaction, by the ID of the old one.
+#[derive(Default)]
+struct Moves(HashMap<CommitId, CommitId>);
+
+impl Moves {
+    /// Rebase the descendants of the commits that `repo` rewrote, and keep where each went.
+    fn rebase_descendants(&mut self, repo: &mut MutableRepo) -> Result<(), VcsError> {
+        repo.rebase_descendants_with_options(
+            &RevsetExpression::none(),
+            &RebaseOptions::default(),
+            |old, rebased| {
+                let new = match rebased {
+                    RebasedCommit::Rewritten(new) => new.id().clone(),
+                    RebasedCommit::Abandoned { parent_id } => parent_id,
+                };
+                self.0.insert(old.id().clone(), new);
+            },
         )
         .block_on()
-        .map_err(backend(DOING))?;
-        Ok(())
+        .map_err(backend("rebasing the descendants"))
     }
 
-    /// The solution as it is in `repo`, after [`Self::apply`].
-    fn solution(&self, repo: &MutableRepo) -> Result<Commit, VcsError> {
-        let mut ids = visible_ids(repo, self.change_id())?;
-        ids.retain(|id| !self.change.outside.iter().any(|one| one.commit.full.commit == id.hex()));
-        match ids.as_slice() {
-            [id] => repo.store().get_commit(id).map_err(backend("reading a commit")),
-            // A copy that stays out of the converge was rebased, so it has another ID.
-            _ => Err(VcsError::AmbiguousRevision(self.change.change_id.clone())),
+    /// The solution of `plan` as it is in `repo` now. `written` has the ID that each solution
+    /// had first.
+    fn solution(
+        &self,
+        repo: &MutableRepo,
+        written: &HashMap<&ChangeId, CommitId>,
+        plan: &Planned<'_>,
+    ) -> Result<Commit, VcsError> {
+        #[expect(clippy::expect_used, reason = "invariant: each plan is applied first")]
+        let mut id = written.get(plan.change_id()).expect("each plan is applied first");
+        while let Some(next) = self.0.get(id) {
+            id = next;
         }
+        repo.store().get_commit(id).map_err(backend("reading a commit"))
     }
 }
 
