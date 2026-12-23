@@ -4,7 +4,7 @@
 
 ## 1. Status
 
-At 2026-12-21.
+At 2026-12-23.
 
 The merge and diff tool is built and stable in regular use. v0.7.0, the workspace version, is the latest release. All features for 1.0 are built.
 
@@ -23,7 +23,7 @@ The merge and diff tool is built and stable in regular use. v0.7.0, the workspac
 
 The conformance suite covers git, jj and internal jj repositories, with six checks on the experimental simple store of jj. The recorded measurements meet spec §9 on the macOS reference machine (`DESIGN.md` §A6.7). The measurements on the Linux and Windows reference machines run from `release-checklist.md`.
 
-Toolchain: stable Rust 1.100, `rust-version` 1.100. Dependencies: jj-lib and jj-core 0.48.0, gix 0.90, gpui-kit 1.0.0 on GPUI 0.3.0. Their `PATCHES.md` files document the vendored `gpui-base` editor patch and the test-only `jj-local-util` flush patch. Dependency issues are in `gpui-kit-issues.md` and `gix-issues.md`.
+Toolchain: stable Rust 1.100, `rust-version` 1.100. Dependencies: jj-lib and jj-core 0.48.0, gix 0.90, gpui-kit 1.1.0 on GPUI 0.3.0. Their `PATCHES.md` files document the vendored `gpui-base` editor patch and the test-only `jj-local-util` flush patch. Dependency issues are in `gpui-kit-issues.md` and `gix-issues.md`.
 
 `DESIGN.md` §A13.8 gives the build profiles and their sizes. CI tests Linux, macOS and Windows. The release checks include Linux and Windows ARM64. Weekly workflows run benchmarks and security audits. The recorded full suite takes 19 s on macOS and 89 s on the Windows runner of CI (`DESIGN.md` §A13.5). CI results and the release history are in GitHub and jj.
 
@@ -31,9 +31,10 @@ Toolchain: stable Rust 1.100, `rust-version` 1.100. Dependencies: jj-lib and jj-
 
 Performance has the highest priority.
 
-1. The top panes find the lookalikes of each drawn line in each frame, over the whole line. They also expand and shape the whole line in each frame. Measure a line of 16 MiB, then window or cache both.
-2. `SharedCheck` has one use, the colours of an input. Measure whether its `Relay` can go.
-3. Prepare 1.0.
+1. Find why gpui-kit 1.1.0 increases the peak RSS of the merge window at 1M lines. The `type` mode takes 1002 MB, against 954 MB on gpui-kit 1.0.0 (three runs of each, plain text). The target is 2048 MB. At 100k lines the two are the same.
+2. The top panes find the lookalikes of each drawn line in each frame, over the whole line. They also expand and shape the whole line in each frame. Measure a line of 16 MiB, then window or cache both.
+3. `SharedCheck` has one use, the colours of an input. Measure whether its `Relay` can go.
+4. Prepare 1.0.
 
 Dependency upgrades follow `jj-upgrade.md` and `gpui-kit-upgrade.md`. `script/check-pins` compares the jj-lib and gpui-kit pins with crates.io. Optional work in §3.3 goes into this list only for a reported need, a bug that a test shows, or a measured cost. At the request of the owner, VoiceOver and part J stay postponed.
 

@@ -1,6 +1,6 @@
 # gpui-kit issues
 
-This file lists the known problems in `gpui-kit` 1.0.0 (upstream commit `9c586e3a6ee147841a75aed97a33dcc8f47a870f`) and the GPUI 0.3.0 crates that it uses that affect triad. It gives the answer of triad to each problem. `vendor/gpui-base/PATCHES.md` lists the patch.
+This file lists the known problems in `gpui-kit` 1.1.0 (upstream commit `69b14e8f8481e4e675b179c38dfff33e29b304f5`) and the GPUI 0.3.0 crates that it uses that affect triad. It gives the answer of triad to each problem. `vendor/gpui-base/PATCHES.md` lists the patch.
 
 ## Range fills cover only the text extent
 
@@ -33,9 +33,11 @@ Soft wrap is on by default in `EditorState`. It wraps all lines before the first
 
 triad sets soft wrap off. It lets the user set it on only up to `SOFT_WRAP_MAX_LINES` (DESIGN.md §A6.2).
 
+After a change of width, the editor wraps the lines on the screen immediately and the other lines over the next frames, with 4 ms for each frame. Until the editor wraps a line, the row count of the line is an estimate or its old count. The diff window levels its panes again each time that `DisplayMap::version` changes.
+
 ## Scroll bounce
 
-In `gpui-base` 1.0.0, rounding does not stretch the scroll edge, and the edge gets a throw only when it is stretched. The triad tests of both behaviours stay in the vendored copy ([PATCHES.md](../vendor/gpui-base/PATCHES.md)). [scroll-debugging.md](scroll-debugging.md) gives the failures and how to make them occur again.
+In `gpui-base` 1.1.0, rounding does not stretch the scroll edge, and the edge gets a throw only when it is stretched. The triad tests of both behaviours stay in the vendored copy ([PATCHES.md](../vendor/gpui-base/PATCHES.md)). [scroll-debugging.md](scroll-debugging.md) gives the failures and how to make them occur again.
 
 ## Editors scroll on both axes at the same time
 
@@ -47,7 +49,7 @@ The `SearchPanel` of gpui-component (`input/search.rs`) draws the editor search 
 
 ## The catalogue of gpui-component does not have most triad languages
 
-gpui-component labels its own text through its `rust-i18n` catalogue, `locales/ui.yml`. Examples are the Replace buttons of the search panel and the right-click menu of a field. The catalogue holds English, Brazilian Portuguese, Chinese and some Italian.
+gpui-component labels its own text through its `rust-i18n` catalogue, `locales/ui.yml`. Examples are the Replace buttons of the search panel and the right-click menu of a field. The catalogue holds English, Brazilian Portuguese, Chinese, French, Korean and some Italian.
 
 triad gives its own catalogues to gpui-component through `gpui_component::_rust_i18n_extend` (`DESIGN.md` §E3.6). rust-i18n 4 generates this hook and hides it from the docs. If a release renames or removes the hook, the triad build fails. The alternative is then a vendored copy of gpui-component with the translations added.
 
@@ -91,7 +93,7 @@ The highlighter of the editor builds one query from the injections, locals and h
 
 ## Injection parses have a wall-clock limit
 
-When the caller sets a parse deadline, gpui-component 1.0.0 gives each injection parse 20 ms (`INJECTION_PARSE_TIMEOUT`, `src/highlighter/highlighter.rs`). At the timeout, it drops the layer. The macro bodies of Rust are injections, so their styles change with the machine load.
+When the caller sets a parse deadline, gpui-component 1.1.0 gives each injection parse 20 ms (`INJECTION_PARSE_TIMEOUT`, `src/highlighter/highlighter.rs`). At the timeout, it drops the layer. The macro bodies of Rust are injections, so their styles change with the machine load.
 
 Some tests compare the chunked highlighter of triad with `SyntaxHighlighter`. When the CPU is saturated, they fail in 7 runs of 8, each at a line in a macro body. `.config/nextest.toml` runs them alone, which removes the load of other tests. Load from outside the suite can still make them fail.
 
@@ -105,7 +107,7 @@ Some tests compare the chunked highlighter of triad with `SyntaxHighlighter`. Wh
 
 ## Linux: the client-side frame takes part of the window
 
-Under client-side decorations, as on GNOME Wayland, gpui-component 1.0.0 draws the frame in `window_border` (`src/window_border.rs`). It adds a 20 px shadow and a 1 px border on each side. The frame takes this space from the size at which the window opens, and GNOME draws no title bar. Thus a window of fixed size clips its content. A window that expects the title bar of the system has no close button.
+Under client-side decorations, as on GNOME Wayland, gpui-component 1.1.0 draws the frame in `window_border` (`src/window_border.rs`). It adds a 20 px shadow and a 1 px border on each side. The frame takes this space from the size at which the window opens, and GNOME draws no title bar. Thus a window of fixed size clips its content. A window that expects the title bar of the system has no close button.
 
 Each window measures the space that the frame takes and becomes larger by that amount. A window without a toolbar draws its own title bar in that space (`decorations`, `docs/STYLE.md` § Window sizes).
 
@@ -127,8 +129,8 @@ The editor asks its `SpacerProvider` during layout. A reload restores the viewpo
 
 ## The search panel selects its field at each key
 
-`set_search_query` in `gpui-base` 1.0.0 writes the `anchor_offset` of the session. The value is the top of the viewport when the query changes, and `None` when it does not change. The overlay of `gpui-component` 1.0.0 (`src/input/overlay.rs`, `InputOverlayHost::sync`) shows the search panel again when the anchor changes, and this selects the field. The panel calls `set_search_query` at each key and one more time when it shows again. Thus the anchor changes at each key, and each key replaces the key before it. The triad patch to `vendor/gpui-base` lets only `open_search` set the anchor (`PATCHES.md`).
+`set_search_query` in `gpui-base` 1.1.0 writes the `anchor_offset` of the session. The value is the top of the viewport when the query changes, and `None` when it does not change. The overlay of `gpui-component` 1.1.0 (`src/input/overlay.rs`, `InputOverlayHost::sync`) shows the search panel again when the anchor changes, and this selects the field. The panel calls `set_search_query` at each key and one more time when it shows again. Thus the anchor changes at each key, and each key replaces the key before it. The triad patch to `vendor/gpui-base` lets only `open_search` set the anchor (`PATCHES.md`).
 
 ## The tooltip of a button has a fixed style
 
-The `Tooltip` of `gpui-component` 1.0.0 draws 14 px text (`text_sm`) on the default line height (`src/tooltip.rs`). `Tooltip` is `Styled`, so a tooltip that triad builds takes the style of `merge_app::tooltip`. `Button::tooltip` and `tooltip_with_action` build their own `Tooltip`. The `tooltip_builder` that could take the triad tooltip is private (`src/button/button.rs`). Thus a button with a tooltip is in `tooltip::wrap`, a box the size of the button that shows the triad tooltip.
+The `Tooltip` of `gpui-component` 1.1.0 draws 14 px text (`text_sm`) on the default line height (`src/tooltip.rs`). `Tooltip` is `Styled`, so a tooltip that triad builds takes the style of `merge_app::tooltip`. `Button::tooltip` and `tooltip_with_action` build their own `Tooltip`. The `tooltip_builder` that could take the triad tooltip is private (`src/button/button.rs`). Thus a button with a tooltip is in `tooltip::wrap`, a box the size of the button that shows the triad tooltip.

@@ -186,5 +186,5 @@ Push only on explicit request. `script/agent-pre-push-hook` is a `PreToolUse` ho
 | `agent-skill/triad-merge` | The agent skill for review of proposals. Keep it in step with `USER-GUIDE.md` §6 |
 | `packaging/linux` | Desktop entry of the Linux packages |
 | `docs` | The documents README § Documents lists |
-| `vendor/gpui-base` | `gpui-base` 1.0.0 with the triad editor patch (`[patch.crates-io]`). Outside the workspace: no workspace lints, `cargo fmt` or `jj fix`. See its `PATCHES.md` |
+| `vendor/gpui-base` | `gpui-base` 1.1.0 with the triad editor patch (`[patch.crates-io]`). Outside the workspace: no workspace lints, `cargo fmt` or `jj fix`. See its `PATCHES.md` |
 | `vendor/jj-local-util` | `jj-local-util` 0.48.0 with a test-only `skip-sync` feature (`[patch.crates-io]`). Outside the workspace. Replaced at each jj upgrade. See its `PATCHES.md` |

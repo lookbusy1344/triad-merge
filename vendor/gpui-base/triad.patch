@@ -573,13 +573,13 @@
 +// Modified for Triad: see PATCHES.md.
  use crate::input::{
      DiagnosticColors, DiagnosticEntry, DiagnosticSeverity, DiagnosticTag, DisplayMap,
-@@ -33,4 +34,5 @@
+@@ -34,4 +35,5 @@
  use super::{
      GutterColumn, InputBaseState, PrepaintCaretGeometry, RangeDecorationStyle, TextDecoration,
 +    char_marks,
      layout::{LastLayout, WhitespaceIndicators},
      mode::LayoutMode,
-@@ -722,4 +724,62 @@
+@@ -867,4 +869,62 @@
  }
  
 +/// Triad: each laid-out line of `Viewport::LONG_LINE_BYTES` or more, with the bytes of the
@@ -642,7 +642,7 @@
 +
  /// The buffer bytes behind the visible rows, folded text included, so a query
  /// finds every decoration that can paint in them. The end is the start of the
-@@ -906,9 +966,19 @@
+@@ -1056,9 +1116,19 @@
          GutterColumn::Decorations => last_layout.gutter_decorations_width,
      };
 +    // Triad: triad's columns stand just outside the fold icons.
@@ -663,7 +663,7 @@
 +        });
      (
          gutter_column_x(last_layout, inset, width(column)),
-@@ -917,4 +987,30 @@
+@@ -1067,4 +1137,30 @@
  }
  
 +/// Triad: the x of triad's inner columns, relative to the input bounds.
@@ -694,28 +694,28 @@
 +
  fn fold_column_width(folding: bool) -> Pixels {
      if folding {
-@@ -931,4 +1027,6 @@
+@@ -1081,4 +1177,6 @@
          - last_layout.gutter_gap
          - fold_column_width(folding)
 +        - last_layout.triad_inner_width
 +        - last_layout.triad_edge_width
  }
  
-@@ -1664,5 +1762,5 @@
+@@ -1809,5 +1907,5 @@
      /// Half-open intersections give soft-wrap ends their trailing affinity and
      /// prevent ranges on later lines from painting an earlier line's first glyph.
 -    fn layout_range_corners(
 +    pub(super) fn layout_range_corners(
          range: &Range<usize>,
          last_layout: &LastLayout,
-@@ -1745,4 +1843,6 @@
+@@ -1890,4 +1988,6 @@
          for decoration in state.extras.range_decorations(&visible_spans) {
              match decoration.style() {
 +                // Triad: laid out with the other full-width decorations.
 +                RangeDecorationStyle::FullLine => {}
                  RangeDecorationStyle::Fill => {
                      let color = decoration
-@@ -2018,5 +2118,6 @@
+@@ -2163,5 +2263,6 @@
          // line count up to seven digits.
          let line_number_len = if state.mode.line_number() {
 -            line_number_len(text.lines_len())
@@ -723,7 +723,7 @@
 +                .unwrap_or_else(|| line_number_len(text.lines_len()))
          } else {
              0
-@@ -2040,5 +2141,8 @@
+@@ -2185,5 +2286,8 @@
  
          (
 -            line_number_width + Self::gutter_decorations_width(state),
@@ -733,14 +733,14 @@
 +                + super::triad_decorations::edge_width(state),
              gap,
          )
-@@ -2101,4 +2205,6 @@
+@@ -2246,4 +2350,6 @@
      ///
      /// Returns `WhitespaceIndicators` with shaped lines for space and tab characters.
 +    /// Triad: the whitespace symbols, at the text size, in the muted text colour of
 +    /// [`char_mark_colours`](crate::input::char_mark_colours).
      fn layout_whitespace_indicators(
          state: &InputBaseState<M>,
-@@ -2106,49 +2212,36 @@
+@@ -2251,49 +2357,36 @@
          style: &TextStyle,
          window: &mut Window,
 -        _cx: &App,
@@ -817,7 +817,7 @@
 +        })
      }
  
-@@ -2579,23 +2672,5 @@
+@@ -2724,23 +2817,5 @@
      /// this editor as well as others.
      fn ask_for_spacers(&self, cx: &mut App) {
 -        let (provider, lines, version) = {
@@ -842,13 +842,13 @@
 +        InputBaseState::ask_spacers(&self.state, cx);
      }
  
-@@ -3318,4 +3393,5 @@
+@@ -3463,4 +3538,5 @@
          bg_segments: &[(Range<usize>, Hsla)],
          whitespace_indicators: Option<WhitespaceIndicators>,
 +        label_colour: Hsla,
          window: &mut Window,
      ) -> Vec<LineLayout> {
-@@ -3331,7 +3407,30 @@
+@@ -3476,7 +3552,30 @@
              state.mode.tab_size().tab_size,
          );
 +        // Triad: badge characters shape as spaces and widen to their badges.
@@ -880,7 +880,7 @@
 +                .into();
              let aligned_runs = align_runs_to_char_boundaries(&text, runs);
              let line_runs = aligned_runs.as_deref().unwrap_or(runs);
-@@ -3339,10 +3438,15 @@
+@@ -3484,10 +3583,15 @@
                  .text_system()
                  .shape_line(text, font_size, line_runs, None);
 +            char_marks::widen(&mut shaped_line, &original, marker, digit, false);
@@ -897,14 +897,14 @@
 +                .with_char_marks(marks);
              return vec![line_layout];
          }
-@@ -3369,5 +3473,5 @@
+@@ -3514,5 +3618,5 @@
                  .lines(placeholder_lines)
                  .with_background(line_has_background)
 -                .with_whitespaces(whitespace_indicators);
 +                .with_whitespaces(whitespace_indicators, &[], false);
              return vec![line_layout];
          }
-@@ -3436,4 +3540,10 @@
+@@ -3581,4 +3685,10 @@
              let mut wrapped_lines: SmallVec<[InputLine; 1]> = SmallVec::with_capacity(1);
              let mut line_has_background = false;
 +            // Triad: the marked characters, and each visual line's own text for its
@@ -915,7 +915,7 @@
 +            let has_newline = line_start + line_text.len() < display_text.len();
              // One logical line can wrap into far more rows than the viewport shows. Rows away
              // from it keep their length unshaped, so offsets and row positions stay exact. The
-@@ -3455,5 +3565,9 @@
+@@ -3600,5 +3710,9 @@
                  };
  
 -                let sub_line: SharedString = line_text[range.clone()].to_string().into();
@@ -926,19 +926,19 @@
 +                    .into();
                  let line_runs =
                      align_runs_to_char_boundaries(&sub_line, &line_runs).unwrap_or(line_runs);
-@@ -3461,4 +3575,5 @@
+@@ -3606,4 +3720,5 @@
                      .text_system()
                      .shape_line(sub_line, font_size, &line_runs, None);
 +                char_marks::widen(&mut shaped_line, original, marker, digit, ends_line);
                  expand_tabs(&mut shaped_line, tab_stop);
  
-@@ -3466,5 +3581,4 @@
+@@ -3611,5 +3726,4 @@
                  shaped_line
              };
 -            let line_start = display_text.line_start_offset(buffer_line);
  
              for (row, range) in line_item.wrapped_lines.iter().enumerate() {
-@@ -3474,6 +3588,8 @@
+@@ -3619,6 +3733,8 @@
                  if !near_viewport {
                      wrapped_lines.push(InputLine::unshaped(range.len()));
 +                    originals.push("");
@@ -947,7 +947,7 @@
 +                originals.push(&line_text[range.clone()]);
  
                  // An inlay at a soft wrap boundary starts the next row.
-@@ -3483,5 +3599,14 @@
+@@ -3628,5 +3744,14 @@
                  let to = inlays.partition_point(|inlay| inlay.offset < row_end);
                  if from == to {
 -                    wrapped_lines.push(InputLine::from(shape(range, window)));
@@ -963,7 +963,7 @@
 +                    wrapped_lines.push(InputLine::from(shaped_line));
                      continue;
                  }
-@@ -3557,9 +3682,12 @@
+@@ -3702,9 +3827,12 @@
              };
  
 +            // Triad: the last line of a text that does not end in a newline.
@@ -977,7 +977,7 @@
 +                .with_char_marks(marks);
              lines.push(line_layout);
  
-@@ -3630,4 +3758,8 @@
+@@ -3775,4 +3903,8 @@
          }
          let has_background = has_background(&line_runs);
 +        // Triad: the whitespace symbols read the line's own text and how it ends.
@@ -986,14 +986,14 @@
 +        let no_newline = line_start + text.len() == display_text.len();
          Some(
              LineLayout::new()
-@@ -3636,5 +3768,5 @@
+@@ -3781,5 +3913,5 @@
                  )])
                  .with_background(has_background)
 -                .with_whitespaces(whitespace_indicators),
 +                .with_whitespaces(whitespace_indicators, &[text.as_ref()], no_newline),
          )
      }
-@@ -3653,5 +3785,7 @@
+@@ -3798,5 +3930,7 @@
              && !state.tokens_visible()
              && state.text_align == TextAlign::Left
 -            && state.text.len() > 0;
@@ -1002,20 +1002,20 @@
 +            && state.char_marker.is_none();
          (eligible && state.long_lines.borrow_mut().advance(window).is_some())
              .then(|| -scroll_x..(-scroll_x + text_width.max(px(0.))))
-@@ -3867,4 +4001,6 @@
+@@ -4012,4 +4146,6 @@
      ghost_first_line: Option<ShapedLine>,
      ghost_lines_height: Pixels,
 +    /// Triad: full-width decorations and triad's gutter columns.
 +    triad: super::triad_decorations::TriadLayout,
  }
  
-@@ -4137,4 +4273,5 @@
+@@ -4282,4 +4418,5 @@
              let tab_size = state.mode.tab_size().tab_size;
              state.display_map.set_tab_size(tab_size, cx);
 +            state.display_map.set_char_marker(state.char_marker, cx);
              state.sync_font_spans(cx);
              state.display_map.ensure_text_prepared(&state.text, cx);
-@@ -4305,4 +4442,8 @@
+@@ -4476,4 +4613,8 @@
              gutter_icon_width: Self::gutter_icon_width(state, line_height),
              gutter_decorations_width: Self::gutter_decorations_width(state),
 +            triad_inner_width: super::triad_decorations::inner_width(state),
@@ -1024,19 +1024,19 @@
 +            triad_outer_mark_column: None,
              ghost_lines: None,
              spacer_rows,
-@@ -4405,4 +4546,5 @@
+@@ -4576,4 +4717,5 @@
              &document_colors,
              whitespace_indicators.clone(),
 +            crate::input::char_mark_colours(cx).1,
              window,
          );
-@@ -4632,4 +4774,5 @@
+@@ -4803,4 +4945,5 @@
                      &document_colors,
                      whitespace_indicators,
 +                    crate::input::char_mark_colours(cx).1,
                      window,
                  );
-@@ -4728,11 +4871,20 @@
+@@ -4899,11 +5042,20 @@
                  };
  
 -                let line_no = self.line_number_renderer.shape_line_number(
@@ -1064,7 +1064,7 @@
 +                };
                  line_numbers.push((line_no, line.wrapped_lines.len()));
              }
-@@ -4792,4 +4944,39 @@
+@@ -4963,4 +5115,39 @@
              self.layout_line_decorations(original_x, &bounds, &last_layout, cx);
          let hitbox = window.insert_hitbox(input_bounds, HitboxBehavior::Normal);
 +        // Triad: full-width decorations and triad's gutter columns.
@@ -1104,7 +1104,7 @@
 +        }
          self.request_reveal(
              input_bounds,
-@@ -4861,4 +5048,20 @@
+@@ -5032,4 +5219,20 @@
                  )
              });
 +            // Triad: the viewport observer.
@@ -1125,13 +1125,13 @@
 +            }
              state.last_layout = Some(last_layout.clone());
              state.last_bounds = Some(bounds);
-@@ -4907,4 +5110,5 @@
+@@ -5078,4 +5281,5 @@
              ghost_lines,
              ghost_lines_height,
 +            triad,
          }
      }
-@@ -4957,7 +5161,5 @@
+@@ -5128,7 +5332,5 @@
          let origin = bounds.origin;
  
 -        let active_line_color = editor_style
@@ -1140,7 +1140,7 @@
 +        let active_line_color = active_line_fill(editor_style.editor_active_line, focused, disabled);
          let editor_background = if disabled {
              editor_style.background.opacity(0.5)
-@@ -5016,4 +5218,13 @@
+@@ -5187,4 +5389,13 @@
          }
  
 +        // Triad: over the active line, under the text.
@@ -1154,7 +1154,7 @@
 +
          // Keep scrollbar offset always be positive，Start from the left position
          let scroll_offset = if text_align == TextAlign::Right {
-@@ -5259,4 +5470,7 @@
+@@ -5430,4 +5641,7 @@
          }
  
 +        // Triad: over the gutter background, before the fold icons.
@@ -1162,7 +1162,7 @@
 +
          // Paint fold icons (only visible on hover or for current line)
          self.paint_fold_icons(
-@@ -7102,9 +7316,9 @@
+@@ -7273,9 +7487,9 @@
                  let line_layout = &layout.lines[line];
                  let wrapped = &line_layout.wrapped_lines[0];
 -                let (_, x, width) = line_layout
@@ -1174,21 +1174,21 @@
 +                    .find(|(_, _, _, width)| width.is_some())
                      .expect("the tab is marked");
                  let width = width.unwrap();
-@@ -8851,5 +9065,5 @@
+@@ -9042,5 +9256,5 @@
                  editor.update(cx, |state, cx| {
                      state.set_cursor_position(Position::new(0, 1), window, cx);
 -                    state.down(&MoveDown, window, cx);
 +                    state.down(&crate::input::MoveDown, window, cx);
                  });
                  assert_eq!(line(&editor, cx), 1, "past the rows between lines 0 and 1");
-@@ -8874,5 +9088,5 @@
+@@ -9065,5 +9279,5 @@
                  editor.update(cx, |state, cx| {
                      state.set_cursor_position(Position::new(25, 0), window, cx);
 -                    state.down(&MoveDown, window, cx);
 +                    state.down(&crate::input::MoveDown, window, cx);
                  });
                  assert_eq!(line(&editor, cx), 25);
-@@ -10788,4 +11002,8 @@
+@@ -11177,4 +11391,8 @@
                      gutter_icon_width: px(0.),
                      gutter_decorations_width: px(0.),
 +                    triad_inner_width: px(0.),
@@ -1197,7 +1197,7 @@
 +                    triad_outer_mark_column: None,
                      ghost_lines: None,
                      spacer_rows: Vec::new(),
-@@ -11032,4 +11250,1578 @@
+@@ -11421,4 +11639,1578 @@
          assert_eq!(selected, offset..offset);
          cx.update(|_, cx| assert_eq!(editor.read(cx).context_menu_offset(), Some(offset)));
 +    }
@@ -3044,7 +3044,7 @@
 +    },
  }
  
-@@ -494,4 +508,23 @@
+@@ -503,4 +517,23 @@
      pub(super) replaceable: bool,
      pub(super) soft_wrap: bool,
 +    /// Triad: reserve a gutter column for range decoration marks.
@@ -3068,7 +3068,7 @@
 +    pub(super) observed_lines: Option<crate::input::Viewport>,
      pub(super) wrapping_indent: WrappingIndent,
      /// When false, Tab inserts a literal tab instead of indenting.
-@@ -878,4 +911,12 @@
+@@ -895,4 +928,12 @@
      }
  
 +    /// Triad: hide whole buffer lines, `[start, end)` each, in place of the
@@ -3081,13 +3081,13 @@
 +
      /// Wrap the text for `font`, `font_size` and `width` before the first
      /// layout, so that [`DisplayMap::wrap_row_count`] is known on the first frame.
-@@ -902,4 +943,5 @@
+@@ -919,4 +960,5 @@
          self.display_map
              .set_tab_size(self.mode.tab_size().tab_size, cx);
 +        self.display_map.set_char_marker(self.char_marker, cx);
          self.display_map
              .on_layout_changed(self.soft_wrap.then_some(wrap_width), cx);
-@@ -1081,4 +1123,14 @@
+@@ -1098,4 +1140,14 @@
              replaceable: true,
              soft_wrap: true,
 +            gutter_marks: false,
@@ -3102,7 +3102,7 @@
 +            observed_lines: None,
              wrapping_indent: WrappingIndent::default(),
              indent_with_tab: true,
-@@ -1259,4 +1311,43 @@
+@@ -1298,4 +1350,43 @@
      }
  
 +    /// Triad: send every edit to `observer`, as the highlighter gets it: one edit, or the
@@ -3146,7 +3146,7 @@
 +
      /// Install a default adapter without replacing an application-provided one.
      pub fn ensure_highlighter_factory(&mut self, factory: InputHighlighterFactory) {
-@@ -1717,4 +1808,9 @@
+@@ -1756,4 +1847,9 @@
      }
  
 +    /// Triad: whether the editor shows its whitespace.
@@ -3156,7 +3156,7 @@
 +
      /// Empty rows reserved below the last line of content ("scroll
      /// beyond last line"), code-editor mode only. Mirrors VSCode's
-@@ -3039,4 +3135,14 @@
+@@ -3078,4 +3174,14 @@
          }
  
 +        // Triad: presses the application acts on.
@@ -3171,7 +3171,7 @@
 +
          self.selecting = true;
          let (offset, line_end_affinity, columns_past_line_end) =
-@@ -3232,4 +3338,9 @@
+@@ -3278,4 +3384,9 @@
          let old_offset = self.scroll_handle.offset();
          let old_y_f64 = self.effective_scroll_y_f64();
 +        // Triad: the sideways part goes through the filter.
@@ -3181,21 +3181,21 @@
 +            .map_or(delta.x, |filter| filter(event.touch_phase, -old_offset.x, delta));
          let precise = matches!(event.delta, gpui::ScrollDelta::Pixels(_));
          if !precise || !self.scroll_bounce || cx.reduce_motion() || !self.overflows_vertically() {
-@@ -3278,5 +3389,5 @@
+@@ -3324,5 +3435,5 @@
              if delta.x != px(0.) {
                  self.update_scroll_offset_parts(
 -                    old_offset.x + delta.x,
 +                    old_offset.x + sideways,
                      self.effective_scroll_y_f64(),
                      cx,
-@@ -3305,5 +3416,5 @@
+@@ -3351,5 +3462,5 @@
              }
              self.update_scroll_offset_parts(
 -                old_offset.x + delta.x,
 +                old_offset.x + sideways,
                  old_y_f64 + f64::from(f32::from(delta.y)),
                  cx,
-@@ -4792,8 +4903,75 @@
+@@ -4838,8 +4949,75 @@
                  }
              }
 +            // Triad: hidden lines go to the end of the line before them, or
@@ -3271,7 +3271,7 @@
 +
      /// If offset falls on a hidden (folded) line, clamp forward to the start of
      /// the fold end line (first visible position after the fold).
-@@ -4806,4 +4984,16 @@
+@@ -4852,4 +5030,16 @@
                  }
              }
 +            // Triad: hidden lines go to the start of the line after them, or
@@ -3288,7 +3288,7 @@
 +            }
          }
          offset
-@@ -15709,5 +15899,615 @@
+@@ -16367,5 +16557,615 @@
      }
  
 +    // Triad: rounding is not an edge.
@@ -3904,7 +3904,7 @@
 +    #[gpui::test]
      fn enter_keeps_a_deeper_next_line_indent(cx: &mut TestAppContext) {
          let view = InputView::<EditorMode>::new(cx);
-@@ -16450,4 +17250,93 @@
+@@ -17108,4 +17908,93 @@
          }
          cx.notify();
 +    }
@@ -5193,7 +5193,7 @@
 +// Modified for Triad: hidden lines; the char marker. See PATCHES.md.
  /// DisplayMap: Public facade for Editor/Input display mapping.
  ///
-@@ -182,4 +183,18 @@
+@@ -183,4 +184,18 @@
      }
  
 +    /// Triad: hide whole buffer lines, `[start, end)` each, in place of the
@@ -5212,7 +5212,7 @@
 +
      /// Check if a buffer line is completely hidden
      #[inline]
-@@ -244,4 +259,26 @@
+@@ -245,4 +260,26 @@
      }
  
 +    /// Triad: the spacer runs whose rows meet the display rows `rows`, in display
@@ -5239,7 +5239,7 @@
 +
      /// The display row of text nearest a display row: the row itself when it
      /// holds text, else the first one past its spacers in the direction of
-@@ -289,8 +326,19 @@
+@@ -290,8 +327,19 @@
          let line_count = self.buffer_line_count();
          let mut map = std::mem::take(&mut self.spacer_map);
 -        map.rebuild(&self.spacers, |line| {
@@ -5263,7 +5263,7 @@
 +            })
          });
          self.spacer_map = map;
-@@ -376,5 +424,8 @@
+@@ -377,5 +425,8 @@
      pub fn adjust_folds_for_edit(&mut self, old_text: &Rope, range: &Range<usize>, new_text: &str) {
          self.pending_initial_folds.clear();
 -        if self.fold_map.folded_ranges().is_empty() && self.fold_map.fold_candidates().is_empty() {
@@ -5273,7 +5273,7 @@
 +        {
              return;
          }
-@@ -402,5 +453,6 @@
+@@ -403,5 +454,6 @@
          if edits.is_empty()
              || (self.fold_map.folded_ranges().is_empty()
 -                && self.fold_map.fold_candidates().is_empty())
@@ -5281,7 +5281,7 @@
 +                && self.fold_map.hidden_lines().is_empty())
          {
              return;
-@@ -567,4 +619,15 @@
+@@ -605,4 +657,15 @@
      }
  
 +    /// Triad: measure badge characters as their badges.
@@ -5297,7 +5297,7 @@
 +
      /// The width text is wrapped at, or `None` when it is not wrapped.
      pub(crate) fn wrap_width(&self) -> Option<Pixels> {
-@@ -608,5 +671,5 @@
+@@ -646,5 +709,5 @@
      /// Only rebuilds if there are actually folded ranges
      fn rebuild_fold_projection(&mut self) {
 -        if !self.fold_map.folded_ranges().is_empty() {
@@ -5510,14 +5510,14 @@
 +// PATCHES.md.
  //! A visual row whose offsets remain in source UTF-8 bytes.
  use gpui::{App, Pixels, Point, ShapedLine, SharedString, TextAlign, Window, point, px};
-@@ -5,4 +7,6 @@
+@@ -6,4 +8,6 @@
  use super::cell_index::CellIndex;
  
 +use crate::input::char_marks;
 +
  pub(crate) struct InlineFragment {
      pub(crate) range: Range<usize>,
-@@ -161,4 +165,43 @@
+@@ -173,4 +177,43 @@
          }
      }
 +    /// Triad: [`Self::x_for_index`] for offsets asked in rising order, in one pass over the
@@ -5560,8 +5560,8 @@
 +        }
 +    }
      pub(crate) fn closest_index_for_x(&self, x: Pixels) -> usize {
-         match &self.content {
-@@ -276,4 +319,138 @@
+         if let Some(bidi) = &self.bidi {
+@@ -298,4 +341,138 @@
              }
          }
 +    }
@@ -5754,26 +5754,33 @@
 +// See PATCHES.md.
  use super::inline_line::InputLine;
  mod char_widths;
-@@ -25,4 +28,5 @@
+@@ -26,4 +29,5 @@
      Point as TreeSitterPoint, RopeExt, TabSize,
      layout::{LastLayout, WhitespaceIndicators},
 +    char_marks::{self, CharMarker, LineEnd, MarkPaint, Symbol},
      tab_stops::{expanded_width, tab_stop_width},
  };
-@@ -533,4 +537,6 @@
+@@ -560,4 +564,6 @@
      /// Spaces per tab stop, so tabs are measured as they are drawn.
      tab_size: usize,
 +    /// Triad: the characters that draw as badges, so lines are measured as they are drawn.
 +    char_marker: Option<CharMarker>,
      /// The lines by split \n
      pub(crate) lines: SumTree<LineItem>,
-@@ -563,4 +569,5 @@
+@@ -593,4 +599,5 @@
              wrapping_indent: WrappingIndent::default(),
              tab_size: TabSize::default().tab_size,
 +            char_marker: None,
              lines: SumTree::new(&()),
              inline_metrics: Rc::from([]),
-@@ -762,4 +769,20 @@
+@@ -829,5 +836,5 @@
+         let mut runs: Vec<(usize, Vec<LineItem>)> = Vec::new();
+         let mut rewrapped = false;
+-        let stopped_at = self.with_wrap_line(Reuse::Measurements, cx, |this, wrap_line| {
++        let stopped_at = self.with_wrap_line(text.len(), Reuse::Measurements, cx, |this, wrap_line| {
+             let mut row = rows.start;
+             let mut started = false;
+@@ -911,4 +918,20 @@
      }
  
 +    /// Triad: measure badge characters as their badges. Returns whether the wrapping changed.
@@ -5794,21 +5801,21 @@
 +
      #[cfg(test)]
      pub(super) fn set_fast_non_ascii(&mut self, enabled: bool) {
-@@ -854,5 +877,5 @@
+@@ -1003,5 +1026,5 @@
          }
  
 -        self.with_wrap_line(Reuse::Nothing, cx, |this, wrap_line| {
 +        self.with_wrap_line(changed_text.len(), Reuse::Nothing, cx, |this, wrap_line| {
              this.splice_row_ranges(changed_text, &row_splices, wrap_line);
          });
-@@ -884,5 +907,5 @@
+@@ -1032,5 +1055,5 @@
+         cx: &mut App,
      ) {
-         debug_assert!(reuse != Reuse::Widths || edits.len() == 1);
 -        self.with_wrap_line(reuse, cx, |this, wrap_line| {
 +        self.with_wrap_line(changed_text.len(), reuse, cx, |this, wrap_line| {
              for (range, new_text) in edits {
-                 this.update_lines(
-@@ -897,6 +920,8 @@
+                 this.update_lines(changed_text, range, new_text, false, wrap_line);
+@@ -1039,6 +1062,8 @@
      }
  
 +    /// Triad: `text_len` is the length of the text that the wrapped lines come from.
@@ -5817,14 +5824,14 @@
 +        text_len: usize,
          reuse: Reuse,
          cx: &mut App,
-@@ -917,4 +942,6 @@
+@@ -1059,4 +1084,6 @@
          let wrapping_indent = self.wrapping_indent;
          let tab_stop = tab_stop_width(&text_system, &font, font_size, self.tab_size);
 +        let marker = self.char_marker;
 +        let digit = text_system.layout_width(text_system.resolve_font(&font), font_size, '0');
          let layout = |text: &str| {
              text_system.layout_line(
-@@ -1021,4 +1048,31 @@
+@@ -1163,4 +1190,31 @@
              }
              if !has_elements {
 +                // Triad: a line with badges is measured as drawn: shaped with each badge
@@ -5856,7 +5863,7 @@
 +                }
                  // A line drawn partly in another weight or style, or with inlays between its
                  // characters, is measured as drawn. The shortcuts below, and the cache, know
-@@ -1744,9 +1798,12 @@
+@@ -1900,9 +1954,12 @@
      pub(crate) align: TextAlign,
      pub(crate) whitespace_indicators: Option<WhitespaceIndicators>,
 -    /// Whitespace indicators: (line_index, x_position, the tab's width, or `None` for a space)
@@ -5871,7 +5878,7 @@
 +    pub(crate) char_marks: Vec<MarkPaint>,
  }
  
-@@ -1762,7 +1819,14 @@
+@@ -1918,7 +1975,14 @@
              whitespace_indicators: None,
              has_background: false,
 +            char_marks: Vec::new(),
@@ -5886,7 +5893,7 @@
 +
      /// Record whether any run of this line carries a background color.
      pub(crate) fn with_background(mut self, has_background: bool) -> Self {
-@@ -1849,42 +1913,54 @@
+@@ -2005,42 +2069,54 @@
      }
  
 -    pub(crate) fn with_whitespaces(mut self, indicators: Option<WhitespaceIndicators>) -> Self {
@@ -5971,7 +5978,7 @@
 +                );
              }
          }
-@@ -2072,4 +2148,9 @@
+@@ -2228,4 +2304,9 @@
          cx: &mut App,
      ) {
 +        if !self.char_marks.is_empty() {
@@ -5981,7 +5988,7 @@
 +        }
          // Painting a background walks every glyph and pushes a scene layer, so skip the
          // whole pass for lines that have no background color to paint.
-@@ -2109,11 +2190,17 @@
+@@ -2265,11 +2346,17 @@
          }
  
 +        if !self.char_marks.is_empty() {
@@ -6000,21 +6007,21 @@
 +                let invisible = indicators.of(*symbol);
  
                  match tab_width {
-@@ -2123,5 +2210,5 @@
+@@ -2279,5 +2366,5 @@
                          };
                          window.with_content_mask(Some(tab_cell), |window| {
 -                            _ = indicators.tab.paint(
 +                            _ = invisible.paint(
                                  origin,
                                  line_height,
-@@ -2134,5 +2221,5 @@
+@@ -2290,5 +2377,5 @@
                      }
                      None => {
 -                        _ = indicators.space.paint(
 +                        _ = invisible.paint(
                              origin,
                              line_height,
-@@ -2727,4 +2814,8 @@
+@@ -2886,4 +2973,8 @@
              gutter_icon_width: px(0.),
              gutter_decorations_width: px(0.),
 +            triad_inner_width: px(0.),
@@ -6023,7 +6030,7 @@
 +            triad_outer_mark_column: None,
              ghost_lines: None,
              spacer_rows: Vec::new(),
-@@ -3071,4 +3162,8 @@
+@@ -3236,4 +3327,8 @@
              gutter_icon_width: px(0.),
              gutter_decorations_width: px(0.),
 +            triad_inner_width: px(0.),
@@ -6038,7 +6045,7 @@
 +// Modified for Triad: passes the char marker to the wrapper. See PATCHES.md.
  /// WrapMap: Soft-wrapping layer (Buffer → Wrap rows).
  ///
-@@ -166,4 +167,13 @@
+@@ -181,4 +182,13 @@
      pub(super) fn prepare_wrap_width(&mut self, wrap_width: Pixels) {
          self.wrapper.prepare_wrap_width(wrap_width);
 +    }
@@ -6210,7 +6217,7 @@
 +// the line labels, the line numbers, `SpacerNote` and the char marks; adds triad's modules. See PATCHES.md.
  //! Text input: the shared editing engine and the three states built on it.
  //!
-@@ -87,4 +89,12 @@
+@@ -89,4 +91,12 @@
  mod textarea;
  pub use scrollbar_presentation::{EditorScrollbarContext, EditorScrollbarRenderer};
 +#[path = "base/char_marks.rs"]
@@ -6223,7 +6230,7 @@
 +mod triad_decorations;
  #[path = "base/touch.rs"]
  mod touch;
-@@ -101,5 +111,6 @@
+@@ -103,5 +113,6 @@
  pub use cursor::Selection;
  pub use decorations::{
 -    GutterDecoration, GutterDecorationCollection, OverviewRulerDecoration,
@@ -6231,7 +6238,7 @@
 +    LineLabelContent, LineLabelTooltip, LineLabels, LineNumbers, OverviewRulerDecoration, SpacerNote,
      OverviewRulerDecorationCollection, OverviewRulerLane, RangeDecoration,
      RangeDecorationCollection, RangeDecorationStyle, TextDecoration, TextDecorationCollection,
-@@ -112,7 +123,7 @@
+@@ -114,7 +125,7 @@
  pub use editor::{Editor, EditorLineNumberRenderer, EditorState};
  pub use highlighting::{
 -    DiagnosticColors, FoldIconRenderer, FoldPlaceholderRenderer, HighlightStyleResolver,
@@ -6278,7 +6285,7 @@
 +// Modified for Triad: a test that rounding does not stretch the scroll edge. See PATCHES.md.
  //! Boundary displacement only: the list keeps its clamped logical position.
  
-@@ -1335,4 +1336,31 @@
+@@ -1339,4 +1340,31 @@
          assert_eq!(handle.offset().y, -handle.max_offset().y);
          assert_eq!(handle.bounds().origin, origin);
 +    }
@@ -6317,7 +6324,7 @@
 +// See PATCHES.md.
  use std::{ops::Range, rc::Rc, sync::Arc};
  
-@@ -1919,5 +1921,5 @@
+@@ -2120,5 +2122,5 @@
              self.renders.fetch_add(1, Ordering::Relaxed);
              div().child(
 -                TextView::markdown("stateless-markdown", include_str!("../../../../README.md"))

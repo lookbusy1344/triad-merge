@@ -24,7 +24,7 @@ AGENTS.md § Layout lists the crates; §A13.7 gives their layers. The `triad-mer
 |---|---|---|
 | Line diff | `imara-diff` | 0.2.x |
 | Result text model in core | `ropey` | 1.6.x. gpui-base uses ropey 2 beta internally; the two never cross. |
-| GUI | `gpui-kit` (re-exports `gpui-component` and `gpui-base`) | `=1.0.0`, exact pin. Uses `gpui` 0.3.0. |
+| GUI | `gpui-kit` (re-exports `gpui-component` and `gpui-base`) | `=1.1.0`, exact pin. Uses `gpui` 0.3.0. |
 | CLI | `clap` (derive) | 4.x |
 | Errors | `thiserror` in libraries | latest |
 | Serialisation (journal, `--json`) | `serde`, `serde_json` | 1.x |
@@ -174,7 +174,7 @@ A plain-Rust view model with no GPUI. Every lookup is by index or offset, in O(l
 
 #### A6.1 Vendored editor
 
-`vendor/gpui-base` holds gpui-base 1.0.0 with triad's patch and the Apache-2.0 notices. Cargo takes it through `[patch.crates-io]`. `PATCHES.md` lists the changes. `triad.patch` records the diff against the release for `script/upgrade-gpui-kit` (`gpui-kit-upgrade.md`). The patch adds full-line fills and gutter marks, the edit observer (§F3), spacer hatching, notes, clicks and eager refresh, hidden lines (§A6.5), line labels (§C5.4), line numbers by a function, character badges and whitespace symbols (§A6.10). The vendored crate sits outside the workspace; `script/checks` runs its unit tests.
+`vendor/gpui-base` holds gpui-base 1.1.0 with triad's patch and the Apache-2.0 notices. Cargo takes it through `[patch.crates-io]`. `PATCHES.md` lists the changes. `triad.patch` records the diff against the release for `script/upgrade-gpui-kit` (`gpui-kit-upgrade.md`). The patch adds full-line fills and gutter marks, the edit observer (§F3), spacer hatching, notes, clicks and eager refresh, hidden lines (§A6.5), line labels (§C5.4), line numbers by a function, character badges and whitespace symbols (§A6.10). The vendored crate sits outside the workspace; `script/checks` runs its unit tests.
 
 Zed paints row highlights and diff hunk backgrounds as quads across the text area and hunk status as a gutter strip. triad does the same and adds a letter, since colour is never the only signal (spec §6.5).
 
@@ -249,35 +249,35 @@ A change to the alignment options re-aligns the open merge while every region ke
 
 `merge_app::measure`: `TRIAD_MEASURE=open|scroll-rows|scroll-result|type|pick|syntax` makes the merge window act once a frame for 300 frames, reports frame intervals and each action's time on stderr, and exits with 2 without writing. `TRIAD_MEASURE=diff-recompute` drives the diff window. After two frames of warm-up, it types one character at the middle change and waits for the recompute to land, 50 times. The action's time is the work on the UI thread as a recompute lands (`DiffWindow::start_recompute`). A window refuses a mode of the other window with a message, and measures nothing. `syntax` ends when the chunks on screen have parsed. `script/measure-app` runs every mode at 100k and 1M lines and fails on a missed spec §9 target. Its `lookalike` inputs put a Cyrillic `а` on each line and an en dash in each comment. A window in the background gets 41.7 ms frames and keystrokes three to four times slower, from macOS; keep it frontmost. `script/ax-tree.swift` prints and presses the accessibility tree; GPUI builds it on the first query, so that query can return an empty window.
 
-`script/measure-app 120`, 2026-12-20, gpui-kit 1.0.0 on GPUI 0.3.0, plain text unless the row names other inputs:
+`script/measure-app 120`, 2026-12-23, gpui-kit 1.1.0 on GPUI 0.3.0, plain text unless the row names other inputs:
 
 | Measure | 100k lines | 1M lines |
 |---|--:|--:|
-| Load and merge | 51–55 ms | 534–554 ms |
-| First frame | 184–289 ms | 730–864 ms |
-| Scroll the top panes, frame p95 | 8.4 ms | 8.3 ms |
-| Scroll the result, frame p95 | 8.4 ms | 8.3 ms |
+| Load and merge | 50–58 ms | 534–550 ms |
+| First frame | 184–275 ms | 730–878 ms |
+| Scroll the top panes, frame p95 | 8.3 ms | 8.4 ms |
+| Scroll the result, frame p95 | 8.3 ms | 8.3 ms |
 | Keystroke work, mean | 0.5 ms | 2.8 ms |
-| Keystroke work, max | 0.9 ms | 3.9 ms |
+| Keystroke work, max | 0.8 ms | 4.2 ms |
 | Pick work, mean | 0.5 ms | 2.9 ms |
-| Pick work, max | 0.7 ms | 4.2 ms |
-| Peak RSS | 202 MB | 948 MB |
-| Chunks on screen parsed, `rs` | 261 ms | 834 ms |
-| Peak RSS, `rs` | 277 MB | 952 MB |
-| Keystroke work, mean and max, `lookalike` | 0.5, 0.9 ms | 2.8, 4.1 ms |
-| Keystroke work, mean and max, `rs` `lookalike` | 0.4, 0.9 ms | 3.2, 4.0 ms |
-| Scroll, frame p95, `lookalike` and `rs` `lookalike` | 8.3 ms | 8.3 ms |
+| Pick work, max | 0.8 ms | 4.0 ms |
+| Peak RSS | 211 MB | 1002 MB |
+| Chunks on screen parsed, `rs` | 273 ms | 836 ms |
+| Peak RSS, `rs` | 282–292 MB | 1003 MB |
+| Keystroke work, mean and max, `lookalike` | 0.5, 0.8 ms | 2.9, 4.2 ms |
+| Keystroke work, mean and max, `rs` `lookalike` | 0.4, 0.6 ms | 3.3, 4.1 ms |
+| Scroll, frame p95, `lookalike` and `rs` `lookalike` | 8.3 ms | 8.4 ms |
 
 `diff-recompute` on `base.txt` and `left.txt`, plain text, 120 Hz:
 
 | Measure | 100k lines | 1M lines |
 |---|--:|--:|
 | Recompute landing, mean | 0.2 ms | 0.9 ms |
-| Recompute landing, max | 0.2 ms | 0.9 ms |
-| Frame p95 | 8.3 ms | 8.3 ms |
-| Frame max, the first frame after warm-up, which jumps to the middle change | 14.0 ms | 21.9 ms |
-| Frame max of the others | 11.7 ms | 18.3 ms |
-| Peak RSS | 580 MB | 2834 MB |
+| Recompute landing, max | 0.2 ms | 1.0 ms |
+| Frame p95 | 8.3 ms | 8.4 ms |
+| Frame max, the first frame after warm-up, which jumps to the middle change | 14.0 ms | 22.3 ms |
+| Frame max of the others | 12.1 ms | 17.2 ms |
+| Peak RSS | 586 MB | 2894 MB |
 
 The landing does no rope lookup for each band. The recompute builds each side's bands off the UI thread, with the line index of the `Text` it diffed (`diff::bands_in`). `RangeDecorationCollection::reconcile` compares the new bands with the bands the editor holds, which its edits moved. It clips and stores only the span between their shared start and shared end. At 1M lines the measure inputs have 7536 bands on each side. A full rebuild of them cost 4.4 ms on each side: 1.75 ms of line lookups in the rope and 1.75 ms of clips in the editor.
 

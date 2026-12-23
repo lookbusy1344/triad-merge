@@ -116,12 +116,12 @@ These values are for a release build on a Mac M4 Pro, with a 120 Hz display and 
 
 | Operation | 100k lines | Target | 1M lines | Target |
 |---|--:|--:|--:|--:|
-| Load and merge | 51–55 ms | 100 ms | 534–554 ms | 1 s |
-| Command to first frame | 184–289 ms | 300 ms | 730–864 ms | 1.5 s |
-| Scroll, frame interval p95 | 8.4 ms | one refresh | 8.3 ms | one refresh |
-| Pick a side, max | 0.7 ms | 16 ms | 4.2 ms | 16 ms |
-| Keystroke, max | 0.9 ms | 8 ms | 3.9 ms | 8 ms |
-| Peak resident memory | 202 MB | 300 MB | 948 MB | 2 GB |
+| Load and merge | 50–58 ms | 100 ms | 534–550 ms | 1 s |
+| Command to first frame | 184–275 ms | 300 ms | 730–878 ms | 1.5 s |
+| Scroll, frame interval p95 | 8.3 ms | one refresh | 8.4 ms | one refresh |
+| Pick a side, max | 0.8 ms | 16 ms | 4.0 ms | 16 ms |
+| Keystroke, max | 0.8 ms | 8 ms | 4.2 ms | 8 ms |
+| Peak resident memory | 211 MB | 300 MB | 1002 MB | 2 GB |
 
 An idle window draws nothing.
 

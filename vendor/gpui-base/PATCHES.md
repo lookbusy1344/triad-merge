@@ -1,6 +1,6 @@
 # Vendored gpui-base
 
-This directory holds `gpui-base` 1.0.0 from crates.io, licensed under Apache-2.0 (`LICENSE-APACHE`). Upstream: <https://github.com/longbridge/gpui-kit>, path `crates/base`, commit `9c586e3a6ee147841a75aed97a33dcc8f47a870f`. Triad's root `Cargo.toml` points at it with `[patch.crates-io]` and excludes it from the workspace, so it keeps its own lints and formatting.
+This directory holds `gpui-base` 1.1.0 from crates.io, licensed under Apache-2.0 (`LICENSE-APACHE`). Upstream: <https://github.com/longbridge/gpui-kit>, path `crates/base`, commit `69b14e8f8481e4e675b179c38dfff33e29b304f5`. Triad's root `Cargo.toml` points at it with `[patch.crates-io]` and excludes it from the workspace, so it keeps its own lints and formatting.
 
 The copy carries Triad's patch, listed below (DESIGN.md §A6.1). Each changed file starts with a notice, as Apache-2.0 §4(b) requires. [gpui-kit-issues.md](../../docs/gpui-kit-issues.md) records why.
 

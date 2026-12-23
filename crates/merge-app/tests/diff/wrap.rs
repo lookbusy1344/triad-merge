@@ -114,3 +114,33 @@ fn navigation_reveals_a_change_below_wrapped_lines(cx: &mut TestAppContext) {
         left + view
     );
 }
+
+/// Changed lines, enough that the editor wraps them over more than one frame after a resize.
+const CHANGED_LINES: usize = 2_000;
+/// Frames in which the editor wraps all of them.
+const RESIZE_FRAMES: usize = 200;
+
+/// After a resize, the editor wraps the lines off screen over the next frames.
+#[gpui_kit::test]
+fn a_resize_levels_the_panes_below_lines_off_screen(cx: &mut TestAppContext) {
+    let long = "some words to wrap ".repeat(20);
+    let side = |changed: &str| format!("{changed}\nequal\n").repeat(CHANGED_LINES);
+    let settings = DiffSettings { soft_wrap: true, ..DiffSettings::default() };
+    let o = open_set(cx, &Files::new(&side(&long), &side("short")), &settings);
+    settle_scroll(cx, o.window);
+    let last = CHANGED_LINES * 2 - 1;
+    let before = display_row(cx, &o.view, Side::Left, last);
+    assert_eq!(display_row(cx, &o.view, Side::Right, last), before);
+
+    let window = gpui_kit::VisualTestContext::from_window(o.window, cx);
+    window.simulate_resize(gpui_kit::size(px(700.), px(500.)));
+    for _ in 0..RESIZE_FRAMES {
+        act(cx, o.window, gpui_kit::test::TestWindowExt::render_frame);
+    }
+
+    let after = display_row(cx, &o.view, Side::Left, last);
+    assert!(after > before, "narrower panes take more rows: {before:?}, then {after:?}");
+    assert_eq!(display_row(cx, &o.view, Side::Right, last), after);
+    let wrapped = wrap_rows(cx, &o.view, Side::Left, last - 1);
+    assert_eq!(rows(cx, &o.view, Side::Right).0.last(), Some(&(last, wrapped - 1)));
+}

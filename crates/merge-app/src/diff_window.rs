@@ -108,8 +108,9 @@ const GUTTER_WIDTH: Pixels = px(28.);
 /// Changed regions show in one colour on both sides (spec §5).
 const SIDES: [Side; 2] = [Side::Left, Side::Right];
 
-/// What wrapped panes were levelled for: each pane's text width and wrapped row count.
-type WrapFit = [(Pixels, usize); 2];
+/// What wrapped panes were levelled for: the version of each pane's display rows. A pane's
+/// total row count can stay the same while the rows of its lines change.
+type WrapFit = [usize; 2];
 /// The temporary directory `jj diff --tool` makes, and its sides' directories.
 /// The answers to a change on disk under unsaved edits, in button order (spec §6.1). The
 /// first keeps the edits, so the default button never loses them.
@@ -1666,10 +1667,7 @@ impl DiffWindow {
     }
 
     fn wrap_fit(&self, cx: &App) -> WrapFit {
-        SIDES.map(|side| {
-            let state = self.editor(side).read(cx);
-            (state.input_bounds().size.width, state.display_map().wrap_row_count())
-        })
+        SIDES.map(|side| self.editor(side).read(cx).display_map().version())
     }
 
     /// Level wrapped panes again when either wrapped differently since the spacers were set:

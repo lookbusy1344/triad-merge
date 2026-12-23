@@ -72,7 +72,7 @@ etcetera = "0.11"
 dunce = "1.0.5"
 # Revision and index reading only. Exact pin: the version jj-lib uses, so the build holds one gix.
 gix = { version = "=0.90.0", default-features = false, features = ["revision", "sha1"] }
-gpui-kit = "=1.0.0"
+gpui-kit = "=1.1.0"
 imara-diff = "0.2"
 # Already in the tree through gpui. The image window decodes each image with it, to one
 # frame turned by its EXIF orientation.
@@ -127,7 +127,7 @@ tree-sitter-c = "=0.24.2"
 tree-sitter-cpp = "=0.23.4"
 tree-sitter-c-sharp = "=0.23.5"
 tree-sitter-swift = "=0.7.4"
-# The versions gpui-component 1.0.0 links, so each grammar builds once.
+# The versions gpui-component 1.1.0 links, so each grammar builds once.
 tree-sitter-bash = "=0.23.3"
 tree-sitter-go = "=0.23.4"
 tree-sitter-html = "=0.23.2"
@@ -155,7 +155,7 @@ tracing-appender = "0.2"
 whoami = "2.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "std"] }
 
-# gpui-base 1.0.0 with triad's editor patch (DESIGN.md §A6.1, vendor/gpui-base/PATCHES.md).
+# gpui-base 1.1.0 with triad's editor patch (DESIGN.md §A6.1, vendor/gpui-base/PATCHES.md).
 # jj-local-util 0.48.0 with a test-only feature that skips the flush to disk
 # (DESIGN.md §A13.5, vendor/jj-local-util/PATCHES.md).
 [patch.crates-io]
