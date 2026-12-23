@@ -1742,4 +1742,27 @@ mod jj_repo {
         let height = gpui_kit::px(720.);
         assert!(files.top() <= height * 2. / 3., "{files:?}");
     }
+
+    /// The rows of the other changes keep their height when the list is longer than its space.
+    #[gpui_kit::test]
+    fn the_rows_of_many_changes_keep_their_height(cx: &mut TestAppContext) {
+        let started = start(cx, &diverged(MANY));
+        let heights: Vec<_> =
+            (0..MANY).map(|n| bounds(cx, started.window, change_id(n)).size.height).collect();
+        assert_eq!(heights, [ROW_HEIGHT; MANY]);
+    }
+
+    /// A repository with `count` divergent changes of two copies each.
+    fn diverged(count: usize) -> Fixture {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base\n", &[("g", G)]);
+        let parents = [&base];
+        for n in 0..count {
+            let one = fixture.commit_on(&parents, &format!("change {n}\n"), &[("g", G)]);
+            let copies: [Copied<'_>; 2] =
+                [(&parents, "low\n", &[("g", G_LAST)]), (&parents, "top\n", &[("g", G_FIRST)])];
+            let _ = fixture.diverge(&one, &copies);
+        }
+        fixture
+    }
 }

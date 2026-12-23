@@ -490,6 +490,32 @@ mod jj_repo {
         assert_eq!(path.top(), heading.bottom());
     }
 
+    /// In a list longer than its window, headings and paths keep their height.
+    #[gpui_kit::test]
+    fn the_rows_of_many_commits_keep_their_height(cx: &mut TestAppContext) {
+        /// More commits than the window shows, each with a heading and a path.
+        const MANY: usize = 20;
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[("a.txt", b"a\n")]);
+        let left = fixture.commit_on(&[&base], "left", &[("a.txt", b"left\n")]);
+        let right = fixture.commit_on(&[&base], "right", &[("a.txt", b"right\n")]);
+        let mut top = fixture.commit_merged(&[&left, &right], "merge", &[]);
+        // `merge` and `@` are the other two.
+        for _ in 2..MANY {
+            top = fixture.commit_merged(&[&top], "child", &[]);
+        }
+        fixture.check_out(&[&top]);
+        fixture.check_out_to_disk();
+        let started = start(cx, &fixture);
+        let heights: Vec<_> = (0..MANY)
+            .map(|c| {
+                let height = |cx: &mut _, id| bounds(cx, started.window, id).size.height;
+                (height(cx, commit_id(c)), height(cx, path_id(c, 0)))
+            })
+            .collect();
+        assert_eq!(heights, [(ROW_HEIGHT, ROW_HEIGHT); MANY]);
+    }
+
     #[gpui_kit::test]
     fn down_selects_the_first_path_and_enter_opens_it(cx: &mut TestAppContext) {
         let (fixture, ..) = stacked();
