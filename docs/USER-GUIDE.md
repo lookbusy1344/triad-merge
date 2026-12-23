@@ -28,7 +28,7 @@ triad-merge install --git    # git mergetool, git difftool
 
 `install` writes the path of the binary that it runs from. If you move the binary, run `install` again.
 
-triad finds the repository from the working directory. It reads and writes jj and git repositories in its own process. Thus the commands in this guide operate without `jj` or `git` on the computer. A directory that contains both `.jj` and `.git` is a jj repository.
+triad finds the repository from the working directory. It reads and writes jj and git repositories in its own process. Thus the `triad-merge` commands in this guide operate without `jj` or `git` on the computer. A directory that contains both `.jj` and `.git` is a jj repository.
 
 ## 2. The windows
 
@@ -171,7 +171,7 @@ Point at a mark to see the name of the character and its ASCII: `U+0430 CYRILLIC
 
 ## 3. jj
 
-Sections without a mark operate the same in git (§4). Sections with the mark *jj-enabled* use data that only jj records: conflicts in commits, change IDs, the operation log, the evolog, and rewrites that rebase descendants. git has no equivalent of these features.
+The features in sections without a mark also operate in git, and §4 gives the git commands and the differences. Sections with the mark *jj-enabled* use data that only jj records: conflicts in commits, change IDs, the operation log, the evolog, and rewrites that rebase descendants. git has no equivalent of these features.
 
 ### From jj's own commands
 
@@ -406,7 +406,7 @@ triad-merge converge --headless                  # write it
 triad-merge converge --headless -r 'change_id(xyz)' --description-of 0123abcd
 ```
 
-If a value needs a choice, `--headless` names its flag and shows the value of each copy:
+If you must choose a value, `--headless` names its flag and shows the value of each copy:
 
 - `--parents-of COPY` takes the parents of a copy.
 - `--description-of COPY` takes the description of a copy, and `-m MESSAGE` gives a new one.
@@ -541,7 +541,7 @@ In the window:
 - Each commit has a colour and a number, and shows the number of hunks that go into it. The dot of a hunk has the colour of its commit. An outline shows the commit of the current hunk.
 - A grey dot shows a hunk that stays in `@`. The row over the panes gives the reason ([Why a hunk stays](#why-a-hunk-stays)).
 - The panes at the right show the current file. The `@-` pane shows the file of the parents in grey. The two panes are read-only.
-- Binary files stay where they are. The window lists them under the lists as skipped.
+- Binary files stay where they are. The window shows them as skipped, below the files and the commits.
 
 `-r REV` absorbs the hunks of another commit in place of `@`, as in `split`. `--from REV` is the same option, with the name that `jj absorb` uses. The window then names that commit by its change ID wherever it shows `@`.
 
@@ -715,7 +715,7 @@ In a jj repository, triad merges as jj does. It uses the jj diff, and `merge.sam
 
 ## 4. git
 
-The jj-enabled features of §3 have no git equivalent. These features are conflicts in commits (`stack`, `resolve -r`), the operation log (`history`, `diff --op`), the evolog (`evolog`, `diff --since`, `resolve --reuse`), divergent changes (`converge`) and `absorb`. In a git repository, each of these commands prints `COMMAND needs a jj repository` and exits with code 3. All other features operate the same in git.
+The jj-enabled features of §3 have no git equivalent. These features are conflicts in commits (`stack`, `resolve -r`), the operation log (`history`, `diff --op`), the evolog (`evolog`, `diff --since`, `resolve --reuse`), divergent changes (`converge`) and `absorb`. In a git repository, each of these commands prints `COMMAND needs a jj repository` and exits with code 3. All other features operate in git, with the differences that this section gives.
 
 ### Split the working copy into commits
 
