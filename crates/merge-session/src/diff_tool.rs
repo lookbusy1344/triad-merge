@@ -15,7 +15,7 @@ use crate::origin::{
 };
 use crate::own_writes::FileText;
 use crate::repository::{RunRepository, WorkingCopy};
-use crate::{SessionError, read_text, save_text};
+use crate::{SessionError, decode_text, read_text, save_text};
 
 /// The files `diff LEFT RIGHT` compares.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -177,7 +177,7 @@ fn side(
     match absent {
         None => {
             let text = match read {
-                Some(bytes) => match Text::decode(bytes) {
+                Some(bytes) => match decode_text(bytes, limit) {
                     Ok(text) => text,
                     Err(source) => return Err(SessionError::Decode { path, source }),
                 },

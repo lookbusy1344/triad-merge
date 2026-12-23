@@ -550,6 +550,7 @@ err-binary = バイナリファイル: 先頭 { $bytes } バイト以内に NUL 
 err-invalid-utf8 = バイト { $offset } に不正な UTF-8 があります
 err-invalid-utf16 = バイト { $offset } に対のない UTF-16 サロゲートがあります
 err-odd-utf16 = バイト数が奇数の UTF-16 ファイルです
+err-too-many-lines = テキストは { $lines } 行あり、上限の { $limit } 行 (max-file-size-mib) を超えています
 err-not-a-repository = { $path } は git または jj のリポジトリ内にありません
 err-not-utf8-path = { $path } は UTF-8 のパスではありません
 err-no-working-copy = { $path } には作業コピーがありません

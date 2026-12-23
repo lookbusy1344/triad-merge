@@ -271,6 +271,8 @@ pub enum DecodeError {
     InvalidUtf16 { offset: usize },
     #[error("UTF-16 file with an odd number of bytes")]
     OddUtf16Length,
+    #[error("the text holds {lines} lines, past the limit of {limit} lines (max-file-size-mib)")]
+    TooManyLines { lines: usize, limit: usize },
 }
 
 /// git's binary rule: a NUL byte within this many leading bytes makes a file binary.
@@ -292,7 +294,66 @@ pub struct Text {
 #[derive(Debug)]
 struct Shared {
     content: String,
-    line_starts: Vec<usize>,
+    line_starts: LineStarts,
+}
+
+/// The byte where each line starts, in the narrowest integer that holds the length of the text.
+#[derive(Debug)]
+enum LineStarts {
+    Narrow(Vec<u32>),
+    Wide(Vec<usize>),
+}
+
+impl LineStarts {
+    /// The starts of the `count` lines of `content`.
+    fn new(content: &str, count: usize) -> Self {
+        /// The starts, each as `T`, in one allocation of their number.
+        fn starts<T: TryFrom<usize>>(content: &str, count: usize) -> Vec<T> {
+            let mut starts = Vec::with_capacity(count);
+            starts.extend(
+                iter::once(0)
+                    .chain(content.match_indices('\n').map(|(at, _)| at + 1))
+                    .take(count)
+                    // Never drops a start: `T` holds the length of the content.
+                    .filter_map(|start| T::try_from(start).ok()),
+            );
+            starts
+        }
+        if u32::try_from(content.len()).is_ok() {
+            Self::Narrow(starts(content, count))
+        } else {
+            Self::Wide(starts(content, count))
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Narrow(starts) => starts.len(),
+            Self::Wide(starts) => starts.len(),
+        }
+    }
+
+    fn get(&self, line: usize) -> Option<usize> {
+        match self {
+            // Lossless: triad builds for targets of 64 bits.
+            Self::Narrow(starts) => starts.get(line).map(|&start| start as usize),
+            Self::Wide(starts) => starts.get(line).copied(),
+        }
+    }
+
+    /// The number of lines that start before byte `at`.
+    fn before(&self, at: usize) -> usize {
+        match self {
+            Self::Narrow(starts) => starts.partition_point(|&start| (start as usize) < at),
+            Self::Wide(starts) => starts.partition_point(|&start| start < at),
+        }
+    }
+}
+
+/// The lines of `content`: one for each `\n`, and one for text after the last.
+pub(crate) fn count_lines(content: &str) -> usize {
+    let ends = content.bytes().filter(|&byte| byte == b'\n').count();
+    ends + usize::from(!content.is_empty() && !content.ends_with('\n'))
 }
 
 impl Text {
@@ -305,8 +366,32 @@ impl Text {
     /// Binary input; after a byte order mark, invalid UTF-8, an unpaired UTF-16 surrogate or
     /// an odd UTF-16 length.
     pub fn decode(bytes: impl Into<Vec<u8>>) -> Result<Text, DecodeError> {
-        let mut bytes = bytes.into();
-        let (encoding, content) = if bytes.starts_with(&UTF8_BOM) {
+        Self::decode_within(bytes, usize::MAX)
+    }
+
+    /// [`Text::decode`] for a text of at most `max_lines` lines. The count comes before the
+    /// line index, so a text past the limit costs only its bytes.
+    ///
+    /// # Errors
+    ///
+    /// As [`Text::decode`], and [`DecodeError::TooManyLines`].
+    pub fn decode_within(bytes: impl Into<Vec<u8>>, max_lines: usize) -> Result<Text, DecodeError> {
+        let (encoding, content) = Self::decode_content(bytes.into())?;
+        let lines = count_lines(&content);
+        if lines > max_lines {
+            return Err(DecodeError::TooManyLines { lines, limit: max_lines });
+        }
+        Ok(Text::with_lines(encoding, content, lines))
+    }
+
+    /// The encoding and the content of `bytes`, without a line index, for a reader that needs
+    /// no line by its number.
+    ///
+    /// # Errors
+    ///
+    /// As [`Text::decode`].
+    pub fn decode_content(mut bytes: Vec<u8>) -> Result<(Encoding, String), DecodeError> {
+        Ok(if bytes.starts_with(&UTF8_BOM) {
             bytes.drain(..UTF8_BOM.len());
             (Encoding::Utf8Bom, decode_utf8(bytes, UTF8_BOM.len())?)
         } else if let Some(rest) = bytes.strip_prefix(&UTF16LE_BOM) {
@@ -322,8 +407,7 @@ impl Text {
                 Ok(content) => (Encoding::Utf8, content),
                 Err(error) => (Encoding::Windows1252, decode_windows_1252(error.as_bytes())),
             }
-        };
-        Ok(Text::new(encoding, content))
+        })
     }
 
     /// What [`Text::decode`] would make of `bytes`, without building the text: the encoding,
@@ -358,18 +442,13 @@ impl Text {
     }
 
     pub(crate) fn new(encoding: Encoding, content: String) -> Text {
-        let line_starts = if content.is_empty() {
-            Vec::new()
-        } else {
-            iter::once(0)
-                .chain(
-                    content
-                        .match_indices('\n')
-                        .map(|(at, _)| at + 1)
-                        .filter(|&start| start < content.len()),
-                )
-                .collect()
-        };
+        let lines = count_lines(&content);
+        Text::with_lines(encoding, content, lines)
+    }
+
+    /// The text of `content`, which holds `lines` lines.
+    fn with_lines(encoding: Encoding, content: String, lines: usize) -> Text {
+        let line_starts = LineStarts::new(&content, lines);
         Text { encoding, shared: Arc::new(Shared { content, line_starts }) }
     }
 
@@ -428,8 +507,8 @@ impl Text {
         // An index past the end is a caller's bug, as with slice indexing.
         assert!(n < count, "line {n} out of range for {count} lines");
         let Shared { content, line_starts } = &*self.shared;
-        let end = line_starts.get(n + 1).copied().unwrap_or(content.len());
-        &content[line_starts[n]..end]
+        let at = |n: usize| line_starts.get(n).unwrap_or(content.len());
+        &content[at(n)..at(n + 1)]
     }
 
     /// Lines `lines.start..lines.end` as one slice, terminators included.
@@ -446,7 +525,7 @@ impl Text {
             "lines {lines:?} out of range for {count} lines"
         );
         let Shared { content, line_starts } = &*self.shared;
-        let at = |n: usize| line_starts.get(n).copied().unwrap_or(content.len());
+        let at = |n: usize| line_starts.get(n).unwrap_or(content.len());
         &content[at(lines.start)..at(lines.end)]
     }
 
@@ -462,7 +541,7 @@ impl Text {
         // A line past the end is a caller's bug, as with slice indexing.
         assert!(n <= count, "line {n} out of range for {count} lines");
         let Shared { content, line_starts } = &*self.shared;
-        line_starts.get(n).copied().unwrap_or(content.len())
+        line_starts.get(n).unwrap_or(content.len())
     }
 
     /// The lines a byte range spans. Both ends must lie on line boundaries.
@@ -474,9 +553,9 @@ impl Text {
     /// The line starting at byte `at`, or the line count at the end of the text.
     fn line_at(&self, at: usize) -> usize {
         let Shared { content, line_starts } = &*self.shared;
-        let line = line_starts.partition_point(|&start| start < at);
+        let line = line_starts.before(at);
         debug_assert!(
-            at == content.len() || line_starts.get(line) == Some(&at),
+            at == content.len() || line_starts.get(line) == Some(at),
             "byte {at} is not a line boundary"
         );
         line
@@ -486,8 +565,7 @@ impl Text {
     /// the last line. An empty text's line 0 is its end.
     #[must_use]
     pub fn line_of_byte(&self, at: usize) -> usize {
-        let starts = &self.shared.line_starts;
-        starts.partition_point(|&start| start <= at).saturating_sub(1)
+        self.shared.line_starts.before(at + 1).saturating_sub(1)
     }
 
     /// Every line in order, each with its terminator.
@@ -764,6 +842,19 @@ mod tests {
         let terminated = Text::decode(b"a\r\n").unwrap();
         assert_eq!([0, 1, 2, 3].map(|at| terminated.line_of_byte(at)), [0, 0, 0, 0]);
         assert_eq!(Text::decode(b"").unwrap().line_of_byte(0), 0);
+    }
+
+    #[test]
+    fn a_text_past_the_line_limit_is_refused_and_one_at_it_decodes() {
+        let past = Err(DecodeError::TooManyLines { lines: 3, limit: 2 });
+        let lines = |bytes: &[u8]| Text::decode_within(bytes, 2).map(|text| text.line_count());
+        assert_eq!(lines(b""), Ok(0));
+        assert_eq!(lines(b"\n\n"), Ok(2));
+        assert_eq!(lines(b"a\nb"), Ok(2));
+        assert_eq!(lines(b"\n\n\n"), past);
+        assert_eq!(lines(b"a\nb\nc"), past);
+        // Three lines in UTF-16 LE, after the byte order mark.
+        assert_eq!(lines(b"\xFF\xFEa\0\n\0\n\0\n\0"), past);
     }
 
     #[test]

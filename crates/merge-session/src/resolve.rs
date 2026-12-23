@@ -12,7 +12,7 @@ use merge_core::document::{
 use merge_core::earlier::Earlier;
 use merge_core::markers::{self, MarkerError, Parsed};
 use merge_core::merge3::{Inputs, Semantics, ShapeError};
-use merge_core::text::{DecodeError, Text};
+use merge_core::text::{DecodeError, Encoding, Text};
 use merge_syntax::language::Language;
 use vcs::{
     CommitId, ConflictTerm, EntryKind, RepoKind, Repository, RevSpec, TermContent, VcsError,
@@ -22,7 +22,7 @@ use vcs_jj::{Freshness, Interdiff, JjRepository, Rewrite};
 use crate::backend;
 use crate::jj_native::EarlierSource;
 use crate::repository::{Discovery, RunRepository};
-use crate::{DocumentError, ExitCode, MarkerLimitError, Recorded, SaveError};
+use crate::{DocumentError, ExitCode, MarkerLimitError, Recorded, SaveError, decode_text};
 
 /// A conflict, loaded as a merge's inputs.
 #[derive(Debug)]
@@ -436,12 +436,13 @@ pub fn load_resolved(
                 // A clone of `Text` shares its bytes.
                 Ok((repo.conflict_at_rev(path, conflicted)?, resolved.clone()))
             }
-            ConflictPair::Commits { conflicted, resolved } => {
-                Ok((repo.conflict_at(conflicted, path)?, file_in(repo, path, resolved)?))
-            }
+            ConflictPair::Commits { conflicted, resolved } => Ok((
+                repo.conflict_at(conflicted, path)?,
+                file_in(repo, path, resolved, discovery.limit())?,
+            )),
             ConflictPair::Interdiff(interdiff) => Ok((
                 repo.interdiff_conflict(interdiff, path)?,
-                file_in(repo, path, &interdiff.new)?,
+                file_in(repo, path, &interdiff.new, discovery.limit())?,
             )),
         })?;
     let doc = &mut merged.doc;
@@ -490,8 +491,8 @@ fn stored_conflict<R>(
         .map_err(|_| VcsError::OutsideRepository(absolute.clone()))?;
     let (conflict, extra) = read(&repo, path)?;
     let conflict = conflict.ok_or_else(|| ResolveError::NotConflicted(path.to_owned()))?;
-    let (sides, side_labels) = decode(path, "side", conflict.sides)?;
-    let (bases, base_labels) = decode(path, "base", conflict.bases)?;
+    let (sides, side_labels) = decode(path, "side", conflict.sides, discovery.limit())?;
+    let (bases, base_labels) = decode(path, "base", conflict.bases, discovery.limit())?;
     let inputs = Inputs::new(sides, bases)
         .map_err(|source| ResolveError::Shape { path: path.to_owned(), source })?;
     let options = MergeOptions {
@@ -510,9 +511,14 @@ fn stored_conflict<R>(
 /// [`ResolveError::NoResolvedFile`] when the commit holds none there,
 /// [`ResolveError::StillConflicted`] when it holds a conflict, [`ResolveError::NotText`] when
 /// the file does not decode, and the commit's read errors.
-fn file_in(repo: &JjRepository, path: &Utf8Path, id: &CommitId) -> Result<Text, ResolveError> {
+fn file_in(
+    repo: &JjRepository,
+    path: &Utf8Path,
+    id: &CommitId,
+    limit: ByteLimit,
+) -> Result<Text, ResolveError> {
     match repo.file_at(path, &RevSpec::Commit(id.clone())) {
-        Ok(Some(bytes)) => Text::decode(bytes).map_err(|source| ResolveError::NotText {
+        Ok(Some(bytes)) => decode_text(bytes, limit).map_err(|source| ResolveError::NotText {
             path: path.to_owned(),
             term: format!("the file at {id}"),
             source,
@@ -683,11 +689,11 @@ pub fn load(
         return Err(ResolveError::DeletedEverywhere(relative));
     }
     let working = working_text(&relative, &file, &conflict.sides, limit)?;
-    if working.as_ref().is_some_and(|text| !markers::has_conflict_start(text.content())) {
+    if working.as_ref().is_some_and(|(_, content)| !markers::has_conflict_start(content)) {
         return Err(ResolveError::ResolvedInWorkingTree(relative));
     }
-    let (sides, side_labels) = decode(&relative, "side", conflict.sides)?;
-    let (bases, base_labels) = decode(&relative, "base", conflict.bases)?;
+    let (sides, side_labels) = decode(&relative, "side", conflict.sides, limit)?;
+    let (bases, base_labels) = decode(&relative, "base", conflict.bases, limit)?;
     let inputs = Inputs::new(sides, bases)
         .map_err(|source| ResolveError::Shape { path: relative.clone(), source })?;
     // A VCS without a record of the working-tree file, such as git, cannot say whether it
@@ -695,7 +701,7 @@ pub fn load(
     if recorded.is_none()
         && let Some(text) = working
     {
-        let parsed = parse_markers(&relative, &text)?;
+        let parsed = parse_markers(&relative, &text, limit)?;
         if !same_conflict(&parsed, &inputs, limit)
             .map_err(|source| ResolveError::MarkerLimit { path: relative.clone(), source })?
         {
@@ -747,15 +753,15 @@ pub fn load_at_commit(
     if conflict.sides.iter().all(|side| side.content == TermContent::Absent) {
         return Err(ResolveError::DeletedEverywhere(relative));
     }
-    let (sides, side_labels) = decode(&relative, "side", conflict.sides)?;
-    let (bases, base_labels) = decode(&relative, "base", conflict.bases)?;
+    let (sides, side_labels) = decode(&relative, "side", conflict.sides, discovery.limit())?;
+    let (bases, base_labels) = decode(&relative, "base", conflict.bases, discovery.limit())?;
     let inputs = Inputs::new(sides, bases)
         .map_err(|source| ResolveError::Shape { path: relative.clone(), source })?;
     let marker_length = merge_core::jj::marker_length(&inputs);
     let parents = repo
         .parent_conflicts_at(&id, &relative)?
         .into_iter()
-        .filter_map(|parent| match parent_inputs(&relative, parent) {
+        .filter_map(|parent| match parent_inputs(&relative, parent, discovery.limit()) {
             Ok(inputs) => Some(inputs),
             Err(error) => {
                 // The parents only mark which conflicts are inherited; the merge goes on.
@@ -789,9 +795,10 @@ pub fn load_at_commit(
 pub(crate) fn parent_inputs(
     path: &Utf8Path,
     conflict: vcs::Conflict,
+    limit: ByteLimit,
 ) -> Result<Inputs, ResolveError> {
-    let (sides, _) = decode(path, "side", conflict.sides)?;
-    let (bases, _) = decode(path, "base", conflict.bases)?;
+    let (sides, _) = decode(path, "side", conflict.sides, limit)?;
+    let (bases, _) = decode(path, "base", conflict.bases, limit)?;
     Inputs::new(sides, bases)
         .map_err(|source| ResolveError::Shape { path: path.to_owned(), source })
 }
@@ -801,15 +808,16 @@ fn decode(
     path: &Utf8Path,
     role: &str,
     terms: Vec<ConflictTerm>,
+    limit: ByteLimit,
 ) -> Result<(Vec<Text>, Vec<String>), ResolveError> {
     terms
         .into_iter()
         .enumerate()
-        .map(|(i, term)| text(path, &format!("{role} {}", i + 1), term))
+        .map(|(i, term)| text(path, &format!("{role} {}", i + 1), term, limit))
         .collect()
 }
 
-/// The working-tree `file` of a conflict with `sides` as text, when the VCS wrote markers
+/// The working-tree `file` of a conflict with `sides`, its encoding and content, when the VCS wrote markers
 /// there because every side is a file. None for a missing file, which holds no work a save
 /// could destroy. `path` names the file in errors.
 ///
@@ -823,7 +831,7 @@ fn working_text(
     file: &Utf8Path,
     sides: &[ConflictTerm],
     limit: ByteLimit,
-) -> Result<Option<Text>, ResolveError> {
+) -> Result<Option<(Encoding, String)>, ResolveError> {
     let markers_written = sides.iter().all(|side| matches!(side.content, TermContent::File { .. }));
     if !markers_written {
         return Ok(None);
@@ -833,7 +841,7 @@ fn working_text(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(source) => return Err(ResolveError::Read { path: path.to_owned(), source }),
     };
-    Text::decode(bytes)
+    Text::decode_content(bytes)
         .map(Some)
         .map_err(|source| ResolveError::WorkingTreeNotText { path: path.to_owned(), source })
 }
@@ -887,19 +895,33 @@ fn from_markers(
         Ok(bytes) => bytes,
         Err(source) => return Err(ResolveError::Read { path, source }),
     };
-    let text = match Text::decode(bytes) {
+    let text = match Text::decode_content(bytes) {
         Ok(text) => text,
         Err(source) => return Err(ResolveError::Decode { path, source }),
     };
-    let parsed = parse_markers(&path, &text)?;
+    let parsed = parse_markers(&path, &text, limit)?;
     let destination = Destination::File { path: file.into_std_path_buf(), record };
     Ok(from_parsed(path, destination, repo, parsed, limit))
 }
 
-/// `text`'s conflict markers, `path` naming the file in errors.
-fn parse_markers(path: &Utf8Path, text: &Text) -> Result<Parsed, ResolveError> {
-    markers::parse(text).map_err(|source| match source {
+/// The conflict markers of a file's `content` in `encoding`, `path` naming the file in errors.
+///
+/// # Errors
+///
+/// [`ResolveError::NotConflicted`] and [`ResolveError::Markers`] as the markers parse, and
+/// [`ResolveError::NotText`] for a side or base with more lines than `limit` lets a text hold.
+fn parse_markers(
+    path: &Utf8Path,
+    (encoding, content): &(Encoding, String),
+    limit: ByteLimit,
+) -> Result<Parsed, ResolveError> {
+    markers::parse_within(content, *encoding, limit.max_lines()).map_err(|source| match source {
         MarkerError::NoMarkers => ResolveError::NotConflicted(path.to_owned()),
+        MarkerError::TooManyLines { term, lines, limit } => ResolveError::NotText {
+            path: path.to_owned(),
+            term: term.to_string(),
+            source: DecodeError::TooManyLines { lines, limit },
+        },
         source => ResolveError::Markers { path: path.to_owned(), source },
     })
 }
@@ -929,6 +951,7 @@ fn text(
     path: &Utf8Path,
     position: &str,
     ConflictTerm { term, content }: ConflictTerm,
+    limit: ByteLimit,
 ) -> Result<(Text, String), ResolveError> {
     let title = term.title().map(std::borrow::Cow::into_owned);
     let name = || match &title {
@@ -942,7 +965,7 @@ fn text(
             return Err(ResolveError::NotAFile { path: path.to_owned(), term: name(), kind });
         }
     };
-    let text = Text::decode(bytes).map_err(|source| ResolveError::NotText {
+    let text = decode_text(bytes, limit).map_err(|source| ResolveError::NotText {
         path: path.to_owned(),
         term: name(),
         source,

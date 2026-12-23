@@ -699,6 +699,7 @@ err-binary = двійковий файл: байт NUL у перших { $bytes 
 err-invalid-utf8 = неприпустимий UTF-8 у байті { $offset }
 err-invalid-utf16 = непарний сурогат UTF-16 у байті { $offset }
 err-odd-utf16 = файл UTF-16 з непарною кількістю байтів
+err-too-many-lines = кількість рядків у тексті: { $lines }, понад межу { $limit } (max-file-size-mib)
 err-not-a-repository = { $path } не міститься в репозиторії git чи jj
 err-not-utf8-path = { $path } — не шлях UTF-8
 err-no-working-copy = { $path } не має робочої копії

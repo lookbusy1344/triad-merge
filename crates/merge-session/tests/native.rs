@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use merge_core::text::DecodeError;
 use merge_session::dir_diff::{Change, Content};
 use merge_session::native::{self, LeftAt, NativeDiff, NativeError, Revision};
 use merge_session::repository::RunRepository;
@@ -36,6 +37,24 @@ fn try_list(dir: &camino::Utf8Path, rev: Option<&str>) -> Result<native::Listing
 
 fn file(path: &str, change: Change, content: Content) -> (String, Change, Content) {
     (path.to_owned(), change, content)
+}
+
+#[test]
+fn a_revision_past_the_line_limit_is_refused() {
+    let fixture = Fixture::new();
+    let long = vec![b'\n'; merge_content::ByteLimit::DEFAULT.max_lines() + 1];
+    fixture.commit("one", &[("a.txt", &long)]);
+    fixture.write("a.txt", b"a\n");
+    let error =
+        try_load(fixture.root().join("a.txt").as_std_path(), Some("HEAD")).expect_err("too long");
+    assert!(
+        matches!(&error, NativeError::Decode {
+            path,
+            source: DecodeError::TooManyLines { lines: 8_388_609, limit: 8_388_608 },
+            ..
+        } if path == "a.txt"),
+        "{error:?}"
+    );
 }
 
 #[test]

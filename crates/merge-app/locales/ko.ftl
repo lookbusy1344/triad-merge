@@ -562,6 +562,7 @@ err-binary = 바이너리 파일: 처음 { $bytes }바이트 안에 NUL 바이�
 err-invalid-utf8 = 바이트 오프셋 { $offset }에서 잘못된 UTF-8을 발견했습니다
 err-invalid-utf16 = 바이트 { $offset }에 짝이 없는 UTF-16 서로게이트가 있습니다
 err-odd-utf16 = 바이트 수가 홀수인 UTF-16 파일입니다
+err-too-many-lines = 텍스트가 { $lines }줄로 한도 { $limit }줄(max-file-size-mib)을 넘습니다
 err-not-a-repository = { $path }은(는) git 또는 jj 저장소 안에 있지 않습니다
 err-not-utf8-path = { $path }은(는) UTF-8 경로가 아닙니다
 err-no-working-copy = { $path }에 작업 사본이 없습니다

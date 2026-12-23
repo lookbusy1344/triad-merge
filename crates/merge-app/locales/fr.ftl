@@ -685,6 +685,7 @@ err-binary = fichier binaire : un octet NUL dans les { $bytes } premiers octets
 err-invalid-utf8 = UTF-8 non valide à l’octet { $offset }
 err-invalid-utf16 = substitut UTF-16 non apparié à l’octet { $offset }
 err-odd-utf16 = fichier UTF-16 avec un nombre impair d’octets
+err-too-many-lines = le texte contient { $lines } lignes, au-delà de la limite de { $limit } lignes (max-file-size-mib)
 err-not-a-repository = { $path } n’est dans aucun dépôt git ou jj
 err-not-utf8-path = { $path } n’est pas un chemin UTF-8
 err-no-working-copy = { $path } n’a pas de copie de travail

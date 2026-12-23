@@ -550,6 +550,7 @@ err-binary = 二進位檔案：前 { $bytes } 個位元組中有 NUL 位元組
 err-invalid-utf8 = 位元組偏移量 { $offset } 處的 UTF-8 無效
 err-invalid-utf16 = 第 { $offset } 位元組處有未配對的 UTF-16 代理字元
 err-odd-utf16 = 位元組數為奇數的 UTF-16 檔案
+err-too-many-lines = 文字有 { $lines } 行，超過 { $limit } 行上限（max-file-size-mib）
 err-not-a-repository = { $path } 不在 git 或 jj 儲存庫中
 err-not-utf8-path = { $path } 不是 UTF-8 路徑
 err-no-working-copy = { $path } 沒有工作副本

@@ -550,6 +550,7 @@ err-binary = 二进制文件：前 { $bytes } 个字节中有 NUL 字节
 err-invalid-utf8 = 字节偏移量 { $offset } 处的 UTF-8 无效
 err-invalid-utf16 = 第 { $offset } 字节处有未配对的 UTF-16 代理项
 err-odd-utf16 = 字节数为奇数的 UTF-16 文件
+err-too-many-lines = 文本有 { $lines } 行，超过 { $limit } 行上限（max-file-size-mib）
 err-not-a-repository = { $path } 不在 git 或 jj 仓库中
 err-not-utf8-path = { $path } 不是 UTF-8 路径
 err-no-working-copy = { $path } 没有工作副本

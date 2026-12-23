@@ -560,6 +560,16 @@ where
     Ok(())
 }
 
+/// `bytes`, read within `limit`, as text of at most its number of lines
+/// ([`ByteLimit::max_lines`]).
+///
+/// # Errors
+///
+/// As [`Text::decode_within`].
+pub(crate) fn decode_text(bytes: Vec<u8>, limit: ByteLimit) -> Result<Text, DecodeError> {
+    Text::decode_within(bytes, limit.max_lines())
+}
+
 /// Read and decode one input of at most `limit` bytes.
 ///
 /// # Errors
@@ -568,7 +578,8 @@ where
 /// [`SessionError::Decode`] when it is binary or not valid text.
 pub fn read_text(path: &Path, limit: ByteLimit) -> Result<Text, SessionError> {
     let bytes = read_bytes(path, limit)?;
-    Text::decode(bytes).map_err(|source| SessionError::Decode { path: path.to_owned(), source })
+    decode_text(bytes, limit)
+        .map_err(|source| SessionError::Decode { path: path.to_owned(), source })
 }
 
 /// The bytes of the file at `path`, at most `limit` of them.
@@ -601,6 +612,31 @@ mod tests {
 
     fn text(s: &str) -> Text {
         Text::decode(s.as_bytes().to_vec()).expect("decodes")
+    }
+
+    /// 256 MiB is 268,435,456 bytes, one line for each 32 of them.
+    const DEFAULT_MAX_LINES: usize = 8_388_608;
+
+    #[test]
+    fn a_file_past_the_line_limit_is_refused_and_one_at_it_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        let read = |lines: usize| {
+            std::fs::write(&path, "\n".repeat(lines)).unwrap();
+            read_text(&path, ByteLimit::DEFAULT)
+        };
+        assert_eq!(read(DEFAULT_MAX_LINES).unwrap().line_count(), DEFAULT_MAX_LINES);
+        let error = read(DEFAULT_MAX_LINES + 1).unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                SessionError::Decode {
+                    path: at,
+                    source: DecodeError::TooManyLines { lines: 8_388_609, limit: DEFAULT_MAX_LINES },
+                } if *at == path
+            ),
+            "{error:?}"
+        );
     }
 
     #[test]

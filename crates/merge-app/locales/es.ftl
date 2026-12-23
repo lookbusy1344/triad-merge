@@ -676,6 +676,7 @@ err-binary = archivo binario: un byte NUL en los primeros { $bytes } bytes
 err-invalid-utf8 = UTF-8 no válido en el byte { $offset }
 err-invalid-utf16 = sustituto UTF-16 sin pareja en el byte { $offset }
 err-odd-utf16 = archivo UTF-16 con un número impar de bytes
+err-too-many-lines = el texto tiene { $lines } líneas, más del límite de { $limit } líneas (max-file-size-mib)
 err-not-a-repository = { $path } no está dentro de un repositorio git ni jj
 err-not-utf8-path = { $path } no es una ruta UTF-8
 err-no-working-copy = { $path } no tiene copia de trabajo

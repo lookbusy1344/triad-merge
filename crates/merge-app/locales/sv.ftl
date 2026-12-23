@@ -680,6 +680,7 @@ err-binary = binärfil: en NUL-byte bland de första { $bytes } byten
 err-invalid-utf8 = ogiltig UTF-8 vid byte { $offset }
 err-invalid-utf16 = oparat UTF-16-surrogat vid byte { $offset }
 err-odd-utf16 = UTF-16-fil med ett udda antal byte
+err-too-many-lines = texten innehåller { $lines } rader, över gränsen på { $limit } rader (max-file-size-mib)
 err-not-a-repository = { $path } ligger inte i något git- eller jj-förråd
 err-not-utf8-path = { $path } är ingen UTF-8-sökväg
 err-no-working-copy = { $path } har ingen arbetskopia

@@ -10,6 +10,7 @@ use vcs::{CommitId, EntryKind, RepoKind, Repository, RevSpec, TermContent, Tree,
 use vcs_jj::{FileVersion, Interdiff, InterdiffSide, JjRepository, Markers, SHORT_ID};
 
 use crate::backend::{self, BACKENDS};
+use crate::decode_text;
 use crate::dir_diff::{self, Blob, Change, ChangedFile, Content, Difference};
 use crate::jj_native;
 use crate::repository::{Discovery, RunRepository};
@@ -249,7 +250,7 @@ pub fn load_at_operation(
         .map_err(|_| VcsError::OutsideRepository(absolute.clone()))?;
     let (short, commit) = jj.working_copy_at(op)?;
     let VersionSide { text: left, at: left_at } =
-        version_side(&jj, relative, &short, &commit, Markers::OnDisk)?;
+        version_side(&jj, relative, &short, &commit, Markers::OnDisk, discovery.limit())?;
     let conflict = jj.conflict_at(&commit, relative)?.map(|_| RevSpec::Commit(commit.clone()));
     Ok((NativeDiff { left, left_at, right: path.to_owned(), conflict }, commit))
 }
@@ -287,7 +288,7 @@ pub fn load_version(
     let path = utf8(path)?;
     let jj = jj_native::jj_at(root, discovery)?.ok_or(NativeError::NeedsJj("history"))?;
     let side = |operation: &str, commit: &CommitId| {
-        version_side(&jj, path, operation, commit, Markers::Snapshot)
+        version_side(&jj, path, operation, commit, Markers::Snapshot, discovery.limit())
     };
     Ok(VersionChange {
         before: version
@@ -307,6 +308,7 @@ fn version_side(
     operation: &str,
     commit: &CommitId,
     markers: Markers,
+    limit: ByteLimit,
 ) -> Result<VersionSide, NativeError> {
     let found = match jj.version_content(path, commit, markers)? {
         InterdiffSide::File(bytes) => Some(bytes),
@@ -314,10 +316,8 @@ fn version_side(
     };
     let short = operation.chars().take(SHORT_ID).collect();
     let at = LeftAt { revision: Revision::Operation(short), exists: found.is_some() };
-    let text = Text::decode(found.unwrap_or_default()).map_err(|source| NativeError::Decode {
-        path: path.to_owned(),
-        rev: commit.to_string(),
-        source,
+    let text = decode_text(found.unwrap_or_default(), limit).map_err(|source| {
+        NativeError::Decode { path: path.to_owned(), rev: commit.to_string(), source }
     })?;
     Ok(VersionSide { text, at })
 }
@@ -349,6 +349,7 @@ pub fn load_absorbed(
     at: &CommitId,
     path: &Utf8Path,
 ) -> Result<AbsorbedFile, NativeError> {
+    let limit = repo.discovery().limit();
     let repo = repo.require()?;
     let parents = match repo.kind() {
         RepoKind::Jj => Some(RevSpec::Expr(format!("parents({at})"))),
@@ -358,7 +359,7 @@ pub fn load_absorbed(
     };
     let text = |rev: &RevSpec| {
         let decode = |bytes| {
-            Text::decode(bytes).map_err(|source| NativeError::Decode {
+            decode_text(bytes, limit).map_err(|source| NativeError::Decode {
                 path: path.to_owned(),
                 rev: rev.to_string(),
                 source,
@@ -398,7 +399,7 @@ fn read_left(
     };
     let left_at = LeftAt { revision, exists: found.is_some() };
     let bytes = found.unwrap_or_default();
-    let left = Text::decode(bytes).map_err(|source| NativeError::Decode {
+    let left = decode_text(bytes, discovery.limit()).map_err(|source| NativeError::Decode {
         path: relative.to_owned(),
         rev: spec.to_string(),
         source,
@@ -669,7 +670,7 @@ pub fn load_interdiff(
     discovery: &Discovery,
 ) -> Result<[Option<Text>; 2], NativeError> {
     let repo = jj_native::jj_at(root, discovery)?.ok_or(NativeError::NeedsJj("diff --since"))?;
-    interdiff_texts(&repo, interdiff, utf8(from)?, utf8(to)?)
+    interdiff_texts(&repo, interdiff, utf8(from)?, utf8(to)?, discovery.limit())
 }
 
 /// The bytes of an interdiff's file, as [`load_interdiff`] reads its sides, undecoded. The
@@ -704,11 +705,12 @@ fn interdiff_texts(
     interdiff: &Interdiff,
     from: &Utf8Path,
     to: &Utf8Path,
+    limit: ByteLimit,
 ) -> Result<[Option<Text>; 2], NativeError> {
     let [old, _] = repo.interdiff_sides(interdiff, from)?;
     let [_, new] = repo.interdiff_sides(interdiff, to)?;
     let text = |side: InterdiffSide, path: &Utf8Path, commit: &CommitId| match side {
-        InterdiffSide::File(bytes) => Text::decode(bytes).map(Some).map_err(|source| {
+        InterdiffSide::File(bytes) => decode_text(bytes, limit).map(Some).map_err(|source| {
             NativeError::Decode { path: path.to_owned(), rev: commit.to_string(), source }
         }),
         InterdiffSide::Absent | InterdiffSide::Other => Ok(None),
@@ -747,7 +749,7 @@ pub fn interdiff_path(
         .map_err(|_| VcsError::OutsideRepository(absolute.clone()))?
         .to_owned();
     let interdiff = repo.interdiff(since, rev.unwrap_or(jj_native::WORKING_COPY))?;
-    let texts = interdiff_texts(&repo, &interdiff, &relative, &relative)?;
+    let texts = interdiff_texts(&repo, &interdiff, &relative, &relative, discovery.limit())?;
     let root = repo.root().as_std_path().to_owned();
     Ok(InterdiffFile { root, interdiff, path: relative, texts })
 }

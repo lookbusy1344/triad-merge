@@ -573,6 +573,10 @@ impl Namer {
             DecodeError::InvalidUtf8 { offset } => at("err-invalid-utf8", *offset),
             DecodeError::InvalidUtf16 { offset } => at("err-invalid-utf16", *offset),
             DecodeError::OddUtf16Length => self.say("err-odd-utf16", &[]),
+            DecodeError::TooManyLines { lines, limit } => self.say(
+                "err-too-many-lines",
+                &[("lines", Arg::Count(*lines)), ("limit", Arg::Count(*limit))],
+            ),
         }
     }
 
@@ -595,6 +599,9 @@ impl Namer {
         let at = |id, line: usize| self.say(id, &[("line", line.into())]);
         match *error {
             MarkerError::NoMarkers => self.say("err-no-markers", &[]),
+            MarkerError::TooManyLines { lines, limit, .. } => {
+                self.decode(&DecodeError::TooManyLines { lines, limit })
+            }
             MarkerError::Unclosed { line } => at("err-unclosed", line),
             MarkerError::Nested { line } => at("err-nested", line),
             MarkerError::OutOfOrder { line } => at("err-out-of-order", line),
@@ -715,6 +722,7 @@ mod tests {
             Box::new(MarkerError::Shape { line: 4, sides: 1, bases: 1 }),
             Box::new(DecodeError::Binary),
             Box::new(DecodeError::InvalidUtf8 { offset: 12 }),
+            Box::new(DecodeError::TooManyLines { lines: 9_000_000, limit: 8_388_608 }),
             Box::new(ShapeError { sides: 3, bases: 1 }),
             Box::new(EncodeError { encoding: Encoding::Windows1252, character: 'é', line: 2 }),
             Box::new(EncodeError { encoding: Encoding::Utf16Le, character: '\u{1F600}', line: 1 }),

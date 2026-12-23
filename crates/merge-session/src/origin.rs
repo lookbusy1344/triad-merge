@@ -13,12 +13,14 @@ use camino::{Utf8Path, Utf8PathBuf};
 use std::convert::Infallible;
 
 use merge_config::settings::RevisionId;
+use merge_content::ByteLimit;
 use merge_core::diff::{DiffOptions, diff_lines};
 use merge_core::merge3::{Inputs, Source as Input};
 use merge_core::text::{Encoding, Text};
 use vcs::{Annotation, CommitId, LineOrigin, Repository, RevSpec, VcsError};
 
 use crate::backend::{self, DiffToolSides, MergeToolFile};
+use crate::decode_text;
 use crate::repository::RunRepository;
 
 /// The ID the line origins name a jj revision by, as the config file's `revision-id` sets it.
@@ -82,15 +84,22 @@ pub struct Found {
     /// there; and jj's working-copy commit for the working copy. git's working tree and index
     /// are no commit.
     pub revisions: Vec<Option<CommitId>>,
+    /// The limit on a revision that [`Found::annotate`] reads.
+    limit: ByteLimit,
 }
 
 impl Found {
     fn none(inputs: usize) -> Self {
-        Self { repo: None, sources: vec![None; inputs], revisions: vec![None; inputs] }
+        Self {
+            repo: None,
+            sources: vec![None; inputs],
+            revisions: vec![None; inputs],
+            limit: ByteLimit::DEFAULT,
+        }
     }
 
     /// Sources found in `repo`, each input showing the commit of its exact source.
-    fn exact(repo: Box<dyn Repository>, sources: Vec<Option<Source>>) -> Self {
+    fn exact(repo: Box<dyn Repository>, sources: Vec<Option<Source>>, limit: ByteLimit) -> Self {
         let revisions = sources
             .iter()
             .map(|source| {
@@ -100,7 +109,7 @@ impl Found {
                     .map(|source| source.commit.clone())
             })
             .collect();
-        Self { repo: Some(repo), sources, revisions }
+        Self { repo: Some(repo), sources, revisions, limit }
     }
 
     /// What the VCS records about each input's commit, in the inputs' order: none for an
@@ -137,7 +146,7 @@ impl Found {
             .zip(inputs)
             .map(|((source, shown), input)| match (&self.repo, source) {
                 (Some(repo), Some(source)) => {
-                    annotation(repo.as_ref(), source, shown.as_ref(), input)
+                    annotation(repo.as_ref(), source, shown.as_ref(), input, self.limit)
                 }
                 _ => Ok(None),
             })
@@ -173,11 +182,12 @@ pub fn find_merge(
     title: Option<&str>,
     inputs: &Inputs,
 ) -> Result<Found, VcsError> {
+    let limit = repo.discovery().limit();
     let Some(repo) = repo.into_open()? else {
         return Ok(Found::none(inputs.bases().len() + inputs.sides().len()));
     };
     let sources = merge_in(repo.as_ref(), output, title, inputs)?;
-    Ok(Found::exact(repo, sources))
+    Ok(Found::exact(repo, sources, limit))
 }
 
 fn merge_in(
@@ -220,10 +230,11 @@ pub fn find_diff(
     rev: Option<&RevSpec>,
     inputs: [&Text; 2],
 ) -> Result<Found, VcsError> {
+    let limit = repo.discovery().limit();
     let Some(repo) = repo.into_open()? else {
         return Ok(Found::none(inputs.len()));
     };
-    diff_in(repo, path, rev, inputs)
+    diff_in(repo, path, rev, inputs, limit)
 }
 
 /// The sources of `diff PATH` in `repo`, and the commit each side shows; none for a file
@@ -233,6 +244,7 @@ fn diff_in(
     path: &Path,
     rev: Option<&RevSpec>,
     [left, right]: [&Text; 2],
+    limit: ByteLimit,
 ) -> Result<Found, VcsError> {
     let repo = owned.as_ref();
     let Some(path) = relative(repo, path) else {
@@ -255,6 +267,7 @@ fn diff_in(
         sources: vec![left_source, right_source],
         revisions: vec![left_revision, right_revision],
         repo: Some(owned),
+        limit,
     })
 }
 
@@ -281,11 +294,12 @@ pub fn find_diff_tool(
     cwd: &Path,
     inputs: [&Text; 2],
 ) -> Result<Found, VcsError> {
+    let limit = repo.discovery().limit();
     let Some(repo) = repo.into_open()? else {
         return Ok(Found::none(inputs.len()));
     };
     let sources = diff_tool_in(repo.as_ref(), paths, title, cwd, inputs)?;
-    Ok(Found::exact(repo, sources.into()))
+    Ok(Found::exact(repo, sources.into(), limit))
 }
 
 fn diff_tool_in(
@@ -330,6 +344,7 @@ fn annotation(
     source: &Source,
     shown: Option<&CommitId>,
     input: &Text,
+    limit: ByteLimit,
 ) -> Result<Option<Annotation>, VcsError> {
     let annotation = repo.annotate(&source.path, &source.commit)?;
     match source.fit {
@@ -347,9 +362,10 @@ fn annotation(
             let Some(bytes) = repo.file_at(&source.path, &rev)? else {
                 return Ok(None);
             };
-            match Text::decode(bytes) {
+            match decode_text(bytes, limit) {
                 Ok(from) => Ok(Some(fill(carry(&annotation, &from, input)))),
-                // A binary revision shares no lines with a text input: nothing to carry.
+                // A binary revision shares no lines with a text input, and one past the limit
+                // on lines costs too much to compare: nothing to carry.
                 Err(error) => {
                     tracing::debug!(%error, path = %source.path, "the revision is not text");
                     Ok(None)
