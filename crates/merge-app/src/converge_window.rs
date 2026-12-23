@@ -5,7 +5,6 @@
 //! Closing the window ends the run: 0 when no divergent change is listed, else 1.
 
 use std::borrow::Cow;
-use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -199,6 +198,8 @@ struct Field {
     change_id: String,
     /// The text that the field started from.
     initial: String,
+    /// The text of [`ConvergeWindow::proposed`] for the change. A Refresh can change it.
+    proposed: Option<SharedString>,
     state: Entity<TextareaState>,
     _changes: Subscription,
 }
@@ -252,6 +253,12 @@ pub struct ConvergeWindow {
     /// The choices that the window opened with, by full change ID. They are not the user's, so
     /// a close with them asks nothing.
     proposed: HashMap<String, Choices>,
+    /// The changes whose description the user chose, by full change ID, each with the first
+    /// text that the choice replaced. A copy can get the same text later, so a comparison of
+    /// the texts does not show whose text it is.
+    described: HashMap<String, Option<SharedString>>,
+    /// The full ID of the change of the proposal, the only one that a review lists.
+    reviewed: Option<String>,
     /// The reason for the choice of each value, escaped. Empty after the first list.
     reasons: Vec<(ConvergeValue, SharedString)>,
     /// The files of each change that the user fixed, by its full change ID, in the order of
@@ -302,6 +309,8 @@ pub fn start(
             copies_focus: focus,
             choices: HashMap::new(),
             proposed: HashMap::new(),
+            described: HashMap::new(),
+            reviewed: None,
             reasons: Vec::new(),
             fixes: HashMap::new(),
             refused: HashSet::new(),
@@ -651,6 +660,7 @@ impl ConvergeWindow {
             .into_iter()
             .map(|(value, text)| (value, merge_core::unusual::escaped_owned(text).into()))
             .collect();
+        self.reviewed = Some(change.change_id.clone());
         self.proposed.insert(change.change_id.clone(), choices.clone());
         self.choices.insert(change.change_id.clone(), choices);
     }
@@ -709,7 +719,10 @@ impl ConvergeWindow {
             return;
         }
         match listed {
-            Ok(listed) => {
+            Ok(mut listed) => {
+                if let Some(reviewed) = &self.reviewed {
+                    listed.changes.retain(|change| change.change_id == *reviewed);
+                }
                 if self.moved {
                     self.note = None;
                 }
@@ -752,21 +765,21 @@ impl ConvergeWindow {
         let chosen = self.choices.keys().any(|id| self.changed(id));
         carry(&mut self.proposed);
         let reverted = carry(&mut self.choices);
+        self.described.retain(|id, _| change_of(&listed, id).is_some());
         // A proposal leaves a value open for the user to choose.
         if self.start.review.is_none() {
             for change in &listed.changes {
                 let newest = Choices::newest(change);
-                for choices in [&mut self.proposed, &mut self.choices] {
-                    match choices.entry(change.change_id.clone()) {
-                        Entry::Vacant(entry) => {
-                            entry.insert(newest.clone());
-                        }
-                        Entry::Occupied(mut entry) => {
-                            let kept = entry.get_mut();
-                            kept.parents = kept.parents.take().or_else(|| newest.parents.clone());
-                            kept.author = kept.author.take().or_else(|| newest.author.clone());
-                        }
-                    }
+                let first = self.proposed.entry(change.change_id.clone()).or_default();
+                let kept = self.choices.entry(change.change_id.clone()).or_default();
+                // A text that the user did not choose follows the copies.
+                if !self.described.contains_key(&change.change_id) {
+                    kept.text.clone_from(&newest.text);
+                }
+                first.text = newest.text;
+                for choices in [first, kept] {
+                    choices.parents = choices.parents.take().or_else(|| newest.parents.clone());
+                    choices.author = choices.author.take().or_else(|| newest.author.clone());
                 }
             }
         }
@@ -1104,14 +1117,16 @@ impl ConvergeWindow {
             return;
         };
         let initial = initial_text(change);
-        if self
-            .field
-            .as_ref()
-            .is_some_and(|field| field.change_id == change.change_id && field.initial == initial)
-        {
+        let proposed = self.proposed.get(&change.change_id).and_then(|first| first.text.as_ref());
+        if self.field.as_ref().is_some_and(|field| {
+            field.change_id == change.change_id
+                && field.initial == initial
+                && field.proposed.as_ref() == proposed
+        }) {
             return;
         }
         let (change_id, initial) = (change.change_id.clone(), initial.to_owned());
+        let proposed = proposed.cloned();
         let text = SharedString::from(self.text(change).to_owned());
         let prompt = change.found.description.is_none().then(strings::converge_field_prompt);
         let state = cx.new(|cx| {
@@ -1130,18 +1145,23 @@ impl ConvergeWindow {
         if had_focus {
             state.read(cx).focus_handle(cx).focus(window, cx);
         }
-        self.field = Some(Field { change_id, initial, state, _changes: changes });
+        self.field = Some(Field { change_id, initial, proposed, state, _changes: changes });
     }
 
     /// Keep `text` of the field as the choice for its change, unless it is the first text. An
-    /// empty text that a copy gave stays a choice.
+    /// empty text that a copy gave stays a choice. An edit back to the first text that the user
+    /// replaced is no choice, but only while that is still the first text.
     fn typed(&mut self, text: SharedString) {
-        if let Some(Field { change_id, initial, .. }) = &self.field {
-            let proposed = self.proposed.get(change_id).and_then(|first| first.text.as_ref());
+        if let Some(Field { change_id, initial, proposed, .. }) = &self.field {
             let choice = &mut self.choices.entry(change_id.clone()).or_default().text;
             if choice.as_ref() != Some(&text) {
-                let chosen = text.as_ref() != initial || proposed == Some(&text);
+                let chosen = text.as_ref() != initial || proposed.as_ref() == Some(&text);
                 *choice = chosen.then_some(text);
+            }
+            if choice != proposed {
+                self.described.entry(change_id.clone()).or_insert_with(|| proposed.clone());
+            } else if self.described.get(change_id) == Some(proposed) {
+                self.described.remove(change_id);
             }
         }
     }
@@ -1383,6 +1403,7 @@ impl ConvergeWindow {
     /// Remove all the changes after their write, with the choices for them.
     fn empty(&mut self) {
         self.choices.clear();
+        self.described.clear();
         self.proposed.clear();
         self.fixes.clear();
         self.run += 1;
