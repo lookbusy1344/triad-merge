@@ -22,7 +22,7 @@ pub mod jj_config;
 pub mod jj_native;
 pub mod native;
 pub mod origin;
-mod own_writes;
+pub mod own_writes;
 pub mod recovery;
 pub mod replay;
 pub mod repository;
@@ -36,7 +36,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::io::{WriteError, write_atomic, write_atomic_with};
+use crate::io::{WriteError, write_atomic, write_atomic_checked};
 use camino::Utf8PathBuf;
 use merge_content::{ByteLimit, LimitError};
 use merge_core::boundaries::Boundaries;
@@ -135,6 +135,10 @@ pub enum SessionError {
     /// Both sides of a diff save to one file and hold different text: neither is written.
     #[error("cannot save {}: both sides are this file, with different edits", path.display())]
     SameFile { path: PathBuf },
+    /// The file holds a text that another program wrote, which the user has not seen. It is
+    /// not written.
+    #[error("cannot save {}: it changed on disk", path.display())]
+    ChangedOnDisk { path: PathBuf },
     /// OUTPUT's directory is missing or not a directory, so no save could write it.
     #[error("cannot write {}: {}: {source}", path.display(), dir.display())]
     OutputDir { path: PathBuf, dir: PathBuf, source: std::io::Error },
@@ -524,20 +528,27 @@ impl EncodedOutput {
 
 /// Write `chunks`, pieces of one text split at `char` boundaries such as a rope's, to `path`
 /// in `encoding` with its byte order mark, as [`write_atomic`] does. No piece is copied
-/// into one string first.
+/// into one string first. `before_replace` runs between the write of the temporary file and
+/// its rename over `path`.
 ///
 /// # Errors
 ///
-/// [`SessionError::Encode`] when `encoding` cannot hold a character of the text, and
-/// [`SessionError::Write`] when `path` cannot be written; it is then unchanged.
-pub fn save_text<'t, C>(path: &Path, encoding: Encoding, chunks: C) -> Result<(), SessionError>
+/// [`SessionError::Encode`] when `encoding` cannot hold a character of the text,
+/// [`SessionError::Write`] when `path` cannot be written, and the error `before_replace`
+/// returns. `path` is then unchanged.
+pub(crate) fn save_text<'t, C>(
+    path: &Path,
+    encoding: Encoding,
+    chunks: C,
+    before_replace: &dyn Fn() -> Result<(), SessionError>,
+) -> Result<(), SessionError>
 where
     C: IntoIterator<Item = &'t str> + Clone,
 {
     encoding
         .holds(chunks.clone())
         .map_err(|source| SessionError::Encode { path: path.to_owned(), source })?;
-    write_atomic_with(path, |out| {
+    write_atomic_checked(path, before_replace, |out| {
         out.write_all(encoding.bom())?;
         chunks.into_iter().try_for_each(|chunk| {
             // `holds` checked every character, so this encodes; an error stays typed.
@@ -677,11 +688,12 @@ mod tests {
     fn a_text_is_saved_chunk_by_chunk_after_its_byte_order_mark() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("out.txt");
-        save_text(&path, Encoding::Utf16LeBom, std::iter::repeat_n("é\n", LINES)).unwrap();
+        save_text(&path, Encoding::Utf16LeBom, std::iter::repeat_n("é\n", LINES), &|| Ok(()))
+            .unwrap();
         // `é\n` is E9 00 0A 00 in UTF-16LE.
         let expected = [&[0xFF, 0xFE][..], &[0xE9, 0x00, 0x0A, 0x00].repeat(LINES)].concat();
         assert_eq!(std::fs::read(&path).unwrap(), expected);
-        save_text(&path, Encoding::Utf8Bom, ["a", "é\n"]).unwrap();
+        save_text(&path, Encoding::Utf8Bom, ["a", "é\n"], &|| Ok(())).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), [0xEF, 0xBB, 0xBF, b'a', 0xC3, 0xA9, b'\n']);
     }
 
@@ -689,7 +701,8 @@ mod tests {
     fn a_windows_1252_text_saves_one_byte_per_character() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("out.txt");
-        save_text(&path, Encoding::Windows1252, ["caf", "é \u{201C}q\u{201D}\n"]).unwrap();
+        save_text(&path, Encoding::Windows1252, ["caf", "é \u{201C}q\u{201D}\n"], &|| Ok(()))
+            .unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"caf\xE9 \x93q\x94\n");
     }
 
@@ -699,8 +712,9 @@ mod tests {
         let path = dir.path().join("out.txt");
         std::fs::write(&path, b"before\n").unwrap();
         // `ł` sits on line 3, in the third chunk.
-        let error = save_text(&path, Encoding::Windows1252, ["a\n", "b\n", "Zdzisław\n"])
-            .expect_err("Windows-1252 has no byte for `ł`");
+        let error =
+            save_text(&path, Encoding::Windows1252, ["a\n", "b\n", "Zdzisław\n"], &|| Ok(()))
+                .expect_err("Windows-1252 has no byte for `ł`");
         assert!(
             matches!(&error, SessionError::Encode { path: p, source }
             if *p == path
@@ -719,7 +733,7 @@ mod tests {
     fn a_text_saved_into_a_missing_directory_names_the_path_and_writes_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("missing").join("out.txt");
-        match save_text(&path, Encoding::Utf8, ["a\n"]) {
+        match save_text(&path, Encoding::Utf8, ["a\n"], &|| Ok(())) {
             Err(SessionError::Write(WriteError { path: named, .. })) => assert_eq!(named, path),
             other => panic!("expected a write error, got {other:?}"),
         }

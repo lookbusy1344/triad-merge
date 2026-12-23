@@ -48,16 +48,19 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), WriteError> {
     write_replacing(path, Access::Shared, |file| file.write_all(bytes))
 }
 
-/// Write what `write` writes, buffered, as [`write_atomic`] does.
+/// Write what `write` writes, buffered, as [`write_atomic`] does. `before_replace` runs
+/// between the write of the temporary file and its rename over `path`.
 ///
 /// # Errors
 ///
-/// As [`write_atomic`], and the error `write` returns.
-pub fn write_atomic_with(
+/// As [`write_atomic`], and the errors `write` and `before_replace` return. `path` is then
+/// unchanged.
+pub(crate) fn write_atomic_checked<E: From<WriteError>>(
     path: &Path,
+    before_replace: &dyn Fn() -> Result<(), E>,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
-) -> Result<(), WriteError> {
-    write_replacing(path, Access::Shared, |file| {
+) -> Result<(), E> {
+    write_replacing_checked(path, Access::Shared, before_replace, |file| {
         let mut buffered = io::BufWriter::new(file);
         write(&mut buffered)?;
         buffered.flush()
@@ -307,12 +310,12 @@ fn write_replacing(
     write_replacing_checked(path, access, &|| Ok(()), write)
 }
 
-fn write_replacing_checked(
+fn write_replacing_checked<E: From<WriteError>>(
     path: &Path,
     access: Access,
-    before_replace: &dyn Fn() -> Result<(), WriteError>,
+    before_replace: &dyn Fn() -> Result<(), E>,
     write: impl FnOnce(&mut fs::File) -> io::Result<()>,
-) -> Result<(), WriteError> {
+) -> Result<(), E> {
     let fail = |source| WriteError { path: path.to_owned(), source };
     let target = match access {
         Access::File { .. } => Cow::Borrowed(path),
@@ -561,7 +564,7 @@ mod tests {
             fs::write(&path, b"old").expect("seed");
             fs::set_permissions(&path, fs::Permissions::from_mode(PRIVATE)).expect("chmod");
             let mut seen = Vec::new();
-            write_atomic_with(&path, |out| {
+            write_atomic_checked(&path, &|| Ok::<_, WriteError>(()), |out| {
                 seen = other_modes(dir.path(), &path);
                 out.write_all(b"secret")
             })

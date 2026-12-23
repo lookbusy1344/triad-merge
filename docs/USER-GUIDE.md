@@ -101,7 +101,7 @@ A block that is deleted at one location and inserted one time at a different loc
 
 ![The diff window: two Python files side by side, with moved code in teal and a pill naming the line of its other end](../images/diff.png)
 
-If a file changes on disk, the pane loads it again. If the pane has unsaved edits, it asks first. The caret and the view stay on their lines. If triad cannot read the file, the pane keeps its text, and a banner above the panes gives the reason. triad also follows file symlinks, for example the working-tree links of `git difftool -d`. If a link is replaced, triad watches the new target file.
+If a file changes on disk, the pane loads it again. If the pane has unsaved edits, it asks first. A save also asks first if the file holds a text that you have not seen. Keep Mine keeps your edits, and the next save replaces the file. The caret and the view stay on their lines. If triad cannot read the file, the pane keeps its text, and a banner above the panes gives the reason. triad also follows file symlinks, for example the working-tree links of `git difftool -d`. If a link is replaced, triad watches the new target file.
 
 The diffs of triad open a conflicted file in the merge window, not in the diff window (§3, Diff the working copy). A tool diff, the open dialog and `absorb` show conflict markers as text, below a banner. If your working-copy file gets markers while the diff is open, click Resolve in the banner. The conflict opens in the merge window. When you finish there, the diff shows the result.
 

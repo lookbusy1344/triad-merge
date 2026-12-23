@@ -13,6 +13,7 @@ use vcs::{Repository, RevSpec, VcsError};
 use crate::origin::{
     GIT_DIFFTOOL_RIGHT, GitCopy, JJ_DIFF_RIGHT, git_diff_copy, jj_diff_copy, jj_diff_side,
 };
+use crate::own_writes::FileText;
 use crate::repository::{RunRepository, WorkingCopy};
 use crate::{SessionError, read_text, save_text};
 
@@ -196,6 +197,33 @@ pub struct SideSave {
     pub path: PathBuf,
     pub encoding: Encoding,
     pub text: Rope,
+    /// The texts that the file can hold for the write to replace it: the last one that the
+    /// user saw or saved, and those of the saves that started before.
+    pub expected: Vec<FileText>,
+}
+
+impl SideSave {
+    /// Refuse a file that holds a text which is neither expected nor the text to write. A
+    /// missing file loses nothing, and the write itself refuses what is not a file.
+    fn check_unchanged(&self) -> Result<(), SessionError> {
+        let fail = |source| SessionError::Read { path: self.path.clone(), source };
+        match std::fs::metadata(&self.path) {
+            Ok(found) if found.is_file() => {}
+            Ok(_) => return Ok(()),
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                return Ok(());
+            }
+            Err(error) => return Err(fail(error)),
+        }
+        // A rope clone shares its chunks.
+        let written = FileText::from_rope(self.text.clone(), self.encoding);
+        for text in self.expected.iter().chain([&written]) {
+            if text.is_in(&self.path).map_err(fail)? {
+                return Ok(());
+            }
+        }
+        Err(SessionError::ChangedOnDisk { path: self.path.clone() })
+    }
 }
 
 /// What a diff window's save did: each side's write, in order, and the snapshot of jj's
@@ -209,7 +237,8 @@ pub struct Saved {
 /// Write each of `sides` to its path, then snapshot `working_copy` when a write succeeded,
 /// as a jj command would (spec §6.1). A failed write leaves the other sides written. Sides
 /// that resolve to one file, by path or through symbolic links, and hold different text are
-/// not written: either write would replace the other's edits.
+/// not written: either write would replace the other's edits. A side whose file holds a text
+/// that is not in [`SideSave::expected`] is not written: another program changed the file.
 #[must_use]
 pub fn save(sides: &[SideSave], working_copy: Option<&WorkingCopy>) -> Saved {
     let files: Vec<PathBuf> = sides.iter().map(|side| file_of(&side.path)).collect();
@@ -225,7 +254,7 @@ pub fn save(sides: &[SideSave], working_copy: Option<&WorkingCopy>) -> Saved {
             if clashes(at) {
                 return Err(SessionError::SameFile { path: side.path.clone() });
             }
-            save_text(&side.path, side.encoding, side.text.chunks())
+            save_text(&side.path, side.encoding, side.text.chunks(), &|| side.check_unchanged())
         })
         .collect();
     let snapshot =

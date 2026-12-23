@@ -158,8 +158,10 @@ impl Namer {
                     &[("path", shown(path).as_str().into()), ("detail", Arg::Text(&detail))],
                 )
             }
-            // Label counts and command files come from the command line.
+            // Label counts and command files come from the command line. The diff window asks
+            // about a file that changed on disk.
             SessionError::Labels(_)
+            | SessionError::ChangedOnDisk { .. }
             | SessionError::Commands { .. }
             | SessionError::ListingChanged { .. } => error.to_string(),
         }

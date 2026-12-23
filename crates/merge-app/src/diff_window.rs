@@ -2159,8 +2159,9 @@ impl DiffWindow {
         }
     }
 
-    /// Take the results of a save's writes: an alert for each side that failed, which keeps
-    /// its marker, as does a side edited while its write ran. The window exits when an exit
+    /// Take the results of a save's writes: an alert for each side that failed, or the
+    /// question of a change on disk where the file changed. The side keeps its marker, as
+    /// does a side edited while its write ran. The window exits when an exit
     /// was asked for and this save leaves nothing unsaved ([`SaveReport::exit`]).
     fn saved(&mut self, saved: DiffSaved, window: &mut Window, cx: &mut Context<Self>) {
         let SaveReport { failed, snapshot, exit } = self.session.saved(saved);
@@ -2168,7 +2169,12 @@ impl DiffWindow {
         for side in SIDES {
             self.refresh_title(side);
         }
-        for (_, error) in &failed {
+        for (side, error) in &failed {
+            if matches!(error, SessionError::ChangedOnDisk { .. }) {
+                // The save can come before the watcher tells of the change, or without it.
+                self.disk_changed(*side, window, cx);
+                continue;
+            }
             let detail = crate::error_text::describe(error);
             let answer = window.prompt(
                 PromptLevel::Critical,
@@ -2344,6 +2350,8 @@ impl DiffWindow {
                 // The file may have changed again while the prompt was open.
                 if reload {
                     this.read_disk(side, OnRead::Reload, window, cx);
+                } else {
+                    this.session.keep_mine(side, &text);
                 }
             }));
         })
