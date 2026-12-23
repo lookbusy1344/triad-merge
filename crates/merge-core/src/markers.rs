@@ -278,13 +278,6 @@ fn parse_at(content: &str, len: usize, max_lines: usize) -> Result<Sections, Mar
             (Some(conflict), Some(Kind::End)) => {
                 let body = &content[conflict.offset + conflict.marker.len()..offset];
                 let hunk = hunk(conflict, body, (number, line), len)?;
-                if hunk.sides.len() > MAX_SIDES {
-                    return Err(MarkerError::TooManySides {
-                        line: conflict.start,
-                        sides: hunk.sides.len(),
-                        max: MAX_SIDES,
-                    });
-                }
                 let plain = &content[plain_start..conflict.offset];
                 if labels.is_none() {
                     let count = hunk.sides.len();
@@ -417,12 +410,15 @@ fn git_hunk(
 
 /// jj's styles: `+++++++` before a side, `-------` before a base, `%%%%%%%` before a diff from
 /// a base to a side.
+///
+/// [`check_shape`] first bounds the sides and bases, so markers cannot fill memory with them.
 fn jj_hunk(start: usize, body: &str, len: usize) -> Result<Hunk, MarkerError> {
     enum Section {
         Side,
         Base,
         Diff,
     }
+    check_shape(start, body, len)?;
     let mut hunk = Hunk {
         sides: Vec::new(),
         bases: Vec::new(),
@@ -475,10 +471,27 @@ fn jj_hunk(start: usize, body: &str, len: usize) -> Result<Hunk, MarkerError> {
             }
         }
     }
-    if hunk.sides.len() >= MIN_SIDES && hunk.sides.len() == hunk.bases.len() + 1 {
-        Ok(hunk)
+    Ok(hunk)
+}
+
+/// Whether the markers in `body`, of the jj conflict that starts at line `start`, open at least
+/// two sides, at most [`MAX_SIDES`], and one base fewer.
+fn check_shape(start: usize, body: &str, len: usize) -> Result<(), MarkerError> {
+    let (sides, bases) = body
+        .split_inclusive('\n')
+        .filter_map(|line| marker(line, Some(len)))
+        .fold((0, 0), |(sides, bases), (kind, _, _)| match kind {
+            Kind::Add => (sides + 1, bases),
+            Kind::Remove => (sides, bases + 1),
+            Kind::Diff => (sides + 1, bases + 1),
+            _ => (sides, bases),
+        });
+    if sides < MIN_SIDES || sides != bases + 1 {
+        Err(MarkerError::Shape { line: start, sides, bases })
+    } else if sides > MAX_SIDES {
+        Err(MarkerError::TooManySides { line: start, sides, max: MAX_SIDES })
     } else {
-        Err(MarkerError::Shape { line: start, sides: hunk.sides.len(), bases: hunk.bases.len() })
+        Ok(())
     }
 }
 
@@ -825,6 +838,22 @@ mod tests {
     /// One line of `len` `<` for each of `lengths`, longest first.
     fn runs(lengths: std::ops::RangeInclusive<usize>) -> String {
         lengths.rev().map(|len| "<".repeat(len) + "\n").collect()
+    }
+
+    /// The sections of a conflict are counted before any is read, so the bad diff line in the
+    /// first one does not show.
+    #[test]
+    fn the_sections_of_a_jj_conflict_are_counted_before_they_are_read() {
+        let conflict = |sections: &str| format!("<<<<<<<\n%%%%%%%\nbad\n{sections}>>>>>>>\n");
+        assert_eq!(
+            error(&conflict(&"+++++++\n".repeat(20))),
+            MarkerError::Shape { line: 1, sides: 21, bases: 1 }
+        );
+        assert_eq!(
+            error(&conflict(&"-------\n+++++++\n".repeat(20).replacen("-------\n", "", 1))),
+            MarkerError::TooManySides { line: 1, sides: 21, max: 16 }
+        );
+        assert_eq!(error(&conflict("+++++++\n")), MarkerError::BadDiffLine { line: 3 });
     }
 
     #[test]
