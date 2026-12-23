@@ -171,7 +171,7 @@ Point at a mark to see the name of the character and its ASCII: `U+0430 CYRILLIC
 
 ## 3. jj
 
-Sections without a mark operate the same in git (§4). Sections with the mark *jj-enabled* use data that only jj records: conflicts in commits, the operation log, the evolog, and the commits that wrote each line. git has no equivalent of these features.
+Sections without a mark operate the same in git (§4). Sections with the mark *jj-enabled* use data that only jj records: conflicts in commits, change IDs, the operation log, the evolog, and rewrites that rebase descendants. git has no equivalent of these features.
 
 ### From jj's own commands
 
@@ -373,7 +373,7 @@ The `--inspect` list exits with code 0 if nothing is different, for example afte
 
 ### Converge a divergent change (jj-enabled)
 
-A change is divergent when two or more visible commits have its change ID. `jj log` shows `/0`, `/1` and so on after the ID of each copy. This occurs, for example, when you edit a change on two computers. `converge` replaces these copies with one commit, as `jj converge` does.
+A change is divergent when two or more visible commits have its change ID. `jj log` shows `/0`, `/1` and so on after the ID of each copy. This occurs, for example, when you edit a change on two computers. `converge` replaces these copies with one commit, as `jj converge` does. If you know git, first read [Divergent changes and branches that diverge](#divergent-changes-and-branches-that-diverge).
 
 ```sh
 triad-merge converge                             # a window with the divergent changes
@@ -415,6 +415,34 @@ If a value needs a choice, `--headless` names its flag and shows the value of ea
 `COPY` is a commit ID, or a different revset that gives one copy. If the new commit contains a conflict, the exit code is 1. Resolve it with `triad-merge stack` or `triad-merge resolve -r CHANGE`.
 
 `converge` does not change an immutable copy. If you pushed one copy to `main`, `--list` names that copy, and there is nothing to converge. `jj abandon` then removes the copy that you do not want.
+
+#### Divergent changes and branches that diverge
+
+Branches diverge when people add new commits, in git and in jj. A change becomes divergent when one existing change is rewritten in two ways. Only jj has divergent changes.
+
+| | Branches that diverge | A divergent change |
+|---|---|---|
+| Cause | Two people add different commits to the same parent | One change is rewritten in two ways, for example by an edit, a new description or a rebase |
+| Change IDs | Each commit has its own | The copies share one |
+| What you want | To keep all the commits | To have one commit again |
+| Solution | A merge (`jj new B C`) or a rebase | `converge` |
+
+```text
+Branches that diverge            A divergent change
+
+A ─┬─ B  (change qrs)            zxy (hidden) ─┬─ zxy/0  (commit 1a2b)
+   └─ C  (change tuv)                          └─ zxy/1  (commit 3c4d)
+
+Lines go from parent to child    Lines go from the old version to the new versions
+```
+
+A commit never changes, in git or in jj. An amend or a rebase writes a new commit with a new commit ID. jj adds the change: it has a stable change ID, and each rewrite gives it a new commit. You can thus modify a change, and its ID stays the same.
+
+git has no such ID. If two people amend the same git commit, git shows two commits with no relation between them. In jj, the two commits have the same change ID, and the evolog records the earlier versions of each. jj can thus find the version that the copies come from, and merge the copies against it.
+
+To keep only one copy, remove the other with `jj abandon COMMIT`. To keep both as different changes, give one a new change ID with `jj metaedit --update-change-id COMMIT`. `COMMIT` is the commit ID of a copy.
+
+`jj converge` asks its questions in the terminal, and does not open triad. It writes file conflicts into the new commit, and you resolve them later. `triad-merge converge` lets you resolve them in its window before it writes the commit.
 
 ### Reuse an earlier resolution (jj-enabled)
 
@@ -504,7 +532,6 @@ Done writes the choices and closes the window. In the terminal, it then prints h
 
 Undo is always in the header, and is off until a write keeps the window open. It then works until something else changes the repository or its files. `jj undo` in the terminal also reverts the last absorb. If the repository changed after the list, Done refuses. Click Refresh and choose again. Enter in the files or panes also takes Done. To exit with code 0, close the window or press ⌘W. If there is nothing to absorb, `absorb` opens no window and exits with code 0.
 
-
 Absorb and Split into commits share the layout, the dots, the gutter marks, the keys and the menus. They are different in these ways:
 
 | | Absorb | Split into commits |
@@ -571,12 +598,11 @@ For the fifth condition, triad is different from `jj absorb`. `jj absorb` moves 
 
 The list shows conflicted paths and binary files as `skipped`. With `--apply`, each target gets its hunks, the descendants rebase, the new commits go under `@`, and the working copy keeps the other hunks. If the working copy is empty and has no description, triad replaces it with a new one. All of this is one operation, `absorb in triad`, which `jj undo` reverts.
 
-
 ### Split into commits
 
 Divide the work in `@` between new commits, for example one commit for each task. The changes of a commit can be hunks of a file or whole files. `@` keeps its change ID and its description, and gets the changes that you do not send.
 
-Triad writes the commits and their descriptions. A hunk can also be divided by its lines.
+triad writes the commits and their descriptions. A hunk can also be divided by its lines.
 
 ```sh
 triad-merge split                                 # open Split into commits
@@ -986,12 +1012,12 @@ The windows use the language of the system. `ui-language = ja` sets them to Japa
 
 ## 8. Exit codes
 
-| Code | Merge, `resolve` | `edit`, `stage`, `unstage`, `discard` | `diff --inspect` | `stack` | Other commands |
-|---|---|---|---|---|---|
-| 0 | All resolved | Written | Equal | No conflicted commit | Done |
-| 1 | Conflicts left | — | Different | Conflicted commits listed or left | — |
-| 2 | Cancelled | Cancelled | — | — | — |
-| 3 | Error, or a jj-enabled command in git | Error, or `stage`, `unstage` or `discard` in a jj repository | Error | Error | Error |
+| Code | Merge, `resolve` | `edit`, `stage`, `unstage`, `discard` | `diff --inspect` | `inspect` | `stack` | `converge` | Other commands |
+|---|---|---|---|---|---|---|---|
+| 0 | All resolved | Written | Equal | No conflict | No conflicted commit | No divergent change, or written without a conflict | Done |
+| 1 | Conflicts left | — | Different | Conflicts | Conflicted commits listed or left | Divergent changes listed or left, or written with a conflict | — |
+| 2 | Cancelled | Cancelled | — | — | — | — | — |
+| 3 | Error, or a jj-enabled command in git | Error, or `stage`, `unstage` or `discard` in a jj repository | Error | Error | Error | Error, or in git | Error |
 
 If stdout cannot accept a report or a patch, for example on a full disk, the command exits with code 3. It writes the reason to stderr. A reader can stop early, for example `triad-merge diff --inspect --unified a b | head -1`. The command then keeps its own exit code.
 
