@@ -620,6 +620,7 @@ pub(crate) fn render<T: FilesHost>(
         }))
         .children(render_rows(host, cx))
         .children(note.map(|text| pick_list::note(ids.note, text, muted)));
+    let rows = pick_list::with_scrollbar(ids.list, rows, files.selection.scroll());
     div()
         .flex()
         .flex_col()

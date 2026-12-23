@@ -459,14 +459,16 @@ impl Render for HistoryWindow {
         .child(tool_window::header(SUMMARY_ID, summary, [refresh], cx))
         .children(tool_window::status(NOTE_ID, self.note.as_ref(), cx))
         .child(
-            tool_window::body().child(
+            tool_window::body().child(pick_list::with_scrollbar(
+                LIST_ID,
                 self.selection
                     .render(LIST_ID, Self::step, Self::activate, cx)
                     .key_context(versions_context())
                     .on_action(cx.listener(Self::compare_selected))
                     .children(self.render_versions(cx))
                     .children(empty),
-            ),
+                self.selection.scroll(),
+            )),
         )
     }
 }

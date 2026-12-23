@@ -66,7 +66,7 @@ pub const FOOTER_ID: &str = "converge-footer";
 pub const FILES_ID: &str = "converge-files";
 pub const FILES_SUMMARY_ID: &str = "converge-files-summary";
 pub const FILES_NOTE_ID: &str = "converge-files-note";
-const LIST_ID: &str = "converge-list";
+pub const LIST_ID: &str = "converge-list";
 
 /// The files under the changes.
 const FILES: version_files::Ids = version_files::Ids {
@@ -1805,6 +1805,7 @@ impl Render for ConvergeWindow {
             }))
             .children(self.render_changes(cx))
             .children(empty);
+        let changes = pick_list::with_scrollbar(LIST_ID, changes, self.selection.scroll());
         let this = cx.entity().downgrade();
         let title = strings::converge_title();
         tool_window::frame(&self.fit, title, window, cx, move |window, cx| {

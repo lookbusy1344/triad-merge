@@ -34,7 +34,7 @@ pub const NOTE_ID: &str = "stack-note";
 pub const EFFECTS_ID: &str = "stack-effects";
 pub const EMPTY_ID: &str = "stack-empty";
 pub const SUMMARY_ID: &str = "stack-summary";
-const LIST_ID: &str = "stack-list";
+pub const LIST_ID: &str = "stack-list";
 
 /// The id of commit `commit`'s heading, counted from 0.
 #[must_use]
@@ -480,12 +480,14 @@ impl Render for StackWindow {
         ))
         .children(tool_window::status(NOTE_ID, self.note.as_ref(), cx))
         .child(
-            tool_window::body().child(
+            tool_window::body().child(pick_list::with_scrollbar(
+                LIST_ID,
                 self.selection
                     .render(LIST_ID, Self::step, Self::activate, cx)
                     .children(self.render_commits(cx))
                     .children(empty),
-            ),
+                self.selection.scroll(),
+            )),
         )
         .children(self.render_preview(cx))
     }

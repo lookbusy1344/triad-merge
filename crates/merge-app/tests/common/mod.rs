@@ -470,6 +470,21 @@ pub fn is_toggled(
     rendered(cx, window, |window| window.find(id).checked() == Some(true))
 }
 
+/// Click where the foot of the vertical scrollbar of the list `id` is, or would be: in the
+/// 6 px of its thumb, which starts 4 px from the right edge, over the inset of the list.
+pub fn click_bar_foot(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) {
+    const FROM_RIGHT: gpui_kit::Pixels = gpui_kit::px(7.);
+    const FROM_BOTTOM: gpui_kit::Pixels = gpui_kit::px(6.);
+    act(cx, window, |window, cx| {
+        window.render_frame(cx);
+        let size = window.find(id).bounds().size;
+        let foot = gpui_kit::point(size.width - FROM_RIGHT, size.height - FROM_BOTTOM);
+        window.click_at(id, foot, cx);
+    });
+    cx.run_until_parked();
+    settle_scroll(cx, window);
+}
+
 pub fn right_click(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<ElementId>) {
     act(cx, window, |window, cx| {
         window.render_frame(cx);

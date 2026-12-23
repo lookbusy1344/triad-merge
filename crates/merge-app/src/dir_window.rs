@@ -703,12 +703,14 @@ impl Render for DirWindow {
         .child(tool_window::header(SUMMARY_ID, summary, [refresh], cx))
         .children(tool_window::status(NOTE_ID, self.note.as_ref(), cx))
         .child(
-            tool_window::body().child(
+            tool_window::body().child(pick_list::with_scrollbar(
+                LIST_ID,
                 self.selection
                     .render(LIST_ID, Self::step, Self::activate, cx)
                     .children(self.render_files(cx))
                     .children(empty),
-            ),
+                self.selection.scroll(),
+            )),
         )
     }
 }

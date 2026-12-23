@@ -381,6 +381,7 @@ impl Render for EvologWindow {
             }))
             .children(self.render_versions(cx))
             .children(empty);
+        let versions = pick_list::with_scrollbar(LIST_ID, versions, self.selection.scroll());
         let this = cx.entity().downgrade();
         tool_window::frame(&self.fit, title, window, cx, move |_, cx| {
             this.update(cx, EvologWindow::close_requested).unwrap_or(true)

@@ -7,12 +7,12 @@
 use crate::id_chip::{Named, ShortId, chip_id, copyable, id_chip};
 use crate::strings;
 use gpui_kit::assets::IconName;
-use gpui_kit::base::ObservedElement;
+use gpui_kit::base::{ObservedElement, Scrollbar, ScrollbarMode};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::{ActiveTheme as _, Colorize as _, Icon, Sizable as _, Theme};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, FocusHandle, FontWeight, Hsla,
-    InteractiveElement as _, IntoElement as _, KeyBinding, ParentElement as _, Pixels, Role,
+    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels, Role,
     ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _, Styled,
     TestSupportExt as _, Toggled, Window, actions, div, prelude::FluentBuilder as _, px,
 };
@@ -26,6 +26,9 @@ pub(crate) const CONTEXT: &str = "PickList";
 pub(crate) const ROW_HEIGHT: Pixels = px(24.);
 /// A row's side padding (`docs/STYLE.md`).
 pub(crate) const ROW_PADDING: Pixels = px(8.);
+/// The scrollbar of a list, from the edge of the list to the text of its rows: the inset of
+/// the list and the padding of a row.
+const BAR_WIDTH: Pixels = px(12.);
 /// The space either side of a mark.
 const MARK_PADDING: Pixels = px(4.);
 /// The band behind a mark: lime, as the owner chose for jj's `@`, Tailwind's lime-400
@@ -608,6 +611,20 @@ pub(crate) fn list(
         .min_w_0()
         .p(LIST_INSET)
         .overflow_y_scroll()
+}
+
+/// `list`, which scrolls with `scroll`, under a vertical scrollbar. The bar shows only while
+/// the rows are taller than the list. `id` is the ID of the list.
+pub(crate) fn with_scrollbar(
+    id: &'static str,
+    list: impl IntoElement,
+    scroll: &ScrollHandle,
+) -> Div {
+    let bar = Scrollbar::vertical(scroll)
+        .id(SharedString::from(format!("{id}-scrollbar")))
+        .mode(ScrollbarMode::Always)
+        .styles(|styles| styles.track(|track| track.width(BAR_WIDTH)));
+    div().relative().flex().flex_1().min_w_0().min_h_0().child(list).child(bar)
 }
 
 /// A line in a list in `muted`, the theme's muted text colour, such as the empty list's note.

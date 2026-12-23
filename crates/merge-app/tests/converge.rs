@@ -11,8 +11,8 @@ mod jj_repo {
     use merge_app::MergeWindow;
     use merge_app::converge_window::{
         self, ConvergeStart, ConvergeWindow, EMPTY_ID, FIELD_ID, FILES_SUMMARY_ID, FOOTER_ID,
-        NOTE_ID, REFRESH_ID, SUMMARY_ID, WRITE_ID, change_id, copy_id, file_id, outside_id,
-        reason_id, take_id, value_id,
+        LIST_ID, NOTE_ID, REFRESH_ID, SUMMARY_ID, WRITE_ID, change_id, copy_id, file_id,
+        outside_id, reason_id, take_id, value_id,
     };
     use merge_app::diff_window::DiffWindow;
     use merge_app::stack_window::StackWindow;
@@ -31,8 +31,8 @@ mod jj_repo {
         Kind, LIST_INSET, ROW_HEIGHT, SIDE, TEXT_LINE_HEIGHT, assert_frame, assert_refresh,
     };
     use crate::common::{
-        act, bounds, click_and_wait as click, is_enabled, is_selected, is_toggled, label,
-        only_window, press_and_wait as press, right_click, shown, type_text, viewport_width,
+        act, bounds, click_and_wait as click, click_bar_foot, is_enabled, is_selected, is_toggled,
+        label, only_window, press_and_wait as press, right_click, shown, type_text, viewport_width,
         windows,
     };
 
@@ -1750,6 +1750,26 @@ mod jj_repo {
         let heights: Vec<_> =
             (0..MANY).map(|n| bounds(cx, started.window, change_id(n)).size.height).collect();
         assert_eq!(heights, [ROW_HEIGHT; MANY]);
+    }
+
+    /// The bar of the list shows without a scroll: a click at its foot goes to the end.
+    #[gpui_kit::test]
+    fn a_list_longer_than_its_space_has_a_scrollbar(cx: &mut TestAppContext) {
+        let started = start(cx, &diverged(MANY));
+        click_bar_foot(cx, started.window, LIST_ID);
+        let list = bounds(cx, started.window, LIST_ID);
+        let row = bounds(cx, started.window, change_id(MANY - 1));
+        assert_eq!(row.bottom(), list.bottom() - LIST_INSET);
+    }
+
+    /// Without a bar, a click where its foot would be opens the row there.
+    #[gpui_kit::test]
+    fn a_list_that_fits_has_no_scrollbar(cx: &mut TestAppContext) {
+        let started = start(cx, &diverged(2));
+        assert!(is_selected(cx, started.window, copy_id(0)));
+        let closed = bounds(cx, started.window, change_id(1)).top();
+        click_bar_foot(cx, started.window, LIST_ID);
+        assert!(bounds(cx, started.window, change_id(1)).top() < closed, "the change opened");
     }
 
     /// A repository with `count` divergent changes of two copies each.

@@ -7,15 +7,15 @@ mod jj_repo {
         Kind, LIST_INSET, LIST_TOP, ROW_HEIGHT, assert_frame, assert_refresh,
     };
     use crate::common::{
-        act, bounds, click_and_wait as click, is_selected, label, press_and_wait as press, stacked,
-        viewport_width,
+        act, bounds, click_and_wait as click, click_bar_foot, is_selected, label,
+        press_and_wait as press, stacked, viewport_width,
     };
     use gpui_kit::base::Root;
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{AnyWindowHandle, App, Entity, Role, TestAppContext, VisualTestContext};
     use merge_app::stack_window::{
-        self, EMPTY_ID, PREVIEW_ID, Preview, REFRESH_ID, SUMMARY_ID, StackStart, StackWindow,
-        commit_id, path_id,
+        self, EMPTY_ID, LIST_ID, PREVIEW_ID, Preview, REFRESH_ID, SUMMARY_ID, StackStart,
+        StackWindow, commit_id, path_id,
     };
     use merge_app::window::{inherited_pane_pill_id, inherited_pill_id};
     use merge_app::{ExitCode, MergeWindow, WindowSettings};
@@ -490,9 +490,10 @@ mod jj_repo {
         assert_eq!(path.top(), heading.bottom());
     }
 
-    /// In a list longer than its window, headings and paths keep their height.
+    /// In a list longer than its window, headings and paths keep their height, and a click at
+    /// the foot of the scrollbar goes to the end.
     #[gpui_kit::test]
-    fn the_rows_of_many_commits_keep_their_height(cx: &mut TestAppContext) {
+    fn the_rows_of_many_commits_keep_their_height_and_scroll(cx: &mut TestAppContext) {
         /// More commits than the window shows, each with a heading and a path.
         const MANY: usize = 20;
         let fixture = Fixture::new();
@@ -514,6 +515,10 @@ mod jj_repo {
             })
             .collect();
         assert_eq!(heights, [(ROW_HEIGHT, ROW_HEIGHT); MANY]);
+        click_bar_foot(cx, started.window, LIST_ID);
+        let list = bounds(cx, started.window, LIST_ID);
+        let row = bounds(cx, started.window, path_id(MANY - 1, 0));
+        assert_eq!(row.bottom(), list.bottom() - LIST_INSET);
     }
 
     #[gpui_kit::test]
