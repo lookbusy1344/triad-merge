@@ -183,8 +183,20 @@ impl Fixture {
         let commit = self.commit_on(&[absent], message, files);
         let boundary = self.repo.shallow_file().expect("the path of the boundary");
         std::fs::write(boundary, format!("{commit}\n")).expect("the boundary is written");
+        let edit = RefEdit {
+            change: Change::Update {
+                log: LogChange { message: message.into(), ..LogChange::default() },
+                expected: PreviousValue::Any,
+                new: Target::Object(commit),
+            },
+            name: format!("refs/heads/{BRANCH}").try_into().expect("a branch name"),
+            deref: false,
+        };
+        // The reflog must have a committer, and a CI machine has none in its git config.
+        let mut time = gix::date::parse::TimeBuf::default();
+        let signature = signature();
         self.repo
-            .reference(format!("refs/heads/{BRANCH}"), commit, PreviousValue::Any, message)
+            .edit_references_as([edit], Some(signature.to_ref(&mut time)))
             .expect("the branch moves");
         commit
     }
