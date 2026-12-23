@@ -1,13 +1,13 @@
 //! The converge window (spec §7.5.7): each divergent jj change, with the solution that
 //! replaces its copies, over the files that differ between the selected copy and the solution.
 //! The user chooses each value that jj does not find: the parents, the description and the
-//! author. A dry run gives the files. Converge writes the solution of the selected change.
+//! author. A dry run gives the files. Done writes the solutions of all the changes.
 //! Closing the window ends the run: 0 when no divergent change is listed, else 1.
 
 use std::borrow::Cow;
-use std::cmp::Ordering;
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -18,28 +18,29 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity,
     FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, KeyBinding, KeyContext,
-    ParentElement as _, Pixels, Render, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, TestSupportExt as _, Window, actions, div, px, relative,
+    ParentElement as _, Pixels, PromptButton, PromptLevel, Render, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
+    actions, div, px, relative,
 };
 use merge_core::diff::DiffOptions;
 use merge_core::document::MergeOptions;
 use merge_session::invocation::{ConvergeChoices, ConvergeReview};
 use merge_session::jj_native::{
-    ConvergeAuthor, ConvergeMode, ConvergeOutcome, ConvergeRequest, ConvergeValue, Converged,
-    DescriptionChoice, Divergences, DivergentChange, DivergentCopy, Replaced, described,
+    ChangeChoices, ConvergeAllRequest, ConvergeAuthor, ConvergeMode, ConvergeValue, ConvergedAll,
+    ConvergedChange, DescriptionChoice, Divergences, DivergentChange, DivergentCopy, JjError,
+    MergedFile, described,
 };
 use merge_session::repository::Discovery;
 use merge_session::resolve::ResolveError;
 use merge_session::{converge_json, converge_report};
-use vcs::{CommitId, IdKind};
+use vcs::{CommitId, IdKind, VcsError};
 
 use crate::decorations::Fit;
 use crate::menu_button::{Item as MenuItem, RightClickMenu, Run};
 use crate::pick_list::{self, Activate, Framed, Part, State};
 use crate::route_host::{Closing, ask_close, write_button};
-use crate::stack_window::{self, StackStart};
 use crate::tool_window::{self, Note};
-use crate::version_files::{self, FilesHost, Opens, VersionFiles};
+use crate::version_files::{self, FilesHost, Fix, Opens, VersionFiles};
 use crate::window::{Opening, WindowSettings};
 use crate::{ExitCode, button, ignore_closed_view, strings, tooltip};
 
@@ -65,7 +66,7 @@ pub const FOOTER_ID: &str = "converge-footer";
 pub const FILES_ID: &str = "converge-files";
 pub const FILES_SUMMARY_ID: &str = "converge-files-summary";
 pub const FILES_NOTE_ID: &str = "converge-files-note";
-const LIST_ID: &str = "converge-list";
+pub const LIST_ID: &str = "converge-list";
 
 /// The files under the changes.
 const FILES: version_files::Ids = version_files::Ids {
@@ -167,7 +168,7 @@ pub struct ConvergeStart {
     pub cwd: PathBuf,
     /// The search space, joined; empty for jj's `revsets.converge`.
     pub revsets: Vec<String>,
-    /// The merge options of the stack window that takes over after a write with a conflict.
+    /// The merge options of each merge window that resolves a conflict.
     pub options: MergeOptions,
     /// The changes listed before the window opened, shown first; none to list them.
     pub listed: Option<Divergences>,
@@ -202,20 +203,17 @@ struct Field {
     _changes: Subscription,
 }
 
-/// The dry run of the selected change.
+/// The dry run of all the changes.
 enum Preview {
     Running,
-    Ready(Box<Converged>),
+    Ready(Box<ConvergedAll>),
     Failed(SharedString),
 }
 
 /// What runs off the UI thread and holds a close back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Job {
-    /// With `ending`, the run ends when no change is listed.
-    List {
-        ending: bool,
-    },
+    List,
     Write,
 }
 
@@ -238,8 +236,6 @@ pub struct ConvergeWindow {
     job: Option<Job>,
     /// The last write left a conflict.
     conflicted: bool,
-    /// The commits that the writes of this run replaced. The revset can name them by ID.
-    replaced: Arc<Vec<Replaced>>,
     /// The repository is no longer as listed, so a write must wait for Refresh.
     moved: bool,
     /// The question before a close is open.
@@ -258,6 +254,12 @@ pub struct ConvergeWindow {
     proposed: HashMap<String, Choices>,
     /// The reason for the choice of each value, escaped. Empty after the first list.
     reasons: Vec<(ConvergeValue, SharedString)>,
+    /// The files of each change that the user fixed, by its full change ID, in the order of
+    /// the saves. Done writes them.
+    fixes: HashMap<String, Arc<Vec<Fix>>>,
+    /// The conflicts that cannot open here, such as those of binary files, by full change ID
+    /// and path. They do not stop Done.
+    refused: HashSet<(String, Utf8PathBuf)>,
     field: Option<Field>,
     preview: Option<Preview>,
     /// Counts the dry runs, so that the result of an earlier one is dropped.
@@ -291,7 +293,6 @@ pub fn start(
             listed: None,
             job: None,
             conflicted: false,
-            replaced: Arc::default(),
             moved: false,
             asking: false,
             note: None,
@@ -302,6 +303,8 @@ pub fn start(
             choices: HashMap::new(),
             proposed: HashMap::new(),
             reasons: Vec::new(),
+            fixes: HashMap::new(),
+            refused: HashSet::new(),
             field: None,
             preview: None,
             run: 0,
@@ -309,7 +312,7 @@ pub fn start(
         },
     );
     crate::window::then_update(opening, cx, move |view, cx| {
-        tool_window::on_finish(view, |view, _, cx| version_files::finished(view, cx), cx);
+        tool_window::on_finish(view, version_files::finished, cx);
         view.update(cx, |this, cx| match this.start.listed.take() {
             Some(listed) => {
                 this.propose(&listed);
@@ -333,7 +336,7 @@ fn initial_text(change: &DivergentChange) -> &str {
 /// The choices for a change that is listed again.
 struct Carried {
     choices: Choices,
-    /// A choice has no copy now, and the solution takes the value that jj finds.
+    /// A choice has no copy now.
     reverted: bool,
 }
 
@@ -362,6 +365,25 @@ impl Choices {
         }
     }
 
+    /// The values of the newest copy of `change` for those that jj does not find.
+    fn newest(change: &DivergentChange) -> Self {
+        // The first of the copies of one second, as `/0` is the first that jj lists.
+        let newest = |allowed: fn(&DivergentCopy) -> bool| {
+            let copies = change.copies.iter().filter(|copy| allowed(copy)).rev();
+            copies.max_by_key(|copy| copy.time.seconds)
+        };
+        let found = &change.found;
+        let open = |found: bool| newest(|_| true).filter(|_| !found);
+        Self {
+            parents: newest(|copy| copy.parents_allowed)
+                .filter(|_| found.parents.is_none())
+                .map(|copy| copy.id.clone()),
+            author: open(found.author.is_some()).map(|copy| copy.id.clone()),
+            text: open(found.description.is_some())
+                .map(|copy| SharedString::from(field_text(&copy.description).to_owned())),
+        }
+    }
+
     /// These choices, made on `was`, for `now`. A rewrite, such as a snapshot of `@`, gives a
     /// copy another commit ID, so a choice goes to a copy that has the chosen value.
     fn carried(self, was: Option<&DivergentChange>, now: &DivergentChange) -> Carried {
@@ -375,14 +397,39 @@ impl Choices {
         let parents = self.parents.as_ref().and_then(|chosen| held(chosen, same_parents));
         let author =
             self.author.as_ref().and_then(|chosen| held(chosen, |a, b| a.author == b.author));
-        let reverted = (self.parents.is_some() && parents.is_none() && now.found.parents.is_some())
-            || (self.author.is_some() && author.is_none() && now.found.author.is_some());
+        let reverted = (self.parents.is_some() && parents.is_none())
+            || (self.author.is_some() && author.is_none());
         Carried { choices: Choices { parents, author, text: self.text }, reverted }
     }
 }
 
 fn change_of<'a>(listed: &'a Divergences, change_id: &str) -> Option<&'a DivergentChange> {
     listed.changes.iter().find(|change| change.change_id == change_id)
+}
+
+/// Whether `now` has the copies of `was`, over the same divergent changes.
+fn same_place(was: &DivergentChange, now: &DivergentChange) -> bool {
+    let copies = |change: &DivergentChange| {
+        change.copies.iter().map(|copy| copy.id.clone()).collect::<Vec<_>>()
+    };
+    let over = |change: &DivergentChange| change.over.iter().cloned().collect::<HashSet<_>>();
+    copies(was) == copies(now) && over(was) == over(now)
+}
+
+/// The IDs of the changes of `changes` that `id` is over, directly or through another one.
+fn below<'a>(changes: &'a [DivergentChange], id: &str) -> HashSet<&'a str> {
+    let over = |id: &str| {
+        let change = changes.iter().find(|change| change.change_id == id);
+        change.into_iter().flat_map(|change| &change.over).map(String::as_str)
+    };
+    let mut found = HashSet::new();
+    let mut left: Vec<&str> = over(id).collect();
+    while let Some(next) = left.pop() {
+        if found.insert(next) {
+            left.extend(over(next));
+        }
+    }
+    found
 }
 
 /// Whether `now` can give the parents that `was` has.
@@ -417,6 +464,69 @@ fn differs(change: &DivergentChange, value: ConvergeValue) -> bool {
             ConvergeValue::Author => !same_person(&a.author, &b.author),
         }
     })
+}
+
+/// One change to converge, with what the user chose for it.
+struct Plan {
+    change: String,
+    parents: Option<CommitId>,
+    description: Described,
+    author: Option<CommitId>,
+    fixes: Arc<Vec<Fix>>,
+}
+
+/// The description of a [`Plan`].
+enum Described {
+    /// That of a copy.
+    Of(Option<CommitId>),
+    Text(String),
+}
+
+/// Converge `plans` in one operation, in the jj repository holding `cwd`.
+fn converge_plans(
+    cwd: &Path,
+    revsets: &[String],
+    plans: &[Plan],
+    mode: ConvergeMode<'_>,
+    discovery: &Discovery,
+) -> Result<Option<ConvergedAll>, ResolveError> {
+    let files: Vec<_> = plans.iter().map(|plan| merged_files(&plan.fixes)).collect();
+    let changes: Vec<_> = plans
+        .iter()
+        .zip(&files)
+        .map(|(plan, files)| ChangeChoices {
+            change: &plan.change,
+            parents_of: plan.parents.as_ref().map(CommitId::as_str),
+            description: match &plan.description {
+                Described::Of(copy) => {
+                    copy.as_ref().map(|copy| DescriptionChoice::Of(copy.as_str()))
+                }
+                Described::Text(text) => Some(DescriptionChoice::Text(text)),
+            },
+            author_of: plan.author.as_ref().map(CommitId::as_str),
+            files,
+        })
+        .collect();
+    let request = ConvergeAllRequest { revsets, changes: &changes, mode };
+    merge_session::jj_native::converge_all(cwd, &request, discovery)
+}
+
+/// Whether `error` refuses a copy that another operation rewrote after the list.
+fn names_hidden_copy(error: &ResolveError) -> bool {
+    let ResolveError::Vcs(VcsError::Backend { source, .. }) = error else { return false };
+    matches!(source.downcast_ref(), Some(JjError::HiddenSource(_)))
+}
+
+/// `fixes` as a converge takes them.
+fn merged_files(fixes: &[Fix]) -> Vec<MergedFile<'_>> {
+    fixes
+        .iter()
+        .map(|Fix { path, content, marker_length }| MergedFile {
+            path,
+            content,
+            marker_length: *marker_length,
+        })
+        .collect()
 }
 
 impl ConvergeWindow {
@@ -516,16 +626,19 @@ impl ConvergeWindow {
 
     /// Whether the user made a choice for any change that is not written.
     fn has_choices(&self) -> bool {
-        self.choices.keys().any(|change_id| self.changed(change_id))
+        self.choices.keys().chain(self.fixes.keys()).any(|change_id| self.changed(change_id))
     }
 
-    /// Whether the user changed the choices for the change `change_id` from those that the
-    /// window opened with: the proposal, else none.
+    /// Whether the user fixed a file of the change `change_id`, or changed the choices for it
+    /// from those that the window opened with: the proposal, else none.
     fn changed(&self, change_id: &str) -> bool {
-        self.choices.get(change_id).is_some_and(|choices| match self.proposed.get(change_id) {
-            Some(proposed) => choices != proposed,
-            None => *choices != Choices::default(),
-        })
+        self.fixes.contains_key(change_id)
+            || self.choices.get(change_id).is_some_and(|choices| {
+                match self.proposed.get(change_id) {
+                    Some(proposed) => choices != proposed,
+                    None => *choices != Choices::default(),
+                }
+            })
     }
 
     /// Take the choices and the reasons of the proposal for the one change of `listed`.
@@ -566,28 +679,29 @@ impl ConvergeWindow {
         }
     }
 
-    /// List the changes again, off the UI thread. The choices stay.
-    fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.list(false, cx);
+    /// Whether a file that the user can edit is open, which brings its window forward, or
+    /// loads. A save there is of the merge as it is now, so the merge must not change.
+    fn holds_merge(&self, cx: &mut App) -> bool {
+        self.files.loading() || tool_window::raise(self.files.editing(), cx)
     }
 
-    fn list(&mut self, ending: bool, cx: &mut Context<Self>) {
-        if self.job.is_some() {
+    /// List the changes again, off the UI thread. The choices stay.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.job.is_some() || self.holds_merge(cx) {
             return;
         }
-        self.job = Some(Job::List { ending });
+        self.job = Some(Job::List);
         let ConvergeStart { cwd, revsets, discovery, .. } = &self.start;
         let (cwd, revsets, discovery) = (cwd.clone(), revsets.clone(), discovery.clone());
-        let replaced = Arc::clone(&self.replaced);
         let listed = cx.background_spawn(async move {
-            merge_session::jj_native::divergences_after(&cwd, &revsets, &replaced, &discovery)
+            merge_session::jj_native::divergences(&cwd, &revsets, &discovery)
         });
         tool_window::receive(listed, Self::listed, cx);
         cx.notify();
     }
 
     fn listed(&mut self, listed: Result<Divergences, ResolveError>, cx: &mut Context<Self>) {
-        let ending = self.job.take() == Some(Job::List { ending: true });
+        self.job = None;
         if self.end_if_closing(cx) {
             if let Err(error) = &listed {
                 tracing::warn!(%error, "listing failed as the window closed; the run ends anyway");
@@ -601,18 +715,10 @@ impl ConvergeWindow {
                 }
                 self.moved = false;
                 self.show(listed);
-                if ending && self.changes().is_empty() {
-                    self.close.request(None, false, self.code(), cx);
-                    return;
-                }
                 self.start_preview(cx);
             }
             Err(error) => {
                 self.note = Some(Note::failed(&error));
-                // After a write, the listed changes have no preview.
-                if self.preview.is_none() {
-                    self.start_preview(cx);
-                }
             }
         }
         cx.notify();
@@ -642,11 +748,51 @@ impl ConvergeWindow {
                 .collect();
             reverted
         };
-        // The user has no news of a copy that the proposal alone names.
+        // The user has no news of a copy that they did not choose.
+        let chosen = self.choices.keys().any(|id| self.changed(id));
         carry(&mut self.proposed);
         let reverted = carry(&mut self.choices);
-        if reverted {
+        // A proposal leaves a value open for the user to choose.
+        if self.start.review.is_none() {
+            for change in &listed.changes {
+                let newest = Choices::newest(change);
+                for choices in [&mut self.proposed, &mut self.choices] {
+                    match choices.entry(change.change_id.clone()) {
+                        Entry::Vacant(entry) => {
+                            entry.insert(newest.clone());
+                        }
+                        Entry::Occupied(mut entry) => {
+                            let kept = entry.get_mut();
+                            kept.parents = kept.parents.take().or_else(|| newest.parents.clone());
+                            kept.author = kept.author.take().or_else(|| newest.author.clone());
+                        }
+                    }
+                }
+            }
+        }
+        if chosen && reverted {
             self.note = Some(Note::warning(strings::converge_choice_gone()));
+        }
+        // A fix is of the merge of the copies it was made on, and of those below them.
+        let same: HashSet<&str> = listed
+            .changes
+            .iter()
+            .filter(|now| {
+                let was = before.as_ref().and_then(|before| change_of(before, &now.change_id));
+                was.is_some_and(|was| same_place(was, now))
+            })
+            .map(|now| now.change_id.as_str())
+            .collect();
+        let kept: HashSet<&str> = same
+            .iter()
+            .copied()
+            .filter(|id| below(&listed.changes, id).iter().all(|id| same.contains(id)))
+            .collect();
+        let fixed = self.fixes.len();
+        self.fixes.retain(|id, _| kept.contains(id.as_str()));
+        self.refused.retain(|(id, _)| kept.contains(id.as_str()));
+        if self.fixes.len() < fixed {
+            self.note = Some(Note::warning(strings::converge_fixes_gone()));
         }
         self.listed = Some(listed);
         self.change = self
@@ -683,7 +829,8 @@ impl ConvergeWindow {
         self.change = change;
         self.copy = 0;
         self.select_copy_row();
-        self.start_preview(cx);
+        self.files.clear();
+        version_files::list(self, cx);
         cx.notify();
     }
 
@@ -708,53 +855,44 @@ impl ConvergeWindow {
         cx.notify();
     }
 
-    /// Enter: select another change, or converge the selected one.
+    /// Enter: select another change, or converge them all.
     fn activate(&mut self, _: &Activate, window: &mut Window, cx: &mut Context<Self>) {
         match self.item() {
             Some(Item::Change(change)) => self.select_change(change, cx),
-            Some(Item::Copy(_)) => self.write(false, window, cx),
+            Some(Item::Copy(_)) => self.converge(window, cx),
             None => {}
         }
     }
 
-    /// Run the converge of the selected change without a write, off the UI thread, once its
-    /// parents are chosen. The files need no other choice, so the first copy stands in for a
-    /// description or an author that is open.
+    /// Run the converge of all the changes without a write, off the UI thread. A change whose
+    /// parents are open is left out. The files need no other choice, so the first copy stands
+    /// in for a description or an author that is open.
     fn start_preview(&mut self, cx: &mut Context<Self>) {
         self.run += 1;
         self.preview = None;
         self.files.clear();
-        let Some(change) = self.selected() else { return };
-        let Some(first) = change.copies.first() else { return };
-        if self.open_value(change, ConvergeValue::Parents) {
+        let plans = self
+            .changes()
+            .iter()
+            .filter(|change| !self.open_value(change, ConvergeValue::Parents))
+            .map(|change| self.plan(change))
+            .collect::<Vec<_>>();
+        if plans.is_empty() {
             return;
         }
-        let parents = self.parents_copy(change).map(|copy| copy.id.clone());
-        let first = first.id.clone();
-        let change = change.change_id.clone();
         let ConvergeStart { cwd, revsets, discovery, .. } = &self.start;
         let (cwd, revsets, discovery) = (cwd.clone(), revsets.clone(), discovery.clone());
-        let replaced = Arc::clone(&self.replaced);
         let run = self.run;
         self.preview = Some(Preview::Running);
         let previewed = cx.background_spawn(async move {
-            let request = ConvergeRequest {
-                revsets: &revsets,
-                change: Some(&change),
-                parents_of: parents.as_ref().map(CommitId::as_str),
-                description: Some(DescriptionChoice::Of(first.as_str())),
-                author_of: Some(first.as_str()),
-                replaced: &replaced,
-                mode: ConvergeMode::DryRun,
-            };
-            (run, merge_session::jj_native::converge(&cwd, &request, &discovery))
+            (run, converge_plans(&cwd, &revsets, &plans, ConvergeMode::DryRun, &discovery))
         });
         tool_window::receive(previewed, Self::previewed, cx);
     }
 
     fn previewed(
         &mut self,
-        (run, outcome): (usize, Result<ConvergeOutcome, ResolveError>),
+        (run, outcome): (usize, Result<Option<ConvergedAll>, ResolveError>),
         cx: &mut Context<Self>,
     ) {
         if self.run != run {
@@ -762,12 +900,13 @@ impl ConvergeWindow {
         }
         self.preview = None;
         match outcome {
-            Ok(ConvergeOutcome::Converged(converged)) if self.lists_copies_of(&converged) => {
-                self.preview = Some(Preview::Ready(converged));
+            Ok(Some(converged)) if self.lists_copies_of(&converged) => {
+                self.preview = Some(Preview::Ready(Box::new(converged)));
                 version_files::list(self, cx);
             }
             // The copies are not those of the list.
             Ok(_) => self.moved = true,
+            Err(error) if names_hidden_copy(&error) => self.moved = true,
             Err(error) => {
                 self.preview = Some(Preview::Failed(crate::error_text::describe(&error).into()));
             }
@@ -775,19 +914,76 @@ impl ConvergeWindow {
         cx.notify();
     }
 
-    fn lists_copies_of(&self, converged: &Converged) -> bool {
-        self.selected().is_some_and(|change| {
-            let listed = change.copies.iter().map(|copy| &copy.id);
-            listed.eq(converged.change.copies.iter().map(|copy| &copy.id))
+    fn lists_copies_of(&self, converged: &ConvergedAll) -> bool {
+        converged.changes.iter().all(|ConvergedChange { change, .. }| {
+            self.changes().iter().find(|one| one.change_id == change.change_id).is_some_and(|one| {
+                let listed = one.copies.iter().map(|copy| &copy.id);
+                listed.eq(change.copies.iter().map(|copy| &copy.id))
+            })
         })
     }
 
-    /// The solution of the preview, once it has landed.
-    fn solved(&self) -> Option<&Converged> {
+    /// `change` with the parents and the files chosen for it. Its first copy gives the
+    /// description and the author, which the files do not need.
+    fn plan(&self, change: &DivergentChange) -> Plan {
+        let first = change.copies.first().map(|copy| copy.id.clone());
+        Plan {
+            change: change.change_id.clone(),
+            parents: self.parents_copy(change).map(|copy| copy.id.clone()),
+            description: Described::Of(first.clone()),
+            author: first,
+            fixes: self.fixes.get(&change.change_id).cloned().unwrap_or_default(),
+        }
+    }
+
+    /// The conflicted files of the solution of `change`.
+    fn conflicts_of(&self, change: &DivergentChange) -> usize {
+        self.solved_all()
+            .into_iter()
+            .flat_map(|all| &all.changes)
+            .filter(|one| one.change.change_id == change.change_id)
+            .map(|one| one.solution.conflicts.len())
+            .sum()
+    }
+
+    /// The conflicted files of all the solutions.
+    fn conflicts_left(&self) -> usize {
+        self.solved_all()
+            .map_or(0, |all| all.changes.iter().map(|one| one.solution.conflicts.len()).sum())
+    }
+
+    /// The changes over `change`, whose files merge again when its solution changes.
+    fn over(&self, change: &str) -> HashSet<String> {
+        let changes = self.changes();
+        changes
+            .iter()
+            .map(|one| one.change_id.as_str())
+            .filter(|id| below(changes, id).contains(change))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Drop the fixes of `changes`, whose files merge again, and what is known of their
+    /// conflicts. True when there was a fix.
+    fn forget_files(&mut self, changes: &HashSet<String>) -> bool {
+        let fixed = self.fixes.len();
+        self.fixes.retain(|id, _| !changes.contains(id));
+        self.refused.retain(|(id, _)| !changes.contains(id));
+        self.fixes.len() < fixed
+    }
+
+    /// The solutions of the preview, once it has landed.
+    fn solved_all(&self) -> Option<&ConvergedAll> {
         match &self.preview {
             Some(Preview::Ready(converged)) => Some(converged),
             Some(Preview::Running | Preview::Failed(_)) | None => None,
         }
+    }
+
+    /// The solution of the selected change in the preview.
+    fn solved(&self) -> Option<&ConvergedChange> {
+        let selected = &self.selected()?.change_id;
+        self.solved_all()?.changes.iter().find(|one| one.change.change_id == *selected)
     }
 
     /// Take `value` from copy `copy` of the selected change.
@@ -812,10 +1008,16 @@ impl ConvergeWindow {
                 if !from.parents_allowed || self.takes(change, from, value) {
                     return;
                 }
+                if self.holds_merge(cx) {
+                    return;
+                }
                 let found = change.found.parents.as_ref().is_some_and(|ids| has_parents(from, ids));
                 let taken = taken(found);
-                self.choices.entry(id).or_default().parents = taken;
-                self.start_preview(cx);
+                let over = self.over(&id);
+                if self.fixes.keys().any(|fixed| *fixed == id || over.contains(fixed)) {
+                    return self.ask_to_drop_fixes(id, taken, window, cx);
+                }
+                self.take_parents(id, taken, cx);
             }
             ConvergeValue::Author => {
                 let found = change.found.author.as_ref();
@@ -836,6 +1038,52 @@ impl ConvergeWindow {
         }
         self.note = None;
         cx.notify();
+    }
+
+    /// Take the parents of the copy `taken` for the change `id`, or those that jj finds. The
+    /// files merge again, so the fixes of the last merge go, with those of the changes over it.
+    fn take_parents(&mut self, id: String, taken: Option<CommitId>, cx: &mut Context<Self>) {
+        let mut again = self.over(&id);
+        again.insert(id.clone());
+        self.forget_files(&again);
+        self.choices.entry(id).or_default().parents = taken;
+        self.start_preview(cx);
+        cx.notify();
+    }
+
+    fn ask_to_drop_fixes(
+        &mut self,
+        id: String,
+        taken: Option<CommitId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.asking {
+            return;
+        }
+        self.asking = true;
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &strings::prompt::drop_fixes(),
+            Some(&strings::prompt::drop_fixes_detail()),
+            &[
+                PromptButton::new(strings::prompt::discard()),
+                PromptButton::cancel(strings::prompt::keep_editing()),
+            ],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            const DISCARD: usize = 0;
+            let discard = answer.await.ok() == Some(DISCARD);
+            ignore_closed_view(this.update(cx, |this, cx| {
+                this.asking = false;
+                let selected = this.selected().is_some_and(|change| change.change_id == id);
+                if discard && selected && !this.holds_merge(cx) {
+                    this.take_parents(id, taken, cx);
+                }
+            }));
+        })
+        .detach();
     }
 
     /// Take `value` from the copy under the selection.
@@ -924,13 +1172,13 @@ impl ConvergeWindow {
         cx.notify();
     }
 
-    /// Why Converge is off; none while it can write.
+    /// Why Done is off; none while it can write.
     fn blocked(&self) -> Option<SharedString> {
-        let change = self.selected()?;
+        self.selected()?;
         if self.moved {
             return Some(strings::converge_moved());
         }
-        if let Some(ask) = strings::converge_choose_values(&self.needs(change)) {
+        if let Some(ask) = self.ask() {
             return Some(ask);
         }
         match &self.preview {
@@ -938,6 +1186,53 @@ impl ConvergeWindow {
             Some(Preview::Failed(reason)) => Some(reason.clone()),
             Some(Preview::Running) | None => Some(strings::converge_previewing()),
         }
+    }
+
+    /// What the user must do first: choose a value, or fix the conflicts.
+    fn ask(&self) -> Option<SharedString> {
+        self.ask_value().or_else(|| self.ask_fix())
+    }
+
+    /// The values that the user must choose in the first change that needs a choice.
+    fn ask_value(&self) -> Option<SharedString> {
+        self.changes().iter().enumerate().find_map(|(ix, change)| {
+            Some(self.named(ix, change, strings::converge_choose_values(&self.needs(change))?))
+        })
+    }
+
+    /// The conflicts that the user must fix first. The lowest change comes first, as a fix
+    /// there takes back the fixes of those over it.
+    fn ask_fix(&self) -> Option<SharedString> {
+        self.changes().iter().enumerate().rev().find_map(|(ix, change)| {
+            let conflicts = self.to_fix(change);
+            (conflicts > 0).then(|| self.named(ix, change, strings::converge_fix(conflicts)))
+        })
+    }
+
+    /// `ask` about `change` at place `ix`, after its ID when it is not the selected one.
+    fn named(&self, ix: usize, change: &DivergentChange, ask: SharedString) -> SharedString {
+        match change.copies.first().filter(|_| ix != self.change) {
+            Some(copy) => format!("{}: {ask}", copy.change.id(IdKind::Change)).into(),
+            None => ask,
+        }
+    }
+
+    /// The conflicted files of the solution of `change` that the user can fix here.
+    fn to_fix(&self, change: &DivergentChange) -> usize {
+        self.solved_all()
+            .into_iter()
+            .flat_map(|all| &all.changes)
+            .filter(|one| one.change.change_id == change.change_id)
+            .flat_map(|one| &one.solution.conflicts)
+            .filter(|&path| !self.refused.contains(&(change.change_id.clone(), path.clone())))
+            .count()
+    }
+
+    /// The tooltip of Done: why it is off, else what it writes. None without a change.
+    #[must_use]
+    pub fn write_tip(&self) -> Option<SharedString> {
+        self.selected()?;
+        Some(self.blocked().unwrap_or_else(|| strings::converge_write_tip(self.changes().len())))
     }
 
     fn writing(&self) -> bool {
@@ -958,42 +1253,71 @@ impl ConvergeWindow {
         }
     }
 
-    /// Write the solution of the selected change, off the UI thread, while the repository is
-    /// as the preview read it. `close` closes the window after it.
-    fn write(&mut self, close: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// Write as the button and Enter do. Ask first when a solution keeps a conflict that
+    /// cannot open here.
+    fn converge(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The fix in an open merge is not saved yet.
+        if tool_window::raise(self.files.unfinished(cx), cx) || self.asking || !self.can_write() {
+            return;
+        }
+        let conflicts = self.conflicts_left();
+        if conflicts == 0 {
+            return self.write(window, cx);
+        }
+        self.asking = true;
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &strings::converge_keep_conflicts(conflicts),
+            Some(&strings::prompt::converge_conflicts_detail()),
+            &[
+                PromptButton::new(strings::converge_write()),
+                PromptButton::cancel(strings::prompt::keep_editing()),
+            ],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            const CONVERGE: usize = 0;
+            let agreed = answer.await.ok() == Some(CONVERGE);
+            ignore_closed_view(this.update_in(cx, |this, window, cx| {
+                this.asking = false;
+                if agreed {
+                    this.write(window, cx);
+                }
+            }));
+        })
+        .detach();
+    }
+
+    /// Write the solution of each change in one operation, off the UI thread, while the
+    /// repository is as the preview read it.
+    fn write(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_write() {
             return;
         }
-        let (Some(change), Some(solved)) = (self.selected(), self.solved()) else { return };
-        let operation = solved.rewrite.operation.clone();
-        let description = self.written_description(change).into_owned();
-        let of = |choice: fn(&Choices) -> Option<&CommitId>| {
-            self.chosen_copy(change, choice).map(|copy| copy.id.clone())
-        };
-        let parents = of(|choices| choices.parents.as_ref());
-        let author = of(|choices| choices.author.as_ref());
-        let change = change.change_id.clone();
+        let Some(all) = self.solved_all() else { return };
+        let operation = all.rewrite.operation.clone();
+        let plans = self
+            .changes()
+            .iter()
+            .map(|change| Plan {
+                description: Described::Text(self.written_description(change).into_owned()),
+                author: self
+                    .chosen_copy(change, |choices| choices.author.as_ref())
+                    .map(|copy| copy.id.clone()),
+                ..self.plan(change)
+            })
+            .collect::<Vec<_>>();
         let ConvergeStart { cwd, revsets, discovery, .. } = &self.start;
         let (cwd, revsets, discovery) = (cwd.clone(), revsets.clone(), discovery.clone());
-        let replaced = Arc::clone(&self.replaced);
         self.job = Some(Job::Write);
         self.note = None;
         let written = cx.background_spawn(async move {
-            let request = ConvergeRequest {
-                revsets: &revsets,
-                change: Some(&change),
-                parents_of: parents.as_ref().map(CommitId::as_str),
-                description: Some(DescriptionChoice::Text(&description)),
-                author_of: author.as_ref().map(CommitId::as_str),
-                replaced: &replaced,
-                mode: ConvergeMode::WriteAt(&operation),
-            };
-            merge_session::jj_native::converge(&cwd, &request, &discovery)
+            converge_plans(&cwd, &revsets, &plans, ConvergeMode::WriteAt(&operation), &discovery)
         });
         cx.spawn_in(window, async move |this, cx| {
             let outcome = written.await;
             ignore_closed_view(
-                this.update_in(cx, |this, window, cx| this.wrote(outcome, close, window, cx)),
+                this.update_in(cx, |this, window, cx| this.wrote(outcome, window, cx)),
             );
         })
         .detach();
@@ -1001,52 +1325,35 @@ impl ConvergeWindow {
     }
 
     /// Print what a write did: the report, or its JSON line under `--review --json`.
-    fn tell(&self, converged: &Converged) {
-        if !self.start.review.as_ref().is_some_and(|review| review.json) {
-            return (self.report)(converge_report::converged(converged, false).trim_end());
+    fn tell(&self, converged: ConvergedAll) {
+        let json = self.start.review.as_ref().is_some_and(|review| review.json);
+        // A review is of one change.
+        let one = match converged.one() {
+            Ok(one) => one,
+            Err(all) => return (self.report)(converge_report::converged_all(&all).trim_end()),
+        };
+        if !json {
+            return (self.report)(converge_report::converged(&one, false).trim_end());
         }
-        match converge_json::write_line(converged) {
+        match converge_json::write_line(&one) {
             Ok(line) => (self.report)(&line),
             // The write is in the repository: only its report is lost.
             Err(error) => tracing::warn!(%error, "the JSON report could not be written"),
         }
     }
 
-    /// Remove the change that a write converged, with the preview, which is of the repository
-    /// before the write.
-    fn forget(&mut self, change_id: &str) {
-        self.choices.remove(change_id);
-        self.proposed.remove(change_id);
-        self.run += 1;
-        self.preview = None;
-        self.files.clear();
-        let Some(listed) = &mut self.listed else { return };
-        let Some(gone) = listed.changes.iter().position(|change| change.change_id == change_id)
-        else {
-            return;
-        };
-        listed.changes.remove(gone);
-        match gone.cmp(&self.change) {
-            Ordering::Less => self.change -= 1,
-            Ordering::Equal => (self.change, self.copy) = (0, 0),
-            Ordering::Greater => {}
-        }
-        self.select_copy_row();
-    }
-
     fn wrote(
         &mut self,
-        outcome: Result<ConvergeOutcome, ResolveError>,
-        close: bool,
+        outcome: Result<Option<ConvergedAll>, ResolveError>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.job = None;
-        // A close that waits for the write must not lose what the write leaves behind.
-        let asked = self.close.withdraw();
+        // A close that waits for the write must not lose the choices of a write that fails.
+        let _ = self.close.withdraw();
         let converged = match outcome {
-            Ok(ConvergeOutcome::Converged(converged)) => converged,
-            Ok(ConvergeOutcome::NoDivergence(_) | ConvergeOutcome::NeedsChoice { .. }) => {
+            Ok(Some(converged)) => converged,
+            Ok(None) => {
                 self.moved = true;
                 return cx.notify();
             }
@@ -1057,52 +1364,35 @@ impl ConvergeWindow {
                 return cx.notify();
             }
         };
-        self.tell(&converged);
-        self.forget(&converged.change.change_id);
-        Arc::make_mut(&mut self.replaced).extend_from_slice(&converged.replaced);
-        let gained = |effect: &merge_session::jj_native::CommitEffect| !effect.gained().is_empty();
-        let conflicted = !converged.solution.conflicts.is_empty()
-            || converged.rewrite.rewritten.iter().any(gained);
-        self.conflicted |= conflicted;
-        if (close || asked) && !self.has_choices() {
-            if self.close.request(self.files.open(), self.busy(), self.code(), cx) {
-                window.remove_window();
-            }
-            return;
-        }
-        if converged.rewrite.stale {
+        let stale = converged.rewrite.stale;
+        self.conflicted = converged.changes.iter().any(|one| !one.solution.conflicts.is_empty())
+            || converged.rewrite.rewritten.iter().any(|effect| !effect.gained().is_empty());
+        self.tell(converged);
+        self.empty();
+        if stale {
             // jj lists nothing until the user updates the working copy.
             self.note = Some(Note::warning(strings::working_copy_stale()));
             self.moved = true;
-            cx.notify();
-        } else if conflicted && !asked {
-            return self.open_stack(&converged.change.change_id, window, cx);
-        } else if self.changes().is_empty() {
-            self.close.request(None, false, self.code(), cx);
-            return;
-        } else {
-            self.list(true, cx);
+            return cx.notify();
         }
-        if asked {
-            self.close_requested(window, cx);
+        if self.close.request(None, false, self.code(), cx) {
+            window.remove_window();
         }
     }
 
-    /// Give the window to the stack window, on the conflicts of `change` and its descendants.
-    fn open_stack(&self, change: &str, window: &mut Window, cx: &mut App) {
-        let ConvergeStart { cwd, options, settings, discovery, .. } = &self.start;
-        let start = StackStart {
-            cwd: cwd.clone(),
-            revset: Some(format!("conflicts() & mutable() & change_id({change})::")),
-            options: options.clone(),
-            listed: None,
-            settings: settings.clone(),
-            discovery: discovery.clone(),
-        };
-        if let Some(open) = self.files.open() {
-            tool_window::remove(open, cx);
+    /// Remove all the changes after their write, with the choices for them.
+    fn empty(&mut self) {
+        self.choices.clear();
+        self.proposed.clear();
+        self.fixes.clear();
+        self.run += 1;
+        self.preview = None;
+        self.files.clear();
+        if let Some(listed) = &mut self.listed {
+            listed.changes.clear();
         }
-        stack_window::take_window(start, self.close.handed_over(), window, cx);
+        (self.change, self.copy) = (0, 0);
+        self.select_copy_row();
     }
 
     /// Whether the window may close. A choice that is not written asks first.
@@ -1112,10 +1402,7 @@ impl ConvergeWindow {
         }
         if self.files.open().is_none() && !self.writing() && self.has_choices() {
             self.asking = true;
-            // The write is of the selected change alone.
-            let chosen = self.selected().is_some_and(|change| self.changed(&change.change_id));
-            let can_finish = chosen && self.can_write();
-            ask_close(can_finish, &strings::converge_write(), Self::answered, window, cx);
+            ask_close(self.can_write(), &strings::converge_write(), Self::answered, window, cx);
             return false;
         }
         self.close.request(self.files.open(), self.busy(), self.code(), cx)
@@ -1124,7 +1411,7 @@ impl ConvergeWindow {
     fn answered(&mut self, answer: Closing, window: &mut Window, cx: &mut Context<Self>) {
         self.asking = false;
         match answer {
-            Closing::Done => self.write(true, window, cx),
+            Closing::Done => self.converge(window, cx),
             Closing::Discard => {
                 if self.close.request(self.files.open(), self.busy(), self.code(), cx) {
                     window.remove_window();
@@ -1159,7 +1446,8 @@ impl ConvergeWindow {
                 continue;
             }
             let state = State { selected: selected == Some(Item::Change(ix)), ..State::default() };
-            let row = pick_list::row(change_id(ix), &strings::divergent_row(change), state, cx);
+            let content = strings::divergent_row(change, self.conflicts_of(change));
+            let row = pick_list::row(change_id(ix), &content, state, cx);
             rows.push(
                 row.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.copies_focus.focus(window, cx);
@@ -1219,7 +1507,11 @@ impl ConvergeWindow {
         let theme = cx.theme();
         let muted = pick_list::shaded_muted(theme);
         let open = self.open_value(change, ConvergeValue::Description);
-        let title = strings::divergent_heading(change, (!open).then(|| self.text(change)));
+        let title = strings::divergent_heading(
+            change,
+            (!open).then(|| self.text(change)),
+            self.conflicts_of(change),
+        );
         let reason = |value| {
             let (_, reason) = self.reasons.iter().rfind(|(of, _)| *of == value)?;
             Some(
@@ -1422,17 +1714,23 @@ impl ConvergeWindow {
         })
     }
 
-    /// The status line: the note, or why Converge is off. The footer tells of a preview that
-    /// runs, so that the lists stay in place.
+    /// The status line: the note, or why Done is off. A value to choose is a warning, as
+    /// the user must act. The rows of the changes count the conflicts, and the footer tells of
+    /// a preview that runs, so the lists stay in place.
     fn status(&self) -> Option<Note> {
+        if !self.moved
+            && matches!(self.note, None | Some(Note::Outcome(_)))
+            && let Some(ask) = self.ask_value()
+        {
+            return Some(Note::warning(ask));
+        }
         let failed = match &self.preview {
             Some(Preview::Failed(reason)) if !self.moved => Some(Note::Error(reason.clone())),
             _ => None,
         };
-        let running = matches!(self.preview, Some(Preview::Running))
-            && self.selected().is_some_and(|change| self.needs(change).is_empty())
-            && !self.moved;
-        let blocked = self.blocked().filter(|_| !running);
+        let shown_elsewhere =
+            matches!(self.preview, Some(Preview::Running)) || self.ask_fix().is_some();
+        let blocked = self.blocked().filter(|_| self.moved || !shown_elsewhere);
         tool_window::note_or_blocked(self.note.as_ref().or(failed.as_ref()), blocked)
     }
 }
@@ -1451,9 +1749,14 @@ impl FilesHost for ConvergeWindow {
         Opens { cwd, discovery, diff, settings, watch: *watch }
     }
 
-    /// The selected copy against the solution of the preview.
+    /// The solution of the preview.
     fn compared(&self) -> Option<(&CommitId, &CommitId)> {
-        Some((&self.shown_copy()?.id, &self.solved()?.solution.id))
+        let solution = &self.solved()?.solution.id;
+        Some((solution, solution))
+    }
+
+    fn against_parents(&self) -> bool {
+        true
     }
 
     fn conflicts(&self) -> &[Utf8PathBuf] {
@@ -1461,8 +1764,7 @@ impl FilesHost for ConvergeWindow {
     }
 
     fn heading(&self, files: usize) -> Option<String> {
-        let copy = self.shown_copy()?;
-        Some(strings::converge_files(files, copy.change.id(IdKind::Change), copy.offset))
+        self.solved().map(|_| strings::converge_files(files))
     }
 
     fn has_heading(&self) -> bool {
@@ -1488,10 +1790,29 @@ impl FilesHost for ConvergeWindow {
         if resolved && !self.conflicted { ExitCode::Resolved } else { ExitCode::Conflicts }
     }
 
-    /// The stack window can take the window over after a write, and then no view owns the
-    /// window of a file.
+    /// The window closes after a write, and then no view owns the window of a file. A list
+    /// can change the merge that the files are of.
     fn opens_files(&self) -> bool {
-        !self.writing()
+        self.job.is_none()
+    }
+
+    fn resolves(&self) -> Option<(MergeOptions, String)> {
+        Some((self.start.options.clone(), self.selected()?.change_id.clone()))
+    }
+
+    fn refused(&mut self, owner: String, path: Utf8PathBuf) {
+        self.refused.insert((owner, path));
+    }
+
+    fn fixed(&mut self, owner: String, fix: Fix, cx: &mut Context<Self>) {
+        // The user fixed the files of the changes over this one as they were before the save.
+        let gone = self.forget_files(&self.over(&owner));
+        Arc::make_mut(self.fixes.entry(owner).or_default()).push(fix);
+        self.note = None;
+        if gone {
+            self.note = Some(Note::warning(strings::converge_fixes_gone()));
+        }
+        self.start_preview(cx);
     }
 
     fn leave_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1509,7 +1830,7 @@ impl Render for ConvergeWindow {
             .then(|| pick_list::note(EMPTY_ID, strings::converge_empty(), muted));
         let refresh = tool_window::refresh_button(
             REFRESH_ID,
-            self.job.is_some(),
+            self.busy(),
             cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.note = None;
                 this.refresh(cx);
@@ -1519,8 +1840,8 @@ impl Render for ConvergeWindow {
         let write = write_button(
             WRITE_ID,
             strings::converge_write(),
-            (!self.can_write(), self.blocked()),
-            |this: &mut Self, window, cx| this.write(false, window, cx),
+            (!self.can_write(), self.write_tip()),
+            |this: &mut Self, window, cx| this.converge(window, cx),
             cx,
         );
         let absent = match &self.preview {
@@ -1544,6 +1865,7 @@ impl Render for ConvergeWindow {
             }))
             .children(self.render_changes(cx))
             .children(empty);
+        let changes = pick_list::with_scrollbar(LIST_ID, changes, self.selection.scroll());
         let this = cx.entity().downgrade();
         let title = strings::converge_title();
         tool_window::frame(&self.fit, title, window, cx, move |window, cx| {

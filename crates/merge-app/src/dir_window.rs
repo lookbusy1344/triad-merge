@@ -17,13 +17,13 @@ use gpui_kit::{
 use merge_core::diff::DiffOptions;
 use merge_core::text::Text;
 use merge_session::dir_diff::{self, Change, ChangedFile, Content};
-use merge_session::jj_native::Interdiff;
+use merge_session::jj_native::{ConvergeValue, Interdiff, OldSide};
 use merge_session::native::{self, Against, InterdiffListing, LeftAt, Listing, Revision};
 use merge_session::repository::{Discovery, Handoff};
 
 use crate::conflict_view::{self, Opened};
 use crate::decorations::Fit;
-use crate::diff_window::{ConflictMerge, DiffFile, DiffLookup, DiffSettings, MergeSource};
+use crate::diff_window::{ConflictMerge, DiffFile, DiffLookup, DiffSettings, MergeSource, Origin};
 use crate::image_window::{self, DecodedPair, ImagePair, ImageSide};
 use crate::load_error::LoadError;
 use crate::pick_list::{self, State};
@@ -229,6 +229,27 @@ pub(crate) fn load_interdiff(
     Ok(LoadedFile::Text(Box::new(interdiff_diff(interdiff, texts, file.display_path(), merge))))
 }
 
+/// The sides for the text `file` of `interdiff`, with the right side in the file `result` for
+/// the user to edit. Gives the bytes that it wrote there too.
+pub(crate) fn load_draft(
+    file: &ChangedFile,
+    root: &Path,
+    interdiff: &Interdiff,
+    result: &Path,
+    discovery: &Discovery,
+) -> Result<(LoadedFile, Vec<u8>), LoadError> {
+    let from = left_path(file);
+    let [_, new] = native::interdiff_bytes(root, interdiff, from, &file.path, discovery)?;
+    let new = new.unwrap_or_default();
+    std::fs::write(result, &new).map_err(LoadError::TemporaryFile)?;
+    let texts = native::load_interdiff(root, interdiff, from, &file.path, discovery)?;
+    let diff = interdiff_diff(interdiff, texts, file.display_path(), None);
+    let title = diff.right.origin.name().into_owned();
+    let origin = Origin::Draft { path: result.to_owned(), title };
+    let right = DiffFile { origin, read_only: false, ..diff.right };
+    Ok((LoadedFile::Text(Box::new(ToolDiff { right, ..diff })), new))
+}
+
 /// The image window's sides for an interdiff's image: titled as [`interdiff_diff`] titles
 /// them.
 fn interdiff_images(
@@ -241,8 +262,7 @@ fn interdiff_images(
         Some(bytes) => ImageSide { title, bytes: Some(bytes) },
         None => ImageSide { title: strings::no_file(&shown), bytes: None },
     };
-    let left =
-        side(old, strings::interdiff_side(change, &interdiff.old_info.commit, interdiff.rebased));
+    let left = side(old, old_title(interdiff));
     let right = side(new, strings::interdiff_side(change, &interdiff.new_info.commit, false));
     ImagePair { title: shown, sides: [left, right] }
 }
@@ -261,6 +281,18 @@ pub(crate) fn interdiff_source(
 /// The change both versions belong to, as titles name it.
 fn change_of(interdiff: &Interdiff) -> &str {
     interdiff.new_info.change_id.as_deref().unwrap_or(&interdiff.new_info.commit)
+}
+
+/// The title of the left side.
+fn old_title(interdiff: &Interdiff) -> String {
+    let version = |rebased| {
+        strings::interdiff_side(change_of(interdiff), &interdiff.old_info.commit, rebased)
+    };
+    match interdiff.side {
+        OldSide::Version => version(false),
+        OldSide::Rebased => version(true),
+        OldSide::Parents => strings::value_name(ConvergeValue::Parents).to_string(),
+    }
 }
 
 /// The directory window's title for `diff --since` (spec §7.5.4).
@@ -282,8 +314,7 @@ pub(crate) fn interdiff_diff(
         Some(text) => DiffFile::revision(text, title),
         None => DiffFile::revision(Text::from_utf8(String::new()), strings::no_file(&shown)),
     };
-    let left =
-        side(old, strings::interdiff_side(change, &interdiff.old_info.commit, interdiff.rebased));
+    let left = side(old, old_title(interdiff));
     let right = side(new, strings::interdiff_side(change, &interdiff.new_info.commit, false));
     ToolDiff {
         left,
@@ -672,12 +703,14 @@ impl Render for DirWindow {
         .child(tool_window::header(SUMMARY_ID, summary, [refresh], cx))
         .children(tool_window::status(NOTE_ID, self.note.as_ref(), cx))
         .child(
-            tool_window::body().child(
+            tool_window::body().child(pick_list::with_scrollbar(
+                LIST_ID,
                 self.selection
                     .render(LIST_ID, Self::step, Self::activate, cx)
                     .children(self.render_files(cx))
                     .children(empty),
-            ),
+                self.selection.scroll(),
+            )),
         )
     }
 }

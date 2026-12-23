@@ -6,8 +6,8 @@ use std::fmt::Write as _;
 use vcs::{ChangeInfo, IdKind};
 
 use crate::jj_native::{
-    CommitEffect, ConvergeAuthor, ConvergeValue, Converged, Divergences, DivergentChange,
-    DivergentCopy, Outside, OutsideReason,
+    CommitEffect, ConvergeAuthor, ConvergeValue, Converged, ConvergedAll, ConvergedChange,
+    Divergences, DivergentChange, DivergentCopy, Outside, OutsideReason, Solution,
 };
 
 /// What `converge` prints when no change is listed.
@@ -102,21 +102,40 @@ pub fn none_listed(listed: &Divergences) -> String {
 pub fn converged(converged: &Converged, dry_run: bool) -> String {
     let Converged { change, solution, rewrite, .. } = converged;
     let verb = if dry_run { "would converge" } else { "converged" };
-    let mut text = format!(
-        "{verb} {} copies of {} into {}\n",
-        change.copies.len(),
-        change_of(change),
-        solution.change.id(IdKind::Commit)
-    );
-    for path in &solution.conflicts {
-        line(&mut text, format_args!("  conflict in {path}"));
-    }
+    let mut text = String::new();
+    solution_lines(&mut text, verb, change, solution);
     descendant_lines(&mut text, &rewrite.rewritten);
     outside_lines(&mut text, change);
     if rewrite.stale {
         line(&mut text, format_args!("{STALE_WORKING_COPY}"));
     }
     text
+}
+
+/// The report of a converge of several changes: the lines of each change, then the rebased
+/// descendants of them all.
+#[must_use]
+pub fn converged_all(converged: &ConvergedAll) -> String {
+    let ConvergedAll { changes, rewrite } = converged;
+    let mut text = String::new();
+    for ConvergedChange { change, solution, .. } in changes {
+        solution_lines(&mut text, "converged", change, solution);
+        outside_lines(&mut text, change);
+    }
+    descendant_lines(&mut text, &rewrite.rewritten);
+    if rewrite.stale {
+        line(&mut text, format_args!("{STALE_WORKING_COPY}"));
+    }
+    text
+}
+
+/// One line for `change`, then its conflicted paths.
+fn solution_lines(text: &mut String, verb: &str, change: &DivergentChange, solution: &Solution) {
+    let (copies, commit) = (change.copies.len(), solution.change.id(IdKind::Commit));
+    line(text, format_args!("{verb} {copies} copies of {} into {commit}", change_of(change)));
+    for path in &solution.conflicts {
+        line(text, format_args!("  conflict in {path}"));
+    }
 }
 
 /// The refusal of a converge of `change` while `needs` have no choice: each value with its

@@ -541,6 +541,27 @@ impl Fixture {
         self.change_author(commit, |author| author.timestamp.timestamp.0 += seconds * MILLIS)
     }
 
+    /// Rewrite `commit` with the committer's time `seconds` earlier.
+    #[must_use]
+    pub fn committed_earlier(&self, commit: &Committed, seconds: i64) -> Committed {
+        const MILLIS: i64 = 1000;
+        let repo = self.repo();
+        let original = repo.store().get_commit(&commit.id).expect("the commit");
+        let mut committer = original.committer().clone();
+        committer.timestamp.timestamp.0 -= seconds * MILLIS;
+        let mut tx = repo.start_transaction();
+        let rewritten = tx
+            .repo_mut()
+            .rewrite_commit(&original)
+            .block_on()
+            .set_committer(committer)
+            .write()
+            .block_on()
+            .expect("the rewritten commit");
+        self.finish(tx, "recommit");
+        Committed::of(&rewritten)
+    }
+
     fn change_author(
         &self,
         commit: &Committed,

@@ -288,6 +288,7 @@ impl Namer {
                 self.say("err-concurrent-operations", &[("count", (*count).into())])
             }
             JjError::NotAFileConflict(path) => self.about("err-not-a-file-conflict", path.as_str()),
+            JjError::NotInSolution(path) => self.about("err-not-in-solution", path.as_str()),
             JjError::UnknownOperation { op, reason } => {
                 self.say("err-unknown-operation", &[("op", op.into()), ("reason", reason.into())])
             }
@@ -309,6 +310,9 @@ impl Namer {
             }
             JjError::HiddenSource(rev) => {
                 self.say("err-hidden-source", &[("rev", rev.as_str().into())])
+            }
+            JjError::CrossedChanges(change) => {
+                self.say("err-crossed-changes", &[("change", change.as_str().into())])
             }
             JjError::SeveralDivergent(changes) => {
                 let named = changes.join(", ");
@@ -704,6 +708,7 @@ mod tests {
             Box::new(JjError::ConcurrentOperations(2)),
             Box::new(JjError::ChangedDuringWrite),
             Box::new(JjError::SeveralDivergent(vec!["kxyz".into(), "mnop".into()])),
+            Box::new(JjError::CrossedChanges("kxyz".into())),
             Box::new(JjError::NotACopy { copy: "main".into(), change: "kxyz".into() }),
             Box::new(JjError::CopyDescends("abc12345".into())),
             Box::new(SemanticsError::GitInJjRepository(PathBuf::from("repo"))),

@@ -80,11 +80,6 @@ impl Close {
         Self { exit: Rc::new(exit), requested: false }
     }
 
-    /// The close of a view that takes the window over: the run ends through the same exit.
-    pub(crate) fn handed_over(&self) -> Self {
-        Self { exit: Rc::clone(&self.exit), requested: false }
-    }
-
     pub(crate) fn request(
         &mut self,
         child: Option<AnyWindowHandle>,

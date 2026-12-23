@@ -57,7 +57,7 @@ pub fn headless(
             .map(DescriptionChoice::Text)
             .or(choices.description_of.as_deref().map(DescriptionChoice::Of)),
         author_of: choices.author_of.as_deref(),
-        replaced: &[],
+        files: &[],
         mode: if dry_run { ConvergeMode::DryRun } else { ConvergeMode::Write },
     };
     let outcome = converge(cwd, &request, discovery)?;

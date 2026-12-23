@@ -7,12 +7,12 @@
 use crate::id_chip::{Named, ShortId, chip_id, copyable, id_chip};
 use crate::strings;
 use gpui_kit::assets::IconName;
-use gpui_kit::base::ObservedElement;
+use gpui_kit::base::{ObservedElement, Scrollbar, ScrollbarMode};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::{ActiveTheme as _, Colorize as _, Icon, Sizable as _, Theme};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, FocusHandle, FontWeight, Hsla,
-    InteractiveElement as _, IntoElement as _, KeyBinding, ParentElement as _, Pixels, Role,
+    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels, Role,
     ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _, Styled,
     TestSupportExt as _, Toggled, Window, actions, div, prelude::FluentBuilder as _, px,
 };
@@ -26,6 +26,9 @@ pub(crate) const CONTEXT: &str = "PickList";
 pub(crate) const ROW_HEIGHT: Pixels = px(24.);
 /// A row's side padding (`docs/STYLE.md`).
 pub(crate) const ROW_PADDING: Pixels = px(8.);
+/// The scrollbar of a list, from the edge of the list to the text of its rows: the inset of
+/// the list and the padding of a row.
+const BAR_WIDTH: Pixels = px(12.);
 /// The space either side of a mark.
 const MARK_PADDING: Pixels = px(4.);
 /// The band behind a mark: lime, as the owner chose for jj's `@`, Tailwind's lime-400
@@ -50,6 +53,7 @@ const INDENT: Pixels = px(12.);
 pub(crate) const LIST_INSET: Pixels = px(4.);
 /// The element ID of a row's status icon, unique within its row.
 const STATUS_ID: &str = "status";
+const TRAIL_STATUS_ID: &str = "row-trail-status";
 /// The element ID of a row's main text, unique within its row.
 const TEXT_ID: &str = "text";
 /// The separator of the paths a row shows: `dir_diff::display` and jj's repository paths.
@@ -278,6 +282,8 @@ pub(crate) struct Row {
     pub lead: Vec<Part>,
     pub text: SharedString,
     pub shown: Shown,
+    /// The icon before the trail, for a state that the trail counts, such as conflicts.
+    pub trail_status: Option<Status>,
     pub trail: Option<SharedString>,
     /// After the trail, the commit an absorb hunk goes into.
     pub goes: Vec<Part>,
@@ -458,16 +464,10 @@ pub(crate) fn row_with(
 ) -> ListItem {
     let theme = cx.theme();
     let muted = theme.muted_foreground;
-    let part =
-        |text: &SharedString| div().flex_none().text_color(muted).child(strings::visible(text));
     let left = if state.indented { ROW_PADDING + INDENT } else { ROW_PADDING };
     let icon = content.status.map(|status| {
         let colour = if content.quiet { muted } else { status.colour(theme) };
-        div()
-            .id(STATUS_ID)
-            .flex_none()
-            .child(Icon::new(status.icon()).xsmall().text_color(colour))
-            .tooltip(crate::tooltip::build(strings::status_tooltip(status)))
+        status_icon(STATUS_ID, status, colour)
     });
     ListItem::new(id)
         .role(Role::ListBoxOption)
@@ -478,6 +478,7 @@ pub(crate) fn row_with(
         .confirmed(state.selected)
         .when(state.selected && !state.disabled, |row| row.bg(selected_fill(theme)))
         .disabled(state.disabled)
+        .flex_none()
         .h(ROW_HEIGHT)
         .py_0()
         .pl(left)
@@ -502,10 +503,38 @@ pub(crate) fn row_with(
                             text.tooltip(crate::tooltip::build(hover))
                         }),
                 )
-                .children(content.trail.as_ref().map(part))
+                .children(trail(content, muted, theme))
                 .children(elements(&content.goes, content.lead.len(), cx))
                 .children(button),
         )
+}
+
+/// The icon of `status` in `colour`, with a tooltip that names the state.
+fn status_icon(id: &'static str, status: Status, colour: Hsla) -> ObservedElement<Stateful<Div>> {
+    div()
+        .id(id)
+        .flex_none()
+        .child(Icon::new(status.icon()).xsmall().text_color(colour))
+        .tooltip(crate::tooltip::build(strings::status_tooltip(status)))
+        .test_support()
+}
+
+/// The trail of a row or a heading in `muted`, with its icon before it.
+fn trail(content: &Row, muted: Hsla, theme: &Theme) -> Option<Div> {
+    let text = content.trail.as_ref()?;
+    let icon = content
+        .trail_status
+        .map(|status| status_icon(TRAIL_STATUS_ID, status, status.colour(theme)));
+    Some(
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .text_color(muted)
+            .children(icon)
+            .child(strings::visible(text)),
+    )
 }
 
 /// A row's main text, which takes the room left: a path's file name keeps its width and its
@@ -551,8 +580,6 @@ pub(crate) fn heading_in(
     cx: &App,
 ) -> ObservedElement<Stateful<Div>> {
     let theme = cx.theme();
-    let part =
-        |text: &SharedString| div().flex_none().text_color(muted).child(strings::visible(text));
     let hover = content.hover.as_ref().map(strings::visible);
     div()
         .id(id)
@@ -564,6 +591,7 @@ pub(crate) fn heading_in(
         .items_center()
         .w_full()
         .min_w_0()
+        .flex_none()
         .h(ROW_HEIGHT)
         .px(ROW_PADDING)
         .gap_2()
@@ -584,7 +612,7 @@ pub(crate) fn heading_in(
                 })
                 .child(strings::visible(&content.text)),
         )
-        .children(content.trail.as_ref().map(part))
+        .children(trail(content, muted, theme))
 }
 
 /// The list: it scrolls, takes the list keys while `focus` holds the focus, and scrolls
@@ -606,6 +634,20 @@ pub(crate) fn list(
         .min_w_0()
         .p(LIST_INSET)
         .overflow_y_scroll()
+}
+
+/// `list`, which scrolls with `scroll`, under a vertical scrollbar. The bar shows only while
+/// the rows are taller than the list. `id` is the ID of the list.
+pub(crate) fn with_scrollbar(
+    id: &'static str,
+    list: impl IntoElement,
+    scroll: &ScrollHandle,
+) -> Div {
+    let bar = Scrollbar::vertical(scroll)
+        .id(SharedString::from(format!("{id}-scrollbar")))
+        .mode(ScrollbarMode::Always)
+        .styles(|styles| styles.track(|track| track.width(BAR_WIDTH)));
+    div().relative().flex().flex_1().min_w_0().min_h_0().child(list).child(bar)
 }
 
 /// A line in a list in `muted`, the theme's muted text colour, such as the empty list's note.

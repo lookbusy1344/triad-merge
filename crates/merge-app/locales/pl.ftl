@@ -43,6 +43,15 @@ prompt-cannot-restore = Nie można przywrócić sesji
 prompt-save-changes = Zapisać zmiany?
 prompt-close-choices = Zamknąć bez zapisania wyborów?
 prompt-close-choices-detail = Odrzuć zamyka okno i niczego nie zapisuje.
+prompt-drop-fixes = Odrzucić poprawki w plikach?
+prompt-drop-fixes-detail = Pliki zostaną scalone ponownie na innych rodzicach.
+prompt-converge-conflicts =
+    { $count ->
+        [one] Uzgodnić z { $count } konfliktem?
+        [few] Uzgodnić z { $count } konfliktami?
+       *[many] Uzgodnić z { $count } konfliktami?
+    }
+prompt-converge-conflicts-detail = Scalone commity zachowają konflikty. Rozwiąż je później za pomocą triad-merge stack.
 prompt-refresh-choices = Wyświetlić zmiany ponownie?
 prompt-refresh-choices-detail = Odświeżenie odrzuci wybory dokonane od ostatniego wyświetlenia listy.
 prompt-cannot-save = Nie można zapisać pliku
@@ -313,7 +322,13 @@ converge-gains =
        *[many] { $count } otrzyma konflikt
     }
 converge-title = Uzgadnianie rozbieżnych zmian
-converge-write = Uzgodnij
+converge-write = Gotowe
+converge-write-tip =
+    { $count ->
+        [one] Uzgadnia { $count } zmianę w jednej operacji
+        [few] Uzgadnia { $count } zmiany w jednej operacji
+       *[many] Uzgadnia { $count } zmian w jednej operacji
+    }
 converge-empty = Brak rozbieżnych zmian
 converge-parents = Rodzice
 converge-description = Opis
@@ -331,9 +346,9 @@ converge-reason = Powód agenta: { $reason }
 converge-no-result = Jeszcze brak wyniku
 converge-files =
     { $count ->
-        [one] { $count } plik różni się między { $copy } a rozwiązaniem
-        [few] { $count } pliki różnią się między { $copy } a rozwiązaniem
-       *[many] { $count } plików różni się między { $copy } a rozwiązaniem
+        [one] Scalony commit: { $count } zmieniony plik
+        [few] Scalony commit: { $count } zmienione pliki
+       *[many] Scalony commit: { $count } zmienionych plików
     }
 converge-age-now = przed chwilą
 converge-age-minutes =
@@ -357,20 +372,29 @@ converge-age-days =
 converge-use-parents = Użyj rodziców
 converge-use-description = Użyj opisu
 converge-use-author = Użyj autora
-converge-take-parents = Umieszcza rozwiązanie na rodzicach { $copy }. Może to zmienić pliki.
+converge-take-parents = Umieszcza scalony commit na rodzicach { $copy }. Może to zmienić pliki.
 converge-take-description = Bierze tylko opis z { $copy }. Pliki się nie zmieniają.
 converge-take-author = Bierze tylko autora z { $copy }. Pliki się nie zmieniają.
-converge-parents-descend = Ta kopia jest potomkiem innej kopii; jej rodzice nie mogą być rodzicami rozwiązania
+converge-parents-descend = Ta kopia jest potomkiem innej kopii; jej rodzice nie mogą być rodzicami scalonego commita
 converge-parents-first = Wybierz rodziców, aby zobaczyć pliki
-converge-field = Opis rozwiązania
+converge-field = Opis scalonego commita
 converge-field-prompt = Wybierz lub wpisz opis
-converge-previewing = Podgląd rozwiązania…
+converge-previewing = Podgląd scalenia…
+converge-preview = Podgląd: { $effects }
 converge-moved = Repozytorium zmieniło się od czasu listy: odśwież ją, aby uzgodnić
 converge-choice-gone = Wybrana kopia już nie istnieje: sprawdź rodziców i autora
+converge-fix =
+    { $count ->
+        [one] Rozwiąż { $count } konflikt: kliknij czerwony plik
+        [few] Rozwiąż { $count } konflikty: kliknij każdy czerwony plik
+       *[many] Rozwiąż { $count } konfliktów: kliknij każdy czerwony plik
+    }
+converge-fixes-gone = Scalenie się zmieniło: popraw pliki ponownie
 converge-clean = Brak konfliktów, brak potomków do rebase
 converge-immutable = niezmienny
 converge-not-in-revset = poza revsetem
-converge-no-difference = Brak różnic względem rozwiązania
+converge-no-difference = Scalony commit nie zmienia żadnych plików
+converge-merged = Scalone
 
 ## Open dialog
 
@@ -692,6 +716,8 @@ err-bad-config = { $key } ma nieznaną wartość { $value }
 err-backend = { $context }: { $detail }
 err-concurrent-operations = repozytorium ma współbieżne operacje ({ $count }); każde polecenie jj je uzgadnia
 err-not-a-file-conflict = { $path } nie jest konfliktem plików
+err-not-in-solution = { $path } nie jest plikiem w scalonym commicie
+err-crossed-changes = kopia { $change } pochodzi od innej rozbieżnej zmiany i odwrotnie; uzgodnij jedną osobno za pomocą -r 'change_id(CHANGE)'
 err-unknown-operation = brak operacji { $op }: { $reason }
 err-no-working-copy-at = obszar roboczy nie ma @ w operacji { $op }
 err-not-a-destination = { $rev } nie jest zmiennym przodkiem @ w --into

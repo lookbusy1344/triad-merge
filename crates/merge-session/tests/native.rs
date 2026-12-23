@@ -434,7 +434,8 @@ fn last_change_of_a_file_no_commit_holds_is_refused() {
     fixture.commit("one", &[("a.txt", b"one\n")]);
     let path = fixture.write("src/new.txt", b"new\n");
     let error = last_change(&path).expect_err("no commit holds the file");
-    assert_eq!(error.to_string(), "no commit before the working copy changed src/new.txt");
+    let new = camino::Utf8Path::new("src").join("new.txt");
+    assert_eq!(error.to_string(), format!("no commit before the working copy changed {new}"));
 }
 
 #[test]

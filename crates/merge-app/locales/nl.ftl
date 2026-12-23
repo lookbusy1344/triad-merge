@@ -41,6 +41,14 @@ prompt-cannot-restore = Kan de sessie niet herstellen
 prompt-save-changes = Wijzigingen opslaan?
 prompt-close-choices = Sluiten zonder de keuzes te schrijven?
 prompt-close-choices-detail = Verwerpen sluit het venster en schrijft niets.
+prompt-drop-fixes = Je correcties in de bestanden weggooien?
+prompt-drop-fixes-detail = De bestanden worden opnieuw samengevoegd op de andere ouders.
+prompt-converge-conflicts =
+    { $count ->
+        [one] Samenvoegen met { $count } conflict?
+       *[other] Samenvoegen met { $count } conflicten?
+    }
+prompt-converge-conflicts-detail = De samengevoegde commits houden de conflicten. Los ze later op met triad-merge stack.
 prompt-refresh-choices = De wijzigingen opnieuw tonen?
 prompt-refresh-choices-detail = Vernieuwen verwerpt de keuzes sinds de laatste lijst.
 prompt-cannot-save = Kan het bestand niet opslaan
@@ -298,7 +306,12 @@ converge-gains =
        *[other] { $count } krijgen een conflict
     }
 converge-title = Uiteenlopende wijzigingen samenvoegen
-converge-write = Samenvoegen
+converge-write = Klaar
+converge-write-tip =
+    { $count ->
+        [one] Voegt { $count } wijziging samen in één operatie
+       *[other] Voegt { $count } wijzigingen samen in één operatie
+    }
 converge-empty = Geen uiteenlopende wijzigingen
 converge-parents = Ouders
 converge-description = Beschrijving
@@ -316,8 +329,8 @@ converge-reason = Reden van de agent: { $reason }
 converge-no-result = Nog geen resultaat
 converge-files =
     { $count ->
-        [one] { $count } bestand verschilt tussen { $copy } en de oplossing
-       *[other] { $count } bestanden verschillen tussen { $copy } en de oplossing
+        [one] Samengevoegde commit: { $count } bestand gewijzigd
+       *[other] Samengevoegde commit: { $count } bestanden gewijzigd
     }
 converge-age-now = zojuist
 converge-age-minutes =
@@ -338,20 +351,28 @@ converge-age-days =
 converge-use-parents = Ouders gebruiken
 converge-use-description = Beschrijving gebruiken
 converge-use-author = Auteur gebruiken
-converge-take-parents = Plaatst de oplossing op de ouders van { $copy }. Dit kan de bestanden wijzigen.
+converge-take-parents = Plaatst de samengevoegde commit op de ouders van { $copy }. Dit kan de bestanden wijzigen.
 converge-take-description = Neemt alleen de beschrijving van { $copy } over. De bestanden blijven gelijk.
 converge-take-author = Neemt alleen de auteur van { $copy } over. De bestanden blijven gelijk.
-converge-parents-descend = Deze kopie stamt af van een andere kopie; de ouders ervan kunnen niet de ouders van de oplossing zijn
+converge-parents-descend = Deze kopie stamt af van een andere kopie; de ouders ervan kunnen niet de ouders van de samengevoegde commit zijn
 converge-parents-first = Kies de ouders om de bestanden te zien
-converge-field = Beschrijving van de oplossing
+converge-field = Beschrijving van de samengevoegde commit
 converge-field-prompt = Kies of typ een beschrijving
-converge-previewing = Voorbeeld van de oplossing maken…
+converge-previewing = Voorbeeld van de samenvoeging maken…
+converge-preview = Voorbeeld: { $effects }
 converge-moved = De repository is gewijzigd sinds de lijst: vernieuw om samen te voegen
 converge-choice-gone = Een gekozen kopie bestaat niet meer: controleer de ouders en de auteur
+converge-fix =
+    { $count ->
+        [one] Los het conflict op: klik op het rode bestand
+       *[other] Los { $count } conflicten op: klik op elk rood bestand
+    }
+converge-fixes-gone = De samenvoeging is gewijzigd: corrigeer de bestanden opnieuw
 converge-clean = Geen conflicten, geen afstammelingen om te rebasen
 converge-immutable = onveranderlijk
 converge-not-in-revset = niet in de revset
-converge-no-difference = Geen verschil met de oplossing
+converge-no-difference = De samengevoegde commit wijzigt geen bestanden
+converge-merged = Samengevoegd
 
 ## Open dialog
 
@@ -668,6 +689,8 @@ err-bad-config = { $key } heeft de onbekende waarde { $value }
 err-backend = { $context }: { $detail }
 err-concurrent-operations = de repository heeft { $count } gelijktijdige bewerkingen; elk jj-commando brengt ze samen
 err-not-a-file-conflict = { $path } is geen conflict van bestanden
+err-not-in-solution = { $path } is geen bestand in de samengevoegde commit
+err-crossed-changes = een kopie van { $change } stamt af van een andere divergente wijziging, en andersom; voeg er één apart samen met -r 'change_id(CHANGE)'
 err-unknown-operation = geen bewerking { $op }: { $reason }
 err-no-working-copy-at = de workspace heeft geen @ bij bewerking { $op }
 err-not-a-destination = { $rev } is geen wijzigbare voorouder van @ in --into

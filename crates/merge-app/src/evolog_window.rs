@@ -137,7 +137,7 @@ pub fn start(
         },
     );
     crate::window::then_update(opening, cx, move |view, cx| {
-        tool_window::on_finish(view, |view, _, cx| version_files::finished(view, cx), cx);
+        tool_window::on_finish(view, version_files::finished, cx);
         view.update(cx, |this, cx| match this.start.listed.take() {
             Some(listed) => this.listed(Ok(listed), cx),
             None => this.refresh(cx),
@@ -381,6 +381,7 @@ impl Render for EvologWindow {
             }))
             .children(self.render_versions(cx))
             .children(empty);
+        let versions = pick_list::with_scrollbar(LIST_ID, versions, self.selection.scroll());
         let this = cx.entity().downgrade();
         tool_window::frame(&self.fit, title, window, cx, move |_, cx| {
             this.update(cx, EvologWindow::close_requested).unwrap_or(true)

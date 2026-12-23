@@ -1209,6 +1209,7 @@ pub(crate) fn column(files: impl IntoElement, commits: Commits<'_>, cx: &App) ->
         .flex_1()
         .min_h_0()
         .children(commits.rows);
+    let list = pick_list::with_scrollbar(COMMIT_LIST_ID, list, commits.scroll);
     let commits = v_flex()
         .id(COMMITS_ID)
         .test_support()

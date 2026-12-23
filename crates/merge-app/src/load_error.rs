@@ -25,6 +25,9 @@ pub(crate) enum LoadError {
     Labels(#[from] LabelCountError),
     #[error(transparent)]
     Open(#[from] OpenError),
+    /// The file that holds the result of a merge until its host takes it.
+    #[error(transparent)]
+    TemporaryFile(std::io::Error),
 }
 
 impl LoadError {
@@ -38,6 +41,7 @@ impl LoadError {
             Self::Resolve(error) => error,
             Self::Labels(error) => error,
             Self::Open(error) => error,
+            Self::TemporaryFile(error) => error,
         }
     }
 }

@@ -34,7 +34,7 @@ pub const NOTE_ID: &str = "stack-note";
 pub const EFFECTS_ID: &str = "stack-effects";
 pub const EMPTY_ID: &str = "stack-empty";
 pub const SUMMARY_ID: &str = "stack-summary";
-const LIST_ID: &str = "stack-list";
+pub const LIST_ID: &str = "stack-list";
 
 /// The id of commit `commit`'s heading, counted from 0.
 #[must_use]
@@ -131,26 +131,6 @@ fn begin(view: &Entity<StackWindow>, cx: &mut App) {
         Some(listed) => this.listed(Ok(listed), cx),
         None => this.refresh(cx),
     });
-}
-
-/// Make the stack window on `start` the root of `window`, in place of the view there, and
-/// list the commits. `close` ends the run.
-pub(crate) fn take_window(
-    start: StackStart,
-    close: tool_window::Close,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let focus = cx.focus_handle();
-    let view = cx.new(|_| StackWindow::new(start, close, focus.clone()));
-    window.set_window_title(&strings::stack_title());
-    crate::conflict_view::swap(&view, window, cx);
-    let weak = view.downgrade();
-    window.on_window_should_close(cx, move |_, cx| {
-        weak.update(cx, StackWindow::close_requested).unwrap_or(true)
-    });
-    focus.focus(window, cx);
-    begin(&view, cx);
 }
 
 impl StackWindow {
@@ -500,12 +480,14 @@ impl Render for StackWindow {
         ))
         .children(tool_window::status(NOTE_ID, self.note.as_ref(), cx))
         .child(
-            tool_window::body().child(
+            tool_window::body().child(pick_list::with_scrollbar(
+                LIST_ID,
                 self.selection
                     .render(LIST_ID, Self::step, Self::activate, cx)
                     .children(self.render_commits(cx))
                     .children(empty),
-            ),
+                self.selection.scroll(),
+            )),
         )
         .children(self.render_preview(cx))
     }

@@ -46,6 +46,14 @@ prompt-cannot-restore = Cannot restore the session
 prompt-save-changes = Save your changes?
 prompt-close-choices = Close without writing the choices?
 prompt-close-choices-detail = Discard closes the window and writes nothing.
+prompt-drop-fixes = Discard your fixes to the files?
+prompt-drop-fixes-detail = The files merge again on the other parents.
+prompt-converge-conflicts =
+    { $count ->
+        [one] Converge with { $count } conflict?
+       *[other] Converge with { $count } conflicts?
+    }
+prompt-converge-conflicts-detail = The merged commits keep the conflicts. Resolve them later with triad-merge stack.
 prompt-refresh-choices = List the changes again?
 prompt-refresh-choices-detail = Refresh drops the choices made since the last listing.
 prompt-cannot-save = Cannot save the file
@@ -303,7 +311,12 @@ converge-gains =
        *[other] { $count } get a conflict
     }
 converge-title = Converge divergent changes
-converge-write = Converge
+converge-write = Done
+converge-write-tip =
+    { $count ->
+        [one] Converges { $count } change in one operation
+       *[other] Converges { $count } changes in one operation
+    }
 converge-empty = No divergent changes
 converge-parents = Parents
 converge-description = Description
@@ -321,8 +334,8 @@ converge-reason = Agent’s reason: { $reason }
 converge-no-result = No result yet
 converge-files =
     { $count ->
-        [one] { $count } file differs between { $copy } and the solution
-       *[other] { $count } files differ between { $copy } and the solution
+        [one] Merged commit: { $count } file changed
+       *[other] Merged commit: { $count } files changed
     }
 converge-age-now = just now
 converge-age-minutes =
@@ -343,20 +356,28 @@ converge-age-days =
 converge-use-parents = Use parents
 converge-use-description = Use description
 converge-use-author = Use author
-converge-take-parents = Puts the solution on top of the parents of { $copy }. This can change the files.
+converge-take-parents = Puts the merged commit on top of the parents of { $copy }. This can change the files.
 converge-take-description = Takes only the description from { $copy }. The files stay the same.
 converge-take-author = Takes only the author from { $copy }. The files stay the same.
-converge-parents-descend = This copy is a descendant of another copy; its parents cannot be the parents of the solution
+converge-parents-descend = This copy is a descendant of another copy; its parents cannot be the parents of the merged commit
 converge-parents-first = Choose the parents to see the files
-converge-field = Description of the solution
+converge-field = Description of the merged commit
 converge-field-prompt = Choose or type a description
-converge-previewing = Previewing the solution…
+converge-previewing = Previewing the merge…
+converge-preview = Preview: { $effects }
 converge-moved = The repository changed since the list: refresh it to converge
 converge-choice-gone = A copy that you chose is gone: check the parents and the author
+converge-fix =
+    { $count ->
+        [one] Fix the conflict: click the red file
+       *[other] Fix { $count } conflicts: click each red file
+    }
+converge-fixes-gone = The merge changed: fix the files again
 converge-clean = No conflicts, no descendants to rebase
 converge-immutable = immutable
 converge-not-in-revset = not in the revset
-converge-no-difference = No difference from the solution
+converge-no-difference = The merged commit changes no files
+converge-merged = Merged
 
 ## Open dialog
 
@@ -675,6 +696,8 @@ err-bad-config = { $key } has the unknown value { $value }
 err-backend = { $context }: { $detail }
 err-concurrent-operations = the repository has { $count } concurrent operations; any jj command reconciles them
 err-not-a-file-conflict = { $path } is not a conflict of files
+err-not-in-solution = { $path } is not a file in the merged commit
+err-crossed-changes = a copy of { $change } descends from another divergent change, and the other way round; converge one alone with -r 'change_id(CHANGE)'
 err-unknown-operation = no operation { $op }: { $reason }
 err-no-working-copy-at = the workspace has no @ at operation { $op }
 err-not-a-destination = { $rev } is not a mutable ancestor of @ in --into
