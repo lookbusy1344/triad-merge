@@ -686,6 +686,140 @@ mod jj_repo {
         assert_eq!(conflicts(cx), "Preview: 1 conflict");
     }
 
+    /// Resolve `h` in the change above, the first of [`stack`].
+    fn fix_above(cx: &mut TestAppContext, window: AnyWindowHandle) -> AnyWindowHandle {
+        let above = (0..2)
+            .find(|&file| label(cx, window, file_id(file)).starts_with("h "))
+            .expect("h is listed");
+        click(cx, window, file_id(above));
+        only_window::<MergeWindow>(cx).0
+    }
+
+    /// The files above depend on the parents below, also before the preview tells the files.
+    #[gpui_kit::test]
+    fn other_parents_below_ask_about_a_fix_above_while_the_preview_runs(cx: &mut TestAppContext) {
+        const MOST_TASKS: usize = 1000;
+        let fixture = Fixture::new();
+        let files: &[(&str, &[u8])] = &[("g", b"1\n"), ("h", b"1\n")];
+        let base = fixture.commit_on(&[], "base\n", files);
+        let left = fixture.commit_on(&[&base], "left\n", files);
+        let right = fixture.commit_on(&[&base], "right\n", files);
+        let below = fixture.commit_on(&[&base], "below\n", files);
+        let above = fixture.commit_on(&[&base], "above\n", files);
+        let low =
+            fixture.diverge(&below, &[(&[&left], "below\n", files), (&[&right], "below\n", files)]);
+        let copies: [Copied<'_>; 2] = [
+            (&[&low[0]], "above\n", &[("g", b"1\n"), ("h", b"x\n")]),
+            (&[&low[1]], "above\n", &[("g", b"1\n"), ("h", b"y\n")]),
+        ];
+        let _ = fixture.diverge(&above, &copies);
+        let started = start(cx, &fixture);
+        let window = started.window;
+        let (merging, _) = open_conflict(cx, &started);
+        press(cx, merging, "secondary-alt-down");
+        press(cx, merging, "secondary-1");
+        crate::common::press(cx, merging, "secondary-q");
+        let running = "Previewing the merge…";
+        let ticks =
+            (0..MOST_TASKS).take_while(|_| tip(cx, &started) != running && cx.executor().tick());
+        let _ = ticks.count();
+        assert_eq!(tip(cx, &started), running);
+        crate::common::click_rendered(cx, window, change_id(1));
+        let other = usize::from(is_toggled(cx, window, take_id(0, Parents)));
+        crate::common::click_rendered(cx, window, take_id(other, Parents));
+        assert_eq!(tip(cx, &started), running);
+        assert!(cx.has_pending_prompt());
+    }
+
+    /// The copies above are as before, but the merge below them is another one.
+    #[gpui_kit::test]
+    fn a_refresh_drops_a_fix_above_when_the_change_below_has_another_copy(cx: &mut TestAppContext) {
+        let (fixture, [below, _]) = stack();
+        let base = fixture.commit_on(&[], "other base\n", &[("g", b"1\n"), ("h", b"1\n")]);
+        let started = start(cx, &fixture);
+        let window = started.window;
+        let merging = fix_above(cx, window);
+        resolve_left(cx, merging);
+        let _ = fixture.divergent_copy(&below, &[&base], "below\n");
+        click(cx, window, REFRESH_ID);
+        assert_eq!(label(cx, window, NOTE_ID), "The merge changed: fix the files again");
+        press(cx, window, "secondary-w");
+        assert!(!cx.has_pending_prompt(), "no fix is left to lose");
+    }
+
+    /// The window of the file would show the merge of the old copies.
+    #[gpui_kit::test]
+    fn a_refresh_does_not_start_while_a_file_loads(cx: &mut TestAppContext) {
+        let Copies { fixture, base, top, .. } = conflicting();
+        let started = start(cx, &fixture);
+        let _ = fixture.divergent_copy(&top, &[&base], "two\n");
+        act(cx, started.window, |window, cx| {
+            window.click(file_id(0), cx);
+            window.click(REFRESH_ID, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(windows::<MergeWindow>(cx).len(), 1);
+        assert!(!shown(cx, started.window, copy_id(2)));
+    }
+
+    #[gpui_kit::test]
+    fn a_file_does_not_open_while_the_changes_list(cx: &mut TestAppContext) {
+        let Copies { fixture, base, top, .. } = conflicting();
+        let started = start(cx, &fixture);
+        let _ = fixture.divergent_copy(&top, &[&base], "two\n");
+        act(cx, started.window, |window, cx| {
+            window.click(REFRESH_ID, cx);
+            window.click(file_id(0), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(windows::<MergeWindow>(cx).len(), 0);
+        assert!(shown(cx, started.window, copy_id(2)));
+    }
+
+    #[gpui_kit::test]
+    fn the_parents_stay_while_a_file_loads(cx: &mut TestAppContext) {
+        let (Copies { fixture, .. }, ..) = moved();
+        let started = start(cx, &fixture);
+        let before = dots(cx, &started, Parents);
+        let other = usize::from(before[0]);
+        act(cx, started.window, |window, cx| {
+            window.click(file_id(0), cx);
+            window.click(take_id(other, Parents), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(windows::<DiffWindow>(cx).len(), 1);
+        assert_eq!(dots(cx, &started, Parents), before);
+    }
+
+    #[gpui_kit::test]
+    fn a_refresh_that_changes_nothing_keeps_a_fix_above(cx: &mut TestAppContext) {
+        let (fixture, _) = stack();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        let merging = fix_above(cx, window);
+        resolve_left(cx, merging);
+        let before = label(cx, window, FOOTER_ID);
+        click(cx, window, REFRESH_ID);
+        assert_eq!(label(cx, window, FOOTER_ID), before);
+        assert!(!shown(cx, window, NOTE_ID));
+        press(cx, window, "secondary-w");
+        assert!(cx.has_pending_prompt());
+    }
+
+    /// A save there is of the merge that the list had when the file opened.
+    #[gpui_kit::test]
+    fn a_refresh_waits_for_the_window_of_a_file(cx: &mut TestAppContext) {
+        let Copies { fixture, base, top, .. } = conflicting();
+        let started = start(cx, &fixture);
+        let (merging, _) = open_conflict(cx, &started);
+        let _ = fixture.divergent_copy(&top, &[&base], "two\n");
+        click(cx, started.window, REFRESH_ID);
+        assert!(!shown(cx, started.window, copy_id(2)));
+        press(cx, merging, "secondary-w");
+        click(cx, started.window, REFRESH_ID);
+        assert!(shown(cx, started.window, copy_id(2)));
+    }
+
     /// Open the conflict of the first file, and give its merge window.
     fn open_conflict(
         cx: &mut TestAppContext,
@@ -895,6 +1029,26 @@ mod jj_repo {
         assert_eq!(visible(&fixture, &one).len(), 1);
         assert!(started.reports()[0].ends_with("\n  conflict in g"), "{:?}", started.reports());
         assert_eq!(started.finished.codes(), [ExitCode::Conflicts]);
+    }
+
+    /// The path is that of the binary conflict, but triad can open the new one.
+    #[gpui_kit::test]
+    fn a_conflict_that_replaces_one_that_cannot_open_keeps_done_off(cx: &mut TestAppContext) {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base\n", &[("g", b"1\n")]);
+        let one = fixture.commit_on(&[&base], "one\n", &[("g", b"1\n")]);
+        let copies: [Copied<'_>; 2] =
+            [(&[&base], "one\n", &[("g", b"\0\xff2")]), (&[&base], "one\n", &[("g", b"\0\xff3")])];
+        let made = fixture.diverge(&one, &copies);
+        let started = start(cx, &fixture);
+        let window = started.window;
+        click(cx, window, file_id(0));
+        assert!(is_enabled(cx, window, WRITE_ID));
+        let _ = fixture.amend(&made[0], &[("g", b"x\n")]);
+        let _ = fixture.amend(&made[1], &[("g", b"y\n")]);
+        click(cx, window, REFRESH_ID);
+        assert_eq!(tip(cx, &started), "Fix the conflict: click the red file");
+        assert!(!is_enabled(cx, window, WRITE_ID));
     }
 
     /// Two divergent changes, the later one first.

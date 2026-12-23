@@ -407,6 +407,31 @@ fn change_of<'a>(listed: &'a Divergences, change_id: &str) -> Option<&'a Diverge
     listed.changes.iter().find(|change| change.change_id == change_id)
 }
 
+/// Whether `now` has the copies of `was`, over the same divergent changes.
+fn same_place(was: &DivergentChange, now: &DivergentChange) -> bool {
+    let copies = |change: &DivergentChange| {
+        change.copies.iter().map(|copy| copy.id.clone()).collect::<Vec<_>>()
+    };
+    let over = |change: &DivergentChange| change.over.iter().cloned().collect::<HashSet<_>>();
+    copies(was) == copies(now) && over(was) == over(now)
+}
+
+/// The IDs of the changes of `changes` that `id` is over, directly or through another one.
+fn below<'a>(changes: &'a [DivergentChange], id: &str) -> HashSet<&'a str> {
+    let over = |id: &str| {
+        let change = changes.iter().find(|change| change.change_id == id);
+        change.into_iter().flat_map(|change| &change.over).map(String::as_str)
+    };
+    let mut found = HashSet::new();
+    let mut left: Vec<&str> = over(id).collect();
+    while let Some(next) = left.pop() {
+        if found.insert(next) {
+            left.extend(over(next));
+        }
+    }
+    found
+}
+
 /// Whether `now` can give the parents that `was` has.
 fn same_parents(was: &DivergentCopy, now: &DivergentCopy) -> bool {
     let same = |(a, b): (&vcs::ChangeInfo, &vcs::ChangeInfo)| a.full.commit == b.full.commit;
@@ -654,9 +679,15 @@ impl ConvergeWindow {
         }
     }
 
+    /// Whether a file that the user can edit is open, which brings its window forward, or
+    /// loads. A save there is of the merge as it is now, so the merge must not change.
+    fn holds_merge(&self, cx: &mut App) -> bool {
+        self.files.loading() || tool_window::raise(self.files.editing(), cx)
+    }
+
     /// List the changes again, off the UI thread. The choices stay.
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        if self.job.is_some() {
+        if self.job.is_some() || self.holds_merge(cx) {
             return;
         }
         self.job = Some(Job::List);
@@ -742,14 +773,24 @@ impl ConvergeWindow {
         if chosen && reverted {
             self.note = Some(Note::warning(strings::converge_choice_gone()));
         }
-        // A fix is of the merge of the copies it was made on.
-        let fixed = self.fixes.len();
-        self.fixes.retain(|id, _| {
-            let was = before.as_ref().and_then(|before| change_of(before, id));
-            was.zip(change_of(&listed, id)).is_some_and(|(was, now)| {
-                was.copies.iter().map(|copy| &copy.id).eq(now.copies.iter().map(|copy| &copy.id))
+        // A fix is of the merge of the copies it was made on, and of those below them.
+        let same: HashSet<&str> = listed
+            .changes
+            .iter()
+            .filter(|now| {
+                let was = before.as_ref().and_then(|before| change_of(before, &now.change_id));
+                was.is_some_and(|was| same_place(was, now))
             })
-        });
+            .map(|now| now.change_id.as_str())
+            .collect();
+        let kept: HashSet<&str> = same
+            .iter()
+            .copied()
+            .filter(|id| below(&listed.changes, id).iter().all(|id| same.contains(id)))
+            .collect();
+        let fixed = self.fixes.len();
+        self.fixes.retain(|id, _| kept.contains(id.as_str()));
+        self.refused.retain(|(id, _)| kept.contains(id.as_str()));
         if self.fixes.len() < fixed {
             self.note = Some(Note::warning(strings::converge_fixes_gone()));
         }
@@ -911,16 +952,24 @@ impl ConvergeWindow {
             .map_or(0, |all| all.changes.iter().map(|one| one.solution.conflicts.len()).sum())
     }
 
-    /// The changes with a fix that goes when the files of `change` merge again: itself, and
-    /// each one over it.
-    fn fixed_over(&self, change: &str) -> Vec<String> {
-        let over = self.solved_all().into_iter().flat_map(|all| &all.changes);
-        over.filter(|one| one.over.iter().any(|below| below == change))
-            .map(|one| one.change.change_id.as_str())
-            .chain([change])
-            .filter(|&id| self.fixes.contains_key(id))
+    /// The changes over `change`, whose files merge again when its solution changes.
+    fn over(&self, change: &str) -> HashSet<String> {
+        let changes = self.changes();
+        changes
+            .iter()
+            .map(|one| one.change_id.as_str())
+            .filter(|id| below(changes, id).contains(change))
             .map(str::to_owned)
             .collect()
+    }
+
+    /// Drop the fixes of `changes`, whose files merge again, and what is known of their
+    /// conflicts. True when there was a fix.
+    fn forget_files(&mut self, changes: &HashSet<String>) -> bool {
+        let fixed = self.fixes.len();
+        self.fixes.retain(|id, _| !changes.contains(id));
+        self.refused.retain(|(id, _)| !changes.contains(id));
+        self.fixes.len() < fixed
     }
 
     /// The solutions of the preview, once it has landed.
@@ -959,12 +1008,13 @@ impl ConvergeWindow {
                 if !from.parents_allowed || self.takes(change, from, value) {
                     return;
                 }
-                if tool_window::raise(self.files.editing(), cx) {
+                if self.holds_merge(cx) {
                     return;
                 }
                 let found = change.found.parents.as_ref().is_some_and(|ids| has_parents(from, ids));
                 let taken = taken(found);
-                if !self.fixed_over(&id).is_empty() {
+                let over = self.over(&id);
+                if self.fixes.keys().any(|fixed| *fixed == id || over.contains(fixed)) {
                     return self.ask_to_drop_fixes(id, taken, window, cx);
                 }
                 self.take_parents(id, taken, cx);
@@ -993,9 +1043,9 @@ impl ConvergeWindow {
     /// Take the parents of the copy `taken` for the change `id`, or those that jj finds. The
     /// files merge again, so the fixes of the last merge go, with those of the changes over it.
     fn take_parents(&mut self, id: String, taken: Option<CommitId>, cx: &mut Context<Self>) {
-        for gone in self.fixed_over(&id) {
-            self.fixes.remove(&gone);
-        }
+        let mut again = self.over(&id);
+        again.insert(id.clone());
+        self.forget_files(&again);
         self.choices.entry(id).or_default().parents = taken;
         self.start_preview(cx);
         cx.notify();
@@ -1027,7 +1077,8 @@ impl ConvergeWindow {
             let discard = answer.await.ok() == Some(DISCARD);
             ignore_closed_view(this.update(cx, |this, cx| {
                 this.asking = false;
-                if discard && this.selected().is_some_and(|change| change.change_id == id) {
+                let selected = this.selected().is_some_and(|change| change.change_id == id);
+                if discard && selected && !this.holds_merge(cx) {
                     this.take_parents(id, taken, cx);
                 }
             }));
@@ -1739,9 +1790,10 @@ impl FilesHost for ConvergeWindow {
         if resolved && !self.conflicted { ExitCode::Resolved } else { ExitCode::Conflicts }
     }
 
-    /// The window closes after a write, and then no view owns the window of a file.
+    /// The window closes after a write, and then no view owns the window of a file. A list
+    /// can change the merge that the files are of.
     fn opens_files(&self) -> bool {
-        !self.writing()
+        self.job.is_none()
     }
 
     fn resolves(&self) -> Option<(MergeOptions, String)> {
@@ -1754,14 +1806,10 @@ impl FilesHost for ConvergeWindow {
 
     fn fixed(&mut self, owner: String, fix: Fix, cx: &mut Context<Self>) {
         // The user fixed the files of the changes over this one as they were before the save.
-        let gone: Vec<String> =
-            self.fixed_over(&owner).into_iter().filter(|id| *id != owner).collect();
-        for over in &gone {
-            self.fixes.remove(over);
-        }
+        let gone = self.forget_files(&self.over(&owner));
         Arc::make_mut(self.fixes.entry(owner).or_default()).push(fix);
         self.note = None;
-        if !gone.is_empty() {
+        if gone {
             self.note = Some(Note::warning(strings::converge_fixes_gone()));
         }
         self.start_preview(cx);
@@ -1782,7 +1830,7 @@ impl Render for ConvergeWindow {
             .then(|| pick_list::note(EMPTY_ID, strings::converge_empty(), muted));
         let refresh = tool_window::refresh_button(
             REFRESH_ID,
-            self.job.is_some(),
+            self.busy(),
             cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.note = None;
                 this.refresh(cx);

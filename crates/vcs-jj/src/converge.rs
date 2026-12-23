@@ -52,6 +52,9 @@ pub struct DivergentChange {
     pub copies: Vec<DivergentCopy>,
     /// The other visible commits of the change.
     pub outside: Vec<Outside>,
+    /// The full IDs of the other divergent changes read with this one that a copy of it
+    /// descends from.
+    pub over: Vec<String>,
     pub found: Found,
     /// The token that `--listed-at` takes: the first [`crate::SHORT_ID`] characters of the
     /// operation read, and a digest of the change and its copies.
@@ -212,8 +215,6 @@ pub struct ConvergedChange {
     pub change: DivergentChange,
     /// The commit after all the changes converged.
     pub solution: Solution,
-    /// The full IDs of the changes of the request that a copy of this one descends from.
-    pub over: Vec<String>,
 }
 
 /// A file of the solution, with the text that replaces what jj merged.
@@ -392,7 +393,7 @@ impl JjRepository {
         }
         // The user fixed the files of the rebased solution, so they go in after the rebase.
         for plan in order.iter().rev().filter_map(|&at| planned.get(at)) {
-            if !plan.over.is_empty() && !plan.files.is_empty() {
+            if !plan.change.over.is_empty() && !plan.files.is_empty() {
                 let solution = moves.solution(repo, &solutions, plan)?;
                 let tree = TreeIdsAndLabels::new(solution.tree());
                 let tree = with_files(repo.store(), tree, plan.files)?.to_merged_tree(repo.store());
@@ -428,7 +429,6 @@ impl JjRepository {
                 Ok(ConvergedChange {
                     change: plan.change.clone(),
                     solution: self.solution(&moves.solution(repo, &solutions, plan)?)?,
-                    over: plan.over.clone(),
                 })
             })
             .collect::<Result<_, VcsError>>()?;
@@ -465,7 +465,10 @@ impl JjRepository {
             let outside = self.outside(first, copies, &search.revsets)?;
             let evolution = self.evolution(first, copies)?;
             let over = self.over(copies, asked.iter().map(|(_, below)| *below))?;
-            let change = self.divergent_change(first, copies, outside, &evolution)?;
+            let change = DivergentChange {
+                over,
+                ..self.divergent_change(first, copies, outside, &evolution)?
+            };
             let Evolution { graph, values } = evolution;
             let choices = ConvergeRequest {
                 parents_of: one.parents_of,
@@ -480,11 +483,11 @@ impl JjRepository {
                 return Ok(None);
             };
             let mut tree = solution_tree(&graph, &parents, &author)?;
-            if over.is_empty() {
+            if change.over.is_empty() {
                 tree = with_files(self.repo.store(), tree, one.files)?;
             }
             let files = one.files;
-            planned.push(Planned { change, copies, over, parents, text, author, tree, files });
+            planned.push(Planned { change, copies, parents, text, author, tree, files });
         }
         Ok(Some(planned))
     }
@@ -792,7 +795,11 @@ impl JjRepository {
             let outside = self.outside(first, copies, &search.revsets)?;
             if copies.len() > 1 {
                 let evolution = self.evolution(first, copies)?;
-                changes.push(self.divergent_change(first, copies, outside, &evolution)?);
+                let divergent = named.iter().map(Vec::as_slice).filter(|below| below.len() > 1);
+                changes.push(DivergentChange {
+                    over: self.over(copies, divergent)?,
+                    ..self.divergent_change(first, copies, outside, &evolution)?
+                });
             } else {
                 skipped.extend(outside);
             }
@@ -855,7 +862,8 @@ impl JjRepository {
         Ok(Evolution { graph, values })
     }
 
-    /// The report on `copies`, two or more commits of the change of `first`.
+    /// The report on `copies`, two or more commits of the change of `first`, read alone: its
+    /// [`DivergentChange::over`] is empty.
     fn divergent_change(
         &self,
         first: &Commit,
@@ -876,6 +884,7 @@ impl JjRepository {
                 .map(|(offset, copy)| self.divergent_copy(copy, offset, roots.contains(copy.id())))
                 .collect::<Result<_, _>>()?,
             outside,
+            over: Vec::new(),
             found: Found {
                 parents: parents
                     .as_ref()
@@ -969,8 +978,6 @@ fn open_values(parents: bool, description: bool, author: bool) -> Vec<ConvergeVa
 struct Planned<'a> {
     change: DivergentChange,
     copies: &'a [Commit],
-    /// As [`ConvergedChange::over`].
-    over: Vec<String>,
     parents: Vec<CommitId>,
     text: String,
     author: Signature,
@@ -1052,7 +1059,7 @@ fn children_first(planned: &[Planned<'_>]) -> Result<Vec<usize>, VcsError> {
     let mut left: Vec<(usize, &Planned<'_>)> = planned.iter().enumerate().collect();
     while !left.is_empty() {
         let top = left.iter().position(|(_, one)| {
-            left.iter().all(|(_, other)| !other.over.contains(&one.change.change_id))
+            left.iter().all(|(_, other)| !other.change.over.contains(&one.change.change_id))
         });
         let Some(top) = top else {
             let crossed = left.first().map(|(_, one)| one.change.change_id.clone());

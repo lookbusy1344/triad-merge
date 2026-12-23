@@ -1171,8 +1171,8 @@ mod jj_repo {
             let of = |id: &str| {
                 found.changes.iter().find(|one| one.change.change_id == id).expect("listed")
             };
-            assert_eq!(of(&lower.change_id).over, Vec::<String>::new());
-            assert_eq!(of(&upper.change_id).over, [lower.change_id.as_str()]);
+            assert_eq!(of(&lower.change_id).change.over, Vec::<String>::new());
+            assert_eq!(of(&upper.change_id).change.over, [lower.change_id.as_str()]);
             assert_eq!(of(&lower.change_id).solution.conflicts, ["g"]);
         }
         let _ = all_converged(&fixture, &[plain(&lower), on], ConvergeMode::Write);
