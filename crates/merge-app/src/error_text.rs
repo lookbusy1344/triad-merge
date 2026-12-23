@@ -283,6 +283,17 @@ impl Namer {
             GitSplitError::Signing => self.say("err-cannot-sign", &[]),
             GitSplitError::NoIdentity => self.say("err-git-no-identity", &[]),
             GitSplitError::StagedOnly(path) => self.about("err-git-staged-only", path.as_str()),
+            GitSplitError::HeadNotRestored { commit, index, restore } => {
+                let [index, restore] = [index, restore].map(|error| self.vcs(error));
+                self.say(
+                    "err-git-head-not-restored",
+                    &[
+                        ("commit", commit.into()),
+                        ("index", Arg::Text(&index)),
+                        ("restore", Arg::Text(&restore)),
+                    ],
+                )
+            }
         }
     }
 

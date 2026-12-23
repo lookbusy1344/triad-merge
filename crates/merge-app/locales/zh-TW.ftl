@@ -603,6 +603,7 @@ err-working-copy-moved = 自清單 { $id } 以來工作副本已變更；請重�
 err-cannot-sign = commit.gpgsign 已開啟，而 triad 無法為提交簽名
 err-git-no-identity = 未設定 user.name 和 user.email；git 提交需要它們
 err-git-staged-only = { $path } 有不在磁碟上的已暫存變更；請先暫存或取消暫存
+err-git-head-not-restored = HEAD 已移動到提交 { $commit }，但索引未寫入：{ $index }；HEAD 無法復原：{ $restore }
 err-sparse-index = triad 無法讀取稀疏索引；請執行 git sparse-checkout reapply --no-sparse-index
 -see-op-log = 請查看 jj op log
 err-changed-since-absorb = 吸收之後儲存庫已變更，因此未復原；{ -see-op-log }

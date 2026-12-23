@@ -752,6 +752,7 @@ err-working-copy-moved = kopia robocza zmieniła się od listy { $id }; wyświet
 err-cannot-sign = commit.gpgsign jest włączone, a triad nie umie podpisywać commitów
 err-git-no-identity = user.name i user.email nie są ustawione; git potrzebuje ich do commitów
 err-git-staged-only = { $path } ma zmianę w indeksie, której nie ma na dysku; najpierw dodaj go do indeksu albo z niego usuń
+err-git-head-not-restored = HEAD wskazuje teraz commit { $commit }, ale indeks nie został zapisany: { $index }; nie udało się cofnąć HEAD: { $restore }
 err-sparse-index = triad nie umie odczytać indeksu rzadkiego; uruchom git sparse-checkout reapply --no-sparse-index
 -see-op-log = zobacz jj op log
 err-changed-since-absorb = repozytorium zmieniło się od wchłonięcia, które nie zostaje cofnięte; { -see-op-log }

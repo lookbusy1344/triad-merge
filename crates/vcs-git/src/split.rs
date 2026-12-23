@@ -22,8 +22,8 @@ pub const SHORT_ID: usize = 8;
 /// git's setting that signs each commit; triad cannot sign.
 const SIGNING_KEY: &str = "commit.gpgSign";
 
-/// A refusal of `split` in git.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+/// A refusal of `split` in git, or a write that stopped in part.
+#[derive(Debug, thiserror::Error)]
 pub enum GitSplitError {
     /// An option that only jj has the data for (spec §1.2).
     #[error("{0} needs a jj repository")]
@@ -46,6 +46,19 @@ pub enum GitSplitError {
     /// disk.
     #[error("{0} has a staged change that is not on disk; stage or unstage it first")]
     StagedOnly(Utf8PathBuf),
+    /// The index was not written after `HEAD` moved to `commit`, and `HEAD` did not go back.
+    /// The commits of the split stay on the branch, and the index is as it was before them.
+    #[error(
+        "HEAD moved to commit {commit}, but the index was not written: {index}; HEAD could not \
+         go back: {restore}"
+    )]
+    HeadNotRestored {
+        /// The last commit of the split, in full.
+        commit: String,
+        #[source]
+        index: Box<VcsError>,
+        restore: Box<VcsError>,
+    },
 }
 
 /// One side of a changed path: its tree entry kind and object; none where the path has no
@@ -88,7 +101,8 @@ impl GitRepository {
     /// [`GitSplitError::Signing`] for a write that git would sign,
     /// [`GitSplitError::NoIdentity`] for a write without `user.name` and `user.email`,
     /// [`GitSplitError::StagedOnly`] for a write that would drop staged bytes that are neither
-    /// in `HEAD` nor on disk, and a [`SplitError`] for
+    /// in `HEAD` nor on disk, [`GitSplitError::HeadNotRestored`] for a write that moved `HEAD`
+    /// and then could not write the index nor move `HEAD` back, and a [`SplitError`] for
     /// a choice that names nothing; and the errors of the reads and writes.
     pub fn split(&mut self, request: &SplitRequest<'_>) -> Result<Split, VcsError> {
         let refuse = |error| backend("splitting the working copy")(error);
@@ -101,13 +115,16 @@ impl GitRepository {
         if let Some(state) = self.repo.state() {
             return Err(refuse(GitSplitError::InProgress(operation_name(&state))));
         }
-        let changes = self.working_changes(request.paths)?;
+        // One read of `HEAD` gives the tree of the changes and the parent of the commits, so
+        // `move_head` refuses a `HEAD` that moved since.
+        let head = self.head_commit()?;
+        let head_id = head.as_ref().map(|commit| commit.id);
+        let head_tree = head_id.map(|id| self.tree_of(id)).transpose()?;
+        let changes = self.working_changes(head_tree, request.paths)?;
         if changes.index().entries().iter().any(|entry| entry.stage_raw() != 0) {
             return Err(refuse(GitSplitError::Conflicted));
         }
         let (paths, mut items, skipped) = self.split_changes(&changes)?;
-        let head = self.head_commit()?;
-        let head_id = head.as_ref().map(|commit| commit.id);
         let base = changes.head().map_or_else(|| self.repo.empty_tree().id, |tree| tree.id);
         let source = self.snapshot(base, head_id, &paths)?;
         let operation = source.to_string();
@@ -145,8 +162,7 @@ impl GitRepository {
             {
                 self.move_head(head_id, *last, message)?;
                 if let Err(error) = crate::install_index(filled) {
-                    self.restore_head(*last, head_id)?;
-                    return Err(error);
+                    return Err(self.undo_move(*last, head_id, error));
                 }
             }
         }
@@ -431,6 +447,25 @@ impl GitRepository {
         Ok(())
     }
 
+    /// Move `HEAD` back from `from` to `to` after the write of the index failed with `index`.
+    /// The error to return: `index`, or [`GitSplitError::HeadNotRestored`] with both causes
+    /// when `HEAD` stays.
+    fn undo_move(
+        &self,
+        from: gix::ObjectId,
+        to: Option<gix::ObjectId>,
+        index: VcsError,
+    ) -> VcsError {
+        match self.restore_head(from, to) {
+            Ok(()) => index,
+            Err(restore) => backend("splitting the working copy")(GitSplitError::HeadNotRestored {
+                commit: from.to_string(),
+                index: Box::new(index),
+                restore: Box::new(restore),
+            }),
+        }
+    }
+
     /// Move `HEAD`, and its branch, from `from` back to `to`. Without `to`, remove the branch
     /// that the split made in a repository without a commit.
     fn restore_head(&self, from: gix::ObjectId, to: Option<gix::ObjectId>) -> Result<(), VcsError> {
@@ -590,5 +625,38 @@ fn skipped_reason(reason: Skipped) -> &'static str {
         Skipped::TooLarge => "larger than the size limit",
         Skipped::Link => "a symbolic link where core.symlinks is off",
         Skipped::Special => "not a file, a link or a directory",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::Fixture;
+
+    /// Another program moves `HEAD` between the move of the split and its return, so the
+    /// return refuses.
+    #[test]
+    fn a_head_that_cannot_go_back_reports_the_index_error_too() {
+        let fixture = Fixture::new();
+        let base = fixture.commit("base", &[("a.txt", b"1\n")]);
+        let split = fixture.commit("split", &[("a.txt", b"2\n")]);
+        let other = fixture.commit("other", &[("a.txt", b"3\n")]);
+        let index = backend("writing the index")(std::io::Error::other("disk full"));
+        let repo = fixture.open();
+        let error = repo.undo_move(split, Some(base), index);
+        let VcsError::Backend { context: "splitting the working copy", source } = &error else {
+            panic!("a Backend error, got {error:?}");
+        };
+        let Some(GitSplitError::HeadNotRestored { commit, index, restore }) = source.downcast_ref()
+        else {
+            panic!("HeadNotRestored, got {source:?}");
+        };
+        assert_eq!(*commit, split.to_string());
+        assert!(index.to_string().contains("disk full"), "{index}");
+        assert!(
+            matches!(**restore, VcsError::Backend { context: "restoring HEAD", .. }),
+            "{restore:?}"
+        );
+        assert_eq!(repo.head_commit().unwrap().map(|commit| commit.id), Some(other));
     }
 }

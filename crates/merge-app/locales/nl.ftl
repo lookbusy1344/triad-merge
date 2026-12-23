@@ -725,6 +725,7 @@ err-working-copy-moved = de werkkopie is gewijzigd sinds lijst { $id }; toon de 
 err-cannot-sign = commit.gpgsign staat aan, en triad kan commits niet ondertekenen
 err-git-no-identity = user.name en user.email zijn niet ingesteld; git heeft ze nodig voor commits
 err-git-staged-only = { $path } heeft een wijziging in de index die niet op schijf staat; voeg het eerst toe aan de index of haal het eruit
+err-git-head-not-restored = HEAD staat nu op commit { $commit }, maar de index is niet geschreven: { $index }; HEAD kon niet terug: { $restore }
 err-sparse-index = triad kan geen sparse index lezen; voer git sparse-checkout reapply --no-sparse-index uit
 -see-op-log = zie jj op log
 err-changed-since-absorb = de repository is gewijzigd sinds het absorberen, dat niet ongedaan wordt gemaakt; { -see-op-log }

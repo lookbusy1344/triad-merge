@@ -729,6 +729,7 @@ err-working-copy-moved = la copia de trabajo cambió desde la lista { $id }; vue
 err-cannot-sign = commit.gpgsign está activo y triad no puede firmar commits
 err-git-no-identity = user.name y user.email no están definidos; git los necesita para hacer commits
 err-git-staged-only = { $path } tiene un cambio en el índice que no está en disco; añádelo al índice o retíralo de él primero
+err-git-head-not-restored = HEAD pasó al commit { $commit }, pero el índice no se escribió: { $index }; HEAD no pudo volver atrás: { $restore }
 err-sparse-index = triad no puede leer un índice disperso; ejecuta git sparse-checkout reapply --no-sparse-index
 -see-op-log = consulta jj op log
 err-changed-since-absorb = el repositorio cambió desde la absorción, que no se deshace; { -see-op-log }

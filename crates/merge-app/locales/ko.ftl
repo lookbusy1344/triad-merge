@@ -615,6 +615,7 @@ err-working-copy-moved = 목록 { $id } 이후 작업 사본이 바뀌었습니�
 err-cannot-sign = commit.gpgsign이 켜져 있지만 triad는 커밋에 서명할 수 없습니다
 err-git-no-identity = user.name과 user.email이 설정되지 않았습니다. git은 커밋에 이 값이 필요합니다
 err-git-staged-only = { $path }에 디스크에 없는 스테이징된 변경이 있습니다. 먼저 스테이징하거나 언스테이징하세요
+err-git-head-not-restored = HEAD가 커밋 { $commit }(으)로 이동했지만 인덱스를 쓰지 못했습니다: { $index }. HEAD를 되돌리지 못했습니다: { $restore }
 err-sparse-index = triad는 스파스 인덱스를 읽을 수 없습니다. git sparse-checkout reapply --no-sparse-index를 실행하세요
 -see-op-log = jj op log를 확인하세요
 err-changed-since-absorb = 흡수 이후 저장소가 바뀌어 되돌리지 않습니다. { -see-op-log }

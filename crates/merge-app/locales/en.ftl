@@ -732,6 +732,7 @@ err-working-copy-moved = the working copy changed since listing { $id }; list th
 err-cannot-sign = commit.gpgsign is on, and triad cannot sign commits
 err-git-no-identity = user.name and user.email are not set; git needs them to commit
 err-git-staged-only = { $path } has a staged change that is not on disk; stage or unstage it first
+err-git-head-not-restored = HEAD moved to commit { $commit }, but the index was not written: { $index }; HEAD could not go back: { $restore }
 err-sparse-index = triad cannot read a sparse index; run git sparse-checkout reapply --no-sparse-index
 -see-op-log = see jj op log
 err-changed-since-absorb = the repository changed since the absorb, which is not undone; { -see-op-log }

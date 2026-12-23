@@ -603,6 +603,7 @@ err-working-copy-moved = 一覧 { $id } 以降に作業コピーが変更され�
 err-cannot-sign = commit.gpgsign が有効ですが、triad はコミットに署名できません
 err-git-no-identity = user.name と user.email が設定されていません。git はコミットにこれらを必要とします
 err-git-staged-only = { $path } にはディスクにない変更がステージされています。先にステージかアンステージしてください
+err-git-head-not-restored = HEAD はコミット { $commit } に移動しましたが、インデックスは書き込まれませんでした: { $index }。HEAD を元に戻せませんでした: { $restore }
 err-sparse-index = triad はスパースインデックスを読めません。git sparse-checkout reapply --no-sparse-index を実行してください
 -see-op-log = jj op log を参照してください
 err-changed-since-absorb = 吸収のあとにリポジトリが変わったため、元に戻しません。{ -see-op-log }

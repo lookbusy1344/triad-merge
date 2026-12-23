@@ -725,6 +725,7 @@ err-working-copy-moved = die Arbeitskopie hat sich seit Liste { $id } geändert;
 err-cannot-sign = commit.gpgsign ist aktiv, und triad kann Commits nicht signieren
 err-git-no-identity = user.name und user.email sind nicht gesetzt; git benötigt sie für Commits
 err-git-staged-only = { $path } enthält eine vorgemerkte Änderung, die auf dem Datenträger fehlt; zuerst vormerken oder Vormerkung aufheben
+err-git-head-not-restored = HEAD steht jetzt auf Commit { $commit }, aber der Index wurde nicht geschrieben: { $index }; HEAD konnte nicht zurückgesetzt werden: { $restore }
 err-sparse-index = triad kann keinen Sparse-Index lesen; git sparse-checkout reapply --no-sparse-index ausführen
 -see-op-log = siehe jj op log
 err-changed-since-absorb = das Repository hat sich seit dem Absorbieren geändert, das nicht widerrufen wird; { -see-op-log }

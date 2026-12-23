@@ -402,6 +402,33 @@ fn a_locked_index_is_an_error_and_head_and_the_index_stay() {
     assert_eq!(commit(&fixture, head(&fixture)), (vec![base], "Edit a".to_owned()));
 }
 
+/// The clean filter of `a.txt` commits on the branch while the split reads the file, as
+/// another program can. The split divided the changes against the commit before.
+#[cfg(unix)]
+#[test]
+fn a_commit_made_while_the_split_reads_the_files_is_refused_and_stays() {
+    const ATTRIBUTES: (&str, &[u8]) = (".gitattributes", b"a.txt filter=commits\n");
+    let fixture = checked_out(&[ATTRIBUTES, ("a.txt", BASE)]);
+    let files: [(&str, &[u8]); 3] = [ATTRIBUTES, ("a.txt", BASE), ("other.txt", b"other\n")];
+    let other = fixture.commit_on(&[head(&fixture)], "Add other", &files);
+    let branch = fixture.root().join(".git/refs/heads/main");
+    fixture.append_config(&format!(
+        "[filter \"commits\"]\n\tclean = \"echo {other} > '{branch}' && cat\"\n\trequired = true\n"
+    ));
+    fixture.write("a.txt", EDITED);
+    let error = fixture
+        .open()
+        .split(&SplitRequest { apply: true, ..request(&["Edit a".to_owned()], &[(1, 1)], &[]) })
+        .expect_err("HEAD moved");
+    assert!(
+        matches!(&error, VcsError::Backend { context, .. } if *context == "moving HEAD"),
+        "{error:?}"
+    );
+    assert_eq!(head(&fixture), other);
+    assert_eq!(file_in(&fixture, other, "other.txt").as_deref(), Some(&b"other\n"[..]));
+    assert_eq!(index(&fixture).len(), 2, "the index stays");
+}
+
 /// Set or clear the immutable flag of `path`, which makes a rename onto it fail.
 #[cfg(target_os = "macos")]
 fn immutable(path: &camino::Utf8Path, on: bool) {

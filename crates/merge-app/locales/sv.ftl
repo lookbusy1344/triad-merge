@@ -733,6 +733,7 @@ err-working-copy-moved = arbetskopian har ändrats sedan lista { $id }; lista ä
 err-cannot-sign = commit.gpgsign är på, och triad kan inte signera incheckningar
 err-git-no-identity = user.name och user.email är inte satta; git behöver dem för incheckningar
 err-git-staged-only = { $path } har en ändring i indexet som saknas på disken; lägg först till den i indexet eller ta bort den därifrån
+err-git-head-not-restored = HEAD flyttades till commit { $commit }, men indexet skrevs inte: { $index }; HEAD kunde inte flyttas tillbaka: { $restore }
 err-sparse-index = triad kan inte läsa ett glest index; kör git sparse-checkout reapply --no-sparse-index
 -see-op-log = se jj op log
 err-changed-since-absorb = förrådet har ändrats sedan absorberingen, som inte ångras; { -see-op-log }

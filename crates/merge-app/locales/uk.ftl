@@ -752,6 +752,7 @@ err-working-copy-moved = робоча копія змінилася після �
 err-cannot-sign = commit.gpgsign увімкнено, а triad не вміє підписувати коміти
 err-git-no-identity = user.name і user.email не задано; git потребує їх для комітів
 err-git-staged-only = { $path } має проіндексовану зміну, якої немає на диску; спершу проіндексуйте файл або приберіть його з індексу
+err-git-head-not-restored = HEAD переміщено на коміт { $commit }, але індекс не записано: { $index }; повернути HEAD не вдалося: { $restore }
 err-sparse-index = triad не може прочитати розріджений індекс; виконайте git sparse-checkout reapply --no-sparse-index
 -see-op-log = див. jj op log
 err-changed-since-absorb = репозиторій змінився після поглинання, тому його не скасовано; { -see-op-log }
