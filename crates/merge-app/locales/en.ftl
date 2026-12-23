@@ -311,8 +311,12 @@ converge-gains =
        *[other] { $count } get a conflict
     }
 converge-title = Converge divergent changes
-converge-write = Converge
-converge-write-all = Converge all
+converge-write = Done
+converge-write-tip =
+    { $count ->
+        [one] Converges { $count } change in one operation
+       *[other] Converges { $count } changes in one operation
+    }
 converge-empty = No divergent changes
 converge-parents = Parents
 converge-description = Description

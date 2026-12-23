@@ -123,6 +123,7 @@ The directory, stack, history, evolog, absorb, split and converge windows use `t
   - copied: as added, because the git panel of Zed has no copy state
   - deleted: `SquareMinus` in `danger`
   - conflict: `TriangleAlert` in `danger`
+- **Icon of a count.** A trail that counts conflicts has the conflict icon before it, 4 px apart (`Row::trail_status`), in rows and in headings. The icon is at the right with the count, so the IDs of all the rows stay in one column.
 - **Footer.** A result for the whole window, such as the result of Preview Save, is under the lists over a 1 px `border`. It has the layout of the status line.
 - **Empty list.** One muted line where the first row would be: `No files differ.`
 

@@ -824,19 +824,19 @@ impl Host {
     }
 }
 
-/// The button that writes the choices with `write`. While `blocked` holds a reason, it is off
-/// and its tooltip gives the reason.
+/// The button that writes the choices with `write`, with `tip` as its tooltip: why it is off,
+/// or what it writes.
 pub(crate) fn write_button<T: 'static>(
     id: &'static str,
     label: SharedString,
-    (disabled, blocked): (bool, Option<SharedString>),
+    (disabled, tip): (bool, Option<SharedString>),
     write: fn(&mut T, &mut Window, &mut Context<T>),
     cx: &Context<T>,
 ) -> AnyElement {
     let button = tool_window::write_button(id, label, disabled, cx)
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| write(this, window, cx)));
-    match blocked {
-        Some(reason) => tooltip::wrap(id, button, tooltip::build(reason)).into_any_element(),
+    match tip {
+        Some(tip) => tooltip::wrap(id, button, tooltip::build(tip)).into_any_element(),
         None => button.into_any_element(),
     }
 }

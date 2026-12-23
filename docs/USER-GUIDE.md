@@ -380,20 +380,20 @@ triad-merge converge                             # a window with the divergent c
 triad-merge converge -r 'change_id(xyz)'         # only change xyz
 ```
 
-<img src="../images/converge.png" width="521" alt="The converge window: two divergent changes; the open one has an outline round its values and its two copies, with a button for each copy at the description; below them a conflicted file and two merged files">
+<img src="../images/converge.png" width="521" alt="The converge window: two divergent changes; the open one has an outline round its values and its two copies, a red triangle with the number of its conflicts, and a button for each copy at the parents and the description; below them a conflicted file and two merged files">
 
-The window lists the changes. For each change, triad merges the files of all the copies into one new commit, the merged commit. The window is a preview: triad writes nothing until you click Converge all. An outline marks the selected change, which shows the values of the merged commit over the copies. The copies have the numbers of jj: `/0` is `CHANGE/0` on the command line. jj finds the parents, the description, the author and the files from the evolog of the change. If only one copy changed a value, that value goes into the merged commit. If the copies changed a value in different ways, the window starts with that of the newest copy.
+The window lists the changes. For each change, triad merges the files of all the copies into one new commit, the merged commit. The window is a preview: triad writes nothing until you click Done. An outline marks the selected change, which shows the values of the merged commit over the copies. The copies have the numbers of jj: `/0` is `CHANGE/0` on the command line. jj finds the parents, the description, the author and the files from the evolog of the change. If only one copy changed a value, that value goes into the merged commit. If the copies changed a value in different ways, the window starts with that of the newest copy.
 
 1. Read the description, and edit it if necessary. To take the value of a different copy, click the number of the copy in the row of the value. You can also select a copy with ↑ and ↓, then press P, D or A for its parents, description or author. The parents and the author show only when they are different between the copies. Other parents can change the files.
-2. Fix each file under `Conflicted`. Click the file, resolve it in the merge window and save. The file then moves to `Merged`. If another change has a conflict, the line under the header gives its change ID. Click the row of that change to see its files.
+2. Fix each file under `Conflicted`. Click the file, resolve it in the merge window and save. The file then moves to `Merged`. The row of each change with a conflict has a red triangle and counts its conflicts. Click the row to see the files of that change.
 3. Examine the files under `Merged`, if you want. Click a file to open it, with the parents on the left and the merged commit on the right. You can edit the right side. Save, then close the window.
-4. Click Converge all, or press Enter on a copy. With one change in the list, the button is Converge.
+4. Click Done, or press Enter on a copy.
 
-Converge all writes all the changes in one operation, and the window closes. `jj undo` reverts it. The button is off until each conflict is fixed, and its tooltip gives the reason. The line at the bottom counts the conflicts and the descendants that rebase. To converge only one change, name it with `-r`.
+Done writes all the changes in one operation, and the window closes. `jj undo` reverts it. The button is off until each conflict is fixed, and its tooltip gives the reason. The line at the bottom counts the conflicts and the descendants that rebase. To converge only one change, name it with `-r`.
 
 If one change is on top of another, fix the lower one first. A change to its files can change the files of the one above, and triad then drops the files that you saved there. A warning tells you.
 
-triad cannot open some conflicts, such as those of binary files. Click the file to see the reason. Converge then asks you before it writes the conflict into the commit. You can resolve it later (`triad-merge stack`).
+triad cannot open some conflicts, such as those of binary files. Click the file to see the reason. Done then asks you before it writes the conflict into the commit. You can resolve it later (`triad-merge stack`).
 
 The descendants of each copy rebase onto the new commit. The local bookmarks of the copies and `@` move to it.
 
@@ -801,7 +801,7 @@ triad-merge split --list
 triad-merge split --json
 triad-merge split -m MSG --to N=K --review --listed-at TOKEN # the window with these choices; Done writes them
 triad-merge absorb --move N=REV --review --listed-at TOKEN    # the same for absorb
-triad-merge converge --parents-of COPY --review --listed-at TOKEN  # the same for converge; Converge writes them
+triad-merge converge --parents-of COPY --review --listed-at TOKEN  # the same for converge; Done writes them
 ```
 
 `--commands` accepts JSON Lines, with one command on each line. Each command identifies a region by its index in the output of `inspect` or `resolve --inspect`. `docs/json-schema.md` defines the commands and the JSON of `inspect` and `diff --inspect`. Spec §7.5 defines the JSON of the jj-enabled commands.
@@ -899,7 +899,7 @@ Save, and `a.txt` contains `timeout = 30`. Undo takes back the pick.
 
 ### Examine what an agent proposes
 
-An agent, such as Claude Code, can propose a split, an absorb, a converge or a conflict resolution. triad opens the window with the proposal, and you change it as necessary. Only Done, Converge or a save in the window writes. The agent runs the command, and the command stops until you close the window. In Claude Code, give the command a timeout longer than your review, or run it in the background.
+An agent, such as Claude Code, can propose a split, an absorb, a converge or a conflict resolution. triad opens the window with the proposal, and you change it as necessary. Only Done or a save in the window writes. The agent runs the command, and the command stops until you close the window. In Claude Code, give the command a timeout longer than your review, or run it in the background.
 
 For a split or an absorb, the agent lists the changes, then gives its choices with `--review` in place of `--apply`:
 
@@ -932,9 +932,9 @@ triad-merge converge -r 'change_id(xyz)' --description-of COPY \
 - The ticks show the copy that the agent chose for each value. Click a different number, or type a description, as in the window without a proposal.
 - `--note VALUE=TEXT` gives the reason for the choice of `parents`, `description` or `author`. The window shows each reason under its value, as `Agent’s reason: TEXT`. Refresh removes them and keeps the choices.
 - The agent can leave a value without a choice. The window then asks you for it.
-- Converge writes what the window shows. A close without Converge writes nothing and exits 1, because the change is still divergent. The window asks first only when you changed the proposal.
+- Done writes what the window shows. A close without Done writes nothing and exits 1, because the change is still divergent. The window asks first only when you changed the proposal.
 - If the repository changed after the list, or a choice names no copy, triad exits with code 3 and opens no window.
-- With `--json`, Converge prints one line with the JSON of `--headless --json`, and `"event": "write"`. `solution.conflicts` names each conflict that the solution keeps.
+- With `--json`, Done prints one line with the JSON of `--headless --json`, and `"event": "write"`. `solution.conflicts` names each conflict that the solution keeps.
 
 For a conflict, the agent reads the regions and writes merge commands to a file. `resolve PATH --inspect --json` gives the regions of a conflicted file in the repository, with one line range for each side and each base. `inspect --json BASE LEFT RIGHT -o OUTPUT` gives them for three files, and does not write OUTPUT:
 

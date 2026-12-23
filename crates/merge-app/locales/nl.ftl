@@ -306,8 +306,12 @@ converge-gains =
        *[other] { $count } krijgen een conflict
     }
 converge-title = Uiteenlopende wijzigingen samenvoegen
-converge-write = Samenvoegen
-converge-write-all = Alles samenvoegen
+converge-write = Klaar
+converge-write-tip =
+    { $count ->
+        [one] Voegt { $count } wijziging samen in één operatie
+       *[other] Voegt { $count } wijzigingen samen in één operatie
+    }
 converge-empty = Geen uiteenlopende wijzigingen
 converge-parents = Ouders
 converge-description = Beschrijving

@@ -1,7 +1,7 @@
 //! The converge window (spec §7.5.7): each divergent jj change, with the solution that
 //! replaces its copies, over the files that differ between the selected copy and the solution.
 //! The user chooses each value that jj does not find: the parents, the description and the
-//! author. A dry run gives the files. Converge writes the solution of the selected change.
+//! author. A dry run gives the files. Done writes the solutions of all the changes.
 //! Closing the window ends the run: 0 when no divergent change is listed, else 1.
 
 use std::borrow::Cow;
@@ -255,10 +255,10 @@ pub struct ConvergeWindow {
     /// The reason for the choice of each value, escaped. Empty after the first list.
     reasons: Vec<(ConvergeValue, SharedString)>,
     /// The files of each change that the user fixed, by its full change ID, in the order of
-    /// the saves. Converge writes them.
+    /// the saves. Done writes them.
     fixes: HashMap<String, Arc<Vec<Fix>>>,
     /// The conflicts that cannot open here, such as those of binary files, by full change ID
-    /// and path. They do not stop Converge.
+    /// and path. They do not stop Done.
     refused: HashSet<(String, Utf8PathBuf)>,
     field: Option<Field>,
     preview: Option<Preview>,
@@ -1121,7 +1121,7 @@ impl ConvergeWindow {
         cx.notify();
     }
 
-    /// Why Converge is off; none while it can write.
+    /// Why Done is off; none while it can write.
     fn blocked(&self) -> Option<SharedString> {
         self.selected()?;
         if self.moved {
@@ -1137,27 +1137,33 @@ impl ConvergeWindow {
         }
     }
 
-    /// What the user must do first: choose a value, or fix the conflicts. It names a change
-    /// that is not selected.
+    /// What the user must do first: choose a value, or fix the conflicts.
     fn ask(&self) -> Option<SharedString> {
-        let named = |ix: usize, change: &DivergentChange, ask: SharedString| {
-            let first = change.copies.first().filter(|_| ix != self.change);
-            match first {
-                Some(copy) => format!("{}: {ask}", copy.change.id(IdKind::Change)).into(),
-                None => ask,
-            }
-        };
-        let changes = || self.changes().iter().enumerate();
-        let value = changes().find_map(|(ix, change)| {
-            Some(named(ix, change, strings::converge_choose_values(&self.needs(change))?))
-        });
-        // The lowest change first, as a fix there takes back the fixes of those over it.
-        value.or_else(|| {
-            changes().rev().find_map(|(ix, change)| {
-                let conflicts = self.to_fix(change);
-                (conflicts > 0).then(|| named(ix, change, strings::converge_fix(conflicts)))
-            })
+        self.ask_value().or_else(|| self.ask_fix())
+    }
+
+    /// The values that the user must choose in the first change that needs a choice.
+    fn ask_value(&self) -> Option<SharedString> {
+        self.changes().iter().enumerate().find_map(|(ix, change)| {
+            Some(self.named(ix, change, strings::converge_choose_values(&self.needs(change))?))
         })
+    }
+
+    /// The conflicts that the user must fix first. The lowest change comes first, as a fix
+    /// there takes back the fixes of those over it.
+    fn ask_fix(&self) -> Option<SharedString> {
+        self.changes().iter().enumerate().rev().find_map(|(ix, change)| {
+            let conflicts = self.to_fix(change);
+            (conflicts > 0).then(|| self.named(ix, change, strings::converge_fix(conflicts)))
+        })
+    }
+
+    /// `ask` about `change` at place `ix`, after its ID when it is not the selected one.
+    fn named(&self, ix: usize, change: &DivergentChange, ask: SharedString) -> SharedString {
+        match change.copies.first().filter(|_| ix != self.change) {
+            Some(copy) => format!("{}: {ask}", copy.change.id(IdKind::Change)).into(),
+            None => ask,
+        }
     }
 
     /// The conflicted files of the solution of `change` that the user can fix here.
@@ -1171,9 +1177,11 @@ impl ConvergeWindow {
             .count()
     }
 
-    /// The label of Converge: how many changes it writes, and the conflicts that stay.
-    fn write_label(&self) -> SharedString {
-        strings::converge_write_label(self.changes().len(), self.conflicts_left())
+    /// The tooltip of Done: why it is off, else what it writes. None without a change.
+    #[must_use]
+    pub fn write_tip(&self) -> Option<SharedString> {
+        self.selected()?;
+        Some(self.blocked().unwrap_or_else(|| strings::converge_write_tip(self.changes().len())))
     }
 
     fn writing(&self) -> bool {
@@ -1194,7 +1202,7 @@ impl ConvergeWindow {
         }
     }
 
-    /// Converge as the button and Enter do. Ask first when a solution keeps a conflict that
+    /// Write as the button and Enter do. Ask first when a solution keeps a conflict that
     /// cannot open here.
     fn converge(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The fix in an open merge is not saved yet.
@@ -1343,7 +1351,7 @@ impl ConvergeWindow {
         }
         if self.files.open().is_none() && !self.writing() && self.has_choices() {
             self.asking = true;
-            ask_close(self.can_write(), &self.write_label(), Self::answered, window, cx);
+            ask_close(self.can_write(), &strings::converge_write(), Self::answered, window, cx);
             return false;
         }
         self.close.request(self.files.open(), self.busy(), self.code(), cx)
@@ -1387,7 +1395,7 @@ impl ConvergeWindow {
                 continue;
             }
             let state = State { selected: selected == Some(Item::Change(ix)), ..State::default() };
-            let content = strings::other_divergent_row(change, self.conflicts_of(change));
+            let content = strings::divergent_row(change, self.conflicts_of(change));
             let row = pick_list::row(change_id(ix), &content, state, cx);
             rows.push(
                 row.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -1448,7 +1456,11 @@ impl ConvergeWindow {
         let theme = cx.theme();
         let muted = pick_list::shaded_muted(theme);
         let open = self.open_value(change, ConvergeValue::Description);
-        let title = strings::divergent_heading(change, (!open).then(|| self.text(change)));
+        let title = strings::divergent_heading(
+            change,
+            (!open).then(|| self.text(change)),
+            self.conflicts_of(change),
+        );
         let reason = |value| {
             let (_, reason) = self.reasons.iter().rfind(|(of, _)| *of == value)?;
             Some(
@@ -1651,13 +1663,13 @@ impl ConvergeWindow {
         })
     }
 
-    /// The status line: the note, or why Converge is off. A value to choose is a warning, as
-    /// the user must act. The footer tells of a preview that runs, so that the lists stay in
-    /// place.
+    /// The status line: the note, or why Done is off. A value to choose is a warning, as
+    /// the user must act. The rows of the changes count the conflicts, and the footer tells of
+    /// a preview that runs, so the lists stay in place.
     fn status(&self) -> Option<Note> {
         if !self.moved
             && matches!(self.note, None | Some(Note::Outcome(_)))
-            && let Some(ask) = self.ask()
+            && let Some(ask) = self.ask_value()
         {
             return Some(Note::warning(ask));
         }
@@ -1665,9 +1677,9 @@ impl ConvergeWindow {
             Some(Preview::Failed(reason)) if !self.moved => Some(Note::Error(reason.clone())),
             _ => None,
         };
-        let running =
-            matches!(self.preview, Some(Preview::Running)) && self.ask().is_none() && !self.moved;
-        let blocked = self.blocked().filter(|_| !running);
+        let shown_elsewhere =
+            matches!(self.preview, Some(Preview::Running)) || self.ask_fix().is_some();
+        let blocked = self.blocked().filter(|_| self.moved || !shown_elsewhere);
         tool_window::note_or_blocked(self.note.as_ref().or(failed.as_ref()), blocked)
     }
 }
@@ -1779,8 +1791,8 @@ impl Render for ConvergeWindow {
         .into_any_element();
         let write = write_button(
             WRITE_ID,
-            self.write_label(),
-            (!self.can_write(), self.blocked()),
+            strings::converge_write(),
+            (!self.can_write(), self.write_tip()),
             |this: &mut Self, window, cx| this.converge(window, cx),
             cx,
         );

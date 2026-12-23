@@ -7,7 +7,7 @@ mod jj_repo {
     use std::rc::Rc;
 
     use gpui_kit::test::TestWindowExt;
-    use gpui_kit::{AnyWindowHandle, Entity, Pixels, Role, TestAppContext};
+    use gpui_kit::{AnyWindowHandle, ElementId, Entity, Pixels, Role, TestAppContext};
     use merge_app::MergeWindow;
     use merge_app::converge_window::{
         self, ConvergeStart, ConvergeWindow, EMPTY_ID, FIELD_ID, FILES_SUMMARY_ID, FOOTER_ID,
@@ -466,7 +466,7 @@ mod jj_repo {
         });
         type_text(cx, window, "new ");
         cx.run_until_parked();
-        // Converge brings the file with the edit that is not saved forward.
+        // Done brings the file with the edit that is not saved forward.
         click(cx, started.window, WRITE_ID);
         assert_eq!(fixture.operation_count(), operations);
         press(cx, window, &format!("{SECONDARY}-s"));
@@ -529,21 +529,18 @@ mod jj_repo {
     }
 
     #[gpui_kit::test]
-    fn the_button_tells_that_it_writes_all_the_changes_and_the_conflicts_that_stay(
-        cx: &mut TestAppContext,
-    ) {
+    fn the_tooltip_of_done_tells_how_many_changes_it_converges(cx: &mut TestAppContext) {
         let (fixture, _) = both();
         let started = start(cx, &fixture);
-        assert_eq!(label(cx, started.window, WRITE_ID), "Converge all");
-        let Copies { fixture, .. } = solvable();
-        let started = start(cx, &fixture);
-        assert_eq!(label(cx, started.window, WRITE_ID), "Converge");
+        assert_eq!(label(cx, started.window, WRITE_ID), "Done");
+        assert_eq!(tip(cx, &started), "Converges 2 changes in one operation");
         let Copies { fixture, .. } = conflicting();
         let started = start(cx, &fixture);
-        assert_eq!(label(cx, started.window, WRITE_ID), "Converge · 1 conflict");
+        assert_eq!(label(cx, started.window, WRITE_ID), "Done");
+        assert_eq!(tip(cx, &started), "Fix the conflict: click the red file");
         let (window, _) = open_conflict(cx, &started);
         resolve_left(cx, window);
-        assert_eq!(label(cx, started.window, WRITE_ID), "Converge");
+        assert_eq!(tip(cx, &started), "Converges 1 change in one operation");
     }
 
     /// A conflict in a change that is not selected counts too.
@@ -554,11 +551,32 @@ mod jj_repo {
         add_copies(&fixture, &base, &next, [("next\n", G_FIRST), ("next\n", G_LAST)]);
         let started = start(cx, &fixture);
         assert_eq!(label(cx, started.window, file_id(0)), "g modified");
-        assert_eq!(label(cx, started.window, WRITE_ID), "Converge all · 1 conflict");
         // The row of the other change tells where the conflict is.
         let row = label(cx, started.window, change_id(1));
         assert!(row.ends_with(" 1 conflict · 2 copies"), "{row}");
         assert_eq!(label(cx, started.window, FOOTER_ID), "Preview: 1 conflict");
+        assert_conflict_icon_in(cx, started.window, change_id(1));
+        // The change keeps the count and the icon while it is open.
+        click(cx, started.window, change_id(1));
+        let heading = label(cx, started.window, change_id(1));
+        assert!(heading.ends_with(" 1 conflict · 2 copies"), "{heading}");
+        assert_conflict_icon_in(cx, started.window, change_id(1));
+        let (window, _) = open_conflict(cx, &started);
+        resolve_left(cx, window);
+        let heading = label(cx, started.window, change_id(1));
+        assert!(heading.ends_with(" 2 copies") && !heading.contains("conflict"), "{heading}");
+        assert!(!shown(cx, started.window, CONFLICT_ICON));
+    }
+
+    /// The icon before the count of conflicts of a change.
+    const CONFLICT_ICON: &str = "row-trail-status";
+
+    /// Check that the conflict icon, the only one in the window, is in the row `id`, in the
+    /// half where the counts are.
+    fn assert_conflict_icon_in(cx: &mut TestAppContext, window: AnyWindowHandle, id: ElementId) {
+        let row = bounds(cx, window, id);
+        let icon = bounds(cx, window, CONFLICT_ICON);
+        assert!(row.contains(&icon.center()) && icon.left() > row.center().x, "{icon:?} {row:?}");
     }
 
     #[gpui_kit::test]
@@ -619,7 +637,7 @@ mod jj_repo {
         click(cx, window, change_id(0));
         let (merging, _) = open_conflict(cx, &started);
         resolve_left(cx, merging);
-        assert_eq!(label(cx, window, WRITE_ID), "Converge all");
+        assert!(is_enabled(cx, window, WRITE_ID));
         click(cx, window, WRITE_ID);
         let (low, _) = solution(&fixture, &below);
         let (high, _) = solution(&fixture, &above);
@@ -651,7 +669,7 @@ mod jj_repo {
         let (fixture, _) = stack();
         let started = start(cx, &fixture);
         let window = started.window;
-        let conflicts = |cx: &mut TestAppContext| label(cx, window, WRITE_ID);
+        let conflicts = |cx: &mut TestAppContext| label(cx, window, FOOTER_ID);
         let before = conflicts(cx);
         let above = (0..2)
             .find(|&file| label(cx, window, file_id(file)).starts_with("h "))
@@ -665,7 +683,7 @@ mod jj_repo {
         resolve_left(cx, merging);
         assert_eq!(label(cx, window, NOTE_ID), "The merge changed: fix the files again");
         // The conflict in `h` is back, and that in `g` is resolved in both changes.
-        assert_eq!(conflicts(cx), "Converge all · 1 conflict");
+        assert_eq!(conflicts(cx), "Preview: 1 conflict");
     }
 
     /// Open the conflict of the first file, and give its merge window.
@@ -692,7 +710,7 @@ mod jj_repo {
         let operations = fixture.operation_count();
         let (window, _) = open_conflict(cx, &started);
         resolve_left(cx, window);
-        // The fix is in the window alone until Converge.
+        // The fix is in the window alone until Done.
         assert_eq!(fixture.operation_count(), operations);
         assert_eq!(
             label(cx, started.window, FOOTER_ID),
@@ -807,7 +825,9 @@ mod jj_repo {
         let Copies { fixture, top, .. } = conflicting();
         let started = start(cx, &fixture);
         let window = started.window;
-        assert_eq!(label(cx, window, NOTE_ID), "Fix the conflict: click the red file");
+        // The heading of the change counts the conflict, so no banner repeats it.
+        assert!(!shown(cx, window, NOTE_ID));
+        assert_eq!(tip(cx, &started), "Fix the conflict: click the red file");
         assert!(!is_enabled(cx, window, WRITE_ID));
         click(cx, window, WRITE_ID);
         press(cx, window, "enter");
@@ -825,16 +845,22 @@ mod jj_repo {
 
     /// The change below comes first, as a fix there takes back the fixes above.
     #[gpui_kit::test]
-    fn the_banner_names_the_lowest_change_with_a_conflict(cx: &mut TestAppContext) {
+    fn the_tooltip_of_done_names_the_lowest_change_with_a_conflict(cx: &mut TestAppContext) {
         let (fixture, [below, _]) = stack();
         let started = start(cx, &fixture);
         let window = started.window;
         assert_eq!(
-            label(cx, window, NOTE_ID),
+            tip(cx, &started),
             format!("{}: Fix the conflict: click the red file", &below.change_id[..SHORT])
         );
         click(cx, window, change_id(1));
-        assert_eq!(label(cx, window, NOTE_ID), "Fix the conflict: click the red file");
+        assert_eq!(tip(cx, &started), "Fix the conflict: click the red file");
+        assert!(!shown(cx, window, NOTE_ID));
+    }
+
+    /// The tooltip of Done.
+    fn tip(cx: &mut TestAppContext, started: &Started) -> String {
+        cx.read(|cx| started.view.read(cx).write_tip()).unwrap_or_default().to_string()
     }
 
     /// Triad cannot open a conflict of binary files, so it must not stop the converge.
@@ -864,7 +890,7 @@ mod jj_repo {
         cx.run_until_parked();
         assert_eq!(visible(&fixture, &one).len(), 2);
         click(cx, window, WRITE_ID);
-        cx.simulate_prompt_answer("Converge");
+        cx.simulate_prompt_answer("Done");
         cx.run_until_parked();
         assert_eq!(visible(&fixture, &one).len(), 1);
         assert!(started.reports()[0].ends_with("\n  conflict in g"), "{:?}", started.reports());
@@ -1084,7 +1110,7 @@ mod jj_repo {
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 
-    /// Click Converge, then press Escape before the write ends.
+    /// Click Done, then press Escape before the write ends.
     fn converge_and_close(cx: &mut TestAppContext, window: AnyWindowHandle) {
         act(cx, window, |window, cx| {
             window.click(WRITE_ID, cx);
@@ -1231,12 +1257,12 @@ mod jj_repo {
     }
 
     #[gpui_kit::test]
-    fn converge_as_the_answer_writes_and_closes(cx: &mut TestAppContext) {
+    fn done_as_the_answer_writes_and_closes(cx: &mut TestAppContext) {
         let Copies { fixture, top, .. } = undescribed();
         let started = start(cx, &fixture);
         click(cx, started.window, take_id(1, Description));
         press(cx, started.window, "escape");
-        cx.simulate_prompt_answer("Converge");
+        cx.simulate_prompt_answer("Done");
         cx.run_until_parked();
         assert_eq!(solution(&fixture, &top).1, "low\n");
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
@@ -1250,7 +1276,7 @@ mod jj_repo {
         click(cx, started.window, take_id(1, Description));
         click(cx, started.window, change_id(0));
         press(cx, started.window, "escape");
-        cx.simulate_prompt_answer("Converge all");
+        cx.simulate_prompt_answer("Done");
         cx.run_until_parked();
         assert_eq!(solution(&fixture, &first).1, "low\n");
         assert_eq!(visible(&fixture, &next).len(), 1);
@@ -1339,7 +1365,7 @@ mod jj_repo {
     }
 
     /// `--review` (spec §7.5.7): the window opens with the values of the proposal, and only
-    /// Converge writes them.
+    /// Done writes them.
     #[gpui_kit::test]
     fn a_proposal_opens_with_its_choices_and_converge_writes_them(cx: &mut TestAppContext) {
         let (Copies { fixture, top, low, .. }, left, right) = moved();
@@ -1465,7 +1491,7 @@ mod jj_repo {
         click(cx, started.window, take_id(0, Description));
         press(cx, started.window, "escape");
         assert!(cx.has_pending_prompt());
-        cx.simulate_prompt_answer("Converge");
+        cx.simulate_prompt_answer("Done");
         cx.run_until_parked();
         assert_eq!(solution(&fixture, &top).1, "top\n\nmore\n");
     }
@@ -1487,7 +1513,7 @@ mod jj_repo {
         assert_eq!(cx.read(|cx| started.view.read(cx).description(cx)), "two");
         press(cx, window, "escape");
         assert!(cx.has_pending_prompt());
-        cx.simulate_prompt_answer("Converge");
+        cx.simulate_prompt_answer("Done");
         cx.run_until_parked();
         assert_eq!(solution(&fixture, &top).1, "two\n");
     }
@@ -1591,7 +1617,7 @@ mod jj_repo {
         // A conflict of binary files cannot open, so the solution keeps it.
         click(cx, started.window, file_id(0));
         click(cx, started.window, WRITE_ID);
-        cx.simulate_prompt_answer("Converge");
+        cx.simulate_prompt_answer("Done");
         cx.run_until_parked();
         let (commit, _) = solution(&fixture, &top);
         let reports = started.reports();

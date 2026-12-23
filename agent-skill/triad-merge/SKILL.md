@@ -5,7 +5,7 @@ description: Propose a split, an absorb, a conflict resolution or the converge o
 
 # Propose changes with triad, and let the user decide
 
-`triad-merge` is a merge and diff tool for jj and git. You list the changes, decide what to do, and open a window with your proposal. The user changes it as necessary, then clicks Done, or Converge for a divergent change. Only the window writes. You read what the user accepted from JSON lines.
+`triad-merge` is a merge and diff tool for jj and git. You list the changes, decide what to do, and open a window with your proposal. The user changes it as necessary, then clicks Done. Only the window writes. You read what the user accepted from JSON lines.
 
 `triad-merge` must be on the `PATH`.
 

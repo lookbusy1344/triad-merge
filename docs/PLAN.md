@@ -329,7 +329,7 @@ Built. `--list`, `--json`, `--headless` and `--dry-run` operate on §N2, with th
 
 ### N4 Window
 
-Built. The window lists the divergent changes and their copies. It shows the choices of spec §7.5.7 and the files of the merged commit. The user resolves the conflicts and edits the merged files there. Converge all then writes all the changes in one operation. `--review` opens it with the choices and the reasons of an agent.
+Built. The window lists the divergent changes and their copies. It shows the choices of spec §7.5.7 and the files of the merged commit. The user resolves the conflicts and edits the merged files there. Done then writes all the changes in one operation. `--review` opens it with the choices and the reasons of an agent.
 
 ### N5 Limit of the scope
 

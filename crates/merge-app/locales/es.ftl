@@ -306,8 +306,12 @@ converge-gains =
        *[other] { $count } reciben un conflicto
     }
 converge-title = Converger cambios divergentes
-converge-write = Converger
-converge-write-all = Converger todo
+converge-write = Hecho
+converge-write-tip =
+    { $count ->
+        [one] Converge { $count } cambio en una operación
+       *[other] Converge { $count } cambios en una operación
+    }
 converge-empty = No hay cambios divergentes
 converge-parents = Padres
 converge-description = Descripción

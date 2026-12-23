@@ -604,7 +604,6 @@ texts! {
     converge_title = "converge-title";
     /// The button that writes the solution of the one change.
     converge_write = "converge-write";
-    converge_write_all = "converge-write-all";
     converge_empty = "converge-empty";
     /// The tooltip of the button for the parents of a copy that descends from another.
     converge_parents_descend = "converge-parents-descend";
@@ -637,40 +636,33 @@ pub(crate) fn converge_summary(changes: usize) -> String {
 /// The heading of the selected divergent change: its change ID, the first line of the
 /// `description` of its solution and its number of copies. Without a description, the text is
 /// that of its row.
-pub(crate) fn divergent_heading(change: &DivergentChange, description: Option<&str>) -> Row {
+pub(crate) fn divergent_heading(
+    change: &DivergentChange,
+    description: Option<&str>,
+    conflicts: usize,
+) -> Row {
+    let row = divergent_row(change, conflicts);
     let title = description.and_then(|text| text.lines().next());
     match title.filter(|title| !title.is_empty()) {
-        Some(title) => {
-            Row { text: title.to_owned().into(), placeholder: false, ..divergent_row(change) }
-        }
+        Some(title) => Row { text: title.to_owned().into(), placeholder: false, ..row },
         None if description.is_some() => {
-            Row { text: t!("no-description"), placeholder: true, ..divergent_row(change) }
+            Row { text: t!("no-description"), placeholder: true, ..row }
         }
-        None => divergent_row(change),
+        None => row,
     }
 }
 
-/// A change that is not selected: the `conflicts` of its solution, then its number of copies.
-pub(crate) fn other_divergent_row(change: &DivergentChange, conflicts: usize) -> Row {
-    let row = divergent_row(change);
-    if conflicts == 0 {
-        return row;
-    }
-    let counts = [t!("count-conflicts", count = conflicts), copies_count(change)];
-    Row { trail: Some(counts.join(ITEMS).into()), ..row }
-}
-
-fn copies_count(change: &DivergentChange) -> String {
-    t!("converge-copies", count = change.copies.len())
-}
-
-/// A change: its summary and its number of copies.
-fn divergent_row(change: &DivergentChange) -> Row {
-    let trail = Some(copies_count(change).into());
-    match change.copies.first() {
-        Some(first) => Row { trail, ..described(&first.change, false) },
-        None => Row { trail, ..Row::default() },
-    }
+/// A change: its summary, the `conflicts` of its solution and its number of copies.
+pub(crate) fn divergent_row(change: &DivergentChange, conflicts: usize) -> Row {
+    let copies: String = t!("converge-copies", count = change.copies.len());
+    let (trail_status, trail) = if conflicts == 0 {
+        (None, copies)
+    } else {
+        let counts = [t!("count-conflicts", count = conflicts), copies];
+        (Some(pick_list::Status::Conflict), counts.join(ITEMS))
+    };
+    let row = change.copies.first().map(|first| described(&first.change, false));
+    Row { trail_status, trail: Some(trail.into()), ..row.unwrap_or_default() }
 }
 
 /// The ID of `commit`, on its chip.
@@ -752,14 +744,9 @@ pub(crate) fn converge_files(files: usize) -> String {
     t!("converge-files", count = files)
 }
 
-/// The label of the button that writes the solutions of `changes` changes, which keep
-/// `conflicts` conflicted files.
-pub(crate) fn converge_write_label(changes: usize, conflicts: usize) -> SharedString {
-    let write = if changes > 1 { converge_write_all() } else { converge_write() };
-    if conflicts == 0 {
-        return write;
-    }
-    [write.to_string(), t!("count-conflicts", count = conflicts)].join(ITEMS).into()
+/// The tooltip of the button that writes the solutions of `changes` changes.
+pub(crate) fn converge_write_tip(changes: usize) -> SharedString {
+    t!("converge-write-tip", count = changes).into()
 }
 
 /// What the user must do about the `conflicts` conflicted files of a change.

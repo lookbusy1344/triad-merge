@@ -322,8 +322,13 @@ converge-gains =
        *[many] { $count } otrzyma konflikt
     }
 converge-title = Uzgadnianie rozbieżnych zmian
-converge-write = Uzgodnij
-converge-write-all = Uzgodnij wszystkie
+converge-write = Gotowe
+converge-write-tip =
+    { $count ->
+        [one] Uzgadnia { $count } zmianę w jednej operacji
+        [few] Uzgadnia { $count } zmiany w jednej operacji
+       *[many] Uzgadnia { $count } zmian w jednej operacji
+    }
 converge-empty = Brak rozbieżnych zmian
 converge-parents = Rodzice
 converge-description = Opis

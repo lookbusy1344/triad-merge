@@ -53,6 +53,7 @@ const INDENT: Pixels = px(12.);
 pub(crate) const LIST_INSET: Pixels = px(4.);
 /// The element ID of a row's status icon, unique within its row.
 const STATUS_ID: &str = "status";
+const TRAIL_STATUS_ID: &str = "row-trail-status";
 /// The element ID of a row's main text, unique within its row.
 const TEXT_ID: &str = "text";
 /// The separator of the paths a row shows: `dir_diff::display` and jj's repository paths.
@@ -281,6 +282,8 @@ pub(crate) struct Row {
     pub lead: Vec<Part>,
     pub text: SharedString,
     pub shown: Shown,
+    /// The icon before the trail, for a state that the trail counts, such as conflicts.
+    pub trail_status: Option<Status>,
     pub trail: Option<SharedString>,
     /// After the trail, the commit an absorb hunk goes into.
     pub goes: Vec<Part>,
@@ -461,16 +464,10 @@ pub(crate) fn row_with(
 ) -> ListItem {
     let theme = cx.theme();
     let muted = theme.muted_foreground;
-    let part =
-        |text: &SharedString| div().flex_none().text_color(muted).child(strings::visible(text));
     let left = if state.indented { ROW_PADDING + INDENT } else { ROW_PADDING };
     let icon = content.status.map(|status| {
         let colour = if content.quiet { muted } else { status.colour(theme) };
-        div()
-            .id(STATUS_ID)
-            .flex_none()
-            .child(Icon::new(status.icon()).xsmall().text_color(colour))
-            .tooltip(crate::tooltip::build(strings::status_tooltip(status)))
+        status_icon(STATUS_ID, status, colour)
     });
     ListItem::new(id)
         .role(Role::ListBoxOption)
@@ -506,10 +503,38 @@ pub(crate) fn row_with(
                             text.tooltip(crate::tooltip::build(hover))
                         }),
                 )
-                .children(content.trail.as_ref().map(part))
+                .children(trail(content, muted, theme))
                 .children(elements(&content.goes, content.lead.len(), cx))
                 .children(button),
         )
+}
+
+/// The icon of `status` in `colour`, with a tooltip that names the state.
+fn status_icon(id: &'static str, status: Status, colour: Hsla) -> ObservedElement<Stateful<Div>> {
+    div()
+        .id(id)
+        .flex_none()
+        .child(Icon::new(status.icon()).xsmall().text_color(colour))
+        .tooltip(crate::tooltip::build(strings::status_tooltip(status)))
+        .test_support()
+}
+
+/// The trail of a row or a heading in `muted`, with its icon before it.
+fn trail(content: &Row, muted: Hsla, theme: &Theme) -> Option<Div> {
+    let text = content.trail.as_ref()?;
+    let icon = content
+        .trail_status
+        .map(|status| status_icon(TRAIL_STATUS_ID, status, status.colour(theme)));
+    Some(
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .text_color(muted)
+            .children(icon)
+            .child(strings::visible(text)),
+    )
 }
 
 /// A row's main text, which takes the room left: a path's file name keeps its width and its
@@ -555,8 +580,6 @@ pub(crate) fn heading_in(
     cx: &App,
 ) -> ObservedElement<Stateful<Div>> {
     let theme = cx.theme();
-    let part =
-        |text: &SharedString| div().flex_none().text_color(muted).child(strings::visible(text));
     let hover = content.hover.as_ref().map(strings::visible);
     div()
         .id(id)
@@ -589,7 +612,7 @@ pub(crate) fn heading_in(
                 })
                 .child(strings::visible(&content.text)),
         )
-        .children(content.trail.as_ref().map(part))
+        .children(trail(content, muted, theme))
 }
 
 /// The list: it scrolls, takes the list keys while `focus` holds the focus, and scrolls

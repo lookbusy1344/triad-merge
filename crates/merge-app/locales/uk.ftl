@@ -322,8 +322,13 @@ converge-gains =
        *[many] { $count } отримають конфлікт
     }
 converge-title = Зведення розбіжних змін
-converge-write = Звести
-converge-write-all = Звести всі
+converge-write = Готово
+converge-write-tip =
+    { $count ->
+        [one] Зводить { $count } зміну за одну операцію
+        [few] Зводить { $count } зміни за одну операцію
+       *[many] Зводить { $count } змін за одну операцію
+    }
 converge-empty = Немає розбіжних змін
 converge-parents = Батьки
 converge-description = Опис

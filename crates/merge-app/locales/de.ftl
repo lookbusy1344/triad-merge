@@ -306,8 +306,12 @@ converge-gains =
        *[other] { $count } bekommen einen Konflikt
     }
 converge-title = Divergente Änderungen zusammenführen
-converge-write = Zusammenführen
-converge-write-all = Alle zusammenführen
+converge-write = Fertig
+converge-write-tip =
+    { $count ->
+        [one] Führt { $count } Änderung in einer Operation zusammen
+       *[other] Führt { $count } Änderungen in einer Operation zusammen
+    }
 converge-empty = Keine divergenten Änderungen
 converge-parents = Eltern
 converge-description = Beschreibung

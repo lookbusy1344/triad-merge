@@ -306,8 +306,12 @@ converge-gains =
        *[other] { $count } får en konflikt
     }
 converge-title = Sammanför divergerande ändringar
-converge-write = Sammanför
-converge-write-all = Sammanför alla
+converge-write = Klar
+converge-write-tip =
+    { $count ->
+        [one] Sammanför { $count } ändring i en operation
+       *[other] Sammanför { $count } ändringar i en operation
+    }
 converge-empty = Inga divergerande ändringar
 converge-parents = Föräldrar
 converge-description = Beskrivning
