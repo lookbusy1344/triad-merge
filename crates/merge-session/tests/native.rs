@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use merge_core::text::DecodeError;
 use merge_session::dir_diff::{Change, Content};
 use merge_session::native::{self, LeftAt, NativeDiff, NativeError, Revision};
 use merge_session::repository::RunRepository;
@@ -36,6 +37,24 @@ fn try_list(dir: &camino::Utf8Path, rev: Option<&str>) -> Result<native::Listing
 
 fn file(path: &str, change: Change, content: Content) -> (String, Change, Content) {
     (path.to_owned(), change, content)
+}
+
+#[test]
+fn a_revision_past_the_line_limit_is_refused() {
+    let fixture = Fixture::new();
+    let long = vec![b'\n'; merge_content::ByteLimit::DEFAULT.max_lines() + 1];
+    fixture.commit("one", &[("a.txt", &long)]);
+    fixture.write("a.txt", b"a\n");
+    let error =
+        try_load(fixture.root().join("a.txt").as_std_path(), Some("HEAD")).expect_err("too long");
+    assert!(
+        matches!(&error, NativeError::Decode {
+            path,
+            source: DecodeError::TooManyLines { lines: 8_388_609, limit: 8_388_608 },
+            ..
+        } if path == "a.txt"),
+        "{error:?}"
+    );
 }
 
 #[test]
@@ -610,9 +629,9 @@ mod jj_repo {
     use merge_session::jj_native;
     use merge_session::native::{self, VersionChange, VersionSide};
     use merge_session::repository::{Discovery, RunRepository};
-    use vcs::RepoKind;
+    use vcs::{RepoKind, Repository as _};
     use vcs_jj::config::ConfigEnv;
-    use vcs_jj::testing::Fixture;
+    use vcs_jj::testing::{Committed, Fixture};
 
     #[test]
     fn a_file_is_compared_with_at_minus_titled_by_its_revision() {
@@ -639,6 +658,61 @@ mod jj_repo {
         assert_eq!(diff.left.content(), "one\n");
         assert_eq!(diff.left_at, named(&format!("{}-", &two.change_id[..8])));
         assert_eq!(rev, vcs::RevSpec::Commit(vcs::CommitId::new(one.commit)));
+    }
+
+    /// More than the numbers that jj gives the copies of [`divergent_edits`], hidden ones
+    /// included.
+    const NUMBERS: usize = 4;
+
+    /// Two copies of one change, each with its own edit of `a.txt` on one parent, and the
+    /// name `CHANGE/N` that jj gives each copy.
+    fn divergent_edits(fixture: &Fixture) -> [(Committed, String); 2] {
+        let base = fixture.commit("base", &[("a.txt", b"1\n2\n3\n")]);
+        let first = fixture.commit_on(&[&base], "first", &[("a.txt", b"L\n2\n3\n")]);
+        let second = fixture.divergent_copy(&first, &[&base], "second");
+        let second = fixture.amend(&second, &[("a.txt", b"1\n2\nR\n")]);
+        let repo = fixture.open();
+        [first, second].map(|copy| {
+            let id = vcs::CommitId::new(copy.commit.clone());
+            let name = (0..NUMBERS)
+                .map(|number| format!("{}/{number}", &copy.change_id[..8]))
+                .find(|name| repo.commits(name).is_ok_and(|named| named == [id.clone()]))
+                .expect("a number for the copy");
+            (copy, name)
+        })
+    }
+
+    #[test]
+    fn last_change_in_both_copies_of_a_change_names_each_copy_and_a_revision_to_give() {
+        let fixture = Fixture::new();
+        let [(first, first_name), (second, second_name)] = divergent_edits(&fixture);
+        assert_ne!(first_name, second_name);
+        fixture.check_out(&[&first, &second]);
+        let path = fixture.write("a.txt", b"L\n2\nR\n");
+        let error = super::last_change(&path).expect_err("both copies changed the file");
+        let NativeError::ParallelChanges { mut changes, example, .. } = error else {
+            panic!("expected ParallelChanges, got {error:?}");
+        };
+        changes.sort();
+        let mut expected = [format!("{first_name} first"), format!("{second_name} second")];
+        expected.sort();
+        assert_eq!(changes, expected);
+        assert!(
+            [format!("{first_name}-"), format!("{second_name}-")].contains(&example),
+            "{example}"
+        );
+        assert_eq!(load(&path, Some(&example)).left.content(), "1\n2\n3\n");
+    }
+
+    #[test]
+    fn last_change_in_one_copy_of_a_change_is_titled_by_the_copy() {
+        let fixture = Fixture::new();
+        let [_, (second, name)] = divergent_edits(&fixture);
+        fixture.check_out(&[&second]);
+        let path = fixture.write("a.txt", b"1\n2\nR\n");
+        let (diff, _) = super::last_change(&path).expect("the inputs load");
+        assert_eq!(diff.left.content(), "1\n2\n3\n");
+        assert_eq!(diff.left_at, named(&format!("{name}-")));
     }
 
     #[test]

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use merge_content::ByteLimit;
 use merge_core::rename::{self, Candidate};
-use merge_core::text::{DecodeError, Text};
+use merge_core::text::{DecodeError, Text, count_lines};
 use vcs::VcsError;
 use vcs_git::BlobId;
 
@@ -190,6 +190,7 @@ pub fn changed_files(
 pub(crate) struct Blob {
     id: BlobId,
     len: usize,
+    lines: usize,
     binary: bool,
 }
 
@@ -203,6 +204,7 @@ impl Blob {
         Ok(Self {
             id: vcs_git::blob_id(bytes)?,
             len: bytes.len(),
+            lines: count_lines(bytes),
             binary: rename::is_binary(bytes),
         })
     }
@@ -231,15 +233,18 @@ pub(crate) fn with_rewrites<E>(
     mut load: impl FnMut(&ChangedFile) -> Result<Vec<u8>, E>,
 ) -> Result<Vec<ChangedFile>, E> {
     let cache = rename_cache(limit);
+    let max_lines = limit.max_lines();
     let locations: Vec<String> = listed.iter().map(|(file, _)| file.display_path()).collect();
     // Each kind's candidates, and the index in `listed` of each.
     let (mut deleted, mut modified, mut added) =
         (Candidates::new(), Candidates::new(), Candidates::new());
     for (ix, (file, blob)) in listed.iter().enumerate() {
-        let Some(Blob { id, len, binary }) = *blob else {
+        let Some(Blob { id, len, lines, binary }) = *blob else {
             continue;
         };
-        let candidate = Candidate { id, location: locations[ix].as_bytes(), len, binary };
+        // The similarity pass is a line diff, whose cost follows the lines.
+        let exact_only = binary || lines > max_lines;
+        let candidate = Candidate { id, location: locations[ix].as_bytes(), len, exact_only };
         let group = match file.change {
             Change::Deleted => &mut deleted,
             Change::Modified => &mut modified,
@@ -248,7 +253,12 @@ pub(crate) fn with_rewrites<E>(
         };
         group.push(candidate, ix);
     }
-    let mut load_at = |ix: usize| load(&listed[ix].0);
+    // A file on disk can grow after the listing, so the limit is on the bytes compared too. An
+    // empty file pairs with nothing.
+    let mut load_at = |ix: usize| {
+        let bytes = load(&listed[ix].0)?;
+        Ok(if count_lines(&bytes) > max_lines { Vec::new() } else { bytes })
+    };
     let found_renames =
         rename::renames(&deleted.candidates, &added.candidates, cache, |group, ix| {
             load_at(match group {
@@ -517,6 +527,43 @@ mod tests {
 
     fn entry(path: &str, change: Change, content: Content) -> (String, Change, Content) {
         (path.to_owned(), change, content)
+    }
+
+    #[test]
+    fn a_file_past_the_line_limit_pairs_only_with_one_of_the_same_bytes() {
+        let long = vec![b'\n'; ByteLimit::DEFAULT.max_lines() + 1];
+        let edited = [&long[..], b"more\n"].concat();
+        let same = Dirs::new(&[("old.txt", &long)], &[("new.txt", &long)]);
+        let renamed = Change::Renamed { from: "old.txt".into() };
+        assert_eq!(same.changed(), [entry("new.txt", renamed, Content::Text)]);
+        let changed = Dirs::new(&[("old.txt", &long)], &[("new.txt", &edited)]);
+        assert_eq!(
+            changed.changed(),
+            [
+                entry("new.txt", Change::Added, Content::Text),
+                entry("old.txt", Change::Deleted, Content::Text),
+            ]
+        );
+    }
+
+    /// The files on disk can grow between the listing and the read for the similarity pass.
+    #[test]
+    fn a_file_that_grows_past_the_line_limit_after_the_listing_does_not_pair() {
+        let listed = |name: &str, change, bytes: &[u8]| {
+            let file = ChangedFile { path: name.into(), change, content: Content::Text };
+            (file, Some(Blob::of(bytes).unwrap()))
+        };
+        let changes = |grown: &[u8]| {
+            let files = vec![
+                listed("new.txt", Change::Added, b"1\n2\n3\n"),
+                listed("old.txt", Change::Deleted, b"1\n2\n"),
+            ];
+            let found = with_rewrites(files, ByteLimit::DEFAULT, |_| Ok::<_, ()>(grown.to_vec()));
+            found.unwrap().into_iter().map(|file| file.change).collect::<Vec<_>>()
+        };
+        assert_eq!(changes(b"1\n2\n"), [Change::Renamed { from: "old.txt".into() }]);
+        let long = vec![b'\n'; ByteLimit::DEFAULT.max_lines() + 1];
+        assert_eq!(changes(&long), [Change::Added, Change::Deleted]);
     }
 
     #[test]

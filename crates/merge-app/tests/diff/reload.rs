@@ -64,6 +64,30 @@ fn keep_mine_keeps_the_edits_and_the_marker(cx: &mut TestAppContext) {
     assert_eq!(files.read(Side::Left), "new\n");
 }
 
+/// The watcher can report a change after the save, or fail to start.
+#[gpui_kit::test]
+fn a_save_over_a_change_not_yet_reported_asks_first(cx: &mut TestAppContext) {
+    for key in ["secondary-s", "secondary-q"] {
+        let files = Files::new("a\n", "b\n");
+        let o = open(cx, &files);
+        type_at(cx, &o, Side::Left, 0, "x");
+        std::fs::write(files.path(Side::Left), "new\n").expect("left");
+        press(cx, &o, key);
+        cx.run_until_parked();
+        let (question, _) = cx.pending_prompt().expect("a question");
+        assert_eq!(question, format!("{} changed on disk.", files.path(Side::Left).display()));
+        assert_eq!(files.read(Side::Left), "new\n");
+        cx.simulate_prompt_answer(KEEP_MINE);
+        cx.run_until_parked();
+        assert!(!cx.has_pending_prompt());
+        assert_eq!(o.finished.codes(), []);
+        assert_eq!(texts(cx, &o.view, Side::Left).0, "xa\n");
+        save(cx, &o);
+        assert!(!cx.has_pending_prompt());
+        assert_eq!(files.read(Side::Left), "xa\n");
+    }
+}
+
 #[gpui_kit::test]
 fn a_second_change_while_asking_asks_once(cx: &mut TestAppContext) {
     let files = Files::new("a\n", "b\n");

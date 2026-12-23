@@ -478,7 +478,7 @@ impl EarlierSource {
                 .working_copy_id()?
                 .ok_or_else(|| VcsError::NoWorkingCopy(repo.root().to_owned()))?,
         };
-        Ok(decoded(&self.path, repo.earlier_resolutions(&id, &self.path)?))
+        Ok(decoded(&self.path, repo.earlier_resolutions(&id, &self.path)?, self.discovery.limit()))
     }
 }
 
@@ -496,23 +496,28 @@ pub fn earlier_resolutions(
     discovery: &Discovery,
 ) -> Result<Vec<EarlierResolution>, ResolveError> {
     let repo = open(root.as_std_path(), discovery, "resolve")?;
-    Ok(decoded(path, repo.earlier_resolutions(id, path)?))
+    Ok(decoded(path, repo.earlier_resolutions(id, path)?, discovery.limit()))
 }
 
 /// `pairs` decoded as text; a pair that does not decode is logged and left out.
-fn decoded(path: &Utf8Path, pairs: Vec<vcs_jj::ResolvedPair>) -> Vec<EarlierResolution> {
+fn decoded(
+    path: &Utf8Path,
+    pairs: Vec<vcs_jj::ResolvedPair>,
+    limit: merge_content::ByteLimit,
+) -> Vec<EarlierResolution> {
     pairs
         .into_iter()
         .filter_map(|pair| {
-            let decoded = crate::resolve::parent_inputs(path, pair.conflict).and_then(|conflict| {
-                merge_core::text::Text::decode(pair.resolved)
-                    .map(|resolved| (conflict, resolved))
-                    .map_err(|source| ResolveError::NotText {
-                        path: path.to_owned(),
-                        term: format!("the file at {}", pair.version.commit),
-                        source,
-                    })
-            });
+            let decoded =
+                crate::resolve::parent_inputs(path, pair.conflict, limit).and_then(|conflict| {
+                    crate::decode_text(pair.resolved, limit)
+                        .map(|resolved| (conflict, resolved))
+                        .map_err(|source| ResolveError::NotText {
+                            path: path.to_owned(),
+                            term: format!("the file at {}", pair.version.commit),
+                            source,
+                        })
+                });
             match decoded {
                 Ok((conflict, resolved)) => {
                     Some(EarlierResolution { conflict, resolved, version: pair.version })

@@ -995,6 +995,10 @@ impl JjRepository {
                 skipped.push((shown(), vcs::split::BINARY_REASON.to_owned()));
                 continue;
             }
+            if [&left, &right].iter().any(|text| vcs::split::has_too_many_lines(text, self.limit)) {
+                skipped.push((shown(), vcs::split::TOO_MANY_LINES_REASON.to_owned()));
+                continue;
+            }
             // An empty file has no lines: its deletion is one whole change.
             if deleted && left.is_empty() {
                 changed.order.push(PathEntry::Whole(changed.wholes.len()));

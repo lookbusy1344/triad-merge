@@ -788,11 +788,15 @@ impl Repository for GitRepository {
         Ok(commit.parent_ids().map(|parent| commit_id(&parent.detach())).collect())
     }
 
+    fn name_of(&self, id: &CommitId) -> Result<String, VcsError> {
+        Ok(self.origin(self.commit_by_id(id)?)?.change.commit)
+    }
+
     fn before(&self, id: &CommitId) -> Result<Pinned, VcsError> {
         let commit = self.commit_by_id(id)?;
         let parent = self.first_parent(commit)?;
         Ok(Pinned {
-            name: format!("{}^", self.origin(commit)?.change.commit),
+            name: format!("{}^", self.name_of(id)?),
             rev: parent
                 .as_ref()
                 .map_or(RevSpec::Empty, |parent| RevSpec::Commit(commit_id(parent))),

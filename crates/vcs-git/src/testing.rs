@@ -175,6 +175,20 @@ impl Fixture {
             .id
     }
 
+    /// Commit `files` as the whole tree of the oldest commit of a shallow clone, and move
+    /// `HEAD`'s branch to it. The commit names a parent that the repository does not hold, as
+    /// `git clone --depth` leaves it.
+    pub fn commit_shallow(&self, message: &str, files: &[(&str, &[u8])]) -> gix::ObjectId {
+        let absent = gix::ObjectId::from_hex(&[b'1'; 40]).expect("a commit ID");
+        let commit = self.commit_on(&[absent], message, files);
+        let boundary = self.repo.shallow_file().expect("the path of the boundary");
+        std::fs::write(boundary, format!("{commit}\n")).expect("the boundary is written");
+        self.repo
+            .reference(format!("refs/heads/{BRANCH}"), commit, PreviousValue::Any, message)
+            .expect("the branch moves");
+        commit
+    }
+
     /// Commit `files` and a submodule at `path` on `commit` as the whole tree on `HEAD`, and
     /// make the index hold the same, as `git submodule add` and a commit leave them.
     pub fn track_submodule(&self, files: &[(&str, &[u8])], path: &str, commit: gix::ObjectId) {

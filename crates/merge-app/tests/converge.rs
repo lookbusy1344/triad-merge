@@ -1159,6 +1159,127 @@ mod jj_repo {
         );
     }
 
+    fn description(cx: &TestAppContext, started: &Started) -> gpui_kit::SharedString {
+        cx.read(|cx| started.view.read(cx).description(cx))
+    }
+
+    /// The first text of the field is not a choice of the user, so a new description of the
+    /// newest copy replaces it.
+    #[gpui_kit::test]
+    fn a_refresh_takes_the_new_description_of_the_newest_copy(cx: &mut TestAppContext) {
+        let Copies { fixture, top, .. } = undescribed();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        assert_eq!(description(cx, &started), "top\n\nmore");
+        let _ = fixture.describe_without_git_export(&top, "described later\n");
+        click(cx, window, REFRESH_ID);
+        assert_eq!(description(cx, &started), "described later");
+        press(cx, window, "escape");
+        assert!(!cx.has_pending_prompt(), "the user chose nothing");
+        let started = start(cx, &fixture);
+        click(cx, started.window, WRITE_ID);
+        assert_eq!(solution(&fixture, &top).1, "described later\n");
+    }
+
+    #[gpui_kit::test]
+    fn a_refresh_keeps_a_typed_description(cx: &mut TestAppContext) {
+        let Copies { fixture, top, .. } = undescribed();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        click(cx, window, FIELD_ID);
+        press(cx, window, &format!("{SECONDARY}-a"));
+        press(cx, window, "x");
+        let _ = fixture.describe_without_git_export(&top, "described later\n");
+        click(cx, window, REFRESH_ID);
+        assert_eq!(description(cx, &started), "x");
+        click(cx, window, WRITE_ID);
+        assert_eq!(solution(&fixture, &top).1, "x\n");
+    }
+
+    /// The text stays the user's own when the newest copy has the same one for a time, also
+    /// after an edit that brings it back.
+    #[gpui_kit::test]
+    fn a_refresh_keeps_a_typed_description_that_a_copy_had_for_a_time(cx: &mut TestAppContext) {
+        for edit in [false, true] {
+            let Copies { fixture, top, .. } = undescribed();
+            let started = start(cx, &fixture);
+            let window = started.window;
+            click(cx, window, FIELD_ID);
+            press(cx, window, &format!("{SECONDARY}-a"));
+            press(cx, window, "x");
+            let top = fixture.describe_without_git_export(&top, "x\n");
+            click(cx, window, REFRESH_ID);
+            if edit {
+                click(cx, window, FIELD_ID);
+                press(cx, window, &format!("{SECONDARY}-a"));
+                press(cx, window, "y");
+                press(cx, window, "backspace");
+                press(cx, window, "x");
+            }
+            let _ = fixture.describe_without_git_export(&top, "another default\n");
+            click(cx, window, REFRESH_ID);
+            assert_eq!(description(cx, &started), "x", "after an edit: {edit}");
+            click(cx, window, WRITE_ID);
+            assert_eq!(solution(&fixture, &top).1, "x\n");
+        }
+    }
+
+    /// An edit that the user takes back leaves the first text, which follows the newest copy.
+    #[gpui_kit::test]
+    fn a_refresh_replaces_a_description_whose_edit_the_user_took_back(cx: &mut TestAppContext) {
+        let Copies { fixture, top, .. } = undescribed();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        click(cx, window, FIELD_ID);
+        press(cx, window, &format!("{SECONDARY}-a"));
+        press(cx, window, "x");
+        press(cx, window, &format!("{SECONDARY}-z"));
+        assert_eq!(description(cx, &started), "top\n\nmore");
+        let _ = fixture.describe_without_git_export(&top, "described later\n");
+        click(cx, window, REFRESH_ID);
+        assert_eq!(description(cx, &started), "described later");
+    }
+
+    #[gpui_kit::test]
+    fn a_refresh_leaves_a_description_that_the_user_removed_open(cx: &mut TestAppContext) {
+        let Copies { fixture, top, .. } = undescribed();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        click(cx, window, FIELD_ID);
+        press(cx, window, &format!("{SECONDARY}-a"));
+        press(cx, window, "backspace");
+        let _ = fixture.describe_without_git_export(&top, "described later\n");
+        click(cx, window, REFRESH_ID);
+        assert_eq!(description(cx, &started), "");
+        assert_eq!(label(cx, window, NOTE_ID), "Choose the description");
+    }
+
+    /// jj finds the description of the first list, and none after both copies change it.
+    #[gpui_kit::test]
+    fn a_refresh_gives_a_description_that_jj_finds_no_more(cx: &mut TestAppContext) {
+        let Copies { fixture, top, low, .. } = solvable();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        assert_eq!(description(cx, &started), "one");
+        let low = fixture.describe_without_git_export(&low, "low\n");
+        let _ = fixture.describe_without_git_export(&top, "top\n");
+        let _ = fixture.committed_earlier(&low, 60);
+        click(cx, window, REFRESH_ID);
+        assert_eq!(description(cx, &started), "top");
+        assert!(is_enabled(cx, window, WRITE_ID));
+    }
+
+    #[gpui_kit::test]
+    fn a_refresh_keeps_the_description_of_a_proposal(cx: &mut TestAppContext) {
+        let Copies { fixture, top, .. } = undescribed();
+        let choices =
+            ConvergeChoices { message: Some("Agent".to_owned()), ..ConvergeChoices::default() };
+        let started = start_review(cx, &fixture, choices, &[], false);
+        let _ = fixture.describe_without_git_export(&top, "described later\n");
+        click(cx, started.window, REFRESH_ID);
+        assert_eq!(description(cx, &started), "Agent");
+    }
+
     #[gpui_kit::test]
     fn copies_named_by_commit_id_converge_and_end_the_run(cx: &mut TestAppContext) {
         let Copies { fixture, top, low, .. } = solvable();
@@ -1573,6 +1694,15 @@ mod jj_repo {
         assert_eq!(visible(&fixture, &renamed).len(), 1);
     }
 
+    /// The field shows a description of the repository, which can hold any character (spec §5).
+    #[gpui_kit::test]
+    fn the_description_field_marks_unusual_characters(cx: &mut TestAppContext) {
+        let Copies { fixture, .. } = undescribed();
+        let started = start_review(cx, &fixture, ConvergeChoices::default(), &[], false);
+        let marker = cx.read(|cx| started.view.read(cx).description_marker(cx));
+        assert_eq!(crate::unusual::marks(marker), Some(crate::unusual::EDITOR_MARKS));
+    }
+
     /// `--note VALUE=TEXT`: the reasons are of the first list, so a refresh removes them. The
     /// choices stay.
     #[gpui_kit::test]
@@ -1786,6 +1916,53 @@ mod jj_repo {
         assert_eq!(solution["description"], "one\n");
         assert_eq!(solution["parents"], serde_json::json!([base.commit]));
         assert_eq!(solution["conflicts"], serde_json::json!(["g"]));
+    }
+
+    /// A second divergent change, on `base`.
+    fn another_change(fixture: &Fixture, base: &Committed) -> Committed {
+        let other = fixture.commit_on(&[base], "other\n", &[("h", b"h\n")]);
+        let _ = fixture.divergent_copy(&other, &[base], "other copy\n");
+        other
+    }
+
+    /// `--review` is of one change, and so is its line of JSON.
+    #[gpui_kit::test]
+    fn a_refresh_of_a_proposal_lists_its_change_alone(cx: &mut TestAppContext) {
+        let Copies { fixture, base, top, .. } = solvable();
+        let started = start_review(cx, &fixture, ConvergeChoices::default(), &[], true);
+        let window = started.window;
+        let other = another_change(&fixture, &base);
+        click(cx, window, REFRESH_ID);
+        let listed: Vec<String> = cx.read(|cx| {
+            started.view.read(cx).changes().iter().map(|c| c.change_id.clone()).collect()
+        });
+        assert_eq!(listed, [top.change_id.as_str()]);
+        click(cx, window, WRITE_ID);
+        let reports = started.reports();
+        assert_eq!((reports.len(), reports[0].lines().count()), (1, 1));
+        let line: serde_json::Value = serde_json::from_str(&reports[0]).expect("JSON");
+        assert_eq!(line["change"]["change_id"], top.change_id.as_str());
+        assert_eq!(visible(&fixture, &top).len(), 1);
+        assert_eq!(visible(&fixture, &other).len(), 2);
+    }
+
+    #[gpui_kit::test]
+    fn a_refresh_after_the_change_of_a_proposal_converged_lists_no_other(cx: &mut TestAppContext) {
+        let Copies { fixture, base, .. } = solvable();
+        let started = start_review(cx, &fixture, ConvergeChoices::default(), &[], true);
+        let window = started.window;
+        let write = ConvergeRequest { mode: ConvergeMode::Write, ..Default::default() };
+        fixture.open().converge(&write).expect("the converge writes");
+        let _ = another_change(&fixture, &base);
+        // The second Refresh has no listed change to go by.
+        for _ in 0..2 {
+            click(cx, window, REFRESH_ID);
+            assert!(shown(cx, window, EMPTY_ID));
+            assert!(!is_enabled(cx, window, WRITE_ID));
+        }
+        press(cx, window, "escape");
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+        assert_eq!(started.reports(), [""; 0]);
     }
 
     /// STYLE.md § Tool windows.

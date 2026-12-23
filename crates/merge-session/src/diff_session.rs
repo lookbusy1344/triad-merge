@@ -11,7 +11,7 @@ use vcs::VcsError;
 
 use crate::SessionError;
 use crate::diff_tool::{self, SideSave};
-use crate::own_writes::OwnWrites;
+use crate::own_writes::{FileText, OwnWrites};
 use crate::repository::WorkingCopy;
 
 const SIDES: [Side; 2] = [Side::Left, Side::Right];
@@ -93,12 +93,13 @@ impl DiffSession {
         let [left, right] = sides;
         let sides = [(Side::Left, left), (Side::Right, right)].map(|(side, open)| {
             doc.set_read_only(side, open.read_only);
+            let known = FileText::from_rope(doc.snapshot(side), open.encoding);
             SideState {
                 path: open.path,
                 encoding: open.encoding,
                 modified: false,
                 changes: 0,
-                writes: OwnWrites::default(),
+                writes: OwnWrites::new(known),
             }
         });
         Self { doc, sides, working_copy, save_failed: false, running: 0, exit_asked: false }
@@ -198,20 +199,16 @@ impl DiffSession {
         let (writes, saves): (Vec<_>, Vec<_>) = SIDES
             .into_iter()
             .filter_map(|side| {
-                let state = self.side(side);
-                let path = state.path.as_ref().filter(|_| state.modified)?;
-                let save = SideSave {
-                    path: path.clone(),
-                    encoding: state.encoding,
-                    text: self.doc.snapshot(side),
-                };
-                Some(((side, state.changes), save))
+                let text = self.doc.snapshot(side);
+                let state = self.side_mut(side);
+                let path = state.path.clone().filter(|_| state.modified)?;
+                let encoding = state.encoding;
+                // A rope clone shares its chunks.
+                let write = FileText::from_rope(text.clone(), encoding);
+                let expected = state.writes.start(state.changes, write);
+                Some(((side, state.changes), SideSave { path, encoding, text, expected }))
             })
             .unzip();
-        for (&(side, changes), save) in writes.iter().zip(&saves) {
-            // A rope clone shares its chunks.
-            self.side_mut(side).writes.start(changes, save.text.clone(), save.encoding);
-        }
         self.running += 1;
         DiffSaveJob { writes, saves, working_copy: self.working_copy.clone() }
     }
@@ -267,7 +264,7 @@ impl DiffSession {
     ///
     /// The read's own error. The side keeps its text and edits (spec §6.1).
     pub fn disk_text(
-        &self,
+        &mut self,
         side: Side,
         read: Result<Text, SessionError>,
     ) -> Result<Option<Text>, SessionError> {
@@ -277,17 +274,27 @@ impl DiffSession {
         let state = self.side(side);
         let same = text.encoding() == state.encoding && self.doc.text(side) == text.content();
         let own = state.writes.holds(text.content(), text.encoding());
+        if same {
+            // Another program can write the pane's own text.
+            self.side_mut(side).writes.kept_over(&text);
+        }
         Ok((!same && !own).then_some(text))
+    }
+
+    /// Keep `side`'s edits over `text`, read from its file: the next save can replace it.
+    pub fn keep_mine(&mut self, side: Side, text: &Text) {
+        self.side_mut(side).writes.kept_over(text);
     }
 
     /// Replace `side` with `text`, read from its file: it holds no unsaved edits now, and the
     /// session's earlier writes no longer describe the file.
     pub fn reloaded(&mut self, side: Side, text: &Text) {
         self.doc.reload(side, text);
+        let known = FileText::from_rope(self.doc.snapshot(side), text.encoding());
         let state = self.side_mut(side);
         state.encoding = text.encoding();
         state.changes += 1;
-        state.writes.reloaded();
+        state.writes.seen(known);
         state.modified = false;
     }
 
@@ -390,6 +397,104 @@ mod tests {
         assert_eq!(on_disk(&dir), "xb\n");
         assert!(!session.any_modified());
         assert!(!session.save_failed());
+    }
+
+    /// Save, and make sure that the save is refused because the file changed on disk.
+    fn assert_refused(session: &mut DiffSession, dir: &tempfile::TempDir) {
+        let report = save(session);
+        let [(Side::Right, SessionError::ChangedOnDisk { path })] = &report.failed[..] else {
+            panic!("expected ChangedOnDisk, got {:?}", report.failed);
+        };
+        assert_eq!(*path, dir.path().join(RIGHT));
+        assert!(session.modified(Side::Right));
+        assert!(session.save_failed());
+    }
+
+    #[test]
+    fn a_save_over_a_change_the_user_has_not_seen_is_refused() {
+        // The last has the text of the pane at open with a byte order mark.
+        for changed in ["c\n", "", "b", "b\nb\n", "\u{feff}b\n"] {
+            let (dir, mut session) = open();
+            type_at(&mut session, Side::Right, 0, "x");
+            std::fs::write(dir.path().join(RIGHT), changed).unwrap();
+            assert_refused(&mut session, &dir);
+            assert_eq!(on_disk(&dir), changed);
+        }
+    }
+
+    #[test]
+    fn keep_mine_lets_a_save_replace_the_change_seen_and_no_later_one() {
+        let (dir, mut session) = open();
+        let file = dir.path().join(RIGHT);
+        type_at(&mut session, Side::Right, 0, "x");
+        std::fs::write(&file, "c\n").unwrap();
+        session.keep_mine(Side::Right, &text("c\n"));
+        std::fs::write(&file, "d\n").unwrap();
+        assert_refused(&mut session, &dir);
+        assert_eq!(on_disk(&dir), "d\n");
+        session.keep_mine(Side::Right, &text("d\n"));
+        assert!(save(&mut session).failed.is_empty());
+        assert_eq!(on_disk(&dir), "xb\n");
+    }
+
+    #[test]
+    fn a_file_put_back_to_its_first_text_after_a_save_is_a_change() {
+        let (dir, mut session) = open();
+        type_at(&mut session, Side::Right, 0, "x");
+        save(&mut session);
+        std::fs::write(dir.path().join(RIGHT), "b\n").unwrap();
+        type_at(&mut session, Side::Right, 0, "y");
+        assert_refused(&mut session, &dir);
+        assert_eq!(on_disk(&dir), "b\n");
+    }
+
+    #[test]
+    fn a_save_that_runs_after_a_later_one_does_not_replace_it() {
+        let (dir, mut session) = open();
+        type_at(&mut session, Side::Right, 0, "x");
+        let first = session.start_save();
+        type_at(&mut session, Side::Right, 0, "y");
+        let second = session.start_save();
+        assert!(session.saved(second.run()).failed.is_empty());
+        let report = session.saved(first.run());
+        assert!(
+            matches!(&report.failed[..], [(Side::Right, SessionError::ChangedOnDisk { .. })]),
+            "{:?}",
+            report.failed
+        );
+        assert_eq!(on_disk(&dir), "yxb\n");
+    }
+
+    #[test]
+    fn a_save_replaces_the_text_reloaded_and_the_pane_s_own_text_from_another_program() {
+        let (dir, mut session) = open();
+        let file = dir.path().join(RIGHT);
+        std::fs::write(&file, "c\n").unwrap();
+        session.reloaded(Side::Right, &text("c\n"));
+        type_at(&mut session, Side::Right, 0, "x");
+        std::fs::write(&file, "xc\n").unwrap();
+        assert!(session.disk_text(Side::Right, Ok(text("xc\n"))).expect("read").is_none());
+        type_at(&mut session, Side::Right, 0, "y");
+        assert!(save(&mut session).failed.is_empty());
+        assert_eq!(on_disk(&dir), "yxc\n");
+    }
+
+    #[test]
+    fn a_save_of_a_utf16_file_replaces_the_bytes_it_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(RIGHT);
+        // FF FE, then "b" and a line feed in UTF-16 LE.
+        let bytes = [0xFF, 0xFE, b'b', 0, b'\n', 0];
+        std::fs::write(&file, bytes).unwrap();
+        let right = Text::decode(bytes.to_vec()).unwrap();
+        let doc = DiffDocument::new(&text("a\n"), &right, DiffOptions::default());
+        let revision = DiffSide { path: None, encoding: Encoding::Utf8, read_only: true };
+        let side =
+            DiffSide { path: Some(file.clone()), encoding: right.encoding(), read_only: false };
+        let mut session = DiffSession::new(doc, [revision, side], None);
+        type_at(&mut session, Side::Right, 0, "x");
+        assert!(save(&mut session).failed.is_empty());
+        assert_eq!(std::fs::read(&file).unwrap(), [0xFF, 0xFE, b'x', 0, b'b', 0, b'\n', 0]);
     }
 
     #[test]
@@ -542,7 +647,7 @@ mod tests {
     fn beside_a_windows_1252_side_a_disk_read_is_one_character_per_byte() {
         let dir = tempfile::tempdir().unwrap();
         let left = text("\u{e9}\n").to_windows_1252().unwrap();
-        let session = session_at(&left, "b\n", dir.path().join(RIGHT));
+        let mut session = session_at(&left, "b\n", dir.path().join(RIGHT));
         let read =
             session.disk_text(Side::Right, Ok(text("\u{e9}\n"))).expect("read").expect("news");
         // U+00E9 is C3 A9 in UTF-8: Windows-1252's Ã and ©. The bytes save back unchanged.

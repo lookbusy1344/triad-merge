@@ -12,6 +12,10 @@ pub const KEY: &str = "max-file-size-mib";
 /// Bytes in one MiB.
 const MIB: u64 = 1024 * 1024;
 
+/// The bytes of a file at the limit for each line it can hold. A merge costs up to 700 bytes
+/// for each line of its base, so a file of many short lines costs far more than its bytes.
+const BYTES_PER_LINE: u64 = 32;
+
 /// The most bytes triad reads from one file, pipe or blob. A read stops one byte past it,
 /// so a file that grows or a stream that never ends cannot pass it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +62,13 @@ impl ByteLimit {
     #[must_use]
     pub const fn mib(self) -> u64 {
         self.0 / MIB
+    }
+
+    /// The most lines a text can hold: one for each 32 bytes of the limit. A limit below
+    /// [`Self::DEFAULT`] gives the lines of the default.
+    #[must_use]
+    pub fn max_lines(self) -> usize {
+        usize::try_from(self.for_own_files().0 / BYTES_PER_LINE).unwrap_or(usize::MAX)
     }
 
     /// The limit on a file in triad's own formats, the recovery journal or a commands file:
@@ -137,6 +148,15 @@ mod tests {
 
     fn limit_error(error: &io::Error) -> Option<&LimitError> {
         error.get_ref()?.downcast_ref()
+    }
+
+    #[test]
+    fn a_text_can_hold_a_line_for_each_32_bytes_and_never_fewer_than_by_default() {
+        let lines = |mib| ByteLimit::from_mib(mib).unwrap().max_lines();
+        // 256 MiB / 32 bytes.
+        assert_eq!(ByteLimit::DEFAULT.max_lines(), 8_388_608);
+        assert_eq!(lines(512), 16_777_216);
+        assert_eq!(lines(1), 8_388_608);
     }
 
     #[test]

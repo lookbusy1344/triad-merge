@@ -10,6 +10,7 @@ use merge_session::SessionError;
 use merge_session::diff_tool::{
     Access, SideSave, Tool, ToolPair, ToolSide, jj_working_copy, read_pair, read_pair_from, save,
 };
+use merge_session::own_writes::FileText;
 use merge_session::repository::RunRepository;
 use vcs::Repository;
 
@@ -61,7 +62,7 @@ fn pair(paths: [PathBuf; 2], readonly: [bool; 2]) -> ToolPair {
 }
 
 fn side_save(path: PathBuf, text: &str) -> SideSave {
-    SideSave { path, encoding: Encoding::Utf8, text: Rope::from_str(text) }
+    SideSave { path, encoding: Encoding::Utf8, text: Rope::from_str(text), expected: Vec::new() }
 }
 
 #[test]
@@ -496,7 +497,9 @@ mod jj_repo {
         let root = canonical(fixture.root().as_std_path());
         let repo = RunRepository::find([root.as_path()]);
         let working_copy = repo.working_copy().expect("a jj working copy");
-        let saved = save(&[side_save(root.join(PATH), "a\nB\nc\n")], Some(&working_copy));
+        let held = FileText::from_rope(Rope::from_str("a\nB\n"), Encoding::Utf8);
+        let side = SideSave { expected: vec![held], ..side_save(root.join(PATH), "a\nB\nc\n") };
+        let saved = save(&[side], Some(&working_copy));
         assert!(saved.written[0].is_ok(), "{:?}", saved.written[0]);
         assert!(matches!(saved.snapshot, Some(Ok(()))), "{:?}", saved.snapshot);
         let open = fixture.open();

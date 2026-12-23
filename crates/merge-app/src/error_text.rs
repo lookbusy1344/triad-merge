@@ -158,8 +158,10 @@ impl Namer {
                     &[("path", shown(path).as_str().into()), ("detail", Arg::Text(&detail))],
                 )
             }
-            // Label counts and command files come from the command line.
+            // Label counts and command files come from the command line. The diff window asks
+            // about a file that changed on disk.
             SessionError::Labels(_)
+            | SessionError::ChangedOnDisk { .. }
             | SessionError::Commands { .. }
             | SessionError::ListingChanged { .. } => error.to_string(),
         }
@@ -228,6 +230,10 @@ impl Namer {
             VcsError::NotConflicted { path, rev } => {
                 at("err-not-conflicted-at", path.as_str(), rev)
             }
+            VcsError::ShallowHistory { path, commit } => self.say(
+                "err-shallow-history",
+                &[("path", path.as_str().into()), ("commit", commit.into())],
+            ),
             VcsError::NoIndex(name) => self.say("err-no-index", &[("name", (*name).into())]),
             VcsError::BadConfig { key, value } => {
                 let value = format!("{value:?}");
@@ -279,6 +285,17 @@ impl Namer {
             GitSplitError::Signing => self.say("err-cannot-sign", &[]),
             GitSplitError::NoIdentity => self.say("err-git-no-identity", &[]),
             GitSplitError::StagedOnly(path) => self.about("err-git-staged-only", path.as_str()),
+            GitSplitError::HeadNotRestored { commit, index, restore } => {
+                let [index, restore] = [index, restore].map(|error| self.vcs(error));
+                self.say(
+                    "err-git-head-not-restored",
+                    &[
+                        ("commit", commit.into()),
+                        ("index", Arg::Text(&index)),
+                        ("restore", Arg::Text(&restore)),
+                    ],
+                )
+            }
         }
     }
 
@@ -556,6 +573,10 @@ impl Namer {
             DecodeError::InvalidUtf8 { offset } => at("err-invalid-utf8", *offset),
             DecodeError::InvalidUtf16 { offset } => at("err-invalid-utf16", *offset),
             DecodeError::OddUtf16Length => self.say("err-odd-utf16", &[]),
+            DecodeError::TooManyLines { lines, limit } => self.say(
+                "err-too-many-lines",
+                &[("lines", Arg::Count(*lines)), ("limit", Arg::Count(*limit))],
+            ),
         }
     }
 
@@ -578,6 +599,9 @@ impl Namer {
         let at = |id, line: usize| self.say(id, &[("line", line.into())]);
         match *error {
             MarkerError::NoMarkers => self.say("err-no-markers", &[]),
+            MarkerError::TooManyLines { lines, limit, .. } => {
+                self.decode(&DecodeError::TooManyLines { lines, limit })
+            }
             MarkerError::Unclosed { line } => at("err-unclosed", line),
             MarkerError::Nested { line } => at("err-nested", line),
             MarkerError::OutOfOrder { line } => at("err-out-of-order", line),
@@ -698,11 +722,13 @@ mod tests {
             Box::new(MarkerError::Shape { line: 4, sides: 1, bases: 1 }),
             Box::new(DecodeError::Binary),
             Box::new(DecodeError::InvalidUtf8 { offset: 12 }),
+            Box::new(DecodeError::TooManyLines { lines: 9_000_000, limit: 8_388_608 }),
             Box::new(ShapeError { sides: 3, bases: 1 }),
             Box::new(EncodeError { encoding: Encoding::Windows1252, character: 'é', line: 2 }),
             Box::new(EncodeError { encoding: Encoding::Utf16Le, character: '\u{1F600}', line: 1 }),
             Box::new(VcsError::UnknownRevision("abc".to_owned())),
             Box::new(VcsError::NotARepository("/tmp/x".into())),
+            Box::new(VcsError::ShallowHistory { path: "a.txt".into(), commit: "abc1234".into() }),
             Box::new(VcsError::BadConfig { key: "merge.conflictStyle", value: "Merge".to_owned() }),
             Box::new(SplitError::NoChange { change: 4, count: 3 }),
             Box::new(JjError::ConcurrentOperations(2)),

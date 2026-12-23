@@ -402,6 +402,33 @@ fn a_locked_index_is_an_error_and_head_and_the_index_stay() {
     assert_eq!(commit(&fixture, head(&fixture)), (vec![base], "Edit a".to_owned()));
 }
 
+/// The clean filter of `a.txt` commits on the branch while the split reads the file, as
+/// another program can. The split divided the changes against the commit before.
+#[cfg(unix)]
+#[test]
+fn a_commit_made_while_the_split_reads_the_files_is_refused_and_stays() {
+    const ATTRIBUTES: (&str, &[u8]) = (".gitattributes", b"a.txt filter=commits\n");
+    let fixture = checked_out(&[ATTRIBUTES, ("a.txt", BASE)]);
+    let files: [(&str, &[u8]); 3] = [ATTRIBUTES, ("a.txt", BASE), ("other.txt", b"other\n")];
+    let other = fixture.commit_on(&[head(&fixture)], "Add other", &files);
+    let branch = fixture.root().join(".git/refs/heads/main");
+    fixture.append_config(&format!(
+        "[filter \"commits\"]\n\tclean = \"echo {other} > '{branch}' && cat\"\n\trequired = true\n"
+    ));
+    fixture.write("a.txt", EDITED);
+    let error = fixture
+        .open()
+        .split(&SplitRequest { apply: true, ..request(&["Edit a".to_owned()], &[(1, 1)], &[]) })
+        .expect_err("HEAD moved");
+    assert!(
+        matches!(&error, VcsError::Backend { context, .. } if *context == "moving HEAD"),
+        "{error:?}"
+    );
+    assert_eq!(head(&fixture), other);
+    assert_eq!(file_in(&fixture, other, "other.txt").as_deref(), Some(&b"other\n"[..]));
+    assert_eq!(index(&fixture).len(), 2, "the index stays");
+}
+
 /// Set or clear the immutable flag of `path`, which makes a rename onto it fail.
 #[cfg(target_os = "macos")]
 fn immutable(path: &camino::Utf8Path, on: bool) {
@@ -544,6 +571,40 @@ fn a_binary_file_added_changed_or_deleted_is_skipped_and_stays() {
     assert_eq!(changes(&split), [(1, "t.txt".to_owned(), ChangeKind::Hunk, Some([1, 2, 1, 3]))]);
     let binary = |path: &str| (camino::Utf8PathBuf::from(path), "binary file".to_owned());
     assert_eq!(split.skipped, [binary("gone.bin"), binary("m.bin"), binary("new.bin")]);
+}
+
+/// An added file goes whole, with no line diff, so its lines have no limit.
+#[test]
+fn a_changed_or_deleted_file_past_the_line_limit_is_skipped_and_an_added_one_is_listed() {
+    let long = vec![b'\n'; merge_content::ByteLimit::DEFAULT.max_lines() + 1];
+    let fixture = checked_out(&[("cut.txt", &long), ("gone.txt", &long), ("grown.txt", BASE)]);
+    fixture.write("cut.txt", BASE);
+    std::fs::remove_file(fixture.root().join("gone.txt")).expect("gone.txt is removed");
+    fixture.write("grown.txt", &long);
+    fixture.write("new.txt", &long);
+    let split = listing(&fixture);
+    assert_eq!(changes(&split), [(1, "new.txt".to_owned(), ChangeKind::Added, None)]);
+    let skipped = |path: &str| (camino::Utf8PathBuf::from(path), "too many lines".to_owned());
+    assert_eq!(split.skipped, [skipped("cut.txt"), skipped("gone.txt"), skipped("grown.txt")]);
+
+    fixture
+        .open()
+        .split(&SplitRequest {
+            apply: true,
+            listed_at: Some(&split.operation),
+            ..request(&["Add new".to_owned()], &[(1, 1)], &[])
+        })
+        .expect("written");
+    // The commit takes the added file alone, and the files on disk stay.
+    let long = Some(long);
+    let base = Some(BASE.to_vec());
+    let written = |path: &str| file_in(&fixture, head(&fixture), path);
+    assert!(written("new.txt") == long, "new.txt goes whole");
+    assert!(written("cut.txt") == long && written("gone.txt") == long, "HEAD's bytes stay");
+    assert_eq!(written("grown.txt"), base);
+    let on_disk = |path: &str| std::fs::read(fixture.root().join(path)).ok();
+    assert_eq!((on_disk("cut.txt"), on_disk("gone.txt")), (base, None));
+    assert!(on_disk("grown.txt") == long && on_disk("new.txt") == long, "the disk is as before");
 }
 
 #[test]

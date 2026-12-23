@@ -141,7 +141,7 @@ Other keys are in the file only. For other settings in one run, point `TRIAD_CON
 
 | Key | Example | Default | Details |
 |---|---|---|---|
-| `max-file-size-mib` | `max-file-size-mib = 1024` | `256` | The maximum MiB that triad reads from one file, pipe or repository file. A larger file stops the run with exit code 3 |
+| `max-file-size-mib` | `max-file-size-mib = 1024` | `256` | The maximum MiB that triad reads from one file, pipe or repository file. A larger file stops the run with exit code 3. The setting also limits the lines of a text: 8,388,608 at 256 MiB or less, and in proportion above that |
 
 ## Includes
 

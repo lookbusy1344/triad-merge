@@ -14,14 +14,14 @@ use merge_core::document::{FileChange, Labels, MergeDocument, MergeOptions, Purp
 use merge_core::journal::{InputHasher, InputHashes};
 use merge_core::markers::has_conflict_start;
 use merge_core::merge3::{Inputs, Semantics};
-use merge_core::text::{Encoding, Text};
+use merge_core::text::{DecodeError, Encoding, Text};
 use merge_syntax::language::Language;
 use vcs_git::select::Pick;
 
 use crate::invocation::Edit;
 use crate::io::{self, ModeReader, WriteError};
 use crate::origin::jj_diff_copy;
-use crate::{EncodedOutput, SessionError, align, check_output_dir, read_text};
+use crate::{EncodedOutput, SessionError, align, check_output_dir, decode_text, read_text};
 
 /// What is at a path in one of the trees.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,7 +74,11 @@ impl Found {
             path: path.to_owned(),
             source: std::io::Error::new(std::io::ErrorKind::InvalidData, error),
         })?;
-        Ok(Self { version, text: Text::decode(bytes.to_vec()).ok(), kept: Some(Arc::clone(bytes)) })
+        Ok(Self {
+            version,
+            text: decode_text(bytes.to_vec(), limit).ok(),
+            kept: Some(Arc::clone(bytes)),
+        })
     }
 }
 
@@ -126,12 +130,15 @@ impl Version {
         let length = bytes.len() as u64;
         // The decoding takes the bytes, and a file is read again when they are needed.
         let kept = read_once.then(|| Arc::from(bytes.as_slice()));
-        Ok(match Text::decode(bytes) {
+        Ok(match decode_text(bytes, limit) {
             Ok(text) => Found {
                 version: file(Content::Text(text.encoding()), length),
                 text: Some(text),
                 kept,
             },
+            Err(DecodeError::TooManyLines { .. }) => {
+                Found { version: file(Content::TooLarge, length), text: None, kept }
+            }
             Err(_) => Found { version: file(Content::Binary, length), text: None, kept },
         })
     }
@@ -755,6 +762,17 @@ mod tests {
 
     fn cwd() -> PathBuf {
         PathBuf::from(if cfg!(windows) { r"C:\w" } else { "/w" })
+    }
+
+    #[test]
+    fn a_file_past_the_line_limit_is_too_large_and_not_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        std::fs::write(&path, "\n".repeat(ByteLimit::DEFAULT.max_lines() + 1)).unwrap();
+        let found = Version::read(&path, 0, ModeReader::Jj, ByteLimit::DEFAULT, false).unwrap();
+        let Version::File { content, .. } = found.version else { panic!("a file") };
+        assert_eq!(content, Content::TooLarge);
+        assert!(found.text.is_none());
     }
 
     /// `edit old ./new new`, where RIGHT is a deletion: `new` is absent, and its directory is

@@ -4,8 +4,10 @@
 use std::path::Path;
 
 use camino::{Utf8Path, Utf8PathBuf};
-use merge_core::document::Labels;
-use merge_core::text::DecodeError;
+use merge_content::ByteLimit;
+use merge_core::document::{Labels, MergeDocument, MergeOptions, Output};
+use merge_core::merge3::Inputs;
+use merge_core::text::{DecodeError, Text};
 use merge_session::repository::{Discovery, RunRepository};
 use merge_session::resolve::{self, Conflicted, Destination, Loaded, ResolveError, Snapshot};
 use merge_session::{EncodedOutput, ExitCode, Recorded};
@@ -560,6 +562,59 @@ fn a_binary_working_tree_file_is_refused_since_a_save_would_overwrite_it() {
     );
     assert!(error.is_refusal(), "a run over every file skips it");
     assert_eq!(on_disk(&fixture, "a.txt"), b"\0binary\n");
+}
+
+#[test]
+fn a_side_past_the_line_limit_is_refused_by_its_name() {
+    let long: &[u8] = vec![b'\n'; ByteLimit::DEFAULT.max_lines() + 1].leak();
+    let (fixture, _) = git_stopped(&[], &[("a.txt", files([Some(BASE), Some(LEFT), Some(long)]))]);
+    fixture.write("a.txt", b"<<<<<<< ours\nleft\n=======\nright\n>>>>>>> theirs\n");
+    let error = load(fixture.root().as_std_path(), Path::new("a.txt")).expect_err("too long");
+    assert!(
+        matches!(&error, ResolveError::NotText {
+            path,
+            term,
+            source: DecodeError::TooManyLines { lines: 8_388_609, limit: 8_388_608 },
+        } if path == "a.txt" && term.starts_with("side 2")),
+        "{error:?}"
+    );
+    assert!(error.is_refusal(), "a run over every file skips it");
+}
+
+/// Each input is within the limit on lines, and the markers hold both sides, which together
+/// are past it.
+#[test]
+fn an_unresolved_merge_triad_wrote_opens_again_when_its_sides_together_pass_the_line_limit() {
+    let lines = ByteLimit::DEFAULT.max_lines() / 2 + 1;
+    let [left, right] = ["l\n", "r\n"].map(|line| line.repeat(lines));
+    let text = |content: &str| Text::from_utf8(content.to_owned());
+    let inputs = Inputs::three_way(text("b\n"), text(&left), text(&right));
+    let doc = MergeDocument::new(inputs, MergeOptions::default(), Labels::none())
+        .expect("no labels fit any inputs");
+    let Output::Conflicted(merged) = doc.output() else { panic!("the sides conflict") };
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::write(dir.path().join("a.txt"), merged).expect("the merge is written");
+
+    let loaded = load(dir.path(), Path::new("a.txt")).expect("it opens again");
+    let sides: Vec<_> = loaded.inputs.sides().iter().map(Text::content).collect();
+    assert!(sides == [left, right], "the sides come back whole");
+}
+
+#[test]
+fn a_side_that_markers_rebuild_past_the_line_limit_is_refused_by_its_name() {
+    let long = "\n".repeat(ByteLimit::DEFAULT.max_lines() + 1);
+    let dir = tempfile::tempdir().expect("a directory");
+    let markers = format!("<<<<<<< a\nleft\n=======\n{long}>>>>>>> b\n");
+    std::fs::write(dir.path().join("a.txt"), markers).expect("the file is written");
+    let error = load(dir.path(), Path::new("a.txt")).expect_err("too long");
+    assert!(
+        matches!(&error, ResolveError::NotText {
+            path,
+            term,
+            source: DecodeError::TooManyLines { lines: 8_388_609, limit: 8_388_608 },
+        } if path == "a.txt" && term == "side 2"),
+        "{error:?}"
+    );
 }
 
 #[test]

@@ -13074,7 +13074,7 @@ mod tests {
     }
 
     /// How many badges each laid-out line paints.
-    fn badges_by_line(state: &EditorState) -> Vec<usize> {
+    fn badges_by_line<M: InputModeKind>(state: &InputBaseState<M>) -> Vec<usize> {
         state
             .last_layout
             .as_ref()
@@ -13083,6 +13083,48 @@ mod tests {
             .iter()
             .map(|line| line.char_marks.iter().filter(|m| m.label.is_some()).count())
             .collect()
+    }
+
+    struct FieldsHarness(
+        Entity<crate::input::InputState>,
+        Entity<crate::input::TextareaState>,
+    );
+
+    impl Render for FieldsHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .child(crate::input::Input::new(&self.0))
+                .child(crate::input::Textarea::new(&self.1))
+        }
+    }
+
+    #[gpui::test]
+    fn a_text_field_and_a_text_area_draw_badges(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let mut fields = None;
+        let window = cx.open_window(size(px(240.), px(140.)), |window, cx| {
+            let input = cx.new(|cx| {
+                crate::input::InputState::new(window, cx)
+                    .char_marks(char_marker)
+                    .default_value("a\u{202E}b")
+            });
+            let area = cx.new(|cx| {
+                crate::input::TextareaState::new(window, cx)
+                    .auto_grow(1, 4)
+                    .char_marks(char_marker)
+                    .default_value("a\u{202E}b\nc\n\u{202E}\u{202E}")
+            });
+            fields = Some((input.clone(), area.clone()));
+            FieldsHarness(input, area)
+        });
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let (input, area) = fields.unwrap();
+        cx.update(|_, cx| {
+            assert_eq!(badges_by_line(input.read(cx)), [1]);
+            assert_eq!(badges_by_line(area.read(cx)), [1, 0, 2]);
+        });
     }
 
     #[gpui::test]

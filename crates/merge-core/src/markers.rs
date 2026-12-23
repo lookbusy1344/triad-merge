@@ -1,9 +1,11 @@
 //! Reading a file's conflict markers back into a merge's inputs (spec §7.4,
 //! `DESIGN.md` §D5.7).
 
+use std::fmt;
+
 use crate::document::Labels;
 use crate::merge3::Inputs;
-use crate::text::Text;
+use crate::text::{Encoding, Text, count_lines};
 
 /// A file's conflicts as a merge's inputs.
 #[derive(Debug)]
@@ -39,6 +41,24 @@ pub enum MarkerError {
     /// capped.
     #[error("line {line}: a conflict of {sides} sides; at most {max} are read")]
     TooManySides { line: usize, sides: usize, max: usize },
+    #[error("{term}: the text holds {lines} lines, past the limit of {limit} lines")]
+    TooManyLines { term: Term, lines: usize, limit: usize },
+}
+
+/// One text of a conflict, numbered from 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Term {
+    Side(usize),
+    Base(usize),
+}
+
+impl fmt::Display for Term {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Side(number) => write!(f, "side {number}"),
+            Self::Base(number) => write!(f, "base {number}"),
+        }
+    }
 }
 
 /// The shortest conflict marker git and jj write or read.
@@ -74,7 +94,25 @@ const NO_EOL_NOTE: &str = "(no terminating newline)";
 ///
 /// Never: every conflict that parses has at least two sides and one base fewer.
 pub fn parse(text: &Text) -> Result<Parsed, MarkerError> {
-    let content = text.content();
+    parse_within(text.content(), text.encoding(), usize::MAX)
+}
+
+/// [`parse`] for the `content` of a file in `encoding`, whose sides and bases each hold at most
+/// `max_lines` lines. Before the refusal it holds copies of the content and nothing for each
+/// line: a file of short lines costs in proportion to its bytes.
+///
+/// # Errors
+///
+/// As [`parse`], and [`MarkerError::TooManyLines`] with the first text past the limit.
+///
+/// # Panics
+///
+/// As [`parse`].
+pub fn parse_within(
+    content: &str,
+    encoding: Encoding,
+    max_lines: usize,
+) -> Result<Parsed, MarkerError> {
     let mut lengths: Vec<usize> = content
         .split_inclusive('\n')
         .filter_map(|line| marker(line, None))
@@ -85,10 +123,10 @@ pub fn parse(text: &Text) -> Result<Parsed, MarkerError> {
     lengths.dedup();
     let mut first_error = None;
     for len in lengths.into_iter().take(MAX_LENGTHS_TRIED) {
-        match parse_at(content, len) {
+        match parse_at(content, len, max_lines) {
             Ok((sides, bases, labels)) => {
                 let texts = |texts: Vec<String>| -> Vec<Text> {
-                    texts.into_iter().map(|t| Text::new(text.encoding(), t)).collect()
+                    texts.into_iter().map(|t| Text::new(encoding, t)).collect()
                 };
                 #[expect(
                     clippy::expect_used,
@@ -98,6 +136,8 @@ pub fn parse(text: &Text) -> Result<Parsed, MarkerError> {
                     .expect("every conflict has at least two sides and one base fewer");
                 return Ok(Parsed { inputs, labels, marker_length: len });
             }
+            // The markers parse at this length, so a shorter one would misread them.
+            Err(error @ MarkerError::TooManyLines { .. }) => return Err(error),
             Err(error) => {
                 first_error.get_or_insert(error);
             }
@@ -185,14 +225,44 @@ struct Open<'a> {
     offset: usize,
     /// The start marker's line.
     marker: &'a str,
-    /// The conflict's lines so far after the start marker, numbered.
-    body: Vec<(usize, &'a str)>,
 }
 
-/// [`parse`] at one marker length: each side's and base's whole text, and the labels.
-fn parse_at(content: &str, len: usize) -> Result<Sections, MarkerError> {
-    let mut sides: Vec<String> = Vec::new();
-    let mut bases: Vec<String> = Vec::new();
+/// A side or a base as the conflicts of the file build it, with its lines counted. Past
+/// `max_lines` it takes no more text, and only counts.
+#[derive(Clone, Default)]
+struct Rebuilt {
+    text: String,
+    lines: usize,
+}
+
+impl Rebuilt {
+    /// Add `part`, which starts at the start of a line.
+    fn push(&mut self, part: &str, max_lines: usize) {
+        self.lines += count_lines(part.as_bytes());
+        if self.lines <= max_lines {
+            self.text.push_str(part);
+        }
+    }
+
+    /// The text, `term` naming it in the error of one past `max_lines`.
+    fn finish(self, term: Term, max_lines: usize) -> Result<String, MarkerError> {
+        if self.lines > max_lines {
+            Err(MarkerError::TooManyLines { term, lines: self.lines, limit: max_lines })
+        } else {
+            Ok(self.text)
+        }
+    }
+}
+
+/// The lines of `body`, numbered from `first`.
+fn numbered(body: &str, first: usize) -> impl Iterator<Item = (usize, &str)> {
+    (first..).zip(body.split_inclusive('\n'))
+}
+
+/// [`parse_within`] at one marker length: each side's and base's whole text, and the labels.
+fn parse_at(content: &str, len: usize, max_lines: usize) -> Result<Sections, MarkerError> {
+    let mut sides: Vec<Rebuilt> = Vec::new();
+    let mut bases: Vec<Rebuilt> = Vec::new();
     let mut labels = None;
     let mut plain_start = 0;
     let mut open: Option<Open> = None;
@@ -202,24 +272,17 @@ fn parse_at(content: &str, len: usize) -> Result<Sections, MarkerError> {
         let kind = marker(line, Some(len)).map(|(kind, _, _)| kind);
         match (&mut open, kind) {
             (None, Some(Kind::Start)) => {
-                open = Some(Open { start: number, offset, marker: line, body: Vec::new() });
+                open = Some(Open { start: number, offset, marker: line });
             }
-            (None, _) => {}
             (Some(_), Some(Kind::Start)) => return Err(MarkerError::Nested { line: number }),
             (Some(conflict), Some(Kind::End)) => {
-                let hunk = hunk(conflict, (number, line), len)?;
-                if hunk.sides.len() > MAX_SIDES {
-                    return Err(MarkerError::TooManySides {
-                        line: conflict.start,
-                        sides: hunk.sides.len(),
-                        max: MAX_SIDES,
-                    });
-                }
+                let body = &content[conflict.offset + conflict.marker.len()..offset];
+                let hunk = hunk(conflict, body, (number, line), len)?;
                 let plain = &content[plain_start..conflict.offset];
                 if labels.is_none() {
                     let count = hunk.sides.len();
-                    sides = vec![String::new(); count];
-                    bases = vec![String::new(); count - 1];
+                    sides = vec![Rebuilt::default(); count];
+                    bases = vec![Rebuilt::default(); count - 1];
                     labels = Some(Labels::new(
                         hunk.side_labels.clone(),
                         pad(&hunk.base_labels, count - 1),
@@ -232,19 +295,19 @@ fn parse_at(content: &str, len: usize) -> Result<Sections, MarkerError> {
                     });
                 }
                 for (text, section) in sides.iter_mut().zip(&hunk.sides) {
-                    text.push_str(plain);
-                    text.push_str(section);
+                    text.push(plain, max_lines);
+                    text.push(section, max_lines);
                 }
                 for (i, text) in bases.iter_mut().enumerate() {
-                    text.push_str(plain);
+                    text.push(plain, max_lines);
                     if let Some(section) = hunk.bases.get(i) {
-                        text.push_str(section);
+                        text.push(section, max_lines);
                     }
                 }
                 plain_start = offset + line.len();
                 open = None;
             }
-            (Some(conflict), _) => conflict.body.push((number, line)),
+            _ => {}
         }
         offset += line.len();
     }
@@ -254,9 +317,13 @@ fn parse_at(content: &str, len: usize) -> Result<Sections, MarkerError> {
     let labels = labels.ok_or(MarkerError::NoMarkers)?;
     let rest = &content[plain_start..];
     for text in sides.iter_mut().chain(bases.iter_mut()) {
-        text.push_str(rest);
+        text.push(rest, max_lines);
     }
-    Ok((sides, bases, labels))
+    let finish = |texts: Vec<Rebuilt>, term: fn(usize) -> Term| {
+        let texts = texts.into_iter().enumerate();
+        texts.map(|(i, text)| text.finish(term(i + 1), max_lines)).collect::<Result<Vec<_>, _>>()
+    };
+    Ok((finish(sides, Term::Side)?, finish(bases, Term::Base)?, labels))
 }
 
 /// `labels`, then empty labels up to `count`.
@@ -266,16 +333,22 @@ fn pad(labels: &[String], count: usize) -> Vec<String> {
     padded
 }
 
-/// A conflict from its start marker and body in `open` and its end marker, numbered.
-fn hunk(open: &Open, (end, end_line): (usize, &str), len: usize) -> Result<Hunk, MarkerError> {
-    let &Open { start, marker: start_line, ref body, .. } = open;
-    let jj = body.first().is_some_and(|(_, line)| {
+/// A conflict from its start marker in `open`, the lines after it in `body` and its end
+/// marker, numbered.
+fn hunk(
+    open: &Open,
+    body: &str,
+    (end, end_line): (usize, &str),
+    len: usize,
+) -> Result<Hunk, MarkerError> {
+    let &Open { start, marker: start_line, .. } = open;
+    let jj = body.split_inclusive('\n').next().is_some_and(|line| {
         matches!(marker(line, Some(len)), Some((Kind::Add | Kind::Remove | Kind::Diff, _, _)))
     });
     let mut hunk = if jj {
         jj_hunk(start, body, len)?
     } else {
-        git_hunk(start_line, body, (end, end_line), len)?
+        git_hunk((start, start_line), body, (end, end_line), len)?
     };
     if !end_line.ends_with('\n') {
         let crlf = start_line.ends_with("\r\n");
@@ -293,8 +366,8 @@ fn hunk(open: &Open, (end, end_line): (usize, &str), len: usize) -> Result<Hunk,
 
 /// git's styles: left, an optional `|||||||` base, `=======`, right.
 fn git_hunk(
-    start_line: &str,
-    body: &[(usize, &str)],
+    (start, start_line): (usize, &str),
+    body: &str,
     (end, end_line): (usize, &str),
     len: usize,
 ) -> Result<Hunk, MarkerError> {
@@ -307,7 +380,7 @@ fn git_hunk(
     let (mut left, mut base, mut right) = (String::new(), None::<String>, String::new());
     let mut base_label = String::new();
     let mut state = State::Left;
-    for &(number, line) in body {
+    for (number, line) in numbered(body, start + 1) {
         match (marker(line, Some(len)), &state) {
             (Some((Kind::Ancestor, _, text)), State::Left) => {
                 state = State::Base;
@@ -337,12 +410,15 @@ fn git_hunk(
 
 /// jj's styles: `+++++++` before a side, `-------` before a base, `%%%%%%%` before a diff from
 /// a base to a side.
-fn jj_hunk(start: usize, body: &[(usize, &str)], len: usize) -> Result<Hunk, MarkerError> {
+///
+/// [`check_shape`] first bounds the sides and bases, so markers cannot fill memory with them.
+fn jj_hunk(start: usize, body: &str, len: usize) -> Result<Hunk, MarkerError> {
     enum Section {
         Side,
         Base,
         Diff,
     }
+    check_shape(start, body, len)?;
     let mut hunk = Hunk {
         sides: Vec::new(),
         bases: Vec::new(),
@@ -350,7 +426,7 @@ fn jj_hunk(start: usize, body: &[(usize, &str)], len: usize) -> Result<Hunk, Mar
         base_labels: Vec::new(),
     };
     let mut section = Section::Side;
-    for &(number, line) in body {
+    for (number, line) in numbered(body, start + 1) {
         match marker(line, Some(len)) {
             Some((Kind::Add, _, text)) => {
                 section = Section::Side;
@@ -395,10 +471,27 @@ fn jj_hunk(start: usize, body: &[(usize, &str)], len: usize) -> Result<Hunk, Mar
             }
         }
     }
-    if hunk.sides.len() >= MIN_SIDES && hunk.sides.len() == hunk.bases.len() + 1 {
-        Ok(hunk)
+    Ok(hunk)
+}
+
+/// Whether the markers in `body`, of the jj conflict that starts at line `start`, open at least
+/// two sides, at most [`MAX_SIDES`], and one base fewer.
+fn check_shape(start: usize, body: &str, len: usize) -> Result<(), MarkerError> {
+    let (sides, bases) = body
+        .split_inclusive('\n')
+        .filter_map(|line| marker(line, Some(len)))
+        .fold((0, 0), |(sides, bases), (kind, _, _)| match kind {
+            Kind::Add => (sides + 1, bases),
+            Kind::Remove => (sides, bases + 1),
+            Kind::Diff => (sides + 1, bases + 1),
+            _ => (sides, bases),
+        });
+    if sides < MIN_SIDES || sides != bases + 1 {
+        Err(MarkerError::Shape { line: start, sides, bases })
+    } else if sides > MAX_SIDES {
+        Err(MarkerError::TooManySides { line: start, sides, max: MAX_SIDES })
     } else {
-        Err(MarkerError::Shape { line: start, sides: hunk.sides.len(), bases: hunk.bases.len() })
+        Ok(())
     }
 }
 
@@ -434,6 +527,54 @@ mod tests {
 
     fn error(file: &str) -> MarkerError {
         parse(&Text::decode(file.as_bytes()).expect("text")).expect_err("malformed")
+    }
+
+    #[test]
+    fn the_lines_of_each_side_and_base_are_counted_over_the_whole_file() {
+        let read = |file: &str| {
+            parse_within(file, Encoding::Utf8, 3).map(|parsed| {
+                let lines = |texts: &[Text]| texts.iter().map(Text::line_count).collect::<Vec<_>>();
+                (lines(parsed.inputs.sides()), lines(parsed.inputs.bases()))
+            })
+        };
+        let past = |term, lines| Err(MarkerError::TooManyLines { term, lines, limit: 3 });
+        let conflict = |left: &str, base: &str, right: &str| {
+            format!("<<<<<<< a\n{left}||||||| o\n{base}=======\n{right}>>>>>>> b\n")
+        };
+        let one = conflict("l\n", "", "r\n");
+        assert_eq!(read(&one.repeat(3)), Ok((vec![3, 3], vec![0])));
+        // No section holds more than one line.
+        assert_eq!(read(&one.repeat(5)), past(Term::Side(1), 5));
+        // The text outside the conflicts is in each side and base.
+        assert_eq!(read(&format!("p\n{one}p\n")), Ok((vec![3, 3], vec![2])));
+        assert_eq!(read(&format!("p\n{one}p\np")), past(Term::Side(1), 4));
+        assert_eq!(read(&conflict("", "", "1\n2\n3\n4\n")), past(Term::Side(2), 4));
+        assert_eq!(read(&conflict("", "1\n2\n3\n4\n", "")), past(Term::Base(1), 4));
+        // Markers of another length are lines of the side.
+        let inner = "l\n<<<<<<<< x\n======== x\nl\n>>>>>>>> x\n";
+        let wide = format!("<<<<<<<<< a\n{inner}=========\nr\n>>>>>>>>> b\n");
+        assert_eq!(read(&wide), past(Term::Side(1), 5));
+    }
+
+    /// At the shorter length the outer markers are text, and each side has 7 lines.
+    #[test]
+    fn a_side_past_the_line_limit_is_refused_and_not_read_at_a_shorter_marker_length() {
+        let inner = "<<<<<<< x\n1\n2\n3\n=======\n1\n2\n3\n>>>>>>> x\n";
+        let file = format!("<<<<<<<<< a\n{inner}=========\nr\n>>>>>>>>> b\n");
+        let error = parse_within(&file, Encoding::Utf8, 7).map(|_| ()).unwrap_err();
+        assert_eq!(error, MarkerError::TooManyLines { term: Term::Side(1), lines: 9, limit: 7 });
+    }
+
+    #[test]
+    fn a_diff_section_counts_each_line_in_the_texts_that_hold_it() {
+        let file = |diff: &str| {
+            format!("<<<<<<< conflict\n%%%%%%% diff\n{diff}+++++++ side\ns\n>>>>>>> end\n")
+        };
+        let read = |diff: &str| parse_within(&file(diff), Encoding::Utf8, 2).map(|_| ());
+        assert_eq!(read("+1\n+2\n-3\n-4\n"), Ok(()));
+        let past = |term, lines| Err(MarkerError::TooManyLines { term, lines, limit: 2 });
+        assert_eq!(read(" 1\n+2\n+3\n"), past(Term::Side(1), 3));
+        assert_eq!(read(" 1\n-2\n-3\n"), past(Term::Base(1), 3));
     }
 
     fn content(texts: &[Text]) -> Vec<&str> {
@@ -697,6 +838,22 @@ mod tests {
     /// One line of `len` `<` for each of `lengths`, longest first.
     fn runs(lengths: std::ops::RangeInclusive<usize>) -> String {
         lengths.rev().map(|len| "<".repeat(len) + "\n").collect()
+    }
+
+    /// The sections of a conflict are counted before any is read, so the bad diff line in the
+    /// first one does not show.
+    #[test]
+    fn the_sections_of_a_jj_conflict_are_counted_before_they_are_read() {
+        let conflict = |sections: &str| format!("<<<<<<<\n%%%%%%%\nbad\n{sections}>>>>>>>\n");
+        assert_eq!(
+            error(&conflict(&"+++++++\n".repeat(20))),
+            MarkerError::Shape { line: 1, sides: 21, bases: 1 }
+        );
+        assert_eq!(
+            error(&conflict(&"-------\n+++++++\n".repeat(20).replacen("-------\n", "", 1))),
+            MarkerError::TooManySides { line: 1, sides: 21, max: 16 }
+        );
+        assert_eq!(error(&conflict("+++++++\n")), MarkerError::BadDiffLine { line: 3 });
     }
 
     #[test]

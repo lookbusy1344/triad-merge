@@ -326,6 +326,13 @@ pub enum VcsError {
     /// A short ID that matches more than one commit, or a jj change or name with several targets.
     #[error("revision {0} is ambiguous")]
     AmbiguousRevision(String),
+    /// A search of the history of `path` got to `commit`, the oldest that a shallow clone of
+    /// git holds on its branch.
+    #[error(
+        "the shallow clone has no history before commit {commit} to find the last change of \
+         {path}; run git fetch --unshallow and try again"
+    )]
+    ShallowHistory { path: Utf8PathBuf, commit: String },
     /// The file holds an unresolved conflict at the revision (jj records conflicts in commits).
     #[error("{path} is conflicted at {rev}")]
     Conflicted { path: Utf8PathBuf, rev: String },
@@ -475,8 +482,9 @@ pub trait Repository: Send {
     ///
     /// # Errors
     ///
-    /// [`VcsError::OutsideRepository`] as [`Repository::file_at`], and [`VcsError::Backend`]
-    /// when the history cannot be read.
+    /// [`VcsError::OutsideRepository`] as [`Repository::file_at`],
+    /// [`VcsError::ShallowHistory`] when the search gets to the end of the history of a
+    /// shallow clone of git, and [`VcsError::Backend`] when the history cannot be read.
     fn last_changes(&self, path: &Utf8Path) -> Result<Vec<CommitId>, VcsError>;
 
     /// The full ID of the nearest common ancestor of the commits `one` and `two`. `None` when
@@ -498,9 +506,18 @@ pub trait Repository: Send {
     /// [`VcsError::Backend`] when the commit cannot be read.
     fn parents(&self, id: &CommitId) -> Result<Vec<CommitId>, VcsError>;
 
-    /// The revision that commit `id` changed, pinned, and named in the backend's syntax by the
-    /// short ID: jj's `ID-`, the merge of all the parents in the order the commit holds them;
-    /// git's `ID^`, the first parent, and the empty tree for a root commit.
+    /// The shortest expression in the backend's syntax that names commit `id` alone: jj's
+    /// change ID, `CHANGE/N` for a copy of a divergent change, or the commit ID when the commit
+    /// is hidden; git's commit ID.
+    ///
+    /// # Errors
+    ///
+    /// As [`Repository::describe`].
+    fn name_of(&self, id: &CommitId) -> Result<String, VcsError>;
+
+    /// The revision that commit `id` changed, pinned, and named in the backend's syntax by
+    /// [`Repository::name_of`]: jj's `NAME-`, the merge of all the parents in the order the commit holds them;
+    /// git's `NAME^`, the first parent, and the empty tree for a root commit.
     ///
     /// # Errors
     ///

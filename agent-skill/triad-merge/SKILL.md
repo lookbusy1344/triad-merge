@@ -152,9 +152,10 @@ triad-merge diff --last-change --blame PATH
 
 The left side is the file before the last commit that changed it, and is read-only. The right side is the file on disk, with the edits that are not committed. The user can edit and save it. The search does not include `@` in jj, or the index and the working tree in git.
 
-Give exactly one PATH. `--last-change` does not apply with `--rev`, `--op`, `--since` or `--inspect`. Exit code 3 with no window has two special causes:
+Give exactly one PATH. `--last-change` does not apply with `--rev`, `--op`, `--since` or `--inspect`. Exit code 3 with no window has these special causes:
 
 - `no commit before the working copy changed PATH`: the file is new. Tell the user.
-- `several parallel commits last changed PATH`: stderr lists the commits. Ask the user which one to see, then give its parent: `--rev ID-` in jj, `--rev ID^` in git.
+- `several parallel commits last changed PATH`: stderr lists the commits. Ask the user which one to see, then give its parent: `--rev ID-` in jj, `--rev ID^` in git. Copy the ID from the list with its number, for example `xyzkmnop/0`, which names one copy of a divergent change.
+- `the shallow clone has no history before commit ID`: git does not hold the last change. Ask the user before you run `git fetch --unshallow`, because it downloads the full history.
 
 The [JSON schema](https://github.com/lookbusy1344/triad-merge/blob/main/docs/json-schema.md) defines the merge commands and the JSON of `inspect` and `diff --inspect`. The [specification](https://github.com/lookbusy1344/triad-merge/blob/main/docs/SPEC.md) §7.5.7 defines the JSON of `converge`. The [user guide](https://github.com/lookbusy1344/triad-merge/blob/main/docs/USER-GUIDE.md) §6 gives all commands for scripts and agents.

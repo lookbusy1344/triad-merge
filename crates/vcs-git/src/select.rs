@@ -164,13 +164,16 @@ impl GitRepository {
         Ok(Changes { repo: self, action, index, head, paths: paths.into_iter().collect() })
     }
 
-    /// The paths where the files on disk differ from `HEAD`, in path order: those `HEAD` and
-    /// the index differ at, and those the index and the disk differ at, untracked files
+    /// The paths where the files on disk differ from `head`, the tree of `HEAD`'s commit or
+    /// none before the first, in path order: those `head` and the index differ at, and those the index and the disk differ at, untracked files
     /// included and ignored files left out. All of them, or those at or below one of
     /// `within`. The changes read the files on disk as [`Action::Stage`] does.
-    pub(crate) fn working_changes(&self, within: &[Utf8PathBuf]) -> Result<Changes<'_>, VcsError> {
+    pub(crate) fn working_changes<'r>(
+        &'r self,
+        head: Option<gix::Tree<'r>>,
+        within: &[Utf8PathBuf],
+    ) -> Result<Changes<'r>, VcsError> {
         let index = self.listed_index()?;
-        let head = self.head_tree()?;
         let mut paths = self.staged_paths(head.as_ref(), &index)?;
         paths.extend(self.unstaged_paths(true, patterns(within, &index), &index)?);
         if !within.is_empty() {

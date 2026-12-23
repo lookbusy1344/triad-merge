@@ -13,15 +13,15 @@ pub struct Candidate<'a, K> {
     pub location: &'a [u8],
     /// The length of its bytes.
     pub len: usize,
-    /// It holds a NUL byte within git's sniff length.
-    pub binary: bool,
+    /// It pairs only with a file of the same bytes, as a binary file does.
+    pub exact_only: bool,
 }
 
 impl<'a, K> Candidate<'a, K> {
     /// The candidate for a file of `bytes`.
     #[must_use]
     pub fn of(id: K, location: &'a [u8], bytes: &[u8]) -> Self {
-        Self { id, location, len: bytes.len(), binary: is_binary(bytes) }
+        Self { id, location, len: bytes.len(), exact_only: is_binary(bytes) }
     }
 }
 
@@ -206,10 +206,10 @@ impl<K> Pass<'_, '_, K> {
         // can reach the threshold against it by size.
         let compared = |dest: usize| {
             let file = &added[dest];
-            !matched[dest] && file.len > 0 && !file.binary
+            !matched[dest] && file.len > 0 && !file.exact_only
         };
         let fits = |s: usize, dest: usize| {
-            !sources[s].binary && sizes_allow(sources[s].len, added[dest].len)
+            !sources[s].exact_only && sizes_allow(sources[s].len, added[dest].len)
         };
         // The position in `destinations` of the last added file each source can compare with. A
         // source's bytes go after that comparison, since no later one needs them, or earlier
@@ -333,12 +333,15 @@ fn sizes_allow(old: usize, new: usize) -> bool {
 }
 
 /// The share of `old`'s bytes that `new` keeps, over the larger of the two lengths: a
-/// histogram line diff, each line with its terminator.
+/// histogram line diff, each line with its terminator. An empty file keeps nothing.
 #[expect(
     clippy::cast_precision_loss,
     reason = "the score follows gix's f32 arithmetic, so a score at the threshold falls as jj's does"
 )]
 fn similarity(old: &[u8], new: &[u8]) -> f32 {
+    if old.is_empty() || new.is_empty() {
+        return 0.0;
+    }
     let input = imara_diff::InternedInput::new(
         imara_diff::sources::byte_lines(old),
         imara_diff::sources::byte_lines(new),

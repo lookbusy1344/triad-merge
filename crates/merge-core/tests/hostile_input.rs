@@ -91,7 +91,7 @@ fn plain_text() -> impl Strategy<Value = String> {
 /// The line an error names, when it names one.
 fn error_line(error: &MarkerError) -> Option<usize> {
     match *error {
-        MarkerError::NoMarkers => None,
+        MarkerError::NoMarkers | MarkerError::TooManyLines { .. } => None,
         MarkerError::Unclosed { line }
         | MarkerError::Nested { line }
         | MarkerError::OutOfOrder { line }

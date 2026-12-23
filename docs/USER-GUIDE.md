@@ -101,7 +101,7 @@ A block that is deleted at one location and inserted one time at a different loc
 
 ![The diff window: two Python files side by side, with moved code in teal and a pill naming the line of its other end](../images/diff.png)
 
-If a file changes on disk, the pane loads it again. If the pane has unsaved edits, it asks first. The caret and the view stay on their lines. If triad cannot read the file, the pane keeps its text, and a banner above the panes gives the reason. triad also follows file symlinks, for example the working-tree links of `git difftool -d`. If a link is replaced, triad watches the new target file.
+If a file changes on disk, the pane loads it again. If the pane has unsaved edits, it asks first. A save also asks first if the file holds a text that you have not seen. Keep Mine keeps your edits, and the next save replaces the file. The caret and the view stay on their lines. If triad cannot read the file, the pane keeps its text, and a banner above the panes gives the reason. triad also follows file symlinks, for example the working-tree links of `git difftool -d`. If a link is replaced, triad watches the new target file.
 
 The diffs of triad open a conflicted file in the merge window, not in the diff window (§3, Diff the working copy). A tool diff, the open dialog and `absorb` show conflict markers as text, below a banner. If your working-copy file gets markers while the diff is open, click Resolve in the banner. The conflict opens in the merge window. When you finish there, the diff shows the result.
 
@@ -299,7 +299,7 @@ The left side is the file in the parent of that commit, and is read-only. Its ti
 - The search starts at the parents of `@`. An edit in `@` is never the last change.
 - If the commit added the file, the left side is empty, and its title ends with "(no file)".
 - If no commit changed the file, for example a new file, the command gives an error and exits with code 3.
-- Commits on parallel branches can each be the last to change the file. Then the command lists them and exits with code 3. Give the parent of one of them, for example `--rev xyzkmnop-`.
+- Commits on parallel branches can each be the last to change the file. Then the command lists them and exits with code 3. Give the parent of one of them, for example `--rev xyzkmnop-`. For a copy of a divergent change, the list and the title show the number of the copy too, as `jj log` does: `--rev xyzkmnop/0-`.
 
 `--last-change` applies to one file, because each file has its own last change. You cannot use it with `--rev`, `--op`, `--since` or `--inspect`.
 
@@ -600,7 +600,7 @@ A column at the left holds the files of `@`, with `@` and the new commits under 
 - **Assign a file.** Press ⇧1 to ⇧9 to send all its changes to a commit. Press ⇧0 to keep them in `@`. The context menus in the file list and `@` pane offer the same commands for a file or a change.
 - **Read the marks.** The dots and gutter marks show the commit colours. With one new commit, the marks are `●` for that commit and `○` for `@`. With more commits, the marks show a commit number or `@`. The `@-` pane shows the original lines in grey.
 - **Set the placement.** The button next to **Add commit** sets the placement. **Under @** puts the new commits in order between `@` and its parents. **Parallel** puts each new commit on the parents of `@`. The footer shows the result. If `@` has children, only **Under @** is possible. If `@` gets children while the button shows **Parallel**, Save and Done are off after a refresh until you click the button.
-- **Skipped paths.** Conflicted paths and binary files stay in `@`. The window lists them over the footer with the reason.
+- **Skipped paths.** Conflicted paths, binary files and changed files with too many lines (more than 8,388,608 by default) stay in `@`. The window lists them over the footer with the reason.
 - **Write the commits.** **Done** or Enter in the files or panes writes the commits and closes the window. **Save** writes the commits, lists them with their change IDs and keeps the window open. You can then assign the changes that stay in `@`. Each new commit must have a change and a description. The status line and the tooltip of **Done** name the first commit that lacks one.
 - **Undo a Save.** In a jj repository, **Undo** is off until a Save. It then puts back the commits and the files from before the last Save, and lists the changes again. It is available until something else changes the repository. git has no operation log, so in git the window has no Undo.
 - **Absorb the rest.** In a jj repository, **Absorb** opens the absorb window in the same window. It keeps the new commits, their descriptions and the changes and lines that you sent to them. Each other hunk goes to the commit that last changed its lines. **Done** then writes all of it in one operation.
@@ -731,7 +731,7 @@ To compare a file with its version before the last commit that changed it, use `
 triad-merge diff --last-change src/lib.rs
 ```
 
-The search starts at `HEAD`. Thus staged and unstaged edits are never the last change, but the right side shows them. The title of the left side is the commit ID and `^`. If a merge commit made the last change, the left side is the file in its first parent. The other rules are the same as in jj (§3, "Diff against the version before the last change").
+The search starts at `HEAD`. Thus staged and unstaged edits are never the last change, but the right side shows them. The title of the left side is the commit ID and `^`. If a merge commit made the last change, the left side is the file in its first parent. If a shallow clone does not hold the last change, the command gives an error and exits with code 3. Run `git fetch --unshallow`, then try again. The other rules are the same as in jj (§3, "Diff against the version before the last change").
 
 ### Merge semantics
 

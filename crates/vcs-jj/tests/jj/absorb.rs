@@ -1481,6 +1481,31 @@ fn a_binary_file_is_skipped() {
     assert_eq!(listing.skipped, [("d.bin".into(), binary.clone()), ("e.bin".into(), binary)]);
 }
 
+/// An added file goes whole, with no line diff, so its lines have no limit.
+#[test]
+fn a_changed_file_past_the_line_limit_is_skipped_and_an_added_one_is_not() {
+    let long = vec![b'\n'; merge_content::ByteLimit::DEFAULT.max_lines() + 1];
+    let fixture = Fixture::new();
+    let one = fixture.commit_on(&[], "one", &[("cut.txt", &long), ("grown.txt", b"1\n")]);
+    fixture.check_out(&[&one]);
+    let wc = fixture.commit_over(
+        &[&one],
+        "work",
+        &[
+            ("cut.txt", Some(Entry::File(b"1\n"))),
+            ("grown.txt", Some(Entry::File(&long))),
+            ("new.txt", Some(Entry::File(&long))),
+        ],
+    );
+    fixture.edit(&wc);
+    fixture.check_out_to_disk();
+    let listing = listed(&fixture, &[], false);
+    let paths: Vec<_> = listing.hunks.iter().map(|hunk| hunk.path.as_str()).collect();
+    assert_eq!(paths, ["new.txt"]);
+    let long = "too many lines".to_owned();
+    assert_eq!(listing.skipped, [("cut.txt".into(), long.clone()), ("grown.txt".into(), long)]);
+}
+
 /// A type change skips the path when either side is a binary file, as split does.
 #[test]
 fn a_binary_file_that_a_symlink_replaces_or_replaces_is_skipped() {

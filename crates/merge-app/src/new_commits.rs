@@ -229,8 +229,7 @@ impl NewCommits {
         while self.descriptions.len() < self.count {
             let placeholder = (self.labels.description)(self.descriptions.len() + 1);
             let text = preset.next().unwrap_or_default();
-            let field = cx
-                .new(|cx| InputState::new(window, cx).placeholder(placeholder).default_value(text));
+            let field = cx.new(|cx| description_state(placeholder, text, window, cx));
             cx.subscribe(&field, |_, _, _: &InputEvent, cx| cx.notify()).detach();
             self.descriptions.push(field);
         }
@@ -306,5 +305,41 @@ impl NewCommits {
                 route_view::commit_with_field(row, chosen, colour, field, shown.band_opacity, cx)
             })
             .collect()
+    }
+}
+
+/// The description field of a new commit, with its unusual characters marked (spec §5).
+fn description_state(
+    placeholder: SharedString,
+    text: String,
+    window: &mut Window,
+    cx: &mut Context<InputState>,
+) -> InputState {
+    InputState::new(window, cx)
+        .char_marks(crate::window::char_mark)
+        .placeholder(placeholder)
+        .default_value(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::base::input::CharMark;
+    use gpui_kit::{AppContext as _, SharedString, TestAppContext};
+
+    use super::description_state;
+
+    /// An agent can propose the description.
+    #[gpui_kit::test]
+    fn the_description_of_a_new_commit_marks_unusual_characters(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::component::init);
+        cx.add_empty_window().update(|window, cx| {
+            let field =
+                cx.new(|cx| description_state(SharedString::default(), String::new(), window, cx));
+            let marker = field.read(cx).char_marker().expect("a marker");
+            assert_eq!(
+                ['\u{202E}', '\u{00A0}', 'a'].map(marker),
+                [Some(CharMark::Badge), Some(CharMark::Shade), None]
+            );
+        });
     }
 }
