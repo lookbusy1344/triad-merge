@@ -1694,6 +1694,15 @@ mod jj_repo {
         assert_eq!(visible(&fixture, &renamed).len(), 1);
     }
 
+    /// The field shows a description of the repository, which can hold any character (spec §5).
+    #[gpui_kit::test]
+    fn the_description_field_marks_unusual_characters(cx: &mut TestAppContext) {
+        let Copies { fixture, .. } = undescribed();
+        let started = start_review(cx, &fixture, ConvergeChoices::default(), &[], false);
+        let marker = cx.read(|cx| started.view.read(cx).description_marker(cx));
+        assert_eq!(crate::unusual::marks(marker), Some(crate::unusual::EDITOR_MARKS));
+    }
+
     /// `--note VALUE=TEXT`: the reasons are of the first list, so a refresh removes them. The
     /// choices stay.
     #[gpui_kit::test]

@@ -6457,6 +6457,18 @@ impl<M: InputModeKind> Render for InputBaseState<M> {
 }
 
 impl<M: InputModeKind> InputBaseState<M> {
+    /// Triad: draw the characters `marker` marks as badges showing their code points, or on a
+    /// grey background. See [`CharMark`](crate::input::CharMark).
+    pub fn char_marks(mut self, marker: crate::input::CharMarker) -> Self {
+        self.char_marker = Some(marker);
+        self
+    }
+
+    /// Triad: which characters draw as badges or shades; none when no character does.
+    pub fn char_marker(&self) -> Option<crate::input::CharMarker> {
+        self.char_marker
+    }
+
     pub(crate) fn render_with_line_numbers<R: EditorLineNumberRenderer>(
         &mut self,
         line_number_renderer: R,
@@ -17984,18 +17996,6 @@ impl InputBaseState<crate::input::EditorMode> {
     ) {
         self.line_numbers = numbers;
         cx.notify();
-    }
-
-    /// Triad: draw the characters `marker` marks as badges showing their code points, or on a
-    /// grey background. See [`CharMark`](crate::input::CharMark).
-    pub fn char_marks(mut self, marker: crate::input::CharMarker) -> Self {
-        self.char_marker = Some(marker);
-        self
-    }
-
-    /// Triad: which characters draw as badges or shades; none when no character does.
-    pub fn char_marker(&self) -> Option<crate::input::CharMarker> {
-        self.char_marker
     }
 
     /// Set enable/disable automatic closing brackets and quotes.

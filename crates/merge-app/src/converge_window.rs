@@ -12,6 +12,7 @@ use std::time::SystemTime;
 
 use camino::Utf8PathBuf;
 use gpui_kit::assets::IconName;
+use gpui_kit::base::input::CharMarker;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::{
@@ -549,6 +550,12 @@ impl ConvergeWindow {
     #[must_use]
     pub fn description(&self, cx: &App) -> SharedString {
         self.field.as_ref().map_or_else(SharedString::default, |field| field.state.read(cx).value())
+    }
+
+    /// How the description field marks unusual characters; none without a field.
+    #[must_use]
+    pub fn description_marker(&self, cx: &App) -> Option<CharMarker> {
+        self.field.as_ref().and_then(|field| field.state.read(cx).char_marker())
     }
 
     /// The window open on a file, if any.
@@ -1132,6 +1139,7 @@ impl ConvergeWindow {
         let state = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, FIELD_ROWS)
+                .char_marks(crate::window::char_mark)
                 .placeholder(prompt.unwrap_or_default())
                 .default_value(text)
         });
