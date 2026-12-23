@@ -708,6 +708,7 @@ err-stale-file = { $path } na dysku nie odpowiada @; { -run-update-stale }
 err-stale-workspace = kopia robocza w { $path } jest nieaktualna; { -run-update-stale }
 err-unknown-revision = nieznana rewizja { $rev }
 err-ambiguous-revision = rewizja { $rev } jest niejednoznaczna
+err-shallow-history = płytki klon nie ma historii sprzed commita { $commit }, aby znaleźć ostatnią zmianę { $path }; uruchom git fetch --unshallow i spróbuj ponownie
 err-conflicted-at = { $path } ma konflikty w { $rev }
 err-no-index = { $name } nie ma indeksu
 err-immutable = commit { $rev } jest niezmienny

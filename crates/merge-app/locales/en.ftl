@@ -688,6 +688,7 @@ err-stale-file = { $path } on disk does not match @; { -run-update-stale }
 err-stale-workspace = the working copy at { $path } is stale; { -run-update-stale }
 err-unknown-revision = unknown revision { $rev }
 err-ambiguous-revision = revision { $rev } is ambiguous
+err-shallow-history = the shallow clone has no history before commit { $commit } to find the last change of { $path }; run git fetch --unshallow and try again
 err-conflicted-at = { $path } is conflicted at { $rev }
 err-no-index = { $name } has no index
 err-immutable = commit { $rev } is immutable

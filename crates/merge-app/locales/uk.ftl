@@ -708,6 +708,7 @@ err-stale-file = { $path } на диску не відповідає @; { -run-u
 err-stale-workspace = робоча копія в { $path } застаріла; { -run-update-stale }
 err-unknown-revision = невідома ревізія { $rev }
 err-ambiguous-revision = ревізія { $rev } неоднозначна
+err-shallow-history = неповний клон не має історії до коміту { $commit }, щоб знайти останню зміну { $path }; виконайте git fetch --unshallow і спробуйте ще раз
 err-conflicted-at = { $path } має конфлікти в { $rev }
 err-no-index = { $name } не має індексу
 err-immutable = коміт { $rev } незмінний

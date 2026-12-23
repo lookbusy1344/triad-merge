@@ -530,3 +530,64 @@ fn a_blob_id_is_git_s() {
     let hello = vcs_git::blob_id(b"hello\n").expect("hashed");
     assert_eq!(hello.to_string(), "ce013625030ba8dba906f756967f9e9ca394464a");
 }
+
+/// The last changes of `a.txt` under `HEAD`.
+fn last_changes(fixture: &Fixture) -> Result<Vec<String>, VcsError> {
+    let changes = fixture.open().last_changes(Utf8Path::new("a.txt"))?;
+    Ok(changes.iter().map(|id| id.as_str().to_owned()).collect())
+}
+
+#[test]
+fn a_change_above_the_end_of_a_shallow_history_is_the_last_change() {
+    let fixture = Fixture::new();
+    fixture.commit_shallow("one", &[("a.txt", b"one\n")]);
+    let two = fixture.commit("two", &[("a.txt", b"two\n")]);
+    fixture.commit("three", &[("a.txt", b"two\n"), ("b.txt", b"b\n")]);
+    assert_eq!(last_changes(&fixture).expect("the history is read"), [two.to_string()]);
+}
+
+/// The oldest commit of a shallow clone has a parent, so it is no first commit that adds the
+/// file.
+#[test]
+fn a_last_change_below_a_shallow_history_asks_for_more_history() {
+    let fixture = Fixture::new();
+    let one = fixture.commit_shallow("one", &[("a.txt", b"one\n")]);
+    for newer in [&[("a.txt", &b"one\n"[..])][..], &[("a.txt", b"one\n"), ("b.txt", b"b\n")]] {
+        let error = last_changes(&fixture).expect_err("the change is not in the clone");
+        let VcsError::ShallowHistory { path, commit } = &error else {
+            panic!("expected ShallowHistory, got {error:?}");
+        };
+        assert_eq!((path.as_str(), commit), ("a.txt", &one.to_string()[..7].to_owned()));
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "the shallow clone has no history before commit {commit} to find the last \
+                 change of a.txt; run git fetch --unshallow and try again"
+            )
+        );
+        fixture.commit("newer", newer);
+    }
+}
+
+#[test]
+fn a_file_absent_from_a_shallow_history_asks_for_more_history() {
+    let fixture = Fixture::new();
+    fixture.commit_shallow("one", &[("b.txt", b"b\n")]);
+    let error = last_changes(&fixture).expect_err("an older commit can hold the file");
+    assert!(matches!(error, VcsError::ShallowHistory { .. }), "{error:?}");
+}
+
+/// The search for a common ancestor of the two changes gets to the oldest commit.
+#[test]
+fn parallel_changes_above_the_end_of_a_shallow_history_are_both_found() {
+    let fixture = Fixture::new();
+    let one = fixture.commit_shallow("one", &[("a.txt", b"1\n2\n3\n")]);
+    let left = fixture.commit("left", &[("a.txt", b"L\n2\n3\n")]);
+    let right = fixture.commit_on(&[one], "right", &[("a.txt", b"1\n2\nR\n")]);
+    fixture.merge(&[left, right], "merge", &[("a.txt", b"L\n2\nR\n")]);
+    let mut changes = last_changes(&fixture).expect("the history is read");
+    changes.sort();
+    let mut expected = [left, right].map(|id| id.to_string());
+    expected.sort();
+    assert_eq!(changes, expected);
+}

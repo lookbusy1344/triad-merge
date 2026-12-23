@@ -571,6 +571,7 @@ err-stale-file = 디스크의 { $path }은(는) @와 일치하지 않습니다. 
 err-stale-workspace = { $path }의 작업 사본이 오래되었습니다. { -run-update-stale }
 err-unknown-revision = 알 수 없는 리비전 { $rev }
 err-ambiguous-revision = 리비전 { $rev }이(가) 모호합니다
+err-shallow-history = 얕은 클론에 커밋 { $commit } 이전의 기록이 없어 { $path }의 마지막 변경을 찾을 수 없습니다. git fetch --unshallow를 실행한 뒤 다시 시도하세요
 err-conflicted-at = { $path }은(는) { $rev }에서 충돌합니다
 err-no-index = { $name }에 인덱스가 없습니다
 err-immutable = 커밋 { $rev }은(는) 변경할 수 없습니다

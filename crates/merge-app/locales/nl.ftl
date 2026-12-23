@@ -681,6 +681,7 @@ err-stale-file = { $path } op schijf komt niet overeen met @; { -run-update-stal
 err-stale-workspace = de werkkopie in { $path } is verouderd; { -run-update-stale }
 err-unknown-revision = onbekende revisie { $rev }
 err-ambiguous-revision = revisie { $rev } is dubbelzinnig
+err-shallow-history = de ondiepe kloon heeft geen geschiedenis vóór commit { $commit } om de laatste wijziging van { $path } te vinden; voer git fetch --unshallow uit en probeer opnieuw
 err-conflicted-at = { $path } heeft conflicten bij { $rev }
 err-no-index = { $name } heeft geen index
 err-immutable = commit { $rev } is onveranderlijk

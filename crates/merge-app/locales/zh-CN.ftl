@@ -559,6 +559,7 @@ err-stale-file = 磁盘上的 { $path } 与 @ 不一致；{ -run-update-stale }
 err-stale-workspace = { $path } 中的工作副本已过时；{ -run-update-stale }
 err-unknown-revision = 未知修订 { $rev }
 err-ambiguous-revision = 修订 { $rev } 有歧义
+err-shallow-history = 浅克隆没有提交 { $commit } 之前的历史，无法找到 { $path } 的最后更改；请运行 git fetch --unshallow 后重试
 err-conflicted-at = { $path } 在 { $rev } 中有冲突
 err-no-index = { $name } 没有索引
 err-immutable = 提交 { $rev } 不可变

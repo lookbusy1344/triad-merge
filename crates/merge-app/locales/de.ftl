@@ -681,6 +681,7 @@ err-stale-file = { $path } auf der Festplatte stimmt nicht mit @ überein; { -ru
 err-stale-workspace = die Arbeitskopie in { $path } ist veraltet; { -run-update-stale }
 err-unknown-revision = unbekannte Revision { $rev }
 err-ambiguous-revision = Revision { $rev } ist mehrdeutig
+err-shallow-history = der flache Klon enthält keine Historie vor Commit { $commit }, um die letzte Änderung von { $path } zu finden; führen Sie git fetch --unshallow aus und versuchen Sie es erneut
 err-conflicted-at = { $path } hat bei { $rev } Konflikte
 err-no-index = { $name } hat keinen Index
 err-immutable = Commit { $rev } ist unveränderlich

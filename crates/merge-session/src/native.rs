@@ -1,13 +1,12 @@
 //! The inputs of `diff PATH`: the working-copy file and its parent revision (spec §6.1).
 
-use std::borrow::Cow;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use merge_content::ByteLimit;
 use merge_core::text::{DecodeError, Text};
-use vcs::{CommitId, EntryKind, RepoKind, Repository, RevSpec, Term, TermContent, Tree, VcsError};
+use vcs::{CommitId, EntryKind, RepoKind, Repository, RevSpec, TermContent, Tree, VcsError};
 use vcs_jj::{FileVersion, Interdiff, InterdiffSide, JjRepository, Markers, SHORT_ID};
 
 use crate::backend::{self, BACKENDS};
@@ -67,7 +66,7 @@ pub enum NativeError {
     )]
     ParallelChanges {
         path: Utf8PathBuf,
-        /// Each commit's short ID and summary.
+        /// Each commit's name in the syntax of `--rev`, and its summary.
         changes: Vec<String>,
         /// The parent of the first commit, in the syntax of `--rev`.
         example: String,
@@ -208,8 +207,11 @@ pub fn load_last_change(
             let changes = changes
                 .iter()
                 .map(|id| {
-                    let term = Term { label: None, change: Some(repo.describe(id)?.change) };
-                    Ok(term.title().map_or_else(String::new, Cow::into_owned))
+                    let name = repo.name_of(id)?;
+                    Ok(match repo.describe(id)?.change.summary {
+                        Some(summary) => format!("{name} {summary}"),
+                        None => name,
+                    })
                 })
                 .collect::<Result<_, VcsError>>()?;
             return Err(NativeError::ParallelChanges {

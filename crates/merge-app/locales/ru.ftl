@@ -709,6 +709,7 @@ err-stale-file = { $path } на диске не совпадает с @; { -run-
 err-stale-workspace = рабочая копия в { $path } устарела; { -run-update-stale }
 err-unknown-revision = неизвестная ревизия { $rev }
 err-ambiguous-revision = ревизия { $rev } неоднозначна
+err-shallow-history = в неполном клоне нет истории до коммита { $commit }, чтобы найти последнее изменение { $path }; выполните git fetch --unshallow и повторите
 err-conflicted-at = в { $path } есть конфликты в { $rev }
 err-no-index = у { $name } нет индекса
 err-immutable = коммит { $rev } неизменяем

@@ -228,6 +228,10 @@ impl Namer {
             VcsError::NotConflicted { path, rev } => {
                 at("err-not-conflicted-at", path.as_str(), rev)
             }
+            VcsError::ShallowHistory { path, commit } => self.say(
+                "err-shallow-history",
+                &[("path", path.as_str().into()), ("commit", commit.into())],
+            ),
             VcsError::NoIndex(name) => self.say("err-no-index", &[("name", (*name).into())]),
             VcsError::BadConfig { key, value } => {
                 let value = format!("{value:?}");
@@ -703,6 +707,7 @@ mod tests {
             Box::new(EncodeError { encoding: Encoding::Utf16Le, character: '\u{1F600}', line: 1 }),
             Box::new(VcsError::UnknownRevision("abc".to_owned())),
             Box::new(VcsError::NotARepository("/tmp/x".into())),
+            Box::new(VcsError::ShallowHistory { path: "a.txt".into(), commit: "abc1234".into() }),
             Box::new(VcsError::BadConfig { key: "merge.conflictStyle", value: "Merge".to_owned() }),
             Box::new(SplitError::NoChange { change: 4, count: 3 }),
             Box::new(JjError::ConcurrentOperations(2)),

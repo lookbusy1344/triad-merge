@@ -28,18 +28,28 @@ enum Step {
 impl GitRepository {
     /// The latest changes of `path` at or under `head`. A commit with one parent or none
     /// changes the path when its entry is not its parent's. A merge changes it when at most
-    /// one of its branches did, and its entry is not the one that branch left.
+    /// one of its branches did, and its entry is not the one that branch left. The oldest
+    /// commits of a shallow clone have parents that the clone does not hold, so the walk
+    /// cannot tell whether they changed the path.
     pub(crate) fn changes_under(
         &self,
         path: &Utf8Path,
         head: ObjectId,
     ) -> Result<Changes, VcsError> {
+        let boundary =
+            self.repo.shallow_commits().map_err(backend("reading the end of a shallow history"))?;
         let mut found: HashMap<ObjectId, Changes> = HashMap::new();
         let mut steps = vec![Step::Visit(head, self.path_entry(path, head)?)];
         while let Some(step) = steps.pop() {
             match step {
                 Step::Visit(commit, _) if found.contains_key(&commit) => {}
                 Step::Visit(commit, entry) => {
+                    if boundary.as_ref().is_some_and(|ids| ids.binary_search(&commit).is_ok()) {
+                        return Err(VcsError::ShallowHistory {
+                            path: path.to_owned(),
+                            commit: self.origin(commit)?.change.commit,
+                        });
+                    }
                     let parents = self.parent_ids(commit)?;
                     let entries = parents
                         .iter()

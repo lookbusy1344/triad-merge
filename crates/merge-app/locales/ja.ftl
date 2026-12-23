@@ -559,6 +559,7 @@ err-stale-file = ディスク上の { $path } は @ と一致しません。{ -r
 err-stale-workspace = { $path } の作業コピーは古くなっています。{ -run-update-stale }
 err-unknown-revision = 不明なリビジョン { $rev }
 err-ambiguous-revision = リビジョン { $rev } はあいまいです
+err-shallow-history = このシャロークローンにはコミット { $commit } より前の履歴がないため、{ $path } の最後の変更を見つけられません。git fetch --unshallow を実行してからやり直してください
 err-conflicted-at = { $path } は { $rev } で競合しています
 err-no-index = { $name } にはインデックスがありません
 err-immutable = コミット { $rev } は変更できません

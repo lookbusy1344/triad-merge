@@ -689,6 +689,7 @@ err-stale-file = { $path } på disken stämmer inte med @; { -run-update-stale }
 err-stale-workspace = arbetskopian i { $path } är inaktuell; { -run-update-stale }
 err-unknown-revision = okänd revision { $rev }
 err-ambiguous-revision = revisionen { $rev } är tvetydig
+err-shallow-history = den ytliga klonen har ingen historik före commit { $commit } för att hitta den senaste ändringen av { $path }; kör git fetch --unshallow och försök igen
 err-conflicted-at = { $path } har konflikter vid { $rev }
 err-no-index = { $name } har inget index
 err-immutable = commit { $rev } är oföränderlig

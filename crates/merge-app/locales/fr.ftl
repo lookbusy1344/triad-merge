@@ -694,6 +694,7 @@ err-stale-file = { $path } sur le disque ne correspond pas à @ ; { -run-update-
 err-stale-workspace = la copie de travail dans { $path } est périmée ; { -run-update-stale }
 err-unknown-revision = révision inconnue { $rev }
 err-ambiguous-revision = la révision { $rev } est ambiguë
+err-shallow-history = le clone superficiel n’a pas d’historique avant le commit { $commit } pour trouver la dernière modification de { $path } ; lancez git fetch --unshallow et réessayez
 err-conflicted-at = { $path } est en conflit à { $rev }
 err-no-index = { $name } n’a pas d’index
 err-immutable = le commit { $rev } est immuable

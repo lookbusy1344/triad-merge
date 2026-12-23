@@ -995,11 +995,22 @@ impl Repository for JjRepository {
         Ok(self.commit_by_id(id)?.parent_ids().iter().map(commit_id).collect())
     }
 
+    fn name_of(&self, id: &vcs::CommitId) -> Result<String, VcsError> {
+        let commit = self.commit_by_id(id)?;
+        let info = self.change_info(&commit)?;
+        let copies = native::visible_offsets(self.repo.as_ref(), commit.change_id())?;
+        let number = copies.iter().find(|(_, copy)| copy == commit.id()).map(|(number, _)| number);
+        Ok(match number {
+            Some(_) if copies.len() == 1 => info.id(IdKind::Change).to_owned(),
+            Some(number) => format!("{}/{number}", info.id(IdKind::Change)),
+            None => info.commit,
+        })
+    }
+
     fn before(&self, id: &vcs::CommitId) -> Result<Pinned, VcsError> {
         let commit = self.commit_by_id(id)?;
-        let change = self.change_info(&commit)?;
         Ok(Pinned {
-            name: format!("{}-", change.id(IdKind::Change)),
+            name: format!("{}-", self.name_of(id)?),
             rev: merge_of(commit.parent_ids().iter().map(commit_id).collect()),
         })
     }

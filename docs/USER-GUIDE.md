@@ -299,7 +299,7 @@ The left side is the file in the parent of that commit, and is read-only. Its ti
 - The search starts at the parents of `@`. An edit in `@` is never the last change.
 - If the commit added the file, the left side is empty, and its title ends with "(no file)".
 - If no commit changed the file, for example a new file, the command gives an error and exits with code 3.
-- Commits on parallel branches can each be the last to change the file. Then the command lists them and exits with code 3. Give the parent of one of them, for example `--rev xyzkmnop-`.
+- Commits on parallel branches can each be the last to change the file. Then the command lists them and exits with code 3. Give the parent of one of them, for example `--rev xyzkmnop-`. For a copy of a divergent change, the list and the title show the number of the copy too, as `jj log` does: `--rev xyzkmnop/0-`.
 
 `--last-change` applies to one file, because each file has its own last change. You cannot use it with `--rev`, `--op`, `--since` or `--inspect`.
 
@@ -731,7 +731,7 @@ To compare a file with its version before the last commit that changed it, use `
 triad-merge diff --last-change src/lib.rs
 ```
 
-The search starts at `HEAD`. Thus staged and unstaged edits are never the last change, but the right side shows them. The title of the left side is the commit ID and `^`. If a merge commit made the last change, the left side is the file in its first parent. The other rules are the same as in jj (§3, "Diff against the version before the last change").
+The search starts at `HEAD`. Thus staged and unstaged edits are never the last change, but the right side shows them. The title of the left side is the commit ID and `^`. If a merge commit made the last change, the left side is the file in its first parent. If a shallow clone does not hold the last change, the command gives an error and exits with code 3. Run `git fetch --unshallow`, then try again. The other rules are the same as in jj (§3, "Diff against the version before the last change").
 
 ### Merge semantics
 
