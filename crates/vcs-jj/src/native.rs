@@ -397,18 +397,11 @@ impl JjRepository {
                 let paths = conflicted_paths(commit)?
                     .into_iter()
                     .map(|path| {
-                        let repo_path = RepoPathBuf::from_internal_string(path.as_str())
-                            .map_err(backend("naming a conflicted path"))?;
-                        let value = |commit: &Commit| {
-                            commit
-                                .tree()
-                                .path_value(&repo_path)
-                                .block_on()
-                                .map_err(backend("finding a path in a tree"))
-                        };
-                        let own = value(commit)?;
-                        let held: Vec<MergedTreeValue> =
-                            parents.iter().map(value).collect::<Result<_, _>>()?;
+                        let own = value_at(commit, &path)?;
+                        let held: Vec<MergedTreeValue> = parents
+                            .iter()
+                            .map(|parent| value_at(parent, &path))
+                            .collect::<Result<_, _>>()?;
                         let inherited = held.iter().any(|parent| !parent.is_resolved());
                         let origin = if inherited { Origin::Unlisted } else { Origin::Here };
                         let untouched = inherited && held.contains(&own);
@@ -1119,6 +1112,17 @@ fn kept_terms(value: &MergedTreeValue) -> Merge<usize> {
     };
     let keys: Vec<_> = value.iter().map(key).collect();
     Merge::from_vec((0..keys.len()).collect::<Vec<usize>>()).simplify_by(|&i| &keys[i])
+}
+
+/// What `commit` holds at the conflicted path `path`, without the sides that cancel out. A tree
+/// holds each path with the same number of sides, so a conflict in one file adds such sides to
+/// the others.
+pub(crate) fn value_at(commit: &Commit, path: &Utf8Path) -> Result<MergedTreeValue, VcsError> {
+    let path = RepoPathBuf::from_internal_string(path.as_str())
+        .map_err(backend("naming a conflicted path"))?;
+    let value =
+        commit.tree().path_value(&path).block_on().map_err(backend("finding a path in a tree"))?;
+    Ok(value.simplify())
 }
 
 /// The conflicted paths of `commit`'s tree, in path order.

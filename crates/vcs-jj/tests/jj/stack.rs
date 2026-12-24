@@ -131,6 +131,26 @@ fn a_commit_that_changes_an_inherited_conflict_leaves_it_touched() {
     }
 }
 
+/// jj holds each path of a commit with the same number of sides. A conflict in one file thus adds
+/// sides that cancel out to the conflict in another file.
+#[test]
+fn a_conflict_in_another_file_leaves_an_inherited_conflict_untouched() {
+    let fixture = Fixture::new();
+    let files = |a: &'static [u8], b: &'static [u8]| [("a.txt", a), ("b.txt", b)];
+    let base = fixture.commit_on(&[], "base", &files(b"base\n", b"base\n"));
+    let left = fixture.commit_on(&[&base], "left", &files(b"left\n", b"left\n"));
+    let right = fixture.commit_on(&[&base], "right", &files(b"right\n", b"base\n"));
+    let merge = fixture.commit_merged(&[&left, &right], "merge", &[]);
+    let side = fixture.commit_on(&[&base], "side", &files(b"base\n", b"side\n"));
+    let top = fixture.commit_merged(&[&merge, &side], "top", &[]);
+    let revset = format!("{} | {}", merge.commit, top.commit);
+    let listed = open(&fixture).stack(Some(&revset)).expect("the stack is listed");
+    assert_eq!(
+        listed[0].paths,
+        [path("a.txt", Origin::Listed(id(&merge)), true), path("b.txt", Origin::Here, false)]
+    );
+}
+
 /// The fixture's commit time, 2001-02-03T04:05:06 UTC, in seconds since the epoch.
 const FIXTURE_SECONDS: i64 = 981_173_106;
 
