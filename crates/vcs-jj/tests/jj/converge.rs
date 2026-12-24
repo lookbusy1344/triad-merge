@@ -1038,6 +1038,43 @@ mod jj_repo {
         assert_eq!(text["g"], "fixed again\n");
     }
 
+    /// Copies that change `g` in one and delete it in the other.
+    fn changed_and_deleted() -> Two {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[("g", G), ("h", b"h\n")]);
+        let one = fixture.commit_on(&[&base], "one", &[("g", G), ("h", b"h\n")]);
+        let mut copies = fixture.diverge(
+            &one,
+            &[
+                (&[&base], "one", &[("g", G_FIRST), ("h", b"h\n")]),
+                (&[&base], "one", &[("h", b"h\n")]),
+            ],
+        );
+        let last = copies.remove(1);
+        let first = copies.remove(0);
+        Two { fixture, base, first, last }
+    }
+
+    #[test]
+    fn a_conflict_with_a_deletion_that_is_left_without_text_deletes_the_file() {
+        for (files, expected) in [
+            (&[merged("g", b"")][..], None),
+            (&[merged("g", b"\xEF\xBB\xBF")][..], None),
+            // A later save of the file reads against the conflict that the deletion resolved.
+            (&[merged("g", b""), merged("g", b"kept\n")][..], Some("kept\n")),
+        ] {
+            let Two { fixture, first, .. } = changed_and_deleted();
+            assert_eq!(converged(run(&fixture, &DRY_RUN)).solution.conflicts, ["g"]);
+            let found = converged(run(&fixture, &ConvergeRequest { files, ..WRITE }));
+            assert_eq!(found.solution.conflicts, Vec::<camino::Utf8PathBuf>::new());
+            let written = fixture.visible_commits();
+            let written = written.iter().find(|one| one.commit.change_id == first.change_id);
+            let text = fixture.tree_text(&written.expect("the solution is visible").commit);
+            assert_eq!(text.get("g").map(String::as_str), expected);
+            assert_eq!(text["h"], "h\n");
+        }
+    }
+
     fn plain(change: &Committed) -> ChangeChoices<'_> {
         ChangeChoices {
             change: &change.change_id,

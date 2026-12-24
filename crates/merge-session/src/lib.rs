@@ -381,6 +381,15 @@ pub enum SaveError {
         #[source]
         source: VcsError,
     },
+    /// The save deletes the file, but the conflict changed outside triad, the file holds content
+    /// that the repository does not, or the repository cannot be read: the file stays.
+    #[error("cannot write {path}: {source}")]
+    Delete {
+        /// The conflicted path, relative to the repository root.
+        path: Utf8PathBuf,
+        #[source]
+        source: VcsError,
+    },
     /// The repository refused the result for a jj commit's conflict: nothing was written.
     #[error("cannot write {path} into its commit: {source}")]
     Commit {
@@ -468,6 +477,11 @@ impl EncodedOutput {
         self.code
     }
 
+    /// Whether the result is resolved and holds no text.
+    fn resolved_empty(&self) -> bool {
+        self.empty && self.code == ExitCode::Resolved
+    }
+
     /// Write the bytes to `output` atomically, and nothing else.
     ///
     /// # Errors
@@ -484,13 +498,17 @@ impl EncodedOutput {
     /// repository when the destination names the conflict there (spec §7.4): through `run`,
     /// the run's repository, which then reads at the save's operation, or without one in the
     /// conflict's repository opened afresh. A jj commit's conflict takes the bytes into the
-    /// commit, and `run` plays no part.
+    /// commit, and `run` plays no part. Where a side of the conflict deleted the file, a
+    /// resolved result without text removes it.
     ///
     /// # Errors
     ///
     /// [`SaveError::Write`] when the file cannot be written; it is then unchanged and nothing
     /// is recorded. [`SaveError::Record`] when the file is written but the repository
     /// refuses the record, or `run` holds another repository than the conflict's.
+    /// [`SaveError::Delete`] when the result deletes the file, but the conflict changed
+    /// outside triad or the file holds content that the repository does not: the file and the
+    /// conflict are then unchanged.
     /// [`SaveError::Commit`] when the repository refuses the result for the commit.
     pub fn save(
         &self,
@@ -513,9 +531,17 @@ impl EncodedOutput {
                 return Ok(Written { code: self.code, recorded });
             }
         };
-        let code = self.write(path)?;
         let Some(record) = record else {
-            return Ok(Written { code, recorded: Recorded::Held });
+            return Ok(Written { code: self.write(path)?, recorded: Recorded::Held });
+        };
+        let code = if record.deletes(self) {
+            record.delete(path)?;
+            tracing::info!(output = %path.display(), "removed the file");
+            self.code
+        } else {
+            let code = self.write(path)?;
+            record.wrote(&self.bytes);
+            code
         };
         let recorded = match run {
             Some(run) => record.saved_in(run, code),

@@ -511,7 +511,8 @@ impl JjRepository {
 
     /// Write `content` as `path` in the commit `id`'s change, as `jj resolve -r` does: markers
     /// at least `marker_length` long that jj parses back stay a conflict, of fewer sides when
-    /// the content resolves some. The descendants rebase; a moved working copy is checked
+    /// the content resolves some. Content without text deletes the path where a side of the
+    /// conflict does. The descendants rebase; a moved working copy is checked
     /// out. On a dry run nothing is written.
     ///
     /// # Errors
@@ -1046,7 +1047,8 @@ fn successor(repo: &ReadonlyRepo, old: &Commit) -> Result<Option<Commit>, VcsErr
 
 /// `content` parsed back into `value`'s conflict, as jj does after a merge tool: markers jj
 /// reads with the conflict's sides, simplified, keep their hunks conflicted, and content
-/// without them resolves the path. Each term keeps its executable bit; a resolved file takes
+/// without them resolves the path. Content without text takes a deleted side, unless a side
+/// is a file of that content. Each term keeps its executable bit; a resolved file takes
 /// the bit the terms agree on.
 pub(crate) fn parse_back(
     store: &jj_lib::store::Store,
@@ -1067,6 +1069,15 @@ pub(crate) fn parse_back(
         .map_err(backend("parsing the conflict back"))?;
     match new_ids.into_resolved() {
         Ok(None) => Ok(Merge::absent()),
+        Ok(Some(id))
+            if is_without_text(content) && {
+                let sides = file_ids.simplify();
+                sides.adds().any(Option::is_none)
+                    && !sides.adds().any(|side| side.as_ref() == Some(&id))
+            } =>
+        {
+            Ok(Merge::absent())
+        }
         Ok(Some(id)) => Ok(Merge::normal(TreeValue::File {
             id,
             executable: resolve_file_executable(&executable).unwrap_or_default(),
@@ -1080,6 +1091,14 @@ pub(crate) fn parse_back(
             after: ids.num_sides(),
         })),
     }
+}
+
+/// Whether `content` is a file without a character: no byte, or only a byte order mark.
+fn is_without_text(content: &[u8]) -> bool {
+    const UTF_8_MARK: &[u8] = b"\xEF\xBB\xBF";
+    const UTF_16_LE_MARK: &[u8] = b"\xFF\xFE";
+    const UTF_16_BE_MARK: &[u8] = b"\xFE\xFF";
+    [b"", UTF_8_MARK, UTF_16_LE_MARK, UTF_16_BE_MARK].contains(&content)
 }
 
 /// `value` as jj shows and parses it, with the labels of the terms that stay: simplified by

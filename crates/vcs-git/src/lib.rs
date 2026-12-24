@@ -12,7 +12,8 @@ use std::error::Error;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
-use gix::bstr::BString;
+use gix::bstr::{BStr, BString};
+use gix::index::entry::Stage;
 use merge_content::ByteLimit;
 use vcs::{
     Annotation, ChangeInfo, CommitId, Conflict, ConflictStyle, ConflictTerm, EntryKind, LineOrigin,
@@ -92,27 +93,56 @@ impl vcs::ConflictSave for ConflictSave {
         *staged = now_staged;
         Ok(record)
     }
+
+    fn prepare_removal(&self, as_written: bool) -> Result<(), VcsError> {
+        let staged = *self.staged.lock().unwrap_or_else(PoisonError::into_inner);
+        let owner = Owner { original: &self.entries, operation: &self.operation, staged };
+        let repo = GitRepository::open(&self.root)?.with_limit(self.limit);
+        let index = repo.repo.open_index().map_err(backend("reading the index"))?;
+        if !repo.holds(&index, git_path(&self.path).as_ref(), owner)? {
+            return Err(VcsError::ConflictMoved);
+        }
+        if as_written || repo.has_stored(&self.path, &index, owner)? {
+            Ok(())
+        } else {
+            Err(VcsError::UnstoredFile)
+        }
+    }
 }
 
-/// The stage-0 entry a resolved save wrote: its blob and its mode.
-type Staged = (gix::ObjectId, gix::index::entry::Mode);
+/// What a resolved save left in the index at its path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Staged {
+    /// A stage-0 entry with this blob and mode.
+    Entry(gix::ObjectId, gix::index::entry::Mode),
+    /// No entry: the save deleted the file.
+    Deleted,
+}
 
 /// What [`GitRepository::stage_save`] did with the index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Staging {
-    /// The index holds the save, with this stage-0 entry after a resolved one.
+    /// The index holds the save, in this form after a resolved one.
     Done(Option<Staged>),
     /// The index holds no conflict of the save's at the path, and is left as it is.
     LeftAlone,
 }
 
-/// What a [`ConflictSave`] holds for one save: the conflict it loaded and the entry its last
+/// What a [`ConflictSave`] holds for one save: the conflict it loaded and what its last
 /// resolved save staged.
 #[derive(Debug, Clone, Copy)]
 struct Owner<'a> {
     original: &'a [gix::index::Entry],
     operation: &'a Operation,
     staged: Option<Staged>,
+}
+
+/// The stages a conflict's mode comes from, in the order `git add` takes it.
+const CONFLICT_STAGES: [Stage; 3] = [Stage::Ours, Stage::Theirs, Stage::Base];
+
+/// Whether `index` holds a conflict stage at `path`.
+fn is_conflicted(index: &gix::index::File, path: &BStr) -> bool {
+    CONFLICT_STAGES.iter().any(|&stage| index.entry_by_path_and_stage(path, stage).is_some())
 }
 
 impl GitRepository {
@@ -373,15 +403,16 @@ impl GitRepository {
 
     /// Replace `path`'s conflict stages with one stage-0 entry for its working-tree file, as
     /// `git add` does: the bytes through git's clean filters, the executable bit from the file
-    /// under `core.fileMode`, else from ours, then theirs, and the file's stat. Without an
+    /// under `core.fileMode`, else from ours, then theirs, and the file's stat. Where a side
+    /// deleted the file and the working tree has none, the path leaves the index. Without an
     /// `owner` the save stages any conflict stages it finds, as `git add` does. With one, the
     /// save acts only while the repository is in the owner's operation and the index holds
     /// either the owner's original stages, IDs and modes alike, or the entry its last resolved
-    /// save staged, ID and mode; then a resolved save stages again and a save with markers puts back the
-    /// original stages. Any other index left the conflict outside triad, through `git add`,
-    /// `git merge --abort`, `git commit`, `git rm`, `git update-index --chmod` or a new
-    /// conflict at the path, and is left
-    /// alone. The index lock guards the read and write; the tree cache goes, since it may
+    /// save staged, ID and mode, or no entry after a deletion; then a resolved save stages
+    /// again and a save with markers puts back the original stages. Any other index left the
+    /// conflict outside triad, through `git add`, `git merge --abort`, `git commit`, `git rm`,
+    /// `git update-index --chmod` or a new conflict at the path, and is left alone. The index
+    /// lock guards the read and write; the tree cache goes, since it may
     /// name the conflict.
     fn stage_save(
         &self,
@@ -389,35 +420,15 @@ impl GitRepository {
         resolved: bool,
         owner: Option<Owner<'_>>,
     ) -> Result<Staging, VcsError> {
-        use gix::index::entry::{Flags, Stage};
-        /// The stages a conflict's mode comes from, in the order `git add` takes it.
-        const CONFLICT_STAGES: [Stage; 3] = [Stage::Ours, Stage::Theirs, Stage::Base];
-        /// The ID and mode of each conflict stage `entry_at` finds.
-        fn terms<'a>(
-            entry_at: impl Fn(Stage) -> Option<&'a gix::index::Entry>,
-        ) -> [Option<(gix::ObjectId, gix::index::entry::Mode)>; CONFLICT_STAGES.len()] {
-            CONFLICT_STAGES.map(|stage| entry_at(stage).map(|entry| (entry.id, entry.mode)))
-        }
+        use gix::index::entry::Flags;
         let git_path = git_path(path);
         let lock = self.lock_index()?;
         let mut index = self.repo.open_index().map_err(backend("reading the index"))?;
-        let held = terms(|stage| index.entry_by_path_and_stage(git_path.as_ref(), stage));
-        let conflicted = held.iter().any(Option::is_some);
+        let conflicted = is_conflicted(&index, git_path.as_ref());
         let original = owner.map_or(&[][..], |owner| owner.original);
         let ours = match owner {
             None => conflicted,
-            Some(owner) => {
-                let holds_ours = if conflicted {
-                    held == terms(|stage| original.iter().find(|entry| entry.stage() == stage))
-                } else {
-                    owner.staged.is_some_and(|staged| {
-                        index
-                            .entry_by_path_and_stage(git_path.as_ref(), Stage::Unconflicted)
-                            .is_some_and(|entry| (entry.id, entry.mode) == staged)
-                    })
-                };
-                holds_ours && self.operation()? == *owner.operation
-            }
+            Some(owner) => self.holds(&index, git_path.as_ref(), owner)?,
         };
         if !ours {
             return Ok(Staging::LeftAlone);
@@ -432,10 +443,17 @@ impl GitRepository {
             return Ok(Staging::Done(None));
         };
         let now_staged = if resolved {
-            let (stat, id, mode) = self.resolved_entry(path, conflict_mode, &index)?;
-            index.remove_entries(|_, entry_path, _| entry_path == git_path);
-            index.dangerously_push_entry(stat, id, Flags::empty(), mode, git_path.as_ref());
-            Some((id, mode))
+            let has_deleted_side =
+                [Stage::Ours, Stage::Theirs].into_iter().any(|side| staged_mode(side).is_none());
+            if has_deleted_side && self.is_missing(path)? {
+                index.remove_entries(|_, entry_path, _| entry_path == git_path);
+                Some(Staged::Deleted)
+            } else {
+                let (stat, id, mode) = self.resolved_entry(path, conflict_mode, &index)?;
+                index.remove_entries(|_, entry_path, _| entry_path == git_path);
+                index.dangerously_push_entry(stat, id, Flags::empty(), mode, git_path.as_ref());
+                Some(Staged::Entry(id, mode))
+            }
         } else {
             if conflicted {
                 return Ok(Staging::Done(None));
@@ -454,6 +472,77 @@ impl GitRepository {
         };
         write_index(index, lock)?;
         Ok(Staging::Done(now_staged))
+    }
+
+    /// Whether the repository is in the operation of `owner`, and `index` holds at `path` its
+    /// original stages or what its last resolved save left.
+    fn holds(
+        &self,
+        index: &gix::index::File,
+        path: &BStr,
+        owner: Owner<'_>,
+    ) -> Result<bool, VcsError> {
+        /// The ID and mode of each conflict stage `entry_at` finds.
+        fn terms<'a>(
+            entry_at: impl Fn(Stage) -> Option<&'a gix::index::Entry>,
+        ) -> [Option<(gix::ObjectId, gix::index::entry::Mode)>; CONFLICT_STAGES.len()] {
+            CONFLICT_STAGES.map(|stage| entry_at(stage).map(|entry| (entry.id, entry.mode)))
+        }
+        let holds_ours = if is_conflicted(index, path) {
+            terms(|stage| index.entry_by_path_and_stage(path, stage))
+                == terms(|stage| owner.original.iter().find(|entry| entry.stage() == stage))
+        } else {
+            let now = index
+                .entry_by_path_and_stage(path, Stage::Unconflicted)
+                .map_or(Staged::Deleted, |entry| Staged::Entry(entry.id, entry.mode));
+            owner.staged == Some(now)
+        };
+        Ok(holds_ours && self.operation()? == *owner.operation)
+    }
+
+    /// Whether the file at `path` holds the content of an original stage of `owner` or of its
+    /// last resolved save: the bytes of the blob, or the bytes that a checkout writes for it. A
+    /// clean filter can drop an edit, so a match of the cleaned file alone proves nothing.
+    fn has_stored(
+        &self,
+        path: &Utf8Path,
+        index: &gix::index::State,
+        owner: Owner<'_>,
+    ) -> Result<bool, VcsError> {
+        let file = self.root.join(path);
+        let metadata =
+            std::fs::symlink_metadata(&file).map_err(backend("reading a file's metadata"))?;
+        if !metadata.is_file() {
+            return Ok(false);
+        }
+        let stored_as = |bytes: &[u8]| -> Result<Option<gix::ObjectId>, VcsError> {
+            let id =
+                gix::objs::compute_hash(self.repo.object_hash(), gix::object::Kind::Blob, bytes)
+                    .map_err(backend("hashing a blob"))?;
+            let is_staged = matches!(owner.staged, Some(Staged::Entry(staged, _)) if staged == id);
+            let is_stored = is_staged || owner.original.iter().any(|entry| entry.id == id);
+            Ok(is_stored.then_some(id))
+        };
+        let bytes = self
+            .limit
+            .read_file(file.as_std_path())
+            .map_err(backend("reading the working-tree file"))?;
+        if stored_as(&bytes)?.is_some() {
+            return Ok(true);
+        }
+        let Some(id) = stored_as(&self.clean(path, &bytes, index)?)? else {
+            return Ok(false);
+        };
+        Ok(self.smudge(path, &self.blob(id)?)? == bytes)
+    }
+
+    /// Whether the working tree has nothing at `path`.
+    fn is_missing(&self, path: &Utf8Path) -> Result<bool, VcsError> {
+        match std::fs::symlink_metadata(self.root.join(path)) {
+            Ok(_) => Ok(false),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+            Err(error) => Err(backend("reading a file's metadata")(error)),
+        }
     }
 
     /// The index's lock, which another program may hold.
@@ -805,7 +894,7 @@ impl Repository for GitRepository {
 
     fn conflicts(&self) -> Result<Vec<Utf8PathBuf>, VcsError> {
         let index = self.repo.index_or_empty().map_err(backend("reading the index"))?;
-        let mut stages: Vec<&gix::bstr::BStr> = index
+        let mut stages: Vec<&BStr> = index
             .entries()
             .iter()
             .filter(|entry| entry.stage() != gix::index::entry::Stage::Unconflicted)
@@ -832,7 +921,6 @@ impl Repository for GitRepository {
     }
 
     fn read_conflict(&self, path: &Utf8Path) -> Result<Option<Conflict>, VcsError> {
-        use gix::index::entry::Stage;
         check_inside(path)?;
         let index = self.repo.index_or_empty().map_err(backend("reading the index"))?;
         let git_path = git_path(path);
@@ -906,7 +994,7 @@ impl Repository for GitRepository {
             .index_worktree_submodules(None)
             .tree_index_track_renames(gix::status::tree_index::TrackRenames::Disabled);
         let mut paths = BTreeSet::new();
-        let mut add = |path: &gix::bstr::BStr| -> Result<(), VcsError> {
+        let mut add = |path: &BStr| -> Result<(), VcsError> {
             let path = gix::path::from_bstr(path).map_err(backend("reading a status path"))?;
             paths.insert(Utf8PathBuf::from_path_buf(path.into_owned()).map_err(VcsError::NotUtf8)?);
             Ok(())
@@ -939,7 +1027,6 @@ impl Repository for GitRepository {
         &self,
         path: &Utf8Path,
     ) -> Result<Option<Arc<dyn vcs::ConflictSave>>, VcsError> {
-        use gix::index::entry::Stage;
         check_inside(path)?;
         let index = self.repo.open_index().map_err(backend("reading the index"))?;
         let git_path = git_path(path);

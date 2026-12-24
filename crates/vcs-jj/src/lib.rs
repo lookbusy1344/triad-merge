@@ -1242,6 +1242,21 @@ impl vcs::ConflictSave for ConflictSave {
         };
         Ok(vcs::SaveRecord::Recorded)
     }
+
+    /// Snapshot the working copy, so jj holds what the file has on disk before it goes.
+    /// A snapshot leaves out a new file that is ignored, too large or not tracked by config.
+    fn prepare_removal(&self, as_written: bool) -> Result<(), VcsError> {
+        let mut repo = JjRepository::discover(&self.root)?.with_limit(self.limit);
+        repo.config.clone_from(&self.config);
+        repo.snapshot()?;
+        let held = repo
+            .working_copy_commit()?
+            .tree()
+            .path_value(&self.repo_path)
+            .block_on()
+            .map_err(backend("finding a path in a tree"))?;
+        if as_written || !held.is_absent() { Ok(()) } else { Err(VcsError::UnstoredFile) }
+    }
 }
 
 /// `repo` and its working-copy commit for the workspace `name`, at the operation the locked

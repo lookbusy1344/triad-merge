@@ -572,7 +572,7 @@ impl Changes<'_> {
 
 impl GitRepository {
     /// `bytes`, git's form of the file at `path`, as a checkout writes it.
-    fn smudge(&self, path: &Utf8Path, bytes: &[u8]) -> Result<Vec<u8>, VcsError> {
+    pub(crate) fn smudge(&self, path: &Utf8Path, bytes: &[u8]) -> Result<Vec<u8>, VcsError> {
         use gix::filter::plumbing::driver::apply::{Delay, MaybeDelayed};
         use gix::filter::plumbing::pipeline::convert::{ToWorktreeOutcome, to_worktree};
         let (mut pipeline, _) =
