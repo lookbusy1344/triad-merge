@@ -256,7 +256,9 @@ The line number column fits the digits of the last line of the longest input, wi
 
 **Title with an ID.** In a merge window, the title of a jj commit is the chip of its change ID, then its summary. The commit ID is in the hover card. A copy of a divergent change has the chip of its number and the chip of its commit ID, as in the list of the copies. The chips have the chip text size. The summary loses its end when it is too long. One box holds the chips and the summary, so they look like one label beside the button. The box is 18 px tall, with 4 px side padding, the radius of the theme and a fill of `foreground` at 7 % (`COPY_TITLE_ALPHA`).
 
-**Strip of a collapsed pane.** It is 24 px wide (`STRIP_WIDTH`), with a 1 px divider on its left as a pane has. Its heading is on the `secondary` fill over the bar in the tone of the pane, and takes the `accent` fill on hover. At its centre is the chip of the number for a copy, or a chip in the tone of the pane with the number of the side, `B`, or `B1`. Each row has the band of the pane, and the `!` at the centre.
+**Panes that open first.** A merge with more than two sides opens at most 5 panes (`MAX_OPEN_PANES`), each at least 200 px wide (`MIN_OPEN_PANE`). The others are strips. A pane that the user opens can make the panes narrower.
+
+**Strip of a collapsed pane.** It is 24 px wide (`STRIP_WIDTH`). When the strips do not fit beside 40 px for each open pane (`MIN_PANE_BESIDE_STRIPS`), each gets narrower, down to half of an equal share of the window (`MIN_STRIP_SHARE`). A gutter label that is wider than its space gets a smaller text size. It has a 1 px divider on its left as a pane has. Its heading is on the `secondary` fill over the bar in the tone of the pane, and takes the `accent` fill on hover. At its centre is the chip of the number for a copy, or a chip in the tone of the pane with the number of the side, `B`, or `B1`. Each row has the band of the pane, and the `!` at the centre.
 
 Constants: `PICK_WIDTH`, `PICKED_WEIGHT`, `INPUT_MARK_WIDTH`, `INPUT_MARK_STRIP_WIDTH` and `LINE_NUMBER_GAP` in `window.rs`. The digits come from `merge_view::rows::number_digits`.
 

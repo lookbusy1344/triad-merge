@@ -165,9 +165,14 @@ fn many_narrow_panes_keep_their_buttons_in_view(cx: &mut TestAppContext) {
     let doc = MergeDocument::new(inputs, MergeOptions::default(), labels);
     let (window, view) = searching(cx, doc.expect("a label for each input"));
     click_and_wait(cx, window, Tool::BasePane.id());
-    cx.simulate_window_resize(window, size(px(600.), px(600.)));
     let sources = (0..7).map(Source::Base).chain((0..8).map(Source::Side));
     let sources: Vec<Source> = sources.collect();
+    for &source in &sources {
+        if shown(cx, window, strip_heading_id(source)) {
+            click_and_wait(cx, window, strip_heading_id(source));
+        }
+    }
+    cx.simulate_window_resize(window, size(px(600.), px(600.)));
     for query in ["", "k"] {
         set_query(cx, &view, query, false);
         for (pane, &source) in sources.iter().enumerate() {
@@ -194,4 +199,104 @@ fn the_strip_of_a_side_without_a_copy_has_its_number_in_the_gutter(cx: &mut Test
     assert_eq!(titles(cx, &view), ["Side 2", "Side 3", "Side 1"]);
     click_and_wait(cx, window, collapse_id(Source::Side(0)));
     assert_eq!(label(cx, window, strip_number_id(Source::Side(0))), "2");
+}
+
+/// `n` sides, each different, over `n - 1` different bases.
+fn wide(n: usize) -> MergeDocument {
+    let texts = |name: &str, n: usize| (0..n).map(|i| text(&format!("{name}{i}\n"))).collect();
+    let inputs = Inputs::new(texts("side", n), texts("base", n - 1)).expect("one base fewer");
+    MergeDocument::new(inputs, MergeOptions::default(), Labels::none()).expect("no labels")
+}
+
+fn sized(width: f32) -> WindowSettings {
+    WindowSettings { window_size: size(px(width), px(800.)), ..WindowSettings::default() }
+}
+
+fn names(name: &str, numbers: std::ops::RangeInclusive<usize>) -> Vec<String> {
+    numbers.map(|n| format!("{name} {n}")).collect()
+}
+
+/// Spec §7.4: at most five panes open, each at least 200 px wide beside strips of 24 px.
+#[gpui_kit::test]
+fn a_window_opens_as_many_sides_as_fit_up_to_five(cx: &mut TestAppContext) {
+    // Five panes and three strips take 1072 px. Two panes and six strips take 544 px, and
+    // three panes and five strips take 720 px.
+    for (width, open) in [(1200., 5), (1072., 5), (1071., 4), (720., 3), (719., 2), (300., 1)] {
+        let (window, view, _) = open_with(cx, wide(8), &sized(width));
+        assert_eq!(viewport_width(cx, window), px(width));
+        assert_eq!(titles(cx, &view), names("Side", 1..=open), "{width}");
+        for side in open..8 {
+            assert!(shown(cx, window, strip_heading_id(Source::Side(side))), "{width}, {side}");
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn the_bases_collapse_first(cx: &mut TestAppContext) {
+    let settings = WindowSettings { base_pane: true, ..sized(1200.) };
+    let (_, view, _) = open_with(cx, wide(4), &settings);
+    let expected = [names("Base", 1..=1), names("Side", 1..=4)].concat();
+    assert_eq!(titles(cx, &view), expected);
+    // The button does as the setting does.
+    let (window, view, _) = open_with(cx, wide(4), &sized(1200.));
+    click_and_wait(cx, window, Tool::BasePane.id());
+    assert_eq!(titles(cx, &view), expected);
+    assert!(shown(cx, window, strip_heading_id(Source::Base(2))));
+}
+
+#[gpui_kit::test]
+fn the_panes_that_the_user_opens_stay_open(cx: &mut TestAppContext) {
+    let (window, view, _) = open_with(cx, wide(8), &sized(1200.));
+    click_and_wait(cx, window, strip_heading_id(Source::Side(5)));
+    assert_eq!(titles(cx, &view), names("Side", 1..=6));
+    cx.simulate_window_resize(window, size(px(600.), px(800.)));
+    assert_eq!(titles(cx, &view), names("Side", 1..=6));
+    // The first base opens for the button, over the limit too. The others are strips.
+    click_and_wait(cx, window, Tool::BasePane.id());
+    let with_base = [names("Base", 1..=1), names("Side", 1..=6)].concat();
+    assert_eq!(titles(cx, &view), with_base);
+    assert!(shown(cx, window, strip_heading_id(Source::Base(1))));
+    // A wider window opens no pane.
+    cx.simulate_window_resize(window, size(px(2400.), px(800.)));
+    assert_eq!(titles(cx, &view), with_base);
+}
+
+/// Sixteen sides and fifteen bases are 31 columns. Thirty strips of 24 px take more than the
+/// window, so they get narrower: 560 px beside a pane of 40 px.
+#[gpui_kit::test]
+fn each_strip_of_a_very_wide_merge_is_in_the_window(cx: &mut TestAppContext) {
+    let settings = WindowSettings { base_pane: true, ..sized(600.) };
+    let (window, view, _) = open_with(cx, wide(16), &settings);
+    assert_eq!(titles(cx, &view), ["Side 1"]);
+    let strips = (0..15).map(Source::Base).chain((1..16).map(Source::Side));
+    for source in strips {
+        for id in [strip_heading_id(source), strip_cell_id(source, 0)] {
+            let strip = bounds(cx, window, id);
+            assert!((strip.size.width - px(560. / 30.)).abs() <= ROUNDING, "{source:?} {strip:?}");
+            assert!(strip.right() <= px(600.) + ROUNDING, "{source:?} {strip:?}");
+        }
+    }
+    click_and_wait(cx, window, strip_heading_id(Source::Side(15)));
+    assert_eq!(titles(cx, &view), ["Side 1", "Side 16"]);
+    // In a wider window, the strips have their full width.
+    cx.simulate_window_resize(window, size(px(1400.), px(800.)));
+    assert_eq!(bounds(cx, window, strip_heading_id(Source::Base(0))).size.width, STRIP);
+}
+
+/// 32 sides and 31 bases are 63 columns in the narrowest window that the settings take.
+#[gpui_kit::test]
+fn the_strips_of_the_narrowest_window_stay_in_it(cx: &mut TestAppContext) {
+    let settings = WindowSettings { base_pane: true, ..sized(400.) };
+    let (window, view, _) = open_with(cx, wide(32), &settings);
+    let last = bounds(cx, window, strip_heading_id(Source::Side(31)));
+    assert!((last.size.width - px(360. / 62.)).abs() <= ROUNDING, "{last:?}");
+    assert!(last.right() <= px(400.) + ROUNDING, "{last:?}");
+    // Beside many open panes, a strip keeps half of an equal share.
+    for side in 16..31 {
+        click_and_wait(cx, window, strip_heading_id(Source::Side(side)));
+    }
+    assert_eq!(titles(cx, &view).len(), 16);
+    let last = bounds(cx, window, strip_heading_id(Source::Side(31)));
+    assert!((last.size.width - px(400. / 63. / 2.)).abs() <= ROUNDING, "{last:?}");
+    assert!(last.right() <= px(400.) + ROUNDING, "{last:?}");
 }

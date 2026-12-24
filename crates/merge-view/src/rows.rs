@@ -179,6 +179,37 @@ impl PaneSet {
         }
     }
 
+    /// The panes with at most `limit` of them open: the last bases collapse first, then the last
+    /// sides. One side stays open, and a three-way merge keeps its panes.
+    #[must_use]
+    pub fn at_most(self, limit: usize) -> Self {
+        let bases = |panes: Self| panes.last_open(|source| matches!(source, Source::Base(_)));
+        let sides = |panes: Self| panes.last_open(|source| matches!(source, Source::Side(_)));
+        self.collapsed_while_over(limit, bases).collapsed_while_over(limit, sides)
+    }
+
+    /// The panes with their last bases collapsed until at most `limit` panes are open, or only
+    /// the first base is. The sides stay as they are.
+    #[must_use]
+    pub fn with_bases_at_most(self, limit: usize) -> Self {
+        // The base at index 0 is the first one with its text, so it always has a column.
+        let bases = |panes: Self| panes.last_open(|source| matches!(source, Source::Base(1..)));
+        self.collapsed_while_over(limit, bases)
+    }
+
+    fn collapsed_while_over(self, limit: usize, next: impl Fn(Self) -> Option<Source>) -> Self {
+        std::iter::successors(Some(self), |&panes| {
+            (panes.sources().len() > limit).then(|| panes.toggled(next(panes)?)).flatten()
+        })
+        .last()
+        .unwrap_or(self)
+    }
+
+    /// The last open input that `kind` takes.
+    fn last_open(self, kind: impl Fn(&Source) -> bool) -> Option<Source> {
+        self.sources().into_iter().rfind(kind)
+    }
+
     /// The panes and the strips, in the order of [`Self::shown`].
     #[must_use]
     pub fn columns(self) -> SmallVec<[Column; PANES]> {
@@ -790,6 +821,37 @@ mod tests {
         let again = again.with_base(false, doc.inputs()).with_base(true, doc.inputs());
         assert_eq!(again, one);
         assert_eq!(PaneSet::sides(2).toggled(Source::Base(0)), None);
+    }
+
+    #[test]
+    fn the_last_bases_collapse_before_the_last_sides() {
+        let doc = over_two_bases();
+        let shown = PaneSet::sides(4).with_base(true, doc.inputs());
+        let [b0, b1] = [0, 1].map(Source::Base);
+        let [s0, s1, s2, s3] = [0, 1, 2, 3].map(Source::Side);
+        let open = |limit| shown.at_most(limit).sources().to_vec();
+        assert_eq!(open(6), [b0, b1, s0, s1, s2, s3]);
+        assert_eq!(open(5), [b0, s0, s1, s2, s3]);
+        assert_eq!(open(4), [s0, s1, s2, s3]);
+        assert_eq!(open(2), [s0, s1]);
+        // One side stays open.
+        assert_eq!(open(0), [s0]);
+        // Each collapsed input keeps its column.
+        assert_eq!(shown.at_most(2).columns().len(), 6);
+        assert_eq!(PaneSet::LeftBaseRight.at_most(1), PaneSet::LeftBaseRight);
+    }
+
+    #[test]
+    fn bases_collapse_without_the_sides() {
+        let doc = over_two_bases();
+        let shown = PaneSet::sides(4).with_base(true, doc.inputs());
+        assert_eq!(shown.with_bases_at_most(5).sources().len(), 5);
+        // The first base stays open over the limit.
+        let sides = [0, 1, 2, 3].map(Source::Side);
+        assert_eq!(
+            shown.with_bases_at_most(2).sources()[..],
+            [&[Source::Base(0)], &sides[..]].concat()
+        );
     }
 
     #[test]

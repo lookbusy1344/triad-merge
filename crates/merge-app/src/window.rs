@@ -196,6 +196,17 @@ const COLLAPSE_ACTIVE_ALPHA: f32 = 0.5;
 const STRIP_NUMBER_PADDING: Pixels = px(2.);
 /// The strip of a collapsed pane (STYLE.md § Top panes).
 const STRIP_WIDTH: Pixels = px(24.);
+/// The least width of a strip, as a share of the width that each column has when all are equal.
+/// Below 1, so the strips never fill the window.
+const MIN_STRIP_SHARE: f32 = 0.5;
+/// The least width that the strips leave to each open pane: that of a heading with the whole
+/// collapse button.
+const MIN_PANE_BESIDE_STRIPS: Pixels = px(40.);
+/// The most top panes that open without a click of the user (STYLE.md § Top panes).
+const MAX_OPEN_PANES: usize = 5;
+/// The least width of a top pane that opens without a click of the user: its gutter, some text,
+/// and a heading with a title, the collapse button and the controls of a search.
+const MIN_OPEN_PANE: Pixels = px(200.);
 /// The bar in the pane's tone under each heading.
 const ACCENT_HEIGHT: Pixels = px(2.);
 /// How long the journal waits after a command before it is written (spec §6.2).
@@ -748,6 +759,8 @@ pub struct MergeWindow {
     rows: RowMap,
     /// The ends of each side's moved blocks in `rows`, found again when the rows change.
     move_ends: Vec<MoveEnd>,
+    /// The width of each strip in this frame.
+    strip_width: Pixels,
     highlights: Highlights,
     /// The inputs' syntax spans, as their parses land.
     syntax: InputSyntax,
@@ -888,6 +901,22 @@ pub fn default_panes(doc: &MergeDocument) -> PaneSet {
     if inputs.is_three_way() { PaneSet::LeftRight } else { PaneSet::sides(inputs.sides().len()) }
 }
 
+/// How many of `columns` top panes open in a window `width` wide, while the others are strips.
+fn open_panes(width: Pixels, columns: usize) -> usize {
+    (1..=MAX_OPEN_PANES)
+        .rev()
+        .find(|&open| MIN_OPEN_PANE * open + STRIP_WIDTH * columns.saturating_sub(open) <= width)
+        .unwrap_or(1)
+}
+
+/// The width of each of `strips` strips beside `open` panes in a window `width` wide.
+fn strip_width(width: Pixels, open: usize, strips: usize) -> Pixels {
+    let count = |columns: usize| f32::from(u16::try_from(columns.max(1)).unwrap_or(u16::MAX));
+    let least = width / count(open + strips) * MIN_STRIP_SHARE;
+    let share = (width - MIN_PANE_BESIDE_STRIPS * open) / count(strips);
+    share.max(least).min(STRIP_WIDTH)
+}
+
 /// Whether `doc` chooses which changes of one file to keep. Each change then takes one of its
 /// two versions, and its base is the left pane.
 fn selecting(doc: &MergeDocument) -> bool {
@@ -900,14 +929,15 @@ pub fn open(doc: MergeDocument, settings: WindowSettings, cx: &mut App) -> Openi
     crate::apply_theme(settings.theme, &settings.colours, cx);
     let base = settings.base_pane && !selecting(&doc);
     let panes = default_panes(&doc).with_base(base, doc.inputs());
+    let window_bounds = crate::window_bounds(settings.window_size, cx);
+    let width = window_bounds.get_bounds().size.width;
+    let panes = panes.at_most(open_panes(width, panes.shown().len()));
     let rows = match RowMap::new(&doc, panes) {
         Ok(rows) => rows,
         Err(error) => return Task::ready(Err(error.into())),
     };
-    let options = WindowOptions {
-        window_bounds: Some(crate::window_bounds(settings.window_size, cx)),
-        ..crate::menu_bar::window_options()
-    };
+    let options =
+        WindowOptions { window_bounds: Some(window_bounds), ..crate::menu_bar::window_options() };
     open_window(options, cx, move |window, cx| {
         let view = cx.new(|cx| MergeWindow::new(doc, panes, rows, &settings, window, cx));
         show(&view, window, cx);
@@ -1050,6 +1080,7 @@ impl MergeWindow {
         let mut this = Self {
             // Before `doc` and `rows` move into the window.
             move_ends: moves::move_ends(&doc, &rows),
+            strip_width: STRIP_WIDTH,
             menu_bar: crate::menu_bar::WindowMenu::new(cx),
             fit: crate::decorations::Fit::default(),
             status: strings::status(settings.repo, &counts).into(),
@@ -2354,11 +2385,18 @@ impl MergeWindow {
         cx.notify();
     }
 
-    /// Show or hide the base (spec §5).
-    fn toggle_base_pane(&mut self, _: &ToggleBasePane, _: &mut Window, cx: &mut Context<Self>) {
+    /// Show or hide the base (spec §5). The first base opens in a pane, and the others
+    /// that do not fit show as strips (spec §7.4).
+    fn toggle_base_pane(
+        &mut self,
+        _: &ToggleBasePane,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let inputs = self.session.document().inputs();
         let panes = self.panes.with_base(!self.panes.shows_base(), inputs);
-        self.show_panes(panes, cx);
+        let open = open_panes(window.viewport_size().width, panes.shown().len());
+        self.show_panes(panes.with_bases_at_most(open), cx);
     }
 
     /// Collapse the pane of `source` to a strip, or open it again (spec §5).
@@ -2392,8 +2430,9 @@ impl MergeWindow {
         div()
             .id(id)
             .flex_none()
-            .w(STRIP_WIDTH)
+            .w(self.strip_width)
             .h_full()
+            .overflow_hidden()
             .when(divided, |d| d.border_l(PANE_DIVIDER).border_color(cx.theme().border))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -4029,6 +4068,8 @@ impl Render for MergeWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ticks = self.view_ticks();
         self.menu_bar.show(ticks, window, cx);
+        let (open, columns) = (self.panes.sources().len(), self.panes.shown().len());
+        self.strip_width = strip_width(window.viewport_size().width, open, columns - open);
         self.drive_measure(window, cx);
         let warning_tone = self.tones(cx).mark(Tone::Conflict);
         let controls = self.input_controls(cx);
