@@ -8,6 +8,7 @@ use merge_core::boundaries::Boundaries;
 use merge_core::document::{Command, MergeDocument};
 use merge_core::journal::{Journal, RestoreError};
 use merge_session::recovery::{FoundJournal, Locator, Recovery, prune};
+use merge_session::session::Refused;
 use merge_syntax::boundaries::SyntaxBoundaries;
 use merge_view::cancelled::Cancelled;
 use merge_view::highlight::Highlights;
@@ -81,11 +82,15 @@ impl MergeWindow {
         cx: &mut Context<Self>,
     ) {
         let start = self.session.document().start();
+        let saving = self.session.saving();
         let Some(recovery) = self.session.recovery_mut() else {
+            // A save carries the journal and gives it back.
+            self.found_due = saving.then_some(found);
             return;
         };
-        // A session that ended has hashed them itself.
-        if !recovery.hashed(found.hashes, start) {
+        // A save that hashed the inputs itself has written the journal, unless it found one to
+        // offer.
+        if !recovery.hashed(found.hashes, start) && !recovery.awaits_offer() {
             return;
         }
         // The status bar says when another session holds the journal.
@@ -154,6 +159,20 @@ impl MergeWindow {
         .detach();
     }
 
+    /// Do the offer or the restore that came during a save, once the session takes commands
+    /// again.
+    pub(super) fn journal_after_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.accepts().is_err() {
+            return;
+        }
+        if let Some(found) = self.found_due.take() {
+            self.hashed(found, window, cx);
+        }
+        if let Some(journal) = self.restore_due.take() {
+            self.restore(journal, window, cx);
+        }
+    }
+
     /// Switch the session to `replayed`, the replay of `journal`, or say why it cannot.
     pub(super) fn replayed(
         &mut self,
@@ -162,6 +181,17 @@ impl MergeWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        match self.session.accepts() {
+            Ok(()) => {}
+            Err(Refused::Saving) => {
+                self.restore_due = Some(journal);
+                return;
+            }
+            Err(refused) => {
+                tracing::info!(%refused, "the restore came too late and is dropped");
+                return;
+            }
+        }
         // The journal recorded its run's options, whose markers may be wider than this
         // run's limit allows.
         let restored = replayed
@@ -200,11 +230,6 @@ impl MergeWindow {
                 return;
             }
         };
-        if let Err(refused) = self.session.accepts() {
-            // The save ends the session with the merge as it stood, or fails and goes on.
-            tracing::info!(%refused, "the restore came during a save and is dropped");
-            return;
-        }
         self.journal.cancel();
         if let Err(refused) = self.session.restore(doc, journal) {
             tracing::warn!(%refused, "the session refused the restore");

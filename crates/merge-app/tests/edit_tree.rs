@@ -74,6 +74,13 @@ fn open(cx: &mut TestAppContext, dir: TempDir) -> Opened {
 }
 
 fn open_with(cx: &mut TestAppContext, dir: TempDir, settings: WindowSettings) -> Opened {
+    let opened = open_unparked(cx, dir, settings);
+    cx.run_until_parked();
+    opened
+}
+
+/// The window as it shows, before its background work runs.
+fn open_unparked(cx: &mut TestAppContext, dir: TempDir, settings: WindowSettings) -> Opened {
     let [left, right, output] = ["left", "right", "output"].map(|side| dir.path().join(side));
     let tree =
         Tree::read(Edit { left, right, output, title: None }, ByteLimit::default()).expect("reads");
@@ -83,7 +90,6 @@ fn open_with(cx: &mut TestAppContext, dir: TempDir, settings: WindowSettings) ->
         common::Finished::install(cx)
     });
     let (window, view) = common::open_rendered(cx, |cx| tree_window::start(start, cx));
-    cx.run_until_parked();
     Opened { dir, window, view, finished }
 }
 
@@ -695,6 +701,85 @@ mod journal {
         let opened = crash(cx, opened);
         answer(cx, "Restore");
         assert_eq!(opened.marks(cx), ["kept", "dropped", "kept", "dropped"]);
+    }
+
+    /// Trees open on the journal of a crashed session that dropped `b.txt`. The offer of its
+    /// restore is open, and this session dropped `gone.txt`, which its save cannot write.
+    fn offered(cx: &mut TestAppContext) -> Opened {
+        let opened = journalled(cx, trees(BEFORE, AFTER));
+        fs::create_dir(opened.output("gone.txt")).expect("made");
+        fs::write(opened.output("gone.txt").join("in"), "x").expect("written");
+        click(cx, opened.window, keep_id(B));
+        let opened = crash(cx, opened);
+        assert!(cx.has_pending_prompt(), "a restore is offered");
+        click(cx, opened.window, keep_id(GONE));
+        opened
+    }
+
+    /// Each iteration orders the save and the search for a journal in its own way.
+    #[gpui_kit::test(iterations = 20)]
+    fn a_save_before_the_offer_keeps_the_crashed_journal_for_a_restore(cx: &mut TestAppContext) {
+        let opened = journalled(cx, trees(BEFORE, AFTER));
+        fs::create_dir(opened.output("gone.txt")).expect("made");
+        fs::write(opened.output("gone.txt").join("in"), "x").expect("written");
+        click(cx, opened.window, keep_id(B));
+        pause(cx);
+        let Opened { dir, window, view, .. } = opened;
+        act(cx, window, |window, _| window.remove_window());
+        drop(view);
+        cx.run_until_parked();
+        let settings = settings(dir.path());
+        let opened = open_unparked(cx, dir, settings);
+        common::click(cx, opened.window, keep_id(GONE));
+        assert!(!cx.has_pending_prompt(), "the save starts before the offer");
+        press(cx, opened.window, "secondary-q");
+        let mut offers = 0;
+        while let Some((message, _)) = cx.pending_prompt() {
+            let is_offer = message == "Restore the previous session?";
+            offers += usize::from(is_offer);
+            answer(cx, if is_offer { "Restore" } else { "OK" });
+        }
+        assert_eq!(offers, 1);
+        assert_eq!(opened.marks(cx), CRASHED);
+    }
+
+    const CRASHED: [&str; 4] = ["kept", "dropped", "kept", "kept"];
+    const OWN: [&str; 4] = ["kept", "kept", "kept", "dropped"];
+
+    #[gpui_kit::test]
+    fn a_save_while_the_offer_is_open_keeps_the_crashed_journal(cx: &mut TestAppContext) {
+        let opened = offered(cx);
+        let journal = || {
+            let names = journals(opened.dir.path());
+            fs::read(opened.dir.path().join(JOURNALS).join(&names[0])).expect("a journal")
+        };
+        let crashed = journal();
+        press(cx, opened.window, "secondary-q");
+        cx.run_until_parked();
+        assert_eq!(journal(), crashed);
+    }
+
+    #[gpui_kit::test]
+    fn start_over_during_a_save_that_fails_journals_this_session(cx: &mut TestAppContext) {
+        let opened = offered(cx);
+        cx.simulate_prompt_answer("Start Over");
+        press(cx, opened.window, "secondary-q");
+        cx.run_until_parked();
+        answer(cx, "OK");
+        let opened = crash(cx, opened);
+        answer(cx, "Restore");
+        assert_eq!(opened.marks(cx), OWN);
+    }
+
+    /// Each iteration orders the save and the replay in its own way.
+    #[gpui_kit::test(iterations = 10)]
+    fn a_restore_during_a_save_that_fails_comes_after_it(cx: &mut TestAppContext) {
+        let opened = offered(cx);
+        cx.simulate_prompt_answer("Restore");
+        press(cx, opened.window, "secondary-q");
+        cx.run_until_parked();
+        answer(cx, "OK");
+        assert_eq!(opened.marks(cx), CRASHED);
     }
 
     #[gpui_kit::test]

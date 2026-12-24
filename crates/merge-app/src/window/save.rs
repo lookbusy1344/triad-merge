@@ -304,6 +304,7 @@ impl MergeWindow {
                     this.session.end_update();
                     this.lock_result(cx);
                     this.schedule_journal(cx);
+                    this.journal_after_save(window, cx);
                     let unresolved = this.session.document().unresolved();
                     this.save_note = Some(strings::saved_stale(unresolved).into());
                     cx.notify();
@@ -359,6 +360,7 @@ impl MergeWindow {
             tracing::warn!("no commit to update the working copy of");
             self.session.end_update();
             self.lock_result(cx);
+            self.journal_after_save(window, cx);
             return;
         };
         cx.spawn_in(window, async move |this, cx| {
@@ -369,6 +371,7 @@ impl MergeWindow {
                     this.session.end_update();
                     this.lock_result(cx);
                     this.step(ending::working_copy_updated(code, after), window, cx);
+                    this.journal_after_save(window, cx);
                 }
                 Err(error) => {
                     tracing::warn!(%error, "cannot update the working copy");
@@ -402,7 +405,9 @@ impl MergeWindow {
                 } else {
                     this.session.cancel_save(job);
                     this.set_saving(false, cx);
+                    this.journal_returned(cx);
                     this.schedule_journal(cx);
+                    this.journal_after_save(window, cx);
                 }
             }));
         })
@@ -440,12 +445,14 @@ impl MergeWindow {
             ignore_closed_view(this.update_in(cx, |this, window, cx| {
                 this.save_task = None;
                 let next = this.session.saved(saved);
+                this.journal_returned(cx);
                 this.lock_result(cx);
                 // The session goes on: OUTPUT may hold the save's write now.
                 if !matches!(next, Next::Finish { .. }) {
                     this.stamp_output(window, cx);
                 }
                 this.step(next, window, cx);
+                this.journal_after_save(window, cx);
             }));
         }));
     }

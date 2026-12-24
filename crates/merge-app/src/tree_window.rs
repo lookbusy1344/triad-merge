@@ -129,6 +129,11 @@ pub struct TreeWindow {
     /// The steps on every file; none without a journal directory, or while a save carries it.
     recovery: Option<Recovery<Step>>,
     journal: JournalTasks,
+    /// The restore that came during a save, for when the save ends.
+    restore_due: Option<(JournalFile<Step>, InputHashes)>,
+    /// The search for a crashed session's journal that ended during a save, for when the save
+    /// ends.
+    found_due: Option<FoundJournal<Step>>,
     watched: Subscription,
     _files: Subscription,
 }
@@ -282,6 +287,8 @@ impl TreeWindow {
         let this = Self {
             recovery,
             journal: JournalTasks::default(),
+            restore_due: None,
+            found_due: None,
             watched: cx.observe(&page, |this, page, cx| this.page_changed(&page, cx)),
             _files: cx.subscribe_in(&files, window, Self::asked),
             tree,
@@ -564,7 +571,9 @@ impl TreeWindow {
                 .await;
             ignore_closed_view(this.update_in(cx, |this, window, cx| {
                 this.recovery = recovery;
+                this.journal_returned(cx);
                 this.saved(written, changes, after, window, cx);
+                this.journal_after_save(window, cx);
             }));
         }));
     }
@@ -740,13 +749,29 @@ impl TreeWindow {
         .detach();
     }
 
+    /// Do the offer or the restore that came during a save, unless the save ended the run.
+    fn journal_after_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        if let Some(found) = self.found_due.take() {
+            self.hashed(found, window, cx);
+        }
+        if let Some((journal, hashes)) = self.restore_due.take() {
+            self.restore(journal, hashes, window, cx);
+        }
+    }
+
     fn hashed(&mut self, found: FoundJournal<Step>, window: &mut Window, cx: &mut Context<Self>) {
-        let FoundJournal { hashes, saved } = found;
         let Some(recovery) = &mut self.recovery else {
+            // A save carries the journal and gives it back.
+            self.found_due = self.saving.is_some().then_some(found);
             return;
         };
-        // A save has hashed them itself.
-        if !recovery.hashed(hashes.clone(), edit_tree::start()) {
+        let FoundJournal { hashes, saved } = found;
+        // A save that hashed the trees itself has written the journal, unless it found one to
+        // offer.
+        if !recovery.hashed(hashes.clone(), edit_tree::start()) && !recovery.awaits_offer() {
             return;
         }
         let offered = recovery.offer(saved);
@@ -793,13 +818,15 @@ impl TreeWindow {
     ) {
         let (tree, settings) = (Arc::clone(&self.tree), self.settings.clone());
         cx.spawn_in(window, async move |this, cx| {
-            let (journal, replayed) = cx
+            let (journal, hashes, replayed) = cx
                 .background_spawn(async move {
                     let replayed = replay(&tree, &journal, &hashes, &settings);
-                    (journal, replayed)
+                    (journal, hashes, replayed)
                 })
                 .await;
             ignore_closed_view(this.update_in(cx, |this, window, cx| match replayed {
+                _ if this.ended => tracing::info!("the restore came too late and is dropped"),
+                _ if this.busy() => this.restore_due = Some((journal, hashes)),
                 Ok(files) => this.replayed(journal, files, window, cx),
                 Err(error) => {
                     tracing::warn!(%error, "cannot restore the journal");
@@ -821,11 +848,6 @@ impl TreeWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.busy() {
-            // The save writes the selection as it stood.
-            tracing::info!("the restore came during a save and is dropped");
-            return;
-        }
         self.journal.cancel();
         if let Some(recovery) = &mut self.recovery {
             recovery.restored(journal);
@@ -880,15 +902,13 @@ fn replay(
 
 /// Write the journal on this thread, hashing the trees if they are still hashing.
 fn flush(recovery: &mut Recovery<Step>, tree: &Tree) {
-    if recovery.path().is_none() {
-        match tree.hashes() {
-            Ok(hashes) => {
-                recovery.hashed(hashes, edit_tree::start());
-            }
-            Err(error) => tracing::warn!(%error, "cannot hash the trees for the journal"),
-        }
+    if recovery.path().is_some() {
+        return recovery.flush_hashed();
     }
-    recovery.flush_hashed();
+    match tree.hashes() {
+        Ok(hashes) => recovery.flush(|| hashes, edit_tree::start()),
+        Err(error) => tracing::warn!(%error, "cannot hash the trees for the journal"),
+    }
 }
 
 /// The side a press on a file's mark takes: the change is dropped once it is kept whole.

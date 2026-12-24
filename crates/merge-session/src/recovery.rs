@@ -658,17 +658,25 @@ impl<C: Line> Recovery<C> {
     }
 
     /// Write the journal now, on this thread, after any operation running, hashing the inputs
-    /// with `hashes` if they are still hashing: the session is ending. `start` is the
-    /// document's.
+    /// with `hashes` if they are still hashing: a save starts or the session ends. `start` is
+    /// the document's. A crashed session's journal that no one has offered yet stays for its
+    /// offer ([`Recovery::awaits_offer`]).
     pub fn flush(&mut self, hashes: impl FnOnce() -> InputHashes, start: Start) {
-        if matches!(self.log, Log::Hashing { .. }) {
-            self.hashed(hashes(), start);
+        if matches!(self.log, Log::Hashing { .. })
+            && self.hashed(hashes(), start)
+            && self.saved().is_some()
+        {
+            self.on_disk = OnDisk::Offered;
         }
         self.flush_hashed();
     }
 
-    /// [`Recovery::flush`] once the inputs are hashed; before, nothing.
+    /// [`Recovery::flush`] once the inputs are hashed; before, nothing. While an offer is open,
+    /// the crashed session's journal stays and this session's commands wait for the answer.
     pub fn flush_hashed(&mut self) {
+        if self.on_disk == OnDisk::Offered {
+            return;
+        }
         // The file holds every command this session wrote, and no write is in flight: each
         // write's result is taken before the next starts.
         if self.on_disk == OnDisk::Commands(self.len()) {
@@ -748,12 +756,22 @@ impl<C: Line> Recovery<C> {
         read_saved(self.path()?, self.limit)
     }
 
+    /// Whether writes wait for the offer of a crashed session's journal, or for its answer.
+    #[must_use]
+    pub fn awaits_offer(&self) -> bool {
+        self.on_disk == OnDisk::Offered
+    }
+
     /// Offer `saved`, the journal a crashed session left, for a restore. Writes wait for the
-    /// answer: [`Recovery::restored`], or [`Recovery::discard`] to start over.
+    /// answer: [`Recovery::restored`], or [`Recovery::discard`] to start over. Without one, no
+    /// write waits.
     pub fn offer(&mut self, saved: Option<Journal<C>>) -> Option<Journal<C>> {
-        let journal = saved?;
-        self.on_disk = OnDisk::Offered;
-        Some(journal)
+        if saved.is_some() {
+            self.on_disk = OnDisk::Offered;
+        } else if self.awaits_offer() {
+            self.on_disk = OnDisk::Unknown;
+        }
+        saved
     }
 
     /// Carry on from `journal`, which the session was restored from.
@@ -1125,6 +1143,33 @@ mod tests {
         recovery.flush(hashes, start());
         assert_eq!(file_commands(&recovery), [clear(RegionIx::new(0))]);
         assert!(recovery.next_write().is_none());
+    }
+
+    #[test]
+    fn a_flush_while_hashing_keeps_a_crashed_journal_for_the_offer() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        crashed(dir.path(), 2);
+        let mut recovery = Recovery::new(dir.path().to_owned(), None);
+        recovery.record(clear(RegionIx::new(5)));
+        recovery.flush(hashes, start());
+        assert_eq!(file_commands(&recovery).len(), 2, "the crashed session's");
+        assert!(recovery.awaits_offer());
+        assert_eq!(offer_saved(&mut recovery).expect("a journal to offer").commands().len(), 2);
+        assert!(discard_now(&mut recovery), "start over: the new command waits");
+        recovery.flush(hashes, start());
+        assert_eq!(file_commands(&recovery), [clear(RegionIx::new(5))]);
+    }
+
+    #[test]
+    fn a_crashed_journal_gone_before_its_offer_holds_no_write() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = crashed(dir.path(), 2);
+        let mut recovery = Recovery::new(dir.path().to_owned(), None);
+        recovery.record(clear(RegionIx::new(5)));
+        recovery.flush(hashes, start());
+        std::fs::remove_file(path).expect("pruned");
+        assert!(offer_saved(&mut recovery).is_none());
+        assert_eq!(recovery.next_write().expect("a write").1, 1);
     }
 
     #[test]
@@ -1695,6 +1740,20 @@ mod tests {
         assert!(discard_now(&mut recovery), "start over: the new command waits");
         let (write, upto) = recovery.next_write().expect("a write");
         assert_eq!((write.mode, upto), (WriteMode::Whole, 1));
+    }
+
+    #[test]
+    fn a_flush_while_the_offer_is_open_keeps_the_crashed_journal() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        crashed(dir.path(), 2);
+        let mut recovery = ready(dir.path(), 0);
+        offer_saved(&mut recovery).expect("a journal to offer");
+        recovery.record(clear(RegionIx::new(5)));
+        recovery.flush(hashes, start());
+        assert_eq!(file_commands(&recovery).len(), 2, "the crashed session's");
+        assert!(discard_now(&mut recovery), "start over: the new command waits");
+        recovery.flush(hashes, start());
+        assert_eq!(file_commands(&recovery), [clear(RegionIx::new(5))]);
     }
 
     #[test]
