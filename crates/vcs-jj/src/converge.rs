@@ -230,7 +230,8 @@ impl ConvergedChange {
     }
 }
 
-/// A conflict that a solution holds exactly as the solution of a change below it does.
+/// A conflict that a solution holds with the same sides and bases as the solution of a change
+/// below it does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InheritedConflict {
     pub path: Utf8PathBuf,
@@ -1087,7 +1088,7 @@ impl Moves {
 }
 
 /// Those of `conflicts`, the conflicted paths of `solution`, that one of its ancestors among
-/// `lowest_first` holds with the same sides.
+/// `lowest_first` holds with the same sides and bases, in any order.
 fn inherited(
     repo: &MutableRepo,
     solution: &Commit,
@@ -1112,7 +1113,7 @@ fn inherited(
     for path in conflicts {
         let own = value_at(solution, path)?;
         for &other in &below {
-            if value_at(other, path)? == own {
+            if same_terms(&value_at(other, path)?, &own) {
                 let from = other.change_id().reverse_hex();
                 found.push(InheritedConflict { path: path.clone(), from });
                 break;
@@ -1120,6 +1121,22 @@ fn inherited(
         }
     }
     Ok(found)
+}
+
+/// Whether `one` and `other` have the same sides and the same bases. The order of the parents
+/// and of the copies sets the order of the terms, and a resolution does not depend on it.
+fn same_terms(one: &MergedTreeValue, other: &MergedTreeValue) -> bool {
+    fn same<'a, T: PartialEq + 'a>(
+        mut one: impl Iterator<Item = &'a T>,
+        other: impl Iterator<Item = &'a T>,
+    ) -> bool {
+        let mut left: Vec<&T> = other.collect();
+        let found = one.all(|term| {
+            left.iter().position(|&held| held == term).map(|at| left.swap_remove(at)).is_some()
+        });
+        found && left.is_empty()
+    }
+    same(one.adds(), other.adds()) && same(one.removes(), other.removes())
 }
 
 /// The place of the first of `changes` that no other one descends from. None when `changes` is

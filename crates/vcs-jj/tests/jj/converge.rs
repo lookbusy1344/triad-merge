@@ -1220,6 +1220,42 @@ mod jj_repo {
         }
     }
 
+    /// The parents of the merge below give the sides of its conflict their order, and the copies
+    /// of the change above give theirs. The sides are the same, so a fix below clears both.
+    #[test]
+    fn a_conflict_with_its_sides_in_a_different_order_is_inherited() {
+        let [x, y]: [&[u8]; 2] = [b"x\n", b"y\n"];
+        for reversed in [false, true] {
+            let fixture = Fixture::new();
+            let base = fixture.commit_on(&[], "base", &[("g", b"1\n")]);
+            let mut parents =
+                [x, y].map(|text| fixture.commit_on(&[&base], "side", &[("g", text)]));
+            if reversed {
+                parents.reverse();
+            }
+            let parents = [&parents[0], &parents[1]];
+            let lower = fixture.commit_merged(&parents, "lower", &[]);
+            let upper = fixture.commit_on(&[&lower], "upper", &[("g", b"1\n")]);
+            let _ = fixture.diverge(
+                &upper,
+                &[(&[&lower], "upper", &[("g", x)]), (&[&lower], "upper", &[("g", y)])],
+            );
+            fixture.divergent_copy(&lower, &parents, "lower copy");
+            let text = DescriptionChoice::Text("lower\n");
+            let low = ChangeChoices { description: Some(text), ..plain(&lower) };
+            let changes = [plain(&upper), low];
+            let found = all_converged(&fixture, &changes, ConvergeMode::DryRun);
+            let expected = [vec![("g", lower.change_id.as_str())], vec![]];
+            assert_eq!(inherited(&found), expected, "reversed: {reversed}");
+            assert_eq!(own(&found), [vec![], vec!["g"]], "reversed: {reversed}");
+
+            let files = [merged("g", b"fixed\n")];
+            let fixed = [plain(&upper), ChangeChoices { files: &files, ..low }];
+            let found = all_converged(&fixture, &fixed, ConvergeMode::DryRun);
+            assert_eq!(own(&found), [vec![""; 0], vec![]], "reversed: {reversed}");
+        }
+    }
+
     /// Two changes side by side hold one conflict each. A fix in one does nothing for the other.
     #[test]
     fn the_same_conflict_in_a_change_that_is_not_below_is_not_inherited() {
