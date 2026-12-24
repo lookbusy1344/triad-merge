@@ -815,16 +815,19 @@ impl ConvergeWindow {
             self.note = Some(Note::warning(strings::converge_fixes_gone()));
         }
         self.listed = Some(listed);
-        self.change = self
-            .changes()
-            .iter()
-            .position(|change| Some(&change.change_id) == change_id.as_ref())
-            .unwrap_or(0);
+        let still_listed =
+            self.changes().iter().position(|change| Some(&change.change_id) == change_id.as_ref());
+        // The lowest change, as a fix there takes back the fixes of those over it.
+        self.change = still_listed.unwrap_or(self.changes().len().saturating_sub(1));
         self.copy = self
             .selected()
             .and_then(|change| change.copies.iter().position(|c| Some(&c.id) == copy.as_ref()))
             .unwrap_or(0);
         self.select_copy_row();
+        if still_listed.is_none() {
+            // Its form and all its copies, where they fit.
+            self.selection.scroll().scroll_to_top_of_item(self.change);
+        }
         self.files.clear();
     }
 

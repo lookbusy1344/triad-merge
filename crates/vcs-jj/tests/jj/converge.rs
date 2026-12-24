@@ -1181,6 +1181,20 @@ mod jj_repo {
         assert_eq!(fixture.parents_of(&up), [low.commit]);
     }
 
+    /// The newest commit is a copy of the change below, and no commit descends from it.
+    #[test]
+    fn a_change_is_listed_before_the_change_that_it_descends_from() {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[("g", G)]);
+        let lower = fixture.commit_on(&[&base], "lower", &[("g", G_FIRST)]);
+        let upper = fixture.commit_on(&[&lower], "upper", &[("g", G_BOTH)]);
+        fixture.divergent_copy(&upper, &[&lower], "upper copy");
+        fixture.divergent_copy(&lower, &[&base], "lower copy");
+        let listed = list(&fixture, &[]);
+        let ids: Vec<&str> = listed.changes.iter().map(|one| one.change_id.as_str()).collect();
+        assert_eq!(ids, [upper.change_id.as_str(), lower.change_id.as_str()]);
+    }
+
     #[test]
     fn the_fixes_of_a_stack_are_the_files_that_its_commits_hold() {
         let Stack { fixture, lower, upper, .. } = stack();
@@ -1234,6 +1248,13 @@ mod jj_repo {
         // Both have a copy on `base`.
         let changes = [&one, &turned]
             .map(|commit| ChangeChoices { parents_of: Some(&commit.commit), ..plain(commit) });
+        // The list has no order for them, and still shows both.
+        let listed = list(&fixture, &[]);
+        let mut ids: Vec<&str> = listed.changes.iter().map(|one| one.change_id.as_str()).collect();
+        ids.sort_unstable();
+        let mut both = [one.change_id.as_str(), other.change_id.as_str()];
+        both.sort_unstable();
+        assert_eq!(ids, both);
         let operations = fixture.operation_count();
         let refused = all(&fixture, &changes, ConvergeMode::Write);
         let Err(VcsError::Backend { source, .. }) = refused else { panic!("{refused:?}") };

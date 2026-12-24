@@ -550,6 +550,7 @@ mod jj_repo {
         let next = fixture.commit_on(&[&base], "next\n", &[("g", G)]);
         add_copies(&fixture, &base, &next, [("next\n", G_FIRST), ("next\n", G_LAST)]);
         let started = start(cx, &fixture);
+        click(cx, started.window, change_id(0));
         assert_eq!(label(cx, started.window, file_id(0)), "g modified");
         // The row of the other change tells where the conflict is.
         let row = label(cx, started.window, change_id(1));
@@ -669,6 +670,7 @@ mod jj_repo {
         let (fixture, _) = stack();
         let started = start(cx, &fixture);
         let window = started.window;
+        click(cx, window, change_id(0));
         let conflicts = |cx: &mut TestAppContext| label(cx, window, FOOTER_ID);
         let before = conflicts(cx);
         let above = (0..2)
@@ -686,8 +688,9 @@ mod jj_repo {
         assert_eq!(conflicts(cx), "Preview: 1 conflict");
     }
 
-    /// Resolve `h` in the change above, the first of [`stack`].
+    /// Open `h` of the change above, the first of [`stack`].
     fn fix_above(cx: &mut TestAppContext, window: AnyWindowHandle) -> AnyWindowHandle {
+        click(cx, window, change_id(0));
         let above = (0..2)
             .find(|&file| label(cx, window, file_id(file)).starts_with("h "))
             .expect("h is listed");
@@ -715,6 +718,7 @@ mod jj_repo {
         let _ = fixture.diverge(&above, &copies);
         let started = start(cx, &fixture);
         let window = started.window;
+        click(cx, window, change_id(0));
         let (merging, _) = open_conflict(cx, &started);
         press(cx, merging, "secondary-alt-down");
         press(cx, merging, "secondary-1");
@@ -977,12 +981,56 @@ mod jj_repo {
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 
+    /// Whether the change at place `change` is open: its copies are under its heading, and over
+    /// the next change.
+    fn is_open(cx: &mut TestAppContext, window: AnyWindowHandle, change: usize) -> bool {
+        let copy = bounds(cx, window, copy_id(0)).top();
+        let next = change_id(change + 1);
+        bounds(cx, window, change_id(change)).top() < copy
+            && (!shown(cx, window, next.clone()) || copy < bounds(cx, window, next).top())
+    }
+
+    /// A fix below takes back the fixes above, so the user starts with the lowest change.
+    #[gpui_kit::test]
+    fn the_window_opens_on_the_lowest_change(cx: &mut TestAppContext) {
+        let (fixture, [below, _]) = stack();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        assert!(label(cx, window, change_id(1)).starts_with(&below.change_id[..SHORT]));
+        assert!(is_open(cx, window, 1));
+        assert!(is_selected(cx, window, copy_id(0)));
+    }
+
+    #[gpui_kit::test]
+    fn a_refresh_keeps_the_selected_change(cx: &mut TestAppContext) {
+        let (fixture, _) = stack();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        click(cx, window, change_id(0));
+        click(cx, window, REFRESH_ID);
+        assert!(is_open(cx, window, 0));
+    }
+
+    /// The lowest change is at the end of a list longer than its space.
+    #[gpui_kit::test]
+    fn the_window_opens_with_all_the_copies_of_the_lowest_change_in_view(cx: &mut TestAppContext) {
+        let started = start(cx, &diverged(MANY));
+        let window = started.window;
+        assert!(is_open(cx, window, MANY - 1));
+        let space = bounds(cx, window, LIST_ID);
+        let heading = bounds(cx, window, change_id(MANY - 1));
+        let copy = bounds(cx, window, copy_id(1));
+        assert!(heading.top() >= space.top(), "{heading:?} in {space:?}");
+        assert!(copy.bottom() <= space.bottom(), "{copy:?} in {space:?}");
+    }
+
     /// The change below comes first, as a fix there takes back the fixes above.
     #[gpui_kit::test]
     fn the_tooltip_of_done_names_the_lowest_change_with_a_conflict(cx: &mut TestAppContext) {
         let (fixture, [below, _]) = stack();
         let started = start(cx, &fixture);
         let window = started.window;
+        click(cx, window, change_id(0));
         assert_eq!(
             tip(cx, &started),
             format!("{}: Fix the conflict: click the red file", &below.change_id[..SHORT])
@@ -1065,6 +1113,7 @@ mod jj_repo {
         let (fixture, [next, first]) = both();
         let started = start(cx, &fixture);
         let window = started.window;
+        click(cx, window, change_id(0));
         assert_eq!(label(cx, window, SUMMARY_ID), "2 divergent changes");
         assert_eq!(
             label(cx, window, change_id(0)),
@@ -1462,6 +1511,7 @@ mod jj_repo {
         let (fixture, [next, _]) = both();
         let started = start(cx, &fixture);
         let window = started.window;
+        click(cx, window, change_id(0));
         act(cx, window, |window, cx| {
             window.click(change_id(1), cx);
             window.click(change_id(0), cx);
@@ -2113,6 +2163,12 @@ mod jj_repo {
     #[gpui_kit::test]
     fn a_list_longer_than_its_space_has_a_scrollbar(cx: &mut TestAppContext) {
         let started = start(cx, &diverged(MANY));
+        // The window opens at the end of the list.
+        for _ in 1..MANY {
+            press(cx, started.window, "up");
+        }
+        press(cx, started.window, "enter");
+        assert!(is_open(cx, started.window, 0));
         click_bar_foot(cx, started.window, LIST_ID);
         let list = bounds(cx, started.window, LIST_ID);
         let row = bounds(cx, started.window, change_id(MANY - 1));
@@ -2123,6 +2179,7 @@ mod jj_repo {
     #[gpui_kit::test]
     fn a_list_that_fits_has_no_scrollbar(cx: &mut TestAppContext) {
         let started = start(cx, &diverged(2));
+        click(cx, started.window, change_id(0));
         assert!(is_selected(cx, started.window, copy_id(0)));
         let closed = bounds(cx, started.window, change_id(1)).top();
         click_bar_foot(cx, started.window, LIST_ID);

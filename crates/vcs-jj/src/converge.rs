@@ -786,7 +786,8 @@ impl JjRepository {
         Ok(named)
     }
 
-    /// The report on `named`, the commits of each change that `search` finds.
+    /// The report on `named`, the commits of each change that `search` finds. Each change is
+    /// before the changes in its [`DivergentChange::over`].
     fn listed(&self, named: &[Vec<Commit>], search: &Search) -> Result<Divergences, VcsError> {
         let mut changes = Vec::new();
         let mut skipped = Vec::new();
@@ -804,7 +805,12 @@ impl JjRepository {
                 skipped.extend(outside);
             }
         }
-        Ok(Divergences { operation: self.repo.op_id().hex(), changes, skipped })
+        // Changes that descend from each other have no order, and keep that of the revset.
+        let mut ordered = Vec::with_capacity(changes.len());
+        while !changes.is_empty() {
+            ordered.push(changes.remove(topmost(&changes.iter()).unwrap_or(0)));
+        }
+        Ok(Divergences { operation: self.repo.op_id().hex(), changes: ordered, skipped })
     }
 
     /// The visible commits of the change of `first` that are not among `copies`.
@@ -1053,15 +1059,20 @@ impl Moves {
     }
 }
 
+/// The place of the first of `changes` that no other one descends from. None when `changes` is
+/// empty, or when each one has another over it.
+fn topmost<'a>(changes: &(impl Iterator<Item = &'a DivergentChange> + Clone)) -> Option<usize> {
+    changes
+        .clone()
+        .position(|one| changes.clone().all(|other| !other.over.contains(&one.change_id)))
+}
+
 /// The places of `planned`, each change before the changes that it descends from.
 fn children_first(planned: &[Planned<'_>]) -> Result<Vec<usize>, VcsError> {
     let mut order = Vec::with_capacity(planned.len());
     let mut left: Vec<(usize, &Planned<'_>)> = planned.iter().enumerate().collect();
     while !left.is_empty() {
-        let top = left.iter().position(|(_, one)| {
-            left.iter().all(|(_, other)| !other.change.over.contains(&one.change.change_id))
-        });
-        let Some(top) = top else {
+        let Some(top) = topmost(&left.iter().map(|(_, one)| &one.change)) else {
             let crossed = left.first().map(|(_, one)| one.change.change_id.clone());
             return Err(backend(DOING)(JjError::CrossedChanges(crossed.unwrap_or_default())));
         };

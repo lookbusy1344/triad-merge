@@ -382,7 +382,7 @@ triad-merge converge -r 'change_id(xyz)'         # only change xyz
 
 <img src="../images/converge.png" width="521" alt="The converge window: two divergent changes; the open one has an outline round its values and its two copies, a red triangle with the number of its conflicts, and a button for each copy at the parents and the description; below them a conflicted file and two merged files">
 
-The window lists the changes. For each change, triad merges the files of all the copies into one new commit, the merged commit. The window is a preview: triad writes nothing until you click Done. An outline marks the selected change, which shows the values of the merged commit over the copies. The copies have the numbers of jj: `/0` is `CHANGE/0` on the command line. jj finds the parents, the description, the author and the files from the evolog of the change. If only one copy changed a value, that value goes into the merged commit. If the copies changed a value in different ways, the window starts with that of the newest copy.
+The window lists the changes, with the lowest change at the bottom, and opens on that change. For each change, triad merges the files of all the copies into one new commit, the merged commit. The window is a preview: triad writes nothing until you click Done. An outline marks the selected change, which shows the values of the merged commit over the copies. The copies have the numbers of jj: `/0` is `CHANGE/0` on the command line. jj finds the parents, the description, the author and the files from the evolog of the change. If only one copy changed a value, that value goes into the merged commit. If the copies changed a value in different ways, the window starts with that of the newest copy.
 
 1. Read the description, and edit it if necessary. To take the value of a different copy, click the number of the copy in the row of the value. You can also select a copy with ↑ and ↓, then press P, D or A for its parents, description or author. The parents and the author show only when they are different between the copies. Other parents can change the files.
 2. Fix each file under `Conflicted`. Click the file, resolve it in the merge window and save. The file then moves to `Merged`. The row of each change with a conflict has a red triangle and counts its conflicts. Click the row to see the files of that change.
@@ -391,7 +391,7 @@ The window lists the changes. For each change, triad merges the files of all the
 
 Done writes all the changes in one operation, and the window closes. `jj undo` reverts it. The button is off until each conflict is fixed, and its tooltip gives the reason. The line at the bottom counts the conflicts and the descendants that rebase. To converge only one change, name it with `-r`.
 
-If one change is on top of another, fix the lower one first. A change to its files can change the files of the one above, and triad then drops the files that you saved there. A warning tells you.
+If one change is on top of another, fix the lower one first, then continue up the list. A change to its files can change the files of the one above, and triad then drops the files that you saved there. A warning tells you.
 
 triad cannot open some conflicts, such as those of binary files. Click the file to see the reason. Done then asks you before it writes the conflict into the commit. You can resolve it later (`triad-merge stack`).
 
