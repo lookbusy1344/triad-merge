@@ -1197,7 +1197,7 @@
 +                    triad_outer_mark_column: None,
                      ghost_lines: None,
                      spacer_rows: Vec::new(),
-@@ -11421,4 +11639,1578 @@
+@@ -11421,4 +11639,1620 @@
          assert_eq!(selected, offset..offset);
          cx.update(|_, cx| assert_eq!(editor.read(cx).context_menu_offset(), Some(offset)));
 +    }
@@ -2636,7 +2636,7 @@
 +    }
 +
 +    /// How many badges each laid-out line paints.
-+    fn badges_by_line(state: &EditorState) -> Vec<usize> {
++    fn badges_by_line<M: InputModeKind>(state: &InputBaseState<M>) -> Vec<usize> {
 +        state
 +            .last_layout
 +            .as_ref()
@@ -2645,6 +2645,48 @@
 +            .iter()
 +            .map(|line| line.char_marks.iter().filter(|m| m.label.is_some()).count())
 +            .collect()
++    }
++
++    struct FieldsHarness(
++        Entity<crate::input::InputState>,
++        Entity<crate::input::TextareaState>,
++    );
++
++    impl Render for FieldsHarness {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            div()
++                .size_full()
++                .child(crate::input::Input::new(&self.0))
++                .child(crate::input::Textarea::new(&self.1))
++        }
++    }
++
++    #[gpui::test]
++    fn a_text_field_and_a_text_area_draw_badges(cx: &mut TestAppContext) {
++        cx.update(crate::init);
++        let mut fields = None;
++        let window = cx.open_window(size(px(240.), px(140.)), |window, cx| {
++            let input = cx.new(|cx| {
++                crate::input::InputState::new(window, cx)
++                    .char_marks(char_marker)
++                    .default_value("a\u{202E}b")
++            });
++            let area = cx.new(|cx| {
++                crate::input::TextareaState::new(window, cx)
++                    .auto_grow(1, 4)
++                    .char_marks(char_marker)
++                    .default_value("a\u{202E}b\nc\n\u{202E}\u{202E}")
++            });
++            fields = Some((input.clone(), area.clone()));
++            FieldsHarness(input, area)
++        });
++        let mut cx = VisualTestContext::from_window(window.into(), cx);
++        cx.update(|window, cx| window.draw(cx).clear(cx));
++        let (input, area) = fields.unwrap();
++        cx.update(|_, cx| {
++            assert_eq!(badges_by_line(input.read(cx)), [1]);
++            assert_eq!(badges_by_line(area.read(cx)), [1, 0, 2]);
++        });
 +    }
 +
 +    #[gpui::test]
@@ -3288,7 +3330,24 @@
 +            }
          }
          offset
-@@ -16367,5 +16557,615 @@
+@@ -6268,4 +6458,16 @@
+ 
+ impl<M: InputModeKind> InputBaseState<M> {
++    /// Triad: draw the characters `marker` marks as badges showing their code points, or on a
++    /// grey background. See [`CharMark`](crate::input::CharMark).
++    pub fn char_marks(mut self, marker: crate::input::CharMarker) -> Self {
++        self.char_marker = Some(marker);
++        self
++    }
++
++    /// Triad: which characters draw as badges or shades; none when no character does.
++    pub fn char_marker(&self) -> Option<crate::input::CharMarker> {
++        self.char_marker
++    }
++
+     pub(crate) fn render_with_line_numbers<R: EditorLineNumberRenderer>(
+         &mut self,
+@@ -16367,5 +16569,615 @@
      }
  
 +    // Triad: rounding is not an edge.
@@ -3904,9 +3963,10 @@
 +    #[gpui::test]
      fn enter_keeps_a_deeper_next_line_indent(cx: &mut TestAppContext) {
          let view = InputView::<EditorMode>::new(cx);
-@@ -17108,4 +17908,93 @@
+@@ -17107,4 +17919,81 @@
+             *a = active_line_only_when_focused;
          }
-         cx.notify();
++        cx.notify();
 +    }
 +
 +    /// Reserve a gutter column for the marks of range decorations, default is false.
@@ -3983,21 +4043,8 @@
 +        cx: &mut Context<Self>,
 +    ) {
 +        self.line_numbers = numbers;
-+        cx.notify();
-+    }
-+
-+    /// Triad: draw the characters `marker` marks as badges showing their code points, or on a
-+    /// grey background. See [`CharMark`](crate::input::CharMark).
-+    pub fn char_marks(mut self, marker: crate::input::CharMarker) -> Self {
-+        self.char_marker = Some(marker);
-+        self
-+    }
-+
-+    /// Triad: which characters draw as badges or shades; none when no character does.
-+    pub fn char_marker(&self) -> Option<crate::input::CharMarker> {
-+        self.char_marker
+         cx.notify();
      }
- 
 --- a/src/input/base/triad_decorations.rs
 +++ b/src/input/base/triad_decorations.rs
 @@ -0,0 +1,657 @@
