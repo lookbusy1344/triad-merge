@@ -669,7 +669,6 @@ fn an_unreadable_working_tree_file_fails_with_its_read_error() {
     assert!(!error.is_refusal(), "a run over every file stops");
 }
 
-/// Tests that build a jj repository. `script/pre-commit` leaves them out (`.config/nextest.toml`).
 /// The stage numbers of `path`'s index entries in the fixture's repository.
 fn git_stages(fixture: &vcs_git::testing::Fixture, path: &str) -> Vec<gix::index::entry::Stage> {
     let index = gix::open(fixture.root())
@@ -918,6 +917,268 @@ fn a_save_through_the_runs_repository_stages_it_there_and_refuses_another() {
     assert_eq!(git_stages(&other, "a.txt"), [Stage::Base, Stage::Ours, Stage::Theirs]);
 }
 
+/// `opened` with every conflict taken from `side`, encoded as a save writes it.
+fn taking(opened: &mut merge_session::resolve::Opened, side: usize) -> EncodedOutput {
+    use merge_core::document::{Command, OutputEnding, PickScope};
+    use merge_core::merge3::Source;
+    opened
+        .doc
+        .apply(Command::PickAll { scope: PickScope::All, sources: vec![Source::Side(side)] })
+        .expect("the side is an input");
+    EncodedOutput::new(&opened.doc, OutputEnding::Keep).expect("it encodes")
+}
+
+const RESOLVED: merge_session::Written =
+    merge_session::Written { code: ExitCode::Resolved, recorded: Recorded::Held };
+
+#[test]
+fn taking_the_deleted_side_removes_the_file_and_its_index_entries() {
+    use gix::index::entry::Stage;
+    // git leaves the side that is a file in the working tree.
+    for (terms, on_disk, deleted) in
+        [([Some(BASE), Some(LEFT), None], LEFT, 1), ([Some(BASE), None, Some(RIGHT)], RIGHT, 0)]
+    {
+        let (fixture, _) = git_stopped(&[("clean.txt", b"c\n")], &[("src/a.txt", files(terms))]);
+        std::fs::create_dir_all(fixture.root().join("src")).expect("the directory is made");
+        fixture.write("src/a.txt", on_disk);
+        let loaded = load(fixture.root().as_std_path(), Path::new("src/a.txt")).expect("it loads");
+        let mut opened = loaded.open(MergeOptions::default()).expect("it aligns");
+        let saved = taking(&mut opened, deleted).save(&opened.destination, None);
+        assert_eq!(saved.expect("saved"), RESOLVED);
+        assert!(!fixture.root().join("src/a.txt").exists(), "side {deleted}");
+        assert_eq!(git_stages(&fixture, "src/a.txt"), []);
+        assert_eq!(git_stages(&fixture, "clean.txt"), [Stage::Unconflicted]);
+        // The other side, taken after that save in the same merge, puts the file back.
+        let saved = taking(&mut opened, 1 - deleted).save(&opened.destination, None);
+        assert_eq!(saved.expect("saved again"), RESOLVED);
+        assert_eq!(std::fs::read(fixture.root().join("src/a.txt")).expect("a file"), on_disk);
+        assert_eq!(git_stages(&fixture, "src/a.txt"), [Stage::Unconflicted]);
+    }
+}
+
+#[test]
+fn a_save_with_markers_after_a_deletion_puts_the_stages_back() {
+    use gix::index::entry::Stage;
+    use merge_core::document::{Command, OutputEnding};
+    let (fixture, _) = git_stopped(&[], &[("a.txt", files([Some(BASE), Some(LEFT), None]))]);
+    fixture.write("a.txt", LEFT);
+    let loaded = load(fixture.root().as_std_path(), Path::new("a.txt")).expect("it loads");
+    let mut opened = loaded.open(MergeOptions::default()).expect("it aligns");
+    taking(&mut opened, 1).save(&opened.destination, None).expect("saved");
+    opened.doc.apply(Command::Undo).expect("the pick is undone");
+    let written = EncodedOutput::new(&opened.doc, OutputEnding::Keep)
+        .expect("it encodes")
+        .save(&opened.destination, None)
+        .expect("saved with markers");
+    assert_eq!(
+        written,
+        merge_session::Written { code: ExitCode::Conflicts, recorded: Recorded::Held }
+    );
+    assert_eq!(git_stages(&fixture, "a.txt"), [Stage::Base, Stage::Ours]);
+}
+
+#[test]
+fn a_file_added_to_the_index_after_a_deletion_is_left_alone() {
+    let (fixture, _) = git_stopped(&[], &[("a.txt", files([Some(BASE), Some(LEFT), None]))]);
+    fixture.write("a.txt", LEFT);
+    let loaded = load(fixture.root().as_std_path(), Path::new("a.txt")).expect("it loads");
+    let mut opened = loaded.open(MergeOptions::default()).expect("it aligns");
+    let deletion = taking(&mut opened, 1);
+    deletion.save(&opened.destination, None).expect("saved");
+    // `git add a.txt` in another terminal.
+    fixture.stage(&[("a.txt", RIGHT)]);
+    let written = deletion.save(&opened.destination, None).expect("saved again");
+    assert_eq!(written.recorded, Recorded::LeftAlone);
+    assert_eq!(git_stages(&fixture, "a.txt"), [gix::index::entry::Stage::Unconflicted]);
+}
+
+/// Check that `deletion`, saved after another program resolved the conflict and left `NEWER` in
+/// the file, is refused and changes neither the file nor the index.
+fn assert_newer_file_stays(
+    fixture: &vcs_git::testing::Fixture,
+    opened: &merge_session::resolve::Opened,
+    deletion: &EncodedOutput,
+) {
+    use gix::index::entry::Stage;
+    use merge_session::SaveError;
+    use vcs::VcsError;
+    let error = deletion.save(&opened.destination, None).expect_err("the conflict is gone");
+    assert!(
+        matches!(&error, SaveError::Delete { path, source: VcsError::ConflictMoved } if path == "a.txt"),
+        "{error:?}"
+    );
+    assert_eq!(std::fs::read(fixture.root().join("a.txt")).expect("the file stays"), NEWER);
+    assert_eq!(git_stages(fixture, "a.txt"), [Stage::Unconflicted]);
+}
+
+const NEWER: &[u8] = b"newer\n";
+
+#[test]
+fn a_deletion_keeps_a_file_resolved_outside_triad() {
+    let (fixture, _) = git_stopped(&[], &[("a.txt", files([Some(BASE), Some(LEFT), None]))]);
+    fixture.write("a.txt", LEFT);
+    let loaded = load(fixture.root().as_std_path(), Path::new("a.txt")).expect("it loads");
+    let mut opened = loaded.open(MergeOptions::default()).expect("it aligns");
+    let deletion = taking(&mut opened, 1);
+    // `git add a.txt` in another terminal, then an edit that git has not seen.
+    fixture.stage(&[("a.txt", RIGHT)]);
+    fixture.write("a.txt", NEWER);
+    assert_newer_file_stays(&fixture, &opened, &deletion);
+}
+
+#[test]
+fn a_second_deletion_keeps_a_file_added_after_the_first() {
+    let (fixture, _) = git_stopped(&[], &[("a.txt", files([Some(BASE), Some(LEFT), None]))]);
+    fixture.write("a.txt", LEFT);
+    let loaded = load(fixture.root().as_std_path(), Path::new("a.txt")).expect("it loads");
+    let mut opened = loaded.open(MergeOptions::default()).expect("it aligns");
+    let deletion = taking(&mut opened, 1);
+    deletion.save(&opened.destination, None).expect("saved");
+    fixture.stage(&[("a.txt", RIGHT)]);
+    fixture.write("a.txt", NEWER);
+    assert_newer_file_stays(&fixture, &opened, &deletion);
+}
+
+/// The conflict of `a.txt`, changed to `LEFT` and deleted, with `on_disk` in the file as triad
+/// opens it, and the output that takes the deletion.
+fn deletion_over(
+    on_disk: &[u8],
+) -> (vcs_git::testing::Fixture, merge_session::resolve::Opened, EncodedOutput) {
+    let (fixture, _) = git_stopped(&[], &[("a.txt", files([Some(BASE), Some(LEFT), None]))]);
+    fixture.write("a.txt", on_disk);
+    let loaded = load(fixture.root().as_std_path(), Path::new("a.txt")).expect("it loads");
+    let mut opened = loaded.open(MergeOptions::default()).expect("it aligns");
+    let deletion = taking(&mut opened, 1);
+    (fixture, opened, deletion)
+}
+
+/// Check that `deletion` is refused while the file holds `NEWER`, which git has not stored, and
+/// goes in once the user deletes the file.
+fn assert_unstored_file_stays(
+    fixture: &vcs_git::testing::Fixture,
+    opened: &merge_session::resolve::Opened,
+    deletion: &EncodedOutput,
+) {
+    use merge_session::SaveError;
+    use vcs::VcsError;
+    let stages = git_stages(fixture, "a.txt");
+    let error = deletion.save(&opened.destination, None).expect_err("the file holds new work");
+    assert!(
+        matches!(&error, SaveError::Delete { path, source: VcsError::UnstoredFile } if path == "a.txt"),
+        "{error:?}"
+    );
+    assert_eq!(std::fs::read(fixture.root().join("a.txt")).expect("the file stays"), NEWER);
+    assert_eq!(git_stages(fixture, "a.txt"), stages);
+    std::fs::remove_file(fixture.root().join("a.txt")).expect("deleted by hand");
+    assert_eq!(deletion.save(&opened.destination, None).expect("saved"), RESOLVED);
+    assert_eq!(git_stages(fixture, "a.txt"), []);
+}
+
+#[test]
+fn a_deletion_keeps_an_unstaged_edit_made_after_the_conflict_opened() {
+    let (fixture, opened, deletion) = deletion_over(LEFT);
+    fixture.write("a.txt", NEWER);
+    assert_unstored_file_stays(&fixture, &opened, &deletion);
+}
+
+#[test]
+fn a_deletion_keeps_an_unstaged_edit_made_before_the_conflict_opened() {
+    let (fixture, opened, deletion) = deletion_over(NEWER);
+    assert_unstored_file_stays(&fixture, &opened, &deletion);
+}
+
+#[test]
+fn a_second_deletion_keeps_a_file_written_again_and_not_staged() {
+    let (fixture, opened, deletion) = deletion_over(LEFT);
+    deletion.save(&opened.destination, None).expect("saved");
+    fixture.write("a.txt", NEWER);
+    assert_unstored_file_stays(&fixture, &opened, &deletion);
+}
+
+/// `opened` with its last pick undone, saved with markers.
+fn save_markers(opened: &mut merge_session::resolve::Opened) {
+    use merge_core::document::{Command, OutputEnding};
+    opened.doc.apply(Command::Undo).expect("the pick is undone");
+    let written = EncodedOutput::new(&opened.doc, OutputEnding::Keep)
+        .expect("it encodes")
+        .save(&opened.destination, None)
+        .expect("saved with markers");
+    assert_eq!(written.code, ExitCode::Conflicts);
+}
+
+#[test]
+fn a_deletion_removes_markers_that_the_same_merge_wrote() {
+    let (fixture, mut opened, deletion) = deletion_over(LEFT);
+    save_markers(&mut opened);
+    assert_eq!(deletion.save(&opened.destination, None).expect("saved"), RESOLVED);
+    assert!(!fixture.root().join("a.txt").exists());
+}
+
+#[test]
+fn a_deletion_keeps_an_edit_made_after_a_save_with_markers() {
+    let (fixture, mut opened, deletion) = deletion_over(LEFT);
+    save_markers(&mut opened);
+    fixture.write("a.txt", NEWER);
+    assert_unstored_file_stays(&fixture, &opened, &deletion);
+}
+
+#[test]
+fn a_deletion_removes_a_file_whose_line_endings_git_converted() {
+    let (fixture, opened, deletion) = deletion_over(LEFT);
+    fixture.write(".gitattributes", b"*.txt text eol=crlf\n");
+    let crlf = String::from_utf8_lossy(LEFT).replace('\n', "\r\n");
+    fixture.write("a.txt", crlf.as_bytes());
+    assert_eq!(deletion.save(&opened.destination, None).expect("saved"), RESOLVED);
+    assert!(!fixture.root().join("a.txt").exists());
+}
+
+#[test]
+fn a_deletion_keeps_an_edit_that_a_clean_filter_removes() {
+    use merge_session::SaveError;
+    use vcs::VcsError;
+    let (fixture, opened, deletion) = deletion_over(LEFT);
+    fixture.append_config("[filter \"notes\"]\n\tclean = \"sed '/^NOTE/d'\"\n\tsmudge = cat\n");
+    fixture.write(".gitattributes", b"a.txt filter=notes\n");
+    let noted = [LEFT, b"NOTE keep me\n"].concat();
+    fixture.write("a.txt", &noted);
+    let error = deletion.save(&opened.destination, None).expect_err("git has no copy of the note");
+    assert!(
+        matches!(&error, SaveError::Delete { path, source: VcsError::UnstoredFile } if path == "a.txt"),
+        "{error:?}"
+    );
+    assert_eq!(on_disk(&fixture, "a.txt"), noted);
+    // Without the note, the file is what git checks out.
+    fixture.write("a.txt", LEFT);
+    assert_eq!(deletion.save(&opened.destination, None).expect("saved"), RESOLVED);
+    assert!(!fixture.root().join("a.txt").exists());
+}
+
+#[test]
+fn an_empty_result_of_two_files_stays_a_file() {
+    use gix::index::entry::Stage;
+    let (fixture, _) = git_stopped(&[], &[("a.txt", files([Some(BASE), Some(LEFT), Some(b"")]))]);
+    let loaded = load(fixture.root().as_std_path(), Path::new("a.txt")).expect("it loads");
+    let mut opened = loaded.open(MergeOptions::default()).expect("it aligns");
+    let saved = taking(&mut opened, 1).save(&opened.destination, None);
+    assert_eq!(saved.expect("saved"), RESOLVED);
+    assert_eq!(on_disk(&fixture, "a.txt"), b"");
+    assert_eq!(git_stages(&fixture, "a.txt"), [Stage::Unconflicted]);
+}
+
+#[test]
+fn a_side_deleted_against_an_empty_file_is_refused_since_both_read_as_no_text() {
+    for empty in [&b""[..], b"\xEF\xBB\xBF"] {
+        let (fixture, _) = git_stopped(&[], &[("a.txt", files([Some(BASE), Some(empty), None]))]);
+        fixture.write("a.txt", empty);
+        let error = load(fixture.root().as_std_path(), Path::new("a.txt")).expect_err("no text");
+        assert!(
+            matches!(&error, ResolveError::EmptyOrDeleted(path) if path == "a.txt"),
+            "{error:?}"
+        );
+        assert!(error.is_refusal());
+    }
+}
+
 #[test]
 fn a_file_opened_from_its_markers_alone_has_no_record() {
     let (fixture, _) = git_stopped(&[("clean.txt", b"c\n")], &[]);
@@ -927,6 +1188,7 @@ fn a_file_opened_from_its_markers_alone_has_no_record() {
     assert!(loaded.destination.record().is_none(), "{:?}", loaded.destination);
 }
 
+/// Tests that build a jj repository. `script/pre-commit` leaves them out (`.config/nextest.toml`).
 mod jj_repo {
     use super::*;
     use merge_core::document::Output;
@@ -1746,6 +2008,101 @@ mod jj_repo {
             vcs_jj::testing::Held::File(LEFT.to_vec())
         );
         assert_eq!(opened.destination.file(), None);
+    }
+
+    /// `left` against a deletion of `a.txt`, merged in a commit under the working copy.
+    fn deleted_right() -> (vcs_jj::testing::Fixture, vcs_jj::testing::Committed) {
+        let fixture = vcs_jj::testing::Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[("a.txt", BASE), ("k", b"k\n")]);
+        let left = fixture.commit_on(&[&base], "left", &[("a.txt", LEFT), ("k", b"k\n")]);
+        let right = fixture.commit_on(&[&base], "right", &[("k", b"k\n")]);
+        let merge = fixture.commit_merged(&[&left, &right], "merge", &[]);
+        fixture.check_out(&[&merge]);
+        fixture.check_out_to_disk();
+        (fixture, merge)
+    }
+
+    #[test]
+    fn taking_the_deleted_side_removes_the_file_from_the_working_copy_commit() {
+        use merge_core::document::{Command, OutputEnding};
+        let (fixture, _) = deleted_right();
+        let loaded = load(fixture.root().as_std_path(), Path::new("a.txt")).expect("it loads");
+        let mut opened = loaded.open(MergeOptions::default()).expect("it aligns");
+        let saved = taking(&mut opened, 1).save(&opened.destination, None);
+        assert_eq!(saved.expect("saved"), RESOLVED);
+        assert!(!fixture.root().join("a.txt").exists());
+        assert_eq!(fixture.held_at(0, "a.txt"), Held::Absent);
+        // Markers saved after it restore the conflict.
+        opened.doc.apply(Command::Undo).expect("the pick is undone");
+        EncodedOutput::new(&opened.doc, OutputEnding::Keep)
+            .expect("it encodes")
+            .save(&opened.destination, None)
+            .expect("saved with markers");
+        assert_eq!(fixture.held_at(0, "a.txt"), Held::Conflict);
+    }
+
+    #[test]
+    fn a_deletion_first_records_what_another_program_left_in_the_file() {
+        let (fixture, _) = deleted_right();
+        let loaded = load(fixture.root().as_std_path(), Path::new("a.txt")).expect("it loads");
+        let mut opened = loaded.open(MergeOptions::default()).expect("it aligns");
+        fixture.write("a.txt", NEWER);
+        taking(&mut opened, 1).save(&opened.destination, None).expect("saved");
+        assert_eq!(fixture.held_at(0, "a.txt"), Held::Absent);
+        assert_eq!(fixture.held_at(1, "a.txt"), Held::File(NEWER.to_vec()));
+    }
+
+    #[test]
+    fn a_second_deletion_keeps_a_file_that_the_snapshot_ignores() {
+        use merge_session::SaveError;
+        use vcs::VcsError;
+        let (fixture, _) = deleted_right();
+        let loaded = load(fixture.root().as_std_path(), Path::new("a.txt")).expect("it loads");
+        let mut opened = loaded.open(MergeOptions::default()).expect("it aligns");
+        let deletion = taking(&mut opened, 1);
+        deletion.save(&opened.destination, None).expect("saved");
+        fixture.write(".gitignore", b"a.txt\n");
+        fixture.write("a.txt", NEWER);
+        let error = deletion.save(&opened.destination, None).expect_err("jj has not stored it");
+        assert!(
+            matches!(&error, SaveError::Delete { path, source: VcsError::UnstoredFile } if path == "a.txt"),
+            "{error:?}"
+        );
+        assert_eq!(std::fs::read(fixture.root().join("a.txt")).expect("the file stays"), NEWER);
+    }
+
+    #[test]
+    fn taking_the_deleted_side_removes_the_file_from_the_commit() {
+        let (fixture, merge) = deleted_right();
+        let mut opened =
+            at_commit(&fixture, &merge.commit).open(MergeOptions::default()).expect("it aligns");
+        let saved = taking(&mut opened, 1).save(&opened.destination, None);
+        assert_eq!(saved.expect("saved"), RESOLVED);
+        assert_eq!(fixture.held_in(&fixture.latest(&merge), "a.txt"), Held::Absent);
+        assert!(!fixture.root().join("a.txt").exists());
+        let saved = taking(&mut opened, 0).save(&opened.destination, None);
+        assert_eq!(saved.expect("saved again"), RESOLVED);
+        assert_eq!(fixture.held_in(&fixture.latest(&merge), "a.txt"), Held::File(LEFT.to_vec()));
+    }
+
+    #[test]
+    fn a_side_deleted_against_an_empty_file_is_refused_in_a_commit() {
+        let fixture = vcs_jj::testing::Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[("a.txt", BASE)]);
+        let left = fixture.commit_on(&[&base], "left", &[("a.txt", b"")]);
+        let right = fixture.commit_on(&[&base], "right", &[]);
+        let merge = fixture.commit_merged(&[&left, &right], "merge", &[]);
+        let error = resolve::load_at_commit(
+            fixture.root().as_std_path(),
+            &merge.commit,
+            Path::new("a.txt"),
+            &Discovery::new(ConfigEnv::default()),
+        )
+        .expect_err("no text");
+        assert!(
+            matches!(&error, ResolveError::EmptyOrDeleted(path) if path == "a.txt"),
+            "{error:?}"
+        );
     }
 
     /// The automatic merge of `a.txt` in `merge` with every conflict taken from the left.

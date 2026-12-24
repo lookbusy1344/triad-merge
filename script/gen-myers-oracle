@@ -1,0 +1,98 @@
+#!/usr/bin/env -S python3 -I
+"""gen-myers-oracle: generate fixtures/oracle/myers-corpus.jsonl from `git merge-file`.
+
+Dev-time only; the product never runs git. Each line of the corpus is one case: base, left and
+right, and git's --diff3 output and exit code under the `myers` and `minimal` algorithms. git's
+exit code is the number of conflicts.
+
+The lines come from a small alphabet, so most diffs have more than one shortest edit script.
+The tie-breaks of git's Myers then decide where a conflict is. The long cases have lines that
+are common enough for git to discard them before the diff.
+
+Run from anywhere: script/gen-myers-oracle
+"""
+
+import json
+import pathlib
+import random
+import subprocess
+import sys
+import tempfile
+
+RNG_SEED = 0x3E4D1F
+SHORT_CASES, SHORT_LINES = 1200, (0, 14)
+LONG_CASES, LONG_LINES = 150, (60, 260)
+SHORT_EDITS, LONG_EDITS = (0, 4), (4, 24)
+MAX_RUN = 3
+NO_FINAL_NEWLINE = 0.15
+ALPHABET = "abcdefgh{}"
+INSERTED = "abcdXYZ{}"
+ALGORITHMS = ("myers", "minimal")
+LABELS = ("left", "base", "right")
+MAX_CONFLICTS = 127
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+OUT = ROOT / "fixtures" / "oracle" / "myers-corpus.jsonl"
+
+
+def edited(rng, lines, edits):
+    lines = list(lines)
+    for _ in range(rng.randint(*edits)):
+        at, run = rng.randint(0, len(lines)), rng.randint(1, MAX_RUN)
+        kind = rng.choice(["insert", "delete", "replace"])
+        new = [rng.choice(INSERTED) for _ in range(run)]
+        if kind == "insert":
+            lines[at:at] = new
+        elif kind == "delete":
+            del lines[at:at + run]
+        else:
+            lines[at:at + run] = new[:len(lines) - at]
+    return lines
+
+
+def text(rng, lines):
+    ending = "" if rng.random() < NO_FINAL_NEWLINE else "\n"
+    return "\n".join(lines) + ending if lines else ""
+
+
+def cases(rng):
+    for name, count, size, edits in (
+        ("short", SHORT_CASES, SHORT_LINES, SHORT_EDITS),
+        ("long", LONG_CASES, LONG_LINES, LONG_EDITS),
+    ):
+        for n in range(count):
+            base = [rng.choice(ALPHABET) for _ in range(rng.randint(*size))]
+            sides = [edited(rng, base, edits) for _ in range(2)]
+            yield f"{name}-{n:04}", *(text(rng, lines) for lines in (base, *sides))
+
+
+def merge(workdir, algorithm):
+    labels = [arg for label in LABELS for arg in ("-L", label)]
+    result = subprocess.run(
+        ["git", "merge-file", "-p", "--diff3", f"--diff-algorithm={algorithm}", *labels,
+         "left", "base", "right"],
+        cwd=workdir, capture_output=True, check=False,
+    )
+    if not 0 <= result.returncode < MAX_CONFLICTS or result.stderr:
+        sys.exit(f"git merge-file failed: {result.stderr.decode()}")
+    return {"exit": result.returncode, "output": result.stdout.decode()}
+
+
+def main():
+    rng = random.Random(RNG_SEED)
+    written = 0
+    with tempfile.TemporaryDirectory() as tmp, OUT.open("w") as out:
+        workdir = pathlib.Path(tmp)
+        for case_id, base, left, right in cases(rng):
+            inputs = {"base": base, "left": left, "right": right}
+            for name, content in inputs.items():
+                (workdir / name).write_bytes(content.encode())
+            record = {"id": case_id, **inputs}
+            record |= {algorithm: merge(workdir, algorithm) for algorithm in ALGORITHMS}
+            out.write(json.dumps(record, sort_keys=True) + "\n")
+            written += 1
+    print(f"{written} cases written to {OUT.relative_to(ROOT)}")
+
+
+if __name__ == "__main__":
+    main()

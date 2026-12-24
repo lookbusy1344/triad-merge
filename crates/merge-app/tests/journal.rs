@@ -20,6 +20,7 @@ use tempfile::TempDir;
 
 const RESTORE: &str = "Restore";
 const START_OVER: &str = "Start Over";
+const RESTORE_SESSION: &str = "Restore the previous session?";
 const DISCARD: &str = "Discard";
 const SAVE_AND_EXIT: &str = "Save & Exit";
 const OK: &str = "OK";
@@ -230,6 +231,116 @@ fn commands_while_the_offer_is_open_keep_the_crashed_journal(cx: &mut TestAppCon
     wait(cx, JOURNAL_DEBOUNCE);
     let kept = session.journal().expect("the crashed journal");
     assert_eq!(kept.commands().len(), 2, "a crash now still finds the first session");
+}
+
+/// A window whose save fails, open on the journal of a crashed session with one command. The
+/// offer of its restore is open, and the window has resolved its conflict with two commands.
+struct Offered {
+    session: Session,
+    output: PathBuf,
+    window: AnyWindowHandle,
+    view: Entity<MergeWindow>,
+}
+
+impl Offered {
+    fn new(cx: &mut TestAppContext) -> Self {
+        let offered = Self::before_the_offer(cx);
+        cx.run_until_parked();
+        assert!(cx.has_pending_prompt(), "a restore is offered");
+        work(cx, offered.window, &offered.view);
+        offered
+    }
+
+    /// The window as it shows, before its inputs are hashed and the restore is offered.
+    fn before_the_offer(cx: &mut TestAppContext) -> Self {
+        let session = Session::new();
+        let output = session.dir.path().join("no-such-dir").join("out");
+        let settings = WindowSettings {
+            destination: Some(merge_session::resolve::Destination::file_at(output.clone())),
+            ..session.settings()
+        };
+        let (window, view, _) = open_with(cx, conflict(MergeOptions::default()), &settings);
+        cx.run_until_parked();
+        set_caret(cx, &view, 0);
+        act(cx, window, |window, cx| window.input("crashed", cx));
+        wait(cx, JOURNAL_DEBOUNCE);
+        crash(cx, window, view);
+        let (window, view, _) = open_with(cx, conflict(MergeOptions::default()), &settings);
+        Self { session, output, window, view }
+    }
+
+    /// Make a save that fails before the inputs are hashed, then give `answer` to the offer.
+    fn save_before_the_offer(cx: &mut TestAppContext, answer: &str) -> Self {
+        let offered = Self::before_the_offer(cx);
+        work(cx, offered.window, &offered.view);
+        press(cx, offered.window, "secondary-q");
+        cx.run_until_parked();
+        assert_eq!(offered.journalled(), 1, "a crash now still finds the first session");
+        let mut offers = 0;
+        // The alert of the save and the offer come in either order.
+        while let Some((message, _)) = cx.pending_prompt() {
+            let is_offer = message == RESTORE_SESSION;
+            offers += usize::from(is_offer);
+            cx.simulate_prompt_answer(if is_offer { answer } else { "Keep Editing" });
+            cx.run_until_parked();
+        }
+        assert_eq!(offers, 1);
+        offered
+    }
+
+    fn journalled(&self) -> usize {
+        self.session.journal_for(&self.output).expect("a journal").commands().len()
+    }
+
+    /// Give `answer` to the offer once a save runs. The save then fails.
+    fn answer_during_a_save(&self, cx: &mut TestAppContext, answer: &str) {
+        cx.simulate_prompt_answer(answer);
+        press(cx, self.window, "secondary-q");
+        cx.run_until_parked();
+        cx.simulate_prompt_answer("Keep Editing");
+        cx.run_until_parked();
+    }
+}
+
+/// Each iteration orders the save and the search for a journal in its own way.
+#[gpui_kit::test(iterations = 20)]
+fn a_save_before_the_offer_keeps_the_crashed_journal_for_a_restore(cx: &mut TestAppContext) {
+    let offered = Offered::save_before_the_offer(cx, RESTORE);
+    assert_eq!(output(cx, &offered.view).0, "crasheda\nL\nR\nc\n");
+}
+
+/// Each iteration orders the save and the search for a journal in its own way.
+#[gpui_kit::test(iterations = 20)]
+fn start_over_after_a_save_before_the_offer_journals_this_session(cx: &mut TestAppContext) {
+    let offered = Offered::save_before_the_offer(cx, START_OVER);
+    assert_eq!(offered.journalled(), 2, "only this session's commands");
+}
+
+#[gpui_kit::test]
+fn a_save_while_the_offer_is_open_keeps_the_crashed_journal(cx: &mut TestAppContext) {
+    let offered = Offered::new(cx);
+    press(cx, offered.window, "secondary-q");
+    cx.run_until_parked();
+    assert_eq!(offered.journalled(), 1, "a crash now still finds the first session");
+}
+
+#[gpui_kit::test]
+fn start_over_during_a_save_that_fails_journals_this_session(cx: &mut TestAppContext) {
+    let offered = Offered::new(cx);
+    offered.answer_during_a_save(cx, START_OVER);
+    assert_eq!(offered.journalled(), 2, "only this session's commands");
+}
+
+/// Each iteration orders the save and the replay in its own way.
+#[gpui_kit::test(iterations = 10)]
+fn a_restore_during_a_save_that_fails_comes_after_it(cx: &mut TestAppContext) {
+    let offered = Offered::new(cx);
+    offered.answer_during_a_save(cx, RESTORE);
+    assert_eq!(output(cx, &offered.view).0, "crasheda\nL\nR\nc\n");
+    set_caret(cx, &offered.view, 0);
+    act(cx, offered.window, |window, cx| window.input("y", cx));
+    wait(cx, JOURNAL_DEBOUNCE);
+    assert_eq!(offered.journalled(), 2, "the crashed session's command and the new one");
 }
 
 #[gpui_kit::test]

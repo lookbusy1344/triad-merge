@@ -86,7 +86,7 @@ The engine. It changes decoded texts into aligned regions and holds the resoluti
 `diff::diff_lines` diffs two `Text`s into `Hunk`s under a `DiffOptions`. The options are the algorithm, the whitespace, line-ending, blank-line and case rules, and `ignore-pattern` regexes (`pattern`). The options change only the key under which triad interns a line, never its bytes.
 
 - `histogram` is a port of the histogram diff of git with the slider compaction of git. Thus conflicts occur where `git merge-file` puts them. With the indent heuristic of git, it serves the two-way diff, and the hunks are then those of `git diff --histogram`.
-- imara-diff serves `Myers` and `MyersMinimal`.
+- `gix-imara-diff`, under the name `imara_diff`, serves `Myers` and `MyersMinimal`.
 - `jj` wraps `jj_core::diff::ContentDiff` and `trivial_merge` for the semantics of jj (`DESIGN.md` §B2).
 
 ### 2.3 Alignment

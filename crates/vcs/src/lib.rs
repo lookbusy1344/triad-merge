@@ -336,6 +336,14 @@ pub enum VcsError {
     /// The file holds an unresolved conflict at the revision (jj records conflicts in commits).
     #[error("{path} is conflicted at {rev}")]
     Conflicted { path: Utf8PathBuf, rev: String },
+    /// The conflict a merge loaded left the repository through another program.
+    #[error("the conflict changed outside triad; the file is left as it is")]
+    ConflictMoved,
+    /// The working-tree file holds content that the repository does not.
+    #[error(
+        "the file holds changes that the repository has not stored; delete the file by hand to drop them"
+    )]
+    UnstoredFile,
     #[error("{0} has no index")]
     NoIndex(&'static str),
     /// jj's `immutable()` holds the commit, so jj would refuse to rewrite it.
@@ -382,6 +390,19 @@ pub trait ConflictSave: fmt::Debug + Send + Sync {
     ///
     /// [`VcsError`] when the file or repository cannot be read or written.
     fn save(&self, resolved: bool) -> Result<SaveRecord, VcsError>;
+
+    /// Make sure that a save can remove the working-tree file and lose no work of another
+    /// program. git must still hold the conflict or the last save of this merge. It must also
+    /// have the content of the file as a stage of the conflict or as that save, unless the
+    /// file is `as_written`: it holds the bytes that this merge last wrote there. jj takes the
+    /// file into a snapshot.
+    ///
+    /// # Errors
+    ///
+    /// [`VcsError::ConflictMoved`] when the conflict changed outside triad,
+    /// [`VcsError::UnstoredFile`] when the file holds content that the repository does not, and
+    /// another [`VcsError`] when the repository cannot be read or written.
+    fn prepare_removal(&self, as_written: bool) -> Result<(), VcsError>;
 }
 
 /// What a [`ConflictSave`] did with the repository.

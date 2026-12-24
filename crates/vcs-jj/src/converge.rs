@@ -268,7 +268,8 @@ pub struct InheritedConflict {
 pub struct MergedFile<'a> {
     /// Relative to the repository's root.
     pub path: &'a Utf8Path,
-    /// Conflict markers that jj reads back stay a conflict where jj left one.
+    /// Conflict markers that jj reads back stay a conflict where jj left one. Content without
+    /// text deletes the file where a side of that conflict does.
     pub content: &'a [u8],
     pub marker_length: usize,
 }
@@ -1246,10 +1247,9 @@ fn with_files(
         let path = RepoPathBuf::from_relative_path(file.path)
             .map_err(|_| VcsError::OutsideRepository(file.path.to_owned()))?;
         let value = match values.remove(&path) {
-            Some(value) => value,
-            None => {
-                tree.path_value(&path).block_on().map_err(backend("finding a path in a tree"))?
-            }
+            Some(value) if !value.is_absent() => value,
+            // An earlier fix that deletes the file leaves no value to read markers against.
+            _ => tree.path_value(&path).block_on().map_err(backend("finding a path in a tree"))?,
         };
         let value = match value.as_resolved() {
             Some(Some(TreeValue::File { executable, copy_id, .. })) => {

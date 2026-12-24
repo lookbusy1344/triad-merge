@@ -259,6 +259,8 @@ In a commit with descendants, each save rebases them, as each jj rewrite does. A
 
 To resolve without a window, run `triad-merge resolve --headless src/lib.rs`. It writes the automatic merge, with markers for the conflicts.
 
+If one side deleted the file, the pane of that side is empty. Pick that side for each conflict to delete the file. The same occurs if you remove all the text of the result. triad then deletes the file when you save. If the file of a different side is also empty, triad cannot know which side you want. It refuses the conflict, and you keep or delete the file by hand.
+
 ### Diff the working copy
 
 ```sh

@@ -77,9 +77,13 @@ pub(crate) trait Journaled: Sized + 'static {
     }
 
     /// Delete the journal's file on a background thread; then commands made since start a
-    /// new one.
+    /// new one. While a save carries the journal, wait for [`Journaled::journal_returned`].
     fn discard_journal(&mut self, cx: &mut Context<Self>) {
         self.tasks().cancel();
+        if self.journal().is_none() {
+            self.tasks().discard_due = true;
+            return;
+        }
         let Some(removal) = self.journal().and_then(|(journal, _)| journal.discard()) else {
             self.write_journal(cx);
             return;
@@ -88,6 +92,13 @@ pub(crate) trait Journaled: Sized + 'static {
             let result = cx.background_spawn(async move { removal.run() }).await;
             ignore_closed_view(this.update(cx, |this, cx| this.journal_removed(result, cx)));
         }));
+    }
+
+    /// A save gave the journal back: do the discard that came while it ran.
+    fn journal_returned(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.tasks().discard_due) {
+            self.discard_journal(cx);
+        }
     }
 
     /// Take the result of the journal's removal.
@@ -107,6 +118,8 @@ pub(crate) struct JournalTasks {
     pub(crate) waiting: Option<Task<()>>,
     /// The write or removal running on a background thread. One runs at a time.
     pub(crate) running: Option<Task<()>>,
+    /// A discard came while a save carried the journal.
+    discard_due: bool,
 }
 
 impl JournalTasks {
@@ -168,7 +181,11 @@ mod tests {
     fn a_write_waiting_for_a_pause_starts_the_next_itself() {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut journal = ready(dir.path());
-        let mut tasks = JournalTasks { waiting: Some(Task::ready(())), running: None };
+        let mut tasks = JournalTasks {
+            waiting: Some(Task::ready(())),
+            running: None,
+            ..JournalTasks::default()
+        };
         assert!(!tasks.written(&mut journal, WriteMode::Whole, 1, Ok(Written::Done)));
         assert!(journal.next_write().is_none());
     }
@@ -178,7 +195,11 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut journal = ready(dir.path());
         journal.record(Command::Clear { region: RegionIx::new(1) });
-        let mut tasks = JournalTasks { waiting: None, running: Some(Task::ready(())) };
+        let mut tasks = JournalTasks {
+            waiting: None,
+            running: Some(Task::ready(())),
+            ..JournalTasks::default()
+        };
         assert!(tasks.written(&mut journal, WriteMode::Whole, 1, Ok(Written::Done)));
         assert!(tasks.running.is_none());
     }
@@ -188,19 +209,30 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut journal = ready(dir.path());
         let removal = journal.discard().expect("a named journal");
-        let mut tasks = JournalTasks { waiting: None, running: Some(Task::ready(())) };
+        let mut tasks = JournalTasks {
+            waiting: None,
+            running: Some(Task::ready(())),
+            ..JournalTasks::default()
+        };
         assert!(tasks.removed(&mut journal, removal.run()));
         assert!(tasks.running.is_none());
         let removal = journal.discard().expect("a named journal");
-        let mut tasks = JournalTasks { waiting: Some(Task::ready(())), running: None };
+        let mut tasks = JournalTasks {
+            waiting: Some(Task::ready(())),
+            running: None,
+            ..JournalTasks::default()
+        };
         assert!(!tasks.removed(&mut journal, removal.run()));
         assert!(journal.next_write().is_some(), "the waiting write carries it");
     }
 
     #[test]
     fn cancel_drops_both_tasks() {
-        let mut tasks =
-            JournalTasks { waiting: Some(Task::ready(())), running: Some(Task::ready(())) };
+        let mut tasks = JournalTasks {
+            waiting: Some(Task::ready(())),
+            running: Some(Task::ready(())),
+            ..JournalTasks::default()
+        };
         tasks.cancel();
         assert!(tasks.waiting.is_none() && tasks.running.is_none());
     }

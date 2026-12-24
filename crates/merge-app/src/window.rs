@@ -40,6 +40,7 @@ use merge_core::document::{
 };
 use merge_core::index::{ByteOffset, Line, RegionIx};
 use merge_core::inherited::Inherited;
+use merge_core::journal::Journal;
 use merge_core::journal::RestoreError;
 use merge_core::merge3::{Inputs, Kind, LEFT, RIGHT, Source};
 use merge_core::suggest::{self, EditSuggestion};
@@ -48,6 +49,7 @@ use merge_core::unusual::Unusual;
 use merge_session::MergeRules;
 use merge_session::ending::{Closing, SaveFailed, Undone, UnresolvedSave};
 use merge_session::origin::{self, find_merge};
+use merge_session::recovery::FoundJournal;
 use merge_session::repository::Handoff;
 use merge_session::resolve::Destination;
 use merge_syntax::language::Language;
@@ -776,6 +778,11 @@ pub struct MergeWindow {
     copies: Vec<CopyIds>,
     /// The tasks that write the session's journal.
     journal: JournalTasks,
+    /// The journal of a restore that came during a save, for when the save ends.
+    restore_due: Option<Journal>,
+    /// The search for a crashed session's journal that ended during a save, for when the save
+    /// ends.
+    found_due: Option<FoundJournal>,
     result: Entity<EditorState>,
     regions: RangeDecorationCollection,
     /// The bar at the result's left edge beside the highlighted region.
@@ -1102,6 +1109,8 @@ impl MergeWindow {
             file_names: settings.file_names.clone(),
             copies: settings.copies.clone(),
             journal: JournalTasks::default(),
+            restore_due: None,
+            found_due: None,
             session: match settings.editing {
                 Editing::Allowed => Session::new(doc, save_target(settings), recovery),
                 Editing::ReadOnly => Session::read_only(doc, save_target(settings)),

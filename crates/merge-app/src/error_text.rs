@@ -174,7 +174,7 @@ impl Namer {
             SaveError::Record { path, source, .. } => {
                 self.about_with("err-not-recorded", path.as_str(), source)
             }
-            SaveError::Commit { path, source } => {
+            SaveError::Delete { path, source } | SaveError::Commit { path, source } => {
                 self.about_with("err-cannot-write", path.as_str(), source)
             }
         }
@@ -234,6 +234,8 @@ impl Namer {
                 "err-shallow-history",
                 &[("path", path.as_str().into()), ("commit", commit.into())],
             ),
+            VcsError::ConflictMoved => self.say("err-conflict-moved", &[]),
+            VcsError::UnstoredFile => self.say("err-unstored-file", &[]),
             VcsError::NoIndex(name) => self.say("err-no-index", &[("name", (*name).into())]),
             VcsError::BadConfig { key, value } => {
                 let value = format!("{value:?}");
@@ -483,6 +485,7 @@ impl Namer {
             ResolveError::DeletedEverywhere(path) => {
                 self.about("err-deleted-everywhere", path.as_str())
             }
+            ResolveError::EmptyOrDeleted(path) => self.about("err-empty-or-deleted", path.as_str()),
             ResolveError::ResolvedInWorkingTree(path) => {
                 self.about("err-resolved-in-tree", path.as_str())
             }

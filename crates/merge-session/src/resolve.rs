@@ -22,7 +22,11 @@ use vcs_jj::{Freshness, Interdiff, JjRepository, NumberedLabel, Rewrite};
 use crate::backend;
 use crate::jj_native::EarlierSource;
 use crate::repository::{Discovery, RunRepository};
-use crate::{DocumentError, ExitCode, MarkerLimitError, Recorded, SaveError, decode_text};
+use crate::stamp::Stamp;
+use crate::{
+    DocumentError, EncodedOutput, ExitCode, MarkerLimitError, Recorded, SaveError, WriteError,
+    decode_text, io,
+};
 
 /// A conflict, loaded as a merge's inputs.
 #[derive(Debug)]
@@ -141,6 +145,11 @@ pub struct Record {
     path: Utf8PathBuf,
     discovery: Discovery,
     save: Option<Arc<dyn vcs::ConflictSave>>,
+    /// A side of the conflict holds no file, so a resolution without text is the deletion.
+    deletable: bool,
+    /// What the last save of this merge wrote to the file. Every copy of the record shares it,
+    /// so a save run on a copy sets it for all.
+    written: Arc<Mutex<Stamp>>,
 }
 
 /// A jj commit's conflict that `resolve -r` opened: each save writes the result into the
@@ -220,6 +229,45 @@ impl Record {
         SaveError::Record { path: self.path.clone(), code, source }
     }
 
+    /// Whether a save of `output` leaves no file at the path: it takes the deleted side.
+    pub(crate) fn deletes(&self, output: &EncodedOutput) -> bool {
+        self.deletable && output.resolved_empty()
+    }
+
+    /// Remember that a save wrote `bytes` to the file.
+    pub(crate) fn wrote(&self, bytes: &[u8]) {
+        if self.deletable {
+            self.set_written(Stamp::of(bytes));
+        }
+    }
+
+    fn set_written(&self, stamp: Stamp) {
+        // A poisoned lock still holds a whole stamp: the lock guards one assignment.
+        *self.written.lock().unwrap_or_else(PoisonError::into_inner) = stamp;
+    }
+
+    /// Remove the file at `file`, if there is one, unless that loses content which the
+    /// repository has not stored ([`vcs::ConflictSave::prepare_removal`]).
+    ///
+    /// # Errors
+    ///
+    /// [`SaveError::Delete`] when the repository gives a reason to keep the file, and
+    /// [`SaveError::Write`] when it cannot be read or removed. It then stays.
+    pub(crate) fn delete(&self, file: &Path) -> Result<(), SaveError> {
+        let fail = |source| WriteError { path: file.to_owned(), source };
+        if let Some(metadata) = io::metadata_of(file).map_err(fail)? {
+            let written = *self.written.lock().unwrap_or_else(PoisonError::into_inner);
+            let as_written = metadata.is_file() && Stamp::read(file).map_err(fail)? == written;
+            if let Some(save) = &self.save {
+                save.prepare_removal(as_written)
+                    .map_err(|source| SaveError::Delete { path: self.path.clone(), source })?;
+            }
+            io::remove_file(file)?;
+        }
+        self.set_written(Stamp::Absent);
+        Ok(())
+    }
+
     fn record(&self, repo: &mut dyn Repository, resolved: bool) -> Result<Recorded, VcsError> {
         let recorded = if let Some(save) = &self.save {
             let recorded = Recorded::of(save.save(resolved)?);
@@ -277,7 +325,8 @@ impl InCommit {
         self.previewed = Some(preview.operation.clone());
     }
 
-    /// Write `content`, the encoded result, into the commit; on a `dry_run`, only report
+    /// Write `content`, the encoded result, into the commit. Content without text deletes the
+    /// path where the conflict has a deleted side. On a `dry_run`, only report
     /// what the write would do: the stack window's preview (spec §7.5.1).
     ///
     /// # Errors
@@ -570,6 +619,9 @@ pub enum ResolveError {
     NotAFile { path: Utf8PathBuf, term: String, kind: EntryKind },
     #[error("{0} is deleted on every side; nothing to merge")]
     DeletedEverywhere(Utf8PathBuf),
+    /// The text of the merge cannot show which of the two a resolution takes.
+    #[error("{0} is empty on one side and deleted on another; keep or delete it by hand")]
+    EmptyOrDeleted(Utf8PathBuf),
     #[error(
         "{0} has no conflict markers left in the working tree; mark it resolved, or restore the markers to merge it again"
     )]
@@ -608,6 +660,7 @@ impl ResolveError {
                 | Self::NotAFile { .. }
                 | Self::WorkingTreeNotText { .. }
                 | Self::DeletedEverywhere(_)
+                | Self::EmptyOrDeleted(_)
                 | Self::ResolvedInWorkingTree(_)
                 | Self::Markers { .. }
                 | Self::MarkerLimit { .. }
@@ -691,13 +744,21 @@ pub fn load(
             path: relative.clone(),
             discovery,
             save: None,
+            deletable: false,
+            written: Arc::new(Mutex::new(Stamp::Absent)),
         });
         return from_markers(relative, file, Some(repo.kind()), record, limit);
     };
     let recorded = repo.recorded(&relative)?;
     let save = repo.conflict_save(&relative)?;
-    let record =
-        Some(Record { root: repo.root().to_owned(), path: relative.clone(), discovery, save });
+    let record = Some(Record {
+        root: repo.root().to_owned(),
+        path: relative.clone(),
+        discovery,
+        save,
+        deletable: has_absent(&conflict.sides),
+        written: Arc::new(Mutex::new(Stamp::Absent)),
+    });
     if conflict.sides.iter().all(|side| side.content == TermContent::Absent) {
         return Err(ResolveError::DeletedEverywhere(relative));
     }
@@ -705,7 +766,7 @@ pub fn load(
     if working.as_ref().is_some_and(|(_, content)| !markers::has_conflict_start(content)) {
         return Err(ResolveError::ResolvedInWorkingTree(relative));
     }
-    let (sides, side_labels) = decode(&relative, "side", conflict.sides, limit)?;
+    let (sides, side_labels) = decode_sides(&relative, conflict.sides, limit)?;
     let (bases, base_labels) = decode(&relative, "base", conflict.bases, limit)?;
     let inputs = Inputs::new(sides, bases)
         .map_err(|source| ResolveError::Shape { path: relative.clone(), source })?;
@@ -766,7 +827,7 @@ pub fn load_at_commit(
     if conflict.sides.iter().all(|side| side.content == TermContent::Absent) {
         return Err(ResolveError::DeletedEverywhere(relative));
     }
-    let (sides, side_labels) = decode(&relative, "side", conflict.sides, discovery.limit())?;
+    let (sides, side_labels) = decode_sides(&relative, conflict.sides, discovery.limit())?;
     let (bases, base_labels) = decode(&relative, "base", conflict.bases, discovery.limit())?;
     let inputs = Inputs::new(sides, bases)
         .map_err(|source| ResolveError::Shape { path: relative.clone(), source })?;
@@ -828,6 +889,32 @@ fn decode(
         .enumerate()
         .map(|(i, term)| text(path, &format!("{role} {}", i + 1), term, limit))
         .collect()
+}
+
+/// Whether one of `sides` holds no file.
+fn has_absent(sides: &[ConflictTerm]) -> bool {
+    sides.iter().any(|side| side.content == TermContent::Absent)
+}
+
+/// The text and title of each side of a conflict that a save resolves.
+///
+/// # Errors
+///
+/// [`ResolveError::EmptyOrDeleted`] when one side holds no file and another holds a file
+/// without text, and the errors of a term that is not text.
+fn decode_sides(
+    path: &Utf8Path,
+    sides: Vec<ConflictTerm>,
+    limit: ByteLimit,
+) -> Result<(Vec<Text>, Vec<String>), ResolveError> {
+    let files: Vec<bool> = sides.iter().map(|side| side.content != TermContent::Absent).collect();
+    let decoded = decode(path, "side", sides, limit)?;
+    let empty_file =
+        files.iter().zip(&decoded.0).any(|(&file, text)| file && text.content().is_empty());
+    if empty_file && files.contains(&false) {
+        return Err(ResolveError::EmptyOrDeleted(path.to_owned()));
+    }
+    Ok(decoded)
 }
 
 /// The working-tree `file` of a conflict with `sides`, its encoding and content, when the VCS wrote markers
