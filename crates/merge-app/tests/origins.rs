@@ -1128,7 +1128,7 @@ mod jj_repo {
             let chip = shown.chip.expect("the chip names the change");
             assert_eq!(chip.id.text, side.change_id[..JJ_SHORT_ID]);
             let [group, chip, button] =
-                [title_box_id(pane), revision_chip_id(pane), collapse_id(pane)]
+                [title_box_id(pane), revision_chip_id(pane), collapse_id(Source::Side(pane))]
                     .map(|id| common::bounds(cx, window, id));
             assert_eq!(chip.left() - group.left(), gpui_kit::px(4.));
             assert!(chip.right() < group.right());

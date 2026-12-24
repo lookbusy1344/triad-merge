@@ -41,6 +41,7 @@ pub use vcs::split::{
 
 use std::collections::HashMap;
 use std::error::Error;
+use std::slice;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -729,17 +730,17 @@ impl JjRepository {
             .ok_or_else(|| VcsError::UnknownRevision(id.to_string()))
     }
 
-    /// The one nearest common ancestor of `one` and `two`; none when there is none, or
-    /// several.
+    /// The one nearest common ancestor of the commits `one` and the commits `two`. None when
+    /// there is none, or several.
     fn single_merge_base(
         &self,
-        one: &jj_lib::backend::CommitId,
-        two: &jj_lib::backend::CommitId,
+        one: &[jj_lib::backend::CommitId],
+        two: &[jj_lib::backend::CommitId],
     ) -> Result<Option<jj_lib::backend::CommitId>, VcsError> {
         let bases = self
             .repo
             .index()
-            .common_ancestors(std::slice::from_ref(one), std::slice::from_ref(two))
+            .common_ancestors(one, two)
             .block_on()
             .map_err(backend("finding a merge base"))?;
         Ok(<[_; 1]>::try_from(bases).ok().map(|[base]| base))
@@ -989,7 +990,9 @@ impl Repository for JjRepository {
         two: &vcs::CommitId,
     ) -> Result<Option<vcs::CommitId>, VcsError> {
         let (one, two) = (self.commit_by_id(one)?, self.commit_by_id(two)?);
-        Ok(self.single_merge_base(one.id(), two.id())?.map(|base| commit_id(&base)))
+        Ok(self
+            .single_merge_base(slice::from_ref(one.id()), slice::from_ref(two.id()))?
+            .map(|base| commit_id(&base)))
     }
 
     fn parents(&self, id: &vcs::CommitId) -> Result<Vec<vcs::CommitId>, VcsError> {
@@ -1067,18 +1070,18 @@ impl Repository for JjRepository {
     fn merge_candidates(&self) -> Result<vcs::MergeCandidates, VcsError> {
         let wc = self.working_copy_commit()?;
         let parents = wc.parent_ids();
-        // The base every parent shares: each further parent's merge base with the base so far.
-        let base = match parents {
-            [first, rest @ ..] if !rest.is_empty() => {
-                rest.iter().try_fold(Some(first.clone()), |base, parent| match base {
-                    Some(base) => self.single_merge_base(&base, parent),
-                    None => Ok(None),
-                })?
+        // jj merges the parents in order, each over its merge base with those before it.
+        let bases = (1..parents.len())
+            .map(|n| self.single_merge_base(&parents[..n], &parents[n..=n]))
+            .collect::<Result<Option<Vec<_>>, _>>()?
+            .unwrap_or_default();
+        let every = std::iter::once(wc.id()).chain(parents).chain(&bases).map(commit_id);
+        let shared = every.fold(Vec::new(), |mut shared, id| {
+            if !shared.contains(&id) {
+                shared.push(id);
             }
-            _ => None,
-        };
-        let shared =
-            std::iter::once(wc.id()).chain(parents).chain(base.as_ref()).map(commit_id).collect();
+            shared
+        });
         Ok(vcs::MergeCandidates { shared, ..vcs::MergeCandidates::default() })
     }
 

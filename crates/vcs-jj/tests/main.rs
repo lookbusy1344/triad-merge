@@ -778,6 +778,26 @@ fn every_term_of_a_wider_merge_may_hold_the_working_copy_a_parent_or_their_merge
 }
 
 #[test]
+fn parents_on_different_bases_offer_the_base_of_each_parent() {
+    let fixture = Fixture::new();
+    let first = fixture.commit_on(&[], "first", &[("a.txt", b"first\n")]);
+    let x = fixture.commit_on(&[&first], "x", &[("a.txt", b"x\n")]);
+    let second = fixture.commit_on(&[&first], "second", &[("a.txt", b"second\n")]);
+    let y = fixture.commit_on(&[&second], "y", &[("a.txt", b"y\n")]);
+    let z = fixture.commit_on(&[&second], "z", &[("a.txt", b"z\n")]);
+    let bases = |parents: [&vcs_jj::testing::Committed; 3]| {
+        let merge = fixture.commit_on(&parents, "merge", &[("a.txt", b"merged\n")]);
+        fixture.edit(&merge);
+        let candidates = fixture.open().merge_candidates().expect("the candidates are found");
+        // After `@` and its three parents.
+        candidates.shared[4..].to_vec()
+    };
+    assert_eq!(bases([&y, &z, &x]), [id(&second), id(&first)]);
+    // `z` meets `y` at its base, not at the base of `x` and `y`.
+    assert_eq!(bases([&x, &y, &z]), [id(&first), id(&second)]);
+}
+
+#[test]
 fn parents_without_one_common_merge_base_offer_none() {
     let fixture = Fixture::new();
     let base = fixture.commit_on(&[], "base", &[("a.txt", b"a\n")]);

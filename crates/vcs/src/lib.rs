@@ -555,7 +555,8 @@ pub trait Repository: Send {
     /// The commits each term of a merge in the working copy may hold (spec §7.3). git: side 0
     /// (ours) is `HEAD`; base 0 and side 1 (theirs) follow the operation stopped on the
     /// conflict, and are empty without one; git merges no wider. jj: every term shares `@`,
-    /// each parent of `@` in order, and with several parents their one common merge base.
+    /// each parent of `@` in order, and the merge base of each further parent with those
+    /// before it, or none of these bases when one parent has several.
     ///
     /// # Errors
     ///

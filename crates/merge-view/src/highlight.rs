@@ -129,6 +129,11 @@ fn spans(doc: &MergeDocument, region: &Region, sources: &[Source], offset: usize
                 Some((_, None)) => CellSpans::WholeLine,
                 Some((_, Some(hunks))) => ranges(hunks.iter().map(|h| h.after.clone())),
             },
+            // The diffs are over the reference base, so its bytes are not those of a line that
+            // is different in another base.
+            Source::Base(_) if line(source) != line(Source::Base(REFERENCE_BASE)) => {
+                CellSpans::None
+            }
             Source::Base(_) => {
                 if diffs.iter().any(|(_, hunks)| hunks.is_none()) {
                     CellSpans::WholeLine
@@ -172,10 +177,11 @@ fn range(region: &Region, source: Source) -> Range<usize> {
 #[cfg(test)]
 #[expect(clippy::single_range_in_vec_init, reason = "spans are lists of ranges, often of one")]
 mod tests {
-    use merge_core::testing::{doc, doc_with};
+    use merge_core::testing::{doc, doc_with, text};
     use std::fmt::Write as _;
 
-    use merge_core::document::{Command, EditBatch, MergeOptions, TextPatch};
+    use merge_core::document::{Command, EditBatch, Labels, MergeOptions, TextPatch};
+    use merge_core::merge3::Inputs;
 
     use super::*;
     use merge_core::diff::{DiffOptions, Similarity};
@@ -221,6 +227,17 @@ mod tests {
             row(&d, PaneSet::LeftBaseRight, 0),
             [at(&[0..1]), at(&[0..1, 4..5]), at(&[4..5])]
         );
+    }
+
+    #[test]
+    fn a_line_of_a_different_base_takes_no_marks_from_the_reference_base() {
+        let texts = |all: &[&str]| all.iter().map(|one| text(one)).collect();
+        let inputs = Inputs::new(texts(&["aXcd\n", "aYcd\n", "aZcd\n"]), texts(&["abcd\n", "é\n"]))
+            .expect("three sides, two bases");
+        let panes = PaneSet::sides(3).with_base(true, &inputs);
+        let doc = MergeDocument::new(inputs, MergeOptions::default(), Labels::none());
+        let doc = doc.expect("no labels");
+        assert_eq!(row(&doc, panes, 0)[..2], [at(&[1..2]), CellSpans::None]);
     }
 
     #[test]

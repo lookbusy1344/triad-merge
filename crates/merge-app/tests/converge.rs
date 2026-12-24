@@ -23,6 +23,7 @@ mod jj_repo {
     use merge_core::document::MergeOptions;
     use merge_core::index::RegionIx;
     use merge_core::inherited::Inherited;
+    use merge_core::merge3::Source;
     use merge_session::invocation::{ConvergeChoices, ConvergeReview};
     use merge_session::jj_native::ConvergeValue;
     use merge_session::jj_native::ConvergeValue::{Author, Description, Parents};
@@ -985,7 +986,7 @@ mod jj_repo {
             assert_eq!(chips, [format!("/{pane}"), short(copy).to_string()]);
             // One box holds them, apart from the collapse button.
             let group = bounds(cx, window, title_box_id(pane));
-            let button = bounds(cx, window, collapse_id(pane));
+            let button = bounds(cx, window, collapse_id(Source::Side(pane)));
             let [number, commit] = copy_chip_ids(pane).map(|id| bounds(cx, window, id));
             assert_eq!(button.left() - group.right(), px(4.));
             assert_eq!(number.left() - group.left(), px(4.));
@@ -1012,7 +1013,7 @@ mod jj_repo {
                 let column = bounds(cx, window, cell_id(pane, RowIx::new(0)));
                 let [_, commit] = copy_chip_ids(pane).map(|id| bounds(cx, window, id));
                 let group = bounds(cx, window, title_box_id(pane));
-                let button = bounds(cx, window, collapse_id(pane));
+                let button = bounds(cx, window, collapse_id(Source::Side(pane)));
                 assert_eq!(button.size.width, px(18.), "{width}, {pane}");
                 assert!(commit.right() <= group.right(), "{width}, {pane}");
                 assert_eq!(button.left() - group.right(), px(4.), "{width}, {pane}");

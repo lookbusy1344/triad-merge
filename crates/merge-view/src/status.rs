@@ -202,7 +202,12 @@ pub fn pane_headings<'a>(
                 Source::Side(i) => labels.side(i),
                 Source::Base(i) => labels.base(i),
             };
-            let role = name(Role::of(doc, source));
+            let role = name(match (Role::of(doc, source), source) {
+                (Role::BaseOf(_), Source::Base(i)) => {
+                    panes.base_number(i).map_or(Role::Base, Role::BaseOf)
+                }
+                (role, _) => role,
+            });
             // The number in the title of a side is not its place, which the role counts.
             let numbered = matches!(source, Source::Side(i) if labels.copy_number(i).is_some());
             let has_role = doc.inputs().is_three_way() || !numbered;

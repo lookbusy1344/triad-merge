@@ -240,9 +240,11 @@ triad-merge resolve           # the first conflicted file, then the next after e
 triad-merge resolve src/lib.rs
 ```
 
-A conflict of more than two sides shows each side in a separate pane. triad counts the sides as jj shows them: jj removes pairs of terms that cancel. The conflict badge in the toolbar gives the sides that the current conflict keeps: `Conflict 3 of 10 · 2 of 3 sides · 5 unresolved`. A side that jj removes from a conflict has no colour and no `!` there.
+A conflict of more than two sides shows each side in a separate pane. triad counts the sides as jj shows them: jj removes pairs of terms that cancel. The conflict badge in the toolbar gives the sides that the current conflict keeps: `Conflict 3 of 10 · 2 of 3 sides · 5 unresolved`. A side that jj removes from a conflict has no colour and no `!` there. ⌘B (Ctrl+B) shows the base at the far left. If the bases have different texts, each has its own pane: `Base 1`, `Base 2`.
 
-To give more space to the other panes, click the button after the title of a pane. The pane becomes a narrow strip with the number of its side. The strip keeps the `!` of each conflict of that side. Click the strip to open the pane again. This does not change the merge.
+![A merge of three sides: the base at the far left, side 1, side 2 as a narrow strip with its number and the mark of each conflict, and side 3, over the result. Each title has a change ID, a description and a button to collapse the pane](../images/sides.png)
+
+To give more space to the other panes, click the button after the title of a pane. The pane becomes a narrow strip with the number of its side, or `B` for the base. The strip keeps the `!` of each conflict of that pane. Click the strip to open the pane again. This does not change the merge.
 
 Each save is a separate jj operation, `save PATH in triad`. `jj undo` reverts it. A save with conflicts left exits with code 1. The commit keeps them as a conflict with fewer hunks. You can make new commits on it, and come back later:
 

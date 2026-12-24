@@ -900,6 +900,7 @@ triad-merge resolve s.txt
 - [ ] The badge of the first conflict reads `Conflict 1 of 2 · 3 of 3 sides · 2 unresolved`. The badge of the second reads `Conflict 2 of 2 · 2 of 3 sides · 2 unresolved`.
 - [ ] At the second conflict, the pane of `three` has no band and no `!`.
 - [ ] Collapse `three` with the button in its heading. It becomes a strip with `3` and one `!`, at the first conflict, and the other panes get wider. Click the strip. The pane opens again.
+- [ ] ⌘B shows one `BASE` pane at the far left, with the change ID chip of `Add the price list`. Collapse it. It becomes a strip with `B` and two `!`. ⌘B hides it.
 - [ ] ⌘W with no picks closes at once: exit `2`, `s.txt` unchanged.
 
 Without a window, more than two sides write jj's snapshot style:

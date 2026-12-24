@@ -2,16 +2,19 @@
 //! collapses to a strip, and opens again.
 
 use gpui_kit::{AnyWindowHandle, Entity, Pixels, TestAppContext, px, size};
-use merge_app::MergeWindow;
+use merge_app::toolbar::Tool;
 use merge_app::window::{
     CONFLICT_BADGE_ID, cell_id, collapse_id, input_match_next_id, strip_cell_id, strip_heading_id,
     strip_mark_id, strip_number_id,
 };
+use merge_app::{MergeWindow, WindowSettings};
 use merge_core::document::{Labels, MergeDocument, MergeOptions};
-use merge_core::merge3::Inputs;
+use merge_core::merge3::{Inputs, Source};
 use merge_view::rows::RowIx;
 
-use crate::common::{bounds, click_and_wait, doc, label, open, shown, text, viewport_width};
+use crate::common::{
+    bounds, click_and_wait, doc, is_toggled, label, open, open_with, shown, text, viewport_width,
+};
 use crate::input_find::{searching, set_query};
 
 /// STYLE.md § Top panes: the strip of a collapsed side.
@@ -45,39 +48,41 @@ fn widths<const N: usize>(cx: &mut TestAppContext, window: AnyWindowHandle) -> [
 fn a_collapsed_side_gives_its_width_to_the_others_and_opens_again(cx: &mut TestAppContext) {
     let (window, view) = open(cx, three_sides());
     let badge = label(cx, window, CONFLICT_BADGE_ID);
-    click_and_wait(cx, window, collapse_id(1));
+    click_and_wait(cx, window, collapse_id(Source::Side(1)));
     assert_eq!(titles(cx, &view), ["Side 1", "Side 3"]);
     let each = (viewport_width(cx, window) - STRIP) / 2.;
     for width in widths::<2>(cx, window) {
         assert!((width - each).abs() <= ROUNDING, "{width:?}, not {each:?}");
     }
     // The strip is between the panes, in the headings and in the rows.
-    let strips = [strip_heading_id(1), strip_cell_id(1, 0)].map(|id| bounds(cx, window, id));
+    let strips = [strip_heading_id(Source::Side(1)), strip_cell_id(Source::Side(1), 0)]
+        .map(|id| bounds(cx, window, id));
     let [left, right] = [0, 1].map(|pane| bounds(cx, window, cell_id(pane, RowIx::new(0))));
     for strip in strips {
         assert_eq!(strip.size.width, STRIP);
         assert_eq!((strip.left(), strip.right()), (left.right(), right.left()));
     }
-    assert_eq!(label(cx, window, strip_heading_id(1)), "Expand Side 2");
+    assert_eq!(label(cx, window, strip_heading_id(Source::Side(1))), "Expand Side 2");
     // The button is beside the short title, in the left half of its heading.
-    let button = bounds(cx, window, collapse_id(0));
+    let button = bounds(cx, window, collapse_id(Source::Side(0)));
     assert!(button.right() < left.center().x);
     // The merge does not change.
     assert_eq!(label(cx, window, CONFLICT_BADGE_ID), badge);
 
-    click_and_wait(cx, window, strip_heading_id(1));
+    click_and_wait(cx, window, strip_heading_id(Source::Side(1)));
     assert_eq!(titles(cx, &view), ["Side 1", "Side 2", "Side 3"]);
-    assert!(!shown(cx, window, strip_heading_id(1)));
+    assert!(!shown(cx, window, strip_heading_id(Source::Side(1))));
 }
 
 #[gpui_kit::test]
 fn a_strip_marks_only_the_conflicts_of_its_side(cx: &mut TestAppContext) {
     let (window, view) = open(cx, three_sides());
-    click_and_wait(cx, window, collapse_id(2));
-    let marks = [0, 1, 2].map(|row| shown(cx, window, strip_mark_id(2, RowIx::new(row))));
+    click_and_wait(cx, window, collapse_id(Source::Side(2)));
+    let marks =
+        [0, 1, 2].map(|row| shown(cx, window, strip_mark_id(Source::Side(2), RowIx::new(row))));
     assert_eq!(marks, [true, false, false]);
     // A click on a row of the strip opens the side too.
-    click_and_wait(cx, window, strip_cell_id(2, 1));
+    click_and_wait(cx, window, strip_cell_id(Source::Side(2), 1));
     assert_eq!(titles(cx, &view).len(), 3);
 }
 
@@ -85,10 +90,10 @@ fn a_strip_marks_only_the_conflicts_of_its_side(cx: &mut TestAppContext) {
 fn the_last_open_side_has_no_button(cx: &mut TestAppContext) {
     let (window, view) = open(cx, three_sides());
     let top = bounds(cx, window, cell_id(0, RowIx::new(0))).top();
-    click_and_wait(cx, window, collapse_id(0));
-    click_and_wait(cx, window, collapse_id(1));
+    click_and_wait(cx, window, collapse_id(Source::Side(0)));
+    click_and_wait(cx, window, collapse_id(Source::Side(1)));
     assert_eq!(titles(cx, &view), ["Side 3"]);
-    assert!(!shown(cx, window, collapse_id(2)));
+    assert!(!shown(cx, window, collapse_id(Source::Side(2))));
     // The headings keep their height, so the rows do not move.
     assert_eq!(bounds(cx, window, cell_id(0, RowIx::new(0))).top(), top);
 }
@@ -96,8 +101,8 @@ fn the_last_open_side_has_no_button(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_three_way_merge_has_no_button(cx: &mut TestAppContext) {
     let (window, _) = open(cx, doc("a\n", "b\n", "c\n"));
-    assert!(!shown(cx, window, collapse_id(0)));
-    assert!(!shown(cx, window, collapse_id(1)));
+    assert!(!shown(cx, window, collapse_id(Source::Side(0))));
+    assert!(!shown(cx, window, collapse_id(Source::Side(1))));
 }
 
 #[gpui_kit::test]
@@ -109,10 +114,74 @@ fn a_long_title_leaves_the_button_and_the_controls_of_a_search_in_view(cx: &mut 
     assert!(shown(cx, window, input_match_next_id(0)));
     for pane in 0..3 {
         let column = bounds(cx, window, cell_id(pane, RowIx::new(0)));
-        let button = bounds(cx, window, collapse_id(pane));
+        let button = bounds(cx, window, collapse_id(Source::Side(pane)));
         assert_eq!(button.size.width, px(18.));
         assert!(button.left() >= column.left() && button.right() <= column.right(), "{pane}");
     }
+}
+
+#[gpui_kit::test]
+fn the_base_opens_at_the_left_once_for_all_equal_bases(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, three_sides());
+    click_and_wait(cx, window, Tool::BasePane.id());
+    assert_eq!(titles(cx, &view), ["Base", "Side 1", "Side 2", "Side 3"]);
+    assert!(is_toggled(cx, window, Tool::BasePane.id()));
+    // The base collapses as a side does, and its strip marks each conflict.
+    click_and_wait(cx, window, collapse_id(Source::Base(0)));
+    assert_eq!(titles(cx, &view), ["Side 1", "Side 2", "Side 3"]);
+    assert_eq!(bounds(cx, window, strip_heading_id(Source::Base(0))).left(), px(0.));
+    assert_eq!(label(cx, window, strip_heading_id(Source::Base(0))), "Expand Base");
+    let marks =
+        [0, 1, 2].map(|row| shown(cx, window, strip_mark_id(Source::Base(0), RowIx::new(row))));
+    assert_eq!(marks, [true, false, true]);
+    assert!(is_toggled(cx, window, Tool::BasePane.id()));
+
+    click_and_wait(cx, window, Tool::BasePane.id());
+    assert!(!shown(cx, window, strip_heading_id(Source::Base(0))));
+    assert!(!is_toggled(cx, window, Tool::BasePane.id()));
+}
+
+#[gpui_kit::test]
+fn different_bases_each_have_a_numbered_pane(cx: &mut TestAppContext) {
+    let sides = ["X\n", "Y\n", "Z\n"].map(text).to_vec();
+    let inputs = Inputs::new(sides, ["b\n", "c\n"].map(text).to_vec());
+    let inputs = inputs.expect("three sides, two bases");
+    let doc = MergeDocument::new(inputs, MergeOptions::default(), Labels::none());
+    let settings = WindowSettings { base_pane: true, ..WindowSettings::default() };
+    let (_, view, _) = open_with(cx, doc.expect("no labels"), &settings);
+    assert_eq!(titles(cx, &view), ["Base 1", "Base 2", "Side 1", "Side 2", "Side 3"]);
+}
+
+/// Eight sides and seven different bases are 15 columns of 40 px each. The heading keeps the
+/// whole button there, with or without the controls of a search.
+#[gpui_kit::test]
+fn many_narrow_panes_keep_their_buttons_in_view(cx: &mut TestAppContext) {
+    let texts =
+        |name: &str, n: usize| (0..n).map(|i| text(&format!("{name}{i}\nk\n"))).collect::<Vec<_>>();
+    let inputs = Inputs::new(texts("side", 8), texts("base", 7)).expect("eight sides, seven bases");
+    // A pane with a label has a role chip before its title.
+    let named = |n: usize| (0..n).map(|i| format!("label {i}")).collect::<Vec<_>>();
+    let labels = Labels::new(named(8), named(7));
+    let doc = MergeDocument::new(inputs, MergeOptions::default(), labels);
+    let (window, view) = searching(cx, doc.expect("a label for each input"));
+    click_and_wait(cx, window, Tool::BasePane.id());
+    cx.simulate_window_resize(window, size(px(600.), px(600.)));
+    let sources = (0..7).map(Source::Base).chain((0..8).map(Source::Side));
+    let sources: Vec<Source> = sources.collect();
+    for query in ["", "k"] {
+        set_query(cx, &view, query, false);
+        for (pane, &source) in sources.iter().enumerate() {
+            let column = bounds(cx, window, cell_id(pane, RowIx::new(0)));
+            let button = bounds(cx, window, collapse_id(source));
+            assert_eq!(button.size.width, px(18.), "{query:?}, {source:?}");
+            assert!(
+                button.left() >= column.left() && button.right() <= column.right(),
+                "{query:?}, {source:?}: {button:?} in {column:?}"
+            );
+        }
+    }
+    click_and_wait(cx, window, collapse_id(Source::Side(7)));
+    assert!(shown(cx, window, strip_heading_id(Source::Side(7))));
 }
 
 /// A side that no copy of a divergent change gives has one number on its strip and in the
@@ -123,6 +192,6 @@ fn the_strip_of_a_side_without_a_copy_has_its_number_in_the_gutter(cx: &mut Test
     doc.number_copies(vec![None, None, Some(1)]);
     let (window, view) = open(cx, doc);
     assert_eq!(titles(cx, &view), ["Side 2", "Side 3", "Side 1"]);
-    click_and_wait(cx, window, collapse_id(0));
-    assert_eq!(label(cx, window, strip_number_id(0)), "2");
+    click_and_wait(cx, window, collapse_id(Source::Side(0)));
+    assert_eq!(label(cx, window, strip_number_id(Source::Side(0))), "2");
 }

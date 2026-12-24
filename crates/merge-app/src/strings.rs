@@ -1785,13 +1785,18 @@ pub(crate) fn previous_match(title: &str) -> String {
     t!("previous-match", title = title)
 }
 
+/// The letter of a base on its strip.
+pub(crate) fn base_initial() -> SharedString {
+    t!("initial-base")
+}
+
 /// The button that collapses the pane titled `title` to a strip.
-pub(crate) fn collapse_side(title: &str) -> String {
+pub(crate) fn collapse_pane(title: &str) -> String {
     t!("collapse-side", title = title)
 }
 
 /// The strip of the collapsed pane titled `title`: a click opens it.
-pub(crate) fn expand_side(title: &str) -> String {
+pub(crate) fn expand_pane(title: &str) -> String {
     t!("expand-side", title = title)
 }
 

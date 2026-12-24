@@ -4,7 +4,7 @@
 use merge_core::document::{Applied, MergeDocument};
 use merge_core::index::RegionIx;
 use merge_core::lengths::RegionLengths;
-use merge_core::merge3::{Region, Source};
+use merge_core::merge3::{Inputs, Region, Source};
 use smallvec::SmallVec;
 use std::fmt;
 
@@ -13,31 +13,66 @@ use std::fmt;
 pub enum PaneSet {
     LeftRight,
     LeftBaseRight,
-    /// The first `of` sides of an n-way merge, without a base. A collapsed side has a strip in
-    /// place of its pane.
+    /// The first `of` sides of an n-way merge, after the bases that show. A collapsed input has
+    /// a strip in place of its pane.
     Sides {
         of: usize,
-        collapsed: SideSet,
+        /// The bases that show, each with its own text ([`distinct_bases`]).
+        bases: InputSet,
+        collapsed_sides: InputSet,
+        collapsed_bases: InputSet,
     },
 }
 
-/// Some of the sides of a merge. It holds the first 64: no more can collapse.
+/// Some of the sides, or some of the bases, of a merge. It holds the first 64: no more can
+/// collapse, and no more bases can show.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct SideSet(u64);
+pub struct InputSet(u64);
 
-impl SideSet {
-    const fn bit(side: usize) -> u64 {
-        if side < u64::BITS as usize { 1 << side } else { 0 }
+impl InputSet {
+    const NONE: Self = Self(0);
+
+    const fn bit(index: usize) -> u64 {
+        if index < u64::BITS as usize { 1 << index } else { 0 }
     }
 
     #[must_use]
-    pub const fn contains(self, side: usize) -> bool {
-        self.0 & Self::bit(side) != 0
+    pub const fn contains(self, index: usize) -> bool {
+        self.0 & Self::bit(index) != 0
     }
 
-    const fn toggled(self, side: usize) -> Self {
-        Self(self.0 ^ Self::bit(side))
+    const fn toggled(self, index: usize) -> Self {
+        Self(self.0 ^ Self::bit(index))
     }
+
+    const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// The indices that it holds, in ascending order.
+    fn iter(self) -> impl Iterator<Item = usize> {
+        (0..u64::BITS as usize).filter(move |&index| self.contains(index))
+    }
+}
+
+impl FromIterator<usize> for InputSet {
+    fn from_iter<T: IntoIterator<Item = usize>>(indices: T) -> Self {
+        Self(indices.into_iter().fold(0, |all, index| all | Self::bit(index)))
+    }
+}
+
+/// The first base with each text among the bases of `inputs`. The parents of a jj merge often
+/// share one base, which the conflict then holds more than once.
+#[must_use]
+pub fn distinct_bases(inputs: &Inputs) -> InputSet {
+    let text = |index: usize| inputs.bases()[index].content();
+    let mut distinct: SmallVec<[usize; PANES]> = SmallVec::new();
+    for index in 0..inputs.bases().len() {
+        if !distinct.iter().any(|&first| text(first) == text(index)) {
+            distinct.push(index);
+        }
+    }
+    distinct.into_iter().collect()
 }
 
 /// A column of the top panes, from the left.
@@ -45,53 +80,117 @@ impl SideSet {
 pub enum Column {
     /// The pane with this index in [`PaneSet::sources`].
     Pane(usize),
-    /// The strip of this collapsed side.
-    Strip(usize),
+    /// The strip of this collapsed input.
+    Strip(Source),
 }
 
 impl PaneSet {
     /// The input each pane shows, in order.
     #[must_use]
     pub fn sources(self) -> SmallVec<[Source; PANES]> {
+        self.shown().into_iter().filter(|&source| !self.is_collapsed(source)).collect()
+    }
+
+    /// The first `n` sides, each in a pane, without a base.
+    #[must_use]
+    pub const fn sides(n: usize) -> Self {
+        Self::Sides {
+            of: n,
+            bases: InputSet::NONE,
+            collapsed_sides: InputSet::NONE,
+            collapsed_bases: InputSet::NONE,
+        }
+    }
+
+    /// The panes with the bases of `inputs` shown or hidden. They are between left and right in
+    /// a three-way merge, and before the sides in a wider one, where each opens in a pane.
+    #[must_use]
+    pub fn with_base(self, shown: bool, inputs: &Inputs) -> Self {
+        match self {
+            PaneSet::LeftRight | PaneSet::LeftBaseRight if shown => PaneSet::LeftBaseRight,
+            PaneSet::LeftRight | PaneSet::LeftBaseRight => PaneSet::LeftRight,
+            PaneSet::Sides { of, collapsed_sides, .. } => PaneSet::Sides {
+                of,
+                bases: if shown { distinct_bases(inputs) } else { InputSet::NONE },
+                collapsed_sides,
+                collapsed_bases: InputSet::NONE,
+            },
+        }
+    }
+
+    /// The panes with each collapsed input open.
+    #[must_use]
+    pub const fn opened(self) -> Self {
+        match self {
+            PaneSet::LeftRight | PaneSet::LeftBaseRight => self,
+            PaneSet::Sides { of, bases, .. } => PaneSet::Sides {
+                of,
+                bases,
+                collapsed_sides: InputSet::NONE,
+                collapsed_bases: InputSet::NONE,
+            },
+        }
+    }
+
+    /// Whether a base shows, in a pane or as a strip.
+    #[must_use]
+    pub const fn shows_base(self) -> bool {
+        match self {
+            PaneSet::LeftRight => false,
+            PaneSet::LeftBaseRight => true,
+            PaneSet::Sides { bases, .. } => !bases.is_empty(),
+        }
+    }
+
+    /// The number of base `index` among the bases that show, from 1. None when it is the only
+    /// one.
+    #[must_use]
+    pub fn base_number(self, index: usize) -> Option<usize> {
+        let PaneSet::Sides { bases, .. } = self else { return None };
+        let place = bases.iter().position(|base| base == index)?;
+        (bases.iter().count() > 1).then_some(place + 1)
+    }
+
+    /// The inputs with a column, a pane or a strip, in order. Their lines set the rows. A
+    /// collapsed input counts, so its strip has a row for each of its conflicts, and no row
+    /// moves when it collapses.
+    #[must_use]
+    pub fn shown(self) -> SmallVec<[Source; PANES]> {
         match self {
             PaneSet::LeftRight => [Source::Side(0), Source::Side(1)].into_iter().collect(),
             PaneSet::LeftBaseRight => {
                 [Source::Side(0), Source::Base(0), Source::Side(1)].into_iter().collect()
             }
-            PaneSet::Sides { of, collapsed } => {
-                (0..of).filter(|&side| !collapsed.contains(side)).map(Source::Side).collect()
+            PaneSet::Sides { of, bases, .. } => {
+                bases.iter().map(Source::Base).chain((0..of).map(Source::Side)).collect()
             }
         }
     }
 
-    /// The first `n` sides, each in a pane.
-    #[must_use]
-    pub const fn sides(n: usize) -> Self {
-        Self::Sides { of: n, collapsed: SideSet(0) }
-    }
-
-    /// The inputs whose lines set the rows. A collapsed side counts, so its strip has a row for
-    /// each of its conflicts, and no row moves when it collapses.
-    fn aligned(self) -> SmallVec<[Source; PANES]> {
-        match self {
-            PaneSet::Sides { of, .. } => (0..of).map(Source::Side).collect(),
-            PaneSet::LeftRight | PaneSet::LeftBaseRight => self.sources(),
+    const fn is_collapsed(self, source: Source) -> bool {
+        match (self, source) {
+            (PaneSet::Sides { collapsed_sides, .. }, Source::Side(side)) => {
+                collapsed_sides.contains(side)
+            }
+            (PaneSet::Sides { collapsed_bases, .. }, Source::Base(base)) => {
+                collapsed_bases.contains(base)
+            }
+            _ => false,
         }
     }
 
-    /// The panes and the strips, in the order of the inputs.
+    /// The panes and the strips, in the order of [`Self::shown`].
     #[must_use]
     pub fn columns(self) -> SmallVec<[Column; PANES]> {
         let mut pane = 0..;
-        self.aligned()
+        self.shown()
             .into_iter()
-            .filter_map(|source| match (self, source) {
-                (PaneSet::Sides { collapsed, .. }, Source::Side(side))
-                    if collapsed.contains(side) =>
-                {
-                    Some(Column::Strip(side))
+            .filter_map(|source| {
+                if self.is_collapsed(source) {
+                    Some(Column::Strip(source))
+                } else {
+                    pane.next().map(Column::Pane)
                 }
-                _ => pane.next().map(Column::Pane),
             })
             .collect()
     }
@@ -102,27 +201,38 @@ impl PaneSet {
         self.columns().first() != Some(&Column::Pane(pane))
     }
 
-    /// Whether the pane of `source` can collapse: a side with a different side open beside it.
+    /// Whether the pane of `source` can collapse: a base, or a side with a different side open.
     #[must_use]
     pub fn collapses(self, source: Source) -> bool {
-        matches!((self, source), (PaneSet::Sides { .. }, Source::Side(side))
-            if SideSet::bit(side) != 0)
-            && self.sources().contains(&source)
-            && self.sources().len() > 1
+        let PaneSet::Sides { .. } = self else { return false };
+        let open = self.sources();
+        open.contains(&source)
+            && match source {
+                Source::Base(_) => true,
+                Source::Side(side) => {
+                    let sides = open.iter().filter(|source| matches!(source, Source::Side(_)));
+                    InputSet::bit(side) != 0 && sides.count() > 1
+                }
+            }
     }
 
-    /// The panes with `side` collapsed, or open again. None when `side` is the only open one,
+    /// The panes with `source` collapsed, or open again. None when it is the only open side,
     /// or cannot collapse.
     #[must_use]
-    pub fn toggled(self, side: usize) -> Option<Self> {
-        match self {
-            PaneSet::Sides { of, collapsed }
-                if collapsed.contains(side) || self.collapses(Source::Side(side)) =>
-            {
-                Some(PaneSet::Sides { of, collapsed: collapsed.toggled(side) })
+    pub fn toggled(self, source: Source) -> Option<Self> {
+        let PaneSet::Sides { of, bases, collapsed_sides, collapsed_bases } = self else {
+            return None;
+        };
+        (self.is_collapsed(source) || self.collapses(source)).then(|| match source {
+            Source::Side(side) => {
+                let collapsed_sides = collapsed_sides.toggled(side);
+                PaneSet::Sides { of, bases, collapsed_sides, collapsed_bases }
             }
-            _ => None,
-        }
+            Source::Base(base) => {
+                let collapsed_bases = collapsed_bases.toggled(base);
+                PaneSet::Sides { of, bases, collapsed_sides, collapsed_bases }
+            }
+        })
     }
 }
 
@@ -221,7 +331,7 @@ impl RowMap {
     ///
     /// [`PaneError`] when `panes` shows an input `doc` does not have.
     pub fn new(doc: &MergeDocument, panes: PaneSet) -> Result<Self, PaneError> {
-        let (sources, aligned) = (panes.sources(), panes.aligned());
+        let (sources, aligned) = (panes.sources(), panes.shown());
         let (sides, bases) =
             doc.regions().first().map_or((0, 0), |r| (r.sides.len(), r.bases.len()));
         if let Some(&input) = aligned.iter().find(|&&s| match s {
@@ -586,7 +696,7 @@ mod tests {
         .expect("three sides, two bases");
         let doc =
             MergeDocument::new(inputs, MergeOptions::default(), Labels::none()).expect("no labels");
-        let panes = PaneSet::sides(3).toggled(2).expect("two others are open");
+        let panes = PaneSet::sides(3).toggled(Source::Side(2)).expect("two others are open");
         assert_eq!(
             rows(&doc, panes),
             [(0, vec![Some(0), Some(0)]), (1, vec![Some(1), Some(1)]), (1, vec![None, None])]
@@ -595,22 +705,91 @@ mod tests {
 
     #[test]
     fn a_collapsed_side_is_a_strip_in_its_place() {
-        let panes = PaneSet::sides(3).toggled(1).expect("two others are open");
+        let panes = PaneSet::sides(3).toggled(Source::Side(1)).expect("two others are open");
         assert_eq!(panes.sources()[..], [Source::Side(0), Source::Side(2)]);
-        assert_eq!(panes.columns()[..], [Column::Pane(0), Column::Strip(1), Column::Pane(1)]);
-        assert_eq!(panes.toggled(1), Some(PaneSet::sides(3)));
+        assert_eq!(
+            panes.columns()[..],
+            [Column::Pane(0), Column::Strip(Source::Side(1)), Column::Pane(1)]
+        );
+        assert_eq!(panes.toggled(Source::Side(1)), Some(PaneSet::sides(3)));
     }
 
     #[test]
     fn the_last_open_side_and_the_panes_of_a_three_way_merge_do_not_collapse() {
-        let one = PaneSet::sides(3).toggled(0).and_then(|two| two.toggled(1)).expect("side 2 open");
-        assert_eq!(one.toggled(2), None);
+        let one = PaneSet::sides(3)
+            .toggled(Source::Side(0))
+            .and_then(|two| two.toggled(Source::Side(1)))
+            .expect("side 2 open");
+        assert_eq!(one.toggled(Source::Side(2)), None);
         assert!(!one.collapses(Source::Side(2)));
-        assert_eq!(PaneSet::LeftBaseRight.toggled(0), None);
+        assert_eq!(PaneSet::LeftBaseRight.toggled(Source::Base(0)), None);
         assert!(!PaneSet::LeftRight.collapses(Source::Side(0)));
         // Past the last side that a set holds.
-        assert_eq!(PaneSet::sides(70).toggled(64), None);
-        assert_eq!(PaneSet::sides(3).toggled(3), None);
+        assert_eq!(PaneSet::sides(70).toggled(Source::Side(64)), None);
+        assert_eq!(PaneSet::sides(3).toggled(Source::Side(3)), None);
+    }
+
+    /// Four sides over three bases. The first and the last base are the same.
+    fn over_two_bases() -> MergeDocument {
+        let inputs = Inputs::new(
+            ["w\n", "x\n", "y\n", "z\n"].map(text).to_vec(),
+            ["b\n", "c\nd\n", "b\n"].map(text).to_vec(),
+        );
+        let inputs = inputs.expect("four sides, three bases");
+        MergeDocument::new(inputs, MergeOptions::default(), Labels::none()).expect("no labels")
+    }
+
+    #[test]
+    fn each_different_base_shows_once_before_the_sides() {
+        let doc = over_two_bases();
+        let hidden = PaneSet::sides(4);
+        let shown = hidden.with_base(true, doc.inputs());
+        assert_eq!(
+            shown.sources()[..],
+            [
+                Source::Base(0),
+                Source::Base(1),
+                Source::Side(0),
+                Source::Side(1),
+                Source::Side(2),
+                Source::Side(3)
+            ]
+        );
+        assert_eq!([0, 1, 2].map(|base| shown.base_number(base)), [Some(1), Some(2), None]);
+        assert_eq!([hidden, shown].map(PaneSet::shows_base), [false, true]);
+        assert_eq!(shown.with_base(false, doc.inputs()), hidden);
+        // Base 1 has the only second line.
+        assert_eq!(rows(&doc, shown).len(), 2);
+        assert_eq!(rows(&doc, hidden).len(), 1);
+    }
+
+    #[test]
+    fn one_base_has_no_number() {
+        let inputs =
+            Inputs::new(["x\n", "y\n", "z\n"].map(text).to_vec(), ["b\n"; 2].map(text).to_vec());
+        let shown = PaneSet::sides(3).with_base(true, &inputs.expect("three sides, two bases"));
+        assert_eq!(shown.sources().len(), 4);
+        assert_eq!(shown.base_number(0), None);
+    }
+
+    #[test]
+    fn a_base_collapses_and_does_not_count_as_an_open_side() {
+        let doc = over_two_bases();
+        let shown = PaneSet::sides(2).with_base(true, doc.inputs());
+        let strip = shown.toggled(Source::Base(0)).expect("a base collapses");
+        assert_eq!(
+            strip.columns()[..],
+            [Column::Strip(Source::Base(0)), Column::Pane(0), Column::Pane(1), Column::Pane(2)]
+        );
+        assert_eq!(strip.toggled(Source::Base(0)), Some(shown));
+        // Two bases stay open beside the last side, which cannot collapse.
+        let one = shown.toggled(Source::Side(0)).expect("side 1 is open");
+        assert_eq!(one.toggled(Source::Side(1)), None);
+        // Hidden and shown again, the base opens in its pane, and the side stays collapsed.
+        let again = strip.toggled(Source::Side(0)).expect("side 1 is open");
+        let again = again.with_base(false, doc.inputs()).with_base(true, doc.inputs());
+        assert_eq!(again, one);
+        assert_eq!(PaneSet::sides(2).toggled(Source::Base(0)), None);
     }
 
     #[test]
