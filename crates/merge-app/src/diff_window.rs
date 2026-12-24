@@ -2788,7 +2788,7 @@ impl DiffWindow {
         let pills = self.render_move_pills(side, cx);
         let theme = cx.theme();
         let pane = self.pane(side);
-        let HeadingText { title, chip } = self.heading_text(side);
+        let HeadingText { title, chip, .. } = self.heading_text(side);
         let menu = self
             .host
             .pane_menu

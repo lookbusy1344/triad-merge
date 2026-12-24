@@ -38,7 +38,7 @@ use vcs::{ChangeInfo, IdKind, RepoKind};
 
 use crate::choice::{Choice, MenuAction};
 use crate::i18n::{self, Locale, t};
-use crate::id_chip::{FullId, ShortId};
+use crate::id_chip::{CopyIds, FullId, ShortId};
 use crate::local_offset;
 use crate::open_dialog::{Mode, Slot};
 use crate::pick_list::{self, Part, Row, Shown};
@@ -704,9 +704,8 @@ pub(crate) fn commit_part(commit: &ChangeInfo) -> Part {
 
 /// A commit of a divergent change: the number that jj gives it, `/0`, its ID and its summary.
 fn numbered_commit(commit: &ChangeInfo, offset: usize) -> Row {
-    let text = SharedString::from(format!("/{offset}"));
-    let number = ShortId { unique: Some(text.len()), text, full: Some(FullId::of(commit)) };
-    let lead = vec![Part::Id(IdKind::Change, number), commit_part(commit)];
+    let CopyIds { number, commit: id, .. } = CopyIds::of(commit, offset);
+    let lead = vec![Part::Id(IdKind::Change, number), Part::Id(IdKind::Commit, id)];
     Row { lead, ..described(commit, false) }
 }
 
@@ -1784,6 +1783,16 @@ pub(crate) fn deleted_label(lines: usize) -> String {
 /// The previous-match button of the input pane titled `title`.
 pub(crate) fn previous_match(title: &str) -> String {
     t!("previous-match", title = title)
+}
+
+/// The button that collapses the pane titled `title` to a strip.
+pub(crate) fn collapse_side(title: &str) -> String {
+    t!("collapse-side", title = title)
+}
+
+/// The strip of the collapsed pane titled `title`: a click opens it.
+pub(crate) fn expand_side(title: &str) -> String {
+    t!("expand-side", title = title)
 }
 
 /// The next-match button of the input pane titled `title`.

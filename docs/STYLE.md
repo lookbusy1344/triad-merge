@@ -252,6 +252,12 @@ The gutter of a top-pane row follows the gutter of the result. From the left, it
 
 The line number column fits the digits of the last line of the longest input, with a minimum of three. Each digit is as wide as the widest digit in the regular weight or the picked bold weight of the pane font. Thus a picked number also fits in a proportional font. The numbers are right-aligned in the column. All inputs count, a hidden base included. Thus all top panes have one width, and when the base shows or hides, no text moves.
 
+**Collapse button.** It is the `FoldHorizontal` icon, 18 px square, 4 px after the title of the pane. Its icon has the tone of the pane, on a fill of that tone: 20 % at rest, 35 % on hover and 50 % while pressed. The title gets shorter before the button leaves the heading. The headings of a merge with more than two sides are 26 px tall at least (`HEADING_WITH_BUTTON`), with or without the button.
+
+**Title with an ID.** In a merge window, the title of a jj commit is the chip of its change ID, then its summary. The commit ID is in the hover card. A copy of a divergent change has the chip of its number and the chip of its commit ID, as in the list of the copies. The chips have the chip text size. The summary loses its end when it is too long. One box holds the chips and the summary, so they look like one label beside the button. The box is 18 px tall, with 4 px side padding, the radius of the theme and a fill of `foreground` at 7 % (`COPY_TITLE_ALPHA`).
+
+**Strip of a collapsed side.** It is 24 px wide (`STRIP_WIDTH`), with a 1 px divider on its left as a pane has. Its heading is on the `secondary` fill over the bar in the tone of the side, and takes the `accent` fill on hover. The number of the side is at its centre: the chip of the number for a copy, or a chip in the tone of the side. Each row has the band of the side, and the `!` at the centre.
+
 Constants: `PICK_WIDTH`, `PICKED_WEIGHT`, `INPUT_MARK_WIDTH`, `INPUT_MARK_STRIP_WIDTH` and `LINE_NUMBER_GAP` in `window.rs`. The digits come from `merge_view::rows::number_digits`.
 
 ## Colour

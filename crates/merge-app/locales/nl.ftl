@@ -561,6 +561,8 @@ lines-deleted =
         [one] { $count } regel verwijderd
        *[other] { $count } regels verwijderd
     }
+collapse-side = { $title } invouwen
+expand-side = { $title } uitvouwen
 previous-match = Vorige overeenkomst in { $title }
 next-match = Volgende overeenkomst in { $title }
 match-count = { $number } van { $count }

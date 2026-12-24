@@ -566,6 +566,8 @@ lines-deleted =
         [one] { $count } ligne supprimée
        *[other] { $count } lignes supprimées
     }
+collapse-side = Replier { $title }
+expand-side = Déplier { $title }
 previous-match = Résultat précédent dans { $title }
 next-match = Résultat suivant dans { $title }
 match-count = { $number } sur { $count }

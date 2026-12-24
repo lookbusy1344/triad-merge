@@ -115,6 +115,35 @@ impl ShortId {
     }
 }
 
+/// The IDs of a copy of a divergent change, as the list of the copies and the heading of its
+/// pane show them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopyIds {
+    pub offset: usize,
+    /// The number that jj gives the copy, `/0`.
+    pub number: ShortId,
+    pub commit: ShortId,
+}
+
+impl CopyIds {
+    /// The IDs of `commit`, which jj numbers `offset`.
+    pub(crate) fn of(commit: &ChangeInfo, offset: usize) -> Self {
+        let text = SharedString::from(format!("/{offset}"));
+        Self {
+            offset,
+            number: ShortId { unique: Some(text.len()), text, full: Some(FullId::of(commit)) },
+            commit: ShortId::of(commit, IdKind::Commit),
+        }
+    }
+
+    /// The parts of `title` before and after these IDs. None when it does not show them.
+    pub(crate) fn split<'a>(&self, title: &'a str) -> Option<(&'a str, &'a str)> {
+        let (before, after) =
+            title.split_once(&format!("{} {}", self.number.text, self.commit.text))?;
+        Some((before.trim_end(), after.trim_start()))
+    }
+}
+
 /// The element ID of the chip at part `n` of a list row or heading.
 #[must_use]
 pub fn chip_id(n: usize) -> ElementId {

@@ -561,6 +561,8 @@ lines-deleted =
         [one] { $count } Zeile gelöscht
        *[other] { $count } Zeilen gelöscht
     }
+collapse-side = { $title } einklappen
+expand-side = { $title } ausklappen
 previous-match = Vorheriger Treffer in { $title }
 next-match = Nächster Treffer in { $title }
 match-count = { $number } von { $count }

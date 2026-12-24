@@ -13,8 +13,40 @@ use std::fmt;
 pub enum PaneSet {
     LeftRight,
     LeftBaseRight,
-    /// The first n sides of an n-way merge, without a base.
-    Sides(usize),
+    /// The first `of` sides of an n-way merge, without a base. A collapsed side has a strip in
+    /// place of its pane.
+    Sides {
+        of: usize,
+        collapsed: SideSet,
+    },
+}
+
+/// Some of the sides of a merge. It holds the first 64: no more can collapse.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SideSet(u64);
+
+impl SideSet {
+    const fn bit(side: usize) -> u64 {
+        if side < u64::BITS as usize { 1 << side } else { 0 }
+    }
+
+    #[must_use]
+    pub const fn contains(self, side: usize) -> bool {
+        self.0 & Self::bit(side) != 0
+    }
+
+    const fn toggled(self, side: usize) -> Self {
+        Self(self.0 ^ Self::bit(side))
+    }
+}
+
+/// A column of the top panes, from the left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Column {
+    /// The pane with this index in [`PaneSet::sources`].
+    Pane(usize),
+    /// The strip of this collapsed side.
+    Strip(usize),
 }
 
 impl PaneSet {
@@ -26,7 +58,70 @@ impl PaneSet {
             PaneSet::LeftBaseRight => {
                 [Source::Side(0), Source::Base(0), Source::Side(1)].into_iter().collect()
             }
-            PaneSet::Sides(n) => (0..n).map(Source::Side).collect(),
+            PaneSet::Sides { of, collapsed } => {
+                (0..of).filter(|&side| !collapsed.contains(side)).map(Source::Side).collect()
+            }
+        }
+    }
+
+    /// The first `n` sides, each in a pane.
+    #[must_use]
+    pub const fn sides(n: usize) -> Self {
+        Self::Sides { of: n, collapsed: SideSet(0) }
+    }
+
+    /// The inputs whose lines set the rows. A collapsed side counts, so its strip has a row for
+    /// each of its conflicts, and no row moves when it collapses.
+    fn aligned(self) -> SmallVec<[Source; PANES]> {
+        match self {
+            PaneSet::Sides { of, .. } => (0..of).map(Source::Side).collect(),
+            PaneSet::LeftRight | PaneSet::LeftBaseRight => self.sources(),
+        }
+    }
+
+    /// The panes and the strips, in the order of the inputs.
+    #[must_use]
+    pub fn columns(self) -> SmallVec<[Column; PANES]> {
+        let mut pane = 0..;
+        self.aligned()
+            .into_iter()
+            .filter_map(|source| match (self, source) {
+                (PaneSet::Sides { collapsed, .. }, Source::Side(side))
+                    if collapsed.contains(side) =>
+                {
+                    Some(Column::Strip(side))
+                }
+                _ => pane.next().map(Column::Pane),
+            })
+            .collect()
+    }
+
+    /// Whether pane `pane` has a column on its left, and so a divider.
+    #[must_use]
+    pub fn divided(self, pane: usize) -> bool {
+        self.columns().first() != Some(&Column::Pane(pane))
+    }
+
+    /// Whether the pane of `source` can collapse: a side with a different side open beside it.
+    #[must_use]
+    pub fn collapses(self, source: Source) -> bool {
+        matches!((self, source), (PaneSet::Sides { .. }, Source::Side(side))
+            if SideSet::bit(side) != 0)
+            && self.sources().contains(&source)
+            && self.sources().len() > 1
+    }
+
+    /// The panes with `side` collapsed, or open again. None when `side` is the only open one,
+    /// or cannot collapse.
+    #[must_use]
+    pub fn toggled(self, side: usize) -> Option<Self> {
+        match self {
+            PaneSet::Sides { of, collapsed }
+                if collapsed.contains(side) || self.collapses(Source::Side(side)) =>
+            {
+                Some(PaneSet::Sides { of, collapsed: collapsed.toggled(side) })
+            }
+            _ => None,
         }
     }
 }
@@ -126,16 +221,16 @@ impl RowMap {
     ///
     /// [`PaneError`] when `panes` shows an input `doc` does not have.
     pub fn new(doc: &MergeDocument, panes: PaneSet) -> Result<Self, PaneError> {
-        let sources = panes.sources();
+        let (sources, aligned) = (panes.sources(), panes.aligned());
         let (sides, bases) =
             doc.regions().first().map_or((0, 0), |r| (r.sides.len(), r.bases.len()));
-        if let Some(&input) = sources.iter().find(|&&s| match s {
+        if let Some(&input) = aligned.iter().find(|&&s| match s {
             Source::Side(i) => i >= sides,
             Source::Base(i) => i >= bases,
         }) {
             return Err(PaneError { input, sides, bases });
         }
-        let rows = RegionLengths::new(Self::counts(&sources, doc.regions()));
+        let rows = RegionLengths::new(Self::counts(&aligned, doc.regions()));
         Ok(Self { sources, rows })
     }
 
@@ -317,7 +412,7 @@ mod tests {
     fn a_row_past_the_last_is_absent() {
         // One unchanged region of two lines: rows 0 and 1.
         let doc = doc("a\nb\n", "a\nb\n", "a\nb\n");
-        let map = RowMap::new(&doc, PaneSet::Sides(2)).expect("two sides");
+        let map = RowMap::new(&doc, PaneSet::sides(2)).expect("two sides");
         let cells = |row| map.get_row(&doc, RowIx::new(row)).map(|row| row.cells.to_vec());
         assert_eq!(cells(1), Some(vec![Some(1), Some(1)]));
         assert_eq!(cells(2), None);
@@ -472,7 +567,7 @@ mod tests {
         let doc =
             MergeDocument::new(inputs, MergeOptions::default(), Labels::none()).expect("no labels");
         assert_eq!(
-            rows(&doc, PaneSet::Sides(3)),
+            rows(&doc, PaneSet::sides(3)),
             [
                 (0, vec![Some(0), Some(0), Some(0)]),
                 (1, vec![Some(1), Some(1), Some(1)]),
@@ -482,10 +577,47 @@ mod tests {
     }
 
     #[test]
+    fn a_collapsed_side_keeps_its_rows() {
+        // Side 2 alone has a second line in region 1.
+        let inputs = Inputs::new(
+            vec![text("a\nb\n"), text("a\nb\n"), text("a\nB\nB2\n")],
+            vec![text("a\nb\n"), text("a\nb\n")],
+        )
+        .expect("three sides, two bases");
+        let doc =
+            MergeDocument::new(inputs, MergeOptions::default(), Labels::none()).expect("no labels");
+        let panes = PaneSet::sides(3).toggled(2).expect("two others are open");
+        assert_eq!(
+            rows(&doc, panes),
+            [(0, vec![Some(0), Some(0)]), (1, vec![Some(1), Some(1)]), (1, vec![None, None])]
+        );
+    }
+
+    #[test]
+    fn a_collapsed_side_is_a_strip_in_its_place() {
+        let panes = PaneSet::sides(3).toggled(1).expect("two others are open");
+        assert_eq!(panes.sources()[..], [Source::Side(0), Source::Side(2)]);
+        assert_eq!(panes.columns()[..], [Column::Pane(0), Column::Strip(1), Column::Pane(1)]);
+        assert_eq!(panes.toggled(1), Some(PaneSet::sides(3)));
+    }
+
+    #[test]
+    fn the_last_open_side_and_the_panes_of_a_three_way_merge_do_not_collapse() {
+        let one = PaneSet::sides(3).toggled(0).and_then(|two| two.toggled(1)).expect("side 2 open");
+        assert_eq!(one.toggled(2), None);
+        assert!(!one.collapses(Source::Side(2)));
+        assert_eq!(PaneSet::LeftBaseRight.toggled(0), None);
+        assert!(!PaneSet::LeftRight.collapses(Source::Side(0)));
+        // Past the last side that a set holds.
+        assert_eq!(PaneSet::sides(70).toggled(64), None);
+        assert_eq!(PaneSet::sides(3).toggled(3), None);
+    }
+
+    #[test]
     fn a_pane_without_an_input_is_an_error() {
         let doc = doc("a\n", "a\n", "a\n");
         assert_eq!(
-            RowMap::new(&doc, PaneSet::Sides(3)).err(),
+            RowMap::new(&doc, PaneSet::sides(3)).err(),
             Some(PaneError { input: Source::Side(2), sides: 2, bases: 1 })
         );
     }

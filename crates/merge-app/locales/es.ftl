@@ -561,6 +561,8 @@ lines-deleted =
         [one] { $count } línea eliminada
        *[other] { $count } líneas eliminadas
     }
+collapse-side = Contraer { $title }
+expand-side = Expandir { $title }
 previous-match = Coincidencia anterior en { $title }
 next-match = Coincidencia siguiente en { $title }
 match-count = { $number } de { $count }

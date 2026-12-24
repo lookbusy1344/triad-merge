@@ -18,7 +18,7 @@ use merge_core::merge3::Source;
 use merge_view::origin::{OriginKey, Origins, gutter_id, hover_text, revision_heading};
 use vcs::{Annotation, ChangeInfo, IdKind, LineOrigin, VcsError};
 
-use crate::id_chip::{FullId, ShortId, chip_width, series_chip, series_line};
+use crate::id_chip::{CopyIds, FullId, ShortId, chip_width, series_chip, series_line};
 use crate::local_offset;
 use crate::pick_list::marked;
 
@@ -229,13 +229,25 @@ pub struct HeadingText {
     /// The title, without a leading ID the chip shows.
     pub title: SharedString,
     pub chip: Option<RevisionChip>,
+    /// Whether the chip is before the title, in place of the change ID there.
+    pub chip_leads: bool,
+    /// The copy of a divergent change that the input is, before the title.
+    pub copy: Option<CopyTitle>,
+}
+
+/// The IDs of a copy in its pane's heading.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopyTitle {
+    /// The text before the IDs, such as `tree of` for a copy that jj rebased.
+    pub before: SharedString,
+    pub ids: CopyIds,
 }
 
 impl HeadingText {
     /// `title` alone, with no chip.
     #[must_use]
     pub fn plain(title: &SharedString) -> Self {
-        Self { title: title.clone(), chip: None }
+        Self { title: title.clone(), chip: None, chip_leads: false, copy: None }
     }
 }
 
@@ -468,6 +480,8 @@ fn heading_text(revision: Option<&LineOrigin>, title: &SharedString, kind: IdKin
             working_copy: origin.working_copy,
             hover: hover_text(origin, local_offset()).into(),
         }),
+        chip_leads: heading.leads,
+        copy: None,
     }
 }
 

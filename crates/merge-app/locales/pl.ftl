@@ -589,6 +589,8 @@ lines-deleted =
         [few] Usunięto { $count } wiersze
        *[many] Usunięto { $count } wierszy
     }
+collapse-side = Zwiń { $title }
+expand-side = Rozwiń { $title }
 previous-match = Poprzednie dopasowanie w { $title }
 next-match = Następne dopasowanie w { $title }
 match-count = { $number } z { $count }

@@ -34,6 +34,7 @@ icon_assets!(
         Terminal,
         GitCompare,
         Save,
+        FoldHorizontal,
     ]
 );
 
@@ -77,9 +78,10 @@ mod tests {
     const COMPONENT_ICONS: usize = 107;
     /// Icons outside the component set: the 19 tools' but chevron-up, chevron-down, undo-2,
     /// redo-2 and search, the More button's square-menu, and the tool windows' square-plus
-    /// and square-minus, the history window's git-compare and split's save;
+    /// and square-minus, the history window's git-compare, split's save and the
+    /// fold-horizontal of a pane heading;
     /// their other status icons are the tools' or the component set's.
-    const EXTRA_TOOL_ICONS: usize = 19;
+    const EXTRA_TOOL_ICONS: usize = 20;
 
     #[test]
     fn every_tool_icon_loads() {
@@ -106,6 +108,7 @@ mod tests {
             crate::history_window::COMPARE_ICON,
             crate::toolbar::SAVE_ICON,
             crate::tool_window::REFRESH_ICON,
+            crate::window::COLLAPSE_ICON,
         ] {
             let path = icon.path();
             let bytes =

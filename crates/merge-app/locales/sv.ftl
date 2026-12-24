@@ -561,6 +561,8 @@ lines-deleted =
         [one] { $count } rad borttagen
        *[other] { $count } rader borttagna
     }
+collapse-side = Fäll ihop { $title }
+expand-side = Fäll ut { $title }
 previous-match = Föregående träff i { $title }
 next-match = Nästa träff i { $title }
 match-count = { $number } av { $count }

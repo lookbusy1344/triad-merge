@@ -49,7 +49,7 @@ fn click(cx: &mut TestAppContext, window: AnyWindowHandle, id: gpui_kit::Element
 }
 
 /// Open `doc`, focus the result and open its search with ⌘F.
-fn searching(
+pub(crate) fn searching(
     cx: &mut TestAppContext,
     doc: MergeDocument,
 ) -> (AnyWindowHandle, Entity<MergeWindow>) {
@@ -60,7 +60,7 @@ fn searching(
 }
 
 /// Set the result search's query and case, as its panel does.
-fn set_query(
+pub(crate) fn set_query(
     cx: &mut TestAppContext,
     view: &Entity<MergeWindow>,
     query: &str,

@@ -562,6 +562,8 @@ lines-deleted =
         [one] { $count } linha excluída
        *[other] { $count } linhas excluídas
     }
+collapse-side = Recolher { $title }
+expand-side = Expandir { $title }
 previous-match = Ocorrência anterior em { $title }
 next-match = Próxima ocorrência em { $title }
 match-count = { $number } de { $count }

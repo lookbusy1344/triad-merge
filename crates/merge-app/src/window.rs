@@ -11,22 +11,25 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::base::input::CharMark;
 use gpui_kit::base::input::{self, GutterMark, GutterMarkColumn, SpacerNote};
 use gpui_kit::base::{Scrollbar, ScrollbarMode};
+use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::input::{
     Editor, EditorState, Escape, InputEvent, InputState, RangeDecoration,
     RangeDecorationCollection, RangeDecorationStyle, RopeExt as _,
 };
 use gpui_kit::component::native_menu::NativeMenu;
-use gpui_kit::component::{ActiveTheme as _, Theme, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, Theme, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, DispatchPhase, Div,
     ElementId, Entity, FocusHandle, FontWeight, HighlightStyle, Hsla, InteractiveElement as _,
     IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
-    Pixels, PromptLevel, Render, Role, SharedString, Size, StatefulInteractiveElement as _,
-    Styled as _, StyledText, Subscription, Task, TestSupportExt as _, Toggled, Window,
-    WindowOptions, canvas, div, point, prelude::FluentBuilder as _, px, uniform_list,
+    Pixels, PromptLevel, Render, Role, SharedString, Size, Stateful,
+    StatefulInteractiveElement as _, Styled as _, StyledText, Subscription, Task,
+    TestSupportExt as _, Toggled, Window, WindowOptions, canvas, div, point,
+    prelude::FluentBuilder as _, px, uniform_list,
 };
 use merge_config::settings::{Collapsing, Colours, DEFAULT_COLOURS, Scrollbars};
 use merge_content::ByteLimit;
@@ -61,7 +64,7 @@ use merge_view::moves::{self, MoveEnd};
 use merge_view::nav::{self, Pin, Sides, Target};
 use merge_view::origin::WORKING_COPY_MARK;
 use merge_view::placeholder;
-use merge_view::rows::{self, PaneError, PaneSet, RowIx, RowMap};
+use merge_view::rows::{self, Column, PaneError, PaneSet, RowIx, RowMap};
 use merge_view::ruler::RulerMark;
 use merge_view::runs::{self, Matched};
 use merge_view::scroll::ResultRows;
@@ -79,7 +82,7 @@ use crate::choice::{self, Choice, MenuChoice};
 use crate::conflict_view::StandIn;
 use crate::diff_window::DiffWindow;
 use crate::editor_sync::{self, Caret};
-use crate::id_chip::{Named, ShortId, copyable, id_chip};
+use crate::id_chip::{CopyIds, Named, ShortId, copyable, id_chip};
 use crate::input_find::{self};
 use crate::input_select::{
     self, AUTOSCROLL_MAX_ROWS, AUTOSCROLL_TICK, CellHit, INPUT_PANES_CONTEXT, InputSelect,
@@ -88,8 +91,8 @@ use crate::lookalike_frames::{self, EditorFrames};
 use crate::measure::{self, Measure, Measurement, Mode};
 use crate::move_pill::{MOVE_PILL_INSET, label_pill, move_pill};
 use crate::origin_column::{
-    ColumnSize, HeadingText, OriginCell, OriginColumn, RevisionChip, Stem, Visibility, origin_chip,
-    origin_run,
+    ColumnSize, CopyTitle, HeadingText, OriginCell, OriginColumn, RevisionChip, Stem, Visibility,
+    origin_chip, origin_run,
 };
 use crate::output_watch::OutputWatch;
 use crate::pane_scroll::PaneScroll;
@@ -175,6 +178,21 @@ pub(crate) const CHIP_TEXT_SCALE: f32 = 0.75;
 const CHIP_ALPHA: f32 = 0.18;
 const CHIP_RADIUS: Pixels = px(3.);
 const HEADING_PADDING: Pixels = px(3.);
+/// The least height of a pane heading that can have a button: the 18 px button, `HEADING_PADDING`
+/// above and below it, and `ACCENT_HEIGHT`.
+const HEADING_WITH_BUTTON: Pixels = px(26.);
+/// The button that collapses a side to its strip.
+pub(crate) const COLLAPSE_ICON: IconName = IconName::FoldHorizontal;
+/// The grey box around the leading IDs and the summary of a title, in the text colour over the heading.
+/// It joins them, apart from the collapse button.
+const TITLE_BOX_ALPHA: f32 = 0.07;
+/// The fill of the collapse button, in the tone of the pane, on hover and while pressed. At rest
+/// it is the 20 % of `ButtonCustomVariant`.
+const COLLAPSE_HOVER_ALPHA: f32 = 0.35;
+const COLLAPSE_ACTIVE_ALPHA: f32 = 0.5;
+const STRIP_NUMBER_PADDING: Pixels = px(2.);
+/// The strip of a collapsed side (STYLE.md § Top panes).
+const STRIP_WIDTH: Pixels = px(24.);
 /// The bar in the pane's tone under each heading.
 const ACCENT_HEIGHT: Pixels = px(2.);
 /// How long the journal waits after a command before it is written (spec §6.2).
@@ -351,6 +369,53 @@ pub fn cell_text_part_id(pane: usize, row: RowIx, sub: usize) -> ElementId {
     ElementId::Name(format!("cell-text-{pane}-{row}-{sub}").into())
 }
 
+/// The button that collapses side `side` of a merge with more than two.
+#[must_use]
+pub fn collapse_id(side: usize) -> ElementId {
+    ElementId::NamedInteger("collapse-side".into(), side as u64)
+}
+
+/// The heading of the strip of the collapsed side `side`: a button that opens it.
+#[must_use]
+pub fn strip_heading_id(side: usize) -> ElementId {
+    ElementId::NamedInteger("strip-heading".into(), side as u64)
+}
+
+/// The number of side `side` in the heading of its strip.
+#[must_use]
+pub fn strip_number_id(side: usize) -> ElementId {
+    ElementId::NamedInteger("strip-number".into(), side as u64)
+}
+
+/// The strip of side `side` on the list's display row `display`.
+#[must_use]
+pub fn strip_cell_id(side: usize, display: usize) -> ElementId {
+    ElementId::Name(format!("strip-{side}-{display}").into())
+}
+
+/// The mark of a conflict on `row` in the strip of side `side`.
+#[must_use]
+pub fn strip_mark_id(side: usize, row: RowIx) -> ElementId {
+    ElementId::Name(format!("strip-mark-{side}-{row}").into())
+}
+
+/// The strip of side `side` on the fold row at `row`.
+fn strip_fold_id(side: usize, row: RowIx) -> ElementId {
+    ElementId::Name(format!("strip-fold-{side}-{row}").into())
+}
+
+/// The box around the leading IDs and the summary, in `pane`'s heading.
+#[must_use]
+pub fn title_box_id(pane: usize) -> ElementId {
+    ElementId::NamedInteger("title-box".into(), pane as u64)
+}
+
+/// The chips of the number and of the commit of a copy, in `pane`'s heading.
+#[must_use]
+pub fn copy_chip_ids(pane: usize) -> [ElementId; 2] {
+    ["copy-number", "copy-commit"].map(|name| ElementId::NamedInteger(name.into(), pane as u64))
+}
+
 /// The revision chip of `pane`'s heading, which holds the hover card.
 #[must_use]
 pub fn revision_chip_id(pane: usize) -> ElementId {
@@ -492,6 +557,8 @@ pub struct WindowSettings {
     pub measure: Option<Measure>,
     /// The inputs' file names, which title the panes of inputs without a label.
     pub file_names: FileNames,
+    /// The copies of a divergent change that the sides show.
+    pub copies: Vec<CopyIds>,
     /// The repository the merge runs in, which the status bar names; none outside one.
     pub repo: Option<RepoKind>,
     /// The run's working directory; none when the process has none.
@@ -576,6 +643,7 @@ impl Default for WindowSettings {
             diff_options: merge_config::settings::Settings::default().two_way(),
             measure: None,
             file_names: FileNames::default(),
+            copies: Vec::new(),
             repo: None,
             cwd: None,
             watch_output: Watching::Off,
@@ -684,6 +752,7 @@ pub struct MergeWindow {
     /// The result pane's heading, from the output's file name.
     result_heading: Heading,
     file_names: FileNames,
+    copies: Vec<CopyIds>,
     /// The tasks that write the session's journal.
     journal: JournalTasks,
     result: Entity<EditorState>,
@@ -808,7 +877,7 @@ impl Collapse {
 #[must_use]
 pub fn default_panes(doc: &MergeDocument) -> PaneSet {
     let inputs = doc.inputs();
-    if inputs.is_three_way() { PaneSet::LeftRight } else { PaneSet::Sides(inputs.sides().len()) }
+    if inputs.is_three_way() { PaneSet::LeftRight } else { PaneSet::sides(inputs.sides().len()) }
 }
 
 /// Whether `doc` chooses which changes of one file to keep. Each change then takes one of its
@@ -994,6 +1063,7 @@ impl MergeWindow {
             headings: headings(&doc, panes, &settings.file_names),
             result_heading: result_heading(&doc, settings),
             file_names: settings.file_names.clone(),
+            copies: settings.copies.clone(),
             journal: JournalTasks::default(),
             session: match settings.editing {
                 Editing::Allowed => Session::new(doc, save_target(settings), recovery),
@@ -1162,7 +1232,26 @@ impl MergeWindow {
     #[must_use]
     pub fn heading_text(&self, pane: usize) -> Option<HeadingText> {
         let source = *self.panes.sources().get(pane)?;
-        Some(self.origin_column.heading(source, &self.headings.get(pane)?.title))
+        let title = &self.headings.get(pane)?.title;
+        if let Some(ids) = self.copy_of(source)
+            && let Some((before, after)) = ids.split(title)
+        {
+            let copy = CopyTitle { before: before.to_owned().into(), ids: ids.clone() };
+            return Some(HeadingText {
+                title: after.to_owned().into(),
+                chip: None,
+                chip_leads: false,
+                copy: Some(copy),
+            });
+        }
+        Some(self.origin_column.heading(source, title))
+    }
+
+    /// The copy of a divergent change that `source` shows.
+    fn copy_of(&self, source: Source) -> Option<&CopyIds> {
+        let Source::Side(side) = source else { return None };
+        let number = self.session.document().labels().copy_number(side)?;
+        self.copies.iter().find(|copy| copy.offset == number)
     }
 
     /// The byte ranges of the result's region bands, as the editor holds them after moving them
@@ -2217,21 +2306,30 @@ impl MergeWindow {
     fn render_headings(
         &self,
         controls: Vec<Option<AnyElement>>,
-        cx: &App,
+        cx: &Context<Self>,
     ) -> (impl IntoElement + use<>, impl IntoElement + use<>) {
-        let heading = |pane, h: &Heading, text, controls| {
+        let heading = |pane, divided, collapse, h: &Heading, text, controls| {
             let accent = self.tones(cx).mark(h.tone);
-            let look = HeadingLook { text_size: self.typography.size, divided: pane > 0, accent };
-            pane_heading(look, pane, h.role.clone(), text, controls, cx)
+            let look = HeadingLook { text_size: self.typography.size, divided, accent };
+            pane_heading(look, pane, collapse, h.role.clone(), text, controls, cx)
         };
-        let inputs = h_flex().w_full().children(
-            self.headings.iter().zip(controls).enumerate().map(|(pane, (h, controls))| {
-                let text = self.heading_text(pane).unwrap_or_else(|| HeadingText::plain(&h.title));
-                heading(pane, h, text, controls)
-            }),
-        );
+        let panes = self.headings.iter().zip(controls).enumerate().map(|(pane, (h, controls))| {
+            let text = self.heading_text(pane).unwrap_or_else(|| HeadingText::plain(&h.title));
+            let collapse = self.collapse_button(pane, h, cx);
+            heading(pane, self.panes.divided(pane), collapse, h, text, controls).into_any_element()
+        });
+        let headings = self.with_strips(panes, |side| self.strip_heading(side, cx));
+        // The headings have one height, so their bars are in line. In a wide merge it has space
+        // for the collapse button, so the rows stay in place when the last button goes.
+        let wide = matches!(self.panes, PaneSet::Sides { .. });
+        let inputs = h_flex()
+            .items_stretch()
+            .w_full()
+            .when(wide, |d| d.min_h(HEADING_WITH_BUTTON))
+            .children(headings);
         let r = &self.result_heading;
-        let result = h_flex().w_full().child(heading(0, r, HeadingText::plain(&r.title), None));
+        let result =
+            h_flex().w_full().child(heading(0, false, None, r, HeadingText::plain(&r.title), None));
         (inputs, result)
     }
 
@@ -2255,9 +2353,161 @@ impl MergeWindow {
         let panes = match self.panes {
             PaneSet::LeftRight => PaneSet::LeftBaseRight,
             PaneSet::LeftBaseRight => PaneSet::LeftRight,
-            PaneSet::Sides(_) => return,
+            PaneSet::Sides { .. } => return,
         };
         self.show_panes(panes, cx);
+    }
+
+    /// Collapse the pane of `side` to a strip, or open it again (spec §5).
+    fn toggle_side(&mut self, side: usize, cx: &mut Context<Self>) {
+        if let Some(panes) = self.panes.toggled(side) {
+            self.show_panes(panes, cx);
+        }
+    }
+
+    /// `panes`, one element for each top pane in order, with the strip that `strip` gives for
+    /// each collapsed side in its place.
+    fn with_strips(
+        &self,
+        panes: impl IntoIterator<Item = AnyElement>,
+        strip: impl Fn(usize) -> AnyElement,
+    ) -> Vec<AnyElement> {
+        let mut panes = panes.into_iter();
+        self.panes
+            .columns()
+            .into_iter()
+            .filter_map(|column| match column {
+                Column::Pane(_) => panes.next(),
+                Column::Strip(side) => Some(strip(side)),
+            })
+            .collect()
+    }
+
+    /// The box of a strip, or of a part of it. A click opens the side again.
+    fn strip(&self, id: ElementId, side: usize, cx: &Context<Self>) -> Stateful<Div> {
+        let divided = self.panes.columns().first() != Some(&Column::Strip(side));
+        div()
+            .id(id)
+            .flex_none()
+            .w(STRIP_WIDTH)
+            .h_full()
+            .when(divided, |d| d.border_l(PANE_DIVIDER).border_color(cx.theme().border))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                this.toggle_side(side, cx);
+            }))
+    }
+
+    /// The heading of the strip of `side`: its number, over the bar in its tone.
+    fn strip_heading(&self, side: usize, cx: &Context<Self>) -> AnyElement {
+        let label = strings::expand_side(&self.side_title(side));
+        let accent = self.tones(cx).mark(marks::pane_tone(Source::Side(side)));
+        let copy = self.copy_of(Source::Side(side));
+        let name = copy.map_or_else(
+            || self.session.document().labels().side_number(side).to_string().into(),
+            |copy| copy.number.text.clone(),
+        );
+        let number = match copy {
+            Some(copy) => id_chip(&copy.number, Named::Revision(IdKind::Change), cx),
+            None => div()
+                .px(STRIP_NUMBER_PADDING)
+                .rounded(CHIP_RADIUS)
+                .bg(accent.opacity(CHIP_ALPHA))
+                .text_color(accent)
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(name.clone()),
+        };
+        let number = number
+            .id(strip_number_id(side))
+            .test_support()
+            .role(Role::Label)
+            .aria_label(name)
+            .text_size(self.typography.size * CHIP_TEXT_SCALE);
+        let theme = cx.theme();
+        self.strip(strip_heading_id(side), side, cx)
+            .test_support()
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .tooltip(crate::tooltip::build(label))
+            .flex()
+            .flex_col()
+            .bg(theme.secondary)
+            .hover(|d| d.bg(theme.accent))
+            .font_family(theme.font_family.clone())
+            .child(h_flex().flex_1().justify_center().py(HEADING_PADDING).child(number))
+            .child(div().h(ACCENT_HEIGHT).w_full().bg(accent))
+            .into_any_element()
+    }
+
+    /// The title that the pane of `side` has while it is open.
+    fn side_title(&self, side: usize) -> SharedString {
+        let doc = self.session.document();
+        headings(doc, PaneSet::sides(doc.inputs().sides().len()), &self.file_names)
+            .into_iter()
+            .nth(side)
+            .map_or_else(SharedString::default, |heading| heading.title)
+    }
+
+    /// The strip of `side` on `display`, a row of `region`: the band and the mark that its
+    /// pane has there.
+    fn strip_cell(
+        &self,
+        display: DisplayRow,
+        region: RegionIx,
+        side: usize,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let tones = self.tones(cx);
+        let InputLook { tone, mark } = self.look(region, Source::Side(side));
+        let band = tone.map(|tone| {
+            if self.inherited.contains(region) {
+                tones.inherited_band(tone)
+            } else {
+                tones.band(tone)
+            }
+        });
+        let mark = mark.filter(|_| display.sub == 0).map(|mark| {
+            div()
+                .id(strip_mark_id(side, display.row))
+                .test_support()
+                .text_color(tones.mark(mark.tone))
+                .child(SharedString::new_static(mark.label))
+        });
+        self.strip(strip_cell_id(side, display.ix), side, cx)
+            .test_support()
+            .flex()
+            .justify_center()
+            .when_some(band, gpui_kit::Styled::bg)
+            .children(mark)
+            .into_any_element()
+    }
+
+    /// The button after the title of the heading `h` of pane `pane`, which collapses its side.
+    /// None where the pane cannot collapse.
+    fn collapse_button(&self, pane: usize, h: &Heading, cx: &Context<Self>) -> Option<AnyElement> {
+        let source = *self.panes.sources().get(pane)?;
+        let Source::Side(side) = source else { return None };
+        self.panes.collapses(source).then(|| {
+            let accent = self.tones(cx).mark(h.tone);
+            let look = ButtonCustomVariant::new(cx)
+                .color(accent)
+                .foreground(accent)
+                .hover(accent.opacity(COLLAPSE_HOVER_ALPHA))
+                .active(accent.opacity(COLLAPSE_ACTIVE_ALPHA));
+            let label = strings::collapse_side(&h.title);
+            let button = Button::new(collapse_id(side))
+                .custom(look)
+                .with_size(input_find::HEADING_BUTTON)
+                .icon(COLLAPSE_ICON)
+                .accessibility_label(label.clone())
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.toggle_side(side, cx);
+                }));
+            crate::tooltip::wrap(collapse_id(side), button, crate::tooltip::build(label))
+                .flex_none()
+                .into_any_element()
+        })
     }
 
     /// Lay the top panes out as `panes`.
@@ -2698,7 +2948,9 @@ impl MergeWindow {
                     .h_full()
                     .flex()
                     .overflow_hidden()
-                    .when(pane > 0, |d| d.border_l(PANE_DIVIDER).border_color(border))
+                    .when(self.panes.divided(pane), |d| {
+                        d.border_l(PANE_DIVIDER).border_color(border)
+                    })
                     .when_some(band, gpui_kit::Styled::bg)
                     .when(cell.is_none() && deleted.is_none(), |d| d.bg(filler))
                     .relative()
@@ -2740,7 +2992,9 @@ impl MergeWindow {
                     ))
                     .children(pill)
             })
+            .map(IntoElement::into_any_element)
             .collect::<Vec<_>>();
+        let cells = self.with_strips(cells, |side| self.strip_cell(display, region, side, cx));
         h_flex()
             .id(ix)
             .when(head, |d| d.role(Role::Row).aria_row_index(index.get()))
@@ -2868,7 +3122,7 @@ impl MergeWindow {
         let label: SharedString = strings::unchanged_lines(fold.len()).into();
         let row = RowIx::new(fold.rows.start);
         let opened = fold.clone();
-        let cells = (0..self.headings.len()).map(|pane| {
+        let panes = (0..self.headings.len()).map(|pane| {
             div()
                 .flex_1()
                 .h_full()
@@ -2876,10 +3130,14 @@ impl MergeWindow {
                 .items_center()
                 .pl(FOLD_ROW_INDENT)
                 .overflow_hidden()
-                .when(pane > 0, |d| d.border_l(PANE_DIVIDER).border_color(border))
+                .when(self.panes.divided(pane), |d| d.border_l(PANE_DIVIDER).border_color(border))
                 .text_color(muted)
                 .whitespace_nowrap()
                 .child(label.clone())
+                .into_any_element()
+        });
+        let cells = self.with_strips(panes, |side| {
+            self.strip(strip_fold_id(side, row), side, cx).into_any_element()
         });
         h_flex()
             .id(fold_row_id(row))
@@ -3422,6 +3680,7 @@ pub(crate) struct HeadingLook {
 fn pane_heading(
     look: HeadingLook,
     pane: usize,
+    collapse: Option<AnyElement>,
     role: Option<SharedString>,
     text: HeadingText,
     controls: Option<AnyElement>,
@@ -3429,7 +3688,35 @@ fn pane_heading(
 ) -> impl IntoElement + use<> {
     let theme = cx.theme();
     let HeadingLook { text_size, divided, accent } = look;
-    let HeadingText { title, chip } = text;
+    let HeadingText { title, chip, chip_leads, copy } = text;
+    let chip = chip.map(|chip| revision_chip_element(text_size, pane, chip, cx));
+    let (lead, trail) = match copy {
+        Some(copy) => {
+            let chips = copy_chips(copy, pane, text_size * CHIP_TEXT_SCALE, cx);
+            (Some(chips.into_any_element()), chip)
+        }
+        None if chip_leads => (chip, None),
+        None => (None, chip),
+    };
+    // The end of a file name says the most, so a long one loses its start. The summary after
+    // an ID loses its end.
+    let words = div().min_w_0().overflow_hidden().whitespace_nowrap().child(title);
+    let title = match lead {
+        Some(lead) => h_flex()
+            .id(title_box_id(pane))
+            .test_support()
+            .min_w_0()
+            .h(input_find::HEADING_BUTTON)
+            .gap_2()
+            .px_1()
+            .rounded(theme.radius)
+            .bg(theme.foreground.opacity(TITLE_BOX_ALPHA))
+            .child(lead)
+            .child(words.text_ellipsis())
+            .into_any_element(),
+        None => words.text_ellipsis_start().into_any_element(),
+    };
+    let title = h_flex().min_w_0().gap_2().child(title).children(trail);
     v_flex()
         .flex_1()
         .min_w_0()
@@ -3438,6 +3725,7 @@ fn pane_heading(
         .when(divided, |d| d.border_l(PANE_DIVIDER).border_color(theme.border))
         .child(
             h_flex()
+                .flex_grow(1.)
                 .gap_2()
                 .px_2()
                 .py(HEADING_PADDING)
@@ -3454,19 +3742,34 @@ fn pane_heading(
                         .text_size(text_size * CHIP_TEXT_SCALE)
                         .child(role)
                 }))
-                // The end of a file name says the most, so a long one loses its start.
-                .child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis_start()
-                        .child(title),
-                )
-                .children(chip.map(|chip| revision_chip_element(text_size, pane, chip, cx)))
+                .child(h_flex().min_w_0().gap_1().child(title).children(collapse))
                 .children(controls),
         )
         .child(div().h(ACCENT_HEIGHT).w_full().bg(accent))
+}
+
+/// The text before the IDs of a copy in a pane's heading, then the chip of its number and that of
+/// its commit, as in the list of the copies.
+fn copy_chips(
+    copy: CopyTitle,
+    pane: usize,
+    text_size: Pixels,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let CopyTitle { before, ids } = copy;
+    let [number, commit] = copy_chip_ids(pane);
+    let chip = |element: ElementId, id: &ShortId, kind| {
+        let menu = format!("{element}-menu");
+        let chip = id_chip(id, Named::Revision(kind), cx).id(element).test_support();
+        let chip = chip.role(Role::Label).aria_label(id.text.clone()).text_size(text_size);
+        copyable(menu, chip, id.full.as_ref())
+    };
+    h_flex()
+        .flex_none()
+        .gap_1()
+        .children((!before.is_empty()).then_some(before))
+        .child(chip(number, &ids.number, IdKind::Change))
+        .child(chip(commit, &ids.commit, IdKind::Commit))
 }
 
 /// The chip naming the commit a pane's input shows, with its hover card and its copy menu. It

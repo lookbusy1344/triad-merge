@@ -63,12 +63,14 @@ pub struct DivergentChange {
 
 impl DivergentChange {
     /// `label`, which jj gives a term of a conflict of the solution, with the number of the copy
-    /// that it names: `CHANGE/0 COMMIT "summary"`. None when it names no copy.
+    /// that it names in place of the change ID, which all the copies share:
+    /// `/0 COMMIT "summary"`. None when it names no copy.
     #[must_use]
     pub fn numbered_label(&self, label: &str) -> Option<NumberedLabel> {
         let copy = self.copies.iter().find(|copy| label.contains(&copy.conflict_label))?;
         // jj's label starts with the change ID and a space.
-        let numbered = copy.conflict_label.replacen(' ', &format!("/{} ", copy.offset), 1);
+        let (_, commit) = copy.conflict_label.split_once(' ')?;
+        let numbered = format!("/{} {commit}", copy.offset);
         let label = label.strip_prefix(COPY_PREFIX).unwrap_or(label);
         let text = label.replacen(&copy.conflict_label, &numbered, 1);
         Some(NumberedLabel { text, offset: copy.offset })

@@ -589,6 +589,8 @@ lines-deleted =
         [few] Видалено { $count } рядки
        *[many] Видалено { $count } рядків
     }
+collapse-side = Згорнути { $title }
+expand-side = Розгорнути { $title }
 previous-match = Попередній збіг у «{ $title }»
 next-match = Наступний збіг у «{ $title }»
 match-count = { $number } з { $count }

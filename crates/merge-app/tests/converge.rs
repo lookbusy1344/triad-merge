@@ -7,7 +7,7 @@ mod jj_repo {
     use std::rc::Rc;
 
     use gpui_kit::test::TestWindowExt;
-    use gpui_kit::{AnyWindowHandle, ElementId, Entity, Pixels, Role, TestAppContext};
+    use gpui_kit::{AnyWindowHandle, ElementId, Entity, Pixels, Role, TestAppContext, px};
     use merge_app::MergeWindow;
     use merge_app::converge_window::{
         self, ConvergeStart, ConvergeWindow, EMPTY_ID, FIELD_ID, FILES_SUMMARY_ID, FOOTER_ID,
@@ -16,6 +16,7 @@ mod jj_repo {
     };
     use merge_app::diff_window::DiffWindow;
     use merge_app::stack_window::StackWindow;
+    use merge_app::window::{cell_id, collapse_id, copy_chip_ids, title_box_id};
     use merge_app::{ExitCode, WindowSettings};
     use merge_core::diff::DiffOptions;
     use merge_core::diff2::Side;
@@ -949,13 +950,18 @@ mod jj_repo {
     /// A change with three copies, which conflict in `g`, in the order that the window lists
     /// them. All three change `a`. The first two change `c`, and the third keeps it.
     fn three_conflicting() -> (Fixture, [Committed; 3]) {
+        three_conflicting_with("one\n")
+    }
+
+    /// [`three_conflicting`], each copy with the description `message`.
+    fn three_conflicting_with(message: &str) -> (Fixture, [Committed; 3]) {
         let fixture = Fixture::new();
         let base = fixture.commit_on(&[], "base\n", &[("g", G)]);
-        let one = fixture.commit_on(&[&base], "one\n", &[("g", G)]);
+        let one = fixture.commit_on(&[&base], message, &[("g", G)]);
         let copies: [Copied<'_>; 3] = [
-            (&[&base], "one\n", &[("g", b"z\nb\nc\nd\ne\n")]),
-            (&[&base], "one\n", &[("g", b"y\nb\nY\nd\ne\n")]),
-            (&[&base], "one\n", &[("g", b"x\nb\nX\nd\ne\n")]),
+            (&[&base], message, &[("g", b"z\nb\nc\nd\ne\n")]),
+            (&[&base], message, &[("g", b"y\nb\nY\nd\ne\n")]),
+            (&[&base], message, &[("g", b"x\nb\nX\nd\ne\n")]),
         ];
         let made = fixture.diverge(&one, &copies);
         let [low, middle, top] = <[Committed; 3]>::try_from(made).expect("three copies");
@@ -966,17 +972,53 @@ mod jj_repo {
     fn a_conflict_of_three_copies_opens_one_pane_for_each_copy(cx: &mut TestAppContext) {
         let (fixture, copies) = three_conflicting();
         let started = start(cx, &fixture);
-        let (_, view) = open_conflict(cx, &started);
+        let (window, view) = open_conflict(cx, &started);
         let titles: Vec<String> =
             cx.read(|cx| view.read(cx).pane_titles().map(ToString::to_string).collect());
         // The number of the copy, then jj's short ID of its commit.
         let expected: Vec<String> =
             copies.iter().enumerate().map(|(n, copy)| numbered(copy, n)).collect();
         assert_eq!(titles, expected);
+        // The IDs are on chips, before the summary.
+        for (pane, copy) in copies.iter().enumerate() {
+            let chips = copy_chip_ids(pane).map(|id| label(cx, window, id));
+            assert_eq!(chips, [format!("/{pane}"), short(copy).to_string()]);
+            // One box holds them, apart from the collapse button.
+            let group = bounds(cx, window, title_box_id(pane));
+            let button = bounds(cx, window, collapse_id(pane));
+            let [number, commit] = copy_chip_ids(pane).map(|id| bounds(cx, window, id));
+            assert_eq!(button.left() - group.right(), px(4.));
+            assert_eq!(number.left() - group.left(), px(4.));
+            assert_eq!(group.size.height, button.size.height);
+            assert!(group.right() > commit.right());
+            let shown = cx.read(|cx| view.read(cx).heading_text(pane)).expect("a pane");
+            assert_eq!(shown.title, "\"one\"");
+        }
         // `SIDE 1` beside `/0` would give one copy two numbers.
         let roles = [0, 1, 2]
             .map(|pane| cx.read(|cx| view.read(cx).heading_role(pane).map(ToString::to_string)));
         assert_eq!(roles, [None, None, None]);
+    }
+
+    #[gpui_kit::test]
+    fn a_long_description_leaves_the_ids_and_the_collapse_button_in_view(cx: &mut TestAppContext) {
+        let message = format!("{}\n", "a long description ".repeat(20));
+        let (fixture, _) = three_conflicting_with(&message);
+        let started = start(cx, &fixture);
+        let (window, _) = open_conflict(cx, &started);
+        for width in [1400., 700., 480.] {
+            cx.simulate_window_resize(window, gpui_kit::size(px(width), px(600.)));
+            for pane in 0..3 {
+                let column = bounds(cx, window, cell_id(pane, RowIx::new(0)));
+                let [_, commit] = copy_chip_ids(pane).map(|id| bounds(cx, window, id));
+                let group = bounds(cx, window, title_box_id(pane));
+                let button = bounds(cx, window, collapse_id(pane));
+                assert_eq!(button.size.width, px(18.), "{width}, {pane}");
+                assert!(commit.right() <= group.right(), "{width}, {pane}");
+                assert_eq!(button.left() - group.right(), px(4.), "{width}, {pane}");
+                assert!(button.right() + px(8.) <= column.right(), "{width}, {pane}");
+            }
+        }
     }
 
     #[gpui_kit::test]
@@ -992,9 +1034,9 @@ mod jj_repo {
         assert_eq!(label, Some("0"));
     }
 
-    /// The title of the pane of `copy`, which is `CHANGE/offset` and has the description `one`.
+    /// The title of the pane of `copy`, which has the number `offset` and the description `one`.
     fn numbered(copy: &Committed, offset: usize) -> String {
-        format!("{}/{offset} {} \"one\"", &copy.change_id[..SHORT], short(copy))
+        format!("/{offset} {} \"one\"", short(copy))
     }
 
     #[gpui_kit::test]
@@ -1015,6 +1057,10 @@ mod jj_repo {
         // Only the first copy moved, so jj takes its parents.
         let rebased = format!("tree of {} rebased onto parents", numbered(&made[0], 1));
         assert_eq!(titles, [numbered(&made[1], 0), rebased]);
+        let shown = cx.read(|cx| view.read(cx).heading_text(1)).expect("a pane");
+        let before = shown.copy.map(|copy| copy.before.to_string());
+        assert_eq!(before.as_deref(), Some("tree of"));
+        assert_eq!(shown.title, "\"one\" rebased onto parents");
     }
 
     #[gpui_kit::test]

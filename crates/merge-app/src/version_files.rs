@@ -25,6 +25,7 @@ use vcs::CommitId;
 use crate::conflict_view::Opened;
 use crate::diff_window::DiffWindow;
 use crate::dir_window;
+use crate::id_chip::CopyIds;
 use crate::load_error::LoadError;
 use crate::pick_list::{self, Activate, Leave, SelectNext, SelectPrevious, State};
 use crate::tool_window::{self, Close, Note};
@@ -427,6 +428,9 @@ fn loaded_conflict<T: FilesHost>(
         journal_dir: None,
         journal_name: None,
         origins: None,
+        copies: host.divergent().map_or_default(|change| {
+            change.copies.iter().map(|copy| CopyIds::of(&copy.change, copy.offset)).collect()
+        }),
         ..host.opens().settings.clone()
     };
     let marker_length = doc.marker_length();

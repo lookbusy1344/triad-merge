@@ -46,6 +46,7 @@ mod save_copy;
 mod scroll;
 mod scrollbars;
 mod selection;
+mod side_columns;
 mod split;
 mod stack;
 mod syntax;

@@ -912,7 +912,7 @@ mod tests {
         let d =
             MergeDocument::new(inputs, MergeOptions::default(), Labels::none()).expect("no labels");
         let names = git_names();
-        let headings = pane_headings(&d, PaneSet::Sides(3), &names, Role::english);
+        let headings = pane_headings(&d, PaneSet::sides(3), &names, Role::english);
         assert_eq!(roles(&headings), [Some("Side 1"), Some("Side 2"), None]);
         assert_eq!(tones(&headings), [Tone::Left, Tone::Right, Tone::Right]);
     }
@@ -927,12 +927,12 @@ mod tests {
         let d =
             MergeDocument::new(inputs, MergeOptions::default(), Labels::none()).expect("no labels");
         assert_eq!(
-            pane_titles(&d, PaneSet::Sides(3), &FileNames::default()).to_vec(),
+            pane_titles(&d, PaneSet::sides(3), &FileNames::default()).to_vec(),
             ["Side 1", "Side 2", "Side 3"]
         );
         // Names for three inputs leave the third side to its number.
         assert_eq!(
-            pane_titles(&d, PaneSet::Sides(3), &git_names()).to_vec(),
+            pane_titles(&d, PaneSet::sides(3), &git_names()).to_vec(),
             ["foo_LOCAL_1234.c", "foo_REMOTE_1234.c", "Side 3"]
         );
     }

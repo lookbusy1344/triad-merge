@@ -590,6 +590,8 @@ lines-deleted =
         [few] Удалено { $count } строки
        *[many] Удалено { $count } строк
     }
+collapse-side = Свернуть { $title }
+expand-side = Развернуть { $title }
 previous-match = Предыдущее совпадение в «{ $title }»
 next-match = Следующее совпадение в «{ $title }»
 match-count = { $number } из { $count }

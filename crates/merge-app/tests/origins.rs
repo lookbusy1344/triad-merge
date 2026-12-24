@@ -1065,8 +1065,12 @@ mod jj_repo {
         );
     }
 
-    #[gpui_kit::test]
-    fn a_three_sided_jj_merges_headings_name_each_sides_commit(cx: &mut TestAppContext) {
+    /// The merge window on a merge of three jj commits, `one`, `two` and `three`, each side with
+    /// the label that `label` gives for its commit, once the origins are loaded.
+    fn three_jj_sides(
+        cx: &mut TestAppContext,
+        label: impl Fn(&vcs_jj::testing::Committed, &str) -> String,
+    ) -> (AnyWindowHandle, Entity<MergeWindow>, [vcs_jj::testing::Committed; 3]) {
         use merge_core::document::{Labels, MergeOptions};
         use merge_core::merge3::Inputs;
         const THIRD: &str = "a\nB\nc\n";
@@ -1078,8 +1082,10 @@ mod jj_repo {
         let inputs =
             Inputs::new([LEFT, RIGHT, THIRD].map(text).to_vec(), [BASE, BASE].map(text).to_vec())
                 .expect("three sides, two bases");
-        let doc =
-            MergeDocument::new(inputs, MergeOptions::default(), Labels::none()).expect("no labels");
+        let labels = sides.iter().zip(["one", "two", "three"]);
+        let labels = labels.map(|(side, name)| label(side, name)).collect();
+        let labels = Labels::new(labels, vec![String::new(); 2]);
+        let doc = MergeDocument::new(inputs, MergeOptions::default(), labels).expect("labels");
         let cwd = fixture.root().as_std_path().to_owned();
         let output = cwd.join(PATH);
         let settings = WindowSettings {
@@ -1091,13 +1097,43 @@ mod jj_repo {
             }),
             ..WindowSettings::default()
         };
-        let (_window, view, _) = open_with(cx, doc, &settings);
+        let (window, view, _) = open_with(cx, doc, &settings);
         cx.run_until_parked();
+        (window, view, sides)
+    }
+
+    #[gpui_kit::test]
+    fn a_three_sided_jj_merges_headings_name_each_sides_commit(cx: &mut TestAppContext) {
+        let (_, view, _) = three_jj_sides(cx, |_, _| String::new());
         let summaries: Vec<Option<String>> = merge_chips(cx, &view)
             .into_iter()
             .map(|chip| chip.map(|(_, summary)| summary))
             .collect();
         assert_eq!(summaries, owned(&[Some("one"), Some("two"), Some("three")]));
+    }
+
+    #[gpui_kit::test]
+    fn the_change_id_chip_and_the_summary_share_a_box_before_the_collapse_button(
+        cx: &mut TestAppContext,
+    ) {
+        use merge_app::window::{collapse_id, revision_chip_id, title_box_id};
+        // The label that jj gives a term of a conflict.
+        let (window, view, sides) = three_jj_sides(cx, |side, name| {
+            let short = |id: &str| id[..JJ_SHORT_ID].to_owned();
+            format!("{} {} \"{name}\"", short(&side.change_id), short(&side.commit))
+        });
+        for (pane, (side, name)) in sides.iter().zip(["one", "two", "three"]).enumerate() {
+            let shown = cx.read(|cx| view.read(cx).heading_text(pane)).expect("a pane");
+            assert_eq!(shown.title, format!("\"{name}\""));
+            let chip = shown.chip.expect("the chip names the change");
+            assert_eq!(chip.id.text, side.change_id[..JJ_SHORT_ID]);
+            let [group, chip, button] =
+                [title_box_id(pane), revision_chip_id(pane), collapse_id(pane)]
+                    .map(|id| common::bounds(cx, window, id));
+            assert_eq!(chip.left() - group.left(), gpui_kit::px(4.));
+            assert!(chip.right() < group.right());
+            assert_eq!(button.left() - group.right(), gpui_kit::px(4.));
+        }
     }
 
     /// `diff PATH` in a jj repository whose `@-` holds [`TWO`], its left pane titled as `title`

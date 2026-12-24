@@ -291,15 +291,19 @@ pub fn short_id(origin: &LineOrigin, kind: IdKind) -> &str {
 /// (spec §5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RevisionHeading<'t, 'o> {
-    /// The title without a leading ID of the commit, which the chip shows.
+    /// The title without the leading IDs of the commit, which the chip shows.
     pub title: &'t str,
+    /// Whether the title starts with the change ID, so the chip goes in its place, before the
+    /// title.
+    pub leads: bool,
     /// The chip's short ID, of the kind the settings pick.
     pub id: &'o str,
 }
 
 /// The heading of a pane titled `title` whose input shows the commit `origin`. The chip
 /// holds the short ID of `kind`. A title that starts with one of the commit's IDs as a word,
-/// as the title of a jj or git term without a label does, loses it and the space after it. A
+/// as the title of a jj or git term without a label does, loses it and the space after it. The
+/// label that jj gives a term, `CHANGE COMMIT "summary"`, loses both IDs. A
 /// title that is only [`WORKING_COPY_MARK`] is empty for that commit, whose chip has the mark.
 #[must_use]
 pub fn revision_heading<'t, 'o>(
@@ -308,18 +312,17 @@ pub fn revision_heading<'t, 'o>(
     kind: IdKind,
 ) -> RevisionHeading<'t, 'o> {
     let change = &origin.change;
-    let after_id = |id: &str| {
+    let after_id = |title: &'t str, id: &str| {
         let rest = title.strip_prefix(id)?;
         if rest.is_empty() { Some(rest) } else { rest.strip_prefix(' ') }
     };
-    let title = change
-        .change_id
-        .as_deref()
-        .and_then(after_id)
-        .or_else(|| after_id(&change.commit))
+    let after_change = change.change_id.as_deref().and_then(|id| after_id(title, id));
+    let leads = after_change.is_some();
+    let title = after_change.unwrap_or(title);
+    let title = after_id(title, &change.commit)
         .or_else(|| (origin.working_copy && title == WORKING_COPY_MARK).then_some(""))
         .unwrap_or(title);
-    RevisionHeading { title, id: short_id(origin, kind) }
+    RevisionHeading { title, leads, id: short_id(origin, kind) }
 }
 
 /// The hover card's text for `origin`: the change ID and commit, the author and the author's
@@ -783,6 +786,20 @@ mod tests {
             ("", "kxqvmnop".to_owned()),
             "a title of the ID alone is left empty"
         );
+    }
+
+    #[test]
+    fn the_label_of_a_jj_term_loses_both_ids_and_the_chip_goes_first() {
+        let origin = jj("1a2b3c4d", "kxqvmnop");
+        let label = "kxqvmnop 1a2b3c4d \"fix parsing\"";
+        for kind in [IdKind::Change, IdKind::Commit] {
+            let heading = revision_heading(&origin, label, kind);
+            assert_eq!((heading.title, heading.leads), ("\"fix parsing\"", true));
+        }
+        // A name before the IDs, and a title without a change ID, keep the chip after them.
+        for title in ["main", "tree of kxqvmnop 1a2b3c4d \"fix\"", "1a2b3c4d fix"] {
+            assert!(!revision_heading(&origin, title, IdKind::Change).leads, "{title}");
+        }
     }
 
     #[test]

@@ -17,8 +17,8 @@ use merge_view::search::{self, Case, Matches, Stop};
 
 use crate::strings;
 
-/// A step button's square side: a compact inline button, whose icon takes three quarters.
-const STEP_BUTTON: Pixels = px(18.);
+/// The square side of a heading button: a compact inline button, whose icon takes three quarters.
+pub(crate) const HEADING_BUTTON: Pixels = px(18.);
 
 /// Pane `pane`'s previous-match button, also used by tests.
 #[must_use]
@@ -287,20 +287,20 @@ where
     )
 }
 
-/// A button that steps to the previous or next match, named and tooltipped `label`, enabled
-/// while `stepping`.
+/// An icon button in the heading of a pane, named and tooltipped `label`, enabled while
+/// `enabled`.
 fn step_button(
     id: ElementId,
     icon: IconName,
     label: String,
-    stepping: bool,
+    enabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let button = Button::new(id.clone())
         .ghost()
-        .with_size(STEP_BUTTON)
+        .with_size(HEADING_BUTTON)
         .icon(icon)
-        .disabled(!stepping)
+        .disabled(!enabled)
         .accessibility_label(label.clone())
         .on_click(on_click);
     crate::tooltip::wrap(id, button, crate::tooltip::build(label))

@@ -307,7 +307,7 @@ The view model: all that the windows calculate other than the drawing. It change
 
 ### 7.1 The merge window
 
-- **`rows`**: `RowMap` aligns the top panes. Each region takes as many rows as its longest visible pane. Shorter panes get filler rows at the end of the region. `PaneSet` tells which inputs show. `RowIx` indexes rows. `RowMap` keeps a Fenwick tree of row counts, so the rows of a region cost O(log n).
+- **`rows`**: `RowMap` aligns the top panes. Each region takes as many rows as its longest visible pane. Shorter panes get filler rows at the end of the region. `PaneSet` tells which inputs show, and which sides are collapsed to a strip. `PaneSet::columns` gives the panes and the strips in order. `RowIx` indexes rows. `RowMap` keeps a Fenwick tree of row counts, so the rows of a region cost O(log n).
 - **`heights`** maps items to display rows when lines wrap or regions fold. Scroll sync and jumps operate in item positions. Panes scroll by display rows.
 - **`scroll`**: `ScrollSync` keeps the top panes and the result in step. Each pane has an anchor: a content position at the middle of its view, which moves to the edge near the top or the end. Anchors align by region, and by the fraction of the distance through it. A point 40 % through the rows of a region meets the point 40 % through its result lines and placeholder rows.
 - **`left_edge`**: `LeftEdge` holds the text of a pane at its left edge until a wheel move is clearly sideways. The top panes and all editors use it.

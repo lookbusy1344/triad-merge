@@ -566,6 +566,8 @@ lines-deleted =
         [one] { $count } line deleted
        *[other] { $count } lines deleted
     }
+collapse-side = Collapse { $title }
+expand-side = Expand { $title }
 previous-match = Previous match in { $title }
 next-match = Next match in { $title }
 match-count = { $number } of { $count }
