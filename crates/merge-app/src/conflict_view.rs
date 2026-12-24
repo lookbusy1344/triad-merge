@@ -154,6 +154,7 @@ impl Plan {
                     &commit,
                     options,
                     &source.discovery,
+                    |_| None,
                 )?;
                 let notice = strings::stored_merge(&right);
                 Ok((merged.doc, read_only(merged.path.into_string(), notice, settings)))

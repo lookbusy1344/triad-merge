@@ -178,9 +178,13 @@ pub(crate) fn classify<T: Eq + Hash>(sides: &[T], bases: &[T], same_change: Same
     }
 }
 
-/// The number of sides jj's `Merge::simplify` leaves of `sides` over `bases`.
-pub(crate) fn simplified_sides<T: PartialEq + Clone>(sides: &[T], bases: &[T]) -> usize {
-    Merge::from_removes_adds(bases, sides).simplify().num_sides()
+/// The places in `sides` of those that jj's `Merge::simplify` leaves over `bases`, ascending.
+pub(crate) fn kept_sides<T: PartialEq>(sides: &[T], bases: &[T]) -> Vec<usize> {
+    let numbered = Merge::from_removes_adds(bases.iter().enumerate(), sides.iter().enumerate());
+    let kept = numbered.simplify_by(|&(_, text)| text);
+    let mut places: Vec<usize> = kept.adds().map(|&(place, _)| place).collect();
+    places.sort_unstable();
+    places
 }
 
 /// The conflict marker length jj's materialiser writes a conflict of `inputs` with, and the

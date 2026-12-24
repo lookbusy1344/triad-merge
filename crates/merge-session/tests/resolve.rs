@@ -13,6 +13,7 @@ use merge_session::resolve::{self, Conflicted, Destination, Loaded, ResolveError
 use merge_session::{EncodedOutput, ExitCode, Recorded};
 use vcs::testing::Entry;
 use vcs::{EntryKind, RepoKind, VcsError};
+use vcs_jj::NumberedLabel;
 use vcs_jj::config::ConfigEnv;
 
 /// git shortens commit IDs to this many characters in a small repository.
@@ -1478,11 +1479,21 @@ mod jj_repo {
         fixture: &vcs_jj::testing::Fixture,
         commit: &vcs::CommitId,
     ) -> Result<ResolvedMerge, ResolveError> {
+        stored_merge_with(fixture, commit, |_| None)
+    }
+
+    /// [`stored_merge`], with the labels that `numbered` gives.
+    fn stored_merge_with(
+        fixture: &vcs_jj::testing::Fixture,
+        commit: &vcs::CommitId,
+        numbered: impl Fn(&str) -> Option<NumberedLabel>,
+    ) -> Result<ResolvedMerge, ResolveError> {
         resolve::load_stored(
             fixture.root().join("a.txt").as_std_path(),
             commit,
             merge_core::document::MergeOptions::default(),
             &Discovery::new(ConfigEnv::default()),
+            numbered,
         )
     }
 
@@ -1500,6 +1511,33 @@ mod jj_repo {
         assert_eq!(bases, ["a\nb\nc\n"]);
         assert_eq!(merged.doc.unresolved(), 1);
         assert_eq!(merged.path, "a.txt");
+    }
+
+    /// Spec §7.5.7: the title of a pane has the number of the copy that it shows. A side that
+    /// no copy gives does not change the titles and numbers of the others, at any place.
+    #[test]
+    fn a_side_that_no_copy_gives_leaves_the_numbers_of_the_others() {
+        let fixture = vcs_jj::testing::Fixture::new();
+        let ConflictPair::Commits { conflicted, .. } = conflict_and_resolution(&fixture, None)
+        else {
+            panic!("a pair of commits");
+        };
+        let stored = stored_merge(&fixture, &conflicted).expect("it loads");
+        let label = |side| stored.doc.labels().side(side).expect("jj labels each side").to_owned();
+        let jj = [label(0), label(1)];
+        for copy in [0, 1] {
+            let number = |label: &str| {
+                (label == jj[copy]).then(|| NumberedLabel { text: "/7 copy".to_owned(), offset: 7 })
+            };
+            let merged = stored_merge_with(&fixture, &conflicted, number).expect("it loads");
+            let labels = merged.doc.labels();
+            let other = 1 - copy;
+            assert_eq!((labels.side(copy), labels.copy_number(copy)), (Some("/7 copy"), Some(7)));
+            assert_eq!(
+                (labels.side(other), labels.copy_number(other)),
+                (Some(jj[other].as_str()), None)
+            );
+        }
     }
 
     #[test]

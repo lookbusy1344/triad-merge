@@ -62,12 +62,32 @@ pub struct DivergentChange {
 }
 
 impl DivergentChange {
+    /// `label`, which jj gives a term of a conflict of the solution, with the number of the copy
+    /// that it names: `CHANGE/0 COMMIT "summary"`. None when it names no copy.
+    #[must_use]
+    pub fn numbered_label(&self, label: &str) -> Option<NumberedLabel> {
+        let copy = self.copies.iter().find(|copy| label.contains(&copy.conflict_label))?;
+        // jj's label starts with the change ID and a space.
+        let numbered = copy.conflict_label.replacen(' ', &format!("/{} ", copy.offset), 1);
+        let label = label.strip_prefix(COPY_PREFIX).unwrap_or(label);
+        let text = label.replacen(&copy.conflict_label, &numbered, 1);
+        Some(NumberedLabel { text, offset: copy.offset })
+    }
+
     /// The values that need a choice, in the order the user makes them.
     #[must_use]
     pub fn needs(&self) -> Vec<ConvergeValue> {
         let Found { parents, description, author } = &self.found;
         open_values(parents.is_none(), description.is_none(), author.is_none())
     }
+}
+
+/// The label of a side of a conflict that a copy gives ([`DivergentChange::numbered_label`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NumberedLabel {
+    pub text: String,
+    /// The [`DivergentCopy::offset`] of the copy.
+    pub offset: usize,
 }
 
 /// One commit of a [`DivergentChange`].
@@ -89,6 +109,8 @@ pub struct DivergentCopy {
     pub bookmarks: Vec<String>,
     /// The conflicted paths, in path order.
     pub conflicts: Vec<Utf8PathBuf>,
+    /// What jj calls the commit in the labels of a conflict: `CHANGE COMMIT "summary"`.
+    pub conflict_label: String,
     /// The solution can take the parents of this copy: it descends from no other copy.
     pub parents_allowed: bool,
 }
@@ -953,6 +975,7 @@ impl JjRepository {
                 .map(|(name, _)| name.as_str().to_owned())
                 .collect(),
             conflicts: conflicted_paths(copy)?,
+            conflict_label: copy.conflict_label(),
             parents_allowed,
         })
     }
@@ -1170,6 +1193,8 @@ enum Step {
 
 /// What an error of `jj_lib::converge` interrupts.
 const DOING: &str = "converging a change";
+/// What `jj_lib::converge` puts before the label of a copy.
+const COPY_PREFIX: &str = "divergent commit: ";
 /// The setting that names the commits `jj converge` searches.
 const CONVERGE_SETTING: [&str; 2] = ["revsets", "converge"];
 

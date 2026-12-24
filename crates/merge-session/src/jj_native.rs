@@ -18,8 +18,8 @@ pub use vcs_jj::{
 pub use vcs_jj::{
     ChangeChoices, ConvergeAllRequest, ConvergeAuthor, ConvergeMode, ConvergeOutcome,
     ConvergeProposal, ConvergeRequest, ConvergeValue, Converged, ConvergedAll, ConvergedChange,
-    DescriptionChoice, Divergences, DivergentChange, DivergentCopy, Found, MergedFile, Outside,
-    OutsideReason, ProposalRequest, Solution,
+    DescriptionChoice, Divergences, DivergentChange, DivergentCopy, Found, MergedFile,
+    NumberedLabel, Outside, OutsideReason, ProposalRequest, Solution,
 };
 pub use vcs_jj::{
     ChangeKind, LineSide, LineTo, Placement, Split, SplitChange, SplitRequest, SplitState,

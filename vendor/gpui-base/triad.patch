@@ -1197,7 +1197,7 @@
 +                    triad_outer_mark_column: None,
                      ghost_lines: None,
                      spacer_rows: Vec::new(),
-@@ -11421,4 +11639,1620 @@
+@@ -11421,4 +11639,1645 @@
          assert_eq!(selected, offset..offset);
          cx.update(|_, cx| assert_eq!(editor.read(cx).context_menu_offset(), Some(offset)));
 +    }
@@ -1828,6 +1828,31 @@
 +                    state.editor_style.foreground.opacity(DEFAULT_FILL_OPACITY),
 +                )],
 +            );
++        });
++    }
++
++    #[gpui::test]
++    fn a_label_wider_than_its_space_shrinks_to_fit(cx: &mut TestAppContext) {
++        let red = gpui::red();
++        let mut editor = triad_editor(cx, "one\ntwo", false, |state| state.gutter_marks(true));
++        editor.update(|state, cx| {
++            state.create_range_decorations_collection(
++                vec![
++                    full_line(0..3).with_gutter_mark(GutterMark::new("1000", red)),
++                    full_line(4..7).with_gutter_mark(GutterMark::new("1000", red).without_strip()),
++                ],
++                cx,
++            );
++        });
++        editor.layout(|_, layout, input, lines| {
++            let column_left = mark_column_left(input, layout);
++            let [beside, alone] = lines.gutter_marks.as_slice() else {
++                panic!("two marks");
++            };
++            for (mark, space) in [(beside, GUTTER_MARK_LABEL_WIDTH), (alone, GUTTER_MARK_WIDTH)] {
++                assert!((mark.label.width - space).abs() < px(0.1), "{:?}", mark.label.width);
++                assert!((mark.label_origin.x - column_left).abs() < px(0.1));
++            }
 +        });
 +    }
 +
@@ -4047,7 +4072,7 @@
      }
 --- a/src/input/base/triad_decorations.rs
 +++ b/src/input/base/triad_decorations.rs
-@@ -0,0 +1,657 @@
+@@ -0,0 +1,664 @@
 +// Triad: new file. The decorations that span the editor's width or sit in triad's
 +// gutter columns: full-line bands and their borders, hatching and notes on spacer
 +// rows, gutter marks in two columns, edge strips, line labels and the gutter's
@@ -4345,12 +4370,19 @@
 +    let mark_layout = |mark: &GutterMark, rows: Bounds<Pixels>, clickable: bool| {
 +        let left = frame.column_left(state, last_layout, mark.column());
 +        let label_color = mark.badge().unwrap_or(mark.color());
-+        let label = shape(mark.label().clone(), text_size, text_style, label_color, window);
 +        // A mark without a strip gives the label the strip's width too.
 +        let label_width = if mark.has_strip() {
 +            GUTTER_MARK_LABEL_WIDTH
 +        } else {
 +            GUTTER_MARK_WIDTH
++        };
++        let shaped = |size| shape(mark.label().clone(), size, text_style, label_color, window);
++        let label = shaped(text_size);
++        // A label wider than its space takes the text size that fits.
++        let label = if label.width > label_width {
++            shaped(text_size * (label_width / label.width))
++        } else {
++            label
 +        };
 +        // A badge in the inner column moves right, apart from the line numbers,
 +        // and its label with it.

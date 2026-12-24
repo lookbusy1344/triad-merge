@@ -512,15 +512,15 @@ fn classify(
     jj::classify(&sides, &bases, opts.same_change)
 }
 
-/// The number of sides `region` keeps once jj drops each pair of a side and a base that hold
+/// The sides that `region` keeps, ascending, once jj drops each pair of a side and a base that hold
 /// the same lines, compared under `diff` (spec §7.5.1). A region of a three-way merge keeps
 /// two, or one when it resolves.
 #[must_use]
-pub fn simplified_sides(inputs: &Inputs, region: &Region, diff: &DiffOptions) -> usize {
+pub fn kept_sides(inputs: &Inputs, region: &Region, diff: &DiffOptions) -> Vec<usize> {
     let mode = diff.comparison();
     let sides = keys_each(&inputs.sides, &region.sides, mode);
     let bases = keys_each(&inputs.bases, &region.bases, mode);
-    jj::simplified_sides(&sides, &bases)
+    jj::kept_sides(&sides, &bases)
 }
 
 fn all_equal<T: PartialEq>(items: &[T]) -> bool {
@@ -1248,8 +1248,8 @@ mod tests {
         assert_eq!(align(&inputs, &jj(Whitespace::None, SameChange::Keep, true)), kept);
     }
 
-    fn sides_in(inputs: &Inputs, region: &Region, whitespace: Whitespace) -> usize {
-        simplified_sides(inputs, region, &DiffOptions { whitespace, ..DiffOptions::default() })
+    fn sides_in(inputs: &Inputs, region: &Region, whitespace: Whitespace) -> Vec<usize> {
+        kept_sides(inputs, region, &DiffOptions { whitespace, ..DiffOptions::default() })
     }
 
     #[test]
@@ -1258,7 +1258,7 @@ mod tests {
         let abc = "a\nb\nc\n";
         let inputs = five("a\nX\nc\n", abc, abc, abc, "a\nY\nc\n");
         let conflict = r5(Kind::Conflict, [1..2, 1..2], [1..2, 1..2, 1..2]);
-        assert_eq!(sides_in(&inputs, &conflict, Whitespace::None), 2);
+        assert_eq!(sides_in(&inputs, &conflict, Whitespace::None), [0, 2]);
     }
 
     #[test]
@@ -1266,14 +1266,14 @@ mod tests {
         // s0 = b1 = Q cancel although b1 sits between s1 and s2: jj pairs any side with any base.
         let inputs = five("a\nQ\n", "a\nP\n", "a\nX\n", "a\nQ\n", "a\nY\n");
         let conflict = r5(Kind::Conflict, [1..2, 1..2], [1..2, 1..2, 1..2]);
-        assert_eq!(sides_in(&inputs, &conflict, Whitespace::None), 2);
+        assert_eq!(sides_in(&inputs, &conflict, Whitespace::None), [1, 2]);
     }
 
     #[test]
     fn sides_that_all_differ_from_every_base_all_count() {
         let inputs = five("a\nX\n", "a\nB\n", "a\nY\n", "a\nC\n", "a\nZ\n");
         let conflict = r5(Kind::Conflict, [1..2, 1..2], [1..2, 1..2, 1..2]);
-        assert_eq!(sides_in(&inputs, &conflict, Whitespace::None), 3);
+        assert_eq!(sides_in(&inputs, &conflict, Whitespace::None), [0, 1, 2]);
     }
 
     #[test]
@@ -1281,8 +1281,8 @@ mod tests {
         // s1 differs from b0 by trailing whitespace alone.
         let inputs = five("a\nX\n", "a\nb\n", "a\nb \n", "a\nC\n", "a\nY\n");
         let conflict = r5(Kind::Conflict, [1..2, 1..2], [1..2, 1..2, 1..2]);
-        assert_eq!(sides_in(&inputs, &conflict, Whitespace::None), 3);
-        assert_eq!(sides_in(&inputs, &conflict, Whitespace::Trailing), 2);
+        assert_eq!(sides_in(&inputs, &conflict, Whitespace::None), [0, 1, 2]);
+        assert_eq!(sides_in(&inputs, &conflict, Whitespace::Trailing), [0, 2]);
     }
 
     #[test]
@@ -1295,14 +1295,14 @@ mod tests {
         )
         .expect("four sides and three bases");
         let conflict = Region { kind: Kind::Conflict, bases: vec![1..2; 3], sides: vec![1..2; 4] };
-        assert_eq!(sides_in(&inputs, &conflict, Whitespace::None), 2);
+        assert_eq!(sides_in(&inputs, &conflict, Whitespace::None), [0, 2]);
     }
 
     #[test]
     fn a_three_way_conflict_has_two_sides() {
         let conflict = r3(Kind::Conflict, 1..2, 1..2, 1..2);
         let inputs = three("a\nb\n", "a\nL\n", "a\nR\n");
-        assert_eq!(sides_in(&inputs, &conflict, Whitespace::None), 2);
+        assert_eq!(sides_in(&inputs, &conflict, Whitespace::None), [0, 1]);
     }
 
     // jj semantics (docs/DESIGN.md §B5.3)

@@ -9,6 +9,7 @@ use merge_core::document::{Command, MergeDocument};
 use merge_core::journal::{Journal, RestoreError};
 use merge_session::recovery::{FoundJournal, Locator, Recovery, prune};
 use merge_syntax::boundaries::SyntaxBoundaries;
+use merge_view::cancelled::Cancelled;
 use merge_view::highlight::Highlights;
 use merge_view::moves;
 use merge_view::rows::RowMap;
@@ -221,6 +222,7 @@ impl MergeWindow {
         cx: &mut Context<Self>,
     ) {
         self.rows = rows;
+        self.cancelled = Cancelled::find(self.session.document());
         self.move_ends = moves::move_ends(self.session.document(), &self.rows);
         self.scroll.rows_changed(self.rows.row_count());
         self.highlights = Highlights::new(self.panes);

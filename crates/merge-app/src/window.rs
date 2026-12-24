@@ -48,13 +48,14 @@ use merge_session::origin::{self, find_merge};
 use merge_session::repository::Handoff;
 use merge_session::resolve::Destination;
 use merge_syntax::language::Language;
+use merge_view::cancelled::Cancelled;
 use merge_view::chunks::Limits;
 use merge_view::diff::MOVE_TONE;
 use merge_view::heights::Heights;
 use merge_view::highlight::{CellSpans, Highlights};
 use merge_view::line_pick::{self, LineTarget};
 use merge_view::lookalikes::Marking;
-use merge_view::marks::{self, Band, Tone};
+use merge_view::marks::{self, Band, InputLook, Tone};
 use merge_view::merge_fold::{self, MergeFold, MergeOpened};
 use merge_view::moves::{self, MoveEnd};
 use merge_view::nav::{self, Pin, Sides, Target};
@@ -741,6 +742,8 @@ pub struct MergeWindow {
     diff_view: Option<Entity<DiffWindow>>,
     /// The conflicts a parent commit holds too, drawn in the inherited tone.
     inherited: Inherited,
+    /// The sides that jj cancels in the conflicts, which show as sides that did not change.
+    cancelled: Cancelled,
     /// What the last Save or Save Copy As wrote, until the merge next changes.
     save_note: Option<SharedString>,
     /// The latest copy being written. Each copy waits for the one before, and the window
@@ -936,6 +939,7 @@ impl MergeWindow {
         let palette = Palette::new(&settings.colours);
         let tones = palette.tones(cx.theme().is_dark());
         let inherited = Inherited::find(&doc, &settings.parents);
+        let cancelled = Cancelled::find(&doc);
         let decorations = region_decorations(&marks::bands(&doc, &inherited), tones);
         let colouring = Colouring::new(language(&doc, settings), settings.syntax);
         let result = result_editor(&doc, settings, wrap, colouring, &recorded, window, cx);
@@ -1022,6 +1026,7 @@ impl MergeWindow {
             stands_for: settings.stands_for.clone(),
             diff_view: None,
             inherited,
+            cancelled,
             save_note: None,
             copying: None,
             save_task: None,
@@ -1208,6 +1213,25 @@ impl MergeWindow {
         &self.status
     }
 
+    /// How `region` shows in the top pane of `source`.
+    fn look(&self, region: RegionIx, source: Source) -> InputLook {
+        let kind = self.session.document().region(region).kind;
+        marks::input_look(kind, source, region, &self.inherited, &self.cancelled)
+    }
+
+    /// How `region` shows in each top pane, in pane order.
+    fn looks(&self, region: RegionIx) -> Vec<InputLook> {
+        self.panes.sources().into_iter().map(|source| self.look(region, source)).collect()
+    }
+
+    /// The band and the gutter mark of top pane `pane` on row `row`; none past the last pane
+    /// or row.
+    #[must_use]
+    pub fn input_look(&self, pane: usize, row: RowIx) -> Option<InputLook> {
+        let region = self.rows.get_row(self.session.document(), row)?.region;
+        Some(self.look(region, *self.panes.sources().get(pane)?))
+    }
+
     /// The text and highlights top pane `pane` draws on row `row`; none for a cell without
     /// a line.
     pub fn cell_highlights(
@@ -1219,8 +1243,8 @@ impl MergeWindow {
         let cells = self.rows.get_row(self.session.document(), row)?;
         let line = (*cells.cells.get(pane)?)?;
         let source = *self.panes.sources().get(pane)?;
-        let kind = self.session.document().region(cells.region).kind;
-        let changed = changed_colour(self.tones(cx), kind, source);
+        let tone = self.look(cells.region, source).tone;
+        let changed = changed_colour(self.tones(cx), tone);
         let text = self.session.document().inputs().text(source);
         let syntax = self.colouring.line(&self.syntax, source, line, &cx.theme().highlight_theme);
         let matched: Vec<_> = self.input_find.in_line(pane, line_bytes(text, line)).collect();
@@ -2506,6 +2530,7 @@ impl MergeWindow {
             head && first && self.session.document().region(region).kind != Kind::Unchanged;
         let read_only = self.session.is_read_only();
         // Before the spans, which borrow the highlight cache.
+        let looks = self.looks(region);
         let mut origins = self.row_origins(&row.cells);
         let last = self.scroll.heights().at(ix + 1).is_none_or(|(next, _)| next != index.get());
         let stems = if origins.is_some() { self.row_stems(&row, last) } else { Vec::new() };
@@ -2519,9 +2544,6 @@ impl MergeWindow {
         let kind = self.session.document().region(region).kind;
         let inherited = self.inherited.contains(region);
         let conflict_tone = if inherited { Tone::Inherited } else { Tone::Conflict };
-        // The strip runs down every display row of a marked row; the label shows on its first.
-        let input_mark = marks::input_mark(kind, inherited)
-            .map(|mark| (head.then_some(mark.label), tones.mark(mark.tone)));
         let (filler, muted, border) = (theme.muted, theme.muted_foreground, theme.border);
         let doc = self.session.document();
         let inputs = doc.inputs();
@@ -2539,17 +2561,22 @@ impl MergeWindow {
             .panes
             .sources()
             .into_iter()
+            .zip(looks)
             .zip(&row.cells)
             .zip(spans)
             .enumerate()
-            .map(|(pane, ((source, line), spans))| {
+            .map(|(pane, (((source, look), line), spans))| {
                 let cell = line.map(|n| (n, inputs.text(source).line(n)));
                 let deleted = rows::deleted_lines(self.session.document().region(region), source);
                 let moved = self
                     .move_ends
                     .iter()
                     .any(|e| e.pane == pane && e.rows.contains(&index) && e.tinted());
-                let tone = marks::input_tone(kind, source);
+                let InputLook { tone, mark } = look;
+                // The strip runs down every display row of a marked row; the label shows on its
+                // first.
+                let input_mark =
+                    mark.map(|mark| (head.then_some(mark.label), tones.mark(mark.tone)));
                 let band =
                     moved.then(|| tones.band(MOVE_TONE)).or_else(|| {
                         tone.map(|tone| {
@@ -2557,7 +2584,7 @@ impl MergeWindow {
                         })
                     });
                 let pill = pills.next().flatten();
-                let changed = changed_colour(tones, kind, source);
+                let changed = changed_colour(tones, tone);
                 let syntax = line.map_or_else(Vec::new, |n| {
                     colouring.line(&self.syntax, source, n, &highlight_theme)
                 });
@@ -3363,9 +3390,9 @@ fn match_style(
 /// A cell's highlights in bytes of the text it draws, sorted and disjoint.
 pub type CellHighlights = Vec<(Range<usize>, HighlightStyle)>;
 
-/// The background of the characters that differ in `source`'s cells of a `kind` region.
-fn changed_colour(tones: &Tones, kind: Kind, source: Source) -> Option<Hsla> {
-    marks::input_tone(kind, source).map(|tone| tones.mark(tone).opacity(INTRALINE_ALPHA))
+/// The background of the characters that differ in the cells of a region that shows in `tone`.
+fn changed_colour(tones: &Tones, tone: Option<Tone>) -> Option<Hsla> {
+    tone.map(|tone| tones.mark(tone).opacity(INTRALINE_ALPHA))
 }
 
 /// A run's style: its syntax style, with the change mark's background when it differs.

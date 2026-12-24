@@ -12270,6 +12270,31 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_label_wider_than_its_space_shrinks_to_fit(cx: &mut TestAppContext) {
+        let red = gpui::red();
+        let mut editor = triad_editor(cx, "one\ntwo", false, |state| state.gutter_marks(true));
+        editor.update(|state, cx| {
+            state.create_range_decorations_collection(
+                vec![
+                    full_line(0..3).with_gutter_mark(GutterMark::new("1000", red)),
+                    full_line(4..7).with_gutter_mark(GutterMark::new("1000", red).without_strip()),
+                ],
+                cx,
+            );
+        });
+        editor.layout(|_, layout, input, lines| {
+            let column_left = mark_column_left(input, layout);
+            let [beside, alone] = lines.gutter_marks.as_slice() else {
+                panic!("two marks");
+            };
+            for (mark, space) in [(beside, GUTTER_MARK_LABEL_WIDTH), (alone, GUTTER_MARK_WIDTH)] {
+                assert!((mark.label.width - space).abs() < px(0.1), "{:?}", mark.label.width);
+                assert!((mark.label_origin.x - column_left).abs() < px(0.1));
+            }
+        });
+    }
+
+    #[gpui::test]
     fn a_badge_mark_puts_its_label_on_a_fill_of_its_colour(cx: &mut TestAppContext) {
         let (red, white) = (gpui::red(), gpui::white());
         let mut editor = triad_editor(cx, "one\ntwo\nthree", false, |state| state.gutter_marks(true));

@@ -295,12 +295,19 @@ pub(super) fn layout<M: InputModeKind>(
     let mark_layout = |mark: &GutterMark, rows: Bounds<Pixels>, clickable: bool| {
         let left = frame.column_left(state, last_layout, mark.column());
         let label_color = mark.badge().unwrap_or(mark.color());
-        let label = shape(mark.label().clone(), text_size, text_style, label_color, window);
         // A mark without a strip gives the label the strip's width too.
         let label_width = if mark.has_strip() {
             GUTTER_MARK_LABEL_WIDTH
         } else {
             GUTTER_MARK_WIDTH
+        };
+        let shaped = |size| shape(mark.label().clone(), size, text_style, label_color, window);
+        let label = shaped(text_size);
+        // A label wider than its space takes the text size that fits.
+        let label = if label.width > label_width {
+            shaped(text_size * (label_width / label.width))
+        } else {
+            label
         };
         // A badge in the inner column moves right, apart from the line numbers,
         // and its label with it.

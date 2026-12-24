@@ -1,6 +1,7 @@
 //! View model: aligned rows for each pane, scroll mapping between panes, navigation, highlight spans, status and line origins. Pure Rust, no GPUI.
 
 pub mod blink;
+pub mod cancelled;
 pub mod chunks;
 pub mod diff;
 pub mod fold;

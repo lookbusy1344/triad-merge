@@ -898,6 +898,7 @@ triad-merge resolve s.txt
 
 - [ ] Three top panes, one per side: `s2 one`, `s2 two` and `s2 three` at the first conflict.
 - [ ] The badge of the first conflict reads `Conflict 1 of 2 · 3 of 3 sides · 2 unresolved`. The badge of the second reads `Conflict 2 of 2 · 2 of 3 sides · 2 unresolved`.
+- [ ] At the second conflict, the pane of `three` has no band and no `!`.
 - [ ] ⌘W with no picks closes at once: exit `2`, `s.txt` unchanged.
 
 Without a window, more than two sides write jj's snapshot style:

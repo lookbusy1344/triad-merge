@@ -1815,6 +1815,10 @@ impl FilesHost for ConvergeWindow {
         Some(origin.copies.first()?.change.id(IdKind::Change))
     }
 
+    fn divergent(&self) -> Option<&DivergentChange> {
+        self.selected()
+    }
+
     fn heading(&self, files: usize) -> Option<String> {
         self.solved().map(|_| strings::converge_files(files))
     }

@@ -17,7 +17,7 @@ use merge_syntax::language::Language;
 use vcs::{
     CommitId, ConflictTerm, EntryKind, RepoKind, Repository, RevSpec, TermContent, VcsError,
 };
-use vcs_jj::{Freshness, Interdiff, JjRepository, Rewrite};
+use vcs_jj::{Freshness, Interdiff, JjRepository, NumberedLabel, Rewrite};
 
 use crate::backend;
 use crate::jj_native::EarlierSource;
@@ -454,7 +454,8 @@ pub fn load_resolved(
 }
 
 /// The conflict the commit `commit` stores at `file`, in the jj repository holding it,
-/// aligned with `options`, every conflict region unresolved (spec §7.5.4). Reads only.
+/// aligned with `options`, every conflict region unresolved (spec §7.5.4). `numbered` gives
+/// the label of a copy of a divergent change, with its number, from the label that jj stores. Reads only.
 ///
 /// # Errors
 ///
@@ -466,10 +467,22 @@ pub fn load_stored(
     commit: &CommitId,
     options: MergeOptions,
     discovery: &Discovery,
+    numbered: impl Fn(&str) -> Option<NumberedLabel>,
 ) -> Result<ResolvedMerge, ResolveError> {
-    let (merged, ()) = stored_conflict(file, "history", options, discovery, |repo, path| {
-        Ok((repo.conflict_at(commit, path)?, ()))
-    })?;
+    let (mut merged, numbers) =
+        stored_conflict(file, "history", options, discovery, |repo, path| {
+            let mut conflict = repo.conflict_at(commit, path)?;
+            let sides = conflict.iter_mut().flat_map(|conflict| &mut conflict.sides);
+            let numbers: Vec<Option<usize>> = sides
+                .map(|side| {
+                    let NumberedLabel { text, offset } = numbered(side.term.label.as_deref()?)?;
+                    side.term.label = Some(text);
+                    Some(offset)
+                })
+                .collect();
+            Ok((conflict, numbers))
+        })?;
+    merged.doc.number_copies(numbers);
     Ok(merged)
 }
 

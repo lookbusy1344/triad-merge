@@ -313,6 +313,7 @@ The view model: all that the windows calculate other than the drawing. It change
 - **`left_edge`**: `LeftEdge` holds the text of a pane at its left edge until a wheel move is clearly sideways. The top panes and all editors use it.
 - **`nav`**: next, previous, first and last region of a `Target`: `Difference` or `Unresolved`. Navigation stops at the ends. It never wraps. `held_region` resolves the caret and a stored `Pin` to a valid region after an undo or a new alignment (`DESIGN.md` §A13.2).
 - **`marks`**, **`ruler`**, **`placeholder`**, **`merge_fold`**: the gutter label and tone of each region, the marks of the overview ruler, the hatched row for an empty region in the result, and folded unchanged regions.
+- **`cancelled`**: the sides that jj cancels in each conflict of a merge with more than two sides. `marks::input_look` shows them as sides that did not change.
 - **`status`**: `Status` counts conflicts, unresolved regions and differences for the status bar. `pane_headings` and `result_heading` give the titles of the panes.
 - **`origin`**: line origins for each row and each result line, the gutter label at the start of each run, and the hover text.
 - **`local_time`**: `LocalOffset` shows a `vcs::Timestamp` as `jj log` does, for all windows.

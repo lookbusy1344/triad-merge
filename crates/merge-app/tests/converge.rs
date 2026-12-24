@@ -20,10 +20,14 @@ mod jj_repo {
     use merge_core::diff::DiffOptions;
     use merge_core::diff2::Side;
     use merge_core::document::MergeOptions;
+    use merge_core::index::RegionIx;
+    use merge_core::inherited::Inherited;
     use merge_session::invocation::{ConvergeChoices, ConvergeReview};
     use merge_session::jj_native::ConvergeValue;
     use merge_session::jj_native::ConvergeValue::{Author, Description, Parents};
     use merge_session::jj_native::{ConvergeMode, ConvergeRequest, DescriptionChoice, converge};
+    use merge_view::marks::{self, InputLook, Mark, Tone};
+    use merge_view::rows::RowIx;
     use vcs_jj::config::ConfigEnv;
     use vcs_jj::testing::{Committed, Copied, Fixture};
 
@@ -940,6 +944,94 @@ mod jj_repo {
     ) -> (AnyWindowHandle, Entity<MergeWindow>) {
         click(cx, started.window, file_id(0));
         only_window::<MergeWindow>(cx)
+    }
+
+    /// A change with three copies, which conflict in `g`, in the order that the window lists
+    /// them. All three change `a`. The first two change `c`, and the third keeps it.
+    fn three_conflicting() -> (Fixture, [Committed; 3]) {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base\n", &[("g", G)]);
+        let one = fixture.commit_on(&[&base], "one\n", &[("g", G)]);
+        let copies: [Copied<'_>; 3] = [
+            (&[&base], "one\n", &[("g", b"z\nb\nc\nd\ne\n")]),
+            (&[&base], "one\n", &[("g", b"y\nb\nY\nd\ne\n")]),
+            (&[&base], "one\n", &[("g", b"x\nb\nX\nd\ne\n")]),
+        ];
+        let made = fixture.diverge(&one, &copies);
+        let [low, middle, top] = <[Committed; 3]>::try_from(made).expect("three copies");
+        (fixture, [top, middle, low])
+    }
+
+    #[gpui_kit::test]
+    fn a_conflict_of_three_copies_opens_one_pane_for_each_copy(cx: &mut TestAppContext) {
+        let (fixture, copies) = three_conflicting();
+        let started = start(cx, &fixture);
+        let (_, view) = open_conflict(cx, &started);
+        let titles: Vec<String> =
+            cx.read(|cx| view.read(cx).pane_titles().map(ToString::to_string).collect());
+        // The number of the copy, then jj's short ID of its commit.
+        let expected: Vec<String> =
+            copies.iter().enumerate().map(|(n, copy)| numbered(copy, n)).collect();
+        assert_eq!(titles, expected);
+        // `SIDE 1` beside `/0` would give one copy two numbers.
+        let roles = [0, 1, 2]
+            .map(|pane| cx.read(|cx| view.read(cx).heading_role(pane).map(ToString::to_string)));
+        assert_eq!(roles, [None, None, None]);
+    }
+
+    #[gpui_kit::test]
+    fn the_result_marks_a_picked_copy_with_its_number(cx: &mut TestAppContext) {
+        let (fixture, _) = three_conflicting();
+        let started = start(cx, &fixture);
+        let (window, view) = open_conflict(cx, &started);
+        press(cx, window, "secondary-1");
+        let label = cx.read(|cx| {
+            let doc = view.read(cx).document();
+            marks::mark(doc, RegionIx::new(0), &Inherited::NONE).map(|mark| mark.label)
+        });
+        assert_eq!(label, Some("0"));
+    }
+
+    /// The title of the pane of `copy`, which is `CHANGE/offset` and has the description `one`.
+    fn numbered(copy: &Committed, offset: usize) -> String {
+        format!("{}/{offset} {} \"one\"", &copy.change_id[..SHORT], short(copy))
+    }
+
+    #[gpui_kit::test]
+    fn a_pane_of_a_copy_with_other_parents_keeps_the_note_of_the_rebase(cx: &mut TestAppContext) {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base\n", &[("g", G)]);
+        let left = fixture.commit_on(&[&base], "left\n", &[("g", G), ("l", b"l\n")]);
+        let one = fixture.commit_on(&[&base], "one\n", &[("g", G)]);
+        let copies: [Copied<'_>; 2] = [
+            (&[&base], "one\n", &[("g", b"y\nb\nc\nd\ne\n")]),
+            (&[&left], "one\n", &[("g", b"x\nb\nc\nd\ne\n"), ("l", b"l\n")]),
+        ];
+        let made = fixture.diverge(&one, &copies);
+        let started = start(cx, &fixture);
+        let (_, view) = open_conflict(cx, &started);
+        let titles: Vec<String> =
+            cx.read(|cx| view.read(cx).pane_titles().map(ToString::to_string).collect());
+        // Only the first copy moved, so jj takes its parents.
+        let rebased = format!("tree of {} rebased onto parents", numbered(&made[0], 1));
+        assert_eq!(titles, [numbered(&made[1], 0), rebased]);
+    }
+
+    #[gpui_kit::test]
+    fn a_copy_that_keeps_the_base_has_no_mark_in_a_conflict_of_the_others(cx: &mut TestAppContext) {
+        let (fixture, _) = three_conflicting();
+        let started = start(cx, &fixture);
+        let (_, view) = open_conflict(cx, &started);
+        let looks = |row| {
+            [0, 1, 2].map(|pane| cx.read(|cx| view.read(cx).input_look(pane, RowIx::new(row))))
+        };
+        let mark = Some(Mark { label: "!", tone: Tone::Conflict });
+        let look = |tone| InputLook { tone: Some(tone), mark };
+        let [left, right] = [look(Tone::Left), look(Tone::Right)];
+        // Line 1 is different in each copy.
+        assert_eq!(looks(0), [left, right, right].map(Some));
+        // Line 3 is `c` in the base and in the third copy.
+        assert_eq!(looks(2), [left, right, InputLook::default()].map(Some));
     }
 
     /// Resolve the one conflict with its left side, then save and close.

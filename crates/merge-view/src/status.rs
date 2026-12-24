@@ -203,9 +203,14 @@ pub fn pane_headings<'a>(
                 Source::Base(i) => labels.base(i),
             };
             let role = name(Role::of(doc, source));
+            // The number in the title of a side is not its place, which the role counts.
+            let numbered = matches!(source, Source::Side(i) if labels.copy_number(i).is_some());
+            let has_role = doc.inputs().is_three_way() || !numbered;
             // A label or file name comes from outside: its hidden characters show (spec §5).
             let (title, role) = match label.or_else(|| names.of(source)) {
-                Some(title) if !title.eq_ignore_ascii_case(&role) => (escaped(title), Some(role)),
+                Some(title) if !title.eq_ignore_ascii_case(&role) => {
+                    (escaped(title), has_role.then_some(role))
+                }
                 Some(title) => (escaped(title), None),
                 None => (role, None),
             };
@@ -253,7 +258,8 @@ pub enum Role {
     Right,
     /// The base of a three-way merge.
     Base,
-    /// Side `n`, from 1, of a merge of more than two sides.
+    /// Side `n` of a merge of more than two sides: the number of its copy, or else the next
+    /// free one from 1 ([`merge_core::document::Labels::side_number`]).
     Side(usize),
     /// Base `n`, from 1, of a merge of more than two sides.
     BaseOf(usize),
@@ -289,7 +295,7 @@ impl Role {
             (Source::Side(0), true) => Self::Left,
             (Source::Side(_), true) => Self::Right,
             (Source::Base(_), true) => Self::Base,
-            (Source::Side(i), false) => Self::Side(i + 1),
+            (Source::Side(i), false) => Self::Side(doc.labels().side_number(i)),
             (Source::Base(i), false) => Self::BaseOf(i + 1),
         }
     }

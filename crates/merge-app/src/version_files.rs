@@ -16,7 +16,7 @@ use gpui_kit::{
 use merge_core::diff::DiffOptions;
 use merge_core::document::MergeOptions;
 use merge_session::dir_diff::{Change, ChangedFile, Content};
-use merge_session::jj_native::Interdiff;
+use merge_session::jj_native::{DivergentChange, Interdiff};
 use merge_session::native::{InterdiffListing, NativeError};
 use merge_session::repository::Discovery;
 use merge_session::resolve::{Destination, ResolvedMerge};
@@ -139,6 +139,10 @@ pub(crate) trait FilesHost: Render + Sized {
     /// The short ID of the change below that the conflict at `path` comes from. A fix there
     /// resolves it here.
     fn inherits(&self, _path: &Path) -> Option<&str> {
+        None
+    }
+    /// The divergent change whose copies are the sides of the conflicts.
+    fn divergent(&self) -> Option<&DivergentChange> {
         None
     }
     /// The heading of the `files` that differ, where the host has its own. It is on the shade
@@ -385,8 +389,11 @@ fn open_conflict<T: FilesHost>(
         .inherits(path.as_std_path())
         .map(|origin| strings::stack_inherited(path.as_str(), &owner, origin).into());
     let (against, discovery) = (against.clone(), host.opens().discovery.clone());
+    let divergent = host.divergent().cloned();
     let loaded = cx.background_spawn(async move {
-        let merged = merge_session::resolve::load_stored(&file, &against, options, &discovery)?;
+        let numbered = |label: &str| divergent.as_ref()?.numbered_label(label);
+        let merged =
+            merge_session::resolve::load_stored(&file, &against, options, &discovery, numbered)?;
         let dir = tempfile::tempdir().map_err(LoadError::TemporaryFile)?;
         Ok::<_, LoadError>((merged, dir))
     });

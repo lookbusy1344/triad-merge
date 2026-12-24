@@ -2,12 +2,15 @@
 //! never the only signal. Unchanged regions with their automatic text have none.
 
 use std::ops::Range;
+use std::sync::LazyLock;
 
 use merge_core::document::{MergeDocument, Resolution};
 use merge_core::index::{Line, RegionIx};
 use merge_core::merge3::{Kind, Source};
 
 use merge_core::inherited::Inherited;
+
+use crate::cancelled::Cancelled;
 
 /// The colour family of a mark, which also colours its band in the result pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,8 +62,11 @@ const EDITED: Mark = Mark { label: "E", tone: Tone::Edited };
 const CLEARED: Mark = Mark { label: "-", tone: Tone::Cleared };
 const WORD_MERGED: Mark = Mark { label: "W", tone: Tone::WordMerged };
 
-/// Labels for the sides of a merge with more than two, numbered from 1.
-const SIDE_NUMBERS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
+/// The most digits that the mark column of the gutter has space for.
+const MARK_DIGITS: u32 = 2;
+/// The labels of the sides of a merge with more than two: the number of the side.
+static SIDE_NUMBERS: LazyLock<Vec<String>> =
+    LazyLock::new(|| (0..10_usize.pow(MARK_DIGITS)).map(|number| number.to_string()).collect());
 
 /// A run of the result pane's text: its bytes, the tone behind them, the gutter mark and the
 /// tone of a border around them.
@@ -82,7 +88,6 @@ pub struct Band {
 /// says which input each line came from, and the top panes show moves.
 #[must_use]
 pub fn bands(doc: &MergeDocument, inherited: &Inherited) -> Vec<Band> {
-    let three_way = doc.inputs().is_three_way();
     doc.region_ixs()
         .flat_map(|region| {
             let unresolved = *doc.resolution(region) == Resolution::Unresolved;
@@ -99,7 +104,7 @@ pub fn bands(doc: &MergeDocument, inherited: &Inherited) -> Vec<Band> {
                 })
             });
             let parts = blocks.into_iter().map(move |(source, bytes)| {
-                let own = source_mark(source, three_way);
+                let own = source_mark(doc, source);
                 Band {
                     bytes,
                     tone: own.tone,
@@ -158,8 +163,7 @@ pub fn placeholder_mark(
     inherited: &Inherited,
 ) -> PlaceholderMark {
     let flag = unresolved_mark(inherited.contains(region));
-    let three_way = doc.inputs().is_three_way();
-    let first = sources.first().map(|&s| source_mark(s, three_way));
+    let first = sources.first().map(|&s| source_mark(doc, s));
     let unresolved = *doc.resolution(region) == Resolution::Unresolved;
     let same =
         *doc.resolution(region) == Resolution::Auto && doc.region(region).kind == Kind::AllSame;
@@ -180,24 +184,23 @@ pub fn placeholder_mark(
 /// If the region does not exist.
 #[must_use]
 pub fn mark(doc: &MergeDocument, region: RegionIx, inherited: &Inherited) -> Option<Mark> {
-    let three_way = doc.inputs().is_three_way();
     let flag = unresolved_mark(inherited.contains(region));
     match doc.resolution(region) {
         Resolution::Auto => match doc.region(region).kind {
             Kind::Unchanged => None,
-            Kind::OneSide(i) => Some(source_mark(Source::Side(i), three_way)),
+            Kind::OneSide(i) => Some(source_mark(doc, Source::Side(i))),
             Kind::AllSame => Some(SAME),
             Kind::WordMerged => Some(WORD_MERGED),
             Kind::Conflict => Some(flag),
         },
         Resolution::Pick(sources) => Some(match sources.as_slice() {
             [] => CLEARED,
-            [source] => source_mark(*source, three_way),
+            [source] => source_mark(doc, *source),
             _ => SEVERAL,
         }),
         Resolution::Lines(selection) => Some(match selection.as_slice() {
             [first, rest @ ..] if rest.iter().all(|p| p.source == first.source) => {
-                source_mark(first.source, three_way)
+                source_mark(doc, first.source)
             }
             _ => SEVERAL,
         }),
@@ -231,6 +234,31 @@ pub fn input_mark(kind: Kind, inherited: bool) -> Option<Mark> {
     (kind == Kind::Conflict).then_some(unresolved_mark(inherited))
 }
 
+/// How a region shows in one input pane.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct InputLook {
+    /// The tone of the band behind its rows.
+    pub tone: Option<Tone>,
+    /// The mark in the gutter.
+    pub mark: Option<Mark>,
+}
+
+/// The look of `region`, of `kind`, in the pane of `source`. A side that jj cancels in a
+/// conflict shows as a side that did not change.
+#[must_use]
+pub fn input_look(
+    kind: Kind,
+    source: Source,
+    region: RegionIx,
+    inherited: &Inherited,
+    cancelled: &Cancelled,
+) -> InputLook {
+    if cancelled.contains(region, source) {
+        return InputLook::default();
+    }
+    InputLook { tone: input_tone(kind, source), mark: input_mark(kind, inherited.contains(region)) }
+}
+
 /// The tone of a pane's heading: the tone its bands take.
 #[must_use]
 pub fn pane_tone(source: Source) -> Tone {
@@ -244,15 +272,18 @@ fn side_tone(side: usize) -> Tone {
     if side == 0 { Tone::Left } else { Tone::Right }
 }
 
-fn source_mark(source: Source, three_way: bool) -> Mark {
-    match (source, three_way) {
+/// The mark of a block from `source`. In a merge of more than two sides, a side takes its
+/// [`merge_core::document::Labels::side_number`].
+fn source_mark(doc: &MergeDocument, source: Source) -> Mark {
+    match (source, doc.inputs().is_three_way()) {
         (Source::Base(_), _) => BASE,
         (Source::Side(0), true) => LEFT,
         (Source::Side(_), true) => RIGHT,
-        (Source::Side(i), false) => Mark {
-            label: SIDE_NUMBERS.get(i).copied().unwrap_or(SEVERAL.label),
-            tone: side_tone(i),
-        },
+        (Source::Side(i), false) => {
+            let number = doc.labels().side_number(i);
+            let label = SIDE_NUMBERS.get(number).map_or(SEVERAL.label, String::as_str);
+            Mark { label, tone: side_tone(i) }
+        }
     }
 }
 
@@ -263,6 +294,7 @@ mod tests {
     use merge_core::testing::{text, three};
 
     use super::*;
+    use crate::status::Role;
 
     #[test]
     fn only_an_unresolved_blocks_mark_takes_a_press() {
@@ -271,7 +303,7 @@ mod tests {
         for mark in [LEFT, RIGHT, BASE, SAME, SEVERAL, EDITED, CLEARED, WORD_MERGED] {
             assert!(!mark.takes_press(), "{mark:?}");
         }
-        assert!(!Mark { label: SIDE_NUMBERS[0], tone: Tone::Left }.takes_press());
+        assert!(!Mark { label: "0", tone: Tone::Left }.takes_press());
     }
 
     fn doc(inputs: Inputs) -> MergeDocument {
@@ -648,6 +680,42 @@ mod tests {
         toggle(&mut d, RegionIx::new(0), Source::Side(0));
         toggle(&mut d, RegionIx::new(0), Source::Base(1));
         assert_eq!(mark(&d, RegionIx::new(0), &Inherited::NONE), Some(BASE));
+    }
+
+    /// `+` tells of text from several sides, so side 10 has its own number too.
+    #[test]
+    fn a_side_with_two_digits_has_its_number() {
+        let sides = (0..11).map(|n| text(&format!("{n}\n"))).collect();
+        let mut d = doc(Inputs::new(sides, vec![text("x\n"); 10]).expect("eleven sides"));
+        for (side, label) in [(8, "9"), (9, "10"), (10, "11")] {
+            toggle(&mut d, RegionIx::new(0), Source::Side(side));
+            assert_eq!(
+                mark(&d, RegionIx::new(0), &Inherited::NONE),
+                Some(Mark { label, tone: Tone::Right })
+            );
+            toggle(&mut d, RegionIx::new(0), Source::Side(side));
+        }
+    }
+
+    /// Spec §7.5.7: copy `/1` has mark `1`, so the sides that no copy gives take the next free
+    /// numbers. The headings give the same ones.
+    #[test]
+    fn a_side_without_a_copy_takes_a_number_that_no_copy_has() {
+        let mut d = doc(Inputs::new(
+            vec![text("a\n"), text("b\n"), text("c\n")],
+            vec![text("x\n"), text("x\n")],
+        )
+        .expect("three sides, two bases"));
+        d.number_copies(vec![None, None, Some(1)]);
+        let labels = [0, 1, 2].map(|side| {
+            toggle(&mut d, RegionIx::new(0), Source::Side(side));
+            let label = mark(&d, RegionIx::new(0), &Inherited::NONE).map(|mark| mark.label);
+            toggle(&mut d, RegionIx::new(0), Source::Side(side));
+            label
+        });
+        assert_eq!(labels, [Some("2"), Some("3"), Some("1")]);
+        let roles = [0, 1, 2].map(|side| Role::of(&d, Source::Side(side)));
+        assert_eq!(roles, [Role::Side(2), Role::Side(3), Role::Side(1)]);
     }
 
     fn placeholder(tone: Tone, mark: Mark, border: Option<Tone>) -> PlaceholderMark {

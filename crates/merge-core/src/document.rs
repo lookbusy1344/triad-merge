@@ -148,6 +148,8 @@ impl MergeOptions {
 pub struct Labels {
     sides: Vec<String>,
     bases: Vec<String>,
+    /// The number of the copy that gives each side, or empty when no side has one.
+    copy_numbers: Vec<Option<usize>>,
 }
 
 impl Labels {
@@ -163,13 +165,30 @@ impl Labels {
     pub fn new(sides: Vec<String>, bases: Vec<String>) -> Self {
         let first_lines =
             |labels: Vec<String>| labels.into_iter().map(first_line).collect::<Vec<_>>();
-        Self { sides: first_lines(sides), bases: first_lines(bases) }
+        Self { sides: first_lines(sides), bases: first_lines(bases), copy_numbers: Vec::new() }
     }
 
     /// Side `i`'s label, if it has a non-empty one.
     #[must_use]
     pub fn side(&self, i: usize) -> Option<&str> {
         self.sides.get(i).map(String::as_str).filter(|l| !l.is_empty())
+    }
+
+    /// The number that jj gives the copy of a divergent change that side `i` shows. None when
+    /// no copy gives the side.
+    #[must_use]
+    pub fn copy_number(&self, i: usize) -> Option<usize> {
+        self.copy_numbers.get(i).copied().flatten()
+    }
+
+    /// The number that names side `i`: that of its copy, or else the next number from 1 that no
+    /// copy has. Without copies, this is its place from 1.
+    #[must_use]
+    pub fn side_number(&self, i: usize) -> usize {
+        let before = (0..i).filter(|&side| self.copy_number(side).is_none()).count();
+        self.copy_number(i)
+            .or_else(|| (1..).filter(|&n| !self.copy_numbers.contains(&Some(n))).nth(before))
+            .unwrap_or(i + 1)
     }
 
     /// Base `i`'s label, if it has a non-empty one.
@@ -581,6 +600,12 @@ impl MergeDocument {
     #[must_use]
     pub fn labels(&self) -> &Labels {
         &self.labels
+    }
+
+    /// Give each side the number of the copy of a divergent change that it shows, in the order
+    /// of the sides.
+    pub fn number_copies(&mut self, numbers: Vec<Option<usize>>) {
+        self.labels.copy_numbers = numbers;
     }
 
     #[must_use]

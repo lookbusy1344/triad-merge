@@ -4,7 +4,7 @@
 
 use merge_core::document::{MergeDocument, Resolution};
 use merge_core::index::{ByteOffset, RegionIx};
-use merge_core::merge3::{Kind, simplified_sides};
+use merge_core::merge3::{Kind, kept_sides};
 
 /// The region navigation or a pick last made current, and the caret it left. While the caret
 /// stays there, that region is current: an empty region holds no byte, so the caret alone
@@ -108,7 +108,7 @@ pub fn conflict_sides(doc: &MergeDocument, region: RegionIx) -> Option<Sides> {
     let of = doc.inputs().sides().len();
     let region = doc.regions().get(region.get())?;
     (of > THREE_WAY_SIDES && region.kind == Kind::Conflict)
-        .then(|| Sides { kept: simplified_sides(doc.inputs(), region, &doc.options().diff), of })
+        .then(|| Sides { kept: kept_sides(doc.inputs(), region, &doc.options().diff).len(), of })
 }
 
 /// The sides of a three-way merge.
