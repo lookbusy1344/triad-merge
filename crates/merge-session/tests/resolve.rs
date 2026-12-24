@@ -669,7 +669,6 @@ fn an_unreadable_working_tree_file_fails_with_its_read_error() {
     assert!(!error.is_refusal(), "a run over every file stops");
 }
 
-/// Tests that build a jj repository. `script/pre-commit` leaves them out (`.config/nextest.toml`).
 /// The stage numbers of `path`'s index entries in the fixture's repository.
 fn git_stages(fixture: &vcs_git::testing::Fixture, path: &str) -> Vec<gix::index::entry::Stage> {
     let index = gix::open(fixture.root())
@@ -1189,6 +1188,7 @@ fn a_file_opened_from_its_markers_alone_has_no_record() {
     assert!(loaded.destination.record().is_none(), "{:?}", loaded.destination);
 }
 
+/// Tests that build a jj repository. `script/pre-commit` leaves them out (`.config/nextest.toml`).
 mod jj_repo {
     use super::*;
     use merge_core::document::Output;

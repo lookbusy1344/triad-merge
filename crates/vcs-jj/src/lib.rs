@@ -474,10 +474,10 @@ impl JjRepository {
     /// `import_export_git_refs`): import git's refs with the user's import settings. When
     /// that changes nothing, move git's HEAD to the working-copy commit's parent and export
     /// jj's refs, in an operation only when that changes something: an operation run with
-    /// `--ignore-working-copy` or `--at-op` exports neither. Otherwise rebase the mutable descendants of what git rewrote, give a
-    /// working-copy commit that became immutable a new one on it, move git's HEAD and export
-    /// jj's refs, commit, and check out a moved working-copy commit. The repository at the
-    /// new operation; `repo` when nothing changed.
+    /// `--ignore-working-copy` or `--at-op` exports neither. Otherwise rebase the mutable
+    /// descendants of what git rewrote, give a working-copy commit that became immutable a new
+    /// one on it, move git's HEAD and export jj's refs, commit, and check out a moved
+    /// working-copy commit. The repository at the new operation; `repo` when nothing changed.
     fn import_export_git_refs(
         &self,
         workspace: &mut Workspace,
@@ -854,9 +854,6 @@ impl JjRepository {
     }
 }
 
-/// jj's timestamp, in milliseconds and an offset in minutes, as seconds. Milliseconds round
-/// down, so a time before the epoch keeps its second.
-/// `id` as the `vcs` crate names a commit: its full hex.
 /// The merge of the trees of `ids`, or the commit when there is one.
 fn merge_of(ids: Vec<vcs::CommitId>) -> RevSpec {
     match <[vcs::CommitId; 1]>::try_from(ids) {
@@ -865,10 +862,13 @@ fn merge_of(ids: Vec<vcs::CommitId>) -> RevSpec {
     }
 }
 
+/// `id` as the `vcs` crate names a commit: its full hex.
 fn commit_id(id: &jj_lib::backend::CommitId) -> vcs::CommitId {
     vcs::CommitId::new(id.hex())
 }
 
+/// The timestamp of jj, in milliseconds with an offset in minutes, as seconds. Milliseconds
+/// round down, thus a time before the epoch keeps its second.
 pub(crate) fn timestamp(time: &jj_lib::backend::Timestamp) -> Timestamp {
     Timestamp {
         seconds: time.timestamp.0.div_euclid(MILLIS_PER_SECOND),
@@ -1446,11 +1446,6 @@ fn git_import_options(settings: &UserSettings) -> Result<GitImportOptions, VcsEr
     })
 }
 
-/// The file `path` holds in `tree`: `None` when it is no file there.
-///
-/// # Errors
-///
-/// [`VcsError::Conflicted`] when the path is conflicted in `tree`, which `expr` named.
 /// A revision's tree, from [`Repository::tree`], with the revision as an error names it.
 struct JjTree<'r> {
     repo: &'r JjRepository,
@@ -1474,6 +1469,11 @@ impl vcs::Tree for JjTree<'_> {
     }
 }
 
+/// The file that `path` holds in `tree`: `None` when it is no file there.
+///
+/// # Errors
+///
+/// [`VcsError::Conflicted`] when the path is conflicted in `tree`, which `expr` named.
 fn file_id(
     tree: &MergedTree,
     repo_path: &RepoPath,

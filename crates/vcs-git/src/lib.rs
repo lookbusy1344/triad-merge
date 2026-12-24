@@ -678,14 +678,13 @@ fn change_info(commit: &gix::Commit<'_>) -> Result<ChangeInfo, VcsError> {
     })
 }
 
-/// `path` with `/` between its components, as git stores it.
-/// jj's rule for a repository path (`RepoPathBuf::from_relative_path`): `.` is the root, and
-/// any other path holds only named components.
 /// The refusal of a [`RevSpec::Merge`], which only jj gives.
 fn no_merge(rev: &RevSpec) -> VcsError {
     VcsError::UnknownRevision(rev.to_string())
 }
 
+/// Refuse a path outside the repository, by the rule of jj (`RepoPathBuf::from_relative_path`):
+/// `.` is the root, and each other path holds only named components.
 fn check_inside(path: &Utf8Path) -> Result<(), VcsError> {
     let named = |component| matches!(component, Utf8Component::Normal(_));
     if path == "." || path.components().all(named) {
@@ -695,6 +694,7 @@ fn check_inside(path: &Utf8Path) -> Result<(), VcsError> {
     }
 }
 
+/// `path` with `/` between its components, as git stores it.
 fn git_path(path: &Utf8Path) -> BString {
     path.components().map(|component| component.as_str()).collect::<Vec<_>>().join("/").into()
 }
@@ -914,12 +914,12 @@ impl Repository for GitRepository {
         Ok(paths)
     }
 
-    /// Stage 1 is the base, stages 2 and 3 the sides, ours then theirs.
     fn recorded(&self, path: &Utf8Path) -> Result<Option<Recorded>, VcsError> {
         check_inside(path)?;
         Ok(None)
     }
 
+    /// Stage 1 is the base, stages 2 and 3 are the sides, ours then theirs.
     fn read_conflict(&self, path: &Utf8Path) -> Result<Option<Conflict>, VcsError> {
         check_inside(path)?;
         let index = self.repo.index_or_empty().map_err(backend("reading the index"))?;
