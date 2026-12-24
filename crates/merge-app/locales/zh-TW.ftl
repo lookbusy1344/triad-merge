@@ -76,6 +76,7 @@ count-hunks = { $count } 個差異區塊
 changes-kept = 已保留 { $kept }/{ $count } 處變更
 count-differences = { $count } 處差異
 count-conflicts = { $count } 個衝突
+count-inherited-conflicts = { $count } 個繼承的衝突
 count-unchanged-lines = { $count } 行未變更
 count-duplicated-blocks = { $count } 個重複區塊
 
@@ -235,6 +236,7 @@ converge-choose-three = 請選擇{ $a }、{ $b }和{ $c }
 converge-the-parents = 父提交
 converge-the-description = 描述
 converge-the-author = 作者
+converge-descriptions-differ = 描述不同
 converge-same-both = 兩個副本相同
 converge-same-all = 所有副本相同
 converge-copies-heading = 副本

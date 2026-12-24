@@ -39,6 +39,7 @@ use crate::decorations::Fit;
 use crate::menu_button::{Item as MenuItem, RightClickMenu, Run};
 use crate::pick_list::{self, Activate, Framed, Part, State};
 use crate::route_host::{Closing, ask_close, write_button};
+use crate::strings::Conflicts;
 use crate::tool_window::{self, Note};
 use crate::version_files::{self, FilesHost, Fix, Opens, VersionFiles};
 use crate::window::{Opening, WindowSettings};
@@ -959,20 +960,31 @@ impl ConvergeWindow {
         }
     }
 
-    /// The conflicted files of the solution of `change`.
-    fn conflicts_of(&self, change: &DivergentChange) -> usize {
-        self.solved_all()
-            .into_iter()
-            .flat_map(|all| &all.changes)
-            .filter(|one| one.change.change_id == change.change_id)
-            .map(|one| one.solution.conflicts.len())
-            .sum()
+    /// The solution of `change` in the preview.
+    fn solved_of(&self, change: &DivergentChange) -> Option<&ConvergedChange> {
+        self.solved_all()?.changes.iter().find(|one| one.change.change_id == change.change_id)
     }
 
-    /// The conflicted files of all the solutions.
+    /// The conflicted files of the solution of `change`.
+    fn conflicts_of(&self, change: &DivergentChange) -> Conflicts {
+        self.solved_of(change).map_or_else(Conflicts::default, |one| Conflicts {
+            own: one.own_conflicts().count(),
+            inherited: one.inherited.len(),
+        })
+    }
+
+    /// The conflicted files of all the solutions, each in the change where a fix belongs.
     fn conflicts_left(&self) -> usize {
         self.solved_all()
-            .map_or(0, |all| all.changes.iter().map(|one| one.solution.conflicts.len()).sum())
+            .map_or(0, |all| all.changes.iter().map(|one| one.own_conflicts().count()).sum())
+    }
+
+    /// Whether the solution of `change` has the description that the window took from the newest
+    /// copy, where the copies have different ones.
+    fn drops_description(&self, change: &DivergentChange) -> bool {
+        change.found.description.is_none()
+            && differs(change, ConvergeValue::Description)
+            && !self.described.contains_key(&change.change_id)
     }
 
     /// The changes over `change`, whose files merge again when its solution changes.
@@ -1005,8 +1017,7 @@ impl ConvergeWindow {
 
     /// The solution of the selected change in the preview.
     fn solved(&self) -> Option<&ConvergedChange> {
-        let selected = &self.selected()?.change_id;
-        self.solved_all()?.changes.iter().find(|one| one.change.change_id == *selected)
+        self.solved_of(self.selected()?)
     }
 
     /// Take `value` from copy `copy` of the selected change.
@@ -1250,11 +1261,9 @@ impl ConvergeWindow {
 
     /// The conflicted files of the solution of `change` that the user can fix here.
     fn to_fix(&self, change: &DivergentChange) -> usize {
-        self.solved_all()
+        self.solved_of(change)
             .into_iter()
-            .flat_map(|all| &all.changes)
-            .filter(|one| one.change.change_id == change.change_id)
-            .flat_map(|one| &one.solution.conflicts)
+            .flat_map(ConvergedChange::own_conflicts)
             .filter(|&path| !self.refused.contains(&(change.change_id.clone(), path.clone())))
             .count()
     }
@@ -1478,7 +1487,11 @@ impl ConvergeWindow {
                 continue;
             }
             let state = State { selected: selected == Some(Item::Change(ix)), ..State::default() };
-            let content = strings::divergent_row(change, self.conflicts_of(change));
+            let content = strings::divergent_row(
+                change,
+                self.conflicts_of(change),
+                self.drops_description(change),
+            );
             let row = pick_list::row(change_id(ix), &content, state, cx);
             rows.push(
                 row.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -1793,6 +1806,13 @@ impl FilesHost for ConvergeWindow {
 
     fn conflicts(&self) -> &[Utf8PathBuf] {
         self.solved().map_or(&[], |solved| solved.solution.conflicts.as_slice())
+    }
+
+    fn inherits(&self, path: &Path) -> Option<&str> {
+        let inherited = &self.solved()?.inherited;
+        let from = &inherited.iter().find(|one| one.path.as_std_path() == path)?.from;
+        let origin = self.changes().iter().find(|change| change.change_id == *from)?;
+        Some(origin.copies.first()?.change.id(IdKind::Change))
     }
 
     fn heading(&self, files: usize) -> Option<String> {

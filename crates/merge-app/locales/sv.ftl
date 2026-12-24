@@ -119,6 +119,11 @@ count-conflicts =
         [one] { $count } konflikt
        *[other] { $count } konflikter
     }
+count-inherited-conflicts =
+    { $count ->
+        [one] { $count } ärvd konflikt
+       *[other] { $count } ärvda konflikter
+    }
 count-unchanged-lines =
     { $count ->
         [one] { $count } oförändrad rad
@@ -322,6 +327,7 @@ converge-choose-three = Välj { $a }, { $b } och { $c }
 converge-the-parents = föräldrar
 converge-the-description = beskrivning
 converge-the-author = författare
+converge-descriptions-differ = beskrivningarna skiljer sig
 converge-same-both = samma i båda kopiorna
 converge-same-all = samma i alla kopior
 converge-copies-heading = Kopior

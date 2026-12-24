@@ -76,6 +76,7 @@ count-hunks = 헝크 { $count }개
 changes-kept = 변경 { $count }개 중 { $kept }개 유지
 count-differences = 차이 { $count }개
 count-conflicts = 충돌 { $count }개
+count-inherited-conflicts = 상속된 충돌 { $count }개
 count-unchanged-lines = 변경되지 않은 줄 { $count }개
 count-duplicated-blocks = 중복 블록 { $count }개
 
@@ -235,6 +236,7 @@ converge-choose-three = 선택하세요: { $a }, { $b }, { $c }
 converge-the-parents = 부모
 converge-the-description = 설명
 converge-the-author = 작성자
+converge-descriptions-differ = 설명이 다름
 converge-same-both = 두 사본에서 같음
 converge-same-all = 모든 사본에서 같음
 converge-copies-heading = 사본

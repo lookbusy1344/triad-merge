@@ -119,6 +119,11 @@ count-conflicts =
         [one] { $count } conflict
        *[other] { $count } conflicten
     }
+count-inherited-conflicts =
+    { $count ->
+        [one] { $count } geërfd conflict
+       *[other] { $count } geërfde conflicten
+    }
 count-unchanged-lines =
     { $count ->
         [one] { $count } ongewijzigde regel
@@ -322,6 +327,7 @@ converge-choose-three = Kies { $a }, { $b } en { $c }
 converge-the-parents = de ouders
 converge-the-description = de beschrijving
 converge-the-author = de auteur
+converge-descriptions-differ = beschrijvingen verschillen
 converge-same-both = gelijk in beide kopieën
 converge-same-all = gelijk in alle kopieën
 converge-copies-heading = Kopieën

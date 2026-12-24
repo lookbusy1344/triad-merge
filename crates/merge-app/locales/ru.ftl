@@ -126,6 +126,12 @@ count-conflicts =
         [few] { $count } конфликта
        *[many] { $count } конфликтов
     }
+count-inherited-conflicts =
+    { $count ->
+        [one] { $count } унаследованный конфликт
+        [few] { $count } унаследованных конфликта
+       *[many] { $count } унаследованных конфликтов
+    }
 count-unchanged-lines =
     { $count ->
         [one] { $count } неизменённая строка
@@ -340,6 +346,7 @@ converge-choose-three = Выберите { $a }, { $b } и { $c }
 converge-the-parents = родителей
 converge-the-description = описание
 converge-the-author = автора
+converge-descriptions-differ = описания различаются
 converge-same-both = одинаково в обеих копиях
 converge-same-all = одинаково во всех копиях
 converge-copies-heading = Копии

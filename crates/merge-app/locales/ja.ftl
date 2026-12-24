@@ -76,6 +76,7 @@ count-hunks = { $count } 個のハンク
 changes-kept = { $count } 件中 { $kept } 件の変更を保持
 count-differences = { $count } 件の差分
 count-conflicts = { $count } 件の競合
+count-inherited-conflicts = 継承した競合 { $count } 件
 count-unchanged-lines = 変更のない { $count } 行
 count-duplicated-blocks = { $count } 個の重複ブロック
 
@@ -235,6 +236,7 @@ converge-choose-three = { $a }、{ $b }、{ $c }を選択してください
 converge-the-parents = 親
 converge-the-description = 説明
 converge-the-author = 作者
+converge-descriptions-differ = 説明が異なります
 converge-same-both = 両方のコピーで同じ
 converge-same-all = すべてのコピーで同じ
 converge-copies-heading = コピー

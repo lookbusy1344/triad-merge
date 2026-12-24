@@ -9,8 +9,8 @@ use vcs_jj::testing::{Committed, Fixture, Held};
 use vcs_jj::{
     ChangeChoices, ConvergeAllRequest, ConvergeMode, ConvergeOutcome, ConvergeProposal,
     ConvergeRequest, ConvergeValue, Converged, ConvergedAll, DescriptionChoice, Divergences,
-    DivergentChange, InterdiffSide, JjError, JjRepository, MergedFile, Outside, OutsideReason,
-    ProposalRequest,
+    DivergentChange, InheritedConflict, InterdiffSide, JjError, JjRepository, MergedFile, Outside,
+    OutsideReason, ProposalRequest,
 };
 
 const G: &[u8] = b"a\nb\nc\nd\ne\n";
@@ -1193,6 +1193,71 @@ mod jj_repo {
         let listed = list(&fixture, &[]);
         let ids: Vec<&str> = listed.changes.iter().map(|one| one.change_id.as_str()).collect();
         assert_eq!(ids, [upper.change_id.as_str(), lower.change_id.as_str()]);
+    }
+
+    /// The conflicts of each change of `found` that come from a change below, each with the ID
+    /// of that change.
+    fn inherited(found: &ConvergedAll) -> Vec<Vec<(&str, &str)>> {
+        fn pair(one: &InheritedConflict) -> (&str, &str) {
+            (one.path.as_str(), &one.from)
+        }
+        found.changes.iter().map(|one| one.inherited.iter().map(pair).collect()).collect()
+    }
+
+    fn own(found: &ConvergedAll) -> Vec<Vec<&str>> {
+        found.changes.iter().map(|one| one.own_conflicts().map(|p| p.as_str()).collect()).collect()
+    }
+
+    #[test]
+    fn a_conflict_that_a_change_below_holds_too_is_inherited() {
+        let Stack { fixture, lower, upper, upper_copy } = stack();
+        for copy in [&upper, &upper_copy] {
+            let on = ChangeChoices { parents_of: Some(&copy.commit), ..plain(&upper) };
+            let found = all_converged(&fixture, &[on, plain(&lower)], ConvergeMode::DryRun);
+            assert_eq!(found.changes[0].solution.conflicts, ["g", "h"]);
+            assert_eq!(inherited(&found), [vec![("g", lower.change_id.as_str())], vec![]]);
+            assert_eq!(own(&found), [["h"], ["g"]]);
+        }
+    }
+
+    /// Two changes side by side hold one conflict each. A fix in one does nothing for the other.
+    #[test]
+    fn the_same_conflict_in_a_change_that_is_not_below_is_not_inherited() {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[("g", b"1\n")]);
+        let [one, other] =
+            ["one", "other"].map(|text| fixture.commit_on(&[&base], text, &[("g", b"1\n")]));
+        for change in [&one, &other] {
+            let text = fixture.description(change);
+            let _ = fixture.diverge(
+                change,
+                &[(&[&base], &text, &[("g", b"x\n")]), (&[&base], &text, &[("g", b"y\n")])],
+            );
+        }
+        let found = all_converged(&fixture, &[plain(&one), plain(&other)], ConvergeMode::DryRun);
+        assert_eq!(inherited(&found), [vec![], vec![]]);
+        assert_eq!(own(&found), [["g"], ["g"]]);
+    }
+
+    /// The change above edits the conflicted file, so its conflict is another one.
+    #[test]
+    fn a_conflict_with_an_edit_of_the_change_above_is_its_own() {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[("g", G)]);
+        let lower = fixture.commit_on(&[&base], "lower", &[("g", G)]);
+        let upper = fixture.commit_on(&[&base], "upper", &[("g", G)]);
+        let [x, y]: [&[u8]; 2] = [b"x\nb\nc\nd\ne\n", b"y\nb\nc\nd\ne\n"];
+        let lowers = fixture
+            .diverge(&lower, &[(&[&base], "lower", &[("g", x)]), (&[&base], "lower", &[("g", y)])]);
+        let [x, y]: [&[u8]; 2] = [b"x\nb\nc\nd\nE\n", b"y\nb\nc\nd\nE\n"];
+        let uppers = fixture.diverge(
+            &upper,
+            &[(&[&lowers[0]], "upper", &[("g", x)]), (&[&lowers[1]], "upper", &[("g", y)])],
+        );
+        let on = ChangeChoices { parents_of: Some(&uppers[0].commit), ..plain(&upper) };
+        let found = all_converged(&fixture, &[plain(&lower), on], ConvergeMode::DryRun);
+        assert_eq!(inherited(&found), [vec![], vec![]]);
+        assert_eq!(own(&found), [["g"], ["g"]]);
     }
 
     #[test]

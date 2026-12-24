@@ -26,7 +26,7 @@ use vcs::{ChangeInfo, Timestamp, VcsError};
 
 use crate::listing::{self, ListedAt};
 use crate::native::{
-    Mutated, conflicted_paths, parse_back, revsets_from, visible_ids, visible_offsets,
+    Mutated, conflicted_paths, parse_back, revsets_from, value_at, visible_ids, visible_offsets,
 };
 use crate::{JjError, JjRepository, Revsets, Rewrite, backend, config};
 
@@ -215,6 +215,27 @@ pub struct ConvergedChange {
     pub change: DivergentChange,
     /// The commit after all the changes converged.
     pub solution: Solution,
+    /// The conflicts of the solution that a fix in another change of the request resolves, in
+    /// path order.
+    pub inherited: Vec<InheritedConflict>,
+}
+
+impl ConvergedChange {
+    /// The conflicted paths that the user must resolve in this change, in path order.
+    pub fn own_conflicts(&self) -> impl Iterator<Item = &Utf8PathBuf> {
+        self.solution
+            .conflicts
+            .iter()
+            .filter(|&path| self.inherited.iter().all(|one| one.path != *path))
+    }
+}
+
+/// A conflict that a solution holds exactly as the solution of a change below it does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InheritedConflict {
+    pub path: Utf8PathBuf,
+    /// The full ID of the lowest change that holds it.
+    pub from: String,
 }
 
 /// A file of the solution, with the text that replaces what jj merged.
@@ -423,13 +444,19 @@ impl JjRepository {
             replaced: copies().skip(1).cloned().collect(),
             description,
         };
+        let solved = planned
+            .iter()
+            .map(|plan| moves.solution(repo, &solutions, plan))
+            .collect::<Result<Vec<_>, _>>()?;
+        let lowest_first: Vec<&Commit> =
+            order.iter().rev().filter_map(|&at| solved.get(at)).collect();
         let changes = planned
             .iter()
-            .map(|plan| {
-                Ok(ConvergedChange {
-                    change: plan.change.clone(),
-                    solution: self.solution(&moves.solution(repo, &solutions, plan)?)?,
-                })
+            .zip(&solved)
+            .map(|(plan, commit)| {
+                let solution = self.solution(commit)?;
+                let inherited = inherited(repo, commit, &solution.conflicts, &lowest_first)?;
+                Ok(ConvergedChange { change: plan.change.clone(), solution, inherited })
             })
             .collect::<Result<_, VcsError>>()?;
         Ok((mutated, Some(changes)))
@@ -1057,6 +1084,42 @@ impl Moves {
         }
         repo.store().get_commit(id).map_err(backend("reading a commit"))
     }
+}
+
+/// Those of `conflicts`, the conflicted paths of `solution`, that one of its ancestors among
+/// `lowest_first` holds with the same sides.
+fn inherited(
+    repo: &MutableRepo,
+    solution: &Commit,
+    conflicts: &[Utf8PathBuf],
+    lowest_first: &[&Commit],
+) -> Result<Vec<InheritedConflict>, VcsError> {
+    if conflicts.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut below = Vec::new();
+    for &other in lowest_first.iter().filter(|other| other.id() != solution.id()) {
+        let index = repo.index();
+        if index
+            .is_ancestor(other.id(), solution.id())
+            .block_on()
+            .map_err(backend("reading the history"))?
+        {
+            below.push(other);
+        }
+    }
+    let mut found = Vec::new();
+    for path in conflicts {
+        let own = value_at(solution, path)?;
+        for &other in &below {
+            if value_at(other, path)? == own {
+                let from = other.change_id().reverse_hex();
+                found.push(InheritedConflict { path: path.clone(), from });
+                break;
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// The place of the first of `changes` that no other one descends from. None when `changes` is

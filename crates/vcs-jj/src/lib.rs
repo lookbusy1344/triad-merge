@@ -24,7 +24,7 @@ pub use converge::{
     ChangeChoices, ConvergeAllRequest, ConvergeAuthor, ConvergeMode, ConvergeOutcome,
     ConvergeProposal, ConvergeRequest, ConvergeValue, Converged, ConvergedAll, ConvergedChange,
     DEFAULT_CONVERGE, DescriptionChoice, Divergences, DivergentChange, DivergentCopy, Found,
-    MergedFile, Outside, OutsideReason, ProposalRequest, Solution,
+    InheritedConflict, MergedFile, Outside, OutsideReason, ProposalRequest, Solution,
 };
 pub use evolog::{ChangeVersion, Evolog, ResolvedPair, VersionOperation};
 pub use history::{FileVersion, PreviousVersion, VersionState};

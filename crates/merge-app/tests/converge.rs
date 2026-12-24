@@ -650,6 +650,115 @@ mod jj_repo {
         assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
     }
 
+    /// Three changes, each over the one before, all rewritten in two places. The lowest has a
+    /// conflict in `g`, the middle one in `h`, and the top one has none of its own.
+    fn three() -> (Fixture, [Committed; 3]) {
+        const OLD: &[u8] = b"1\n";
+        const NEW: &[u8] = b"2\n";
+        let fixture = Fixture::new();
+        let old = [("g", OLD), ("h", OLD), ("i", OLD)];
+        let base = fixture.commit_on(&[], "base\n", &old);
+        let [low, middle, top] =
+            ["low\n", "middle\n", "top\n"].map(|text| fixture.commit_on(&[&base], text, &old));
+        let sides: [&[u8]; 2] = [b"x\n", b"y\n"];
+        let [x, y] = sides.map(|side| [("g", side), ("h", OLD), ("i", OLD)]);
+        let lows = fixture.diverge(&low, &[(&[&base], "low\n", &x), (&[&base], "low\n", &y)]);
+        let [x, y] = sides.map(|side| [("g", side), ("h", side), ("i", OLD)]);
+        let middles = fixture
+            .diverge(&middle, &[(&[&lows[0]], "middle\n", &x), (&[&lows[1]], "middle\n", &y)]);
+        let [x, y] = sides.map(|side| [("g", side), ("h", side), ("i", NEW)]);
+        let _ =
+            fixture.diverge(&top, &[(&[&middles[0]], "top\n", &x), (&[&middles[1]], "top\n", &y)]);
+        (fixture, [low, middle, top])
+    }
+
+    /// The text of the row of each change after its ID, from the top of the list.
+    fn rows(cx: &mut TestAppContext, window: AnyWindowHandle) -> [String; 3] {
+        [0, 1, 2].map(|change| {
+            let row = label(cx, window, change_id(change));
+            row.split_once(' ').expect("an ID, then the text").1.to_owned()
+        })
+    }
+
+    /// Each conflict counts in the change where the user fixes it, and nowhere else.
+    #[gpui_kit::test]
+    fn a_stack_of_three_converges_with_one_fix_for_each_conflict(cx: &mut TestAppContext) {
+        let (fixture, [low, middle, top]) = three();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        assert_eq!(
+            rows(cx, window),
+            [
+                "top 2 inherited conflicts · 2 copies",
+                "middle 1 conflict · 2 copies",
+                "low 1 conflict · 2 copies"
+            ]
+        );
+        assert_eq!(label(cx, window, FOOTER_ID), "Preview: 2 conflicts");
+        let (merging, _) = open_conflict(cx, &started);
+        resolve_left(cx, merging);
+        assert_eq!(
+            rows(cx, window),
+            ["top 1 inherited conflict · 2 copies", "middle 1 conflict · 2 copies", "low 2 copies"]
+        );
+        assert_eq!(label(cx, window, FOOTER_ID), "Preview: 1 conflict");
+        assert_conflict_icon_in(cx, window, change_id(1));
+        click(cx, window, change_id(1));
+        let (merging, _) = open_conflict(cx, &started);
+        resolve_left(cx, merging);
+        assert_eq!(rows(cx, window), ["top 2 copies", "middle 2 copies", "low 2 copies"]);
+        // The user did not open the change at the top.
+        click(cx, window, WRITE_ID);
+        let [low, middle, top] = [low, middle, top].map(|one| solution(&fixture, &one).0);
+        assert_eq!(fixture.parents_of(&top), [middle.commit.as_str()]);
+        assert_eq!(fixture.parents_of(&middle), [low.commit.as_str()]);
+        let (low, top) = (fixture.tree_text(&low), fixture.tree_text(&top));
+        assert!(["x\n", "y\n"].contains(&low["g"].as_str()), "{low:?}");
+        assert_eq!(top["g"], low["g"]);
+        assert!(["x\n", "y\n"].contains(&top["h"].as_str()), "{top:?}");
+        assert_eq!(top["i"], "2\n");
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    /// The conflict to fix comes first. The other one tells where to fix it.
+    #[gpui_kit::test]
+    fn an_inherited_conflict_names_the_change_that_it_comes_from(cx: &mut TestAppContext) {
+        let (fixture, [low, ..]) = three();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        click(cx, window, change_id(1));
+        assert_eq!(label(cx, window, file_id(0)), "h modified, Conflicted");
+        assert_eq!(label(cx, window, file_id(1)), "g modified, Conflicted (inherited)");
+        click(cx, window, file_id(1));
+        let (_, merging) = only_window::<MergeWindow>(cx);
+        let notice = cx.read(|cx| merging.read(cx).notice().map(ToString::to_string));
+        let origin = &low.change_id[..SHORT];
+        let banner = format!("g inherits its conflict from {origin}: resolve it there first");
+        assert_eq!(notice, Some(banner));
+    }
+
+    /// The window takes the description of the newest copy, which drops the other one.
+    #[gpui_kit::test]
+    fn a_row_tells_that_the_descriptions_differ_until_the_user_chooses(cx: &mut TestAppContext) {
+        let (fixture, _) = both();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        click(cx, window, change_id(0));
+        let row = label(cx, window, change_id(1));
+        assert!(row.ends_with(" top descriptions differ · 2 copies"), "{row}");
+        // The descriptions of the other change are the same.
+        click(cx, window, change_id(1));
+        let row = label(cx, window, change_id(0));
+        assert!(row.ends_with(" next 2 copies"), "{row}");
+        // The open change shows its descriptions.
+        let heading = label(cx, window, change_id(1));
+        assert!(heading.ends_with(" top 2 copies"), "{heading}");
+        click(cx, window, take_id(1, Description));
+        click(cx, window, change_id(0));
+        let row = label(cx, window, change_id(1));
+        assert!(row.ends_with(" 2 copies") && !row.contains("differ"), "{row}");
+    }
+
     /// The commit does not change `g`, whose conflict it has from its parent.
     #[gpui_kit::test]
     fn a_conflict_that_the_parent_has_too_shows_with_the_files(cx: &mut TestAppContext) {
@@ -1120,7 +1229,10 @@ mod jj_repo {
             format!("{} next 2 copies", &next.change_id[..SHORT])
         );
         let row = label(cx, window, change_id(1));
-        assert_eq!(row, format!("{} top 2 copies", &first.change_id[..SHORT]));
+        assert_eq!(
+            row,
+            format!("{} top descriptions differ · 2 copies", &first.change_id[..SHORT])
+        );
         press(cx, window, "down");
         press(cx, window, "down");
         assert!(is_selected(cx, window, change_id(1)));

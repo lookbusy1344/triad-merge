@@ -120,6 +120,11 @@ count-conflicts =
         [one] { $count } conflit
        *[other] { $count } conflits
     }
+count-inherited-conflicts =
+    { $count ->
+        [one] { $count } conflit hérité
+       *[other] { $count } conflits hérités
+    }
 count-unchanged-lines =
     { $count ->
         [one] { $count } ligne inchangée
@@ -323,6 +328,7 @@ converge-choose-three = Choisissez { $a }, { $b } et { $c }
 converge-the-parents = les parents
 converge-the-description = la description
 converge-the-author = l’auteur
+converge-descriptions-differ = descriptions différentes
 converge-same-both = identique dans les deux copies
 converge-same-all = identique dans toutes les copies
 converge-copies-heading = Copies

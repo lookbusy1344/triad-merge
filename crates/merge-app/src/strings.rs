@@ -339,6 +339,20 @@ pub(crate) fn conflicted_file(file: &str) -> String {
     format!("{file}, {}", t!("status-conflicted"))
 }
 
+/// `file`, a row of a listed file, in conflict. An `inherited` conflict has nothing to do here.
+pub(crate) fn conflicted_row(file: Row, inherited: bool) -> Row {
+    let label = conflicted_file(&file.label());
+    let mark = inherited.then(|| t!("inherited"));
+    let label = mark.iter().fold(label, |label, mark| format!("{label} {mark}"));
+    Row {
+        status: Some(pick_list::Status::Conflict),
+        label: Some(label.into()),
+        trail: mark.or(file.trail),
+        quiet: inherited || file.quiet,
+        ..file
+    }
+}
+
 /// A listed path, conflicted, marked when a parent holds a conflict there too.
 pub(crate) fn stack_path(path: &StackPath) -> Row {
     Row {
@@ -356,8 +370,8 @@ pub(crate) fn inherited_pill() -> SharedString {
     t!("inherited-pill")
 }
 
-/// What the stack window says while the merge window is open on `path` in `change`, whose
-/// conflict arises in the listed commit `origin`.
+/// What the merge window says over `path` in `change`, whose conflict arises in the listed
+/// commit or change `origin`.
 pub(crate) fn stack_inherited(path: &str, change: &str, origin: &str) -> String {
     t!("stack-inherited", path = path, change = change, origin = origin)
 }
@@ -639,9 +653,9 @@ pub(crate) fn converge_summary(changes: usize) -> String {
 pub(crate) fn divergent_heading(
     change: &DivergentChange,
     description: Option<&str>,
-    conflicts: usize,
+    conflicts: Conflicts,
 ) -> Row {
-    let row = divergent_row(change, conflicts);
+    let row = divergent_row(change, conflicts, false);
     let title = description.and_then(|text| text.lines().next());
     match title.filter(|title| !title.is_empty()) {
         Some(title) => Row { text: title.to_owned().into(), placeholder: false, ..row },
@@ -652,15 +666,33 @@ pub(crate) fn divergent_heading(
     }
 }
 
-/// A change: its summary, the `conflicts` of its solution and its number of copies.
-pub(crate) fn divergent_row(change: &DivergentChange, conflicts: usize) -> Row {
-    let copies: String = t!("converge-copies", count = change.copies.len());
-    let (trail_status, trail) = if conflicts == 0 {
-        (None, copies)
-    } else {
-        let counts = [t!("count-conflicts", count = conflicts), copies];
-        (Some(pick_list::Status::Conflict), counts.join(ITEMS))
+/// The conflicted files of the solution of a change.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Conflicts {
+    /// Those that the user fixes in the change.
+    pub own: usize,
+    /// Those that a fix in a change below resolves.
+    pub inherited: usize,
+}
+
+/// A change: its summary, the `conflicts` of its solution, a note when the solution
+/// `drops_description` of a copy, and its number of copies. The inherited conflicts count only
+/// where the change has no other, as the user has nothing to do for them.
+pub(crate) fn divergent_row(
+    change: &DivergentChange,
+    conflicts: Conflicts,
+    drops_description: bool,
+) -> Row {
+    let conflict = match conflicts {
+        Conflicts { own: 0, inherited: 0 } => None,
+        Conflicts { own: 0, inherited } => Some(t!("count-inherited-conflicts", count = inherited)),
+        Conflicts { own, .. } => Some(t!("count-conflicts", count = own)),
     };
+    let trail_status = (conflicts.own > 0).then_some(pick_list::Status::Conflict);
+    let differ = drops_description.then(|| t!("converge-descriptions-differ").to_string());
+    let copies = Some(t!("converge-copies", count = change.copies.len()));
+    let trail: Vec<String> = [conflict, differ, copies].into_iter().flatten().collect();
+    let trail = trail.join(ITEMS);
     let row = change.copies.first().map(|first| described(&first.change, false));
     Row { trail_status, trail: Some(trail.into()), ..row.unwrap_or_default() }
 }
@@ -845,7 +877,7 @@ pub(crate) fn copy_value(copy: &DivergentCopy, value: ConvergeValue) -> String {
 /// rebase, and those that get a conflict.
 pub(crate) fn converge_effects(converged: &ConvergedAll) -> SharedString {
     let rewritten = &converged.rewrite.rewritten;
-    let conflicts: usize = converged.changes.iter().map(|one| one.solution.conflicts.len()).sum();
+    let conflicts: usize = converged.changes.iter().map(|one| one.own_conflicts().count()).sum();
     let gains = rewritten.iter().filter(|effect| !effect.gained().is_empty()).count();
     let counts = [
         (conflicts > 0).then(|| t!("count-conflicts", count = conflicts)),
@@ -3394,6 +3426,14 @@ mod tests {
         assert_eq!(stack_path(&path(Origin::Here)).shown, Shown::Path);
         assert!(!stack_path(&path(Origin::Here)).quiet);
         assert!(!stack_path(&path(listed())).quiet);
+    }
+
+    #[test]
+    fn a_conflicted_file_is_quiet_only_when_its_conflict_is_inherited() {
+        let file = || dir_file(&changed("src/a.rs", Change::Modified, Content::Text));
+        let (own, inherited) = (conflicted_row(file(), false), conflicted_row(file(), true));
+        assert_eq!((own.quiet, inherited.quiet), (false, true));
+        assert_eq!((own.trail, inherited.trail), (None, Some("(inherited)".into())));
     }
 
     #[test]

@@ -26,7 +26,7 @@ use crate::conflict_view::Opened;
 use crate::diff_window::DiffWindow;
 use crate::dir_window;
 use crate::load_error::LoadError;
-use crate::pick_list::{self, Activate, Leave, SelectNext, SelectPrevious, State, Status};
+use crate::pick_list::{self, Activate, Leave, SelectNext, SelectPrevious, State};
 use crate::tool_window::{self, Close, Note};
 use crate::window::{OpenError, WindowSettings};
 use crate::{ExitCode, strings};
@@ -135,6 +135,11 @@ pub(crate) trait FilesHost: Render + Sized {
     /// The paths in conflict in the commit that the files are against. They come first.
     fn conflicts(&self) -> &[Utf8PathBuf] {
         &[]
+    }
+    /// The short ID of the change below that the conflict at `path` comes from. A fix there
+    /// resolves it here.
+    fn inherits(&self, _path: &Path) -> Option<&str> {
+        None
     }
     /// The heading of the `files` that differ, where the host has its own. It is on the shade
     /// of a form, and it stays while no files are listed.
@@ -290,7 +295,9 @@ fn arrived<T: FilesHost>(
             }
         }
         // The sort is stable, so each part keeps the order of the paths.
-        listing.files.sort_by_key(|file| !in_conflict(file, host.conflicts()));
+        listing.files.sort_by_key(|file| {
+            (!in_conflict(file, host.conflicts()), host.inherits(&file.path).is_some())
+        });
         listing
     });
     let files = host.files_mut();
@@ -374,6 +381,9 @@ fn open_conflict<T: FilesHost>(
 ) {
     let Some((_, against)) = host.compared() else { return };
     let file = root.join(&path);
+    let notice = host
+        .inherits(path.as_std_path())
+        .map(|origin| strings::stack_inherited(path.as_str(), &owner, origin).into());
     let (against, discovery) = (against.clone(), host.opens().discovery.clone());
     let loaded = cx.background_spawn(async move {
         let merged = merge_session::resolve::load_stored(&file, &against, options, &discovery)?;
@@ -383,7 +393,7 @@ fn open_conflict<T: FilesHost>(
     host.files_mut().loading = true;
     tool_window::receive(
         loaded,
-        move |host, loaded, cx| loaded_conflict(host, loaded, (owner, path), cx),
+        move |host, loaded, cx| loaded_conflict(host, loaded, (owner, path), notice, cx),
         cx,
     );
     cx.notify();
@@ -393,6 +403,7 @@ fn loaded_conflict<T: FilesHost>(
     host: &mut T,
     loaded: Result<(ResolvedMerge, tempfile::TempDir), LoadError>,
     (owner, path): (String, Utf8PathBuf),
+    notice: Option<SharedString>,
     cx: &mut Context<T>,
 ) {
     if let Err(LoadError::Resolve(error)) = &loaded
@@ -402,6 +413,7 @@ fn loaded_conflict<T: FilesHost>(
     }
     let Some((ResolvedMerge { doc, path }, dir)) = landed(host, loaded, cx) else { return };
     let settings = WindowSettings {
+        notice,
         title: Some(path.as_str().to_owned()),
         destination: Some(Destination::file_at(dir.path().join(RESULT))),
         repo: Some(vcs::RepoKind::Jj),
@@ -657,11 +669,7 @@ fn render_rows<T: FilesHost>(host: &T, cx: &Context<T>) -> impl Iterator<Item = 
         };
         let row = strings::dir_file(file);
         let row = if in_conflict(file, host.conflicts()) {
-            pick_list::Row {
-                status: Some(Status::Conflict),
-                label: Some(strings::conflicted_file(&row.label()).into()),
-                ..row
-            }
+            strings::conflicted_row(row, host.inherits(&file.path).is_some())
         } else {
             row
         };
