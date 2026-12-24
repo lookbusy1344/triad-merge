@@ -20,13 +20,6 @@ const MUTATION_CASES: usize = 1900;
 const HISTORY_CASES: usize = 10;
 const DEFAULT_MARKER_SIZE: usize = 7;
 
-/// Cases where the alignment differs from git, with the reason (spec §8.3).
-///
-/// - `mutation-1623`: git re-diffs a histogram group that moved while sliding, using its
-///   Myers diff. On `a b { b` against `b c d a` git's Myers keeps the last `b`; imara-diff's
-///   keeps the first. Both diffs cost the same; the conflict lands one line apart.
-const KNOWN_DIVERGENCES: [&str; 2] = ["mutation-1623 diff3", "mutation-1623 zdiff3"];
-
 #[derive(Debug, Deserialize)]
 struct Case {
     id: String,
@@ -222,7 +215,7 @@ fn alignment_matches_git_outside_conflicts_in_both_modes() {
                 .collect::<Vec<_>>()
         })
         .collect();
-    assert_eq!(failures, KNOWN_DIVERGENCES);
+    assert_eq!(failures, Vec::<String>::new());
 }
 
 #[test]
@@ -257,7 +250,7 @@ fn output_matches_git_byte_for_byte_in_both_modes() {
                 .collect::<Vec<_>>()
         })
         .collect();
-    assert_eq!(failures, KNOWN_DIVERGENCES);
+    assert_eq!(failures, Vec::<String>::new());
 }
 
 /// git's three marker styles.

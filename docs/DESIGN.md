@@ -22,7 +22,7 @@ AGENTS.md § Layout lists the crates; §A13.7 gives their layers. The `triad-mer
 
 | Need | Crate | Version policy |
 |---|---|---|
-| Line diff | `imara-diff` | 0.2.x |
+| Line diff | `gix-imara-diff`, the fork that gix uses | 0.3.x |
 | Result text model in core | `ropey` | 1.6.x. gpui-base uses ropey 2 beta internally; the two never cross. |
 | GUI | `gpui-kit` (re-exports `gpui-component` and `gpui-base`) | `=1.1.0`, exact pin. Uses `gpui` 0.3.0. |
 | CLI | `clap` (derive) | 4.x |
@@ -126,6 +126,8 @@ Under histogram the two-way diff runs `histogram.rs` with `Placement::Indent`: g
 The test checks every case in both modes: a clean merge matches byte for byte; a conflicted one matches the conflict count and the text outside the markers.
 
 `fixtures/oracle/patch-corpus.jsonl`, from `script/gen-patch-oracle`, holds `git diff --no-index --histogram --indent-heuristic` of two pairs of each triple, base against left and left against right, at context 0, 1 and 3, without the user's or the system's git config: 11,730 patches, hunks only. The two-way diff gives git's hunks on all 3,910 pairs, and `unified` gives git's patch byte for byte at all three sizes. At context 0 git cuts the common tail of both files in 1 KiB blocks before it diffs (`xdi_diff`), which can keep a group from sliding into the cut tail; no corpus pair shows it.
+
+`fixtures/oracle/myers-corpus.jsonl`, from `script/gen-myers-oracle`, holds 1,350 repetitive triples, with git's `--diff3` output under `myers` and `minimal`. The merge gives git's bytes on all of them. `imara-diff` 0.2.0 does not: its Myers never sees that the difference of the two lengths is odd (`is_odd` in `myers.rs`), so it finds the middle of the edit script late. It then breaks ties in a different way, and a merge of 30,000 lines from five different lines takes 530 ms, against 30 ms with `gix-imara-diff`. The Myers fallback of the histogram has the same cost.
 
 libgit2's file-merge tests (`merge/files.c`, `merge/trees/whitespace.c`, `merge/trees/automerge.c`) give a case list, not data. libgit2 is GPL-2.0 and its linking exception does not cover its tests, so each scenario is a hand seed written from scratch, `seed-libgit2-<scenario>`, with git's output as the expected value. The jj corpus is §B5.2.
 

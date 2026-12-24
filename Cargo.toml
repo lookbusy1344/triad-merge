@@ -73,7 +73,9 @@ dunce = "1.0.5"
 # Revision and index reading only. Exact pin: the version jj-lib uses, so the build holds one gix.
 gix = { version = "=0.90.0", default-features = false, features = ["revision", "sha1"] }
 gpui-kit = "=1.1.0"
-imara-diff = "0.2"
+# The fork that gix uses, already in the tree through jj-lib. Its Myers makes the choices of
+# git's, which imara-diff 0.2 does not.
+imara-diff = { package = "gix-imara-diff", version = "0.3.4" }
 # Already in the tree through gpui. The image window decodes each image with it, to one
 # frame turned by its EXIF orientation.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff", "ico"] }
