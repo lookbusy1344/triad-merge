@@ -4237,6 +4237,15 @@ pub(crate) fn alert(title: &str, detail: &str, window: &mut Window, cx: &mut App
     .detach();
 }
 
+/// What a search step reached, for its blink.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Found {
+    /// The current match of a top pane.
+    Input(usize),
+    /// A match in the result, by its bytes.
+    Result(usize, usize),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4383,13 +4392,4 @@ mod tests {
             MatchFills { other: gpui_kit::hsla(0.6, 0.1, 0.5, 0.4), current: selection }
         );
     }
-}
-
-/// What a search step reached, for its blink.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Found {
-    /// The current match of a top pane.
-    Input(usize),
-    /// A match in the result, by its bytes.
-    Result(usize, usize),
 }
