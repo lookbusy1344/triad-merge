@@ -178,7 +178,7 @@ The features in sections without a mark also operate in git, and §4 gives the g
 `triad-merge install --jj` sets triad as the merge editor of jj (`ui.merge-editor`). It also adds triad as the diff tool `triad`. jj then starts triad itself:
 
 ```sh
-jj resolve                          # each conflicted file in @, in turn
+jj resolve                          # each conflicted file in @, in turn, with two sides at most
 jj resolve src/lib.rs               # one file
 jj resolve -r xyz src/lib.rs        # a conflict in a different commit; jj rewrites it and rebases the descendants
 jj resolve --list                   # the conflicted files, without triad
@@ -189,6 +189,8 @@ jj diff --tool triad --from main --to xyz src/lib.rs   # two revisions
 ```
 
 Under `jj resolve`, a save with conflicts left exits with code 1. jj reads the saved markers back, and keeps the conflict that is left in the commit. Cancel (exit 2) does not change the conflict.
+
+`jj resolve` supports two sides at most, with each merge tool. It refuses a file whose conflict has more sides, before it starts triad. For such a file, use `triad-merge resolve` ([Resolve a merge of three or more parents](#resolve-a-merge-of-three-or-more-parents)).
 
 `install --jj` sets `diff-invocation-mode = "dir"`. Thus jj gives triad two directories that contain the changed files, and triad shows them in a list (§2). `jj diff --tool` gives temporary copies. If a file on the right side is the working copy, triad opens the working-copy file. Thus your edits there stay.
 
@@ -240,11 +242,7 @@ triad-merge resolve           # the first conflicted file, then the next after e
 triad-merge resolve src/lib.rs
 ```
 
-A conflict of more than two sides shows each side in a separate pane. triad counts the sides as jj shows them: jj removes pairs of terms that cancel. The conflict badge in the toolbar gives the sides that the current conflict keeps: `Conflict 3 of 10 · 2 of 3 sides · 5 unresolved`. A side that jj removes from a conflict has no colour and no `!` there. The window opens at most five panes, or fewer in a narrow window. The other sides are narrow strips with their number. To open a strip, click it. ⌘B (Ctrl+B) shows the base at the far left. If the bases have different texts, each has its own pane: `Base 1`, `Base 2`. The first base always opens. Another base that does not fit is a strip.
-
-![A merge of three sides: the base at the far left, side 1, side 2 as a narrow strip with its number and the mark of each conflict, and side 3, over the result. Each title has a change ID, a description and a button to collapse the pane](../images/sides.png)
-
-To give more space to the other panes, click the button after the title of a pane. The pane becomes a narrow strip with the number of its side, or `B` for the base. The strip keeps the `!` of each conflict of that pane. Click the strip to open the pane again. This does not change the merge.
+These commands open conflicts of any number of sides. `jj resolve` opens conflicts of two sides only ([Resolve a merge of three or more parents](#resolve-a-merge-of-three-or-more-parents)).
 
 Each save is a separate jj operation, `save PATH in triad`. `jj undo` reverts it. A save with conflicts left exits with code 1. The commit keeps them as a conflict with fewer hunks. You can make new commits on it, and come back later:
 
@@ -260,6 +258,46 @@ In a commit with descendants, each save rebases them, as each jj rewrite does. A
 To resolve without a window, run `triad-merge resolve --headless src/lib.rs`. It writes the automatic merge, with markers for the conflicts.
 
 If one side deleted the file, the pane of that side is empty. Pick that side for each conflict to delete the file. The same occurs if you remove all the text of the result. triad then deletes the file when you save. If the file of a different side is also empty, triad cannot know which side you want. It refuses the conflict, and you keep or delete the file by hand.
+
+### Resolve a merge of three or more parents
+
+A jj commit can have any number of parents. If three parents change the same lines, the file has a conflict with three sides.
+
+`jj resolve` gives a merge tool two sides and their base, never more. **This limit is in jj, not in triad.** For a file with more sides, it stops before it starts a tool. The result is the same with triad, with each other merge tool, and with `:builtin`, the merge editor of jj. jj 0.48 prints:
+
+```
+Caused by: The conflict at "orders.py" has 3 sides. At most 2 sides are supported.
+```
+
+The one exception in jj is `jj resolve --tool :editor`. It opens the file in your text editor, and you edit the conflict markers by hand.
+
+`triad-merge resolve` reads the conflict from the repository, and shows all the sides:
+
+```sh
+jj new one two three                # a merge commit with three parents
+jj resolve --list                   # the conflicted files, each with its number of sides
+triad-merge resolve orders.py       # one file
+triad-merge resolve                 # or the first conflicted file, then the next after each save
+```
+
+The number of sides belongs to each file, not to the merge. If only two of the three parents change a file, its conflict has two sides, and `jj resolve PATH` opens it. `jj resolve` without a path stops at the first file that has more than two sides, and does not open the files after it. `triad-merge resolve` opens files of both types.
+
+![A merge of three sides: the base at the far left, side 1, side 2 as a narrow strip with its number and the mark of each conflict, and side 3, over the result. Each title has a change ID, a description and a button to collapse the pane](../images/sides.png)
+
+To resolve the merge:
+
+1. Go to a conflict with ⌘] (Ctrl+]). The badge in the toolbar gives the sides that the conflict keeps: `Conflict 1 of 2 · 3 of 3 sides · 2 unresolved`.
+2. Click the pick target (`◐`) of the side that you want. To keep more than one side, click their targets in the sequence that you want. You can also click line numbers to pick lines, or type in the result.
+3. Do the same for each conflict, then click Save & Exit (⌘Q). triad writes the result into the merge commit.
+
+- **Sides.** Each side has its own pane, in the order of the parents. The title gives the change ID and the description of the parent. The Left button (⌘1) picks side 1, and the Right button (⌘3) picks side 2. For the other sides, use the pick targets.
+- **Sides that cancel.** triad counts the sides as jj shows them: jj removes pairs of terms that cancel. Thus one conflict in a file can keep fewer sides than the file has, such as `2 of 3 sides`. A side that jj removes from a conflict has no colour and no `!` there.
+- **Strips.** The window opens at most five panes, or fewer in a narrow window. The other sides are narrow strips with their number. To open a strip, click it. To give more space to the other panes, click the button after the title of a pane. The pane becomes a strip with the number of its side, or `B` for the base. The strip keeps the `!` of each conflict of that pane. This does not change the merge.
+- **Base.** ⌘B (Ctrl+B) shows the base at the far left. If the bases have different texts, each has its own pane: `Base 1`, `Base 2`. The first base always opens. Another base that does not fit is a strip.
+
+A rebase can also make a conflict of more than two sides in a commit with one parent. The same command resolves it. For a commit other than `@`, run `triad-merge resolve PATH -r REV`, or open the file from `triad-merge stack` ([Resolve conflicts in mutable commits](#resolve-conflicts-in-mutable-commits-jj-enabled)).
+
+To try this on a disposable repository, run `cd "$(script/gen-jj-repo sides)"` from the triad source, then `triad-merge resolve s.txt`.
 
 ### Diff the working copy
 

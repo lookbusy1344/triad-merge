@@ -38,6 +38,12 @@ jj records conflicts in commits, so a rebase never stops. `triad-merge stack` sh
 
 <img src="images/stack.png" width="420" alt="The triad stack window: four conflicted commits, each with its conflicted files">
 
+### Resolve a merge of three or more parents
+
+jj can merge any number of parents, but `jj resolve` supports conflicts of two sides at most. This limit is in jj: it is the same for each merge tool, and for the merge editor of jj. `triad-merge resolve` does not use `jj resolve`. It opens a conflict of any number of sides, with one pane for each side. Pick the sides that you want in sequence, or edit the result. ([Guide](docs/USER-GUIDE.md#resolve-a-merge-of-three-or-more-parents))
+
+![A merge of three sides: the base at the far left, side 1, side 2 as a narrow strip with its number and the mark of each conflict, and side 3, over the result. Each title has a change ID, a description and a button to collapse the pane](images/sides.png)
+
 ### Split into commits
 
 `triad-merge split` divides the work in `@` into up to nine new commits. The files of `@` and the new commits share a column, and the panes show the current file. Send each hunk or file to a commit with a key, or click its dot to step it to the next commit. Give each commit a description. Colours show the commit of each change. The new commits go in order below `@`, or in parallel on its parents. In jj, **Absorb** keeps the new commits and sends each other hunk to the commit that last changed its lines, in one operation. In git, `split` divides the working tree against `HEAD` into new commits on `HEAD`. ([Guide](docs/USER-GUIDE.md#split-into-commits))
@@ -186,13 +192,13 @@ target\release\triad-merge.exe install --git          # git mergetool, git difft
 [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md) gives all commands: jj first, then git, then plain files.
 
 ```sh
-jj resolve                               # each conflicted file, in turn
+jj resolve                               # each conflicted file, in turn, with two sides at most
 jj diff --tool triad                     # the changed files, in a list
 jj split --tool triad                    # choose which changes stay in this commit
 git mergetool                            # each conflicted file; git stages a resolved save
 git difftool -d                          # the changed files, in a list
 triad-merge stage                        # git: choose which changes go into the index
-triad-merge resolve                      # the same as jj resolve or git mergetool, without the VCS binary
+triad-merge resolve                      # each conflicted file, with any number of sides, without the VCS binary
 triad-merge diff src/lib.rs              # a file against its parent; edits save to the working copy
 triad-merge diff --rev main              # the changed files against main
 triad-merge BASE LEFT RIGHT -o OUTPUT    # a merge of three files
@@ -200,7 +206,7 @@ triad-merge diff LEFT RIGHT              # two files or two directories
 triad-merge                              # the open dialog
 ```
 
-triad follows the repository. It uses the semantics of jj in a jj repository, and the semantics of git in all other locations. In a jj repository, `git mergetool` exits with code 3. Use `jj resolve`.
+triad follows the repository. It uses the semantics of jj in a jj repository, and the semantics of git in all other locations. In a jj repository, `git mergetool` exits with code 3. Use `triad-merge resolve` or `jj resolve`.
 
 Exit codes of a merge: 0 all conflicts resolved, 1 conflicts left, 2 cancelled, 3 error. The guide gives the codes of [each command](docs/USER-GUIDE.md#8-exit-codes).
 
