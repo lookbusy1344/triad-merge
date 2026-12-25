@@ -759,3 +759,27 @@ fn a_sparse_index_is_refused_with_the_command_that_expands_it() {
         other => panic!("a refusal, got {other:?}"),
     }
 }
+
+/// The commit writes a newer index, under which git trusts the size and times of `b.txt`.
+#[test]
+fn a_write_keeps_an_edit_made_in_the_second_of_the_index_in_view() {
+    let fixture = Fixture::new();
+    fixture.append_config(IDENTITY);
+    let files: &[(&str, &[u8])] = &[("a.txt", b"1\n"), ("b.txt", b"1\n")];
+    fixture.commit("base", files);
+    fixture.stage_then_edit_in_one_second(files, &[("a.txt", b"2\n"), ("b.txt", b"3\n")]);
+    let listed = listing(&fixture);
+    let written = fixture
+        .open()
+        .split(&SplitRequest {
+            apply: true,
+            listed_at: Some(&listed.operation),
+            ..request(&["Set a".to_owned()], &[(1, 1)], &[])
+        })
+        .expect("written");
+    assert_eq!(written.state, SplitState::Written);
+    assert_eq!(
+        changes(&listing(&fixture)),
+        [(1, "b.txt".to_owned(), ChangeKind::Hunk, Some([0, 1, 0, 1]))]
+    );
+}

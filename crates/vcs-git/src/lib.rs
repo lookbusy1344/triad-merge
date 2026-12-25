@@ -470,7 +470,7 @@ impl GitRepository {
             }
             None
         };
-        write_index(index, lock)?;
+        self.write_index(index, lock)?;
         Ok(Staging::Done(now_staged))
     }
 
@@ -568,6 +568,114 @@ impl GitRepository {
         Ok(gix::index::File::from_state(empty, path))
     }
 
+    /// Write `index`, read from the index file, through its `lock`, its entries sorted. The
+    /// tree cache goes: it may name entries that changed.
+    fn write_index(&self, index: gix::index::File, lock: gix::lock::File) -> Result<(), VcsError> {
+        install_index(self.fill_lock(index, lock)?)
+    }
+
+    /// Write `index` into its `lock` file, and give back the lock for [`install_index`].
+    fn fill_lock(
+        &self,
+        mut index: gix::index::File,
+        lock: gix::lock::File,
+    ) -> Result<gix::lock::File, VcsError> {
+        self.mark_hidden_edits(&mut index)?;
+        index.sort_entries();
+        index.remove_tree();
+        let mut out = std::io::BufWriter::new(lock);
+        index
+            .write_to(&mut out, gix::index::write::Options::default())
+            .map_err(backend("writing the index"))?;
+        out.into_inner().map_err(|e| backend("writing the index")(e.into_error()))
+    }
+
+    /// Set the size of each entry to 0 whose file changed without a change of its size and
+    /// times, as git does before it writes an index. Such an edit is in the second of the
+    /// index or later, so git compares the content while the index is that old. git trusts
+    /// the size and times under a newer index, and size 0 makes it compare the content.
+    fn mark_hidden_edits(&self, index: &mut gix::index::File) -> Result<(), VcsError> {
+        /// The size of an entry that git compares by content.
+        const COMPARE_CONTENT: u32 = 0;
+        let options = self.repo.stat_options().map_err(backend("reading git's config"))?;
+        let written = index.timestamp();
+        let recent: Vec<usize> = index
+            .entries()
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.stat.is_racy(written, options))
+            .map(|(ix, _)| ix)
+            .collect();
+        if recent.is_empty() {
+            return Ok(());
+        }
+        let mut filters = self.filters()?;
+        let hidden: Vec<usize> = recent
+            .into_iter()
+            .filter(|&ix| self.hides_edit(&index.entries()[ix], index, options, &mut filters))
+            .collect();
+        for ix in hidden {
+            index.entries_mut()[ix].stat.size = COMPARE_CONTENT;
+        }
+        Ok(())
+    }
+
+    /// Whether the file of `entry` has the size and times of the entry, and other content.
+    fn hides_edit(
+        &self,
+        entry: &gix::index::Entry,
+        index: &gix::index::State,
+        options: gix::index::entry::stat::Options,
+        filters: &mut gix::filter::Pipeline<'_>,
+    ) -> bool {
+        use gix::index::entry::{Mode, Stat};
+        if !matches!(entry.mode, Mode::FILE | Mode::FILE_EXECUTABLE | Mode::SYMLINK) {
+            return false;
+        }
+        // git compares a file that triad cannot name.
+        let Ok(path) = std::str::from_utf8(entry.path(index)).map(Utf8Path::new) else {
+            return true;
+        };
+        let file = self.root.join(path);
+        let same_stat = gix::index::fs::Metadata::from_path_no_follow(file.as_std_path())
+            .ok()
+            .and_then(|metadata| Stat::from_fs(&metadata).ok())
+            .is_some_and(|stat| entry.stat.matches(&stat, options));
+        same_stat
+            && match self.holds_blob(path, entry, index, filters) {
+                Ok(holds) => !holds,
+                // git makes the comparison that triad cannot make, and reports its error.
+                Err(_) => true,
+            }
+    }
+
+    /// Whether `git add` of the file at `path` would store the blob of `entry`. A file with
+    /// the bytes of the blob can still differ: `filters` can change them.
+    fn holds_blob(
+        &self,
+        path: &Utf8Path,
+        entry: &gix::index::Entry,
+        index: &gix::index::State,
+        filters: &mut gix::filter::Pipeline<'_>,
+    ) -> Result<bool, VcsError> {
+        let is_blob = |bytes: &[u8]| {
+            gix::objs::compute_hash(self.repo.object_hash(), gix::object::Kind::Blob, bytes)
+                .map(|id| id == entry.id)
+                .map_err(backend("hashing a blob"))
+        };
+        let file = self.root.join(path);
+        if entry.mode == gix::index::entry::Mode::SYMLINK {
+            let target = std::fs::read_link(&file).map_err(backend("reading a link"))?;
+            let target = gix::path::into_bstr(target).map_err(backend("reading a link"))?;
+            return is_blob(&target);
+        }
+        let bytes = self
+            .limit
+            .read_file(file.as_std_path())
+            .map_err(backend("reading the working-tree file"))?;
+        is_blob(&self.clean_through(filters, path, &bytes, index)?)
+    }
+
     fn resolved_entry(
         &self,
         path: &Utf8Path,
@@ -603,10 +711,26 @@ impl GitRepository {
         bytes: &[u8],
         index: &gix::index::State,
     ) -> Result<Vec<u8>, VcsError> {
-        use gix::filter::plumbing::pipeline::convert::ToGitOutcome;
-        let (mut pipeline, _) =
+        self.clean_through(&mut self.filters()?, path, bytes, index)
+    }
+
+    /// git's filters, as the attributes and config give them.
+    fn filters(&self) -> Result<gix::filter::Pipeline<'_>, VcsError> {
+        let (filters, _) =
             self.repo.filter_pipeline(None).map_err(backend("loading git's filters"))?;
-        let outcome = pipeline
+        Ok(filters)
+    }
+
+    /// As [`Self::clean`], through `filters` that are loaded one time for many files.
+    fn clean_through(
+        &self,
+        filters: &mut gix::filter::Pipeline<'_>,
+        path: &Utf8Path,
+        bytes: &[u8],
+        index: &gix::index::State,
+    ) -> Result<Vec<u8>, VcsError> {
+        use gix::filter::plumbing::pipeline::convert::ToGitOutcome;
+        let outcome = filters
             .convert_to_git(bytes, path.as_std_path(), index)
             .map_err(backend("running git's clean filters"))?;
         Ok(match outcome {
@@ -631,26 +755,6 @@ impl GitRepository {
             .map(|name| name.shorten().to_string());
         Ok(Term { label, change: Some(change_info(commit)?) })
     }
-}
-
-/// Write `index` through its `lock`, its entries sorted. The tree cache goes: it may name
-/// entries that changed.
-fn write_index(index: gix::index::File, lock: gix::lock::File) -> Result<(), VcsError> {
-    install_index(fill_index(index, lock)?)
-}
-
-/// Write `index` into its `lock` file, and give back the lock for [`install_index`].
-fn fill_index(
-    mut index: gix::index::File,
-    lock: gix::lock::File,
-) -> Result<gix::lock::File, VcsError> {
-    index.sort_entries();
-    index.remove_tree();
-    let mut out = std::io::BufWriter::new(lock);
-    index
-        .write_to(&mut out, gix::index::write::Options::default())
-        .map_err(backend("writing the index"))?;
-    out.into_inner().map_err(|e| backend("writing the index")(e.into_error()))
 }
 
 /// Rename the filled `lock` into the place of the index.

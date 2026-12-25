@@ -585,3 +585,36 @@ fn a_sparse_index_is_refused_for_each_action() {
         }
     }
 }
+
+/// git trusts the size and times of an entry once the index is newer than the file. A save
+/// writes a newer index, so it marks the entry of `edited.txt` for a comparison. An entry
+/// whose file has its content stays as it is, so `git diff-files` does not name it.
+#[test]
+fn a_save_keeps_an_edit_made_in_the_second_of_the_index_in_view() {
+    let fixture = Fixture::new();
+    let files: &[(&str, &[u8])] = &[("a.txt", OLD), ("edited.txt", OLD), ("same.txt", OLD)];
+    fixture.commit("one", files);
+    fixture.stage_then_edit_in_one_second(files, &[("a.txt", NEW), ("edited.txt", NEW)]);
+    assert_eq!(names(&fixture, Action::Stage, &[]), ["a.txt", "edited.txt"]);
+    save(&fixture, Action::Stage, &["a.txt"], &[("a.txt", bytes(NEW, AFTER))]).expect("saved");
+    assert_eq!(names(&fixture, Action::Stage, &[]), ["edited.txt"]);
+    let repo = gix::open(fixture.root()).expect("the repository opens");
+    let index = repo.open_index().expect("the index is read");
+    let size = |path: &str| index.entry_by_path(path.into()).expect("the entry").stat.size;
+    assert_eq!((size("edited.txt"), size("same.txt")), (0, 6));
+}
+
+/// The file holds the bytes of the blob, but `git add` would store them with `\n`, so git
+/// lists it as changed.
+#[test]
+fn a_save_keeps_in_view_a_file_that_a_filter_makes_different_from_its_entry() {
+    const CRLF: &[u8] = b"a\r\n";
+    let fixture = Fixture::new();
+    let files: &[(&str, &[u8])] =
+        &[(".gitattributes", b"filtered.txt text\n"), ("a.txt", OLD), ("filtered.txt", CRLF)];
+    fixture.commit("one", files);
+    fixture.stage_then_edit_in_one_second(files, &[("a.txt", NEW)]);
+    assert_eq!(names(&fixture, Action::Stage, &[]), ["a.txt", "filtered.txt"]);
+    save(&fixture, Action::Stage, &["a.txt"], &[("a.txt", bytes(NEW, AFTER))]).expect("saved");
+    assert_eq!(names(&fixture, Action::Stage, &[]), ["filtered.txt"]);
+}

@@ -185,6 +185,7 @@ Each backend reads and writes the content of a repository through the abstractio
   - `BoundedComparison` takes a worktree file past the size limit as changed, without a read. The exception is a file with the length that the index recorded.
   - `Changes::versions` gives the two versions of a path, through the filters of git, or the reason that it is not included.
   - `IndexSave` writes a selection into the index in one locked write. It refuses when a different program changed one of its entries. `IndexSave::hold` does the same check and keeps the index locked while `discard` writes files.
+  - `GitRepository::fill_lock` writes each index of `resolve`, `stage`, `unstage` and `split`. First it compares each file from the second of the old index with its entry. If the content is different and the size and times are the same, it sets the size of the entry to 0. git then compares the content, as after `git add`.
 - `tool_config` writes the `mergetool` and `difftool` entries of spec §7.1 into a git config file.
 - `testing` (feature) builds repositories in temporary directories through gix. It builds repositories with conflicts through `gix-merge`. The product never merges trees.
 

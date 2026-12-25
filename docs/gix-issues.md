@@ -19,3 +19,9 @@ In git, a `resolve` save with all conflicts resolved (spec §7.4) writes the ind
 - git builds the untracked cache and the file system monitor data again when it runs next.
 
 triad accepts these results. To write `REUC` itself, triad must splice an extension into the output of gix. It must then calculate the end-of-index entry and the checksum again.
+
+## The index writer does not mark hidden edits
+
+git trusts the size and times of an index entry when the index is newer than the file. An edit in the second of the index can keep both. Before git writes a newer index, it compares the content of these files. It sets the size of a changed entry to 0. `gix_index::State::write_to` does not do this, and git then never shows the edit.
+
+`GitRepository::mark_hidden_edits` does it for triad before each write.

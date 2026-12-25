@@ -841,7 +841,7 @@ impl IndexSave {
         for (path, _) in saved.iter().filter(|(_, known)| known.held.is_some()) {
             check_overlap(&index, path)?;
         }
-        crate::write_index(index, lock).map_err(SelectError::from)?;
+        repo.write_index(index, lock).map_err(SelectError::from)?;
         entries.extend(saved);
         Ok(())
     }

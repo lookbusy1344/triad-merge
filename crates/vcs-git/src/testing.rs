@@ -278,6 +278,37 @@ impl Fixture {
         index.write(gix::index::write::Options::default()).expect("the index is written");
     }
 
+    /// Make the index hold `files` as `git add` leaves them, then write `edits` over files of
+    /// the same size, all in the same second. Only a comparison of the content finds such an
+    /// edit, and git makes one while the index is no newer than the file.
+    pub fn stage_then_edit_in_one_second(&self, files: &[(&str, &[u8])], edits: &[(&str, &[u8])]) {
+        const AGE: std::time::Duration = std::time::Duration::from_secs(100);
+        let second = std::time::SystemTime::now() - AGE;
+        let date = |path: &Utf8Path| {
+            let file = std::fs::File::options().write(true).open(path).expect("the file opens");
+            file.set_modified(second).expect("the file takes its time");
+        };
+        // The change time is the time of the test, which can pass into another second.
+        self.append_config("[core]\n\ttrustctime = false\n");
+        self.stage(files);
+        let mut index = self.repo.open_index().expect("the index");
+        for &(path, bytes) in files {
+            let file = self.write(path, bytes);
+            date(&file);
+            let metadata = gix::index::fs::Metadata::from_path_no_follow(file.as_std_path())
+                .expect("the metadata");
+            index
+                .entry_mut_by_path_and_stage(path.into(), gix::index::entry::Stage::Unconflicted)
+                .expect("the entry")
+                .stat = gix::index::entry::Stat::from_fs(&metadata).expect("the times");
+        }
+        index.write(gix::index::write::Options::default()).expect("the index is written");
+        for &(path, bytes) in edits {
+            date(&self.write(path, bytes));
+        }
+        date(Utf8Path::from_path(&self.repo.index_path()).expect("a UTF-8 path"));
+    }
+
     /// Point the pseudo-ref `name` (`MERGE_HEAD`, `CHERRY_PICK_HEAD`, …) at `id`, as git does
     /// when a merge, cherry-pick, revert or rebase stops on a conflict.
     pub fn write_pseudo_ref(&self, name: &str, id: gix::ObjectId) {

@@ -579,7 +579,7 @@ impl GitRepository {
                 );
             }
         }
-        crate::fill_index(index, lock)
+        self.fill_lock(index, lock)
     }
 }
 
