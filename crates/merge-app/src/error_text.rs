@@ -534,6 +534,8 @@ impl Namer {
                     &[("path", Arg::Text(&path)), ("link", Arg::Text(&link))],
                 )
             }
+            // The command line refuses a listing before a window opens.
+            TreeError::ListingChanged { .. } => error.to_string(),
             TreeError::NeedsGit { command, instead } => self.say(
                 "err-needs-git",
                 &[("command", (*command).into()), ("instead", (*instead).into())],

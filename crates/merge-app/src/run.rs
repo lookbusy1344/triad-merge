@@ -1,6 +1,7 @@
 //! The GUI forms of the command line (spec §6.1): load, open a window, and exit with the code
 //! the window finishes with.
 
+use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -119,7 +120,9 @@ pub fn run(form: WindowForm) -> ExitCode {
             launch_merge(doc, settings, errors, bindings)
         }
         Window::Edit(edit) => run_edit(&edit, &repo, base, errors, bindings),
-        Window::Select(select) => run_select(&select, listing, &repo, base, errors, bindings),
+        Window::Select { select, .. } => {
+            run_select(&select, listing, &repo, base, errors, bindings)
+        }
         Window::Resolve(resolve) => run_resolve(resolve, repo, base, errors, bindings),
         Window::OpenDialog => launch(bindings, move |cx| {
             opened(open_dialog::open(base, repo.discovery().clone(), WATCH_FILES, cx), cx)
@@ -232,7 +235,7 @@ fn run_edit_tree(
     let journal_name = merge_session::edit::journal_name(edit, cwd, root);
     let settings =
         WindowSettings { title: edit.title.clone(), journal_name: Some(journal_name), ..base };
-    let start = TreeStart { tree, repo: repo.kind(), settings, errors };
+    let start = TreeStart { tree, repo: repo.kind(), settings, errors, proposed: BTreeMap::new() };
     launch(bindings, move |cx| opened(tree_window::start(start, cx), cx))
 }
 

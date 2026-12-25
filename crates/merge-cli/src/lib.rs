@@ -25,8 +25,8 @@ use merge_session::edit_tree::{self, Tree, TreeError};
 use merge_session::env::Env;
 use merge_session::git_select::{self, Selection};
 use merge_session::invocation::{
-    Absorb, Converge, ConvergeChoices, ConvergeReview, Diff, DiffSince, Edit, Merge, Resolve,
-    Select, SemanticsFlags, Split, Window,
+    Absorb, Converge, ConvergeChoices, ConvergeReview, Diff, DiffSince, Edit, Evolog, Merge,
+    Resolve, Select, SelectProposal, SemanticsFlags, Split, Window,
 };
 use merge_session::jj_native::{
     AbsorbRequest, Absorbed, ConvergeProposal, Divergences, Listing, Placement, ProposalRequest,
@@ -297,20 +297,27 @@ fn merge_form(
     Ok(Prepared::new(Window::Merge(merge), repo))
 }
 
-/// The window of `stage`, `unstage` or `discard`; none when there is nothing to choose.
+/// The window of `stage`, `unstage` or `discard`, with the commands of `proposal` to apply;
+/// none when there is nothing to choose.
 ///
 /// # Errors
 ///
-/// As [`git_selection`].
+/// As [`git_selection`], and [`CliError::Session`] for a proposal that does not apply.
 fn select_form(
     select: Select,
+    proposal: Option<SelectProposal>,
     cwd: &Path,
     discovery: &Discovery,
     stdout: &mut impl Write,
 ) -> Result<Option<Prepared>, CliError> {
-    let (selection, repo) = git_selection(&select, cwd, discovery, stdout)?;
+    let token = proposal.as_ref().map(|proposal| proposal.listed_at.as_str());
+    let (selection, repo) = git_selection(&select, token, cwd, discovery, stdout)?;
+    let selection = match &proposal {
+        Some(proposal) => selection.with_proposal(proposal, discovery.limit())?,
+        None => selection,
+    };
     Ok((!selection.tree.entries().is_empty()).then(|| Prepared {
-        window: Window::Select(select),
+        window: Window::Select { select, proposal },
         repo,
         listing: Some(Listing::Selection(selection)),
     }))
@@ -336,6 +343,21 @@ fn diff_since_form(
         window: Window::DiffSince(since),
         repo: discovery.of_resolve(cwd, None),
         listing: Some(listing),
+    })
+}
+
+/// The window of `evolog`, its versions listed.
+///
+/// # Errors
+///
+/// [`CliError::Native`] when the versions cannot be read.
+fn evolog_form(evolog: Evolog, cwd: &Path, discovery: &Discovery) -> Result<Prepared, CliError> {
+    let listed =
+        merge_session::jj_native::evolog(cwd, evolog.rev.as_deref(), evolog.limit, discovery)?;
+    Ok(Prepared {
+        window: Window::Evolog(evolog),
+        repo: discovery.of_resolve(cwd, None),
+        listing: Some(Listing::Evolog(listed)),
     })
 }
 
@@ -379,23 +401,12 @@ fn prepare_window(
             let repo = run.discovery.of_merge(cwd, None);
             Prepared::new(Window::Edit(edit), repo)
         }
-        Window::Select(select) => return select_form(select, need_cwd()?, run.discovery, stdout),
+        Window::Select { select, proposal } => {
+            return select_form(select, proposal, need_cwd()?, run.discovery, stdout);
+        }
         Window::OpenDialog => Prepared::new(Window::OpenDialog, run.discovery.find([])),
         Window::DiffSince(since) => diff_since_form(since, need_cwd()?, run.discovery)?,
-        Window::Evolog(evolog) => {
-            let cwd = need_cwd()?;
-            let listed = merge_session::jj_native::evolog(
-                cwd,
-                evolog.rev.as_deref(),
-                evolog.limit,
-                run.discovery,
-            )?;
-            Prepared {
-                window: Window::Evolog(evolog),
-                repo: run.discovery.of_resolve(cwd, None),
-                listing: Some(Listing::Evolog(listed)),
-            }
-        }
+        Window::Evolog(evolog) => evolog_form(evolog, need_cwd()?, run.discovery)?,
         Window::Converge(form) => {
             return prepare_converge(form, settings, need_cwd()?, run, stdout);
         }
@@ -581,10 +592,18 @@ fn batch_form(
             headless(&merge, merge.commands.as_deref(), settings.line_ending, limit)
         }
         Batch::Edit { edit, commands } => edit_headless(&edit, commands.as_deref(), cwd, limit),
-        Batch::Select { select, commands } => {
+        Batch::Select { select, commands, listed_at } => {
             let cwd = cwd.ok_or(CliError::NoWorkingDirectory)?;
-            let (selection, _) = git_selection(&select, cwd, run.discovery, stdout)?;
+            let (selection, _) =
+                git_selection(&select, listed_at.as_deref(), cwd, run.discovery, stdout)?;
             write_tree(&selection.tree, commands.as_deref(), limit)
+        }
+        Batch::SelectInspect { select, json } => {
+            let cwd = cwd.ok_or(CliError::NoWorkingDirectory)?;
+            let mut repo = select_repository(&select, cwd, run.discovery);
+            let selection = git_select::open(cwd, &select, &mut repo)?;
+            let (text, code) = inspect::selection_regions(&selection, select.action, json, limit)?;
+            show(stdout, &text, code)
         }
         Batch::Resolve(mut resolve) => {
             let cwd = cwd.ok_or(CliError::NoWorkingDirectory)?;
@@ -1133,21 +1152,30 @@ fn edit_tree_headless(
     write_tree(&Tree::read(edit.clone(), limit)?, commands, limit)
 }
 
-/// The changes `select` chooses among in the repository of `cwd` or of the first path given.
-/// The paths left out, and that nothing is left to choose, go to `stdout`.
+/// The repository `select` works in: that of `cwd` or of the first path given.
+fn select_repository(select: &Select, cwd: &Path, discovery: &Discovery) -> RunRepository {
+    discovery.of_resolve(cwd, select.paths.first().map(PathBuf::as_path))
+}
+
+/// The changes `select` chooses among in its repository, whose token must be `listed_at`, when
+/// given. The paths left out, and that nothing is left to choose, go to `stdout`.
 ///
 /// # Errors
 ///
-/// [`CliError::EditTree`] as [`git_select::open`], and [`CliError::Output`] when `stdout`
+/// [`CliError::EditTree`] as [`git_select::open`] and [`Selection::check_listing`], and [`CliError::Output`] when `stdout`
 /// takes no text.
 fn git_selection(
     select: &Select,
+    listed_at: Option<&str>,
     cwd: &Path,
     discovery: &Discovery,
     stdout: &mut impl Write,
 ) -> Result<(Selection, RunRepository), CliError> {
-    let mut repo = discovery.of_resolve(cwd, select.paths.first().map(PathBuf::as_path));
+    let mut repo = select_repository(select, cwd, discovery);
     let selection = git_select::open(cwd, select, &mut repo)?;
+    if let Some(token) = listed_at {
+        selection.check_listing(select.action, token)?;
+    }
     for left in &selection.left {
         show(stdout, &format!("{left}\n"), ExitCode::Resolved)?;
     }
@@ -1168,15 +1196,15 @@ fn write_tree(
     commands: Option<&Path>,
     limit: ByteLimit,
 ) -> Result<ExitCode, CliError> {
-    let documents = commands
+    let replayed = commands
         .map(|path| replay::apply_tree_file(tree, path, limit.for_own_files(), limit))
         .transpose()?
         .unwrap_or_default();
-    let chosen = documents
+    let chosen = replayed
         .iter()
-        .map(|(&ix, document)| {
+        .map(|(&ix, replayed)| {
             let path = tree.entries()[ix].path();
-            Ok((ix, Chosen::Edited(encoded(document, OutputEnding::Keep, path)?)))
+            Ok((ix, Chosen::Edited(encoded(&replayed.document, OutputEnding::Keep, path)?)))
         })
         .collect::<Result<_, SessionError>>()?;
     tree.write(&chosen)?;

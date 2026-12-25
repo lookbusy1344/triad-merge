@@ -1,6 +1,7 @@
 //! Headless tests of the window that chooses changes across two trees, as `triad-merge edit`
 //! opens it on directories (spec §6.1).
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
@@ -84,7 +85,8 @@ fn open_unparked(cx: &mut TestAppContext, dir: TempDir, settings: WindowSettings
     let [left, right, output] = ["left", "right", "output"].map(|side| dir.path().join(side));
     let tree =
         Tree::read(Edit { left, right, output, title: None }, ByteLimit::default()).expect("reads");
-    let start = TreeStart { tree, repo: None, settings, errors: Vec::new() };
+    let start =
+        TreeStart { tree, repo: None, settings, errors: Vec::new(), proposed: BTreeMap::new() };
     let finished = cx.update(|cx| {
         common::init(cx);
         common::Finished::install(cx)
@@ -792,7 +794,8 @@ mod journal {
         let tree = Tree::read(Edit { left, right, output, title: None }, ByteLimit::default())
             .expect("reads");
         let settings = settings(opened.dir.path());
-        let start = TreeStart { tree, repo: None, settings, errors: Vec::new() };
+        let start =
+            TreeStart { tree, repo: None, settings, errors: Vec::new(), proposed: BTreeMap::new() };
         let (second, _) = common::open_rendered(cx, |cx| tree_window::start(start, cx));
         cx.run_until_parked();
         assert!(!cx.has_pending_prompt(), "the first window's journal is not offered");

@@ -1,14 +1,18 @@
 //! The window of `stage`, `unstage` and `discard` (spec §7.6): what it shows of git's
 //! versions, and what its save writes. `edit_tree` covers the window itself.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use merge_app::tree_window::{self, COUNT_ID, INSTRUCTIONS_ID, TreeWindow, file_id, keep_id};
 use merge_app::window::{JOURNAL_DEBOUNCE, page_version_id, pick_id};
 use merge_app::{ExitCode, WindowSettings};
-use merge_session::git_select::{self, Action};
+use merge_content::ByteLimit;
+use merge_core::document::Command;
+use merge_session::git_select::{self, Action, Selection};
 use merge_session::invocation::Select;
+use merge_session::replay::PathReplay;
 use merge_session::repository::Discovery;
 use merge_view::rows::RowIx;
 use vcs::testing::Entry;
@@ -21,6 +25,8 @@ const OLD: &[u8] = b"a\nb\nc\nd\ne\n";
 const NEW: &[u8] = b"a\nB\nc\nD\ne\n";
 /// The file without its first change.
 const SECOND: &[u8] = b"a\nb\nc\nD\ne\n";
+/// The file without its second change.
+const FIRST_ONLY: &[u8] = b"a\nB\nc\nd\ne\n";
 const A: usize = 0;
 const BIN: usize = 1;
 const PARENT: usize = 0;
@@ -57,10 +63,29 @@ fn open_with(
     action: Action,
     settings: WindowSettings,
 ) -> Opened {
+    open_proposed(cx, fixture, action, settings, BTreeMap::new())
+}
+
+fn open_proposed(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+    action: Action,
+    settings: WindowSettings,
+    commands: BTreeMap<usize, Vec<Command>>,
+) -> Opened {
     let root = fixture.root().as_std_path();
     let mut repo = Discovery::default().find([root]);
     let select = Select { action, paths: Vec::new() };
     let selection = git_select::open(root, &select, &mut repo).expect("opens");
+    let replayed = |(ix, commands): (usize, Vec<Command>)| {
+        let mut document = selection.tree.document(ix, ByteLimit::DEFAULT).expect("a document");
+        for command in &commands {
+            document.apply(command.clone()).expect("applies");
+        }
+        (ix, PathReplay { document, commands })
+    };
+    let proposed = commands.into_iter().map(replayed).collect();
+    let selection = Selection { proposed, ..selection };
     let copies = selection.tree.copies().expect("git's versions are copied").to_owned();
     let start = tree_window::git_start(action, selection, &repo, settings, Vec::new());
     let finished = cx.update(|cx| {
@@ -280,4 +305,101 @@ fn a_discard_stopped_by_an_edit_takes_back_the_code_of_the_save_before(cx: &mut 
     cx.simulate_prompt_answer("Discard");
     cx.run_until_parked();
     assert_eq!(opened.finished.codes(), [ExitCode::Cancelled]);
+}
+
+/// `--commands` with `--listed-at` (spec §7.6): the window opens with the proposal of an agent.
+mod proposal {
+    use merge_core::document::PickScope;
+    use merge_core::index::RegionIx;
+    use merge_core::merge3::{LEFT, Source};
+
+    use super::*;
+
+    const FIRST_CHANGE: usize = 1;
+    const SECOND_CHANGE: usize = 3;
+
+    fn drop_change(region: usize) -> Command {
+        Command::Pick { region: RegionIx::new(region), sources: vec![Source::Side(LEFT)] }
+    }
+
+    /// Drops both changes of `a.txt`, one command for each, and `c.bin` whole.
+    fn proposal() -> BTreeMap<usize, Vec<Command>> {
+        let whole = Command::PickAll { scope: PickScope::All, sources: vec![Source::Side(LEFT)] };
+        BTreeMap::from([
+            (A, vec![drop_change(SECOND_CHANGE), drop_change(FIRST_CHANGE)]),
+            (BIN, vec![whole]),
+        ])
+    }
+
+    fn propose(cx: &mut TestAppContext, fixture: &Fixture, settings: WindowSettings) -> Opened {
+        open_proposed(cx, fixture, Action::Stage, settings, proposal())
+    }
+
+    fn kept(cx: &mut TestAppContext, opened: &Opened) -> [String; 2] {
+        [A, BIN].map(|ix| label(cx, opened.window, keep_id(ix)))
+    }
+
+    #[gpui_kit::test]
+    fn the_window_opens_with_the_proposed_changes_dropped_and_a_save_writes_them(
+        cx: &mut TestAppContext,
+    ) {
+        let fixture = changed();
+        let opened = propose(cx, &fixture, WindowSettings::default());
+        assert_eq!(kept(cx, &opened), ["Keep a.txt, dropped", "Keep c.bin, dropped"]);
+        assert_eq!(staged(&fixture, "a.txt").as_deref(), Some(OLD), "only a save writes");
+        click(cx, opened.window, keep_id(BIN));
+        press(cx, opened.window, "secondary-q");
+        assert_eq!(staged(&fixture, "a.txt").as_deref(), Some(OLD));
+        assert_eq!(staged(&fixture, "c.bin").as_deref(), Some(&b"2\0\0"[..]));
+        assert_eq!(opened.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn each_proposed_command_is_one_step_of_undo(cx: &mut TestAppContext) {
+        let fixture = changed();
+        let opened = propose(cx, &fixture, WindowSettings::default());
+        press(cx, opened.window, "secondary-z");
+        press(cx, opened.window, "secondary-s");
+        assert_eq!(staged(&fixture, "a.txt").as_deref(), Some(FIRST_ONLY));
+        press(cx, opened.window, "secondary-z");
+        press(cx, opened.window, "secondary-s");
+        assert_eq!(staged(&fixture, "a.txt").as_deref(), Some(NEW));
+    }
+
+    /// To refuse a proposal, the user closes the window.
+    #[gpui_kit::test]
+    fn a_close_asks_only_when_the_user_changed_the_proposal(cx: &mut TestAppContext) {
+        let fixture = changed();
+        let opened = propose(cx, &fixture, WindowSettings::default());
+        press(cx, opened.window, "secondary-w");
+        assert_eq!(opened.finished.codes(), [ExitCode::Cancelled]);
+        let opened = propose(cx, &fixture, WindowSettings::default());
+        click(cx, opened.window, keep_id(BIN));
+        press(cx, opened.window, "secondary-w");
+        assert!(cx.has_pending_prompt(), "the choice of the user would be lost");
+        assert_eq!(staged(&fixture, "a.txt").as_deref(), Some(OLD));
+    }
+
+    /// The next run has the same proposal, and the restored session takes its place.
+    #[gpui_kit::test]
+    fn a_crash_restores_the_proposal(cx: &mut TestAppContext) {
+        let fixture = changed();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let settings = || WindowSettings {
+            journal_dir: Some(dir.path().to_owned()),
+            ..WindowSettings::default()
+        };
+        let opened = propose(cx, &fixture, settings());
+        cx.executor().advance_clock(JOURNAL_DEBOUNCE);
+        cx.run_until_parked();
+        act(cx, opened.window, |window, _| window.remove_window());
+        drop(opened);
+        cx.run_until_parked();
+        let opened = propose(cx, &fixture, settings());
+        cx.simulate_prompt_answer("Restore");
+        cx.run_until_parked();
+        assert_eq!(kept(cx, &opened), ["Keep a.txt, dropped", "Keep c.bin, dropped"]);
+        press(cx, opened.window, "secondary-w");
+        assert!(cx.has_pending_prompt(), "a restored session has choices to lose");
+    }
 }

@@ -8,16 +8,21 @@ use camino::Utf8Path;
 use merge_content::ByteLimit;
 use merge_core::diff::DiffOptions;
 use merge_core::diff2::{self, Kind2};
-use merge_core::document::{Labels, MergeDocument, MergeOptions, OutputEnding};
-use merge_core::merge3::{Kind, LEFT, RIGHT, word_merge};
+use merge_core::document::{
+    FileChange, Labels, MergeDocument, MergeOptions, OutputEnding, Purpose,
+};
+use merge_core::merge3::{Kind, LEFT, RIGHT, Region, word_merge};
 use merge_core::patch::{self, Scope, Titles, Unified};
 use merge_core::text::{Encoding, Text, output_encoding, share_fallback};
 use serde::Serialize;
 
 use merge_session::dir_diff::{self, Change, ChangedFile, Content};
+use merge_session::edit::{self, Version};
+use merge_session::edit_tree;
+use merge_session::git_select::{self, Action, Selection};
 use merge_session::invocation::MergeFiles;
 use merge_session::semantics::Mode;
-use merge_session::{load, read_text};
+use merge_session::{SessionError, load, read_text};
 use merge_syntax::language::Language;
 
 use crate::{CliError, ExitCode};
@@ -138,6 +143,77 @@ struct DirFile {
     #[serde(skip_serializing_if = "Option::is_none")]
     from: Option<String>,
     content: &'static str,
+}
+
+/// The changes that `stage`, `unstage` or `discard` with `--inspect` prints (spec §7.6).
+#[derive(Serialize)]
+struct SelectReport<'a> {
+    schema: u32,
+    command: &'static str,
+    /// The token that `--commands FILE --listed-at` takes.
+    listing: String,
+    changes: usize,
+    files: Vec<SelectFile>,
+    skipped: Vec<SkippedFile<'a>>,
+}
+
+#[derive(Serialize)]
+struct SelectFile {
+    path: String,
+    change: &'static str,
+    /// How the file itself changes, beside its lines.
+    file: FileChange,
+    /// Empty for a path without lines to choose from.
+    regions: Vec<DiffRegion>,
+    /// What stands before and after the change of a path without lines to choose from.
+    #[serde(flatten)]
+    versions: Option<WholeVersions>,
+}
+
+#[derive(Serialize)]
+struct WholeVersions {
+    left: WholeVersion,
+    right: WholeVersion,
+}
+
+/// One version of a path without lines to choose from.
+#[derive(Serialize)]
+struct WholeVersion {
+    kind: &'static str,
+    /// Absent for a link and for no file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    executable: Option<bool>,
+}
+
+impl From<&Version> for WholeVersion {
+    fn from(version: &Version) -> Self {
+        let (kind, executable) = match version {
+            Version::Absent => ("absent", None),
+            Version::Link(_) => ("link", None),
+            Version::File { content, executable, .. } => {
+                let kind = match content {
+                    edit::Content::Text(_) => "text",
+                    edit::Content::Binary => "binary",
+                    edit::Content::TooLarge => "too-large",
+                };
+                (kind, Some(*executable))
+            }
+        };
+        Self { kind, executable }
+    }
+}
+
+impl std::fmt::Display for WholeVersion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let executable = if self.executable == Some(true) { " executable" } else { "" };
+        write!(f, "{}{executable}", self.kind)
+    }
+}
+
+#[derive(Serialize)]
+struct SkippedFile<'a> {
+    path: &'a str,
+    reason: &'static str,
 }
 
 #[derive(Serialize)]
@@ -302,6 +378,104 @@ pub fn resolve_regions(
         to_text(&[], lines, &format!("conflicts: {}", report.conflicts))
     };
     Ok((text, code))
+}
+
+/// The token of `selection`, then the regions of each path it holds, numbered as `--commands`
+/// numbers them, and the exit code: 0 without a change, 1 with (spec §7.6). The paths' texts
+/// are read within `limit`.
+///
+/// # Errors
+///
+/// [`CliError`] when a version cannot be read, or the JSON cannot be written.
+pub fn selection_regions(
+    selection: &Selection,
+    action: Action,
+    json: bool,
+    limit: ByteLimit,
+) -> Result<(String, ExitCode), CliError> {
+    let tree = &selection.tree;
+    let files: Vec<SelectFile> = tree
+        .entries()
+        .iter()
+        .enumerate()
+        .map(|(ix, entry)| {
+            let document = tree.document(ix, limit)?;
+            let file = match document.options().purpose {
+                Purpose::Selection { file } => file,
+                Purpose::Merge => FileChange::None,
+            };
+            Ok(SelectFile {
+                path: slashed(entry.path()),
+                change: match entry.change() {
+                    edit_tree::Change::Added => "added",
+                    edit_tree::Change::Modified => "modified",
+                    edit_tree::Change::Deleted => "deleted",
+                },
+                file,
+                // The texts of a path without lines are empty, and give one empty region.
+                regions: match file {
+                    FileChange::Whole => Vec::new(),
+                    _ => document.regions().iter().map(selection_region).collect(),
+                },
+                versions: entry.whole().then(|| {
+                    let [left, right] = entry.versions().each_ref().map(WholeVersion::from);
+                    WholeVersions { left, right }
+                }),
+            })
+        })
+        .collect::<Result<_, SessionError>>()?;
+    let skipped = selection
+        .left
+        .iter()
+        .map(|left| SkippedFile { path: left.path.as_str(), reason: left.reason() })
+        .collect();
+    let report = SelectReport {
+        schema: SCHEMA,
+        command: git_select::command(action),
+        listing: selection.listing(action)?,
+        changes: files.len(),
+        files,
+        skipped,
+    };
+    let code = exit_code(report.changes);
+    let text = if json {
+        to_json(&report)?
+    } else {
+        let files = report.files.iter().flat_map(|file| {
+            let regions = file
+                .regions
+                .iter()
+                .map(|r| format!("  {} left {} right {}", r.kind, dots(r.left), dots(r.right)));
+            let itself = match (file.file, &file.versions) {
+                (_, Some(WholeVersions { left, right })) => {
+                    Some(format!("  file whole left {left} right {right}"))
+                }
+                (FileChange::Executable, None) => Some("  file executable".to_owned()),
+                (FileChange::Plain, None) => Some("  file plain".to_owned()),
+                (FileChange::None | FileChange::Whole, None) => None,
+            };
+            std::iter::once(format!("{} {}", file.change, file.path)).chain(itself).chain(regions)
+        });
+        let lines = std::iter::once(format!("at listing {}", report.listing))
+            .chain(selection.left.iter().map(ToString::to_string))
+            .chain(files);
+        to_text(&[], lines, &format!("files: {}", report.changes))
+    };
+    Ok((text, code))
+}
+
+/// A region of a selection. Base and left are the version before the change.
+fn selection_region(region: &Region) -> DiffRegion {
+    DiffRegion {
+        kind: if region.kind == Kind::Unchanged { "unchanged" } else { "changed" },
+        left: span(&region.sides[LEFT]),
+        right: span(&region.sides[RIGHT]),
+    }
+}
+
+/// `path` with `/` between its names on every platform.
+fn slashed(path: &Path) -> String {
+    path.iter().map(|name| name.to_string_lossy()).collect::<Vec<_>>().join("/")
 }
 
 /// The files that differ between two directories, and the exit code: 0 if none does, 1 if

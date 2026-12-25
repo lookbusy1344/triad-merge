@@ -7,6 +7,8 @@ use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
 use camino::{Utf8Path, Utf8PathBuf};
+use merge_content::ByteLimit;
+use merge_content::digest::Digest;
 use vcs::{RepoKind, VcsError};
 use vcs_git::GitRepository;
 pub use vcs_git::select::{Action, Skipped};
@@ -14,9 +16,10 @@ use vcs_git::select::{Version, Versions};
 
 use crate::SessionError;
 use crate::edit::{Bits, OnDisk};
-use crate::edit_tree::{Sink, Tree, TreeError, depth};
-use crate::invocation::{Edit, Select};
+use crate::edit_tree::{self, Sink, Tree, TreeError, depth};
+use crate::invocation::{Edit, Select, SelectProposal};
 use crate::io::{self, ModeReader, WriteError};
+use crate::replay::{self, PathReplay};
 use crate::repository::RunRepository;
 use crate::resolve::absolute;
 
@@ -50,16 +53,23 @@ pub struct Left {
     pub why: Skipped,
 }
 
-impl fmt::Display for Left {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let why = match self.why {
+impl Left {
+    /// Why the path is left out.
+    #[must_use]
+    pub const fn reason(&self) -> &'static str {
+        match self.why {
             Skipped::Conflict => "it has a conflict; triad-merge resolve takes it",
             Skipped::Submodule => "it is a submodule or another repository",
             Skipped::TooLarge => "it is past max-file-size-mib",
             Skipped::Link => "it is a symbolic link, and core.symlinks is off",
             Skipped::Special => "it is no regular file",
-        };
-        write!(f, "{} is left out: {why}", self.path)
+        }
+    }
+}
+
+impl fmt::Display for Left {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} is left out: {}", self.path, self.reason())
     }
 }
 
@@ -69,6 +79,57 @@ pub struct Selection {
     /// The changed paths, each version copied; none when there is nothing to choose.
     pub tree: Tree,
     pub left: Vec<Left>,
+    /// Each path that the proposal names, after its commands, by the index of its entry.
+    pub proposed: BTreeMap<usize, PathReplay>,
+}
+
+impl Selection {
+    /// The token that `--inspect` prints: a digest of `action`, and of the path and both
+    /// versions of each change. It holds the version of triad, which fixes how a path
+    /// divides into regions. A command file numbers the regions of the changes with this
+    /// token only. Slow: it reads the files.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Read`] when a version cannot be read.
+    pub fn listing(&self, action: Action) -> Result<String, SessionError> {
+        let mut digest = Digest::default();
+        digest.field(command(action).as_bytes());
+        digest.field(edit_tree::start().alignment.as_bytes());
+        for hash in self.tree.hashes()?.iter() {
+            digest.field(hash.as_bytes());
+        }
+        Ok(digest.hex())
+    }
+
+    /// Refuse these changes for `action` when their token is not `token`.
+    ///
+    /// # Errors
+    ///
+    /// [`TreeError::ListingChanged`] for another token, and as [`Self::listing`].
+    pub fn check_listing(&self, action: Action, token: &str) -> Result<(), TreeError> {
+        if self.listing(action)? == token {
+            Ok(())
+        } else {
+            Err(TreeError::ListingChanged { command: command(action), token: token.to_owned() })
+        }
+    }
+
+    /// These changes with the commands of `proposal`, once each applies to its path. The
+    /// paths' texts are read within `limit`.
+    ///
+    /// # Errors
+    ///
+    /// As [`replay::apply_tree_file`].
+    pub fn with_proposal(
+        self,
+        proposal: &SelectProposal,
+        limit: ByteLimit,
+    ) -> Result<Self, SessionError> {
+        let commands = &proposal.commands;
+        let proposed = replay::apply_tree_file(&self.tree, commands, limit.for_own_files(), limit)?;
+        Ok(Self { proposed, ..self })
+    }
 }
 
 /// Copy the versions `select` chooses between in the git repository `run`, its paths relative
@@ -139,7 +200,8 @@ pub fn open(cwd: &Path, select: &Select, run: &mut RunRepository) -> Result<Sele
         Action::Stage | Action::Unstage => Sink::Index { index: changes.index_save()?, files },
         Action::Discard => Sink::working_tree(changes.index_save()?),
     };
-    Ok(Selection { tree: Tree::copied(roots, listed, sink, copies, limit)?, left })
+    let tree = Tree::copied(roots, listed, sink, copies, limit)?;
+    Ok(Selection { tree, left, proposed: BTreeMap::new() })
 }
 
 /// `path`, from the directory `cwd`, relative to the repository's `root`. Its names lead there

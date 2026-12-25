@@ -15,12 +15,12 @@ use merge_config::settings::{Algorithm, RevisionId, Settings, Whitespace};
 use merge_config::settings::{Choice, HunkLevelArg, SameChangeArg};
 use merge_content::ByteLimit;
 use merge_session::converge_report::value_name;
-use merge_session::git_select::Action;
+use merge_session::git_select::{self, Action};
 use merge_session::install::DiffEditor;
 use merge_session::invocation::{
     Absorb, AbsorbReview, Converge as ConvergeForm, ConvergeChoices, ConvergeReview, Diff,
     DiffFlags, DiffSince, Edit, Evolog as EvologForm, History, Merge, MergeFiles, Resolve, Select,
-    SemanticsFlags, Split, SplitReview, Stack, Window,
+    SelectProposal, SemanticsFlags, Split, SplitReview, Stack, Window,
 };
 use merge_session::jj_native::{ConvergeValue, HunkChoice, LineSide, LineTo, Placement};
 
@@ -44,8 +44,12 @@ pub enum Batch {
     /// window.
     Edit { edit: Edit, commands: Option<PathBuf> },
     /// `stage`, `unstage` or `discard` with `--headless`: every change kept but those
-    /// `commands` drop, written without a window.
-    Select { select: Select, commands: Option<PathBuf> },
+    /// `commands` drop, written without a window. With `listed_at`, only the changes with
+    /// that token are written.
+    Select { select: Select, commands: Option<PathBuf>, listed_at: Option<String> },
+    /// `stage`, `unstage` or `discard` with `--inspect`: print the regions of each changed
+    /// path, numbered as `--commands` numbers them; no window.
+    SelectInspect { select: Select, json: bool },
     /// `resolve --headless`: each conflicted file's automatic merge, with `commands`
     /// applied, written to its working-tree file.
     Resolve(Resolve),
@@ -175,6 +179,11 @@ pub enum UsageError {
          printed"
     )]
     MergeCommandsWithoutListing,
+    #[error(
+        "{command} --commands in the window needs --listed-at TOKEN, the listing that \
+         {command} --inspect printed"
+    )]
+    SelectionWithoutListing { command: &'static str },
     #[error("--move and --keep with --apply need --listed-at TOKEN, the token the listing printed")]
     ChoicesWithoutListing,
     #[error("--to with --apply needs --listed-at TOKEN, the token the listing printed")]
@@ -855,21 +864,41 @@ struct SelectCli {
     /// Keep every change without opening a window.
     #[arg(long)]
     headless: bool,
-    /// With --headless: first apply the merge commands in FILE, one JSON object per line, each
-    /// naming its path.
-    #[arg(long, value_name = "FILE", requires = "headless")]
+    /// Apply the merge commands in FILE, one JSON object per line, each naming its path:
+    /// before the write with --headless, else in the window, each one step of Undo.
+    #[arg(long, value_name = "FILE")]
     commands: Option<PathBuf>,
+    /// With --commands: the listing that --inspect printed. The commands apply only to the
+    /// changes of that listing. The window must have it.
+    #[arg(long, value_name = "TOKEN", requires = "commands")]
+    listed_at: Option<String>,
+    /// Print the regions of each changed path, numbered as --commands numbers them; open no
+    /// window.
+    #[arg(long, conflicts_with_all = ["headless", "commands"])]
+    inspect: bool,
+    /// With --inspect: print the regions as JSON.
+    #[arg(long, requires = "inspect")]
+    json: bool,
 }
 
 impl SelectCli {
-    fn invocation(self, action: Action) -> Invocation {
-        let Self { paths, headless, commands } = self;
+    fn invocation(self, action: Action) -> Result<Invocation, UsageError> {
+        let Self { paths, headless, commands, listed_at, inspect, json } = self;
         let select = Select { action, paths };
-        if headless {
-            Invocation::Batch(Batch::Select { select, commands })
-        } else {
-            Invocation::Window(Window::Select(select))
+        if inspect {
+            return Ok(Invocation::Batch(Batch::SelectInspect { select, json }));
         }
+        if headless {
+            return Ok(Invocation::Batch(Batch::Select { select, commands, listed_at }));
+        }
+        let proposal = commands
+            .map(|commands| {
+                let command = git_select::command(action);
+                let listed_at = listed_at.ok_or(UsageError::SelectionWithoutListing { command })?;
+                Ok(SelectProposal { commands, listed_at })
+            })
+            .transpose()?;
+        Ok(Invocation::Window(Window::Select { select, proposal }))
     }
 }
 
@@ -1222,9 +1251,9 @@ impl Cli {
             }
             Some(Command::Diff(diff)) => diff.invocation(settings),
             Some(Command::Edit(edit)) => Ok(edit.invocation()),
-            Some(Command::Stage(select)) => Ok(select.invocation(Action::Stage)),
-            Some(Command::Unstage(select)) => Ok(select.invocation(Action::Unstage)),
-            Some(Command::Discard(select)) => Ok(select.invocation(Action::Discard)),
+            Some(Command::Stage(select)) => select.invocation(Action::Stage),
+            Some(Command::Unstage(select)) => select.invocation(Action::Unstage),
+            Some(Command::Discard(select)) => select.invocation(Action::Discard),
             Some(Command::Resolve(resolve)) => resolve.invocation(settings),
             Some(Command::Install(install)) => Ok(install.invocation()),
             Some(Command::Stack { revset, list, json, blame: _ }) => Ok(if list || json {
@@ -1964,6 +1993,54 @@ mod tests {
             let text = help(command);
             assert!(text.contains("Only the changes at or below these paths"), "{text}");
             assert!(!text.contains("untracked"), "{text}");
+        }
+    }
+
+    /// Spec §7.6: a proposal opens in the window only with the listing that it numbers.
+    #[test]
+    fn a_selection_takes_a_proposal_with_its_listing() {
+        let select = |action| Select { action, paths: vec!["p".into()] };
+        for (command, action) in
+            [("stage", Action::Stage), ("unstage", Action::Unstage), ("discard", Action::Discard)]
+        {
+            assert_eq!(
+                ok(&[command, "p", "--commands", "f", "--listed-at", "t"]),
+                Invocation::Window(Window::Select {
+                    select: select(action),
+                    proposal: Some(SelectProposal { commands: "f".into(), listed_at: "t".into() }),
+                })
+            );
+            assert_eq!(
+                ok(&[command, "p", "--headless", "--commands", "f", "--listed-at", "t"]),
+                Invocation::Batch(Batch::Select {
+                    select: select(action),
+                    commands: Some("f".into()),
+                    listed_at: Some("t".into()),
+                })
+            );
+            assert_eq!(
+                ok(&[command, "p", "--inspect", "--json"]),
+                Invocation::Batch(Batch::SelectInspect { select: select(action), json: true })
+            );
+            assert_eq!(
+                usage(&[command, "--commands", "f"]).to_string(),
+                format!(
+                    "{command} --commands in the window needs --listed-at TOKEN, the listing \
+                     that {command} --inspect printed"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn the_flags_of_a_selection_that_do_not_go_together_are_refused() {
+        for (args, kind) in [
+            (&["stage", "--listed-at", "t"][..], ErrorKind::MissingRequiredArgument),
+            (&["stage", "--json"], ErrorKind::MissingRequiredArgument),
+            (&["stage", "--inspect", "--headless"], ErrorKind::ArgumentConflict),
+            (&["stage", "--inspect", "--commands", "f"], ErrorKind::ArgumentConflict),
+        ] {
+            assert_eq!(clap_kind(args), kind, "{args:?}");
         }
     }
 

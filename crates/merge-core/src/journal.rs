@@ -67,6 +67,13 @@ impl InputHasher {
     }
 }
 
+impl InputHashes {
+    /// Each hash, in order.
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(String::as_str)
+    }
+}
+
 /// A session's commands. `C` is a [`Command`] for a merge of one file; a session on several
 /// files says which one each command is for.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -26,7 +26,7 @@ pub enum Window {
     Edit(Edit),
     /// `stage`, `unstage` and `discard`: the merge window beside git's changed files, choosing
     /// which changes go into the index or stay in the working tree.
-    Select(Select),
+    Select { select: Select, proposal: Option<SelectProposal> },
     /// The two-way diff window.
     Diff(Diff),
     /// `diff LEFT_DIR RIGHT_DIR`: the files that differ, each opening in the diff window.
@@ -211,6 +211,16 @@ pub struct Select {
     pub action: Action,
     /// Only the changes at or below these paths; none for every tracked path.
     pub paths: Vec<PathBuf>,
+}
+
+/// The changes that `--commands` drops in the window of a [`Select`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectProposal {
+    /// The merge commands, each line with its path.
+    pub commands: PathBuf,
+    /// `--listed-at`: the token of the changes that `--inspect` listed. The commands apply
+    /// only to changes with this token.
+    pub listed_at: String,
 }
 
 /// `edit LEFT RIGHT OUTPUT` (spec §6.1).

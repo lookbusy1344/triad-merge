@@ -558,3 +558,199 @@ fn a_path_through_a_link_to_the_repository_is_inside_it() {
     assert_eq!(outcome(&ran), quiet());
     assert_eq!(index(&fixture), [entry("a.txt", NEW), entry("gone.txt", b"g\n")]);
 }
+
+/// `--inspect` numbers the changes for `--commands`, and `--listed-at` holds the commands to
+/// the changes that it printed (spec §7.6).
+mod proposal {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    const DIFFERENT: i32 = 1;
+
+    fn inspected(fixture: &Fixture, args: &[&str]) -> (Option<i32>, Value) {
+        let ran = triad(fixture.root(), &[args, &["--inspect", "--json"]].concat());
+        assert!(ran.stderr.is_empty(), "{ran:?}");
+        (ran.status.code(), serde_json::from_slice(&ran.stdout).expect("one JSON object"))
+    }
+
+    fn token(fixture: &Fixture, args: &[&str]) -> String {
+        inspected(fixture, args).1["listing"].as_str().expect("a token").to_owned()
+    }
+
+    fn refused(command: &str, token: &str) -> (Option<i32>, String, String) {
+        let said = format!(
+            "triad-merge: the changes differ from listing {token}; \
+             run {command} --inspect again with the same paths\n"
+        );
+        (Some(ERROR), String::new(), said)
+    }
+
+    #[test]
+    fn inspect_prints_the_regions_of_each_changed_path() {
+        let fixture = changed();
+        let (code, report) = inspected(&fixture, &["stage"]);
+        assert_eq!(code, Some(DIFFERENT));
+        let token = report["listing"].as_str().expect("a token");
+        assert!(token.len() == 16 && token.bytes().all(|b| b.is_ascii_hexdigit()), "{token}");
+        assert_eq!(
+            report,
+            json!({
+                "schema": 1,
+                "command": "stage",
+                "listing": token,
+                "changes": 2,
+                "files": [
+                    { "path": "a.txt", "change": "modified", "file": "none", "regions": [
+                        { "kind": "unchanged", "left": [0, 1], "right": [0, 1] },
+                        { "kind": "changed", "left": [1, 2], "right": [1, 2] },
+                        { "kind": "unchanged", "left": [2, 3], "right": [2, 3] },
+                        { "kind": "changed", "left": [3, 4], "right": [3, 4] },
+                        { "kind": "unchanged", "left": [4, 5], "right": [4, 5] },
+                    ]},
+                    { "path": "gone.txt", "change": "deleted", "file": "none", "regions": [
+                        { "kind": "changed", "left": [0, 1], "right": [0, 0] },
+                    ]},
+                ],
+                "skipped": [],
+            })
+        );
+        assert_eq!(index(&fixture), [entry("a.txt", OLD), entry("gone.txt", b"g\n")]);
+    }
+
+    #[test]
+    fn inspect_prints_text_without_json() {
+        let fixture = changed();
+        let token = token(&fixture, &["stage", "gone.txt"]);
+        let ran = triad(fixture.root(), &["stage", "gone.txt", "--inspect"]);
+        let said = format!(
+            "at listing {token}\ndeleted gone.txt\n  changed left 0..1 right 0..0\nfiles: 1\n"
+        );
+        assert_eq!(outcome(&ran), (Some(DIFFERENT), said, String::new()));
+    }
+
+    /// A file whose executable bit alone changes has no lines to choose, as a binary file.
+    #[cfg(unix)]
+    #[test]
+    fn inspect_prints_the_change_of_the_file_itself_as_text() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let fixture = Fixture::new();
+        let files: &[(&str, &[u8])] = &[("bit.sh", b"r\n"), ("c.bin", b"1\0"), ("run.sh", b"r\n")];
+        fixture.commit("one", files);
+        fixture.stage(files);
+        fixture.write("c.bin", b"2\0\0");
+        for (path, text) in [("bit.sh", b"r\n"), ("run.sh", b"s\n")] {
+            let script = fixture.write(path, text);
+            std::fs::set_permissions(script, std::fs::Permissions::from_mode(0o755)).expect("set");
+        }
+        let token = token(&fixture, &["stage"]);
+        let said = format!(
+            "at listing {token}\nmodified bit.sh\n  file whole left text right text executable\n\
+             modified c.bin\n  file whole left binary right binary\n\
+             modified run.sh\n  file executable\n  changed left 0..1 right 0..1\nfiles: 3\n"
+        );
+        let ran = triad(fixture.root(), &["stage", "--inspect"]);
+        assert_eq!(outcome(&ran), (Some(DIFFERENT), said, String::new()));
+    }
+
+    #[test]
+    fn inspect_tells_what_has_no_lines_and_what_is_left_out() {
+        let fixture = Fixture::new();
+        let files: &[(&str, &[u8])] = &[("c.bin", b"1\0")];
+        fixture.commit("one", files);
+        let sides = [OLD, b"l\n", b"r\n"].map(|bytes| Some(Entry::File(bytes)));
+        fixture.stage_conflicts(files, &[("x.txt", sides)]);
+        fixture.write("c.bin", b"2\0\0");
+        fixture.write("x.txt", b"<<<<<<<\n");
+        let (code, report) = inspected(&fixture, &["stage"]);
+        assert_eq!(code, Some(DIFFERENT));
+        assert_eq!(
+            report["files"],
+            json!([{ "path": "c.bin", "change": "modified", "file": "whole", "regions": [],
+                "left": { "kind": "binary", "executable": false },
+                "right": { "kind": "binary", "executable": false } }])
+        );
+        assert_eq!(
+            report["skipped"],
+            json!([{
+                "path": "x.txt",
+                "reason": "it has a conflict; triad-merge resolve takes it",
+            }])
+        );
+    }
+
+    #[test]
+    fn inspect_of_no_change_lists_no_file() {
+        let fixture = changed();
+        let (code, report) = inspected(&fixture, &["unstage"]);
+        assert_eq!(code, Some(RESOLVED));
+        assert_eq!((&report["changes"], &report["files"]), (&json!(0), &json!([])));
+    }
+
+    #[test]
+    fn a_listed_selection_is_written() {
+        let fixture = changed();
+        let token = token(&fixture, &["stage", "a.txt"]);
+        let args = ["stage", "a.txt", "--listed-at", &token];
+        assert_eq!(outcome(&run(&fixture, &args, &[&drop_region("a.txt", 1)])), quiet());
+        assert_eq!(index(&fixture), [entry("a.txt", SECOND), entry("gone.txt", b"g\n")]);
+    }
+
+    /// The edit puts a line above the changes, so region 1 is another change.
+    #[test]
+    fn a_selection_of_changes_that_moved_on_writes_nothing() {
+        let fixture = changed();
+        let edited: &[u8] = b"0\na\nB\nc\nD\ne\n";
+        let token = token(&fixture, &["discard"]);
+        fixture.write("a.txt", edited);
+        let args = ["discard", "--listed-at", &token];
+        let ran = run(&fixture, &args, &[&drop_region("a.txt", 1)]);
+        assert_eq!(outcome(&ran), refused("discard", &token));
+        assert_eq!(on_disk(&fixture, "a.txt").as_deref(), Some(edited));
+    }
+
+    /// `stage` and `discard` list the same changes here, but a dropped change is lost in one.
+    #[test]
+    fn a_listing_is_for_its_command_and_its_paths() {
+        let fixture = changed();
+        let staged = token(&fixture, &["stage"]);
+        let drop = drop_region("a.txt", 1);
+        for args in [&["discard"][..], &["discard", "a.txt"], &["stage", "a.txt"]] {
+            let args = [args, &["--listed-at", &staged]].concat();
+            assert_eq!(outcome(&run(&fixture, &args, &[&drop])), refused(args[0], &staged));
+        }
+        assert_eq!(on_disk(&fixture, "a.txt").as_deref(), Some(NEW));
+        assert_eq!(index(&fixture), [entry("a.txt", OLD), entry("gone.txt", b"g\n")]);
+    }
+
+    /// Nothing is left to choose, but the proposal was for changes that existed.
+    #[test]
+    fn a_listing_of_changes_that_are_gone_is_refused() {
+        let fixture = changed();
+        let token = token(&fixture, &["stage", "a.txt"]);
+        fixture.write("a.txt", OLD);
+        let args = ["stage", "a.txt", "--listed-at", &token];
+        let ran = run(&fixture, &args, &[&drop_region("a.txt", 1)]);
+        assert_eq!(outcome(&ran), refused("stage", &token));
+    }
+
+    /// Each refusal comes before a window opens: a window would not exit.
+    #[test]
+    fn a_window_is_refused_a_proposal_that_does_not_apply() {
+        let fixture = changed();
+        let commands = tempfile::NamedTempFile::new().expect("a command file");
+        let path = commands.path().to_str().expect("UTF-8");
+        std::fs::write(commands.path(), drop_region("b.txt", 1)).expect("written");
+        let ran = triad(fixture.root(), &["stage", "--commands", path]);
+        let said = "triad-merge: stage --commands in the window needs --listed-at TOKEN, \
+                    the listing that stage --inspect printed\n";
+        assert_eq!(outcome(&ran), (Some(ERROR), String::new(), said.to_owned()));
+        let token = token(&fixture, &["stage"]);
+        let ran = triad(fixture.root(), &["stage", "--commands", path, "--listed-at", &token]);
+        let said = format!("triad-merge: {path}: line 1 names a path without a change: b.txt\n");
+        assert_eq!(outcome(&ran), (Some(ERROR), String::new(), said));
+        let stale = "0123456789abcdef";
+        let ran = triad(fixture.root(), &["stage", "--commands", path, "--listed-at", stale]);
+        assert_eq!(outcome(&ran), refused("stage", stale));
+    }
+}

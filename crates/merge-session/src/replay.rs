@@ -163,9 +163,16 @@ struct PathCommand {
     command: Command,
 }
 
+/// A path of a [`Tree`] after the commands of a file that name it.
+#[derive(Debug)]
+pub struct PathReplay {
+    pub document: MergeDocument,
+    pub commands: Vec<Command>,
+}
+
 /// Apply the commands in the file at `path`, each line naming its path in `tree`, read under
-/// `limit`. The paths' texts are read within `texts`. Gives the document of each path a
-/// command names, by the index of its entry.
+/// `limit`. The paths' texts are read within `texts`. Gives each path that a command names,
+/// by the index of its entry.
 ///
 /// # Errors
 ///
@@ -175,24 +182,27 @@ pub fn apply_tree_file(
     path: &Path,
     limit: merge_content::ByteLimit,
     texts: merge_content::ByteLimit,
-) -> Result<BTreeMap<usize, MergeDocument>, SessionError> {
+) -> Result<BTreeMap<usize, PathReplay>, SessionError> {
     let fail = |source| SessionError::Commands { path: path.to_owned(), source };
     let bytes = limit
         .read_file(path)
         .map_err(|source| SessionError::Read { path: path.to_owned(), source })?;
-    let mut documents = BTreeMap::new();
+    let mut paths = BTreeMap::new();
     for parsed in parsed::<PathCommand>(&bytes) {
         let (line, PathCommand { path, command }) = parsed.map_err(fail)?;
         let Some(ix) = tree.position(&path) else {
             return Err(fail(ReplayError::Path { line, path }));
         };
-        let document = match documents.entry(ix) {
+        let replayed = match paths.entry(ix) {
             Entry::Occupied(open) => open.into_mut(),
-            Entry::Vacant(new) => new.insert(tree.document(ix, texts)?),
+            Entry::Vacant(new) => {
+                new.insert(PathReplay { document: tree.document(ix, texts)?, commands: Vec::new() })
+            }
         };
-        apply_line(document, command, line).map_err(fail)?;
+        apply_line(&mut replayed.document, command.clone(), line).map_err(fail)?;
+        replayed.commands.push(command);
     }
-    Ok(documents)
+    Ok(paths)
 }
 
 /// Each line of `lines` that holds more than whitespace, parsed, with its number.

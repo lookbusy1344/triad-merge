@@ -309,7 +309,7 @@ Open: lines of a hunk into an existing commit (§L6).
 
 ## M. Review of agent proposals
 
-Built: `--review`, `--note` and `--json` on split, absorb and converge, and `--commands` in the merge window. Spec §6.1, §7.5.3, §7.5.6, §7.5.7. `DESIGN.md` §A15. `USER-GUIDE.md` §6. `agent-skill/triad-merge/SKILL.md` is a skill that tells an agent how to use triad. `resolve PATH --inspect` prints the regions of a conflicted file, numbered as `--commands` numbers them (spec §7.4).
+Built: `--review`, `--note` and `--json` on split, absorb and converge, and `--commands` in the merge window and in the window of `stage`, `unstage` and `discard`. Spec §6.1, §7.5.3, §7.5.6, §7.5.7, §7.6. `DESIGN.md` §A15. `USER-GUIDE.md` §6. `agent-skill/triad-merge` is a skill that tells an agent how to use triad. `resolve PATH --inspect` prints the regions of a conflicted file, numbered as `--commands` numbers them (spec §7.4).
 
 ## N. Converge divergent changes
 

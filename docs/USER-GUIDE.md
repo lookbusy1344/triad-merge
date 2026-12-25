@@ -850,6 +850,8 @@ The note above the list gives each path that is not included, and the reason. Th
 - A named pipe, a socket or a device.
 - A symbolic link, if `core.symlinks` is off.
 
+An agent can propose the selection. See [Examine what an agent proposes](#examine-what-an-agent-proposes).
+
 In a jj repository, use `jj split`, `jj squash -i` and `jj restore -i` with `--tool triad`.
 
 ### Diff against older revisions
@@ -915,7 +917,8 @@ Each command has a form without a window.
 triad-merge --headless BASE LEFT RIGHT -o OUTPUT                   # the automatic merge, markers for conflicts
 triad-merge --headless BASE LEFT RIGHT -o OUTPUT --commands FILE   # then the picks and edits of FILE; --listed-at TOKEN checks the inputs
 triad-merge edit --headless LEFT RIGHT OUTPUT --commands FILE      # RIGHT without the changes that FILE drops, as the jj diff editor; files or directories
-triad-merge stage PATH --headless --commands FILE                  # git: the changes of PATH into the index, without those that FILE drops; the same for unstage and discard
+triad-merge stage PATH --headless --commands FILE                  # git: the changes of PATH into the index, without those that FILE drops; the same for unstage and discard; --listed-at TOKEN checks the changes
+triad-merge stage PATH --inspect --json                            # git: the regions of each change and their token; the same for unstage and discard
 triad-merge inspect --json BASE LEFT RIGHT -o OUTPUT               # the regions of the merge into OUTPUT; does not write OUTPUT
 triad-merge resolve PATH --inspect --json                          # the regions of a conflicted file of jj or git; -r REV for a jj commit
 triad-merge diff --inspect --json LEFT RIGHT                       # the regions of the diff
@@ -941,6 +944,7 @@ triad-merge split --json
 triad-merge split -m MSG --to N=K --review --listed-at TOKEN # the window with these choices; Done writes them
 triad-merge absorb --move N=REV --review --listed-at TOKEN    # the same for absorb
 triad-merge converge --parents-of COPY --review --listed-at TOKEN  # the same for converge; Done writes them
+triad-merge stage PATH --commands FILE --listed-at TOKEN      # git: the window without the changes that FILE drops; the same for unstage and discard
 ```
 
 `--commands` accepts JSON Lines, with one command on each line. Each command identifies a region by its index in the output of `inspect` or `resolve --inspect`. `docs/json-schema.md` defines the commands and the JSON of `inspect` and `diff --inspect`. Spec §7.5 defines the JSON of the jj-enabled commands.
@@ -957,15 +961,15 @@ triad uses JSON escapes for unusual characters in terminal output, reports and e
 
 ### Use triad with your agent
 
-The skill `agent-skill/triad-merge/SKILL.md` tells an agent when to use triad and which commands to run. These steps are for Claude Code. For a different agent, put the text of the skill in its instructions.
+The skill in `agent-skill/triad-merge` tells an agent when to use triad and which commands to run. `SKILL.md` has the rules and a table of the commands. It sends the agent to `split-absorb.md`, `conflicts.md`, `jj-history.md` or `git.md` for the steps of a task. These steps are for Claude Code. For a different agent, put the text of the five files in its instructions.
 
 1. Make sure that `triad-merge` is on the `PATH` of the agent.
-2. Copy the skill from a clone of triad. Use one of these directories:
+2. Copy all the files of the skill from a clone of triad. Use one of these directories:
 
 ```sh
 SKILL=~/.claude/skills/triad-merge          # for all your projects
 SKILL=PROJECT/.claude/skills/triad-merge    # or for one project
-mkdir -p "$SKILL" && cp agent-skill/triad-merge/SKILL.md "$SKILL/"
+mkdir -p "$SKILL" && cp agent-skill/triad-merge/*.md "$SKILL/"
 ```
 
 3. Start a new session, then ask for a result that you want to examine. `/triad-merge` starts the skill by name.
@@ -975,7 +979,12 @@ mkdir -p "$SKILL" && cp agent-skill/triad-merge/SKILL.md "$SKILL/"
 | "Split my changes into commits, and let me review them first." | Split into commits, with the commits, the descriptions and the choices |
 | "Absorb these fixes into the commits that they belong to, and show me." (jj) | The absorb window, with a target for each hunk |
 | "Resolve the conflict in `a.txt`, and let me check it before you save." | The merge window, with the picks and edits applied |
+| "Resolve this merge of three parents, and show me each file." (jj) | The merge window for each file, with one pane for each side |
+| "Clear the conflicts that my rebase left." (jj) | The merge window for each conflicted commit, the lowest first |
+| "Stage only the parser fix." (git) | The changes that go into the index, or the window of `stage` |
 | "This change is divergent. Help me converge it." (jj) | The converge window, with a copy chosen for each value |
+| "Find the version of `notes.txt` that I wrote over." (jj) | The diff window, with the version of the operation log beside the file |
+| "What changed in this change since the review?" (jj) | The files that the change edited since that version |
 
 4. Examine the proposal in the window, and change what you do not want. Then click Done, or save the merge. To refuse the proposal, close the window.
 5. For a split, an absorb or a converge, the agent reads what you accepted, and can tell you what you changed. For a merge, it reads the exit code and the file.
@@ -1038,7 +1047,7 @@ Save, and `a.txt` contains `timeout = 30`. Undo takes back the pick.
 
 ### Examine what an agent proposes
 
-An agent, such as Claude Code, can propose a split, an absorb, a converge or a conflict resolution. triad opens the window with the proposal, and you change it as necessary. Only Done or a save in the window writes. The agent runs the command, and the command stops until you close the window. In Claude Code, give the command a timeout longer than your review, or run it in the background.
+An agent, such as Claude Code, can propose a split, an absorb, a converge, a conflict resolution or a selection for the git index. triad opens the window with the proposal, and you change it as necessary. Only Done or a save in the window writes. The agent runs the command, and the command stops until you close the window. In Claude Code, give the command a timeout longer than your review, or run it in the background.
 
 For a split or an absorb, the agent lists the changes, then gives its choices with `--review` in place of `--apply`:
 
@@ -1083,6 +1092,15 @@ triad-merge resolve PATH --commands FILE --listed-at TOKEN   # a conflicted file
 ```
 
 Give `--listed-at` the `listing` field of `inspect --json` or `resolve PATH --inspect --json`, with the same flags. For three files, give `inspect` the same `-o` and `--title` as the merge. Their names can give the language, which can change the regions. If the merge changed since the inspect, for example after an edit of the file or with other flags, triad exits with code 3 and opens no window. The message names the command and the flags that give the correct token. The merge window opens with the commands applied. Undo takes them back one at a time, from the last. A save writes the result that the window shows. If a line of FILE does not apply, triad exits with code 3 and opens no window.
+
+For the git index, the agent reads the changes and writes one command for each change that it drops:
+
+```sh
+triad-merge stage src --inspect --json                       # the regions of each file, and the token
+triad-merge stage src --commands FILE --listed-at TOKEN      # the window opens with those changes dropped
+```
+
+This also applies to `unstage` and `discard`. Give the two commands the same paths. If a listed file or the index changed after the list, triad exits with code 3 and opens no window. Keep or drop changes as in the window without a proposal, then click Save & Exit. To refuse the proposal, close the window.
 
 ## 7. Settings
 

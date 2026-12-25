@@ -22,6 +22,7 @@ use merge_session::edit_tree::{self, Step, Tree, TreeError};
 use merge_session::ending::{self, After, Closing, Journal, Next};
 use merge_session::git_select::{self, Action, Selection};
 use merge_session::recovery::{FoundJournal, Off, Recovery, prune};
+use merge_session::replay::PathReplay;
 use merge_session::repository::RunRepository;
 use merge_session::session::PendingOutput;
 use merge_view::rows::PaneError;
@@ -56,6 +57,9 @@ pub struct TreeStart {
     pub settings: WindowSettings,
     /// The config file's bad lines, for the first page's banner.
     pub errors: Vec<String>,
+    /// Each file that `--commands` names, after its commands, by the index of its entry. Each
+    /// command is one step of Undo and of the journal.
+    pub proposed: BTreeMap<usize, PathReplay>,
 }
 
 /// Why a file cannot show.
@@ -97,7 +101,7 @@ impl Opened {
     }
 }
 
-/// What a journal left of one file.
+/// What the commands of a journal or of a proposal left of one file.
 enum Restored {
     /// The sides taken whole: the file needs no page.
     Taken(Vec<usize>),
@@ -126,6 +130,9 @@ pub struct TreeWindow {
     saving: Option<Task<()>>,
     ended: bool,
     last_saved: Option<LastSaved>,
+    /// The changes of the proposal that the window opened with. A close loses no choice of the
+    /// user while [`Self::changes`] gives this number.
+    proposed: Option<u64>,
     /// The steps on every file; none without a journal directory, or while a save carries it.
     recovery: Option<Recovery<Step>>,
     journal: JournalTasks,
@@ -152,18 +159,14 @@ fn content(
     Ok(PageContent::new(document)?)
 }
 
-/// The selection of entry `ix` after the `commands` a journal holds for it.
+/// The selection of entry `ix` after the `commands` that a journal holds for it.
 fn restored(
     tree: &Tree,
     ix: usize,
     commands: Vec<Command>,
     settings: &WindowSettings,
 ) -> Result<Restored, PageError> {
-    let taken: Option<Vec<usize>> = commands
-        .iter()
-        .map(|command| [LEFT, RIGHT].into_iter().find(|&side| *command == take(side)))
-        .collect();
-    if let Some(taken) = taken {
+    if let Some(taken) = sides_taken(&commands) {
         return Ok(Restored::Taken(taken));
     }
     let mut document = tree.document(ix, settings.limit)?;
@@ -172,6 +175,26 @@ fn restored(
         document.apply(command).map_err(|source| RestoreError::Command { index, source })?;
     }
     Ok(Restored::Edited(Box::new(PageContent::new(document)?.restored(count))))
+}
+
+/// The sides that `commands` take whole, when they do nothing else.
+fn sides_taken(commands: &[Command]) -> Option<Vec<usize>> {
+    commands
+        .iter()
+        .map(|command| [LEFT, RIGHT].into_iter().find(|&side| *command == take(side)))
+        .collect()
+}
+
+/// The selection of a file of the proposal, and its commands.
+fn proposed_file(replayed: PathReplay) -> Result<(Restored, Vec<Command>), PageError> {
+    let PathReplay { document, commands } = replayed;
+    let restored = if let Some(taken) = sides_taken(&commands) {
+        Restored::Taken(taken)
+    } else {
+        let count = commands.len() as u64;
+        Restored::Edited(Box::new(PageContent::new(document)?.restored(count)))
+    };
+    Ok((restored, commands))
 }
 
 /// The command that takes the whole file from `side`.
@@ -207,7 +230,7 @@ pub fn git_start(
     base: WindowSettings,
     errors: Vec<String>,
 ) -> TreeStart {
-    let Selection { tree, left } = selection;
+    let Selection { tree, left, proposed } = selection;
     let note: Vec<String> = std::iter::once(strings::selection_note(action).to_string())
         .chain(left.iter().map(strings::left_out))
         .collect();
@@ -220,16 +243,24 @@ pub fn git_start(
         journal_name: repo.found().map(|repo| repo.root.join(command)),
         ..base
     };
-    TreeStart { tree, repo: repo.kind(), settings, errors }
+    TreeStart { tree, repo: repo.kind(), settings, errors, proposed }
 }
 
-/// Open the window on `start`, every change kept. [`crate::Finish`] ends the run.
+/// Open the window on `start`, every change kept but those its proposal drops. [`crate::Finish`] ends the run.
 ///
-/// The task fails when the first file cannot be read or the platform refuses the window.
+/// The task fails when the first file or one of the proposal cannot be read, or the platform refuses the window.
 pub fn start(start: TreeStart, cx: &mut App) -> Opening<TreeWindow> {
-    let TreeStart { tree, repo, settings, errors } = start;
+    let TreeStart { tree, repo, settings, errors, proposed } = start;
     let first = match content(&tree, 0, &[], &settings) {
         Ok(first) => first,
+        Err(error) => return Task::ready(Err(error.into())),
+    };
+    let proposed = proposed
+        .into_iter()
+        .map(|(ix, replayed)| Ok((ix, proposed_file(replayed)?)))
+        .collect::<Result<Vec<_>, PageError>>();
+    let proposed = match proposed {
+        Ok(proposed) => proposed,
         Err(error) => return Task::ready(Err(error.into())),
     };
     crate::apply_theme(settings.theme, &settings.colours, cx);
@@ -253,6 +284,9 @@ pub fn start(start: TreeStart, cx: &mut App) -> Opening<TreeWindow> {
         window.set_window_title(&title);
         let view = cx.new(|cx| TreeWindow::new(Arc::new(tree), settings, first, title, window, cx));
         view.update(cx, |this, cx| {
+            if !proposed.is_empty() {
+                this.propose(proposed, window, cx);
+            }
             this.page.update(cx, |page, cx| page.set_settings_errors(&errors, cx));
             this.files.focus_handle(cx).focus(window, cx);
         });
@@ -302,6 +336,7 @@ impl TreeWindow {
             saving: None,
             ended: false,
             last_saved: None,
+            proposed: None,
         };
         this.find_journal(window, cx);
         this
@@ -519,6 +554,7 @@ impl TreeWindow {
         let changes = self.changes(window, cx);
         match self.last_saved {
             Some(last) => last.changes != changes,
+            None if self.proposed.is_some() => self.proposed != Some(changes),
             None => {
                 self.pages().any(|(_, page)| page.read(cx).kept_whole() != Kept::All)
                     || self.opened.iter().any(|o| o.page.is_none() && o.kept() != Kept::All)
@@ -852,6 +888,34 @@ impl TreeWindow {
         if let Some(recovery) = &mut self.recovery {
             recovery.restored(journal);
         }
+        self.proposed = None;
+        self.take_files(files, window, cx);
+    }
+
+    /// Take the `proposed` files of `--commands`. The journal takes their commands as it takes
+    /// those of the user.
+    fn propose(
+        &mut self,
+        proposed: Vec<(usize, (Restored, Vec<Command>))>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.proposed = Some(proposed.iter().map(|(_, (_, commands))| commands.len() as u64).sum());
+        let mut files = Vec::with_capacity(proposed.len());
+        for (ix, (restored, commands)) in proposed {
+            self.record_steps(ix, commands, cx);
+            files.push((ix, restored));
+        }
+        self.take_files(files, window, cx);
+    }
+
+    /// Show each file as `files` has it, and every other file with its change kept.
+    fn take_files(
+        &mut self,
+        files: Vec<(usize, Restored)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.loading = None;
         // It stays in the panes until the restored one is ready, and its changes would be lost.
         self.page.update(cx, |page, cx| page.set_held(true, cx));

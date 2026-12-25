@@ -78,6 +78,12 @@ pub enum TreeError {
     /// A path given to a command that reads the working tree, below a symbolic link there.
     #[error("{} is behind the symbolic link {}", .path.display(), .link.display())]
     BehindLink { path: PathBuf, link: PathBuf },
+    /// Changes whose token differs from the one that `--listed-at` gives: the region numbers
+    /// of the command file may name other changes.
+    #[error(
+        "the changes differ from listing {token}; run {command} --inspect again with the same paths"
+    )]
+    ListingChanged { command: &'static str, token: String },
     /// A command that writes git's index, in a jj repository.
     #[error("{command} needs a git repository; in a jj repository, use {instead}")]
     NeedsGit { command: &'static str, instead: &'static str },

@@ -388,7 +388,7 @@ Both front ends then drive it as a merge.
 - `dir_diff` lists the files that are different between two directories.
 - `image` finds an image file by its signature.
 - `edit_tree` is `edit` on three directories (`DESIGN.md` §H7). `Tree::read` pairs the trees into entries, each an `edit::Target`. `document` opens one. `write` puts the selection into OUTPUT. `replay::apply_tree_file` applies a command file to it.
-- `git_select` is `stage`, `unstage` and `discard` of git (`DESIGN.md` §H9). `open` copies the versions of each changed path from `vcs_git::select` into two trees. It gives an `edit_tree::Tree` whose `Sink` is the index or the working tree.
+- `git_select` is `stage`, `unstage` and `discard` of git (`DESIGN.md` §H9). `open` copies the versions of each changed path from `vcs_git::select` into two trees. It gives an `edit_tree::Tree` whose `Sink` is the index or the working tree. `Selection` also gives the token of `--listed-at`, and holds the commands of a proposal.
 - `origin` finds the commit that gives the line origins of each input. This is a commit whose file holds the exact bytes of the input. For the working copy, it is its parent, by a line diff (`DESIGN.md` §C3). `carry` moves an annotation onto an edited text.
 
 ### 8.4 Save and end

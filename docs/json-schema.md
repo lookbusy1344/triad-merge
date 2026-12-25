@@ -11,12 +11,12 @@ Each object has `"schema": 1`. A change that removes or renames a field, or chan
 | Field | Type | Meaning |
 |---|---|---|
 | `schema` | integer | Schema version, `1`. |
-| `command` | string | `"inspect"`, `"resolve"`, `"diff"`, `"diff-dirs"` or `"diff-changes"`. |
+| `command` | string | `"inspect"`, `"resolve"`, `"diff"`, `"diff-dirs"`, `"diff-changes"`, `"stage"`, `"unstage"` or `"discard"`. |
 | `encodings` | object | The encoding of each input, with the input name as key. |
 | `warnings` | array of strings | Warning codes, in the order below. Empty when there are none. |
 | `regions` | array of objects | The regions in file order. Together they cover all lines of all inputs. |
 
-Of these fields, `"diff-dirs"` and `"diff-changes"` have only `schema` and `command`. `"resolve"` has only `schema`, `command` and `regions`. Their section lists their fields.
+Of these fields, `"diff-dirs"` and `"diff-changes"` have only `schema` and `command`. `"resolve"` has only `schema`, `command` and `regions`. `"stage"`, `"unstage"` and `"discard"` have `schema` and `command`, and the regions are in each file. Their section lists their fields.
 
 Encodings: `"utf-8"`, `"utf-8-bom"`, `"utf-16le"`, `"utf-16le-bom"`, `"utf-16be"`, `"utf-16be-bom"`, `"windows-1252"`, `"utf-8-as-windows-1252"`. A `-bom` name has a byte order mark. The other names have no byte order mark. `"utf-8-as-windows-1252"` is a UTF-8 file that triad reads as one byte for each character, because a different input is Windows-1252 (spec §4.1).
 
@@ -185,6 +185,48 @@ Exit code: 0 if no file is different, 1 if a file is different, 3 on error.
 }
 ```
 
+## `stage --inspect`, `unstage --inspect` and `discard --inspect`
+
+The changes of a git repository that the command chooses among, with the index that `--commands` gives each region (spec §7.6). `command` is `"stage"`, `"unstage"` or `"discard"`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `listing` | string | The token of these changes: 16 hex digits. The same command with the same paths and `--commands FILE --listed-at` takes it. |
+| `changes` | integer | The number of entries in `files`. |
+| `files` | array of objects | The changed paths, sorted by path, one component at a time. |
+| `skipped` | array of objects | The changed paths that the command leaves out. Each has `path` and `reason`. |
+
+Each file has these fields:
+
+- `path`: relative to the root of the repository. `/` is between components on all platforms.
+- `change`: `"added"`, `"modified"` or `"deleted"`.
+- `file`: how the file itself changes, in addition to its lines. `"none"`: only its lines change. `"executable"` and `"plain"`: it gets or loses the executable bit. `"whole"`: it has no lines to choose from, as a binary file, a link or a file whose executable bit alone changes.
+- `regions`: each region has `kind` (`"unchanged"` or `"changed"`) and the line ranges `left` and `right`. `left` is `{"Side":0}`, the version of the Parent pane. `right` is `{"Side":1}`, the version of the Change pane. For a `"whole"` file, the array is empty. `{"PickAll":{"scope":"All","sources":[{"Side":0}]}}` drops the change of such a file.
+- `left` and `right`: only for a `"whole"` file, what stands before and after the change. Each has `kind`: `"text"`, `"binary"`, `"too-large"` for a file over `max-file-size-mib`, `"link"` or `"absent"`. A file also has `executable`, a boolean. If only the executable bit changes, the two have the same `kind` and a different `executable`.
+
+Exit code: 0 with no change, 1 with changes, 3 on error.
+
+```json
+{
+  "schema": 1,
+  "command": "stage",
+  "listing": "3f9a0c41d27e85b6",
+  "changes": 1,
+  "files": [
+    {
+      "path": "src/a.rs",
+      "change": "modified",
+      "file": "none",
+      "regions": [
+        { "kind": "unchanged", "left": [0, 1], "right": [0, 1] },
+        { "kind": "changed", "left": [1, 2], "right": [1, 3] }
+      ]
+    }
+  ],
+  "skipped": []
+}
+```
+
 ## Merge commands
 
 `--headless --commands FILE` (spec §6.1) reads FILE as JSON Lines: one command on each line. Under `edit`, LEFT is both base and `{"Side":0}`, and RIGHT is `{"Side":1}`. Thus a pick of side 0 drops a change. `stage`, `unstage` and `discard` read the file in the same way. Side 0 is the version of the Parent pane, and side 1 is the version of the Change pane (spec §7.6). The recovery journal keeps its commands in the same encoding. The format follows the schema number above.
@@ -247,6 +289,21 @@ unchanged left 2..5 right 0..3
 changed left 5..5 right 3..5
 move from 0 left 0..2 to 2 right 3..5
 changes: 2
+```
+
+`stage --inspect`, `unstage --inspect` and `discard --inspect` print the token, then each file with its regions below it. A line `file executable` or `file plain` gives the change of the executable bit. A line `file whole` gives the kind of each version of a file that has no lines to choose from:
+
+```
+at listing 3f9a0c41d27e85b6
+modified bit.sh
+  file whole left text right text executable
+modified image.bin
+  file whole left binary right binary
+modified run.sh
+  file executable
+  unchanged left 0..1 right 0..1
+  changed left 1..2 right 1..3
+files: 3
 ```
 
 Two directories print one file on each line, with change, content and path, then a count:

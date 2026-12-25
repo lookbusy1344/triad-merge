@@ -183,7 +183,7 @@ Push only on explicit request. `script/agent-pre-push-hook` is a `PreToolUse` ho
 | `fixtures/conflict-repo` | Sources for `script/gen-conflict-repo` |
 | `fixtures/demo` | Inputs to try by hand (`fixtures/demo/README.md`) |
 | `images` | Mark, logo, app icon, from `script/gen-images.swift`. README and guide screenshots: 64-colour PNGs (`pngquant`; `blame.png`, `split.png` and `absorb.png` have 96, to keep the lime of `@` and the colours of the commits), metadata stripped, a thin outline in place of the window shadow |
-| `agent-skill/triad-merge` | The agent skill for review of proposals. Keep it in step with `USER-GUIDE.md` §6 |
+| `agent-skill/triad-merge` | The agent skill for jj and git tasks with triad: `SKILL.md` has the rules and the table of commands, and the other files have the steps of each task. Keep it in step with `USER-GUIDE.md` §3, §4 and §6, and with the options and JSON of the commands |
 | `packaging/linux` | Desktop entry of the Linux packages |
 | `docs` | The documents README § Documents lists |
 | `vendor/gpui-base` | `gpui-base` 1.1.0 with the triad editor patch (`[patch.crates-io]`). Outside the workspace: no workspace lints, `cargo fmt` or `jj fix`. See its `PATCHES.md` |
