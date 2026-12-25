@@ -143,10 +143,6 @@ pub const COMMIT_COLOURS: [Hsla; KEYED_TARGETS] = [
     hsla(195. / 360., 0.80, 0.40, 1.),
 ];
 
-/// The lightness of the fill of each commit's chip, target 1 first: that of [`COMMIT_COLOURS`],
-/// or the darker shade on which white text has 4.5:1.
-const CHIP_LIGHTNESS: [f32; KEYED_TARGETS] = [0.50, 0.40, 0.55, 0.30, 0.50, 0.30, 0.30, 0.45, 0.35];
-
 /// The label of a mark of a change that stays in `@`, as jj marks the working-copy commit.
 pub(crate) const STAYS_IN_WORKING_COPY: &str = "@";
 /// With one target, the marks are a toggle: a change in the target is filled, one that stays
@@ -169,10 +165,11 @@ pub fn target_colour(target: usize) -> Hsla {
     COMMIT_COLOURS[(target - 1) % KEYED_TARGETS]
 }
 
-/// The fill of the chip that names a target on its card, from 1, for white text.
+/// The fill of the chip that names a target on its card, from 1: the pale shade of its badges
+/// in the panes and of its counts in the file list.
 #[must_use]
-pub fn chip_colour(target: usize) -> Hsla {
-    Hsla { l: CHIP_LIGHTNESS[(target - 1) % KEYED_TARGETS], ..target_colour(target) }
+pub fn chip_colour(target: usize, band_opacity: f32) -> Hsla {
+    Hsla { a: band_opacity, ..target_colour(target) }
 }
 
 /// The colour of `to`'s marks: a target's, or muted text for `@`.
@@ -183,7 +180,7 @@ fn colour(to: Option<usize>, cx: &App) -> Hsla {
 /// The fill of a count of changes that go to `to`, or stay in the source with `muted`: a
 /// pale shade of the colour of the target's row in the commit column.
 pub(crate) fn count_fill(to: Option<usize>, band_opacity: f32, muted: Hsla) -> Hsla {
-    Hsla { a: band_opacity, ..to.map_or(muted, target_colour) }
+    to.map_or(Hsla { a: band_opacity, ..muted }, |target| chip_colour(target, band_opacity))
 }
 
 /// The action that sends the current change to target `target`, for 1 to 9.
@@ -1287,11 +1284,12 @@ fn on_route_actions(root: Div, view: &Entity<RouteView>) -> Div {
 #[cfg(test)]
 mod tests {
     use gpui_kit::component::input::InputState;
-    use gpui_kit::{AppContext as _, Hsla, Styled as _, TestAppContext, px, rems, rgb, white};
+    use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
+    use gpui_kit::{AppContext as _, Hsla, Styled as _, TestAppContext, px, rems, rgb};
     use merge_config::settings::DEFAULT_COLOURS;
 
     use super::{COMMIT_COLOURS, KEYED_TARGETS, chip_colour, count_fill, description_input};
-    use crate::contrast::contrast;
+    use crate::contrast::{contrast, over};
 
     /// The least distance, in degrees of hue, between a commit's band and the change-ID chip
     /// on it, so the chip stands out from the band.
@@ -1323,14 +1321,33 @@ mod tests {
         assert_eq!(count_fill(None, 0.25, muted), gpui_kit::hsla(0., 0., 0.5, 0.25));
     }
 
-    /// STYLE.md § Tool windows, Commit cards: the text of the chip reads at 4.5:1 on each colour.
+    /// STYLE.md § Tool windows, Commit cards: the chip has the pale fill of the commit's badges.
     #[test]
-    fn the_number_of_a_commit_reads_on_its_solid_chip() {
+    fn the_chip_of_a_commit_has_the_fill_of_its_badges() {
+        assert_eq!(chip_colour(2, 0.4), Hsla { a: 0.4, ..COMMIT_COLOURS[1] });
+        // Commit 10 takes the colour of commit 1 again.
+        assert_eq!(chip_colour(10, 0.4), Hsla { a: 0.4, ..COMMIT_COLOURS[0] });
+    }
+
+    /// STYLE.md § Tool windows, Commit cards. On hover, the row under the chip is `muted`.
+    #[gpui_kit::test]
+    fn the_number_of_a_commit_reads_on_its_chip_in_both_themes(cx: &mut TestAppContext) {
         /// WCAG's least contrast for text.
         const READABLE: f32 = 4.5;
-        for commit in 1..=KEYED_TARGETS {
-            let ratio = contrast(white().into(), chip_colour(commit).into());
-            assert!(ratio >= READABLE, "commit {commit}: {ratio:.2}");
+        cx.update(gpui_kit::init);
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            cx.update(|cx| {
+                Theme::change(mode, None, cx);
+                let theme = cx.theme();
+                let band = DEFAULT_COLOURS.band_opacity.get(theme.is_dark());
+                for commit in 1..=KEYED_TARGETS {
+                    for under in [theme.background, theme.muted] {
+                        let fill = over(chip_colour(commit, band), under.into());
+                        let ratio = contrast(theme.foreground.into(), fill);
+                        assert!(ratio >= READABLE, "{mode:?}, commit {commit}: {ratio:.2}");
+                    }
+                }
+            });
         }
     }
 

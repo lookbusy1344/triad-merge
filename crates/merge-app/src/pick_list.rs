@@ -14,7 +14,7 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, FocusHandle, FontFeatures, FontWeight,
     Hsla, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels, Role,
     ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _, Styled,
-    TestSupportExt as _, Toggled, Window, actions, div, prelude::FluentBuilder as _, px, white,
+    TestSupportExt as _, Toggled, Window, actions, div, prelude::FluentBuilder as _, px,
 };
 use std::sync::{Arc, LazyLock};
 use vcs::IdKind;
@@ -504,7 +504,7 @@ pub(crate) fn marked(mark: &SharedString, theme: &Theme) -> Div {
 /// The least width of a chip that holds a number, so that the chips of one digit are equal.
 const NUMBER_WIDTH: Pixels = px(20.);
 
-/// The number of a commit in white on a chip filled with `fill`.
+/// The number of a commit on a chip filled with `fill`.
 fn commit_chip(number: &SharedString, fill: Hsla, theme: &Theme) -> Div {
     div()
         .flex()
@@ -513,7 +513,7 @@ fn commit_chip(number: &SharedString, fill: Hsla, theme: &Theme) -> Div {
         .min_w(NUMBER_WIDTH)
         .px(MARK_PADDING)
         .bg(fill)
-        .text_color(white())
+        .text_color(theme.foreground)
         .rounded(theme.radius)
         .child(number.clone())
 }
@@ -825,15 +825,15 @@ mod tests {
         }
     }
 
-    /// STYLE.md § Tool windows, Commit cards: white text on a solid fill.
+    /// STYLE.md § Tool windows, Commit cards: the text colour of the theme on the fill.
     #[gpui_kit::test]
-    fn a_commit_chip_has_white_text_on_a_solid_fill(cx: &mut TestAppContext) {
+    fn a_commit_chip_has_the_text_colour_of_the_theme_on_its_fill(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
-        let fill = hsla(25. / 360., 0.85, 0.40, 1.);
+        let fill = hsla(25. / 360., 0.85, 0.48, 0.18);
         cx.update(|cx| {
             let mut chip = commit_chip(&"1".into(), fill, cx.theme());
             assert_eq!(chip.style().background, Some(fill.into()));
-            assert_eq!(chip.style().text.color, Some(white()));
+            assert_eq!(chip.style().text.color, Some(cx.theme().foreground));
             // A `1` is narrower than a `2`, and the fields after the chips align.
             assert_eq!(chip.style().min_size.width, Some(px(20.).into()));
         });

@@ -74,6 +74,8 @@ impl Chosen {
 pub(crate) struct RowState {
     pub chosen: Chosen,
     pub state: State,
+    /// The opacity of the fill of each commit's chip.
+    pub band_opacity: f32,
 }
 
 pub(crate) struct NewCommits {
@@ -297,7 +299,7 @@ impl NewCommits {
                 let target = self.target(commit);
                 let colour = route_view::target_colour(target);
                 let content = Row {
-                    chip: Some(route_view::chip_colour(target)),
+                    chip: Some(route_view::chip_colour(target, shown.band_opacity)),
                     ..(self.labels.row)(target, commit, changes(target)).counting(changes(target))
                 };
                 let input = route_view::description_input(field)

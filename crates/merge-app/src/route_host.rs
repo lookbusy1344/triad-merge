@@ -3,6 +3,7 @@
 //! commits. Each host keeps what only it has: its request, its targets before the new
 //! commits, and its own buttons and footer.
 
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, PromptButton, PromptLevel,
@@ -347,7 +348,7 @@ pub(crate) struct Host {
     pub changes_focus: FocusHandle,
     commits_focus: FocusHandle,
     commits_scroll: ScrollHandle,
-    /// The opacity of a commit's band, which its badges and counts share.
+    /// The opacity of a commit's band, which its badges, counts and chip share.
     pub band_opacity: merge_config::settings::Themed<f32>,
     /// Where the new commits go.
     pub placement: Placement,
@@ -659,11 +660,13 @@ impl Host {
         self.routing.prepare(window, cx);
     }
 
-    /// What the rows of the commits show: the target of the current change, off without one.
+    /// What the rows of the commits show: the target of the current change, off without one, and
+    /// the opacity of their chips.
     pub(crate) fn row_state(&self, cx: &App) -> RowState {
         RowState {
             chosen: self.routing.chosen(cx),
             state: State { disabled: self.routing.current(cx).is_none(), ..State::default() },
+            band_opacity: self.band_opacity.get(cx.theme().is_dark()),
         }
     }
 

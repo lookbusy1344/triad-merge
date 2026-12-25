@@ -590,7 +590,7 @@ impl AbsorbWindow {
             let colour = route_view::target_colour(target);
             let changes = self.host.count(Some(target), cx);
             let content = Row {
-                chip: Some(route_view::chip_colour(target)),
+                chip: Some(route_view::chip_colour(target, shown.band_opacity)),
                 ..strings::absorb_destination(destination, target, changes).counting(changes)
             };
             let row = pick_list::row(destination_id(d), &content, shown.state, cx);
