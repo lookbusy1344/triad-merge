@@ -36,13 +36,13 @@ Most of these features use data that only jj records. In a git repository, their
 
 jj records conflicts in commits, so a rebase never stops. `triad-merge stack` shows the conflicted mutable commits and their conflicted files. Open a file to resolve it in its commit, without `jj edit`. A save rewrites the commit and rebases its descendants. If this changes the conflicts of a descendant, triad asks first. An inherited conflict comes from an ancestor, and the list tells you which commit to resolve first. ([Guide](docs/USER-GUIDE.md#resolve-conflicts-in-mutable-commits-jj-enabled))
 
-<img src="images/stack.png" width="421" alt="The triad stack window: four conflicted commits, each with its conflicted files">
+<img src="images/stack.png" width="420" alt="The triad stack window: four conflicted commits, each with its conflicted files">
 
 ### Split into commits
 
 `triad-merge split` divides the work in `@` into up to nine new commits. The files of `@` and the new commits share a column, and the panes show the current file. Send each hunk or file to a commit with a key, or click its dot to step it to the next commit. Give each commit a description. Colours show the commit of each change. The new commits go in order below `@`, or in parallel on its parents. In jj, **Absorb** keeps the new commits and sends each other hunk to the commit that last changed its lines, in one operation. In git, `split` divides the working tree against `HEAD` into new commits on `HEAD`. ([Guide](docs/USER-GUIDE.md#split-into-commits))
 
-![Split into commits: Absorb in the header, a column with four files over @ and three new commits with their descriptions, and the panes of discounts.py with one line of a rewritten function going to commit 3 on a purple band and its other lines to commit 2 on an orange band](images/split.png)
+![Split into commits: Absorb in the title bar, a column with four files over @ and three new commits, each with its number on a chip of its colour and its description, and the panes of discounts.py with one line of a rewritten function going to commit 3 on a purple band and its other lines to commit 2 on an orange band](images/split.png)
 
 ### Absorb
 
@@ -54,19 +54,19 @@ jj records conflicts in commits, so a rebase never stops. `triad-merge stack` sh
 
 jj records a snapshot of the working copy at each jj command. `triad-merge history PATH` shows each version of a file across these snapshots. Thus code that you wrote over between two commits is still available. Open a version to see what it changed, or compare it with the file and copy back the lost text. ([Guide](docs/USER-GUIDE.md#diff-against-an-earlier-state-of-the-working-copy-jj-enabled))
 
-<img src="images/history.png" width="601" alt="The triad history window: seven versions of src/upload.py, newest first, each with its operation, local time, description and a compare icon button">
+<img src="images/history.png" width="600" alt="The triad history window: seven versions of src/upload.py, newest first, each with its operation, local time, description and a compare icon button">
 
 ### Earlier versions of a change
 
 `triad-merge evolog` shows each version of a change from the jj evolog. Select a version to see the files that the change edited since then. triad removes the effect of a rebase, as `jj interdiff` does. `diff --since OLD` does the same on the command line. ([Guide](docs/USER-GUIDE.md#compare-a-change-with-an-earlier-version-of-itself-jj-enabled))
 
-<img src="images/evolog.png" width="521" alt="The triad evolog window: nine versions of a change, newest first, the top one marked @; below them the three files the change edited since the selected version">
+<img src="images/evolog.png" width="520" alt="The triad evolog window: nine versions of a change, newest first, the top one marked @; below them the three files the change edited since the selected version">
 
 ### Converge a divergent change
 
 A change is divergent when two visible commits have its change ID, for example after you edit it on two computers. Two branches that diverge are different: they have separate changes. `triad-merge converge` replaces the copies of a divergent change with one commit. The window shows the merged commit before it is written. You fix the conflicted files, change the description or a merged file if necessary, then click Done one time. ([Guide](docs/USER-GUIDE.md#converge-a-divergent-change-jj-enabled))
 
-<img src="images/converge.png" width="521" alt="The triad converge window: two divergent changes; the open one has an outline round its values and its two copies, a red triangle with the number of its conflicts, and a button for each copy at the parents and the description; below them a conflicted file and two merged files">
+<img src="images/converge.png" width="520" alt="The triad converge window: two divergent changes; the open one has an outline round its values and its two copies, a red triangle with the number of its conflicts, and a button for each copy at the parents and the description; below them a conflicted file and two merged files">
 
 ### Reuse an earlier resolution
 

@@ -182,7 +182,7 @@ Push only on explicit request. `script/agent-pre-push-hook` is a `PreToolUse` ho
 | `fixtures/oracle` | Generated oracles: jj-lib merges, `git merge-file` triples and their `git diff --no-index` hunks, jj-cli results (`docs/jj-upgrade.md` §4 lists the generators) |
 | `fixtures/conflict-repo` | Sources for `script/gen-conflict-repo` |
 | `fixtures/demo` | Inputs to try by hand (`fixtures/demo/README.md`) |
-| `images` | Mark, logo, app icon, from `script/gen-images.swift`. README and guide screenshots: 64-colour PNGs (`pngquant`; `blame.png` has 96, to keep the lime of `@`), metadata stripped, a thin outline in place of the window shadow |
+| `images` | Mark, logo, app icon, from `script/gen-images.swift`. README and guide screenshots: 64-colour PNGs (`pngquant`; `blame.png`, `split.png` and `absorb.png` have 96, to keep the lime of `@` and the colours of the commits), metadata stripped, a thin outline in place of the window shadow |
 | `agent-skill/triad-merge` | The agent skill for review of proposals. Keep it in step with `USER-GUIDE.md` §6 |
 | `packaging/linux` | Desktop entry of the Linux packages |
 | `docs` | The documents README § Documents lists |
