@@ -5,8 +5,8 @@
 mod jj_repo {
 
     use crate::common::tool_window::{
-        BUTTON_HEIGHT, BUTTONS_RIGHT, ICON_BUTTON, ROUTE_COLUMN, ROW_HEIGHT, SIDE, UNDER_TITLE_BAR,
-        assert_refresh, assert_route_column, assert_title,
+        BUTTON_HEIGHT, BUTTONS_RIGHT, ICON_BUTTON, ROUTE_COLUMN, ROW_HEIGHT, SIDE, TITLE_LEFT,
+        UNDER_TITLE_BAR, assert_refresh, assert_route_column, assert_title,
     };
     use crate::common::{
         act, bounds, bounds_in, click_and_wait as click, label, press_and_wait as press, shown,
@@ -222,7 +222,10 @@ mod jj_repo {
     /// the buttons do.
     #[gpui_kit::test]
     fn a_narrow_window_keeps_every_button_in_its_title_bar(cx: &mut TestAppContext) {
-        const NARROW: gpui_kit::Pixels = gpui_kit::px(300.);
+        // The buttons fit in this room, but not beside the whole title and summary. The traffic
+        // lights of macOS and the window buttons of Windows take their width in addition.
+        const ROOM: gpui_kit::Pixels = gpui_kit::px(208.);
+        let narrow = TITLE_LEFT + ROOM + BUTTONS_RIGHT;
         let (fixture, _) = working_copy();
         let (started, _) = start(cx, &fixture);
         let ids = [REFRESH_ID, SAVE_ID, SPLIT_ID];
@@ -230,8 +233,8 @@ mod jj_repo {
             |cx: &mut TestAppContext| ids.map(|id| bounds(cx, started.window, id).size.width);
         let wide = widths(cx);
         gpui_kit::VisualTestContext::from_window(started.window, cx)
-            .simulate_resize(gpui_kit::size(NARROW, gpui_kit::px(600.)));
-        assert_eq!(bounds(cx, started.window, SPLIT_ID).right(), NARROW - BUTTONS_RIGHT);
+            .simulate_resize(gpui_kit::size(narrow, gpui_kit::px(600.)));
+        assert_eq!(bounds(cx, started.window, SPLIT_ID).right(), narrow - BUTTONS_RIGHT);
         assert_eq!(widths(cx), wide);
         let summary = bounds(cx, started.window, SUMMARY_ID);
         assert!(summary.right() <= bounds(cx, started.window, REFRESH_ID).left());
