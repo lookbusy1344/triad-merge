@@ -1074,11 +1074,11 @@ mod jj_repo {
         };
         let mark = Some(Mark { label: "!", tone: Tone::Conflict });
         let look = |tone| InputLook { tone: Some(tone), mark };
-        let [left, right] = [look(Tone::Left), look(Tone::Right)];
+        let sides = [Tone::Left, Tone::Right, Tone::Side3].map(look);
         // Line 1 is different in each copy.
-        assert_eq!(looks(0), [left, right, right].map(Some));
+        assert_eq!(looks(0), sides.map(Some));
         // Line 3 is `c` in the base and in the third copy.
-        assert_eq!(looks(2), [left, right, InputLook::default()].map(Some));
+        assert_eq!(looks(2), [sides[0], sides[1], InputLook::default()].map(Some));
     }
 
     /// Resolve the one conflict with its left side, then save and close.

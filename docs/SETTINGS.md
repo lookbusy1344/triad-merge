@@ -116,6 +116,8 @@ Other keys are in the file only. For other settings in one run, point `TRIAD_CON
 |---|---|---|---|
 | `color-left` | `color-left = #1f6feb` | `light:#2273c3,dark:#67a6e4` | The left side |
 | `color-right` | `color-right = light:#3022c3,dark:#9d94f0` | `light:#3022c3,dark:#7267e4` | The right side |
+| `color-side-3` | `color-side-3 = #bf3989` | `light:#c3228e,dark:#e467bb` | Side 3 of a merge of more than two sides |
+| `color-side-4` | `color-side-4 = #1a7f5a` | `light:#17824d,dark:#67e4a6` | Side 4 of a merge of more than two sides |
 | `color-base` | `color-base = #b8860b` | `light:#c3b622,dark:#e4da67` | The base |
 | `color-conflict` | `color-conflict = #d73a49` | `light:#c36522,dark:#e49b67` | Conflicts |
 | `color-result-edit` | `color-result-edit = #8250df` | `light:#8022c3,dark:#b067e4` | Edits in the result |

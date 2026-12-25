@@ -17,6 +17,10 @@ use crate::cancelled::Cancelled;
 pub enum Tone {
     Left,
     Right,
+    /// Side 3 of a merge of more than two sides.
+    Side3,
+    /// Side 4 of a merge of more than three sides.
+    Side4,
     Base,
     /// Text from more than one input.
     Both,
@@ -282,8 +286,11 @@ pub fn pane_tone(source: Source) -> Tone {
     }
 }
 
+/// The tones of the sides, in order. A merge of more sides starts again from the first.
+const SIDE_TONES: [Tone; 4] = [Tone::Left, Tone::Right, Tone::Side3, Tone::Side4];
+
 fn side_tone(side: usize) -> Tone {
-    if side == 0 { Tone::Left } else { Tone::Right }
+    SIDE_TONES[side % SIDE_TONES.len()]
 }
 
 /// The mark of a block from `source`. In a merge of more than two sides, a side takes its
@@ -528,11 +535,15 @@ mod tests {
     }
 
     #[test]
-    fn later_sides_of_wider_merges_tone_as_right() {
-        assert_eq!(input_tone(Kind::OneSide(2), Source::Side(2)), Some(Tone::Right));
+    fn each_of_four_sides_has_its_own_tone_and_the_fifth_has_the_first_again() {
+        let four = [Tone::Left, Tone::Right, Tone::Side3, Tone::Side4];
+        for (side, tone) in four.into_iter().chain(four).enumerate() {
+            assert_eq!(input_tone(Kind::Conflict, Source::Side(side)), Some(tone), "{side}");
+            assert_eq!(pane_tone(Source::Side(side)), tone, "{side}");
+        }
+        assert_eq!(input_tone(Kind::OneSide(2), Source::Side(2)), Some(Tone::Side3));
         assert_eq!(input_tone(Kind::OneSide(2), Source::Side(1)), None);
         assert_eq!(input_tone(Kind::OneSide(2), Source::Side(0)), None);
-        assert_eq!(input_tone(Kind::Conflict, Source::Side(2)), Some(Tone::Right));
         assert_eq!(input_tone(Kind::Conflict, Source::Base(1)), Some(Tone::Base));
     }
 
@@ -687,7 +698,7 @@ mod tests {
         toggle(&mut d, RegionIx::new(0), Source::Side(2));
         assert_eq!(
             mark(&d, RegionIx::new(0), &Inherited::NONE),
-            Some(Mark { label: "3", tone: Tone::Right })
+            Some(Mark { label: "3", tone: Tone::Side3 })
         );
         toggle(&mut d, RegionIx::new(0), Source::Side(2));
         toggle(&mut d, RegionIx::new(0), Source::Side(0));
@@ -705,12 +716,11 @@ mod tests {
     fn a_side_with_two_digits_has_its_number() {
         let sides = (0..11).map(|n| text(&format!("{n}\n"))).collect();
         let mut d = doc(Inputs::new(sides, vec![text("x\n"); 10]).expect("eleven sides"));
-        for (side, label) in [(8, "9"), (9, "10"), (10, "11")] {
+        for (side, label, tone) in
+            [(8, "9", Tone::Left), (9, "10", Tone::Right), (10, "11", Tone::Side3)]
+        {
             toggle(&mut d, RegionIx::new(0), Source::Side(side));
-            assert_eq!(
-                mark(&d, RegionIx::new(0), &Inherited::NONE),
-                Some(Mark { label, tone: Tone::Right })
-            );
+            assert_eq!(mark(&d, RegionIx::new(0), &Inherited::NONE), Some(Mark { label, tone }));
             toggle(&mut d, RegionIx::new(0), Source::Side(side));
         }
     }

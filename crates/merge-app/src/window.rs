@@ -26,7 +26,7 @@ use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, DispatchPhase, Div,
     ElementId, Entity, FocusHandle, FontWeight, HighlightStyle, Hsla, InteractiveElement as _,
     IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
-    Pixels, PromptLevel, Render, Role, SharedString, Size, Stateful,
+    Pixels, PromptLevel, Render, Rgba, Role, SharedString, Size, Stateful,
     StatefulInteractiveElement as _, Styled as _, StyledText, Subscription, Task,
     TestSupportExt as _, Toggled, Window, WindowOptions, canvas, div, point,
     prelude::FluentBuilder as _, px, uniform_list,
@@ -82,6 +82,7 @@ use crate::alert;
 use crate::blink::{self, EdgeBar, Flash, SearchSteps};
 use crate::choice::{self, Choice, MenuChoice};
 use crate::conflict_view::StandIn;
+use crate::contrast::{over, readable};
 use crate::diff_window::DiffWindow;
 use crate::editor_sync::{self, Caret};
 use crate::id_chip::{CopyIds, Named, ShortId, copyable, id_chip};
@@ -2464,7 +2465,7 @@ impl MergeWindow {
                 .px(STRIP_NUMBER_PADDING)
                 .rounded(CHIP_RADIUS)
                 .bg(accent.opacity(CHIP_ALPHA))
-                .text_color(accent)
+                .text_color(chip_text(accent, cx.theme().secondary))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(name.clone()),
         };
@@ -2857,6 +2858,7 @@ impl MergeWindow {
         let inherited = self.inherited.contains(region);
         let conflict_tone = if inherited { Tone::Inherited } else { Tone::Conflict };
         let (filler, muted, border) = (theme.muted, theme.muted_foreground, theme.border);
+        let background = theme.background;
         let doc = self.session.document();
         let inputs = doc.inputs();
         let selection =
@@ -2921,12 +2923,16 @@ impl MergeWindow {
                         let label = strings::line_pick_label(title, n + 1);
                         LinePick {
                             id: line_pick_id(pane, index),
-                            picked: picked.then(|| tones.mark(marks::pane_tone(source))),
+                            picked: picked.then(|| {
+                                text_on_row(tones.mark(marks::pane_tone(source)), band, background)
+                            }),
                             label,
                             on_press: line_press(target, cx),
                         }
                     });
-                let deleted_colour = deleted.filter(|_| head).map(|_| tones.deleted());
+                let deleted_colour = deleted
+                    .filter(|_| head)
+                    .map(|_| text_on_row(tones.deleted(), band, background));
                 let note = deleted.filter(|_| head && first).map(strings::deleted_label);
                 let origin = origins.as_mut().map(|o| o.next().flatten());
                 let text = cell.and_then(|(n, text)| {
@@ -3740,6 +3746,18 @@ pub(crate) struct HeadingLook {
     pub accent: Hsla,
 }
 
+/// The text colour of a chip in the tone `accent` of its pane, over the opaque `under`.
+fn chip_text(accent: Hsla, under: Hsla) -> Hsla {
+    readable(accent, over(accent.opacity(CHIP_ALPHA), under.into()))
+}
+
+/// The colour of text in the tone `accent` on a row of a top pane: on `band`, when the row has
+/// one, over `background`.
+fn text_on_row(accent: Hsla, band: Option<Hsla>, background: Hsla) -> Hsla {
+    let background = Rgba::from(background);
+    readable(accent, band.map_or(background, |band| over(band, background)))
+}
+
 /// The height of a pane heading over text of `text_size`: room for a button and for its own line.
 pub(crate) fn heading_height(text_size: Pixels) -> Pixels {
     let line = (text_size * HEADING_TEXT_SCALE * HEADING_LINE).ceil();
@@ -3795,7 +3813,7 @@ pub(crate) fn pane_heading(
             .px_1()
             .rounded(CHIP_RADIUS)
             .bg(accent.opacity(CHIP_ALPHA))
-            .text_color(accent)
+            .text_color(chip_text(accent, pick_list::shade(theme)))
             .text_size(text_size * CHIP_TEXT_SCALE)
             .child(role)
     });
@@ -4266,7 +4284,11 @@ enum Found {
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::TestAppContext;
+    use gpui_kit::component::ThemeMode;
+
     use super::*;
+    use crate::contrast::contrast;
 
     /// A proportional font's digits, after Georgia's: `8` widest, wider still in bold.
     fn proportional(digit: char, weight: FontWeight) -> Pixels {
@@ -4276,6 +4298,75 @@ mod tests {
             ('1', _) => px(7.),
             (_, true) => px(11.5),
             (_, false) => px(10.),
+        }
+    }
+
+    /// A picked line can stand in a region of another tone, or in a moved block.
+    #[gpui_kit::test]
+    fn a_picked_number_and_a_deletion_note_read_on_each_band(cx: &mut TestAppContext) {
+        const LEAST_CONTRAST: f32 = 4.5;
+        const PANES: [Tone; 5] = [Tone::Left, Tone::Right, Tone::Side3, Tone::Side4, Tone::Base];
+        const BANDS: [Tone; 9] = [
+            Tone::Left,
+            Tone::Right,
+            Tone::Side3,
+            Tone::Side4,
+            Tone::Base,
+            Tone::Both,
+            Tone::Conflict,
+            Tone::WordMerged,
+            Tone::Moved,
+        ];
+        cx.update(gpui_kit::init);
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            cx.update(|cx| {
+                Theme::change(mode, None, cx);
+                let (background, palette) = (cx.theme().background, Palette::default());
+                let tones = palette.tones(cx.theme().is_dark());
+                let bands = BANDS
+                    .into_iter()
+                    .flat_map(|tone| [tones.band(tone), tones.inherited_band(tone)])
+                    .map(Some)
+                    .chain([None]);
+                for band in bands {
+                    let row = Rgba::from(background);
+                    let row = band.map_or(row, |band| over(band, row));
+                    for accent in
+                        PANES.map(|tone| tones.mark(tone)).into_iter().chain([tones.deleted()])
+                    {
+                        let ratio = contrast(text_on_row(accent, band, background).into(), row);
+                        assert!(
+                            ratio >= LEAST_CONTRAST,
+                            "{mode:?} {accent} on {band:?}: {ratio:.2}"
+                        );
+                    }
+                }
+            });
+        }
+    }
+
+    /// STYLE.md § Pane headings. The strip of a collapsed pane is `secondary` on hover.
+    #[gpui_kit::test]
+    fn the_chip_of_each_pane_reads_on_its_heading_and_on_its_strip(cx: &mut TestAppContext) {
+        const LEAST_CONTRAST: f32 = 4.5;
+        const TONES: [Tone; 6] =
+            [Tone::Left, Tone::Right, Tone::Side3, Tone::Side4, Tone::Base, Tone::Edited];
+        cx.update(gpui_kit::init);
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            cx.update(|cx| {
+                Theme::change(mode, None, cx);
+                let theme = cx.theme();
+                let (shade, hover) = (pick_list::shade(theme), theme.secondary);
+                // The text is for one surface, and the strip has two.
+                for (text_for, under) in [(shade, shade), (hover, hover), (hover, shade)] {
+                    for tone in TONES {
+                        let accent = Palette::default().tones(theme.is_dark()).mark(tone);
+                        let fill = over(accent.opacity(0.18), under.into());
+                        let ratio = contrast(chip_text(accent, text_for).into(), fill);
+                        assert!(ratio >= LEAST_CONTRAST, "{mode:?} {tone:?}: {ratio:.2}");
+                    }
+                }
+            });
         }
     }
 

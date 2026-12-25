@@ -255,6 +255,10 @@ impl<T: Copy> Themed<T> {
 pub struct Colours {
     pub left: Themed<Colour>,
     pub right: Themed<Colour>,
+    /// Side 3 of a merge of more than two sides.
+    pub side_3: Themed<Colour>,
+    /// Side 4 of a merge of more than three sides.
+    pub side_4: Themed<Colour>,
     pub base: Themed<Colour>,
     pub conflict: Themed<Colour>,
     pub edited: Themed<Colour>,
@@ -292,6 +296,8 @@ const fn themed_colour(light: u32, dark: u32) -> Themed<Colour> {
 pub const DEFAULT_COLOURS: Colours = Colours {
     left: themed_colour(0x22_73_c3, 0x67_a6_e4),
     right: themed_colour(0x30_22_c3, 0x72_67_e4),
+    side_3: themed_colour(0xc3_22_8e, 0xe4_67_bb),
+    side_4: themed_colour(0x17_82_4d, 0x67_e4_a6),
     base: themed_colour(0xc3_b6_22, 0xe4_da_67),
     conflict: themed_colour(0xc3_65_22, 0xe4_9b_67),
     edited: themed_colour(0x80_22_c3, 0xb0_67_e4),
@@ -1067,6 +1073,8 @@ const KEYS: &[Key] = &[
     ),
     colour_key!("color-left", left, "The left side's colour"),
     colour_key!("color-right", right, "The right side's colour"),
+    colour_key!("color-side-3", side_3, "The colour of side 3 in a merge of more than two sides"),
+    colour_key!("color-side-4", side_4, "The colour of side 4 in a merge of more than two sides"),
     colour_key!("color-base", base, "The base's colour"),
     colour_key!("color-conflict", conflict, "The colour of conflicts"),
     colour_key!("color-result-edit", edited, "The colour of the result's edits"),
@@ -1570,6 +1578,8 @@ mod tests {
             line-height = 2
             color-left = #010203
             color-right = #040506
+            color-side-3 = #2e2f30
+            color-side-4 = #313233
             color-base = #070809
             color-conflict = #0a0b0c
             color-result-edit = #0d0e0f
@@ -1634,6 +1644,8 @@ mod tests {
                 colours: Colours {
                     left: Themed::both(Colour::rgb(0x01_02_03)),
                     right: Themed::both(Colour::rgb(0x04_05_06)),
+                    side_3: Themed::both(Colour::rgb(0x2e_2f_30)),
+                    side_4: Themed::both(Colour::rgb(0x31_32_33)),
                     base: Themed::both(Colour::rgb(0x07_08_09)),
                     conflict: Themed::both(Colour::rgb(0x0a_0b_0c)),
                     edited: Themed::both(Colour::rgb(0x0d_0e_0f)),
@@ -2374,7 +2386,8 @@ mod tests {
              color-same-change = #000004\ncolor-word-merged = #000005\ncolor-current-region = #000006\n\
              color-deleted = #000007\ncolor-inherited = #000008\n\
              color-change-id = #000009\ncolor-commit-id = #00000a\n\
-             color-operation-id = #00000b\ncolor-lookalike = #00000c",
+             color-operation-id = #00000b\ncolor-lookalike = #00000c\n\
+             color-side-3 = #00000d\ncolor-side-4 = #00000e",
         )
         .colours;
         let got = [
@@ -2390,8 +2403,10 @@ mod tests {
             colours.commit_id,
             colours.operation_id,
             colours.lookalike,
+            colours.side_3,
+            colours.side_4,
         ];
-        let want = (1..=12).map(|n| Themed::both(Colour::rgb(n)));
+        let want = (1..=14).map(|n| Themed::both(Colour::rgb(n)));
         assert!(got.into_iter().eq(want), "{got:?}");
         assert_eq!(colours.left, DEFAULT_COLOURS.left);
         assert_eq!(colours.conflict, DEFAULT_COLOURS.conflict);
@@ -2451,6 +2466,8 @@ mod tests {
             Colours {
                 left: pair(0x22_73_c3, 0x67_a6_e4),
                 right: pair(0x30_22_c3, 0x72_67_e4),
+                side_3: pair(0xc3_22_8e, 0xe4_67_bb),
+                side_4: pair(0x17_82_4d, 0x67_e4_a6),
                 base: pair(0xc3_b6_22, 0xe4_da_67),
                 conflict: pair(0xc3_65_22, 0xe4_9b_67),
                 edited: pair(0x80_22_c3, 0xb0_67_e4),
@@ -2633,6 +2650,8 @@ ui-language = auto
 line-height = 1.5
 color-left = light:#2273c3,dark:#67a6e4
 color-right = light:#3022c3,dark:#7267e4
+color-side-3 = light:#c3228e,dark:#e467bb
+color-side-4 = light:#17824d,dark:#67e4a6
 color-base = light:#c3b622,dark:#e4da67
 color-conflict = light:#c36522,dark:#e49b67
 color-result-edit = light:#8022c3,dark:#b067e4
@@ -2745,6 +2764,8 @@ max-file-size-mib = 256
             colours: Colours {
                 left: Themed::both(Colour::rgb(0xab_cd_ef)),
                 right: Themed { light: Colour::rgb(0x01_02_03), dark: Colour::rgb(0xfe_fd_fc) },
+                side_3: Themed::both(Colour::rgb(0x00_00_0e)),
+                side_4: Themed::both(Colour::rgb(0x00_00_0f)),
                 base: Themed::both(Colour::rgb(0x00_00_01)),
                 conflict: Themed::both(Colour::rgb(0x00_00_02)),
                 edited: Themed::both(Colour::rgb(0x00_00_03)),
@@ -2821,6 +2842,8 @@ ui-language = ja
 line-height = 2.25
 color-left = #abcdef
 color-right = light:#010203,dark:#fefdfc
+color-side-3 = #00000e
+color-side-4 = #00000f
 color-base = #000001
 color-conflict = #000002
 color-result-edit = #000003

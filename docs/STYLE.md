@@ -69,6 +69,7 @@ The panes and the lists are on `background`. The chrome round the panes is on on
 Each pane of the merge, diff, split and absorb windows has the heading `window::pane_heading`, on the shade (§ Surfaces). The panes of the image window have a heading of the same height and shade.
 
 - It is 26 px tall (`HEADING_HEIGHT`), with room for an 18 px button. It is taller when the text size makes its line taller.
+- The chip of the role, and the number on a collapsed pane, have a fill of the tone at 18 %. The text has the hue of the tone. Where the tone is less than 4.5:1 on that fill, the text takes the nearest lightness that gives 4.5:1 (`contrast::readable`). This also applies to a colour that a user sets.
 - A 2 px bar in the tone of the pane is at its foot. The bar and the shade go across the window without a break.
 - The column between the two panes of a diff is 28 px wide, for the copy buttons. When neither pane takes a copy, as in split and absorb, it is 8 px wide.
 
@@ -308,7 +309,7 @@ One look marks a moved block wherever triad shows one (spec §4.3, §4.6, §5). 
 | Gutter mark | `M` in the move tone | Only the diff window, outside split and absorb. The top-pane gutters of the merge window hold pick targets, and the gutter of the result names the input of each line | `merge_view::diff::MOVE_MARK` |
 | Duplicate on the ruler | The tone of the copy in a 2 px outline in the conflict tone. Only the conflict tone, on a mark that is too short for both | The ruler of the merge window, over each copy that the result holds | `DUPLICATE_OUTLINE` in `ruler.rs` |
 
-In a region that is different, a top-pane line number is a toggle that picks its line (spec §4.4). It keeps the width and muted colour of the line-number column. The number of a picked line is bold, in the mark tone of its pane. There is no box or background, because the bands already tint the row, and the pick targets keep the state of the region. When a selection keeps part of a change, `◐` shows in both panes, in the text colour. The conflict tone stays for an unresolved conflict.
+In a region that is different, a top-pane line number is a toggle that picks its line (spec §4.4). It keeps the width and muted colour of the line-number column. The number of a picked line is bold, in the mark tone of its pane. Where that tone is less than 4.5:1 on the band of the row, the number takes the nearest lightness that gives 4.5:1. The note and the `−` of deleted lines do the same. There is no box or background, because the bands already tint the row, and the pick targets keep the state of the region. When a selection keeps part of a change, `◐` shows in both panes, in the text colour. The conflict tone stays for an unresolved conflict.
 
 - A press on a pill, and Go to Other End of Move (⇧⌘M), go to the other end with the blink of a jump. If a base line names the end, the base pane shows first.
 - Initials: `L` left, `R` right, `B` base, as the marks of the result gutter.

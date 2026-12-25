@@ -42,7 +42,7 @@ jj records conflicts in commits, so a rebase never stops. `triad-merge stack` sh
 
 jj can merge any number of parents, but `jj resolve` supports conflicts of two sides at most. This limit is in jj: it is the same for each merge tool, and for the merge editor of jj. `triad-merge resolve` does not use `jj resolve`. It opens a conflict of any number of sides, with one pane for each side. Pick the sides that you want in sequence, or edit the result. ([Guide](docs/USER-GUIDE.md#resolve-a-merge-of-three-or-more-parents))
 
-![A merge of three sides: the base at the far left, side 1, side 2 as a narrow strip with its number and the mark of each conflict, and side 3, over the result. Each title has a change ID, a description and a button to collapse the pane](images/sides.png)
+![A merge of three parents: side 1, side 2 and side 3 next to each other, each with the change ID and description of its parent, over the result. The badge shows conflict 1 of 2 with 3 of 3 sides](images/sides.png)
 
 ### Split into commits
 

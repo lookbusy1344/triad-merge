@@ -908,7 +908,7 @@ mod tests {
     }
 
     #[test]
-    fn more_sides_take_the_left_tone_then_the_right() {
+    fn more_sides_each_take_their_own_tone() {
         let inputs = Inputs::new(
             vec![text(b"a\n"), text(b"a\n"), text(b"a\n")],
             vec![text(b"a\n"), text(b"a\n")],
@@ -919,7 +919,7 @@ mod tests {
         let names = git_names();
         let headings = pane_headings(&d, PaneSet::sides(3), &names, Role::english);
         assert_eq!(roles(&headings), [Some("Side 1"), Some("Side 2"), None]);
-        assert_eq!(tones(&headings), [Tone::Left, Tone::Right, Tone::Right]);
+        assert_eq!(tones(&headings), [Tone::Left, Tone::Right, Tone::Side3]);
     }
 
     #[test]

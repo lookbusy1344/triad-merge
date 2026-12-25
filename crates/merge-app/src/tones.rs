@@ -1,5 +1,5 @@
-//! Colours for region tones (spec §5): left blue, right indigo, base yellow, conflict orange,
-//! edited purple, word-merged green, moved a faint teal by default. Bands are translucent so text and the active
+//! Colours for region tones (spec §5): left blue, right indigo, side 3 pink, side 4 green, base
+//! yellow, conflict orange, edited purple, word-merged green, moved a faint teal by default. Bands are translucent so text and the active
 //! line show through.
 //!
 //! A window builds its [`Palette`] from the settings' colours (spec §6.4) when it opens.
@@ -24,6 +24,8 @@ const CLEARED_LIGHTNESS_DARK: f32 = 0.65;
 pub(crate) struct Tones {
     left: Hsla,
     right: Hsla,
+    side_3: Hsla,
+    side_4: Hsla,
     base: Hsla,
     conflict: Hsla,
     edited: Hsla,
@@ -45,6 +47,8 @@ impl Tones {
         Self {
             left: pick(colours.left),
             right: pick(colours.right),
+            side_3: pick(colours.side_3),
+            side_4: pick(colours.side_4),
             base: pick(colours.base),
             conflict: pick(colours.conflict),
             edited: pick(colours.edited),
@@ -65,6 +69,8 @@ impl Tones {
         match tone {
             Tone::Left => self.left,
             Tone::Right => self.right,
+            Tone::Side3 => self.side_3,
+            Tone::Side4 => self.side_4,
             Tone::Base => self.base,
             Tone::Conflict => self.conflict,
             Tone::Edited => self.edited,
@@ -150,9 +156,11 @@ impl Default for Palette {
 mod tests {
     use super::*;
 
-    const TONES: [Tone; 9] = [
+    const TONES: [Tone; 11] = [
         Tone::Left,
         Tone::Right,
+        Tone::Side3,
+        Tone::Side4,
         Tone::Base,
         Tone::Both,
         Tone::Conflict,
@@ -212,6 +220,7 @@ mod tests {
             for (tone, hue) in [
                 (Tone::Left, 210.),
                 (Tone::Right, 245.),
+                (Tone::Side3, 320.),
                 (Tone::Base, 55.),
                 (Tone::Conflict, 25.),
                 (Tone::Edited, 275.),
@@ -221,11 +230,27 @@ mod tests {
                 let mark = tones.mark(tone);
                 assert!(rounds_from(mark, hue, 0.7, l), "{tone:?} {mark:?} dark {dark}");
             }
+            // The green of the light theme is darker, so that its text reads on white.
+            let side_4 = if dark { l } else { 0.3 };
+            assert!(rounds_from(tones.mark(Tone::Side4), 150., 0.7, side_4), "dark {dark}");
             assert!(rounds_from(tones.deleted(), 0., 0.7, l), "dark {dark}");
             assert!(rounds_from(tones.resolved, 140., 0.7, l), "dark {dark}");
         }
         assert!(rounds_from(palette.tones(false).current(), 88., 0.85, 0.4));
         assert!(rounds_from(palette.tones(true).current(), 88., 0.75, 0.55));
+    }
+
+    /// The mark of a side is also the colour of its small text: its number and its label.
+    #[test]
+    fn the_number_of_each_side_reads_on_the_background() {
+        const LEAST_CONTRAST: f32 = 4.5;
+        for (dark, background) in [(false, 0xff_ff_ff), (true, 0x0a_0a_0a)] {
+            for tone in [Tone::Left, Tone::Right, Tone::Side3, Tone::Side4] {
+                let mark = Rgba::from(Palette::default().tones(dark).mark(tone));
+                let ratio = crate::contrast::contrast(mark, rgb(background));
+                assert!(ratio >= LEAST_CONTRAST, "{tone:?} {ratio} dark {dark}");
+            }
+        }
     }
 
     #[test]
@@ -260,6 +285,8 @@ mod tests {
         let colours = Colours {
             left: Themed::both(Colour::rgb(0x01_00_00)),
             right: Themed::both(Colour::rgb(0x02_00_00)),
+            side_3: Themed::both(Colour::rgb(0x0d_00_00)),
+            side_4: Themed::both(Colour::rgb(0x0e_00_00)),
             base: Themed::both(Colour::rgb(0x03_00_00)),
             conflict: Themed::both(Colour::rgb(0x04_00_00)),
             edited: Themed::both(Colour::rgb(0x05_00_00)),
@@ -292,6 +319,7 @@ mod tests {
         assert!(got.into_iter().eq((1..=9).map(red)), "{got:?}");
         assert_eq!(tones.mark(Tone::Inherited), red(11));
         assert_eq!(tones.lookalike(), red(12));
+        assert_eq!([Tone::Side3, Tone::Side4].map(|tone| tones.mark(tone)), [red(13), red(14)]);
         assert_eq!(tones.conflict_badge(true), Hsla { a: 0.5, ..red(10) });
         assert_eq!(tones.conflict_badge(false), Hsla { a: 0.5, ..red(4) });
     }

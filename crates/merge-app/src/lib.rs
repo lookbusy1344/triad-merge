@@ -9,7 +9,6 @@ mod button;
 mod child_window;
 mod choice;
 pub mod conflict_view;
-#[cfg(test)]
 mod contrast;
 pub mod converge_window;
 mod corners;

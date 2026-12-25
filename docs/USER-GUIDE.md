@@ -282,7 +282,7 @@ triad-merge resolve                 # or the first conflicted file, then the nex
 
 The number of sides belongs to each file, not to the merge. If only two of the three parents change a file, its conflict has two sides, and `jj resolve PATH` opens it. `jj resolve` without a path stops at the first file that has more than two sides, and does not open the files after it. `triad-merge resolve` opens files of both types.
 
-![A merge of three sides: the base at the far left, side 1, side 2 as a narrow strip with its number and the mark of each conflict, and side 3, over the result. Each title has a change ID, a description and a button to collapse the pane](../images/sides.png)
+![A merge of three parents: side 1, side 2 and side 3 next to each other, each with the change ID and description of its parent, over the result. The badge shows conflict 1 of 2 with 3 of 3 sides](../images/sides.png)
 
 To resolve the merge:
 
@@ -290,7 +290,7 @@ To resolve the merge:
 2. Click the pick target (`◐`) of the side that you want. To keep more than one side, click their targets in the sequence that you want. You can also click line numbers to pick lines, or type in the result.
 3. Do the same for each conflict, then click Save & Exit (⌘Q). triad writes the result into the merge commit.
 
-- **Sides.** Each side has its own pane, in the order of the parents. The title gives the change ID and the description of the parent. The Left button (⌘1) picks side 1, and the Right button (⌘3) picks side 2. For the other sides, use the pick targets.
+- **Sides.** Each side has its own pane, in the order of the parents. The title gives the change ID and the description of the parent. Sides 1 to 4 each have a colour, and the result shows the text of a side in the colour of that side. From side 5, the four colours repeat. The Left button (⌘1) picks side 1, and the Right button (⌘3) picks side 2. For the other sides, use the pick targets.
 - **Sides that cancel.** triad counts the sides as jj shows them: jj removes pairs of terms that cancel. Thus one conflict in a file can keep fewer sides than the file has, such as `2 of 3 sides`. A side that jj removes from a conflict has no colour and no `!` there.
 - **Strips.** The window opens at most five panes, or fewer in a narrow window. The other sides are narrow strips with their number. To open a strip, click it. To give more space to the other panes, click the button after the title of a pane. The pane becomes a strip with the number of its side, or `B` for the base. The strip keeps the `!` of each conflict of that pane. This does not change the merge.
 - **Base.** ⌘B (Ctrl+B) shows the base at the far left. If the bases have different texts, each has its own pane: `Base 1`, `Base 2`. The first base always opens. Another base that does not fit is a strip.
