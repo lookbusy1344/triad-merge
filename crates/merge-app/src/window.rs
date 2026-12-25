@@ -60,7 +60,7 @@ use merge_view::heights::Heights;
 use merge_view::highlight::{CellSpans, Highlights};
 use merge_view::line_pick::{self, LineTarget};
 use merge_view::lookalikes::Marking;
-use merge_view::marks::{self, Band, InputLook, Tone};
+use merge_view::marks::{self, InputLook, Tone};
 use merge_view::merge_fold::{self, MergeFold, MergeOpened};
 use merge_view::moves::{self, MoveEnd};
 use merge_view::nav::{self, Pin, Sides, Target};
@@ -98,7 +98,7 @@ use crate::origin_column::{
 };
 use crate::output_watch::OutputWatch;
 use crate::pane_scroll::PaneScroll;
-use crate::pick_list::marked;
+use crate::pick_list::{self, marked};
 use crate::recorder::Recorded;
 use crate::recovery::{JournalTasks, Journaled as _};
 use crate::ruler;
@@ -180,9 +180,11 @@ pub(crate) const CHIP_TEXT_SCALE: f32 = 0.75;
 const CHIP_ALPHA: f32 = 0.18;
 const CHIP_RADIUS: Pixels = px(3.);
 const HEADING_PADDING: Pixels = px(3.);
-/// The least height of a pane heading that can have a button: the 18 px button, `HEADING_PADDING`
-/// above and below it, and `ACCENT_HEIGHT`.
-const HEADING_WITH_BUTTON: Pixels = px(26.);
+/// The least height of a pane heading: an 18 px button, `HEADING_PADDING` above and below it, and
+/// `ACCENT_HEIGHT` (STYLE.md § Pane headings).
+pub(crate) const HEADING_HEIGHT: Pixels = px(26.);
+/// The line height of heading text, relative to its size: the default of GPUI.
+const HEADING_LINE: f32 = 1.618;
 /// How much faster the role and the title of a pane heading shrink than the controls of its
 /// search. Thus the controls lose width only after the title has none.
 const TITLE_SHRINK: f32 = 1000.;
@@ -418,6 +420,12 @@ pub fn strip_cell_id(source: Source, display: usize) -> ElementId {
 #[must_use]
 pub fn strip_mark_id(source: Source, row: RowIx) -> ElementId {
     ElementId::Name(format!("strip-mark-{}-{row}", source_key(source)).into())
+}
+
+/// The letter of the conflict mark on `row` of top pane `pane`.
+#[must_use]
+pub fn input_mark_id(pane: usize, row: RowIx) -> ElementId {
+    ElementId::Name(format!("input-mark-{pane}-{row}").into())
 }
 
 /// The strip of `source` on the fold row at `row`.
@@ -1052,7 +1060,7 @@ impl MergeWindow {
         let tones = palette.tones(cx.theme().is_dark());
         let inherited = Inherited::find(&doc, &settings.parents);
         let cancelled = Cancelled::find(&doc);
-        let decorations = region_decorations(&marks::bands(&doc, &inherited), tones);
+        let decorations = region_decorations(&doc, &inherited, tones);
         let colouring = Colouring::new(language(&doc, settings), settings.syntax);
         let result = result_editor(&doc, settings, wrap, colouring, &recorded, window, cx);
         // `show_folds` sets the spacers once the window stands.
@@ -1316,8 +1324,8 @@ impl MergeWindow {
     /// The result's region bands as the core gives them now.
     #[must_use]
     pub fn core_result_bands(&self, cx: &App) -> Vec<RangeDecoration> {
-        let bands = marks::bands(self.session.document(), &self.inherited);
-        region_decorations(&bands, self.palette.tones(cx.theme().is_dark()))
+        let tones = self.palette.tones(cx.theme().is_dark());
+        region_decorations(self.session.document(), &self.inherited, tones)
     }
 
     #[must_use]
@@ -2365,14 +2373,7 @@ impl MergeWindow {
             heading(pane, self.panes.divided(pane), collapse, h, text, controls).into_any_element()
         });
         let headings = self.with_strips(panes, |source| self.strip_heading(source, cx));
-        // The headings have one height, so their bars are in line. In a wide merge it has space
-        // for the collapse button, so the rows stay in place when the last button goes.
-        let wide = matches!(self.panes, PaneSet::Sides { .. });
-        let inputs = h_flex()
-            .items_stretch()
-            .w_full()
-            .when(wide, |d| d.min_h(HEADING_WITH_BUTTON))
-            .children(headings);
+        let inputs = h_flex().items_stretch().w_full().children(headings);
         let r = &self.result_heading;
         let result =
             h_flex().w_full().child(heading(0, false, None, r, HeadingText::plain(&r.title), None));
@@ -2481,8 +2482,8 @@ impl MergeWindow {
             .tooltip(crate::tooltip::build(label))
             .flex()
             .flex_col()
-            .bg(theme.secondary)
-            .hover(|d| d.bg(theme.accent))
+            .bg(pick_list::shade(theme))
+            .hover(|d| d.bg(theme.secondary))
             .font_family(theme.font_family.clone())
             .child(h_flex().flex_1().justify_center().py(HEADING_PADDING).child(number))
             .child(div().h(ACCENT_HEIGHT).w_full().bg(accent))
@@ -2528,7 +2529,8 @@ impl MergeWindow {
                 tones.band(tone)
             }
         });
-        let mark = mark.filter(|_| display.sub == 0).map(|mark| {
+        let first = display.sub == 0 && self.rows.first_row(region) == display.row;
+        let mark = mark.filter(|_| first).map(|mark| {
             div()
                 .id(strip_mark_id(source, display.row))
                 .test_support()
@@ -2883,10 +2885,9 @@ impl MergeWindow {
                     .iter()
                     .any(|e| e.pane == pane && e.rows.contains(&index) && e.tinted());
                 let InputLook { tone, mark } = look;
-                // The strip runs down every display row of a marked row; the label shows on its
-                // first.
+                // The strip runs down every row of a marked region; the label shows on its first.
                 let input_mark =
-                    mark.map(|mark| (head.then_some(mark.label), tones.mark(mark.tone)));
+                    mark.map(|mark| (pickable.then_some(mark.label), tones.mark(mark.tone)));
                 let band =
                     moved.then(|| tones.band(MOVE_TONE)).or_else(|| {
                         tone.map(|tone| {
@@ -3039,7 +3040,7 @@ impl MergeWindow {
                             cx,
                         ))
                     })
-                    .child(input_mark_cell(input_mark))
+                    .child(input_mark_cell(input_mark_id(pane, index), input_mark))
                     .child(cell_text(
                         text_id,
                         text.map(|(text, _)| text),
@@ -3326,8 +3327,11 @@ fn line_number_cell(
 
 /// A top pane's conflict mark slot, laid out as the result's gutter mark: the mark's letter
 /// centred in its colour, then a strip in that colour, then [`LINE_NUMBER_GAP`] before the
-/// text. Without a letter, on a row a marked row wraps to, the strip alone.
-fn input_mark_cell(mark: Option<(Option<&'static str>, gpui_kit::Hsla)>) -> impl IntoElement {
+/// text. Without a letter, on the rows after the first of a region, the strip alone.
+fn input_mark_cell(
+    id: ElementId,
+    mark: Option<(Option<&'static str>, gpui_kit::Hsla)>,
+) -> impl IntoElement {
     let colour = mark.map(|(_, colour)| colour);
     let label = mark.and_then(|(label, _)| label);
     h_flex()
@@ -3340,7 +3344,9 @@ fn input_mark_cell(mark: Option<(Option<&'static str>, gpui_kit::Hsla)>) -> impl
                 .flex()
                 .justify_center()
                 .when_some(colour, gpui_kit::Styled::text_color)
-                .when_some(label, |d, label| d.child(SharedString::new_static(label))),
+                .children(label.map(|label| {
+                    div().id(id).test_support().child(SharedString::new_static(label))
+                })),
         )
         .child(div().w(INPUT_MARK_STRIP_WIDTH).h_full().when_some(colour, gpui_kit::Styled::bg))
 }
@@ -3734,10 +3740,16 @@ pub(crate) struct HeadingLook {
     pub accent: Hsla,
 }
 
+/// The height of a pane heading over text of `text_size`: room for a button and for its own line.
+pub(crate) fn heading_height(text_size: Pixels) -> Pixels {
+    let line = (text_size * HEADING_TEXT_SCALE * HEADING_LINE).ceil();
+    (line + HEADING_PADDING * 2. + ACCENT_HEIGHT).max(HEADING_HEIGHT)
+}
+
 /// A pane's heading: a role chip, when it has one, then its title, then the chip of the
 /// commit its input shows, over a bar in its tone. It lines up with its pane: the same width
 /// and the same divider on its left.
-fn pane_heading(
+pub(crate) fn pane_heading(
     look: HeadingLook,
     pane: usize,
     collapse: Option<AnyElement>,
@@ -3790,7 +3802,8 @@ fn pane_heading(
     v_flex()
         .flex_1()
         .min_w_0()
-        .bg(theme.secondary)
+        .h(heading_height(text_size))
+        .bg(pick_list::shade(theme))
         .font_family(theme.font_family.clone())
         .when(divided, |d| d.border_l(PANE_DIVIDER).border_color(theme.border))
         .child(
@@ -4005,28 +4018,32 @@ fn result_spacers(
     ResultSpacers { spacers, notes, placeholders: regions }
 }
 
-/// A full-line band and a gutter mark for each band of the result (`marks::bands`).
-fn region_decorations(bands: &[Band], tones: &Tones) -> Vec<RangeDecoration> {
-    bands
-        .iter()
-        .map(|band| {
-            let mark = GutterMark::new(band.mark.label, tones.mark(band.mark.tone));
-            let mark = if band.mark.takes_press() { mark.clickable() } else { mark };
-            let fill = if band.inherited {
-                tones.inherited_band(band.tone)
-            } else {
-                tones.band(band.tone)
-            };
-            let decoration = RangeDecoration::new(band.bytes.clone())
-                .with_style(RangeDecorationStyle::FullLine)
-                .with_color(fill)
-                .with_gutter_mark(mark);
-            match band.border {
-                Some(tone) => decoration.with_border(tones.mark(tone)),
-                None => decoration,
-            }
-        })
-        .collect()
+/// The strength of the line between the blocks of a conflict, in the tone of its frame.
+const DIVIDER_ALPHA: f32 = 0.35;
+
+/// A full-line band and a gutter mark for each band of the result (`marks::bands`), then one
+/// frame round each unresolved conflict (`marks::frames`).
+fn region_decorations(
+    doc: &MergeDocument,
+    inherited: &Inherited,
+    tones: &Tones,
+) -> Vec<RangeDecoration> {
+    let full_line = |bytes: Range<usize>, fill: Hsla| {
+        RangeDecoration::new(bytes).with_style(RangeDecorationStyle::FullLine).with_color(fill)
+    };
+    let bands = marks::bands(doc, inherited).into_iter().map(|band| {
+        let tone = tones.mark(band.mark.tone);
+        let mark = GutterMark::new(band.mark.label, tone);
+        let mark = if band.mark.takes_press() { mark.clickable() } else { mark };
+        let fill =
+            if band.inherited { tones.inherited_band(band.tone) } else { tones.band(band.tone) };
+        let decoration = full_line(band.bytes, fill).with_gutter_mark(mark);
+        if band.divided { decoration.with_divider(tone.opacity(DIVIDER_ALPHA)) } else { decoration }
+    });
+    let frames = marks::frames(doc, inherited).into_iter().map(|(bytes, tone)| {
+        full_line(bytes, gpui_kit::transparent_black()).with_border(tones.mark(tone))
+    });
+    bands.chain(frames).collect()
 }
 
 impl MergeWindow {
@@ -4164,6 +4181,7 @@ impl Render for MergeWindow {
                 self.render_toolbar(ticks, window, cx),
                 cx.theme().is_dark(),
                 window.is_fullscreen(),
+                pick_list::shade(cx.theme()),
             ))
             .children(render_banner(self.settings_errors.as_ref(), |v| &mut v.settings_errors, cx))
             .children(self.render_notice(cx))
@@ -4292,10 +4310,8 @@ mod tests {
             merge_core::document::Labels::none(),
         )
         .expect("no labels");
-        let decorations = region_decorations(
-            &marks::bands(&doc, &Inherited::NONE),
-            Palette::default().tones(false),
-        );
+        let decorations =
+            region_decorations(&doc, &Inherited::NONE, Palette::default().tones(false));
         let marks: Vec<_> = decorations
             .iter()
             .filter_map(RangeDecoration::gutter_mark)
@@ -4307,7 +4323,7 @@ mod tests {
         let inherited = Inherited::find(&doc, &[doc.inputs().clone()]);
         let palette = Palette::default();
         let tones = palette.tones(false);
-        let decorations = region_decorations(&marks::bands(&doc, &inherited), tones);
+        let decorations = region_decorations(&doc, &inherited, tones);
         let conflict: Vec<_> = decorations[3..]
             .iter()
             .map(|d| (d.color(), d.border(), d.gutter_mark().map(GutterMark::color)))
@@ -4316,8 +4332,10 @@ mod tests {
         assert_eq!(
             conflict,
             [
-                (Some(tones.inherited_band(Tone::Left)), grey, flag),
-                (Some(tones.inherited_band(Tone::Right)), grey, flag),
+                (Some(tones.inherited_band(Tone::Left)), None, flag),
+                (Some(tones.inherited_band(Tone::Right)), None, flag),
+                // One frame round both blocks.
+                (Some(gpui_kit::transparent_black()), grey, None),
             ]
         );
         assert_ne!(tones.inherited_band(Tone::Left), tones.band(Tone::Left));

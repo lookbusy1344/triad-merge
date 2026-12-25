@@ -243,7 +243,7 @@ stays-in = Blijft in { $source }
 stays-no-commit = Blijft in { $source }: geen enkele commit schreef al zijn regels
 stays-would-conflict = Blijft in { $source }: het zou een conflict geven in { $change }
 stays-whole-path = Blijft in { $source }: een heel bestand gaat alleen waar je het heen stuurt
-working-copy-stale = De werkkopie is verouderd: voer jj workspace update-stale uit
+working-copy-stale = Werkkopie is verouderd: voer jj workspace update-stale uit
 index-left-alone = Het conflict is buiten triad veranderd: de git-index blijft zoals hij is
 absorb-skipped = { $path } overgeslagen: { $reason }
 

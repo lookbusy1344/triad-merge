@@ -3,14 +3,15 @@
 use crate::common;
 use merge_core::index::RegionIx;
 
-use common::{act, caret, doc, open, open_with, set_caret, texts};
+use common::{act, caret, doc, open, open_with, set_caret, shown, texts};
 use gpui_kit::Action as _;
 use gpui_kit::base::input::AddCursorBelow;
 use gpui_kit::component::input::RangeDecoration;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, Pixels, Size, TestAppContext, px, size};
 use merge_app::window::{
-    RESULT_ID, cell_frame_id, cell_id, cell_text_id, edge_bar_id, line_pick_id, pick_glyph_id,
+    RESULT_ID, cell_frame_id, cell_id, cell_text_id, edge_bar_id, input_mark_id, line_pick_id,
+    pick_glyph_id,
 };
 use merge_app::{MergeWindow, WindowSettings};
 use merge_config::settings::DEFAULT_FONT_SIZE;
@@ -805,6 +806,17 @@ fn line_numbers_follow_the_pick_target_and_precede_the_conflict_mark(cx: &mut Te
         found,
         [(PICK_SLOT, digits, AFTER_NUMBERS), (PICK_SLOT + DIVIDER, digits, AFTER_NUMBERS)]
     );
+}
+
+#[gpui_kit::test]
+fn a_top_pane_marks_a_conflict_on_its_first_row(cx: &mut TestAppContext) {
+    // Row 0 is `a`, rows 1 to 3 are the conflict.
+    let (window, _) = open(cx, doc("a\n1\n2\n3\nz\n", "a\nL\nL\nL\nz\n", "a\nR\nR\nR\nz\n"));
+    for pane in 0..2 {
+        let marks =
+            [0, 1, 2, 3, 4].map(|row| shown(cx, window, input_mark_id(pane, RowIx::new(row))));
+        assert_eq!(marks, [false, true, false, false, false], "pane {pane}");
+    }
 }
 
 /// The caret blinks every 500 ms and rests, shown, 10 s after the last key, click or focus

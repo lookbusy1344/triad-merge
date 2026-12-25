@@ -4,12 +4,12 @@
 
 mod jj_repo {
 
-    use crate::common::tool_window::{Kind, assert_frame, assert_refresh};
+    use crate::common::tool_window::{Kind, ROW_PADDING, assert_frame, assert_refresh};
     use crate::common::{
-        click_and_wait as click, label, only_window, press_and_wait as press, windows,
+        act, bounds, click_and_wait as click, label, only_window, press_and_wait as press, windows,
     };
+    use gpui_kit::test::TestWindowExt;
     use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-    use merge_app::MergeWindow;
     use merge_app::diff_window::DiffWindow;
     use merge_app::dir_window::DirWindow;
     use merge_app::evolog_window::{
@@ -17,6 +17,7 @@ mod jj_repo {
         file_id, version_id,
     };
     use merge_app::{ExitCode, WindowSettings};
+    use merge_app::{MergeWindow, chip_id};
     use merge_core::diff::DiffOptions;
     use merge_core::diff2::Side;
     use merge_session::dir_diff::{Change, Content};
@@ -117,6 +118,24 @@ mod jj_repo {
         let labels = row_labels(cx, &at);
         assert!(labels[0].starts_with("working copy "), "{labels:?}");
         assert!(labels[1..].iter().all(|l| !l.starts_with("working copy ")), "{labels:?}");
+    }
+
+    #[gpui_kit::test]
+    fn the_ids_of_all_the_versions_start_in_one_column(cx: &mut TestAppContext) {
+        let fixture = Fixture::new();
+        let [child, ..] = edited_after_a_rebase(&fixture);
+        let started = start(cx, &fixture, &child.change_id);
+        let mut lefts = Vec::new();
+        act(cx, started.window, |window, cx| {
+            window.render_frame(cx);
+            lefts = (0..3)
+                .map(|v| window.within(version_id(v)).find(chip_id(0)).bounds().left())
+                .collect();
+        });
+        assert_eq!(lefts, [lefts[0]; 3]);
+        // The mark of the current version is before the column.
+        let row = bounds(cx, started.window, version_id(0));
+        assert!(lefts[0] > row.left() + ROW_PADDING, "{lefts:?} in {row:?}");
     }
 
     const NO_DIFFERENCE: &str = "No difference from the current version";

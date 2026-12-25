@@ -428,9 +428,12 @@ impl HistoryWindow {
     fn render_versions(&self, cx: &mut Context<Self>) -> impl Iterator<Item = impl IntoElement> {
         self.versions.iter().enumerate().map(|(v, version)| {
             let state = State { selected: self.selection.is_selected(v), ..State::default() };
-            let compare = Some(Self::compare_button(v, cx));
+            let controls = pick_list::Controls {
+                button: Some(Self::compare_button(v, cx)),
+                ..Default::default()
+            };
             let content = strings::history_version(version);
-            pick_list::row_with(version_id(v), &content, state, compare, cx).on_click(cx.listener(
+            pick_list::row_with(version_id(v), &content, state, controls, cx).on_click(cx.listener(
                 move |this, _: &ClickEvent, _, cx| {
                     this.selection.select(v);
                     this.open_version(v, Against::Previous, cx);
@@ -453,10 +456,15 @@ impl Render for HistoryWindow {
             cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx)),
         );
         let this = cx.entity().downgrade();
-        tool_window::frame(&self.fit, self.title.clone(), window, cx, move |_, cx| {
+        let bar = tool_window::Bar {
+            title: self.title.clone(),
+            summary: Some((SUMMARY_ID, summary)),
+            note: None,
+            buttons: [refresh],
+        };
+        tool_window::frame(&self.fit, bar, window, cx, move |_, cx| {
             this.update(cx, HistoryWindow::close_requested).unwrap_or(true)
         })
-        .child(tool_window::header(SUMMARY_ID, summary, [refresh], cx))
         .children(tool_window::status(NOTE_ID, self.note.as_ref(), cx))
         .child(
             tool_window::body().child(pick_list::with_scrollbar(

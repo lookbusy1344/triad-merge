@@ -4,20 +4,20 @@
 use gpui_kit::component::menu::AppMenuBar;
 use gpui_kit::component::{GlobalState, TitleBar, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, Entity, IntoElement, Menu, ParentElement as _, Pixels, Styled as _, Window,
-    WindowOptions, prelude::FluentBuilder as _, px,
+    AnyElement, App, Entity, Hsla, IntoElement, Menu, ParentElement as _, Pixels, Styled as _,
+    Window, WindowOptions, prelude::FluentBuilder as _, px,
 };
 
 use crate::{Cancel, ViewTicks, strings, toolbar};
 
 pub(crate) const IN_WINDOW: bool = !cfg!(target_os = "macos");
 
-/// The window options a window with a toolbar starts from: it draws its own title bar.
+/// The window options of a window that draws its own title bar: a merge, diff or tool window.
 pub(crate) fn window_options() -> WindowOptions {
     WindowOptions { app_id: Some(strings::PROGRAM.to_owned()), ..TitleBar::window_options() }
 }
 
-/// The window options of a window without a menu bar.
+/// The window options of a window with the title bar of the system: a dialog.
 pub(crate) fn plain_options() -> WindowOptions {
     WindowOptions { app_id: Some(strings::PROGRAM.to_owned()), ..WindowOptions::default() }
 }
@@ -70,15 +70,22 @@ impl WindowMenu {
 /// gpui-component's full-screen inset, 0.75 rem. A padding triad sets replaces the inset.
 const FULL_SCREEN_INSET: Pixels = px(12.);
 
+/// An empty title bar on `fill`, the chrome tone, which gives up the room of the traffic
+/// lights in full screen on macOS.
+pub(crate) fn title_bar(full_screen: bool, fill: Hsla) -> TitleBar {
+    TitleBar::new().bg(fill).when(full_screen && !IN_WINDOW, |bar| bar.pl(FULL_SCREEN_INSET))
+}
+
 /// The top of a window with a toolbar: the title bar, then `tools`. On Linux and Windows the
 /// title bar holds the mark and the menus `bar`, and its close button cancels, as the key
 /// does, so that unsaved work is asked about. On macOS, where `bar` is none, it holds `tools`
-/// beside the traffic lights; in full screen, which hides them, it gives up their room.
+/// beside the traffic lights; in full screen, which hides them, it gives up their room. `fill` is the chrome tone.
 pub(crate) fn render(
     bar: Option<&Entity<AppMenuBar>>,
     tools: impl IntoElement,
     dark: bool,
     full_screen: bool,
+    fill: Hsla,
 ) -> AnyElement {
     match bar.cloned() {
         Some(bar) => v_flex()
@@ -86,15 +93,13 @@ pub(crate) fn render(
             .flex_none()
             .child(
                 TitleBar::new()
+                    .bg(fill)
                     .on_close_window(|_, window, cx| window.dispatch_action(Box::new(Cancel), cx))
                     .child(h_flex().gap_2().child(toolbar::mark(dark)).child(bar)),
             )
             .child(tools)
             .into_any_element(),
-        None => TitleBar::new()
-            .when(full_screen, |bar| bar.pl(FULL_SCREEN_INSET))
-            .child(tools)
-            .into_any_element(),
+        None => title_bar(full_screen, fill).child(tools).into_any_element(),
     }
 }
 

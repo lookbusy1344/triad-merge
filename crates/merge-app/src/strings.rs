@@ -547,6 +547,11 @@ pub(crate) enum Standing {
     Other,
 }
 
+/// The mark of the current version of an evolog: jj's `@` when it is the working copy.
+pub(crate) fn current_version_mark(working_copy: bool) -> SharedString {
+    if working_copy { SharedString::new_static(WORKING_COPY_MARK) } else { t!("version-current") }
+}
+
 pub(crate) fn evolog_version(version: &ChangeVersion, standing: Standing) -> Row {
     let commit = ShortId {
         text: version.short_commit().to_owned().into(),
@@ -578,7 +583,7 @@ pub(crate) fn evolog_version(version: &ChangeVersion, standing: Standing) -> Row
         Standing::Current { working_copy: true } => marked_working_copy(row),
         Standing::Current { working_copy: false } => {
             let label = format!("{} {}", t!("version-current"), row.label()).into();
-            Row { label: Some(label), mark: Some(t!("version-current")), ..row }
+            Row { label: Some(label), mark: Some(current_version_mark(false)), ..row }
         }
         Standing::Unchanged | Standing::Other => row,
     }
@@ -1056,8 +1061,12 @@ pub(crate) fn absorb_source(absorbed: &Absorbed) -> SharedString {
     }
 }
 
+/// The start of a trail that counts, in the accessible name of its row. The row does not draw
+/// it, because the space before the trail sets the count apart.
+pub(crate) const TRAIL_SEPARATOR: &str = "· ";
+
 fn with_hunks(hunks: usize) -> Option<SharedString> {
-    (hunks > 0).then(|| format!("· {}", t!("count-hunks", count = hunks)).into())
+    (hunks > 0).then(|| format!("{TRAIL_SEPARATOR}{}", t!("count-hunks", count = hunks)).into())
 }
 
 /// What Apply did: the hunks moved and the commits they went into, the hunks that stay in
@@ -1291,9 +1300,15 @@ pub(crate) enum SplitBlock {
 
 /// A new commit, from 1, with the number of changes going there when any.
 pub(crate) fn split_commit(number: usize, changes: usize) -> Row {
+    let text: SharedString = t!("split-commit", number = number).into();
+    let trail = with_hunks(changes);
+    // The name holds the number, so the accessible name leaves out the chip.
+    let label = Row { text: text.clone(), trail: trail.clone(), ..Row::default() }.label();
     Row {
-        text: t!("split-commit", number = number).into(),
-        trail: (changes > 0).then(|| format!("· {}", t!("count-hunks", count = changes)).into()),
+        lead: vec![Part::Plain(number.to_string().into())],
+        text,
+        trail,
+        label: Some(label),
         ..Row::default()
     }
 }
@@ -1315,7 +1330,7 @@ pub(crate) fn split_save() -> SharedString {
 
 /// A commit that Save wrote: its change ID, its description and the number of its changes.
 pub(crate) fn split_saved(commit: &ChangeInfo, changes: usize) -> Row {
-    let trail = Some(format!("· {}", t!("count-hunks", count = changes)).into());
+    let trail = Some(format!("{TRAIL_SEPARATOR}{}", t!("count-hunks", count = changes)).into());
     Row { trail, ..described(commit, false) }
 }
 
@@ -1342,7 +1357,7 @@ pub(crate) fn split_description(number: usize) -> SharedString {
 /// The source as a choice, with the number of changes that stay when any. The working-copy
 /// commit takes jj's `@`. In git, the source is the working copy.
 pub(crate) fn split_keep(listed: &Split, changes: usize) -> Row {
-    let trail = (changes > 0).then(|| format!("· {}", t!("count-hunks", count = changes)).into());
+    let trail = with_hunks(changes);
     match listed.repo {
         RepoKind::Git => Row { text: t!("working-copy"), trail, ..Row::default() },
         RepoKind::Jj => {

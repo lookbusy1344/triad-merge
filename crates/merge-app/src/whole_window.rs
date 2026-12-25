@@ -20,8 +20,6 @@ use crate::tool_window::{self, Note};
 use crate::window::Opening;
 use crate::{ExitCode, SaveAndExit, strings};
 
-/// The element ids tests look up.
-pub const SUMMARY_ID: &str = "whole-summary";
 pub const SAVE_ID: &str = "whole-save";
 pub const NOTE_ID: &str = "whole-note";
 const LIST_ID: &str = "whole-list";
@@ -35,7 +33,7 @@ pub fn version_id(side: usize) -> ElementId {
     ElementId::Name(format!("whole-version-{side}").into())
 }
 
-/// The window's size (`docs/STYLE.md`): the header, two rows, and room for an error of two
+/// The window's size (`docs/STYLE.md`): the title bar, two rows, and room for an error of two
 /// lines.
 const WINDOW_WIDTH: Pixels = px(520.);
 const WINDOW_HEIGHT: Pixels = px(136.);
@@ -157,10 +155,15 @@ impl Render for WholeWindow {
             tool_window::write_button(SAVE_ID, strings::menu::save_and_exit(), self.saving, cx)
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.save(cx)));
         let this = cx.entity().downgrade();
-        tool_window::frame(&self.fit, self.title.clone(), window, cx, move |_, cx| {
+        let bar = tool_window::Bar {
+            title: self.title.clone(),
+            summary: None,
+            note: None,
+            buttons: [save],
+        };
+        tool_window::frame(&self.fit, bar, window, cx, move |_, cx| {
             this.update(cx, WholeWindow::close_requested).unwrap_or(true)
         })
-        .child(tool_window::header(SUMMARY_ID, Some(self.title.clone()), [save], cx))
         .children(tool_window::status(NOTE_ID, self.note.as_ref(), cx))
         .child(
             // Inside the frame, which closes on Save & Exit: this window has a choice to save.

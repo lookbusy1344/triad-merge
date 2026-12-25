@@ -7,11 +7,11 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity, IntoElement as _,
-    SharedString, Window,
+    AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity, Focusable as _,
+    IntoElement as _, SharedString, Window,
 };
 
-use crate::pick_list::{self, State};
+use crate::pick_list::{self, Row, State};
 use crate::route_view::{self, FIRST_TARGET, KEYED_TARGETS};
 use crate::strings::{self, SplitBlock};
 use crate::tool_window;
@@ -74,7 +74,6 @@ impl Chosen {
 pub(crate) struct RowState {
     pub chosen: Chosen,
     pub state: State,
-    pub band_opacity: f32,
 }
 
 pub(crate) struct NewCommits {
@@ -279,8 +278,9 @@ impl NewCommits {
         })
     }
 
-    /// The row of each new commit over its description field, on a band of its colour. Each
-    /// row holds the button that removes it with `remove`.
+    /// The row of each new commit, on a card with a stripe of its colour: its number, its
+    /// description field, its count and the button that removes it with `remove`. A click on
+    /// the row puts the caret in the field.
     pub(crate) fn rows<T: 'static>(
         &self,
         shown: &RowState,
@@ -295,14 +295,23 @@ impl NewCommits {
             .map(|(ix, field)| {
                 let commit = ix + 1;
                 let target = self.target(commit);
-                let content = (self.labels.row)(target, commit, changes(target));
-                let button = self.remove_button(commit, remove, cx);
-                let row = pick_list::row_with(row_id(commit), &content, shown.state, button, cx);
-                let chosen = shown.chosen.is(Some(target));
-                let field = (field, description_id(commit), (self.labels.description)(commit));
-                let field = (field, self.locked);
                 let colour = route_view::target_colour(target);
-                route_view::commit_with_field(row, chosen, colour, field, shown.band_opacity, cx)
+                let content = Row {
+                    chip: Some(route_view::chip_colour(target)),
+                    ..(self.labels.row)(target, commit, changes(target)).counting(changes(target))
+                };
+                let input = route_view::description_input(field)
+                    .id(description_id(commit))
+                    .aria_label((self.labels.description)(commit))
+                    .readonly(self.locked);
+                let controls = pick_list::Controls {
+                    field: Some(input.into_any_element()),
+                    button: self.remove_button(commit, remove, cx),
+                };
+                let row = pick_list::row_with(row_id(commit), &content, shown.state, controls, cx);
+                let chosen = shown.chosen.is(Some(target));
+                let focus = field.read(cx).focus_handle(cx);
+                pick_list::choice_in(row, chosen, colour, Some(focus), cx).into_any_element()
             })
             .collect()
     }

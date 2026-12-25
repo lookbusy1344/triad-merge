@@ -7,6 +7,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use gpui_kit::base::ObservedElement;
 use gpui_kit::component::{ActiveTheme as _, TITLE_BAR_HEIGHT, TitleBar, v_flex};
 use gpui_kit::{
     AnyElement, App, Bounds, Decorations, Div, InteractiveElement as _, IntoElement,
@@ -14,7 +15,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, canvas, div, size,
 };
 
-/// The title bar of a window without a toolbar.
+/// The title in a title bar.
 pub const TITLE_BAR_ID: &str = "window-title-bar";
 
 /// Whether triad draws the window's frame: client-side decorations.
@@ -67,6 +68,21 @@ impl Fit {
     }
 }
 
+/// The title of a window in its title bar, on a line as tall as a button, which ends in an ellipsis where it is too long.
+pub(crate) fn title(title: SharedString, cx: &App) -> ObservedElement<Stateful<Div>> {
+    div()
+        .id(TITLE_BAR_ID)
+        .test_support()
+        .role(Role::Label)
+        .aria_label(title.clone())
+        .min_w_0()
+        .line_height(crate::button::HEIGHT)
+        .truncate()
+        .text_xs()
+        .text_color(cx.theme().foreground)
+        .child(title)
+}
+
 /// The title bar of a window without a toolbar, where triad draws the frame: `title` and the
 /// window's controls, whose close button runs `close`. None where the system draws the frame
 /// and its own title bar.
@@ -79,18 +95,7 @@ pub(crate) fn title_bar(
     app_drawn(window).then(|| {
         TitleBar::new()
             .on_close_window(move |_, window, cx| close(window, cx))
-            .child(
-                div()
-                    .id(TITLE_BAR_ID)
-                    .test_support()
-                    .role(Role::Label)
-                    .aria_label(title.clone())
-                    .min_w_0()
-                    .truncate()
-                    .text_xs()
-                    .text_color(cx.theme().foreground)
-                    .child(title),
-            )
+            .child(self::title(title, cx))
             .into_any_element()
     })
 }

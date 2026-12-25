@@ -6,9 +6,8 @@ use std::path::PathBuf;
 use gpui_kit::TestAppContext;
 use gpui_kit::component::ActiveTheme as _;
 use merge_app::ExitCode;
-use merge_app::whole_window::{
-    self, NOTE_ID, SAVE_ID, SUMMARY_ID, WholeStart, WholeWindow, version_id,
-};
+use merge_app::decorations::TITLE_BAR_ID;
+use merge_app::whole_window::{self, NOTE_ID, SAVE_ID, WholeStart, WholeWindow, version_id};
 use merge_config::settings::{DEFAULT_COLOURS, Theme};
 use merge_content::ByteLimit;
 use merge_core::merge3::{LEFT, RIGHT};
@@ -66,8 +65,8 @@ fn opened(cx: &mut TestAppContext, left: Option<&[u8]>, right: &[u8]) -> Opened 
 fn the_window_names_the_path_and_its_two_versions_with_the_change_kept(cx: &mut TestAppContext) {
     let opened = opened(cx, Some(BEFORE), AFTER);
     let window = opened.started.window;
-    assert_frame(cx, window, SUMMARY_ID, (SAVE_ID, Kind::Text), version_id(LEFT));
-    assert_eq!(label(cx, window, SUMMARY_ID), "img/a.png");
+    assert_frame(cx, window, None, (SAVE_ID, Kind::Text), version_id(LEFT));
+    assert_eq!(label(cx, window, TITLE_BAR_ID), "img/a.png");
     assert_eq!(label(cx, window, version_id(LEFT)), "Parent Binary file 3 bytes");
     assert_eq!(label(cx, window, version_id(RIGHT)), "Change Binary file 5 bytes");
     let selected = [LEFT, RIGHT].map(|side| is_selected(cx, window, version_id(side)));

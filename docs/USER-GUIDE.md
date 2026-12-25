@@ -111,13 +111,13 @@ Edit → Copy as Patch copies all of the diff as a unified patch, in the format 
 
 ### The directory list
 
-If you give two directories, `diff` shows a list of the files that are different. The header shows the number of files. An icon shows how each file changed: added, modified, deleted or moved. A copy has the added icon. Put the pointer on the icon to see the name of the change. The list shows the file name first, then its directory.
+If you give two directories, `diff` shows a list of the files that are different. The title bar shows the number of files. An icon shows how each file changed: added, modified, deleted or moved. A copy has the added icon. Put the pointer on the icon to see the name of the change. The list shows the file name first, then its directory.
 
 Press Enter or click a file to open it in the diff window. An image opens in the image window. When you close that window, the list shows again. The list includes binary files, but they do not open.
 
 A renamed or moved file shows one time in the list, with `from old.rs` at the end. This also applies if the file has edits but keeps half of its bytes. The file opens against its old file, as `jj diff` pairs renames. A new file can keep half of the bytes of a modified file. It then has `copied from a.rs` at the end, and opens against the old side of that file, as `jj diff` finds copies.
 
-<img src="../images/dirs.png" width="521" alt="The directory list: twelve changed files, each with an icon for how it changed, two renames and a copy naming their source">
+<img src="../images/dirs.png" width="520" alt="The directory list: twelve changed files, each with an icon for how it changed, two renames and a copy naming their source">
 
 ### The image window
 
@@ -326,7 +326,7 @@ To compare a version with the working-copy file, click the compare button at the
 
 Only one diff window can be open at a time. When it closes, the list loads again, and a save shows as a new version at the top. To exit with code 0, close the history window, or press Escape or ⌘W.
 
-<img src="../images/history.png" width="601" alt="The history window: seven versions of src/upload.py, newest first, each with its operation, local time, description and a compare icon button">
+<img src="../images/history.png" width="600" alt="The history window: seven versions of src/upload.py, newest first, each with its operation, local time, description and a compare icon button">
 
 The windows show times as `jj log` does, in local time: `2026-11-13 15:35:02`. `--list` prints the same list, with each time in its own offset:
 
@@ -362,7 +362,7 @@ Select a version with a click, or with ↑ and ↓. The lower half then shows th
 
 Only one diff window can be open at a time. If you open a different file, triad brings the diff window to the front. To exit with code 0, close the evolog window, or press Escape or ⌘W.
 
-<img src="../images/evolog.png" width="521" alt="The evolog window: nine versions of a change, newest first, the top one marked @; below them the three files the change edited since the selected version">
+<img src="../images/evolog.png" width="520" alt="The evolog window: nine versions of a change, newest first, the top one marked @; below them the three files the change edited since the selected version">
 
 The directory window of `diff --since` has the title `CHANGE since SHORT`. A file opens in the diff window. The earlier version, after the rebase, is on the left, and the change is on the right. The two sides are read-only, because the comparison is between two commits, not between files on disk.
 
@@ -386,7 +386,7 @@ triad-merge converge                             # a window with the divergent c
 triad-merge converge -r 'change_id(xyz)'         # only change xyz
 ```
 
-<img src="../images/converge.png" width="521" alt="The converge window: two divergent changes; the open one has an outline round its values and its two copies, a red triangle with the number of its conflicts, and a button for each copy at the parents and the description; below them a conflicted file and two merged files">
+<img src="../images/converge.png" width="520" alt="The converge window: two divergent changes; the open one has an outline round its values and its two copies, a red triangle with the number of its conflicts, and a button for each copy at the parents and the description; below them a conflicted file and two merged files">
 
 The window lists the changes, with the lowest change at the bottom, and opens on that change. For each change, triad merges the files of all the copies into one new commit, the merged commit. The window is a preview: triad writes nothing until you click Done. An outline marks the selected change, which shows the values of the merged commit over the copies. The copies have the numbers of jj: `/0` is `CHANGE/0` on the command line. jj finds the parents, the description, the author and the files from the evolog of the change. If only one copy changed a value, that value goes into the merged commit. If the copies changed a value in different ways, the window starts with that of the newest copy.
 
@@ -487,7 +487,7 @@ To open the conflict of a path in the merge window, click the path. Alternativel
 
 If a merge window is open, Preview Save shows the effect of a save on the conflicts of each descendant. As each jj command does, Preview Save first records a snapshot of the working copy. It changes nothing else. To end the run, close the stack window, or press Escape or ⌘W. The exit code is 0 if no conflicted commit is left, and 1 if conflicted commits are left. If no commit has a conflict, `stack` opens no window and exits with code 0.
 
-<img src="../images/stack.png" width="421" alt="The stack window: four conflicted commits, each with its conflicted files">
+<img src="../images/stack.png" width="420" alt="The stack window: four conflicted commits, each with its conflicted files">
 
 `stack --list` prints the same list, and exits with the same codes.
 
@@ -561,7 +561,7 @@ In the window:
 
 #### Add a new commit
 
-Some changes in `@` can be new work that belongs to no commit in the stack. Click `+` over the commits to add a new commit, and type its description in the field under its row. A new commit takes hunks that stay, and whole paths such as new files.
+Some changes in `@` can be new work that belongs to no commit in the stack. Click `+` over the commits to add a new commit, and type its description in the field next to its number. A new commit takes hunks that stay, and whole paths such as new files.
 
 The button next to `+` sets the placement, as in Split into commits. The footer shows where the new commits go.
 
@@ -667,7 +667,7 @@ Absorb and Split into commits share the layout, the dots, the gutter marks, the 
 | Targets | Mutable commits that exist, newest first, then new commits, up to nine in all | New commits, commit 1 first, up to nine |
 | Start | Each hunk is in the commit that last changed its lines | Each change is in `@` |
 | Items | Hunks of text files, deleted files included. New files, mode changes and symlinks are whole paths. They go into new commits, and into the commits after the last commit that changes their path | Hunks of text files, deleted files included, and whole files: added, deleted empty files, mode |
-| Commit rows | Change ID and description. A click changes nothing. A new commit has `New commit K` and a description field | `Commit K` and a description field. A click puts the caret in the field |
+| Commit rows | Change ID and description. A click changes nothing. A new commit has its number and a description field | Its number and a description field. A click puts the caret in the field |
 | Buttons | Refresh, Undo, Save, Done. Undo is off until a write keeps the window open. Placement and **Add commit** over the commits | Refresh, Absorb (jj only), Undo (jj only), Save, Done. Undo is off until a Save. Placement and **Add commit** over the commits |
 | Write | Done writes and closes. Save writes and keeps the window open. Done also keeps it open when a commit gets a new conflict | Done writes and closes. Save writes and keeps the window open |
 | Lines | Selected lines go into a new commit or stay in `@`. A digit of an existing commit sends the whole hunk | Selected lines go into any new commit or stay in `@` |
@@ -692,7 +692,7 @@ triad-merge split -m "Add the header" \
 
 Each line of the list gives the number and the path of a change. A hunk then gives its lines, and a whole file gives its kind: `added`, `deleted`, `mode` or `other`. A deleted text file gives one hunk, so you can send some of its lines to a commit. A binary file stays in the source, and the list shows it as `skipped`. `--to N=K` sends change N into commit K. The first `-m` is commit 1. Changes without `--to` stay in `@`. `--to N:+A-B=K` sends the added lines A to B of hunk N, by their numbers in the file in `@`. `--to N:-A-B=K` sends removed lines, by their numbers in the parent. A commit gets the removed lines that it does not take, then the added lines that it takes.
 
-<img src="../images/split.png" width="1200" alt="Split into commits: Absorb in the header, a column with four files over @ and three new commits with their descriptions, and the panes of discounts.py with one line of a rewritten function going to commit 3 on a purple band and its other lines to commit 2 on an orange band">
+<img src="../images/split.png" width="1200" alt="Split into commits: Absorb in the title bar, a column with four files over @ and three new commits, each with its number on a chip of its colour and its description, and the panes of discounts.py with one line of a rewritten function going to commit 3 on a purple band and its other lines to commit 2 on an orange band">
 
 A column at the left holds the files of `@`, with `@` and the new commits under them. The panes of the current file are at the right. Each change starts in `@`. Use **Add commit** (+), over the commits, to add up to nine new commits and give each one a description. The × on a commit removes it. If changes go to that commit, triad asks first, and the changes go back to `@`.
 

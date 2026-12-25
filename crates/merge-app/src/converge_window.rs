@@ -1550,7 +1550,7 @@ impl ConvergeWindow {
     /// for it, and the description field.
     fn render_form(&self, ix: usize, change: &DivergentChange, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
-        let muted = pick_list::shaded_muted(theme);
+        let muted = theme.muted_foreground;
         let open = self.open_value(change, ConvergeValue::Description);
         let title = strings::divergent_heading(
             change,
@@ -1582,10 +1582,8 @@ impl ConvergeWindow {
             )
         });
         div()
-            .rounded_t(theme.radius)
-            .bg(pick_list::shade(theme))
             .pb(FORM_INSET)
-            .child(pick_list::heading_in(change_id(ix), &title, muted, cx))
+            .child(pick_list::heading(change_id(ix), &title, cx))
             .children(values)
             .child(div().px(FORM_INSET).children(field))
     }
@@ -1598,7 +1596,7 @@ impl ConvergeWindow {
         value: ConvergeValue,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let muted = pick_list::shaded_muted(cx.theme());
+        let muted = cx.theme().muted_foreground;
         let differs = differs(change, value);
         let mut parts = match value {
             ConvergeValue::Parents => {
@@ -1923,11 +1921,15 @@ impl Render for ConvergeWindow {
             .children(empty);
         let changes = pick_list::with_scrollbar(LIST_ID, changes, self.selection.scroll());
         let this = cx.entity().downgrade();
-        let title = strings::converge_title();
-        tool_window::frame(&self.fit, title, window, cx, move |window, cx| {
+        let bar = tool_window::Bar {
+            title: strings::converge_title(),
+            summary: Some((SUMMARY_ID, summary)),
+            note: None,
+            buttons: [refresh, write],
+        };
+        tool_window::frame(&self.fit, bar, window, cx, move |window, cx| {
             this.update(cx, |this, cx| this.close_requested(window, cx)).unwrap_or(true)
         })
-        .child(tool_window::header(SUMMARY_ID, summary, [refresh, write], cx))
         .children(tool_window::status(NOTE_ID, self.status().as_ref(), cx))
         .child(
             tool_window::body()

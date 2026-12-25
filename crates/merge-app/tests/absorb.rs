@@ -6,19 +6,20 @@
 mod jj_repo {
 
     use crate::common::tool_window::{
-        BUTTON_HEIGHT, ROW_HEIGHT, SIDE, assert_refresh, assert_route_column,
+        BUTTON_HEIGHT, BUTTONS_RIGHT, ROW_HEIGHT, assert_refresh, assert_route_column, assert_title,
     };
     use crate::common::{
-        act, bounds, click_and_wait as click, label, press_and_wait as press, shown, type_text,
-        viewport_width,
+        act, bounds, bounds_in, click_and_wait as click, label, press_and_wait as press, shown,
+        type_text, viewport_width,
     };
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{App, Entity, TestAppContext, VisualTestContext};
     use merge_app::absorb_window::{
         self, ADD_ID, AbsorbStart, AbsorbWindow, COMMITS_COUNT_ID, COMMITS_ID, CURRENT_ID, DONE_ID,
-        KEEP_ID, PLACEMENT_ID, REFRESH_ID, RESULT_ID, SAVE_ID, SKIPPED_ID, SUMMARY_ID, UNDO_ID,
-        destination_id, new_commit_id, new_description_id, remove_id, saved_id,
+        HUNKS_ID, KEEP_ID, PLACEMENT_ID, REFRESH_ID, RESULT_ID, SAVE_ID, SKIPPED_ID, SUMMARY_ID,
+        UNDO_ID, destination_id, new_commit_id, new_description_id, remove_id, saved_id,
     };
+    use merge_app::diff_window::pane_id;
     use merge_app::file_list::{dot_id, file_id, rest_count_id};
     use merge_app::{ExitCode, WindowSettings};
     use merge_core::diff::{DiffOptions, Whitespace};
@@ -758,9 +759,9 @@ mod jj_repo {
         let (fixture, ..) = stack();
         let started = start(cx, &fixture);
         let width = viewport_width(cx, started.window);
-        assert_eq!(bounds(cx, started.window, SUMMARY_ID).left(), SIDE);
+        assert_title(cx, started.window, SUMMARY_ID);
         let apply = bounds(cx, started.window, DONE_ID);
-        assert_eq!(apply.right(), width - SIDE);
+        assert_eq!(apply.right(), width - BUTTONS_RIGHT);
         assert_eq!(apply.size.height, BUTTON_HEIGHT);
         assert!(bounds(cx, started.window, REFRESH_ID).right() < apply.left());
         assert_refresh(cx, started.window, REFRESH_ID);
@@ -791,10 +792,21 @@ mod jj_repo {
     fn the_working_copy_tops_the_commits_newest_first(cx: &mut TestAppContext) {
         let (fixture, ..) = stack();
         let started = start(cx, &fixture);
-        // `@` sits on `two`, which sits on `one`. Each commit's row stands on its band.
+        // `@` sits on `two`, which sits on `one`. The cards stand 4 px apart (STYLE.md § Controls).
+        let gap = gpui_kit::px(4.);
         let [at, two, one] = [KEEP_ID.into(), destination_id(0), destination_id(1)]
             .map(|id: gpui_kit::ElementId| bounds(cx, started.window, id));
-        assert_eq!((two.top(), one.top()), (at.bottom(), two.bottom()));
+        assert_eq!((two.top(), one.top()), (at.bottom() + gap, two.bottom() + gap));
+    }
+
+    #[gpui_kit::test]
+    fn the_panes_stand_8_px_apart_as_neither_takes_a_copy(cx: &mut TestAppContext) {
+        let (fixture, ..) = stack();
+        let started = start(cx, &fixture);
+        let [left, right] =
+            [Side::Left, Side::Right].map(|side| bounds(cx, started.window, pane_id(side)));
+        // STYLE.md § Pane headings.
+        assert_eq!(right.left() - left.right(), gpui_kit::px(8.));
     }
 
     /// Whether `@`, `two` and `one` are each marked as where the current hunk goes.
@@ -935,6 +947,10 @@ mod jj_repo {
         send(cx, &started, "3");
         assert_eq!(label(cx, started.window, dot_id(0, 0)), "Hunk 1 goes into new commit 1");
         assert_eq!(label(cx, started.window, new_commit_id(1)), "3 New commit 1 · 1 hunk");
+        // STYLE.md § Tool windows, Commit cards: the counts stand in one column.
+        let right =
+            |cx: &mut TestAppContext, row| bounds_in(cx, started.window, row, HUNKS_ID).right();
+        assert_eq!(right(cx, new_commit_id(1)), right(cx, destination_id(0)));
     }
 
     #[gpui_kit::test]
@@ -1241,13 +1257,13 @@ mod jj_repo {
     }
 
     #[gpui_kit::test]
-    fn the_note_shares_the_line_of_the_header(cx: &mut TestAppContext) {
+    fn the_note_shares_the_line_of_the_title_bar(cx: &mut TestAppContext) {
         let (fixture, _, _) = stack();
         let started = start(cx, &fixture);
         click(cx, started.window, ADD_ID);
         assert_eq!(label(cx, started.window, absorb_window::NOTE_ID), "New commit 1 has no change");
         let ids = (SUMMARY_ID, absorb_window::NOTE_ID, REFRESH_ID);
-        crate::common::tool_window::assert_note_in_header(cx, started.window, ids);
+        crate::common::tool_window::assert_note_in_title_bar(cx, started.window, ids);
     }
 
     #[gpui_kit::test]

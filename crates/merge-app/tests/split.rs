@@ -5,20 +5,21 @@
 mod jj_repo {
 
     use crate::common::tool_window::{
-        BUTTON_HEIGHT, ICON_BUTTON, ROUTE_COLUMN, ROW_HEIGHT, SIDE, UNDER_HEADER, assert_refresh,
-        assert_route_column,
+        BUTTON_HEIGHT, BUTTONS_RIGHT, ICON_BUTTON, ROUTE_COLUMN, ROW_HEIGHT, SIDE, UNDER_TITLE_BAR,
+        assert_refresh, assert_route_column, assert_title,
     };
     use crate::common::{
-        bounds, click_and_wait as click, label, press_and_wait as press, shown, type_text,
-        viewport_width,
+        act, bounds, bounds_in, click_and_wait as click, label, press_and_wait as press, shown,
+        type_text, viewport_width,
     };
     use gpui_kit::base::input::EditorState;
+    use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{Entity, TestAppContext};
     use merge_app::file_list::{LIST_ID, count_id, dot_id, file_id, rest_count_id};
     use merge_app::split_window::{
-        self, ABSORB_ID, ADD_ID, COMMITS_COUNT_ID, COMMITS_ID, CURRENT_ID, KEEP_ID, PLACEMENT_ID,
-        Proposal, REASON_ID, REFRESH_ID, SAVE_ID, SPLIT_ID, SUMMARY_ID, SplitStart, SplitWindow,
-        UNDO_ID, commit_id, description_id, remove_id, saved_id,
+        self, ABSORB_ID, ADD_ID, COMMITS_COUNT_ID, COMMITS_ID, CURRENT_ID, HUNKS_ID, KEEP_ID,
+        PLACEMENT_ID, Proposal, REASON_ID, REFRESH_ID, SAVE_ID, SPLIT_ID, SUMMARY_ID, SplitStart,
+        SplitWindow, UNDO_ID, commit_id, description_id, remove_id, saved_id,
     };
     use merge_app::{ExitCode, WindowSettings};
     use merge_core::diff2::Side;
@@ -188,9 +189,9 @@ mod jj_repo {
         let (fixture, _) = working_copy();
         let (started, _) = start(cx, &fixture);
         let width = viewport_width(cx, started.window);
-        assert_eq!(bounds(cx, started.window, SUMMARY_ID).left(), SIDE);
+        assert_title(cx, started.window, SUMMARY_ID);
         let split = bounds(cx, started.window, SPLIT_ID);
-        assert_eq!(split.right(), width - SIDE);
+        assert_eq!(split.right(), width - BUTTONS_RIGHT);
         assert_eq!(split.size.height, BUTTON_HEIGHT);
         // The last button ends the work, so it reads as done.
         assert_eq!(label(cx, started.window, SPLIT_ID), "Done");
@@ -217,16 +218,35 @@ mod jj_repo {
         assert_route_column(cx, started.window, file_id(0), COMMITS_COUNT_ID, KEEP_ID, CURRENT_ID);
     }
 
+    /// STYLE.md § Tool windows: the title, the note and the summary give up their width before
+    /// the buttons do.
+    #[gpui_kit::test]
+    fn a_narrow_window_keeps_every_button_in_its_title_bar(cx: &mut TestAppContext) {
+        const NARROW: gpui_kit::Pixels = gpui_kit::px(300.);
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        let ids = [REFRESH_ID, SAVE_ID, SPLIT_ID];
+        let widths =
+            |cx: &mut TestAppContext| ids.map(|id| bounds(cx, started.window, id).size.width);
+        let wide = widths(cx);
+        gpui_kit::VisualTestContext::from_window(started.window, cx)
+            .simulate_resize(gpui_kit::size(NARROW, gpui_kit::px(600.)));
+        assert_eq!(bounds(cx, started.window, SPLIT_ID).right(), NARROW - BUTTONS_RIGHT);
+        assert_eq!(widths(cx), wide);
+        let summary = bounds(cx, started.window, SUMMARY_ID);
+        assert!(summary.right() <= bounds(cx, started.window, REFRESH_ID).left());
+    }
+
     #[gpui_kit::test]
     fn the_files_and_the_commits_each_take_half_the_column_and_scroll_on_their_own(
         cx: &mut TestAppContext,
     ) {
         let (fixture, _) = working_copy();
         let (started, _) = start(cx, &fixture);
-        // The column runs from under the header, whose note says why Done is off, to the top
+        // The column runs from under the title bar, whose note says why Done is off, to the top
         // of the result footer.
         assert!(shown(cx, started.window, split_window::NOTE_ID), "a blocker shows");
-        let top = UNDER_HEADER;
+        let top = UNDER_TITLE_BAR;
         let bottom = bounds(cx, started.window, split_window::RESULT_ID).top();
         // The halves share the space past the 1 px divider, which tops the commits' half.
         let divider = gpui_kit::px(1.);
@@ -251,6 +271,9 @@ mod jj_repo {
         }
         assert_halves(cx);
         assert_eq!(label(cx, started.window, COMMITS_COUNT_ID), "9 changes");
+        // Nine cards of 32 px are taller than half the column of a window 500 px tall.
+        gpui_kit::VisualTestContext::from_window(started.window, cx)
+            .simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(500.)));
         let last = bounds(cx, started.window, commit_id(9));
         let commits = bounds(cx, started.window, COMMITS_ID);
         assert!(last.top() >= commits.bottom(), "commit 9 is past the end, so the list scrolls");
@@ -295,6 +318,68 @@ mod jj_repo {
         click(cx, started.window, file_id(1));
         assert_eq!(current(cx, &started.view), Some(2));
         assert_eq!(panes(cx, &started.view), Some([text(B_BEFORE), text(B_AFTER)]));
+    }
+
+    /// STYLE.md § Tool windows, Commit cards.
+    #[gpui_kit::test]
+    fn the_count_of_a_commit_is_a_chip_that_holds_only_the_number(cx: &mut TestAppContext) {
+        const COUNT_WIDTH: gpui_kit::Pixels = gpui_kit::px(20.);
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        let count = |cx: &mut TestAppContext, row: gpui_kit::ElementId| {
+            act(cx, started.window, |window, cx| {
+                window.render_frame(cx);
+                window.within(row).try_find(HUNKS_ID).map(|chip| {
+                    (chip.label().unwrap_or_default().to_owned(), chip.bounds().size.width)
+                })
+            })
+        };
+        assert_eq!(count(cx, commit_id(1)), None, "a commit without a change has no count");
+        send(cx, &started, "1");
+        assert_eq!(count(cx, commit_id(1)), Some(("1 hunk".to_owned(), COUNT_WIDTH)));
+        assert_eq!(count(cx, KEEP_ID.into()), Some(("2 hunks".to_owned(), COUNT_WIDTH)));
+    }
+
+    /// STYLE.md § Tool windows, Commit cards. Only a new commit that is not alone has a remove
+    /// button.
+    #[gpui_kit::test]
+    fn the_counts_of_the_commits_stand_in_one_column(cx: &mut TestAppContext) {
+        const ROW_PADDING: gpui_kit::Pixels = gpui_kit::px(8.);
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        send(cx, &started, "1");
+        let rights = |cx: &mut TestAppContext| {
+            [KEEP_ID.into(), commit_id(1)]
+                .map(|row| bounds_in(cx, started.window, row, HUNKS_ID).right())
+        };
+        let [keep, alone] = rights(cx);
+        assert_eq!(keep, alone);
+        click(cx, started.window, ADD_ID);
+        assert_eq!(rights(cx), [keep; 2]);
+        // The remove button is before the count, and before its room in a commit without one.
+        let count = bounds_in(cx, started.window, commit_id(1), HUNKS_ID);
+        let [first, second] = [1, 2].map(|commit| bounds(cx, started.window, remove_id(commit)));
+        assert!(first.right() < count.left());
+        assert_eq!(first.left(), second.left());
+        assert_eq!(keep, bounds(cx, started.window, KEEP_ID).right() - ROW_PADDING);
+    }
+
+    /// STYLE.md § Tool windows, Commit cards.
+    #[gpui_kit::test]
+    fn the_description_of_a_new_commit_is_on_the_line_of_its_number(cx: &mut TestAppContext) {
+        const CARD_HEIGHT: gpui_kit::Pixels = gpui_kit::px(32.);
+        const FIELD_HEIGHT: gpui_kit::Pixels = gpui_kit::px(24.);
+        const CARD_GAP: gpui_kit::Pixels = gpui_kit::px(4.);
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        click(cx, started.window, ADD_ID);
+        let [first, second] = [1, 2].map(|commit| bounds(cx, started.window, commit_id(commit)));
+        let field = bounds(cx, started.window, description_id(1));
+        let remove = bounds(cx, started.window, remove_id(1));
+        assert_eq!((first.size.height, field.size.height), (CARD_HEIGHT, FIELD_HEIGHT));
+        assert_eq!(field.center().y, first.center().y);
+        assert!(first.left() < field.left() && field.right() < remove.left());
+        assert_eq!(second.top() - first.bottom(), CARD_GAP);
     }
 
     #[gpui_kit::test]
@@ -1113,16 +1198,16 @@ mod jj_repo {
     }
 
     #[gpui_kit::test]
-    fn the_note_shares_the_line_of_the_header(cx: &mut TestAppContext) {
+    fn the_note_shares_the_line_of_the_title_bar(cx: &mut TestAppContext) {
         let (fixture, _) = working_copy();
         let (started, _) = start(cx, &fixture);
         assert_eq!(label(cx, started.window, split_window::NOTE_ID), "Commit 1 has no change");
         let ids = (SUMMARY_ID, split_window::NOTE_ID, REFRESH_ID);
-        crate::common::tool_window::assert_note_in_header(cx, started.window, ids);
-        // The heading of the files stands right under the header, then the first file at the
+        crate::common::tool_window::assert_note_in_title_bar(cx, started.window, ids);
+        // The heading of the files stands right under the title bar, then the first file at the
         // list inset under the heading: a list under its own header.
         let first = bounds(cx, started.window, file_id(0)).top();
-        assert_eq!(first, UNDER_HEADER + crate::common::tool_window::LIST_TOP);
+        assert_eq!(first, UNDER_TITLE_BAR + crate::common::tool_window::LIST_TOP);
     }
 
     #[gpui_kit::test]

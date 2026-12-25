@@ -382,6 +382,7 @@ pub struct RangeDecoration {
     border: Option<Hsla>,
     border_width: Pixels,
     edge: Option<Hsla>,
+    divider: Option<Hsla>,
 }
 
 /// The width of a full-line border unless [`RangeDecoration::with_border_width`] sets one.
@@ -398,6 +399,7 @@ impl RangeDecoration {
             border: None,
             border_width: DEFAULT_BORDER_WIDTH,
             edge: None,
+            divider: None,
         }
     }
 
@@ -460,6 +462,19 @@ impl RangeDecoration {
     /// Set the border's width.
     pub fn with_border_width(mut self, width: Pixels) -> Self {
         self.border_width = width;
+        self
+    }
+
+    /// Triad: the color of the line along the top of a full-line band, if any.
+    pub fn divider(&self) -> Option<Hsla> {
+        self.divider
+    }
+
+    /// Triad: draw a line one pixel tall along the top of the first row of a
+    /// [`RangeDecorationStyle::FullLine`] decoration, apart from the band above it. The line
+    /// scrolls with that row. Other styles ignore it.
+    pub fn with_divider(mut self, color: Hsla) -> Self {
+        self.divider = Some(color);
         self
     }
 

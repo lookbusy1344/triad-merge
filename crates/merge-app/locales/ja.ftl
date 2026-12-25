@@ -180,7 +180,7 @@ stays-in = { $source } に残ります
 stays-no-commit = { $source } に残ります: その行を書いたコミットが 1 つに定まりません
 stays-would-conflict = { $source } に残ります: { $change } で競合します
 stays-whole-path = { $source } に残ります: ファイル全体は送った先にだけ移ります
-working-copy-stale = 作業コピーが古くなっています: jj workspace update-stale を実行してください
+working-copy-stale = 作業コピーが古くなっています: jj workspace update-stale
 index-left-alone = triad の外で競合が変わりました: git のインデックスはそのままです
 absorb-skipped = { $path } をスキップ: { $reason }
 

@@ -244,7 +244,7 @@ stays-in = Fica em { $source }
 stays-no-commit = Fica em { $source }: nenhum commit sozinho escreveu suas linhas
 stays-would-conflict = Fica em { $source }: causaria um conflito em { $change }
 stays-whole-path = Fica em { $source }: um arquivo inteiro vai só para onde você o enviar
-working-copy-stale = A cópia de trabalho está desatualizada: execute jj workspace update-stale
+working-copy-stale = Cópia de trabalho desatualizada: jj workspace update-stale
 index-left-alone = O conflito mudou fora do triad: o índice do git fica como estava
 absorb-skipped = { $path } ignorado: { $reason }
 

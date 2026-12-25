@@ -71,6 +71,7 @@ use crate::origin_column::{
     Annotated, ColumnSize, Described, HeadingText, OriginCell, OriginColumn, RevisionChip,
     Visibility,
 };
+use crate::pick_list;
 use crate::recorder::Recorded;
 use crate::ruler;
 use crate::scrollbars;
@@ -82,7 +83,8 @@ use crate::tones::{Palette, Tones};
 use crate::toolbar::{self, DIFF_GROUPS, Labels};
 use crate::unified_pane::{UnifiedLook, UnifiedPane};
 use crate::window::{
-    INTRALINE_ALPHA, Opening, SCROLL_EPSILON, SOFT_WRAP_MAX_LINES, Syntax, revision_chip_element,
+    HeadingLook, INTRALINE_ALPHA, Opening, SCROLL_EPSILON, SOFT_WRAP_MAX_LINES, Syntax,
+    heading_height, pane_heading,
 };
 use crate::wrap::Wrap;
 use crate::{
@@ -105,6 +107,8 @@ pub const DIFF_DEBOUNCE: Duration = Duration::from_millis(100);
 const COPY_BUTTON_WIDTH: Pixels = px(14.);
 /// The copy buttons' column between the panes: one button each way.
 const GUTTER_WIDTH: Pixels = px(28.);
+/// That column between two read-only panes, which have no copy buttons.
+const READ_ONLY_GUTTER_WIDTH: Pixels = px(8.);
 /// Changed regions show in one colour on both sides (spec §5).
 const SIDES: [Side; 2] = [Side::Left, Side::Right];
 
@@ -2600,7 +2604,8 @@ impl DiffWindow {
     /// Regions that lag the text have none: their numbers may not survive the recompute.
     fn render_gutter(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
-        let (border, hover) = (theme.border, theme.secondary_hover);
+        let (border, hover, heading) =
+            (theme.border, theme.secondary_hover, pick_list::shade(theme));
         let first_row = self.gutter_offset - self.shared_top(cx);
         let line_height = self.typography.line_height();
         let height = window.viewport_size().height;
@@ -2663,12 +2668,22 @@ impl DiffWindow {
             .id(DIFF_GUTTER_ID)
             .test_support()
             .relative()
-            .w(GUTTER_WIDTH)
+            .w(if writable == [false; 2] { READ_ONLY_GUTTER_WIDTH } else { GUTTER_WIDTH })
             .h_full()
             .flex_none()
             .overflow_hidden()
             .border_x_1()
             .border_color(border)
+            // The headings read as one bar across the panes.
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w_full()
+                    .h(heading_height(self.typography.size))
+                    .bg(heading),
+            )
             .child(
                 canvas(
                     move |bounds, _, cx| {
@@ -2788,7 +2803,12 @@ impl DiffWindow {
         let pills = self.render_move_pills(side, cx);
         let theme = cx.theme();
         let pane = self.pane(side);
-        let HeadingText { title, chip, .. } = self.heading_text(side);
+        let look = HeadingLook {
+            text_size: self.typography.size,
+            divided: false,
+            accent: self.palette.tones(theme.is_dark()).mark(tone(side)),
+        };
+        let text = self.heading_text(side);
         let menu = self
             .host
             .pane_menu
@@ -2799,24 +2819,15 @@ impl DiffWindow {
             .flex_1()
             .min_w_0()
             .h_full()
-            .child(
-                h_flex()
-                    .gap_2()
-                    .px_2()
-                    .bg(theme.secondary)
-                    .text_color(theme.muted_foreground)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis_start()
-                            .child(title),
-                    )
-                    .children(chip.map(|chip| {
-                        revision_chip_element(self.typography.size, index(side), chip, cx)
-                    })),
-            )
+            .child(h_flex().flex_none().w_full().child(pane_heading(
+                look,
+                index(side),
+                None,
+                None,
+                text,
+                None,
+                cx,
+            )))
             .child(
                 div()
                     .id(pane_id(side))
@@ -3258,6 +3269,7 @@ impl Render for DiffWindow {
                 ),
                 cx.theme().is_dark(),
                 window.is_fullscreen(),
+                pick_list::shade(cx.theme()),
             ))
             .children(render_banner(self.settings_errors.as_ref(), |v| &mut v.settings_errors, cx))
             .children(self.banner.clone().map(|text| alert::warning_banner(BANNER_ID, text, cx)))
@@ -3290,8 +3302,8 @@ mod tests {
 
     #[test]
     fn a_numbered_badge_takes_the_pale_band_of_its_commit_and_the_text_colour() {
-        // STYLE.md § File list beside the panes: the badge has the colour of the commit's
-        // section in the commit column, the commit's colour at the band opacity.
+        // STYLE.md § File list beside the panes: the badge has the commit's colour at
+        // the band opacity.
         let palette = Palette::new(&Colours { band_opacity: Themed::both(0.4), ..DEFAULT_COLOURS });
         let tones = palette.tones(false);
         let (commit, text) = (hsla(0.6, 0.7, 0.5, 1.), hsla(0., 0., 0.1, 1.));

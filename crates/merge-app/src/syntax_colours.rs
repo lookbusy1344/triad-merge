@@ -1,6 +1,7 @@
 //! triad's light syntax colours (`docs/DESIGN.md` §F6.2). gpui-component's light theme
 //! draws comments in `#007fff` and attributes in `#957931`, under 3:1 on some bands. triad
-//! swaps in darker shades of the same hues, which hold 4:1 on every default band.
+//! draws comments in a slate grey, apart from the blue of keywords and of the left bands, and
+//! attributes in a darker shade of their hue. Both hold 4:1 on every default band.
 
 use std::rc::Rc;
 
@@ -11,7 +12,7 @@ use serde_json::Value;
 
 /// The capture names triad recolours in the light theme, with their colours.
 const LIGHT: [(&str, &str); 3] =
-    [("comment", "#0066cc"), ("comment.doc", "#0066cc"), ("attribute", "#7d6629")];
+    [("comment", "#5b6675"), ("comment.doc", "#5b6675"), ("attribute", "#7d6629")];
 const COLOR: &str = "color";
 
 #[derive(Debug, thiserror::Error)]
@@ -125,7 +126,7 @@ mod tests {
     fn the_light_theme_takes_triads_colours(cx: &mut TestAppContext) {
         init(cx, ThemeMode::Light);
         for (name, hex) in
-            [("comment", "#0066cc"), ("comment.doc", "#0066cc"), ("attribute", "#7d6629")]
+            [("comment", "#5b6675"), ("comment.doc", "#5b6675"), ("attribute", "#7d6629")]
         {
             assert_eq!(colour_of(cx, name), Some(hsla(hex)), "{name}");
         }
@@ -145,7 +146,7 @@ mod tests {
     fn the_colours_survive_a_change_of_mode(cx: &mut TestAppContext) {
         init(cx, ThemeMode::Dark);
         cx.update(|cx| Theme::change(ThemeMode::Light, None, cx));
-        assert_eq!(colour_of(cx, "comment"), Some(hsla("#0066cc")));
+        assert_eq!(colour_of(cx, "comment"), Some(hsla("#5b6675")));
     }
 
     #[test]

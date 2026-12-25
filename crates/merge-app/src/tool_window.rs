@@ -1,5 +1,5 @@
 //! The frame of the tool windows (directory, stack, history, absorb), after the panels of
-//! Zed's git panel and project panel and `docs/STYLE.md`: a header across the top with a
+//! Zed's git panel and project panel and `docs/STYLE.md`: a title bar with the title and a
 //! summary at the left and the window's buttons at the right, a status line under it, the
 //! window's lists, and an optional footer. Escape in a list, Cancel (⌘W) and Save & Exit (⌘Q)
 //! close the window as its close button does: a tool window has nothing to save.
@@ -9,16 +9,16 @@ use std::rc::Rc;
 use crate::decorations::{self, Fit};
 use crate::pick_list;
 use crate::window::{OpenError, Opening};
-use crate::{ExitCode, Finish, alert, ignore_closed_view};
+use crate::{ExitCode, Finish, alert, ignore_closed_view, menu_bar};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::ObservedElement;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, Div, ElementId, Entity,
-    FocusHandle, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
-    Role, SharedString, Size, Stateful, StatefulInteractiveElement as _, Styled as _, Task,
-    TestSupportExt as _, Window, WindowBounds, WindowOptions, canvas, div, px,
+    FocusHandle, Hsla, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    Pixels, Render, Role, SharedString, Size, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Task, TestSupportExt as _, Window, WindowBounds, WindowOptions, canvas, div, px,
 };
 
 /// The key context of a tool window, in which Cancel and Save & Exit bind.
@@ -50,7 +50,7 @@ pub(crate) fn open<V: Render>(
     crate::apply_theme(theme, &colours, cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(gpui_kit::Bounds::centered(None, size, cx))),
-        ..crate::menu_bar::plain_options()
+        ..menu_bar::window_options()
     };
     crate::window::open_window(options, cx, move |window, cx| {
         if let Some(title) = title {
@@ -170,13 +170,23 @@ pub(crate) fn receive<V: 'static, T: 'static>(
     .detach();
 }
 
+/// What the title bar of a tool window shows: the title and the muted `summary` at the left,
+/// the `note` of [`header_note`] and the `buttons` at the right.
+pub(crate) struct Bar<B> {
+    pub title: SharedString,
+    /// The ID of the summary and its text, blank until the list lands. None for a window with
+    /// nothing to count.
+    pub summary: Option<(&'static str, Option<SharedString>)>,
+    pub note: Option<AnyElement>,
+    pub buttons: B,
+}
+
 /// A tool window's root: it fills the window in the theme's colours at the chrome's text
-/// size, holds the key context and, where triad draws the frame, the title bar, and closes
-/// the window on Cancel, Save & Exit, a list's Escape or the title bar's close button when
-/// `close` allows it.
-pub(crate) fn frame(
+/// size, holds the key context and the title bar `bar`, and closes the window on Cancel,
+/// Save & Exit, a list's Escape or the title bar's close button when `close` allows it.
+pub(crate) fn frame<E: IntoElement>(
     fit: &Fit,
-    title: SharedString,
+    bar: Bar<impl IntoIterator<Item = E>>,
     window: &Window,
     cx: &App,
     close: impl Fn(&mut Window, &mut App) -> bool + Clone + 'static,
@@ -184,9 +194,15 @@ pub(crate) fn frame(
     let theme = cx.theme();
     let leave = close.clone();
     let quit = close.clone();
-    let bar = close.clone();
-    let bar = move |window: &mut Window, cx: &mut App| close_if(&bar, window, cx);
-    decorations::plain_root("tool-window", fit, title, bar, window, cx)
+    let button = close.clone();
+    let title_bar = menu_bar::title_bar(window.is_fullscreen(), pick_list::shade(theme))
+        .on_close_window(move |_, window, cx| close_if(&button, window, cx))
+        .child(bar_content(bar, cx));
+    v_flex()
+        .id("tool-window")
+        .size_full()
+        // The title bar is part of the content, so the window grows by the frame alone.
+        .child(fit.probe(Pixels::ZERO))
         .key_context(CONTEXT)
         .bg(theme.background)
         .text_color(theme.foreground)
@@ -194,6 +210,44 @@ pub(crate) fn frame(
         .on_action(move |_: &crate::Cancel, window, cx| close_if(&close, window, cx))
         .on_action(move |_: &crate::SaveAndExit, window, cx| close_if(&quit, window, cx))
         .on_action(move |_: &crate::pick_list::Leave, window, cx| close_if(&leave, window, cx))
+        .child(title_bar)
+}
+
+/// How fast the title and the note of a full bar shrink, against 1 for the summary: the title
+/// gives up all its width first, then the note.
+const TITLE_SHRINK: f32 = 1_000_000.;
+const NOTE_SHRINK: f32 = 1000.;
+
+/// The parts of `bar` on the line of the title bar.
+fn bar_content<E: IntoElement>(bar: Bar<impl IntoIterator<Item = E>>, cx: &App) -> Div {
+    let Bar { title, summary, note, buttons } = bar;
+    let muted = pick_list::shaded_muted(cx.theme());
+    let mut title = decorations::title(title, cx).flex_none();
+    title.style().flex_shrink = Some(TITLE_SHRINK);
+    let mut note = h_flex().flex_auto().min_w_0().justify_end().children(note);
+    note.style().flex_shrink = Some(NOTE_SHRINK);
+    // The buttons claim a press, as the mark does (`toolbar::mark`): the bar is the caption of
+    // the window on Windows.
+    let buttons = h_flex()
+        .flex_none()
+        .gap_1()
+        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+        })
+        .children(buttons);
+    let line = h_flex()
+        .absolute()
+        .inset_0()
+        .pr(SIDE)
+        .gap_2()
+        .child(title)
+        .children(summary.map(|(id, text)| div().min_w_0().child(summary_line(id, text, muted))))
+        .child(note)
+        .child(buttons);
+    // gpui-component's bar is at least as wide as its content, so the line is absolute: a long
+    // title then shrinks and does not push the buttons out of the window.
+    div().relative().flex_1().h_full().child(line)
 }
 
 fn close_if(close: &impl Fn(&mut Window, &mut App) -> bool, window: &mut Window, cx: &mut App) {
@@ -202,15 +256,20 @@ fn close_if(close: &impl Fn(&mut Window, &mut App) -> bool, window: &mut Window,
     }
 }
 
-/// The header: `summary` at the left, muted, then `buttons` at the right, over a border
-/// outside its height.
+/// The header of a list in a window: `summary` at the left, muted, then `buttons` at the
+/// right, over a border outside its height.
 pub(crate) fn header(
     id: &'static str,
     summary: Option<SharedString>,
     buttons: impl IntoIterator<Item = impl IntoElement>,
     cx: &App,
 ) -> Div {
-    header_with_note(id, summary, None, buttons, cx)
+    let theme = cx.theme();
+    let bar = h_flex().h(HEADER_HEIGHT).px(SIDE).gap_2().justify_between();
+    div().flex_none().border_b_1().border_color(theme.border).child(
+        bar.child(summary_line(id, summary, theme.muted_foreground))
+            .child(h_flex().flex_none().gap_1().children(buttons)),
+    )
 }
 
 /// [`header`] without buttons, over a form or a list of its own: on the shade of a form.
@@ -245,26 +304,9 @@ fn summary_line(
         .child(div().min_w_0().truncate().child(summary))
 }
 
-/// [`header`] with `note`, from [`header_note`], before the buttons.
-pub(crate) fn header_with_note(
-    id: &'static str,
-    summary: Option<SharedString>,
-    note: Option<AnyElement>,
-    buttons: impl IntoIterator<Item = impl IntoElement>,
-    cx: &App,
-) -> Div {
-    let theme = cx.theme();
-    let bar = h_flex().h(HEADER_HEIGHT).px(SIDE).gap_2().justify_between();
-    let end = h_flex().flex_1().min_w_0().justify_end().gap_2().children(note);
-    div().flex_none().border_b_1().border_color(theme.border).child(
-        bar.child(summary_line(id, summary, theme.muted_foreground))
-            .child(end.child(h_flex().flex_none().gap_1().children(buttons))),
-    )
-}
-
-/// The note on the line of the header, before the buttons: one line that ends in an
+/// The note on the line of the title bar, before the buttons: one line that ends in an
 /// ellipsis, with the whole text in its tooltip and its accessible name. Its place stays the
-/// same as a note comes and goes, so the lists under the header never move.
+/// same as a note comes and goes, so the lists under the bar never move.
 pub(crate) fn header_note(id: &'static str, note: Option<&Note>, cx: &App) -> Option<AnyElement> {
     let theme = cx.theme();
     note.map(|note| {
@@ -287,7 +329,7 @@ pub(crate) fn header_note(id: &'static str, note: Option<&Note>, cx: &App) -> Op
             .child(one_line(text))
             .children(cfg!(debug_assertions).then(|| overflow_check(one_line(text))));
         let line = match note {
-            Note::Outcome(_) => line.text_color(theme.muted_foreground),
+            Note::Outcome(_) => line.text_color(pick_list::shaded_muted(theme)),
             Note::Warning { .. } => alert::banner_style(line, theme.warning, theme),
             Note::Error(_) => alert::style(line, theme.danger),
         };
@@ -512,9 +554,10 @@ mod tests {
         );
     }
 
-    /// A header line `width` wide with `note` before its buttons.
+    /// A title bar line `width` wide with `note` before its buttons.
     struct NoteProbe {
         width: gpui_kit::Pixels,
+        title: gpui_kit::SharedString,
         note: super::Note,
     }
 
@@ -526,13 +569,9 @@ mod tests {
         ) -> impl gpui_kit::IntoElement {
             use gpui_kit::{ParentElement as _, Styled as _};
             let note = super::header_note("note", Some(&self.note), cx);
-            gpui_kit::div().w(self.width).child(super::header_with_note(
-                "summary",
-                None,
-                note,
-                [gpui_kit::div()],
-                cx,
-            ))
+            let buttons = [gpui_kit::div()];
+            let bar = super::Bar { title: self.title.clone(), summary: None, note, buttons };
+            gpui_kit::div().flex().w(self.width).child(super::bar_content(bar, cx))
         }
     }
 
@@ -551,8 +590,13 @@ mod tests {
         }
     }
 
-    /// The warnings that a frame of a header `width` wide logs with `note` on it.
-    fn warnings(cx: &mut TestAppContext, width: f32, note: &'static str) -> String {
+    /// The warnings that a frame of a title bar `width` wide logs with `title` and `note` on it.
+    fn warnings(
+        cx: &mut TestAppContext,
+        width: f32,
+        title: &'static str,
+        note: &'static str,
+    ) -> String {
         cx.update(gpui_kit::init);
         let note = super::Note::Outcome(note.into());
         let logged = Logged::default();
@@ -563,7 +607,11 @@ mod tests {
             .with_writer(move || writer.clone())
             .finish();
         tracing::subscriber::with_default(subscriber, || {
-            let window = cx.add_window(|_, _| NoteProbe { width: gpui_kit::px(width), note });
+            let window = cx.add_window(|_, _| NoteProbe {
+                width: gpui_kit::px(width),
+                title: title.into(),
+                note,
+            });
             cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
                 .expect("window open");
         });
@@ -576,6 +624,7 @@ mod tests {
         let log = warnings(
             cx,
             200.,
+            "",
             "Absorbed 12 hunks into 3 commits · 12 hunks stay in @ · Moved 12 changes",
         );
         assert!(log.contains("a note is wider than its line; shorten it"), "{log}");
@@ -587,7 +636,14 @@ mod tests {
 
     #[gpui_kit::test]
     fn a_note_that_fits_its_line_logs_nothing(cx: &mut TestAppContext) {
-        assert_eq!(warnings(cx, 1200., "The absorb is undone"), "");
+        assert_eq!(warnings(cx, 1200., "", "The absorb is undone"), "");
+    }
+
+    /// STYLE.md § Tool windows: the note keeps its width, and the title gives way.
+    #[gpui_kit::test]
+    fn a_long_title_gives_way_to_the_note(cx: &mut TestAppContext) {
+        let title = "History of a/long/path/that/takes/the/whole/of/the/title/bar/by/itself.txt";
+        assert_eq!(warnings(cx, 400., title, "The absorb is undone"), "");
     }
 
     /// A close whose exit records its code.

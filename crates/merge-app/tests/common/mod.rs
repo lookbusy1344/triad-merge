@@ -228,17 +228,54 @@ impl Finished {
     }
 }
 
-/// Sizes of a tool window, from `docs/STYLE.md`: a 32 px header across the top over a 1 px
-/// border, its text and 22 px buttons 12 px in from the sides, and the list under it, inset
-/// 4 px, with 24 px rows whose text starts 8 px further in.
+/// Whether a left press at `at` propagates past the window's handlers. On Windows the title
+/// bar is the caption: a press nothing claims goes on to the system, which starts a window
+/// move and swallows the release.
+pub fn press_propagates(
+    cx: &mut TestAppContext,
+    window: gpui_kit::AnyWindowHandle,
+    at: gpui_kit::Point<gpui_kit::Pixels>,
+) -> bool {
+    use gpui_kit::{InputEvent as _, Modifiers, MouseButton, MouseDownEvent};
+
+    let mut propagates = None;
+    act(cx, window, |window, cx| {
+        let down = MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+            first_mouse: false,
+        };
+        propagates = Some(window.dispatch_event(down.to_platform_input(), cx).propagate);
+    });
+    propagates.expect("the window ran")
+}
+
+/// Sizes of a tool window, from `docs/STYLE.md`: a 34 px title bar with the title, the
+/// summary and 22 px buttons, and the list under it, inset 4 px, with 24 px rows whose text
+/// starts 8 px further in. A list in a window can have a header of its own, 32 px over a 1 px
+/// border.
 pub mod tool_window {
     use gpui_kit::{AnyWindowHandle, ElementId, Pixels, TestAppContext, px};
+    use merge_app::decorations::TITLE_BAR_ID;
 
     use super::{bounds, label, viewport_width};
 
+    /// The header of a list in a window, over its 1 px border.
     pub const HEADER_HEIGHT: Pixels = px(32.);
-    /// Where the header's border ends and what follows it starts.
-    pub const UNDER_HEADER: Pixels = px(32. + 1.);
+    /// STYLE.md § Title bar: 34 px with its 1 px border, where what follows it starts.
+    pub const UNDER_TITLE_BAR: Pixels = px(34.);
+    /// The middle of the title bar over its border.
+    const TITLE_BAR_MIDDLE: Pixels = px(33. / 2.);
+    /// STYLE.md § Title bar: where the title starts, past the traffic lights of macOS.
+    pub const TITLE_LEFT: Pixels = if cfg!(target_os = "macos") { px(80.) } else { SIDE };
+    /// The space from the last button of the title bar to the window's right. On Windows, the
+    /// minimise, maximise and close buttons, 34 px each, follow it.
+    pub const BUTTONS_RIGHT: Pixels =
+        if cfg!(target_os = "windows") { px(12. + 3. * 34.) } else { SIDE };
+    /// The space between the title and the summary.
+    const TITLE_GAP: Pixels = px(8.);
     pub const SIDE: Pixels = px(12.);
     pub const LIST_INSET: Pixels = px(4.);
     /// A text button, as Zed's `ButtonSize::Default`.
@@ -248,8 +285,10 @@ pub mod tool_window {
     pub const ICON_BUTTON: Pixels = px(24.);
     /// STYLE.md § Tool windows: a row's side padding.
     pub const ROW_PADDING: Pixels = px(8.);
-    /// Where a tool window's list starts: under the header, its border and the list's inset.
+    /// Where a list starts under a header of its own: the header, its border and the inset.
     pub const LIST_TOP: Pixels = px(32. + 1. + 4.);
+    /// Where a tool window's list starts: under the title bar and the list's inset.
+    pub const FIRST_ROW: Pixels = px(34. + 4.);
     /// STYLE.md: chrome text and errors take 12 px on 16 px lines.
     pub const TEXT_LINE_HEIGHT: Pixels = px(16.);
 
@@ -262,47 +301,61 @@ pub mod tool_window {
         Icon,
     }
 
-    /// Check the frame of a tool window: `summary` at the header's left, `last_button`, of
-    /// `kind`, at its right, both centred in the header, and `first_row` across the list at
-    /// its top.
+    /// Check the frame of a tool window: the title at the left of the title bar, `summary`
+    /// after it, `last_button`, of `kind`, at its right, all centred in the bar, and
+    /// `first_row` across the list at its top.
     pub fn assert_frame(
         cx: &mut TestAppContext,
         window: AnyWindowHandle,
-        summary: impl Into<ElementId>,
+        summary: impl Into<Option<&'static str>>,
         (last_button, kind): (impl Into<ElementId>, Kind),
         first_row: impl Into<ElementId>,
     ) {
         let width = viewport_width(cx, window);
-        let middle = HEADER_HEIGHT / 2.;
-        let summary = bounds(cx, window, summary);
-        assert_eq!(summary.left(), SIDE, "summary at the header's left");
-        assert_eq!(summary.center().y, middle, "summary centred in the header");
+        assert_title(cx, window, summary);
         let button = bounds(cx, window, last_button);
-        assert_eq!(button.right(), width - SIDE, "last button at the header's right");
+        assert_eq!(button.right(), width - BUTTONS_RIGHT, "last button at the bar's right");
         match kind {
             Kind::Text => assert_eq!(button.size.height, BUTTON_HEIGHT),
             Kind::Icon => {
                 assert_eq!((button.size.width, button.size.height), (ICON_BUTTON, ICON_BUTTON));
             }
         }
-        assert_eq!(button.center().y, middle, "button centred in the header");
+        assert_eq!(button.center().y, TITLE_BAR_MIDDLE, "button centred in the title bar");
         let row = bounds(cx, window, first_row);
-        assert_eq!((row.left(), row.top()), (LIST_INSET, LIST_TOP), "first row's corner");
+        assert_eq!((row.left(), row.top()), (LIST_INSET, FIRST_ROW), "first row's corner");
         assert_eq!(
             (row.size.width, row.size.height),
             (width - LIST_INSET - LIST_INSET, ROW_HEIGHT)
         );
     }
 
+    /// Check the text at the left of the title bar: the title past the traffic lights, then
+    /// `summary`, if the window has one, 8 px after it.
+    pub fn assert_title(
+        cx: &mut TestAppContext,
+        window: AnyWindowHandle,
+        summary: impl Into<Option<&'static str>>,
+    ) {
+        let title = bounds(cx, window, TITLE_BAR_ID);
+        assert_eq!(title.left(), TITLE_LEFT, "title at the bar's left");
+        assert_eq!(title.center().y, TITLE_BAR_MIDDLE, "title centred in the bar");
+        if let Some(summary) = summary.into() {
+            let summary = bounds(cx, window, summary);
+            assert_eq!(summary.left(), title.right() + TITLE_GAP, "summary after the title");
+            assert_eq!(summary.center().y, TITLE_BAR_MIDDLE, "summary centred in the bar");
+        }
+    }
+
     /// STYLE.md § Tool window: the note of the split and absorb windows takes one line of the
-    /// header, centred, between the summary and the first button.
-    pub fn assert_note_in_header(
+    /// title bar, centred, between the summary and the first button.
+    pub fn assert_note_in_title_bar(
         cx: &mut TestAppContext,
         window: AnyWindowHandle,
         (summary, note, first_button): (&'static str, &'static str, &'static str),
     ) {
         let note_at = bounds(cx, window, note);
-        assert_eq!(note_at.center().y, HEADER_HEIGHT / 2., "note centred in the header");
+        assert_eq!(note_at.center().y, TITLE_BAR_MIDDLE, "note centred in the title bar");
         assert_eq!(note_at.size.height, TEXT_LINE_HEIGHT, "note on one line");
         assert!(note_at.left() > bounds(cx, window, summary).right(), "note after the summary");
         assert!(
@@ -345,11 +398,11 @@ pub mod tool_window {
         assert_eq!((current.left(), current.right()), inset, "panes' row, at the list inset");
     }
 
-    /// Check a header's Refresh: an icon button centred in the header, named `Refresh`.
+    /// Check a title bar's Refresh: an icon button centred in the bar, named `Refresh`.
     pub fn assert_refresh(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) {
         let button = bounds(cx, window, id);
         assert_eq!((button.size.width, button.size.height), (ICON_BUTTON, ICON_BUTTON));
-        assert_eq!(button.center().y, HEADER_HEIGHT / 2., "Refresh centred in the header");
+        assert_eq!(button.center().y, TITLE_BAR_MIDDLE, "Refresh centred in the title bar");
         assert_eq!(label(cx, window, id), "Refresh");
     }
 
@@ -389,6 +442,19 @@ pub fn bounds(
     id: impl Into<ElementId>,
 ) -> gpui_kit::Bounds<gpui_kit::Pixels> {
     rendered(cx, window, |window| window.find(id).bounds())
+}
+
+/// The bounds of `id` inside `scope` in a fresh frame.
+pub fn bounds_in(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    scope: impl Into<ElementId>,
+    id: impl Into<ElementId>,
+) -> gpui_kit::Bounds<gpui_kit::Pixels> {
+    act(cx, window, |window, cx| {
+        window.render_frame(cx);
+        window.within(scope).find(id).bounds()
+    })
 }
 
 /// Whether `id` is in a fresh frame.

@@ -255,7 +255,7 @@ stays-in = Zostaje w { $source }
 stays-no-commit = Zostaje w { $source }: żaden pojedynczy commit nie napisał jego wierszy
 stays-would-conflict = Zostaje w { $source }: powstałby konflikt w { $change }
 stays-whole-path = Zostaje w { $source }: cały plik idzie tylko tam, gdzie go wyślesz
-working-copy-stale = Kopia robocza jest nieaktualna: uruchom jj workspace update-stale
+working-copy-stale = Kopia robocza nieaktualna: uruchom jj workspace update-stale
 index-left-alone = Konflikt zmienił się poza triad: indeks gita pozostaje bez zmian
 absorb-skipped = Pominięto { $path }: { $reason }
 
