@@ -4,7 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::common::tool_window::{Kind, LIST_TOP, UNDER_HEADER, assert_frame, assert_refresh};
+use crate::common::press_propagates;
+use crate::common::tool_window::{FIRST_ROW, Kind, UNDER_TITLE_BAR, assert_frame, assert_refresh};
 use crate::common::{
     act, bounds, click_and_wait as click, is_selected, label, only_window, press_and_wait as press,
     windows,
@@ -12,6 +13,7 @@ use crate::common::{
 use crate::images;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use merge_app::decorations::TITLE_BAR_ID;
 use merge_app::diff_window::{DiffWindow, copy_id};
 use merge_app::dir_window::{
     self, DirStart, DirWindow, EMPTY_ID, NOTE_ID, REFRESH_ID, SUMMARY_ID, Source, file_id,
@@ -383,7 +385,7 @@ fn a_directory_that_cannot_be_read_says_why(cx: &mut TestAppContext) {
     let started = open(cx, dirs.start_with(missing.clone(), [false; 2]));
     assert_eq!(listed(cx, &started.view), []);
     assert_eq!(note(cx, &started.view), Some(format!("cannot read {}", missing.display())));
-    assert_eq!(bounds(cx, started.window, NOTE_ID).top(), UNDER_HEADER);
+    assert_eq!(bounds(cx, started.window, NOTE_ID).top(), UNDER_TITLE_BAR);
     assert_eq!(crate::common::role(cx, started.window, NOTE_ID), Some(gpui_kit::Role::Alert));
 }
 
@@ -477,6 +479,56 @@ fn the_window_has_the_tool_window_frame(cx: &mut TestAppContext) {
     assert_eq!(second.top(), first.bottom());
 }
 
+/// STYLE.md § Title bar: a title too long for the bar gives way to the summary and the
+/// buttons.
+#[gpui_kit::test]
+fn a_long_title_leaves_the_summary_and_the_buttons_in_view(cx: &mut TestAppContext) {
+    let dirs = mixed();
+    let title = "a/long/path/".repeat(20);
+    let started = open(cx, DirStart { title: Some(title.clone()), ..dirs.start() });
+    assert_eq!(label(cx, started.window, TITLE_BAR_ID), title);
+    assert_frame(cx, started.window, SUMMARY_ID, (REFRESH_ID, Kind::Icon), file_id(0));
+    let summary = bounds(cx, started.window, SUMMARY_ID);
+    assert!(summary.size.width > gpui_kit::px(0.), "the summary shows");
+    assert!(summary.right() <= bounds(cx, started.window, REFRESH_ID).left());
+}
+
+/// On Windows the title bar is the caption, where the system takes a press nothing claims.
+#[gpui_kit::test]
+fn the_buttons_of_the_title_bar_claim_a_press_and_its_title_does_not(cx: &mut TestAppContext) {
+    let dirs = mixed();
+    let started = open(cx, dirs.start());
+    let [button, title] =
+        [REFRESH_ID, TITLE_BAR_ID].map(|id| bounds(cx, started.window, id).center());
+    assert!(!press_propagates(cx, started.window, button), "a press on Refresh");
+    assert!(press_propagates(cx, started.window, title), "a press on the title");
+}
+
+/// The frame of gpui-component on each side of a window: a 1 px border, and on Linux a 20 px
+/// shadow (STYLE.md § Window sizes).
+const FRAME: f32 = if cfg!(target_os = "linux") { 21. } else { 1. };
+
+/// Under client-side decorations the window grows by the frame. The title bar is part of the
+/// content.
+#[gpui_kit::test]
+fn a_window_whose_frame_triad_draws_grows_by_the_frame_alone(cx: &mut TestAppContext) {
+    let dirs = mixed();
+    let started = open(cx, dirs.start());
+    let size = |cx: &mut TestAppContext| {
+        act(cx, started.window, |window, cx| {
+            window.render_frame(cx);
+            window.window_bounds().get_bounds().size
+        })
+    };
+    assert_eq!(size(cx), gpui_kit::size(gpui_kit::px(520.), gpui_kit::px(560.)));
+    let tiling = gpui_kit::Tiling::default();
+    cx.simulate_window_decorations_change(started.window, gpui_kit::Decorations::Client { tiling });
+    assert_eq!(
+        size(cx),
+        gpui_kit::size(gpui_kit::px(520. + 2. * FRAME), gpui_kit::px(560. + 2. * FRAME))
+    );
+}
+
 #[gpui_kit::test]
 fn escape_closes_the_window_and_ends_the_run_with_0(cx: &mut TestAppContext) {
     let dirs = mixed();
@@ -523,7 +575,7 @@ fn equal_directories_say_so_where_the_list_starts(cx: &mut TestAppContext) {
     let dirs = Dirs::new(&[("a", b"1\n")], &[("a", b"1\n")]);
     let started = open(cx, dirs.start());
     assert_eq!(listed(cx, &started.view), []);
-    assert_eq!(bounds(cx, started.window, EMPTY_ID).top(), LIST_TOP);
+    assert_eq!(bounds(cx, started.window, EMPTY_ID).top(), FIRST_ROW);
 }
 
 /// The window on the working copy's changes in the repository at `root`, against `rev`.
@@ -855,9 +907,7 @@ mod jj_repo {
 const WINDOW_SIZE: (f32, f32) = (520., 560.);
 
 #[gpui_kit::test]
-fn the_window_opens_at_its_size_with_no_title_bar_where_the_system_draws_the_frame(
-    cx: &mut TestAppContext,
-) {
+fn the_window_opens_at_its_size_where_the_system_draws_the_frame(cx: &mut TestAppContext) {
     let dirs = Dirs::new(&[("a.rs", b"a\n")], &[("a.rs", b"b\n")]);
     let started = open(cx, dirs.start());
     act(cx, started.window, TestWindowExt::render_frame);
@@ -867,7 +917,6 @@ fn the_window_opens_at_its_size_with_no_title_bar_where_the_system_draws_the_fra
             window.window_bounds().get_bounds().size,
             gpui_kit::size(gpui_kit::px(width), gpui_kit::px(height))
         );
-        assert!(window.try_find(merge_app::decorations::TITLE_BAR_ID).is_none());
     });
 }
 

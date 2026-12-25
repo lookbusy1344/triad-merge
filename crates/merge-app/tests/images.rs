@@ -5,13 +5,13 @@ use std::io::Cursor;
 
 use gpui_kit::{Role, TestAppContext, px};
 use merge_app::ExitCode;
+use merge_app::decorations::TITLE_BAR_ID;
 use merge_app::image_window::{
-    self, ImagePair, ImageSide, ImageStart, ImageWindow, MAX_SIDE, SUMMARY_ID, heading_id, pane_id,
-    shown_id,
+    self, ImagePair, ImageSide, ImageStart, ImageWindow, MAX_SIDE, heading_id, pane_id, shown_id,
 };
 use merge_config::settings::{DEFAULT_COLOURS, Theme};
 
-use crate::common::tool_window::{HEADER_HEIGHT, SIDE, UNDER_HEADER};
+use crate::common::tool_window::{SIDE, UNDER_TITLE_BAR, assert_title};
 use crate::common::{bounds, label, press_and_wait as press, role, viewport_width};
 
 /// A `width` × `height` image of one colour, encoded as `format`.
@@ -54,7 +54,7 @@ fn each_pane_shows_its_title_and_its_image_s_format_size_and_bytes(cx: &mut Test
     let started =
         open(cx, side("left/a.png", Some(old.clone())), side("right/a.png", Some(new.clone())));
     let window = started.window;
-    assert_eq!(label(cx, window, SUMMARY_ID), "img/a.png");
+    assert_eq!(label(cx, window, TITLE_BAR_ID), "img/a.png");
     assert_eq!(label(cx, window, heading_id(0)), "left/a.png");
     assert_eq!(label(cx, window, heading_id(1)), "right/a.png");
     // STYLE.md § Pane headings.
@@ -120,20 +120,18 @@ fn bytes_of_no_image_format_show_why(cx: &mut TestAppContext) {
     assert_eq!(shown(cx, &started, 0), "Not an image this window can show");
 }
 
-/// STYLE.md § Image window: the header over two panes of the same width, the right one
+/// STYLE.md § Image window: the title bar over two panes of the same width, the right one
 /// after a 1 px border; each pane's image at its own size, 12 px in from the pane's sides,
 /// inside a 1 px border.
 #[gpui_kit::test]
-fn the_panes_split_the_window_under_the_header(cx: &mut TestAppContext) {
+fn the_panes_split_the_window_under_the_title_bar(cx: &mut TestAppContext) {
     let started = open(cx, side("a.png", Some(png(30, 20))), side("b.png", Some(png(30, 20))));
     let window = started.window;
     let width = viewport_width(cx, window);
-    let summary = bounds(cx, window, SUMMARY_ID);
-    assert_eq!(summary.left(), SIDE);
-    assert_eq!(summary.center().y, HEADER_HEIGHT / 2.);
+    assert_title(cx, window, None);
     let [left, right] = [0, 1].map(|side| bounds(cx, window, pane_id(side)));
-    assert_eq!((left.left(), left.top()), (gpui_kit::px(0.), UNDER_HEADER));
-    assert_eq!((right.right(), right.top()), (width, UNDER_HEADER));
+    assert_eq!((left.left(), left.top()), (gpui_kit::px(0.), UNDER_TITLE_BAR));
+    assert_eq!((right.right(), right.top()), (width, UNDER_TITLE_BAR));
     assert_eq!(left.right() + gpui_kit::px(1.), right.left(), "a 1 px border between them");
     assert_eq!(left.size.width, right.size.width);
     let image = bounds(cx, window, shown_id(0));

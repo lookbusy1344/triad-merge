@@ -6,7 +6,7 @@
 mod jj_repo {
 
     use crate::common::tool_window::{
-        BUTTON_HEIGHT, ROW_HEIGHT, SIDE, assert_refresh, assert_route_column,
+        BUTTON_HEIGHT, BUTTONS_RIGHT, ROW_HEIGHT, assert_refresh, assert_route_column, assert_title,
     };
     use crate::common::{
         act, bounds, click_and_wait as click, label, press_and_wait as press, shown, type_text,
@@ -759,9 +759,9 @@ mod jj_repo {
         let (fixture, ..) = stack();
         let started = start(cx, &fixture);
         let width = viewport_width(cx, started.window);
-        assert_eq!(bounds(cx, started.window, SUMMARY_ID).left(), SIDE);
+        assert_title(cx, started.window, SUMMARY_ID);
         let apply = bounds(cx, started.window, DONE_ID);
-        assert_eq!(apply.right(), width - SIDE);
+        assert_eq!(apply.right(), width - BUTTONS_RIGHT);
         assert_eq!(apply.size.height, BUTTON_HEIGHT);
         assert!(bounds(cx, started.window, REFRESH_ID).right() < apply.left());
         assert_refresh(cx, started.window, REFRESH_ID);
@@ -1253,13 +1253,13 @@ mod jj_repo {
     }
 
     #[gpui_kit::test]
-    fn the_note_shares_the_line_of_the_header(cx: &mut TestAppContext) {
+    fn the_note_shares_the_line_of_the_title_bar(cx: &mut TestAppContext) {
         let (fixture, _, _) = stack();
         let started = start(cx, &fixture);
         click(cx, started.window, ADD_ID);
         assert_eq!(label(cx, started.window, absorb_window::NOTE_ID), "New commit 1 has no change");
         let ids = (SUMMARY_ID, absorb_window::NOTE_ID, REFRESH_ID);
-        crate::common::tool_window::assert_note_in_header(cx, started.window, ids);
+        crate::common::tool_window::assert_note_in_title_bar(cx, started.window, ids);
     }
 
     #[gpui_kit::test]

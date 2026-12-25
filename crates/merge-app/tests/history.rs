@@ -6,7 +6,7 @@
 mod jj_repo {
 
     use crate::common::tool_window::{
-        Kind, LIST_INSET, LIST_TOP, ROW_HEIGHT, assert_frame, assert_refresh,
+        FIRST_ROW, Kind, LIST_INSET, ROW_HEIGHT, assert_frame, assert_refresh,
         assert_row_icon_button,
     };
     use crate::common::{
@@ -516,6 +516,6 @@ mod jj_repo {
         let (fixture, _) = edited();
         let started = start(cx, &fixture, Some(0));
         assert_eq!(listed(cx, &started.view), []);
-        assert_eq!(bounds(cx, started.window, EMPTY_ID).top(), LIST_TOP);
+        assert_eq!(bounds(cx, started.window, EMPTY_ID).top(), FIRST_ROW);
     }
 }

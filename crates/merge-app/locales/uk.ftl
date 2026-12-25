@@ -255,7 +255,7 @@ stays-in = Лишається в { $source }
 stays-no-commit = Лишається в { $source }: жоден окремий коміт не написав усі його рядки
 stays-would-conflict = Лишається в { $source }: виник би конфлікт у { $change }
 stays-whole-path = Лишається в { $source }: цілий файл іде лише туди, куди ви його надішлете
-working-copy-stale = Робоча копія застаріла: виконайте jj workspace update-stale
+working-copy-stale = Робоча копія застаріла: jj workspace update-stale
 index-left-alone = Конфлікт змінився поза triad: індекс git залишено як є
 absorb-skipped = Пропущено { $path }: { $reason }
 

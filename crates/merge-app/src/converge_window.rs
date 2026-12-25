@@ -1921,11 +1921,15 @@ impl Render for ConvergeWindow {
             .children(empty);
         let changes = pick_list::with_scrollbar(LIST_ID, changes, self.selection.scroll());
         let this = cx.entity().downgrade();
-        let title = strings::converge_title();
-        tool_window::frame(&self.fit, title, window, cx, move |window, cx| {
+        let bar = tool_window::Bar {
+            title: strings::converge_title(),
+            summary: Some((SUMMARY_ID, summary)),
+            note: None,
+            buttons: [refresh, write],
+        };
+        tool_window::frame(&self.fit, bar, window, cx, move |window, cx| {
             this.update(cx, |this, cx| this.close_requested(window, cx)).unwrap_or(true)
         })
-        .child(tool_window::header(SUMMARY_ID, summary, [refresh, write], cx))
         .children(tool_window::status(NOTE_ID, self.status().as_ref(), cx))
         .child(
             tool_window::body()

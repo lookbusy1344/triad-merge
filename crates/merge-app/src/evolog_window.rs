@@ -386,10 +386,15 @@ impl Render for EvologWindow {
             .children(empty);
         let versions = pick_list::with_scrollbar(LIST_ID, versions, self.selection.scroll());
         let this = cx.entity().downgrade();
-        tool_window::frame(&self.fit, title, window, cx, move |_, cx| {
+        let bar = tool_window::Bar {
+            title,
+            summary: Some((SUMMARY_ID, summary)),
+            note: None,
+            buttons: [refresh],
+        };
+        tool_window::frame(&self.fit, bar, window, cx, move |_, cx| {
             this.update(cx, EvologWindow::close_requested).unwrap_or(true)
         })
-        .child(tool_window::header(SUMMARY_ID, summary, [refresh], cx))
         .children(tool_window::status(NOTE_ID, self.note.as_ref(), cx))
         .child(
             tool_window::body()

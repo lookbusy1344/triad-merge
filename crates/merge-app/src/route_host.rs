@@ -492,7 +492,7 @@ pub(crate) struct Frame {
     pub title: SharedString,
     pub summary_id: &'static str,
     pub summary: Option<SharedString>,
-    /// The buttons of the header, the write last.
+    /// The buttons of the title bar, the write last.
     pub buttons: Vec<AnyElement>,
     pub note_id: &'static str,
     /// Why the write is off, which the status line shows when it has no other note.
@@ -799,7 +799,7 @@ impl Host {
         )
     }
 
-    /// The frame of the window: the header, the status line and the changes. `close` decides
+    /// The frame of the window: the title bar, with the status line, and the changes. `close` decides
     /// whether a close goes ahead.
     pub(crate) fn frame<T: 'static>(
         &self,
@@ -810,16 +810,15 @@ impl Host {
     ) -> Stateful<Div> {
         let note = tool_window::note_or_blocked(self.shown_note(), parts.blocked);
         let this = cx.entity().downgrade();
-        tool_window::frame(&self.fit, parts.title, window, cx, move |window, cx| {
+        let bar = tool_window::Bar {
+            title: parts.title,
+            summary: Some((parts.summary_id, parts.summary)),
+            note: tool_window::header_note(parts.note_id, note.as_ref(), cx),
+            buttons: parts.buttons,
+        };
+        tool_window::frame(&self.fit, bar, window, cx, move |window, cx| {
             this.update(cx, |this, cx| close(this, window, cx)).unwrap_or(true)
         })
-        .child(tool_window::header_with_note(
-            parts.summary_id,
-            parts.summary,
-            tool_window::header_note(parts.note_id, note.as_ref(), cx),
-            parts.buttons,
-            cx,
-        ))
         .child(tool_window::body().child(parts.changes))
     }
 }
@@ -976,11 +975,12 @@ mod tests {
 
     use crate::i18n::{Arg, Locale, format_in};
 
-    /// The space of a note on the header line at the default window width, a hand sum of the
-    /// absorb window's header (STYLE.md § Tool windows): 12 px at each side, a summary of up
-    /// to 80 px, an 8 px gap before and after the note, its 4 px inset at each side, and the
-    /// buttons Refresh, Undo, Save and Done over 124 px.
-    const NOTE_SPACE: Pixels = px(1280. - 24. - 80. - 16. - 8. - 124.);
+    /// The space of a note in the title bar at the default window width, a hand sum of the
+    /// absorb window's bar on Windows, the narrowest (STYLE.md § Tool windows): 12 px at each
+    /// side, the three window buttons over 102 px, a title that shrinks to nothing, a summary
+    /// of up to 80 px, an 8 px gap after each part, the note's 4 px inset at each side, and
+    /// the buttons Refresh, Undo, Save and Done over 124 px.
+    const NOTE_SPACE: Pixels = px(1280. - 24. - 102. - 80. - 24. - 8. - 124.);
     /// The widest mean advance of a narrow character in the 12 px UI font, measured with
     /// CoreText over notes in English, German and Ukrainian (5.7 to 6.2 px), with a margin.
     const NARROW_ADVANCE: Pixels = px(6.5);
@@ -997,7 +997,7 @@ mod tests {
     }
 
     #[test]
-    fn each_note_of_the_header_fits_its_line_in_every_language() {
+    fn each_note_of_the_title_bar_fits_its_line_in_every_language() {
         // The longest list of `new_conflict_note`: two change IDs and an ellipsis.
         let ids = "kkkkkkkk, pppppppp, …";
         for locale in Locale::ALL {

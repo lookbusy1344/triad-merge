@@ -14,7 +14,7 @@ Before you build or change a view, find the Zed view that does the same job. Rea
 
 | triad view | Zed view to read |
 |---|---|
-| A tool window: header, list, status line, footer | git panel (`git_panel.rs`), project panel |
+| A tool window: title bar, list, status line, footer | git panel (`git_panel.rs`), project panel |
 | A list row, a heading | `ListItem`, `ListHeader`, the entries of the git panel |
 | The state of a file | `GitStatusIcon` (`crates/git_ui/src/git_ui.rs`), `path_formatted` of the git panel |
 | A menu | `ContextMenu` |
@@ -54,7 +54,7 @@ A banner across a window uses `alert::banner_style`. It has a `danger` fill, or 
 
 The button of a banner, such as Resolve in the diff window, is an outlined text button, 8 px after the text. It has `foreground` text on the `background` of the theme, so it is easy to read on the fill in both themes.
 
-A note, a banner, a status line and an empty list have no full stop at the end. Each one is one statement. Join two parts with a colon, such as `New conflict in CHANGE: undo, or run triad-merge stack`. A note of more parts puts each part on a line of its own. A place that holds one line shows the parts with ` · ` between them. The text of a dialog is sentences, with full stops, as macOS and Zed write it. A note on the header line of the split and absorb windows fits that line at the default window width in each language. `route_host::tests` checks each note against a budget: 6.5 px for each narrow character and 12 px for each CJK or Hangul character. A debug build logs a warning when a note is wider than its line in the real font.
+A note, a banner, a status line and an empty list have no full stop at the end. Each one is one statement. Join two parts with a colon, such as `New conflict in CHANGE: undo, or run triad-merge stack`. A note of more parts puts each part on a line of its own. A place that holds one line shows the parts with ` · ` between them. The text of a dialog is sentences, with full stops, as macOS and Zed write it. A note in the title bar of the split and absorb windows fits that line at the default window width in each language. `route_host::tests` checks each note against a budget: 6.5 px for each narrow character and 12 px for each CJK or Hangul character. A debug build logs a warning when a note is wider than its line in the real font.
 
 A dialog keeps space for one line of error under its fields. Thus a short error shows completely, and the controls do not move when it shows. A longer error scrolls in that space.
 
@@ -62,7 +62,7 @@ A message never goes to a window that the user cannot see. Examples are a window
 
 ## Surfaces
 
-The panes, the lists and the title bar are on `background`, or on the title bar fill of the theme. The chrome round the panes is on one shade, `pick_list::shade`: `muted` in a light theme, and `muted` at 60 % over the background in a dark theme. This chrome is the pane headings, the top of the column between the panes, the status bar, and the header of the files in converge. A 1 px `border` is between two surfaces. Muted text on the shade is `pick_list::shaded_muted`, because `muted_foreground` is below 4.5:1 there.
+The panes and the lists are on `background`. The chrome round the panes is on one shade, `pick_list::shade`: `muted` in a light theme, and `muted` at 60 % over the background in a dark theme. This chrome is the title bar, the pane headings, the top of the column between the panes, the status bar, and the header of the files in converge. A 1 px `border` is between two surfaces. Muted text on the shade is `pick_list::shaded_muted`, because `muted_foreground` is below 4.5:1 there.
 
 ## Pane headings
 
@@ -76,11 +76,11 @@ Each pane of the merge, diff, split and absorb windows has the heading `window::
 
 - **Text button.** A text button is `button::outlined`, after the `Button` of Zed at `ButtonSize::Default` in `ButtonStyle::Outlined` with a `LabelSize::Small` label. It is 22 px tall, with 4 px side padding and a 12 px label. It has a faint 1 px edge: `border` at 85 % of the distance from the background, one step lighter than a divider. The `border.variant` of Zed is at one third of the distance. The edge of triad is stronger, so it stays visible on a white dialog. On hover, the edge changes to `input` over `input` at half strength. The default variant of gpui-kit at `.xsmall()` gives the hover, label and padding. The module sets the height and the edge at rest.
 - **Default action.** A button that finishes a dialog or writes from a tool window is `button::default_action`. In a prompt, Enter selects it. It is the outlined button on a light grey fill: `muted` at rest, `secondary` on hover and `secondary_active` while pressed. Its label has the text colour. Zed tints the default action of a prompt in its accent colour. triad keeps it grey, because the accent is too strong on a small dialog. A dialog or tool window has a maximum of one. A button that only shows something, such as Preview Save, is outlined.
-- **Write buttons in the toolbar.** The merge window, Select changes and the windows of `stage`, `unstage` and `discard` show Save and Save & Exit at the right end of the toolbar, after the conflict badge, one group apart. Save is an icon button, the Lucide `save` of the split window. Save & Exit is the default action, a text button 22 px tall with its label in the toolbar text. Their tooltips show the keys. A read-only merge window does not show them. The split and absorb windows keep their write buttons in the tool window header.
+- **Write buttons in the toolbar.** The merge window, Select changes and the windows of `stage`, `unstage` and `discard` show Save and Save & Exit at the right end of the toolbar, after the conflict badge, one group apart. Save is an icon button, the Lucide `save` of the split window. Save & Exit is the default action, a text button 22 px tall with its label in the toolbar text. Their tooltips show the keys. A read-only merge window does not show them. The split and absorb windows keep their write buttons in the title bar, which every tool window draws.
 - **Icon and toolbar buttons.** An icon button and a toolbar button are `.ghost()` and `.small()`. They are transparent, with the `accent` of the theme on hover, as the `IconButton`s of Zed are subtle. Each `Input` is `.small()`. That size gives 14 px text. The description fields of the split, absorb and converge windows are in lists of 12 px text, so they take `pick_list::field_text`: 12 px on 16 px lines. A field of one line is 24 px tall.
 - **Move pill.** A pill over one end of a moved block is a `move_pill::move_pill`. § Moved blocks tells where it goes.
 - **Menu.** A menu is a `menu_button::MenuButton`, or a `menu_button::RightClickMenu` for a right-click. It has 20 px rows, a 12 px icon, the label and the key of the action, in the text size that it gets. A row that toggles a state is a checkbox row, with a tick after its label while the state is on. The `PopupMenu` of gpui-component has 26 px rows with 14 px text, and triad cannot make them smaller (`docs/gpui-kit-issues.md`). The tooltip of a menu goes through `MenuButton::tooltip`, which hides it while the menu is open, as Zed does.
-- **Heights.** A text button is 22 px. An icon button or input is 24 px. A list row is 24 px. A tool window header is 32 px. A menu row is 20 px. A tab is 22 px, in a 2 px inset.
+- **Heights.** A text button is 22 px. An icon button or input is 24 px. A list row is 24 px. A title bar is 34 px. The header of a list in a window is 32 px. A menu row is 20 px. A tab is 22 px, in a 2 px inset.
 - **Button icons** have the size of the button.
 - **Tooltip.** A tooltip is `tooltip::tooltip`, after the tooltip of Zed. It has 12 px text on 16 px lines, 4 px above and below, and 8 px at the sides. It is at most 384 px wide, on the popover surface of gpui-kit with its border and shadow. Zed stops at 288 px. The widest line of triad is a full commit ID. An element gets the tooltip through `tooltip::build`, or `build_with_action` to show the keys of an action. A gpui-kit button builds its own tooltip, and triad cannot change its style (`docs/gpui-kit-issues.md`). Thus a button with a tooltip is in `tooltip::wrap` and never calls `Button::tooltip`.
 - **Placeholder heading.** If the text of a heading is in place of missing content, such as `(no description set)`, the heading shows it muted, at normal weight.
@@ -109,15 +109,17 @@ Each pane of the merge, diff, split and absorb windows has the heading `window::
 The directory, stack, history, evolog, absorb, split and converge windows use `tool_window` and `pick_list`, after the git panel of Zed. A new window that shows lists also uses them.
 
 - **Frame.** `tool_window::frame` fills the window with the background of the theme, at 12 px text. It holds the `ToolWindow` key context. Escape in a list, Cancel (⌘W) and Save & Exit (⌘Q) close the window through the same check as its close button.
-- **Header.** 32 px tall over a 1 px `border`, 12 px in from each side.
-  - At the left: a muted summary that counts what the list holds, such as `10 files` or `4 commits`.
-  - At the right: the buttons, 4 px apart. Refresh is first, then the buttons of the window.
+- **Title bar.** The window draws it (§ Title bar), and it holds the title, the summary and the buttons, 8 px apart.
+  - At the left: the title in `foreground`, then a muted summary that counts what the list holds, such as `10 files` or `4 commits`.
+  - A title that is too long ends in an ellipsis. In a narrow window, the title gives up its width first, then the note, then the summary. The buttons keep their width.
+  - At the right: the buttons, 4 px apart, 12 px in from the side, or from the window buttons. Refresh is first, then the buttons of the window.
   - Refresh is a 24 px icon button, the Lucide `refresh-cw`, through `tool_window::refresh_button`. Its tooltip `Refresh` is also its accessible name.
   - A button that only shows something is outlined. The button that writes is the default action.
-- **Status line.** It is under the header, 12 px in from the sides, with 4 px above and below, on 16 px lines. It wraps. In the split and absorb windows, the status line is on the line of the header, at the right of the summary and before the buttons, so the lists start under the header and never move. There it takes one line, which ends in an ellipsis. Its tooltip and its accessible name give the whole text. A warning has the warning fill with 4 px at each side. An outcome is muted. An outcome that gives the user something to do, such as a new conflict, is a `warning` banner. An error is alert text in `danger` (§ Errors).
-- **Lists.** They fill the space under the header, with an inset of 4 px, so that the round corners of a selected row show. Two lists next to each other, as in absorb, have a 1 px `border` between them. The list takes the focus when its window opens. ↑ and ↓ move the selection, Enter opens the selected row, and the selection scrolls into view. The fill of a selected row is `list_active` of the theme in a light theme, and `list_active_border` at 50 % strength in a dark theme. It is at least 1.5:1 against the background, and muted text on it is 4.5:1 or more.
+- **List header.** A list that is not the only list of its window can have a header (`tool_window::header`). It is 32 px tall over a 1 px `border`, 12 px in from each side, with a muted summary at the left and buttons at the right.
+- **Status line.** It is under the title bar, 12 px in from the sides, with 4 px above and below, on 16 px lines. It wraps. In the split and absorb windows, the status line is in the title bar, at the right of the summary and before the buttons, so the lists start under the title bar and never move. There it takes one line, which ends in an ellipsis. Its tooltip and its accessible name give the whole text. A warning has the warning fill with 4 px at each side. An outcome is muted. An outcome that gives the user something to do, such as a new conflict, is a `warning` banner. An error is alert text in `danger` (§ Errors).
+- **Lists.** They fill the space under the title bar, with an inset of 4 px, so that the round corners of a selected row show. Two lists next to each other, as in absorb, have a 1 px `border` between them. The list takes the focus when its window opens. ↑ and ↓ move the selection, Enter opens the selected row, and the selection scrolls into view. The fill of a selected row is `list_active` of the theme in a light theme, and `list_active_border` at 50 % strength in a dark theme. It is at least 1.5:1 against the background, and muted text on it is 4.5:1 or more.
 - **Scrollbar.** A list whose rows are taller than its space has a vertical scrollbar at its right edge (`pick_list::with_scrollbar`). The bar shows all the time, so the user sees that there are more rows. A list that fits has no bar. The bar is 12 px wide, the inset of the list and the padding of a row, so it covers no text. The rows keep their height and never shrink to fit.
-- **Rows.** `pick_list::row`: 24 px tall, with 8 px side padding, so that its text aligns with the text of the header at 12 px. Then these parts, 8 px apart: a status icon, the lead, the main text, and a muted trail such as a state or a count. The main text ends in an ellipsis when it is too long. The IDs of the lead are on their chips (§ Controls). The rest of the lead, such as a time, is muted. A heading with indented rows under it is semibold.
+- **Rows.** `pick_list::row`: 24 px tall, with 8 px side padding, so that its text aligns with the text of a list header at 12 px. Then these parts, 8 px apart: a status icon, the lead, the main text, and a muted trail such as a state or a count. The main text ends in an ellipsis when it is too long. The IDs of the lead are on their chips (§ Controls). The rest of the lead, such as a time, is muted. A heading with indented rows under it is semibold.
 - **Tabular figures.** The plain parts of a lead, such as a time, use digits of one width. Thus the times of a list align.
 - **Mark column.** When only the first row of a list has a mark, as in evolog, each other row keeps the width of that mark (`Row::mark_room`). Thus the IDs of all the rows start in one column.
 - **Commit cards.** The commits of split and absorb are cards, 4 px apart: the background of the theme, a 1 px `border` edge and the radius of the theme. A 3 px stripe at the left is in the colour of the commit, and in `muted_foreground` for `@`. The number of the commit is on a badge, which has the colour of the commit at `band-opacity`. The outline of the chosen commit takes the place of the edge, in the colour of the commit.
@@ -144,7 +146,7 @@ The directory, stack, history, evolog, absorb, split and converge windows use `t
 
 ## File list beside the panes
 
-`file_list`, in `edit` on directories, after the git panel of Zed docked at the left. It is 260 px wide, with a 1 px `border` at its right. In the split and absorb windows, the file list fills the top of a column 320 px wide, with the 1 px `border` at the right of the column. The commit list is under it, under a 1 px `border` and a header that counts the commits as changes, as the header of the file list counts the files. The buttons that add or place commits stand at the right of that header, and the window header keeps the buttons that write. The two lists each take half of the column, and each scrolls on its own. The column is wider than the file list of `edit`, to hold the summaries and description fields of the commits. It is under the toolbar and over the status bar, at 12 px chrome text. It uses the header, rows and list inset of a tool window (§ Tool windows).
+`file_list`, in `edit` on directories, after the git panel of Zed docked at the left. It is 260 px wide, with a 1 px `border` at its right. In the split and absorb windows, the file list fills the top of a column 320 px wide, with the 1 px `border` at the right of the column. The commit list is under it, under a 1 px `border` and a header that counts the commits as changes, as the header of the file list counts the files. The buttons that add or place commits stand at the right of that header, and the title bar keeps the buttons that write. The two lists each take half of the column, and each scrolls on its own. The column is wider than the file list of `edit`, to hold the summaries and description fields of the commits. It is under the toolbar and over the status bar, at 12 px chrome text. It uses the header, rows and list inset of a tool window (§ Tool windows).
 
 - **Dots.** In the split and absorb windows, the mark column holds one 8 px dot for each change of the file, 4 px apart, in the colour of its commit, or `muted_foreground` for `@`. The commits take nine fixed hues (`route_view::COMMIT_COLOURS`), because the theme has no series of nine. The same colour marks the change in the gutter of the panes. On the `@` side, a change in a commit takes the commit's colour for its band and changed characters. A change in `@` takes the `resolved` colour there. The `@-` side takes a neutral grey for every change: `#737373` light and `#a6a6a6` dark, the tones' lightness with no hue. With more than one commit, a commit's number in the gutter stands on a badge, because a bare digit reads as a line number. The badge has the commit's colour at `band-opacity`, and the number is in `foreground`. It is the same badge as on the card of the commit. A count in the file list has the same badge. Each colour that marks a commit is the colour of its badge, except the 8 px dots, which are too small for a pale fill. `○`, `●` and `@` need no badge. A mark in the split panes has no strip, because the band shows its lines. Its label and badge take the whole 15 px mark column, to the left of the line numbers (§ Gutter order). These colours take the place of the left and right colours, because a split always compares a parent with `@`. The nine hues leave out red and green, which mean removed and added. Each hue is 25° or more from the default change-ID chip, so a chip stands out next to the badge of its row. In the absorb window, the commits a hunk may go into take the hues in order, children first, and commit 10 takes the first hue again. Each commit row starts with its digit, 1 to 9, as a lead.
 - **Marks.** `●` kept whole, `◐` kept in part, `○` not kept. These are the glyphs of the pick targets. They are in a 16 px column, 8 px in from the right edge of the row and 8 px from the path. The mark of the header is in the same column. A mark that keeps nothing is muted. Its accessible name tells the state in words.
@@ -152,9 +154,9 @@ The directory, stack, history, evolog, absorb, split and converge windows use `t
 
 ## Image window
 
-`image_window`, after the image viewer of Zed (`crates/image_viewer`). It is a tool window frame with the header of a tool window and no buttons. The summary of the header is the path.
+`image_window`, after the image viewer of Zed (`crates/image_viewer`). It is a tool window frame with no summary and no buttons. The title is the path.
 
-- **Panes.** Two panes of the same width fill the space under the header, with a 1 px `border` between them.
+- **Panes.** Two panes of the same width fill the space under the title bar, with a 1 px `border` between them.
 - **Headings.** Each pane has a heading (§ Pane headings) with muted 12 px text, 8 px in from the sides. A path is cut at its start. The details of the image (`PNG · 640 × 480 · 12345 bytes`) are at the right of the heading. Zed shows them in its status bar.
 - **Image.** It is centred in the pane, 12 px in from each side. It shows at its own size in pixels, or smaller to fit, with its shape kept. A 1 px `border` goes round it. A checkerboard of 16 px squares in `secondary` is under it, which shows the transparent pixels. Zed uses 32 px squares, because it zooms an image to fit and this window does not enlarge one.
 - **No image.** In place of the image, `No file` is muted text. An image that does not read, or is too large, shows its reason as alert text in `danger` (§ Errors).
@@ -192,14 +194,16 @@ The overview ruler paints the mark of a change at 60 % of its tone (`ruler::SOFT
 
 ## Title bar
 
-The merge and diff windows draw their own title bar, the `TitleBar` of gpui-component, as Zed does (`menu_bar::render`). It is 34 px tall over a 1 px border, and the title of the system is hidden.
+The merge, diff and tool windows draw their own title bar, the `TitleBar` of gpui-component, as Zed does (`menu_bar::title_bar`). It is 34 px tall with its 1 px border, and the title of the system is hidden.
 
-- On macOS, it holds the toolbar next to the traffic lights. The traffic lights are 9 px in from the top left. The bar keeps 80 px for them, and 12 px in full screen, which hides them.
+- In a merge or diff window on macOS, it holds the toolbar next to the traffic lights. On Linux and Windows, it holds the mark and the menus over the toolbar.
+- In a tool window on each platform, it holds the title, the summary and the buttons (§ Tool windows).
+- On macOS, its content starts after the traffic lights. The traffic lights are 9 px in from the top left. The bar keeps 80 px for them, and 12 px in full screen, which hides them.
 - A drag on its empty space moves the window, and a double click zooms it.
-- On Linux and Windows, it holds the mark and the menus over the toolbar.
+- On Windows, and on Linux under client-side decorations, it holds the window buttons at the right. Where the system draws the frame on Linux, the bar is under the title bar of the system and has no window buttons.
 - A control in the title bar claims its left press (`stop_propagation`). On Windows, the bar is the caption of the window. If nothing claims a press, the system starts its window move. That move takes the release, and thus the click.
 
-The other windows keep the title bar of the system where the system draws one. On Linux under client-side decorations, as GNOME on Wayland, the system does not draw one. Those windows then get a title bar with the same parts. It holds the title of the window and its controls. Its close button runs the close check of the window (`decorations::title_bar`).
+The open dialog and About keep the title bar of the system where the system draws one. On Linux under client-side decorations, as GNOME on Wayland, the system does not draw one. Those windows then get a title bar with the same parts. It holds the title of the window and its controls. Its close button runs the close check of the window (`decorations::title_bar`).
 
 Select changes and the windows of `stage`, `unstage` and `discard` use the title bar of the merge window, which holds the toolbar. So the file-list header shows the window title beside the file count.
 
@@ -217,11 +221,10 @@ Where the system draws the frame, a window opens at the size of its content:
 | History: space for a description next to the compare button of each row | 600 × 560 |
 | Converge: the changes over the files, at most 65 % for the changes | 520 × 720 |
 | Stack | 420 × 560 |
-| Absorb | 900 × 600 |
-| Split: the file list, two panes of the diff window and the commits | 1280 × 800 |
-| Whole-file choice of `edit` | 520 × 136: the header, two rows and an error of two lines |
+| Split and absorb: the file list, two panes of the diff window and the commits | 1280 × 800 |
+| Whole-file choice of `edit` | 520 × 136: the title bar, two rows and an error of two lines |
 
-Where triad draws the frame, it adds the frame of gpui-component (a 20 px shadow and a 1 px border on each side) and the title bar of a plain window. Thus the content keeps its size (`decorations::Fit`). The window changes size again when the owner of the frame changes. A size that the user sets stays.
+Where triad draws the frame, it adds the frame of gpui-component (a 20 px shadow and a 1 px border on each side) and, for the open dialog and About, a title bar. The title bar of the other windows is part of their size. Thus the content keeps its size (`decorations::Fit`). The window changes size again when the owner of the frame changes. A size that the user sets stays.
 
 ## Status bar
 
@@ -232,7 +235,7 @@ The merge and diff windows end in `status_bar::bar`, after the `StatusBar` of Ze
 | Between | Size | Helper |
 |---|---|---|
 | The edge of a dialog and its content | 12 px | `p_3()` |
-| The header or status line of a tool window and the sides of the window | 12 px | `px_3()` |
+| The title bar or status line of a tool window and the sides of the window | 12 px | `px_3()` |
 | The list of a tool window and its rows | 4 px | `p_1()` |
 | Rows of a dialog, a label and its field | 8 px | `gap_2()` |
 | Controls in one toolbar group | 4 px | `gap_1()` |

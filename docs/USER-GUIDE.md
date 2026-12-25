@@ -111,7 +111,7 @@ Edit → Copy as Patch copies all of the diff as a unified patch, in the format 
 
 ### The directory list
 
-If you give two directories, `diff` shows a list of the files that are different. The header shows the number of files. An icon shows how each file changed: added, modified, deleted or moved. A copy has the added icon. Put the pointer on the icon to see the name of the change. The list shows the file name first, then its directory.
+If you give two directories, `diff` shows a list of the files that are different. The title bar shows the number of files. An icon shows how each file changed: added, modified, deleted or moved. A copy has the added icon. Put the pointer on the icon to see the name of the change. The list shows the file name first, then its directory.
 
 Press Enter or click a file to open it in the diff window. An image opens in the image window. When you close that window, the list shows again. The list includes binary files, but they do not open.
 

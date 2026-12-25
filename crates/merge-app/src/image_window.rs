@@ -35,8 +35,6 @@ pub(crate) fn init(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("escape", crate::Cancel, Some(CONTEXT))]);
 }
 
-/// The element ids tests look up.
-pub const SUMMARY_ID: &str = "image-summary";
 const BODY_ID: &str = "image-body";
 
 /// The id of the pane of `side`, 0 for the left and 1 for the right.
@@ -435,10 +433,15 @@ impl Render for ImageWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity().downgrade();
         let no_buttons: [Div; 0] = [];
-        tool_window::frame(&self.fit, self.title.clone(), window, cx, move |_, cx| {
+        let bar = tool_window::Bar {
+            title: self.title.clone(),
+            summary: None,
+            note: None,
+            buttons: no_buttons,
+        };
+        tool_window::frame(&self.fit, bar, window, cx, move |_, cx| {
             this.update(cx, ImageWindow::close_requested).unwrap_or(true)
         })
-        .child(tool_window::header(SUMMARY_ID, Some(self.title.clone()), no_buttons, cx))
         .child(
             tool_window::body()
                 .id(BODY_ID)

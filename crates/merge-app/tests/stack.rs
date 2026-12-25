@@ -4,7 +4,7 @@
 mod jj_repo {
 
     use crate::common::tool_window::{
-        Kind, LIST_INSET, LIST_TOP, ROW_HEIGHT, assert_frame, assert_refresh,
+        FIRST_ROW, Kind, LIST_INSET, ROW_HEIGHT, assert_frame, assert_refresh,
     };
     use crate::common::{
         act, bounds, click_and_wait as click, click_bar_foot, is_selected, label,
@@ -571,6 +571,6 @@ mod jj_repo {
         let (fixture, ..) = stacked();
         let started = start_on(cx, &fixture, Some("root()"));
         assert_eq!(listed(cx, &started.view), []);
-        assert_eq!(bounds(cx, started.window, EMPTY_ID).top(), LIST_TOP);
+        assert_eq!(bounds(cx, started.window, EMPTY_ID).top(), FIRST_ROW);
     }
 }

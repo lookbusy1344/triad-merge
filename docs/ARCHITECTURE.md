@@ -491,7 +491,7 @@ The top panes are rows, not editors. `pane_scroll`, `row_wrap` and `sideways` sc
 - `version_files`: the file list that `evolog_window` and `converge_window` have under their commits. `FilesHost` gives it the two commits to compare, or one commit to compare with its parents. It lists off the UI thread and opens a file in `diff_window` or the merge window. A host can take the files that the user edits there.
 - `tool_window` opens the tools under the `theme` setting and frames them. It gives the results of job and child-window tasks to the tool. It postpones a close until the tasks finish. `pick_list` draws the lists, and handles selection, keyboard navigation and scroll for the tools with one list.
 - `open_dialog`, `about`, `prompt_view` (Linux alerts), `menu_bar` (menus in the window on Linux and Windows).
-- `decorations`: the part of its frame that a window draws under client-side decorations on Linux. `Fit` makes each window larger by the space that the frame of gpui-component and a title bar take. Thus the content keeps the size at which the window opened. `plain_root` gives a window without a toolbar its title bar there. `tool_window`, `open_dialog` and `about` use `plain_root`. The merge and diff windows hold a `Fit`.
+- `decorations`: the part of its frame that a window draws under client-side decorations on Linux. `Fit` makes each window larger by the space that the frame of gpui-component and a title bar take. Thus the content keeps the size at which the window opened. `plain_root` gives a dialog its title bar there. `open_dialog` and `about` use `plain_root`. The other windows draw their title bar on all platforms (`menu_bar::title_bar`) and hold a `Fit`.
 
 ### 10.4 Shared parts
 

@@ -469,15 +469,15 @@ impl Render for StackWindow {
         )
         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.start_preview(cx)));
         let this = cx.entity().downgrade();
-        tool_window::frame(&self.fit, strings::stack_title(), window, cx, move |_, cx| {
+        let bar = tool_window::Bar {
+            title: strings::stack_title(),
+            summary: Some((SUMMARY_ID, summary)),
+            note: None,
+            buttons: [refresh.into_any_element(), preview.into_any_element()],
+        };
+        tool_window::frame(&self.fit, bar, window, cx, move |_, cx| {
             this.update(cx, StackWindow::close_requested).unwrap_or(true)
         })
-        .child(tool_window::header(
-            SUMMARY_ID,
-            summary,
-            [refresh.into_any_element(), preview.into_any_element()],
-            cx,
-        ))
         .children(tool_window::status(NOTE_ID, self.note.as_ref(), cx))
         .child(
             tool_window::body().child(pick_list::with_scrollbar(

@@ -180,7 +180,7 @@ stays-in = { $source }에 남습니다
 stays-no-commit = { $source }에 남습니다: 그 줄을 쓴 커밋이 하나로 정해지지 않습니다
 stays-would-conflict = { $source }에 남습니다: { $change }에서 충돌합니다
 stays-whole-path = { $source }에 남습니다: 파일 전체는 보낸 곳으로만 갑니다
-working-copy-stale = 작업 사본이 오래되었습니다: jj workspace update-stale을 실행하세요
+working-copy-stale = 작업 사본이 오래되었습니다: jj workspace update-stale
 index-left-alone = triad 밖에서 충돌이 바뀌었습니다: git 인덱스는 그대로입니다
 absorb-skipped = { $path } 건너뜀: { $reason }
 

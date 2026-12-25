@@ -5,8 +5,8 @@
 mod jj_repo {
 
     use crate::common::tool_window::{
-        BUTTON_HEIGHT, ICON_BUTTON, ROUTE_COLUMN, ROW_HEIGHT, SIDE, UNDER_HEADER, assert_refresh,
-        assert_route_column,
+        BUTTON_HEIGHT, BUTTONS_RIGHT, ICON_BUTTON, ROUTE_COLUMN, ROW_HEIGHT, SIDE, UNDER_TITLE_BAR,
+        assert_refresh, assert_route_column, assert_title,
     };
     use crate::common::{
         bounds, click_and_wait as click, label, press_and_wait as press, shown, type_text,
@@ -188,9 +188,9 @@ mod jj_repo {
         let (fixture, _) = working_copy();
         let (started, _) = start(cx, &fixture);
         let width = viewport_width(cx, started.window);
-        assert_eq!(bounds(cx, started.window, SUMMARY_ID).left(), SIDE);
+        assert_title(cx, started.window, SUMMARY_ID);
         let split = bounds(cx, started.window, SPLIT_ID);
-        assert_eq!(split.right(), width - SIDE);
+        assert_eq!(split.right(), width - BUTTONS_RIGHT);
         assert_eq!(split.size.height, BUTTON_HEIGHT);
         // The last button ends the work, so it reads as done.
         assert_eq!(label(cx, started.window, SPLIT_ID), "Done");
@@ -217,16 +217,35 @@ mod jj_repo {
         assert_route_column(cx, started.window, file_id(0), COMMITS_COUNT_ID, KEEP_ID, CURRENT_ID);
     }
 
+    /// STYLE.md § Tool windows: the title, the note and the summary give up their width before
+    /// the buttons do.
+    #[gpui_kit::test]
+    fn a_narrow_window_keeps_every_button_in_its_title_bar(cx: &mut TestAppContext) {
+        const NARROW: gpui_kit::Pixels = gpui_kit::px(300.);
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        let ids = [REFRESH_ID, SAVE_ID, SPLIT_ID];
+        let widths =
+            |cx: &mut TestAppContext| ids.map(|id| bounds(cx, started.window, id).size.width);
+        let wide = widths(cx);
+        gpui_kit::VisualTestContext::from_window(started.window, cx)
+            .simulate_resize(gpui_kit::size(NARROW, gpui_kit::px(600.)));
+        assert_eq!(bounds(cx, started.window, SPLIT_ID).right(), NARROW - BUTTONS_RIGHT);
+        assert_eq!(widths(cx), wide);
+        let summary = bounds(cx, started.window, SUMMARY_ID);
+        assert!(summary.right() <= bounds(cx, started.window, REFRESH_ID).left());
+    }
+
     #[gpui_kit::test]
     fn the_files_and_the_commits_each_take_half_the_column_and_scroll_on_their_own(
         cx: &mut TestAppContext,
     ) {
         let (fixture, _) = working_copy();
         let (started, _) = start(cx, &fixture);
-        // The column runs from under the header, whose note says why Done is off, to the top
+        // The column runs from under the title bar, whose note says why Done is off, to the top
         // of the result footer.
         assert!(shown(cx, started.window, split_window::NOTE_ID), "a blocker shows");
-        let top = UNDER_HEADER;
+        let top = UNDER_TITLE_BAR;
         let bottom = bounds(cx, started.window, split_window::RESULT_ID).top();
         // The halves share the space past the 1 px divider, which tops the commits' half.
         let divider = gpui_kit::px(1.);
@@ -1113,16 +1132,16 @@ mod jj_repo {
     }
 
     #[gpui_kit::test]
-    fn the_note_shares_the_line_of_the_header(cx: &mut TestAppContext) {
+    fn the_note_shares_the_line_of_the_title_bar(cx: &mut TestAppContext) {
         let (fixture, _) = working_copy();
         let (started, _) = start(cx, &fixture);
         assert_eq!(label(cx, started.window, split_window::NOTE_ID), "Commit 1 has no change");
         let ids = (SUMMARY_ID, split_window::NOTE_ID, REFRESH_ID);
-        crate::common::tool_window::assert_note_in_header(cx, started.window, ids);
-        // The heading of the files stands right under the header, then the first file at the
+        crate::common::tool_window::assert_note_in_title_bar(cx, started.window, ids);
+        // The heading of the files stands right under the title bar, then the first file at the
         // list inset under the heading: a list under its own header.
         let first = bounds(cx, started.window, file_id(0)).top();
-        assert_eq!(first, UNDER_HEADER + crate::common::tool_window::LIST_TOP);
+        assert_eq!(first, UNDER_TITLE_BAR + crate::common::tool_window::LIST_TOP);
     }
 
     #[gpui_kit::test]

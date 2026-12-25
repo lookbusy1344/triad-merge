@@ -12,12 +12,12 @@ use crate::{Cancel, ViewTicks, strings, toolbar};
 
 pub(crate) const IN_WINDOW: bool = !cfg!(target_os = "macos");
 
-/// The window options a window with a toolbar starts from: it draws its own title bar.
+/// The window options of a window that draws its own title bar: a merge, diff or tool window.
 pub(crate) fn window_options() -> WindowOptions {
     WindowOptions { app_id: Some(strings::PROGRAM.to_owned()), ..TitleBar::window_options() }
 }
 
-/// The window options of a window without a menu bar.
+/// The window options of a window with the title bar of the system: a dialog.
 pub(crate) fn plain_options() -> WindowOptions {
     WindowOptions { app_id: Some(strings::PROGRAM.to_owned()), ..WindowOptions::default() }
 }
@@ -70,6 +70,12 @@ impl WindowMenu {
 /// gpui-component's full-screen inset, 0.75 rem. A padding triad sets replaces the inset.
 const FULL_SCREEN_INSET: Pixels = px(12.);
 
+/// An empty title bar on `fill`, the chrome tone, which gives up the room of the traffic
+/// lights in full screen on macOS.
+pub(crate) fn title_bar(full_screen: bool, fill: Hsla) -> TitleBar {
+    TitleBar::new().bg(fill).when(full_screen && !IN_WINDOW, |bar| bar.pl(FULL_SCREEN_INSET))
+}
+
 /// The top of a window with a toolbar: the title bar, then `tools`. On Linux and Windows the
 /// title bar holds the mark and the menus `bar`, and its close button cancels, as the key
 /// does, so that unsaved work is asked about. On macOS, where `bar` is none, it holds `tools`
@@ -93,11 +99,7 @@ pub(crate) fn render(
             )
             .child(tools)
             .into_any_element(),
-        None => TitleBar::new()
-            .bg(fill)
-            .when(full_screen, |bar| bar.pl(FULL_SCREEN_INSET))
-            .child(tools)
-            .into_any_element(),
+        None => title_bar(full_screen, fill).child(tools).into_any_element(),
     }
 }
 
