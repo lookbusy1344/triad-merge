@@ -14,7 +14,7 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, FocusHandle, FontFeatures, FontWeight,
     Hsla, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels, Role,
     ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _, Styled,
-    TestSupportExt as _, Toggled, Window, actions, div, prelude::FluentBuilder as _, px,
+    TestSupportExt as _, Toggled, Window, actions, div, prelude::FluentBuilder as _, px, white,
 };
 use std::sync::{Arc, LazyLock};
 use vcs::IdKind;
@@ -25,6 +25,9 @@ actions!(pick_list, [SelectNext, SelectPrevious, Activate, Leave]);
 pub(crate) const CONTEXT: &str = "PickList";
 /// A list row (`docs/STYLE.md`).
 pub(crate) const ROW_HEIGHT: Pixels = px(24.);
+
+/// The height of a row that holds a text field: the 24 px field with 4 px over and under it.
+const FIELD_ROW_HEIGHT: Pixels = px(32.);
 /// A row's side padding (`docs/STYLE.md`).
 pub(crate) const ROW_PADDING: Pixels = px(8.);
 /// The scrollbar of a list, from the edge of the list to the text of its rows: the inset of
@@ -62,6 +65,9 @@ const STATUS_ID: &str = "status";
 const TRAIL_STATUS_ID: &str = "row-trail-status";
 /// The element ID of a row's main text, unique within its row.
 const TEXT_ID: &str = "text";
+
+/// The chip in a row that shows [`Row::count`].
+pub const COUNT_ID: &str = "row-count";
 /// Digits of one width, so the times of a list align.
 static TABULAR_FIGURES: LazyLock<FontFeatures> =
     LazyLock::new(|| FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)])));
@@ -299,6 +305,9 @@ pub(crate) struct Row {
     /// The icon before the trail, for a state that the trail counts, such as conflicts.
     pub trail_status: Option<Status>,
     pub trail: Option<SharedString>,
+    /// The number that the trail counts, such as 2 for `· 2 hunks`. The row draws it on a grey
+    /// chip in place of the trail, which is the tooltip.
+    pub count: Option<usize>,
     /// After the trail, the commit an absorb hunk goes into.
     pub goes: Vec<Part>,
     /// The accessible name, where the parts do not read as one.
@@ -312,8 +321,8 @@ pub(crate) struct Row {
     pub mark: Option<SharedString>,
     /// Room before the lead for this mark of another row, so that the leads of the list align.
     pub mark_room: Option<SharedString>,
-    /// The fill of a badge behind the number that starts the lead, in the colour of its commit.
-    pub badge: Option<Hsla>,
+    /// The fill of a chip in the colour of a commit, behind the number that starts the lead.
+    pub chip: Option<Hsla>,
     /// The row needs no action of its own, such as a conflict its parent's resolution
     /// resolves: its icon and text muted.
     pub quiet: bool,
@@ -328,6 +337,11 @@ pub(crate) fn split_path(path: &str) -> (&str, Option<&str>) {
 }
 
 impl Row {
+    /// The row with its trail, if any, as a chip that holds only `count`.
+    pub(crate) fn counting(self, count: usize) -> Self {
+        Self { count: self.trail.is_some().then_some(count), ..self }
+    }
+
     /// The row's accessible name: its label, else its parts, space-separated.
     pub(crate) fn label(&self) -> SharedString {
         if let Some(label) = &self.label {
@@ -379,7 +393,7 @@ fn chosen_outline(theme: &Theme) -> Hsla {
 pub(crate) fn choice(row: ListItem, chosen: bool, cx: &App) -> Div {
     let theme = cx.theme();
     let colours = CardColours { stripe: theme.muted_foreground, outline: chosen_outline(theme) };
-    choice_in(row, chosen, colours, None, None, cx)
+    choice_in(row, chosen, colours, None, cx)
 }
 
 /// The colours of a choice's card: the stripe at its left, and its outline while it is chosen.
@@ -397,15 +411,13 @@ impl From<Hsla> for CardColours {
 }
 
 /// [`choice`] on a card in `colours`, for a choice that has a colour of its own. The
-/// outline goes round the row and `below`, such as the row's description field. With
-/// `focus`, a click on the row moves the focus there, and on hover the row takes a neutral
+/// outline goes round the row. With `focus`, a click on the row moves the focus there, and on hover the row takes a neutral
 /// grey fill, and the box a darker grey edge unless it is chosen.
 pub(crate) fn choice_in(
     row: ListItem,
     chosen: bool,
     colours: impl Into<CardColours>,
     focus: Option<FocusHandle>,
-    below: Option<AnyElement>,
     cx: &App,
 ) -> Div {
     let theme = cx.theme();
@@ -433,14 +445,7 @@ pub(crate) fn choice_in(
     // cannot.
     let stripe =
         div().absolute().inset_0().rounded(theme.radius).border_l(CARD_STRIPE).border_color(stripe);
-    div()
-        .group(CHOICE_GROUP)
-        .flex_none()
-        .relative()
-        .child(row)
-        .children(below)
-        .child(stripe)
-        .child(outline)
+    div().group(CHOICE_GROUP).flex_none().relative().child(row).child(stripe).child(outline)
 }
 
 /// The part of a frame that a row of the list draws. The rows stay children of the list, so
@@ -496,22 +501,66 @@ pub(crate) fn marked(mark: &SharedString, theme: &Theme) -> Div {
     div().flex_none().px(MARK_PADDING).bg(MARKED_BAND).rounded(theme.radius).child(mark.clone())
 }
 
-/// The number of a commit on a badge filled with `fill`.
-fn badge(number: &SharedString, fill: Hsla, theme: &Theme) -> Div {
-    div().flex_none().px(MARK_PADDING).bg(fill).rounded(theme.radius).child(number.clone())
+/// The least width of a chip that holds a number, so that the chips of one digit are equal.
+const NUMBER_WIDTH: Pixels = px(20.);
+
+/// The number of a commit in white on a chip filled with `fill`.
+fn commit_chip(number: &SharedString, fill: Hsla, theme: &Theme) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .justify_center()
+        .min_w(NUMBER_WIDTH)
+        .px(MARK_PADDING)
+        .bg(fill)
+        .text_color(white())
+        .rounded(theme.radius)
+        .child(number.clone())
+}
+
+/// The strength of the fill of a count, in the text colour of the theme: a grey that shows on
+/// the background and on the hover fill.
+const COUNT_FILL: f32 = 0.08;
+
+/// `count` on a grey chip, with `name` as its tooltip and its accessible name.
+fn count_chip(count: usize, name: SharedString, theme: &Theme) -> Stateful<Div> {
+    div()
+        .id(COUNT_ID)
+        .flex()
+        .flex_none()
+        .justify_center()
+        .min_w(NUMBER_WIDTH)
+        .px(MARK_PADDING)
+        .bg(theme.foreground.opacity(COUNT_FILL))
+        .text_color(shaded_muted(theme))
+        .rounded(theme.radius)
+        .aria_label(name.clone())
+        .child(count.to_string())
+        .tooltip(crate::tooltip::build(name))
 }
 
 /// A row across the list, 24 px tall.
 pub(crate) fn row(id: impl Into<ElementId>, content: &Row, state: State, cx: &App) -> ListItem {
-    row_with(id, content, state, None, cx)
+    row_with(id, content, state, Controls::default(), cx)
 }
 
-/// [`row`] with a `button` of its own after its parts.
+/// The controls that a row holds.
+#[derive(Default)]
+pub(crate) struct Controls {
+    /// A text field in place of the main text, which stays in the accessible name. The row is
+    /// then [`FIELD_ROW_HEIGHT`] tall.
+    pub field: Option<AnyElement>,
+    /// A button after the parts. In a row with a field, it is before the count, and keeps its
+    /// place while the row has no count.
+    pub button: Option<AnyElement>,
+}
+
+/// [`row`] with `controls` of its own.
 pub(crate) fn row_with(
     id: impl Into<ElementId>,
     content: &Row,
     state: State,
-    button: Option<AnyElement>,
+    Controls { field, button }: Controls,
     cx: &App,
 ) -> ListItem {
     let theme = cx.theme();
@@ -521,12 +570,31 @@ pub(crate) fn row_with(
         let colour = if content.quiet { muted } else { status.colour(theme) };
         status_icon(STATUS_ID, status, colour)
     });
-    let (badge, lead, first) = match (content.badge, content.lead.split_first()) {
+    let (chip, lead, first) = match (content.chip, content.lead.split_first()) {
         (Some(fill), Some((Part::Plain(number), rest))) => {
-            (Some(badge(number, fill, theme)), rest, 1)
+            (Some(commit_chip(number, fill, theme)), rest, 1)
         }
         _ => (None, content.lead.as_slice(), 0),
     };
+    let end = trail(content, muted, theme);
+    let (height, before, after) = if field.is_some() {
+        let count = end.unwrap_or_else(|| div().flex_none().w(NUMBER_WIDTH).into_any_element());
+        (FIELD_ROW_HEIGHT, button, Some(count))
+    } else {
+        (ROW_HEIGHT, end, button)
+    };
+    let main = field.map_or_else(
+        || {
+            main_text(content, muted, theme.foreground)
+                .when(content.quiet || content.placeholder, |text| text.text_color(muted))
+                .id(TEXT_ID)
+                .when_some(content.hover.as_ref().map(strings::visible), |text, hover| {
+                    text.tooltip(crate::tooltip::build(hover))
+                })
+                .into_any_element()
+        },
+        |field| div().flex_1().min_w_0().child(field).into_any_element(),
+    );
     ListItem::new(id)
         .role(Role::ListBoxOption)
         .aria_selected(state.selected)
@@ -537,7 +605,7 @@ pub(crate) fn row_with(
         .when(state.selected && !state.disabled, |row| row.bg(selected_fill(theme)))
         .disabled(state.disabled)
         .flex_none()
-        .h(ROW_HEIGHT)
+        .h(height)
         .py_0()
         .pl(left)
         .pr(ROW_PADDING)
@@ -553,19 +621,12 @@ pub(crate) fn row_with(
                 .children(icon)
                 .children(content.mark.as_ref().map(|mark| marked(mark, theme)))
                 .children(content.mark_room.as_ref().map(|mark| marked(mark, theme).invisible()))
-                .children(badge)
+                .children(chip)
                 .children(elements(lead, first, cx))
-                .child(
-                    main_text(content, muted, theme.foreground)
-                        .when(content.quiet || content.placeholder, |text| text.text_color(muted))
-                        .id(TEXT_ID)
-                        .when_some(content.hover.as_ref().map(strings::visible), |text, hover| {
-                            text.tooltip(crate::tooltip::build(hover))
-                        }),
-                )
-                .children(trail(content, muted, theme))
+                .child(main)
+                .children(before)
                 .children(elements(&content.goes, content.lead.len(), cx))
-                .children(button),
+                .children(after),
         )
 }
 
@@ -580,11 +641,14 @@ fn status_icon(id: &'static str, status: Status, colour: Hsla) -> ObservedElemen
 }
 
 /// The trail of a row or a heading in `muted`, with its icon before it.
-fn trail(content: &Row, muted: Hsla, theme: &Theme) -> Option<Div> {
+fn trail(content: &Row, muted: Hsla, theme: &Theme) -> Option<AnyElement> {
     let text = content.trail.as_ref()?;
     let shown = text
         .strip_prefix(strings::TRAIL_SEPARATOR)
         .map_or_else(|| text.clone(), |count| count.to_owned().into());
+    if let Some(count) = content.count {
+        return Some(count_chip(count, shown, theme).test_support().into_any_element());
+    }
     let icon = content
         .trail_status
         .map(|status| status_icon(TRAIL_STATUS_ID, status, status.colour(theme)));
@@ -596,7 +660,8 @@ fn trail(content: &Row, muted: Hsla, theme: &Theme) -> Option<Div> {
             .gap_1()
             .text_color(muted)
             .children(icon)
-            .child(strings::visible(&shown)),
+            .child(strings::visible(&shown))
+            .into_any_element(),
     )
 }
 
@@ -738,8 +803,8 @@ pub(crate) fn field_text<F: Styled>(field: F) -> F {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::TestAppContext;
     use gpui_kit::component::ThemeMode;
+    use gpui_kit::{TestAppContext, hsla};
 
     use super::*;
     use crate::contrast::{contrast, over};
@@ -756,6 +821,43 @@ mod tests {
                 let band = over(MARKED_BAND, theme.background.into());
                 let ratio = contrast(theme.foreground.into(), band);
                 assert!(ratio >= READABLE, "{mode:?}: {ratio:.2}");
+            });
+        }
+    }
+
+    /// STYLE.md § Tool windows, Commit cards: white text on a solid fill.
+    #[gpui_kit::test]
+    fn a_commit_chip_has_white_text_on_a_solid_fill(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let fill = hsla(25. / 360., 0.85, 0.40, 1.);
+        cx.update(|cx| {
+            let mut chip = commit_chip(&"1".into(), fill, cx.theme());
+            assert_eq!(chip.style().background, Some(fill.into()));
+            assert_eq!(chip.style().text.color, Some(white()));
+            // A `1` is narrower than a `2`, and the fields after the chips align.
+            assert_eq!(chip.style().min_size.width, Some(px(20.).into()));
+        });
+    }
+
+    /// STYLE.md § Tool windows, Commit cards. On hover, the row under the chip is `muted`.
+    #[gpui_kit::test]
+    fn a_count_reads_on_its_grey_chip_in_both_themes(cx: &mut TestAppContext) {
+        /// WCAG's least contrast for text.
+        const READABLE: f32 = 4.5;
+        cx.update(gpui_kit::init);
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            cx.update(|cx| {
+                Theme::change(mode, None, cx);
+                let theme = cx.theme();
+                let mut chip = count_chip(2, "2 hunks".into(), theme);
+                let style = chip.style();
+                let ink = style.text.color.expect("a text colour");
+                let fill = theme.foreground.opacity(COUNT_FILL);
+                assert_eq!(style.background, Some(fill.into()));
+                for under in [theme.background, theme.muted] {
+                    let ratio = contrast(ink.into(), over(fill, under.into()));
+                    assert!(ratio >= READABLE, "{mode:?}: {ratio:.2}");
+                }
             });
         }
     }

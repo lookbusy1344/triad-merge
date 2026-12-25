@@ -444,6 +444,19 @@ pub fn bounds(
     rendered(cx, window, |window| window.find(id).bounds())
 }
 
+/// The bounds of `id` inside `scope` in a fresh frame.
+pub fn bounds_in(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    scope: impl Into<ElementId>,
+    id: impl Into<ElementId>,
+) -> gpui_kit::Bounds<gpui_kit::Pixels> {
+    act(cx, window, |window, cx| {
+        window.render_frame(cx);
+        window.within(scope).find(id).bounds()
+    })
+}
+
 /// Whether `id` is in a fresh frame.
 pub fn shown(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<ElementId>) -> bool {
     rendered(cx, window, |window| window.try_find(id).is_some())

@@ -9,15 +9,15 @@ mod jj_repo {
         BUTTON_HEIGHT, BUTTONS_RIGHT, ROW_HEIGHT, assert_refresh, assert_route_column, assert_title,
     };
     use crate::common::{
-        act, bounds, click_and_wait as click, label, press_and_wait as press, shown, type_text,
-        viewport_width,
+        act, bounds, bounds_in, click_and_wait as click, label, press_and_wait as press, shown,
+        type_text, viewport_width,
     };
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{App, Entity, TestAppContext, VisualTestContext};
     use merge_app::absorb_window::{
         self, ADD_ID, AbsorbStart, AbsorbWindow, COMMITS_COUNT_ID, COMMITS_ID, CURRENT_ID, DONE_ID,
-        KEEP_ID, PLACEMENT_ID, REFRESH_ID, RESULT_ID, SAVE_ID, SKIPPED_ID, SUMMARY_ID, UNDO_ID,
-        destination_id, new_commit_id, new_description_id, remove_id, saved_id,
+        HUNKS_ID, KEEP_ID, PLACEMENT_ID, REFRESH_ID, RESULT_ID, SAVE_ID, SKIPPED_ID, SUMMARY_ID,
+        UNDO_ID, destination_id, new_commit_id, new_description_id, remove_id, saved_id,
     };
     use merge_app::diff_window::pane_id;
     use merge_app::file_list::{dot_id, file_id, rest_count_id};
@@ -947,6 +947,10 @@ mod jj_repo {
         send(cx, &started, "3");
         assert_eq!(label(cx, started.window, dot_id(0, 0)), "Hunk 1 goes into new commit 1");
         assert_eq!(label(cx, started.window, new_commit_id(1)), "3 New commit 1 · 1 hunk");
+        // STYLE.md § Tool windows, Commit cards: the counts stand in one column.
+        let right =
+            |cx: &mut TestAppContext, row| bounds_in(cx, started.window, row, HUNKS_ID).right();
+        assert_eq!(right(cx, new_commit_id(1)), right(cx, destination_id(0)));
     }
 
     #[gpui_kit::test]

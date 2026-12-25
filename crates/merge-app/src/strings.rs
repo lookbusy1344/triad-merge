@@ -1300,9 +1300,15 @@ pub(crate) enum SplitBlock {
 
 /// A new commit, from 1, with the number of changes going there when any.
 pub(crate) fn split_commit(number: usize, changes: usize) -> Row {
+    let text: SharedString = t!("split-commit", number = number).into();
+    let trail = with_hunks(changes);
+    // The name holds the number, so the accessible name leaves out the chip.
+    let label = Row { text: text.clone(), trail: trail.clone(), ..Row::default() }.label();
     Row {
-        text: t!("split-commit", number = number).into(),
-        trail: with_hunks(changes),
+        lead: vec![Part::Plain(number.to_string().into())],
+        text,
+        trail,
+        label: Some(label),
         ..Row::default()
     }
 }

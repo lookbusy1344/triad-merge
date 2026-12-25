@@ -3,7 +3,6 @@
 //! commits. Each host keeps what only it has: its request, its targets before the new
 //! commits, and its own buttons and footer.
 
-use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, PromptButton, PromptLevel,
@@ -665,7 +664,6 @@ impl Host {
         RowState {
             chosen: self.routing.chosen(cx),
             state: State { disabled: self.routing.current(cx).is_none(), ..State::default() },
-            band_opacity: self.band_opacity.get(cx.theme().is_dark()),
         }
     }
 
@@ -793,7 +791,7 @@ impl Host {
         let state = State { disabled: true, ..State::default() };
         self.written.saved.iter().filter(move |(commit, _)| !listed(commit)).enumerate().map(
             move |(ix, (commit, changes))| {
-                let row = strings::split_saved(commit, *changes);
+                let row = strings::split_saved(commit, *changes).counting(*changes);
                 pick_list::row(saved_id(ix), &row, state, cx).into_any_element()
             },
         )

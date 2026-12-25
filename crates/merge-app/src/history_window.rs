@@ -428,9 +428,12 @@ impl HistoryWindow {
     fn render_versions(&self, cx: &mut Context<Self>) -> impl Iterator<Item = impl IntoElement> {
         self.versions.iter().enumerate().map(|(v, version)| {
             let state = State { selected: self.selection.is_selected(v), ..State::default() };
-            let compare = Some(Self::compare_button(v, cx));
+            let controls = pick_list::Controls {
+                button: Some(Self::compare_button(v, cx)),
+                ..Default::default()
+            };
             let content = strings::history_version(version);
-            pick_list::row_with(version_id(v), &content, state, compare, cx).on_click(cx.listener(
+            pick_list::row_with(version_id(v), &content, state, controls, cx).on_click(cx.listener(
                 move |this, _: &ClickEvent, _, cx| {
                     this.selection.select(v);
                     this.open_version(v, Against::Previous, cx);

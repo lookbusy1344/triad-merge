@@ -561,7 +561,7 @@ In the window:
 
 #### Add a new commit
 
-Some changes in `@` can be new work that belongs to no commit in the stack. Click `+` over the commits to add a new commit, and type its description in the field under its row. A new commit takes hunks that stay, and whole paths such as new files.
+Some changes in `@` can be new work that belongs to no commit in the stack. Click `+` over the commits to add a new commit, and type its description in the field next to its number. A new commit takes hunks that stay, and whole paths such as new files.
 
 The button next to `+` sets the placement, as in Split into commits. The footer shows where the new commits go.
 
@@ -667,7 +667,7 @@ Absorb and Split into commits share the layout, the dots, the gutter marks, the 
 | Targets | Mutable commits that exist, newest first, then new commits, up to nine in all | New commits, commit 1 first, up to nine |
 | Start | Each hunk is in the commit that last changed its lines | Each change is in `@` |
 | Items | Hunks of text files, deleted files included. New files, mode changes and symlinks are whole paths. They go into new commits, and into the commits after the last commit that changes their path | Hunks of text files, deleted files included, and whole files: added, deleted empty files, mode |
-| Commit rows | Change ID and description. A click changes nothing. A new commit has `New commit K` and a description field | `Commit K` and a description field. A click puts the caret in the field |
+| Commit rows | Change ID and description. A click changes nothing. A new commit has its number and a description field | Its number and a description field. A click puts the caret in the field |
 | Buttons | Refresh, Undo, Save, Done. Undo is off until a write keeps the window open. Placement and **Add commit** over the commits | Refresh, Absorb (jj only), Undo (jj only), Save, Done. Undo is off until a Save. Placement and **Add commit** over the commits |
 | Write | Done writes and closes. Save writes and keeps the window open. Done also keeps it open when a commit gets a new conflict | Done writes and closes. Save writes and keeps the window open |
 | Lines | Selected lines go into a new commit or stay in `@`. A digit of an existing commit sends the whole hunk | Selected lines go into any new commit or stay in `@` |

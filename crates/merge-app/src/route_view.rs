@@ -18,14 +18,13 @@ use std::rc::Rc;
 
 use camino::Utf8PathBuf;
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::list::ListItem;
 use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, v_flex};
 use gpui_kit::{
-    Action, AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, EventEmitter,
-    FocusHandle, Focusable as _, Hsla, InteractiveElement as _, IntoElement, KeyBinding,
-    ParentElement as _, Pixels, ScrollHandle, SharedString, Styled as _, Subscription, Task,
-    TestSupportExt as _, Window, actions, div, hsla, px,
+    Action, AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle,
+    Hsla, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels,
+    ScrollHandle, SharedString, Styled as _, Subscription, Task, TestSupportExt as _, Window,
+    actions, div, hsla, px,
 };
 use merge_config::settings::{Colour, Colours, Themed};
 use merge_core::diff::DiffOptions;
@@ -144,6 +143,10 @@ pub const COMMIT_COLOURS: [Hsla; KEYED_TARGETS] = [
     hsla(195. / 360., 0.80, 0.40, 1.),
 ];
 
+/// The lightness of the fill of each commit's chip, target 1 first: that of [`COMMIT_COLOURS`],
+/// or the darker shade on which white text has 4.5:1.
+const CHIP_LIGHTNESS: [f32; KEYED_TARGETS] = [0.50, 0.40, 0.55, 0.30, 0.50, 0.30, 0.30, 0.45, 0.35];
+
 /// The label of a mark of a change that stays in `@`, as jj marks the working-copy commit.
 pub(crate) const STAYS_IN_WORKING_COPY: &str = "@";
 /// With one target, the marks are a toggle: a change in the target is filled, one that stays
@@ -166,13 +169,19 @@ pub fn target_colour(target: usize) -> Hsla {
     COMMIT_COLOURS[(target - 1) % KEYED_TARGETS]
 }
 
+/// The fill of the chip that names a target on its card, from 1, for white text.
+#[must_use]
+pub fn chip_colour(target: usize) -> Hsla {
+    Hsla { l: CHIP_LIGHTNESS[(target - 1) % KEYED_TARGETS], ..target_colour(target) }
+}
+
 /// The colour of `to`'s marks: a target's, or muted text for `@`.
 fn colour(to: Option<usize>, cx: &App) -> Hsla {
     to.map_or(cx.theme().muted_foreground, target_colour)
 }
 
-/// The fill of a count of changes that go to `to`, or stay in the source with `muted`: the
-/// badge of the target's row in the commit column, so a count and its row match.
+/// The fill of a count of changes that go to `to`, or stay in the source with `muted`: a
+/// pale shade of the colour of the target's row in the commit column.
 pub(crate) fn count_fill(to: Option<usize>, band_opacity: f32, muted: Hsla) -> Hsla {
     Hsla { a: band_opacity, ..to.map_or(muted, target_colour) }
 }
@@ -1114,31 +1123,9 @@ fn directed(base: WindowSettings) -> WindowSettings {
     WindowSettings { colours, ..base }
 }
 
-/// The space under a new commit's row round its description field.
-const FIELD_INSET: Pixels = px(8.);
-
 /// The input for the description of a new commit.
-fn description_input(field: &Entity<InputState>) -> Input {
+pub(crate) fn description_input(field: &Entity<InputState>) -> Input {
     pick_list::field_text(Input::new(field).small())
-}
-
-/// A new commit: `row` over its description `field`, on a card with a stripe of `colour`. The outline of
-/// the chosen commit goes round both, and a click on the row puts the caret in the field. A
-/// `readonly` field takes no text.
-pub(crate) fn commit_with_field(
-    row: ListItem,
-    chosen: bool,
-    colour: Hsla,
-    ((field, id, label), readonly): ((&Entity<InputState>, ElementId, SharedString), bool),
-    cx: &App,
-) -> AnyElement {
-    let input = div()
-        .px(FIELD_INSET)
-        .pb(FIELD_INSET)
-        .child(description_input(field).id(id).aria_label(label).readonly(readonly));
-    let focus = field.read(cx).focus_handle(cx);
-    pick_list::choice_in(row, chosen, colour, Some(focus), Some(input.into_any_element()), cx)
-        .into_any_element()
 }
 
 /// The row over the panes that names the current change, as its listing line.
@@ -1300,10 +1287,11 @@ fn on_route_actions(root: Div, view: &Entity<RouteView>) -> Div {
 #[cfg(test)]
 mod tests {
     use gpui_kit::component::input::InputState;
-    use gpui_kit::{AppContext as _, Hsla, Styled as _, TestAppContext, px, rems, rgb};
+    use gpui_kit::{AppContext as _, Hsla, Styled as _, TestAppContext, px, rems, rgb, white};
     use merge_config::settings::DEFAULT_COLOURS;
 
-    use super::{COMMIT_COLOURS, count_fill, description_input};
+    use super::{COMMIT_COLOURS, KEYED_TARGETS, chip_colour, count_fill, description_input};
+    use crate::contrast::contrast;
 
     /// The least distance, in degrees of hue, between a commit's band and the change-ID chip
     /// on it, so the chip stands out from the band.
@@ -1333,6 +1321,17 @@ mod tests {
         let muted = gpui_kit::hsla(0., 0., 0.5, 1.);
         assert_eq!(count_fill(Some(2), 0.4, muted), Hsla { a: 0.4, ..COMMIT_COLOURS[1] });
         assert_eq!(count_fill(None, 0.25, muted), gpui_kit::hsla(0., 0., 0.5, 0.25));
+    }
+
+    /// STYLE.md § Tool windows, Commit cards: the text of the chip reads at 4.5:1 on each colour.
+    #[test]
+    fn the_number_of_a_commit_reads_on_its_solid_chip() {
+        /// WCAG's least contrast for text.
+        const READABLE: f32 = 4.5;
+        for commit in 1..=KEYED_TARGETS {
+            let ratio = contrast(white().into(), chip_colour(commit).into());
+            assert!(ratio >= READABLE, "commit {commit}: {ratio:.2}");
+        }
     }
 
     #[test]

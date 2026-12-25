@@ -47,6 +47,7 @@ use crate::{ExitCode, strings};
 pub use crate::new_commits::{
     ADD_ID, description_id as new_description_id, remove_id, row_id as new_commit_id,
 };
+pub use crate::pick_list::COUNT_ID as HUNKS_ID;
 pub use crate::route_host::{PLACEMENT_ID, RESULT_ID, SAVE_ID, SKIPPED_ID, UNDO_ID, saved_id};
 pub use crate::route_view::{
     COMMIT_COLOURS, COMMITS_COUNT_ID, COMMITS_ID, ChangeChoice, PANES_NOTE_ID,
@@ -579,7 +580,8 @@ impl AbsorbWindow {
         // A listing rewrites nothing, so its target is the working-copy commit as it stands.
         let keep = self.listed.as_ref().map(|listed| {
             let hunks = self.host.count(None, cx);
-            let content = strings::absorb_keep(&listed.rewrite.target, hunks, listed.working_copy);
+            let content = strings::absorb_keep(&listed.rewrite.target, hunks, listed.working_copy)
+                .counting(hunks);
             let row = pick_list::row(KEEP_ID, &content, shown.state, cx);
             pick_list::choice(row, shown.chosen.is(None), cx).into_any_element()
         });
@@ -587,12 +589,13 @@ impl AbsorbWindow {
             let target = d + 1;
             let colour = route_view::target_colour(target);
             let changes = self.host.count(Some(target), cx);
-            let badge = Some(route_view::count_fill(Some(target), shown.band_opacity, colour));
-            let content =
-                Row { badge, ..strings::absorb_destination(destination, target, changes) };
+            let content = Row {
+                chip: Some(route_view::chip_colour(target)),
+                ..strings::absorb_destination(destination, target, changes).counting(changes)
+            };
             let row = pick_list::row(destination_id(d), &content, shown.state, cx);
             let chosen = shown.chosen.is(Some(target));
-            pick_list::choice_in(row, chosen, colour, None, None, cx).into_any_element()
+            pick_list::choice_in(row, chosen, colour, None, cx).into_any_element()
         });
         let rows: Vec<AnyElement> = rows.collect();
         let new = self.host.commit_rows(&shown, route_host::request_remove::<Self>, cx);

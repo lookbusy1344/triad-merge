@@ -9,16 +9,17 @@ mod jj_repo {
         assert_refresh, assert_route_column, assert_title,
     };
     use crate::common::{
-        bounds, click_and_wait as click, label, press_and_wait as press, shown, type_text,
-        viewport_width,
+        act, bounds, bounds_in, click_and_wait as click, label, press_and_wait as press, shown,
+        type_text, viewport_width,
     };
     use gpui_kit::base::input::EditorState;
+    use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{Entity, TestAppContext};
     use merge_app::file_list::{LIST_ID, count_id, dot_id, file_id, rest_count_id};
     use merge_app::split_window::{
-        self, ABSORB_ID, ADD_ID, COMMITS_COUNT_ID, COMMITS_ID, CURRENT_ID, KEEP_ID, PLACEMENT_ID,
-        Proposal, REASON_ID, REFRESH_ID, SAVE_ID, SPLIT_ID, SUMMARY_ID, SplitStart, SplitWindow,
-        UNDO_ID, commit_id, description_id, remove_id, saved_id,
+        self, ABSORB_ID, ADD_ID, COMMITS_COUNT_ID, COMMITS_ID, CURRENT_ID, HUNKS_ID, KEEP_ID,
+        PLACEMENT_ID, Proposal, REASON_ID, REFRESH_ID, SAVE_ID, SPLIT_ID, SUMMARY_ID, SplitStart,
+        SplitWindow, UNDO_ID, commit_id, description_id, remove_id, saved_id,
     };
     use merge_app::{ExitCode, WindowSettings};
     use merge_core::diff2::Side;
@@ -270,6 +271,9 @@ mod jj_repo {
         }
         assert_halves(cx);
         assert_eq!(label(cx, started.window, COMMITS_COUNT_ID), "9 changes");
+        // Nine cards of 32 px are taller than half the column of a window 500 px tall.
+        gpui_kit::VisualTestContext::from_window(started.window, cx)
+            .simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(500.)));
         let last = bounds(cx, started.window, commit_id(9));
         let commits = bounds(cx, started.window, COMMITS_ID);
         assert!(last.top() >= commits.bottom(), "commit 9 is past the end, so the list scrolls");
@@ -314,6 +318,68 @@ mod jj_repo {
         click(cx, started.window, file_id(1));
         assert_eq!(current(cx, &started.view), Some(2));
         assert_eq!(panes(cx, &started.view), Some([text(B_BEFORE), text(B_AFTER)]));
+    }
+
+    /// STYLE.md § Tool windows, Commit cards.
+    #[gpui_kit::test]
+    fn the_count_of_a_commit_is_a_chip_that_holds_only_the_number(cx: &mut TestAppContext) {
+        const COUNT_WIDTH: gpui_kit::Pixels = gpui_kit::px(20.);
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        let count = |cx: &mut TestAppContext, row: gpui_kit::ElementId| {
+            act(cx, started.window, |window, cx| {
+                window.render_frame(cx);
+                window.within(row).try_find(HUNKS_ID).map(|chip| {
+                    (chip.label().unwrap_or_default().to_owned(), chip.bounds().size.width)
+                })
+            })
+        };
+        assert_eq!(count(cx, commit_id(1)), None, "a commit without a change has no count");
+        send(cx, &started, "1");
+        assert_eq!(count(cx, commit_id(1)), Some(("1 hunk".to_owned(), COUNT_WIDTH)));
+        assert_eq!(count(cx, KEEP_ID.into()), Some(("2 hunks".to_owned(), COUNT_WIDTH)));
+    }
+
+    /// STYLE.md § Tool windows, Commit cards. Only a new commit that is not alone has a remove
+    /// button.
+    #[gpui_kit::test]
+    fn the_counts_of_the_commits_stand_in_one_column(cx: &mut TestAppContext) {
+        const ROW_PADDING: gpui_kit::Pixels = gpui_kit::px(8.);
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        send(cx, &started, "1");
+        let rights = |cx: &mut TestAppContext| {
+            [KEEP_ID.into(), commit_id(1)]
+                .map(|row| bounds_in(cx, started.window, row, HUNKS_ID).right())
+        };
+        let [keep, alone] = rights(cx);
+        assert_eq!(keep, alone);
+        click(cx, started.window, ADD_ID);
+        assert_eq!(rights(cx), [keep; 2]);
+        // The remove button is before the count, and before its room in a commit without one.
+        let count = bounds_in(cx, started.window, commit_id(1), HUNKS_ID);
+        let [first, second] = [1, 2].map(|commit| bounds(cx, started.window, remove_id(commit)));
+        assert!(first.right() < count.left());
+        assert_eq!(first.left(), second.left());
+        assert_eq!(keep, bounds(cx, started.window, KEEP_ID).right() - ROW_PADDING);
+    }
+
+    /// STYLE.md § Tool windows, Commit cards.
+    #[gpui_kit::test]
+    fn the_description_of_a_new_commit_is_on_the_line_of_its_number(cx: &mut TestAppContext) {
+        const CARD_HEIGHT: gpui_kit::Pixels = gpui_kit::px(32.);
+        const FIELD_HEIGHT: gpui_kit::Pixels = gpui_kit::px(24.);
+        const CARD_GAP: gpui_kit::Pixels = gpui_kit::px(4.);
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        click(cx, started.window, ADD_ID);
+        let [first, second] = [1, 2].map(|commit| bounds(cx, started.window, commit_id(commit)));
+        let field = bounds(cx, started.window, description_id(1));
+        let remove = bounds(cx, started.window, remove_id(1));
+        assert_eq!((first.size.height, field.size.height), (CARD_HEIGHT, FIELD_HEIGHT));
+        assert_eq!(field.center().y, first.center().y);
+        assert!(first.left() < field.left() && field.right() < remove.left());
+        assert_eq!(second.top() - first.bottom(), CARD_GAP);
     }
 
     #[gpui_kit::test]

@@ -54,6 +54,7 @@ use crate::window::{Opening, WindowSettings};
 use crate::{ExitCode, strings};
 
 pub use crate::new_commits::{ADD_ID, description_id, remove_id, row_id as commit_id};
+pub use crate::pick_list::COUNT_ID as HUNKS_ID;
 pub use crate::route_host::{PLACEMENT_ID, RESULT_ID, SAVE_ID, SKIPPED_ID, UNDO_ID, saved_id};
 pub use crate::route_view::{
     COMMIT_COLOURS, COMMITS_COUNT_ID, COMMITS_ID, ChangeChoice, PANES_NOTE_ID,
@@ -511,7 +512,8 @@ impl SplitWindow {
     fn render_commits(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let shown = self.host.row_state(cx);
         let keep = self.listed.as_ref().map(|listed| {
-            let content = strings::split_keep(listed, self.host.count(None, cx));
+            let changes = self.host.count(None, cx);
+            let content = strings::split_keep(listed, changes).counting(changes);
             let row = pick_list::row(KEEP_ID, &content, shown.state, cx);
             pick_list::choice(row, shown.chosen.is(None), cx).into_any_element()
         });
