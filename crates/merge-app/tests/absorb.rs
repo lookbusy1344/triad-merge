@@ -297,7 +297,7 @@ mod jj_repo {
         let change = |fixture: &Fixture| fixture.working_copy_commit().change_id[..8].to_owned();
         assert_eq!(
             label(cx, started.window, KEEP_ID),
-            format!("working copy {} (no description set)", change(&fixture))
+            format!("working copy {} (no description set) · 0 hunks", change(&fixture))
         );
         let discovery = merge_session::repository::Discovery::new(ConfigEnv::default());
         let root = fixture.root().as_std_path();
@@ -308,7 +308,7 @@ mod jj_repo {
         // It emptied the working copy, so a new change took its place.
         assert_eq!(
             label(cx, started.window, KEEP_ID),
-            format!("working copy {} (no description set)", change(&fixture))
+            format!("working copy {} (no description set) · 0 hunks", change(&fixture))
         );
     }
 
@@ -934,7 +934,7 @@ mod jj_repo {
         let started = start(cx, &fixture);
         assert_eq!(label(cx, started.window, ADD_ID), "Add commit");
         click(cx, started.window, ADD_ID);
-        assert_eq!(label(cx, started.window, new_commit_id(1)), "3 New commit 1");
+        assert_eq!(label(cx, started.window, new_commit_id(1)), "3 New commit 1 · 0 hunks");
         assert_eq!(
             change_choices(cx, &started),
             [
@@ -1082,7 +1082,10 @@ mod jj_repo {
         for _ in 0..=NEW_COMMITS {
             click(cx, started.window, ADD_ID);
         }
-        assert_eq!(label(cx, started.window, new_commit_id(NEW_COMMITS)), "9 New commit 7");
+        assert_eq!(
+            label(cx, started.window, new_commit_id(NEW_COMMITS)),
+            "9 New commit 7 · 0 hunks"
+        );
         assert!(!shown(cx, started.window, new_commit_id(NEW_COMMITS + 1)));
         assert_eq!(change_choices(cx, &started).len(), 10, "nine targets and Keep in @");
     }
@@ -1316,7 +1319,7 @@ mod jj_repo {
     fn a_new_commit_saved_under_at_lists_as_a_commit_to_absorb_into(cx: &mut TestAppContext) {
         let (fixture, started) = saved_new_file(cx, false);
         let id = short(&added(&fixture)).to_owned();
-        assert_eq!(label(cx, started.window, destination_id(0)), format!("1 {id} Add c"));
+        assert_eq!(label(cx, started.window, destination_id(0)), format!("1 {id} Add c · 0 hunks"));
         assert!(!shown(cx, started.window, saved_id(0)), "one row for one commit");
     }
 

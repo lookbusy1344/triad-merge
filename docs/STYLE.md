@@ -122,8 +122,9 @@ The directory, stack, history, evolog, absorb, split and converge windows use `t
 - **Rows.** `pick_list::row`: 24 px tall, with 8 px side padding, so that its text aligns with the text of a list header at 12 px. Then these parts, 8 px apart: a status icon, the lead, the main text, and a muted trail such as a state or a count. The main text ends in an ellipsis when it is too long. The IDs of the lead are on their chips (§ Controls). The rest of the lead, such as a time, is muted. A heading with indented rows under it is semibold.
 - **Row end.** When the rows of a list all count one thing, the count is a chip (`Row::counting`), not text.
   - The chip is grey, at least 20 px wide, and holds only the number: `foreground` at 8 % with the text of `pick_list::shaded_muted`. Its tooltip and the accessible name of the row give the unit, such as `2 hunks`.
+  - A count of zero has its chip too, `0`, so that each row ends in the same way.
   - The chip is the last part of the row, so the counts stand in one column. A remove button is before the chip.
-  - A row without a remove button gives that room to its main text. A row with a description field keeps the room of an absent count, so its remove button does not move.
+  - A row without a remove button gives that room to its main text.
   - A trail that joins different counts or states, such as `2 conflicts` in converge, stays text, because a number alone does not tell what it counts.
 - **Tabular figures.** The plain parts of a lead, such as a time, use digits of one width. Thus the times of a list align.
 - **Mark column.** When only the first row of a list has a mark, as in evolog, each other row keeps the width of that mark (`Row::mark_room`). Thus the IDs of all the rows start in one column.

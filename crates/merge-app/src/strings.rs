@@ -959,14 +959,14 @@ pub(crate) fn absorb_summary(hunks: usize) -> String {
 }
 
 /// A commit a hunk may go into, as target `target` from 1, with the number of hunks going
-/// there when any. The row starts with the digit key that sends a hunk there, for 1 to 9.
+/// there. The row starts with the digit key that sends a hunk there, for 1 to 9.
 pub(crate) fn absorb_destination(destination: &Destination, target: usize, hunks: usize) -> Row {
     let Destination { change, divergent, .. } = destination;
     let key = (target <= route_view::KEYED_TARGETS).then(|| Part::Plain(target.to_string().into()));
     Row {
         lead: key.into_iter().chain(change_ids(change, *divergent)).collect(),
         text: change.summary.clone().unwrap_or_default().into(),
-        trail: with_hunks(hunks),
+        trail: Some(with_hunks(hunks)),
         ..Row::default()
     }
 }
@@ -1018,14 +1018,14 @@ pub(crate) fn absorb_send_to_new(commit: usize) -> SharedString {
     t!("absorb-send-to-new", commit = commit).into()
 }
 
-/// New commit `commit`, as target `target` from 1, with the number of hunks going there when
-/// any. The row starts with the digit key that sends a hunk there, for 1 to 9.
+/// New commit `commit`, as target `target` from 1, with the number of hunks going there.
+/// The row starts with the digit key that sends a hunk there, for 1 to 9.
 pub(crate) fn absorb_new_commit(target: usize, commit: usize, hunks: usize) -> Row {
     let key = (target <= route_view::KEYED_TARGETS).then(|| Part::Plain(target.to_string().into()));
     Row {
         lead: key.into_iter().collect(),
         text: t!("absorb-new-commit", commit = commit).into(),
-        trail: with_hunks(hunks),
+        trail: Some(with_hunks(hunks)),
         ..Row::default()
     }
 }
@@ -1044,10 +1044,10 @@ pub(crate) fn absorb_blocked(commit: usize, reason: SplitBlock) -> SharedString 
     .into()
 }
 
-/// The working-copy commit `at` as a choice, with the number of hunks kept when any. `@`
+/// The working-copy commit `at` as a choice, with the number of hunks kept. `@`
 /// names it even when its change is divergent.
 pub(crate) fn absorb_keep(at: &ChangeInfo, hunks: usize, working_copy: bool) -> Row {
-    let row = Row { trail: with_hunks(hunks), ..described(at, false) };
+    let row = Row { trail: Some(with_hunks(hunks)), ..described(at, false) };
     if working_copy { marked_working_copy(row) } else { row }
 }
 
@@ -1065,8 +1065,9 @@ pub(crate) fn absorb_source(absorbed: &Absorbed) -> SharedString {
 /// it, because the space before the trail sets the count apart.
 pub(crate) const TRAIL_SEPARATOR: &str = "· ";
 
-fn with_hunks(hunks: usize) -> Option<SharedString> {
-    (hunks > 0).then(|| format!("{TRAIL_SEPARATOR}{}", t!("count-hunks", count = hunks)).into())
+/// The trail that counts `hunks`, 0 included.
+fn with_hunks(hunks: usize) -> SharedString {
+    format!("{TRAIL_SEPARATOR}{}", t!("count-hunks", count = hunks)).into()
 }
 
 /// What Apply did: the hunks moved and the commits they went into, the hunks that stay in
@@ -1298,10 +1299,10 @@ pub(crate) enum SplitBlock {
     NoDescription,
 }
 
-/// A new commit, from 1, with the number of changes going there when any.
+/// A new commit, from 1, with the number of changes going there.
 pub(crate) fn split_commit(number: usize, changes: usize) -> Row {
     let text: SharedString = t!("split-commit", number = number).into();
-    let trail = with_hunks(changes);
+    let trail = Some(with_hunks(changes));
     // The name holds the number, so the accessible name leaves out the chip.
     let label = Row { text: text.clone(), trail: trail.clone(), ..Row::default() }.label();
     Row {
@@ -1330,7 +1331,7 @@ pub(crate) fn split_save() -> SharedString {
 
 /// A commit that Save wrote: its change ID, its description and the number of its changes.
 pub(crate) fn split_saved(commit: &ChangeInfo, changes: usize) -> Row {
-    let trail = Some(format!("{TRAIL_SEPARATOR}{}", t!("count-hunks", count = changes)).into());
+    let trail = Some(with_hunks(changes));
     Row { trail, ..described(commit, false) }
 }
 
@@ -1354,10 +1355,10 @@ pub(crate) fn split_description(number: usize) -> SharedString {
     t!("split-description", number = number).into()
 }
 
-/// The source as a choice, with the number of changes that stay when any. The working-copy
+/// The source as a choice, with the number of changes that stay. The working-copy
 /// commit takes jj's `@`. In git, the source is the working copy.
 pub(crate) fn split_keep(listed: &Split, changes: usize) -> Row {
-    let trail = with_hunks(changes);
+    let trail = Some(with_hunks(changes));
     match listed.repo {
         RepoKind::Git => Row { text: t!("working-copy"), trail, ..Row::default() },
         RepoKind::Jj => {
@@ -2589,7 +2590,7 @@ mod tests {
         assert_eq!(row.goes, []);
         assert_eq!(absorb_dot(2, Some(AbsorbTo::New(1)), "@"), "Hunk 2 goes into new commit 1");
         assert_eq!(absorb_send_to_new(2), "Send to new commit 2");
-        assert_eq!(absorb_new_commit(3, 1, 0).label(), "3 New commit 1");
+        assert_eq!(absorb_new_commit(3, 1, 0).label(), "3 New commit 1 · 0 hunks");
         assert_eq!(absorb_new_commit(10, 8, 2).label(), "New commit 8 · 2 hunks");
         assert_eq!(absorb_blocked(1, SplitBlock::NoChange), "New commit 1 has no change");
         assert_eq!(absorb_blocked(2, SplitBlock::NoDescription), "New commit 2 has no description");
@@ -2642,12 +2643,15 @@ mod tests {
     #[test]
     fn a_choice_counts_the_hunks_going_there() {
         let target = destination("kkkk", Some("fix the parser"));
-        assert_eq!(absorb_destination(&target, 1, 0).label(), "1 kkkk fix the parser");
+        assert_eq!(absorb_destination(&target, 1, 0).label(), "1 kkkk fix the parser · 0 hunks");
         assert_eq!(absorb_destination(&target, 9, 1).label(), "9 kkkk fix the parser · 1 hunk");
         // Past 9, no digit key reaches the commit: the row shows none.
         assert_eq!(absorb_destination(&destination("mmmm", None), 10, 2).label(), "mmmm · 2 hunks");
         let copy = Destination { divergent: true, ..target.clone() };
-        assert_eq!(absorb_destination(&copy, 2, 0).label(), "2 kkkk c-kkkk fix the parser");
+        assert_eq!(
+            absorb_destination(&copy, 2, 0).label(),
+            "2 kkkk c-kkkk fix the parser · 0 hunks"
+        );
         assert_eq!(
             absorb_destination(&target, 1, 1),
             Row {
@@ -2678,10 +2682,10 @@ mod tests {
     #[test]
     fn the_working_copy_as_a_choice_is_named_as_the_stack_window_names_it() {
         let at = change("wnvv", Some("fix typos"));
-        assert_eq!(absorb_keep(&at, 0, true).label(), "working copy wnvv fix typos");
+        assert_eq!(absorb_keep(&at, 0, true).label(), "working copy wnvv fix typos · 0 hunks");
         // A source other than @ has no mark of the working copy.
         let other = absorb_keep(&at, 0, false);
-        assert_eq!(other.label(), "wnvv fix typos");
+        assert_eq!(other.label(), "wnvv fix typos · 0 hunks");
         assert_eq!(other.mark, None);
         let row = absorb_keep(&change("wnvv", None), 3, true);
         assert_eq!(row.label(), "working copy wnvv (no description set) · 3 hunks");

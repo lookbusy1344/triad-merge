@@ -295,7 +295,7 @@ mod jj_repo {
         assert_eq!(label(cx, started.window, file_id(0)), "a.txt modified");
         assert_eq!(label(cx, started.window, dot_id(0, 1)), "Change 2 stays in @");
         assert_eq!(label(cx, started.window, dot_id(1, 0)), "Change 3 stays in @");
-        assert_eq!(label(cx, started.window, commit_id(1)), "Commit 1");
+        assert_eq!(label(cx, started.window, commit_id(1)), "Commit 1 · 0 hunks");
     }
 
     #[gpui_kit::test]
@@ -337,10 +337,14 @@ mod jj_repo {
                 })
             })
         };
-        assert_eq!(count(cx, commit_id(1)), None, "a commit without a change has no count");
+        assert_eq!(count(cx, commit_id(1)), Some(("0 hunks".to_owned(), COUNT_WIDTH)));
         send(cx, &started, "1");
         assert_eq!(count(cx, commit_id(1)), Some(("1 hunk".to_owned(), COUNT_WIDTH)));
         assert_eq!(count(cx, KEEP_ID.into()), Some(("2 hunks".to_owned(), COUNT_WIDTH)));
+        send(cx, &started, "shift-1");
+        click(cx, started.window, file_id(1));
+        send(cx, &started, "shift-1");
+        assert_eq!(count(cx, KEEP_ID.into()), Some(("0 hunks".to_owned(), COUNT_WIDTH)));
     }
 
     /// STYLE.md § Tool windows, Commit cards. Only a new commit that is not alone has a remove
@@ -359,7 +363,7 @@ mod jj_repo {
         assert_eq!(keep, alone);
         click(cx, started.window, ADD_ID);
         assert_eq!(rights(cx), [keep; 2]);
-        // The remove button is before the count, and before its room in a commit without one.
+        // The remove button is before the count, also in a commit without a change.
         let count = bounds_in(cx, started.window, commit_id(1), HUNKS_ID);
         let [first, second] = [1, 2].map(|commit| bounds(cx, started.window, remove_id(commit)));
         assert!(first.right() < count.left());
@@ -1755,7 +1759,7 @@ mod jj_repo {
             assert_eq!(band_at(cx, &started, Side::Right, line), Some(commit_two), "{line}");
         }
         // Commit 1 has nothing left.
-        assert_eq!(label(cx, started.window, commit_id(1)), "Commit 1");
+        assert_eq!(label(cx, started.window, commit_id(1)), "Commit 1 · 0 hunks");
         assert_eq!(label(cx, started.window, commit_id(2)), "Commit 2 · 1 hunk");
     }
 

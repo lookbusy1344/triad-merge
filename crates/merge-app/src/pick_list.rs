@@ -577,12 +577,8 @@ pub(crate) fn row_with(
         _ => (None, content.lead.as_slice(), 0),
     };
     let end = trail(content, muted, theme);
-    let (height, before, after) = if field.is_some() {
-        let count = end.unwrap_or_else(|| div().flex_none().w(NUMBER_WIDTH).into_any_element());
-        (FIELD_ROW_HEIGHT, button, Some(count))
-    } else {
-        (ROW_HEIGHT, end, button)
-    };
+    let (height, before, after) =
+        if field.is_some() { (FIELD_ROW_HEIGHT, button, end) } else { (ROW_HEIGHT, end, button) };
     let main = field.map_or_else(
         || {
             main_text(content, muted, theme.foreground)
