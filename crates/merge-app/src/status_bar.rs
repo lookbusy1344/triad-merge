@@ -2,6 +2,7 @@
 //! (`crates/workspace/src/status_bar.rs`) and `docs/STYLE.md` § Status bar: one line of
 //! muted chrome text in the UI font, 24 px tall under a 1 px border outside its height.
 
+use crate::pick_list;
 use gpui_kit::component::{Theme, h_flex};
 use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement, Pixels, Role, SharedString,
@@ -37,11 +38,11 @@ pub(crate) fn bar(
         .px(SIDE)
         .border_t(BORDER)
         .border_color(theme.border)
-        .bg(theme.secondary)
+        .bg(pick_list::shade(theme))
         .font_family(theme.font_family.clone())
         .text_size(TEXT_SIZE)
         .line_height(LINE_HEIGHT)
-        .text_color(theme.muted_foreground)
+        .text_color(pick_list::shaded_muted(theme))
 }
 
 /// An item of the bar: `text` as element `id`.

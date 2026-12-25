@@ -21,8 +21,9 @@ use merge_config::settings::{Colours, Theme};
 use merge_session::image::{self, ImageFormat};
 
 use crate::decorations::Fit;
+use crate::pick_list;
 use crate::tool_window::{self, SIDE};
-use crate::window::Opening;
+use crate::window::{HEADING_HEIGHT, Opening};
 use crate::{ExitCode, strings};
 use merge_core::merge3::{LEFT, RIGHT};
 
@@ -338,8 +339,11 @@ impl ImageWindow {
             .aria_label(pane.title.clone())
             .gap(HEADING_GAP)
             .px_2()
-            .bg(theme.secondary)
-            .text_color(theme.muted_foreground)
+            .h(HEADING_HEIGHT)
+            .border_b_1()
+            .border_color(theme.border)
+            .bg(pick_list::shade(theme))
+            .text_color(pick_list::shaded_muted(theme))
             .child(
                 div()
                     .flex_1()

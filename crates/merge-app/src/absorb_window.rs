@@ -19,7 +19,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gpui_kit::component::{ActiveTheme as _, v_flex};
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity, FocusHandle,
     IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div,
@@ -36,7 +36,7 @@ use vcs::{ChangeInfo, IdKind};
 use crate::diff_window::DiffWindow;
 use crate::file_list::RouteMenu;
 use crate::new_commits::{self, NewCommits};
-use crate::pick_list;
+use crate::pick_list::{self, Row};
 use crate::route_host::{self, Frame, Host, HostParts, LISTED, PARENTS_TITLE, Reporter, RouteHost};
 use crate::route_view::{self, RoutedChange, Source, Targets};
 use crate::strings::AbsorbTo;
@@ -571,7 +571,7 @@ impl AbsorbWindow {
         self.listed = Some(listed);
     }
 
-    /// `@`, then each destination on a band of its colour, then the new commits. The rows of
+    /// `@`, then each destination on a card with a stripe of its colour, then the new commits. The rows of
     /// `@` and the destinations show where hunks go and route nothing: the keys and the menus
     /// of a hunk route it.
     fn render_commits(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -587,11 +587,12 @@ impl AbsorbWindow {
             let target = d + 1;
             let colour = route_view::target_colour(target);
             let changes = self.host.count(Some(target), cx);
-            let content = strings::absorb_destination(destination, target, changes);
+            let badge = Some(route_view::count_fill(Some(target), shown.band_opacity, colour));
+            let content =
+                Row { badge, ..strings::absorb_destination(destination, target, changes) };
             let row = pick_list::row(destination_id(d), &content, shown.state, cx);
             let chosen = shown.chosen.is(Some(target));
-            let row = pick_list::choice_in(row, chosen, colour, None, None, cx);
-            v_flex().bg(colour.opacity(shown.band_opacity)).child(row).into_any_element()
+            pick_list::choice_in(row, chosen, colour, None, None, cx).into_any_element()
         });
         let rows: Vec<AnyElement> = rows.collect();
         let new = self.host.commit_rows(&shown, route_host::request_remove::<Self>, cx);

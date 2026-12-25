@@ -1550,7 +1550,7 @@ impl ConvergeWindow {
     /// for it, and the description field.
     fn render_form(&self, ix: usize, change: &DivergentChange, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
-        let muted = pick_list::shaded_muted(theme);
+        let muted = theme.muted_foreground;
         let open = self.open_value(change, ConvergeValue::Description);
         let title = strings::divergent_heading(
             change,
@@ -1582,10 +1582,8 @@ impl ConvergeWindow {
             )
         });
         div()
-            .rounded_t(theme.radius)
-            .bg(pick_list::shade(theme))
             .pb(FORM_INSET)
-            .child(pick_list::heading_in(change_id(ix), &title, muted, cx))
+            .child(pick_list::heading(change_id(ix), &title, cx))
             .children(values)
             .child(div().px(FORM_INSET).children(field))
     }
@@ -1598,7 +1596,7 @@ impl ConvergeWindow {
         value: ConvergeValue,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let muted = pick_list::shaded_muted(cx.theme());
+        let muted = cx.theme().muted_foreground;
         let differs = differs(change, value);
         let mut parts = match value {
             ConvergeValue::Parents => {

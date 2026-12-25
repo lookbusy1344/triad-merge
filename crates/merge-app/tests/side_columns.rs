@@ -87,6 +87,18 @@ fn a_strip_marks_only_the_conflicts_of_its_side(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_strip_marks_a_conflict_of_three_lines_on_its_first_row(cx: &mut TestAppContext) {
+    let sides = ["X\nX\nX\n", "Y\nY\nY\n", "Z\nZ\nZ\n"].map(text).to_vec();
+    let inputs = Inputs::new(sides, ["a\nb\nc\n"; 2].map(text).to_vec()).expect("three sides");
+    let doc = MergeDocument::new(inputs, MergeOptions::default(), Labels::none()).expect("a merge");
+    let (window, _) = open(cx, doc);
+    click_and_wait(cx, window, collapse_id(Source::Side(2)));
+    let marks =
+        [0, 1, 2].map(|row| shown(cx, window, strip_mark_id(Source::Side(2), RowIx::new(row))));
+    assert_eq!(marks, [true, false, false]);
+}
+
+#[gpui_kit::test]
 fn the_last_open_side_has_no_button(cx: &mut TestAppContext) {
     let (window, view) = open(cx, three_sides());
     let top = bounds(cx, window, cell_id(0, RowIx::new(0))).top();

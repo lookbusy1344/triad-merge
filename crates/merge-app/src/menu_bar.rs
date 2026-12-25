@@ -4,8 +4,8 @@
 use gpui_kit::component::menu::AppMenuBar;
 use gpui_kit::component::{GlobalState, TitleBar, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, Entity, IntoElement, Menu, ParentElement as _, Pixels, Styled as _, Window,
-    WindowOptions, prelude::FluentBuilder as _, px,
+    AnyElement, App, Entity, Hsla, IntoElement, Menu, ParentElement as _, Pixels, Styled as _,
+    Window, WindowOptions, prelude::FluentBuilder as _, px,
 };
 
 use crate::{Cancel, ViewTicks, strings, toolbar};
@@ -73,12 +73,13 @@ const FULL_SCREEN_INSET: Pixels = px(12.);
 /// The top of a window with a toolbar: the title bar, then `tools`. On Linux and Windows the
 /// title bar holds the mark and the menus `bar`, and its close button cancels, as the key
 /// does, so that unsaved work is asked about. On macOS, where `bar` is none, it holds `tools`
-/// beside the traffic lights; in full screen, which hides them, it gives up their room.
+/// beside the traffic lights; in full screen, which hides them, it gives up their room. `fill` is the chrome tone.
 pub(crate) fn render(
     bar: Option<&Entity<AppMenuBar>>,
     tools: impl IntoElement,
     dark: bool,
     full_screen: bool,
+    fill: Hsla,
 ) -> AnyElement {
     match bar.cloned() {
         Some(bar) => v_flex()
@@ -86,12 +87,14 @@ pub(crate) fn render(
             .flex_none()
             .child(
                 TitleBar::new()
+                    .bg(fill)
                     .on_close_window(|_, window, cx| window.dispatch_action(Box::new(Cancel), cx))
                     .child(h_flex().gap_2().child(toolbar::mark(dark)).child(bar)),
             )
             .child(tools)
             .into_any_element(),
         None => TitleBar::new()
+            .bg(fill)
             .when(full_screen, |bar| bar.pl(FULL_SCREEN_INSET))
             .child(tools)
             .into_any_element(),

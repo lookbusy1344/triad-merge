@@ -19,6 +19,7 @@ mod jj_repo {
         KEEP_ID, PLACEMENT_ID, REFRESH_ID, RESULT_ID, SAVE_ID, SKIPPED_ID, SUMMARY_ID, UNDO_ID,
         destination_id, new_commit_id, new_description_id, remove_id, saved_id,
     };
+    use merge_app::diff_window::pane_id;
     use merge_app::file_list::{dot_id, file_id, rest_count_id};
     use merge_app::{ExitCode, WindowSettings};
     use merge_core::diff::{DiffOptions, Whitespace};
@@ -791,10 +792,21 @@ mod jj_repo {
     fn the_working_copy_tops_the_commits_newest_first(cx: &mut TestAppContext) {
         let (fixture, ..) = stack();
         let started = start(cx, &fixture);
-        // `@` sits on `two`, which sits on `one`. Each commit's row stands on its band.
+        // `@` sits on `two`, which sits on `one`. The cards stand 4 px apart (STYLE.md § Controls).
+        let gap = gpui_kit::px(4.);
         let [at, two, one] = [KEEP_ID.into(), destination_id(0), destination_id(1)]
             .map(|id: gpui_kit::ElementId| bounds(cx, started.window, id));
-        assert_eq!((two.top(), one.top()), (at.bottom(), two.bottom()));
+        assert_eq!((two.top(), one.top()), (at.bottom() + gap, two.bottom() + gap));
+    }
+
+    #[gpui_kit::test]
+    fn the_panes_stand_8_px_apart_as_neither_takes_a_copy(cx: &mut TestAppContext) {
+        let (fixture, ..) = stack();
+        let started = start(cx, &fixture);
+        let [left, right] =
+            [Side::Left, Side::Right].map(|side| bounds(cx, started.window, pane_id(side)));
+        // STYLE.md § Pane headings.
+        assert_eq!(right.left() - left.right(), gpui_kit::px(8.));
     }
 
     /// Whether `@`, `two` and `one` are each marked as where the current hunk goes.

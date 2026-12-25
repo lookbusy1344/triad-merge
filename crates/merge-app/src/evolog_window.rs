@@ -22,7 +22,7 @@ use merge_session::resolve::ResolveError;
 use vcs::CommitId;
 
 use crate::decorations::Fit;
-use crate::pick_list::{self, Activate, State};
+use crate::pick_list::{self, Activate, Row, State};
 use crate::strings::Standing;
 use crate::tool_window::{self, Note};
 use crate::version_files::{self, FilesHost, Opens, VersionFiles};
@@ -288,6 +288,7 @@ impl EvologWindow {
 
     fn render_versions(&self, cx: &mut Context<Self>) -> impl Iterator<Item = impl IntoElement> {
         let working_copy = self.evolog.as_ref().is_some_and(|evolog| evolog.working_copy);
+        let mark = strings::current_version_mark(working_copy);
         self.versions().iter().enumerate().map(move |(v, version)| {
             let state = State { selected: self.selection.is_selected(v), ..State::default() };
             let standing = if v == 0 {
@@ -297,7 +298,9 @@ impl EvologWindow {
             } else {
                 Standing::Other
             };
-            let row = strings::evolog_version(version, standing);
+            // The top row has the mark, and the others keep room for it.
+            let mark_room = (v > 0).then(|| mark.clone());
+            let row = Row { mark_room, ..strings::evolog_version(version, standing) };
             pick_list::row(version_id(v), &row, state, cx).on_click(
                 cx.listener(move |this, _: &ClickEvent, _, cx| this.select_version(v, cx)),
             )

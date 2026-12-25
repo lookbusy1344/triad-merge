@@ -1064,7 +1064,7 @@
 +                };
                  line_numbers.push((line_no, line.wrapped_lines.len()));
              }
-@@ -4963,4 +5115,39 @@
+@@ -4963,4 +5115,40 @@
              self.layout_line_decorations(original_x, &bounds, &last_layout, cx);
          let hitbox = window.insert_hitbox(input_bounds, HitboxBehavior::Normal);
 +        // Triad: full-width decorations and triad's gutter columns.
@@ -1076,6 +1076,7 @@
 +                viewport: window.content_mask().bounds.intersect(&input_bounds),
 +                inner_x: triad_inner_x(&last_layout, state.mode.is_folding()),
 +                ghost_rows,
++                right_padding: state.editor_paddings.right,
 +            };
 +            super::triad_decorations::layout(state, &last_layout, &frame, &text_style, window)
 +        };
@@ -1104,7 +1105,7 @@
 +        }
          self.request_reveal(
              input_bounds,
-@@ -5032,4 +5219,20 @@
+@@ -5032,4 +5220,20 @@
                  )
              });
 +            // Triad: the viewport observer.
@@ -1125,13 +1126,42 @@
 +            }
              state.last_layout = Some(last_layout.clone());
              state.last_bounds = Some(bounds);
-@@ -5078,4 +5281,5 @@
+@@ -5078,4 +5282,5 @@
              ghost_lines,
              ghost_lines_height,
 +            triad,
          }
      }
-@@ -5128,7 +5332,5 @@
+@@ -5091,4 +5296,28 @@
+         cx: &mut App,
+     ) {
++        // Triad: the sideways scrollbar takes the bottom padding, so no row shows there.
++        let scrolls_sideways = !self.state.read(cx).soft_wrap
++            && prepaint.scroll_size.width > input_bounds.size.width;
++        let rows = scrolls_sideways.then(|| {
++            let mut bounds = window.content_mask().bounds;
++            let below = bounds.bottom() - input_bounds.bottom();
++            bounds.size.height -= below.max(px(0.));
++            ContentMask { bounds }
++        });
++        window.with_content_mask(rows, |window| {
++            self.paint_rows(input_bounds, prepaint, window, cx);
++        });
++    }
++}
++
++impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
++    /// Paint what [`Element::paint`] clips.
++    fn paint_rows(
++        &mut self,
++        input_bounds: Bounds<Pixels>,
++        prepaint: &mut PrepaintState,
++        window: &mut Window,
++        cx: &mut App,
++    ) {
+         let (focus_handle, show_cursor, disabled, editor_style, editor_paddings) = {
+             let state = self.state.read(cx);
+@@ -5128,7 +5357,5 @@
          let origin = bounds.origin;
  
 -        let active_line_color = editor_style
@@ -1140,7 +1170,17 @@
 +        let active_line_color = active_line_fill(editor_style.editor_active_line, focused, disabled);
          let editor_background = if disabled {
              editor_style.background.opacity(0.5)
-@@ -5187,4 +5389,13 @@
+@@ -5178,6 +5405,8 @@
+                 if is_active {
+                     if let Some(bg_color) = active_line_color {
++                        // Triad: through the right padding, as the full-line fills.
++                        let width = bounds.size.width + editor_paddings.right;
+                         window.paint_quad(fill(
+-                            Bounds::new(p, size(bounds.size.width, height)),
++                            Bounds::new(p, size(width, height)),
+                             bg_color,
+                         ));
+@@ -5187,4 +5416,13 @@
          }
  
 +        // Triad: over the active line, under the text.
@@ -1154,7 +1194,7 @@
 +
          // Keep scrollbar offset always be positive，Start from the left position
          let scroll_offset = if text_align == TextAlign::Right {
-@@ -5430,4 +5641,7 @@
+@@ -5430,4 +5668,7 @@
          }
  
 +        // Triad: over the gutter background, before the fold icons.
@@ -1162,7 +1202,7 @@
 +
          // Paint fold icons (only visible on hover or for current line)
          self.paint_fold_icons(
-@@ -7273,9 +7487,9 @@
+@@ -7273,9 +7514,9 @@
                  let line_layout = &layout.lines[line];
                  let wrapped = &line_layout.wrapped_lines[0];
 -                let (_, x, width) = line_layout
@@ -1174,21 +1214,21 @@
 +                    .find(|(_, _, _, width)| width.is_some())
                      .expect("the tab is marked");
                  let width = width.unwrap();
-@@ -9042,5 +9256,5 @@
+@@ -9042,5 +9283,5 @@
                  editor.update(cx, |state, cx| {
                      state.set_cursor_position(Position::new(0, 1), window, cx);
 -                    state.down(&MoveDown, window, cx);
 +                    state.down(&crate::input::MoveDown, window, cx);
                  });
                  assert_eq!(line(&editor, cx), 1, "past the rows between lines 0 and 1");
-@@ -9065,5 +9279,5 @@
+@@ -9065,5 +9306,5 @@
                  editor.update(cx, |state, cx| {
                      state.set_cursor_position(Position::new(25, 0), window, cx);
 -                    state.down(&MoveDown, window, cx);
 +                    state.down(&crate::input::MoveDown, window, cx);
                  });
                  assert_eq!(line(&editor, cx), 25);
-@@ -11177,4 +11391,8 @@
+@@ -11177,4 +11418,8 @@
                      gutter_icon_width: px(0.),
                      gutter_decorations_width: px(0.),
 +                    triad_inner_width: px(0.),
@@ -1197,7 +1237,7 @@
 +                    triad_outer_mark_column: None,
                      ghost_lines: None,
                      spacer_rows: Vec::new(),
-@@ -11421,4 +11639,1645 @@
+@@ -11421,4 +11666,1797 @@
          assert_eq!(selected, offset..offset);
          cx.update(|_, cx| assert_eq!(editor.read(cx).context_menu_offset(), Some(offset)));
 +    }
@@ -1693,6 +1733,158 @@
 +                    (band(input, layout, px(0.), 1, 1), orange, px(2.)),
 +                ]
 +            );
++        });
++    }
++
++    #[gpui::test]
++    fn full_line_fills_reach_through_the_right_padding(cx: &mut TestAppContext) {
++        let red = gpui::red();
++        let mut editor = triad_editor(cx, "a\nb", false, |state| state);
++        editor.update(|state, cx| {
++            state.set_editor_paddings(Edges {
++                right: px(12.),
++                ..Edges::default()
++            });
++            state
++                .create_range_decorations_collection(vec![full_line(0..2).with_color(red)], cx);
++        });
++        editor.layout(|_, layout, input, lines| {
++            let mut padded = band(input, layout, px(0.), 0, 1);
++            padded.size.width += px(12.);
++            assert_same_fills(&lines.fills, &[(padded, red)]);
++        });
++    }
++
++    /// The bounds and the shown part of each quad of `colour` in the frame.
++    fn shown_quads(
++        window: &Window,
++        colour: Hsla,
++    ) -> Vec<(Bounds<gpui::ScaledPixels>, Bounds<gpui::ScaledPixels>)> {
++        window
++            .painted_quads()
++            .into_iter()
++            .filter(|quad| quad.background == gpui::Background::from(colour))
++            .map(|quad| (quad.bounds, quad.bounds.intersect(&quad.content_mask.bounds)))
++            .collect()
++    }
++
++    #[gpui::test]
++    fn rows_stop_above_the_sideways_scrollbar(cx: &mut TestAppContext) {
++        // A pane whose lines all fit has no sideways bar, so its rows fill the padding.
++        for (line, wrap, clipped) in [
++            ("x".repeat(400), false, true),
++            ("x".to_string(), false, false),
++            ("x".repeat(400), true, false),
++        ] {
++            let text = vec![line; 200].join("\n");
++            let (editor, window) = decoration_editor(cx, &text, wrap);
++            let mut cx = VisualTestContext::from_window(window.into(), cx);
++            cx.update(|window, cx| {
++                editor.update(cx, |state, cx| {
++                    state.set_editor_paddings(Edges {
++                        bottom: px(10.),
++                        ..Edges::default()
++                    });
++                    state.create_range_decorations_collection(
++                        vec![full_line(0..text.len()).with_color(gpui::red())],
++                        cx,
++                    );
++                });
++                window.draw(cx).clear(cx);
++                window.draw(cx).clear(cx);
++                let bottom = editor
++                    .read(cx)
++                    .input_bounds
++                    .scale(window.scale_factor())
++                    .bottom();
++                let bands = shown_quads(window, gpui::red());
++                assert!(bands.iter().any(|(band, _)| band.bottom() > bottom));
++                assert_eq!(
++                    bands.iter().all(|(_, shown)| shown.bottom() <= bottom),
++                    clipped,
++                    "wrap {wrap}, line of {} bytes: {bands:?}",
++                    text.lines().next().unwrap().len()
++                );
++            });
++        }
++    }
++
++    #[gpui::test]
++    fn the_active_line_reaches_through_the_right_padding(cx: &mut TestAppContext) {
++        let (editor, window) = decoration_editor(cx, "one\ntwo", false);
++        let mut cx = VisualTestContext::from_window(window.into(), cx);
++        cx.update(|window, cx| {
++            let green = gpui::green();
++            editor.update(cx, |state, cx| {
++                state.set_editor_paddings(Edges {
++                    right: px(12.),
++                    ..Edges::default()
++                });
++                state.set_editor_style(crate::input::InputEditorStyle {
++                    editor_active_line: Some(green),
++                    ..state.editor_style.clone()
++                });
++                state.focus(window, cx);
++            });
++            window.draw(cx).clear(cx);
++            window.draw(cx).clear(cx);
++            let state = editor.read(cx);
++            let right = (state.input_bounds.right() + px(12.)).scale(window.scale_factor());
++            let reach = shown_quads(window, green)
++                .iter()
++                .map(|(band, _)| band.right())
++                .fold(gpui::ScaledPixels::from(0.), gpui::ScaledPixels::max);
++            assert_eq!(reach, right);
++        });
++    }
++
++    #[gpui::test]
++    fn a_divider_runs_along_the_top_of_its_band(cx: &mut TestAppContext) {
++        let (red, blue) = (gpui::red(), gpui::blue());
++        let mut editor = triad_editor(cx, "a\nb\nc", false, |state| state);
++        editor.update(|state, cx| {
++            state.create_range_decorations_collection(
++                vec![full_line(2..5).with_color(red).with_divider(blue)],
++                cx,
++            );
++        });
++        editor.layout(|_, layout, input, lines| {
++            let fill = band(input, layout, px(0.), 1, 2);
++            let line = Bounds::new(fill.origin, size(fill.size.width, px(1.)));
++            assert_eq!(lines.fills, [(fill, red), (line, blue)]);
++        });
++    }
++
++    #[gpui::test]
++    fn a_divider_scrolls_away_with_the_first_row_of_its_band(cx: &mut TestAppContext) {
++        let (red, blue) = (gpui::red(), gpui::blue());
++        let text = vec!["x"; 200].join("\n");
++        let (editor, window) = decoration_editor(cx, &text, false);
++        let mut cx = VisualTestContext::from_window(window.into(), cx);
++        cx.update(|window, cx| {
++            // Each line is two bytes, so the band starts at line 1.
++            editor.update(cx, |state, cx| {
++                state.create_range_decorations_collection(
++                    vec![full_line(2..text.len()).with_color(red).with_divider(blue)],
++                    cx,
++                );
++            });
++            window.draw(cx).clear(cx);
++            window.draw(cx).clear(cx);
++            let line_height = editor.read(cx).last_layout.as_ref().unwrap().line_height;
++            for (scrolled, dividers) in [(1., 1), (2., 0), (10., 0)] {
++                editor.update(cx, |state, cx| {
++                    state.set_scroll_offset(point(px(0.), -line_height * scrolled), cx);
++                });
++                window.draw(cx).clear(cx);
++                window.draw(cx).clear(cx);
++                assert!(!shown_quads(window, red).is_empty(), "the band shows");
++                assert_eq!(
++                    shown_quads(window, blue).len(),
++                    dividers,
++                    "dividers with {scrolled} lines scrolled away"
++                );
++            }
 +        });
 +    }
 +
@@ -4072,7 +4264,7 @@
      }
 --- a/src/input/base/triad_decorations.rs
 +++ b/src/input/base/triad_decorations.rs
-@@ -0,0 +1,664 @@
+@@ -0,0 +1,677 @@
 +// Triad: new file. The decorations that span the editor's width or sit in triad's
 +// gutter columns: full-line bands and their borders, hatching and notes on spacer
 +// rows, gutter marks in two columns, edge strips, line labels and the gutter's
@@ -4104,6 +4296,8 @@
 +const SPACER_STRIPE_INTERVAL: f32 = 6.;
 +/// A spacer note's gap from the left of the text area.
 +pub(super) const SPACER_NOTE_INSET: Pixels = px(8.);
++/// The height of the line along the top of a divided band.
++const DIVIDER_HEIGHT: Pixels = px(1.);
 +/// The width of a spacer note's frame.
 +pub(super) const SPACER_NOTE_BORDER_WIDTH: Pixels = px(1.);
 +/// The gutter mark column: a label, then a strip beside the text.
@@ -4274,6 +4468,8 @@
 +    /// The rows below this display row move down by this height, for inline
 +    /// completion ghost lines.
 +    pub(super) ghost_rows: Option<(usize, Pixels)>,
++    /// The editor's padding right of the input.
++    pub(super) right_padding: Pixels,
 +}
 +
 +impl Frame {
@@ -4299,11 +4495,12 @@
 +        start..end
 +    }
 +
-+    /// A band across the text area from display row `rows.start` to `rows.end`.
++    /// A band across the text area and the editor's right padding, where a long
++    /// line still draws, from display row `rows.start` to `rows.end`.
 +    fn text_band(&self, last_layout: &LastLayout, rows: Range<usize>) -> Bounds<Pixels> {
 +        let left = self.input.left() + last_layout.text_origin_x;
 +        let right = if last_layout.gutter_side.is_left() {
-+            self.input.right()
++            self.input.right() + self.right_padding
 +        } else {
 +            self.input.left() + last_layout.gutter_origin_x
 +        };
@@ -4511,6 +4708,13 @@
 +                .color()
 +                .unwrap_or(state.editor_style.foreground.opacity(DEFAULT_FILL_OPACITY));
 +            layout.fills.push((band, color));
++            // The band starts at the first line on screen, which can be past the start of the range.
++            let starts_on_screen =
++                decoration.range().start >= last_layout.visible_range_offset.start;
++            if let Some(divider) = decoration.divider().filter(|_| starts_on_screen) {
++                let line = Bounds::new(band.origin, size(band.size.width, DIVIDER_HEIGHT));
++                layout.fills.push((line, divider));
++            }
 +            if let Some(border) = decoration.border() {
 +                layout.borders.push((band, border, decoration.border_width()));
 +            }
@@ -4668,6 +4872,7 @@
 +        viewport: *input_bounds,
 +        inner_x: super::element::triad_inner_x(last_layout, state.mode.is_folding()),
 +        ghost_rows: None,
++        right_padding: state.editor_paddings.right,
 +    };
 +    layout(state, last_layout, &frame, &window.text_style(), window)
 +}
@@ -5109,13 +5314,14 @@
 +
  /// A geometric decoration over a UTF-8 byte range.
  #[derive(Clone, Debug, PartialEq)]
-@@ -25,6 +379,13 @@
+@@ -25,6 +379,14 @@
      style: RangeDecorationStyle,
      color: Option<Hsla>,
 +    gutter_mark: Option<GutterMark>,
 +    border: Option<Hsla>,
 +    border_width: Pixels,
 +    edge: Option<Hsla>,
++    divider: Option<Hsla>,
  }
  
 +/// The width of a full-line border unless [`RangeDecoration::with_border_width`] sets one.
@@ -5123,16 +5329,17 @@
 +
  impl RangeDecoration {
      /// Create a frame using the editor foreground color.
-@@ -34,4 +395,8 @@
+@@ -34,4 +396,9 @@
              style: RangeDecorationStyle::default(),
              color: None,
 +            gutter_mark: None,
 +            border: None,
 +            border_width: DEFAULT_BORDER_WIDTH,
 +            edge: None,
++            divider: None,
          }
      }
-@@ -63,4 +428,52 @@
+@@ -63,4 +430,65 @@
          self
      }
 +
@@ -5171,6 +5378,19 @@
 +        self
 +    }
 +
++    /// Triad: the color of the line along the top of a full-line band, if any.
++    pub fn divider(&self) -> Option<Hsla> {
++        self.divider
++    }
++
++    /// Triad: draw a line one pixel tall along the top of the first row of a
++    /// [`RangeDecorationStyle::FullLine`] decoration, apart from the band above it. The line
++    /// scrolls with that row. Other styles ignore it.
++    pub fn with_divider(mut self, color: Hsla) -> Self {
++        self.divider = Some(color);
++        self
++    }
++
 +    /// Triad: the color of the strip at the gutter's left edge beside the range, if any.
 +    pub fn edge(&self) -> Option<Hsla> {
 +        self.edge
@@ -5185,7 +5405,7 @@
 +    }
  }
  
-@@ -313,4 +726,18 @@
+@@ -313,4 +741,18 @@
      }
  
 +    /// Triad: replace this collection's decorations with `decorations`, as
@@ -5204,7 +5424,7 @@
 +
      /// Empty this collection without invalidating its handles.
      pub fn clear(&self, cx: &mut App) {
-@@ -333,4 +760,18 @@
+@@ -333,4 +775,18 @@
      }
  
 +    /// Triad: read the decorations, with their tracked ranges, in insertion order.
@@ -5223,7 +5443,7 @@
 +
      /// Read tracked UTF-8 byte ranges in insertion order.
      pub fn get_ranges(&self, cx: &App) -> Vec<Range<usize>> {
-@@ -684,4 +1125,42 @@
+@@ -684,4 +1140,42 @@
          };
          current.decorations.extend(decorations);
 +        current.reindex();

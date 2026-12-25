@@ -3,7 +3,7 @@
 
 use std::io::Cursor;
 
-use gpui_kit::{Role, TestAppContext};
+use gpui_kit::{Role, TestAppContext, px};
 use merge_app::ExitCode;
 use merge_app::image_window::{
     self, ImagePair, ImageSide, ImageStart, ImageWindow, MAX_SIDE, SUMMARY_ID, heading_id, pane_id,
@@ -57,6 +57,8 @@ fn each_pane_shows_its_title_and_its_image_s_format_size_and_bytes(cx: &mut Test
     assert_eq!(label(cx, window, SUMMARY_ID), "img/a.png");
     assert_eq!(label(cx, window, heading_id(0)), "left/a.png");
     assert_eq!(label(cx, window, heading_id(1)), "right/a.png");
+    // STYLE.md § Pane headings.
+    assert_eq!(bounds(cx, window, heading_id(0)).size.height, px(26.));
     assert_eq!(shown(cx, &started, 0), details("PNG", 3, 2, &old));
     assert_eq!(shown(cx, &started, 1), details("JPEG", 5, 4, &new));
     assert_eq!(role(cx, window, shown_id(0)), Some(Role::Image));

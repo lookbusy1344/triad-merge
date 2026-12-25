@@ -29,6 +29,8 @@ const SPACER_STRIPE_WIDTH: f32 = 1.;
 const SPACER_STRIPE_INTERVAL: f32 = 6.;
 /// A spacer note's gap from the left of the text area.
 pub(super) const SPACER_NOTE_INSET: Pixels = px(8.);
+/// The height of the line along the top of a divided band.
+const DIVIDER_HEIGHT: Pixels = px(1.);
 /// The width of a spacer note's frame.
 pub(super) const SPACER_NOTE_BORDER_WIDTH: Pixels = px(1.);
 /// The gutter mark column: a label, then a strip beside the text.
@@ -199,6 +201,8 @@ pub(super) struct Frame {
     /// The rows below this display row move down by this height, for inline
     /// completion ghost lines.
     pub(super) ghost_rows: Option<(usize, Pixels)>,
+    /// The editor's padding right of the input.
+    pub(super) right_padding: Pixels,
 }
 
 impl Frame {
@@ -224,11 +228,12 @@ impl Frame {
         start..end
     }
 
-    /// A band across the text area from display row `rows.start` to `rows.end`.
+    /// A band across the text area and the editor's right padding, where a long
+    /// line still draws, from display row `rows.start` to `rows.end`.
     fn text_band(&self, last_layout: &LastLayout, rows: Range<usize>) -> Bounds<Pixels> {
         let left = self.input.left() + last_layout.text_origin_x;
         let right = if last_layout.gutter_side.is_left() {
-            self.input.right()
+            self.input.right() + self.right_padding
         } else {
             self.input.left() + last_layout.gutter_origin_x
         };
@@ -436,6 +441,13 @@ pub(super) fn layout<M: InputModeKind>(
                 .color()
                 .unwrap_or(state.editor_style.foreground.opacity(DEFAULT_FILL_OPACITY));
             layout.fills.push((band, color));
+            // The band starts at the first line on screen, which can be past the start of the range.
+            let starts_on_screen =
+                decoration.range().start >= last_layout.visible_range_offset.start;
+            if let Some(divider) = decoration.divider().filter(|_| starts_on_screen) {
+                let line = Bounds::new(band.origin, size(band.size.width, DIVIDER_HEIGHT));
+                layout.fills.push((line, divider));
+            }
             if let Some(border) = decoration.border() {
                 layout.borders.push((band, border, decoration.border_width()));
             }
@@ -593,6 +605,7 @@ pub(super) fn layout_for_test<M: InputModeKind>(
         viewport: *input_bounds,
         inner_x: super::element::triad_inner_x(last_layout, state.mode.is_folding()),
         ghost_rows: None,
+        right_padding: state.editor_paddings.right,
     };
     layout(state, last_layout, &frame, &window.text_style(), window)
 }

@@ -11,11 +11,12 @@ use gpui_kit::base::{ObservedElement, Scrollbar, ScrollbarMode};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::{ActiveTheme as _, Colorize as _, Icon, Sizable as _, Theme};
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Div, ElementId, FocusHandle, FontWeight, Hsla,
-    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels, Role,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, FocusHandle, FontFeatures, FontWeight,
+    Hsla, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels, Role,
     ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _, Styled,
     TestSupportExt as _, Toggled, Window, actions, div, prelude::FluentBuilder as _, px,
 };
+use std::sync::{Arc, LazyLock};
 use vcs::IdKind;
 
 actions!(pick_list, [SelectNext, SelectPrevious, Activate, Leave]);
@@ -38,6 +39,8 @@ pub(crate) const MARKED_BAND: Hsla = Hsla { h: 83. / 360., s: 0.78, l: 0.55, a: 
 /// The strength of a selected row's fill in a dark theme, over the list's background
 /// (`docs/STYLE.md`).
 const DARK_SELECTED_STRENGTH: f32 = 0.5;
+/// The stripe at the left of a commit's card, in the colour of the commit.
+const CARD_STRIPE: Pixels = px(3.);
 /// The outline of the chosen row.
 const CHOSEN_OUTLINE: Pixels = px(1.);
 /// The theme's share of that outline's colour; the rest is the text's, since the light
@@ -51,11 +54,17 @@ const HOVER_EDGE_DARKNESS: f32 = 0.35;
 const INDENT: Pixels = px(12.);
 /// The space between the list's edge and its rows, so a selected row's corners show.
 pub(crate) const LIST_INSET: Pixels = px(4.);
+/// The share of the muted colour in the file name of a quiet path, over the text colour. Thus
+/// the name stands apart from its directory.
+const QUIET_NAME_MUTED: f32 = 0.5;
 /// The element ID of a row's status icon, unique within its row.
 const STATUS_ID: &str = "status";
 const TRAIL_STATUS_ID: &str = "row-trail-status";
 /// The element ID of a row's main text, unique within its row.
 const TEXT_ID: &str = "text";
+/// Digits of one width, so the times of a list align.
+static TABULAR_FIGURES: LazyLock<FontFeatures> =
+    LazyLock::new(|| FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)])));
 /// The separator of the paths a row shows: `dir_diff::display` and jj's repository paths.
 const SEPARATOR: char = '/';
 
@@ -259,7 +268,12 @@ impl Part {
             Self::Text(_) => div().min_w_0().truncate().child(text).into_any_element(),
             Self::Plain(_) => {
                 let colour = cx.theme().muted_foreground;
-                div().flex_none().text_color(colour).child(text).into_any_element()
+                div()
+                    .flex_none()
+                    .font_features(TABULAR_FIGURES.clone())
+                    .text_color(colour)
+                    .child(text)
+                    .into_any_element()
             }
         }
     }
@@ -296,6 +310,10 @@ pub(crate) struct Row {
     pub placeholder: bool,
     /// A mark before the lead, on [`MARKED_BAND`]: jj's `@`.
     pub mark: Option<SharedString>,
+    /// Room before the lead for this mark of another row, so that the leads of the list align.
+    pub mark_room: Option<SharedString>,
+    /// The fill of a badge behind the number that starts the lead, in the colour of its commit.
+    pub badge: Option<Hsla>,
     /// The row needs no action of its own, such as a conflict its parent's resolution
     /// resolves: its icon and text muted.
     pub quiet: bool,
@@ -359,22 +377,39 @@ fn chosen_outline(theme: &Theme) -> Hsla {
 /// when it is the standing choice, whether or not the keys are on it. A click on it does
 /// nothing, so it shows no hover.
 pub(crate) fn choice(row: ListItem, chosen: bool, cx: &App) -> Div {
-    choice_in(row, chosen, chosen_outline(cx.theme()), None, None, cx)
+    let theme = cx.theme();
+    let colours = CardColours { stripe: theme.muted_foreground, outline: chosen_outline(theme) };
+    choice_in(row, chosen, colours, None, None, cx)
 }
 
-/// [`choice`] with its outline in `colour`, for a choice that has a colour of its own. The
+/// The colours of a choice's card: the stripe at its left, and its outline while it is chosen.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CardColours {
+    stripe: Hsla,
+    outline: Hsla,
+}
+
+impl From<Hsla> for CardColours {
+    /// One colour of its own for the stripe and the outline.
+    fn from(colour: Hsla) -> Self {
+        Self { stripe: colour, outline: colour }
+    }
+}
+
+/// [`choice`] on a card in `colours`, for a choice that has a colour of its own. The
 /// outline goes round the row and `below`, such as the row's description field. With
 /// `focus`, a click on the row moves the focus there, and on hover the row takes a neutral
 /// grey fill, and the box a darker grey edge unless it is chosen.
 pub(crate) fn choice_in(
     row: ListItem,
     chosen: bool,
-    colour: Hsla,
+    colours: impl Into<CardColours>,
     focus: Option<FocusHandle>,
     below: Option<AnyElement>,
     cx: &App,
 ) -> Div {
     let theme = cx.theme();
+    let CardColours { stripe, outline: colour } = colours.into();
     let (fill, edge) = (theme.muted, theme.border.mix_oklab(theme.foreground, HOVER_EDGE_DARKNESS));
     let row = inert(row).aria_toggled(if chosen { Toggled::True } else { Toggled::False });
     let clickable = focus.is_some();
@@ -390,11 +425,22 @@ pub(crate) fn choice_in(
         .inset_0()
         .rounded(theme.radius)
         .border(CHOSEN_OUTLINE)
-        .border_color(if chosen { colour } else { gpui_kit::transparent_black() })
+        .border_color(if chosen { colour } else { theme.border })
         .when(clickable && !chosen, |outline| {
             outline.group_hover(CHOICE_GROUP, move |style| style.border_color(edge))
         });
-    div().group(CHOICE_GROUP).relative().child(row).children(below).child(outline)
+    // A left border follows the corners of the card, which a bar narrower than their radius
+    // cannot.
+    let stripe =
+        div().absolute().inset_0().rounded(theme.radius).border_l(CARD_STRIPE).border_color(stripe);
+    div()
+        .group(CHOICE_GROUP)
+        .flex_none()
+        .relative()
+        .child(row)
+        .children(below)
+        .child(stripe)
+        .child(outline)
 }
 
 /// The part of a frame that a row of the list draws. The rows stay children of the list, so
@@ -421,11 +467,12 @@ pub(crate) fn framed(row: Div, part: Framed, cx: &App) -> Div {
     row.flex_none().relative().child(outline)
 }
 
-/// The share of `muted` in the shade of a form in a dark theme, over the background. The
+/// The share of `muted` in [`shade`] in a dark theme, over the background. The
 /// whole of it is as strong as a button.
 const DARK_SHADE: f32 = 0.6;
 
-/// The fill of a form, a shade off the background (`docs/STYLE.md` § Tool windows).
+/// The fill of the chrome round the panes, a shade off the background (`docs/STYLE.md`
+/// § Surfaces).
 pub(crate) fn shade(theme: &Theme) -> Hsla {
     if theme.is_dark() { theme.muted.mix_oklab(theme.background, DARK_SHADE) } else { theme.muted }
 }
@@ -449,6 +496,11 @@ pub(crate) fn marked(mark: &SharedString, theme: &Theme) -> Div {
     div().flex_none().px(MARK_PADDING).bg(MARKED_BAND).rounded(theme.radius).child(mark.clone())
 }
 
+/// The number of a commit on a badge filled with `fill`.
+fn badge(number: &SharedString, fill: Hsla, theme: &Theme) -> Div {
+    div().flex_none().px(MARK_PADDING).bg(fill).rounded(theme.radius).child(number.clone())
+}
+
 /// A row across the list, 24 px tall.
 pub(crate) fn row(id: impl Into<ElementId>, content: &Row, state: State, cx: &App) -> ListItem {
     row_with(id, content, state, None, cx)
@@ -469,6 +521,12 @@ pub(crate) fn row_with(
         let colour = if content.quiet { muted } else { status.colour(theme) };
         status_icon(STATUS_ID, status, colour)
     });
+    let (badge, lead, first) = match (content.badge, content.lead.split_first()) {
+        (Some(fill), Some((Part::Plain(number), rest))) => {
+            (Some(badge(number, fill, theme)), rest, 1)
+        }
+        _ => (None, content.lead.as_slice(), 0),
+    };
     ListItem::new(id)
         .role(Role::ListBoxOption)
         .aria_selected(state.selected)
@@ -494,9 +552,11 @@ pub(crate) fn row_with(
                 .gap_2()
                 .children(icon)
                 .children(content.mark.as_ref().map(|mark| marked(mark, theme)))
-                .children(elements(&content.lead, 0, cx))
+                .children(content.mark_room.as_ref().map(|mark| marked(mark, theme).invisible()))
+                .children(badge)
+                .children(elements(lead, first, cx))
                 .child(
-                    main_text(content, muted)
+                    main_text(content, muted, theme.foreground)
                         .when(content.quiet || content.placeholder, |text| text.text_color(muted))
                         .id(TEXT_ID)
                         .when_some(content.hover.as_ref().map(strings::visible), |text, hover| {
@@ -522,6 +582,9 @@ fn status_icon(id: &'static str, status: Status, colour: Hsla) -> ObservedElemen
 /// The trail of a row or a heading in `muted`, with its icon before it.
 fn trail(content: &Row, muted: Hsla, theme: &Theme) -> Option<Div> {
     let text = content.trail.as_ref()?;
+    let shown = text
+        .strip_prefix(strings::TRAIL_SEPARATOR)
+        .map_or_else(|| text.clone(), |count| count.to_owned().into());
     let icon = content
         .trail_status
         .map(|status| status_icon(TRAIL_STATUS_ID, status, status.colour(theme)));
@@ -533,13 +596,13 @@ fn trail(content: &Row, muted: Hsla, theme: &Theme) -> Option<Div> {
             .gap_1()
             .text_color(muted)
             .children(icon)
-            .child(strings::visible(text)),
+            .child(strings::visible(&shown)),
     )
 }
 
 /// A row's main text, which takes the room left: a path's file name keeps its width and its
 /// directory ends in an ellipsis, as in Zed's git panel.
-fn main_text(content: &Row, muted: Hsla) -> Div {
+fn main_text(content: &Row, muted: Hsla, foreground: Hsla) -> Div {
     let text = div().flex_1().min_w_0();
     match content.shown {
         Shown::Text => text.truncate().child(strings::visible(&content.text)),
@@ -550,11 +613,16 @@ fn main_text(content: &Row, muted: Hsla) -> Div {
             let styled = |part: Div| {
                 if deleted { part.line_through().text_color(muted) } else { part }
             };
+            let name_colour = (content.quiet && !deleted && dir.is_some())
+                .then(|| muted.mix_oklab(foreground, QUIET_NAME_MUTED));
             text.flex()
                 .items_center()
                 .gap_1()
                 .overflow_hidden()
-                .child(styled(div().flex_none().child(SharedString::from(name.to_owned()))))
+                .child(
+                    styled(div().flex_none().child(SharedString::from(name.to_owned())))
+                        .when_some(name_colour, Styled::text_color),
+                )
                 .children(dir.map(|dir| {
                     styled(div().min_w_0().truncate().text_color(muted))
                         .child(SharedString::from(dir.to_owned()))
@@ -569,17 +637,8 @@ pub(crate) fn heading(
     content: &Row,
     cx: &App,
 ) -> ObservedElement<Stateful<Div>> {
-    heading_in(id, content, cx.theme().muted_foreground, cx)
-}
-
-/// [`heading`] with its muted text in `muted`, such as [`shaded_muted`] on a form.
-pub(crate) fn heading_in(
-    id: impl Into<ElementId>,
-    content: &Row,
-    muted: Hsla,
-    cx: &App,
-) -> ObservedElement<Stateful<Div>> {
     let theme = cx.theme();
+    let muted = theme.muted_foreground;
     let hover = content.hover.as_ref().map(strings::visible);
     div()
         .id(id)

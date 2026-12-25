@@ -172,8 +172,8 @@ fn colour(to: Option<usize>, cx: &App) -> Hsla {
 }
 
 /// The fill of a count of changes that go to `to`, or stay in the source with `muted`: the
-/// band of the target's row in the commit column, so a count and its row match.
-fn count_fill(to: Option<usize>, band_opacity: f32, muted: Hsla) -> Hsla {
+/// badge of the target's row in the commit column, so a count and its row match.
+pub(crate) fn count_fill(to: Option<usize>, band_opacity: f32, muted: Hsla) -> Hsla {
     Hsla { a: band_opacity, ..to.map_or(muted, target_colour) }
 }
 
@@ -1122,7 +1122,7 @@ fn description_input(field: &Entity<InputState>) -> Input {
     pick_list::field_text(Input::new(field).small())
 }
 
-/// A new commit: `row` over its description `field`, on a band of `colour`. The outline of
+/// A new commit: `row` over its description `field`, on a card with a stripe of `colour`. The outline of
 /// the chosen commit goes round both, and a click on the row puts the caret in the field. A
 /// `readonly` field takes no text.
 pub(crate) fn commit_with_field(
@@ -1130,7 +1130,6 @@ pub(crate) fn commit_with_field(
     chosen: bool,
     colour: Hsla,
     ((field, id, label), readonly): ((&Entity<InputState>, ElementId, SharedString), bool),
-    band_opacity: f32,
     cx: &App,
 ) -> AnyElement {
     let input = div()
@@ -1138,9 +1137,8 @@ pub(crate) fn commit_with_field(
         .pb(FIELD_INSET)
         .child(description_input(field).id(id).aria_label(label).readonly(readonly));
     let focus = field.read(cx).focus_handle(cx);
-    let boxed =
-        pick_list::choice_in(row, chosen, colour, Some(focus), Some(input.into_any_element()), cx);
-    v_flex().bg(colour.opacity(band_opacity)).child(boxed).into_any_element()
+    pick_list::choice_in(row, chosen, colour, Some(focus), Some(input.into_any_element()), cx)
+        .into_any_element()
 }
 
 /// The row over the panes that names the current change, as its listing line.
@@ -1208,6 +1206,7 @@ pub(crate) fn column(files: impl IntoElement, commits: Commits<'_>, cx: &App) ->
     let list = pick_list::list(COMMIT_LIST_ID, commits.focus, commits.scroll)
         .flex_1()
         .min_h_0()
+        .gap_1()
         .children(commits.rows);
     let list = pick_list::with_scrollbar(COMMIT_LIST_ID, list, commits.scroll);
     let commits = v_flex()

@@ -68,14 +68,15 @@ const MARK_DIGITS: u32 = 2;
 static SIDE_NUMBERS: LazyLock<Vec<String>> =
     LazyLock::new(|| (0..10_usize.pow(MARK_DIGITS)).map(|number| number.to_string()).collect());
 
-/// A run of the result pane's text: its bytes, the tone behind them, the gutter mark and the
-/// tone of a border around them.
+/// A run of the result pane's text: its bytes, the tone behind them, and the gutter mark.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Band {
     pub bytes: Range<usize>,
     pub tone: Tone,
     pub mark: Mark,
-    pub border: Option<Tone>,
+    /// A block of an unresolved conflict after its first one: a faint line sets it apart from
+    /// the block above it.
+    pub divided: bool,
     /// A block of an unresolved conflict a parent holds too: its tone blends toward the
     /// inherited colour.
     pub inherited: bool,
@@ -83,9 +84,9 @@ pub struct Band {
 
 /// The result pane's bands, in order, skipping regions without text. A picked or unresolved
 /// region gets one band per source, in that source's tone; an unresolved one marks each with
-/// [`UNRESOLVED`] and borders it in the conflict tone, or with [`INHERITED`] in the inherited
-/// tone when `inherited` holds it. Other regions get one band. Moves do not show: the result
-/// says which input each line came from, and the top panes show moves.
+/// [`UNRESOLVED`], or with [`INHERITED`] when `inherited` holds it, and [`frames`] gives the one
+/// frame round them. Other regions get one band. Moves do not show: the result says which input
+/// each line came from, and the top panes show moves.
 #[must_use]
 pub fn bands(doc: &MergeDocument, inherited: &Inherited) -> Vec<Band> {
     doc.region_ixs()
@@ -99,23 +100,36 @@ pub fn bands(doc: &MergeDocument, inherited: &Inherited) -> Vec<Band> {
                     bytes: doc.region_bytes(region),
                     tone: mark.tone,
                     mark,
-                    border: None,
+                    divided: false,
                     inherited: false,
                 })
             });
+            let first = blocks.iter().find(|(_, bytes)| !bytes.is_empty());
+            let start = first.map(|(_, bytes)| bytes.start);
             let parts = blocks.into_iter().map(move |(source, bytes)| {
                 let own = source_mark(doc, source);
                 Band {
+                    divided: unresolved && start != Some(bytes.start),
                     bytes,
                     tone: own.tone,
                     mark: if unresolved { flag } else { own },
-                    border: unresolved.then_some(flag.tone),
                     inherited: held,
                 }
             });
             whole.flatten().into_iter().chain(parts)
         })
         .filter(|band| !band.bytes.is_empty())
+        .collect()
+}
+
+/// The frame of each unresolved conflict with text in the result, in order: the bytes of all its
+/// blocks, and the conflict tone or, when `inherited` holds the conflict, the inherited tone.
+#[must_use]
+pub fn frames(doc: &MergeDocument, inherited: &Inherited) -> Vec<(Range<usize>, Tone)> {
+    doc.region_ixs()
+        .filter(|&region| *doc.resolution(region) == Resolution::Unresolved)
+        .map(|region| (doc.region_bytes(region), unresolved_mark(inherited.contains(region)).tone))
+        .filter(|(bytes, _)| !bytes.is_empty())
         .collect()
 }
 
@@ -344,17 +358,13 @@ mod tests {
         assert_eq!(INHERITED.label, UNRESOLVED.label);
         assert!(INHERITED.takes_press());
         // `mixed`'s result: H then X for the conflict at bytes 14..18.
-        let flagged = |bytes, tone| Band {
-            bytes,
-            tone,
-            mark: INHERITED,
-            border: Some(Tone::Inherited),
-            inherited: true,
-        };
+        let flagged =
+            |bytes, tone, divided| Band { bytes, tone, mark: INHERITED, divided, inherited: true };
         assert_eq!(
             bands(&d, &inherited)[3..],
-            [flagged(14..16, Tone::Left), flagged(16..18, Tone::Right)]
+            [flagged(14..16, Tone::Left, false), flagged(16..18, Tone::Right, true)]
         );
+        assert_eq!(frames(&d, &inherited), [(14..18, Tone::Inherited)]);
         assert_eq!(input_mark(Kind::Conflict, true), Some(INHERITED));
         assert_eq!(input_mark(Kind::OneSide(0), true), None);
         // Other regions keep their marks.
@@ -426,11 +436,11 @@ mod tests {
     }
 
     fn band(bytes: Range<usize>, tone: Tone, mark: Mark) -> Band {
-        Band { bytes, tone, mark, border: None, inherited: false }
+        Band { bytes, tone, mark, divided: false, inherited: false }
     }
 
-    fn unresolved(bytes: Range<usize>, tone: Tone) -> Band {
-        Band { border: Some(Tone::Conflict), ..band(bytes, tone, UNRESOLVED) }
+    fn unresolved(bytes: Range<usize>, tone: Tone, divided: bool) -> Band {
+        Band { divided, ..band(bytes, tone, UNRESOLVED) }
     }
 
     // `mixed`'s result: a B c D e F g, then H X for the conflict, then i, two bytes each.
@@ -443,10 +453,18 @@ mod tests {
                 band(2..4, Tone::Left, LEFT),
                 band(6..8, Tone::Right, RIGHT),
                 band(10..12, Tone::Both, SAME),
-                unresolved(14..16, Tone::Left),
-                unresolved(16..18, Tone::Right),
+                unresolved(14..16, Tone::Left, false),
+                unresolved(16..18, Tone::Right, true),
             ]
         );
+    }
+
+    #[test]
+    fn one_frame_goes_round_all_the_blocks_of_an_unresolved_conflict() {
+        let mut d = mixed();
+        assert_eq!(frames(&d, &Inherited::NONE), [(14..18, Tone::Conflict)]);
+        toggle(&mut d, RegionIx::new(7), Source::Side(1));
+        assert_eq!(frames(&d, &Inherited::NONE), []);
     }
 
     #[test]

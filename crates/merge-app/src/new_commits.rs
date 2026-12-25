@@ -11,7 +11,7 @@ use gpui_kit::{
     SharedString, Window,
 };
 
-use crate::pick_list::{self, State};
+use crate::pick_list::{self, Row, State};
 use crate::route_view::{self, FIRST_TARGET, KEYED_TARGETS};
 use crate::strings::{self, SplitBlock};
 use crate::tool_window;
@@ -279,7 +279,7 @@ impl NewCommits {
         })
     }
 
-    /// The row of each new commit over its description field, on a band of its colour. Each
+    /// The row of each new commit over its description field, on a card with a stripe of its colour. Each
     /// row holds the button that removes it with `remove`.
     pub(crate) fn rows<T: 'static>(
         &self,
@@ -295,14 +295,15 @@ impl NewCommits {
             .map(|(ix, field)| {
                 let commit = ix + 1;
                 let target = self.target(commit);
-                let content = (self.labels.row)(target, commit, changes(target));
+                let colour = route_view::target_colour(target);
+                let badge = Some(route_view::count_fill(Some(target), shown.band_opacity, colour));
+                let content = Row { badge, ..(self.labels.row)(target, commit, changes(target)) };
                 let button = self.remove_button(commit, remove, cx);
                 let row = pick_list::row_with(row_id(commit), &content, shown.state, button, cx);
                 let chosen = shown.chosen.is(Some(target));
                 let field = (field, description_id(commit), (self.labels.description)(commit));
                 let field = (field, self.locked);
-                let colour = route_view::target_colour(target);
-                route_view::commit_with_field(row, chosen, colour, field, shown.band_opacity, cx)
+                route_view::commit_with_field(row, chosen, colour, field, cx)
             })
             .collect()
     }
