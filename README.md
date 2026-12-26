@@ -154,7 +154,7 @@ triad is available as release binaries, and you can build it from source. It is 
 Download the archive for your platform from [Releases](https://github.com/lookbusy1344/triad-merge/releases).
 
 - **macOS:** `triad.app`, with an ad hoc signature. It is not notarised. Remove the quarantine with `xattr -dr com.apple.quarantine triad.app`. Copy the app to `/Applications`. Then run the `install` and `ln` lines below.
-- **Linux:** an AppImage or a `.tar.gz`, for glibc 2.35 or later.
+- **Linux:** an AppImage or a `.tar.gz`, for glibc 2.35 or later. Use the `.tar.gz` for a merge tool of jj or git: it starts without a mount. Keep the binary in its folder, and put a symlink to it on `PATH`. Use the AppImage to try triad from one file.
 - **Windows:** `triad-merge.exe`, which tools call, and `triad-merge-gui.exe`. The two files have no signature, so SmartScreen gives a warning on the first run.
 
 ### From source (macOS)
