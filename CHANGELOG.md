@@ -2,6 +2,30 @@
 
 What changed for users in each release, newest first. [docs/release.md](docs/release.md) says how to write a section.
 
+## 0.9.0 — 2026-12-26
+
+- A merge with more than two sides gives each side its own colour. The settings `color-side-3` and `color-side-4` change two of them. The window opens at most five panes, and the other sides are narrow strips. A button collapses a pane to a strip, and a click opens it again.
+- Base Pane operates in a merge of any width. Bases with different texts each have a pane at the left of the sides.
+- The titles of the panes in a jj merge show the change IDs on chips. The panes of a `converge` conflict have the numbers that jj gives the copies.
+- An agent can propose the changes for `stage`, `unstage` and `discard`. `--inspect` prints the regions and a token, and `--commands` with `--listed-at` opens the window with the proposal.
+- `converge` opens on the lowest change. It counts a conflict only in the change where you fix it, and shows it as inherited in the changes above.
+- Each tool window has its title, count and buttons in one title bar. All windows share one look for headings, cards and conflict frames.
+- Split and absorb show each commit on one line, with its number and its count of hunks on chips.
+- A text can have one line for each 32 bytes of `max-file-size-mib`, which is 8,388,608 lines at the default. A file with more lines stops the run with exit code 3. Split and absorb skip such a file, and give the reason.
+
+Fixes:
+
+- A resolution that takes the deleted side of a conflict deletes the file. Before, it wrote an empty file.
+- A save in the diff window asks before it replaces a change that another program made on disk.
+- The journal of a crashed session stays until you answer the offer to restore it.
+- `stage`, `unstage`, `split` and `resolve` keep an edit in the status of git when the edit is in the same second as `git add`.
+- `split` in git refuses a `HEAD` that moved, and reports a `HEAD` that it cannot put back.
+- `diff --last-change` gives a clear error in a shallow clone, and names each copy of a divergent change.
+- With `diff-algorithm = myers` or `myers-minimal`, conflicts are where `git merge-file` puts them.
+- After a Refresh, `converge` keeps the change and the description that you chose.
+- The stack window mutes an inherited conflict when another file has a conflict too.
+- The description fields of converge, split and absorb mark unusual characters.
+
 ## 0.8.0 — 2026-12-23
 
 - `converge` merges the copies of a divergent jj change. The window shows each change with its copies, a choice for each value and its conflicts. Done writes all the changes in one operation. `--list`, `--json` and `--headless` do the same without a window.

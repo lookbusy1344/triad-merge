@@ -4,9 +4,9 @@
 
 ## 1. Status
 
-At 2026-12-25.
+At 2026-12-26.
 
-The merge and diff tool is built and stable in regular use. v0.8.0, the workspace version, is the latest release. All features for 1.0 are built.
+The merge and diff tool is built and stable in regular use. v0.9.0, the workspace version, is the latest release. All features for 1.0 are built.
 
 | Area | State | Design |
 |---|---|---|
