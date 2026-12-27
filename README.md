@@ -41,57 +41,57 @@ It has special features for jj. Most of them use data that only jj records, so t
 
 ## Jujutsu features
 
-Features with **(jj only)** in the heading use data that git does not record. The other features also operate in git. §3 of [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md) gives each command.
+Features with **(jj only)** in the heading use data that git does not record. The other features also operate in git. The links in each section open §3 of [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md#3-jujutsu-jj), which gives each command.
 
 ### Resolve conflicts in mutable commits (jj only)
 
-jj records conflicts in commits, so a rebase never stops. `triad-merge stack` shows the conflicted mutable commits and their conflicted files. Open a file to resolve it in its commit, without `jj edit`. A save rewrites the commit and rebases its descendants. If this changes the conflicts of a descendant, triad asks first. An inherited conflict comes from an ancestor, and the list tells you which commit to resolve first. ([Guide](docs/USER-GUIDE.md#resolve-conflicts-in-mutable-commits-jj-only))
+jj records conflicts in commits, so a rebase never stops. [`triad-merge stack`](docs/USER-GUIDE.md#resolve-conflicts-in-mutable-commits-jj-only) shows the conflicted mutable commits and their conflicted files. Open a file to resolve it in its commit, without `jj edit`. A save rewrites the commit and rebases its descendants. If this changes the conflicts of a descendant, triad asks first. An inherited conflict comes from an ancestor, and the list tells you which commit to resolve first.
 
 <img src="images/stack.png" width="420" alt="The triad stack window: four conflicted commits, each with its conflicted files">
 
 ### Resolve a merge of three or more parents (jj only)
 
-jj can merge any number of parents, but `jj resolve` supports conflicts of two sides at most. This limit is in jj: it is the same for each merge tool, and for the merge editor of jj. `triad-merge resolve` does not use `jj resolve`. It opens a conflict of any number of sides, with one pane for each side. Pick the sides that you want in sequence, or edit the result. ([Guide](docs/USER-GUIDE.md#resolve-a-merge-of-three-or-more-parents-jj-only))
+jj can merge any number of parents, but `jj resolve` supports conflicts of two sides at most. This limit is in jj: it is the same for each merge tool, and for the merge editor of jj. [`triad-merge resolve`](docs/USER-GUIDE.md#resolve-a-merge-of-three-or-more-parents-jj-only) does not use `jj resolve`. It opens a conflict of any number of sides, with one pane for each side. Pick the sides that you want in sequence, or edit the result.
 
 ![A merge of three parents: side 1, side 2 and side 3 next to each other, each with the change ID and description of its parent, over the result. The badge shows conflict 1 of 2 with 3 of 3 sides](images/sides.png)
 
 ### Split into commits
 
-`triad-merge split` divides the work in `@` into up to nine new commits. The files of `@` and the new commits share a column, and the panes show the current file. Send each hunk or file to a commit with a key, or click its dot to step it to the next commit. Give each commit a description. Colours show the commit of each change. The new commits go in order below `@`, or in parallel on its parents. In jj, **Absorb** keeps the new commits and sends each other hunk to the commit that last changed its lines, in one operation. In git, `split` divides the working tree against `HEAD` into new commits on `HEAD`. ([Guide](docs/USER-GUIDE.md#split-into-commits))
+[`triad-merge split`](docs/USER-GUIDE.md#split-into-commits) divides the work in `@` into up to nine new commits. The files of `@` and the new commits share a column, and the panes show the current file. Send each hunk or file to a commit with a key, or click its dot to step it to the next commit. Give each commit a description. Colours show the commit of each change. The new commits go in order below `@`, or in parallel on its parents. In jj, **Absorb** keeps the new commits and sends each other hunk to the commit that last changed its lines, in one operation. In git, `split` divides the working tree against `HEAD` into new commits on `HEAD`.
 
 ![Split into commits: Absorb in the title bar, a column with four files over @ and three new commits, each with its number on a chip of its colour and its description, and the panes of discounts.py with one line of a rewritten function going to commit 3 on a purple band and its other lines to commit 2 on an orange band](images/split.png)
 
 ### Absorb (jj only)
 
-`triad-merge absorb` sends each hunk in `@` to the commit that last changed its lines. The window has the layout of Split into commits, with the commits that exist in place of new ones. Each hunk has a dot in the colour of its target. Send a hunk to a different commit with a key or a click on its dot, or keep it in `@`. A hunk that would conflict in its target stays, and the window gives the reason. A new file or a change of the executable bit goes where you send it: into a new commit, or into a commit after the last one that changes its path. `jj undo` reverts the absorb. ([Guide](docs/USER-GUIDE.md#absorb-working-copy-edits-into-the-commits-that-wrote-the-lines-jj-only))
+[`triad-merge absorb`](docs/USER-GUIDE.md#absorb-working-copy-edits-into-the-commits-that-wrote-the-lines-jj-only) sends each hunk in `@` to the commit that last changed its lines. The window has the layout of Split into commits, with the commits that exist in place of new ones. Each hunk has a dot in the colour of its target. Send a hunk to a different commit with a key or a click on its dot, or keep it in `@`. A hunk that would conflict in its target stays, and the window gives the reason. A new file or a change of the executable bit goes where you send it: into a new commit, or into a commit after the last one that changes its path. `jj undo` reverts the absorb.
 
 ![The absorb window: a column with four files over @, three commits and a new commit with its description, and the panes of discounts.py with a rewritten function going to commit 2 on an orange band](images/absorb.png)
 
 ### File history from the operation log (jj only)
 
-jj records a snapshot of the working copy at each jj command. `triad-merge history PATH` shows each version of a file across these snapshots. Thus code that you wrote over between two commits is still available. Open a version to see what it changed, or compare it with the file and copy back the lost text. ([Guide](docs/USER-GUIDE.md#diff-against-an-earlier-state-of-the-working-copy-jj-only))
+jj records a snapshot of the working copy at each jj command. [`triad-merge history PATH`](docs/USER-GUIDE.md#diff-against-an-earlier-state-of-the-working-copy-jj-only) shows each version of a file across these snapshots. Thus code that you wrote over between two commits is still available. Open a version to see what it changed, or compare it with the file and copy back the lost text.
 
 <img src="images/history.png" width="600" alt="The triad history window: seven versions of src/upload.py, newest first, each with its operation, local time, description and a compare icon button">
 
 ### Earlier versions of a change (jj only)
 
-`triad-merge evolog` shows each version of a change from the jj evolog. Select a version to see the files that the change edited since then. triad removes the effect of a rebase, as `jj interdiff` does. `diff --since OLD` does the same on the command line. ([Guide](docs/USER-GUIDE.md#compare-a-change-with-an-earlier-version-of-itself-jj-only))
+[`triad-merge evolog`](docs/USER-GUIDE.md#compare-a-change-with-an-earlier-version-of-itself-jj-only) shows each version of a change from the jj evolog. Select a version to see the files that the change edited since then. triad removes the effect of a rebase, as `jj interdiff` does. `diff --since OLD` does the same on the command line.
 
 <img src="images/evolog.png" width="520" alt="The triad evolog window: nine versions of a change, newest first, the top one marked @; below them the three files the change edited since the selected version">
 
 ### Converge a divergent change (jj only)
 
-A change is divergent when two or more visible commits have the same change ID, for example after you edit it on two computers. Two branches that diverge are different: they have separate changes. `triad-merge converge` replaces the copies of a divergent change with one commit. The window shows the merged commit before it is written. You fix the conflicted files, change the description or a merged file if necessary, then click Done one time. ([Guide](docs/USER-GUIDE.md#converge-a-divergent-change-jj-only))
+A change is divergent when two or more visible commits have the same change ID, for example after you edit it on two computers. Two branches that diverge are different: they have separate changes. [`triad-merge converge`](docs/USER-GUIDE.md#converge-a-divergent-change-jj-only) replaces the copies of a divergent change with one commit. The window shows the merged commit before it is written. You fix the conflicted files, change the description or a merged file if necessary, then click Done one time.
 
 <img src="images/converge.png" width="520" alt="The triad converge window: two divergent changes; the open one has an outline round its values and its two copies, a red triangle with the number of its conflicts, and a button for each copy at the parents and the description; below them a conflicted file and two merged files">
 
 ### Reuse an earlier resolution (jj only)
 
-A change can return to a conflict that it had before. `resolve PATH --reuse --headless` then applies the resolution that the evolog kept. ([Guide](docs/USER-GUIDE.md#reuse-an-earlier-resolution-jj-only))
+A change can return to a conflict that it had before. [`resolve PATH --reuse --headless`](docs/USER-GUIDE.md#reuse-an-earlier-resolution-jj-only) then applies the resolution that the evolog kept.
 
 ### Select changes
 
-`jj split --tool triad`, `jj squash -i` and the other interactive jj commands open Select changes. Keep or drop each file, change or line. `triad-merge stage`, `unstage` and `discard` use the same window for the git index and working tree. ([Guide](docs/USER-GUIDE.md#select-changes))
+`jj split --tool triad`, `jj squash -i` and the other interactive jj commands open [Select changes](docs/USER-GUIDE.md#select-changes). Keep or drop each file, change or line. `triad-merge stage`, `unstage` and `discard` use the same window for the git index and working tree.
 
 ![Select changes under jj split: the changed files in a list, one of them kept in part, with the parent, the change and the selected result beside it](images/edit.png)
 
@@ -113,19 +113,19 @@ To use this with Claude Code, copy the directory of the [agent skill](agent-skil
 mkdir -p ~/.claude/skills/triad-merge && cp agent-skill/triad-merge/*.md ~/.claude/skills/triad-merge/
 ```
 
-Then ask, for example: "Split my changes into commits, and let me review them first." The guide has examples of a split, an absorb and a conflict that you can run. ([Guide](docs/USER-GUIDE.md#use-triad-with-your-agent))
+Then ask, for example: "Split my changes into commits, and let me review them first." [The guide](docs/USER-GUIDE.md#use-triad-with-your-agent) has examples of a split, an absorb and a conflict that you can run.
 
 ## Merge and diff
 
-triad also has the usual functions of a merge and diff tool, in jj, git and for plain files. [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md) §2 shows each window.
+triad also has the usual functions of a merge and diff tool, in jj, git and for plain files. [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md#2-the-windows) §2 shows each window.
 
-- **3-way merge** with an editable result, picks in order, one undo history for picks and edits, and optional refinements: `zdiff3`-style trim, word-level merge, syntax boundaries and suggested resolutions.
-- **Moved and duplicated blocks** show at both ends. A block that both sides add at different locations merges without a conflict.
-- **File and directory diff** with two editable panes. The directory list pairs renames and copies as jj does.
+- [**3-way merge**](docs/USER-GUIDE.md#the-merge-window) with an editable result, picks in order, one undo history for picks and edits, and optional refinements: `zdiff3`-style trim, word-level merge, syntax boundaries and suggested resolutions.
+- [**Moved and duplicated blocks**](docs/USER-GUIDE.md#moved-and-duplicated-blocks) show at both ends. A block that both sides add at different locations merges without a conflict.
+- [**File and directory diff**](docs/USER-GUIDE.md#the-diff-window) with two editable panes. The directory list pairs renames and copies as jj does.
 - **Resolve from the repository** with `jj resolve`, `git mergetool` or `triad-merge resolve`.
-- **Line origins**: the commit, author and jj change of each line.
+- [**Line origins**](docs/USER-GUIDE.md#line-origins): the commit, author and jj change of each line.
 - **Editor**: syntax highlighting for 20 languages, search and replace, soft wrap, scroll sync and recovery journals.
-- **Text**: UTF-8, UTF-16 and Windows-1252, saved back byte for byte. Invisible and bidirectional characters show as badges, so a Trojan Source trick shows in its true order. Characters that look like ASCII, such as the Cyrillic `а` in `is_аdmin`, get a frame.
+- [**Text**](docs/USER-GUIDE.md#text-encodings): UTF-8, UTF-16 and Windows-1252, saved back byte for byte. Invisible and bidirectional characters show as badges, so a Trojan Source trick shows in its true order. Characters that look like ASCII, such as the Cyrillic `а` in `is_аdmin`, get a frame.
 - **14 UI languages**, which follow the system or `ui-language` in the config file.
 
 ## Performance
@@ -197,7 +197,7 @@ target\release\triad-merge.exe install --git          # git mergetool, git difft
 
 ### Register with jj and git
 
-`install` registers the binary that it runs from. It writes to the user config of jj or to the global config of git, and does not change other settings. `--config FILE` writes to a different file. `install --jj --diff-editor` also sets triad as the editor that `jj split` and `jj squash -i` open. If you move the binary, run `install` again.
+[`install`](docs/USER-GUIDE.md#1-set-up) registers the binary that it runs from. It writes to the user config of jj or to the global config of git, and does not change other settings. `--config FILE` writes to a different file. `install --jj --diff-editor` also sets triad as the editor that `jj split` and `jj squash -i` open. If you move the binary, run `install` again.
 
 ## Use
 
