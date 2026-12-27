@@ -16,15 +16,31 @@ pub struct Timestamp {
     pub offset_seconds: i32,
 }
 
+/// How a commit of a divergent change is told from the other commits of the change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Divergence {
+    /// The number that jj gives a visible commit: 0 in `CHANGE/0`.
+    Copy(usize),
+    /// jj hides the commit, so only its commit ID names it.
+    Hidden,
+}
+
 /// The commit that last changed a line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineOrigin {
     pub change: ChangeInfo,
+    /// The whole description, as the VCS stores it.
+    pub description: String,
     pub author: String,
     /// When the author made the change.
     pub time: Timestamp,
     /// Whether the commit is jj's working-copy commit, `@`. git's working tree is no commit.
     pub working_copy: bool,
+    /// Set while two or more visible commits have the change ID. git has no change IDs.
+    pub divergence: Option<Divergence>,
+    /// Whether jj hides the commit, as after a rewrite. The change ID of a hidden commit names
+    /// other commits, or none. git hides no commit.
+    pub hidden: bool,
 }
 
 /// Lines `lines` of a file come from `origins[origin]`.
@@ -104,11 +120,14 @@ impl Annotation {
     /// The origin of line `line`, or `None` past the last line.
     #[must_use]
     pub fn origin(&self, line: usize) -> Option<&LineOrigin> {
+        self.origin_index(line).map(|index| &self.origins[index])
+    }
+
+    /// The index in `origins` of the origin of line `line`, or `None` past the last line.
+    #[must_use]
+    pub fn origin_index(&self, line: usize) -> Option<usize> {
         let run = self.runs.partition_point(|run| run.lines.end <= line);
-        self.runs
-            .get(run)
-            .filter(|run| run.lines.contains(&line))
-            .map(|run| &self.origins[run.origin])
+        self.runs.get(run).filter(|run| run.lines.contains(&line)).map(|run| run.origin)
     }
 }
 
@@ -125,9 +144,12 @@ mod tests {
                 summary: Some(summary.to_owned()),
                 unique: crate::UniquePrefixes::default(),
             },
+            description: summary.to_owned(),
             author: "triad".to_owned(),
             time: Timestamp { seconds: 0, offset_seconds: 0 },
             working_copy: false,
+            divergence: None,
+            hidden: false,
         }
     }
 

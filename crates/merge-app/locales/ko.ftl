@@ -95,6 +95,8 @@ commit-tooltip =
     커밋 ID: { $commit }
     날짜: { $date }
 inherited = (상속됨)
+origin-divergent = (분기됨)
+origin-hidden = (숨겨짐)
 stack-resolved = { $change }에서 { $path }을(를) 해결했습니다
 stack-saved-conflicts = { $change }에 { $path }을(를) 충돌과 함께 저장했습니다
 stack-error = { $change }에서 { $path }의 병합이 오류로 끝났습니다

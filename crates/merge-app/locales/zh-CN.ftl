@@ -95,6 +95,8 @@ commit-tooltip =
     提交 ID：{ $commit }
     日期：{ $date }
 inherited = （继承）
+origin-divergent = （分歧）
+origin-hidden = （隐藏）
 stack-resolved = 已在 { $change } 中解决 { $path }
 stack-saved-conflicts = 已在 { $change } 中带冲突保存 { $path }
 stack-error = { $change } 中 { $path } 的合并以错误结束

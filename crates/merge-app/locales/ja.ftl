@@ -95,6 +95,8 @@ commit-tooltip =
     コミット ID: { $commit }
     日付: { $date }
 inherited = （継承）
+origin-divergent = （分岐）
+origin-hidden = （非表示）
 stack-resolved = { $change } の { $path } を解決しました
 stack-saved-conflicts = { $change } の { $path } を競合を残して保存しました
 stack-error = { $change } の { $path } のマージはエラーで終了しました

@@ -14,7 +14,7 @@ use gpui_kit::{
     IntoElement, ParentElement as _, Pixels, SharedString, Styled as _, StyledText, div, px, rgb,
 };
 use merge_config::settings::{Colour, Colours, DEFAULT_COLOURS, Themed};
-use vcs::{ChangeInfo, IdKind};
+use vcs::{ChangeInfo, Divergence, IdKind, LineOrigin};
 
 use crate::menu_button::{Item, RightClickMenu, Run};
 use crate::pick_list::MARKED_BAND;
@@ -70,6 +70,29 @@ impl FullId {
         Self::Revision {
             change: change.full.change.as_deref().map(|id| id.to_owned().into()),
             commit: change.full.commit.clone().into(),
+        }
+    }
+
+    /// The IDs of copy `offset` of a divergent change, whose commit is `commit`. jj refuses the
+    /// change ID without the number.
+    fn of_copy(commit: &ChangeInfo, offset: usize) -> Self {
+        Self::Revision {
+            change: commit.full.change.as_deref().map(|id| format!("{id}/{offset}").into()),
+            commit: commit.full.commit.clone().into(),
+        }
+    }
+
+    /// The commit ID alone, because the change ID of a hidden commit does not name it.
+    fn of_hidden(commit: &ChangeInfo) -> Self {
+        Self::Revision { change: None, commit: commit.full.commit.clone().into() }
+    }
+
+    /// The IDs that name the commit `origin` in the VCS.
+    pub(crate) fn of_origin(origin: &LineOrigin) -> Self {
+        match origin.divergence {
+            _ if origin.hidden => Self::of_hidden(&origin.change),
+            Some(Divergence::Copy(offset)) => Self::of_copy(&origin.change, offset),
+            Some(Divergence::Hidden) | None => Self::of(&origin.change),
         }
     }
 
@@ -129,10 +152,11 @@ impl CopyIds {
     /// The IDs of `commit`, which jj numbers `offset`.
     pub(crate) fn of(commit: &ChangeInfo, offset: usize) -> Self {
         let text = SharedString::from(format!("/{offset}"));
+        let full = FullId::of_copy(commit, offset);
         Self {
             offset,
-            number: ShortId { unique: Some(text.len()), text, full: Some(FullId::of(commit)) },
-            commit: ShortId::of(commit, IdKind::Commit),
+            number: ShortId { unique: Some(text.len()), text, full: Some(full.clone()) },
+            commit: ShortId { full: Some(full), ..ShortId::of(commit, IdKind::Commit) },
         }
     }
 
@@ -399,6 +423,26 @@ mod tests {
             FullId::Operation(operation.clone()).copies(),
             [("Copy Operation ID".into(), operation)]
         );
+    }
+
+    #[test]
+    fn both_ids_of_a_divergent_copy_copy_the_change_id_with_its_number() {
+        let commit = ChangeInfo {
+            commit: "1a2b3c4d".to_owned(),
+            change_id: Some("qpvuntsm".to_owned()),
+            full: vcs::FullIds {
+                commit: "1a2b3c4d5e6f".to_owned(),
+                change: Some("qpvuntsmwlqt".to_owned()),
+            },
+            summary: None,
+            unique: vcs::UniquePrefixes::default(),
+        };
+        let full = Some(FullId::Revision {
+            change: Some("qpvuntsmwlqt/2".into()),
+            commit: "1a2b3c4d5e6f".into(),
+        });
+        let ids = CopyIds::of(&commit, 2);
+        assert_eq!([ids.number.full, ids.commit.full], [full.clone(), full]);
     }
 
     #[test]

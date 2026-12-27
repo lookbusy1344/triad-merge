@@ -94,7 +94,7 @@ use crate::lookalike_frames::{self, EditorFrames};
 use crate::measure::{self, Measure, Measurement, Mode};
 use crate::move_pill::{MOVE_PILL_INSET, label_pill, move_pill};
 use crate::origin_column::{
-    ColumnSize, CopyTitle, HeadingText, OriginCell, OriginColumn, RevisionChip, Stem, Visibility,
+    ColumnSize, CopyTitle, HeadingText, OriginColumn, RevisionChip, RowOrigin, Stem, Visibility,
     origin_chip, origin_run,
 };
 use crate::output_watch::OutputWatch;
@@ -2867,7 +2867,7 @@ impl MergeWindow {
         let highlight_theme = Arc::clone(&theme.highlight_theme);
         let frame_colour = tones.lookalike();
         let (origin_size, row_height) =
-            (ColumnSize::new(self.typography.size, cx), self.typography.line_height());
+            (self.origin_column.size(self.typography.size, cx), self.typography.line_height());
         let lookalikes = self.lookalikes;
         let colouring = self.colouring;
         let left = self.scroll.sideways().left();
@@ -3367,7 +3367,7 @@ fn deletion_note(colour: gpui_kit::Hsla, note: String) -> impl IntoElement {
 fn origin_column_cell(
     pane: usize,
     display: DisplayRow,
-    origin: Option<OriginCell>,
+    origin: Option<RowOrigin>,
     stem: Option<Stem>,
     size: ColumnSize,
     row_height: Pixels,
@@ -3375,21 +3375,17 @@ fn origin_column_cell(
 ) -> impl IntoElement + use<> {
     let DisplayRow { row, sub, .. } = display;
     let column = div().w(size.width).h(row_height).flex_none().overflow_hidden();
-    let (label, hover) = origin.map_or((None, None), |origin| {
-        let OriginCell { label, unique, slot, hover } = origin;
-        let chip = label.map(|text| {
-            let id = ShortId { text, unique, full: None };
-            origin_chip(origin_chip_id(pane, row), &id, slot, cx)
-        });
-        (chip, Some(hover))
+    let (label, origin) = origin.map_or((None, None), |RowOrigin { label, slot, origin }| {
+        let chip = label.map(|id| origin_chip(origin_chip_id(pane, row), &id, slot, cx));
+        (chip, Some(origin))
     });
     let run = stem
         .map(|stem| origin_run(label, origin_line_id(pane, row, sub), stem, size, row_height, cx));
-    match hover {
-        Some(hover) => column
+    match origin {
+        Some(origin) => column
             .id(origin_id(pane, row))
             .children(run)
-            .tooltip(crate::tooltip::build(hover))
+            .tooltip(origin.hover_card())
             .into_any_element(),
         None => column.children(run).into_any_element(),
     }

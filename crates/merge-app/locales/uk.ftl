@@ -160,6 +160,8 @@ commit-tooltip =
     ID коміту: { $commit }
     Дата: { $date }
 inherited = (успадкований)
+origin-divergent = (розбіжний)
+origin-hidden = (прихований)
 stack-resolved = { $path } розв’язано в { $change }
 stack-saved-conflicts = { $path } збережено в { $change } з конфліктами
 stack-error = Злиття { $path } у { $change } завершилося помилкою

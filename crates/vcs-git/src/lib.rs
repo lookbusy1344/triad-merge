@@ -280,9 +280,15 @@ impl GitRepository {
         let time = author.time().map_err(backend("reading a commit's time"))?;
         Ok(LineOrigin {
             change: change_info(&commit)?,
+            description: commit
+                .message_raw()
+                .map_err(backend("reading a commit's message"))?
+                .to_string(),
             author: author.name.to_string(),
             time: Timestamp { seconds: time.seconds, offset_seconds: time.offset },
             working_copy: false,
+            divergence: None,
+            hidden: false,
         })
     }
 

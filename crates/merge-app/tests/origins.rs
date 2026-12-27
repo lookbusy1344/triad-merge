@@ -850,6 +850,47 @@ fn a_diff_panes_chips_of_adjacent_runs_do_not_touch(cx: &mut TestAppContext) {
     assert!(first.size.height < row, "{:?} fills a row of {row:?}", first.size.height);
 }
 
+// The menu of the chips of the origin column (spec §6.5).
+
+#[gpui_kit::test]
+fn a_right_click_on_a_top_panes_chip_copies_its_commit_id_in_full(cx: &mut TestAppContext) {
+    let (fixture, left, _) = stopped_merge();
+    let settings = WindowSettings {
+        origins: Some(lookup(&fixture)),
+        origin_column: Visibility::Shown,
+        ..WindowSettings::default()
+    };
+    let (window, _view, _) = open_with(cx, merge(), &settings);
+    cx.run_until_parked();
+    // The left side changed line 0.
+    let chip = origin_chip_id(0, RowIx::new(0));
+    let copied = common::copied_from_menu(cx, window, None, &chip, 1);
+    assert_eq!(copied, [("Copy Commit ID".to_owned(), left)]);
+}
+
+#[gpui_kit::test]
+fn a_right_click_on_a_diff_panes_chip_copies_its_commit_id_in_full(cx: &mut TestAppContext) {
+    let fixture = vcs_git::testing::Fixture::new();
+    fixture.commit("one", &[(PATH, ONE.as_bytes())]);
+    let two = fixture.commit("two", &[(PATH, TWO.as_bytes())]).to_string();
+    fixture.stage(&[(PATH, TWO.as_bytes())]);
+    fixture.write(PATH, WORKING.as_bytes());
+    let path = fixture.root().join(PATH).into_std_path_buf();
+    let lookup =
+        DiffLookup::Native { repo: Handoff::new(RunRepository::of_file(&path)), path, rev: None };
+    let d = diff_with_column(cx, Some(lookup));
+    settle(cx);
+    let caret = |cx: &mut TestAppContext| {
+        cx.read(|cx| d.view.read(cx).editor(Side::Left).read(cx).cursor())
+    };
+    let before = caret(cx);
+    // Line 2 comes from `two`.
+    let chip = label_chip_id(Source::Side(0), 2);
+    let copied = common::copied_from_menu(cx, d.window, None, &chip, 1);
+    assert_eq!(copied, [("Copy Commit ID".to_owned(), two)]);
+    assert_eq!(caret(cx), before, "the editor does not take the click");
+}
+
 // The line that joins the lines of one run (docs/STYLE.md § Controls).
 
 /// The bounds of `id` in `window`, when it shows.

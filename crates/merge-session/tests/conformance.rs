@@ -737,8 +737,8 @@ fn a_commit_is_described_by_its_change_author_and_time(fixture: &dyn Fixture) {
     let (first, first_change) = fixture.commit_ids("one", &[("a.txt", b"a\n")]);
     let (second, second_change) = fixture.commit_ids("two\n\nbody", &[("a.txt", b"b\n")]);
     let repo = fixture.open();
-    for (commit, change_id, summary) in
-        [(&first, first_change, "one"), (&second, second_change, "two")]
+    for (commit, change_id, summary, description) in
+        [(&first, first_change, "one", "one"), (&second, second_change, "two", "two\n\nbody")]
     {
         let origin = repo.describe(&CommitId::new(commit.clone())).expect("the commit exists");
         let min_short = match fixture.kind() {
@@ -752,6 +752,7 @@ fn a_commit_is_described_by_its_change_author_and_time(fixture: &dyn Fixture) {
         );
         assert_eq!(origin.change.change_id, change_id);
         assert_eq!(origin.change.summary.as_deref(), Some(summary));
+        assert_eq!(origin.description.trim_end(), description);
         assert_eq!(origin.author, "triad");
         assert_eq!(origin.time, fixture.time());
     }

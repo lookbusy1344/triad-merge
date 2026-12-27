@@ -168,7 +168,9 @@ The directory list also opens images in this window. This applies under `jj diff
 
 ### Line origins
 
-Line origins (⌘I) show the commit, the author and the jj change that wrote each line. They are available in the merge window and the diff window. [Commits, changes and their IDs](#commits-changes-and-their-ids) tells what a change is. Each change has its own colour. The line under an ID shows the block of lines that the change wrote. In a jj repository, the lines of your current change show `@` on a lime background. The heading of a pane that shows your current change has the same `@`. Put the pointer on an ID to see the author, the time and the summary.
+Line origins (⌘I) show the commit, the author and the jj change that wrote each line. They are available in the merge window and the diff window. [Commits, changes and their IDs](#commits-changes-and-their-ids) tells what a change is. Each change has its own colour. The line under an ID shows the block of lines that the change wrote. In a jj repository, the lines of your current change show `@` on a lime background. The heading of a pane that shows your current change has the same `@`. Put the pointer on an ID to see the change ID, the commit ID, the author, the time and the whole description. Right-click an ID to copy the change ID or the commit ID in full.
+
+When a change is divergent, each copy shows its number after the change ID, for example `kxqvmn/0` and `kxqvmn/1`. The copies have the same colour, and their hover cards show `(divergent)`. A commit that jj hides has no number, thus it shows its commit ID. The menu copies the change ID with its number, which jj accepts as a revision. To replace the copies with one commit, use `converge`.
 
 ![Line origins in the diff window: each pane shows change IDs on coloured chips next to the line numbers. The changed lines of the working copy and its heading show @ on a lime background](../images/blame.png)
 

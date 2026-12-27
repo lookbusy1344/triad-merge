@@ -11,7 +11,7 @@ use merge_session::origin;
 use merge_view::rows::{self, Row, RowIx};
 use vcs::VcsError;
 
-use crate::origin_column::{Annotated, ColumnSize, Described, OriginCell, RevisionChip, Stem};
+use crate::origin_column::{Annotated, Described, OriginCell, RevisionChip, RowOrigin, Stem};
 use crate::{ToggleOriginColumn, ignore_closed_view};
 
 use super::{MergeWindow, OriginLookup};
@@ -79,13 +79,13 @@ impl MergeWindow {
     pub(super) fn row_origins(
         &self,
         cells: &[Option<usize>],
-    ) -> Option<std::vec::IntoIter<Option<OriginCell>>> {
+    ) -> Option<std::vec::IntoIter<Option<RowOrigin>>> {
         self.origin_column.shown().then(|| {
             self.panes
                 .sources()
                 .into_iter()
                 .zip(cells)
-                .map(|(source, &line)| self.origin_column.cell(source, line))
+                .map(|(source, &line)| self.origin_column.row(source, line))
                 .collect::<Vec<_>>()
                 .into_iter()
         })
@@ -140,8 +140,8 @@ impl MergeWindow {
             let runs = cx.background_spawn(async move { origins.result_runs(&doc) }).await;
             ignore_closed_view(this.update(cx, |this, cx| {
                 this.result_labels = None;
-                let labels =
-                    this.origin_column.run_labels(runs, ColumnSize::new(this.typography.size, cx));
+                let size = this.origin_column.size(this.typography.size, cx);
+                let labels = this.origin_column.run_labels(runs, size);
                 this.result.update(cx, |state, cx| state.set_line_labels(labels, cx));
             }));
         }));

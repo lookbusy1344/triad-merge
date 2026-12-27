@@ -151,6 +151,8 @@ commit-tooltip =
     ID do commit: { $commit }
     Data: { $date }
 inherited = (herdado)
+origin-divergent = (divergente)
+origin-hidden = (oculto)
 stack-resolved = { $path } resolvido em { $change }
 stack-saved-conflicts = { $path } salvo em { $change } com conflitos
 stack-error = A mesclagem de { $path } em { $change } terminou com um erro

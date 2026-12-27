@@ -2,6 +2,7 @@
 //! panes and each line of the result pane, the gutter label at the start of each run, and the
 //! hover text.
 
+use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -9,7 +10,7 @@ use merge_core::document::{MergeDocument, Resolution};
 use merge_core::index::{ByteOffset, Line};
 use merge_core::merge3::{Inputs, Kind, Region, Source};
 use smallvec::SmallVec;
-use vcs::{Annotation, IdKind, LineOrigin};
+use vcs::{Annotation, Divergence, IdKind, LineOrigin};
 
 use crate::local_time::LocalOffset;
 
@@ -86,7 +87,12 @@ impl Origins {
     /// The gutter label of a top pane's cell: the [`gutter_id`] of `kind` on the first line of each
     /// run of lines from one commit.
     #[must_use]
-    pub fn cell_label(&self, source: Source, cell: Option<usize>, kind: IdKind) -> Option<&str> {
+    pub fn cell_label(
+        &self,
+        source: Source,
+        cell: Option<usize>,
+        kind: IdKind,
+    ) -> Option<Cow<'_, str>> {
         let line = cell?;
         let above = line.checked_sub(1).and_then(|l| self.line(source, l));
         label(self.line(source, line), above, kind)
@@ -160,7 +166,12 @@ impl Origins {
     /// The gutter label of result line `line`: the [`gutter_id`] of `kind` on the first line of
     /// each run of lines from one commit.
     #[must_use]
-    pub fn result_label(&self, doc: &MergeDocument, line: usize, kind: IdKind) -> Option<&str> {
+    pub fn result_label(
+        &self,
+        doc: &MergeDocument,
+        line: usize,
+        kind: IdKind,
+    ) -> Option<Cow<'_, str>> {
         let above = line.checked_sub(1).and_then(|l| self.result_line(doc, Line::new(l)));
         label(self.result_line(doc, Line::new(line)), above, kind)
     }
@@ -171,7 +182,7 @@ fn label<'a>(
     origin: Option<&'a LineOrigin>,
     above: Option<&LineOrigin>,
     kind: IdKind,
-) -> Option<&'a str> {
+) -> Option<Cow<'a, str>> {
     let origin = origin?;
     let continues = above.is_some_and(|above| above.change.commit == origin.change.commit);
     (!continues).then(|| gutter_id(origin, kind))
@@ -275,21 +286,54 @@ fn lines(region: &Region, source: Source) -> Range<usize> {
 pub const WORKING_COPY_MARK: &str = "@";
 
 /// What a gutter names `origin` by (spec §5): [`WORKING_COPY_MARK`] for jj's working-copy
-/// commit, the [`short_id`] of `kind` for each other commit.
+/// commit, the [`short_id`] of `kind` for each other commit. The change ID of a divergent copy
+/// loses characters at its end to make room for the number, but none of its unique prefix.
 #[must_use]
-pub fn gutter_id(origin: &LineOrigin, kind: IdKind) -> &str {
-    if origin.working_copy { WORKING_COPY_MARK } else { short_id(origin, kind) }
+pub fn gutter_id(origin: &LineOrigin, kind: IdKind) -> Cow<'_, str> {
+    if origin.working_copy {
+        return WORKING_COPY_MARK.into();
+    }
+    match copy_number(origin, kind) {
+        Some(number) => {
+            let id = origin.change.id(kind);
+            let unique = origin.change.unique(kind).unwrap_or_default();
+            let kept = id.len().saturating_sub(number.len()).max(unique);
+            format!("{}{number}", id.get(..kept).unwrap_or(id)).into()
+        }
+        None => short_id(origin, kind),
+    }
 }
 
-/// The short ID of `origin` (spec §6.4): of `kind` under jj; git's commit.
+/// `/0`, the number that jj gives `origin`'s commit in a divergent change. None when `kind`
+/// shows a commit ID.
+fn copy_number(origin: &LineOrigin, kind: IdKind) -> Option<String> {
+    match (shown_kind(origin, kind), origin.divergence) {
+        (IdKind::Change, Some(Divergence::Copy(number))) => Some(format!("/{number}")),
+        _ => None,
+    }
+}
+
+/// The short ID of `origin` (spec §6.4): of [`shown_kind`], with the number of a divergent copy
+/// after a change ID.
 #[must_use]
-pub fn short_id(origin: &LineOrigin, kind: IdKind) -> &str {
-    origin.change.id(kind)
+pub fn short_id(origin: &LineOrigin, kind: IdKind) -> Cow<'_, str> {
+    let id = origin.change.id(shown_kind(origin, kind));
+    match copy_number(origin, kind) {
+        Some(number) => format!("{id}{number}").into(),
+        None => id.into(),
+    }
+}
+
+/// The kind of ID that names `origin` when the settings ask for `kind`: a commit's under git,
+/// and for a hidden commit, which its change ID does not name.
+#[must_use]
+pub fn shown_kind(origin: &LineOrigin, kind: IdKind) -> IdKind {
+    if origin.change.change_id.is_none() || origin.hidden { IdKind::Commit } else { kind }
 }
 
 /// A pane heading's title and revision chip, for a pane whose input shows the commit `origin`
 /// (spec §5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RevisionHeading<'t, 'o> {
     /// The title without the leading IDs of the commit, which the chip shows.
     pub title: &'t str,
@@ -297,7 +341,7 @@ pub struct RevisionHeading<'t, 'o> {
     /// title.
     pub leads: bool,
     /// The chip's short ID, of the kind the settings pick.
-    pub id: &'o str,
+    pub id: Cow<'o, str>,
 }
 
 /// The heading of a pane titled `title` whose input shows the commit `origin`. The chip
@@ -316,7 +360,11 @@ pub fn revision_heading<'t, 'o>(
         let rest = title.strip_prefix(id)?;
         if rest.is_empty() { Some(rest) } else { rest.strip_prefix(' ') }
     };
-    let after_change = change.change_id.as_deref().and_then(|id| after_id(title, id));
+    let after_change = change.change_id.as_deref().and_then(|id| {
+        let numbered = copy_number(origin, IdKind::Change)
+            .and_then(|number| after_id(title, &format!("{id}{number}")));
+        numbered.or_else(|| after_id(title, id))
+    });
     let leads = after_change.is_some();
     let title = after_change.unwrap_or(title);
     let title = after_id(title, &change.commit)
@@ -325,19 +373,20 @@ pub fn revision_heading<'t, 'o>(
     RevisionHeading { title, leads, id: short_id(origin, kind) }
 }
 
-/// The hover card's text for `origin`: the change ID and commit, the author and the author's
-/// time at `offset`, then the summary.
+/// The hover card's text for `origin`: its IDs, the author and the author's time at `offset`,
+/// then the whole description. The change ID has the number of a divergent copy. `state`, such
+/// as `(divergent)`, is after the IDs.
 #[must_use]
-pub fn hover_text(origin: &LineOrigin, offset: LocalOffset) -> String {
+pub fn hover_text(origin: &LineOrigin, offset: LocalOffset, state: Option<&str>) -> String {
     let change = &origin.change;
-    let ids = match &change.change_id {
-        Some(id) => format!("{id} {}", change.commit),
-        None => change.commit.clone(),
-    };
-    let author = format!("{}, {}", origin.author, offset.show(origin.time));
-    match change.summary.as_deref().filter(|s| !s.is_empty()) {
-        Some(summary) => format!("{ids}\n{author}\n{summary}"),
-        None => format!("{ids}\n{author}"),
+    let number = copy_number(origin, IdKind::Change).unwrap_or_default();
+    let change_id = change.change_id.as_ref().map(|id| format!("{id}{number}"));
+    let ids: Vec<&str> =
+        change_id.as_deref().into_iter().chain([change.commit.as_str()]).chain(state).collect();
+    let text = format!("{}\n{}, {}", ids.join(" "), origin.author, offset.show(origin.time));
+    match origin.description.trim_end() {
+        "" => text,
+        description => format!("{text}\n{description}"),
     }
 }
 
@@ -350,7 +399,7 @@ mod tests {
     use merge_core::merge3::HunkLevel;
     use merge_core::testing::{doc, doc_with};
 
-    use vcs::{ChangeInfo, OriginRun, Timestamp};
+    use vcs::{ChangeInfo, Divergence, OriginRun, Timestamp};
 
     use super::*;
     use crate::rows::{PaneSet, RowMap};
@@ -358,6 +407,14 @@ mod tests {
     const L: Source = Source::Side(0);
     const R: Source = Source::Side(1);
     const B: Source = Source::Base(0);
+
+    /// The text of a label that is an ID as the backend gives it, which allocates nothing.
+    fn unchanged(label: Option<Cow<'_, str>>) -> Option<&str> {
+        label.map(|label| match label {
+            Cow::Borrowed(id) => id,
+            Cow::Owned(id) => panic!("{id} is a copy"),
+        })
+    }
 
     fn git(commit: &str) -> LineOrigin {
         LineOrigin {
@@ -368,9 +425,12 @@ mod tests {
                 summary: Some(format!("summary of {commit}")),
                 unique: vcs::UniquePrefixes::default(),
             },
+            description: format!("summary of {commit}"),
             author: "Ada".to_owned(),
             time: Timestamp { seconds: 0, offset_seconds: 0 },
             working_copy: false,
+            divergence: None,
+            hidden: false,
         }
     }
 
@@ -543,7 +603,7 @@ mod tests {
                     let cell = map.row(&doc, RowIx::new(row)).cells[pane];
                     (
                         commit(origins.cell(source, cell)),
-                        origins.cell_label(source, cell, IdKind::Change),
+                        unchanged(origins.cell_label(source, cell, IdKind::Change)),
                     )
                 })
                 .collect()
@@ -568,7 +628,7 @@ mod tests {
         // A working copy's annotation from its parent: line 1 changed, so no run covers it.
         let origins = origins(&[(L, annotation(&[(0..1, "c1"), (2..3, "c1")]))]);
         let labels: Vec<_> =
-            (0..3).map(|n| origins.cell_label(L, Some(n), IdKind::Change)).collect();
+            (0..3).map(|n| unchanged(origins.cell_label(L, Some(n), IdKind::Change))).collect();
         assert_eq!(labels, [Some("c1"), None, Some("c1")]);
     }
 
@@ -705,7 +765,7 @@ mod tests {
             (R, annotation(&[(0..1, "r1"), (1..3, "r2"), (3..4, "r1")])),
         ]);
         let labels: Vec<_> =
-            (0..6).map(|n| origins.result_label(&doc, n, IdKind::Change)).collect();
+            (0..6).map(|n| unchanged(origins.result_label(&doc, n, IdKind::Change))).collect();
         assert_eq!(labels, [Some("l1"), Some("r2"), None, Some("l2"), Some("l1"), None]);
     }
 
@@ -738,9 +798,12 @@ mod tests {
     fn every_gutter_label_takes_the_kind() {
         let doc = doc("a\nb\n", "a\nb\n", "a\nb\n");
         let origins = origins(&[(B, jj_annotation(&[(0..1, "c1"), (1..2, "c2")]))]);
-        let cells = |kind| (0..2).map(|n| origins.cell_label(B, Some(n), kind)).collect::<Vec<_>>();
-        let results =
-            |kind| (0..2).map(|n| origins.result_label(&doc, n, kind)).collect::<Vec<_>>();
+        let cells = |kind| {
+            (0..2).map(|n| unchanged(origins.cell_label(B, Some(n), kind))).collect::<Vec<_>>()
+        };
+        let results = |kind| {
+            (0..2).map(|n| unchanged(origins.result_label(&doc, n, kind))).collect::<Vec<_>>()
+        };
         assert_eq!(cells(IdKind::Change), [Some("change of c1"), Some("change of c2")]);
         assert_eq!(cells(IdKind::Commit), [Some("c1"), Some("c2")]);
         assert_eq!(results(IdKind::Change), [Some("change of c1"), Some("change of c2")]);
@@ -753,9 +816,87 @@ mod tests {
         origin
     }
 
+    /// Commit `1a2b3c4d` of change `kxqvmnop`, which other commits have too.
+    fn divergent(divergence: Divergence) -> LineOrigin {
+        let hidden = divergence == Divergence::Hidden;
+        LineOrigin { divergence: Some(divergence), hidden, ..jj("1a2b3c4d", "kxqvmnop") }
+    }
+
+    #[test]
+    fn the_gutter_ends_the_id_of_a_divergent_copy_with_its_number_in_the_same_width() {
+        let shown =
+            |offset| gutter_id(&divergent(Divergence::Copy(offset)), IdKind::Change).into_owned();
+        assert_eq!(shown(0), "kxqvmn/0");
+        assert_eq!(shown(1), "kxqvmn/1");
+        assert_eq!(shown(12), "kxqvm/12");
+    }
+
+    #[test]
+    fn the_gutter_never_cuts_the_unique_prefix_of_a_divergent_change() {
+        let mut origin = divergent(Divergence::Copy(1));
+        origin.change.unique.change = Some(6);
+        assert_eq!(gutter_id(&origin, IdKind::Change), "kxqvmn/1");
+        origin.change.unique.change = Some(7);
+        assert_eq!(gutter_id(&origin, IdKind::Change), "kxqvmno/1");
+        origin.change.unique.change = Some(8);
+        assert_eq!(gutter_id(&origin, IdKind::Change), "kxqvmnop/1");
+    }
+
+    #[test]
+    fn a_commit_id_and_the_mark_of_the_working_copy_take_no_number() {
+        let mut origin = divergent(Divergence::Copy(0));
+        assert_eq!(gutter_id(&origin, IdKind::Commit), "1a2b3c4d");
+        origin.working_copy = true;
+        assert_eq!(gutter_id(&origin, IdKind::Change), "@");
+    }
+
+    #[test]
+    fn a_hidden_commit_of_a_divergent_change_shows_its_commit_id() {
+        let origin = divergent(Divergence::Hidden);
+        assert_eq!(gutter_id(&origin, IdKind::Change), "1a2b3c4d");
+        assert_eq!(shown_kind(&origin, IdKind::Change), IdKind::Commit);
+        assert_eq!(heading(&origin, "a.txt", IdKind::Change), ("a.txt", "1a2b3c4d".to_owned()));
+    }
+
+    #[test]
+    fn a_hidden_commit_of_a_change_with_one_visible_commit_shows_its_commit_id() {
+        let origin = LineOrigin { hidden: true, ..jj("1a2b3c4d", "kxqvmnop") };
+        assert_eq!(gutter_id(&origin, IdKind::Change), "1a2b3c4d");
+        assert_eq!(shown_kind(&origin, IdKind::Change), IdKind::Commit);
+        assert_eq!(heading(&origin, "a.txt", IdKind::Change), ("a.txt", "1a2b3c4d".to_owned()));
+    }
+
+    #[test]
+    fn a_heading_shows_the_number_of_a_divergent_copy_after_the_whole_short_id() {
+        let origin = divergent(Divergence::Copy(1));
+        let id = || "kxqvmnop/1".to_owned();
+        for (title, rest) in [
+            ("a.txt", "a.txt"),
+            ("kxqvmnop 1a2b3c4d \"fix\"", "\"fix\""),
+            ("kxqvmnop/1 fix", "fix"),
+            ("kxqvmnop/1", ""),
+            ("kxqvmnop/1-", "kxqvmnop/1-"),
+            ("kxqvmnop/12 fix", "kxqvmnop/12 fix"),
+        ] {
+            assert_eq!(heading(&origin, title, IdKind::Change), (rest, id()), "{title}");
+        }
+    }
+
+    #[test]
+    fn the_hover_gives_the_number_and_the_state_of_a_commit_of_a_divergent_change() {
+        assert_eq!(
+            hover_text(&divergent(Divergence::Copy(1)), LocalOffset::UTC, Some("(divergent)")),
+            "kxqvmnop/1 1a2b3c4d (divergent)\nAda, 1970-01-01 00:00:00\nsummary of 1a2b3c4d"
+        );
+        assert_eq!(
+            hover_text(&divergent(Divergence::Hidden), LocalOffset::UTC, Some("(hidden)")),
+            "kxqvmnop 1a2b3c4d (hidden)\nAda, 1970-01-01 00:00:00\nsummary of 1a2b3c4d"
+        );
+    }
+
     fn heading<'t>(origin: &LineOrigin, title: &'t str, kind: IdKind) -> (&'t str, String) {
         let h = revision_heading(origin, title, kind);
-        (h.title, h.id.to_owned())
+        (h.title, h.id.into_owned())
     }
 
     #[test]
@@ -846,13 +987,16 @@ mod tests {
                 summary: Some("fix parsing".to_owned()),
                 unique: vcs::UniquePrefixes::default(),
             },
+            description: "fix parsing\n".to_owned(),
             author: "Ada".to_owned(),
             // 2001-02-03T04:05:06Z, recorded at UTC+01:00.
             time: Timestamp { seconds: 981_173_106, offset_seconds: 3600 },
             working_copy: false,
+            divergence: None,
+            hidden: false,
         };
         assert_eq!(
-            hover_text(&origin, LocalOffset(jiff::tz::offset(-5))),
+            hover_text(&origin, LocalOffset(jiff::tz::offset(-5)), None),
             "kxqvmnop 1a2b3c4d\nAda, 2001-02-02 23:05:06\nfix parsing"
         );
     }
@@ -867,11 +1011,27 @@ mod tests {
                 summary: None,
                 unique: vcs::UniquePrefixes::default(),
             },
+            description: String::new(),
             author: "Ada".to_owned(),
             time: Timestamp { seconds: 0, offset_seconds: -5400 },
             working_copy: false,
+            divergence: None,
+            hidden: false,
         };
-        assert_eq!(hover_text(&origin, LocalOffset::UTC), "1a2b3c4\nAda, 1970-01-01 00:00:00");
+        assert_eq!(
+            hover_text(&origin, LocalOffset::UTC, None),
+            "1a2b3c4\nAda, 1970-01-01 00:00:00"
+        );
+    }
+
+    #[test]
+    fn the_hover_gives_the_whole_description_without_its_last_line_end() {
+        let mut origin = git("1a2b3c4");
+        origin.description = "fix parsing\n\nThe lexer kept a CR.\n- drop it\n".to_owned();
+        assert_eq!(
+            hover_text(&origin, LocalOffset::UTC, None),
+            "1a2b3c4\nAda, 1970-01-01 00:00:00\nfix parsing\n\nThe lexer kept a CR.\n- drop it"
+        );
     }
 
     #[test]
@@ -879,7 +1039,7 @@ mod tests {
         let mut origin = git("1a2b3c4");
         origin.time = Timestamp { seconds: i64::MAX, offset_seconds: 0 };
         assert_eq!(
-            hover_text(&origin, LocalOffset::UTC),
+            hover_text(&origin, LocalOffset::UTC, None),
             format!("1a2b3c4\nAda, {} s\nsummary of 1a2b3c4", i64::MAX)
         );
     }
@@ -891,7 +1051,7 @@ mod tests {
         let mut origin = git("1a2b3c4");
         origin.time = Timestamp { seconds: 0, offset_seconds: OFFSET_BEYOND_ANY_ZONE };
         assert_eq!(
-            hover_text(&origin, LocalOffset::UTC),
+            hover_text(&origin, LocalOffset::UTC, None),
             "1a2b3c4\nAda, 1970-01-01 00:00:00\nsummary of 1a2b3c4"
         );
     }

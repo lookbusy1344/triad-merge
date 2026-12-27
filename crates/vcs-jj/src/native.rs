@@ -24,7 +24,7 @@ use jj_lib::repo_path::{RepoPath, RepoPathBuf};
 use jj_lib::revset::RevsetAliasesMap;
 use jj_lib::settings::UserSettings;
 use pollster::FutureExt as _;
-use vcs::{ChangeInfo, VcsError};
+use vcs::{ChangeInfo, Divergence, VcsError};
 
 use crate::{JjError, JjRepository, Revsets, backend, colocated_git, config, sync_git};
 use jj_lib::workspace::WorkingCopyFreshness;
@@ -964,6 +964,25 @@ pub(crate) fn visible_offsets(
 /// Whether `commit`'s change has more than one visible commit in `repo`.
 pub(crate) fn is_divergent(repo: &dyn Repo, commit: &Commit) -> Result<bool, VcsError> {
     Ok(visible_ids(repo, commit.change_id())?.len() > 1)
+}
+
+/// How `commit` is told from the other commits of its change, whose [`visible_offsets`] are
+/// `visible`. None when the change has fewer than two.
+pub(crate) fn divergence_among(
+    visible: &[(usize, CommitId)],
+    commit: &Commit,
+) -> Option<Divergence> {
+    (visible.len() > 1).then(|| {
+        visible
+            .iter()
+            .find(|(_, id)| id == commit.id())
+            .map_or(Divergence::Hidden, |&(number, _)| Divergence::Copy(number))
+    })
+}
+
+/// Whether jj hides `commit`, from the [`visible_offsets`] of its change.
+pub(crate) fn is_hidden(visible: &[(usize, CommitId)], commit: &Commit) -> bool {
+    visible.iter().all(|(_, id)| id != commit.id())
 }
 
 /// The revset that names `source` after `rewrite`: its change ID, or its full commit ID while

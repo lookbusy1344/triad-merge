@@ -334,6 +334,16 @@ fn commit_tooltip(
     }
 }
 
+/// The hover card of the commit `origin`, which tells if its change is divergent or it is hidden.
+pub(crate) fn origin_hover(origin: &vcs::LineOrigin) -> String {
+    let state = if origin.hidden {
+        Some(t!("origin-hidden"))
+    } else {
+        origin.divergence.map(|_| t!("origin-divergent"))
+    };
+    merge_view::origin::hover_text(origin, local_offset(), state.as_deref())
+}
+
 /// The accessible name of a listed file, named `file`, that is in conflict.
 pub(crate) fn conflicted_file(file: &str) -> String {
     format!("{file}, {}", t!("status-conflicted"))

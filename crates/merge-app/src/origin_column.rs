@@ -2,6 +2,7 @@
 //! the column is turned on, the ID it names a commit by, and the commit each input shows in
 //! its heading.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
@@ -11,16 +12,17 @@ use gpui_kit::base::input::{LineLabel, LineLabels};
 use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    Pixels, SharedString, Stateful, Styled as _, TestSupportExt as _, div, px,
+    AnyElement, AnyView, App, Div, ElementId, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, Pixels, SharedString, Stateful, Styled as _, TestSupportExt as _, Window,
+    div, px,
 };
 use merge_core::merge3::Source;
-use merge_view::origin::{OriginKey, Origins, gutter_id, hover_text, revision_heading};
+use merge_view::origin::{OriginKey, Origins, gutter_id, revision_heading, shown_kind};
 use vcs::{Annotation, ChangeInfo, IdKind, LineOrigin, VcsError};
 
-use crate::id_chip::{CopyIds, FullId, ShortId, chip_width, series_chip, series_line};
-use crate::local_offset;
+use crate::id_chip::{CopyIds, FullId, ShortId, chip_width, copyable, series_chip, series_line};
 use crate::pick_list::marked;
+use crate::strings;
 
 /// The space between the line numbers and the chips (`docs/STYLE.md` § Gutter order).
 const CHIP_GAP: Pixels = px(8.);
@@ -46,11 +48,11 @@ pub(crate) struct ColumnSize {
 }
 
 impl ColumnSize {
-    /// The column beside panes whose text is `pane_text` in size: as wide as a short ID's chip
-    /// and the gaps around it.
-    pub(crate) fn new(pane_text: Pixels, cx: &App) -> Self {
+    /// The column beside panes whose text is `pane_text` in size: as wide as the chip of an ID
+    /// of `characters` and the gaps around it.
+    fn new(characters: usize, pane_text: Pixels, cx: &App) -> Self {
         let text = pane_text * crate::window::CHIP_TEXT_SCALE;
-        Self { width: CHIP_GAP + chip_width(ID_CHARACTERS, text, cx) + CHIP_END_GAP, text }
+        Self { width: CHIP_GAP + chip_width(characters, text, cx) + CHIP_END_GAP, text }
     }
 }
 
@@ -65,6 +67,13 @@ pub(crate) struct Stem {
     pub(crate) ends: bool,
 }
 
+/// The chip of the first line of a run, and the menu that copies its IDs.
+pub(crate) struct OriginChip {
+    element: ObservedElement<Stateful<Div>>,
+    menu: SharedString,
+    full: Option<FullId>,
+}
+
 /// The chip of the first line of a run, `id`. It has the colour of `slot`. Without one it is
 /// jj's `@`, on the band the lists mark it with.
 pub(crate) fn origin_chip(
@@ -72,7 +81,7 @@ pub(crate) fn origin_chip(
     id: &ShortId,
     slot: Option<usize>,
     cx: &App,
-) -> ObservedElement<Stateful<Div>> {
+) -> OriginChip {
     let theme = cx.theme();
     let chip = match slot {
         Some(slot) => series_chip(id, slot, cx),
@@ -80,7 +89,11 @@ pub(crate) fn origin_chip(
             .font_family(theme.mono_font_family.clone())
             .text_color(theme.foreground),
     };
-    chip.id(element).test_support()
+    OriginChip {
+        menu: format!("{element}-menu").into(),
+        element: chip.id(element).test_support(),
+        full: id.full.clone(),
+    }
 }
 
 /// The origin column beside a run or a part of it, as tall as its parent: past the gap after
@@ -88,7 +101,7 @@ pub(crate) fn origin_chip(
 /// named `line`, down the rest. The last line of the run leaves the space under the line that
 /// the first leaves over the chip, so a run of one line shows its chip alone.
 pub(crate) fn origin_run(
-    chip: Option<ObservedElement<Stateful<Div>>>,
+    chip: Option<OriginChip>,
     line: ElementId,
     stem: Stem,
     size: ColumnSize,
@@ -103,8 +116,9 @@ pub(crate) fn origin_run(
         .ml(CHIP_GAP)
         .w(chip_width(stem.characters, size.text, cx))
         .h_full()
-        .children(chip.map(|chip| {
-            chip.mt(inset).h(height).self_center().text_size(size.text).line_height(height)
+        .children(chip.map(|OriginChip { element, menu, full }| {
+            let chip = element.h(height).text_size(size.text).line_height(height);
+            div().flex_none().mt(inset).self_center().child(copyable(menu, chip, full.as_ref()))
         }))
         .child(
             v_flex()
@@ -160,13 +174,7 @@ fn axis_characters(origin: &LineOrigin, kind: IdKind) -> usize {
 /// How many leading characters of `origin`'s [`gutter_id`] name the commit alone; none for
 /// jj's `@`.
 fn unique_of(origin: &LineOrigin, kind: IdKind) -> Option<usize> {
-    origin.change.unique(kind).filter(|_| !origin.working_copy)
-}
-
-/// The kind of ID that names `change` when the settings ask for `kind`: a commit's where the
-/// VCS has no change IDs.
-fn shown_kind(change: &ChangeInfo, kind: IdKind) -> IdKind {
-    change.change_id.as_ref().map_or(IdKind::Commit, |_| kind)
+    origin.change.unique(shown_kind(origin, kind)).filter(|_| !origin.working_copy)
 }
 
 /// Whether a column or a view shows.
@@ -209,6 +217,41 @@ pub struct OriginCell {
     /// every pane. None for jj's `@`, which has the lime of a mark.
     pub slot: Option<usize>,
     pub hover: SharedString,
+    /// What the menu of the chip copies; none without a label.
+    pub full: Option<FullId>,
+}
+
+/// One origin of an annotation, which it shares. A copy costs a reference count.
+#[derive(Debug, Clone)]
+pub(crate) struct SharedOrigin {
+    annotation: Arc<Annotation>,
+    index: usize,
+}
+
+impl SharedOrigin {
+    fn get(&self) -> Option<&LineOrigin> {
+        self.annotation.origins.get(self.index)
+    }
+
+    /// The text of the hover card, with the whole description.
+    fn hover_text(&self) -> SharedString {
+        self.get().map_or_default(strings::origin_hover).into()
+    }
+
+    /// The builder of the hover card, which makes its text when it shows.
+    pub(crate) fn hover_card(self) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+        move |window, cx| crate::tooltip::tooltip(self.hover_text()).build(window, cx)
+    }
+}
+
+/// What a row of a top pane draws in the origin column. Each redraw makes one for each visible
+/// row, so it holds the origin and not the text of the hover card.
+pub(crate) struct RowOrigin {
+    /// The ID on the first line of a run.
+    pub(crate) label: Option<ShortId>,
+    /// As [`OriginCell::slot`].
+    pub(crate) slot: Option<usize>,
+    pub(crate) origin: SharedOrigin,
 }
 
 /// The chip that names the commit a pane's input shows (spec §5).
@@ -263,6 +306,8 @@ pub(crate) struct OriginColumn {
     kind: IdKind,
     /// Shared with the editors' labels, which look their colour up when they draw.
     slots: Arc<Slots>,
+    /// The length of the longest ID in the column, at least [`ID_CHARACTERS`].
+    characters: usize,
     /// The commit each input shows, once loaded.
     revisions: Vec<(Source, LineOrigin)>,
 }
@@ -275,6 +320,7 @@ impl OriginColumn {
             column,
             kind,
             slots: Arc::default(),
+            characters: ID_CHARACTERS,
             revisions: Vec::new(),
         }
     }
@@ -293,6 +339,11 @@ impl OriginColumn {
         self.kind
     }
 
+    /// The sizes of the column beside panes whose text is `pane_text` in size.
+    pub(crate) fn size(&self, pane_text: Pixels, cx: &App) -> ColumnSize {
+        ColumnSize::new(self.characters, pane_text, cx)
+    }
+
     /// Whether the column shows: it is turned on and the origins have loaded. A window
     /// without origins draws no empty column (spec §7.3).
     pub(crate) fn shown(&self) -> bool {
@@ -307,6 +358,8 @@ impl OriginColumn {
     /// Show `annotation` as `source`'s origins. An input the window lacks is a defect, logged.
     pub(crate) fn set(&mut self, source: Source, annotation: Annotation) {
         self.colour(&annotation);
+        let longest = annotation.origins.iter().map(|origin| gutter_id(origin, self.kind).len());
+        self.characters = longest.fold(self.characters, usize::max);
         if let Err(error) = self.origins.set(source, annotation) {
             tracing::error!(%error, ?source, "an annotation for an input the window lacks");
         }
@@ -325,12 +378,17 @@ impl OriginColumn {
     }
 
     /// The cell of a line from `origin`, whose run starts there with `label`.
-    pub(crate) fn origin_cell(&self, origin: &LineOrigin, label: Option<&str>) -> OriginCell {
+    pub(crate) fn origin_cell(
+        &self,
+        origin: &LineOrigin,
+        label: Option<Cow<'_, str>>,
+    ) -> OriginCell {
         OriginCell {
+            full: label.is_some().then(|| FullId::of_origin(origin)),
             label: label.map(SharedString::new),
             unique: unique_of(origin, self.kind),
             slot: slot_of(&self.slots, origin, self.kind),
-            hover: hover_text(origin, local_offset()).into(),
+            hover: strings::origin_hover(origin).into(),
         }
     }
 
@@ -364,9 +422,27 @@ impl OriginColumn {
     /// The cell of `source`'s line `line`; none for a filler row or a line without an
     /// origin.
     pub(crate) fn cell(&self, source: Source, line: Option<usize>) -> Option<OriginCell> {
-        let origin = self.origins.cell(source, line)?;
-        let label = self.origins.cell_label(source, line, self.kind);
-        Some(self.origin_cell(origin, label))
+        let RowOrigin { label, slot, origin } = self.row(source, line)?;
+        let (label, full) = label.map_or((None, None), |id| (Some(id.text), id.full));
+        let unique = origin.get().and_then(|origin| unique_of(origin, self.kind));
+        Some(OriginCell { label, unique, slot, hover: origin.hover_text(), full })
+    }
+
+    /// What a row draws for `source`'s line `line`; none where [`OriginColumn::cell`] has none.
+    pub(crate) fn row(&self, source: Source, line: Option<usize>) -> Option<RowOrigin> {
+        let annotation = self.origins.annotation(source)?;
+        let index = annotation.origin_index(line?)?;
+        let origin = annotation.origins.get(index)?;
+        let label = self.origins.cell_label(source, line, self.kind).map(|text| ShortId {
+            text: SharedString::new(text),
+            unique: unique_of(origin, self.kind),
+            full: Some(FullId::of_origin(origin)),
+        });
+        Some(RowOrigin {
+            label,
+            slot: slot_of(&self.slots, origin, self.kind),
+            origin: SharedOrigin { annotation: Arc::clone(annotation), index },
+        })
     }
 
     /// The line of the run that holds `source`'s line `line`: none for a line without an
@@ -414,22 +490,17 @@ impl OriginColumn {
                     let characters = axis_characters(origin, self.kind);
                     let (source, first) = (key.source, lines.start);
                     let (slots, kind) = (Arc::clone(&self.slots), self.kind);
-                    let (of, at) = (Arc::clone(annotation), key.index);
-                    let chip = move |row_height, _: &mut gpui_kit::Window, cx: &mut App| {
-                        let slot =
-                            of.origins.get(at).and_then(|origin| slot_of(&slots, origin, kind));
+                    let shared =
+                        SharedOrigin { annotation: Arc::clone(annotation), index: key.index };
+                    let hover = shared.clone().hover_card();
+                    let chip = move |row_height, _: &mut Window, cx: &mut App| {
+                        let origin = shared.get();
+                        let slot = origin.and_then(|origin| slot_of(&slots, origin, kind));
+                        let id = ShortId { full: origin.map(FullId::of_origin), ..id.clone() };
                         let chip = origin_chip(label_chip_id(source, first), &id, slot, cx);
                         let stem = Stem { characters, slot, ends: true };
                         let line = label_line_id(source, first);
                         origin_run(Some(chip), line, stem, size, row_height, cx)
-                    };
-                    let (annotation, index) = (Arc::clone(annotation), key.index);
-                    let hover = move |window: &mut gpui_kit::Window, cx: &mut App| {
-                        let text = annotation
-                            .origins
-                            .get(index)
-                            .map_or_default(|origin| hover_text(origin, local_offset()));
-                        crate::tooltip::tooltip(text).build(window, cx)
                     };
                     Some(LineLabel::new(lines, label).with_content(chip).with_tooltip(hover))
                 })
@@ -473,12 +544,12 @@ fn heading_text(revision: Option<&LineOrigin>, title: &SharedString, kind: IdKin
         chip: Some(RevisionChip {
             id: ShortId {
                 text: SharedString::new(heading.id),
-                unique: origin.change.unique(kind),
-                full: Some(FullId::of(&origin.change)),
+                unique: origin.change.unique(shown_kind(origin, kind)),
+                full: Some(FullId::of_origin(origin)),
             },
-            kind: shown_kind(&origin.change, kind),
+            kind: shown_kind(origin, kind),
             working_copy: origin.working_copy,
-            hover: hover_text(origin, local_offset()).into(),
+            hover: strings::origin_hover(origin).into(),
         }),
         chip_leads: heading.leads,
         copy: None,
@@ -487,7 +558,7 @@ fn heading_text(revision: Option<&LineOrigin>, title: &SharedString, kind: IdKin
 
 #[cfg(test)]
 mod tests {
-    use vcs::{ChangeInfo, OriginRun, Timestamp};
+    use vcs::{ChangeInfo, Divergence, OriginRun, Timestamp};
 
     use super::*;
 
@@ -506,9 +577,12 @@ mod tests {
                 summary: Some("fix".to_owned()),
                 unique: vcs::UniquePrefixes::default(),
             },
+            description: "fix".to_owned(),
             author: "A".to_owned(),
             time: Timestamp { seconds: 0, offset_seconds: 0 },
             working_copy: false,
+            divergence: None,
+            hidden: false,
         }
     }
 
@@ -642,12 +716,21 @@ mod tests {
             annotation.origins[0].working_copy = true;
             annotation.origins[0].change.unique =
                 vcs::UniquePrefixes { change: Some(2), commit: Some(3) };
-            let ids = hover_text(&annotation.origins[0], local_offset());
+            let ids = strings::origin_hover(&annotation.origins[0]);
             c.set(LEFT, annotation);
             let at = c.cell(LEFT, Some(0)).expect("an origin");
             assert_eq!(
                 at,
-                OriginCell { label: Some("@".into()), unique: None, slot: None, hover: ids.into() },
+                OriginCell {
+                    label: Some("@".into()),
+                    unique: None,
+                    slot: None,
+                    hover: ids.into(),
+                    full: Some(FullId::Revision {
+                        change: Some("konewxyz".into()),
+                        commit: "c0ffee0123".into(),
+                    }),
+                },
                 "{kind:?}: the hover card keeps the IDs"
             );
             assert_eq!(c.cell(LEFT, Some(1)).expect("an origin").slot, Some(0), "{kind:?}");
@@ -655,6 +738,108 @@ mod tests {
             assert_eq!([&*labels[0], &*labels[2]], ["@", "@"], "{kind:?}");
             assert_ne!(labels[1], "@", "{kind:?}");
         }
+    }
+
+    /// Commit `c0ffee` of divergent change `kxqvmnop`, of which `unique` characters are unique.
+    fn divergent(divergence: Divergence, unique: usize) -> LineOrigin {
+        let mut origin = origin("kxqvmnop");
+        origin.change.unique = vcs::UniquePrefixes { change: Some(unique), commit: Some(3) };
+        let hidden = divergence == Divergence::Hidden;
+        LineOrigin { divergence: Some(divergence), hidden, ..origin }
+    }
+
+    fn alone(origin: LineOrigin) -> Annotation {
+        Annotation { origins: vec![origin], runs: vec![OriginRun { lines: 0..1, origin: 0 }] }
+    }
+
+    #[test]
+    fn the_copies_of_a_divergent_change_share_a_colour_and_differ_in_their_number() {
+        let mut c = column(Visibility::Shown);
+        c.set(LEFT, alone(divergent(Divergence::Copy(0), 2)));
+        c.set(RIGHT, alone(divergent(Divergence::Copy(1), 2)));
+        let shown = |source| {
+            let cell = c.cell(source, Some(0)).expect("an origin");
+            (cell.label.expect("a label").to_string(), cell.unique, cell.slot)
+        };
+        assert_eq!(shown(LEFT), ("kxqvmn/0".to_owned(), Some(2), Some(0)));
+        assert_eq!(shown(RIGHT), ("kxqvmn/1".to_owned(), Some(2), Some(0)));
+    }
+
+    #[test]
+    fn a_hidden_commit_of_a_divergent_change_highlights_the_prefix_of_its_commit_id() {
+        let mut c = column(Visibility::Shown);
+        c.set(LEFT, alone(divergent(Divergence::Hidden, 2)));
+        let cell = c.cell(LEFT, Some(0)).expect("an origin");
+        assert_eq!((cell.label, cell.unique), (Some("c0ffee".into()), Some(3)));
+        c.described([LEFT], vec![Ok(Some(divergent(Divergence::Hidden, 2)))]);
+        let chip = c.heading(LEFT, &"a.rs".into()).chip.expect("a chip");
+        assert_eq!(
+            (chip.id.text, chip.id.unique, chip.kind),
+            ("c0ffee".into(), Some(3), IdKind::Commit)
+        );
+    }
+
+    #[test]
+    fn the_hover_tells_that_a_change_is_divergent_or_that_a_commit_is_hidden() {
+        let ids = |divergence| {
+            let mut c = column(Visibility::Shown);
+            c.set(LEFT, alone(divergent(divergence, 2)));
+            let hover = c.cell(LEFT, Some(0)).expect("an origin").hover;
+            hover.lines().next().expect("the IDs").to_owned()
+        };
+        assert_eq!(ids(Divergence::Copy(1)), "kxqvmnop/1 c0ffee (divergent)");
+        assert_eq!(ids(Divergence::Hidden), "kxqvmnop c0ffee (hidden)");
+        let old = strings::origin_hover(&LineOrigin { hidden: true, ..origin("kxyz") });
+        assert_eq!(old.lines().next(), Some("kxyz c0ffee (hidden)"), "one visible commit");
+    }
+
+    /// What the menu of a chip copies for the commit of `divergent`.
+    fn copied(divergence: Divergence) -> [Option<FullId>; 2] {
+        let mut c = column(Visibility::Shown);
+        c.set(LEFT, alone(divergent(divergence, 2)));
+        c.described([LEFT], vec![Ok(Some(divergent(divergence, 2)))]);
+        let chip = c.heading(LEFT, &"a.rs".into()).chip.expect("a chip");
+        [chip.id.full, c.cell(LEFT, Some(0)).expect("an origin").full]
+    }
+
+    #[test]
+    fn a_divergent_copy_copies_the_change_id_with_its_number() {
+        let ids =
+            FullId::Revision { change: Some("kxqvmnopwxyz/1".into()), commit: "c0ffee0123".into() };
+        assert_eq!(copied(Divergence::Copy(1)), [Some(ids.clone()), Some(ids)]);
+    }
+
+    #[test]
+    fn a_hidden_commit_of_a_divergent_change_copies_its_commit_id_alone() {
+        let ids = FullId::Revision { change: None, commit: "c0ffee0123".into() };
+        assert_eq!(copied(Divergence::Hidden), [Some(ids.clone()), Some(ids)]);
+    }
+
+    #[test]
+    fn a_hidden_commit_of_a_change_with_one_visible_commit_copies_its_commit_id_alone() {
+        let mut c = column(Visibility::Shown);
+        let old = LineOrigin { hidden: true, ..origin("kxyz") };
+        c.set(LEFT, alone(old.clone()));
+        c.described([LEFT], vec![Ok(Some(old))]);
+        let ids = Some(FullId::Revision { change: None, commit: "c0ffee0123".into() });
+        let chip = c.heading(LEFT, &"a.rs".into()).chip.expect("a chip");
+        assert_eq!(chip.id.full, ids);
+        assert_eq!(c.cell(LEFT, Some(0)).expect("an origin").full, ids);
+    }
+
+    #[gpui_kit::test]
+    fn the_column_grows_to_show_the_number_after_a_long_unique_prefix(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        const PANE_TEXT: Pixels = px(12.);
+        cx.update(gpui_kit::component::init);
+        let mut c = column(Visibility::Shown);
+        c.set(LEFT, alone(divergent(Divergence::Copy(1), 6)));
+        let width = |c: &OriginColumn, cx: &App| c.size(PANE_TEXT, cx).width;
+        let fits = |characters, cx: &App| ColumnSize::new(characters, PANE_TEXT, cx).width;
+        cx.update(|cx| assert_eq!(width(&c, cx), fits(8, cx), "kxqvmn/1"));
+        c.set(LEFT, alone(divergent(Divergence::Copy(1), 7)));
+        cx.update(|cx| assert_eq!(width(&c, cx), fits(9, cx), "kxqvmno/1"));
     }
 
     #[test]

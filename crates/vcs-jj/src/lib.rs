@@ -845,11 +845,15 @@ impl JjRepository {
     /// Commit `id`'s change, author and author time.
     fn origin(&self, commit: &Commit) -> Result<LineOrigin, VcsError> {
         let author = commit.author();
+        let visible = native::visible_offsets(self.repo.as_ref(), commit.change_id())?;
         Ok(LineOrigin {
             change: self.change_info(commit)?,
+            description: commit.description().to_owned(),
             author: author.name.clone(),
             time: timestamp(&author.timestamp),
             working_copy: self.repo.view().get_wc_commit_id(&self.workspace) == Some(commit.id()),
+            divergence: native::divergence_among(&visible, commit),
+            hidden: native::is_hidden(&visible, commit),
         })
     }
 }

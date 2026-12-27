@@ -150,6 +150,8 @@ commit-tooltip =
     Commit-ID: { $commit }
     Datum: { $date }
 inherited = (geërfd)
+origin-divergent = (uiteenlopend)
+origin-hidden = (verborgen)
 stack-resolved = { $path } opgelost in { $change }
 stack-saved-conflicts = { $path } opgeslagen in { $change } met conflicten
 stack-error = De samenvoeging van { $path } in { $change } eindigde met een fout

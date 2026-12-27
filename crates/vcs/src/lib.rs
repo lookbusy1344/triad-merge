@@ -5,7 +5,7 @@ pub mod split;
 #[cfg(feature = "testing")]
 pub mod testing;
 
-pub use annotation::{Annotation, LineOrigin, OriginRun, Timestamp};
+pub use annotation::{Annotation, Divergence, LineOrigin, OriginRun, Timestamp};
 
 use std::borrow::Cow;
 use std::error::Error;

@@ -595,9 +595,12 @@ mod carry_tests {
                 summary: Some(format!("summary of {commit}")),
                 unique: vcs::UniquePrefixes::default(),
             },
+            description: format!("summary of {commit}"),
             author: "Ada".to_owned(),
             time: Timestamp { seconds: 0, offset_seconds: 0 },
             working_copy: false,
+            divergence: None,
+            hidden: false,
         }
     }
 
