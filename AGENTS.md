@@ -139,7 +139,6 @@ Push only on explicit request. `script/agent-pre-push-hook` is a `PreToolUse` ho
 - **Security audits.** Run `cargo audit` one time in each session and after each dependency change. Fix or report each vulnerability. Before you add or upgrade a dependency, also check Dependabot: `gh api -X GET repos/{owner}/{repo}/dependabot/alerts -f state=open`. These warnings are known, and you can ignore them:
   - unmaintained crates deep in the GPUI tree
   - `heapless` 0.8 RUSTSEC-2026-0574 to -0582, through `faster-hex` under gix, which uses only `heapless::Vec` and `String`
-  - the future-incompatibility notice of `block 0.1.6` (the macOS backend of GPUI)
 
 ## Commands
 

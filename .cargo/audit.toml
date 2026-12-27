@@ -1,0 +1,7 @@
+# cargo-audit does not read `deny.toml`, so each accepted advisory is in the two files.
+[advisories]
+ignore = [
+    # `docs/gpui-kit-issues.md` § Linux: a D-Bus message can stop the connection. Remove this
+    # entry with the one in `deny.toml`.
+    "RUSTSEC-2026-0724",
+]

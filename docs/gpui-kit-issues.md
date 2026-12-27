@@ -115,6 +115,17 @@ Each window measures the space that the frame takes and becomes larger by that a
 
 The `FallbackPromptRenderer` of GPUI cuts a detail that is wider than its card. It draws a white card in all themes and takes no keys. `merge_app::prompt_view` replaces it through `App::set_prompt_builder`.
 
+## Linux: a D-Bus message can stop the connection
+
+`zbus` before 6.9.0 stops the read of a connection when the header of a message has an unknown field (RUSTSEC-2026-0724). Another program on the bus can thus disconnect triad from it. Accessibility, portals, notifications and the keyring can then stop until triad starts again. The advisory applies to Linux only, and tells of no access to data.
+
+`Cargo.lock` has two affected versions:
+
+- `zbus` 5.19.0 has no fixed release in version 5. `gpui_platform_linux` 0.3.0 gets it through `accesskit_unix` 0.22 and `ashpd` 0.13. A new release of `gpui_platform_linux` must remove it.
+- `zbus` 6.8.0 has the fix in 6.9.0. `cargo update zbus@6.8.0` takes that version from 2026-12-29, when it is older than the limit of `global-min-publish-age`.
+
+`deny.toml` ignores the advisory for both versions. Remove the entry when `Cargo.lock` has only `zbus` 6.9.0 or later.
+
 ## macOS: a mixed toggle reads as on
 
 Both locked versions of `accesskit_macos` give `accessibilityValue` as `toggled != Toggled::False` (`src/node.rs`). Thus `Toggled::Mixed` reads as 1, the same as on. VoiceOver speaks a mixed toggle as selected. triad reports off for the pick targets of an unresolved conflict and names the state in the label.
