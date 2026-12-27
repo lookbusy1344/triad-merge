@@ -14,7 +14,18 @@
 [![CodeQL](https://github.com/lookbusy1344/triad-merge/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/lookbusy1344/triad-merge/actions/workflows/github-code-scanning/codeql)
 [![Cargo audit](https://github.com/lookbusy1344/triad-merge/actions/workflows/audit.yml/badge.svg)](https://github.com/lookbusy1344/triad-merge/actions/workflows/audit.yml)
 
-triad is a fast native merge and diff tool for [Jujutsu](https://www.jj-vcs.dev/latest/) (jj) and git. It also has windows for jj operations: resolve conflicts in a stack of commits, resolve a merge of three or more parents, split `@` into commits, absorb edits into a stack, converge a divergent change, and read the history of a file from the operation log. It is written in 100% safe Rust with GPUI, and runs on macOS, Linux and Windows.
+triad is a fast native merge and diff tool for [Jujutsu](https://www.jj-vcs.dev/latest/) (jj) and git. It is written in 100% safe Rust with GPUI, and runs on macOS, Linux and Windows.
+
+It has special features for jj. Most of them use data that only jj records, so they are not possible in git:
+
+- [**Stack**](#resolve-conflicts-in-mutable-commits-jj-only): resolve conflicts in a stack of commits.
+- [**Resolve**](#resolve-a-merge-of-three-or-more-parents-jj-only): resolve a merge of three or more parents.
+- [**Split**](#split-into-commits): divide `@` into commits (also in git).
+- [**Absorb**](#absorb-jj-only): send each edit to the commit that last changed its lines.
+- [**History**](#file-history-from-the-operation-log-jj-only): read the versions of a file from the operation log.
+- [**Evolog**](#earlier-versions-of-a-change-jj-only): compare a change with its earlier versions.
+- [**Converge**](#converge-a-divergent-change-jj-only): replace the copies of a divergent change with one commit.
+- [**Select changes**](#select-changes): keep or drop each file, change or line (also in git).
 
 ![The triad merge window: left and right inputs above, the result below, with conflict 2 of 20 selected](images/merge.png)
 
