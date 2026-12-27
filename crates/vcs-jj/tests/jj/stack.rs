@@ -2,7 +2,7 @@
 //! listed children first and resolved in place (spec §7.5.1).
 
 use camino::Utf8Path;
-use vcs::{IdKind, VcsError};
+use vcs::{IdKind, Repository as _, VcsError};
 use vcs_jj::config::ConfigEnv;
 use vcs_jj::testing::{Committed, Fixture, Held};
 use vcs_jj::{CommitEffect, JjRepository, Origin, StackPath};
@@ -52,8 +52,15 @@ fn id(commit: &Committed) -> vcs::CommitId {
     vcs::CommitId::new(commit.commit.clone())
 }
 
-fn path(name: &str, origin: Origin, untouched: bool) -> StackPath {
-    StackPath { path: name.into(), origin, untouched }
+/// The path `name` whose conflict arises in its own commit.
+fn own(name: &str) -> StackPath {
+    StackPath { path: name.into(), origin: Origin::Here, arises: None, untouched: false }
+}
+
+/// `a.txt` with a conflict that arises in `from`, named by its change ID.
+fn inherited(from: &Committed, origin: Origin, untouched: bool) -> StackPath {
+    let arises = Some(from.change_id[..vcs_jj::SHORT_ID].to_owned());
+    StackPath { path: a_txt().to_owned(), origin, arises, untouched }
 }
 
 fn a_txt() -> &'static Utf8Path {
@@ -95,10 +102,10 @@ fn the_stack_lists_conflicted_commits_newest_first_marking_inherited_paths() {
             let listed = open(&fixture).stack(revset).expect("the stack is listed");
             let ids: Vec<&str> = listed.iter().map(|c| c.id.as_str()).collect();
             assert_eq!(ids, [&wc.commit, &child.commit, &merge.commit], "{store} {revset:?}");
-            let from_merge = path("a.txt", Origin::Listed(id(&merge)), true);
+            let from_merge = inherited(&merge, Origin::Listed(id(&merge)), true);
             assert_eq!(listed[0].paths, std::slice::from_ref(&from_merge), "{store}");
             assert_eq!(listed[1].paths, [from_merge], "{store}");
-            assert_eq!(listed[2].paths, [path("a.txt", Origin::Here, false)], "{store}");
+            assert_eq!(listed[2].paths, [own("a.txt")], "{store}");
             assert_eq!(listed[1].change.summary.as_deref(), Some("child"), "{store}");
             let working_copy: Vec<bool> = listed.iter().map(|c| c.working_copy).collect();
             assert_eq!(working_copy, [true, false, false], "{store}: only @ is the working copy");
@@ -108,14 +115,14 @@ fn the_stack_lists_conflicted_commits_newest_first_marking_inherited_paths() {
 
 #[test]
 fn a_conflict_that_arises_outside_the_listed_commits_is_unlisted() {
-    for (Stack { fixture, child, .. }, store) in both_stores() {
+    for (Stack { fixture, merge, child, .. }, store) in both_stores() {
         let wc = fixture.working_copy_commit();
         let revset = format!("{}::", child.commit);
         let listed = open(&fixture).stack(Some(&revset)).expect("the stack is listed");
         let ids: Vec<&str> = listed.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(ids, [&wc.commit, &child.commit], "{store}");
-        assert_eq!(listed[0].paths, [path("a.txt", Origin::Unlisted, true)], "{store}");
-        assert_eq!(listed[1].paths, [path("a.txt", Origin::Unlisted, true)], "{store}");
+        assert_eq!(listed[0].paths, [inherited(&merge, Origin::Unlisted, true)], "{store}");
+        assert_eq!(listed[1].paths, [inherited(&merge, Origin::Unlisted, true)], "{store}");
     }
 }
 
@@ -127,7 +134,7 @@ fn a_commit_that_changes_an_inherited_conflict_leaves_it_touched() {
         let wider = fixture.commit_merged(&[&merge, &third], "wider", &[]);
         let listed = open(&fixture).stack(Some(&wider.commit)).expect("the stack is listed");
         assert_eq!(listed.len(), 1, "{store}");
-        assert_eq!(listed[0].paths, [path("a.txt", Origin::Unlisted, false)], "{store}");
+        assert_eq!(listed[0].paths, [inherited(&merge, Origin::Unlisted, false)], "{store}");
     }
 }
 
@@ -147,7 +154,7 @@ fn a_conflict_in_another_file_leaves_an_inherited_conflict_untouched() {
     let listed = open(&fixture).stack(Some(&revset)).expect("the stack is listed");
     assert_eq!(
         listed[0].paths,
-        [path("a.txt", Origin::Listed(id(&merge)), true), path("b.txt", Origin::Here, false)]
+        [inherited(&merge, Origin::Listed(id(&merge)), true), own("b.txt")]
     );
 }
 
@@ -193,6 +200,117 @@ fn a_conflicted_commit_that_a_rewrite_replaced_is_listed_as_hidden() {
     assert_eq!(list(&merge), [(id(&merge), false, None)]);
     fixture.amend(&merge, &[("a.txt", MERGED)]);
     assert_eq!(list(&merge), [(id(&merge), true, None)]);
+}
+
+/// The name of the commit where the conflict of `a.txt` in `commit` arises.
+fn arises(fixture: &Fixture, commit: &Committed) -> Option<String> {
+    let listed = open(fixture).stack(Some(&commit.commit)).expect("the stack is listed");
+    listed[0].paths[0].arises.clone()
+}
+
+#[test]
+fn an_inherited_conflict_that_arises_in_a_hidden_commit_names_its_change_in_brief_and_its_commit() {
+    /// Spec §7.5.1: the characters of the change ID before the commit ID.
+    const BRIEF: usize = 4;
+    let Stack { fixture, left, right, .. } = stack(Fixture::new());
+    let origin = fixture.commit_merged(&[&left, &right], "origin", &[]);
+    let heir = fixture.commit_merged(&[&origin], "heir", &[]);
+    fixture.amend(&origin, &[("a.txt", MERGED)]);
+    let (change, commit) = (&origin.change_id[..BRIEF], &origin.commit[..vcs_jj::SHORT_ID]);
+    assert_eq!(arises(&fixture, &heir), Some(format!("{change} {commit}")));
+}
+
+#[test]
+fn an_inherited_conflict_that_arises_in_a_divergent_copy_names_the_copy() {
+    let Stack { fixture, left, right, .. } = stack(Fixture::new());
+    let origin = fixture.commit_merged(&[&left, &right], "origin", &[]);
+    let heir = fixture.commit_merged(&[&origin], "heir", &[]);
+    fixture.divergent_copy(&origin, &[&left, &right], "copy");
+    let name = arises(&fixture, &heir).expect("the conflict is inherited");
+    let (change, number) = name.split_once('/').expect("the number of a copy");
+    assert_eq!(change, &origin.change_id[..vcs_jj::SHORT_ID]);
+    let found = open(&fixture).commits(&format!("{}/{number}", origin.change_id));
+    assert_eq!(found.expect("jj finds the copy"), [id(&origin)]);
+}
+
+#[test]
+fn a_merge_names_the_first_parent_with_the_conflict_and_a_listed_origin_before_it() {
+    let Stack { fixture, base, left, right, .. } = stack(Fixture::new());
+    let clean = fixture.commit_on(&[&base], "clean", &[("a.txt", BASE)]);
+    let one = fixture.commit_merged(&[&left, &right], "one", &[]);
+    let two = fixture.commit_merged(&[&left, &right], "two", &[]);
+    let top = fixture.commit_merged(&[&clean, &one, &two], "top", &[]);
+    let name = |commit: &Committed| Some(commit.change_id[..vcs_jj::SHORT_ID].to_owned());
+    assert_eq!(arises(&fixture, &top), name(&one), "neither is listed");
+    let revset = format!("{} | {}", top.commit, two.commit);
+    let listed = open(&fixture).stack(Some(&revset)).expect("the stack is listed");
+    assert_eq!(listed[0].id, id(&top));
+    let path = &listed[0].paths[0];
+    assert_eq!((&path.origin, &path.arises), (&Origin::Listed(id(&two)), &name(&two)));
+}
+
+/// `commit`'s short change ID.
+fn name(commit: &Committed) -> String {
+    commit.change_id[..vcs_jj::SHORT_ID].to_owned()
+}
+
+#[test]
+fn a_merge_that_holds_the_conflict_of_its_second_parent_names_that_parent() {
+    let Stack { fixture, merge: first, .. } = stack(Fixture::new());
+    // `second` descends from `first`, which a commit between them resolves. The merge of the
+    // two thus holds the conflict of `second` alone.
+    let fixed = fixture.commit_merged(&[&first], "fixed", &[("a.txt", MERGED)]);
+    let up = fixture.commit_merged(&[&fixed], "up", &[("a.txt", b"up\n")]);
+    let down = fixture.commit_merged(&[&fixed], "down", &[("a.txt", b"down\n")]);
+    let second = fixture.commit_merged(&[&up, &down], "second", &[]);
+    let top = fixture.commit_merged(&[&first, &second], "top", &[]);
+    let listed = open(&fixture).stack(Some(&top.commit)).expect("the stack is listed");
+    assert_eq!(listed[0].paths, [inherited(&second, Origin::Unlisted, true)]);
+    let revset = format!("{} | {} | {}", top.commit, first.commit, second.commit);
+    let listed = open(&fixture).stack(Some(&revset)).expect("the stack is listed");
+    assert_eq!(listed[0].id, id(&top));
+    assert_eq!(listed[0].paths, [inherited(&second, Origin::Listed(id(&second)), true)]);
+    // The conflict goes when the commit that the row names is resolved.
+    let resolved = fixture.amend(&second, &[("a.txt", MERGED)]);
+    let again = fixture.commit_merged(&[&first, &resolved], "again", &[]);
+    assert_eq!(fixture.held_in(&again, "a.txt"), Held::File(MERGED.to_vec()));
+}
+
+#[test]
+fn a_merge_of_two_conflicts_names_neither_parent() {
+    let Stack { fixture, base, left, merge: one, .. } = stack(Fixture::new());
+    let third = fixture.commit_on(&[&base], "third", &[("a.txt", b"third\n")]);
+    let two = fixture.commit_merged(&[&left, &third], "two", &[]);
+    let top = fixture.commit_merged(&[&one, &two], "top", &[]);
+    let heir = fixture.commit_merged(&[&top], "heir", &[]);
+    let several = |untouched| StackPath {
+        path: a_txt().to_owned(),
+        origin: Origin::Unlisted,
+        arises: None,
+        untouched,
+    };
+    let revset = format!("{}::{} | {}", one.commit, heir.commit, two.commit);
+    let listed = open(&fixture).stack(Some(&revset)).expect("the stack is listed");
+    let paths = |of: &Committed| {
+        &listed.iter().find(|c| c.id == id(of)).expect("the commit is listed").paths
+    };
+    assert_eq!(paths(&top), &[several(false)]);
+    assert!(paths(&top)[0].inherited());
+    assert_eq!(paths(&heir), &[several(true)], "a child has the origins of its parent");
+}
+
+#[test]
+fn a_merge_of_two_conflicts_that_arise_in_one_commit_names_it() {
+    let Stack { fixture, base, merge, .. } = stack(Fixture::new());
+    let third = fixture.commit_on(&[&base], "third", &[("a.txt", b"third\n")]);
+    let fourth = fixture.commit_on(&[&base], "fourth", &[("a.txt", b"fourth\n")]);
+    let one = fixture.commit_merged(&[&merge, &third], "one", &[]);
+    let two = fixture.commit_merged(&[&merge, &fourth], "two", &[]);
+    let top = fixture.commit_merged(&[&one, &two], "top", &[]);
+    assert_eq!(arises(&fixture, &top), Some(name(&merge)), "no origin is listed");
+    let revset = format!("{}::{}", merge.commit, top.commit);
+    let listed = open(&fixture).stack(Some(&revset)).expect("the stack is listed");
+    assert_eq!(listed[0].paths, [inherited(&merge, Origin::Listed(id(&merge)), false)]);
 }
 
 #[test]

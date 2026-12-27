@@ -14,7 +14,7 @@ use gpui_kit::{
     px,
 };
 use merge_core::document::MergeOptions;
-use merge_session::jj_native::{Origin, Rewrite, StackCommit, Stacked};
+use merge_session::jj_native::{Origin, Rewrite, StackCommit, StackPath, Stacked};
 use merge_session::repository::Discovery;
 use merge_session::repository::RunRepository;
 use merge_session::resolve::{Opened, ResolveError};
@@ -133,6 +133,18 @@ fn begin(view: &Entity<StackWindow>, cx: &mut App) {
     });
 }
 
+/// The merge window's banner for `path` of `change`, when its conflict arises in one of the
+/// listed `commits`. It names the commit as the row does. To resolve a visible commit first
+/// clears the path. A hidden commit takes no resolution, so its banner does not ask for one.
+fn inherited_notice(path: &StackPath, change: &str, commits: &[StackCommit]) -> Option<String> {
+    let (Origin::Listed(id), Some(origin)) = (&path.origin, &path.arises) else {
+        return None;
+    };
+    let hidden = commits.iter().find(|commit| commit.id == *id)?.hidden;
+    let notice = if hidden { strings::stack_inherited_hidden } else { strings::stack_inherited };
+    Some(notice(path.path.as_str(), change, origin))
+}
+
 impl StackWindow {
     fn new(start: StackStart, close: tool_window::Close, focus: FocusHandle) -> Self {
         Self {
@@ -236,7 +248,7 @@ impl StackWindow {
         let rev = listed.id.as_str().to_owned();
         let change = listed.change.id(IdKind::Change).to_owned();
         let path = conflict.path.to_string();
-        let notice = self.inherited_notice(&conflict.origin, &path, &change);
+        let notice = inherited_notice(conflict, &change, &self.commits);
         let (options, discovery) = (self.start.options.clone(), self.start.discovery.clone());
         let load_path = PathBuf::from(&path);
         let loaded = cx.background_spawn(async move {
@@ -311,16 +323,6 @@ impl StackWindow {
             Err(error) => self.note = Some(Note::failed(&error)),
         }
         cx.notify();
-    }
-
-    /// The merge window's banner for `path` in `change`, when its conflict arises in a listed
-    /// commit: resolving that commit first clears it here.
-    fn inherited_notice(&self, origin: &Origin, path: &str, change: &str) -> Option<String> {
-        let Origin::Listed(origin) = origin else {
-            return None;
-        };
-        let origin = self.commits.iter().find(|commit| &commit.id == origin)?;
-        Some(strings::stack_inherited(path, change, origin.change.id(IdKind::Change)))
     }
 
     /// The open merge window finished with `code`: close it, say what the save did, and list

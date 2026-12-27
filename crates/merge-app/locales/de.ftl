@@ -150,12 +150,14 @@ commit-tooltip =
     Commit-ID: { $commit }
     Datum: { $date }
 inherited = (geerbt)
+inherited-from = (geerbt von { $origin })
 origin-divergent = (divergent)
 origin-hidden = (verborgen)
 stack-resolved = { $path } in { $change } gelöst
 stack-saved-conflicts = { $path } in { $change } mit Konflikten gespeichert
 stack-error = Der Merge von { $path } in { $change } endete mit einem Fehler
 stack-inherited = { $path } erbt seinen Konflikt von { $origin }: zuerst dort lösen
+stack-inherited-hidden = { $path } erbt seinen Konflikt von { $origin }
 preview-resolves = Speichern löst den Pfad in { $change }
 preview-keeps = Speichern lässt Konflikte in { $change }
 preview-no-rebase = Kein Rebase für Nachfolge-Commits

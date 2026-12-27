@@ -95,12 +95,14 @@ commit-tooltip =
     コミット ID: { $commit }
     日付: { $date }
 inherited = （継承）
+inherited-from = （{ $origin } から継承）
 origin-divergent = （分岐）
 origin-hidden = （非表示）
 stack-resolved = { $change } の { $path } を解決しました
 stack-saved-conflicts = { $change } の { $path } を競合を残して保存しました
 stack-error = { $change } の { $path } のマージはエラーで終了しました
 stack-inherited = { $path } は { $origin } から競合を引き継いでいます: 先にそちらで解決してください
+stack-inherited-hidden = { $path } は { $origin } から競合を引き継いでいます
 preview-resolves = 保存すると { $change } のこのパスは解決します
 preview-keeps = 保存しても { $change } に競合が残ります
 preview-no-rebase = リベースされる子孫コミットはありません

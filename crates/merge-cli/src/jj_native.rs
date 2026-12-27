@@ -64,7 +64,11 @@ pub fn stack_report(
         .join(" ");
         line(&mut text, format_args!("{heading}"));
         for p in &commit.paths {
-            let mark = if p.inherited() { " (inherited)" } else { "" };
+            let mark = match &p.arises {
+                Some(origin) => format!(" (inherited from {origin})"),
+                None if p.inherited() => " (inherited)".to_owned(),
+                None => String::new(),
+            };
             line(&mut text, format_args!("  {}{mark}", p.path));
         }
     }
@@ -387,6 +391,7 @@ mod tests {
                 paths: vec![StackPath {
                     path: "a.txt".into(),
                     origin: Origin::Here,
+                    arises: None,
                     untouched: false,
                 }],
             },
@@ -403,10 +408,21 @@ mod tests {
                     StackPath {
                         path: "a.txt".into(),
                         origin: Origin::Listed(vcs::CommitId::new("aaaa".to_owned())),
+                        arises: Some("kkkk".to_owned()),
                         untouched: true,
                     },
-                    StackPath { path: "b.txt".into(), origin: Origin::Here, untouched: false },
-                    StackPath { path: "c.txt".into(), origin: Origin::Unlisted, untouched: false },
+                    StackPath {
+                        path: "b.txt".into(),
+                        origin: Origin::Here,
+                        arises: None,
+                        untouched: false,
+                    },
+                    StackPath {
+                        path: "c.txt".into(),
+                        origin: Origin::Unlisted,
+                        arises: Some("mmmm".to_owned()),
+                        untouched: false,
+                    },
                 ],
             },
         ]
@@ -417,10 +433,18 @@ mod tests {
         let (text, code) = stack_report(&listed(), false).expect("a report");
         assert_eq!(
             text,
-            "kkkk c-kkkk merge\n  a.txt\nllll c-llll\n  a.txt (inherited)\n  b.txt\n  \
-             c.txt (inherited)\n"
+            "kkkk c-kkkk merge\n  a.txt\nllll c-llll\n  a.txt (inherited from kkkk)\n  b.txt\n  \
+             c.txt (inherited from mmmm)\n"
         );
         assert_eq!(code, ExitCode::Conflicts);
+    }
+
+    #[test]
+    fn a_path_inherited_from_several_commits_names_none() {
+        let mut commits = listed();
+        commits[1].paths[2].arises = None;
+        let (text, _) = stack_report(&commits, false).expect("a report");
+        assert_eq!(text.lines().last(), Some("  c.txt (inherited)"));
     }
 
     #[test]

@@ -461,7 +461,7 @@ The exit code is 0 if no conflicted commit is left, and 1 if conflicted commits 
 
 Each commit shows its change ID and summary, then its conflicted paths. If the change is divergent, the commit ID shows too, because the change ID does not tell the copies apart. `@` on lime marks the working-copy commit. To see the full IDs, the date and the full description of a commit, put the pointer on it.
 
-`(inherited)` marks a path whose parent also has a conflict there. Resolve the parent first. Frequently, this also removes the conflict from the child. If the path is muted, the child has the same content there as its parent, so the resolution of the parent always resolves it.
+`(inherited from xyz)` marks a path whose parent also has a conflict there. `xyz` is the commit where the conflict starts, also when the list does not show it. Resolve that commit first. A merge can join different conflicts of its parents. The mark is then `(inherited)`. Resolve the conflict of each parent first. Frequently, this also removes the conflict from the child. If the path is muted, the child has the same content there as its parent, so the resolution of the parent always resolves it.
 
 You can open an inherited path. A banner then gives the commit in the list where the conflict starts. Each conflict that the parent also has shows grey side colours, grey marks and an `inherited` pill, not orange (`color-inherited`). If you resolve it in the child first, it will probably conflict again after you resolve that commit.
 

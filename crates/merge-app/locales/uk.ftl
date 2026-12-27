@@ -160,12 +160,14 @@ commit-tooltip =
     ID коміту: { $commit }
     Дата: { $date }
 inherited = (успадкований)
+inherited-from = (успадкований від { $origin })
 origin-divergent = (розбіжний)
 origin-hidden = (прихований)
 stack-resolved = { $path } розв’язано в { $change }
 stack-saved-conflicts = { $path } збережено в { $change } з конфліктами
 stack-error = Злиття { $path } у { $change } завершилося помилкою
 stack-inherited = { $path } успадковує конфлікт від { $origin }: спершу розвʼяжіть його там
+stack-inherited-hidden = { $path } успадковує конфлікт від { $origin }
 preview-resolves = Збереження розв’яже шлях у { $change }
 preview-keeps = Після збереження в { $change } лишаться конфлікти
 preview-no-rebase = Жоден нащадок не перебазовується

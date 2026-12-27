@@ -100,13 +100,13 @@ test_stack() {
   triad stack --list
   same "stack --list exit" "$EXIT_CONFLICTS" "$code"
   same "stack --list" "$wc $(commit @)
-  a.txt (inherited)
-  b.txt (inherited)
+  a.txt (inherited from $s1)
+  b.txt (inherited from $s3)
 $s3 $(commit stack-3) Log each failed upload
-  a.txt (inherited)
+  a.txt (inherited from $s1)
   b.txt
 $s2 $(commit stack-2) Retry uploads after a timeout
-  a.txt (inherited)
+  a.txt (inherited from $s1)
 $s1 $(commit stack-1) Raise the request timeout
   a.txt" "$out"
 

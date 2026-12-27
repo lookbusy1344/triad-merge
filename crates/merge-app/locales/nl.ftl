@@ -150,12 +150,14 @@ commit-tooltip =
     Commit-ID: { $commit }
     Datum: { $date }
 inherited = (geërfd)
+inherited-from = (geërfd van { $origin })
 origin-divergent = (uiteenlopend)
 origin-hidden = (verborgen)
 stack-resolved = { $path } opgelost in { $change }
 stack-saved-conflicts = { $path } opgeslagen in { $change } met conflicten
 stack-error = De samenvoeging van { $path } in { $change } eindigde met een fout
 stack-inherited = { $path } erft zijn conflict van { $origin }: los het eerst daar op
+stack-inherited-hidden = { $path } erft zijn conflict van { $origin }
 preview-resolves = Opslaan lost het pad op in { $change }
 preview-keeps = Opslaan laat conflicten in { $change }
 preview-no-rebase = Geen afstammeling wordt gerebased

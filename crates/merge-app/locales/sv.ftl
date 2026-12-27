@@ -150,12 +150,14 @@ commit-tooltip =
     Commit-ID: { $commit }
     Datum: { $date }
 inherited = (ärvd)
+inherited-from = (ärvd från { $origin })
 origin-divergent = (divergerande)
 origin-hidden = (dold)
 stack-resolved = { $path } löst i { $change }
 stack-saved-conflicts = { $path } sparad i { $change } med konflikter
 stack-error = Sammanslagningen av { $path } i { $change } slutade med ett fel
 stack-inherited = { $path } ärver sin konflikt från { $origin }: lös den där först
+stack-inherited-hidden = { $path } ärver sin konflikt från { $origin }
 preview-resolves = Att spara löser sökvägen i { $change }
 preview-keeps = Att spara lämnar konflikter i { $change }
 preview-no-rebase = Ingen ättling ombaseras

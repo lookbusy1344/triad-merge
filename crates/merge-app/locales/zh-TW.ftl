@@ -95,12 +95,14 @@ commit-tooltip =
     提交 ID：{ $commit }
     日期：{ $date }
 inherited = （繼承）
+inherited-from = （繼承自 { $origin }）
 origin-divergent = （分歧）
 origin-hidden = （隱藏）
 stack-resolved = 已在 { $change } 中解決 { $path }
 stack-saved-conflicts = 已在 { $change } 中連同衝突儲存 { $path }
 stack-error = { $change } 中 { $path } 的合併以錯誤結束
 stack-inherited = { $path } 繼承了 { $origin } 的衝突：請先在那裡解決
+stack-inherited-hidden = { $path } 繼承了 { $origin } 的衝突
 preview-resolves = 儲存會解決 { $change } 中的此路徑
 preview-keeps = 儲存後 { $change } 中仍有衝突
 preview-no-rebase = 沒有後代被重定基底

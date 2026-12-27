@@ -22,7 +22,7 @@ mod jj_repo {
     use merge_core::document::MergeOptions;
     use merge_core::index::RegionIx;
     use vcs_jj::config::ConfigEnv;
-    use vcs_jj::testing::{Fixture, Held};
+    use vcs_jj::testing::{Committed, Fixture, Held};
 
     const SAVE: &str = "Save";
     const SHORT: usize = 8;
@@ -297,6 +297,49 @@ mod jj_repo {
             Some(format!("a.txt inherits its conflict from {origin}: resolve it there first"))
         );
         assert_eq!(note(cx, &started), None, "the stack window says nothing");
+    }
+
+    /// Open `child`'s `a.txt` from a list of `child` and `origin`, and give the banner.
+    fn banner_from(
+        cx: &mut TestAppContext,
+        fixture: &Fixture,
+        child: &Committed,
+        origin: &Committed,
+    ) -> Option<String> {
+        let revset = format!("{} | {}", child.commit, origin.commit);
+        let started = start_on(cx, fixture, Some(&revset));
+        click(cx, started.window, path_id(0, 0));
+        banner(cx)
+    }
+
+    #[gpui_kit::test]
+    fn the_banner_tells_a_divergent_origin_from_its_copies(cx: &mut TestAppContext) {
+        let (fixture, merge, child) = stacked();
+        fixture.divergent_copy(&merge, &[], "copy");
+        // jj numbers the copies from the newest: `copy` is 0.
+        let origin = format!("{}/1", short(&merge.change_id));
+        assert_eq!(
+            banner_from(cx, &fixture, &child, &merge),
+            Some(format!("a.txt inherits its conflict from {origin}: resolve it there first"))
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_banner_names_a_hidden_origin_without_telling_to_resolve_it(cx: &mut TestAppContext) {
+        /// Spec §7.5.1: the characters of the change ID before the commit ID.
+        const BRIEF: usize = 4;
+        let (fixture, ..) = stacked();
+        let base = fixture.commit_on(&[], "other base", &[("a.txt", b"a\n")]);
+        let left = fixture.commit_on(&[&base], "other left", &[("a.txt", b"left\n")]);
+        let right = fixture.commit_on(&[&base], "other right", &[("a.txt", b"right\n")]);
+        let hidden = fixture.commit_merged(&[&left, &right], "hidden", &[]);
+        let heir = fixture.commit_merged(&[&hidden], "heir", &[]);
+        fixture.amend(&hidden, &[("a.txt", b"merged\n")]);
+        let origin = format!("{} {}", &hidden.change_id[..BRIEF], short(&hidden.commit));
+        assert_eq!(
+            banner_from(cx, &fixture, &heir, &hidden),
+            Some(format!("a.txt inherits its conflict from {origin}"))
+        );
     }
 
     #[gpui_kit::test]

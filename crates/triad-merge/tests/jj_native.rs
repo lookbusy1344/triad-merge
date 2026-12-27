@@ -208,8 +208,11 @@ mod jj_repo {
         let (fixture, merge, child) = stacked();
         let wc = fixture.working_copy_commit();
         let (code, out, err) = outcome(&triad(fixture.root(), &["stack", "--list"]));
+        let origin = short(&merge.change_id);
         let expected = format!(
-            "{} {}\n  a.txt (inherited)\n{} {} child\n  a.txt (inherited)\n{} {} merge\n  a.txt\n",
+            "{} {}\n  a.txt (inherited from {origin})\n\
+             {} {} child\n  a.txt (inherited from {origin})\n\
+             {} {} merge\n  a.txt\n",
             short(&wc.change_id),
             short(&wc.commit),
             short(&child.change_id),

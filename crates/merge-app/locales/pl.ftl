@@ -160,12 +160,14 @@ commit-tooltip =
     ID commitu: { $commit }
     Data: { $date }
 inherited = (odziedziczony)
+inherited-from = (odziedziczony z { $origin })
 origin-divergent = (rozbieżny)
 origin-hidden = (ukryty)
 stack-resolved = Rozwiązano { $path } w { $change }
 stack-saved-conflicts = Zapisano { $path } w { $change } z konfliktami
 stack-error = Scalanie { $path } w { $change } zakończyło się błędem
 stack-inherited = { $path } dziedziczy konflikt z { $origin }: najpierw rozwiąż go tam
+stack-inherited-hidden = { $path } dziedziczy konflikt z { $origin }
 preview-resolves = Zapis rozwiąże ścieżkę w { $change }
 preview-keeps = Po zapisie w { $change } zostaną konflikty
 preview-no-rebase = Żaden potomek nie zostanie przebazowany

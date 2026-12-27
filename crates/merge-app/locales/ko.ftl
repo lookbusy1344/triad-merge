@@ -95,12 +95,14 @@ commit-tooltip =
     커밋 ID: { $commit }
     날짜: { $date }
 inherited = (상속됨)
+inherited-from = ({ $origin }에서 상속됨)
 origin-divergent = (분기됨)
 origin-hidden = (숨겨짐)
 stack-resolved = { $change }에서 { $path }을(를) 해결했습니다
 stack-saved-conflicts = { $change }에 { $path }을(를) 충돌과 함께 저장했습니다
 stack-error = { $change }에서 { $path }의 병합이 오류로 끝났습니다
 stack-inherited = { $path }은(는) { $origin }에서 충돌을 물려받았습니다: 먼저 그곳에서 해결하세요
+stack-inherited-hidden = { $path }은(는) { $origin }에서 충돌을 물려받았습니다
 preview-resolves = 저장하면 { $change }에서 이 경로가 해결됩니다
 preview-keeps = 저장 후에도 { $change }에 충돌이 남습니다
 preview-no-rebase = 리베이스되는 하위 커밋이 없습니다

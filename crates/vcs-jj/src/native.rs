@@ -91,6 +91,11 @@ pub struct StackCommit {
 pub struct StackPath {
     pub path: Utf8PathBuf,
     pub origin: Origin,
+    /// The short ID of the commit where an inherited conflict arises, listed or not. A
+    /// divergent copy has its number. A hidden commit has the start of its change ID, then its
+    /// commit ID. None for a conflict that arises here, and for one that comes from several
+    /// commits.
+    pub arises: Option<String>,
     /// The commit holds the path as a parent holds it: the conflict is the parent's alone,
     /// and resolving it there resolves it here.
     pub untouched: bool,
@@ -111,14 +116,64 @@ pub enum Origin {
     Here,
     /// In this listed ancestor, through a chain of listed commits that inherit it.
     Listed(vcs::CommitId),
-    /// A parent holds the conflict, and no chain of listed commits leads to where it arises.
+    /// A parent holds the conflict, and no chain of listed commits leads to the one commit
+    /// where it arises.
     Unlisted,
 }
 
+/// The parents that the conflict of a commit at one path comes from.
+enum Sources<Id> {
+    /// None: the conflict arises in the commit.
+    Own,
+    /// Each of these parents holds the whole conflict.
+    Either(Vec<Id>),
+    /// The conflict joins the conflicts of these parents.
+    Joint(Vec<Id>),
+}
+
+impl<Id> Sources<Id> {
+    /// The sources of the conflict `own`, from what each parent holds at its path. A parent
+    /// with the same conflict is a source before all others.
+    fn of(own: &MergedTreeValue, parents: impl IntoIterator<Item = (Id, MergedTreeValue)>) -> Self {
+        let (same, other): (Vec<_>, Vec<_>) = parents
+            .into_iter()
+            .filter(|(_, held)| !held.is_resolved())
+            .partition(|(_, held)| held == own);
+        let ids = |held: Vec<(Id, MergedTreeValue)>| held.into_iter().map(|(id, _)| id).collect();
+        match (same.is_empty(), other.len()) {
+            (false, _) => Self::Either(ids(same)),
+            (true, 0) => Self::Own,
+            (true, 1) => Self::Either(ids(other)),
+            (true, _) => Self::Joint(ids(other)),
+        }
+    }
+
+    fn ids(&self) -> &[Id] {
+        match self {
+            Self::Own => &[],
+            Self::Either(ids) | Self::Joint(ids) => ids,
+        }
+    }
+
+    /// The one commit that the sources lead to, where `origin` gives the origin of a parent.
+    /// Joint sources have one only when each of them leads to it.
+    fn origin<O: PartialEq>(&self, origin: impl FnMut(&Id) -> Option<O>) -> Option<O> {
+        match self {
+            Self::Own => None,
+            Self::Either(ids) => ids.iter().find_map(origin),
+            Self::Joint(ids) => {
+                let mut origins = ids.iter().map(origin);
+                let first = origins.next()??;
+                origins.all(|other| other.as_ref() == Some(&first)).then_some(first)
+            }
+        }
+    }
+}
+
 /// Link each inherited path of `commits`, children first, to the listed commit its
-/// conflict arises in. `parents[i]` holds the parents of `commits[i]`; every inherited path
-/// starts as [`Origin::Unlisted`]. A merge takes its first parent that leads to one.
-fn link_origins(commits: &mut [StackCommit], parents: &[Vec<vcs::CommitId>]) {
+/// conflict arises in. `sources[i][p]` holds the sources of path `p` of `commits[i]`. Every
+/// inherited path starts as [`Origin::Unlisted`].
+fn link_origins(commits: &mut [StackCommit], sources: &[Vec<Sources<vcs::CommitId>>]) {
     let index: HashMap<vcs::CommitId, usize> =
         commits.iter().enumerate().map(|(ix, commit)| (commit.id.clone(), ix)).collect();
     // Parents follow their children, so each parent's origins are linked before a child's.
@@ -128,23 +183,110 @@ fn link_origins(commits: &mut [StackCommit], parents: &[Vec<vcs::CommitId>]) {
             if path.origin != Origin::Unlisted {
                 continue;
             }
-            let found = parents[ix]
-                .iter()
-                .filter_map(|id| index.get(id).copied())
-                .filter(|&parent| parent > ix)
-                .find_map(|parent| {
-                    let held = commits[parent].paths.iter().find(|q| q.path == path.path)?;
-                    match &held.origin {
-                        Origin::Here => Some(commits[parent].id.clone()),
-                        Origin::Listed(origin) => Some(origin.clone()),
-                        Origin::Unlisted => None,
-                    }
-                });
+            let found = sources[ix][p].origin(|id| {
+                let parent = index.get(id).copied().filter(|&parent| parent > ix)?;
+                let held = commits[parent].paths.iter().find(|q| q.path == path.path)?;
+                match &held.origin {
+                    Origin::Here => Some(commits[parent].id.clone()),
+                    Origin::Listed(origin) => Some(origin.clone()),
+                    Origin::Unlisted => None,
+                }
+            });
             if let Some(origin) = found {
                 commits[ix].paths[p].origin = Origin::Listed(origin);
             }
         }
     }
+}
+
+/// The characters of the change ID before the commit ID of a hidden commit. A longer unique
+/// prefix shows whole.
+const BRIEF_CHANGE_ID: usize = 4;
+
+/// The commits where inherited conflicts arise, and their names. It holds what it finds, so a
+/// stack of commits that inherit one conflict reads the sources of each parent one time.
+#[derive(Default)]
+struct OriginNames {
+    origins: HashMap<(CommitId, Utf8PathBuf), Option<CommitId>>,
+    names: HashMap<CommitId, String>,
+}
+
+impl OriginNames {
+    /// The one commit where the conflict of `commit` at `path` arises, at the end of the
+    /// sources of each commit. None when the conflict comes from several commits.
+    fn arises_in(
+        &mut self,
+        repo: &dyn Repo,
+        commit: &CommitId,
+        path: &Utf8Path,
+    ) -> Result<Option<CommitId>, VcsError> {
+        let key = |id: &CommitId| (id.clone(), path.to_owned());
+        if let Some(origin) = self.origins.get(&key(commit)) {
+            return Ok(origin.clone());
+        }
+        // Parents go on top of their child, so the origins of all parents come before its own.
+        let mut pending = vec![(commit.clone(), sources_at(repo, commit, path)?)];
+        while let Some((id, sources)) = pending.pop() {
+            let unread = sources.ids().iter().find(|id| !self.origins.contains_key(&key(id)));
+            if let Some(parent) = unread.cloned() {
+                let above = sources_at(repo, &parent, path)?;
+                pending.extend([(id, sources), (parent, above)]);
+                continue;
+            }
+            let origin = match &sources {
+                Sources::Own => Some(id.clone()),
+                Sources::Either(_) | Sources::Joint(_) => {
+                    sources.origin(|parent| self.origins.get(&key(parent)).cloned().flatten())
+                }
+            };
+            self.origins.insert(key(&id), origin);
+        }
+        Ok(self.origins.get(&key(commit)).cloned().flatten())
+    }
+
+    /// The short ID that names commit `id`: its change ID, with the number of a divergent copy,
+    /// or the start of the change ID and the commit ID when jj hides it.
+    fn name(&mut self, repo: &JjRepository, id: CommitId) -> Result<String, VcsError> {
+        if let Some(name) = self.names.get(&id) {
+            return Ok(name.clone());
+        }
+        let commit = repo.repo.store().get_commit(&id).map_err(backend("reading a commit"))?;
+        let visible = visible_offsets(repo.repo.as_ref(), commit.change_id())?;
+        let change = repo.change_info(&commit)?;
+        let name = if is_hidden(&visible, &commit) {
+            let short = change.id(vcs::IdKind::Change);
+            let kept = change.unique.change.unwrap_or_default().max(BRIEF_CHANGE_ID);
+            format!("{} {}", short.get(..kept).unwrap_or(short), change.commit)
+        } else {
+            let short = change.id(vcs::IdKind::Change);
+            match divergence_among(&visible, &commit) {
+                Some(Divergence::Copy(number)) => format!("{short}/{number}"),
+                Some(Divergence::Hidden) | None => short.to_owned(),
+            }
+        };
+        self.names.insert(id, name.clone());
+        Ok(name)
+    }
+}
+
+/// The sources of the conflict that commit `id` holds at `path`.
+fn sources_at(
+    repo: &dyn Repo,
+    id: &CommitId,
+    path: &Utf8Path,
+) -> Result<Sources<CommitId>, VcsError> {
+    let read = |id: &CommitId| {
+        let commit = repo.store().get_commit(id).map_err(backend("reading a parent commit"))?;
+        let held = value_at(&commit, path)?;
+        Ok::<_, VcsError>((commit, held))
+    };
+    let (commit, own) = read(id)?;
+    let parents = commit
+        .parent_ids()
+        .iter()
+        .map(|parent| Ok((parent.clone(), read(parent)?.1)))
+        .collect::<Result<Vec<_>, VcsError>>()?;
+    Ok(Sources::of(&own, parents))
 }
 
 /// What a rewrite did, or would do on a dry run.
@@ -383,11 +525,7 @@ impl JjRepository {
             .into_iter()
             .filter(Commit::has_conflict)
             .collect();
-        let parent_ids: Vec<Vec<vcs::CommitId>> = conflicted
-            .iter()
-            .map(|commit| commit.parent_ids().iter().map(crate::commit_id).collect())
-            .collect();
-        let mut commits = conflicted
+        let (mut commits, sources): (Vec<_>, Vec<_>) = conflicted
             .iter()
             .map(|commit| {
                 let visible = visible_offsets(self.repo.as_ref(), commit.change_id())?;
@@ -397,21 +535,28 @@ impl JjRepository {
                     .map(|id| self.repo.store().get_commit(id))
                     .collect::<Result<_, _>>()
                     .map_err(backend("reading a parent commit"))?;
-                let paths = conflicted_paths(commit)?
+                let (paths, sources): (Vec<_>, Vec<_>) = conflicted_paths(commit)?
                     .into_iter()
                     .map(|path| {
                         let own = value_at(commit, &path)?;
-                        let held: Vec<MergedTreeValue> = parents
+                        let held = parents
                             .iter()
-                            .map(|parent| value_at(parent, &path))
-                            .collect::<Result<_, _>>()?;
-                        let inherited = held.iter().any(|parent| !parent.is_resolved());
-                        let origin = if inherited { Origin::Unlisted } else { Origin::Here };
-                        let untouched = inherited && held.contains(&own);
-                        Ok(StackPath { path, origin, untouched })
+                            .map(|parent| {
+                                Ok((crate::commit_id(parent.id()), value_at(parent, &path)?))
+                            })
+                            .collect::<Result<Vec<_>, VcsError>>()?;
+                        let untouched = held.iter().any(|(_, held)| *held == own);
+                        let sources = Sources::of(&own, held);
+                        let origin = match sources {
+                            Sources::Own => Origin::Here,
+                            Sources::Either(_) | Sources::Joint(_) => Origin::Unlisted,
+                        };
+                        Ok((StackPath { path, origin, arises: None, untouched }, sources))
                     })
-                    .collect::<Result<_, VcsError>>()?;
-                Ok(StackCommit {
+                    .collect::<Result<Vec<_>, VcsError>>()?
+                    .into_iter()
+                    .unzip();
+                let listed = StackCommit {
                     id: crate::commit_id(commit.id()),
                     change_id: commit.change_id().reverse_hex(),
                     change: self.change_info(commit)?,
@@ -421,10 +566,30 @@ impl JjRepository {
                     time: crate::timestamp(&commit.committer().timestamp),
                     working_copy: working_copy.as_ref() == Some(commit.id()),
                     paths,
-                })
+                };
+                Ok((listed, sources))
             })
-            .collect::<Result<Vec<_>, VcsError>>()?;
-        link_origins(&mut commits, &parent_ids);
+            .collect::<Result<Vec<_>, VcsError>>()?
+            .into_iter()
+            .unzip();
+        link_origins(&mut commits, &sources);
+        let listed_ids: HashMap<vcs::CommitId, &CommitId> =
+            conflicted.iter().map(|commit| (crate::commit_id(commit.id()), commit.id())).collect();
+        let mut names = OriginNames::default();
+        for (commit, listed) in conflicted.iter().zip(&mut commits) {
+            for path in &mut listed.paths {
+                let origin = match &path.origin {
+                    Origin::Here => continue,
+                    Origin::Listed(id) => listed_ids.get(id).copied(),
+                    Origin::Unlisted => None,
+                };
+                let origin = match origin {
+                    Some(origin) => Some(origin.clone()),
+                    None => names.arises_in(self.repo.as_ref(), commit.id(), &path.path)?,
+                };
+                path.arises = origin.map(|origin| names.name(self, origin)).transpose()?;
+            }
+        }
         Ok(commits)
     }
 
@@ -1220,6 +1385,7 @@ mod tests {
                 .map(|&(path, inherited)| StackPath {
                     path: path.into(),
                     origin: if inherited { Origin::Unlisted } else { Origin::Here },
+                    arises: None,
                     untouched: false,
                 })
                 .collect(),
@@ -1230,8 +1396,17 @@ mod tests {
         commits.iter().map(|c| c.paths.iter().map(|p| p.origin.clone()).collect()).collect()
     }
 
-    fn parents(names: &[&[&str]]) -> Vec<Vec<vcs::CommitId>> {
-        names.iter().map(|p| p.iter().copied().map(id).collect()).collect()
+    /// Link `commits`, where each of the `parents` of a commit holds its whole conflicts.
+    fn link(commits: &mut [StackCommit], parents: &[&[&str]]) {
+        let sources: Vec<Vec<_>> = commits
+            .iter()
+            .zip(parents)
+            .map(|(commit, parents)| {
+                let either = || Sources::Either(parents.iter().copied().map(id).collect());
+                commit.paths.iter().map(|_| either()).collect()
+            })
+            .collect();
+        link_origins(commits, &sources);
     }
 
     #[test]
@@ -1243,7 +1418,7 @@ mod tests {
             listed("s2", &[("a.txt", true)]),
             listed("s1", &[("a.txt", false)]),
         ];
-        link_origins(&mut commits, &parents(&[&["s3"], &["s2"], &["s1"], &["base"]]));
+        link(&mut commits, &[&["s3"], &["s2"], &["s1"], &["base"]]);
         let from = |name| Origin::Listed(id(name));
         assert_eq!(
             origins(&commits),
@@ -1259,7 +1434,7 @@ mod tests {
     #[test]
     fn a_conflict_from_an_unlisted_parent_stays_unlisted() {
         let mut commits = [listed("child", &[("a.txt", true)]), listed("tip", &[])];
-        link_origins(&mut commits, &parents(&[&["immutable"], &["child"]]));
+        link(&mut commits, &[&["immutable"], &["child"]]);
         assert_eq!(origins(&commits), [vec![Origin::Unlisted], vec![]]);
     }
 
@@ -1271,7 +1446,7 @@ mod tests {
             listed("child", &[("a.txt", true), ("b.txt", true)]),
             listed("p", &[("b.txt", false)]),
         ];
-        link_origins(&mut commits, &parents(&[&["p", "outside"], &["base"]]));
+        link(&mut commits, &[&["p", "outside"], &["base"]]);
         assert_eq!(
             origins(&commits),
             [vec![Origin::Unlisted, Origin::Listed(id("p"))], vec![Origin::Here]]
@@ -1286,7 +1461,7 @@ mod tests {
             listed("left", &[("a.txt", true)]),
             listed("right", &[("a.txt", false)]),
         ];
-        link_origins(&mut commits, &parents(&[&["left", "right"], &["outside"], &["base"]]));
+        link(&mut commits, &[&["left", "right"], &["outside"], &["base"]]);
         assert_eq!(
             origins(&commits),
             [vec![Origin::Listed(id("right"))], vec![Origin::Unlisted], vec![Origin::Here]]
@@ -1300,7 +1475,7 @@ mod tests {
             listed("left", &[("a.txt", false)]),
             listed("right", &[("a.txt", false)]),
         ];
-        link_origins(&mut commits, &parents(&[&["right", "left"], &["base"], &["base"]]));
+        link(&mut commits, &[&["right", "left"], &["base"], &["base"]]);
         assert_eq!(origins(&commits)[0], [Origin::Listed(id("right"))]);
     }
 

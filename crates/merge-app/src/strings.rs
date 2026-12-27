@@ -371,13 +371,16 @@ pub(crate) fn conflicted_row(file: Row, inherited: bool) -> Row {
     }
 }
 
-/// A listed path, conflicted, marked when a parent holds a conflict there too.
+/// A listed path, conflicted. An inherited conflict names the one commit where it arises.
 pub(crate) fn stack_path(path: &StackPath) -> Row {
     Row {
         status: Some(pick_list::Status::Conflict),
         text: path.path.to_string().into(),
         shown: Shown::Path,
-        trail: path.inherited().then(|| t!("inherited")),
+        trail: path.inherited().then(|| match path.arises.as_deref() {
+            Some(origin) => t!("inherited-from", origin = origin).into(),
+            None => t!("inherited"),
+        }),
         quiet: path.untouched,
         ..Row::default()
     }
@@ -392,6 +395,12 @@ pub(crate) fn inherited_pill() -> SharedString {
 /// commit or change `origin`.
 pub(crate) fn stack_inherited(path: &str, change: &str, origin: &str) -> String {
     t!("stack-inherited", path = path, change = change, origin = origin)
+}
+
+/// [`stack_inherited`] for a hidden `origin`. A resolution cannot go into a hidden commit, so
+/// the text gives only where the conflict arises.
+pub(crate) fn stack_inherited_hidden(path: &str, change: &str, origin: &str) -> String {
+    t!("stack-inherited-hidden", path = path, change = change, origin = origin)
 }
 
 /// The heading of the commits under the files of the split and absorb windows. It names
@@ -3523,12 +3532,29 @@ mod tests {
     }
 
     #[test]
+    fn an_inherited_path_without_one_origin_names_none() {
+        let path = StackPath {
+            path: "src/a.rs".into(),
+            origin: Origin::Unlisted,
+            arises: None,
+            untouched: false,
+        };
+        assert_eq!(stack_path(&path).label(), "src/a.rs (inherited)");
+    }
+
+    #[test]
     fn an_inherited_path_is_marked() {
-        let path = |origin| StackPath { path: "src/a.rs".into(), origin, untouched: false };
+        let path = |origin| {
+            let arises = (origin != Origin::Here).then(|| "mzvwutvl".to_owned());
+            StackPath { path: "src/a.rs".into(), origin, arises, untouched: false }
+        };
         let listed = || Origin::Listed(vcs::CommitId::new("1a2b".to_owned()));
         assert_eq!(stack_path(&path(Origin::Here)).label(), "src/a.rs");
-        assert_eq!(stack_path(&path(listed())).label(), "src/a.rs (inherited)");
-        assert_eq!(stack_path(&path(Origin::Unlisted)).label(), "src/a.rs (inherited)");
+        assert_eq!(stack_path(&path(listed())).label(), "src/a.rs (inherited from mzvwutvl)");
+        assert_eq!(
+            stack_path(&path(Origin::Unlisted)).label(),
+            "src/a.rs (inherited from mzvwutvl)"
+        );
         assert_eq!(stack_path(&path(listed())).text, "src/a.rs");
         assert_eq!(stack_path(&path(Origin::Here)).status, Some(pick_list::Status::Conflict));
         assert_eq!(stack_path(&path(Origin::Here)).shown, Shown::Path);
@@ -3549,10 +3575,11 @@ mod tests {
         let path = StackPath {
             path: "src/a.rs".into(),
             origin: Origin::Listed(vcs::CommitId::new("1a2b".to_owned())),
+            arises: Some("mzvwutvl".to_owned()),
             untouched: true,
         };
         assert!(stack_path(&path).quiet);
-        assert_eq!(stack_path(&path).label(), "src/a.rs (inherited)");
+        assert_eq!(stack_path(&path).label(), "src/a.rs (inherited from mzvwutvl)");
     }
 
     fn changed(path: &str, change: Change, content: Content) -> ChangedFile {
