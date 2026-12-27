@@ -127,8 +127,8 @@ pub struct Destination {
     /// The commit's full ID.
     pub id: vcs::CommitId,
     pub change: ChangeInfo,
-    /// The change has another visible commit, so its change ID alone names neither.
-    pub divergent: bool,
+    /// Set while two or more visible commits have the change ID.
+    pub divergence: Option<vcs::Divergence>,
 }
 
 /// A choice that overrides where a hunk goes.
@@ -192,6 +192,8 @@ pub struct Absorbed {
     pub at: vcs::CommitId,
     /// The source is the working-copy commit.
     pub working_copy: bool,
+    /// Set while two or more visible commits have the change ID of the source.
+    pub divergence: Option<vcs::Divergence>,
     /// The parents of the source.
     pub parents: Vec<ChangeInfo>,
     pub hunks: Vec<AbsorbHunk>,
@@ -265,7 +267,7 @@ fn matcher(paths: &[RepoPathBuf]) -> Box<dyn Matcher> {
 struct Source {
     commit: Commit,
     working_copy: bool,
-    divergent: bool,
+    divergence: Option<vcs::Divergence>,
     parents: Vec<ChangeInfo>,
 }
 
@@ -523,10 +525,10 @@ impl JjRepository {
             let hunks = this.describe(repo, &changed, &planned, &destinations, request.lines)?;
             let destinations = this.destinations(&destinations)?;
             let parents = this.change_infos(repo, source.parent_ids())?;
-            let divergent = crate::native::is_divergent(repo, &source)?;
+            let divergence = crate::native::divergence(repo, &source)?;
             let mutated = Mutated::new(source.clone(), None, roots, kind.description().to_owned());
             let source =
-                Source { commit: source, working_copy: is_working_copy, divergent, parents };
+                Source { commit: source, working_copy: is_working_copy, divergence, parents };
             Ok((
                 mutated,
                 (operation, listing, source, hunks, destinations, skipped, written, has_children),
@@ -535,7 +537,7 @@ impl JjRepository {
         let (
             operation,
             listing,
-            Source { commit: source, working_copy, divergent, parents },
+            Source { commit: source, working_copy, divergence, parents },
             hunks,
             destinations,
             skipped,
@@ -543,13 +545,14 @@ impl JjRepository {
             has_children,
         ) = listed;
         let (commits, messages) = self.new_commits(&written)?;
-        let relist = crate::native::relist(&source, divergent, &rewrite);
+        let relist = crate::native::relist(&source, divergence.is_some(), &rewrite);
         let source_info = self.change_info(&source)?;
         let absorbed = Absorbed {
             operation,
             listing,
             at: crate::commit_id(source.id()),
             working_copy,
+            divergence,
             parents,
             hunks,
             destinations,
@@ -633,7 +636,7 @@ impl JjRepository {
                 Ok(Destination {
                     id: vcs::CommitId::new(commit.id().hex()),
                     change: self.change_info(commit)?,
-                    divergent: crate::native::is_divergent(self.repo.as_ref(), commit)?,
+                    divergence: crate::native::divergence(self.repo.as_ref(), commit)?,
                 })
             })
             .collect()

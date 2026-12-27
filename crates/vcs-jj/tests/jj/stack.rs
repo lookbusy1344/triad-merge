@@ -173,11 +173,26 @@ fn each_copy_of_a_divergent_change_is_marked_and_no_other_commit() {
     let copy = fixture.divergent_copy(&merge, &[&left, &right], "merge copy");
     let revset = format!("{} | {} | {}", merge.commit, copy.commit, child.commit);
     let listed = open(&fixture).stack(Some(&revset)).expect("the stack is listed");
-    let divergent = |commit: &Committed| {
-        listed.iter().find(|c| c.id == id(commit)).expect("the commit is listed").divergent
+    let divergence = |commit: &Committed| {
+        listed.iter().find(|c| c.id == id(commit)).expect("the commit is listed").divergence
     };
-    assert!(divergent(&merge) && divergent(&copy));
-    assert!(!divergent(&child));
+    for commit in [&merge, &copy] {
+        crate::divergence::assert_numbered(&open(&fixture), commit, divergence(commit));
+    }
+    assert_eq!(divergence(&child), None);
+}
+
+#[test]
+fn a_conflicted_commit_that_a_rewrite_replaced_is_listed_as_hidden() {
+    let Stack { fixture, left, right, .. } = stack(Fixture::new());
+    let merge = fixture.commit_merged(&[&left, &right], "merge again", &[]);
+    let list = |commit: &Committed| {
+        let listed = open(&fixture).stack(Some(&commit.commit)).expect("the stack is listed");
+        listed.into_iter().map(|c| (c.id, c.hidden, c.divergence)).collect::<Vec<_>>()
+    };
+    assert_eq!(list(&merge), [(id(&merge), false, None)]);
+    fixture.amend(&merge, &[("a.txt", MERGED)]);
+    assert_eq!(list(&merge), [(id(&merge), true, None)]);
 }
 
 #[test]

@@ -580,8 +580,13 @@ impl AbsorbWindow {
         // A listing rewrites nothing, so its target is the working-copy commit as it stands.
         let keep = self.listed.as_ref().map(|listed| {
             let hunks = self.host.count(None, cx);
-            let content = strings::absorb_keep(&listed.rewrite.target, hunks, listed.working_copy)
-                .counting(hunks);
+            let content = strings::absorb_keep(
+                &listed.rewrite.target,
+                listed.divergence,
+                hunks,
+                listed.working_copy,
+            )
+            .counting(hunks);
             let row = pick_list::row(KEEP_ID, &content, shown.state, cx);
             pick_list::choice(row, shown.chosen.is(None), cx).into_any_element()
         });

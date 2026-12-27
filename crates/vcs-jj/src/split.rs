@@ -64,6 +64,7 @@ impl JjRepository {
             source,
             source_id: absorbed.at,
             working_copy: absorbed.working_copy,
+            divergence: absorbed.divergence,
             parents: absorbed.parents,
             has_children: absorbed.has_children,
             changes: absorbed.hunks.into_iter().map(split_change).collect(),

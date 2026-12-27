@@ -17,6 +17,14 @@ fn numbered(repo: &JjRepository, change: &str, number: usize) -> String {
     found[0].as_str().to_owned()
 }
 
+/// `divergence` gives the number by which jj finds `commit`.
+pub fn assert_numbered(repo: &JjRepository, commit: &Committed, divergence: Option<Divergence>) {
+    let Some(Divergence::Copy(number)) = divergence else {
+        panic!("{} is a copy of a divergent change: {divergence:?}", commit.commit);
+    };
+    assert_eq!(numbered(repo, &commit.change_id, number), commit.commit);
+}
+
 #[test]
 fn each_line_of_a_divergent_change_names_the_copy_that_jj_numbers() {
     let fixture = Fixture::new();

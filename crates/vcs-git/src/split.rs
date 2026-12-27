@@ -188,6 +188,7 @@ impl GitRepository {
             source: change_info(&snapshot)?,
             source_id: commit_id(&source),
             working_copy: true,
+            divergence: None,
             parents,
             has_children: false,
             changes: listed,

@@ -274,27 +274,35 @@ texts! {
     preview_running = "preview-running";
 }
 
+/// The ID of `kind` of the commit `change`, on a chip whose menu copies IDs that the VCS accepts.
+fn id_part(change: &ChangeInfo, divergence: Option<vcs::Divergence>, kind: IdKind) -> Part {
+    let full = Some(FullId::of_commit(change, divergence));
+    Part::Id(kind, ShortId { full, ..ShortId::of(change, kind) })
+}
+
 /// The IDs that name a change's commit in a window: the change's, which a rewrite keeps, and
-/// the commit's too when the change is `divergent`.
-fn change_ids(change: &ChangeInfo, divergent: bool) -> Vec<Part> {
-    let part = |kind| Part::Id(kind, ShortId::of(change, kind));
-    [IdKind::Change].into_iter().chain(divergent.then_some(IdKind::Commit)).map(part).collect()
+/// the commit's too when the change is divergent.
+fn change_ids(change: &ChangeInfo, divergence: Option<vcs::Divergence>) -> Vec<Part> {
+    let commit = divergence.map(|_| IdKind::Commit);
+    let part = |kind| id_part(change, divergence, kind);
+    [IdKind::Change].into_iter().chain(commit).map(part).collect()
 }
 
 /// A listed commit's heading: its change and summary, and its commit ID when the change is
-/// divergent. The tooltip holds both IDs in full.
+/// divergent or the commit is hidden. The tooltip holds both IDs in full.
 pub(crate) fn stack_commit(commit: &StackCommit) -> Row {
+    let divergence = if commit.hidden { Some(vcs::Divergence::Hidden) } else { commit.divergence };
     let row = Row {
         hover: Some(stack_commit_tooltip(commit).into()),
-        ..described(&commit.change, commit.divergent)
+        ..described(&commit.change, divergence)
     };
     if commit.working_copy { marked_working_copy(row) } else { row }
 }
 
 /// A commit's IDs and its summary, or that it has none.
-fn described(change: &ChangeInfo, divergent: bool) -> Row {
+fn described(change: &ChangeInfo, divergence: Option<vcs::Divergence>) -> Row {
     Row {
-        lead: change_ids(change, divergent),
+        lead: change_ids(change, divergence),
         text: change.summary.clone().map_or_else(|| t!("no-description"), SharedString::from),
         placeholder: change.summary.is_none(),
         ..Row::default()
@@ -708,7 +716,7 @@ pub(crate) fn divergent_row(
     let copies = Some(t!("converge-copies", count = change.copies.len()));
     let trail: Vec<String> = [conflict, differ, copies].into_iter().flatten().collect();
     let trail = trail.join(ITEMS);
-    let row = change.copies.first().map(|first| described(&first.change, false));
+    let row = change.copies.first().map(|first| described(&first.change, None));
     Row { trail_status, trail: Some(trail.into()), ..row.unwrap_or_default() }
 }
 
@@ -721,7 +729,7 @@ pub(crate) fn commit_part(commit: &ChangeInfo) -> Part {
 fn numbered_commit(commit: &ChangeInfo, offset: usize) -> Row {
     let CopyIds { number, commit: id, .. } = CopyIds::of(commit, offset);
     let lead = vec![Part::Id(IdKind::Change, number), Part::Id(IdKind::Commit, id)];
-    Row { lead, ..described(commit, false) }
+    Row { lead, ..described(commit, None) }
 }
 
 /// A copy of the selected change: its number, its commit, its bookmarks, its summary and its
@@ -958,7 +966,7 @@ pub(crate) fn absorb_hunk(hunk: &AbsorbHunk, to: Option<AbsorbTo<'_>>, source: &
         text: hunk.path.to_string().into(),
         shown: Shown::Path,
         trail: Some(goes.into()),
-        goes: target.map_or_default(|target| change_ids(&target.change, target.divergent)),
+        goes: target.map_or_default(|target| change_ids(&target.change, target.divergence)),
         ..Row::default()
     }
 }
@@ -971,10 +979,10 @@ pub(crate) fn absorb_summary(hunks: usize) -> String {
 /// A commit a hunk may go into, as target `target` from 1, with the number of hunks going
 /// there. The row starts with the digit key that sends a hunk there, for 1 to 9.
 pub(crate) fn absorb_destination(destination: &Destination, target: usize, hunks: usize) -> Row {
-    let Destination { change, divergent, .. } = destination;
+    let Destination { change, divergence, .. } = destination;
     let key = (target <= route_view::KEYED_TARGETS).then(|| Part::Plain(target.to_string().into()));
     Row {
-        lead: key.into_iter().chain(change_ids(change, *divergent)).collect(),
+        lead: key.into_iter().chain(change_ids(change, *divergence)).collect(),
         text: change.summary.clone().unwrap_or_default().into(),
         trail: Some(with_hunks(hunks)),
         ..Row::default()
@@ -983,7 +991,7 @@ pub(crate) fn absorb_destination(destination: &Destination, target: usize, hunks
 
 /// A commit a hunk may go into, by its IDs as its row shows them.
 fn absorb_name(destination: &Destination) -> String {
-    let ids = change_ids(&destination.change, destination.divergent);
+    let ids = change_ids(&destination.change, destination.divergence);
     ids.iter().map(|part| part.text().as_ref()).collect::<Vec<&str>>().join(" ")
 }
 
@@ -1054,10 +1062,19 @@ pub(crate) fn absorb_blocked(commit: usize, reason: SplitBlock) -> SharedString 
     .into()
 }
 
-/// The working-copy commit `at` as a choice, with the number of hunks kept. `@`
-/// names it even when its change is divergent.
-pub(crate) fn absorb_keep(at: &ChangeInfo, hunks: usize, working_copy: bool) -> Row {
-    let row = Row { trail: Some(with_hunks(hunks)), ..described(at, false) };
+/// The source `at` as a choice, with the number of hunks kept. The row shows only its change
+/// ID, also when the change is divergent.
+pub(crate) fn absorb_keep(
+    at: &ChangeInfo,
+    divergence: Option<vcs::Divergence>,
+    hunks: usize,
+    working_copy: bool,
+) -> Row {
+    let row = Row {
+        lead: vec![id_part(at, divergence, IdKind::Change)],
+        trail: Some(with_hunks(hunks)),
+        ..described(at, None)
+    };
     if working_copy { marked_working_copy(row) } else { row }
 }
 
@@ -1342,7 +1359,7 @@ pub(crate) fn split_save() -> SharedString {
 /// A commit that Save wrote: its change ID, its description and the number of its changes.
 pub(crate) fn split_saved(commit: &ChangeInfo, changes: usize) -> Row {
     let trail = Some(with_hunks(changes));
-    Row { trail, ..described(commit, false) }
+    Row { trail, ..described(commit, None) }
 }
 
 /// The question before commit `commit` of the split window goes with its changes.
@@ -1372,8 +1389,7 @@ pub(crate) fn split_keep(listed: &Split, changes: usize) -> Row {
     match listed.repo {
         RepoKind::Git => Row { text: t!("working-copy"), trail, ..Row::default() },
         RepoKind::Jj => {
-            let row = Row { trail, ..described(&listed.source, false) };
-            if listed.working_copy { marked_working_copy(row) } else { row }
+            absorb_keep(&listed.source, listed.divergence, changes, listed.working_copy)
         }
     }
 }
@@ -2573,7 +2589,7 @@ mod tests {
         Destination {
             id: vcs::CommitId::new(format!("c-{id}")),
             change: change(id, summary),
-            divergent: false,
+            divergence: None,
         }
     }
 
@@ -2637,12 +2653,14 @@ mod tests {
         assert_eq!(goes, [Part::Id(IdKind::Change, chip("kkkk"))]);
         // Two commits share the change's ID, so the row names this one too. Each ID carries
         // its own unique prefix.
-        let mut copy = Destination { divergent: true, ..target.clone() };
+        let mut copy = Destination { divergence: Some(vcs::Divergence::Copy(1)), ..target.clone() };
         copy.change.unique = vcs::UniquePrefixes { change: Some(1), commit: Some(3) };
         let goes = absorb_hunk(&kept, Some(AbsorbTo::Commit(&copy)), "@").goes;
         let ids = [(IdKind::Change, "kkkk", 1), (IdKind::Commit, "c-kkkk", 3)];
         let part = |(kind, id, len): (_, &'static str, _)| {
-            Part::Id(kind, ShortId { text: id.into(), unique: Some(len), full: Some(full("kkkk")) })
+            let full =
+                FullId::Revision { change: Some("kkkkzzzz/1".into()), commit: "c-kkkk0000".into() };
+            Part::Id(kind, ShortId { text: id.into(), unique: Some(len), full: Some(full) })
         };
         assert_eq!(goes, ids.map(part));
         // A hunk the listing moved, kept in the working copy by a choice in the window.
@@ -2657,7 +2675,7 @@ mod tests {
         assert_eq!(absorb_destination(&target, 9, 1).label(), "9 kkkk fix the parser · 1 hunk");
         // Past 9, no digit key reaches the commit: the row shows none.
         assert_eq!(absorb_destination(&destination("mmmm", None), 10, 2).label(), "mmmm · 2 hunks");
-        let copy = Destination { divergent: true, ..target.clone() };
+        let copy = Destination { divergence: Some(vcs::Divergence::Copy(1)), ..target.clone() };
         assert_eq!(
             absorb_destination(&copy, 2, 0).label(),
             "2 kkkk c-kkkk fix the parser · 0 hunks"
@@ -2683,7 +2701,7 @@ mod tests {
         // From a commit other than @, a hunk stays in that commit.
         assert_eq!(absorb_dot(3, None, "mmmm"), "Hunk 3 stays in mmmm");
         // Two commits share the change's ID, so the names carry the commit's ID too.
-        let copy = Destination { divergent: true, ..target };
+        let copy = Destination { divergence: Some(vcs::Divergence::Copy(1)), ..target };
         assert_eq!(absorb_send_to(&copy), "Send to kkkk c-kkkk");
         let named = absorb_dot(1, Some(AbsorbTo::Commit(&copy)), "@");
         assert_eq!(named, "Hunk 1 goes into kkkk c-kkkk");
@@ -2692,12 +2710,15 @@ mod tests {
     #[test]
     fn the_working_copy_as_a_choice_is_named_as_the_stack_window_names_it() {
         let at = change("wnvv", Some("fix typos"));
-        assert_eq!(absorb_keep(&at, 0, true).label(), "working copy wnvv fix typos · 0 hunks");
+        assert_eq!(
+            absorb_keep(&at, None, 0, true).label(),
+            "working copy wnvv fix typos · 0 hunks"
+        );
         // A source other than @ has no mark of the working copy.
-        let other = absorb_keep(&at, 0, false);
+        let other = absorb_keep(&at, None, 0, false);
         assert_eq!(other.label(), "wnvv fix typos · 0 hunks");
         assert_eq!(other.mark, None);
-        let row = absorb_keep(&change("wnvv", None), 3, true);
+        let row = absorb_keep(&change("wnvv", None), None, 3, true);
         assert_eq!(row.label(), "working copy wnvv (no description set) · 3 hunks");
         assert_eq!(row.mark.as_deref(), Some("@"));
         assert_eq!(row.lead, [Part::Id(IdKind::Change, chip("wnvv"))]);
@@ -2716,6 +2737,7 @@ mod tests {
             skipped: Vec::new(),
             commits: Vec::new(),
             working_copy: true,
+            divergence: None,
             parents: Vec::new(),
             has_children: false,
             rewrite: Rewrite {
@@ -2820,6 +2842,7 @@ mod tests {
             skipped: Vec::new(),
             commits: Vec::new(),
             working_copy: true,
+            divergence: None,
             parents: Vec::new(),
             has_children: false,
             rewrite: Rewrite {
@@ -2871,6 +2894,7 @@ mod tests {
             skipped: Vec::new(),
             commits: Vec::new(),
             working_copy: true,
+            divergence: None,
             parents: Vec::new(),
             has_children: false,
             rewrite: Rewrite {
@@ -3376,7 +3400,8 @@ mod tests {
                 summary: Some("merge".to_owned()),
                 unique: vcs::UniquePrefixes::default(),
             },
-            divergent: false,
+            divergence: None,
+            hidden: false,
             description: "merge\n\nThe body.\n".to_owned(),
             time: vcs::Timestamp { seconds: 981_173_106, offset_seconds: 3600 },
             working_copy: false,
@@ -3422,9 +3447,9 @@ mod tests {
     fn a_listed_commit_reads_change_and_summary_and_its_commit_when_divergent() {
         let mut commit = listed_commit();
         assert_eq!(stack_commit(&commit).label(), "qpvuntsm merge");
-        commit.divergent = true;
+        commit.divergence = Some(vcs::Divergence::Copy(0));
         assert_eq!(stack_commit(&commit).label(), "qpvuntsm 1a2b3c4d merge");
-        commit.divergent = false;
+        commit.divergence = None;
         assert_eq!(stack_commit(&commit).text, "merge");
         assert!(!stack_commit(&commit).placeholder);
         // jj log's text for a commit without a description, muted in its place.
@@ -3432,6 +3457,46 @@ mod tests {
         assert_eq!(stack_commit(&commit).label(), "qpvuntsm (no description set)");
         assert_eq!(stack_commit(&commit).text, "(no description set)");
         assert!(stack_commit(&commit).placeholder);
+    }
+
+    #[test]
+    fn a_listed_copy_of_a_divergent_change_copies_the_change_id_with_its_number() {
+        let copied = |divergence| {
+            let commit = StackCommit { divergence, ..listed_commit() };
+            let ids = stack_commit(&commit).lead.into_iter().map(|part| match part {
+                Part::Id(_, id) => id.full.expect("the chip has a menu"),
+                part => panic!("{part:?} is no ID"),
+            });
+            ids.collect::<Vec<_>>()
+        };
+        let full = |change: Option<&'static str>| FullId::Revision {
+            change: change.map(Into::into),
+            commit: "1a2b3c4d5e6f".into(),
+        };
+        assert_eq!(copied(None), [full(Some("qpvuntsmwlqt"))]);
+        let copy = full(Some("qpvuntsmwlqt/2"));
+        assert_eq!(copied(Some(vcs::Divergence::Copy(2))), [copy.clone(), copy]);
+        assert_eq!(copied(Some(vcs::Divergence::Hidden)), [full(None), full(None)]);
+    }
+
+    #[test]
+    fn a_listed_hidden_commit_shows_its_commit_id_and_copies_that_alone() {
+        let row = stack_commit(&StackCommit { hidden: true, ..listed_commit() });
+        assert_eq!(row.label(), "qpvuntsm 1a2b3c4d merge");
+        let commit_alone = FullId::Revision { change: None, commit: "1a2b3c4d5e6f".into() };
+        for part in row.lead {
+            let Part::Id(_, id) = part else { panic!("{part:?} is no ID") };
+            assert_eq!(id.full, Some(commit_alone.clone()));
+        }
+    }
+
+    #[test]
+    fn the_source_of_an_absorb_copies_the_number_of_its_copy_and_shows_its_change_id_only() {
+        let row = absorb_keep(&change("wnvv", None), Some(vcs::Divergence::Copy(1)), 0, false);
+        let full =
+            FullId::Revision { change: Some("wnvvzzzz/1".into()), commit: "c-wnvv0000".into() };
+        let id = ShortId { text: "wnvv".into(), unique: None, full: Some(full) };
+        assert_eq!(row.lead, [Part::Id(IdKind::Change, id)]);
     }
 
     #[test]

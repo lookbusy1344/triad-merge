@@ -8,7 +8,7 @@ use vcs_jj::config::ConfigEnv;
 use vcs_jj::testing::{Committed, Fixture, Held, Stored};
 use vcs_jj::{
     AbsorbHunk, AbsorbRequest, Absorbed, ChangeKind, Goes, HunkChoice, JjError, JjRepository,
-    LineSide, LineTo, Placement, SplitError, Stay,
+    LineSide, LineTo, Placement, SplitError, SplitRequest, Stay,
 };
 
 fn open(fixture: &Fixture) -> JjRepository {
@@ -361,8 +361,12 @@ fn a_destination_whose_change_is_divergent_is_marked() {
     let (fixture, one, two) = stack(b"1\n2\nTHREE\n4\n5\n", b"x\nY\nz\n");
     fixture.divergent_copy(&one, &[], "one copy");
     let destinations = listed(&fixture, &[], false).destinations;
-    let marks: Vec<_> = destinations.iter().map(|d| (d.id.as_str(), d.divergent)).collect();
-    assert_eq!(marks, [(two.commit.as_str(), false), (one.commit.as_str(), true)]);
+    let [first, second] = destinations.as_slice() else {
+        panic!("two destinations: {destinations:?}");
+    };
+    assert_eq!((first.id.as_str(), first.divergence), (two.commit.as_str(), None));
+    assert_eq!(second.id.as_str(), one.commit);
+    crate::divergence::assert_numbered(&open(&fixture), &one, second.divergence);
 }
 
 #[test]
@@ -1374,6 +1378,31 @@ fn from(fixture: &Fixture, source: &Committed, apply: bool) -> Absorbed {
     open(fixture)
         .absorb(&AbsorbRequest { from: Some(&source.change_id), apply, ..AbsorbRequest::default() })
         .expect("the hunks of the source are listed")
+}
+
+#[test]
+fn a_divergent_source_has_the_number_of_its_copy() {
+    let (fixture, one, fix) = fix_under_at("fix");
+    assert_eq!(from(&fixture, &fix, false).divergence, None);
+    fixture.divergent_copy(&fix, &[&one], "fix copy");
+    let mut repo = open(&fixture);
+    let absorbed = repo
+        .absorb(&AbsorbRequest { from: Some(&fix.commit), ..AbsorbRequest::default() })
+        .expect("the hunks of the source are listed");
+    crate::divergence::assert_numbered(&repo, &fix, absorbed.divergence);
+    let split = repo
+        .split(&SplitRequest {
+            rev: Some(&fix.commit),
+            paths: &[],
+            commits: &[],
+            to: &[],
+            lines: &[],
+            placement: Placement::UnderWorkingCopy,
+            apply: false,
+            listed_at: None,
+        })
+        .expect("the changes of the source are listed");
+    crate::divergence::assert_numbered(&repo, &fix, split.divergence);
 }
 
 #[test]

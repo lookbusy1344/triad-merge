@@ -144,6 +144,8 @@ pub struct Split {
     pub source_id: crate::CommitId,
     /// The source is the working-copy commit in jj, the files on disk in git.
     pub working_copy: bool,
+    /// Set while two or more visible commits have the change ID of the source. None in git.
+    pub divergence: Option<crate::Divergence>,
     /// The parents of the source, first parent first.
     pub parents: Vec<crate::ChangeInfo>,
     /// The source has children, so `--parallel` refuses.

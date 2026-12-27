@@ -82,6 +82,16 @@ impl FullId {
         }
     }
 
+    /// The IDs that name `commit` in the VCS. A hidden commit of a divergent change has only its
+    /// commit ID.
+    pub(crate) fn of_commit(commit: &ChangeInfo, divergence: Option<Divergence>) -> Self {
+        match divergence {
+            None => Self::of(commit),
+            Some(Divergence::Copy(offset)) => Self::of_copy(commit, offset),
+            Some(Divergence::Hidden) => Self::of_hidden(commit),
+        }
+    }
+
     /// The commit ID alone, because the change ID of a hidden commit does not name it.
     fn of_hidden(commit: &ChangeInfo) -> Self {
         Self::Revision { change: None, commit: commit.full.commit.clone().into() }
@@ -89,10 +99,10 @@ impl FullId {
 
     /// The IDs that name the commit `origin` in the VCS.
     pub(crate) fn of_origin(origin: &LineOrigin) -> Self {
-        match origin.divergence {
-            _ if origin.hidden => Self::of_hidden(&origin.change),
-            Some(Divergence::Copy(offset)) => Self::of_copy(&origin.change, offset),
-            Some(Divergence::Hidden) | None => Self::of(&origin.change),
+        if origin.hidden {
+            Self::of_hidden(&origin.change)
+        } else {
+            Self::of_commit(&origin.change, origin.divergence)
         }
     }
 

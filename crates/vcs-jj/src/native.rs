@@ -72,8 +72,10 @@ pub struct StackCommit {
     /// The change's full ID, in jj's reverse hex.
     pub change_id: String,
     pub change: ChangeInfo,
-    /// The change has another visible commit, so its change ID alone names neither.
-    pub divergent: bool,
+    /// Set while two or more visible commits have the change ID.
+    pub divergence: Option<Divergence>,
+    /// Whether jj hides the commit, as after a rewrite. A revset can name it by its commit ID.
+    pub hidden: bool,
     /// The whole description, as jj stores it.
     pub description: String,
     /// The committer's time, which `jj log` shows.
@@ -388,6 +390,7 @@ impl JjRepository {
         let mut commits = conflicted
             .iter()
             .map(|commit| {
+                let visible = visible_offsets(self.repo.as_ref(), commit.change_id())?;
                 let parents: Vec<Commit> = commit
                     .parent_ids()
                     .iter()
@@ -412,7 +415,8 @@ impl JjRepository {
                     id: crate::commit_id(commit.id()),
                     change_id: commit.change_id().reverse_hex(),
                     change: self.change_info(commit)?,
-                    divergent: is_divergent(self.repo.as_ref(), commit)?,
+                    divergence: divergence_among(&visible, commit),
+                    hidden: is_hidden(&visible, commit),
                     description: commit.description().to_owned(),
                     time: crate::timestamp(&commit.committer().timestamp),
                     working_copy: working_copy.as_ref() == Some(commit.id()),
@@ -961,13 +965,13 @@ pub(crate) fn visible_offsets(
     }))
 }
 
-/// Whether `commit`'s change has more than one visible commit in `repo`.
-pub(crate) fn is_divergent(repo: &dyn Repo, commit: &Commit) -> Result<bool, VcsError> {
-    Ok(visible_ids(repo, commit.change_id())?.len() > 1)
+/// How `commit` is told from the other visible commits of its change in `repo`. None when the
+/// change has fewer than two.
+pub(crate) fn divergence(repo: &dyn Repo, commit: &Commit) -> Result<Option<Divergence>, VcsError> {
+    Ok(divergence_among(&visible_offsets(repo, commit.change_id())?, commit))
 }
 
-/// How `commit` is told from the other commits of its change, whose [`visible_offsets`] are
-/// `visible`. None when the change has fewer than two.
+/// As [`divergence`], from the [`visible_offsets`] of the change of `commit`.
 pub(crate) fn divergence_among(
     visible: &[(usize, CommitId)],
     commit: &Commit,
@@ -1206,7 +1210,8 @@ mod tests {
                 summary: None,
                 unique: vcs::UniquePrefixes::default(),
             },
-            divergent: false,
+            divergence: None,
+            hidden: false,
             description: String::new(),
             time: vcs::Timestamp { seconds: 0, offset_seconds: 0 },
             working_copy: false,
