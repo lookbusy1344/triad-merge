@@ -14,7 +14,7 @@
 [![CodeQL](https://github.com/lookbusy1344/triad-merge/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/lookbusy1344/triad-merge/actions/workflows/github-code-scanning/codeql)
 [![Cargo audit](https://github.com/lookbusy1344/triad-merge/actions/workflows/audit.yml/badge.svg)](https://github.com/lookbusy1344/triad-merge/actions/workflows/audit.yml)
 
-triad is a fast native merge and diff tool for [Jujutsu](https://www.jj-vcs.dev/latest/) and git. It also has windows for jj operations: resolve conflicts in a stack of commits, resolve a merge of three or more parents, split `@` into commits, absorb edits into a stack, converge a divergent change, and read the history of a file from the operation log. It is written in 100% safe Rust with GPUI, and runs on macOS, Linux and Windows.
+triad is a fast native merge and diff tool for [Jujutsu](https://www.jj-vcs.dev/latest/) (jj) and git. It also has windows for jj operations: resolve conflicts in a stack of commits, resolve a merge of three or more parents, split `@` into commits, absorb edits into a stack, converge a divergent change, and read the history of a file from the operation log. It is written in 100% safe Rust with GPUI, and runs on macOS, Linux and Windows.
 
 ![The triad merge window: left and right inputs above, the result below, with conflict 2 of 20 selected](images/merge.png)
 
@@ -30,7 +30,7 @@ triad is a fast native merge and diff tool for [Jujutsu](https://www.jj-vcs.dev/
 
 ## Jujutsu features
 
-Features with the mark *jj only* use data that only jj records, and git has no equivalent. The other features also operate in git. §3 of [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md) gives each command.
+Features with **(jj only)** in the heading use data that git does not record. The other features also operate in git. §3 of [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md) gives each command.
 
 ### Resolve conflicts in mutable commits (jj only)
 
@@ -70,7 +70,7 @@ jj records a snapshot of the working copy at each jj command. `triad-merge histo
 
 ### Converge a divergent change (jj only)
 
-A change is divergent when two visible commits have its change ID, for example after you edit it on two computers. Two branches that diverge are different: they have separate changes. `triad-merge converge` replaces the copies of a divergent change with one commit. The window shows the merged commit before it is written. You fix the conflicted files, change the description or a merged file if necessary, then click Done one time. ([Guide](docs/USER-GUIDE.md#converge-a-divergent-change-jj-only))
+A change is divergent when two or more visible commits have the same change ID, for example after you edit it on two computers. Two branches that diverge are different: they have separate changes. `triad-merge converge` replaces the copies of a divergent change with one commit. The window shows the merged commit before it is written. You fix the conflicted files, change the description or a merged file if necessary, then click Done one time. ([Guide](docs/USER-GUIDE.md#converge-a-divergent-change-jj-only))
 
 <img src="images/converge.png" width="520" alt="The triad converge window: two divergent changes; the open one has an outline round its values and its two copies, a red triangle with the number of its conflicts, and a button for each copy at the parents and the description; below them a conflicted file and two merged files">
 

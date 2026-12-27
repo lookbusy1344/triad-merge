@@ -1,6 +1,10 @@
 # triad user guide
 
-This guide tells you how to merge, diff and resolve with triad. It shows jj first, then git, then plain files. `docs/SPEC.md` gives the exact behaviour. This guide shows the commands.
+This guide tells you how to merge, diff and resolve with triad. It shows Jujutsu (jj) first, then git, then plain files. `docs/SPEC.md` gives the exact behaviour. This guide shows the commands.
+
+- **You use git.** Read §1, §2 and §4. You do not have to know jj.
+- **You know git, and jj is new to you.** Read [jj for git users](#jj-for-git-users) before the rest of §3.
+- **You use jj.** Read §1, §2 and §3.
 
 The keys in this guide are macOS keys. On Linux and Windows, ⌘ is Ctrl and ⌥ is Alt.
 
@@ -8,8 +12,16 @@ The keys in this guide are macOS keys. On Linux and Windows, ⌘ is Ctrl and ⌥
 
 1. [Set up](#1-set-up)
 2. [The windows](#2-the-windows)
-3. [jj](#3-jj)
+3. [Jujutsu (jj)](#3-jujutsu-jj)
+   - Terms: [Commits, changes and their IDs](#commits-changes-and-their-ids), [jj for git users](#jj-for-git-users)
+   - Tools of jj: [From jj's own commands](#from-jjs-own-commands), [Select changes](#select-changes)
+   - Conflicts: [in the working copy](#resolve-conflicts-in-the-working-copy), [of three or more parents](#resolve-a-merge-of-three-or-more-parents-jj-only), [in mutable commits](#resolve-conflicts-in-mutable-commits-jj-only), [reuse a resolution](#reuse-an-earlier-resolution-jj-only)
+   - Diffs: [the working copy](#diff-the-working-copy), [older revisions](#diff-against-older-revisions), [the last change to a file](#diff-against-the-version-before-the-last-change), [the operation log](#diff-against-an-earlier-state-of-the-working-copy-jj-only), [the evolog](#compare-a-change-with-an-earlier-version-of-itself-jj-only)
+   - Commits: [split](#split-into-commits), [absorb](#absorb-working-copy-edits-into-the-commits-that-wrote-the-lines-jj-only), [converge](#converge-a-divergent-change-jj-only)
 4. [git](#4-git)
+   - Conflicts: [resolve a merge, rebase or cherry-pick](#resolve-conflicts), [git mergetool and difftool](#from-gits-own-commands)
+   - Diffs: [the working tree](#diff-the-working-tree), [older revisions](#diff-against-older-revisions-1)
+   - Commits: [stage, unstage and discard](#choose-what-to-stage), [split](#split-the-working-copy-into-commits)
 5. [Files outside a repository](#5-files-outside-a-repository)
 6. [Scripts and agents](#6-scripts-and-agents)
 7. [Settings](#7-settings)
@@ -32,9 +44,22 @@ triad finds the repository from the working directory. It reads and writes jj an
 
 ## 2. The windows
 
+The windows are the same in jj and in git. This guide uses these terms for them:
+
+| Term | Meaning |
+|---|---|
+| Side | One of the versions that a merge combines. A merge has a left side and a right side. In jj it can have more |
+| Base | The version that the sides come from |
+| Region | A block of lines in a merge that changed, or that did not change. A conflict is a region |
+| Source | A side or the base, when you choose the text of a region |
+| Pick | To choose a source for a region. The result then has its text |
+| Hunk | A block of changed lines in a diff, as in `git diff` |
+
 ### The merge window
 
-The left and right panes are side by side. Each pane shows the changes of its side from the base. The result pane is below them, and you can edit it. triad applies a change on one side automatically. It also applies a change that is the same on both sides.
+The left and right panes are side by side. Each pane shows the changes of its side from the base. The result pane is below them, and you can edit it.
+
+triad applies a change on one side automatically. It also applies a change that is the same on both sides. If the sides change the same lines in different ways, there is a conflict, and you choose.
 
 A conflict has the mark `!`, and stays until you resolve it. Until then, the result shows a preview of both sides. If you save, triad writes conflict markers at that location.
 
@@ -75,11 +100,23 @@ The pick target of a region replaces the picked lines with all of that side. Mer
 | Save a copy to a different file, and keep the merge open | ⇧⌘S | Ctrl+Shift+S |
 | Open the settings file | ⌘, | Ctrl+, |
 
-⌘S saves your work and asks no questions. The file keeps the unresolved conflicts as markers. Under `triad-merge resolve` in a jj repository, each save is a jj operation with the name `save PATH in triad`. Thus the operation log keeps your progress. In git, a save with all conflicts resolved stages the file. If the repository cannot record a save, the status bar tells you, and the file stays written.
+The toolbar can take one side for all the conflicts that are left. The ruler on the right has a mark for each change. Click a mark to go to that change.
 
-⌘Q saves and exits. The Save and Save & Exit buttons at the right end of the toolbar do the same as ⌘S and ⌘Q. ⌘W closes the window. If something changed after the last save, ⌘W asks first.
+#### Save and close
 
-The toolbar can take one side for all the conflicts that are left. The ruler on the right has a mark for each change. Click a mark to go to that change. If you close the window without a save, triad exits with code 2, and the VCS keeps its conflict. If you close the window after a save, the exit code is that of the save: 0 if all is resolved, 1 if markers stay.
+- **Save** (⌘S) saves your work, asks no questions and keeps the window open. The file keeps the unresolved conflicts as markers.
+- **Save & Exit** (⌘Q) saves and closes the window.
+- **Close** (⌘W) closes the window. If something changed after the last save, it asks first.
+
+The Save and Save & Exit buttons are at the right end of the toolbar.
+
+| You close the window | Exit code |
+|---|---|
+| After a save, with all conflicts resolved | 0 |
+| After a save, with markers left | 1 |
+| Without a save. The VCS keeps its conflict | 2 |
+
+Under `triad-merge resolve` in a jj repository, each save is a jj operation with the name `save PATH in triad`. Thus the operation log keeps your progress. In git, a save with all conflicts resolved stages the file. If the repository cannot record a save, the status bar tells you, and the file stays written.
 
 If a different program changes the output file while the window is open, a banner tells you immediately. The window then asks one time if you want to continue: Keep Editing or Quit. Until you answer, the merge accepts no picks and no typed text. After Keep Editing, Save & Exit replaces the file.
 
@@ -101,13 +138,17 @@ A block that is deleted at one location and inserted one time at a different loc
 
 ![The diff window: two Python files side by side, with moved code in teal and a pill naming the line of its other end](../images/diff.png)
 
-If a file changes on disk, the pane loads it again. If the pane has unsaved edits, it asks first. A save also asks first if the file holds a text that you have not seen. Keep Mine keeps your edits, and the next save replaces the file. The caret and the view stay on their lines. If triad cannot read the file, the pane keeps its text, and a banner above the panes gives the reason. triad also follows file symlinks, for example the working-tree links of `git difftool -d`. If a link is replaced, triad watches the new target file.
+**Save.** ⌘S saves each edited side and keeps the window open. ⌘Q saves and exits. ⌘W closes the window, and asks first about unsaved edits.
 
-The diffs of triad open a conflicted file in the merge window, not in the diff window (§3, Diff the working copy). A tool diff, the open dialog and `absorb` show conflict markers as text, below a banner. If your working-copy file gets markers while the diff is open, click Resolve in the banner. The conflict opens in the merge window. When you finish there, the diff shows the result.
+In a jj repository, triad records a jj snapshot of each save immediately. This applies under `triad-merge diff PATH`, the `diff` list and `history`. Thus jj sees the save without one more command. If jj cannot record the snapshot, a banner gives the reason, and the file stays saved. If jj or git runs triad as its diff tool, that command reads the files.
 
-Edit → Copy as Patch copies all of the diff as a unified patch, in the format of `git diff`. Copy Difference as Patch copies only the difference at the caret. View → Unified shows the diff in one read-only pane. In each change, the deleted lines are above the inserted lines. The pane shows the line numbers of both sides. To edit side by side again, select View → Unified again. With `diff-layout = unified`, all diff windows open in the unified layout.
+**Layout.** View → Unified shows the diff in one read-only pane. In each change, the deleted lines are above the inserted lines. The pane shows the line numbers of both sides. To edit side by side again, select View → Unified again. With `diff-layout = unified`, all diff windows open in the unified layout.
 
-⌘S saves each edited side and keeps the window open. ⌘Q saves and exits. ⌘W closes the window, and asks first about unsaved edits. In a jj repository, triad records a jj snapshot of each save immediately. This applies under `triad-merge diff PATH`, the `diff` list and `history`. Thus jj sees the save without one more command. If jj cannot record the snapshot, a banner gives the reason, and the file stays saved. If jj or git runs triad as its diff tool, that command reads the files.
+**Patches.** Edit → Copy as Patch copies all of the diff as a unified patch, in the format of `git diff`. Copy Difference as Patch copies only the difference at the caret.
+
+**Conflicted files.** The diffs of triad open a conflicted file in the merge window, not in the diff window ([Diff the working copy](#diff-the-working-copy)). A tool diff, the open dialog and `absorb` show conflict markers as text, below a banner. If your working-copy file gets markers while the diff is open, click Resolve in the banner. The conflict opens in the merge window. When you finish there, the diff shows the result.
+
+**Files that change on disk.** If a file changes on disk, the pane loads it again. If the pane has unsaved edits, it asks first. A save also asks first if the file holds a text that you have not seen. Keep Mine keeps your edits, and the next save replaces the file. The caret and the view stay on their lines. If triad cannot read the file, the pane keeps its text, and a banner above the panes gives the reason. triad also follows file symlinks, for example the working-tree links of `git difftool -d`. If a link is replaced, triad watches the new target file.
 
 ### The directory list
 
@@ -127,7 +168,7 @@ The directory list also opens images in this window. This applies under `jj diff
 
 ### Line origins
 
-Line origins (⌘I) show the commit, the author and the jj change that wrote each line. They are available in the two windows. Each change has its own colour. The line under an ID shows the block of lines that the change wrote. In a jj repository, the lines of your current change show `@` on a lime background. The heading of a pane that shows your current change has the same `@`. Put the pointer on an ID to see the author, the time and the summary.
+Line origins (⌘I) show the commit, the author and the jj change that wrote each line. They are available in the merge window and the diff window. [Commits, changes and their IDs](#commits-changes-and-their-ids) tells what a change is. Each change has its own colour. The line under an ID shows the block of lines that the change wrote. In a jj repository, the lines of your current change show `@` on a lime background. The heading of a pane that shows your current change has the same `@`. Put the pointer on an ID to see the author, the time and the summary.
 
 ![Line origins in the diff window: each pane shows change IDs on coloured chips next to the line numbers. The changed lines of the working copy and its heading show @ on a lime background](../images/blame.png)
 
@@ -169,9 +210,83 @@ Some characters look like ASCII characters, for example the Cyrillic `а` in `is
 
 Point at a mark to see the name of the character and its ASCII: `U+0430 CYRILLIC SMALL LETTER A, not ASCII a`. `mark-lookalikes = false` stops the marks, and `color-lookalike` sets their colour. `fixtures/demo/README.md` has a merge that you can try.
 
-## 3. jj
+## 3. Jujutsu (jj)
 
-The features in sections without a mark also operate in git, and §4 gives the git commands and the differences. Sections with the mark *jj only* use data that only jj records: conflicts in commits, change IDs, the operation log, the evolog, and rewrites that rebase descendants. git has no equivalent of these features.
+Some headings in this section end with **(jj only)**. These features use data that git does not record: conflicts in commits, change IDs, the operation log, the evolog, and rewrites that rebase descendants.
+
+All the other features also operate in git. [§4](#4-git) gives the git commands and the differences.
+
+### Commits, changes and their IDs
+
+A **commit** is a snapshot of the files, with a description, an author and its parents. A commit never changes, in jj or in git. When you edit, describe or rebase a commit, jj writes a new commit and hides the old one. This is a **rewrite**.
+
+A **change** is what stays the same through these rewrites. It is one piece of work, and each rewrite gives it a new commit. Thus jj has two IDs:
+
+| | Commit ID | Change ID |
+|---|---|---|
+| Identifies | One exact snapshot | One piece of work, through all its rewrites |
+| After a rewrite | The new commit has a new ID | The ID stays the same |
+| Characters | `0` to `9` and `a` to `f` | `k` to `z` |
+| Example | `0123abcd` | `xyzkmnop` |
+| In git | The same ID: it is the SHA hash of the git commit | git has no equivalent |
+
+The two IDs have no character in common. Thus you can always tell a commit ID from a change ID, also when you see only one letter. jj and triad can too, so each command that accepts a revision accepts both.
+
+For example, you change the description of a commit two times. The change ID stays, and each version has its own commit ID:
+
+```text
+Change ID   Commit ID   Description
+xyzkmnop    3c4d5e6f    Add the parser and its tests    visible: the current version
+xyzkmnop    1a2b3c4d    Add the parser                  hidden: an earlier version
+xyzkmnop    0123abcd    wip                             hidden: an earlier version
+```
+
+Use a change ID to name your work, because it stays correct after a rewrite. Use a commit ID to name one exact version, such as an earlier one. You can shorten an ID to its first characters, if no other ID of the same type starts with them. `jj log` shows these characters in bold.
+
+This guide also uses these terms:
+
+| Term | Meaning |
+|---|---|
+| `@` | The working-copy commit: the commit that holds your current edits. `@-` is its parent |
+| Working copy | The files on disk. jj records them in `@` at each jj command |
+| Visible commit | A commit that `jj log -r 'all()'` shows. It is usually the current version of its change |
+| Hidden commit | A commit that a rewrite replaced, or that you abandoned. jj keeps it, and its commit ID still finds it |
+| Evolog | The versions of one change, visible and hidden |
+| Divergent change | A change with two or more visible commits. They all have the same change ID ([Converge a divergent change](#converge-a-divergent-change-jj-only)) |
+| Descendants | The commits on top of a commit. When a commit is rewritten, jj rebases its descendants onto the new one |
+| Mutable, immutable | jj refuses to rewrite an immutable commit, such as a commit of the main branch that you pushed. You can rewrite a mutable commit |
+| Operation | One step that changed the repository, such as a commit, a rebase or a save in triad. `jj undo` reverts the last one |
+| Operation log | The list of all operations (`jj op log`) |
+| Revset | An expression that selects commits, such as `@-`, `xyz` or `trunk()..@` |
+
+An operation has an ID too. It uses the characters of a commit ID, so the two look the same. Only `--op` and `jj --at-op` accept an operation ID.
+
+In the examples, `xyz` is a change ID, `0123abcd` is a commit ID and `f5a69619` is an operation ID.
+
+### jj for git users
+
+jj stores its commits in a git repository, so you can use it with the same remotes. It is different from git in four ways that this guide uses:
+
+- **Your edits are always in a commit.** That commit is `@`. jj has no index, and no uncommitted changes: each jj command first records your files in `@`.
+- **You can change old commits.** jj rebases the commits on top for you.
+- **A conflict does not stop a command.** A rebase or a merge always completes, and records the conflict in the commit. You can resolve it immediately or later. There is no `--continue`.
+- **You can undo each step.** `jj undo` reverts the last operation, also a rebase or a save in triad.
+
+| In git | In jj |
+|---|---|
+| `HEAD` | `@-`, the parent of `@`. `@` holds the edits that git calls uncommitted |
+| `git commit -m MSG` | `jj commit -m MSG`. It describes `@`, and starts an empty `@` on top |
+| `git commit --amend` | `jj squash` moves the edits in `@` into its parent. `jj describe -r @-` changes the description of the parent |
+| `git switch X` | `jj new X` starts new work on top of X. `jj edit X` makes X the working-copy commit, so you can change X |
+| `git stash` | `jj new @-` starts new work beside `@`. Your edits stay in their commit |
+| `git merge X` | `jj new @- X` |
+| `git rebase main` | `jj rebase -o main` |
+| `git add -p` | [Select changes](#select-changes) or [Split into commits](#split-into-commits) |
+| `git commit --fixup`, then `git rebase -i --autosquash` | [`triad-merge absorb`](#absorb-working-copy-edits-into-the-commits-that-wrote-the-lines-jj-only) |
+| `git reflog` | `jj op log` for the repository, `jj evolog` for one change |
+| Branch | Bookmark. It does not move when you make a new commit. It moves when jj rewrites its commit |
+
+`jj git init` in a git repository adds jj to it. triad then uses jj there, and `triad-merge stage`, `unstage` and `discard` refuse to run, because jj has no index.
 
 ### From jj's own commands
 
@@ -184,67 +299,86 @@ jj resolve -r xyz src/lib.rs        # a conflict in a different commit; jj rewri
 jj resolve --list                   # the conflicted files, without triad
 jj diff --tool triad                # the files that @ changed, in a list; each opens in the diff window
 jj diff --tool triad src/lib.rs
-jj diff --tool triad -r xyz         # what commit xyz changed
+jj diff --tool triad -r xyz         # the files that change xyz edits
 jj diff --tool triad --from main --to xyz src/lib.rs   # two revisions
 ```
 
-Under `jj resolve`, a save with conflicts left exits with code 1. jj reads the saved markers back, and keeps the conflict that is left in the commit. Cancel (exit 2) does not change the conflict.
+**Conflicts.** Under `jj resolve`, a save with conflicts left exits with code 1. jj reads the saved markers back, and keeps the conflict that is left in the commit. Cancel (exit 2) does not change the conflict.
 
 `jj resolve` supports two sides at most, with each merge tool. It refuses a file whose conflict has more sides, before it starts triad. For such a file, use `triad-merge resolve` ([Resolve a merge of three or more parents](#resolve-a-merge-of-three-or-more-parents-jj-only)).
 
-`install --jj` sets `diff-invocation-mode = "dir"`. Thus jj gives triad two directories that contain the changed files, and triad shows them in a list (§2). `jj diff --tool` gives temporary copies. If a file on the right side is the working copy, triad opens the working-copy file. Thus your edits there stay.
+**Diffs.** jj gives triad two directories that contain the changed files, and triad shows them in a list ([The directory list](#the-directory-list)). These files are temporary copies, with one exception: if a file on the right side is the working copy, triad opens the file on disk. Your edits to that file stay. All other copies open read-only below a banner, because jj deletes them after the diff. To edit a file, run `triad-merge diff PATH`.
 
-All other copies open read-only, below a banner, because jj deletes them after the diff. To edit a file, run `triad-merge diff PATH`. This function must have `diff-do-chdir = false`, which `install --jj` writes.
+`install --jj` writes the two settings that this must have: `diff-invocation-mode = "dir"` and `diff-do-chdir = false`.
+
+The `triad-merge` commands in the sections below do the same work and more, without the `jj` binary.
 
 ### Select changes
 
-`jj split`, `jj squash -i`, `jj commit -i`, `jj restore -i` and `jj diffedit` run a diff editor. After `install --jj`, use `--tool triad` to open Select changes.
+`jj split`, `jj squash -i`, `jj commit -i`, `jj restore -i` and `jj diffedit` run a diff editor. After `install --jj`, use `--tool triad` to open Select changes. You then choose the changes that the command uses.
 
 ```sh
-jj split --tool triad               # the kept changes stay in this commit, the dropped changes go into a new commit
-jj squash -i --tool triad           # move the kept changes into the parent
+jj split --tool triad                       # the kept changes stay in this commit, the dropped changes go into a new commit
+jj split --tool triad src/a.rs src/b.rs     # show only these files
+jj squash -i --tool triad                   # move the kept changes into the parent
 triad-merge install --jj --diff-editor      # use triad without --tool
 ```
 
 Without `--diff-editor`, `install --jj` does not change `ui.diff-editor`. To use the editor of jj again, run `jj config unset --user ui.diff-editor`.
 
-With `jj split`, jj puts the changes you keep and the changes you drop into two commits. To assign changes from `@` to several commits in one pass, use [Split into commits](#split-into-commits).
-
-One window opens for all of the change. The changed files are in a list on the left. At the start, all changes are kept. The note above the list tells you what jj does with your choice. Click the note to read all of it.
+`jj split` makes two commits. To divide `@` between more commits in one pass, use [Split into commits](#split-into-commits).
 
 ![Select changes under jj split: the changed files in a list, one of them kept in part, with the parent, the change and the selected result beside it](../images/edit.png)
 
-- To drop a change, click the circle adjacent to it in the Parent pane (⌘1). To keep it again, click its circle in the Change pane (⌘3). The Selected pane shows the file that jj gets. You can edit that pane.
-- The circle adjacent to a file drops all of the file or keeps all of it. The circle above the list does this for all files. A circle is full if all of the file is kept. It is half full if part of the file is kept. It is empty if the file is dropped.
-- ⌘↓ and ⌘↑ go to the next and the previous change, also across files. In the list, ↑ and ↓ show a file. Space pushes the circle of the file. Enter goes to the panes. ⇧⌘E goes back to the list.
-- Save & Exit (⌘Q), at the right end of the toolbar, writes all files, and jj then continues. Save (⌘S) writes them and keeps the window open. Cancel (⌘W) stops the jj command, and the command changes nothing. After a crash, run the command again. triad then offers your choices again.
+One window opens for all of the change. The changed files are in a list on the left. The note above the list tells you what jj does with your choice. Click the note to read all of it.
 
-To split one change, click line numbers. The bold numbers are the lines in the Selected pane. To drop an added line, click its bold number in the Change pane. To put a removed line back, click its number in the Parent pane. Shift-click gives the same state to all lines since your last click. ⇧⌘L sets the selected lines to off or to on.
+At the start, all changes are kept:
 
-If part of a change is kept, the circles show half full. Removed lines that you put back go above the added lines that you keep. If you want a different order, edit the Selected pane.
+- **Drop or keep a change.** To drop a change, click the circle adjacent to it in the Parent pane (⌘1). To keep it again, click its circle in the Change pane (⌘3).
+- **Drop or keep a file.** Click the circle adjacent to the file. The circle above the list does this for all files.
+- **Read the circles.** A full circle is kept, an empty circle is dropped, and a half-full circle is kept in part.
+- **See the result.** The Selected pane shows the file that jj gets. You can edit that pane.
+- **Use the keys.** ⌘↓ and ⌘↑ go to the next and the previous change, also across files. In the list, ↑ and ↓ show a file, Space pushes the circle of the file, and Enter goes to the panes. ⇧⌘E goes back to the list.
 
-An added or a deleted text file operates in the same way. If you drop all text of an added file, the file is not included. If you drop a deletion, the file comes back. If a file became executable, or stopped as an executable, the toolbar has a button for that change.
+To finish, use one of these buttons:
 
-Some files have no lines that you can choose: a binary file, a symbolic link, an empty file, or a file with only a change of mode or encoding. For these files, two rows replace the panes: Parent and Change. Click the row that you want, or select it with ↑ and ↓.
+- **Save & Exit** (⌘Q) writes all files, and jj then continues.
+- **Save** (⌘S) writes them and keeps the window open.
+- **Cancel** (⌘W) stops the jj command, and the command changes nothing.
 
-A file that contains conflict markers opens below a banner. jj reads the markers back. Thus you must keep or drop each conflict whole.
+After a crash, run the command again. triad then offers your choices again.
 
-To see only some files, give their names: `jj split --tool triad src/a.rs src/b.rs`. If a directory replaced a file, drop the files of the directory to bring back the file.
+#### Keep a part of one change
+
+Click line numbers to choose lines. The bold numbers are the lines in the Selected pane.
+
+- To drop an added line, click its bold number in the Change pane.
+- To put a removed line back, click its number in the Parent pane.
+- Shift-click gives the same state to all lines since your last click. ⇧⌘L changes the state of the selected lines.
+
+Removed lines that you put back go above the added lines that you keep. If you want a different order, edit the Selected pane.
+
+#### Files that are different from usual
+
+- **Added or deleted text file.** It operates in the same way. If you drop all text of an added file, the file is not included. If you drop a deletion, the file comes back.
+- **Executable bit.** If this bit changed, the toolbar has a button for that change.
+- **No lines to choose.** Some files have two rows in place of the panes: Parent and Change. These are binary files, symbolic links, empty files, and files with only a change of mode or encoding. Click the row that you want, or select it with ↑ and ↓.
+- **Conflict markers.** The file opens below a banner. jj reads the markers back, so keep or drop each conflict whole.
+- **A directory that replaced a file.** To bring back the file, drop the files of the directory.
 
 To try this on a disposable repository, run `cd "$(script/gen-jj-repo split-functions)"` from the triad source (`docs/test-repos.md`).
-
-The `triad-merge` commands below do the same work and more, without the `jj` binary.
 
 ### Resolve conflicts in the working copy
 
 ```sh
-triad-merge resolve           # the first conflicted file, then the next after each save
-triad-merge resolve src/lib.rs
+triad-merge resolve                         # the first conflicted file, then the next after each save
+triad-merge resolve src/lib.rs              # one file
+triad-merge resolve --headless src/lib.rs   # no window: write the automatic merge, with markers for the conflicts
 ```
 
-These commands open conflicts of any number of sides. `jj resolve` opens conflicts of two sides only ([Resolve a merge of three or more parents](#resolve-a-merge-of-three-or-more-parents-jj-only)).
+These commands open conflicts of any number of sides.
 
-Each save is a separate jj operation, `save PATH in triad`. `jj undo` reverts it. A save with conflicts left exits with code 1. The commit keeps them as a conflict with fewer hunks. You can make new commits on it, and come back later:
+Each save is a separate jj operation, `save PATH in triad`, and `jj undo` reverts it. You can save before all conflicts are resolved. The exit code is then 1, and the commit keeps the conflicts that are left. You can make new commits on it, and come back later:
 
 ```sh
 triad-merge resolve a.rs      # resolve two of three conflicts and save
@@ -253,17 +387,15 @@ jj edit xyz                   # back to the conflicted commit
 triad-merge resolve a.rs      # finish
 ```
 
-In a commit with descendants, each save rebases them, as each jj rewrite does. A descendant of a partly resolved commit can show more than two sides for a conflict. The reason is that jj [rebases a conflicted file](https://docs.jj-vcs.dev/latest/technical/conflicts/) as a combination of whole versions of the file. triad shows each version in a separate pane. If you resolve the conflict in the ancestor, triad also removes it from all descendants.
+**Descendants.** Each save rebases the descendants of the commit, as each jj rewrite does. A descendant of a partly resolved commit can show more than two sides for a conflict. The reason is that jj [rebases a conflicted file](https://docs.jj-vcs.dev/latest/technical/conflicts/) as a combination of whole versions of the file. triad shows each version in a separate pane. If you resolve the conflict in the ancestor, triad also removes it from all descendants.
 
-To resolve without a window, run `triad-merge resolve --headless src/lib.rs`. It writes the automatic merge, with markers for the conflicts.
-
-If one side deleted the file, the pane of that side is empty. Pick that side for each conflict to delete the file. The same occurs if you remove all the text of the result. triad then deletes the file when you save. If the file of a different side is also empty, triad cannot know which side you want. It refuses the conflict, and you keep or delete the file by hand.
+**Deleted files.** If one side deleted the file, the pane of that side is empty. To delete the file, pick that side for each conflict, or remove all the text of the result. triad then deletes the file when you save. If the file of a different side is also empty, triad cannot know which side you want. It refuses the conflict, and you keep or delete the file by hand.
 
 ### Resolve a merge of three or more parents (jj only)
 
 A jj commit can have any number of parents. If three parents change the same lines, the file has a conflict with three sides.
 
-`jj resolve` gives a merge tool two sides and their base, never more. **This limit is in jj, not in triad.** For a file with more sides, it stops before it starts a tool. The result is the same with triad, with each other merge tool, and with `:builtin`, the merge editor of jj. jj 0.48 prints:
+**`jj resolve` cannot open such a conflict.** It gives a merge tool two sides and their base, never more. This limit is in jj, not in triad. It is the same with each other merge tool, and with `:builtin`, the merge editor of jj. jj 0.48 prints:
 
 ```
 Caused by: The conflict at "orders.py" has 3 sides. At most 2 sides are supported.
@@ -271,7 +403,7 @@ Caused by: The conflict at "orders.py" has 3 sides. At most 2 sides are supporte
 
 The one exception in jj is `jj resolve --tool :editor`. It opens the file in your text editor, and you edit the conflict markers by hand.
 
-`triad-merge resolve` reads the conflict from the repository, and shows all the sides:
+**`triad-merge resolve` can.** It reads the conflict from the repository, and shows all the sides:
 
 ```sh
 jj new one two three                # a merge commit with three parents
@@ -290,6 +422,8 @@ To resolve the merge:
 2. Click the pick target (`◐`) of the side that you want. To keep more than one side, click their targets in the sequence that you want. You can also click line numbers to pick lines, or type in the result.
 3. Do the same for each conflict, then click Save & Exit (⌘Q). triad writes the result into the merge commit.
 
+The window is different from a merge of two sides in these ways:
+
 - **Sides.** Each side has its own pane, in the order of the parents. The title gives the change ID and the description of the parent. Sides 1 to 4 each have a colour, and the result shows the text of a side in the colour of that side. From side 5, the four colours repeat. The Left button (⌘1) picks side 1, and the Right button (⌘3) picks side 2. For the other sides, use the pick targets.
 - **Sides that cancel.** triad counts the sides as jj shows them: jj removes pairs of terms that cancel. Thus one conflict in a file can keep fewer sides than the file has, such as `2 of 3 sides`. A side that jj removes from a conflict has no colour and no `!` there.
 - **Strips.** The window opens at most five panes, or fewer in a narrow window. The other sides are narrow strips with their number. To open a strip, click it. To give more space to the other panes, click the button after the title of a pane. The pane becomes a strip with the number of its side, or `B` for the base. The strip keeps the `!` of each conflict of that pane. This does not change the merge.
@@ -299,19 +433,102 @@ A rebase can also make a conflict of more than two sides in a commit with one pa
 
 To try this on a disposable repository, run `cd "$(script/gen-jj-repo sides)"` from the triad source, then `triad-merge resolve s.txt`.
 
+### Resolve conflicts in mutable commits (jj only)
+
+jj records conflicts in commits, so a rebase never stops before it is complete. After it, several commits can contain conflicts. triad resolves each conflict in its commit. You do not run `jj edit`, and `@` does not move.
+
+```sh
+triad-merge stack                             # a window with the conflicted mutable commits, newest first
+triad-merge stack 'trunk()..@'                # a different revset
+triad-merge stack --list                      # print the list
+triad-merge resolve src/lib.rs -r xyz         # resolve one file in commit xyz
+triad-merge resolve src/lib.rs -r '@-'
+triad-merge resolve src/lib.rs -r 'description(wip) & mine()'
+```
+
+<img src="../images/stack.png" width="420" alt="The stack window: four conflicted commits, each with its conflicted files">
+
+1. Start with the lowest commit in the list. A commit gives its conflicts to the commits above it.
+2. Click a path to open its conflict in the merge window. Alternatively, select it with ↑ and ↓ and press Enter. Only one merge window can be open at a time.
+3. Resolve the conflict and save. triad writes the result into that commit, rebases its descendants and makes the list again. It tells you what the save did.
+4. Continue until the list is empty. To stop earlier, close the stack window, or press Escape or ⌘W.
+
+The exit code is 0 if no conflicted commit is left, and 1 if conflicted commits are left. If no commit has a conflict, `stack` opens no window and exits with code 0. `stack --list` exits with the same codes.
+
+#### Read the list
+
+Each commit shows its change ID and summary, then its conflicted paths. If the change is divergent, the commit ID shows too, because the change ID does not tell the copies apart. `@` on lime marks the working-copy commit. To see the full IDs, the date and the full description of a commit, put the pointer on it.
+
+`(inherited)` marks a path whose parent also has a conflict there. Resolve the parent first. Frequently, this also removes the conflict from the child. If the path is muted, the child has the same content there as its parent, so the resolution of the parent always resolves it.
+
+You can open an inherited path. A banner then gives the commit in the list where the conflict starts. Each conflict that the parent also has shows grey side colours, grey marks and an `inherited` pill, not orange (`color-inherited`). If you resolve it in the child first, it will probably conflict again after you resolve that commit.
+
+`--json` gives the commit where the conflict starts as the `origin` of each path, and `untouched` for a muted path.
+
+#### See the effect of a save
+
+A save can add or remove conflicts in the descendants. In the window, Save and Save & Exit first calculate this effect, and change nothing during this step. If the conflicts of a descendant change, triad shows them and asks first. Save writes. Keep Editing writes nothing. The result stays locked until you answer and the save is complete.
+
+To see the effect before you save, click Preview Save while a merge window is open. It records a snapshot of the working copy, as each jj command does. It changes nothing else.
+
+On the command line, the report shows each descendant with its conflicted paths before and after the save:
+
+```sh
+triad-merge resolve src/lib.rs -r xyz --headless --dry-run   # what the automatic merge would do; changes nothing
+triad-merge resolve src/lib.rs -r xyz --headless
+```
+
+```
+resolved src/lib.rs in xyz
+  pqr: src/lib.rs -> none
+```
+
+`-r` accepts a revset that gives one commit, with your revset aliases. A revset that gives no commit, or more than one, is an error. `-r` first records a snapshot of the working copy.
+
+#### When triad refuses a save
+
+triad writes nothing in these conditions:
+
+- **The commit is immutable.** triad uses the `revset-aliases` of your jj config to know this, as jj does.
+- **The conflict in the commit changed** after triad read it, or after the last save of triad. An example is a `jj rebase` while the window was open. Open the conflict again.
+- **The repository changed after the preview**, for example because of a different jj command. Save again to see a new preview.
+
+#### When the working copy cannot update
+
+A save into a commit can succeed when triad cannot update the files on disk, for example in a read-only folder. The save stays, and triad asks you to correct the cause. It then offers Update Working Copy, which does the same as `jj workspace update-stale`. On the command line, triad tells you to run that command.
+
+If you edited files in the meantime, triad does not do the update. Run `jj workspace update-stale`, which first records your edits.
+
+### Reuse an earlier resolution (jj only)
+
+A change can return to a conflict that it had before, for example after `jj restore --from` an earlier version. The resolution that you gave then is in the evolog of the change. `--reuse` uses it.
+
+```sh
+triad-merge resolve src/lib.rs --reuse --headless             # use each earlier resolution, then save
+triad-merge resolve src/lib.rs --reuse --headless --dry-run   # tell how many it would use; write nothing
+triad-merge resolve src/lib.rs -r xyz --reuse --headless      # in commit xyz
+```
+
+It prints `reused 2 earlier resolutions`. Then it saves as `resolve --headless` does. A conflict without an earlier resolution stays. `--commands` runs after the reuse.
+
+A rebase can make a conflict after you resolved it. That conflict contains your resolution as one side, so it agrees with no earlier conflict. Pick that side.
+
 ### Diff the working copy
 
 ```sh
-triad-merge diff src/lib.rs        # against @-; edits save to the working copy
+triad-merge diff src/lib.rs        # one file against @-; edits save to the working copy
 triad-merge diff                   # the changed files against @-, in a list
 triad-merge diff --rev 'trunk()'   # the changed files against trunk()
 ```
 
-`triad-merge diff` without a file first records a snapshot of the working copy, as the jj commands do. It then shows a list of the files that are different. Each file opens against the revision. Edits save to the working copy.
+`triad-merge diff` without a file first records a snapshot of the working copy, as the jj commands do. It then shows a list of the files that are different. Each file opens with the revision on the left and the working copy on the right. Edits save to the working copy.
 
 If `@` is a merge, the left side is the file in the merge of the trees of the parents, as `jj diff` shows it.
 
-A conflicted file opens in the merge window, never as conflict markers. If the working-copy file contains the conflict, the merge window resolves it, as `triad-merge resolve` does. The left side can contain a conflict that jj stores, while the working-copy file has no conflict. Then a read-only merge window shows the conflict. Each region shows the text that the file has for it. This applies to `diff PATH`, `--rev`, `--op` and the list.
+**Conflicted files.** These open in the merge window, never as conflict markers. This applies to `diff PATH`, `--rev`, `--op` and the list.
+
+- If the working-copy file contains the conflict, the merge window resolves it, as `triad-merge resolve` does.
+- If only the left side contains a conflict, the merge window is read-only. Each region shows the text that the working-copy file has for it.
 
 **Show as diff** in the banner of the merge window shows the related diff, with the markers, in the same window. **Show as merge** shows the merge again. Each view keeps its position, and the merge keeps your picks.
 
@@ -327,7 +544,7 @@ triad-merge diff src/lib.rs --rev '@--'
 
 The left side is read-only. The right side is the working-copy file, and edits save there. If the file does not exist at the revision, the left side is empty, and its title ends with "(no file)".
 
-To compare two revisions when neither is the working copy, use `jj diff --tool triad --from abc --to xyz` (§3, "From jj's own commands").
+To compare two revisions when neither is the working copy, use `jj diff --tool triad --from abc --to xyz` ([From jj's own commands](#from-jjs-own-commands)).
 
 ### Diff against the version before the last change
 
@@ -349,24 +566,26 @@ The left side is the file in the parent of that commit, and is read-only. Its ti
 
 ### Diff against an earlier state of the working copy (jj only)
 
-jj records a snapshot of the working copy at each jj command. The operation log of jj keeps each snapshot. Thus code that you wrote over between two commits is still available.
+jj records a snapshot of the working copy at each jj command, and the operation log keeps each one. Thus code that you wrote over between two commits is still available.
 
 ```sh
 triad-merge history src/lib.rs                  # a window with each version of the file, newest first
 triad-merge history src/lib.rs --limit 20       # the newest 20; reads no more of the log
 triad-merge history src/lib.rs --list           # print the list
-triad-merge diff src/lib.rs --op f5a69619   # one version against the working copy
+triad-merge diff src/lib.rs --op f5a69619       # one version against the working copy
 ```
-
-`history` opens a window with a list of the versions. Each version is below the operation where it first occurred. To see what a version changed, click it. Alternatively, select it with ↑ and ↓ and press Enter. The version before it is on the left, and this version is on the right. The two sides are read-only.
-
-To compare a version with the working-copy file, click the compare button at the end of its row, or press Space. The version is on the left, and the file is on the right. Copy lines back and save to restore them. If the file has a conflict now, the compare button opens the conflict in the merge window, as `triad-merge resolve` does. A version that contains a conflict opens in a read-only merge window (§3, Compare a change with an earlier version of itself).
-
-Only one diff window can be open at a time. When it closes, the list loads again, and a save shows as a new version at the top. To exit with code 0, close the history window, or press Escape or ⌘W.
 
 <img src="../images/history.png" width="600" alt="The history window: seven versions of src/upload.py, newest first, each with its operation, local time, description and a compare icon button">
 
-The windows show times as `jj log` does, in local time: `2026-11-13 15:35:02`. `--list` prints the same list, with each time in its own offset:
+`history` lists the versions of one file. Each version is below the operation where it first occurred.
+
+- **See what a version changed.** Click it, or select it with ↑ and ↓ and press Enter. The version before it is on the left, and this version is on the right. The two sides are read-only.
+- **Get lost text back.** Click the compare button at the end of the row, or press Space. The version is on the left, and the working-copy file is on the right. Copy lines to the right and save.
+- **Conflicts.** If the file has a conflict now, the compare button opens it in the merge window, as `triad-merge resolve` does. A version that contains a conflict opens in a read-only merge window ([Versions with conflicts](#versions-with-conflicts)).
+
+Only one diff window can be open at a time. When it closes, the list loads again, and a save shows as a new version at the top. To exit with code 0, close the history window, or press Escape or ⌘W.
+
+The windows show times as `jj log` does, in local time: `2026-11-13 15:35:02`. `--list` prints the same list, with the operation ID first and each time in its own offset:
 
 ```
 15eaadca 2026-11-13T15:35:02+00:00 snapshot working copy
@@ -376,182 +595,151 @@ f09f484b 2026-11-13T15:35:02+00:00 add workspace 'default' (absent)
 
 `(absent)`, `(conflict)` and `(other)` mark an operation where the path had no file, a conflict, or a symlink or a directory. The history shows versions from jj snapshots. jj records one snapshot for each jj command, or more if the jj file watcher is on.
 
-To compare a file with its version at an operation, run `triad-merge diff PATH --op OP`. This opens the comparison directly. The version at `OP` is on the left, and the working-copy file is on the right. `--op` accepts the same values as `jj --at-op`: an ID prefix, `@` or `@-`.
+`triad-merge diff PATH --op OP` opens one comparison directly. The version at `OP` is on the left, and the working-copy file is on the right. `--op` accepts the same values as `jj --at-op`: the start of an operation ID, `@` or `@-`. Here, `@` is the current operation, not the working-copy commit.
 
 ### Compare a change with an earlier version of itself (jj only)
 
-jj keeps each version of a change in its evolog: each snapshot, describe, rebase and squash. `diff --since` shows what changed in a change since an earlier version, without the effect of a rebase. For this, triad first rebases the earlier version onto the parents of the change, as `jj interdiff` does.
+This answers a question such as "what did I edit in this change since the review?". jj keeps each version of a change in its evolog: a snapshot, a new description, a rebase and a squash each make one. `diff --since` compares an earlier version with the current one.
+
+A rebase also brings in the edits of other commits. To leave them out, triad first rebases the earlier version onto the parents of the change, as `jj interdiff` does. The diff then shows only the edits to the change itself.
 
 ```sh
 triad-merge evolog                           # a window with the versions of the change of @
-triad-merge evolog -r xyz --list --limit 5   # print the newest 5 of change xyz
+triad-merge evolog -r '@-'                   # the change below @
+triad-merge evolog -r xyz --list --limit 5   # print the newest 5 versions of change xyz
 triad-merge diff --since 0123abcd            # a window with the files that the change of @ edited since
 triad-merge diff src/lib.rs --since 0123abcd # one file, in the diff window
-triad-merge diff --since 0123abcd -r xyz --inspect --json
-triad-merge evolog -r '@-'                   # the change below @
 triad-merge diff --since 0123abcd -r '@-'    # the change below @ since version 0123abcd
+triad-merge diff --since 0123abcd -r xyz --inspect --json
 ```
 
-`evolog -r`, `diff --since` and its `-r` each accept a revset that gives one commit, with your revset aliases. A revset that gives no commit, or more than one, is an error. `--since` also accepts the commit ID of a hidden version, as `evolog` shows it.
+`-r` gives the change, and `--since` gives the earlier version. Each accepts a revset that gives one commit, with your revset aliases. A revset that gives no commit, or more than one, is an error. An earlier version is a hidden commit, and its change ID gives the current version. Thus use its commit ID for `--since`, as `evolog` shows it.
 
-`evolog` opens a window with a list of the versions. Each row shows the commit, the time and description of the operation that wrote the version, and `(conflict)` if the version contains one. The top row is the current version. Its mark is `@` if the change is the change of the working copy. Otherwise its mark is `current`. After triad does its check, a version without file changes shows muted with `(no changes)`. An example is a version that a `jj describe` replaced.
-
-Select a version with a click, or with ↑ and ↓. The lower half then shows the files that the change edited since that version, as `diff --since COMMIT` does. If no file is different, it shows `No difference from the current version.` Press Enter to move to the files. Then press Enter, or click a file, to open it in the diff window. The earlier version is on the left. Escape goes back to the versions.
-
-Only one diff window can be open at a time. If you open a different file, triad brings the diff window to the front. To exit with code 0, close the evolog window, or press Escape or ⌘W.
+#### The evolog window
 
 <img src="../images/evolog.png" width="520" alt="The evolog window: nine versions of a change, newest first, the top one marked @; below them the three files the change edited since the selected version">
 
-The directory window of `diff --since` has the title `CHANGE since SHORT`. A file opens in the diff window. The earlier version, after the rebase, is on the left, and the change is on the right. The two sides are read-only, because the comparison is between two commits, not between files on disk.
+The top half lists the versions. The top row is the current version, with the mark `@` if the change is that of the working copy, and `current` if not. Each row shows the commit ID, then the time and description of the operation that wrote the version. `(conflict)` marks a version that contains one. A version without file changes shows muted with `(no changes)` after triad does its check. An example is a version that a `jj describe` replaced.
 
-A conflicted version opens in a read-only merge window. This applies to the evolog, `diff --since` and `history`. If the later version contains the conflict, the window shows it unresolved. The earlier version can contain the conflict, and the later version can have resolved it. Then each region shows the resolution of the later version. If the later version also changed the lines around a region, that region keeps its mark, and the banner tells you. **Show as diff** and **Show as merge** change the window between the merge and the diff of the two versions. ⌘W in each view goes back to the list.
+1. Select a version with a click, or with ↑ and ↓. The lower half shows the files that the change edited since that version, or `No difference from the current version.`
+2. Press Enter to move to the files.
+3. Press Enter again, or click a file, to open it in the diff window. The earlier version is on the left. If a diff window is already open, triad brings it to the front.
 
-`evolog --list` prints the same list, with one line for each version. The ID of the operation follows the commit. Each time is in its own offset:
+Escape goes from the files back to the versions. To exit with code 0, close the evolog window, or press Escape or ⌘W there.
+
+`evolog --list` prints the same list. Each line gives the commit ID of the version, then the ID, the time and the description of the operation that wrote it. Each time is in its own offset:
 
 ```
 5c0e9a3b 6f1d0a27 2026-11-22T10:04:11+01:00 rebase commit
 0123abcd 3a9c55e1 2026-11-22T09:58:40+01:00 snapshot working copy
 ```
 
-The `--inspect` list exits with code 0 if nothing is different, for example after only a rebase. It exits with code 1 if files are different. A file that the rebase leaves conflicted opens in the merge window. Its diff, under **Show as diff**, shows jj conflict markers in the `snapshot` style, with each side whole. `ui.conflict-marker-style` does not change this style.
+#### The window of `diff --since`
 
-### Converge a divergent change (jj only)
+This window lists the same files as the lower half of the evolog window. Its title is `CHANGE since SHORT`. A file opens with the earlier version, after the rebase, on the left, and the current version on the right. The two sides are read-only, because the comparison is between two commits, not between files on disk.
 
-A change is divergent when two or more visible commits have its change ID. `jj log` shows `/0`, `/1` and so on after the ID of each copy. This occurs, for example, when you edit a change on two computers. `converge` replaces these copies with one commit, as `jj converge` does. If you know git, first read [Divergent changes and branches that diverge](#divergent-changes-and-branches-that-diverge).
+With `--inspect`, the command prints the list. It exits with code 0 if nothing is different, for example after only a rebase, and with code 1 if files are different.
 
-```sh
-triad-merge converge                             # a window with the divergent changes
-triad-merge converge -r 'change_id(xyz)'         # only change xyz
-```
+#### Versions with conflicts
 
-<img src="../images/converge.png" width="520" alt="The converge window: two divergent changes; the open one has an outline round its values and its two copies, a red triangle with the number of its conflicts, and a button for each copy at the parents and the description; below them a conflicted file and two merged files">
+A conflicted version opens in a read-only merge window. This applies to `evolog`, `diff --since` and `history`.
 
-The window lists the changes, with the lowest change at the bottom, and opens on that change. For each change, triad merges the files of all the copies into one new commit, the merged commit. The window is a preview: triad writes nothing until you click Done. An outline marks the selected change, which shows the values of the merged commit over the copies. The copies have the numbers of jj: `/0` is `CHANGE/0` on the command line. jj finds the parents, the description, the author and the files from the evolog of the change. If only one copy changed a value, that value goes into the merged commit. If the copies changed a value in different ways, the window starts with that of the newest copy.
+- If the later version contains the conflict, the window shows it unresolved.
+- If only the earlier version contains it, each region shows the resolution of the later version. If the later version also changed the lines around a region, that region keeps its mark, and the banner tells you.
+- With `diff --since`, the rebase of the earlier version can itself leave a conflict. The file then opens in the merge window too.
 
-1. Read the description, and edit it if necessary. To take the value of a different copy, click the number of the copy in the row of the value. You can also select a copy with ↑ and ↓, then press P, D or A for its parents, description or author. The parents and the author show only when they are different between the copies. Other parents can change the files.
-2. Fix each file under `Conflicted`. Click the file, resolve it in the merge window and save. The title of each pane has the number of its copy, such as `/0`. Three or more copies show in one pane each. The file then moves to `Merged`. The row of each change with a conflict has a red triangle and counts its conflicts. Click the row to see the files of that change. A file marked `(inherited)` has its conflict from a lower change. Fix it there, and it goes from the changes above. A row that shows only `inherited conflicts` has nothing for you to fix. A row that shows `descriptions differ` takes the description of the newest copy. Click the row to read the other one.
-3. Examine the files under `Merged`, if you want. Click a file to open it, with the parents on the left and the merged commit on the right. You can edit the right side. Save, then close the window.
-4. Click Done, or press Enter on a copy.
+**Show as diff** and **Show as merge** change the window between the merge and the diff of the two versions. The diff shows jj conflict markers in the `snapshot` style, with each side whole. `ui.conflict-marker-style` does not change this. ⌘W in each view goes back to the list.
 
-Done writes all the changes in one operation, and the window closes. `jj undo` reverts it. The button is off until each conflict is fixed, and its tooltip gives the reason. The line at the bottom counts the conflicts and the descendants that rebase. To converge only one change, name it with `-r`.
+### Split into commits
 
-If one change is on top of another, fix the lower one first, then continue up the list. A change to its files can change the files of the one above, and triad then drops the files that you saved there. A warning tells you.
-
-triad cannot open some conflicts, such as those of binary files. Click the file to see the reason. Done then asks you before it writes the conflict into the commit. You can resolve it later (`triad-merge stack`).
-
-The descendants of each copy rebase onto the new commit. The local bookmarks of the copies and `@` move to it.
-
-The same operation without a window:
+Divide the work in `@` between new commits, for example one commit for each task. You can send a file, a hunk or single lines to a commit. The new commits go below `@`. `@` keeps its change ID and its description, and gets the changes that you do not send.
 
 ```sh
-triad-merge converge --list                      # each divergent change, with its copies
-triad-merge converge --headless --dry-run        # what the converge does; writes nothing
-triad-merge converge --headless                  # write it
-triad-merge converge --headless -r 'change_id(xyz)' --description-of 0123abcd
+triad-merge split                                 # open Split into commits
+triad-merge split -r @-                           # split the parent of @
 ```
 
-If you must choose a value, `--headless` names its flag and shows the value of each copy:
+<img src="../images/split.png" width="1200" alt="Split into commits: Absorb in the title bar, a column with four files over @ and three new commits, each with its number on a chip of its colour and its description, and the panes of discounts.py with one line of a rewritten function going to commit 3 on a purple band and its other lines to commit 2 on an orange band">
 
-- `--parents-of COPY` takes the parents of a copy.
-- `--description-of COPY` takes the description of a copy, and `-m MESSAGE` gives a new one.
-- `--author-of COPY` takes the author of a copy.
+A column at the left holds the files of `@`, with `@` and the new commits under them. The panes of the current file are at the right. Each change starts in `@`.
 
-`COPY` is a commit ID, or a different revset that gives one copy. If the new commit contains a conflict, the exit code is 1. Resolve it with `triad-merge stack` or `triad-merge resolve -r CHANGE`.
+1. Click **Add commit** (+), over the commits, for each commit that you want, up to nine. Type its description.
+2. Select a change in the `@` pane, then press the number of its commit. Use ⌘↓ and ⌘↑ to move between changes across files.
+3. Click **Done**. triad writes all the commits in one operation.
 
-`converge` does not change an immutable copy. If you pushed one copy to `main`, `--list` names that copy, and there is nothing to converge. `jj abandon` then removes the copy that you do not want.
+#### Send changes to a commit
 
-#### Divergent changes and branches that diverge
+- **A change.** Select it, then press 1 to 9 to send it to a commit, or 0 to keep it in `@`. A click on its dot, gutter mark or deletion gap sends it to the next commit.
+- **Lines.** Select lines of a hunk in the `@` pane, or removed lines in the `@-` pane. Then press 1 to 9, or 0 to keep them in `@`. Only those lines move, and the hunk stays current.
+- **A file.** Press ⇧1 to ⇧9 to send all its changes to a commit, or ⇧0 to keep them in `@`.
+- **The menus.** The context menus in the file list and the `@` pane offer the same commands for a file or a change.
 
-Branches diverge when people add new commits, in git and in jj. A change becomes divergent when one existing change is rewritten in two ways. Only jj has divergent changes.
+The × on a commit removes it. If changes go to that commit, triad asks first, and the changes go back to `@`.
 
-| | Branches that diverge | A divergent change |
-|---|---|---|
-| Cause | Two people add different commits to the same parent | One change is rewritten in two ways, for example by an edit, a new description or a rebase |
-| Change IDs | Each commit has its own | The copies share one |
-| What you want | To keep all the commits | To have one commit again |
-| Solution | A merge (`jj new B C`) or a rebase | `converge` |
+#### Read the marks
 
-```text
-Branches that diverge            A divergent change
+The dots and gutter marks show the colour of the commit that a change goes to. With one new commit, the marks are `●` for that commit and `○` for `@`. With more commits, the marks show a commit number or `@`. Each line in the `@` pane shows the colour of its commit. The `@-` pane shows the original lines in grey, and the mark of a line shows its commit.
 
-A ─┬─ B  (change qrs)            zxy (hidden) ─┬─ zxy/0  (commit 1a2b)
-   └─ C  (change tuv)                          └─ zxy/1  (commit 3c4d)
+The window lists skipped paths over the footer, with the reason. These stay in `@`: conflicted paths, binary files and changed files with too many lines (more than 8,388,608 by default).
 
-Lines go from parent to child    Lines go from the old version to the new versions
-```
+#### Set where the commits go
 
-A commit never changes, in git or in jj. An amend or a rebase writes a new commit with a new commit ID. jj adds the change: it has a stable change ID, and each rewrite gives it a new commit. You can thus modify a change, and its ID stays the same.
+The button next to **Add commit** sets the placement, and the footer shows the result:
 
-git has no such ID. If two people amend the same git commit, git shows two commits with no relation between them. In jj, the two commits have the same change ID, and the evolog records the earlier versions of each. jj can thus find the version that the copies come from, and merge the copies against it.
+- **Under @** is the default. Commit 1 goes on the parents of `@`, commit 2 goes on commit 1, and `@` goes on the last commit.
+- **Parallel** puts each commit on the parents of `@`. `@` keeps only the changes that stay.
 
-To keep only one copy, remove the other with `jj abandon COMMIT`. To keep both as different changes, give one a new change ID with `jj metaedit --update-change-id COMMIT`. `COMMIT` is the commit ID of a copy.
+**Parallel** is possible only if `@` has no children. If `@` gets children while the button shows **Parallel**, Save and Done are off after a refresh until you click the button.
 
-`jj converge` asks its questions in the terminal, and does not open triad. It writes file conflicts into the new commit, and you resolve them later. `triad-merge converge` lets you resolve them in its window before it writes the commit.
+#### Write the commits
 
-### Reuse an earlier resolution (jj only)
+Each new commit must have a change and a description. The status line and the tooltip of **Done** name the first commit that lacks one.
 
-A change can return to a conflict that it had before, for example after `jj restore --from` an earlier version. The resolution that you gave then is in the evolog of the change. `--reuse` uses it.
+- **Done**, or Enter in the files or panes, writes the commits and closes the window.
+- **Save** writes the commits, lists them with their change IDs and keeps the window open. You can then assign the changes that stay in `@`.
+- **Undo** is on after a Save. It puts back the commits and the files from before the last Save, and lists the changes again. It is available until something else changes the repository. git has no operation log, so in git the window has no Undo.
+- **Absorb** (jj only) sends the rest of the hunks to the commits that last changed their lines. It opens the absorb window in the same window, and keeps the new commits, their descriptions and the changes that you sent to them. **Done** there writes all of it in one operation.
+  - While triad lists the hunks for absorb, the changes and the descriptions do not change. If you close the window then, triad asks first.
+  - If the repository changed after the last list, Split into commits stays open with your choices and shows the error. Click Refresh and choose again.
+  - The commits of an earlier Save keep their rows. Until the absorb window writes, its **Undo** undoes that Save.
+
+After the window closes, `jj undo` reverts a split.
+
+#### Split without a window
+
+List the changes first. Then give each change a commit, and write with `--apply`:
 
 ```sh
-triad-merge resolve src/lib.rs --reuse --headless             # use each earlier resolution, then save
-triad-merge resolve src/lib.rs --reuse --headless --dry-run   # tell how many it would use; write nothing
-triad-merge resolve src/lib.rs -r xyz --reuse --headless      # in commit xyz
+triad-merge split --list                          # number each change of @
+triad-merge split src/ --list                     # only the changes under src/
+triad-merge split -m "Validate rows" -m "Format the output" \
+  --to 1=1 --to 2=1 --to 3=2 --apply --listed-at TOKEN   # changes 1 and 2 into commit 1, change 3 into commit 2
+triad-merge split -m "Add the header" \
+  --to 4:+12-14=1 --apply --listed-at TOKEN      # added lines 12 to 14 of hunk 4 into commit 1
 ```
 
-It prints `reused 2 earlier resolutions`. Then it saves as `resolve --headless` does. A conflict without an earlier resolution stays. `--commands` runs after the reuse.
+The first line of the list gives the token for `--listed-at`. If the repository changes after the list, list the changes again. Each subsequent line gives the number and the path of a change. A hunk then gives its lines, and a whole file gives its kind: `added`, `deleted`, `mode` or `other`. A deleted text file gives one hunk, so you can send some of its lines to a commit. A binary file shows as `skipped`.
 
-A rebase can make a conflict after you resolved it. That conflict contains your resolution as one side, so it agrees with no earlier conflict. Pick that side.
+- `-m` describes a new commit. The first `-m` is commit 1.
+- `--to N=K` sends change N into commit K. Changes without `--to` stay in `@`.
+- `--to N:+A-B=K` sends the added lines A to B of hunk N, by their numbers in the file in `@`.
+- `--to N:-A-B=K` sends removed lines, by their numbers in the parent.
+- `--parallel` puts each commit on the parents of `@`. It refuses a `@` that has children.
 
-### Resolve conflicts in mutable commits (jj only)
+A commit gets the removed lines that it does not take, then the added lines that it takes.
 
-jj records conflicts in commits, so a rebase never stops before it is complete. triad resolves the conflicts in their commits, without `jj edit`.
+#### Split a commit other than `@`
 
-```sh
-triad-merge stack                     # a window with the conflicted mutable commits, newest first
-triad-merge stack 'trunk()..@'        # a different revset
-triad-merge stack --list              # print the list
-triad-merge resolve src/lib.rs -r xyz # resolve in commit xyz; @ does not move
-triad-merge resolve src/lib.rs -r '@-'
-triad-merge resolve src/lib.rs -r 'description(wip) & mine()'
-```
+Give `-r REV` to split a different mutable commit. The text above then applies to that commit in place of `@`, with these differences:
 
-`stack` opens a window with a list of the commits. Each commit shows its change ID and summary, then its conflicted paths. A divergent change has an ID that two commits share. It also shows its commit ID. The working-copy commit has the jj mark `@`, on lime, if it is in the list. To see the full IDs, the date and the full description of a commit, put the pointer on it.
-
-`(inherited)` marks a path whose parent also has a conflict there. Resolve the parent first. It is below the child in the list. Frequently, triad then also removes the conflict from the child. A muted inherited path has no change in the child: the commit has the same content there as its parent. Thus, when you resolve the parent, you also resolve this path.
-
-If you open an inherited path, a banner across the merge window gives the commit in the list where its conflict starts. Each conflict that the parent also has shows grey side colours, grey marks and an `inherited` pill, not orange (`color-inherited`). If you save a resolution in the child first, it will probably conflict again after you resolve that commit. `--json` gives that commit as the `origin` of each path, and `untouched` for a muted path.
-
-To open the conflict of a path in the merge window, click the path. Alternatively, select it with ↑ and ↓ and press Enter. This operates as `resolve -r` does. Only one merge window can be open at a time. After each save, triad makes the list again, and tells you what the save did.
-
-If a merge window is open, Preview Save shows the effect of a save on the conflicts of each descendant. As each jj command does, Preview Save first records a snapshot of the working copy. It changes nothing else. To end the run, close the stack window, or press Escape or ⌘W. The exit code is 0 if no conflicted commit is left, and 1 if conflicted commits are left. If no commit has a conflict, `stack` opens no window and exits with code 0.
-
-<img src="../images/stack.png" width="420" alt="The stack window: four conflicted commits, each with its conflicted files">
-
-`stack --list` prints the same list, and exits with the same codes.
-
-`-r` accepts a revset that gives one commit, with your revset aliases, as `stack` does. It first records a snapshot of the working copy. A revset that gives no commit, or more than one, is an error.
-
-Each save to `-r` rewrites the commit and rebases its descendants, as each jj rewrite does. The headless report shows each descendant with its conflicted paths before and after the save:
-
-```sh
-triad-merge resolve src/lib.rs -r xyz --headless --dry-run   # what the automatic merge would do; changes nothing
-triad-merge resolve src/lib.rs -r xyz --headless
-```
-
-```
-resolved src/lib.rs in xyz
-  pqr: src/lib.rs -> none
-```
-
-In the window, Save and Save & Exit first calculate the effect of the save. They change nothing during this step. If the save changes the conflicts of a descendant, triad asks first. It shows each such descendant as above. Save writes. Keep Editing writes nothing. The result stays locked during the preview, the confirmation and the save. Keep Editing unlocks the result and starts its journal again.
-
-jj refuses to write to an immutable commit, and triad also refuses. triad uses your `revset-aliases` for this. triad also refuses a save if the conflict in the commit changed after triad read it, or after the last save of triad. An example is a `jj rebase` while the window was open. triad then writes nothing, and you must open the conflict again. A save also stops if the repository changed after its preview, for example because of a different jj command. Save again to see a new preview.
-
-If triad cannot update the working copy after a save into a commit, the save stays. triad asks you to correct the cause, for example a read-only folder. Then triad offers Update Working Copy, which does the same as `jj workspace update-stale`. If you edited files while the working copy was stale, triad does not do the update. Run `jj workspace update-stale`, which first records your edits. On the command line, triad tells you to run that command.
+- The new commits go between the commit and its parents. The descendants of the commit, `@` among them, rebase onto it and keep their files.
+- The window shows the change ID of the commit where it shows `@`. A change that stays has the mark `○`.
+- In the report, the last line starts with `source` in place of `@`.
+- triad refuses an immutable commit. `--parallel` refuses a commit that has children.
 
 ### Absorb working-copy edits into the commits that wrote the lines (jj only)
 
-You have a stack of commits, and you find errors in some of them. Correct all the errors in `@`. `absorb` then moves each hunk of `@` into the commit that last changed the lines that the hunk replaces:
+You have a stack of commits, and you find errors in some of them. Correct all the errors in `@`, then run `absorb`. It finds the commit that last changed the lines of each hunk, and moves the hunk into that commit:
 
 ```text
 Before                               After
@@ -562,7 +750,7 @@ Before                               After
 ○  A  Add the project                ○  A  Add the project
 ```
 
-Use [Split into commits](#split-into-commits) for new work. Use `absorb` for corrections to commits that exist.
+Use `absorb` for corrections to commits that exist. Use [Split into commits](#split-into-commits) for new work.
 
 ```sh
 triad-merge absorb                  # a window with the hunks and their target commits
@@ -627,11 +815,11 @@ To exit with code 0, close the window or press ⌘W. If there is nothing to abso
 A hunk stays in `@` in these conditions:
 
 - It spans lines from two commits.
-- It is an insertion at the boundary between the lines of two commits.
+- It adds lines at the boundary between the lines of two commits.
 - It is a deletion across the lines of two commits. `jj absorb` splits such a deletion, and leaves the two commits conflicted.
 - A commit outside `--into` wrote its lines.
 - It would conflict in its commit, because a later commit wrote or removed lines that it touches. triad includes the effect of the hunks before it that go into the same commit. The reason is `stays: would conflict in CHANGE`. `jj absorb` moves such a hunk and leaves the commit conflicted. To send the hunk with its conflict, use `--move N=CHANGE`.
-- It is a whole path: a new file, a change of the executable bit, or a symlink. A whole path has no lines to annotate, so it goes only where you send it.
+- It is a whole path: a new file, a change of the executable bit, or a symlink. No commit wrote lines that it replaces, so it goes only where you send it.
 
 #### Absorb without a window
 
@@ -711,47 +899,111 @@ Absorb and Split into commits share the layout, the dots, the gutter marks, the 
 | Lines | Selected lines go into a new commit or stay in `@`. A digit of an existing commit sends the whole hunk | Selected lines go into any new commit or stay in `@` |
 | Repositories | jj | jj and git. In git, the window has no placement button and `-r` exits with code 3 |
 
-### Split into commits
+### Converge a divergent change (jj only)
 
-Divide the work in `@` between new commits, for example one commit for each task. The changes of a commit can be hunks of a file or whole files. `@` keeps its change ID and its description, and gets the changes that you do not send.
+A change is divergent when two or more visible commits have the same change ID. This guide calls these commits the 'copies of the change'. It occurs when one change is rewritten in two ways, for example when you edit it on two computers. Hidden commits do not count: each rewritten change has them.
 
-triad writes the commits and their descriptions. A hunk can also be divided by its lines.
+`jj log` marks each copy as `(divergent)`, with a number after the change ID:
 
-```sh
-triad-merge split                                 # open Split into commits
-triad-merge split --list                          # number each change of @
-triad-merge split src/ --list                     # only the changes under src/
-triad-merge split -r @-                           # split the parent of @
-triad-merge split -m "Validate rows" -m "Format the output" \
-  --to 1=1 --to 2=1 --to 3=2 --apply --listed-at TOKEN   # changes 1 and 2 into commit 1, change 3 into commit 2
-triad-merge split -m "Add the header" \
-  --to 4:+12-14=1 --apply --listed-at TOKEN      # added lines 12 to 14 of hunk 4 into commit 1
+```text
+xyzkmnop/0   1a2b3c4d   (divergent)
+xyzkmnop/1   3c4d5e6f   (divergent)
 ```
 
-Each line of the list gives the number and the path of a change. A hunk then gives its lines, and a whole file gives its kind: `added`, `deleted`, `mode` or `other`. A deleted text file gives one hunk, so you can send some of its lines to a commit. A binary file stays in the source, and the list shows it as `skipped`. `--to N=K` sends change N into commit K. The first `-m` is commit 1. Changes without `--to` stay in `@`. `--to N:+A-B=K` sends the added lines A to B of hunk N, by their numbers in the file in `@`. `--to N:-A-B=K` sends removed lines, by their numbers in the parent. A commit gets the removed lines that it does not take, then the added lines that it takes.
+The change ID alone now names two commits, so jj and triad refuse `-r xyz`. Use one of these:
 
-<img src="../images/split.png" width="1200" alt="Split into commits: Absorb in the title bar, a column with four files over @ and three new commits, each with its number on a chip of its colour and its description, and the panes of discounts.py with one line of a rewritten function going to commit 3 on a purple band and its other lines to commit 2 on an orange band">
+| To name | Write |
+|---|---|
+| One copy | Its number, `xyz/0`, or its commit ID, `1a2b3c4d` |
+| All the copies | `change_id(xyz)` |
 
-A column at the left holds the files of `@`, with `@` and the new commits under them. The panes of the current file are at the right. Each change starts in `@`. Use **Add commit** (+), over the commits, to add up to nine new commits and give each one a description. The × on a commit removes it. If changes go to that commit, triad asks first, and the changes go back to `@`.
+`converge` replaces the copies with one commit, as `jj converge` does. If you know git, first read [Divergent changes and branches that diverge](#divergent-changes-and-branches-that-diverge).
 
-- **Assign a change.** Select it in the `@` pane, then press 1 to 9 to send it to a commit. Press 0 to keep it in `@`. A click on its dot, gutter mark or deletion gap sends it to the next commit. Use ⌘↓ and ⌘↑ to move between changes across files.
-- **Assign lines.** Select lines of a hunk in the `@` pane, or removed lines in the `@-` pane, then press 1 to 9, or 0 to keep them in `@`. Only those lines move, and the hunk stays current. Each line in `@` shows the colour of its commit. In `@-`, each line stays grey, and its mark shows its commit.
-- **Assign a file.** Press ⇧1 to ⇧9 to send all its changes to a commit. Press ⇧0 to keep them in `@`. The context menus in the file list and `@` pane offer the same commands for a file or a change.
-- **Read the marks.** The dots and gutter marks show the commit colours. With one new commit, the marks are `●` for that commit and `○` for `@`. With more commits, the marks show a commit number or `@`. The `@-` pane shows the original lines in grey.
-- **Set the placement.** The button next to **Add commit** sets the placement. **Under @** puts the new commits in order between `@` and its parents. **Parallel** puts each new commit on the parents of `@`. The footer shows the result. If `@` has children, only **Under @** is possible. If `@` gets children while the button shows **Parallel**, Save and Done are off after a refresh until you click the button.
-- **Skipped paths.** Conflicted paths, binary files and changed files with too many lines (more than 8,388,608 by default) stay in `@`. The window lists them over the footer with the reason.
-- **Write the commits.** **Done** or Enter in the files or panes writes the commits and closes the window. **Save** writes the commits, lists them with their change IDs and keeps the window open. You can then assign the changes that stay in `@`. Each new commit must have a change and a description. The status line and the tooltip of **Done** name the first commit that lacks one.
-- **Undo a Save.** In a jj repository, **Undo** is off until a Save. It then puts back the commits and the files from before the last Save, and lists the changes again. It is available until something else changes the repository. git has no operation log, so in git the window has no Undo.
-- **Absorb the rest.** In a jj repository, **Absorb** opens the absorb window in the same window. It keeps the new commits, their descriptions and the changes and lines that you sent to them. Each other hunk goes to the commit that last changed its lines. **Done** then writes all of it in one operation.
-  - While triad lists the hunks for absorb, the changes and the descriptions do not change. If you close the window then, triad asks first.
-  - If the repository changed after the last list, Split into commits stays open with your choices and shows the error. Click Refresh and choose again.
-  - The commits of an earlier Save keep their rows. Until the absorb window writes, its **Undo** undoes that Save.
+```sh
+triad-merge converge                             # a window with the divergent changes
+triad-merge converge -r 'change_id(xyz)'         # only change xyz
+```
 
-By default, commit 1 goes on the parents of `@`, commit 2 goes on commit 1, and `@` goes on the last commit. With `--parallel`, each commit goes on the parents of `@`, and `@` keeps only the changes that stay. `--parallel` refuses a `@` that has children.
+<img src="../images/converge.png" width="520" alt="The converge window: two divergent changes; the open one has an outline round its values and its two copies, a red triangle with the number of its conflicts, and a button for each copy at the parents and the description; below them a conflicted file and two merged files">
 
-For `--apply`, give `--listed-at` the token from the first line of the list. If the repository changes after the list, list the changes again before you apply them. Use `jj undo` to revert a split.
+The window lists the changes, with the lowest change at the bottom, and opens on that change. For each change, triad merges the files of all the copies into one new commit, the merged commit. The window is a preview: triad writes nothing until you click Done.
 
-To split a different mutable commit, give `-r REV`. The text above then applies to that commit in place of `@`. The new commits go between the commit and its parents. The descendants of the commit, `@` among them, rebase onto it and keep their files. The window shows the change ID of the commit where it shows `@`. A change that stays has the mark `○`. In the report, the last line starts with `source` in place of `@`. triad refuses an immutable commit. `--parallel` refuses a commit that has children.
+1. **Read the description**, and edit it if necessary. To take the value of a different copy, click the number of the copy in the row of the value.
+2. **Fix each file under `Conflicted`.** Click the file, resolve it in the merge window and save. The title of each pane has the number of its copy, such as `/0`. Three or more copies show in one pane each. The file then moves to `Merged`.
+3. **Examine the files under `Merged`**, if you want. Click a file to open it, with the parents on the left and the merged commit on the right. You can edit the right side. Save, then close the window.
+4. **Click Done**, or press Enter on a copy.
+
+Done writes all the changes in one operation, and the window closes. `jj undo` reverts it. The descendants of each copy rebase onto the new commit. The local bookmarks of the copies and `@` move to it.
+
+The button is off until each conflict is fixed, and its tooltip gives the reason. The line at the bottom counts the conflicts and the descendants that rebase. To converge only one change, name it with `-r`.
+
+#### The values of the merged commit
+
+An outline marks the selected change. It shows the values of the merged commit over the copies. jj finds the parents, the description, the author and the files from the evolog of the change:
+
+- If only one copy changed a value, that value goes into the merged commit.
+- If the copies changed a value in different ways, the window starts with that of the newest copy. A row that shows `descriptions differ` is such a change. Click the row to read the other description.
+
+The parents and the author show only when they are different between the copies. Other parents can change the files. To choose with the keys, select a copy with ↑ and ↓, then press P, D or A for its parents, description or author.
+
+#### Conflicts and more than one change
+
+- **Which changes have conflicts.** The row of each change with a conflict has a red triangle and counts its conflicts. Click the row to see its files.
+- **Inherited conflicts.** A file marked `(inherited)` has its conflict from a lower change. Fix it there, and it goes from the changes above. A row that shows only `inherited conflicts` has nothing for you to fix.
+- **One change on top of another.** Fix the lower one first, then continue up the list. A change to its files can change the files of the one above, and triad then drops the files that you saved there. A warning tells you.
+- **Conflicts that triad cannot open**, such as those of binary files. Click the file to see the reason. Done then asks you before it writes the conflict into the commit. You can resolve it later (`triad-merge stack`).
+
+#### Converge without a window
+
+```sh
+triad-merge converge --list                      # each divergent change, with its copies
+triad-merge converge --headless --dry-run        # what the converge does; writes nothing
+triad-merge converge --headless                  # write it
+triad-merge converge --headless -r 'change_id(xyz)' --description-of 1a2b3c4d
+```
+
+If you must choose a value, `--headless` names its flag and shows the value of each copy:
+
+- `--parents-of COPY` takes the parents of a copy.
+- `--description-of COPY` takes the description of a copy, and `-m MESSAGE` gives a new one.
+- `--author-of COPY` takes the author of a copy.
+
+`COPY` is a commit ID, or a different revset that gives one copy. If the new commit contains a conflict, the exit code is 1. Resolve it with `triad-merge stack` or `triad-merge resolve PATH -r CHANGE`.
+
+#### Keep one copy, or keep both
+
+- To keep only one copy, remove the other with `jj abandon COMMIT`.
+- To keep both as different changes, give one a new change ID with `jj metaedit --update-change-id COMMIT`.
+
+`COMMIT` is the commit ID of a copy.
+
+`converge` does not change an immutable copy. If you pushed one copy to `main`, `--list` names that copy, and there is nothing to converge. Use `jj abandon` to remove the copy that you do not want.
+
+#### Divergent changes and branches that diverge
+
+These two are different. Branches diverge when people add new commits, in git and in jj. A change becomes divergent when one existing change is rewritten in two ways. Only jj has divergent changes.
+
+| | Branches that diverge | A divergent change |
+|---|---|---|
+| Cause | Two people add different commits to the same parent | One change is rewritten in two ways, for example by an edit, a new description or a rebase |
+| Change IDs | Each commit has its own | The copies share one |
+| What you want | To keep all the commits | To have one commit again |
+| Solution | A merge (`jj new B C`) or a rebase | `converge` |
+
+```text
+Branches that diverge            A divergent change
+
+A ─┬─ B  (change qrs)            zxy (hidden) ─┬─ zxy/0  (commit 1a2b)
+   └─ C  (change tuv)                          └─ zxy/1  (commit 3c4d)
+
+Lines go from parent to child    Lines go from the old version to the new versions
+```
+
+git has no change ID. If two people amend the same git commit, git shows two commits with no relation between them. In jj, the two commits have the same change ID, and the evolog records the earlier versions of each. jj can thus find the version that the copies come from, and merge the copies against it.
+
+#### Differences from `jj converge`
+
+`jj converge` asks its questions in the terminal, and does not open triad. It writes file conflicts into the new commit, and you resolve them later. `triad-merge converge` lets you resolve them in its window before it writes the commit.
 
 ### Merge semantics
 
@@ -759,29 +1011,71 @@ In a jj repository, triad merges as jj does. It uses the jj diff, and `merge.sam
 
 ## 4. git
 
-The jj-only features of §3 have no git equivalent. These features are conflicts in commits (`stack`, `resolve -r`), the operation log (`history`, `diff --op`), the evolog (`evolog`, `diff --since`, `resolve --reuse`), divergent changes (`converge`) and `absorb`. In a git repository, each of these commands prints `COMMAND needs a jj repository` and exits with code 3. A conflict in git has two sides at most, so `resolve` never shows three or more sides there. All other features operate in git, with the differences that this section gives.
+Install triad for git one time with `triad-merge install --git`. Then use these commands:
 
-### Split the working copy into commits
+| You want to | Run |
+|---|---|
+| Resolve the conflicts of a merge, rebase, cherry-pick or stash | `triad-merge resolve`, or `git mergetool` |
+| See and edit what you changed | `triad-merge diff` |
+| Choose what goes into the next commit | `triad-merge stage` |
+| Remove changes from the index, or from your files | `triad-merge unstage`, `triad-merge discard` |
+| Divide your work between more commits | `triad-merge split` |
+| Compare with an older revision | `triad-merge diff --rev REV`, or `git difftool` |
 
-`split` also operates in git. It divides the changes of the files on disk against `HEAD` between new commits on `HEAD`, staged or not. The commands, keys and window of [Split into commits](#split-into-commits) are the same. The window and this text call the files the working copy, where jj shows `@`.
+The `triad-merge` commands read the repository themselves, so they also operate without `install`.
+
+Some features of §3 use data that git does not record, and exit with code 3 in a git repository. These are the features:
+
+- Conflicts in commits: `stack`, `resolve -r`
+- The operation log: `history`, `diff --op`
+- The evolog: `evolog`, `diff --since`, `resolve --reuse`
+- Divergent changes: `converge`
+- `absorb`
+
+The message is `COMMAND needs a jj repository`.
+
+### Resolve conflicts
+
+When git stops with a conflict, run `triad-merge resolve`. Then complete the operation in git:
 
 ```sh
-triad-merge split --list                          # number each change of the working copy
-triad-merge split -m "Validate rows" --to 1=1 --to 2=1 --apply --listed-at SNAPSHOT
+git merge feature             # CONFLICT (content): Merge conflict in src/lib.rs
+triad-merge resolve           # each conflicted file in turn
+git commit                    # complete the merge
 ```
 
-- The list starts `at snapshot SNAPSHOT`. triad writes the files into the object store as a commit that no reference names, as `git stash create` does. Give that ID to `--listed-at`. If the files or `HEAD` change after the list, list the changes again.
-- Commit 1 goes on `HEAD`, and each further commit goes on the commit before it. `HEAD` and its branch move to the last commit.
-- The files on disk do not change. In the index, a path that a commit changes gets its file in the last commit, so the part that stays shows as unstaged. The index entries of other paths stay as they are.
-- triad refuses a write that would remove a staged change that is not on disk. A staged deletion of a file that is on disk is such a change. Stage the file, or unstage the change, then list again.
-- triad cannot read a sparse index. Run `git sparse-checkout reapply --no-sparse-index` first.
-- git's hooks do not run. triad cannot sign a commit: it refuses when `commit.gpgsign` is on. A commit gets `user.name` and `user.email`.
-- triad refuses a split during a merge, rebase or cherry-pick that has not finished, and when the index has conflicts.
-- `-r` and `--parallel` must have jj. In git, they exit with code 3.
+After a rebase, the last step is `git rebase --continue`. After a cherry-pick, it is `git cherry-pick --continue`. After `git stash pop`, there is nothing to continue. git keeps the stash when there is a conflict, so run `git stash drop` when you have the result that you want. A rebase can stop again at a later commit. Then do the same steps again.
+
+```sh
+triad-merge resolve src/lib.rs              # only this file
+triad-merge resolve --headless src/lib.rs   # no window: write the automatic merge, with markers for the conflicts
+```
+
+[The merge window](#the-merge-window) tells how to pick sides and edit the result.
+
+#### Which side is yours
+
+The left side is always `HEAD`, which git calls "ours". In a rebase, `HEAD` is the branch that you rebase onto, so your own commit is on the right:
+
+| Command | Left | Right |
+|---|---|---|
+| `git merge X` | Your branch | X |
+| `git cherry-pick X`, `git stash pop` | Your branch | The commit or stash that you apply |
+| `git rebase main` | `main`, with your commits that are already rebased | Your commit |
+| `git revert X` | Your branch | The version before X |
+
+A conflict in git has two sides at most. When `git merge A B` finds a conflict that it cannot merge, it stops and leaves no conflict to resolve. Merge the branches one at a time.
+
+#### What a save does
+
+- **All conflicts resolved.** triad writes the file and stages it, as `git add` does.
+- **Conflicts left.** triad writes the file with markers, and git keeps the conflict. The next `triad-merge resolve` opens the conflicts that are left. This also applies if you save again with markers after a resolved save. triad reads `merge.conflictStyle` from git for the markers.
+
+After a resolved save, `git checkout -m PATH` cannot bring the conflict back. If you want to change the result, edit the file and run `git add`. To start again, run `git merge --abort` or `git rebase --abort`, then do the operation again.
 
 ### From git's own commands
 
-`triad-merge install --git` sets `merge.tool` and `diff.tool` to triad in the global git config. It also sets `mergetool.triad.trustExitCode`. Thus git reads the exit code of triad:
+After `triad-merge install --git`, git starts triad itself. This sets `merge.tool` and `diff.tool` to triad in the global git config. It also sets `mergetool.triad.trustExitCode`, so git reads the exit code of triad:
 
 ```sh
 git mergetool                       # each conflicted file, after a merge, rebase, cherry-pick or stash pop
@@ -803,18 +1097,6 @@ Under `git mergetool`, a save with all conflicts resolved exits with code 0, and
 
 In a jj repository, use the jj commands. `git mergetool` exits with code 3 there, because triad merges only with the rules of jj.
 
-### Resolve conflicts
-
-```sh
-triad-merge resolve           # the same, from the git index, without the git binary
-triad-merge resolve src/lib.rs
-triad-merge resolve --headless src/lib.rs
-```
-
-Each save with all conflicts resolved stages the current file, as `git add` does. A save with conflicts left writes markers to the file. It also restores the original index stages, also after an earlier resolved save. Thus the next `resolve` opens the conflicts that are left.
-
-triad reads `merge.conflictStyle` from git for the markers that it writes.
-
 ### Diff the working tree
 
 ```sh
@@ -824,6 +1106,26 @@ triad-merge diff --rev main    # the changed files against main
 ```
 
 As in `git diff`, the list does not include untracked files. Each file opens against the revision. Edits save to the working tree.
+
+### Diff against older revisions
+
+`--rev` accepts the git revision syntax.
+
+```sh
+triad-merge diff src/lib.rs --rev HEAD~3
+triad-merge diff src/lib.rs --rev main
+triad-merge diff src/lib.rs --rev v0.1.0
+```
+
+The left side is read-only. The working-tree file is on the right. To compare two revisions, use `git difftool main feature -- src/lib.rs`.
+
+To compare a file with its version before the last commit that changed it, use `--last-change`:
+
+```sh
+triad-merge diff --last-change src/lib.rs
+```
+
+The search starts at `HEAD`. Thus staged and unstaged edits are never the last change, but the right side shows them. The title of the left side is the commit ID and `^`. If a merge commit made the last change, the left side is the file in its first parent. If a shallow clone does not hold the last change, the command gives an error and exits with code 3. Run `git fetch --unshallow`, then try again. The other rules are the same as in jj ([Diff against the version before the last change](#diff-against-the-version-before-the-last-change)).
 
 ### Choose what to stage
 
@@ -854,25 +1156,39 @@ An agent can propose the selection. See [Examine what an agent proposes](#examin
 
 In a jj repository, use `jj split`, `jj squash -i` and `jj restore -i` with `--tool triad`.
 
-### Diff against older revisions
+### Split the working copy into commits
 
-`--rev` accepts the git revision syntax.
-
-```sh
-triad-merge diff src/lib.rs --rev HEAD~3
-triad-merge diff src/lib.rs --rev main
-triad-merge diff src/lib.rs --rev v0.1.0
-```
-
-The left side is read-only. The working-tree file is on the right. To compare two revisions, use `git difftool main feature -- src/lib.rs`.
-
-To compare a file with its version before the last commit that changed it, use `--last-change`:
+`split` divides your changes against `HEAD`, staged or not, between new commits. It replaces a sequence of `git add -p` and `git commit`.
 
 ```sh
-triad-merge diff --last-change src/lib.rs
+triad-merge split                                 # open Split into commits
 ```
 
-The search starts at `HEAD`. Thus staged and unstaged edits are never the last change, but the right side shows them. The title of the left side is the commit ID and `^`. If a merge commit made the last change, the left side is the file in its first parent. If a shallow clone does not hold the last change, the command gives an error and exits with code 3. Run `git fetch --unshallow`, then try again. The other rules are the same as in jj (§3, "Diff against the version before the last change").
+1. Click **Add commit** (+) for each commit that you want, and type its message.
+2. Select a change in the right pane, then press the number of its commit. 0 keeps the change out of the commits.
+3. Click **Done**. The changes that you did not send stay in your files.
+
+[Split into commits](#split-into-commits) in §3 gives all the keys and options. Where it says `@`, git has the working copy: the files on disk. The commits go on `HEAD`, not below `@`.
+
+To undo a split, run `git reset HEAD~N`, where N is the number of new commits. Your files do not change, and all their changes show as unstaged again.
+
+Without a window:
+
+```sh
+triad-merge split --list                          # number each change of the working copy
+triad-merge split -m "Validate rows" --to 1=1 --to 2=1 --apply --listed-at SNAPSHOT
+```
+
+These rules apply in git:
+
+- The list starts `at snapshot SNAPSHOT`. triad writes the files into the object store as a commit that no reference names, as `git stash create` does. Give that ID to `--listed-at`. If the files or `HEAD` change after the list, list the changes again.
+- Commit 1 goes on `HEAD`, and each further commit goes on the commit before it. `HEAD` and its branch move to the last commit.
+- The files on disk do not change. In the index, a path that a commit changes gets its file in the last commit, so the part that stays shows as unstaged. The index entries of other paths stay as they are.
+- triad refuses a write that would remove a staged change that is not on disk. A staged deletion of a file that is on disk is such a change. Stage the file, or unstage the change, then list again.
+- triad cannot read a sparse index. Run `git sparse-checkout reapply --no-sparse-index` first.
+- git's hooks do not run. triad cannot sign a commit: it refuses when `commit.gpgsign` is on. A commit gets `user.name` and `user.email`.
+- triad refuses a split during a merge, rebase or cherry-pick that has not finished, and when the index has conflicts.
+- `-r` and `--parallel` are jj only. In git, they exit with code 3.
 
 ### Merge semantics
 
@@ -1108,7 +1424,7 @@ The config file is `~/.config/triad/config.triad` on macOS and Linux. If `$XDG_C
 
 [`SETTINGS.md`](SETTINGS.md) gives each key, with an example, its default and what it does.
 
-Six keys are also flags. A flag overrides the file for one run: `--diff-algorithm`, `--ignore-whitespace`, `--merge-semantics`, `--same-change`, `--hunk-level` and `--max-file-size-mib`. The diff window accepts the first two flags. All commands accept the last flag. `--blame` shows the line origins for one run (§2, Line origins).
+Six keys are also flags. A flag overrides the file for one run: `--diff-algorithm`, `--ignore-whitespace`, `--merge-semantics`, `--same-change`, `--hunk-level` and `--max-file-size-mib`. The diff window accepts the first two flags. All commands accept the last flag. `--blame` shows the line origins for one run ([Line origins](#line-origins)).
 
 ```sh
 triad-merge show-config --default --docs   # each key, its default and what it does
