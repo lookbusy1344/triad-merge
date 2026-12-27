@@ -14,33 +14,33 @@
 [![CodeQL](https://github.com/lookbusy1344/triad-merge/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/lookbusy1344/triad-merge/actions/workflows/github-code-scanning/codeql)
 [![Cargo audit](https://github.com/lookbusy1344/triad-merge/actions/workflows/audit.yml/badge.svg)](https://github.com/lookbusy1344/triad-merge/actions/workflows/audit.yml)
 
-triad is a fast native merge and diff tool for [Jujutsu](https://www.jj-vcs.dev/latest/). It also has windows for jj operations: resolve a conflict in a commit below `@`, split `@` into commits, absorb edits into a stack, and read the history of a file from the operation log. It is written in Rust and GPUI, and runs on macOS, Linux and Windows. It has full git support for merges and diffs. It opens a merge of one million lines x9 faster than VS Code. The binary is `triad-merge`.
+triad is a fast native merge and diff tool for [Jujutsu](https://www.jj-vcs.dev/latest/) and git. It also has windows for jj operations: resolve conflicts in a stack of commits, resolve a merge of three or more parents, split `@` into commits, absorb edits into a stack, converge a divergent change, and read the history of a file from the operation log. It is written in 100% safe Rust with GPUI, and runs on macOS, Linux and Windows.
 
 ![The triad merge window: left and right inputs above, the result below, with conflict 2 of 20 selected](images/merge.png)
 
 ## Why triad
 
 - **Made for jj.** In a jj repository, triad merges with the rules of jj. It reads and writes conflicts in commits, the operation log and the evolog.
-- **Fast.** A merge of 1M lines opens in 1.3 s. VS Code takes 12 s. triad uses less than half of the memory, with syntax highlighting on and smooth scroll (§ Performance).
 - **Git parity.** In a git repository, triad merges as `git merge-file` does, byte for byte. Each feature that git can support operates in both.
+- **Fast.** A merge of 1M lines opens in 1.3 s. VS Code takes 12 s. triad uses less than half of the memory, with syntax highlighting on and smooth scroll (§ Performance).
 - **Checked semantics.** Two oracle corpora lock the behaviour of the engine: approximately 1,970 merges from jj-lib and 1,950 triples from `git merge-file`.
 - **No jj or git binaries.** triad reads and writes repositories in its own process, through jj-lib and gix.
-- **Scriptable.** Each window has a form for scripts and agents: `--list`, `--json` or `--headless`. An agent can also open a window with its proposal, for you to examine (§ Review what an agent proposes).
-- **No unsafe code.** The workspace forbids it.
+- **Scriptable.** Each window has a form for scripts and agents: `--list`, `--json` or `--headless`. An agent can also open a window with its proposal, for you to examine (§ Review what an agent proposes). A skill is included to help your agents use it.
+- **No unsafe code.** 100% safe Rust.
 
 ## Jujutsu features
 
-Most of these features use data that only jj records. In a git repository, their commands exit with code 3. Split into commits and Select changes also operate in git. §3 of [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md) gives each command.
+Features with the mark *jj only* use data that only jj records, and git has no equivalent. The other features also operate in git. §3 of [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md) gives each command.
 
-### Resolve conflicts in mutable commits
+### Resolve conflicts in mutable commits (jj only)
 
-jj records conflicts in commits, so a rebase never stops. `triad-merge stack` shows the conflicted mutable commits and their conflicted files. Open a file to resolve it in its commit, without `jj edit`. A save rewrites the commit and rebases its descendants. If this changes the conflicts of a descendant, triad asks first. An inherited conflict comes from an ancestor, and the list tells you which commit to resolve first. ([Guide](docs/USER-GUIDE.md#resolve-conflicts-in-mutable-commits-jj-enabled))
+jj records conflicts in commits, so a rebase never stops. `triad-merge stack` shows the conflicted mutable commits and their conflicted files. Open a file to resolve it in its commit, without `jj edit`. A save rewrites the commit and rebases its descendants. If this changes the conflicts of a descendant, triad asks first. An inherited conflict comes from an ancestor, and the list tells you which commit to resolve first. ([Guide](docs/USER-GUIDE.md#resolve-conflicts-in-mutable-commits-jj-only))
 
 <img src="images/stack.png" width="420" alt="The triad stack window: four conflicted commits, each with its conflicted files">
 
-### Resolve a merge of three or more parents
+### Resolve a merge of three or more parents (jj only)
 
-jj can merge any number of parents, but `jj resolve` supports conflicts of two sides at most. This limit is in jj: it is the same for each merge tool, and for the merge editor of jj. `triad-merge resolve` does not use `jj resolve`. It opens a conflict of any number of sides, with one pane for each side. Pick the sides that you want in sequence, or edit the result. ([Guide](docs/USER-GUIDE.md#resolve-a-merge-of-three-or-more-parents))
+jj can merge any number of parents, but `jj resolve` supports conflicts of two sides at most. This limit is in jj: it is the same for each merge tool, and for the merge editor of jj. `triad-merge resolve` does not use `jj resolve`. It opens a conflict of any number of sides, with one pane for each side. Pick the sides that you want in sequence, or edit the result. ([Guide](docs/USER-GUIDE.md#resolve-a-merge-of-three-or-more-parents-jj-only))
 
 ![A merge of three parents: side 1, side 2 and side 3 next to each other, each with the change ID and description of its parent, over the result. The badge shows conflict 1 of 2 with 3 of 3 sides](images/sides.png)
 
@@ -50,33 +50,33 @@ jj can merge any number of parents, but `jj resolve` supports conflicts of two s
 
 ![Split into commits: Absorb in the title bar, a column with four files over @ and three new commits, each with its number on a chip of its colour and its description, and the panes of discounts.py with one line of a rewritten function going to commit 3 on a purple band and its other lines to commit 2 on an orange band](images/split.png)
 
-### Absorb
+### Absorb (jj only)
 
-`triad-merge absorb` sends each hunk in `@` to the commit that last changed its lines. The window has the layout of Split into commits, with the commits that exist in place of new ones. Each hunk has a dot in the colour of its target. Send a hunk to a different commit with a key or a click on its dot, or keep it in `@`. A hunk that would conflict in its target stays, and the window gives the reason. A new file or a change of the executable bit goes where you send it: into a new commit, or into a commit after the last one that changes its path. `jj undo` reverts the absorb. ([Guide](docs/USER-GUIDE.md#absorb-working-copy-edits-into-the-commits-that-wrote-the-lines-jj-enabled))
+`triad-merge absorb` sends each hunk in `@` to the commit that last changed its lines. The window has the layout of Split into commits, with the commits that exist in place of new ones. Each hunk has a dot in the colour of its target. Send a hunk to a different commit with a key or a click on its dot, or keep it in `@`. A hunk that would conflict in its target stays, and the window gives the reason. A new file or a change of the executable bit goes where you send it: into a new commit, or into a commit after the last one that changes its path. `jj undo` reverts the absorb. ([Guide](docs/USER-GUIDE.md#absorb-working-copy-edits-into-the-commits-that-wrote-the-lines-jj-only))
 
 ![The absorb window: a column with four files over @, three commits and a new commit with its description, and the panes of discounts.py with a rewritten function going to commit 2 on an orange band](images/absorb.png)
 
-### File history from the operation log
+### File history from the operation log (jj only)
 
-jj records a snapshot of the working copy at each jj command. `triad-merge history PATH` shows each version of a file across these snapshots. Thus code that you wrote over between two commits is still available. Open a version to see what it changed, or compare it with the file and copy back the lost text. ([Guide](docs/USER-GUIDE.md#diff-against-an-earlier-state-of-the-working-copy-jj-enabled))
+jj records a snapshot of the working copy at each jj command. `triad-merge history PATH` shows each version of a file across these snapshots. Thus code that you wrote over between two commits is still available. Open a version to see what it changed, or compare it with the file and copy back the lost text. ([Guide](docs/USER-GUIDE.md#diff-against-an-earlier-state-of-the-working-copy-jj-only))
 
 <img src="images/history.png" width="600" alt="The triad history window: seven versions of src/upload.py, newest first, each with its operation, local time, description and a compare icon button">
 
-### Earlier versions of a change
+### Earlier versions of a change (jj only)
 
-`triad-merge evolog` shows each version of a change from the jj evolog. Select a version to see the files that the change edited since then. triad removes the effect of a rebase, as `jj interdiff` does. `diff --since OLD` does the same on the command line. ([Guide](docs/USER-GUIDE.md#compare-a-change-with-an-earlier-version-of-itself-jj-enabled))
+`triad-merge evolog` shows each version of a change from the jj evolog. Select a version to see the files that the change edited since then. triad removes the effect of a rebase, as `jj interdiff` does. `diff --since OLD` does the same on the command line. ([Guide](docs/USER-GUIDE.md#compare-a-change-with-an-earlier-version-of-itself-jj-only))
 
 <img src="images/evolog.png" width="520" alt="The triad evolog window: nine versions of a change, newest first, the top one marked @; below them the three files the change edited since the selected version">
 
-### Converge a divergent change
+### Converge a divergent change (jj only)
 
-A change is divergent when two visible commits have its change ID, for example after you edit it on two computers. Two branches that diverge are different: they have separate changes. `triad-merge converge` replaces the copies of a divergent change with one commit. The window shows the merged commit before it is written. You fix the conflicted files, change the description or a merged file if necessary, then click Done one time. ([Guide](docs/USER-GUIDE.md#converge-a-divergent-change-jj-enabled))
+A change is divergent when two visible commits have its change ID, for example after you edit it on two computers. Two branches that diverge are different: they have separate changes. `triad-merge converge` replaces the copies of a divergent change with one commit. The window shows the merged commit before it is written. You fix the conflicted files, change the description or a merged file if necessary, then click Done one time. ([Guide](docs/USER-GUIDE.md#converge-a-divergent-change-jj-only))
 
 <img src="images/converge.png" width="520" alt="The triad converge window: two divergent changes; the open one has an outline round its values and its two copies, a red triangle with the number of its conflicts, and a button for each copy at the parents and the description; below them a conflicted file and two merged files">
 
-### Reuse an earlier resolution
+### Reuse an earlier resolution (jj only)
 
-A change can return to a conflict that it had before. `resolve PATH --reuse --headless` then applies the resolution that the evolog kept. ([Guide](docs/USER-GUIDE.md#reuse-an-earlier-resolution-jj-enabled))
+A change can return to a conflict that it had before. `resolve PATH --reuse --headless` then applies the resolution that the evolog kept. ([Guide](docs/USER-GUIDE.md#reuse-an-earlier-resolution-jj-only))
 
 ### Select changes
 
