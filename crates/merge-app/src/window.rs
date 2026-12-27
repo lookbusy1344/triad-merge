@@ -513,6 +513,9 @@ pub struct OriginLookup {
     pub output: PathBuf,
     pub title: Option<String>,
     pub cwd: PathBuf,
+    /// The commit of each side of the file `output`, where the conflict tells them. Without
+    /// them, the lookup finds the commits that the operation of the VCS merges.
+    pub sides: Option<Vec<Option<vcs::CommitId>>>,
     /// The repository the command line opened; an empty slot finds it from the paths.
     pub repo: Handoff,
 }
@@ -520,7 +523,11 @@ pub struct OriginLookup {
 impl OriginLookup {
     /// The sources of the merge of `inputs`, in the run's repository.
     fn find(&self, inputs: &Inputs) -> Result<origin::Found, VcsError> {
-        find_merge(self.repo.take(), &self.cwd.join(&self.output), self.title.as_deref(), inputs)
+        let (repo, output) = (self.repo.take(), self.cwd.join(&self.output));
+        match &self.sides {
+            Some(sides) => origin::find_sides(repo, &output, sides, inputs),
+            None => find_merge(repo, &output, self.title.as_deref(), inputs),
+        }
     }
 }
 

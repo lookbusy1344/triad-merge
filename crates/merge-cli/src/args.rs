@@ -1037,6 +1037,8 @@ struct ConvergeCli {
     /// Print the list or the report as JSON. With --review, print each write as one line.
     #[arg(long)]
     json: bool,
+    #[command(flatten)]
+    blame: BlameArgs,
 }
 
 impl ConvergeCli {
@@ -1229,6 +1231,7 @@ impl Cli {
             None => self.blame,
             Some(Command::Diff(diff)) => diff.blame,
             Some(Command::Resolve(resolve)) => resolve.blame,
+            Some(Command::Converge(converge)) => converge.blame,
             Some(Command::Stack { blame, .. } | Command::History { blame, .. }) => *blame,
             Some(_) => return None,
         };

@@ -5,10 +5,11 @@ use std::path::Path;
 use vcs::CommitId;
 
 use camino::Utf8PathBuf;
+use merge_content::ByteLimit;
 use merge_core::merge3::Inputs;
 use merge_core::text::Text;
 use merge_session::origin::{self, Fit, Found, Source};
-use merge_session::repository::RunRepository;
+use merge_session::repository::{Discovery, RunRepository};
 use vcs::{Annotation, LineOrigin, RevSpec, VcsError};
 
 const PATH: &str = "a.txt";
@@ -824,6 +825,62 @@ mod jj_repo {
             .map(|result| result.expect("the annotation succeeds").expect("the file exists"))
             .collect();
         assert_eq!(summaries(&annotations[4]), [(0..1, "base"), (1..2, "three"), (2..3, "base")]);
+    }
+
+    #[test]
+    fn a_side_takes_its_origins_from_the_commit_that_the_conflict_names() {
+        const OTHER: &[u8] = b"Z\nb\nc\n";
+        /// `LEFT` with another last line, as a rebase can bring.
+        const REBASED: &[u8] = b"A\nb\nNEW\n";
+        let fixture = vcs_jj::testing::Fixture::new();
+        let [base, left, right] = fixture.three_way(PATH, [BASE, LEFT, OTHER]);
+        let conflicted = fixture.working_copy_commit();
+        let deleted = fixture.commit_on(&[&base], "deleted", &[]);
+        let file = fixture.root().join(PATH);
+        let sides = [
+            (LEFT, Some(&left)),
+            (REBASED, Some(&left)),
+            (OTHER, None),
+            (b"", Some(&deleted)),
+            (LEFT, Some(&conflicted)),
+            (UTF16, Some(&right)),
+        ];
+        let commits = sides.map(|(_, commit)| commit.map(|commit| id(&commit.commit)));
+        let texts = sides.map(|(bytes, _)| text(bytes)).to_vec();
+        let bases = sides.len() - 1;
+        let inputs = Inputs::new(texts, vec![text(BASE); bases]).expect("a base between sides");
+        let repo = RunRepository::of_file(file.as_std_path());
+        let found = origin::find_sides(repo, file.as_std_path(), &commits, &inputs).expect("found");
+        assert_eq!(found.revisions, vec![None; bases + sides.len()]);
+        let texts: Vec<&Text> = origin::merge_inputs(&inputs).map(|(_, text)| text).collect();
+        let annotations: Vec<Option<Annotation>> = found
+            .annotate(&texts)
+            .into_iter()
+            .map(|result| result.expect("the annotation succeeds"))
+            .collect();
+        let annotated: Vec<_> =
+            annotations.iter().map(|annotation| annotation.as_ref().map(summaries)).collect();
+        assert_eq!(annotated[..bases], vec![None; bases]);
+        let exact = vec![(0..1, "left"), (1..3, "base")];
+        let rebased = vec![(0..1, "left"), (1..2, "base")];
+        assert_eq!(annotated[bases..], [Some(exact), Some(rebased), None, None, None, None]);
+    }
+
+    #[test]
+    fn a_side_whose_commit_holds_a_file_past_the_limit_leaves_the_other_sides_their_origins() {
+        const LIMIT_MIB: u64 = 1;
+        let limit = ByteLimit::from_mib(LIMIT_MIB).expect("a limit");
+        let past = vec![b'x'; usize::try_from(limit.bytes()).expect("a length") + 1];
+        let fixture = vcs_jj::testing::Fixture::new();
+        let base = fixture.commit_on(&[], "base", &[(PATH, BASE)]);
+        let large = fixture.commit_on(&[&base], "large", &[(PATH, &past)]);
+        let right = fixture.commit_on(&[&base], "right", &[(PATH, RIGHT)]);
+        let file = fixture.root().join(PATH);
+        let inputs = Inputs::three_way(text(BASE), text(LEFT), text(RIGHT));
+        let repo = Discovery::default().with_limit(limit).of_file(file.as_std_path());
+        let commits = [Some(id(&large.commit)), Some(id(&right.commit))];
+        let found = origin::find_sides(repo, file.as_std_path(), &commits, &inputs).expect("found");
+        assert_eq!(found.sources, [None, None, Some(exact(&right.commit))]);
     }
 
     #[test]

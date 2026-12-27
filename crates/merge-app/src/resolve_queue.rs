@@ -175,6 +175,7 @@ pub fn window_settings(
             output: file,
             title: Some(title.clone()),
             cwd: cwd.to_owned(),
+            sides: None,
             repo: Handoff::new(repo),
         }),
         title: Some(title),

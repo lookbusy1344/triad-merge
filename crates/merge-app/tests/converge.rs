@@ -1064,6 +1064,64 @@ mod jj_repo {
         assert_eq!(shown.title, "\"one\" rebased onto parents");
     }
 
+    /// The ID that the origin column gives for each line of `pane`. A line that continues the
+    /// run of the line over it has an empty ID, and a line without an origin has none.
+    fn origins(
+        cx: &TestAppContext,
+        view: &Entity<MergeWindow>,
+        pane: usize,
+    ) -> [Option<String>; 5] {
+        std::array::from_fn(|row| {
+            let cell = cx.read(|cx| view.read(cx).origin_cell(pane, RowIx::new(row)))?;
+            Some(cell.label.map_or_default(|label| label.to_string()))
+        })
+    }
+
+    /// Spec §7.3: the ID of a line, cut to eight characters, with the number of a copy.
+    fn origin_id(commit: &Committed, copy: Option<usize>) -> String {
+        const WITH_NUMBER: usize = 6;
+        match copy {
+            Some(offset) => format!("{}/{offset}", &commit.change_id[..WITH_NUMBER]),
+            None => commit.change_id[..SHORT].to_owned(),
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_conflict_shows_the_copy_that_wrote_each_line(cx: &mut TestAppContext) {
+        let copies = conflicting();
+        let started = start(cx, &copies.fixture);
+        let (_, view) = open_conflict(cx, &started);
+        let same = Some(String::new());
+        for pane in [0, 1] {
+            let copy = Some(origin_id(&copies.one, Some(pane)));
+            let base = Some(origin_id(&copies.base, None));
+            let expected = [copy, base, same.clone(), same.clone(), same.clone()];
+            assert_eq!(origins(cx, &view, pane), expected, "pane {pane}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_line_that_the_rebase_of_a_copy_brought_has_no_origin(cx: &mut TestAppContext) {
+        let fixture = Fixture::new();
+        let base = fixture.commit_on(&[], "base\n", &[("g", G)]);
+        let left = fixture.commit_on(&[&base], "left\n", &[("g", G_LAST)]);
+        let one = fixture.commit_on(&[&base], "one\n", &[("g", G)]);
+        let copies: [Copied<'_>; 2] = [
+            (&[&base], "one\n", &[("g", b"y\nb\nc\nd\ne\n")]),
+            (&[&left], "one\n", &[("g", b"x\nb\nc\nd\nE\n")]),
+        ];
+        assert_eq!(fixture.diverge(&one, &copies).len(), 2);
+        let started = start(cx, &fixture);
+        let (_, view) = open_conflict(cx, &started);
+        let same = Some(String::new());
+        let (copy, from_base) = (|n| Some(origin_id(&one, Some(n))), Some(origin_id(&base, None)));
+        // The copy on `left` keeps its parents. The other one goes there, and gets `E`.
+        let kept =
+            [copy(0), from_base.clone(), same.clone(), same.clone(), Some(origin_id(&left, None))];
+        assert_eq!(origins(cx, &view, 0), kept);
+        assert_eq!(origins(cx, &view, 1), [copy(1), from_base, same.clone(), same, None]);
+    }
+
     #[gpui_kit::test]
     fn a_copy_that_keeps_the_base_has_no_mark_in_a_conflict_of_the_others(cx: &mut TestAppContext) {
         let (fixture, _) = three_conflicting();

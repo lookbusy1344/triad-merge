@@ -60,6 +60,7 @@ fn lookup(fixture: &vcs_git::testing::Fixture) -> OriginLookup {
         output,
         title: None,
         cwd,
+        sides: None,
     }
 }
 
@@ -127,6 +128,7 @@ fn a_run_outside_any_repository_shows_no_origins(cx: &mut TestAppContext) {
     let outside = tempfile::tempdir().expect("a temporary directory");
     let settings = WindowSettings {
         origins: Some(OriginLookup {
+            sides: None,
             repo: Handoff::new(RunRepository::of_merge(
                 Some(outside.path()),
                 Some(&outside.path().join(PATH)),
@@ -206,6 +208,7 @@ fn a_merge_outside_any_repository_hides_the_column(cx: &mut TestAppContext) {
     let outside = tempfile::tempdir().expect("a temporary directory");
     let settings = WindowSettings {
         origins: Some(OriginLookup {
+            sides: None,
             repo: Handoff::new(RunRepository::of_merge(
                 Some(outside.path()),
                 Some(&outside.path().join(PATH)),
@@ -727,6 +730,7 @@ fn a_merge_run_outside_any_repository_names_no_commit(cx: &mut TestAppContext) {
     let outside = tempfile::tempdir().expect("a temporary directory");
     let settings = WindowSettings {
         origins: Some(OriginLookup {
+            sides: None,
             repo: Handoff::new(RunRepository::of_merge(
                 Some(outside.path()),
                 Some(&outside.path().join(PATH)),
@@ -1131,6 +1135,7 @@ mod jj_repo {
         let output = cwd.join(PATH);
         let settings = WindowSettings {
             origins: Some(OriginLookup {
+                sides: None,
                 repo: Handoff::new(RunRepository::of_merge(Some(&cwd), Some(&output))),
                 output,
                 title: Some(PATH.to_owned()),
@@ -1339,6 +1344,7 @@ mod jj_repo {
         let output = cwd.join(PATH);
         let settings = WindowSettings {
             origins: Some(OriginLookup {
+                sides: None,
                 repo: Handoff::new(RunRepository::of_merge(Some(&cwd), Some(&output))),
                 output,
                 title: Some(PATH.to_owned()),

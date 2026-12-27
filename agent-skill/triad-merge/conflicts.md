@@ -69,7 +69,7 @@ Operates in jj and in git, for a file with any number of sides. In git, also rea
 
    Give `resolve` the same flags as `--inspect`. Give the merge of three files the same flags as `inspect`, `-o` and `--title` included. Exit code 3 with `the merge differs from listing` means that the conflict or the flags changed: inspect again with the flags of the merge.
 
-   Add `--blame` to show the user which change last wrote each line, when the history helps the user to decide. `--blame` also operates with `stack`, `history` and the window of `diff`. It does not apply to `split`, `absorb`, `converge` or a form without a window.
+   Add `--blame` to show the user which change last wrote each line, when the history helps the user to decide. `--blame` also operates with `stack`, `history` and the windows of `diff` and `converge`. It does not apply to `split`, `absorb` or a form without a window.
 
    Each command is one step of Undo. The user takes back the picks that they do not want, then saves. Exit code 0 means all conflicts are resolved, 1 means some stay, and 2 means the user cancelled. `resolve` prints no JSON: read the file to see the result.
 

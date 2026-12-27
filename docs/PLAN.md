@@ -337,6 +337,10 @@ Built. The window lists the divergent changes and their copies. It shows the cho
 
 `--headless` writes what `jj converge` writes, conflicts included. Only the window resolves conflicts before the write.
 
+### N6 Line origins in the conflicts of the window
+
+Built. Spec §7.3, `DESIGN.md` §C3. The merged files that open in the diff window have no line origins, because their text is a draft that no commit holds.
+
 ## O. jj-native features after 1.0
 
 Each is a proposal. Write its spec section before the code. Lines of a hunk into an existing commit in absorb (§L6) come first.

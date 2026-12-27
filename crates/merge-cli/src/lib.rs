@@ -1757,7 +1757,16 @@ mod tests {
         assert_eq!(shown(&["diff", "--blame", "a.rs"], Commit), (true, Commit));
         assert_eq!(shown(&["diff", "a.rs", "--blame=commit"], Change), (true, Commit));
         assert_eq!(shown(&["--blame=change", "b", "l", "r", "o"], Commit), (true, Change));
-        for form in [&["diff"][..], &["resolve"], &["stack"], &["history", "a.rs"], &[]] {
+        let review = &["converge", "--review", "--listed-at", "x"];
+        for form in [
+            &["diff"][..],
+            &["resolve"],
+            &["stack"],
+            &["history", "a.rs"],
+            &["converge"],
+            review,
+            &[],
+        ] {
             assert_eq!(shown(&[form, &["--blame"]].concat(), Change), (true, Change), "{form:?}");
         }
     }
@@ -1771,6 +1780,9 @@ mod tests {
             &["resolve", "--headless"],
             &["stack", "--list"],
             &["history", "a.rs", "--json"],
+            &["converge", "--list"],
+            &["converge", "--json"],
+            &["converge", "--headless"],
         ] {
             let parsed = args::parse_with(
                 os(&[&[PROGRAM], form, &["--blame"]].concat()),

@@ -182,7 +182,7 @@ triad-merge diff --blame=commit src/lib.rs   # commit IDs
 triad-merge resolve --blame=change           # jj change IDs
 ```
 
-`--blame` also operates with a merge, `stack` and `history`. git always shows commit IDs. To show the line origins each time, set `show-origin-column = true`.
+`--blame` also operates with a merge, `stack`, `history` and `converge`. git always shows commit IDs. To show the line origins each time, set `show-origin-column = true`.
 
 ### Text encodings
 
@@ -931,7 +931,7 @@ triad-merge converge -r 'change_id(xyz)'         # only change xyz
 The window lists the changes, with the lowest change at the bottom, and opens on that change. For each change, triad merges the files of all the copies into one new commit, the merged commit. The window is a preview: triad writes nothing until you click Done.
 
 1. **Read the description**, and edit it if necessary. To take the value of a different copy, click the number of the copy in the row of the value.
-2. **Fix each file under `Conflicted`.** Click the file, resolve it in the merge window and save. The title of each pane has the number of its copy, such as `/0`. Three or more copies show in one pane each. The file then moves to `Merged`.
+2. **Fix each file under `Conflicted`.** Click the file, resolve it in the merge window and save. The title of each pane has the number of its copy, such as `/0`. Three or more copies show in one pane each. [Line origins](#line-origins) (⌘I) show which copy wrote each line. The file then moves to `Merged`.
 3. **Examine the files under `Merged`**, if you want. Click a file to open it, with the parents on the left and the merged commit on the right. You can edit the right side. Save, then close the window.
 4. **Click Done**, or press Enter on a copy.
 

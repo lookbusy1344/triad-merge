@@ -836,6 +836,7 @@ fn origin_lookup(
         output: output.to_owned(),
         title: title.map(str::to_owned),
         cwd: working_dir(cwd),
+        sides: None,
         repo: Handoff::new(repo),
     }
 }

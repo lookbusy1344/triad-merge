@@ -18,7 +18,7 @@ use merge_core::document::MergeOptions;
 use merge_session::dir_diff::{Change, ChangedFile, Content};
 use merge_session::jj_native::{DivergentChange, Interdiff};
 use merge_session::native::{InterdiffListing, NativeError};
-use merge_session::repository::Discovery;
+use merge_session::repository::{Discovery, Handoff};
 use merge_session::resolve::{Destination, ResolvedMerge};
 use vcs::CommitId;
 
@@ -29,7 +29,7 @@ use crate::id_chip::CopyIds;
 use crate::load_error::LoadError;
 use crate::pick_list::{self, Activate, Leave, SelectNext, SelectPrevious, State};
 use crate::tool_window::{self, Close, Note};
-use crate::window::{OpenError, WindowSettings};
+use crate::window::{OpenError, OriginLookup, WindowSettings};
 use crate::{ExitCode, strings};
 
 /// The element ids of one window's files.
@@ -395,8 +395,9 @@ fn open_conflict<T: FilesHost>(
         let numbered = |label: &str| divergent.as_ref()?.numbered_label(label);
         let merged =
             merge_session::resolve::load_stored(&file, &against, options, &discovery, numbered)?;
+        let origins = divergent.map(|change| copy_origins(&change, &merged, file, &discovery));
         let dir = tempfile::tempdir().map_err(LoadError::TemporaryFile)?;
-        Ok::<_, LoadError>((merged, dir))
+        Ok::<_, LoadError>((merged, origins, dir))
     });
     host.files_mut().loading = true;
     tool_window::receive(
@@ -407,9 +408,31 @@ fn open_conflict<T: FilesHost>(
     cx.notify();
 }
 
+/// Where the line origins of `merged`, the conflict of the copies of `change` at `file`, come
+/// from: each side from the copy that its label names.
+fn copy_origins(
+    change: &DivergentChange,
+    merged: &ResolvedMerge,
+    file: PathBuf,
+    discovery: &Discovery,
+) -> OriginLookup {
+    let labels = merged.doc.labels();
+    let commit = |side| {
+        let number = labels.copy_number(side)?;
+        change.copies.iter().find(|copy| copy.offset == number).map(|copy| copy.id.clone())
+    };
+    OriginLookup {
+        sides: Some((0..merged.doc.inputs().sides().len()).map(commit).collect()),
+        title: None,
+        cwd: PathBuf::new(),
+        repo: Handoff::new(discovery.of_file(&file)),
+        output: file,
+    }
+}
+
 fn loaded_conflict<T: FilesHost>(
     host: &mut T,
-    loaded: Result<(ResolvedMerge, tempfile::TempDir), LoadError>,
+    loaded: Result<(ResolvedMerge, Option<OriginLookup>, tempfile::TempDir), LoadError>,
     (owner, path): (String, Utf8PathBuf),
     notice: Option<SharedString>,
     cx: &mut Context<T>,
@@ -419,7 +442,9 @@ fn loaded_conflict<T: FilesHost>(
     {
         host.refused(owner.clone(), path);
     }
-    let Some((ResolvedMerge { doc, path }, dir)) = landed(host, loaded, cx) else { return };
+    let Some((ResolvedMerge { doc, path }, origins, dir)) = landed(host, loaded, cx) else {
+        return;
+    };
     let settings = WindowSettings {
         notice,
         title: Some(path.as_str().to_owned()),
@@ -427,7 +452,7 @@ fn loaded_conflict<T: FilesHost>(
         repo: Some(vcs::RepoKind::Jj),
         journal_dir: None,
         journal_name: None,
-        origins: None,
+        origins,
         copies: host.divergent().map_or_default(|change| {
             change.copies.iter().map(|copy| CopyIds::of(&copy.change, copy.offset)).collect()
         }),

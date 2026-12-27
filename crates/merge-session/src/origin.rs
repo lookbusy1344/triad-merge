@@ -2,7 +2,8 @@
 //! `docs/DESIGN.md` §C3).
 //!
 //! An input takes its origins from a commit whose file holds exactly the input's bytes, or, for
-//! the working copy of `diff PATH`, from its parent revision by a line diff. Every other input
+//! the working copy of `diff PATH`, from its parent revision by a line diff. A side of a
+//! conflict of `converge` takes them from its copy, by a line diff after a rebase. Every other input
 //! has none: renamed files, inputs the user edited, a `jj resolve -r` of a revision triad cannot
 //! see. Only UTF-8 inputs qualify, since only their lines split where the VCS's do.
 
@@ -38,7 +39,8 @@ pub enum Fit {
     /// The file at the revision holds the input's bytes, so each line takes the origin of the
     /// same line there.
     Exact,
-    /// The input is the working copy, or the index, on top of the revision. Lines the revision
+    /// The input is the working copy, or the index, on top of the revision, or the revision's
+    /// file after a rebase. Lines the revision
     /// holds keep their origins, carried by [`carry`]. Changed lines come from jj's `@`, which
     /// the working copy shows. In git they have none.
     Changed,
@@ -188,6 +190,65 @@ pub fn find_merge(
     };
     let sources = merge_in(repo.as_ref(), output, title, inputs)?;
     Ok(Found::exact(repo, sources, limit))
+}
+
+/// The sources of a merge of `inputs`, the versions of `file` in known commits: `sides` gives
+/// the commit of each side, or none. The run's repository holds `file`
+/// ([`RunRepository::of_file`]), and the sources keep it for annotating.
+///
+/// A side with the bytes of the file in its commit is [`Fit::Exact`]. A rebase before the merge
+/// can change the text of a side, which is then [`Fit::Changed`]. A base has no source, nor does
+/// a side whose commit holds a conflict or no file there. A side whose commit cannot be read has
+/// none either, and the log tells why. No input shows a commit in its heading, because a rebased
+/// side is not the file of its commit.
+///
+/// # Errors
+///
+/// [`VcsError`] when the repository cannot be opened.
+pub fn find_sides(
+    repo: RunRepository,
+    file: &Path,
+    sides: &[Option<CommitId>],
+    inputs: &Inputs,
+) -> Result<Found, VcsError> {
+    let limit = repo.discovery().limit();
+    let none = Found::none(inputs.bases().len() + inputs.sides().len());
+    let Some(repo) = repo.into_open()? else { return Ok(none) };
+    let Some(path) = relative(repo.as_ref(), file) else { return Ok(none) };
+    let sources = merge_inputs(inputs)
+        .map(|(input, text)| match input {
+            Input::Base(_) => None,
+            Input::Side(n) => {
+                let commit = sides.get(n)?.as_ref()?;
+                version_of(repo.as_ref(), &path, text, commit).unwrap_or_else(|error| {
+                    tracing::warn!(%error, side = n, "cannot read a side's commit; the side shows no origins");
+                    None
+                })
+            }
+        })
+        .collect();
+    Ok(Found { repo: Some(repo), sources, limit, ..none })
+}
+
+/// The source of `input`, a version of `path` in `commit` that a rebase can have changed. None
+/// when the commit holds a conflict or no file there.
+fn version_of(
+    repo: &dyn Repository,
+    path: &Utf8Path,
+    input: &Text,
+    commit: &CommitId,
+) -> Result<Option<Source>, VcsError> {
+    if !is_utf8(input) {
+        return Ok(None);
+    }
+    let held = match repo.file_at(path, &RevSpec::Commit(commit.clone())) {
+        Err(VcsError::Conflicted { .. }) => None,
+        held => held?,
+    };
+    Ok(held.map(|held| {
+        let fit = if held == *input.bytes() { Fit::Exact } else { Fit::Changed };
+        Source { path: path.to_owned(), commit: commit.clone(), fit }
+    }))
 }
 
 fn merge_in(
