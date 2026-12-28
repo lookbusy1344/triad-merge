@@ -22,6 +22,8 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=platform.sh
+source "$ROOT/script/platform.sh"
 FIXTURES="$ROOT/fixtures/conflict-repo"
 EXPECTED_CONFLICTS=$'src/config.rs\nsrc/inventory.rs'
 
@@ -97,7 +99,7 @@ jj_ bookmark create right -r @-
 
 jj_ new left right -m "merge left and right"
 
-conflicts=$(cd "$dest" && jj --quiet resolve --list | awk '{print $1}' | sort)
+conflicts=$(cd "$dest" && jj --quiet resolve --list | slash_paths | awk '{print $1}' | sort)
 if [[ "$conflicts" != "$EXPECTED_CONFLICTS" ]]; then
   printf 'error: expected conflicts in:\n%s\ngot:\n%s\n' "$EXPECTED_CONFLICTS" "$conflicts" >&2
   exit 1
