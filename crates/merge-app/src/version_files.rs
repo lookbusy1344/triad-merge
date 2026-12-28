@@ -447,7 +447,7 @@ fn loaded_conflict<T: FilesHost>(
     };
     let settings = WindowSettings {
         notice,
-        title: Some(path.as_str().to_owned()),
+        title: Some(strings::shown_path(path.as_str()).into_owned()),
         destination: Some(Destination::file_at(dir.path().join(RESULT))),
         repo: Some(vcs::RepoKind::Jj),
         journal_dir: None,

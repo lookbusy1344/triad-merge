@@ -113,7 +113,7 @@ pub struct ChangedFile {
 }
 
 impl ChangedFile {
-    /// The path with `/` between its components on every platform, as git and jj print one.
+    /// The path with `/` between its components on every platform, as JSON output gives one.
     /// A component that is not UTF-8 shows with U+FFFD in place of its bad bytes.
     #[must_use]
     pub fn display_path(&self) -> String {
@@ -137,7 +137,7 @@ impl ChangedFile {
     }
 }
 
-/// `path` with `/` between its components on every platform, as git and jj print one;
+/// `path` with `/` between its components on every platform, as JSON output gives one;
 /// U+FFFD in place of bytes that are not UTF-8.
 #[must_use]
 pub fn display(path: &Path) -> String {

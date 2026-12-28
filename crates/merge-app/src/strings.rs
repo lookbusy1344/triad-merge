@@ -4,7 +4,7 @@
 //! read the same in every language.
 
 use std::borrow::Cow;
-use std::path::Path;
+use std::path::{MAIN_SEPARATOR, MAIN_SEPARATOR_STR, Path};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui_kit::SharedString;
@@ -77,6 +77,16 @@ pub(crate) fn visible(text: &SharedString) -> SharedString {
     match merge_core::unusual::escaped(text) {
         Cow::Borrowed(_) => text.clone(),
         Cow::Owned(escaped) => escaped.into(),
+    }
+}
+
+/// `path` as a window shows it: with the separator of the platform. Paths have `/` between
+/// their components in the code, in JSON and in patches. A file name on Windows cannot hold `/`.
+pub(crate) fn shown_path(path: &str) -> Cow<'_, str> {
+    if MAIN_SEPARATOR != '/' && path.contains('/') {
+        Cow::Owned(path.replace('/', MAIN_SEPARATOR_STR))
+    } else {
+        Cow::Borrowed(path)
     }
 }
 
@@ -258,7 +268,7 @@ fn path_list(paths: &[impl AsRef<str>]) -> String {
     if paths.is_empty() {
         t!("no-paths").to_string()
     } else {
-        paths.iter().map(AsRef::as_ref).collect::<Vec<_>>().join(", ")
+        paths.iter().map(|path| shown_path(path.as_ref())).collect::<Vec<_>>().join(", ")
     }
 }
 
@@ -382,7 +392,7 @@ pub(crate) fn conflicted_row(file: Row, inherited: bool) -> Row {
 pub(crate) fn stack_path(path: &StackPath) -> Row {
     Row {
         status: Some(pick_list::Status::Conflict),
-        text: path.path.to_string().into(),
+        text: shown_path(path.path.as_str()).into_owned().into(),
         shown: Shown::Path,
         trail: path.inherited().then(|| match path.arises.as_deref() {
             Some(origin) => t!("inherited-from", origin = origin).into(),
@@ -401,13 +411,13 @@ pub(crate) fn inherited_pill() -> SharedString {
 /// What the merge window says over `path` in `change`, whose conflict arises in the listed
 /// commit or change `origin`.
 pub(crate) fn stack_inherited(path: &str, change: &str, origin: &str) -> String {
-    t!("stack-inherited", path = path, change = change, origin = origin)
+    t!("stack-inherited", path = &*shown_path(path), change = change, origin = origin)
 }
 
 /// [`stack_inherited`] for a hidden `origin`. A resolution cannot go into a hidden commit, so
 /// the text gives only where the conflict arises.
 pub(crate) fn stack_inherited_hidden(path: &str, change: &str, origin: &str) -> String {
-    t!("stack-inherited-hidden", path = path, change = change, origin = origin)
+    t!("stack-inherited-hidden", path = &*shown_path(path), change = change, origin = origin)
 }
 
 /// The heading of the commits under the files of the split and absorb windows. It names
@@ -424,6 +434,7 @@ pub(crate) fn stack_summary(commits: usize) -> String {
 /// What the stack window says after the merge window on `path` in `change` finished with
 /// `code`; nothing after a cancel.
 pub(crate) fn stack_note(code: ExitCode, path: &str, change: &str) -> Option<String> {
+    let path = &*shown_path(path);
     match code {
         ExitCode::Resolved => Some(t!("stack-resolved", path = path, change = change)),
         ExitCode::Conflicts => Some(t!("stack-saved-conflicts", path = path, change = change)),
@@ -471,16 +482,17 @@ texts! {
 /// accessible name says the change in words.
 pub(crate) fn dir_file(file: &ChangedFile) -> Row {
     let from = file.from().unwrap_or_default();
+    let from = shown_path(&from);
     let (status, change) = match &file.change {
         Change::Added => (pick_list::Status::Added, t!("file-added").to_string()),
         Change::Deleted => (pick_list::Status::Deleted, t!("file-deleted").to_string()),
         Change::Modified => (pick_list::Status::Modified, t!("file-modified").to_string()),
-        Change::Renamed { .. } => (pick_list::Status::Renamed, t!("file-renamed", from = &from)),
-        Change::Copied { .. } => (pick_list::Status::Copied, t!("file-copied", from = &from)),
+        Change::Renamed { .. } => (pick_list::Status::Renamed, t!("file-renamed", from = &*from)),
+        Change::Copied { .. } => (pick_list::Status::Copied, t!("file-copied", from = &*from)),
     };
     // A copy shows the added icon, so its trail names the copy.
     let shown_from = match &file.change {
-        Change::Renamed { .. } => Some(t!("file-from", from = &from)),
+        Change::Renamed { .. } => Some(t!("file-from", from = &*from)),
         Change::Copied { .. } => Some(change.clone()),
         Change::Added | Change::Deleted | Change::Modified => None,
     };
@@ -491,7 +503,7 @@ pub(crate) fn dir_file(file: &ChangedFile) -> Row {
         Content::Binary => Some(t!("file-binary")),
         Content::Special => Some(t!("file-special")),
     };
-    let path = file.display_path();
+    let path = shown_path(&file.display_path()).into_owned();
     let label = match &kind {
         Some(kind) => t!("file-label-why", path = path.as_str(), change = &change, why = kind),
         None => t!("file-label", path = path.as_str(), change = &change),
@@ -524,7 +536,7 @@ pub(crate) fn dirs_summary(files: usize, against: Option<&str>) -> String {
 
 /// The history window's title (spec §7.5.2).
 pub(crate) fn history_title(path: &str) -> String {
-    t!("history-title", path = path)
+    t!("history-title", path = &*shown_path(path))
 }
 
 /// A listed version: the operation where it appeared, the local time, the description, and a mark when the path holds no file there.
@@ -979,7 +991,7 @@ pub(crate) fn absorb_hunk(hunk: &AbsorbHunk, to: Option<AbsorbTo<'_>>, source: &
     };
     Row {
         lead: vec![Part::Plain(hunk.number.to_string().into())],
-        text: hunk.path.to_string().into(),
+        text: shown_path(hunk.path.as_str()).into_owned().into(),
         shown: Shown::Path,
         trail: Some(goes.into()),
         goes: target.map_or_default(|target| change_ids(&target.change, target.divergence)),
@@ -1201,7 +1213,7 @@ pub(crate) fn undone(write: Undoable, stale: bool) -> String {
 
 /// A path absorb cannot split, and why.
 pub(crate) fn absorb_skipped(path: &str, reason: &str) -> String {
-    t!("absorb-skipped", path = path, reason = reason)
+    t!("absorb-skipped", path = &*shown_path(path), reason = reason)
 }
 
 texts! {
@@ -1253,7 +1265,7 @@ pub(crate) fn split_change(change: &SplitChange, to: Option<usize>, source: &str
     );
     Row {
         lead: vec![Part::Plain(change.number.to_string().into())],
-        text: change.path.to_string().into(),
+        text: shown_path(change.path.as_str()).into_owned().into(),
         shown: Shown::Path,
         trail: Some(goes.into()),
         ..Row::default()
@@ -1262,6 +1274,7 @@ pub(crate) fn split_change(change: &SplitChange, to: Option<usize>, source: &str
 
 /// A file `split` lists, with the icon of what `@` does to it: `kinds` are its changes.
 pub(crate) fn split_file(path: &str, kinds: impl IntoIterator<Item = ChangeKind>) -> Row {
+    let path = shown_path(path);
     let (status, change, shown) = match kinds.into_iter().next() {
         Some(ChangeKind::Added) => (pick_list::Status::Added, t!("file-added"), Shown::Path),
         Some(ChangeKind::Deleted) => {
@@ -1271,8 +1284,8 @@ pub(crate) fn split_file(path: &str, kinds: impl IntoIterator<Item = ChangeKind>
     };
     Row {
         status: Some(status),
-        label: Some(t!("file-label", path = path, change = &change).into()),
-        text: path.to_owned().into(),
+        label: Some(t!("file-label", path = &*path, change = &change).into()),
+        text: path.into_owned().into(),
         shown,
         ..Row::default()
     }
@@ -2261,7 +2274,7 @@ pub(crate) fn file_summary(heading: Option<&str>, files: usize) -> SharedString 
 
 /// The name of the mark that keeps the file at `path`.
 pub(crate) fn keep_file(path: &Path) -> SharedString {
-    t!("keep-file", path = merge_session::dir_diff::display(path).as_str()).into()
+    t!("keep-file", path = &*shown_path(&merge_session::dir_diff::display(path))).into()
 }
 
 /// How much of a file's change is kept, in words.
@@ -2308,7 +2321,8 @@ pub(crate) fn selection_sides(action: Action) -> [SharedString; 2] {
 
 /// Why a changed path is not in the list.
 pub(crate) fn left_out(left: &Left) -> String {
-    let path = merge_core::unusual::escaped(left.path.as_str());
+    let path = shown_path(left.path.as_str());
+    let path = merge_core::unusual::escaped(&path);
     match left.why {
         Skipped::Conflict => t!("left-out-conflict", path = &*path),
         Skipped::Submodule => t!("left-out-submodule", path = &*path),
@@ -2329,7 +2343,7 @@ pub(crate) fn tree_entry(entry: &edit_tree::Entry, kept: Kept) -> Row {
             (pick_list::Status::Deleted, t!("file-deleted"), Shown::Deleted)
         }
     };
-    let path = merge_session::dir_diff::display(entry.path());
+    let path = shown_path(&merge_session::dir_diff::display(entry.path())).into_owned();
     let label = t!("file-label", path = path.as_str(), change = &change);
     Row {
         status: Some(status),
@@ -2979,7 +2993,7 @@ mod tests {
                 ..Row::default()
             }
         );
-        assert_eq!(history_title("src/a.txt"), "History of “src/a.txt”");
+        assert_eq!(history_title("src/a.txt"), native("History of “src/a.txt”"));
     }
 
     #[test]
@@ -3530,6 +3544,22 @@ mod tests {
         );
     }
 
+    /// `text` with the separator of the platform in its paths.
+    fn native(text: &str) -> String {
+        text.replace('/', std::path::MAIN_SEPARATOR_STR)
+    }
+
+    #[test]
+    fn a_path_shows_the_separator_of_the_platform() {
+        let row = split_file("src/deep/a.rs", [ChangeKind::Added]);
+        assert_eq!(row.text, native("src/deep/a.rs"));
+        assert_eq!(row.label(), native("src/deep/a.rs added"));
+        assert_eq!(keep_file(Path::new("src/a.rs")), native("Keep src/a.rs"));
+        assert_eq!(path_list(&["src/a.rs", "b.rs"]), native("src/a.rs, b.rs"));
+        let note = stack_note(ExitCode::Resolved, "src/a.rs", "qpvuntsm").expect("a note");
+        assert!(note.contains(&native("src/a.rs")), "{note}");
+    }
+
     #[test]
     fn an_inherited_path_names_where_its_conflict_arises() {
         assert_eq!(
@@ -3546,7 +3576,7 @@ mod tests {
             arises: None,
             untouched: false,
         };
-        assert_eq!(stack_path(&path).label(), "src/a.rs (inherited)");
+        assert_eq!(stack_path(&path).label(), native("src/a.rs (inherited)"));
     }
 
     #[test]
@@ -3556,13 +3586,16 @@ mod tests {
             StackPath { path: "src/a.rs".into(), origin, arises, untouched: false }
         };
         let listed = || Origin::Listed(vcs::CommitId::new("1a2b".to_owned()));
-        assert_eq!(stack_path(&path(Origin::Here)).label(), "src/a.rs");
-        assert_eq!(stack_path(&path(listed())).label(), "src/a.rs (inherited from mzvwutvl)");
+        assert_eq!(stack_path(&path(Origin::Here)).label(), native("src/a.rs"));
+        assert_eq!(
+            stack_path(&path(listed())).label(),
+            native("src/a.rs (inherited from mzvwutvl)")
+        );
         assert_eq!(
             stack_path(&path(Origin::Unlisted)).label(),
-            "src/a.rs (inherited from mzvwutvl)"
+            native("src/a.rs (inherited from mzvwutvl)")
         );
-        assert_eq!(stack_path(&path(listed())).text, "src/a.rs");
+        assert_eq!(stack_path(&path(listed())).text, native("src/a.rs"));
         assert_eq!(stack_path(&path(Origin::Here)).status, Some(pick_list::Status::Conflict));
         assert_eq!(stack_path(&path(Origin::Here)).shown, Shown::Path);
         assert!(!stack_path(&path(Origin::Here)).quiet);
@@ -3586,7 +3619,7 @@ mod tests {
             untouched: true,
         };
         assert!(stack_path(&path).quiet);
-        assert_eq!(stack_path(&path).label(), "src/a.rs (inherited from mzvwutvl)");
+        assert_eq!(stack_path(&path).label(), native("src/a.rs (inherited from mzvwutvl)"));
     }
 
     fn changed(path: &str, change: Change, content: Content) -> ChangedFile {
@@ -3600,9 +3633,9 @@ mod tests {
             modified,
             Row {
                 status: Some(pick_list::Status::Modified),
-                text: "src/a.rs".into(),
+                text: native("src/a.rs").into(),
                 shown: Shown::Path,
-                label: Some("src/a.rs modified".into()),
+                label: Some(native("src/a.rs modified").into()),
                 ..Row::default()
             }
         );
@@ -3623,11 +3656,11 @@ mod tests {
         let renamed = Change::Renamed { from: "invoice/util.py".into() };
         let row = dir_file(&changed("invoice/helpers.py", renamed.clone(), Content::Text));
         assert_eq!(row.status, Some(pick_list::Status::Renamed));
-        assert_eq!(row.trail, Some("from invoice/util.py".into()));
-        assert_eq!(row.label(), "invoice/helpers.py renamed from invoice/util.py");
+        assert_eq!(row.trail, Some(native("from invoice/util.py").into()));
+        assert_eq!(row.label(), native("invoice/helpers.py renamed from invoice/util.py"));
         let row = dir_file(&changed("b.bin", renamed, Content::Undecodable));
-        assert_eq!(row.trail, Some("from invoice/util.py, undecodable".into()));
-        assert_eq!(row.label(), "b.bin renamed from invoice/util.py, undecodable");
+        assert_eq!(row.trail, Some(native("from invoice/util.py, undecodable").into()));
+        assert_eq!(row.label(), native("b.bin renamed from invoice/util.py, undecodable"));
     }
 
     #[test]
@@ -3636,11 +3669,11 @@ mod tests {
         let row = dir_file(&changed("invoice/tax.py", copied.clone(), Content::Text));
         assert_eq!(row.status, Some(pick_list::Status::Copied));
         assert_eq!(row.shown, Shown::Path);
-        assert_eq!(row.trail, Some("copied from invoice/totals.py".into()));
-        assert_eq!(row.label(), "invoice/tax.py copied from invoice/totals.py");
+        assert_eq!(row.trail, Some(native("copied from invoice/totals.py").into()));
+        assert_eq!(row.label(), native("invoice/tax.py copied from invoice/totals.py"));
         let row = dir_file(&changed("b.bin", copied, Content::Binary));
-        assert_eq!(row.trail, Some("copied from invoice/totals.py, binary".into()));
-        assert_eq!(row.label(), "b.bin copied from invoice/totals.py, binary");
+        assert_eq!(row.trail, Some(native("copied from invoice/totals.py, binary").into()));
+        assert_eq!(row.label(), native("b.bin copied from invoice/totals.py, binary"));
     }
 
     #[test]

@@ -17,6 +17,7 @@ use merge_core::journal::{InputHashes, Journal as JournalFile, RestoreError};
 use merge_core::merge3::{LEFT, RIGHT, Source};
 use merge_core::unusual::escaped;
 use merge_session::SessionError;
+use merge_session::dir_diff;
 use merge_session::edit::{self, Chosen};
 use merge_session::edit_tree::{self, Step, Tree, TreeError};
 use merge_session::ending::{self, After, Closing, Journal, Next};
@@ -212,7 +213,9 @@ fn page_settings(
     WindowSettings {
         // The host keeps one journal for every page.
         journal_dir: None,
-        title: Some(tree.entries()[ix].path().to_string_lossy().into_owned()),
+        title: Some(
+            strings::shown_path(&dir_diff::display(tree.entries()[ix].path())).into_owned(),
+        ),
         // Only jj reads the markers of a selection back.
         notice: (base.repo != Some(RepoKind::Git) && edit::holds_markers(document))
             .then(strings::selection_markers),

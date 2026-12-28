@@ -205,6 +205,14 @@ fn a_long_path_leaves_its_mark_in_the_column(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_result_heading_shows_the_separator_of_the_platform(cx: &mut TestAppContext) {
+    let opened = open(cx, trees(&[], &[("src/deep/a.txt", b"a\n")]));
+    let page = opened.page(cx);
+    let title = cx.read(|cx| page.read(cx).result_title().to_string());
+    assert_eq!(title, ["src", "deep", "a.txt"].join(std::path::MAIN_SEPARATOR_STR));
+}
+
+#[gpui_kit::test]
 fn a_click_shows_a_file_and_the_first_keeps_its_choices_and_undo_steps(cx: &mut TestAppContext) {
     let opened = opened(cx);
     let window = opened.window;

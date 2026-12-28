@@ -3,6 +3,7 @@
 //! merge window stands in for the diff: Show as diff and Show as merge swap the two views in
 //! one window, and the merge window's end is the diff's end.
 
+use camino::Utf8Path;
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity, Render, SharedString, Task, Window};
 use merge_core::document::MergeDocument;
 use merge_core::text::Text;
@@ -157,7 +158,7 @@ impl Plan {
                     |_| None,
                 )?;
                 let notice = strings::stored_merge(&right);
-                Ok((merged.doc, read_only(merged.path.into_string(), notice, settings)))
+                Ok((merged.doc, read_only(&merged.path, notice, settings)))
             }
             Self::Earlier(merge, pairing) => {
                 let ConflictMerge { source, settings } = *merge;
@@ -174,7 +175,7 @@ impl Plan {
                 )?;
                 let unmatched = merged.doc.unresolved() > 0;
                 let notice = strings::resolved_merge(&left, &right, unmatched);
-                Ok((merged.doc, read_only(merged.path.into_string(), notice, settings)))
+                Ok((merged.doc, read_only(&merged.path, notice, settings)))
             }
         }
     }
@@ -190,12 +191,12 @@ fn options(
     Ok(settings.rules.options(&mut source.discovery.of_file(file), dir, file)?)
 }
 
-/// A read-only merge window's settings, from `settings`, titled `title`, with `notice` in its
+/// A read-only merge window's settings, from `settings`, titled by `path`, with `notice` in its
 /// banner.
-fn read_only(title: String, notice: SharedString, settings: WindowSettings) -> WindowSettings {
+fn read_only(path: &Utf8Path, notice: SharedString, settings: WindowSettings) -> WindowSettings {
     WindowSettings {
         editing: Editing::ReadOnly,
-        title: Some(title),
+        title: Some(strings::shown_path(path.as_str()).into_owned()),
         notice: Some(notice),
         repo: Some(RepoKind::Jj),
         destination: None,

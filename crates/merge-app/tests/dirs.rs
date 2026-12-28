@@ -26,6 +26,11 @@ use merge_core::index::RegionIx;
 use merge_session::dir_diff::{Change, Content};
 use merge_session::repository::Discovery;
 
+/// `text` with the separator of the platform in its paths.
+fn native(text: &str) -> String {
+    text.replace('/', std::path::MAIN_SEPARATOR_STR)
+}
+
 /// `left/` and `right/` below one temporary directory.
 struct Dirs {
     root: tempfile::TempDir,
@@ -147,7 +152,7 @@ fn the_window_lists_the_files_that_differ_by_path(cx: &mut TestAppContext) {
     );
     assert_eq!(label(cx, started.window, file_id(GONE)), "gone.txt deleted");
     assert_eq!(label(cx, started.window, file_id(IMG)), "img.png added, binary");
-    assert_eq!(label(cx, started.window, file_id(A_RS)), "src/a.rs modified");
+    assert_eq!(label(cx, started.window, file_id(A_RS)), native("src/a.rs modified"));
     assert_eq!(label(cx, started.window, SUMMARY_ID), "4 files");
     assert_eq!(windows::<DiffWindow>(cx).len(), 0);
     assert_eq!(note(cx, &started.view), None);
@@ -157,7 +162,7 @@ fn the_window_lists_the_files_that_differ_by_path(cx: &mut TestAppContext) {
 fn a_renamed_file_opens_its_old_file_on_the_left(cx: &mut TestAppContext) {
     let dirs = Dirs::new(&[("old.rs", b"1\n2\n3\n4\n")], &[("lib/new.rs", b"1\n2\n3\n5\n")]);
     let started = open(cx, dirs.start());
-    assert_eq!(label(cx, started.window, file_id(0)), "lib/new.rs renamed from old.rs");
+    assert_eq!(label(cx, started.window, file_id(0)), native("lib/new.rs renamed from old.rs"));
     click(cx, started.window, file_id(0));
     let (_, view) = &only_window::<DiffWindow>(cx);
     let left = path_text(&dirs.side("left").join("old.rs"));
@@ -275,7 +280,7 @@ fn an_image_opens_in_the_image_window_and_its_close_lists_again(cx: &mut TestApp
     let (old, new) = (images::png(3, 2), images::png(4, 4));
     let dirs = Dirs::new(&[("img/a.png", &old)], &[("img/a.png", &new), ("b.png", &old)]);
     let started = open(cx, dirs.start());
-    assert_eq!(label(cx, started.window, file_id(1)), "img/a.png modified, image");
+    assert_eq!(label(cx, started.window, file_id(1)), native("img/a.png modified, image"));
     click(cx, started.window, file_id(1));
     assert_eq!(windows::<DiffWindow>(cx).len(), 0);
     let [left, right] =
@@ -285,6 +290,7 @@ fn an_image_opens_in_the_image_window_and_its_close_lists_again(cx: &mut TestApp
         [(left, images::details("PNG", 3, 2, &old)), (right, images::details("PNG", 4, 4, &new))]
     );
     let (image_window, _) = only_window::<ImageWindow>(cx);
+    assert_eq!(label(cx, image_window, TITLE_BAR_ID), native("img/a.png"));
     std::fs::write(dirs.side("right").join("c.png"), &new).expect("written");
     press(cx, image_window, "escape");
     assert_eq!(windows::<ImageWindow>(cx).len(), 0);

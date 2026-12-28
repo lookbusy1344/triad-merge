@@ -71,8 +71,6 @@ pub const COUNT_ID: &str = "row-count";
 /// Digits of one width, so the times of a list align.
 static TABULAR_FIGURES: LazyLock<FontFeatures> =
     LazyLock::new(|| FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)])));
-/// The separator of the paths a row shows: `dir_diff::display` and jj's repository paths.
-const SEPARATOR: char = '/';
 
 /// Bind a focused list's keys: ↓ and ↑ move the selection, Enter opens it, Escape leaves.
 pub(crate) fn init(cx: &mut App) {
@@ -330,7 +328,7 @@ pub(crate) struct Row {
 
 /// `path`'s file name and the directory holding it; none at the top.
 pub(crate) fn split_path(path: &str) -> (&str, Option<&str>) {
-    match path.rsplit_once(SEPARATOR) {
+    match path.rsplit_once(std::path::is_separator) {
         Some((dir, name)) => (name, Some(dir)),
         None => (path, None),
     }
@@ -942,6 +940,9 @@ mod tests {
     fn a_path_splits_into_its_file_name_and_directory() {
         assert_eq!(split_path("a.rs"), ("a.rs", None));
         assert_eq!(split_path("src/a.rs"), ("a.rs", Some("src")));
+        let native = ["src", "deep", "a.rs"].join(std::path::MAIN_SEPARATOR_STR);
+        let dir = ["src", "deep"].join(std::path::MAIN_SEPARATOR_STR);
+        assert_eq!(split_path(&native), ("a.rs", Some(dir.as_str())));
         assert_eq!(split_path("invoice/io/parser.py"), ("parser.py", Some("invoice/io")));
     }
 

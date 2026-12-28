@@ -701,7 +701,8 @@ impl RouteView {
             intraline: base.diff_options.intraline,
             ..DiffOptions::default()
         };
-        let title = Some(self.changes[self.files[file].start].path.to_string());
+        let path = &self.changes[self.files[file].start].path;
+        let title = Some(strings::shown_path(path.as_str()).into_owned());
         let settings = DiffSettings {
             watch: false,
             chrome: Chrome::Embedded,

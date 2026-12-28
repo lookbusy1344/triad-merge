@@ -15,7 +15,7 @@ use merge_session::resolve::Snapshot;
 use merge_session::resolve::{Destination, Opened};
 
 use crate::window::{OpenError, OriginLookup, WindowSettings};
-use crate::{ExitCode, Finish};
+use crate::{ExitCode, Finish, strings};
 
 /// How the run ends: the process exits, or a test records the code.
 type ExitFn = dyn Fn(ExitCode, &mut App);
@@ -168,17 +168,18 @@ pub fn window_settings(
         Destination::Selection(target) => (target.output().to_owned(), base.journal_name),
         Destination::Commit(commit) => (commit.worktree_file(), Some(commit.worktree_file())),
     };
+    let shown = strings::shown_path(opened.path.as_str()).into_owned();
     let title = opened.path.into_string();
     let settings = WindowSettings {
         repo: opened.repo,
         origins: Some(OriginLookup {
             output: file,
-            title: Some(title.clone()),
+            title: Some(title),
             cwd: cwd.to_owned(),
             sides: None,
             repo: Handoff::new(repo),
         }),
-        title: Some(title),
+        title: Some(shown),
         destination: Some(opened.destination),
         parents: opened.parents,
         journal_name,

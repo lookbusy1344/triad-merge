@@ -203,6 +203,11 @@ fn left_path(file: &ChangedFile) -> &Path {
     }
 }
 
+/// The path of `file` as a window shows it.
+fn shown_name(file: &ChangedFile) -> String {
+    strings::shown_path(&file.display_path()).into_owned()
+}
+
 /// `path` as a side's title, as the diff window titles a file.
 fn path_title(path: &Path) -> String {
     path.to_string_lossy().into_owned()
@@ -219,14 +224,14 @@ pub(crate) fn load_interdiff(
     let from = left_path(file);
     if file.content == Content::Image {
         let bytes = native::interdiff_bytes(root, interdiff, from, &file.path, discovery)?;
-        let pair = interdiff_images(interdiff, bytes, file.display_path());
+        let pair = interdiff_images(interdiff, bytes, shown_name(file));
         return Ok(LoadedFile::Image(pair.decode()));
     }
     let texts = native::load_interdiff(root, interdiff, from, &file.path, discovery)?;
     // A conflict opens as a merge only where it and its resolution sit at one path.
     let merge =
         (from == file.path).then(|| interdiff_source(root.join(&file.path), interdiff, discovery));
-    Ok(LoadedFile::Text(Box::new(interdiff_diff(interdiff, texts, file.display_path(), merge))))
+    Ok(LoadedFile::Text(Box::new(interdiff_diff(interdiff, texts, shown_name(file), merge))))
 }
 
 /// The sides for the text `file` of `interdiff`, with the right side in the file `result` for
@@ -243,7 +248,7 @@ pub(crate) fn load_draft(
     let new = new.unwrap_or_default();
     std::fs::write(result, &new).map_err(LoadError::TemporaryFile)?;
     let texts = native::load_interdiff(root, interdiff, from, &file.path, discovery)?;
-    let diff = interdiff_diff(interdiff, texts, file.display_path(), None);
+    let diff = interdiff_diff(interdiff, texts, shown_name(file), None);
     let title = diff.right.origin.name().into_owned();
     let origin = Origin::Draft { path: result.to_owned(), title };
     let right = DiffFile { origin, read_only: false, ..diff.right };
@@ -375,7 +380,7 @@ fn load_changed(
     against: &Against,
     discovery: &Discovery,
 ) -> Result<LoadedFile, LoadError> {
-    let shown = file.display_path();
+    let shown = shown_name(file);
     let mut repo = discovery.find([against.root.as_path()]);
     let from = left_path(file);
     if file.content == Content::Image {
@@ -430,7 +435,7 @@ fn load_file(
     cwd: PathBuf,
     discovery: &Discovery,
 ) -> Result<LoadedFile, LoadError> {
-    let shown = file.display_path();
+    let shown = shown_name(file);
     let absent = || Some(strings::no_file(&shown));
     let absent = match &file.change {
         Change::Added => [absent(), None],

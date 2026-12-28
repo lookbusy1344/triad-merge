@@ -134,7 +134,7 @@ fn load(
 ) -> Result<Loaded, LoadError> {
     match against {
         Against::Previous => {
-            let shown = file.path.to_string_lossy().into_owned();
+            let shown = strings::shown_path(&file.path.to_string_lossy()).into_owned();
             let VersionChange { before, after } =
                 merge_session::native::load_version(&file.root, &file.path, version, discovery)?;
             let side =
