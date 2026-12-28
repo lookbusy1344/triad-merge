@@ -777,9 +777,12 @@ pub(crate) fn show(view: &Entity<DiffWindow>, window: &mut Window, cx: &mut App)
     });
 }
 
-/// A window's title: `title` escaped, or the app's name without one.
+/// The title of a window on one file: the path `title` as [`strings::shown_path`] shows it,
+/// escaped, or the app's name without one.
 pub(crate) fn window_title(title: Option<&str>) -> SharedString {
-    title.map_or(Cow::Borrowed(strings::APP_NAME), escaped).into_owned().into()
+    title.map_or(SharedString::from(strings::APP_NAME), |title| {
+        escaped(&strings::shown_path(title)).into_owned().into()
+    })
 }
 
 impl DiffWindow {

@@ -10,7 +10,7 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, Pixels, SharedString, TestAppContext, Window, px};
 use merge_app::diff_window::{DiffFile, DiffSettings, Origin};
 use merge_app::toolbar::MARK_ID;
-use merge_app::window::TOOLBAR_ID;
+use merge_app::window::{TOOLBAR_ID, WindowSettings};
 use merge_core::text::Text;
 
 /// Chrome text (`docs/STYLE.md` § Type).
@@ -59,6 +59,10 @@ fn viewport_height(cx: &mut TestAppContext, window: AnyWindowHandle) -> Pixels {
 
 /// A diff window of two two-line files with one difference.
 fn open_diff(cx: &mut TestAppContext) -> AnyWindowHandle {
+    open_diff_with(cx, DiffSettings::default())
+}
+
+fn open_diff_with(cx: &mut TestAppContext, settings: DiffSettings) -> AnyWindowHandle {
     let file = |name: &str, body: &str| DiffFile {
         origin: Origin::Revision { title: name.to_owned() },
         text: Text::decode(body.as_bytes().to_vec()).expect("decodes"),
@@ -66,16 +70,25 @@ fn open_diff(cx: &mut TestAppContext) -> AnyWindowHandle {
     };
     let opening = cx.update(|cx| {
         crate::common::init(cx);
-        merge_app::diff_window::open(
-            file("left", "a\nb\n"),
-            file("right", "a\nB\n"),
-            DiffSettings::default(),
-            cx,
-        )
+        merge_app::diff_window::open(file("left", "a\nb\n"), file("right", "a\nB\n"), settings, cx)
     });
     let (window, _) = crate::common::opened(cx, opening);
     act(cx, window, TestWindowExt::render_frame);
     window
+}
+
+/// jj and git give the path of the file as `--title`, with `/` on each platform.
+#[gpui_kit::test]
+fn the_title_of_the_window_shows_the_separator_of_the_platform(cx: &mut TestAppContext) {
+    let path = "src/deep/a.rs".to_owned();
+    let merge = WindowSettings { title: Some(path.clone()), ..WindowSettings::default() };
+    let (merge, ..) = common::open_with(cx, doc("a\n", "L\n", "R\n"), &merge);
+    let diff = open_diff_with(cx, DiffSettings { title: Some(path), ..DiffSettings::default() });
+    let shown = ["src", "deep", "a.rs"].join(std::path::MAIN_SEPARATOR_STR);
+    for window in [merge, diff] {
+        let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+        assert_eq!(visual.window_title().as_deref(), Some(shown.as_str()));
+    }
 }
 
 /// Check that the title bar spans the window's top, `TITLE_BAR_HEIGHT` tall. On macOS it

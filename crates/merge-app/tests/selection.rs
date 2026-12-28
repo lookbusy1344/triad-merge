@@ -91,7 +91,7 @@ fn the_result_heading_names_the_file(cx: &mut TestAppContext) {
     let settings =
         WindowSettings { title: Some("src/a.rs".to_owned()), ..WindowSettings::default() };
     let (_, view, _) = common::open_with(cx, selection(BEFORE, AFTER), &settings);
-    assert_eq!(title(cx, &view), "src/a.rs");
+    assert_eq!(title(cx, &view), ["src", "a.rs"].join(std::path::MAIN_SEPARATOR_STR));
 }
 
 #[gpui_kit::test]

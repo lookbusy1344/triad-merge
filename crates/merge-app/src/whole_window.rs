@@ -68,7 +68,7 @@ pub fn start(
     cx: &mut App,
 ) -> Opening<WholeWindow> {
     let WholeStart { title, target, theme, colours } = start;
-    let title = strings::visible(&title.into());
+    let title = strings::visible(&strings::shown_path(&title).into_owned().into());
     tool_window::open(
         theme,
         colours,

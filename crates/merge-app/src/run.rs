@@ -547,13 +547,14 @@ fn read_diff(
     if !is_image(&right) {
         return Ok(DiffInput::Other([Some(left), Some(right)]));
     }
-    let title = diff.title.clone().unwrap_or_else(|| diff.right.to_string_lossy().into_owned());
+    let title =
+        diff.title.as_deref().map_or_else(|| diff.right.to_string_lossy(), strings::shown_path);
     let side = |path: &Path, bytes| ImageSide {
         title: path.to_string_lossy().into_owned(),
         bytes: Some(bytes),
     };
     Ok(DiffInput::Images(ImagePair {
-        title,
+        title: title.into_owned(),
         sides: [side(&diff.left, left), side(&diff.right, right)],
     }))
 }
@@ -1220,7 +1221,8 @@ mod tests {
         let left = diff.left.to_string_lossy().into_owned();
         assert_eq!(sides, [(left, Some(PNG.to_vec())), (right, Some(GIF.to_vec()))]);
         let titled = diff_of(dir.path(), PNG, GIF, Some("img/a.png"));
-        assert_eq!(images(read_diff(&titled, &Discovery::default())).title, "img/a.png");
+        let shown = Path::new("img").join("a.png").display().to_string();
+        assert_eq!(images(read_diff(&titled, &Discovery::default())).title, shown);
     }
 
     /// The left and right files, and the bytes `read_diff` gives of each.

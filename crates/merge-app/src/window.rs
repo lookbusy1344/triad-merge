@@ -4024,13 +4024,14 @@ fn input_wrap(doc: &MergeDocument, wanted: bool) -> Wrap {
 /// The result pane's heading: OUTPUT's name, or the file's path in a selection that has one.
 fn result_heading(doc: &MergeDocument, settings: &WindowSettings) -> Heading {
     match settings.title.as_deref() {
-        Some(title) if selecting(doc) => status::selection_heading(title, strings::role),
+        Some(title) if selecting(doc) => {
+            status::selection_heading(&strings::shown_path(title), strings::role).into()
+        }
         _ => {
             let role = status::Role::of_result(doc);
-            status::result_heading(settings.result_name(), role, strings::role)
+            status::result_heading(settings.result_name(), role, strings::role).into()
         }
     }
-    .into()
 }
 
 fn headings(doc: &MergeDocument, panes: PaneSet, names: &FileNames) -> Vec<Heading> {

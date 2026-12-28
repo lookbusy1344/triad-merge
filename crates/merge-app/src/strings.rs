@@ -2161,7 +2161,7 @@ pub(crate) fn conflict_markers_side(title: &str) -> SharedString {
 /// The banner of the merge window a working-copy file's conflict opens in, from a diff
 /// window of `path` (spec §7.5.4).
 pub(crate) fn resolve_here(path: &str) -> SharedString {
-    t!("resolve-here", path = path).into()
+    t!("resolve-here", path = &*shown_path(path)).into()
 }
 
 /// The read-only merge window's banner over the conflict the version titled `title` stores

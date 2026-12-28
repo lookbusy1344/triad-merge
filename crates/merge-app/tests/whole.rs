@@ -66,7 +66,8 @@ fn the_window_names_the_path_and_its_two_versions_with_the_change_kept(cx: &mut 
     let opened = opened(cx, Some(BEFORE), AFTER);
     let window = opened.started.window;
     assert_frame(cx, window, None, (SAVE_ID, Kind::Text), version_id(LEFT));
-    assert_eq!(label(cx, window, TITLE_BAR_ID), "img/a.png");
+    let shown = ["img", "a.png"].join(std::path::MAIN_SEPARATOR_STR);
+    assert_eq!(label(cx, window, TITLE_BAR_ID), shown);
     assert_eq!(label(cx, window, version_id(LEFT)), "Parent Binary file 3 bytes");
     assert_eq!(label(cx, window, version_id(RIGHT)), "Change Binary file 5 bytes");
     let selected = [LEFT, RIGHT].map(|side| is_selected(cx, window, version_id(side)));
