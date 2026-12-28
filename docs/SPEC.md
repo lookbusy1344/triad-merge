@@ -75,7 +75,7 @@ macOS is outside the App Store. The App Store sandbox blocks access to the arbit
 - Prompts: the platform's alert on macOS and Windows, and triad's own on Linux. Escape takes Keep Editing, Keep Mine or Cancel, and otherwise does nothing, so it never discards a recovery journal. On Linux, Escape also takes the only button, and Enter takes the first button. On macOS, Return takes the first button, but it does nothing when Escape takes that button.
 - A prompt that can lose work puts the answer that keeps it first, so the default button (Enter) never loses it: Save & Exit or Save when a window closes with changes, Keep Mine when a file with edits changes on disk, Restore for a recovery journal, Try Again after a failed save.
 - Paths use `std::path` and `camino`. No code assumes `/` separators, case-sensitive file systems or POSIX permissions.
-- CI builds, lints and tests on Linux x64, macOS ARM64 and Windows x64 for each push to `main` and each pull request, and weekly. Each release tag also tests and builds on Linux ARM64 and Windows ARM64, on native ARM64 runners. Windows ARM64 joins the per-push CI before version 1.0.
+- CI builds, lints and tests on Linux x64, macOS ARM64 and Windows x64 for each push to `main` and each pull request, and weekly. Each release tag also tests and builds on Linux ARM64 and Windows ARM64, on native ARM64 runners.
 
 ### 2.3 No unsafe code
 
@@ -1238,7 +1238,7 @@ The UI runs on GPUI, through `gpui-component` and its editor crate `gpui-base`, 
 | M2 | `merge-view` | §8.4 passes |
 | M3 | GUI release 1 | §5–6 complete, §8.5 passes, §9 targets met |
 | M4 | Merge and diff tool integration, macOS release | Works end to end from `git mergetool`, `git difftool`, `jj resolve` and `jj diff --tool` on macOS. Native `triad-merge diff PATH` works in git, jj and internal jj repos. §8.8 passes for repo detection and reading a file at a revision. `install` subcommand done. Installed from a local build. |
-| M4b | Linux and Windows release | Release 1 behaviour on Linux and Windows, x64 and ARM64. Packages from §2.1 signed. The four git and jj tool integrations work end to end on each target. §9 targets met on each reference machine. |
+| M4b | Linux and Windows release | Release 1 behaviour on Linux and Windows, x64 and ARM64. Packages as §2.1 gives them. The four git and jj tool integrations work end to end on each target. §9 targets met on each reference machine. |
 | M5 | Chunk origin | §7.3 for git and jj. §8.8 annotation tests pass on both backends. |
 | M6 | Native resolution | §7.4 for git and jj, including jj conflicts with more than two sides. §8.8 passes on both backends. |
 | M7 | Syntax highlighting | tree-sitter for the main languages |

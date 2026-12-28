@@ -67,7 +67,7 @@ Watch these merge window figures at 1M lines (`DESIGN.md` §A6.7). Each passes i
 
 Routine release checks are in `release-checklist.md` and `test-repos.md`. They tell which checks to do for a release or for a change that affects them. They are not a separate list of work for 1.0.
 
-ARM64 runs in release CI. ARM64 CI for each push is optional. Spoken screen-reader work stays postponed under part J. MSI, signing and winget are optional distribution work (§3.3).
+CI tests Linux ARM64 and Windows ARM64 for release tags only. Spoken screen-reader work stays postponed under part J. MSI, signing and winget are optional distribution work (§3.3).
 
 ### 3.3 Postponed work
 

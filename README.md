@@ -81,7 +81,7 @@ jj records a snapshot of the working copy at each jj command. [`triad-merge hist
 
 ### Converge a divergent change (jj only)
 
-A change is divergent when two or more visible commits have the same change ID, for example after you edit it on two computers. Two branches that diverge are different: they have separate changes. [`triad-merge converge`](docs/USER-GUIDE.md#converge-a-divergent-change-jj-only) replaces the copies of a divergent change with one commit. The window shows the merged commit before it is written. You fix the conflicted files, change the description or a merged file if necessary, then click Done one time.
+A change is divergent when two or more visible commits have the same change ID, for example after you edit it on two computers. Two branches that diverge are different: they have separate change ID's. [`triad-merge converge`](docs/USER-GUIDE.md#converge-a-divergent-change-jj-only) replaces the copies of a divergent change with one commit. The window shows the merged commit before it is written. You fix the conflicted files, change the description or a merged file if necessary, then click Done one time.
 
 <img src="images/converge.png" width="520" alt="The triad converge window: two divergent changes; the open one has an outline round its values and its two copies, a red triangle with the number of its conflicts, and a button for each copy at the parents and the description; below them a conflicted file and two merged files">
 
