@@ -10,6 +10,7 @@ use gpui_kit::{
 };
 use merge_core::document::MergeDocument;
 use merge_core::merge3::Source;
+use merge_view::long_lines::Part;
 use merge_view::rows::{RowIx, RowMap};
 use merge_view::selection::{self, InputSelection};
 use merge_view::tabs::{self, Drawing};
@@ -39,8 +40,10 @@ pub(crate) struct InputSelect {
 pub(crate) struct CellHit {
     pub source: Source,
     pub row: RowIx,
-    /// The byte of the tab-expanded line at which the display row starts.
+    /// The byte of the tab-expanded part at which the display row starts.
     pub segment_start: usize,
+    /// The part of the line that the row draws; `None` on a filler row.
+    pub part: Option<Part>,
     /// The drawn text's layout; `None` on a filler row.
     pub layout: Option<TextLayout>,
 }
@@ -222,12 +225,12 @@ fn column(
     position: Point<Pixels>,
     pick: Pick,
 ) -> usize {
-    let Some(layout) = &hit.layout else {
+    let (Some(layout), Some(part)) = (&hit.layout, &hit.part) else {
         return 0;
     };
     let text = inputs.doc.inputs().text(hit.source).line(line);
-    let expanded = tabs::expand(text, inputs.drawing);
-    expanded.line_offset(hit.segment_start + drawn_index(layout, position, pick))
+    let drawn = hit.segment_start + drawn_index(layout, position, pick);
+    part.bytes.start + tabs::expand_part(text, part, inputs.drawing).line_offset(drawn)
 }
 
 /// The byte of `layout`'s one line of text at `position`'s x. Left of the text is 0; right

@@ -3872,6 +3872,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             line.buffer_line,
             slice,
             state.document_revision,
+            state.char_marker,
             window,
         )?;
         let advance = cells.x_for_column(1);
@@ -3929,9 +3930,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             && !state.masked
             && !state.tokens_visible()
             && state.text_align == TextAlign::Left
-            && state.text.len() > 0
-            // Triad: a windowed line skips the badges and shades of char marks.
-            && state.char_marker.is_none();
+            && state.text.len() > 0;
         (eligible && state.long_lines.borrow_mut().advance(window).is_some())
             .then(|| -scroll_x..(-scroll_x + text_width.max(px(0.))))
     }
@@ -4773,6 +4772,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                         longest_row,
                         longest_line,
                         state.document_revision,
+                        state.char_marker,
                         window,
                     ) =>
                 {

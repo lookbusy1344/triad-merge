@@ -92,15 +92,17 @@ impl Colouring {
         Some(crate::editor_syntax::factory(registry_name(language), grammar))
     }
 
-    /// The syntax styles of `source`'s line `line` in `inputs`; none while the colours are off.
+    /// The syntax styles of `source`'s line `line` in `inputs` that touch `part` of it; none
+    /// while the colours are off.
     pub(crate) fn line(
         self,
         inputs: &InputSyntax,
         source: Source,
         line: usize,
+        part: &Range<usize>,
         theme: &HighlightTheme,
     ) -> Vec<(Range<usize>, HighlightStyle)> {
-        if self.language().is_some() { inputs.line(source, line, theme) } else { Vec::new() }
+        if self.language().is_some() { inputs.line(source, line, part, theme) } else { Vec::new() }
     }
 
     /// Turn the colours off when on, on when off.
@@ -496,13 +498,14 @@ impl InputSyntax {
         self.inputs.iter().map(|input| input.chunks.as_ref().map_or(1, ChunkedSpans::pending)).sum()
     }
 
-    /// The syntax styles of `source`'s line `line`, without its terminator, in byte ranges
-    /// of the line. Empty until its chunk lands; a capture the theme does not style has
+    /// The syntax styles of `source`'s line `line` that touch `part` of it, without its
+    /// terminator, in byte ranges of the line. Empty until its chunk lands; a capture the theme does not style has
     /// none.
     pub(crate) fn line(
         &self,
         source: Source,
         line: usize,
+        part: &Range<usize>,
         theme: &HighlightTheme,
     ) -> Vec<(Range<usize>, HighlightStyle)> {
         let (Some(grammar), Some(input)) = (&self.grammar, self.input(source)) else {
@@ -511,8 +514,10 @@ impl InputSyntax {
         let Some(spans) = input.chunks.as_ref().and_then(|chunks| chunks.line(line)) else {
             return Vec::new();
         };
-        spans
+        let first = spans.partition_point(|span| span.range().end <= part.start);
+        spans[first..]
             .iter()
+            .take_while(|span| span.range().start < part.end)
             .filter_map(|span| {
                 let style = span
                     .captures()
@@ -526,6 +531,8 @@ impl InputSyntax {
 
 #[cfg(test)]
 mod tests {
+    /// Every byte of a line.
+    const ANY_BYTES: Range<usize> = 0..usize::MAX;
     use gpui_kit::component::highlighter::SyntaxHighlighter;
     use gpui_kit::component::input::Rope;
     use merge_core::testing::text;
@@ -599,9 +606,12 @@ mod tests {
         let syntax = chunked(Language::Rust, source, &text, 2);
         // The cut at line 12 stays unchecked, so its chunk parses alone.
         let (alone, _) = parsed(source, "*/\nfn a() {}\n");
-        assert_eq!(syntax.line(source, 12, &theme), alone.line(source, 0, &theme));
+        assert_eq!(
+            syntax.line(source, 12, &ANY_BYTES, &theme),
+            alone.line(source, 0, &ANY_BYTES, &theme)
+        );
         assert_ne!(
-            syntax.line(source, 12, &theme),
+            syntax.line(source, 12, &ANY_BYTES, &theme),
             [(0..2, style(&theme, "comment"))],
             "a check to the end joins the comment"
         );
@@ -611,25 +621,28 @@ mod tests {
     fn a_line_takes_its_captures_styles_in_line_bytes() {
         let theme = HighlightTheme::default_light();
         let (syntax, _) = parsed(Source::Side(0), RUST);
-        let first = syntax.line(Source::Side(0), 0, &theme);
+        let first = syntax.line(Source::Side(0), 0, &ANY_BYTES, &theme);
         assert_eq!(first.first(), Some(&(0..2, style(&theme, "keyword"))));
         assert_eq!(first.last().map(|(range, _)| range.end), Some(14), "no CRLF");
-        assert_eq!(syntax.line(Source::Side(0), 1, &theme), [(0..4, style(&theme, "comment"))]);
+        assert_eq!(
+            syntax.line(Source::Side(0), 1, &ANY_BYTES, &theme),
+            [(0..4, style(&theme, "comment"))]
+        );
     }
 
     #[test]
     fn an_empty_line_has_no_styles() {
         let theme = HighlightTheme::default_light();
         let (syntax, _) = parsed(Source::Side(0), RUST);
-        assert_eq!(syntax.line(Source::Side(0), 2, &theme), []);
+        assert_eq!(syntax.line(Source::Side(0), 2, &ANY_BYTES, &theme), []);
     }
 
     #[test]
     fn an_input_without_a_parse_has_no_styles() {
         let theme = HighlightTheme::default_light();
         let (syntax, _) = parsed(Source::Side(0), RUST);
-        assert_eq!(syntax.line(Source::Side(1), 0, &theme), []);
-        assert_eq!(syntax.line(Source::Base(0), 0, &theme), []);
+        assert_eq!(syntax.line(Source::Side(1), 0, &ANY_BYTES, &theme), []);
+        assert_eq!(syntax.line(Source::Base(0), 0, &ANY_BYTES, &theme), []);
     }
 
     #[test]
@@ -642,7 +655,7 @@ mod tests {
         syntax.want(Source::Side(1), 0);
         assert!(syntax.next_parse().is_none(), "nothing parses before the cut lands");
         finish_cuts(&mut syntax);
-        assert_eq!(syntax.line(Source::Side(1), 0, &theme), []);
+        assert_eq!(syntax.line(Source::Side(1), 0, &ANY_BYTES, &theme), []);
         syntax.want(Source::Side(1), 0);
         let parse = syntax.next_parse().expect("the right's chunk is queued");
         assert_eq!(parse.source, Source::Side(1));
@@ -650,9 +663,12 @@ mod tests {
         assert_eq!(syntax.pending(), 1);
         syntax.landed(parse.source, parse.chunk, Some(parse.run()));
         assert_eq!(syntax.pending(), 0);
-        assert_eq!(syntax.line(Source::Side(1), 0, &theme), [(0..4, style(&theme, "comment"))]);
         assert_eq!(
-            syntax.line(Source::Side(0), 1, &theme),
+            syntax.line(Source::Side(1), 0, &ANY_BYTES, &theme),
+            [(0..4, style(&theme, "comment"))]
+        );
+        assert_eq!(
+            syntax.line(Source::Side(0), 1, &ANY_BYTES, &theme),
             [],
             "the left's line 1 is a comment, unparsed"
         );
@@ -670,7 +686,10 @@ mod tests {
         while let Some(parse) = syntax.next_parse() {
             syntax.landed(parse.source, parse.chunk, Some(parse.run()));
         }
-        assert_eq!(syntax.line(Source::Side(0), 4, &theme), [(0..11, style(&theme, "comment"))]);
+        assert_eq!(
+            syntax.line(Source::Side(0), 4, &ANY_BYTES, &theme),
+            [(0..11, style(&theme, "comment"))]
+        );
     }
 
     #[test]
@@ -684,7 +703,7 @@ mod tests {
         syntax.want(Source::Side(0), 0);
         let parse = syntax.next_parse().expect("queued");
         syntax.landed(parse.source, parse.chunk, None);
-        assert_eq!(syntax.line(Source::Side(0), 0, &theme), []);
+        assert_eq!(syntax.line(Source::Side(0), 0, &ANY_BYTES, &theme), []);
         assert_eq!(syntax.pending(), 0);
         syntax.want(Source::Side(0), 0);
         assert!(syntax.next_parse().is_none(), "a failed chunk does not parse again");
@@ -795,7 +814,7 @@ mod tests {
                 .into_iter()
                 .map(|(range, style)| (range.start - start..range.end - start, style))
                 .collect();
-            let ours = syntax.line(Source::Base(0), n, &theme);
+            let ours = syntax.line(Source::Base(0), n, &ANY_BYTES, &theme);
             if per_byte(length, &ours) != per_byte(length, &theirs) {
                 return Some(format!("line {n}: {line:?}: ours {ours:?}, the editor's {theirs:?}"));
             }
@@ -852,7 +871,7 @@ mod tests {
             let text = text(source);
             let syntax = chunked(language, Source::Base(0), &text, syntax::CHUNK_LINES);
             assert_eq!(
-                syntax.line(Source::Base(0), 0, &theme),
+                syntax.line(Source::Base(0), 0, &ANY_BYTES, &theme),
                 [(0..first.len(), style(&theme, "comment"))],
                 "{language:?}"
             );
@@ -871,7 +890,7 @@ mod tests {
         let theme = HighlightTheme::default_light();
         let html = text("<style>\n  a { color: red; }\n</style>\n");
         let syntax = chunked(Language::Html, Source::Base(0), &html, syntax::CHUNK_LINES);
-        let line = syntax.line(Source::Base(0), 1, &theme);
+        let line = syntax.line(Source::Base(0), 1, &ANY_BYTES, &theme);
         let color = 6..11;
         assert!(
             line.contains(&(color, style(&theme, "property"))),
@@ -886,7 +905,8 @@ mod tests {
         for info in ["bash", "sh"] {
             let source = text(&format!("```{info}\necho a\n```\n"));
             let syntax = chunked(Language::Markdown, Source::Base(0), &source, syntax::CHUNK_LINES);
-            let line = per_byte("echo a".len(), &syntax.line(Source::Base(0), 1, &theme));
+            let line =
+                per_byte("echo a".len(), &syntax.line(Source::Base(0), 1, &ANY_BYTES, &theme));
             // `echo` is a command name, which Bash's query captures as a function.
             assert_eq!(line[0..4], [style(&theme, "function"); 4], "{info}: {line:?}");
         }
@@ -899,7 +919,7 @@ mod tests {
         let source = "// c\nint a() { return ns::f(nullptr); }\nclass B {};\n";
         let syntax = chunked(Language::Cpp, Source::Base(0), &text(source), syntax::CHUNK_LINES);
         let bytes = |line: usize, length: usize| {
-            per_byte(length, &syntax.line(Source::Base(0), line, &theme))
+            per_byte(length, &syntax.line(Source::Base(0), line, &ANY_BYTES, &theme))
         };
         let call = bytes(1, "int a() { return ns::f(nullptr); }".len());
         // `return` is in C's query only; the qualified call and `nullptr` in C++'s only.
@@ -917,7 +937,7 @@ mod tests {
         let source = "import a.b\nfun c() {\n    for (d in e) if (d) f()\n}\n";
         let syntax = chunked(Language::Kotlin, Source::Base(0), &text(source), syntax::CHUNK_LINES);
         let bytes = |line: usize, length: usize| {
-            per_byte(length, &syntax.line(Source::Base(0), line, &theme))
+            per_byte(length, &syntax.line(Source::Base(0), line, &ANY_BYTES, &theme))
         };
         let import = bytes(0, "import a.b".len());
         assert_eq!(import[0..6], [style(&theme, "keyword"); 6], "import: {import:?}");

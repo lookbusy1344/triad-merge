@@ -330,6 +330,7 @@ The view model: all that the windows calculate other than the drawing. It change
 - **`lookalikes`**: `Marking` gives the lookalike characters of one line to mark. It marks letters in each text and punctuation only in code, its comments and strings included.
 - **`highlight`**: intra-line character highlights for each region, in a small LRU cache. The cache stays valid after edits that keep the regions.
 - **`runs`**: the text of a cell as styled runs: syntax colours, with highlights and search matches over them. The style type is generic, so no GPUI type gets in.
+- **`long_lines`**: the columns of the long lines of an input, and the part of one that a top pane draws.
 - **`tabs`**: a line as it draws outside an editor: tabs to stops, invisible characters as badges, visible whitespace as symbols.
 - **`blink`**: the blink state after a jump. The window owns the timers.
 - **`spacer`**: `LineSpacer` gives the spacer rows above one buffer line, which make a pane level with the others. `RegionSpacer` gives one, with the region that it makes level. Both windows give them to the editor.

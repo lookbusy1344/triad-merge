@@ -42,6 +42,7 @@ use merge_core::index::{ByteOffset, Line, RegionIx};
 use merge_core::inherited::Inherited;
 use merge_core::journal::Journal;
 use merge_core::journal::RestoreError;
+use merge_core::lookalike;
 use merge_core::merge3::{Inputs, Kind, LEFT, RIGHT, Source};
 use merge_core::suggest::{self, EditSuggestion};
 use merge_core::text::Text;
@@ -59,6 +60,7 @@ use merge_view::diff::MOVE_TONE;
 use merge_view::heights::Heights;
 use merge_view::highlight::{CellSpans, Highlights};
 use merge_view::line_pick::{self, LineTarget};
+use merge_view::long_lines::Part;
 use merge_view::lookalikes::Marking;
 use merge_view::marks::{self, InputLook, Tone};
 use merge_view::merge_fold::{self, MergeFold, MergeOpened};
@@ -73,7 +75,7 @@ use merge_view::scroll::ResultRows;
 use merge_view::search::line_bytes;
 use merge_view::spacer::{FOLD_ROWS, LineSpacer, RegionSpacer};
 use merge_view::status::{FileNames, Status};
-use merge_view::tabs::{Drawing, Mark};
+use merge_view::tabs::{self, Drawing, Mark};
 use merge_view::{scroll, status};
 use vcs::{IdKind, RepoKind, VcsError};
 
@@ -842,6 +844,9 @@ pub struct MergeWindow {
     typography: Typography,
     /// Whether every pane shows its whitespace (spec §5).
     whitespace: Visibility,
+    /// Measures the inputs' columns off the UI thread; replacing it cancels it, so only the
+    /// latest measurement lands.
+    column_measure: Task<()>,
     /// The config file's bad lines, which the settings banner shows.
     settings_errors: Option<SharedString>,
     /// The most bytes one input may hold, which a restored merge's markers keep to too.
@@ -1089,7 +1094,11 @@ impl MergeWindow {
         if let Some(lookup) = settings.origins.clone() {
             Self::load_origins(lookup, &doc, window, cx);
         }
-        Self::count_widest(&doc, drawing(&settings.typography, settings.whitespace.shown()), cx);
+        let column_measure = Self::measure_columns(
+            &doc,
+            drawing(&settings.typography, settings.whitespace.shown()),
+            cx,
+        );
         let (sides, bases) = (doc.inputs().sides().len(), doc.inputs().bases().len());
         let origin_column =
             OriginColumn::new(sides, bases, settings.origin_column, settings.revision_id);
@@ -1150,6 +1159,7 @@ impl MergeWindow {
             result_notes: Vec::new(),
             typography: settings.typography.clone(),
             whitespace: settings.whitespace,
+            column_measure,
             palette,
             settings_errors: None,
             limit: settings.limit,
@@ -1202,8 +1212,9 @@ impl MergeWindow {
         self.result_frames.ranges(cx)
     }
 
-    /// Count each input's widest line off the UI thread, for the top panes' sideways scroll.
-    fn count_widest(doc: &MergeDocument, drawing: Drawing, cx: &mut Context<Self>) {
+    /// Measure the columns of each input's lines off the UI thread, for the top panes' sideways
+    /// scroll and the parts they draw of long lines.
+    fn measure_columns(doc: &MergeDocument, drawing: Drawing, cx: &mut Context<Self>) -> Task<()> {
         let inputs = doc.inputs();
         let sides = (0..inputs.sides().len()).map(Source::Side);
         let bases = (0..inputs.bases().len()).map(Source::Base);
@@ -1211,14 +1222,15 @@ impl MergeWindow {
         let texts: Vec<_> =
             sides.chain(bases).map(|source| (source, inputs.text(source).clone())).collect();
         cx.spawn(async move |this, cx| {
-            let widest =
-                cx.background_spawn(async move { sideways::widest(&texts, drawing) }).await;
+            let columns =
+                cx.background_spawn(async move { sideways::measure(&texts, drawing) }).await;
             ignore_closed_view(this.update(cx, |this, cx| {
-                this.scroll.sideways_mut().set_widest(widest);
+                let font = gpui_kit::font(this.typography.editor_font(cx.theme()));
+                let size = this.typography.size;
+                this.scroll.sideways_mut().set_columns(columns, cx.text_system(), &font, size);
                 cx.notify();
             }));
         })
-        .detach();
     }
 
     /// The inputs' syntax under `language`, none cut or parsed yet: each chunk parses when
@@ -1397,8 +1409,11 @@ impl MergeWindow {
         let tone = self.look(cells.region, source).tone;
         let changed = changed_colour(self.tones(cx), tone);
         let text = self.session.document().inputs().text(source);
-        let syntax = self.colouring.line(&self.syntax, source, line, &cx.theme().highlight_theme);
-        let matched: Vec<_> = self.input_find.in_line(pane, line_bytes(text, line)).collect();
+        let part = Part::whole(text.line(line));
+        let theme = &cx.theme().highlight_theme;
+        let syntax = self.colouring.line(&self.syntax, source, line, &part.bytes, theme);
+        let bytes = line_bytes(text, line);
+        let matched: Vec<_> = self.input_find.in_line(pane, bytes, &part.bytes).collect();
         let fills = self.match_fills(pane, cx);
         let drawing = self.drawing();
         let spans = self.highlights.row(self.session.document(), &self.rows, row).get(pane)?;
@@ -1411,7 +1426,7 @@ impl MergeWindow {
         };
         let overlays = Overlays { matched: &matched, selected, lookalikes: [] };
         let (text, highlights, _) =
-            line_highlights(text.line(line), spans, &syntax, overlays, changed, &paint);
+            line_highlights(text.line(line), &part, spans, &syntax, overlays, changed, &paint);
         Some((text, highlights))
     }
 
@@ -2602,18 +2617,42 @@ impl MergeWindow {
         cx.notify();
     }
 
-    /// The search matches each top pane shows in its line of a row, `cells`.
-    fn row_matches(&self, cells: &[Option<usize>]) -> Vec<Vec<(Range<usize>, Matched)>> {
+    /// The part each top pane draws of its line of a row, `cells`, in a window `width` wide.
+    fn row_parts(&self, cells: &[Option<usize>], width: Pixels) -> Vec<Option<Part>> {
+        let inputs = self.session.document().inputs();
+        cells
+            .iter()
+            .zip(self.panes.sources())
+            .map(|(line, source)| {
+                let line = (*line)?;
+                let text = inputs.text(source).line(line);
+                Some(if self.scroll.wrap().wraps() {
+                    Part::whole(text)
+                } else {
+                    self.scroll.sideways().part(source, line, text, width)
+                })
+            })
+            .collect()
+    }
+
+    /// The search matches each top pane shows in the part it draws, of `parts`, of its line of
+    /// a row, `cells`.
+    fn row_matches(
+        &self,
+        cells: &[Option<usize>],
+        parts: &[Option<Part>],
+    ) -> Vec<Vec<(Range<usize>, Matched)>> {
         let sources = self.panes.sources();
         let inputs = self.session.document().inputs();
         cells
             .iter()
+            .zip(parts)
             .zip(sources)
             .enumerate()
-            .map(|(pane, (line, source))| {
-                line.map_or_else(Vec::new, |line| {
+            .map(|(pane, ((line, part), source))| {
+                line.zip(part.as_ref()).map_or_else(Vec::new, |(line, part)| {
                     let bytes = line_bytes(inputs.text(source), line);
-                    self.input_find.in_line(pane, bytes).collect()
+                    self.input_find.in_line(pane, bytes, &part.bytes).collect()
                 })
             })
             .collect()
@@ -2657,6 +2696,8 @@ impl MergeWindow {
                     cx.processor(|this, range: Range<usize>, window, cx| {
                         this.want_syntax(range.clone());
                         let numbers = this.number_width(window, cx);
+                        // No pane is wider than its window.
+                        let width = window.viewport_size().width;
                         // The first text row on screen measures the panes' text widths.
                         let mut probe = true;
                         let shown = range
@@ -2671,7 +2712,7 @@ impl MergeWindow {
                                 let display = DisplayRow { ix, row: RowIx::new(row), sub };
                                 let probed = std::mem::take(&mut probe);
                                 Some(
-                                    this.render_row(display, probed, numbers, cx)
+                                    this.render_row(display, probed, (numbers, width), cx)
                                         .into_any_element(),
                                 )
                             })
@@ -2825,7 +2866,8 @@ impl MergeWindow {
     }
 
     /// Display row `display`: an aligned row, or one of the rows it wraps to. The first row on
-    /// screen, `probed`, measures each pane's text width.
+    /// screen, `probed`, measures each pane's text width. The line numbers take `numbers`, and
+    /// the window is `width` wide.
     #[expect(
         clippy::too_many_lines,
         reason = "one cell per pane from many borrowed parts; the highlight cache's borrow \
@@ -2835,7 +2877,7 @@ impl MergeWindow {
         &mut self,
         display: DisplayRow,
         probed: bool,
-        numbers: Pixels,
+        (numbers, width): (Pixels, Pixels),
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let DisplayRow { ix, row: index, sub } = display;
@@ -2855,7 +2897,8 @@ impl MergeWindow {
         let last = self.scroll.heights().at(ix + 1).is_none_or(|(next, _)| next != index.get());
         let stems = if origins.is_some() { self.row_stems(&row, last) } else { Vec::new() };
         let mut pills = self.row_pills(index, head, row.cells.len(), cx).into_iter();
-        let matches = self.row_matches(&row.cells);
+        let mut parts = self.row_parts(&row.cells, width);
+        let matches = self.row_matches(&row.cells, &parts);
         let paints = self.cell_paints(row.cells.len(), cx);
         let spans = self.highlights.row(self.session.document(), &self.rows, index);
         let theme = cx.theme();
@@ -2877,7 +2920,7 @@ impl MergeWindow {
             (self.origin_column.size(self.typography.size, cx), self.typography.line_height());
         let lookalikes = self.lookalikes;
         let colouring = self.colouring;
-        let left = self.scroll.sideways().left();
+        let sideways = self.scroll.sideways();
         let cells = self
             .panes
             .sources()
@@ -2887,7 +2930,10 @@ impl MergeWindow {
             .zip(spans)
             .enumerate()
             .map(|(pane, (((source, look), line), spans))| {
-                let cell = line.map(|n| (n, inputs.text(source).line(n)));
+                let part = parts[pane].take();
+                let cell =
+                    line.zip(part.as_ref()).map(|(n, part)| (n, inputs.text(source).line(n), part));
+                let left = sideways.part_left(part.as_ref().map_or(0, |part| part.column));
                 let deleted = rows::deleted_lines(self.session.document().region(region), source);
                 let moved = self
                     .move_ends
@@ -2905,8 +2951,8 @@ impl MergeWindow {
                     });
                 let pill = pills.next().flatten();
                 let changed = changed_colour(tones, tone);
-                let syntax = line.map_or_else(Vec::new, |n| {
-                    colouring.line(&self.syntax, source, n, &highlight_theme)
+                let syntax = cell.map_or_else(Vec::new, |(n, _, part)| {
+                    colouring.line(&self.syntax, source, n, &part.bytes, &highlight_theme)
                 });
                 let title = &self.headings[pane].title;
                 let target = pickable.then(|| {
@@ -2942,15 +2988,22 @@ impl MergeWindow {
                     .map(|_| text_on_row(tones.deleted(), band, background));
                 let note = deleted.filter(|_| head && first).map(strings::deleted_label);
                 let origin = origins.as_mut().map(|o| o.next().flatten());
-                let text = cell.and_then(|(n, text)| {
+                let text = cell.and_then(|(n, text, part)| {
                     let selected = self.input_select.in_line(doc, source, n);
                     let overlays = Overlays {
                         matched: &matches[pane],
                         selected,
-                        lookalikes: line_lookalikes(lookalikes, text),
+                        lookalikes: part_lookalikes(lookalikes, text, part),
                     };
-                    let (text, highlights, frames) =
-                        line_highlights(text, spans, &syntax, overlays, changed, &paints[pane]);
+                    let (text, highlights, frames) = line_highlights(
+                        text,
+                        part,
+                        spans,
+                        &syntax,
+                        overlays,
+                        changed,
+                        &paints[pane],
+                    );
                     let segment = self.scroll.row_wrap().segment(index.get(), pane, sub, &text)?;
                     let frames = segment_frames(frames, &segment);
                     Some((segment.start, segment_text(text, highlights, segment), frames))
@@ -2985,6 +3038,7 @@ impl MergeWindow {
                     source,
                     row: index,
                     segment_start,
+                    part: part.clone(),
                     layout: text.as_ref().map(|(_, layout)| layout.clone()),
                 };
                 let moved = hit.clone();
@@ -2995,7 +3049,9 @@ impl MergeWindow {
                     .when(head, |d| {
                         let label = strings::cell_label(
                             title,
-                            cell.map(|(n, text)| (n, text.trim_end_matches(['\n', '\r']))),
+                            cell.map(|(n, text, part)| {
+                                (n, text[part.bytes.clone()].trim_end_matches(['\n', '\r']))
+                            }),
                             deleted,
                         );
                         d.role(Role::Cell).aria_column_index(pane).aria_label(label)
@@ -3634,6 +3690,23 @@ fn line_lookalikes(marking: Option<Marking>, text: &str) -> impl Iterator<Item =
     marking.into_iter().flat_map(move |marking| marking.line(text))
 }
 
+/// The lookalike characters that `marking` marks in `part` of the line `text`, in bytes of the
+/// line. A read of a long line stays near the part.
+fn part_lookalikes(
+    marking: Option<Marking>,
+    text: &str,
+    part: &Part,
+) -> impl Iterator<Item = Range<usize>> {
+    let near = lookalike::window(text.len(), part.bytes.clone());
+    let start = text.floor_char_boundary(near.start);
+    let near = &text[start..text.ceil_char_boundary(near.end)];
+    let bytes = part.bytes.clone();
+    marking
+        .filter(|_| !near.is_ascii())
+        .into_iter()
+        .flat_map(move |marking| marking.in_window(near, start, text.len(), bytes.clone()))
+}
+
 /// What a cell draws over its line's text, in bytes of the line.
 struct Overlays<'a, L> {
     matched: &'a [(Range<usize>, Matched)],
@@ -3642,10 +3715,11 @@ struct Overlays<'a, L> {
     lookalikes: L,
 }
 
-/// The text a cell draws and its highlights, with `changed` behind the characters that
+/// The text a cell draws for `part` of `line` and its highlights, with `changed` behind the characters that
 /// differ, and the lookalike characters to frame, in bytes of that text.
 fn line_highlights(
     line: &str,
+    part: &Part,
     spans: &CellSpans,
     syntax: &[(Range<usize>, HighlightStyle)],
     overlays: Overlays<'_, impl IntoIterator<Item = Range<usize>>>,
@@ -3653,8 +3727,18 @@ fn line_highlights(
     paint: &CellPaint,
 ) -> (SharedString, CellHighlights, Vec<Range<usize>>) {
     let Overlays { matched, selected, lookalikes } = overlays;
-    let (text, runs, frames) =
-        runs::cell(line, spans, syntax, matched, selected, lookalikes, paint.drawing);
+    let syntax: Vec<_> =
+        syntax.iter().filter_map(|(range, style)| Some((part.clip(range)?, *style))).collect();
+    let matched: Vec<_> =
+        matched.iter().filter_map(|(range, kind)| Some((part.clip(range)?, *kind))).collect();
+    let (text, runs, frames) = runs::drawn_cell(
+        tabs::expand_part(line, part, paint.drawing),
+        &part.spans(spans),
+        &syntax,
+        &matched,
+        selected.and_then(|range| part.clip(&range)),
+        lookalikes.into_iter().filter_map(|range| part.clip(&range)),
+    );
     (
         SharedString::from(text.into_owned()),
         runs.into_iter()

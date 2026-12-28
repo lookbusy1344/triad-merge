@@ -9,6 +9,7 @@ use std::{collections::HashMap, ops::Range, rc::Rc};
 use gpui::{Font, Pixels, ShapedLine, SharedString, TextRun, Window, px};
 use ropey::RopeSlice;
 
+use crate::input::CharMarker;
 use crate::input::display_map::{CellIndex, CellWidths, glyphs_on_grid};
 
 /// Cached line text above this many bytes is trimmed to the lines used in the latest frame.
@@ -78,11 +79,15 @@ impl LongLineCache {
     }
 
     /// The cell index of `buffer_line`, or `None` when the line is not one cell per character.
+    ///
+    /// Triad: a line with a character that `marker` marks has no index, because a windowed line
+    /// draws no badges and shades.
     pub(crate) fn index(
         &mut self,
         buffer_line: usize,
         line: RopeSlice<'_>,
         revision: u64,
+        marker: Option<CharMarker>,
         window: &Window,
     ) -> Option<Rc<CellIndex>> {
         let frame = self.frame;
@@ -100,10 +105,15 @@ impl LongLineCache {
         let cells = self.cell_widths(window)?;
         let advance = cells.advance();
         let text: SharedString = line.to_string().into();
-        let index = CellIndex::build(text.clone(), advance, |c| {
-            cells.is_cell(c, &mut glyph_starts)
-        })
-        .map(Rc::new);
+        let marked = marker.is_some_and(|marker| text.chars().any(|c| marker(c).is_some()));
+        let index = (!marked)
+            .then(|| {
+                CellIndex::build(text.clone(), advance, |c| {
+                    cells.is_cell(c, &mut glyph_starts)
+                })
+            })
+            .flatten()
+            .map(Rc::new);
 
         self.cached_bytes += text.len();
         if let Some(old) = self.lines.insert(

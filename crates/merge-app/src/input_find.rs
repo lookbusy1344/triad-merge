@@ -217,15 +217,21 @@ impl Found {
         ))
     }
 
-    /// The matches top pane `pane` shows in the line at `line` bytes of its input, in bytes
-    /// of the line, each marked as the pane's current match or not.
+    /// The matches of top pane `pane` that start in its input's line at `line` bytes and touch
+    /// `part` of that line, in bytes of the line, each marked as the pane's current match or
+    /// not.
     pub(crate) fn in_line(
         &self,
         pane: usize,
         line: Range<usize>,
+        part: &Range<usize>,
     ) -> impl Iterator<Item = (Range<usize>, Matched)> + '_ {
+        let shown = line.start + part.start..line.start + part.end;
         self.pane(pane).into_iter().flat_map(move |hits| {
-            hits.matches.starting_in(&line).filter_map(move |index| {
+            let (of_line, touching) =
+                (hits.matches.starting_in(&line), hits.matches.touching(&shown));
+            let indices = of_line.start.max(touching.start)..of_line.end.min(touching.end);
+            indices.filter_map(move |index| {
                 let kind =
                     if hits.current == Some(index) { Matched::Current } else { Matched::Other };
                 let bytes = hits.matches.bytes(index)?;
@@ -465,7 +471,9 @@ mod tests {
     #[test]
     fn a_line_marks_only_its_panes_current_match() {
         let mut found = landed(0);
-        let line = |found: &Found, pane, bytes| found.in_line(pane, bytes).collect::<Vec<_>>();
+        let line = |found: &Found, pane, bytes| {
+            found.in_line(pane, bytes, &(0..usize::MAX / 2)).collect::<Vec<_>>()
+        };
         assert_eq!(line(&found, 0, 0..2), [(0..1, Matched::Current)]);
         assert_eq!(line(&found, 0, 2..5), [(1..2, Matched::Other)]);
         assert_eq!(line(&found, 1, 0..5), [(2..3, Matched::Current), (3..4, Matched::Other)]);

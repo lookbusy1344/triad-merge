@@ -84,6 +84,13 @@ impl Matches {
         first..first + self.starts[first..].partition_point(|&start| start < bytes.end)
     }
 
+    /// The matches that hold a byte of `bytes` of the input, by index.
+    #[must_use]
+    pub fn touching(&self, bytes: &Range<usize>) -> Range<usize> {
+        let before = self.len.saturating_sub(1);
+        self.starting_in(&(bytes.start.saturating_sub(before)..bytes.end))
+    }
+
     /// The first match starting at or after byte `at`, else the first; `None` without
     /// matches.
     #[must_use]
@@ -481,6 +488,15 @@ mod tests {
         let doc = doc("a\nb\n", "a\nm\n", "m\nb\n");
         let m = located(&doc, PaneSet::LeftRight, "m", Case::Sensitive);
         assert_eq!(m, [hit(1, LEFT, 1, 0..1), hit(0, RIGHT, 0, 0..1)]);
+    }
+
+    #[test]
+    fn a_match_that_starts_before_the_bytes_touches_them() {
+        // `bcd` at 1..4 and 6..9.
+        let m = Matches { source: LEFT, starts: vec![1, 6], len: 3 };
+        assert_eq!(m.touching(&(3..6)), 0..1);
+        assert_eq!(m.touching(&(4..6)), 1..1);
+        assert_eq!(m.touching(&(3..7)), 0..2);
     }
 
     #[test]

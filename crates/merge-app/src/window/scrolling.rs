@@ -12,6 +12,7 @@ use merge_view::scroll::{Displayed, Geometry, ResultRows};
 use merge_view::tabs;
 
 use crate::row_wrap::Fit;
+use crate::sideways;
 use crate::wrap::Wrap;
 use crate::{ToggleCollapseUnchanged, ToggleScrollSync, ToggleSoftWrap, ToggleWhitespace};
 
@@ -247,7 +248,11 @@ impl MergeWindow {
         self.whitespace = self.whitespace.toggled();
         let shown = self.whitespace.shown();
         self.result.update(cx, |state, cx| state.set_show_whitespaces(shown, window, cx));
-        Self::count_widest(self.session.document(), self.drawing(), cx);
+        let font = gpui_kit::font(self.typography.editor_font(cx.theme()));
+        let in_columns =
+            sideways::whitespace_fills_columns(cx.text_system(), &font, self.typography.size);
+        self.scroll.sideways_mut().whitespace_toggled(in_columns);
+        self.column_measure = Self::measure_columns(self.session.document(), self.drawing(), cx);
         cx.notify();
     }
 

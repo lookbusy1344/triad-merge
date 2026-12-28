@@ -29,6 +29,7 @@ mod keybind;
 mod languages;
 mod line_ending;
 mod line_picks;
+mod long_lines;
 mod lookalikes;
 mod measure;
 mod menu_bar;

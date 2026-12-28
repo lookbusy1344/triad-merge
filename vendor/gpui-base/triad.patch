@@ -977,7 +977,13 @@
 +                .with_char_marks(marks);
              lines.push(line_layout);
  
-@@ -3775,4 +3903,8 @@
+@@ -3745,4 +3873,5 @@
+             slice,
+             state.document_revision,
++            state.char_marker,
+             window,
+         )?;
+@@ -3775,4 +3904,8 @@
          }
          let has_background = has_background(&line_runs);
 +        // Triad: the whitespace symbols read the line's own text and how it ends.
@@ -986,36 +992,27 @@
 +        let no_newline = line_start + text.len() == display_text.len();
          Some(
              LineLayout::new()
-@@ -3781,5 +3913,5 @@
+@@ -3781,5 +3914,5 @@
                  )])
                  .with_background(has_background)
 -                .with_whitespaces(whitespace_indicators),
 +                .with_whitespaces(whitespace_indicators, &[text.as_ref()], no_newline),
          )
      }
-@@ -3798,5 +3930,7 @@
-             && !state.tokens_visible()
-             && state.text_align == TextAlign::Left
--            && state.text.len() > 0;
-+            && state.text.len() > 0
-+            // Triad: a windowed line skips the badges and shades of char marks.
-+            && state.char_marker.is_none();
-         (eligible && state.long_lines.borrow_mut().advance(window).is_some())
-             .then(|| -scroll_x..(-scroll_x + text_width.max(px(0.))))
-@@ -4012,4 +4146,6 @@
+@@ -4012,4 +4145,6 @@
      ghost_first_line: Option<ShapedLine>,
      ghost_lines_height: Pixels,
 +    /// Triad: full-width decorations and triad's gutter columns.
 +    triad: super::triad_decorations::TriadLayout,
  }
  
-@@ -4282,4 +4418,5 @@
+@@ -4282,4 +4417,5 @@
              let tab_size = state.mode.tab_size().tab_size;
              state.display_map.set_tab_size(tab_size, cx);
 +            state.display_map.set_char_marker(state.char_marker, cx);
              state.sync_font_spans(cx);
              state.display_map.ensure_text_prepared(&state.text, cx);
-@@ -4476,4 +4613,8 @@
+@@ -4476,4 +4612,8 @@
              gutter_icon_width: Self::gutter_icon_width(state, line_height),
              gutter_decorations_width: Self::gutter_decorations_width(state),
 +            triad_inner_width: super::triad_decorations::inner_width(state),
@@ -1024,12 +1021,18 @@
 +            triad_outer_mark_column: None,
              ghost_lines: None,
              spacer_rows,
-@@ -4576,4 +4717,5 @@
+@@ -4576,4 +4716,5 @@
              &document_colors,
              whitespace_indicators.clone(),
 +            crate::input::char_mark_colours(cx).1,
              window,
          );
+@@ -4632,4 +4773,5 @@
+                         longest_line,
+                         state.document_revision,
++                        state.char_marker,
+                         window,
+                     ) =>
 @@ -4803,4 +4945,5 @@
                      &document_colors,
                      whitespace_indicators,
@@ -3081,6 +3084,46 @@
 +    pub(super) triad_outer_mark_column: Option<gpui::Bounds<Pixels>>,
      /// The buffer row that inline completion ghost lines follow, and their height.
      pub(super) ghost_lines: Option<(usize, Pixels)>,
+--- a/src/input/base/long_lines.rs
++++ b/src/input/base/long_lines.rs
+@@ -10,4 +10,5 @@
+ use ropey::RopeSlice;
+ 
++use crate::input::CharMarker;
+ use crate::input::display_map::{CellIndex, CellWidths, glyphs_on_grid};
+ 
+@@ -79,4 +80,7 @@
+ 
+     /// The cell index of `buffer_line`, or `None` when the line is not one cell per character.
++    ///
++    /// Triad: a line with a character that `marker` marks has no index, because a windowed line
++    /// draws no badges and shades.
+     pub(crate) fn index(
+         &mut self,
+@@ -84,4 +88,5 @@
+         line: RopeSlice<'_>,
+         revision: u64,
++        marker: Option<CharMarker>,
+         window: &Window,
+     ) -> Option<Rc<CellIndex>> {
+@@ -101,8 +106,13 @@
+         let advance = cells.advance();
+         let text: SharedString = line.to_string().into();
+-        let index = CellIndex::build(text.clone(), advance, |c| {
+-            cells.is_cell(c, &mut glyph_starts)
+-        })
+-        .map(Rc::new);
++        let marked = marker.is_some_and(|marker| text.chars().any(|c| marker(c).is_some()));
++        let index = (!marked)
++            .then(|| {
++                CellIndex::build(text.clone(), advance, |c| {
++                    cells.is_cell(c, &mut glyph_starts)
++                })
++            })
++            .flatten()
++            .map(Rc::new);
+ 
+         self.cached_bytes += text.len();
 --- a/src/input/base/mode.rs
 +++ b/src/input/base/mode.rs
 @@ -1,2 +1,3 @@
@@ -3564,7 +3607,49 @@
 +
      pub(crate) fn render_with_line_numbers<R: EditorLineNumberRenderer>(
          &mut self,
-@@ -16367,5 +16569,615 @@
+@@ -13813,4 +14015,41 @@
+     }
+ 
++    /// Triad: an editor with a char marker shapes a window of a long line that has no marked
++    /// character, and shapes a long line with one in full, so its badge or shade shows.
++    #[gpui::test]
++    fn a_char_marker_keeps_only_the_long_lines_it_marks_whole(cx: &mut TestAppContext) {
++        fn marker(c: char) -> Option<crate::input::CharMark> {
++            match c {
++                '\u{202E}' => Some(crate::input::CharMark::Badge),
++                '\u{A0}' => Some(crate::input::CharMark::Shade),
++                _ => None,
++            }
++        }
++        let view = InputView::build_editor(cx, |state| {
++            let mut long_lines = state.long_lines.borrow_mut();
++            long_lines.forced_advance = Some(px(8.));
++            long_lines.trust_shaped_windows = true;
++            drop(long_lines);
++            state.soft_wrap(false).char_marks(marker)
++        });
++        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
++        let input = view.input;
++        let plain = "abcdefghij".repeat(1000);
++        let text = format!("{plain}\n{plain}\u{A0}\n{plain}\u{202E}\n");
++        cx.update(|window, cx| {
++            input.update(cx, |state, cx| state.set_value(text.as_str(), window, cx));
++        });
++        cx.run_until_parked();
++
++        input.read_with(&cx, |state, _| {
++            let layout = state.last_layout.as_ref().unwrap();
++            let windowed = [0, 1, 2]
++                .map(|row| layout.line(row).unwrap().wrapped_lines[0].is_windowed());
++            assert_eq!(windowed, [true, false, false]);
++            let marks = [0, 1, 2].map(|row| layout.line(row).unwrap().char_marks.len());
++            assert_eq!(marks, [0, 1, 1]);
++        });
++    }
++
+     /// A shaped window whose glyphs leave the cell grid (here: the test text system's zero-wide
+     /// glyphs, standing in for a bold or italic face with a different advance) is not joined to
+@@ -16367,5 +16606,615 @@
      }
  
 +    // Triad: rounding is not an edge.
@@ -4180,7 +4265,7 @@
 +    #[gpui::test]
      fn enter_keeps_a_deeper_next_line_indent(cx: &mut TestAppContext) {
          let view = InputView::<EditorMode>::new(cx);
-@@ -17107,4 +17919,81 @@
+@@ -17107,4 +17956,81 @@
              *a = active_line_only_when_focused;
          }
 +        cx.notify();

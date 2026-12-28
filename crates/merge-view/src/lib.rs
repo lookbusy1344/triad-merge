@@ -10,6 +10,7 @@ pub mod highlight;
 pub mod left_edge;
 pub mod line_pick;
 pub mod local_time;
+pub mod long_lines;
 pub mod lookalikes;
 pub mod marks;
 pub mod merge_fold;

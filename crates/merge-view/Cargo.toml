@@ -21,6 +21,8 @@ thiserror.workspace = true
 # The top panes' syntax spans.
 merge-syntax.workspace = true
 tracing.workspace = true
+# The direction of the characters of a long line.
+unicode-bidi.workspace = true
 # The line origin types; no VCS code.
 vcs.workspace = true
 

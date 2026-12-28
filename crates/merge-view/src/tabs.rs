@@ -10,6 +10,8 @@ use std::ops::Range;
 use merge_core::unusual::{self, CodePoint, Unusual};
 use smallvec::SmallVec;
 
+use crate::long_lines::Part;
+
 /// Replacements a line usually holds before the list spills to the heap.
 const INLINE_REPLACEMENTS: usize = 4;
 
@@ -68,6 +70,32 @@ fn split_ending(line: &str) -> (&str, &str) {
     (body, &line[body.len()..])
 }
 
+/// `line` without its ending.
+pub(crate) fn body(line: &str) -> &str {
+    split_ending(line).0
+}
+
+/// How one character of a line draws.
+pub(crate) struct Drawn {
+    pub columns: usize,
+    /// The character that shows, other than the blanks of a tab and the ASCII of a code point.
+    pub character: Option<char>,
+}
+
+/// How `c` at column `column` draws for `drawing`.
+pub(crate) fn drawn(c: char, column: usize, drawing: Drawing) -> Drawn {
+    let width = drawing.tab_width.max(1);
+    let shown = drawing.whitespace;
+    match (c, unusual::classify(c)) {
+        ('\t', _) => {
+            Drawn { columns: width - column % width, character: shown.then_some(TAB_SYMBOL) }
+        }
+        (' ', _) if shown => Drawn { columns: 1, character: Some(SPACE_SYMBOL) },
+        (_, Some(Unusual::Invisible)) => Drawn { columns: CodePoint(c).width(), character: None },
+        _ => Drawn { columns: 1, character: Some(c) },
+    }
+}
+
 /// The symbols `ending` draws as with whitespace shown: one per carriage return, then the
 /// mark of a missing newline. An empty line, which no text holds, draws none.
 fn ending_symbols(line: &str, ending: &str) -> impl Iterator<Item = (usize, char)> {
@@ -84,10 +112,19 @@ fn ending_symbols(line: &str, ending: &str) -> impl Iterator<Item = (usize, char
 /// draws as its symbols.
 #[must_use]
 pub fn expand(line: &str, drawing: Drawing) -> Expanded<'_> {
-    let (body, ending) = split_ending(line);
+    expand_part(line, &Part::whole(line), drawing)
+}
+
+/// [`expand`] for `part` of `line`. Offsets are in bytes of the part and of its drawn text.
+/// Only a part that reaches the end of the line draws the symbols of the ending.
+#[must_use]
+pub fn expand_part<'a>(line: &'a str, part: &Part, drawing: Drawing) -> Expanded<'a> {
+    let text = &line[part.bytes.clone()];
+    let last = part.bytes.end == line.len();
+    let (body, ending) = if last { split_ending(text) } else { (text, "") };
     let shown = drawing.whitespace;
     let plain = |c: char| c != '\t' && !(shown && c == ' ') && unusual::classify(c).is_none();
-    let mut endings = ending_symbols(line, ending).filter(|_| shown).peekable();
+    let mut endings = ending_symbols(line, ending).filter(|_| shown && last).peekable();
     if body.chars().all(plain) && endings.peek().is_none() {
         return Expanded {
             text: Cow::Borrowed(body),
@@ -97,10 +134,10 @@ pub fn expand(line: &str, drawing: Drawing) -> Expanded<'_> {
         };
     }
     let width = drawing.tab_width.max(1);
-    let mut text = String::with_capacity(line.len() + width * body.matches('\t').count());
+    let mut text = String::with_capacity(part.bytes.len() + width * body.matches('\t').count());
     let mut replaced = SmallVec::new();
     let mut marks = SmallVec::new();
-    let mut column = 0;
+    let mut column = part.column;
     for (at, c) in body.char_indices() {
         let start = text.len();
         match (c, unusual::classify(c)) {
@@ -153,21 +190,10 @@ pub fn expand(line: &str, drawing: Drawing) -> Expanded<'_> {
 /// The columns `line` fills as [`expand`] draws it for `drawing`.
 #[must_use]
 pub fn columns(line: &str, drawing: Drawing) -> usize {
-    let width = drawing.tab_width.max(1);
     let (body, ending) = split_ending(line);
-    let text = body.chars().fold(0, |column, c| match (c, unusual::classify(c)) {
-        ('\t', _) => column + width - column % width,
-        (_, Some(Unusual::Invisible)) => column + CodePoint(c).width(),
-        _ => column + 1,
-    });
+    let text = body.chars().fold(0, |column, c| column + drawn(c, column, drawing).columns);
     let symbols = if drawing.whitespace { ending_symbols(line, ending).count() } else { 0 };
     text + symbols
-}
-
-/// The most [`columns`] of any of `lines`, each with its ending; 0 without lines.
-#[must_use]
-pub fn widest<'a>(lines: impl Iterator<Item = &'a str>, drawing: Drawing) -> usize {
-    lines.map(|line| columns(line, drawing)).max().unwrap_or(0)
 }
 
 impl<'a> Expanded<'a> {
@@ -185,6 +211,12 @@ impl<'a> Expanded<'a> {
     #[must_use]
     pub fn marks(&self) -> &[(Range<usize>, Mark)] {
         &self.marks
+    }
+
+    /// The length of the line without its ending.
+    #[must_use]
+    pub fn body_len(&self) -> usize {
+        self.body
     }
 
     /// Where byte `offset` of the line lands in the drawn text. A replaced character's own
@@ -224,6 +256,7 @@ impl<'a> Expanded<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::long_lines::measure;
 
     const PLAIN: Drawing = Drawing { tab_width: 4, whitespace: false };
     const SHOWN: Drawing = Drawing { tab_width: 4, whitespace: true };
@@ -233,6 +266,26 @@ mod tests {
         let line = expand("a\tb", PLAIN);
         assert_eq!(line.text(), "a   b");
         assert_eq!((0..=3).map(|b| line.offset(b)).collect::<Vec<_>>(), [0, 1, 4, 5]);
+    }
+
+    #[test]
+    fn a_part_takes_its_tab_stops_from_its_column() {
+        // `ab\tcd\te\n`: the part `d\te` starts at column 5, so its tab runs to column 8.
+        let line = "ab\tcd\te\n";
+        let part = Part { bytes: 4..7, column: 5 };
+        let drawn = expand_part(line, &part, PLAIN);
+        assert_eq!(drawn.text(), "d  e");
+        assert_eq!((drawn.offset(2), drawn.line_offset(3)), (3, 2));
+    }
+
+    #[test]
+    fn only_the_last_part_draws_the_ending() {
+        let part = |bytes| Part { bytes, column: 0 };
+        let drawn = |line, bytes| expand_part(line, &part(bytes), SHOWN).into_text().into_owned();
+        assert_eq!(drawn("ab\r\n", 0..1), "a");
+        assert_eq!(drawn("ab\r\n", 1..4), "b␍");
+        assert_eq!(drawn("ab", 0..1), "a");
+        assert_eq!(drawn("ab", 1..2), "b∅");
     }
 
     #[test]
@@ -291,9 +344,9 @@ mod tests {
 
     #[test]
     fn widest_takes_the_most_columns_of_any_line() {
-        assert_eq!(widest(std::iter::empty(), PLAIN), 0);
-        assert_eq!(widest(["abcdef\n", "\tab\n", "x"].into_iter(), PLAIN), 6);
-        assert_eq!(widest(["abcdef\n", "\t\tab\n"].into_iter(), PLAIN), 10);
+        assert_eq!(measure(std::iter::empty(), PLAIN).widest, 0);
+        assert_eq!(measure(["abcdef\n", "\tab\n", "x"].into_iter(), PLAIN).widest, 6);
+        assert_eq!(measure(["abcdef\n", "\t\tab\n"].into_iter(), PLAIN).widest, 10);
     }
 
     #[test]
@@ -494,7 +547,7 @@ mod tests {
         assert_eq!(columns("\r\n", SHOWN), 1);
         assert_eq!(columns("ab\r\n", SHOWN), 3);
         assert_eq!(columns("a\r", SHOWN), 8);
-        assert_eq!(widest(["ab\n", "abc"].into_iter(), SHOWN), 4);
+        assert_eq!(measure(["ab\n", "abc"].into_iter(), SHOWN).widest, 4);
     }
 
     #[test]

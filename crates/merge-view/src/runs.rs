@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use crate::tabs::{Drawing, Mark};
+use crate::tabs::{Drawing, Expanded, Mark};
 
 use crate::highlight::CellSpans;
 use crate::tabs;
@@ -108,8 +108,21 @@ pub fn cell<'a, S: Copy>(
     lookalikes: impl IntoIterator<Item = Range<usize>>,
     drawing: Drawing,
 ) -> (Cow<'a, str>, Vec<Run<S>>, Vec<Range<usize>>) {
-    let text_len = line.trim_end_matches(['\n', '\r']).len();
-    let expanded = tabs::expand(line, drawing);
+    drawn_cell(tabs::expand(line, drawing), spans, syntax, matched, selected, lookalikes)
+}
+
+/// [`cell`] for a line, or a part of one, that is `expanded` already. The ranges are in bytes
+/// of that line or part.
+#[must_use]
+pub fn drawn_cell<'a, S: Copy>(
+    expanded: Expanded<'a>,
+    spans: &CellSpans,
+    syntax: &[(Range<usize>, S)],
+    matched: &[(Range<usize>, Matched)],
+    selected: Option<Range<usize>>,
+    lookalikes: impl IntoIterator<Item = Range<usize>>,
+) -> (Cow<'a, str>, Vec<Run<S>>, Vec<Range<usize>>) {
+    let text_len = expanded.body_len();
     let at = |offset: usize| expanded.offset(offset.min(text_len));
     let syntax: Vec<_> =
         syntax.iter().map(|(range, style)| (at(range.start)..at(range.end), *style)).collect();

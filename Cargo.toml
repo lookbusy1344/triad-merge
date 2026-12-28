@@ -105,6 +105,8 @@ smallvec = "1.16"
 # The catalogues' language tags, checked at compile time. Already in the tree through
 # fluent-bundle.
 unic-langid = { version = "0.9", features = ["macros"] }
+# Already in the tree through gpui-base; the bidirectional class of a character.
+unicode-bidi = "0.3.18"
 # The system's preferred language, for `ui-language = auto`. Already in the tree through gpui.
 sys-locale = "0.3"
 # Names the values of the settings, key bindings and flags, and lists them, without tying

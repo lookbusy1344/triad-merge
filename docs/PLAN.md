@@ -32,9 +32,8 @@ Toolchain: stable Rust 1.100, `rust-version` 1.100. Dependencies: jj-lib and jj-
 Performance has the highest priority.
 
 1. Find why gpui-kit 1.1.0 increases the peak RSS of the merge window at 1M lines. The `type` mode takes 1002 MB, against 954 MB on gpui-kit 1.0.0 (three runs of each, plain text). The target is 2048 MB. At 100k lines the two are the same.
-2. The top panes find the lookalikes of each drawn line in each frame, over the whole line. They also expand and shape the whole line in each frame. Measure a line of 16 MiB, then window or cache both.
-3. `SharedCheck` has one use, the colours of an input. Measure whether its `Relay` can go.
-4. Prepare 1.0.
+2. `SharedCheck` has one use, the colours of an input. Measure whether its `Relay` can go.
+3. Prepare 1.0.
 
 Dependency upgrades follow `jj-upgrade.md` and `gpui-kit-upgrade.md`. `script/check-pins` compares the jj-lib and gpui-kit pins with crates.io. Optional work in §3.3 goes into this list only for a reported need, a bug that a test shows, or a measured cost. At the request of the owner, VoiceOver and part J stay postponed.
 

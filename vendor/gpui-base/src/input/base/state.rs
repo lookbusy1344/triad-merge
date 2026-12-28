@@ -14014,6 +14014,43 @@ mod tests {
         });
     }
 
+    /// Triad: an editor with a char marker shapes a window of a long line that has no marked
+    /// character, and shapes a long line with one in full, so its badge or shade shows.
+    #[gpui::test]
+    fn a_char_marker_keeps_only_the_long_lines_it_marks_whole(cx: &mut TestAppContext) {
+        fn marker(c: char) -> Option<crate::input::CharMark> {
+            match c {
+                '\u{202E}' => Some(crate::input::CharMark::Badge),
+                '\u{A0}' => Some(crate::input::CharMark::Shade),
+                _ => None,
+            }
+        }
+        let view = InputView::build_editor(cx, |state| {
+            let mut long_lines = state.long_lines.borrow_mut();
+            long_lines.forced_advance = Some(px(8.));
+            long_lines.trust_shaped_windows = true;
+            drop(long_lines);
+            state.soft_wrap(false).char_marks(marker)
+        });
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        let input = view.input;
+        let plain = "abcdefghij".repeat(1000);
+        let text = format!("{plain}\n{plain}\u{A0}\n{plain}\u{202E}\n");
+        cx.update(|window, cx| {
+            input.update(cx, |state, cx| state.set_value(text.as_str(), window, cx));
+        });
+        cx.run_until_parked();
+
+        input.read_with(&cx, |state, _| {
+            let layout = state.last_layout.as_ref().unwrap();
+            let windowed = [0, 1, 2]
+                .map(|row| layout.line(row).unwrap().wrapped_lines[0].is_windowed());
+            assert_eq!(windowed, [true, false, false]);
+            let marks = [0, 1, 2].map(|row| layout.line(row).unwrap().char_marks.len());
+            assert_eq!(marks, [0, 1, 1]);
+        });
+    }
+
     /// A shaped window whose glyphs leave the cell grid (here: the test text system's zero-wide
     /// glyphs, standing in for a bold or italic face with a different advance) is not joined to
     /// the cell-measured rest of the line: the line falls back to full shaping.

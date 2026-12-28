@@ -5935,6 +5935,7 @@ dependencies = [
  "smallvec",
  "thiserror 2.0.23",
  "tracing",
+ "unicode-bidi",
  "vcs",
 ]
 
