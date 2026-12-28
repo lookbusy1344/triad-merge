@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::time::SystemTime;
 
-use gpui_kit::{AppContext as _, Context, PromptButton, PromptLevel, Window};
+use gpui_kit::{AppContext as _, Context, PromptLevel, Window};
 use merge_core::boundaries::Boundaries;
 use merge_core::document::{Command, MergeDocument};
 use merge_core::journal::{Journal, RestoreError};
@@ -115,7 +115,7 @@ impl MergeWindow {
             PromptLevel::Info,
             &prompt::restore_session(),
             Some(&prompt::restore_detail()),
-            &[PromptButton::new(prompt::restore()), PromptButton::new(prompt::start_over())],
+            &[prompt::restore(), prompt::start_over()].map(prompt::button),
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {

@@ -18,7 +18,7 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity,
     FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, KeyBinding, KeyContext,
-    ParentElement as _, Pixels, PromptButton, PromptLevel, Render, Role, SharedString,
+    ParentElement as _, Pixels, PromptLevel, Render, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
     actions, div, px, relative,
 };
@@ -1100,10 +1100,8 @@ impl ConvergeWindow {
             PromptLevel::Warning,
             &strings::prompt::drop_fixes(),
             Some(&strings::prompt::drop_fixes_detail()),
-            &[
-                PromptButton::new(strings::prompt::discard()),
-                PromptButton::cancel(strings::prompt::keep_editing()),
-            ],
+            &[strings::prompt::discard(), strings::prompt::keep_editing()]
+                .map(strings::prompt::button),
             cx,
         );
         cx.spawn(async move |this, cx| {
@@ -1309,10 +1307,8 @@ impl ConvergeWindow {
             PromptLevel::Warning,
             &strings::converge_keep_conflicts(conflicts),
             Some(&strings::prompt::converge_conflicts_detail()),
-            &[
-                PromptButton::new(strings::converge_write()),
-                PromptButton::cancel(strings::prompt::keep_editing()),
-            ],
+            &[strings::converge_write(), strings::prompt::keep_editing()]
+                .map(strings::prompt::button),
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {

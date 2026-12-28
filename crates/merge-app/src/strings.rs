@@ -210,6 +210,13 @@ pub(crate) mod prompt {
         PromptButton::ok(ok())
     }
 
+    /// The button labelled `label`. Escape presses the answer that keeps the user's work:
+    /// Keep Editing, Keep Mine or Cancel.
+    pub(crate) fn button(label: SharedString) -> PromptButton {
+        let keeps_work = [keep_editing(), keep_mine(), super::menu::cancel()].contains(&label);
+        if keeps_work { PromptButton::cancel(label) } else { PromptButton::new(label) }
+    }
+
     /// The question before a save into a jj commit that changes the conflicts of
     /// `descendants` of its descendants (spec §7.5.1).
     pub(crate) fn descendants_changed(descendants: usize) -> String {

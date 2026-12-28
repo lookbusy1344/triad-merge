@@ -34,9 +34,9 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::{
     App, AppContext as _, Bounds, ClickEvent, ClipboardItem, Context, Div, ElementId, Entity,
     EventEmitter, Focusable as _, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, PromptButton, PromptLevel, Render, Role, SharedString, Size,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _, Window,
-    WindowOptions, canvas, div, point, prelude::FluentBuilder as _, px,
+    Pixels, PromptLevel, Render, Role, SharedString, Size, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Task, TestSupportExt as _, Window, WindowOptions, canvas, div,
+    point, prelude::FluentBuilder as _, px,
 };
 use merge_config::settings::{Collapsing, Colours, DEFAULT_COLOURS, DiffLayout, Scrollbars};
 use merge_content::ByteLimit;
@@ -2235,11 +2235,7 @@ impl DiffWindow {
             PromptLevel::Warning,
             &prompt::save_changes(),
             None,
-            &[
-                PromptButton::new(prompt::save()),
-                PromptButton::new(prompt::discard()),
-                PromptButton::new(prompt::keep_editing()),
-            ],
+            &[prompt::save(), prompt::discard(), prompt::keep_editing()].map(prompt::button),
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
@@ -2341,7 +2337,7 @@ impl DiffWindow {
             PromptLevel::Warning,
             &question,
             Some(&prompt::changed_detail()),
-            &on_disk_change().map(PromptButton::new),
+            &on_disk_change().map(prompt::button),
             cx,
         );
         self.pane_mut(side).asking = true;

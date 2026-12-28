@@ -9,8 +9,8 @@ use std::time::SystemTime;
 
 use gpui_kit::{
     App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
-    ParentElement as _, PromptButton, PromptLevel, Render, SharedString, Styled as _, Subscription,
-    Task, Window, WindowOptions, div,
+    ParentElement as _, PromptLevel, Render, SharedString, Styled as _, Subscription, Task, Window,
+    WindowOptions, div,
 };
 use merge_core::document::{Command, CommandError, Kept, MergeDocument, OutputEnding, PickScope};
 use merge_core::journal::{InputHashes, Journal as JournalFile, RestoreError};
@@ -695,7 +695,7 @@ impl TreeWindow {
             PromptLevel::Warning,
             &prompt::save_changes(),
             Some(&prompt::discard_detail()),
-            &Closing::ALL.map(|answer| PromptButton::new(closing_label(answer))),
+            &Closing::ALL.map(|answer| prompt::button(closing_label(answer))),
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
@@ -828,7 +828,7 @@ impl TreeWindow {
             PromptLevel::Info,
             &prompt::restore_session(),
             Some(&prompt::restore_detail()),
-            &[PromptButton::new(prompt::restore()), PromptButton::new(prompt::start_over())],
+            &[prompt::restore(), prompt::start_over()].map(prompt::button),
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {

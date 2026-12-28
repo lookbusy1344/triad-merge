@@ -12,7 +12,6 @@ use gpui_kit::{
 };
 
 use crate::elevation::{self, Elevation};
-use crate::strings::prompt;
 
 const ENTER: &str = "enter";
 const ESCAPE: &str = "escape";
@@ -58,13 +57,9 @@ fn build(
 fn answer(key: &str, buttons: &[PromptButton]) -> Option<usize> {
     match key {
         ENTER => (!buttons.is_empty()).then_some(0),
-        ESCAPE => buttons
-            .iter()
-            .position(|button| {
-                button.is_cancel()
-                    || [prompt::keep_editing(), prompt::keep_mine()].contains(button.label())
-            })
-            .or((buttons.len() == 1).then_some(0)),
+        ESCAPE => {
+            buttons.iter().position(PromptButton::is_cancel).or((buttons.len() == 1).then_some(0))
+        }
         _ => None,
     }
 }
@@ -145,6 +140,8 @@ fn card(theme: &Theme) -> Div {
 mod tests {
     use gpui_kit::{AbsoluteLength, DefiniteLength};
 
+    use crate::strings::prompt;
+
     use super::*;
 
     #[test]
@@ -165,7 +162,7 @@ mod tests {
     }
 
     fn buttons(labels: &[SharedString]) -> Vec<PromptButton> {
-        labels.iter().cloned().map(PromptButton::new).collect()
+        labels.iter().cloned().map(prompt::button).collect()
     }
 
     #[test]
@@ -197,10 +194,7 @@ mod tests {
 
     #[test]
     fn escape_takes_a_cancel_button() {
-        let cancel = [
-            PromptButton::new(prompt::save()),
-            PromptButton::cancel(crate::strings::menu::cancel()),
-        ];
+        let cancel = buttons(&[prompt::save(), crate::strings::menu::cancel()]);
         assert_eq!(answer(ESCAPE, &cancel), Some(1));
     }
 

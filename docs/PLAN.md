@@ -46,9 +46,7 @@ Discovery refuses two operation heads and does not change them in jj and interna
 
 Escape and Return in the macOS alerts have only a manual check with a hardware keyboard. Unit tests examine the cancel flag of a button only. A synthetic Escape from automation does not reach an AppKit sheet, also in TextEdit. Thus no automatic test can press these keys.
 
-- The close question of Split and Absorb passes: Escape takes Keep Editing and keeps the draft, and Return does nothing while Done is off.
-- The Refresh question of Split and Absorb has the same Keep Editing cancel button. Test its keys by hand.
-- The other prompts, such as the save, output-change and tree-window questions, give Keep Editing or Cancel an ordinary button. Escape probably does nothing in them, but spec §2.2 says that Escape takes Keep Editing. Test each by hand, then make its safe answer the cancel button.
+The questions with a cancel button (`strings::prompt::button`) pass the manual check in these windows: merge, diff, Select changes, Split and converge. One question has no check: a save into a commit that changes the conflicts of its descendants. Escape keeps the work, and Return does nothing when Escape takes the first button. Repeat the check after a change to the prompts or to `gpui_platform_macos`.
 
 ### 3.1.2 Peak RSS of the diff window after recomputes
 

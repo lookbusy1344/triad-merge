@@ -116,10 +116,7 @@ impl MergeWindow {
                 unresolved,
                 self.session.document().options().semantics,
             )),
-            &[
-                PromptButton::new(prompt::save_with_conflicts()),
-                PromptButton::new(prompt::keep_editing()),
-            ],
+            &[prompt::save_with_conflicts(), prompt::keep_editing()].map(prompt::button),
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
@@ -289,10 +286,7 @@ impl MergeWindow {
             PromptLevel::Warning,
             &title,
             Some(&detail),
-            &[
-                PromptButton::new(prompt::update_working_copy()),
-                PromptButton::new(prompt::not_now()),
-            ],
+            &[prompt::update_working_copy(), prompt::not_now()].map(prompt::button),
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
@@ -394,7 +388,7 @@ impl MergeWindow {
             PromptLevel::Info,
             &prompt::descendants_changed(changed.len()),
             Some(&strings::descendant_effects(changed)),
-            &[PromptButton::new(prompt::save()), PromptButton::new(prompt::keep_editing())],
+            &[prompt::save(), prompt::keep_editing()].map(prompt::button),
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
@@ -481,7 +475,7 @@ impl MergeWindow {
         tracing::error!(detail, "cannot save");
         let answers = undone.answers();
         let labels: Vec<PromptButton> =
-            answers.iter().map(|&answer| PromptButton::new(failed_label(answer))).collect();
+            answers.iter().map(|&answer| prompt::button(failed_label(answer))).collect();
         let answer =
             window.prompt(PromptLevel::Critical, &undone_title(undone), Some(&detail), &labels, cx);
         let handle = window.window_handle();
@@ -514,7 +508,7 @@ impl MergeWindow {
             PromptLevel::Critical,
             &prompt::cannot_write(),
             Some(detail),
-            &[PromptButton::new(prompt::quit())],
+            &[prompt::button(prompt::quit())],
             cx,
         );
         cx.spawn(async move |_, cx| {
@@ -541,7 +535,7 @@ impl MergeWindow {
             PromptLevel::Warning,
             &prompt::save_changes(),
             Some(&prompt::discard_detail()),
-            &Closing::ALL.map(|answer| PromptButton::new(closing_label(answer))),
+            &Closing::ALL.map(|answer| prompt::button(closing_label(answer))),
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {

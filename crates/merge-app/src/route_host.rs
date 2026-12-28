@@ -104,22 +104,21 @@ enum Refreshing {
     Refresh,
 }
 
-/// The button of `answer` in the close question, with `done` as the label of Done. Escape
-/// presses Keep Editing.
+/// The button of `answer` in the close question, with `done` as the label of Done.
 fn closing_button(answer: Closing, done: impl Into<SharedString>) -> PromptButton {
-    match answer {
-        Closing::Done => PromptButton::new(done),
-        Closing::Discard => PromptButton::new(strings::prompt::discard()),
-        Closing::KeepEditing => PromptButton::cancel(strings::prompt::keep_editing()),
-    }
+    strings::prompt::button(match answer {
+        Closing::Done => done.into(),
+        Closing::Discard => strings::prompt::discard(),
+        Closing::KeepEditing => strings::prompt::keep_editing(),
+    })
 }
 
-/// The button of `answer` in the refresh question. Escape presses Keep Editing.
+/// The button of `answer` in the refresh question.
 fn refreshing_button(answer: Refreshing) -> PromptButton {
-    match answer {
-        Refreshing::KeepEditing => PromptButton::cancel(strings::prompt::keep_editing()),
-        Refreshing::Refresh => PromptButton::new(strings::refresh()),
-    }
+    strings::prompt::button(match answer {
+        Refreshing::KeepEditing => strings::prompt::keep_editing(),
+        Refreshing::Refresh => strings::refresh(),
+    })
 }
 
 /// Whether `this` may close. Without choices to lose, it closes at once, as
@@ -913,7 +912,7 @@ pub(crate) fn request_remove<T: RouteHost>(
         &title,
         Some(&detail),
         &REMOVE_ANSWERS.map(|answer| {
-            PromptButton::new(match answer {
+            strings::prompt::button(match answer {
                 Removing::Remove => strings::remove_commit_answer(),
                 Removing::Cancel => strings::menu::cancel(),
             })

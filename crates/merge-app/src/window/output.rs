@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use gpui_kit::{AppContext as _, Context, PromptButton, PromptLevel, SharedString, Window};
+use gpui_kit::{AppContext as _, Context, PromptLevel, SharedString, Window};
 
 use crate::file_watch;
 use crate::output_watch::OutputWatch;
@@ -98,7 +98,7 @@ impl MergeWindow {
             PromptLevel::Warning,
             &prompt::changed_on_disk(&path),
             Some(&prompt::output_changed_detail()),
-            &[PromptButton::new(prompt::keep_editing()), PromptButton::new(prompt::quit())],
+            &[prompt::keep_editing(), prompt::quit()].map(prompt::button),
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
