@@ -640,6 +640,7 @@ err-parallel-changes = 並行する複数のコミットが { $path } を最後�
 err-not-conflicted = { $path } は競合していません
 err-still-conflicted = { $path } は後のバージョンでも競合しています
 err-no-resolved-file = { $path } は後のバージョンでファイルではありません
+err-term-binary = { $path } はバイナリファイルのため、triad ではマージできません
 err-term-not-text = { $path }: { $term } はテキストではありません: { $detail }
 err-term-not-a-file = { $path }: { $term } は{ $kind }です。解決できるのはテキストの競合だけです
 err-kind-symlink = シンボリックリンク

@@ -283,10 +283,7 @@ fn a_binary_term_is_refused_by_name() {
         }
         other => panic!("expected NotText, got {other:?}"),
     }
-    assert!(
-        error.to_string().starts_with(&format!("a.bin: side 2 ({right} right) is not text: ")),
-        "{error}"
-    );
+    assert_eq!(error.to_string(), "a.bin is a binary file, so triad cannot merge it");
 }
 
 #[test]

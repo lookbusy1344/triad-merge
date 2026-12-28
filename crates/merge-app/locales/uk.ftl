@@ -794,6 +794,7 @@ err-parallel-changes = кілька паралельних комітів ост
 err-not-conflicted = { $path } не має конфліктів
 err-still-conflicted = { $path } досі має конфлікти в пізнішій версії
 err-no-resolved-file = { $path } не є файлом у пізнішій версії
+err-term-binary = { $path } — двійковий файл, тому triad не може його злити
 err-term-not-text = { $path }: { $term } — не текст: { $detail }
 err-term-not-a-file = { $path }: { $term } — { $kind }; розв’язати можна лише текстові конфлікти
 err-kind-symlink = символічне посилання

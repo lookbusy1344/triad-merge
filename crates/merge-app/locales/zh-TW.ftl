@@ -640,6 +640,7 @@ err-parallel-changes = 多個平行提交最後變更了 { $path }：{ $changes 
 err-not-conflicted = { $path } 沒有衝突
 err-still-conflicted = { $path } 在較新的版本中仍有衝突
 err-no-resolved-file = { $path } 在較新的版本中不是檔案
+err-term-binary = { $path } 是二進位檔案，triad 無法合併
 err-term-not-text = { $path }：{ $term } 不是文字：{ $detail }
 err-term-not-a-file = { $path }：{ $term } 是{ $kind }；只能解決文字衝突
 err-kind-symlink = 符號連結

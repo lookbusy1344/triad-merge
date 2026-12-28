@@ -652,6 +652,7 @@ err-parallel-changes = 병렬 커밋 여러 개가 { $path }을(를) 마지막�
 err-not-conflicted = { $path }은(는) 충돌하지 않습니다
 err-still-conflicted = { $path }은(는) 이후 버전에서도 충돌합니다
 err-no-resolved-file = { $path }은(는) 이후 버전에서 파일이 아닙니다
+err-term-binary = { $path }은(는) 바이너리 파일이므로 triad가 병합할 수 없습니다
 err-term-not-text = { $path }: { $term }은(는) 텍스트가 아닙니다: { $detail }
 err-term-not-a-file = { $path }: { $term }은(는) { $kind }입니다. 텍스트 충돌만 해결할 수 있습니다
 err-kind-symlink = 심볼릭 링크

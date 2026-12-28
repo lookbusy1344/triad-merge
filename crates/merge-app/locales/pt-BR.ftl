@@ -775,6 +775,7 @@ err-parallel-changes = vários commits paralelos foram os últimos a alterar { $
 err-not-conflicted = { $path } não tem conflitos
 err-still-conflicted = { $path } ainda tem conflitos na versão posterior
 err-no-resolved-file = { $path } não é um arquivo na versão posterior
+err-term-binary = { $path } é um arquivo binário, então o triad não pode mesclá-lo
 err-term-not-text = { $path }: { $term } não é texto: { $detail }
 err-term-not-a-file = { $path }: { $term } é um { $kind }; só conflitos de texto podem ser resolvidos
 err-kind-symlink = link simbólico

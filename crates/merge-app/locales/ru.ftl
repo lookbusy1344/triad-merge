@@ -795,6 +795,7 @@ err-parallel-changes = несколько параллельных коммит�
 err-not-conflicted = в { $path } нет конфликтов
 err-still-conflicted = в { $path } в более поздней версии всё ещё есть конфликты
 err-no-resolved-file = { $path } в более поздней версии не является файлом
+err-term-binary = { $path } — двоичный файл, поэтому triad не может его слить
 err-term-not-text = { $path }: { $term } — не текст: { $detail }
 err-term-not-a-file = { $path }: { $term } — { $kind }; разрешать можно только текстовые конфликты
 err-kind-symlink = символическая ссылка

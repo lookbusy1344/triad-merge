@@ -773,6 +773,7 @@ err-parallel-changes = several parallel commits last changed { $path }: { $chang
 err-not-conflicted = { $path } is not conflicted
 err-still-conflicted = { $path } is still conflicted in the later version
 err-no-resolved-file = { $path } holds no file in the later version
+err-term-binary = { $path } is a binary file, so triad cannot merge it
 err-term-not-text = { $path }: { $term } is not text: { $detail }
 err-term-not-a-file = { $path }: { $term } is a { $kind }; only text conflicts can be resolved
 err-kind-symlink = symlink

@@ -766,6 +766,7 @@ err-parallel-changes = meerdere parallelle commits hebben { $path } het laatst g
 err-not-conflicted = { $path } heeft geen conflicten
 err-still-conflicted = { $path } heeft in de latere versie nog conflicten
 err-no-resolved-file = { $path } is in de latere versie geen bestand
+err-term-binary = { $path } is een binair bestand, dus triad kan het niet samenvoegen
 err-term-not-text = { $path }: { $term } is geen tekst: { $detail }
 err-term-not-a-file = { $path }: { $term } is een { $kind }; alleen tekstconflicten zijn op te lossen
 err-kind-symlink = symbolische koppeling

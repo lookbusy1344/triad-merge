@@ -613,7 +613,7 @@ pub enum ResolveError {
     /// triad.
     #[error("cannot take the later version's resolutions: {0}")]
     Take(#[source] CommandError),
-    #[error("{path}: {term} is not text: {source}")]
+    #[error("{}", not_text(.path, .term, .source))]
     NotText { path: Utf8PathBuf, term: String, source: DecodeError },
     #[error("{path}: {term} is a {}; only text conflicts can be resolved", kind_name(*.kind))]
     NotAFile { path: Utf8PathBuf, term: String, kind: EntryKind },
@@ -665,6 +665,15 @@ impl ResolveError {
                 | Self::Markers { .. }
                 | Self::MarkerLimit { .. }
         )
+    }
+}
+
+/// The message of [`ResolveError::NotText`]. Every binary file gives the same cause, so its
+/// message names only the file.
+fn not_text(path: &Utf8Path, term: &str, source: &DecodeError) -> String {
+    match source {
+        DecodeError::Binary => format!("{path} is a binary file, so triad cannot merge it"),
+        _ => format!("{path}: {term} is not text: {source}"),
     }
 }
 

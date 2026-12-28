@@ -794,6 +794,7 @@ err-parallel-changes = kilka równoległych commitów jako ostatnie zmieniło { 
 err-not-conflicted = { $path } nie ma konfliktów
 err-still-conflicted = { $path } ma nadal konflikty w późniejszej wersji
 err-no-resolved-file = { $path } nie jest plikiem w późniejszej wersji
+err-term-binary = { $path } to plik binarny, więc triad nie może go scalić
 err-term-not-text = { $path }: { $term } nie jest tekstem: { $detail }
 err-term-not-a-file = { $path }: { $term } to { $kind }; rozwiązać można tylko konflikty tekstowe
 err-kind-symlink = dowiązanie symboliczne

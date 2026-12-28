@@ -453,6 +453,9 @@ impl Namer {
                 self.about("err-still-conflicted", path.as_str())
             }
             ResolveError::NoResolvedFile(path) => self.about("err-no-resolved-file", path.as_str()),
+            ResolveError::NotText { path, source: DecodeError::Binary, .. } => {
+                self.about("err-term-binary", path.as_str())
+            }
             ResolveError::NotText { path, term, source } => {
                 let detail = self.name(source);
                 self.say(
@@ -717,6 +720,10 @@ mod tests {
         WriteError { path: PathBuf::from("out.c"), source: io::Error::from(kind) }
     }
 
+    fn not_text(source: DecodeError) -> ResolveError {
+        ResolveError::NotText { path: "a.bin".into(), term: "side 1".to_owned(), source }
+    }
+
     /// Errors with no repository behind them, one per kind of message: plain, with a path,
     /// with counts, with a nested source and with a system error inside.
     fn samples() -> Vec<Box<dyn Error + 'static>> {
@@ -727,6 +734,8 @@ mod tests {
             Box::new(MarkerError::Shape { line: 4, sides: 1, bases: 1 }),
             Box::new(DecodeError::Binary),
             Box::new(DecodeError::InvalidUtf8 { offset: 12 }),
+            Box::new(not_text(DecodeError::Binary)),
+            Box::new(not_text(DecodeError::InvalidUtf8 { offset: 12 })),
             Box::new(DecodeError::TooManyLines { lines: 9_000_000, limit: 8_388_608 }),
             Box::new(ShapeError { sides: 3, bases: 1 }),
             Box::new(EncodeError { encoding: Encoding::Windows1252, character: 'é', line: 2 }),
@@ -819,6 +828,23 @@ mod tests {
         assert_eq!(
             describe_in(Locale::Es, &error),
             "no se puede escribir target/out.c: target: no existe el archivo o directorio"
+        );
+    }
+
+    #[test]
+    fn a_binary_side_of_a_conflict_names_only_its_file() {
+        let binary = not_text(DecodeError::Binary);
+        assert_eq!(
+            describe_in(Locale::En, &binary),
+            "a.bin is a binary file, so triad cannot merge it"
+        );
+        assert_eq!(
+            describe_in(Locale::Es, &binary),
+            "a.bin es un archivo binario, así que triad no puede fusionarlo"
+        );
+        assert_eq!(
+            describe_in(Locale::En, &not_text(DecodeError::InvalidUtf8 { offset: 12 })),
+            "a.bin: side 1 is not text: invalid UTF-8 at byte 12"
         );
     }
 
