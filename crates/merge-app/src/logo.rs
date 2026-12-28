@@ -1,6 +1,9 @@
 //! triad's logo and mark, from `images/`, in the tones that read on the theme.
 
+use std::sync::{Arc, LazyLock};
+
 use gpui_kit::{Img, ObjectFit, Pixels, Styled as _, StyledImage as _, img, px};
+use image::{ImageFormat, RgbaImage};
 
 const LOGO: &str = "images/triad-logo.svg";
 const LOGO_DARK: &str = "images/triad-logo-dark.svg";
@@ -14,6 +17,19 @@ pub(crate) const FILES: [(&str, &[u8]); 4] = [
     (MARK, include_bytes!("../../../images/triad-mark.svg")),
     (MARK_DARK, include_bytes!("../../../images/triad-mark-dark.svg")),
 ];
+
+/// The app icon, decoded, for X11, which takes it from each window. Wayland, Windows and macOS
+/// take it from the desktop entry, the program and the bundle.
+#[expect(clippy::expect_used, reason = "invariant: the embedded file is a PNG")]
+static ICON: LazyLock<Arc<RgbaImage>> = LazyLock::new(|| {
+    let png = include_bytes!("../../../images/triad-icon-128.png");
+    let icon = image::load_from_memory_with_format(png, ImageFormat::Png);
+    Arc::new(icon.expect("the embedded app icon is a PNG").into_rgba8())
+});
+
+pub(crate) fn icon() -> Arc<RgbaImage> {
+    Arc::clone(&ICON)
+}
 
 /// The logo's size in the About window: its view box is 734.68 by 186 units.
 pub(crate) const ABOUT_LOGO_WIDTH: Pixels = px(221.);

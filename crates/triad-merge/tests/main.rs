@@ -12,6 +12,7 @@ mod forward;
 mod git_select;
 mod gui;
 mod headless;
+mod icon;
 mod inspect;
 mod jj_native;
 mod resolve;

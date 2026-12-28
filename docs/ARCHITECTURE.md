@@ -520,5 +520,6 @@ The binaries. The crate holds no logic.
 
 - `main.rs` (`triad-merge`): starts the log, finds the settings path, and calls `merge_cli::run`. On `Outcome::Window`, it calls `merge_app::run`. On Windows, it starts `triad-merge-gui` next to it and forwards the exit code. Thus the console process keeps the console of git or jj.
 - `gui.rs` (`triad-merge-gui`): the Windows GUI-subsystem entry point. It takes the same command line and runs window forms itself.
+- `build.rs` and `triad.rc`: put `images/triad.ico` into the two Windows programs.
 
 The crate uses `merge-cli` and `merge-app`, so it is the only place where the GUI and the CLI meet.

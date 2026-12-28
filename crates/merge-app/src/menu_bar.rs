@@ -8,18 +8,23 @@ use gpui_kit::{
     Window, WindowOptions, prelude::FluentBuilder as _, px,
 };
 
-use crate::{Cancel, ViewTicks, strings, toolbar};
+use crate::{Cancel, ViewTicks, logo, strings, toolbar};
 
 pub(crate) const IN_WINDOW: bool = !cfg!(target_os = "macos");
 
 /// The window options of a window that draws its own title bar: a merge, diff or tool window.
 pub(crate) fn window_options() -> WindowOptions {
-    WindowOptions { app_id: Some(strings::PROGRAM.to_owned()), ..TitleBar::window_options() }
+    named(TitleBar::window_options())
 }
 
 /// The window options of a window with the title bar of the system: a dialog.
 pub(crate) fn plain_options() -> WindowOptions {
-    WindowOptions { app_id: Some(strings::PROGRAM.to_owned()), ..WindowOptions::default() }
+    named(WindowOptions::default())
+}
+
+/// `options` with the name and icon that a Linux desktop shows for the window.
+fn named(options: WindowOptions) -> WindowOptions {
+    WindowOptions { app_id: Some(strings::PROGRAM.to_owned()), icon: Some(logo::icon()), ..options }
 }
 
 /// Give the in-window bars their menus. A bar reads them when it is built.
@@ -111,11 +116,23 @@ mod tests {
 
     /// The name of `packaging/linux/triad-merge.desktop`, which a desktop matches to the window.
     const DESKTOP_ENTRY: &str = "triad-merge";
+    /// The fill of the stem in `images/triad-icon.svg`, opaque.
+    const STEM_GREEN: [u8; 4] = [0x00, 0xB1, 0x40, 0xFF];
 
     #[test]
     fn every_window_names_the_desktop_entry() {
         assert_eq!(window_options().app_id.as_deref(), Some(DESKTOP_ENTRY));
         assert_eq!(plain_options().app_id.as_deref(), Some(DESKTOP_ENTRY));
+    }
+
+    /// X11 takes the icon from the window. The stem of the mark is at the centre of the icon.
+    #[test]
+    fn every_window_carries_the_app_icon() {
+        for options in [window_options(), plain_options()] {
+            let icon = options.icon.expect("an icon");
+            assert_eq!(icon.dimensions(), (128, 128));
+            assert_eq!(icon.get_pixel(64, 80).0, STEM_GREEN);
+        }
     }
 
     /// Zed's title bar: the system's is hidden, the traffic lights sit 9 px in from the top

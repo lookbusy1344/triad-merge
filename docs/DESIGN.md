@@ -902,6 +902,8 @@ A strip at the right edge of the result pane and the diff window's right pane ma
 
 The console and GUI binaries forward as §A4.13 gives. `script/windows-app.ps1` builds both with the build line `script/build-id` names; `script/platform.sh` runs the gate scripts under Git Bash (§A13.5).
 
+The build script of `triad-merge` compiles `triad.rc`, which holds `images/triad.ico` as resource 1. GPUI loads resource 1 as the icon of each window.
+
 ### E9 Key bindings
 
 `keybind = CHORD=ACTION`, in Ghostty's form; spec §6.3 gives the rules. `merge_config::keybind` parses and holds the bindings; `merge_app::keys` turns them into GPUI's.

@@ -9488,7 +9488,9 @@ version = "0.9.0"
 dependencies = [
  "camino",
  "dunce",
+ "embed-resource",
  "gix",
+ "memchr",
  "merge-app",
  "merge-cli",
  "merge-config",

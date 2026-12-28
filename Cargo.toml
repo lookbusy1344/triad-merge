@@ -68,6 +68,11 @@ rust-i18n = "4.2"
 futures = { version = "0.3", default-features = false, features = ["std"] }
 # jj-cli 0.48's choice of the user's config and home directories, so triad reads jj's config where jj does.
 etcetera = "0.11"
+# Compiles the Windows resource that holds the app icon. Already in the tree through gpui.
+embed-resource = "3.0"
+# Finds the images of the app icon in a program of many megabytes, in a test. Already in the
+# tree through gix.
+memchr = "2"
 # Canonical paths without Windows' verbatim `\\?\` prefix, which repository roots lack.
 dunce = "1.0.5"
 # Revision and index reading only. Exact pin: the version jj-lib uses, so the build holds one gix.

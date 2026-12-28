@@ -65,7 +65,7 @@ Later:
 
 macOS is outside the App Store. The App Store sandbox blocks access to the arbitrary paths a merge tool receives.
 
-`images/` holds the mark, the logo and the app icon: a T in three pieces, the left arm graphite, the right arm light grey, the stem green. The arms are the inputs and the stem is the result. These are brand colours, separate from the tones of §5. `script/gen-images.swift` writes every file. `docs/mark-colours.md` holds its colours and geometry. The Linux packages carry `triad-icon.svg`, and every window names the desktop entry `triad-merge` as its app ID. `triad.app` carries the icon in light, dark and tinted appearances, compiled from `triad.icon` by actool, or `triad.icns`, light only, when built without Xcode. `triad.ico` is for the Windows package.
+`images/` holds the mark, the logo and the app icon: a T in three pieces, the left arm graphite, the right arm light grey, the stem green. The arms are the inputs and the stem is the result. These are brand colours, separate from the tones of §5. `script/gen-images.swift` writes every file. `docs/mark-colours.md` holds its colours and geometry. On Linux, each window has the app icon for X11, and gives the name of the desktop entry `triad-merge` as its app ID. Wayland takes the icon from the installed desktop entry, so the Linux packages carry the entry and `triad-icon.svg`. `triad.app` carries the icon in light, dark and tinted appearances, compiled from `triad.icon` by actool, or `triad.icns`, light only, when built without Xcode. The two Windows programs hold `triad.ico` as a resource, for Explorer, the title bar and the taskbar.
 
 ### 2.2 Cross-platform rules
 

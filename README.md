@@ -165,7 +165,13 @@ triad is available as release binaries, and you can build it from source. It is 
 Download the archive for your platform from [Releases](https://github.com/lookbusy1344/triad-merge/releases).
 
 - **macOS:** `triad.app`, with an ad hoc signature. It is not notarised. Remove the quarantine with `xattr -dr com.apple.quarantine triad.app`. Copy the app to `/Applications`. Then run the `install` and `ln` lines below.
-- **Linux:** an AppImage or a `.tar.gz`, for glibc 2.35 or later. Use the `.tar.gz` for a merge tool of jj or git: it starts without a mount. Keep the binary in its folder, and put a symlink to it on `PATH`. Use the AppImage to try triad from one file.
+- **Linux:** an AppImage or a `.tar.gz`, for glibc 2.35 or later. Use the `.tar.gz` for a merge tool of jj or git: it starts without a mount. Keep the binary in its folder, and put a symlink to it on `PATH`. Use the AppImage to try triad from one file. On Wayland, the desktop shows the app icon only when the desktop entry is installed. Run these commands in the folder of the `.tar.gz`:
+
+  ```sh
+  install -Dm644 triad-merge.desktop ~/.local/share/applications/triad-merge.desktop
+  install -Dm644 triad-merge.svg ~/.local/share/icons/hicolor/scalable/apps/triad-merge.svg
+  ```
+
 - **Windows:** `triad-merge.exe`, which tools call, and `triad-merge-gui.exe`. The two files have no signature, so SmartScreen gives a warning on the first run.
 
 ### From source (macOS)

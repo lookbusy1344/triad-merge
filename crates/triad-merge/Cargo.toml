@@ -29,12 +29,17 @@ merge-app.workspace = true
 merge-config.workspace = true
 merge-session.workspace = true
 
+[build-dependencies]
+embed-resource.workspace = true
+
 [dev-dependencies]
 # The working directory a child process sees, for messages that name it.
 camino.workspace = true
 dunce.workspace = true
 # Reads the git entries `install` writes.
 gix.workspace = true
+# Finds the app icon in the Windows programs.
+memchr.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 toml.workspace = true
