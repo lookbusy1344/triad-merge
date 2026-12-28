@@ -6144,27 +6144,72 @@
 +    char_marks::{self, CharMarker, LineEnd, MarkPaint, Symbol},
      tab_stops::{expanded_width, tab_stop_width},
  };
-@@ -560,4 +564,6 @@
+@@ -465,8 +469,10 @@
+     /// Sum of byte lengths of the buffer lines (without the trailing `\n`).
+     bytes: usize,
+-    /// Byte length of the longest line in this subtree.
+-    max_line_len: usize,
++    /// Byte length of the longest line in this subtree, at most `u32::MAX`.
++    ///
++    /// Triad: `u32` here and in `longest_row` keeps a tree node in 1 280 bytes.
++    max_line_len: u32,
+     /// Buffer row (relative to this subtree) of the first line achieving `max_line_len`.
+-    longest_row: usize,
++    longest_row: u32,
+     /// Intersection permits a constant-time no-op when every line retains its current breaks.
+     valid_widths: WidthRange,
+@@ -475,4 +481,9 @@
+ }
+ 
++/// `n`, or `u32::MAX` when it is larger.
++fn saturating_u32(n: usize) -> u32 {
++    u32::try_from(n).unwrap_or(u32::MAX)
++}
++
+ impl sum_tree::Summary for LineSummary {
+     type Context<'a> = &'a ();
+@@ -493,5 +504,5 @@
+         // Keep the leftmost row that achieves a strictly greater length
+         if other.max_line_len > self.max_line_len {
+-            self.longest_row = self.buffer_rows + other.longest_row;
++            self.longest_row = saturating_u32(self.buffer_rows).saturating_add(other.longest_row);
+             self.max_line_len = other.max_line_len;
+         }
+@@ -512,5 +523,5 @@
+             wrap_rows: self.lines_len(),
+             bytes: self.len(),
+-            max_line_len: self.len(),
++            max_line_len: saturating_u32(self.len()),
+             longest_row: 0,
+             valid_widths: self.valid_widths,
+@@ -560,4 +571,6 @@
      /// Spaces per tab stop, so tabs are measured as they are drawn.
      tab_size: usize,
 +    /// Triad: the characters that draw as badges, so lines are measured as they are drawn.
 +    char_marker: Option<CharMarker>,
      /// The lines by split \n
      pub(crate) lines: SumTree<LineItem>,
-@@ -593,4 +599,5 @@
+@@ -593,4 +606,5 @@
              wrapping_indent: WrappingIndent::default(),
              tab_size: TabSize::default().tab_size,
 +            char_marker: None,
              lines: SumTree::new(&()),
              inline_metrics: Rc::from([]),
-@@ -829,5 +836,5 @@
+@@ -653,5 +667,5 @@
+     #[inline]
+     pub(crate) fn longest_row(&self) -> usize {
+-        self.lines.summary().longest_row
++        self.lines.summary().longest_row as usize
+     }
+ 
+@@ -829,5 +843,5 @@
          let mut runs: Vec<(usize, Vec<LineItem>)> = Vec::new();
          let mut rewrapped = false;
 -        let stopped_at = self.with_wrap_line(Reuse::Measurements, cx, |this, wrap_line| {
 +        let stopped_at = self.with_wrap_line(text.len(), Reuse::Measurements, cx, |this, wrap_line| {
              let mut row = rows.start;
              let mut started = false;
-@@ -911,4 +918,20 @@
+@@ -911,4 +925,20 @@
      }
  
 +    /// Triad: measure badge characters as their badges. Returns whether the wrapping changed.
@@ -6185,21 +6230,21 @@
 +
      #[cfg(test)]
      pub(super) fn set_fast_non_ascii(&mut self, enabled: bool) {
-@@ -1003,5 +1026,5 @@
+@@ -1003,5 +1033,5 @@
          }
  
 -        self.with_wrap_line(Reuse::Nothing, cx, |this, wrap_line| {
 +        self.with_wrap_line(changed_text.len(), Reuse::Nothing, cx, |this, wrap_line| {
              this.splice_row_ranges(changed_text, &row_splices, wrap_line);
          });
-@@ -1032,5 +1055,5 @@
+@@ -1032,5 +1062,5 @@
          cx: &mut App,
      ) {
 -        self.with_wrap_line(reuse, cx, |this, wrap_line| {
 +        self.with_wrap_line(changed_text.len(), reuse, cx, |this, wrap_line| {
              for (range, new_text) in edits {
                  this.update_lines(changed_text, range, new_text, false, wrap_line);
-@@ -1039,6 +1062,8 @@
+@@ -1039,6 +1069,8 @@
      }
  
 +    /// Triad: `text_len` is the length of the text that the wrapped lines come from.
@@ -6208,14 +6253,14 @@
 +        text_len: usize,
          reuse: Reuse,
          cx: &mut App,
-@@ -1059,4 +1084,6 @@
+@@ -1059,4 +1091,6 @@
          let wrapping_indent = self.wrapping_indent;
          let tab_stop = tab_stop_width(&text_system, &font, font_size, self.tab_size);
 +        let marker = self.char_marker;
 +        let digit = text_system.layout_width(text_system.resolve_font(&font), font_size, '0');
          let layout = |text: &str| {
              text_system.layout_line(
-@@ -1163,4 +1190,31 @@
+@@ -1163,4 +1197,31 @@
              }
              if !has_elements {
 +                // Triad: a line with badges is measured as drawn: shaped with each badge
@@ -6247,7 +6292,7 @@
 +                }
                  // A line drawn partly in another weight or style, or with inlays between its
                  // characters, is measured as drawn. The shortcuts below, and the cache, know
-@@ -1900,9 +1954,12 @@
+@@ -1900,9 +1961,12 @@
      pub(crate) align: TextAlign,
      pub(crate) whitespace_indicators: Option<WhitespaceIndicators>,
 -    /// Whitespace indicators: (line_index, x_position, the tab's width, or `None` for a space)
@@ -6262,7 +6307,7 @@
 +    pub(crate) char_marks: Vec<MarkPaint>,
  }
  
-@@ -1918,7 +1975,14 @@
+@@ -1918,7 +1982,14 @@
              whitespace_indicators: None,
              has_background: false,
 +            char_marks: Vec::new(),
@@ -6277,7 +6322,7 @@
 +
      /// Record whether any run of this line carries a background color.
      pub(crate) fn with_background(mut self, has_background: bool) -> Self {
-@@ -2005,42 +2069,54 @@
+@@ -2005,42 +2076,54 @@
      }
  
 -    pub(crate) fn with_whitespaces(mut self, indicators: Option<WhitespaceIndicators>) -> Self {
@@ -6362,7 +6407,7 @@
 +                );
              }
          }
-@@ -2228,4 +2304,9 @@
+@@ -2228,4 +2311,9 @@
          cx: &mut App,
      ) {
 +        if !self.char_marks.is_empty() {
@@ -6372,7 +6417,7 @@
 +        }
          // Painting a background walks every glyph and pushes a scene layer, so skip the
          // whole pass for lines that have no background color to paint.
-@@ -2265,11 +2346,17 @@
+@@ -2265,11 +2353,17 @@
          }
  
 +        if !self.char_marks.is_empty() {
@@ -6391,21 +6436,36 @@
 +                let invisible = indicators.of(*symbol);
  
                  match tab_width {
-@@ -2279,5 +2366,5 @@
+@@ -2279,5 +2373,5 @@
                          };
                          window.with_content_mask(Some(tab_cell), |window| {
 -                            _ = indicators.tab.paint(
 +                            _ = invisible.paint(
                                  origin,
                                  line_height,
-@@ -2290,5 +2377,5 @@
+@@ -2290,5 +2384,5 @@
                      }
                      None => {
 -                        _ = indicators.space.paint(
 +                        _ = invisible.paint(
                              origin,
                              line_height,
-@@ -2886,4 +2973,8 @@
+@@ -2724,5 +2818,14 @@
+ 
+     /// The longest-row summary stays exact when the previously-longest line is shrunk.
++    /// Triad: a text of a million lines has about 90 000 tree nodes. macOS gives each allocation
++    /// of this size a multiple of 256 bytes, so a node of 1 281 bytes takes 1 536.
+     #[test]
++    fn a_tree_node_of_lines_fits_1280_bytes() {
++        const COUNTS_OF_ARC: usize = 2 * size_of::<usize>();
++        let node = size_of::<sum_tree::Node<LineItem>>() + COUNTS_OF_ARC;
++        assert!(node <= 1280, "{node} bytes");
++    }
++
++    #[test]
+     fn test_longest_row_after_shrink() {
+         let mut wrapper = TextWrapper::new(test_font(), px(14.), None);
+@@ -2886,4 +2989,8 @@
              gutter_icon_width: px(0.),
              gutter_decorations_width: px(0.),
 +            triad_inner_width: px(0.),
@@ -6414,7 +6474,7 @@
 +            triad_outer_mark_column: None,
              ghost_lines: None,
              spacer_rows: Vec::new(),
-@@ -3236,4 +3327,8 @@
+@@ -3236,4 +3343,8 @@
              gutter_icon_width: px(0.),
              gutter_decorations_width: px(0.),
 +            triad_inner_width: px(0.),

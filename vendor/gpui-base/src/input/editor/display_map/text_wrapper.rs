@@ -468,14 +468,21 @@ pub(crate) struct LineSummary {
     wrap_rows: usize,
     /// Sum of byte lengths of the buffer lines (without the trailing `\n`).
     bytes: usize,
-    /// Byte length of the longest line in this subtree.
-    max_line_len: usize,
+    /// Byte length of the longest line in this subtree, at most `u32::MAX`.
+    ///
+    /// Triad: `u32` here and in `longest_row` keeps a tree node in 1 280 bytes.
+    max_line_len: u32,
     /// Buffer row (relative to this subtree) of the first line achieving `max_line_len`.
-    longest_row: usize,
+    longest_row: u32,
     /// Intersection permits a constant-time no-op when every line retains its current breaks.
     valid_widths: WidthRange,
     /// Lowest generation of the lines, to find those still waiting to be wrapped.
     min_generation: u32,
+}
+
+/// `n`, or `u32::MAX` when it is larger.
+fn saturating_u32(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
 }
 
 impl sum_tree::Summary for LineSummary {
@@ -496,7 +503,7 @@ impl sum_tree::Summary for LineSummary {
     fn add_summary(&mut self, other: &Self, _: &()) {
         // Keep the leftmost row that achieves a strictly greater length
         if other.max_line_len > self.max_line_len {
-            self.longest_row = self.buffer_rows + other.longest_row;
+            self.longest_row = saturating_u32(self.buffer_rows).saturating_add(other.longest_row);
             self.max_line_len = other.max_line_len;
         }
         self.buffer_rows += other.buffer_rows;
@@ -515,7 +522,7 @@ impl sum_tree::Item for LineItem {
             buffer_rows: 1,
             wrap_rows: self.lines_len(),
             bytes: self.len(),
-            max_line_len: self.len(),
+            max_line_len: saturating_u32(self.len()),
             longest_row: 0,
             valid_widths: self.valid_widths,
             min_generation: self.generation,
@@ -659,7 +666,7 @@ impl TextWrapper {
     /// Get the 0-based row index of the longest line (by byte length).
     #[inline]
     pub(crate) fn longest_row(&self) -> usize {
-        self.lines.summary().longest_row
+        self.lines.summary().longest_row as usize
     }
 
     /// Get the line item by buffer row index.
@@ -2810,6 +2817,15 @@ mod tests {
     }
 
     /// The longest-row summary stays exact when the previously-longest line is shrunk.
+    /// Triad: a text of a million lines has about 90 000 tree nodes. macOS gives each allocation
+    /// of this size a multiple of 256 bytes, so a node of 1 281 bytes takes 1 536.
+    #[test]
+    fn a_tree_node_of_lines_fits_1280_bytes() {
+        const COUNTS_OF_ARC: usize = 2 * size_of::<usize>();
+        let node = size_of::<sum_tree::Node<LineItem>>() + COUNTS_OF_ARC;
+        assert!(node <= 1280, "{node} bytes");
+    }
+
     #[test]
     fn test_longest_row_after_shrink() {
         let mut wrapper = TextWrapper::new(test_font(), px(14.), None);

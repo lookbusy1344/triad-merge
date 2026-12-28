@@ -1192,7 +1192,7 @@ Line counts are per file. Scrolling holds the display's refresh rate with no dro
 | Scrolling, frame interval p95 | one refresh | 8.3 ms | one refresh | 8.4 ms |
 | Take left/right on one region, max | < 16 ms | 0.8 ms | < 16 ms | 4.0 ms |
 | Keystroke in result pane, max | < 8 ms | 0.8 ms | < 8 ms | 4.2 ms |
-| Peak resident memory | < 300 MB | 211 MB | < 2 GB | 1002 MB |
+| Peak resident memory | < 300 MB | 213 MB | < 2 GB | 945 MB |
 
 Panes render only visible rows. Character-level diffs and the rows' layout run on demand.
 

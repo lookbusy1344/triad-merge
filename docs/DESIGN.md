@@ -264,9 +264,9 @@ A change to the alignment options re-aligns the open merge while every region ke
 | Keystroke work, max | 0.8 ms | 4.2 ms |
 | Pick work, mean | 0.5 ms | 2.9 ms |
 | Pick work, max | 0.8 ms | 4.0 ms |
-| Peak RSS | 211 MB | 1002 MB |
+| Peak RSS, 2026-12-28 | 213 MB | 945 MB |
 | Chunks on screen parsed, `rs` | 273 ms | 836 ms |
-| Peak RSS, `rs` | 282–292 MB | 1003 MB |
+| Peak RSS, `rs` | 282–292 MB | 945 MB |
 | Keystroke work, mean and max, `lookalike` | 0.5, 0.8 ms | 2.9, 4.2 ms |
 | Keystroke work, mean and max, `rs` `lookalike` | 0.4, 0.6 ms | 3.3, 4.1 ms |
 | Scroll, frame p95, `lookalike` and `rs` `lookalike` | 8.3 ms | 8.4 ms |
@@ -280,11 +280,11 @@ A change to the alignment options re-aligns the open merge while every region ke
 | Frame p95 | 8.3 ms | 8.4 ms |
 | Frame max, the first frame after warm-up, which jumps to the middle change | 14.0 ms | 22.3 ms |
 | Frame max of the others | 12.1 ms | 17.2 ms |
-| Peak RSS | 586 MB | 2894 MB |
+| Peak RSS, 2026-12-28 | 585 MB | 3658 MB |
 
 The landing does no rope lookup for each band. The recompute builds each side's bands off the UI thread, with the line index of the `Text` it diffed (`diff::bands_in`). `RangeDecorationCollection::reconcile` compares the new bands with the bands the editor holds, which its edits moved. It clips and stores only the span between their shared start and shared end. At 1M lines the measure inputs have 7536 bands on each side. A full rebuild of them cost 4.4 ms on each side: 1.75 ms of line lookups in the rope and 1.75 ms of clips in the editor.
 
-The idle window has a peak RSS of 1300 MB at 1M lines, and the heap holds 761 MB after 20 recomputes. The rest is freed large blocks that the macOS allocator keeps resident ("Malloc Large (empty)" in `vmmap`, 1.7 GB). Each recompute flattens both sides and allocates the large arrays of the diff. The peak RSS increases with each recompute until that cache is full: 1297 MB after 1 recompute, 1960 MB after 5 and 2972 MB after 20. With `MallocLargeCache=0` in the environment, 50 recomputes have a peak RSS of 1154 MB (`PLAN.md` §3.1.2).
+The idle window has a peak RSS of 1300 MB at 1M lines, and the heap holds 761 MB after 20 recomputes. The rest is freed large blocks that the macOS allocator keeps resident ("Malloc Large (empty)" in `vmmap`, 1.7 GB). Each recompute flattens both sides and allocates the large arrays of the diff. The peak RSS increases with each recompute until that cache is full: 1297 MB after 1 recompute, 1960 MB after 5 and 2972 MB after 20. With `MallocLargeCache=0` in the environment, 50 recomputes have a peak RSS of 1099 MB (`PLAN.md` §3.1.2).
 
 With `lookalike` inputs, each editor finds the marks of the lines near its viewport at each layout that leaves them and at each edit (§A6.8, Editors). The keystroke and scroll figures are the same as with plain inputs, within the spread of runs.
 

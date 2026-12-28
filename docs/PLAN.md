@@ -31,9 +31,8 @@ Toolchain: stable Rust 1.100, `rust-version` 1.100. Dependencies: jj-lib and jj-
 
 Performance has the highest priority.
 
-1. Find why gpui-kit 1.1.0 increases the peak RSS of the merge window at 1M lines. The `type` mode takes 1002 MB, against 954 MB on gpui-kit 1.0.0 (three runs of each, plain text). The target is 2048 MB. At 100k lines the two are the same.
-2. `SharedCheck` has one use, the colours of an input. Measure whether its `Relay` can go.
-3. Prepare 1.0.
+1. `SharedCheck` has one use, the colours of an input. Measure whether its `Relay` can go.
+2. Prepare 1.0.
 
 Dependency upgrades follow `jj-upgrade.md` and `gpui-kit-upgrade.md`. `script/check-pins` compares the jj-lib and gpui-kit pins with crates.io. Optional work in §3.3 goes into this list only for a reported need, a bug that a test shows, or a measured cost. At the request of the owner, VoiceOver and part J stay postponed.
 
@@ -49,7 +48,7 @@ The questions with a cancel button (`strings::prompt::button`) pass the manual c
 
 ### 3.1.2 Peak RSS of the diff window after recomputes
 
-With 50 recomputes at 1M lines, `TRIAD_MEASURE=diff-recompute` has a peak RSS of 2998 MB. This is more than the memory target of the merge window in spec §9. The idle window has 1300 MB, and the live heap stays near 761 MB. The macOS allocator keeps the freed large blocks of each recompute resident, up to 1.7 GB (`DESIGN.md` §A6.7). With `MallocLargeCache=0` in the environment, the same run has a peak RSS of 1154 MB and a landing of 1.1 ms. A resident `Text` of each side lowers the peak by 44 MB only, because the cache fills to its limit all the same. `malloc_zone_pressure_relief` after each recompute gives back 0 bytes on macOS 27.3, so it does not empty this cache.
+With 50 recomputes at 1M lines, `TRIAD_MEASURE=diff-recompute` has a peak RSS of 3658 MB on macOS 27.3.1. This is more than the memory target of the merge window in spec §9. The idle window has 1300 MB, and the live heap stays near 761 MB. The macOS allocator keeps the freed large blocks of each recompute resident, up to 1.7 GB (`DESIGN.md` §A6.7). With `MallocLargeCache=0` in the environment, the same run has a peak RSS of 1099 MB. A resident `Text` of each side lowers the peak by 44 MB only, because the cache fills to its limit all the same. `malloc_zone_pressure_relief` after each recompute gives back 0 bytes on macOS 27.3, so it does not empty this cache.
 
 mimalloc 0.1.52 as the global allocator of both binaries (macOS, 2026-12-20) fails spec §9. The merge window with `rs` output at 100k lines has a peak RSS of 333–348 MB, against the 300 MB target. The system allocator gives 271–277 MB. The cost comes from the parse threads, and `v2`, `MIMALLOC_PURGE_DELAY=0` and `MIMALLOC_ARENA_EAGER_COMMIT=0` do not change it. Its gains, for a later allocator or a later version of mimalloc:
 
