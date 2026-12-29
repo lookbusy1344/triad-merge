@@ -3,5 +3,6 @@
 #![expect(clippy::expect_used, reason = "test support")]
 
 mod diff;
+mod id_chip;
 mod open;
 mod toolbar;

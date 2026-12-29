@@ -237,7 +237,7 @@ impl Fills {
 }
 
 /// Give every window's chips the backgrounds `colours` sets.
-pub(crate) fn install(colours: &Colours, cx: &mut App) {
+pub fn install(colours: &Colours, cx: &mut App) {
     cx.set_global(Fills::new(colours));
 }
 
@@ -290,6 +290,12 @@ pub(crate) fn series_chip(id: &ShortId, slot: usize, cx: &App) -> Div {
 /// `id`, the ID of what `named` says, on its chip.
 pub(crate) fn id_chip(id: &ShortId, named: Named, cx: &App) -> Div {
     chip_on(id, fill(named, cx), cx)
+}
+
+/// `id`, the short ID of a commit, on its chip, for a view of a host.
+#[must_use]
+pub fn short_id_chip(id: impl Into<SharedString>, kind: IdKind, cx: &App) -> Div {
+    id_chip(&ShortId::from(id), Named::Revision(kind), cx)
 }
 
 /// The background of a chip for what `named` says.

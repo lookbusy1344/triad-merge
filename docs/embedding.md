@@ -93,6 +93,10 @@ let panes = triad_embed::diff_view(diff, window, cx);
 
 `triad_embed::button` makes the text button of the triad windows, and `triad_embed::default_button` the one that finishes or writes. A window has at most one default button.
 
+## Show an ID as in triad
+
+`triad_embed::id_chip(id, IdKind::Change, cx)` shows a change ID on its chip, and `IdKind::Commit` a commit ID. The host gives the text, which has 8 characters in the windows of triad. The `color-change-id` and `color-commit-id` settings give the colours from `init`.
+
 ## Use the toolbar of triad
 
 A window of the host can have the title bar and the toolbar of the merge window:

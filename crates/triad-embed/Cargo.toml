@@ -23,6 +23,7 @@ merge-session.workspace = true
 merge-view.workspace = true
 sys-locale.workspace = true
 thiserror.workspace = true
+vcs.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

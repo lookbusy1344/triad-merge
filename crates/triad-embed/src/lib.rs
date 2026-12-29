@@ -29,6 +29,9 @@ pub use diff::{DiffError, FileDiff, diff_view};
 pub use gpui_kit;
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, Global, Task};
 pub use merge_app::AppAssets as Assets;
+/// The chip that the triad windows show a change ID or a commit ID on. Its colours are the
+/// `color-change-id` and `color-commit-id` settings.
+pub use merge_app::short_id_chip as id_chip;
 use merge_app::window::Watching;
 /// Open a file, such as the settings file, in the default text editor.
 pub use merge_app::{EditorError, open_in_editor};
@@ -47,6 +50,8 @@ pub use merge_config::settings::UiLanguage;
 use merge_config::settings::{self, Loaded, Problem, Settings, SettingsError};
 pub use merge_view::local_time::LocalOffset;
 pub use request::Request;
+/// Which ID of a commit an [`id_chip`] shows.
+pub use vcs::IdKind;
 
 /// How the windows of triad run in the host.
 #[derive(Debug, Clone)]
@@ -98,6 +103,7 @@ pub fn init(options: Options, cx: &mut App) {
     merge_app::set_language(language.unwrap_or(settings.ui_language), system.as_deref());
     merge_app::set_local_offset(time_offset);
     merge_app::init_embedded(&settings.key_bindings, cx);
+    merge_app::install_id_colours(&settings.colours, cx);
     let watching = if watch_files { Watching::On } else { Watching::Off };
     cx.set_global(Host { settings_file, ignored_keys: host_keys, watching });
 }

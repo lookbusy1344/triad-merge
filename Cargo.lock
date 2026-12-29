@@ -9496,6 +9496,7 @@ dependencies = [
  "sys-locale",
  "tempfile",
  "thiserror 2.0.23",
+ "vcs",
  "vcs-jj",
 ]
 
