@@ -5,7 +5,7 @@
 use gpui_kit::base::input::DisplayMap;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, ElementId, Entity, TestAppContext};
-use merge_app::{ExitCode, MergeWindow, Opening, WindowSettings};
+use merge_app::{Finish, MergeWindow, Opening, WindowSettings};
 use merge_core::document::MergeDocument;
 pub use merge_core::testing::{doc, text, three};
 use vcs_jj::testing::{Committed, Fixture};
@@ -16,7 +16,7 @@ pub fn init(cx: &mut App) {
 }
 
 pub fn open(cx: &mut TestAppContext, doc: MergeDocument) -> (AnyWindowHandle, Entity<MergeWindow>) {
-    open_rendered(cx, |cx| merge_app::open(doc, WindowSettings::default(), cx))
+    open_rendered(cx, |cx| merge_app::open(doc, WindowSettings::default(), unrecorded(), cx))
 }
 
 /// The window `opening` gives, once the platform has opened it.
@@ -137,13 +137,12 @@ pub struct Started<V> {
 pub fn start_tool<S, V: 'static>(
     cx: &mut TestAppContext,
     settings: S,
-    start: impl FnOnce(S, Box<dyn Fn(ExitCode, &mut App)>, &mut App) -> Opening<V>,
+    start: impl FnOnce(S, Finish, &mut App) -> Opening<V>,
 ) -> Started<V> {
     let finished = Finished::default();
-    let record = finished.clone();
     let opening = cx.update(|cx| {
         init(cx);
-        start(settings, Box::new(move |code, _| record.record(code)), cx)
+        start(settings, finished.finish(), cx)
     });
     let (window, view) = opened(cx, opening);
     cx.run_until_parked();
@@ -195,36 +194,39 @@ pub fn open_with(
     doc: MergeDocument,
     settings: &WindowSettings,
 ) -> (AnyWindowHandle, Entity<MergeWindow>, Finished) {
-    let finished = cx.update(|cx| {
-        init(cx);
-        Finished::install(cx)
-    });
+    let finished = Finished::default();
     let settings = settings.clone();
-    let (window, view) = open_rendered(cx, |cx| merge_app::open(doc, settings, cx));
+    let (window, view) =
+        open_rendered(cx, |cx| merge_app::open(doc, settings, finished.finish(), cx));
     (window, view, finished)
 }
 
-/// The exit codes a window finished with, in order.
+/// The [`Finish`] of a window whose end no test reads.
+pub fn unrecorded() -> Finish {
+    Finished::default().finish()
+}
+
+/// The exit codes a window finished with and the problems it told, each in order.
 #[derive(Clone, Default)]
-pub struct Finished(std::rc::Rc<std::cell::RefCell<Vec<merge_app::ExitCode>>>);
+pub struct Finished {
+    codes: std::rc::Rc<std::cell::RefCell<Vec<merge_app::ExitCode>>>,
+    problems: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
+}
 
 impl Finished {
-    /// Record finishes in place of exiting the process.
-    pub fn install(cx: &mut App) -> Self {
-        let finished = Self::default();
-        let record = finished.clone();
-        cx.set_global(merge_app::Finish::new(move |code, _| {
-            record.record(code);
-        }));
-        finished
-    }
-
-    fn record(&self, code: ExitCode) {
-        self.0.borrow_mut().push(code);
+    /// Records the end of a window in place of exiting the process.
+    pub fn finish(&self) -> Finish {
+        let (ended, told) = (self.clone(), self.clone());
+        Finish::new(move |code, _| ended.codes.borrow_mut().push(code))
+            .with_problems(move |text| told.problems.borrow_mut().push(text.to_owned()))
     }
 
     pub fn codes(&self) -> Vec<merge_app::ExitCode> {
-        self.0.borrow().clone()
+        self.codes.borrow().clone()
+    }
+
+    pub fn problems(&self) -> Vec<String> {
+        self.problems.borrow().clone()
     }
 }
 

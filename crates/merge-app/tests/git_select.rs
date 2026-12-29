@@ -88,11 +88,9 @@ fn open_proposed(
     let selection = Selection { proposed, ..selection };
     let copies = selection.tree.copies().expect("git's versions are copied").to_owned();
     let start = tree_window::git_start(action, selection, &repo, settings, Vec::new());
-    let finished = cx.update(|cx| {
-        common::init(cx);
-        common::Finished::install(cx)
-    });
-    let (window, view) = common::open_rendered(cx, |cx| tree_window::start(start, cx));
+    let finished = common::Finished::default();
+    let (window, view) =
+        common::open_rendered(cx, |cx| tree_window::start(start, finished.finish(), cx));
     cx.run_until_parked();
     Opened { window, view, finished, copies }
 }

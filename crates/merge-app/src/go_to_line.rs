@@ -22,7 +22,7 @@ const LINE_HEIGHT: Pixels = px(16.);
 /// Zed's padding round the field and the help line: 8 px at the sides, 4 px above and below.
 const PADDING_X: Pixels = px(8.);
 const PADDING_Y: Pixels = px(4.);
-const CONTEXT: &str = "GoToLine";
+const CONTEXT: &str = "TriadGoToLine";
 
 /// Element ids, also used by tests.
 pub const GO_TO_LINE_ID: &str = "go-to-line";

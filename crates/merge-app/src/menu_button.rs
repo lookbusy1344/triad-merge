@@ -19,10 +19,10 @@ use gpui_kit::{
 
 use crate::elevation::{self, Elevation};
 
-actions!(menu_button, [SelectNext, SelectPrevious, Activate]);
+actions!(triad_menu_button, [SelectNext, SelectPrevious, Activate]);
 
 /// The key context of an open menu.
-const CONTEXT: &str = "SplitMenu";
+const CONTEXT: &str = "TriadSplitMenu";
 /// A menu row (`docs/STYLE.md`).
 const ROW_HEIGHT: Pixels = px(20.);
 /// The slot of a toggling row's tick: a 12 px icon.

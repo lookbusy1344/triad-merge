@@ -258,6 +258,7 @@ The GPUI shell, `merge-app`, has 30,000 lines of product code. `merge-core` has 
 | [`docs/PLAN-diff-editor.md`](docs/PLAN-diff-editor.md) | The open sections of the diff editor, part H |
 | [`docs/DESIGN.md`](docs/DESIGN.md) | Design: reasons, decisions, measurements |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | The crates, their main types, and how a run moves through them |
+| [`docs/embedding.md`](docs/embedding.md) | How another GPUI application opens the windows of triad |
 | [`docs/STYLE.md`](docs/STYLE.md) | UI style |
 | [`docs/dock-icon.md`](docs/dock-icon.md) | The steps to build a macOS Dock icon that follows the window theme |
 | [`docs/mark-colours.md`](docs/mark-colours.md) | The colours and geometry of the mark |

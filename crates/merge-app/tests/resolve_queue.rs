@@ -12,7 +12,7 @@ use std::rc::Rc;
 use common::act;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AnyWindowHandle, App, Entity, TestAppContext};
+use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use merge_app::{ExitCode, MergeWindow, WindowSettings};
 use merge_core::document::MergeOptions;
 use merge_session::repository::Discovery;
@@ -70,6 +70,15 @@ fn start_at(cx: &mut TestAppContext, root: &Path) -> Rc<RefCell<Vec<ExitCode>>> 
 /// As [`start_at`], letting nothing run after the start: work in the background has not
 /// landed.
 fn start_unparked(cx: &mut TestAppContext, root: &Path) -> Rc<RefCell<Vec<ExitCode>>> {
+    start_telling(cx, root, |_| {})
+}
+
+/// As [`start_unparked`], with the problems of the queue told to `problem`.
+fn start_telling(
+    cx: &mut TestAppContext,
+    root: &Path,
+    problem: impl Fn(&str) + 'static,
+) -> Rc<RefCell<Vec<ExitCode>>> {
     let exits = Rc::new(RefCell::new(Vec::new()));
     let record = Rc::clone(&exits);
     let root = root.to_owned();
@@ -81,7 +90,8 @@ fn start_unparked(cx: &mut TestAppContext, root: &Path) -> Rc<RefCell<Vec<ExitCo
                 Discovery::new(ConfigEnv::default()),
                 MergeOptions::default(),
                 WindowSettings::default(),
-                move |code, _: &mut App| record.borrow_mut().push(code),
+                merge_app::Finish::new(move |code, _| record.borrow_mut().push(code))
+                    .with_problems(problem),
             ),
             cx,
         );
@@ -250,6 +260,77 @@ fn the_queue_lists_and_loads_off_the_ui_thread(cx: &mut TestAppContext) {
     assert_eq!(exits.borrow().as_slice(), []);
 }
 
+/// GPUI quits a Linux or Windows application at the close of its last window.
+#[gpui_kit::test]
+fn a_window_stays_open_until_the_run_ends(cx: &mut TestAppContext) {
+    let fixture = stopped(&["a.txt", "b.txt"]);
+    let exits = start(cx, &fixture);
+    let left_open = Rc::new(RefCell::new(Vec::new()));
+    let record = Rc::clone(&left_open);
+    let _closes = cx.update(|cx| {
+        cx.on_window_closed(move |cx, _| record.borrow_mut().push(cx.windows().len()))
+    });
+    let (first, _) = the_window(cx);
+    save_resolved(cx, first);
+    assert_eq!(left_open.borrow().as_slice(), [1], "the next window opens before the close");
+    let (second, _) = the_window(cx);
+    save_resolved(cx, second);
+    assert_eq!(left_open.borrow().as_slice(), [1, 0]);
+    assert_eq!(exits.borrow().as_slice(), [ExitCode::Resolved]);
+}
+
+#[gpui_kit::test]
+fn a_saved_window_takes_no_second_save_while_the_next_file_loads(cx: &mut TestAppContext) {
+    let fixture = stopped(&["a.txt", "b.txt"]);
+    let root = canonical(fixture.root().as_std_path());
+    let exits = start(cx, &fixture);
+    let (first, _) = the_window(cx);
+    act(cx, first, |window, cx| {
+        window.press("secondary-alt-down", cx);
+        window.press("secondary-1", cx);
+        window.press("secondary-q", cx);
+        window.press("secondary-q", cx);
+        window.press("secondary-w", cx);
+    });
+    cx.run_until_parked();
+    let (_, file) = the_window(cx);
+    assert_eq!(file, root.join("b.txt"));
+    assert_eq!(exits.borrow().as_slice(), []);
+}
+
+fn remove(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    act(cx, window, |window, _| window.remove_window());
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_removed_window_ends_the_run_with_2(cx: &mut TestAppContext) {
+    let fixture = stopped(&["a.txt", "b.txt"]);
+    let exits = start(cx, &fixture);
+    let (first, _) = the_window(cx);
+    remove(cx, first);
+    assert_eq!(windows(cx), []);
+    assert_eq!(exits.borrow().as_slice(), [ExitCode::Cancelled]);
+}
+
+#[gpui_kit::test]
+fn a_saved_window_removed_while_the_next_file_loads_ends_the_run(cx: &mut TestAppContext) {
+    let fixture = stopped(&["a.txt", "b.txt"]);
+    let exits = start(cx, &fixture);
+    let (first, _) = the_window(cx);
+    // Remove the window when its file is on disk, before the next file loads.
+    press(cx, first, "secondary-alt-down");
+    press(cx, first, "secondary-1");
+    act(cx, first, |window, cx| window.press("secondary-q", cx));
+    let saved = fixture.root().join("a.txt");
+    while std::fs::read(&saved).ok().as_deref() != Some(b"left\n") {
+        assert!(cx.executor().tick(), "the save runs");
+    }
+    remove(cx, first);
+    assert_eq!(windows(cx), [], "the next file opens no window");
+    assert_eq!(exits.borrow().as_slice(), [ExitCode::Cancelled]);
+}
+
 #[gpui_kit::test]
 fn a_save_closes_its_merge_window_and_leaves_the_about_window_open(cx: &mut TestAppContext) {
     let fixture = stopped(&["a.txt", "b.txt"]);
@@ -403,6 +484,29 @@ fn quit_after_an_unrecorded_save_ends_the_run_with_3(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn quit_after_an_unrecorded_save_tells_the_opener_why(cx: &mut TestAppContext) {
+    let fixture = stopped(&["a.txt"]);
+    let _lock = fixture.write(".git/index.lock", b"");
+    let told = Rc::new(RefCell::new(Vec::new()));
+    let tell = Rc::clone(&told);
+    let exits = start_telling(cx, fixture.root().as_std_path(), move |problem| {
+        tell.borrow_mut().push(problem.to_owned());
+    });
+    cx.run_until_parked();
+    let (window, _) = the_window(cx);
+    save_resolved(cx, window);
+    let (_, detail) = cx.pending_prompt().expect("an alert says why");
+    cx.simulate_prompt_answer(QUIT);
+    cx.run_until_parked();
+    assert_eq!(exits.borrow().as_slice(), [ExitCode::Error]);
+    assert!(
+        detail.starts_with("a.txt is written, but the repository did not record the save: "),
+        "{detail}"
+    );
+    assert_eq!(told.borrow().as_slice(), [detail]);
+}
+
+#[gpui_kit::test]
 fn every_file_resolved_exits_0(cx: &mut TestAppContext) {
     let fixture = stopped(&["a.txt", "b.txt"]);
     let exits = start(cx, &fixture);
@@ -432,6 +536,20 @@ fn every_file_refused_ends_the_run_with_1_and_no_window(cx: &mut TestAppContext)
     let exits = start(cx, &fixture);
     assert_eq!(windows(cx), []);
     assert_eq!(exits.borrow().as_slice(), [ExitCode::Conflicts]);
+}
+
+#[gpui_kit::test]
+fn a_refused_file_is_told_to_the_opener(cx: &mut TestAppContext) {
+    let fixture = stopped_with(&[], &["a.txt"]);
+    let told = Rc::new(RefCell::new(Vec::new()));
+    let tell = Rc::clone(&told);
+    start_telling(cx, fixture.root().as_std_path(), move |problem| {
+        tell.borrow_mut().push(problem.to_owned());
+    });
+    cx.run_until_parked();
+    let told = told.borrow();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("a.txt"), "{told:?}");
 }
 
 #[gpui_kit::test]

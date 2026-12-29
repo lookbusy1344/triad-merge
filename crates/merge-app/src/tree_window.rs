@@ -29,6 +29,7 @@ use merge_session::session::PendingOutput;
 use merge_view::rows::PaneError;
 use vcs::RepoKind;
 
+use crate::closing::problem_of;
 use crate::decorations::Fit;
 use crate::file_list::{FileEvent, FileList};
 use crate::recovery::{JournalTasks, Journaled};
@@ -38,15 +39,15 @@ use crate::window::{
     closing_label, open_window,
 };
 use crate::{
-    Cancel, ExitCode, GoToFileList, MergeWindow, NextDifference, PreviousDifference, Save,
-    SaveAndExit, finish, ignore_closed_view,
+    Cancel, ExitCode, Finish, GoToFileList, MergeWindow, NextDifference, PreviousDifference, Save,
+    SaveAndExit, ignore_closed_view,
 };
 
 pub use crate::file_list::{COUNT_ID, INSTRUCTIONS_ID, KEEP_ALL_ID, LIST_ID, file_id, keep_id};
 pub use crate::window::page_version_id;
 
 /// The key context around a page's own.
-const CONTEXT: &str = "TreeWindow";
+const CONTEXT: &str = "TriadTreeWindow";
 
 /// What the window opens with.
 pub struct TreeStart {
@@ -118,6 +119,8 @@ struct LastSaved {
 pub struct TreeWindow {
     tree: Arc<Tree>,
     settings: WindowSettings,
+    /// Where the end of the window goes.
+    finish: Finish,
     fit: Fit,
     files: Entity<FileList>,
     /// One per entry of the tree.
@@ -249,10 +252,11 @@ pub fn git_start(
     TreeStart { tree, repo: repo.kind(), settings, errors, proposed }
 }
 
-/// Open the window on `start`, every change kept but those its proposal drops. [`crate::Finish`] ends the run.
+/// Open the window on `start`, every change kept but those its proposal drops. The end of the
+/// window goes to `finish`.
 ///
 /// The task fails when the first file or one of the proposal cannot be read, or the platform refuses the window.
-pub fn start(start: TreeStart, cx: &mut App) -> Opening<TreeWindow> {
+pub fn start(start: TreeStart, finish: Finish, cx: &mut App) -> Opening<TreeWindow> {
     let TreeStart { tree, repo, settings, errors, proposed } = start;
     let first = match content(&tree, 0, &[], &settings) {
         Ok(first) => first,
@@ -283,9 +287,10 @@ pub fn start(start: TreeStart, cx: &mut App) -> Opening<TreeWindow> {
         window_bounds: Some(crate::window_bounds(settings.window_size, cx)),
         ..crate::menu_bar::window_options()
     };
-    open_window(options, cx, move |window, cx| {
+    open_window(options, &finish.clone(), cx, move |window, cx| {
         window.set_window_title(&title);
-        let view = cx.new(|cx| TreeWindow::new(Arc::new(tree), settings, first, title, window, cx));
+        let view = cx
+            .new(|cx| TreeWindow::new(Arc::new(tree), settings, first, title, finish, window, cx));
         view.update(cx, |this, cx| {
             if !proposed.is_empty() {
                 this.propose(proposed, window, cx);
@@ -294,7 +299,7 @@ pub fn start(start: TreeStart, cx: &mut App) -> Opening<TreeWindow> {
             this.files.focus_handle(cx).focus(window, cx);
         });
         let this = view.downgrade();
-        window.on_window_should_close(cx, move |window, cx| {
+        crate::closing::on_close(window, cx, move |window, cx| {
             ignore_closed_view(this.update(cx, |this, cx| this.cancel(&Cancel, window, cx)));
             false
         });
@@ -308,12 +313,13 @@ impl TreeWindow {
         settings: WindowSettings,
         first: PageContent,
         title: SharedString,
+        finish: Finish,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let files = cx.new(|cx| FileList::new(Arc::clone(&tree), title, cx));
         let fit = Fit::default();
-        let page = build_page(&tree, 0, first, &settings, &files, &fit, window, cx);
+        let page = build_page(&tree, 0, first, &settings, &files, &fit, &finish, window, cx);
         let mut opened: Vec<Opened> = tree.entries().iter().map(|_| Opened::default()).collect();
         opened[0].page = Some(page.clone());
         page.update(cx, |page, cx| page.arrive(Arrive::First, window, cx));
@@ -330,6 +336,7 @@ impl TreeWindow {
             _files: cx.subscribe_in(&files, window, Self::asked),
             tree,
             settings,
+            finish,
             fit,
             files,
             opened,
@@ -460,7 +467,8 @@ impl TreeWindow {
         cx: &mut Context<Self>,
     ) {
         let (tree, files) = (&self.tree, &self.files);
-        let page = build_page(tree, ix, built, &self.settings, files, &self.fit, window, cx);
+        let page =
+            build_page(tree, ix, built, &self.settings, files, &self.fit, &self.finish, window, cx);
         // A save that began while the file was read holds every page.
         if self.saving.is_some() {
             page.update(cx, |page, cx| page.set_held(true, cx));
@@ -598,6 +606,7 @@ impl TreeWindow {
         let tree = Arc::clone(&self.tree);
         self.journal.cancel();
         let mut recovery = self.recovery.take();
+        let writing = self.finish.begin_write();
         self.saving = Some(cx.spawn_in(window, async move |this, cx| {
             let (written, recovery) = cx
                 .background_spawn(async move {
@@ -605,13 +614,13 @@ impl TreeWindow {
                     if let Some(recovery) = &mut recovery {
                         flush(recovery, &tree);
                     }
-                    (write(&tree, &pending, &dropped), recovery)
+                    (writing.run(|| write(&tree, &pending, &dropped), problem_of), recovery)
                 })
                 .await;
             ignore_closed_view(this.update_in(cx, |this, window, cx| {
                 this.recovery = recovery;
                 this.journal_returned(cx);
-                this.saved(written, changes, after, window, cx);
+                written.show(|written| this.saved(written, changes, after, window, cx));
                 this.journal_after_save(window, cx);
             }));
         }));
@@ -652,9 +661,9 @@ impl TreeWindow {
         self.journal.cancel();
         let mut recovery = self.recovery.take();
         if recovery.is_none() && self.tree.copies().is_none() {
-            return finish(code, cx);
+            return self.finish.call(code, cx);
         }
-        let tree = Arc::clone(&self.tree);
+        let (tree, finish) = (Arc::clone(&self.tree), self.finish.clone());
         cx.spawn(async move |_, cx| {
             cx.background_spawn(async move {
                 if let Some(recovery) = &mut recovery {
@@ -667,7 +676,7 @@ impl TreeWindow {
                 tree.remove_copies();
             })
             .await;
-            cx.update(|cx| finish(code, cx));
+            cx.update(|cx| finish.call(code, cx));
         })
         .detach();
     }
@@ -939,6 +948,7 @@ impl TreeWindow {
                         &self.settings,
                         files,
                         &self.fit,
+                        &self.finish,
                         window,
                         cx,
                     );
@@ -1001,6 +1011,7 @@ fn build_page(
     settings: &WindowSettings,
     files: &Entity<FileList>,
     fit: &Fit,
+    finish: &Finish,
     window: &mut Window,
     cx: &mut Context<TreeWindow>,
 ) -> Entity<MergeWindow> {
@@ -1009,6 +1020,7 @@ fn build_page(
     let frame = PageFrame {
         sidebar: files.clone().into(),
         fit: fit.clone(),
+        finish: finish.clone(),
         versions: entry.whole().then(|| entry.versions().clone()),
     };
     cx.new(|cx| MergeWindow::page(content, &settings, frame, window, cx))

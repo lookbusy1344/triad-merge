@@ -11,8 +11,8 @@ use std::path::PathBuf;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Render, Styled as _, Window, div, px,
+    AnyWindowHandle, App, ClickEvent, Context, ElementId, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Render, Styled as _, Window, div, px,
 };
 use merge_core::diff::DiffOptions;
 use merge_session::jj_native::{ChangeVersion, Evolog};
@@ -27,7 +27,7 @@ use crate::strings::Standing;
 use crate::tool_window::{self, Note};
 use crate::version_files::{self, FilesHost, Opens, VersionFiles};
 use crate::window::{Opening, WindowSettings};
-use crate::{ExitCode, strings};
+use crate::{ExitCode, Finish, strings};
 use gpui_kit::SharedString;
 
 /// The element ids tests look up.
@@ -105,27 +105,25 @@ struct Unchanged {
     commits: HashSet<CommitId>,
 }
 
-/// Open the evolog window on `start`, take over the app's [`crate::Finish`] so each diff
-/// window it opens comes back to it, and list the versions. `exit` ends the run.
+/// Open the evolog window on `start` and list the versions. `finish` gets the end of the run.
 ///
 /// The task fails when the platform refuses the window.
-pub fn start(
-    start: EvologStart,
-    exit: impl Fn(ExitCode, &mut App) + 'static,
-    cx: &mut App,
-) -> Opening<EvologWindow> {
+pub fn start(start: EvologStart, finish: Finish, cx: &mut App) -> Opening<EvologWindow> {
     let opening = tool_window::open(
-        start.settings.theme,
-        start.settings.colours,
-        gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
-        None,
+        tool_window::Look {
+            theme: start.settings.theme,
+            colours: start.settings.colours,
+            size: gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
+            title: None,
+        },
         |this: &mut EvologWindow, _, cx| this.close_requested(cx),
+        &finish.clone(),
         cx,
         move |focus, cx| {
             let files = VersionFiles::new(FILES, cx);
             EvologWindow {
                 start,
-                close: tool_window::Close::new(exit),
+                close: tool_window::Close::new(finish),
                 fit: Fit::default(),
                 evolog: None,
                 listing: false,
@@ -137,7 +135,6 @@ pub fn start(
         },
     );
     crate::window::then_update(opening, cx, move |view, cx| {
-        tool_window::on_finish(view, version_files::finished, cx);
         view.update(cx, |this, cx| match this.start.listed.take() {
             Some(listed) => this.listed(Ok(listed), cx),
             None => this.refresh(cx),
@@ -189,9 +186,11 @@ impl EvologWindow {
         self.listing = true;
         let EvologStart { cwd, rev, limit, discovery, .. } = &self.start;
         let (cwd, rev, limit, discovery) = (cwd.clone(), rev.clone(), *limit, discovery.clone());
-        let listed = cx.background_spawn(async move {
+        let Some(listed) = self.close.finish().read_repository(cx, move || {
             merge_session::jj_native::evolog(&cwd, rev.as_deref(), limit, &discovery)
-        });
+        }) else {
+            return;
+        };
         tool_window::receive(listed, Self::listed, cx);
         cx.notify();
     }
@@ -232,10 +231,12 @@ impl EvologWindow {
         let earlier: Vec<_> = earlier.iter().map(|v| v.commit.clone()).collect();
         self.unchanged = Unchanged { against: Some(current.clone()), commits: HashSet::new() };
         let (cwd, discovery) = (self.start.cwd.clone(), self.start.discovery.clone());
-        let checked = cx.background_spawn(async move {
+        let Some(checked) = self.close.finish().read_repository(cx, move || {
             let same = merge_session::native::unchanged_since(&cwd, &earlier, &current, &discovery);
             (current, same.map(|same| earlier.into_iter().zip(same)))
-        });
+        }) else {
+            return;
+        };
         tool_window::receive(checked, Self::checked, cx);
     }
 

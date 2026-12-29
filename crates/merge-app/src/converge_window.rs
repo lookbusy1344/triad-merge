@@ -35,6 +35,7 @@ use merge_session::resolve::ResolveError;
 use merge_session::{converge_json, converge_report};
 use vcs::{CommitId, IdKind, VcsError};
 
+use crate::closing::problem_of;
 use crate::decorations::Fit;
 use crate::menu_button::{Item as MenuItem, RightClickMenu, Run};
 use crate::pick_list::{self, Activate, Framed, Part, State};
@@ -43,16 +44,19 @@ use crate::strings::Conflicts;
 use crate::tool_window::{self, Note};
 use crate::version_files::{self, FilesHost, Fix, Opens, VersionFiles};
 use crate::window::{Opening, WindowSettings};
-use crate::{ExitCode, button, ignore_closed_view, strings, tooltip};
+use crate::{ExitCode, Finish, button, ignore_closed_view, strings, tooltip};
 
-actions!(converge_window, [TakeParents, TakeDescription, TakeAuthor, FocusNext, FocusPrevious]);
+actions!(
+    triad_converge_window,
+    [TakeParents, TakeDescription, TakeAuthor, FocusNext, FocusPrevious]
+);
 
 /// The key context of the window's lists and its description field.
-const CONTEXT: &str = "ConvergeWindow";
+const CONTEXT: &str = "TriadConvergeWindow";
 /// The description field in [`CONTEXT`], whose own keys take Tab.
-const FIELD_CONTEXT: &str = "ConvergeWindow > Input";
+const FIELD_CONTEXT: &str = "TriadConvergeWindow > Input";
 /// The key context of the copies, beside a list's own, while the field has no focus.
-const COPIES_CONTEXT: &str = "ConvergeCopies";
+const COPIES_CONTEXT: &str = "TriadConvergeCopies";
 
 /// The element ids tests look up.
 pub const REFRESH_ID: &str = "converge-refresh";
@@ -276,28 +280,30 @@ pub struct ConvergeWindow {
     files: VersionFiles,
 }
 
-/// Open the converge window on `start`, take over the app's [`crate::Finish`] so each window
-/// it opens comes back to it, and list the changes. `report` prints what a write did, and
-/// `exit` ends the run.
+/// Open the converge window on `start` and list the changes. `report` prints what a write did,
+/// and `finish` gets the end of the run.
 ///
 /// The task fails when the platform refuses the window.
 pub fn start(
     start: ConvergeStart,
     report: impl Fn(&str) + 'static,
-    exit: impl Fn(ExitCode, &mut App) + 'static,
+    finish: Finish,
     cx: &mut App,
 ) -> Opening<ConvergeWindow> {
     let opening = tool_window::open(
-        start.settings.theme,
-        start.settings.colours,
-        gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
-        Some(strings::converge_title()),
+        tool_window::Look {
+            theme: start.settings.theme,
+            colours: start.settings.colours,
+            size: gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
+            title: Some(strings::converge_title()),
+        },
         ConvergeWindow::close_requested,
+        &finish.clone(),
         cx,
         move |focus, cx| ConvergeWindow {
             start,
             report: Box::new(report),
-            close: tool_window::Close::new(exit),
+            close: tool_window::Close::new(finish),
             fit: Fit::default(),
             listed: None,
             job: None,
@@ -323,7 +329,6 @@ pub fn start(
         },
     );
     crate::window::then_update(opening, cx, move |view, cx| {
-        tool_window::on_finish(view, version_files::finished, cx);
         view.update(cx, |this, cx| match this.start.listed.take() {
             Some(listed) => {
                 this.propose(&listed);
@@ -711,9 +716,11 @@ impl ConvergeWindow {
         self.job = Some(Job::List);
         let ConvergeStart { cwd, revsets, discovery, .. } = &self.start;
         let (cwd, revsets, discovery) = (cwd.clone(), revsets.clone(), discovery.clone());
-        let listed = cx.background_spawn(async move {
+        let Some(listed) = self.close.finish().read_repository(cx, move || {
             merge_session::jj_native::divergences(&cwd, &revsets, &discovery)
-        });
+        }) else {
+            return;
+        };
         tool_window::receive(listed, Self::listed, cx);
         cx.notify();
     }
@@ -908,9 +915,11 @@ impl ConvergeWindow {
         let (cwd, revsets, discovery) = (cwd.clone(), revsets.clone(), discovery.clone());
         let run = self.run;
         self.preview = Some(Preview::Running);
-        let previewed = cx.background_spawn(async move {
+        let Some(previewed) = self.close.finish().read_repository(cx, move || {
             (run, converge_plans(&cwd, &revsets, &plans, ConvergeMode::DryRun, &discovery))
-        });
+        }) else {
+            return;
+        };
         tool_window::receive(previewed, Self::previewed, cx);
     }
 
@@ -1347,14 +1356,18 @@ impl ConvergeWindow {
         let (cwd, revsets, discovery) = (cwd.clone(), revsets.clone(), discovery.clone());
         self.job = Some(Job::Write);
         self.note = None;
-        let written = cx.background_spawn(async move {
-            converge_plans(&cwd, &revsets, &plans, ConvergeMode::WriteAt(&operation), &discovery)
-        });
+        let write = move || {
+            let mode = ConvergeMode::WriteAt(&operation);
+            converge_plans(&cwd, &revsets, &plans, mode, &discovery)
+        };
+        let Some(written) = self.close.finish().write_repository(cx, write, problem_of) else {
+            return;
+        };
         cx.spawn_in(window, async move |this, cx| {
             let outcome = written.await;
-            ignore_closed_view(
-                this.update_in(cx, |this, window, cx| this.wrote(outcome, window, cx)),
-            );
+            ignore_closed_view(this.update_in(cx, |this, window, cx| {
+                outcome.show(|outcome| this.wrote(outcome, window, cx));
+            }));
         })
         .detach();
         cx.notify();

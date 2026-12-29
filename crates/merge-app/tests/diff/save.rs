@@ -115,18 +115,15 @@ fn closing_with_edits_and_discard_writes_nothing(cx: &mut TestAppContext) {
 #[gpui_kit::test(iterations = 20)]
 fn closing_with_discard_waits_for_a_save_already_running(cx: &mut TestAppContext) {
     let files = Files::new("a\n", "b\n");
-    let o = open(cx, &files);
-    type_at(cx, &o, Side::Left, 0, "x");
     // Left's file as it is when the window finishes.
     let on_finish = Rc::new(RefCell::new(Vec::new()));
     let record = Rc::clone(&on_finish);
     let left = files.path(Side::Left);
-    cx.update(|cx| {
-        cx.set_global(merge_app::Finish::new(move |code, _| {
-            let text = std::fs::read_to_string(&left).expect("left reads");
-            record.borrow_mut().push((code, text));
-        }));
+    let o = open_observed(cx, &files, move |code| {
+        let text = std::fs::read_to_string(&left).expect("left reads");
+        record.borrow_mut().push((code, text));
     });
+    type_at(cx, &o, Side::Left, 0, "x");
     press(cx, &o, "secondary-s");
     press(cx, &o, "secondary-w");
     cx.simulate_prompt_answer(DISCARD);
@@ -219,16 +216,13 @@ fn save_and_exit_stays_open_for_an_edit_made_during_the_write(cx: &mut TestAppCo
 #[gpui_kit::test]
 fn save_and_exit_waits_for_a_save_asked_for_after_it(cx: &mut TestAppContext) {
     let files = Files::new("a\n", "b\n");
-    let o = open(cx, &files);
     // Right's file as it is when the window finishes.
     let on_finish = Rc::new(RefCell::new(Vec::new()));
     let record = Rc::clone(&on_finish);
     let right = files.path(Side::Right);
-    cx.update(|cx| {
-        cx.set_global(merge_app::Finish::new(move |code, _| {
-            let text = std::fs::read_to_string(&right).expect("right reads");
-            record.borrow_mut().push((code, text));
-        }));
+    let o = open_observed(cx, &files, move |code| {
+        let text = std::fs::read_to_string(&right).expect("right reads");
+        record.borrow_mut().push((code, text));
     });
     type_at(cx, &o, Side::Left, 0, "x");
     press(cx, &o, "secondary-q");
@@ -309,15 +303,12 @@ fn saves_land_in_the_order_asked(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn closing_with_save_exits_once_the_write_lands(cx: &mut TestAppContext) {
     let files = Files::new("a\n", "b\n");
-    let o = open(cx, &files);
     // What the file holds when the window exits.
     let at_exit = Rc::new(RefCell::new(None));
     let seen = Rc::clone(&at_exit);
     let path = files.path(Side::Left);
-    cx.update(|cx| {
-        cx.set_global(merge_app::Finish::new(move |_, _| {
-            *seen.borrow_mut() = Some(std::fs::read_to_string(&path).expect("left"));
-        }));
+    let o = open_observed(cx, &files, move |_| {
+        *seen.borrow_mut() = Some(std::fs::read_to_string(&path).expect("left"));
     });
     type_at(cx, &o, Side::Left, 0, "x");
     press(cx, &o, "secondary-w");

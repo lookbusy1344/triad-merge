@@ -24,11 +24,11 @@ use crate::decorations::Fit;
 use crate::pick_list;
 use crate::tool_window::{self, SIDE};
 use crate::window::{HEADING_HEIGHT, Opening};
-use crate::{ExitCode, strings};
+use crate::{ExitCode, Finish, strings};
 use merge_core::merge3::{LEFT, RIGHT};
 
 /// The key context of the panes, where Escape closes the window.
-const CONTEXT: &str = "ImageWindow";
+const CONTEXT: &str = "TriadImageWindow";
 
 /// Bind Escape, which closes the window as Cancel does.
 pub(crate) fn init(cx: &mut App) {
@@ -222,14 +222,10 @@ pub struct ImageWindow {
     panes: [Pane; 2],
 }
 
-/// Open the window on `start`. `exit` ends the run.
+/// Open the window on `start`. `finish` gets the end of the run.
 ///
 /// The task fails when the platform refuses the window.
-pub fn start(
-    start: ImageStart,
-    exit: impl Fn(ExitCode, &mut App) + 'static,
-    cx: &mut App,
-) -> Opening<ImageWindow> {
+pub fn start(start: ImageStart, finish: Finish, cx: &mut App) -> Opening<ImageWindow> {
     let ImageStart { pair: DecodedPair { title, panes }, size: window_size, theme, colours } =
         start;
     let title = strings::visible(&title.into());
@@ -239,16 +235,14 @@ pub fn start(
         room: Rc::default(),
     });
     tool_window::open(
-        theme,
-        colours,
-        window_size,
-        Some(title.clone()),
+        tool_window::Look { theme, colours, size: window_size, title: Some(title.clone()) },
         |this: &mut ImageWindow, _, cx| this.close_requested(cx),
+        &finish.clone(),
         cx,
         move |focus, cx| {
             cx.on_release(ImageWindow::release_images).detach();
             ImageWindow {
-                close: tool_window::Close::new(exit),
+                close: tool_window::Close::new(finish),
                 focus,
                 fit: Fit::default(),
                 title,
@@ -259,10 +253,11 @@ pub fn start(
 }
 
 /// Open the window on `pair` with `settings`' theme, as a diff window opens: its end goes
-/// through the app's [`crate::Finish`].
+/// to `finish`.
 pub(crate) fn open(
     pair: DecodedPair,
     settings: &crate::WindowSettings,
+    finish: Finish,
     cx: &mut App,
 ) -> Opening<ImageWindow> {
     let start_with = ImageStart {
@@ -271,7 +266,7 @@ pub(crate) fn open(
         theme: settings.theme,
         colours: settings.colours,
     };
-    start(start_with, crate::finish, cx)
+    start(start_with, finish, cx)
 }
 
 impl ImageWindow {

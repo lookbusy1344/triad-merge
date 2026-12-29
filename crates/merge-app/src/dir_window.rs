@@ -24,13 +24,13 @@ use merge_session::repository::{Discovery, Handoff};
 use crate::conflict_view::{self, Opened};
 use crate::decorations::Fit;
 use crate::diff_window::{ConflictMerge, DiffFile, DiffLookup, DiffSettings, MergeSource, Origin};
+use crate::form::ToolDiff;
 use crate::image_window::{self, DecodedPair, ImagePair, ImageSide};
 use crate::load_error::LoadError;
 use crate::pick_list::{self, State};
-use crate::run::ToolDiff;
 use crate::tool_window::{self, Note};
 use crate::window::{OpenError, Opening, WindowSettings};
-use crate::{ExitCode, ignore_closed_view, strings};
+use crate::{ExitCode, Finish, ignore_closed_view, strings};
 use gpui_kit::SharedString;
 use merge_session::diff_tool::ToolPair;
 use merge_session::resolve::ConflictPair;
@@ -57,8 +57,9 @@ pub enum Source {
     /// `diff LEFT_DIR RIGHT_DIR`: two directories, and whether each side is read-only.
     Dirs { left: PathBuf, right: PathBuf, readonly: [bool; 2] },
     /// `diff [--rev REV]`: the working copy's changes against `rev`, or its parent revision,
-    /// in the repository holding the working directory.
-    Changes { rev: Option<String> },
+    /// in the repository holding the working directory. `read_only`: no diff window writes
+    /// the working-copy file.
+    Changes { rev: Option<String>, read_only: bool },
     /// `diff --since OLD [-r REV]`: a jj change against its earlier version `since`,
     /// rebased onto the change's parents. Both sides are read-only.
     Interdiff { since: String, rev: Option<String> },
@@ -111,27 +112,25 @@ pub struct DirWindow {
     selection: pick_list::Selection,
 }
 
-/// Open the directory window on `start`, take over the app's [`crate::Finish`] so each diff window
-/// it opens comes back to it, and list the files. `exit` ends the run.
+/// Open the directory window on `start` and list the files. `finish` gets the end of the run.
 ///
 /// The task fails when the platform refuses the window.
-pub fn start(
-    start: DirStart,
-    exit: impl Fn(ExitCode, &mut App) + 'static,
-    cx: &mut App,
-) -> Opening<DirWindow> {
+pub fn start(start: DirStart, finish: Finish, cx: &mut App) -> Opening<DirWindow> {
     let title = start.title.as_deref().filter(|title| !title.is_empty());
     let title = title.map_or_else(strings::dirs_title, |title| escaped(title).into_owned().into());
     let opening = tool_window::open(
-        start.settings.theme,
-        start.settings.colours,
-        gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
-        Some(title.clone()),
+        tool_window::Look {
+            theme: start.settings.theme,
+            colours: start.settings.colours,
+            size: gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
+            title: Some(title.clone()),
+        },
         |this: &mut DirWindow, _, cx| this.close_requested(cx),
+        &finish.clone(),
         cx,
         move |focus, _| DirWindow {
             start,
-            close: tool_window::Close::new(exit),
+            close: tool_window::Close::new(finish),
             fit: Fit::default(),
             title,
             files: None,
@@ -144,7 +143,6 @@ pub fn start(
         },
     );
     crate::window::then_update(opening, cx, move |view, cx| {
-        tool_window::on_finish(view, |view, _, cx| DirWindow::compared(view, cx), cx);
         view.update(cx, |this, cx| match this.start.listed.take() {
             Some(InterdiffListing { root, interdiff, files }) => {
                 this.arrived_list(
@@ -175,7 +173,7 @@ fn list(source: &Source, cwd: &Path, discovery: &Discovery) -> Listed {
         Source::Dirs { left, right, .. } => dir_diff::changed_files(left, right, discovery.limit())
             .map(|files| (files, None))
             .map_err(LoadError::from),
-        Source::Changes { rev } => {
+        Source::Changes { rev, .. } => {
             let mut repo = discovery.find([cwd]);
             let Listing { against, files } = native::changed_files(&mut repo, rev.as_deref())?;
             Ok((files, Some(Compared::Changes(against))))
@@ -340,12 +338,13 @@ pub(crate) fn open_loaded(
     diff: DiffOptions,
     base: WindowSettings,
     watch: bool,
+    finish: Finish,
     cx: &mut App,
 ) -> conflict_view::Opening {
     match loaded {
-        LoadedFile::Text(loaded) => open_diff(*loaded, diff, base, watch, cx),
+        LoadedFile::Text(loaded) => open_diff(*loaded, diff, base, watch, finish, cx),
         LoadedFile::Image(pair) => {
-            let opening = image_window::open(pair, &base, cx);
+            let opening = image_window::open(pair, &base, finish, cx);
             cx.spawn(async move |_| {
                 opening.await.map(|(window, view)| (window, Opened::Image(view)))
             })
@@ -360,6 +359,7 @@ pub(crate) fn open_diff(
     diff: DiffOptions,
     base: WindowSettings,
     watch: bool,
+    finish: Finish,
     cx: &mut App,
 ) -> conflict_view::Opening {
     let ToolDiff { left, right, origins, kind, title, temporary, merge } = loaded;
@@ -367,17 +367,19 @@ pub(crate) fn open_diff(
         watch,
         temporary,
         merge: merge.map(|source| Box::new(ConflictMerge::new(source, base.clone()))),
-        ..crate::run::diff_settings(title, diff, base, origins, kind)
+        ..crate::form::diff_settings(title, diff, base, origins, kind)
     };
-    conflict_view::open(left, right, settings, cx)
+    conflict_view::open(left, right, settings, finish, cx)
 }
 
 /// The sides for `file` of a [`Source::Changes`] listing: the file at the listing's
-/// revision on the left, read-only, and the working-copy file on the right. A file deleted on
+/// revision on the left, read-only, and the working-copy file on the right, which saves
+/// unless `read_only`. A file deleted on
 /// disk opens an empty, read-only right side. An image opens in the image window.
 fn load_changed(
     file: &ChangedFile,
     against: &Against,
+    read_only: bool,
     discovery: &Discovery,
 ) -> Result<LoadedFile, LoadError> {
     let shown = shown_name(file);
@@ -409,7 +411,7 @@ fn load_changed(
             (left, DiffFile::revision(empty, strings::no_file(&shown)))
         }
         Change::Added | Change::Modified | Change::Renamed { .. } | Change::Copied { .. } => {
-            crate::run::native_sides(loaded, repo.discovery().limit())?
+            crate::form::native_sides(loaded, repo.discovery().limit(), read_only)?
         }
     };
     let kind = repo.kind();
@@ -449,7 +451,7 @@ fn load_file(
     }
     let repo = discovery.of_diff_tool(Some(&cwd), &paths[1]);
     let pair = ToolPair { paths, absent, readonly };
-    Ok(LoadedFile::Text(Box::new(crate::run::tool_diff(
+    Ok(LoadedFile::Text(Box::new(crate::form::tool_diff(
         pair,
         [None, None],
         Some(shown),
@@ -499,7 +501,11 @@ impl DirWindow {
         self.listing = ListJob::Running;
         let (source, cwd) = (self.source_owned(), self.start.cwd.clone());
         let discovery = self.start.discovery.clone();
-        let listed = cx.background_spawn(async move { list(&source, &cwd, &discovery) });
+        let Some(listed) =
+            self.close.finish().read_repository(cx, move || list(&source, &cwd, &discovery))
+        else {
+            return;
+        };
         tool_window::receive(listed, Self::arrived_list, cx);
         cx.notify();
     }
@@ -510,7 +516,9 @@ impl DirWindow {
             Source::Dirs { left, right, readonly } => {
                 Source::Dirs { left: left.clone(), right: right.clone(), readonly: *readonly }
             }
-            Source::Changes { rev } => Source::Changes { rev: rev.clone() },
+            Source::Changes { rev, read_only } => {
+                Source::Changes { rev: rev.clone(), read_only: *read_only }
+            }
             Source::Interdiff { since, rev } => {
                 Source::Interdiff { since: since.clone(), rev: rev.clone() }
             }
@@ -566,8 +574,11 @@ impl DirWindow {
                     load_file(&listed, [left, right], readonly, cwd, &discovery)
                 })
             }
-            (_, Some(Compared::Changes(against))) => {
-                cx.background_spawn(async move { load_changed(&listed, &against, &discovery) })
+            (source, Some(Compared::Changes(against))) => {
+                let read_only = matches!(source, Source::Changes { read_only: true, .. });
+                cx.background_spawn(async move {
+                    load_changed(&listed, &against, read_only, &discovery)
+                })
             }
             (_, Some(Compared::Interdiff { root, interdiff })) => cx.background_spawn(async move {
                 load_interdiff(&listed, &root, &interdiff, &discovery)
@@ -596,8 +607,9 @@ impl DirWindow {
         };
         let (diff, base) = (self.start.diff.clone(), self.start.settings.clone());
         self.loading = true;
-        let opening = open_loaded(loaded, diff, base, self.start.watch, cx);
-        tool_window::receive(opening, Self::opened, cx);
+        let finish = self.close.child_finish(cx.weak_entity(), |this, _, cx| this.compared(cx));
+        let opening = open_loaded(loaded, diff, base, self.start.watch, finish.clone(), cx);
+        tool_window::receive_child(opening, finish, Self::opened, cx);
         cx.notify();
     }
 

@@ -4,11 +4,12 @@ This file gives the layout of the code: what each crate does, its main types, an
 
 ## 1. Crates and layers
 
-triad is a Cargo workspace of twelve crates in six layers. Layer 0 holds the shared content limits and bounded reads. Layer 1 holds the engine and the VCS contract, which know nothing of the crates above them. Layer 5 at the top holds the binaries, which connect all the parts. A crate uses only crates in lower layers (`DESIGN.md` §A13.7).
+triad is a Cargo workspace of thirteen crates in six layers. Layer 0 holds the shared content limits and bounded reads. Layer 1 holds the engine and the VCS contract, which know nothing of the crates above them. Layer 5 at the top holds the binaries and the library for other applications, which connect all the parts. A crate uses only crates in lower layers (`DESIGN.md` §A13.7).
 
 | Layer | Crate | Role | Depends on |
 |---|---|---|---|
 | 5 | `triad-merge` | The binaries `triad-merge` and `triad-merge-gui`. | `merge-cli`, `merge-app`, `merge-session`, `merge-config` |
+| 5 | `triad-embed` | The library that opens the windows in the process of another GPUI application. | `merge-cli`, `merge-app`, `merge-session`, `merge-config`, `merge-core`, `merge-view` |
 | 4 | `merge-cli` | The argument parser and all forms that run without a window. No GPUI. | `merge-session`, `merge-config`, `merge-syntax`, `merge-core`, `vcs`, `merge-content` |
 | 4 | `merge-app` | The GPUI shell: windows, panes, toolbar, menus, keys. | `merge-session`, `merge-view`, `merge-config`, `merge-syntax`, `merge-core`, `vcs`, `merge-content` |
 | 3 | `merge-session` | The layer under both front ends: semantics, repository discovery, load, save, recovery, exit codes. | `merge-config`, `merge-syntax`, `vcs-git`, `vcs-jj`, `merge-core`, `vcs`, `merge-content` |
@@ -24,7 +25,8 @@ triad is a Cargo workspace of twelve crates in six layers. Layer 0 holds the sha
 Read the diagram from the top down. The binaries are at the top. The shared content limits are below the engine and the VCS contract. Each arrow points from a crate to a crate that it uses. The diagram shows the main uses. The table lists all dependencies.
 
 ```
-5 binaries                  triad-merge
+5 binaries,            triad-merge, triad-embed
+  library
                                  │
                     ┌────────────┴──────────────┐
                     ▼                           ▼
@@ -44,7 +46,7 @@ Read the diagram from the top down. The binaries are at the top. The shared cont
   VCS contract
 ```
 
-`merge-cli` and `merge-app` both use `merge-session`. Only `merge-app` uses `merge-view`. `merge-core` and `vcs` know nothing of each other.
+`merge-cli` and `merge-app` both use `merge-session`. Of the front ends, only `merge-app` uses `merge-view`. `merge-core` and `vcs` know nothing of each other.
 
 The design has three boundaries:
 
@@ -59,7 +61,7 @@ The design has three boundaries:
 3. A `Batch` runs to completion in `merge-cli` over `merge-session`, and returns `Outcome::Exit(code)`.
 4. `merge-cli` first settles a `Window` form. It finds the repository of the form (`RunRepository`) and chooses the semantics. For `resolve`, it also chooses the target. It returns `Outcome::Window(WindowForm)`. A bad input exits with 3 here, before a window shows.
 5. `triad-merge` gives the `WindowForm` to `merge_app::run`. On Windows, the console binary starts `triad-merge-gui` with the same arguments and forwards its exit code (`DESIGN.md` §A4.13).
-6. `merge_app::run` loads the inputs through `merge-session` and opens the window. It returns the `ExitCode` that the window finishes with.
+6. `merge_app::run` loads the inputs through `merge-session` (`form::load`), starts GPUI and opens the window. The process exits with the `ExitCode` that the window finishes with. A GPUI application that runs already calls `merge_app::open_form` in its place. It loads the same form off the UI thread, and gives the window, or a typed `FormError`.
 
 The exit codes are those of spec §6.2. They are in `merge_session::ExitCode`: 0 resolved, 1 conflicts left, 2 cancelled, 3 error.
 
@@ -482,7 +484,10 @@ The top panes are rows, not editors. `pane_scroll`, `row_wrap` and `sideways` sc
   - the conflict-marker banners, and Resolve, which opens a merge window over the diff as a `child_window::Child`
   - the `MergeSource` and `ConflictMerge` types, which tell where the stored conflicts of a diff come from. The history and evolog windows, `diff PATH`, `diff --since` and the `diff` list give them through `DiffSettings::merge`.
 - `conflict_view`: opens the diffs of triad. If the conflict of a side opens as a merge (spec §7.5.4), it opens the merge window in place of the diff window. That window holds a `StandIn`, the diff that Show as diff puts in as the root view of the window. All other diffs open `diff_window`.
-- `child_window`: a window that a window opens over itself and waits on, such as the merge window of Resolve over the diff. The parent takes the `Finish` of the app while the child is open, and gives it back when the child ends.
+- `form`: loads the inputs of each `WindowForm` and opens its window in an application that runs (`open_form`). It does not exit the process.
+- `run`: the process around a form: the platform start, the messages on stderr and the exit code.
+- `closing`: what the close button of each window does (`on_close`), the same close on the request of another application (`request_close`), and the end of a window that something removes without a question (`on_removed`).
+- `child_window`: a window that a window opens over itself and waits on, such as the merge window of Resolve over the diff. The `Finish` of the child runs on the parent, which then closes the child.
 - `dir_window`, `stack_window`, `history_window`, `absorb_window`, `split_window`, `converge_window`, `whole_window`, `image_window`: tool windows. `whole_window` keeps or drops a path that `edit` offers whole. `image_window` shows two versions of an image, from `diff LEFT RIGHT` or the directory and evolog windows. `ImagePair::decode` decodes each side to one frame before the window opens, off the UI thread. The directory window lists two directories, the changes of the working copy, or the edits of a jj change since an earlier version (`diff --since`).
 - `tree_window`: `edit` on three directories, and `stage`, `unstage` and `discard` of git (`git_start`). It holds a merge window for each file as a page (`window/page.rs`), and saves and closes for all of them. `file_list` is the list next to the panes.
 - `route_view`: the changes of `@`, each sent to a target commit or kept in `@`. It holds a `file_list` with a dot for each change, and a `DiffWindow` in `Chrome::Embedded` for each file, which draws only its panes. It binds the digit keys and the change menus. `split_window` and `absorb_window` use it.
@@ -522,4 +527,15 @@ The binaries. The crate holds no logic.
 - `gui.rs` (`triad-merge-gui`): the Windows GUI-subsystem entry point. It takes the same command line and runs window forms itself.
 - `build.rs` and `triad.rc`: put `images/triad.ico` into the two Windows programs.
 
-The crate uses `merge-cli` and `merge-app`, so it is the only place where the GUI and the CLI meet.
+The crate uses both `merge-cli` and `merge-app`. Only `triad-embed` also does.
+
+## 12. `triad-embed`
+
+The library for another GPUI application, the host. [embedding.md](embedding.md) gives the steps for a host.
+
+- `Request` names a window and its inputs. It becomes an `invocation::Window` with the options of the config file.
+- `open` settles the form through `merge_cli::prepare`, as the command does. Then it calls `merge_app::open_form`. Both load off the UI thread.
+- `close` asks a window to close, through `merge_app::request_close`.
+- `End` gives the outcome, the reports and the problems to the callback of the host.
+- `init` calls `merge_app::init_embedded`, and fixes the language and the time offset.
+- `examples/host.rs` is a host with two buttons.

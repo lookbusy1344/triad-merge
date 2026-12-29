@@ -67,7 +67,7 @@ fn open(cx: &mut App) -> Opening<AboutWindow> {
         is_minimizable: false,
         ..crate::menu_bar::plain_options()
     };
-    crate::window::open_window(options, cx, move |window, cx| {
+    crate::window::open_unowned_window(options, cx, move |window, cx| {
         window.set_window_title(&strings::about_title());
         let focus = cx.focus_handle();
         focus.focus(window, cx);

@@ -64,6 +64,7 @@ use vcs::{Annotation, IdKind, LineOrigin, RepoKind, RevSpec, VcsError};
 
 use crate::blink::{self, EdgeBar, Flash, SearchSteps};
 use crate::editor_sync::{self, Caret};
+use crate::error_text::describe;
 use crate::file_watch::Watch;
 use crate::lookalike_frames::{self, EditorFrames};
 use crate::move_pill::{MOVE_PILL_INSET, move_pill};
@@ -87,7 +88,7 @@ use crate::window::{
 };
 use crate::wrap::Wrap;
 use crate::{
-    Cancel, CopyAsPatch, CopyDifferenceAsPatch, Find, GoToMoveEnd, NextDifference,
+    Cancel, CopyAsPatch, CopyDifferenceAsPatch, Find, Finish, GoToMoveEnd, NextDifference,
     PreviousDifference, Redo, Save, SaveAndExit, ToggleCollapseUnchanged, ToggleOriginColumn,
     ToggleSoftWrap, ToggleSyntax, ToggleUnified, ToggleWhitespace, Typography, Undo, alert,
     ignore_closed_view,
@@ -122,8 +123,8 @@ fn on_disk_change() -> [SharedString; 2] {
 }
 
 /// The key contexts of the bindings in [`crate::init`].
-pub(crate) const DIFF_CONTEXT: &str = "DiffWindow";
-pub(crate) const PANE_CONTEXT: &str = "DiffPane";
+pub(crate) const DIFF_CONTEXT: &str = "TriadDiffWindow";
+pub(crate) const PANE_CONTEXT: &str = "TriadDiffPane";
 
 /// The banner's element id.
 pub const BANNER_ID: &str = "banner";
@@ -563,6 +564,8 @@ impl ScrollTarget {
 }
 
 pub struct DiffWindow {
+    /// Where the end of the window goes.
+    finish: Finish,
     chrome: Chrome,
     host: Host,
     menu_bar: crate::menu_bar::WindowMenu,
@@ -713,11 +716,12 @@ enum Waiting {
 }
 
 /// Open a diff window. The task fails with [`crate::OpenError::Window`] when the platform refuses a
-/// window.
+/// window. The end of the window goes to `finish`.
 pub fn open(
     left: DiffFile,
     right: DiffFile,
     settings: DiffSettings,
+    finish: Finish,
     cx: &mut App,
 ) -> Opening<DiffWindow> {
     crate::apply_theme(settings.theme, &settings.colours, cx);
@@ -725,8 +729,8 @@ pub fn open(
         window_bounds: Some(crate::window_bounds(settings.window_size, cx)),
         ..crate::menu_bar::window_options()
     };
-    crate::window::open_window(options, cx, move |window, cx| {
-        let view = build(left, right, &settings, window, cx);
+    crate::window::open_window(options, &finish.clone(), cx, move |window, cx| {
+        let view = build(left, right, &settings, finish, window, cx);
         show(&view, window, cx);
         view
     })
@@ -737,10 +741,11 @@ pub(crate) fn build(
     left: DiffFile,
     right: DiffFile,
     settings: &DiffSettings,
+    finish: Finish,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<DiffWindow> {
-    let view = cx.new(|cx| DiffWindow::new([left, right], settings, window, cx));
+    let view = cx.new(|cx| DiffWindow::new([left, right], settings, finish, window, cx));
     view.update(cx, |this, cx| {
         // Also records each pane's filler rows, which the edge bar marks.
         this.set_spacers(cx);
@@ -771,7 +776,7 @@ pub(crate) fn show(view: &Entity<DiffWindow>, window: &mut Window, cx: &mut App)
         view_ref.unified.as_ref().map_or(&view_ref.panes[0].editor, UnifiedPane::editor).clone();
     editor.update(cx, |state, cx| state.focus(window, cx));
     let this = view.downgrade();
-    window.on_window_should_close(cx, move |window, cx| {
+    crate::closing::on_close(window, cx, move |window, cx| {
         ignore_closed_view(this.update(cx, |this, cx| this.close(window, cx)));
         false
     });
@@ -838,6 +843,7 @@ impl DiffWindow {
     fn new(
         mut files: [DiffFile; 2],
         settings: &DiffSettings,
+        finish: Finish,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -894,6 +900,7 @@ impl DiffWindow {
         let origin_column =
             OriginColumn::new(SIDES.len(), 0, settings.origin_column, settings.revision_id);
         Self {
+            finish,
             chrome: settings.chrome,
             host: Host::default(),
             menu_bar: crate::menu_bar::WindowMenu::new(cx),
@@ -2140,13 +2147,21 @@ impl DiffWindow {
             self.session.request_exit();
         }
         let before = self.saving.take();
+        let writing = self.finish.begin_write();
         self.saving = Some(cx.spawn_in(window, async move |this, cx| {
             if let Some(before) = before {
                 before.await;
             }
-            let saved = cx.background_spawn(async move { job.run() }).await;
+            let saved = cx
+                .background_spawn(async move {
+                    writing.run(
+                        || job.run(),
+                        |saved| saved.errors().map(|error| describe(error)).collect(),
+                    )
+                })
+                .await;
             ignore_closed_view(this.update_in(cx, |this, window, cx| {
-                this.saved(saved, window, cx);
+                saved.show(|saved| this.saved(saved, window, cx));
             }));
         }));
     }
@@ -2189,9 +2204,12 @@ impl DiffWindow {
                 &[prompt::ok_button()],
                 cx,
             );
+            let finish = self.finish.clone();
+            finish.problem_shown(&detail);
             cx.spawn(async move |_, _| {
                 // The alert's one button only closes it.
                 let _ = answer.await;
+                finish.problem_answered(&detail);
             })
             .detach();
         }

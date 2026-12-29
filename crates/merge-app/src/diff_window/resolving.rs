@@ -10,8 +10,8 @@
 use std::path::PathBuf;
 
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Entity,
-    IntoElement as _, SharedString, Window,
+    AnyElement, AnyWindowHandle, App, ClickEvent, Context, Entity, IntoElement as _, SharedString,
+    Window,
 };
 use merge_core::diff2::Side;
 use merge_core::document::MergeDocument;
@@ -22,10 +22,10 @@ use merge_session::resolve::{ConflictPair, Snapshot};
 use vcs::{CommitId, RevSpec};
 
 use super::{DiffLookup, DiffSettings, DiffWindow, Origin, SIDES, index};
-use crate::child_window::Child;
+use crate::child_window::{self, Child};
 use crate::load_error::LoadError;
 use crate::window::{MergeWindow, WindowSettings};
-use crate::{ExitCode, alert, finish, ignore_closed_view, strings};
+use crate::{ExitCode, alert, ignore_closed_view, strings};
 
 /// The element id of the button that opens the merge window.
 pub const RESOLVE_ID: &str = "diff-resolve";
@@ -70,7 +70,7 @@ impl Resolver {
     /// repository.
     pub(crate) fn load(self) -> Result<(MergeDocument, WindowSettings), LoadError> {
         let Self { file, discovery, settings } = self;
-        let cwd = crate::run::working_dir(settings.cwd.as_deref());
+        let cwd = crate::form::working_dir(settings.cwd.as_deref());
         let mut repo = discovery.of_file(&file);
         let options = settings.rules.options(&mut repo, &cwd, &file)?;
         let opened =
@@ -247,7 +247,7 @@ impl DiffWindow {
     /// End the diff window with 0, unless a merge window is open, which comes forward.
     pub(super) fn finish_run(&self, cx: &mut App) {
         if !self.raise_merge(cx) {
-            finish(ExitCode::Resolved, cx);
+            self.finish.call(ExitCode::Resolved, cx);
         }
     }
 
@@ -263,11 +263,16 @@ impl DiffWindow {
         self.resolving.merging = Child::Opening;
         self.resolving.failed = None;
         cx.notify();
-        let loaded = cx.background_spawn(async move { (*resolver).load() });
+        let Some(loaded) = self.finish.read_repository(cx, move || (*resolver).load()) else {
+            return;
+        };
+        let finish = child_window::finish_back(&self.finish, window, cx, Self::merged);
         cx.spawn_in(window, async move |this, cx| {
             let opened = match loaded.await {
                 Ok((doc, settings)) => {
-                    let Ok(opening) = cx.update(|_, cx| crate::window::open(doc, settings, cx))
+                    let end = finish.clone();
+                    let Ok(opening) =
+                        cx.update(|_, cx| crate::window::open(doc, settings, end, cx))
                     else {
                         return;
                     };
@@ -275,9 +280,14 @@ impl DiffWindow {
                 }
                 Err(error) => Err(error),
             };
-            ignore_closed_view(this.update_in(cx, |this, window, cx| {
-                this.merge_opened(opened, window, cx);
-            }));
+            let child = opened.as_ref().ok().map(|(merge, _)| *merge);
+            let received = this.update(cx, |this, cx| this.merge_opened(opened, cx));
+            if let (Err(_), Some(child)) = (received, child) {
+                // The diff window closed first.
+                ignore_closed_view(child.update(cx, |_, window, _| window.remove_window()));
+            }
+            // An end that came during the open now finds the window.
+            ignore_closed_view(cx.update(|_, cx| finish.received(cx)));
         })
         .detach();
     }
@@ -286,11 +296,13 @@ impl DiffWindow {
     fn merge_opened(
         &mut self,
         opened: Result<(AnyWindowHandle, Entity<MergeWindow>), LoadError>,
-        window: &Window,
         cx: &mut Context<Self>,
     ) {
         match opened {
-            Ok((merge, _)) => self.resolving.merging.opened(merge, window, cx, Self::merged),
+            Ok((merge, _)) => {
+                crate::tool_window::close_with_view(merge, cx);
+                self.resolving.merging = Child::Open(merge);
+            }
             Err(error) => {
                 tracing::warn!(%error, "the conflict did not open");
                 self.resolving.merging = Child::Idle;

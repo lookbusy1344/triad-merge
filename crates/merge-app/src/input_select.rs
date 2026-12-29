@@ -16,7 +16,7 @@ use merge_view::selection::{self, InputSelection};
 use merge_view::tabs::{self, Drawing};
 
 /// The key context of the top panes, where ⌘C and ⌘A act on their selection.
-pub const INPUT_PANES_CONTEXT: &str = "InputPanes";
+pub const INPUT_PANES_CONTEXT: &str = "TriadInputPanes";
 
 /// Presses that select a word, and presses from which on a press selects a line.
 const WORD_PRESSES: usize = 2;

@@ -141,7 +141,7 @@ fn diff_languages(
 ) -> [String; 2] {
     let opening = cx.update(|cx| {
         crate::common::init(cx);
-        merge_app::diff_window::open(left, right, settings.clone(), cx)
+        merge_app::diff_window::open(left, right, settings.clone(), crate::common::unrecorded(), cx)
     });
     let (_, view) = crate::common::opened(cx, opening);
     cx.read(|cx| {
@@ -370,6 +370,7 @@ fn both_panes_of_a_short_diff_colour_when_their_parses_land_off_the_ui_thread(
             file_with(Origin::File(PathBuf::from("a.rs")), TWO_LINES),
             file_with(Origin::File(PathBuf::from("b.rs")), TWO_LINES),
             DiffSettings::default(),
+            crate::common::unrecorded(),
             cx,
         )
     });
@@ -394,6 +395,7 @@ fn the_unified_pane_colours_when_its_parse_lands_off_the_ui_thread(cx: &mut Test
             file_with(Origin::File(PathBuf::from("a.rs")), TWO_LINES),
             file_with(Origin::File(PathBuf::from("b.rs")), "fn a() {}\nfn c() {}\n"),
             DiffSettings::default(),
+            crate::common::unrecorded(),
             cx,
         )
     });
@@ -569,7 +571,13 @@ fn the_diff_windows_button_and_menu_item_turn_both_panes_off_and_on(cx: &mut Tes
     let settings = DiffSettings { syntax: Syntax::Plain, ..DiffSettings::default() };
     let opening = cx.update(|cx| {
         crate::common::init(cx);
-        merge_app::diff_window::open(rust("a.rs"), rust("b.rs"), settings, cx)
+        merge_app::diff_window::open(
+            rust("a.rs"),
+            rust("b.rs"),
+            settings,
+            crate::common::unrecorded(),
+            cx,
+        )
     });
     let (window, view) = crate::common::opened(cx, opening);
     act(cx, window, TestWindowExt::render_frame);

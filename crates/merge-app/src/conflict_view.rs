@@ -4,7 +4,7 @@
 //! one window, and the merge window's end is the diff's end.
 
 use camino::Utf8Path;
-use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity, Render, SharedString, Task, Window};
+use gpui_kit::{AnyWindowHandle, App, Entity, Render, SharedString, Task, Window};
 use merge_core::document::MergeDocument;
 use merge_core::text::Text;
 use merge_session::resolve::ConflictPair;
@@ -15,8 +15,8 @@ use crate::diff_window::{
     Resolver,
 };
 use crate::load_error::LoadError;
-use crate::strings;
 use crate::window::{Editing, MergeWindow, OpenError, WindowSettings};
+use crate::{Finish, strings};
 
 /// The diff a merge window stands in for, which Show as diff opens: both sides read-only,
 /// since the merge window owns the conflict, and no button over its markers.
@@ -43,9 +43,14 @@ impl StandIn {
     }
 
     /// Build the diff's view in `window`. Sides share their text, so the copies are O(1).
-    pub(crate) fn build(&self, window: &mut Window, cx: &mut App) -> Entity<DiffWindow> {
+    pub(crate) fn build(
+        &self,
+        finish: Finish,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<DiffWindow> {
         let (left, right) = (self.left.clone(), self.right.clone());
-        diff_window::build(left, right, &self.settings, window, cx)
+        diff_window::build(left, right, &self.settings, finish, window, cx)
     }
 }
 
@@ -69,19 +74,28 @@ pub type Opening = Task<Result<(AnyWindowHandle, Opened), OpenError>>;
 /// Open `left` and `right` in the merge window when a side's conflict opens there (spec
 /// §7.5.4), else in the diff window. A conflict that fails to open falls back to the diff
 /// window, its reason in a banner. The task fails when the platform refuses a window.
-pub fn open(left: DiffFile, right: DiffFile, settings: DiffSettings, cx: &mut App) -> Opening {
+pub fn open(
+    left: DiffFile,
+    right: DiffFile,
+    settings: DiffSettings,
+    finish: Finish,
+    cx: &mut App,
+) -> Opening {
     let Some(plan) = Plan::of(&left, &right, &settings) else {
-        return as_diff(diff_window::open(left, right, settings, cx), cx);
+        return as_diff(diff_window::open(left, right, settings, finish, cx), cx);
     };
     let titles = [&left, &right].map(|side| SharedString::from(side.origin.name().into_owned()));
     // A clone of `Text` shares its bytes.
     let resolved = right.text.clone();
-    let loading = cx.background_spawn(async move { plan.load(titles, resolved) });
+    let Some(loading) = finish.read_repository(cx, move || plan.load(titles, resolved)) else {
+        return Task::ready(Err(OpenError::ParentClosed));
+    };
     cx.spawn(async move |cx| match loading.await {
         Ok((doc, merge)) => {
             let stands_for = Some(Box::new(StandIn::new(left, right, settings)));
             let merge = WindowSettings { stands_for, ..merge };
-            let (window, view) = cx.update(|cx| crate::window::open(doc, merge, cx)).await?;
+            let (window, view) =
+                cx.update(|cx| crate::window::open(doc, merge, finish, cx)).await?;
             Ok((window, Opened::Merge(view)))
         }
         Err(error) => {
@@ -89,7 +103,7 @@ pub fn open(left: DiffFile, right: DiffFile, settings: DiffSettings, cx: &mut Ap
             let failed = Some(crate::error_text::describe(&error).into());
             let settings = DiffSettings { failed, ..settings };
             let (window, view) =
-                cx.update(|cx| diff_window::open(left, right, settings, cx)).await?;
+                cx.update(|cx| diff_window::open(left, right, settings, finish, cx)).await?;
             Ok((window, Opened::Diff(view)))
         }
     })

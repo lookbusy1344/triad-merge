@@ -261,14 +261,16 @@ pub(crate) fn list<T: FilesHost>(host: &mut T, cx: &mut Context<T>) {
     let Opens { cwd, discovery, .. } = host.opens();
     let (cwd, discovery) = (cwd.to_owned(), discovery.clone());
     let parents = host.against_parents();
-    let listed = cx.background_spawn(async move {
+    let Some(listed) = host.close().finish().read_repository(cx, move || {
         let listing = if parents {
             merge_session::native::changes_of(&cwd, &against, &discovery)
         } else {
             merge_session::native::interdiff_of(&cwd, &version, &against, &discovery)
         };
         (version, against, listing)
-    });
+    }) else {
+        return;
+    };
     tool_window::receive(listed, arrived::<T>, cx);
     cx.notify();
 }
@@ -461,11 +463,13 @@ fn loaded_conflict<T: FilesHost>(
     let marker_length = doc.marker_length();
     let editing = Editing { owner, path, marker_length, dir, before: None, diff: None };
     host.files_mut().loading = true;
-    let opening = crate::window::open(doc, settings, cx);
+    let finish = host.close().child_finish(cx.weak_entity(), finished::<T>);
+    let opening = crate::window::open(doc, settings, finish.clone(), cx);
     let opening = cx
         .spawn(async move |_, _| opening.await.map(|(window, view)| (window, Opened::Merge(view))));
-    tool_window::receive(
+    tool_window::receive_child(
         opening,
+        finish,
         move |host, opened, cx| opened_to_edit(host, opened, editing, cx),
         cx,
     );
@@ -523,9 +527,11 @@ fn loaded_merged<T: FilesHost>(
     let (diff, settings) = (diff.clone(), settings.clone());
     host.files_mut().loading = true;
     // Only the window writes its own file.
-    let opening = dir_window::open_loaded(loaded, diff, settings, false, cx);
-    tool_window::receive(
+    let finish = host.close().child_finish(cx.weak_entity(), finished::<T>);
+    let opening = dir_window::open_loaded(loaded, diff, settings, false, finish.clone(), cx);
+    tool_window::receive_child(
         opening,
+        finish,
         move |host, opened, cx| opened_to_edit(host, opened, editing, cx),
         cx,
     );
@@ -562,8 +568,9 @@ fn loaded_file<T: FilesHost>(
     let Opens { diff, settings, watch, .. } = host.opens();
     let (diff, settings) = (diff.clone(), settings.clone());
     host.files_mut().loading = true;
-    let opening = dir_window::open_loaded(loaded, diff, settings, watch, cx);
-    tool_window::receive(opening, opened_file::<T>, cx);
+    let finish = host.close().child_finish(cx.weak_entity(), finished::<T>);
+    let opening = dir_window::open_loaded(loaded, diff, settings, watch, finish.clone(), cx);
+    tool_window::receive_child(opening, finish, opened_file::<T>, cx);
     cx.notify();
 }
 
@@ -590,7 +597,7 @@ fn opened_file<T: FilesHost>(
 /// The window open on a file finished with `code`: close it. The host gets the text of a
 /// file that the user edited. Each other window shows commits, which it cannot change, so
 /// nothing lists again.
-pub(crate) fn finished<T: FilesHost>(host: &mut T, code: ExitCode, cx: &mut Context<T>) {
+fn finished<T: FilesHost>(host: &mut T, code: ExitCode, cx: &mut Context<T>) {
     if let Some(window) = host.files_mut().open.take() {
         tool_window::remove(window, cx);
     }

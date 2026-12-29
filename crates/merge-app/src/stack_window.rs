@@ -9,9 +9,8 @@ use std::path::PathBuf;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId, Entity,
-    FocusHandle, IntoElement, ParentElement as _, Pixels, Render, SharedString, WeakEntity, Window,
-    px,
+    AnyElement, AnyWindowHandle, App, ClickEvent, Context, ElementId, Entity, FocusHandle,
+    IntoElement, ParentElement as _, Pixels, Render, SharedString, WeakEntity, Window, px,
 };
 use merge_core::document::MergeOptions;
 use merge_session::jj_native::{Origin, Rewrite, StackCommit, StackPath, Stacked};
@@ -25,7 +24,7 @@ use crate::load_error::LoadError;
 use crate::pick_list::{self, State};
 use crate::tool_window::{self, Note};
 use crate::window::{MergeWindow, OpenError, Opening, WindowSettings};
-use crate::{ExitCode, ignore_closed_view, strings};
+use crate::{ExitCode, Finish, ignore_closed_view, strings};
 
 /// The element ids tests look up.
 pub const PREVIEW_ID: &str = "stack-preview";
@@ -102,31 +101,28 @@ pub struct StackWindow {
     selection: pick_list::Selection,
 }
 
-/// Open the stack window on `start`, take over the app's [`crate::Finish`] so each merge window it
-/// opens comes back to it, and list the commits. `exit` ends the run.
+/// Open the stack window on `start` and list the commits. `finish` gets the end of the run.
 ///
 /// The task fails when the platform refuses the window.
-pub fn start(
-    start: StackStart,
-    exit: impl Fn(ExitCode, &mut App) + 'static,
-    cx: &mut App,
-) -> Opening<StackWindow> {
+pub fn start(start: StackStart, finish: Finish, cx: &mut App) -> Opening<StackWindow> {
     let title = strings::stack_title();
     let opening = tool_window::open(
-        start.settings.theme,
-        start.settings.colours,
-        gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
-        Some(title),
+        tool_window::Look {
+            theme: start.settings.theme,
+            colours: start.settings.colours,
+            size: gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
+            title: Some(title),
+        },
         |this: &mut StackWindow, _, cx| this.close_requested(cx),
+        &finish.clone(),
         cx,
-        move |focus, _| StackWindow::new(start, tool_window::Close::new(exit), focus),
+        move |focus, _| StackWindow::new(start, tool_window::Close::new(finish), focus),
     );
     crate::window::then_update(opening, cx, begin)
 }
 
-/// Take over the app's [`crate::Finish`] for `view`, and list the commits.
+/// List the commits of `view`.
 fn begin(view: &Entity<StackWindow>, cx: &mut App) {
-    tool_window::on_finish(view, StackWindow::merged, cx);
     view.update(cx, |this, cx| match this.start.listed.take() {
         Some(listed) => this.listed(Ok(listed), cx),
         None => this.refresh(cx),
@@ -202,9 +198,11 @@ impl StackWindow {
         self.listing = true;
         let (cwd, revset, discovery) =
             (self.start.cwd.clone(), self.start.revset.clone(), self.start.discovery.clone());
-        let listed = cx.background_spawn(async move {
+        let Some(listed) = self.close.finish().read_repository(cx, move || {
             merge_session::jj_native::stacked(&cwd, revset.as_deref(), &discovery)
-        });
+        }) else {
+            return;
+        };
         tool_window::receive(listed, Self::listed, cx);
         cx.notify();
     }
@@ -251,13 +249,15 @@ impl StackWindow {
         let notice = inherited_notice(conflict, &change, &self.commits);
         let (options, discovery) = (self.start.options.clone(), self.start.discovery.clone());
         let load_path = PathBuf::from(&path);
-        let loaded = cx.background_spawn(async move {
+        let Some(loaded) = self.close.finish().read_repository(cx, move || {
             let loaded =
                 merge_session::resolve::load_at_commit(&root, &rev, &load_path, &discovery)?;
             let opened = loaded.open(options)?;
             let repo = discovery.find([root.as_path()]);
             Ok::<_, LoadError>((opened, repo, root))
-        });
+        }) else {
+            return;
+        };
         tool_window::receive(
             loaded,
             move |this, loaded, cx| this.arrived(loaded, change, path, notice, cx),
@@ -293,9 +293,11 @@ impl StackWindow {
             crate::resolve_queue::window_settings(opened, &root, repo, self.start.settings.clone());
         let settings = WindowSettings { notice: notice.map(SharedString::from), ..settings };
         self.loading = true;
-        let opening = crate::window::open(doc, settings, cx);
-        tool_window::receive(
+        let finish = self.close.child_finish(cx.weak_entity(), Self::merged);
+        let opening = crate::window::open(doc, settings, finish.clone(), cx);
+        tool_window::receive_child(
             opening,
+            finish,
             move |this, opened, cx| this.opened(opened, change, path, cx),
             cx,
         );
@@ -350,7 +352,9 @@ impl StackWindow {
             return;
         };
         self.preview = Some(Preview::Running);
-        let previewed = cx.background_spawn(async move { job.run() });
+        let Some(previewed) = self.close.finish().read_repository(cx, move || job.run()) else {
+            return;
+        };
         cx.spawn(async move |this, cx| {
             let previewed = previewed.await;
             ignore_closed_view(this.update(cx, |this, cx| {

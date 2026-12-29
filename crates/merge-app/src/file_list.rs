@@ -28,7 +28,7 @@ use crate::strings;
 use crate::tool_window;
 use crate::window::{KEPT_IN_PART, KEPT_WHOLE, NOT_KEPT};
 
-actions!(file_list, [ToggleKept, ToggleAllKept]);
+actions!(triad_file_list, [ToggleKept, ToggleAllKept]);
 
 /// Element ids, also used by tests.
 pub const LIST_ID: &str = "file-list";

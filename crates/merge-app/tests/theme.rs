@@ -46,7 +46,7 @@ fn the_history_window_holds_the_theme_setting(cx: &mut TestAppContext) {
             discovery: Discovery::default(),
             watch: NO_WATCH,
         };
-        history_window::start(start, |_, _| {}, cx)
+        history_window::start(start, crate::common::unrecorded(), cx)
     });
 }
 
@@ -62,7 +62,7 @@ fn the_stack_window_holds_the_theme_setting(cx: &mut TestAppContext) {
             settings,
             discovery: Discovery::default(),
         };
-        stack_window::start(start, |_, _| {}, cx)
+        stack_window::start(start, crate::common::unrecorded(), cx)
     });
 }
 
@@ -82,13 +82,13 @@ fn the_absorb_window_holds_the_theme_setting(cx: &mut TestAppContext) {
             settings,
             discovery: Discovery::default(),
         };
-        absorb_window::start(start, |_| {}, |_, _| {}, cx)
+        absorb_window::start(start, |_| {}, crate::common::unrecorded(), cx)
     });
 }
 
 #[gpui_kit::test]
 fn the_open_dialog_holds_the_theme_setting(cx: &mut TestAppContext) {
     holds_its_theme(cx, |settings, cx| {
-        open_dialog::open(settings, Discovery::default(), NO_WATCH, cx)
+        open_dialog::open(settings, Discovery::default(), NO_WATCH, crate::common::unrecorded(), cx)
     });
 }

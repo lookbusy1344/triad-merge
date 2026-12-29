@@ -33,10 +33,12 @@ pub enum Window {
     DiffDirs(Diff),
     /// `diff [--rev REV]`: the working copy's changed files against its parent revision, or
     /// `rev`, each opening in the diff window.
-    DiffChanges { rev: Option<String>, diff: DiffOptions, title: Option<String> },
+    /// `read_only`: no diff window writes the working-copy file.
+    DiffChanges { rev: Option<String>, diff: DiffOptions, title: Option<String>, read_only: bool },
     /// A working-copy file against its parent revision, or `rev`.
     /// `op`: the jj operation whose working-copy commit is the left side, in place of `rev`.
     /// `last_change`: the left side is the parent of the last commit that changed the file.
+    /// `read_only`: the window does not write the working-copy file.
     DiffNative {
         path: PathBuf,
         rev: Option<String>,
@@ -44,6 +46,7 @@ pub enum Window {
         last_change: bool,
         diff: DiffOptions,
         title: Option<String>,
+        read_only: bool,
     },
     /// A conflict read from the repository at the working directory: `path`'s, or the first
     /// conflicted file's.

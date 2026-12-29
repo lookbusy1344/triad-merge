@@ -586,7 +586,7 @@ fn equal_directories_say_so_where_the_list_starts(cx: &mut TestAppContext) {
 
 /// The window on the working copy's changes in the repository at `root`, against `rev`.
 fn changes_start(root: impl AsRef<Path>, rev: Option<&str>) -> DirStart {
-    start_on(root.as_ref(), Source::Changes { rev: rev.map(str::to_owned) })
+    start_on(root.as_ref(), Source::Changes { rev: rev.map(str::to_owned), read_only: false })
 }
 
 /// A git repository whose `HEAD` holds `a.txt` and `gone.txt`; on disk `a.txt` is edited,
@@ -937,4 +937,22 @@ fn a_size_the_user_picks_stays(cx: &mut TestAppContext) {
     act(cx, started.window, |window, _| {
         assert_eq!(window.window_bounds().get_bounds().size, picked);
     });
+}
+
+#[gpui_kit::test]
+fn a_merge_window_open_before_the_list_reports_its_own_end(cx: &mut TestAppContext) {
+    let merge = crate::common::doc("a\n", "b\n", "a\n");
+    let (merge, _, merged) = crate::common::open_with(cx, merge, &WindowSettings::default());
+    let dirs = mixed();
+    let started = open(cx, dirs.start());
+    click(cx, started.window, file_id(A_RS));
+    let (diff, _) = only_window::<DiffWindow>(cx);
+    crate::common::press_and_wait(cx, merge, "secondary-w");
+    assert_eq!(merged.codes(), [ExitCode::Cancelled]);
+    // The list still holds its own diff window, whose end lists again.
+    assert_eq!(windows::<DiffWindow>(cx).len(), 1);
+    crate::common::press_and_wait(cx, diff, "secondary-w");
+    assert_eq!(windows::<DiffWindow>(cx).len(), 0);
+    assert_eq!(merged.codes(), [ExitCode::Cancelled]);
+    assert_eq!(started.finished.codes(), []);
 }

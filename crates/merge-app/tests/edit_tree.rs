@@ -87,11 +87,9 @@ fn open_unparked(cx: &mut TestAppContext, dir: TempDir, settings: WindowSettings
         Tree::read(Edit { left, right, output, title: None }, ByteLimit::default()).expect("reads");
     let start =
         TreeStart { tree, repo: None, settings, errors: Vec::new(), proposed: BTreeMap::new() };
-    let finished = cx.update(|cx| {
-        common::init(cx);
-        common::Finished::install(cx)
-    });
-    let (window, view) = common::open_rendered(cx, |cx| tree_window::start(start, cx));
+    let finished = common::Finished::default();
+    let (window, view) =
+        common::open_rendered(cx, |cx| tree_window::start(start, finished.finish(), cx));
     Opened { dir, window, view, finished }
 }
 
@@ -804,7 +802,8 @@ mod journal {
         let settings = settings(opened.dir.path());
         let start =
             TreeStart { tree, repo: None, settings, errors: Vec::new(), proposed: BTreeMap::new() };
-        let (second, _) = common::open_rendered(cx, |cx| tree_window::start(start, cx));
+        let (second, _) =
+            common::open_rendered(cx, |cx| tree_window::start(start, common::unrecorded(), cx));
         cx.run_until_parked();
         assert!(!cx.has_pending_prompt(), "the first window's journal is not offered");
         assert_eq!(

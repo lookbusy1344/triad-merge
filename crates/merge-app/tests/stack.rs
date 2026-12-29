@@ -12,7 +12,7 @@ mod jj_repo {
     };
     use gpui_kit::base::Root;
     use gpui_kit::test::TestWindowExt;
-    use gpui_kit::{AnyWindowHandle, App, Entity, Role, TestAppContext, VisualTestContext};
+    use gpui_kit::{AnyWindowHandle, Entity, Role, TestAppContext, VisualTestContext};
     use merge_app::stack_window::{
         self, EMPTY_ID, LIST_ID, PREVIEW_ID, Preview, REFRESH_ID, SUMMARY_ID, StackStart,
         StackWindow, commit_id, path_id,
@@ -109,7 +109,7 @@ mod jj_repo {
         };
         let opening = cx.update(|cx| {
             crate::common::init(cx);
-            stack_window::start(start, |_, _: &mut App| {}, cx)
+            stack_window::start(start, crate::common::unrecorded(), cx)
         });
         let (window, view) = crate::common::opened(cx, opening);
         let shown = |cx: &mut TestAppContext| view.read_with(cx, |view, _| view.commits().to_vec());

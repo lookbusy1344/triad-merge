@@ -265,6 +265,7 @@ fn open_dialog(cx: &mut TestAppContext) -> AnyWindowHandle {
             WindowSettings::default(),
             merge_session::repository::Discovery::default(),
             false,
+            crate::common::unrecorded(),
             cx,
         )
     });

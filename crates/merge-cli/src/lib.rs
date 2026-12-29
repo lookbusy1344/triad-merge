@@ -361,6 +361,45 @@ fn evolog_form(evolog: Evolog, cwd: &Path, discovery: &Discovery) -> Result<Prep
     })
 }
 
+/// A form that a caller in this process asks for, once settled.
+#[derive(Debug)]
+pub enum Settled {
+    Window(Box<WindowForm>),
+    /// The form has nothing to open, with the report that the command prints.
+    Nothing(String),
+}
+
+/// Settle `window` for a caller that opens it in its own process, as a run of the command in
+/// `cwd` does: the repository, the semantics of a merge, and the first listing. It blocks on
+/// files and repositories.
+///
+/// # Errors
+///
+/// [`CliError`] when the form's repository or target cannot be settled.
+pub fn prepare(
+    window: Window,
+    settings: Settings,
+    settings_errors: Vec<String>,
+    cwd: Option<PathBuf>,
+) -> Result<Settled, CliError> {
+    let env = Env::from_process();
+    let discovery = Discovery::from_env(&env).with_limit(settings.max_file_size);
+    let run = Run { env: &env, discovery: &discovery, reader: Reader::Program };
+    let mut stdout = Vec::new();
+    let prepared = prepare_window(window, &settings, cwd.as_deref(), run, &mut stdout)?;
+    Ok(match prepared {
+        Some(Prepared { window, repo, listing }) => Settled::Window(Box::new(WindowForm {
+            window,
+            settings,
+            settings_errors,
+            cwd,
+            repo,
+            listing,
+        })),
+        None => Settled::Nothing(String::from_utf8_lossy(&stdout).trim_end().to_owned()),
+    })
+}
+
 /// The window `window` opens, settled; none when there is nothing to open.
 ///
 /// # Errors
@@ -389,13 +428,16 @@ fn prepare_window(
             let (window, repo) = diff_form(diff, cwd, run.discovery)?;
             Prepared::new(window, repo)
         }
-        Window::DiffChanges { rev, diff, title } => {
+        Window::DiffChanges { rev, diff, title, read_only } => {
             let repo = changes_repository(need_cwd()?, run.discovery)?;
-            Prepared::new(Window::DiffChanges { rev, diff, title }, repo)
+            Prepared::new(Window::DiffChanges { rev, diff, title, read_only }, repo)
         }
-        Window::DiffNative { path, rev, op, last_change, diff, title } => {
+        Window::DiffNative { path, rev, op, last_change, diff, title, read_only } => {
             let repo = run.discovery.of_file(&path);
-            Prepared::new(Window::DiffNative { path, rev, op, last_change, diff, title }, repo)
+            Prepared::new(
+                Window::DiffNative { path, rev, op, last_change, diff, title, read_only },
+                repo,
+            )
         }
         Window::Edit(edit) => {
             let repo = run.discovery.of_merge(cwd, None);

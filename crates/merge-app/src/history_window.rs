@@ -29,14 +29,14 @@ use crate::load_error::LoadError;
 use crate::pick_list::{self, State};
 use crate::tool_window::{self, Note};
 use crate::window::{OpenError, Opening, WindowSettings};
-use crate::{ExitCode, ignore_closed_view, strings, tooltip};
+use crate::{ExitCode, Finish, ignore_closed_view, strings, tooltip};
 use gpui_kit::SharedString;
 use merge_session::resolve::ConflictPair;
 
-actions!(history_window, [CompareCurrent]);
+actions!(triad_history_window, [CompareCurrent]);
 
 /// The key context of the versions, beside a list's own.
-const VERSIONS_CONTEXT: &str = "HistoryVersions";
+const VERSIONS_CONTEXT: &str = "TriadHistoryVersions";
 
 /// Bind the versions' own key: Space compares the selected version with the current file.
 pub(crate) fn init(cx: &mut App) {
@@ -166,7 +166,7 @@ fn load(
             let (mut native, commit) =
                 merge_session::native::load_at_operation(&mut repo, &path, &version.operation)?;
             let merge = MergeSource::beside_right(path.clone(), native.conflict.take(), discovery);
-            let (left, right) = crate::run::native_sides(native, repo.discovery().limit())?;
+            let (left, right) = crate::form::native_sides(native, repo.discovery().limit(), false)?;
             let rev = Some(RevSpec::Commit(commit));
             let origins = DiffLookup::Native { path, rev, repo: Handoff::new(repo) };
             Ok(Loaded { left, right, title: None, origins: Some(origins), merge })
@@ -193,26 +193,24 @@ pub struct HistoryWindow {
     selection: pick_list::Selection,
 }
 
-/// Open the history window on `start`, take over the app's [`crate::Finish`] so each diff window it
-/// opens comes back to it, and list the versions. `exit` ends the run.
+/// Open the history window on `start` and list the versions. `finish` gets the end of the run.
 ///
 /// The task fails when the platform refuses the window.
-pub fn start(
-    start: HistoryStart,
-    exit: impl Fn(ExitCode, &mut App) + 'static,
-    cx: &mut App,
-) -> Opening<HistoryWindow> {
+pub fn start(start: HistoryStart, finish: Finish, cx: &mut App) -> Opening<HistoryWindow> {
     let title = SharedString::from(strings::history_title(&start.path.to_string_lossy()));
     let opening = tool_window::open(
-        start.settings.theme,
-        start.settings.colours,
-        gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
-        Some(title.clone()),
+        tool_window::Look {
+            theme: start.settings.theme,
+            colours: start.settings.colours,
+            size: gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
+            title: Some(title.clone()),
+        },
         |this: &mut HistoryWindow, _, cx| this.close_requested(cx),
+        &finish.clone(),
         cx,
         move |focus, _| HistoryWindow {
             start,
-            close: tool_window::Close::new(exit),
+            close: tool_window::Close::new(finish),
             fit: Fit::default(),
             title,
             file: None,
@@ -225,7 +223,6 @@ pub fn start(
         },
     );
     crate::window::then_update(opening, cx, move |view, cx| {
-        tool_window::on_finish(view, |view, _, cx| HistoryWindow::compared(view, cx), cx);
         view.update(cx, |this, cx| match this.start.listed.take() {
             Some(listed) => this.listed(Ok(listed), cx),
             None => this.refresh(cx),
@@ -260,9 +257,11 @@ impl HistoryWindow {
         self.listing = true;
         let HistoryStart { cwd, path, limit, discovery, .. } = &self.start;
         let (cwd, path, limit, discovery) = (cwd.clone(), path.clone(), *limit, discovery.clone());
-        let listed = cx.background_spawn(async move {
+        let Some(listed) = self.close.finish().read_repository(cx, move || {
             merge_session::jj_native::file_history(&cwd, &path, limit, &discovery)
-        });
+        }) else {
+            return;
+        };
         tool_window::receive(listed, Self::listed, cx);
         cx.notify();
     }
@@ -329,11 +328,12 @@ impl HistoryWindow {
         let settings = DiffSettings {
             watch: self.start.watch,
             merge: merge.map(|source| Box::new(ConflictMerge::new(source, base.clone()))),
-            ..crate::run::diff_settings(title, options, base, origins, Some(RepoKind::Jj))
+            ..crate::form::diff_settings(title, options, base, origins, Some(RepoKind::Jj))
         };
         self.loading = true;
-        let opening = conflict_view::open(left, right, settings, cx);
-        tool_window::receive(opening, Self::opened, cx);
+        let finish = self.close.child_finish(cx.weak_entity(), |this, _, cx| this.compared(cx));
+        let opening = conflict_view::open(left, right, settings, finish.clone(), cx);
+        tool_window::receive_child(opening, finish, Self::opened, cx);
         cx.notify();
     }
 

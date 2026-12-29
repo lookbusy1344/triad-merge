@@ -307,13 +307,10 @@ fn open_diff_with(
     right: DiffFile,
     settings: &DiffSettings,
 ) -> Diff {
-    let finished = cx.update(|cx| {
-        crate::common::init(cx);
-        Finished::install(cx)
-    });
+    let finished = Finished::default();
     let settings = settings.clone();
     let (window, view) = crate::common::open_rendered(cx, |cx| {
-        merge_app::diff_window::open(left, right, settings, cx)
+        merge_app::diff_window::open(left, right, settings, finished.finish(), cx)
     });
     Diff { window, view, finished }
 }

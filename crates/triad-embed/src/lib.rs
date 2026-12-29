@@ -1,0 +1,240 @@
+//! The windows of triad in the process of another GPUI application, the host.
+//!
+//! ```no_run
+//! use gpui_kit::TaskExt as _;
+//! use triad_embed::{Options, Request, gpui_kit};
+//!
+//! gpui_kit::application().with_assets(triad_embed::Assets).run(|cx| {
+//!     gpui_kit::init(cx);
+//!     triad_embed::init(Options::default(), cx);
+//!     let split = Request::split("/path/to/repository", Some("@-".to_owned()));
+//!     triad_embed::open(split, |end, _cx| println!("{:?}", end.outcome), cx)
+//!         .detach_and_log_err(cx);
+//! });
+//! ```
+//!
+//! `docs/embedding.md` tells how a host prepares its build.
+
+mod request;
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+/// The `gpui-kit` that the windows use. The host must use the same version.
+pub use gpui_kit;
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, Global, Task};
+/// The icons of the windows. A host with its own asset source gives it these for each path that
+/// it does not know.
+pub use merge_app::AppAssets as Assets;
+use merge_app::window::Watching;
+use merge_app::{ExitCode, Finish, FormError};
+use merge_cli::{CliError, Settled};
+pub use merge_config::settings::UiLanguage;
+use merge_config::settings::{self, Loaded, Settings};
+pub use merge_view::local_time::LocalOffset;
+pub use request::Request;
+
+/// How the windows of triad run in the host.
+#[derive(Debug, Clone)]
+pub struct Options {
+    /// The settings file of triad; none for the defaults. Each window reads it when it opens,
+    /// but its key bindings apply from [`init`]. The theme setting has no effect.
+    pub settings_file: Option<PathBuf>,
+    /// The language of the windows; none for the one that the settings file names.
+    pub language: Option<UiLanguage>,
+    /// The offset from UTC that the windows show times at.
+    pub time_offset: LocalOffset,
+    /// Whether the windows watch their files for changes that another program makes.
+    pub watch_files: bool,
+}
+
+impl Default for Options {
+    /// The settings file of the user, and the language and time offset of the system.
+    fn default() -> Self {
+        Self {
+            settings_file: settings::path(),
+            language: None,
+            time_offset: LocalOffset::system(),
+            watch_files: true,
+        }
+    }
+}
+
+/// What [`open`] needs from [`init`].
+#[derive(Clone)]
+struct Host {
+    settings_file: Option<PathBuf>,
+    watching: Watching,
+}
+
+impl Global for Host {}
+
+/// Prepare the host for the windows of triad. Call it one time, after `gpui_kit::init`. The
+/// menus, the theme and the keys of the host stay. The language and the time offset stay fixed
+/// for the process, and the text of the `gpui-component` controls takes the language too.
+pub fn init(options: Options, cx: &mut App) {
+    let Options { settings_file, language, time_offset, watch_files } = options;
+    let (settings, _) = read_settings(settings_file.as_ref());
+    let system = sys_locale::get_locale();
+    merge_app::set_language(language.unwrap_or(settings.ui_language), system.as_deref());
+    merge_app::set_local_offset(time_offset);
+    merge_app::init_embedded(&settings.key_bindings, cx);
+    let watching = if watch_files { Watching::On } else { Watching::Off };
+    cx.set_global(Host { settings_file, watching });
+}
+
+/// The settings in `file`, and the lines of it that have no use.
+fn read_settings(file: Option<&PathBuf>) -> (Settings, Vec<String>) {
+    file.map_or_else(Default::default, |file| {
+        let Loaded { settings, errors } = settings::load(file);
+        (settings, errors.iter().map(ToString::to_string).collect())
+    })
+}
+
+/// How a request ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// The user finished, and no conflict stays. Also the end of a diff window, of a window that
+    /// lists commits or changes, and of a request with nothing to show.
+    Done,
+    /// The user finished, and conflicts stay.
+    Conflicts,
+    /// The user closed a merge window without a save, or the host removed a window of the
+    /// request.
+    Cancelled,
+    /// A step failed, such as a save. [`End::problems`] tells why.
+    Failed,
+}
+
+impl From<ExitCode> for Outcome {
+    fn from(code: ExitCode) -> Self {
+        match code {
+            ExitCode::Resolved => Self::Done,
+            ExitCode::Conflicts => Self::Conflicts,
+            ExitCode::Cancelled => Self::Cancelled,
+            ExitCode::Error => Self::Failed,
+        }
+    }
+}
+
+/// The end of a request. A window can write to the repository before a cancel, so a host
+/// reads the repository again after each end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct End {
+    pub outcome: Outcome,
+    /// What the windows report, in order, such as the commits that a converge writes.
+    pub reports: Vec<String>,
+    /// The problems on the way, in order, such as a file that the resolve refuses.
+    pub problems: Vec<String>,
+}
+
+/// Why no window opened.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum OpenError {
+    #[error("triad_embed::init did not run")]
+    NotInitialised,
+    /// The window of the request writes files or commits, so [`Request::read_only`] cannot
+    /// apply to it.
+    #[error("the request writes, so it cannot be read-only")]
+    NotReadOnly,
+    /// The repository, the revision or the target of the request has a problem.
+    #[error(transparent)]
+    Request(#[from] CliError),
+    /// An input did not load, or the platform refused the window.
+    #[error(transparent)]
+    Window(#[from] FormError),
+}
+
+/// Open the window of `request`. Files and repositories load off the UI thread. The task
+/// gives the window, or none when the request has nothing to show or opens a window for each
+/// file in turn. Keep or detach the task. A drop before the task is done stops the open, closes
+/// the window if it is open already, and `on_end` does not run.
+///
+/// `on_end` runs one time, after the last window of the request closes and its last write is
+/// done. A request owns the
+/// window that it opens, the windows that open from it, and for [`Request::resolve`] the window
+/// of each file. The About window belongs to no request: all windows share one, and it can stay
+/// open after the end.
+///
+/// [`close`] asks a window to close. A host can also remove the window that the task gives
+/// (`Window::remove_window`), which asks nothing. A save that runs continues. The windows that opened from it then close,
+/// and the request ends with [`Outcome::Cancelled`].
+///
+/// # Errors
+///
+/// The task fails with [`OpenError`] when no window opens. `on_end` then does not run.
+pub fn open(
+    request: Request,
+    on_end: impl FnOnce(End, &mut App) + 'static,
+    cx: &mut App,
+) -> Task<Result<Option<AnyWindowHandle>, OpenError>> {
+    let Some(Host { settings_file, watching }) = cx.try_global::<Host>().cloned() else {
+        return Task::ready(Err(OpenError::NotInitialised));
+    };
+    if request.refuses_read_only() {
+        return Task::ready(Err(OpenError::NotReadOnly));
+    }
+    let settling = cx.background_spawn(async move {
+        let (settings, errors) = read_settings(settings_file.as_ref());
+        let dir = request.dir.clone();
+        merge_cli::prepare(request.window(&settings), settings, errors, dir)
+    });
+    cx.spawn(async move |cx| {
+        let form = match settling.await? {
+            Settled::Window(form) => *form,
+            Settled::Nothing(report) => {
+                let reports = Some(report).filter(|report| !report.is_empty());
+                let end = End {
+                    outcome: Outcome::Done,
+                    reports: reports.into_iter().collect(),
+                    problems: Vec::new(),
+                };
+                cx.update(|cx| on_end(end, cx));
+                return Ok(None);
+            }
+        };
+        let (finish, reports) = finish(on_end);
+        let report = move |text: &str| reports.borrow_mut().push(text.to_owned());
+        let (claim, opening) = cx.update(|cx| {
+            let claim = finish.close_unless_claimed(cx);
+            (claim, merge_app::open_form(form, watching, finish, report, cx))
+        });
+        let opened = opening.await?;
+        // The channel has room for the one message, and its receiver waits for it.
+        let _ = claim.try_send(());
+        Ok(opened)
+    })
+}
+
+/// Ask `window`, a window of triad, to close, as its close button does. The window asks about
+/// unsaved work, and it stays open while the user keeps the work or a window that it opened
+/// is open. The end of the request goes to the `on_end` of [`open`].
+///
+/// False, and nothing occurs, for a window that triad did not open from a request, for a
+/// closed window, and in an update of `window` itself. Thus a host can call it for each window
+/// of the application.
+pub fn close(window: AnyWindowHandle, cx: &mut App) -> bool {
+    merge_app::request_close(window, cx)
+}
+
+/// The texts that the windows of one request give, until its end takes them. The callbacks
+/// that add them are `Fn`, so they share the list.
+type Texts = Rc<RefCell<Vec<String>>>;
+
+/// The end of a request, which gives `on_end` the reports that the caller adds to the list.
+fn finish(on_end: impl FnOnce(End, &mut App) + 'static) -> (Finish, Texts) {
+    let (reports, problems) = (Texts::default(), Texts::default());
+    let on_end = RefCell::new(Some(on_end));
+    let (told, listed) = (Rc::clone(&problems), Rc::clone(&reports));
+    let finish = Finish::new(move |code, cx| {
+        let end = End { outcome: code.into(), reports: listed.take(), problems: problems.take() };
+        let on_end = on_end.take();
+        if let Some(on_end) = on_end {
+            on_end(end, cx);
+        }
+    })
+    .with_problems(move |text| told.borrow_mut().push(text.to_owned()));
+    (finish, reports)
+}
