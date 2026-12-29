@@ -51,7 +51,7 @@ use crate::route_host::{self, Frame, Host, HostParts, LISTED, PARENTS_TITLE, Rep
 use crate::route_view::{self, RoutedChange, Source, Targets};
 use crate::tool_window::{self, Note};
 use crate::window::{Opening, WindowSettings};
-use crate::{ExitCode, strings};
+use crate::{Finish, strings};
 
 pub use crate::new_commits::{ADD_ID, description_id, remove_id, row_id as commit_id};
 pub use crate::pick_list::COUNT_ID as HUNKS_ID;
@@ -114,13 +114,13 @@ pub struct SplitWindow {
 }
 
 /// Open the split window on `start` and list the changes. `report` takes what Split did, for
-/// the terminal, and `exit` ends the run.
+/// the terminal, and `finish` gets the end of the run.
 ///
 /// The task fails when the platform refuses the window.
 pub fn start(
     start: SplitStart,
     report: impl Fn(&str) + 'static,
-    exit: impl Fn(ExitCode, &mut App) + 'static,
+    finish: Finish,
     cx: &mut App,
 ) -> Opening<SplitWindow> {
     let labels = new_commits::Labels {
@@ -132,7 +132,7 @@ pub fn start(
     let shared = HostParts {
         commits: NewCommits::new(FEWEST_COMMITS, labels),
         report: Reporter::new(Box::new(report), start.json),
-        exit: tool_window::Close::new(exit),
+        exit: tool_window::Close::new(finish),
         write: Undoable::Split,
     };
     let settings = start.settings.clone();

@@ -464,7 +464,7 @@ fn loaded_conflict<T: FilesHost>(
     let opening = crate::window::open(
         doc,
         settings,
-        tool_window::finish_to(cx.weak_entity(), finished::<T>),
+        host.close().child_finish(cx.weak_entity(), finished::<T>),
         cx,
     );
     let opening = cx
@@ -528,7 +528,7 @@ fn loaded_merged<T: FilesHost>(
     let (diff, settings) = (diff.clone(), settings.clone());
     host.files_mut().loading = true;
     // Only the window writes its own file.
-    let finish = tool_window::finish_to(cx.weak_entity(), finished::<T>);
+    let finish = host.close().child_finish(cx.weak_entity(), finished::<T>);
     let opening = dir_window::open_loaded(loaded, diff, settings, false, finish, cx);
     tool_window::receive(
         opening,
@@ -568,7 +568,7 @@ fn loaded_file<T: FilesHost>(
     let Opens { diff, settings, watch, .. } = host.opens();
     let (diff, settings) = (diff.clone(), settings.clone());
     host.files_mut().loading = true;
-    let finish = tool_window::finish_to(cx.weak_entity(), finished::<T>);
+    let finish = host.close().child_finish(cx.weak_entity(), finished::<T>);
     let opening = dir_window::open_loaded(loaded, diff, settings, watch, finish, cx);
     tool_window::receive(opening, opened_file::<T>, cx);
     cx.notify();

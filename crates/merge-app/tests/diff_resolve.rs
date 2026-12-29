@@ -191,6 +191,55 @@ fn a_conflict_that_cannot_open_shows_its_markers_and_says_why(cx: &mut TestAppCo
     assert_eq!(started.finished.codes(), []);
 }
 
+/// Save `merge`'s conflict for the left while another git command holds the index of
+/// `fixture`, quit from the alert, and give the reason it showed.
+fn quit_unrecorded(
+    cx: &mut TestAppContext,
+    fixture: &vcs_git::testing::Fixture,
+    merge: AnyWindowHandle,
+) -> String {
+    fixture.write(".git/index.lock", b"");
+    click(cx, merge, pick_id(LEFT_PANE, FIRST_ROW));
+    press(cx, merge, "secondary-q");
+    let (_, reason) = cx.pending_prompt().expect("an alert says why");
+    assert!(
+        reason.starts_with("a.txt is written, but the repository did not record the save: "),
+        "{reason}"
+    );
+    cx.simulate_prompt_answer("Quit");
+    cx.run_until_parked();
+    reason
+}
+
+/// Spec §6.2: Quit prints the reason on stderr.
+#[gpui_kit::test]
+fn a_merge_from_the_list_that_fails_tells_the_opener_of_the_list_why(cx: &mut TestAppContext) {
+    let fixture = stopped();
+    let started = open(cx, fixture.root().as_std_path(), None);
+    let (merge, _) = only_window::<MergeWindow>(cx);
+    let reason = quit_unrecorded(cx, &fixture, merge);
+    assert_eq!(started.finished.problems(), [reason]);
+    assert_eq!(windows::<MergeWindow>(cx).len(), 0);
+    assert_eq!(started.finished.codes(), [], "the list stays open");
+}
+
+#[gpui_kit::test]
+fn a_merge_from_the_resolve_button_that_fails_tells_the_opener_of_the_list_why(
+    cx: &mut TestAppContext,
+) {
+    let fixture = stopped();
+    fixture.write("a.txt", b"<<<<<<< ours\nleft\n");
+    let started = open(cx, fixture.root().as_std_path(), None);
+    let (diff, _) = only_window::<DiffWindow>(cx);
+    fixture.write("a.txt", MARKERS);
+    click(cx, diff, RESOLVE_ID);
+    let (merge, _) = only_window::<MergeWindow>(cx);
+    let reason = quit_unrecorded(cx, &fixture, merge);
+    assert_eq!(started.finished.problems(), [reason]);
+    assert_eq!(windows::<MergeWindow>(cx).len(), 0);
+    assert_eq!(windows::<DiffWindow>(cx).len(), 1);
+}
+
 #[gpui_kit::test]
 fn a_file_without_markers_opens_in_the_diff_window(cx: &mut TestAppContext) {
     let fixture = vcs_git::testing::Fixture::new();

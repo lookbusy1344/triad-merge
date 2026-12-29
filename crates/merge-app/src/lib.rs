@@ -285,6 +285,12 @@ impl Finish {
         Self { problem: Some(Rc::new(problem)), ..self }
     }
 
+    /// The end of a window that this one's window opens: `ended` takes its code, and its
+    /// problems go where this one's go.
+    pub(crate) fn for_child(&self, ended: impl Fn(ExitCode, &mut App) + 'static) -> Self {
+        Self { end: Rc::new(ended), problem: self.problem.clone() }
+    }
+
     /// Tell the opener of the window about a problem.
     pub(crate) fn problem(&self, text: &str) {
         if let Some(problem) = &self.problem {

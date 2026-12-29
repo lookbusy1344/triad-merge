@@ -14,7 +14,7 @@ mod jj_repo {
         press_and_wait as press, viewport_width, windows,
     };
     use gpui_kit::test::TestWindowExt;
-    use gpui_kit::{App, Entity, TestAppContext, VisualTestContext};
+    use gpui_kit::{Entity, TestAppContext, VisualTestContext};
     use merge_app::MergeWindow;
     use merge_app::diff_window::{DiffWindow, RESOLVE_ID, copy_id, markers_banner_id};
     use merge_app::history_window::{
@@ -111,7 +111,7 @@ mod jj_repo {
         };
         let opening = cx.update(|cx| {
             crate::common::init(cx);
-            history_window::start(start, |_, _: &mut App| {}, cx)
+            history_window::start(start, crate::common::unrecorded(), cx)
         });
         let (_, view) = crate::common::opened(cx, opening);
         let shown =

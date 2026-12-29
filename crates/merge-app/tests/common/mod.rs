@@ -5,7 +5,7 @@
 use gpui_kit::base::input::DisplayMap;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, ElementId, Entity, TestAppContext};
-use merge_app::{ExitCode, Finish, MergeWindow, Opening, WindowSettings};
+use merge_app::{Finish, MergeWindow, Opening, WindowSettings};
 use merge_core::document::MergeDocument;
 pub use merge_core::testing::{doc, text, three};
 use vcs_jj::testing::{Committed, Fixture};
@@ -137,13 +137,12 @@ pub struct Started<V> {
 pub fn start_tool<S, V: 'static>(
     cx: &mut TestAppContext,
     settings: S,
-    start: impl FnOnce(S, Box<dyn Fn(ExitCode, &mut App)>, &mut App) -> Opening<V>,
+    start: impl FnOnce(S, Finish, &mut App) -> Opening<V>,
 ) -> Started<V> {
     let finished = Finished::default();
-    let record = finished.clone();
     let opening = cx.update(|cx| {
         init(cx);
-        start(settings, Box::new(move |code, _| record.record(code)), cx)
+        start(settings, finished.finish(), cx)
     });
     let (window, view) = opened(cx, opening);
     cx.run_until_parked();
@@ -207,23 +206,27 @@ pub fn unrecorded() -> Finish {
     Finished::default().finish()
 }
 
-/// The exit codes a window finished with, in order.
+/// The exit codes a window finished with and the problems it told, each in order.
 #[derive(Clone, Default)]
-pub struct Finished(std::rc::Rc<std::cell::RefCell<Vec<merge_app::ExitCode>>>);
+pub struct Finished {
+    codes: std::rc::Rc<std::cell::RefCell<Vec<merge_app::ExitCode>>>,
+    problems: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
+}
 
 impl Finished {
     /// Records the end of a window in place of exiting the process.
     pub fn finish(&self) -> Finish {
-        let record = self.clone();
-        Finish::new(move |code, _| record.record(code))
-    }
-
-    fn record(&self, code: ExitCode) {
-        self.0.borrow_mut().push(code);
+        let (ended, told) = (self.clone(), self.clone());
+        Finish::new(move |code, _| ended.codes.borrow_mut().push(code))
+            .with_problems(move |text| told.problems.borrow_mut().push(text.to_owned()))
     }
 
     pub fn codes(&self) -> Vec<merge_app::ExitCode> {
-        self.0.borrow().clone()
+        self.codes.borrow().clone()
+    }
+
+    pub fn problems(&self) -> Vec<String> {
+        self.problems.borrow().clone()
     }
 }
 

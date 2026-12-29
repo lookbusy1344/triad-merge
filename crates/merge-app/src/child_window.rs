@@ -39,13 +39,15 @@ impl Child {
 }
 
 /// The [`Finish`] of a child that opens over the parent's `window`: run `back` on the parent.
+/// The problems of the child go where those of `parent`, the end of the parent, go.
 pub(crate) fn finish_back<V: 'static>(
+    parent: &Finish,
     window: &Window,
     cx: &Context<V>,
     back: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
 ) -> Finish {
     let (this, here, back) = (cx.weak_entity(), window.window_handle(), Rc::new(back));
-    Finish::new(move |_, cx| {
+    parent.for_child(move |_, cx| {
         let (this, back) = (this.clone(), Rc::clone(&back));
         // The finishing window is still borrowed; come back once that ends.
         cx.defer(move |cx| {

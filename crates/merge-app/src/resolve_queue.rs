@@ -145,10 +145,11 @@ pub fn start(queue: Queue, cx: &mut App) {
     advance(&Rc::new(RefCell::new(queue)), cx);
 }
 
-/// The [`Finish`] of each window of `queue`.
+/// The [`Finish`] of each window of `queue`, whose problems go to the opener of the run.
 fn finish(queue: &Rc<RefCell<Queue>>) -> Finish {
+    let run = queue.borrow().finish.clone();
     let queue = Rc::clone(queue);
-    Finish::new(move |code, cx| {
+    run.for_child(move |code, cx| {
         let queue = Rc::clone(&queue);
         // The finishing window is still borrowed; close it once that ends.
         cx.defer(move |cx| saved(&queue, code, cx));

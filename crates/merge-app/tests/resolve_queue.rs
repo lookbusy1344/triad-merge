@@ -451,6 +451,29 @@ fn quit_after_an_unrecorded_save_ends_the_run_with_3(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn quit_after_an_unrecorded_save_tells_the_opener_why(cx: &mut TestAppContext) {
+    let fixture = stopped(&["a.txt"]);
+    let _lock = fixture.write(".git/index.lock", b"");
+    let told = Rc::new(RefCell::new(Vec::new()));
+    let tell = Rc::clone(&told);
+    let exits = start_telling(cx, fixture.root().as_std_path(), move |problem| {
+        tell.borrow_mut().push(problem.to_owned());
+    });
+    cx.run_until_parked();
+    let (window, _) = the_window(cx);
+    save_resolved(cx, window);
+    let (_, detail) = cx.pending_prompt().expect("an alert says why");
+    cx.simulate_prompt_answer(QUIT);
+    cx.run_until_parked();
+    assert_eq!(exits.borrow().as_slice(), [ExitCode::Error]);
+    assert!(
+        detail.starts_with("a.txt is written, but the repository did not record the save: "),
+        "{detail}"
+    );
+    assert_eq!(told.borrow().as_slice(), [detail]);
+}
+
+#[gpui_kit::test]
 fn every_file_resolved_exits_0(cx: &mut TestAppContext) {
     let fixture = stopped(&["a.txt", "b.txt"]);
     let exits = start(cx, &fixture);

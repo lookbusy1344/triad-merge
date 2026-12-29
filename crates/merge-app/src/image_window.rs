@@ -222,14 +222,10 @@ pub struct ImageWindow {
     panes: [Pane; 2],
 }
 
-/// Open the window on `start`. `exit` ends the run.
+/// Open the window on `start`. `finish` gets the end of the run.
 ///
 /// The task fails when the platform refuses the window.
-pub fn start(
-    start: ImageStart,
-    exit: impl Fn(ExitCode, &mut App) + 'static,
-    cx: &mut App,
-) -> Opening<ImageWindow> {
+pub fn start(start: ImageStart, finish: Finish, cx: &mut App) -> Opening<ImageWindow> {
     let ImageStart { pair: DecodedPair { title, panes }, size: window_size, theme, colours } =
         start;
     let title = strings::visible(&title.into());
@@ -248,7 +244,7 @@ pub fn start(
         move |focus, cx| {
             cx.on_release(ImageWindow::release_images).detach();
             ImageWindow {
-                close: tool_window::Close::new(exit),
+                close: tool_window::Close::new(finish),
                 focus,
                 fit: Fit::default(),
                 title,
@@ -272,7 +268,7 @@ pub(crate) fn open(
         theme: settings.theme,
         colours: settings.colours,
     };
-    start(start_with, move |code, cx| finish.call(code, cx), cx)
+    start(start_with, finish, cx)
 }
 
 impl ImageWindow {

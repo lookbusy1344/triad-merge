@@ -42,7 +42,7 @@ use crate::route_view::{self, RoutedChange, Source, Targets};
 use crate::strings::AbsorbTo;
 use crate::tool_window::{self, Note};
 use crate::window::{Opening, WindowSettings};
-use crate::{ExitCode, strings};
+use crate::{Finish, strings};
 
 pub use crate::new_commits::{
     ADD_ID, description_id as new_description_id, remove_id, row_id as new_commit_id,
@@ -131,20 +131,20 @@ pub struct AbsorbWindow {
 }
 
 /// Open the absorb window on `start` and list the hunks. `report` takes what Done and Undo
-/// did, for the terminal, and `exit` ends the run.
+/// did, for the terminal, and `finish` gets the end of the run.
 ///
 /// The task fails when the platform refuses the window.
 pub fn start(
     start: AbsorbStart,
     report: impl Fn(&str) + 'static,
-    exit: impl Fn(ExitCode, &mut App) + 'static,
+    finish: Finish,
     cx: &mut App,
 ) -> Opening<AbsorbWindow> {
     let (settings, json) = (start.settings.clone(), start.json);
     route_host::open(
         &settings,
         strings::absorb_title(),
-        parts(Reporter::new(Box::new(report), json), tool_window::Close::new(exit)),
+        parts(Reporter::new(Box::new(report), json), tool_window::Close::new(finish)),
         route_host::request_close::<AbsorbWindow>,
         move |host| AbsorbWindow::new(start, host),
         AbsorbWindow::opened,

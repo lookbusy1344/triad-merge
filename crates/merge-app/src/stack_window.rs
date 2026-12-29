@@ -25,7 +25,7 @@ use crate::load_error::LoadError;
 use crate::pick_list::{self, State};
 use crate::tool_window::{self, Note};
 use crate::window::{MergeWindow, OpenError, Opening, WindowSettings};
-use crate::{ExitCode, ignore_closed_view, strings};
+use crate::{ExitCode, Finish, ignore_closed_view, strings};
 
 /// The element ids tests look up.
 pub const PREVIEW_ID: &str = "stack-preview";
@@ -102,14 +102,10 @@ pub struct StackWindow {
     selection: pick_list::Selection,
 }
 
-/// Open the stack window on `start` and list the commits. `exit` ends the run.
+/// Open the stack window on `start` and list the commits. `finish` gets the end of the run.
 ///
 /// The task fails when the platform refuses the window.
-pub fn start(
-    start: StackStart,
-    exit: impl Fn(ExitCode, &mut App) + 'static,
-    cx: &mut App,
-) -> Opening<StackWindow> {
+pub fn start(start: StackStart, finish: Finish, cx: &mut App) -> Opening<StackWindow> {
     let title = strings::stack_title();
     let opening = tool_window::open(
         start.settings.theme,
@@ -118,7 +114,7 @@ pub fn start(
         Some(title),
         |this: &mut StackWindow, _, cx| this.close_requested(cx),
         cx,
-        move |focus, _| StackWindow::new(start, tool_window::Close::new(exit), focus),
+        move |focus, _| StackWindow::new(start, tool_window::Close::new(finish), focus),
     );
     crate::window::then_update(opening, cx, begin)
 }
@@ -291,7 +287,7 @@ impl StackWindow {
             crate::resolve_queue::window_settings(opened, &root, repo, self.start.settings.clone());
         let settings = WindowSettings { notice: notice.map(SharedString::from), ..settings };
         self.loading = true;
-        let finish = tool_window::finish_to(cx.weak_entity(), Self::merged);
+        let finish = self.close.child_finish(cx.weak_entity(), Self::merged);
         let opening = crate::window::open(doc, settings, finish, cx);
         tool_window::receive(
             opening,

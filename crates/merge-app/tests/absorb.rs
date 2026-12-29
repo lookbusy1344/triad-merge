@@ -13,7 +13,7 @@ mod jj_repo {
         type_text, viewport_width,
     };
     use gpui_kit::test::TestWindowExt;
-    use gpui_kit::{App, Entity, TestAppContext, VisualTestContext};
+    use gpui_kit::{Entity, TestAppContext, VisualTestContext};
     use merge_app::absorb_window::{
         self, ADD_ID, AbsorbStart, AbsorbWindow, COMMITS_COUNT_ID, COMMITS_ID, CURRENT_ID, DONE_ID,
         HUNKS_ID, KEEP_ID, PLACEMENT_ID, REFRESH_ID, RESULT_ID, SAVE_ID, SKIPPED_ID, SUMMARY_ID,
@@ -148,7 +148,7 @@ mod jj_repo {
         };
         let opening = cx.update(|cx| {
             crate::common::init(cx);
-            absorb_window::start(start, |_| {}, |_, _: &mut App| {}, cx)
+            absorb_window::start(start, |_| {}, crate::common::unrecorded(), cx)
         });
         let (_, view) = crate::common::opened(cx, opening);
         let shown = |cx: &mut TestAppContext| view.read_with(cx, |view, _| view.hunks().to_vec());

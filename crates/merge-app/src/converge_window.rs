@@ -43,7 +43,7 @@ use crate::strings::Conflicts;
 use crate::tool_window::{self, Note};
 use crate::version_files::{self, FilesHost, Fix, Opens, VersionFiles};
 use crate::window::{Opening, WindowSettings};
-use crate::{ExitCode, button, ignore_closed_view, strings, tooltip};
+use crate::{ExitCode, Finish, button, ignore_closed_view, strings, tooltip};
 
 actions!(
     triad_converge_window,
@@ -280,13 +280,13 @@ pub struct ConvergeWindow {
 }
 
 /// Open the converge window on `start` and list the changes. `report` prints what a write did,
-/// and `exit` ends the run.
+/// and `finish` gets the end of the run.
 ///
 /// The task fails when the platform refuses the window.
 pub fn start(
     start: ConvergeStart,
     report: impl Fn(&str) + 'static,
-    exit: impl Fn(ExitCode, &mut App) + 'static,
+    finish: Finish,
     cx: &mut App,
 ) -> Opening<ConvergeWindow> {
     let opening = tool_window::open(
@@ -299,7 +299,7 @@ pub fn start(
         move |focus, cx| ConvergeWindow {
             start,
             report: Box::new(report),
-            close: tool_window::Close::new(exit),
+            close: tool_window::Close::new(finish),
             fit: Fit::default(),
             listed: None,
             job: None,

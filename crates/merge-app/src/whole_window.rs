@@ -18,7 +18,7 @@ use crate::decorations::Fit;
 use crate::pick_list::{self, State};
 use crate::tool_window::{self, Note};
 use crate::window::Opening;
-use crate::{ExitCode, SaveAndExit, strings};
+use crate::{ExitCode, Finish, SaveAndExit, strings};
 
 pub const SAVE_ID: &str = "whole-save";
 pub const NOTE_ID: &str = "whole-note";
@@ -59,14 +59,10 @@ pub struct WholeWindow {
     selection: pick_list::Selection,
 }
 
-/// Open the window on `start`, with the change kept. `exit` ends the run.
+/// Open the window on `start`, with the change kept. `finish` gets the end of the run.
 ///
 /// The task fails when the platform refuses the window.
-pub fn start(
-    start: WholeStart,
-    exit: impl Fn(ExitCode, &mut App) + 'static,
-    cx: &mut App,
-) -> Opening<WholeWindow> {
+pub fn start(start: WholeStart, finish: Finish, cx: &mut App) -> Opening<WholeWindow> {
     let WholeStart { title, target, theme, colours } = start;
     let title = strings::visible(&strings::shown_path(&title).into_owned().into());
     tool_window::open(
@@ -81,7 +77,7 @@ pub fn start(
             selection.select(RIGHT);
             WholeWindow {
                 target,
-                close: tool_window::Close::new(exit),
+                close: tool_window::Close::new(finish),
                 fit: Fit::default(),
                 title,
                 saving: false,

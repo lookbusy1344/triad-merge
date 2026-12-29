@@ -264,7 +264,7 @@ impl DiffWindow {
         self.resolving.failed = None;
         cx.notify();
         let loaded = cx.background_spawn(async move { (*resolver).load() });
-        let finish = child_window::finish_back(window, cx, Self::merged);
+        let finish = child_window::finish_back(&self.finish, window, cx, Self::merged);
         cx.spawn_in(window, async move |this, cx| {
             let opened = match loaded.await {
                 Ok((doc, settings)) => {

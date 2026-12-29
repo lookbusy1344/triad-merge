@@ -27,7 +27,7 @@ use crate::strings::Standing;
 use crate::tool_window::{self, Note};
 use crate::version_files::{self, FilesHost, Opens, VersionFiles};
 use crate::window::{Opening, WindowSettings};
-use crate::{ExitCode, strings};
+use crate::{ExitCode, Finish, strings};
 use gpui_kit::SharedString;
 
 /// The element ids tests look up.
@@ -105,14 +105,10 @@ struct Unchanged {
     commits: HashSet<CommitId>,
 }
 
-/// Open the evolog window on `start` and list the versions. `exit` ends the run.
+/// Open the evolog window on `start` and list the versions. `finish` gets the end of the run.
 ///
 /// The task fails when the platform refuses the window.
-pub fn start(
-    start: EvologStart,
-    exit: impl Fn(ExitCode, &mut App) + 'static,
-    cx: &mut App,
-) -> Opening<EvologWindow> {
+pub fn start(start: EvologStart, finish: Finish, cx: &mut App) -> Opening<EvologWindow> {
     let opening = tool_window::open(
         start.settings.theme,
         start.settings.colours,
@@ -124,7 +120,7 @@ pub fn start(
             let files = VersionFiles::new(FILES, cx);
             EvologWindow {
                 start,
-                close: tool_window::Close::new(exit),
+                close: tool_window::Close::new(finish),
                 fit: Fit::default(),
                 evolog: None,
                 listing: false,

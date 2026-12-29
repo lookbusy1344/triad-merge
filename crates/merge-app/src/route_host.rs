@@ -29,7 +29,7 @@ use crate::route_view::{
 };
 use crate::tool_window::{self, Note};
 use crate::window::{Opening, WindowSettings};
-use crate::{ExitCode, ignore_closed_view, strings, tooltip};
+use crate::{ExitCode, Finish, ignore_closed_view, strings, tooltip};
 
 /// The size of a routing window: the file list, two panes of the diff window and the commits.
 const WINDOW_WIDTH: Pixels = px(1280.);
@@ -552,7 +552,8 @@ impl Host {
     /// write.
     pub(crate) fn hand_over(&mut self) -> Ending {
         let report = std::mem::replace(&mut self.report, Reporter::silent());
-        let exit = std::mem::replace(&mut self.close, tool_window::Close::new(|_, _| {}));
+        let exit =
+            std::mem::replace(&mut self.close, tool_window::Close::new(Finish::new(|_, _| {})));
         Ending { report, exit, written: std::mem::take(&mut self.written) }
     }
 

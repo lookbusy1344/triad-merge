@@ -75,19 +75,6 @@ pub(crate) struct Outlet {
     pub report: Rc<dyn Fn(&str)>,
 }
 
-impl Outlet {
-    /// The two callbacks of a tool window: its reports and its end.
-    fn split(self) -> (impl Fn(&str) + 'static, impl Fn(ExitCode, &mut App) + 'static) {
-        let Self { finish, report } = self;
-        (move |text: &str| report(text), move |code, cx: &mut App| finish.call(code, cx))
-    }
-
-    /// The end of a tool window.
-    fn exit(self) -> impl Fn(ExitCode, &mut App) + 'static {
-        self.split().1
-    }
-}
-
 /// The open of a loaded form's window. It gives the window, or none for a form that opens a
 /// window for each file in turn.
 pub(crate) type Opener =
@@ -267,7 +254,7 @@ fn load_edit(
             let title = merge_session::edit::title(edit, &cwd)
                 .unwrap_or_else(|| target.output().display().to_string());
             let start = WholeStart { title, target, theme: base.theme, colours: base.colours };
-            window(move |outlet, cx| whole_window::start(start, outlet.exit(), cx))
+            window(move |outlet, cx| whole_window::start(start, outlet.finish, cx))
         }
         Some((doc, target)) => {
             let settings = edit_settings(edit, &doc, target, &cwd, repo, base);
@@ -393,7 +380,7 @@ fn dir_start(
 
 /// Open the directory window on `start`.
 fn dirs_window(start: DirStart) -> Loaded {
-    window(move |outlet, cx| dir_window::start(start, outlet.exit(), cx))
+    window(move |outlet, cx| dir_window::start(start, outlet.finish, cx))
 }
 
 /// The history window on `history`'s file, whose diff windows watch their files, showing
@@ -413,7 +400,7 @@ fn load_history(
         watch: base.watch_output.is_on(),
         settings: base,
     };
-    window(move |outlet, cx| history_window::start(start, outlet.exit(), cx))
+    window(move |outlet, cx| history_window::start(start, outlet.finish, cx))
 }
 
 /// The evolog window on `evolog`'s change, whose directory windows compare with `diff`,
@@ -435,7 +422,7 @@ fn load_evolog(
         settings: base,
         discovery: repo.discovery().clone(),
     };
-    window(move |outlet, cx| evolog_window::start(start, outlet.exit(), cx))
+    window(move |outlet, cx| evolog_window::start(start, outlet.finish, cx))
 }
 
 /// The converge window on the search space of `converge`, whose diff windows compare with
@@ -459,8 +446,8 @@ fn load_converge(
         discovery: repo.discovery().clone(),
     };
     window(move |outlet, cx| {
-        let (report, exit) = outlet.split();
-        converge_window::start(start, report, exit, cx)
+        let Outlet { finish, report } = outlet;
+        converge_window::start(start, move |text| report(text), finish, cx)
     })
 }
 
@@ -494,8 +481,8 @@ fn load_absorb(
         discovery: repo.discovery().clone(),
     };
     window(move |outlet, cx| {
-        let (report, exit) = outlet.split();
-        absorb_window::start(start, report, exit, cx)
+        let Outlet { finish, report } = outlet;
+        absorb_window::start(start, move |text| report(text), finish, cx)
     })
 }
 
@@ -523,8 +510,8 @@ fn load_split(
         discovery: repo.discovery().clone(),
     };
     window(move |outlet, cx| {
-        let (report, exit) = outlet.split();
-        split_window::start(start, report, exit, cx)
+        let Outlet { finish, report } = outlet;
+        split_window::start(start, move |text| report(text), finish, cx)
     })
 }
 
@@ -544,7 +531,7 @@ fn load_stack(
         discovery: repo.discovery().clone(),
         settings: base,
     };
-    window(move |outlet, cx| stack_window::start(start, outlet.exit(), cx))
+    window(move |outlet, cx| stack_window::start(start, outlet.finish, cx))
 }
 
 /// `diff LEFT RIGHT` on two files (spec §6.1): the image window on two images, else the

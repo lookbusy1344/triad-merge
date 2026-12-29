@@ -112,14 +112,10 @@ pub struct DirWindow {
     selection: pick_list::Selection,
 }
 
-/// Open the directory window on `start` and list the files. `exit` ends the run.
+/// Open the directory window on `start` and list the files. `finish` gets the end of the run.
 ///
 /// The task fails when the platform refuses the window.
-pub fn start(
-    start: DirStart,
-    exit: impl Fn(ExitCode, &mut App) + 'static,
-    cx: &mut App,
-) -> Opening<DirWindow> {
+pub fn start(start: DirStart, finish: Finish, cx: &mut App) -> Opening<DirWindow> {
     let title = start.title.as_deref().filter(|title| !title.is_empty());
     let title = title.map_or_else(strings::dirs_title, |title| escaped(title).into_owned().into());
     let opening = tool_window::open(
@@ -131,7 +127,7 @@ pub fn start(
         cx,
         move |focus, _| DirWindow {
             start,
-            close: tool_window::Close::new(exit),
+            close: tool_window::Close::new(finish),
             fit: Fit::default(),
             title,
             files: None,
@@ -604,7 +600,7 @@ impl DirWindow {
         };
         let (diff, base) = (self.start.diff.clone(), self.start.settings.clone());
         self.loading = true;
-        let finish = tool_window::finish_to(cx.weak_entity(), |this, _, cx| this.compared(cx));
+        let finish = self.close.child_finish(cx.weak_entity(), |this, _, cx| this.compared(cx));
         let opening = open_loaded(loaded, diff, base, self.start.watch, finish, cx);
         tool_window::receive(opening, Self::opened, cx);
         cx.notify();

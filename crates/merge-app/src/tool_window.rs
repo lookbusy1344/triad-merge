@@ -4,8 +4,6 @@
 //! window's lists, and an optional footer. Escape in a list, Cancel (⌘W) and Save & Exit (⌘Q)
 //! close the window as its close button does: a tool window has nothing to save.
 
-use std::rc::Rc;
-
 use crate::decorations::{self, Fit};
 use crate::pick_list;
 use crate::window::{OpenError, Opening};
@@ -67,17 +65,30 @@ pub(crate) fn open<V: Render>(
     })
 }
 
-type ExitFn = dyn Fn(ExitCode, &mut App);
-
 /// A close waits for the tool's jobs to land. An open child takes focus first.
 pub(crate) struct Close {
-    exit: Rc<ExitFn>,
+    finish: Finish,
     requested: bool,
 }
 
 impl Close {
-    pub(crate) fn new(exit: impl Fn(ExitCode, &mut App) + 'static) -> Self {
-        Self { exit: Rc::new(exit), requested: false }
+    pub(crate) fn new(finish: Finish) -> Self {
+        Self { finish, requested: false }
+    }
+
+    /// The [`Finish`] of a child window of `view`: run `ended` on `view` once the child
+    /// releases its window borrow. The problems of the child go to the opener of the tool.
+    pub(crate) fn child_finish<V: 'static>(
+        &self,
+        view: WeakEntity<V>,
+        ended: impl Fn(&mut V, ExitCode, &mut Context<V>) + Clone + 'static,
+    ) -> Finish {
+        self.finish.for_child(move |code, cx| {
+            let (view, ended) = (view.clone(), ended.clone());
+            cx.defer(move |cx| {
+                ignore_closed_view(view.update(cx, |view, cx| ended(view, code, cx)));
+            });
+        })
     }
 
     pub(crate) fn request(
@@ -101,8 +112,8 @@ impl Close {
 
     pub(crate) fn finish_if_ready(&self, busy: bool, code: ExitCode, cx: &mut App) -> bool {
         if self.requested && !busy {
-            let exit = Rc::clone(&self.exit);
-            cx.defer(move |cx| exit(code, cx));
+            let finish = self.finish.clone();
+            cx.defer(move |cx| finish.call(code, cx));
             return true;
         }
         false
@@ -143,18 +154,6 @@ pub(crate) fn raise(child: Option<AnyWindowHandle>, cx: &mut App) -> bool {
         ignore_closed_view(child.update(cx, |_, window, _| window.activate_window()));
     });
     true
-}
-
-/// The [`Finish`] of a child window of `view`: run `finish` on `view` once the child releases
-/// its window borrow.
-pub(crate) fn finish_to<V: 'static>(
-    view: WeakEntity<V>,
-    finish: impl Fn(&mut V, ExitCode, &mut Context<V>) + Clone + 'static,
-) -> Finish {
-    Finish::new(move |code, cx| {
-        let (view, finish) = (view.clone(), finish.clone());
-        cx.defer(move |cx| ignore_closed_view(view.update(cx, |view, cx| finish(view, code, cx))));
-    })
 }
 
 pub(crate) fn receive<V: 'static, T: 'static>(
@@ -538,8 +537,8 @@ mod tests {
     use gpui_kit::{AnyWindowHandle, AppContext as _, TestAppContext};
 
     use super::Close;
-    use crate::ExitCode;
     use crate::window::OpenError;
+    use crate::{ExitCode, Finish};
 
     /// The exit code each test closes with.
     const CODE: ExitCode = ExitCode::Resolved;
@@ -649,7 +648,7 @@ mod tests {
     fn recording() -> (Close, Rc<Cell<Option<ExitCode>>>) {
         let exited = Rc::new(Cell::new(None));
         let record = Rc::clone(&exited);
-        (Close::new(move |code, _| record.set(Some(code))), exited)
+        (Close::new(Finish::new(move |code, _| record.set(Some(code)))), exited)
     }
 
     fn refused() -> Result<(AnyWindowHandle, ()), OpenError> {

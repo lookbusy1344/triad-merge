@@ -29,7 +29,7 @@ use crate::load_error::LoadError;
 use crate::pick_list::{self, State};
 use crate::tool_window::{self, Note};
 use crate::window::{OpenError, Opening, WindowSettings};
-use crate::{ExitCode, ignore_closed_view, strings, tooltip};
+use crate::{ExitCode, Finish, ignore_closed_view, strings, tooltip};
 use gpui_kit::SharedString;
 use merge_session::resolve::ConflictPair;
 
@@ -193,14 +193,10 @@ pub struct HistoryWindow {
     selection: pick_list::Selection,
 }
 
-/// Open the history window on `start` and list the versions. `exit` ends the run.
+/// Open the history window on `start` and list the versions. `finish` gets the end of the run.
 ///
 /// The task fails when the platform refuses the window.
-pub fn start(
-    start: HistoryStart,
-    exit: impl Fn(ExitCode, &mut App) + 'static,
-    cx: &mut App,
-) -> Opening<HistoryWindow> {
+pub fn start(start: HistoryStart, finish: Finish, cx: &mut App) -> Opening<HistoryWindow> {
     let title = SharedString::from(strings::history_title(&start.path.to_string_lossy()));
     let opening = tool_window::open(
         start.settings.theme,
@@ -211,7 +207,7 @@ pub fn start(
         cx,
         move |focus, _| HistoryWindow {
             start,
-            close: tool_window::Close::new(exit),
+            close: tool_window::Close::new(finish),
             fit: Fit::default(),
             title,
             file: None,
@@ -330,7 +326,7 @@ impl HistoryWindow {
             ..crate::form::diff_settings(title, options, base, origins, Some(RepoKind::Jj))
         };
         self.loading = true;
-        let finish = tool_window::finish_to(cx.weak_entity(), |this, _, cx| this.compared(cx));
+        let finish = self.close.child_finish(cx.weak_entity(), |this, _, cx| this.compared(cx));
         let opening = conflict_view::open(left, right, settings, finish, cx);
         tool_window::receive(opening, Self::opened, cx);
         cx.notify();
