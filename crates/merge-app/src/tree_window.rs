@@ -29,6 +29,7 @@ use merge_session::session::PendingOutput;
 use merge_view::rows::PaneError;
 use vcs::RepoKind;
 
+use crate::closing::problem_of;
 use crate::decorations::Fit;
 use crate::file_list::{FileEvent, FileList};
 use crate::recovery::{JournalTasks, Journaled};
@@ -286,7 +287,7 @@ pub fn start(start: TreeStart, finish: Finish, cx: &mut App) -> Opening<TreeWind
         window_bounds: Some(crate::window_bounds(settings.window_size, cx)),
         ..crate::menu_bar::window_options()
     };
-    open_window(options, cx, move |window, cx| {
+    open_window(options, &finish.clone(), cx, move |window, cx| {
         window.set_window_title(&title);
         let view = cx
             .new(|cx| TreeWindow::new(Arc::new(tree), settings, first, title, finish, window, cx));
@@ -298,7 +299,7 @@ pub fn start(start: TreeStart, finish: Finish, cx: &mut App) -> Opening<TreeWind
             this.files.focus_handle(cx).focus(window, cx);
         });
         let this = view.downgrade();
-        window.on_window_should_close(cx, move |window, cx| {
+        crate::closing::on_close(window, cx, move |window, cx| {
             ignore_closed_view(this.update(cx, |this, cx| this.cancel(&Cancel, window, cx)));
             false
         });
@@ -605,6 +606,7 @@ impl TreeWindow {
         let tree = Arc::clone(&self.tree);
         self.journal.cancel();
         let mut recovery = self.recovery.take();
+        let writing = self.finish.begin_write();
         self.saving = Some(cx.spawn_in(window, async move |this, cx| {
             let (written, recovery) = cx
                 .background_spawn(async move {
@@ -612,13 +614,13 @@ impl TreeWindow {
                     if let Some(recovery) = &mut recovery {
                         flush(recovery, &tree);
                     }
-                    (write(&tree, &pending, &dropped), recovery)
+                    (writing.run(|| write(&tree, &pending, &dropped), problem_of), recovery)
                 })
                 .await;
             ignore_closed_view(this.update_in(cx, |this, window, cx| {
                 this.recovery = recovery;
                 this.journal_returned(cx);
-                this.saved(written, changes, after, window, cx);
+                written.show(|written| this.saved(written, changes, after, window, cx));
                 this.journal_after_save(window, cx);
             }));
         }));

@@ -109,7 +109,38 @@ fn a_selection_between_equal_directories_ends_without_a_window(cx: &mut TestAppC
 #[gpui_kit::test]
 fn the_window_that_the_open_dialog_starts_closes_at_its_end(cx: &mut TestAppContext) {
     let dir = files();
-    let (opened, finished) = open(cx, form(Window::OpenDialog, dir.path()));
+    let (dialog, finished) = filled_dialog(cx, dir.path());
+    common::click_and_wait(cx, dialog, START_ID);
+    assert_eq!(windows::<OpenDialog>(cx).len(), 0);
+    let (merge, _) = common::only_window::<MergeWindow>(cx);
+    press_and_wait(cx, merge, "secondary-w");
+    assert_eq!(finished.codes(), [ExitCode::Cancelled]);
+    assert_eq!(cx.windows().len(), 0);
+}
+
+#[gpui_kit::test]
+fn a_dialog_removed_at_any_step_of_its_start_ends_one_time_with_no_window(cx: &mut TestAppContext) {
+    let dir = files();
+    for steps in 0.. {
+        let (dialog, finished) = filled_dialog(cx, dir.path());
+        act(cx, dialog, |window, cx| window.click(START_ID, cx));
+        let starting = (0..steps).all(|_| cx.executor().tick());
+        let removed = dialog.update(cx, |_, window, _| window.remove_window());
+        cx.run_until_parked();
+        if removed.is_err() {
+            assert_eq!(windows::<MergeWindow>(cx).len(), 1, "the merge took the place");
+            assert_eq!(finished.codes(), []);
+            break;
+        }
+        assert!(starting, "the dialog closes when the merge opens");
+        assert_eq!(finished.codes(), [ExitCode::Cancelled], "after {steps} steps");
+        assert_eq!(cx.windows().len(), 0, "after {steps} steps");
+    }
+}
+
+/// The open dialog with the files of `dir` in its slots.
+fn filled_dialog(cx: &mut TestAppContext, dir: &Path) -> (AnyWindowHandle, Finished) {
+    let (opened, finished) = open(cx, form(Window::OpenDialog, dir));
     let dialog = opened.expect("the form opens").expect("a window opens");
     act(cx, dialog, |window, cx| {
         for (slot, name) in [
@@ -119,13 +150,9 @@ fn the_window_that_the_open_dialog_starts_closes_at_its_end(cx: &mut TestAppCont
             (Slot::Output, "output"),
         ] {
             window.click(slot.id(), cx);
-            window.input(&dir.path().join(name).to_string_lossy(), cx);
+            window.input(&dir.join(name).to_string_lossy(), cx);
         }
     });
-    common::click_and_wait(cx, dialog, START_ID);
-    assert_eq!(windows::<OpenDialog>(cx).len(), 0);
-    let (merge, _) = common::only_window::<MergeWindow>(cx);
-    press_and_wait(cx, merge, "secondary-w");
-    assert_eq!(finished.codes(), [ExitCode::Cancelled]);
-    assert_eq!(cx.windows().len(), 0);
+    cx.run_until_parked();
+    (dialog, finished)
 }

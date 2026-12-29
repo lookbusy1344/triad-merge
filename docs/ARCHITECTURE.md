@@ -486,6 +486,7 @@ The top panes are rows, not editors. `pane_scroll`, `row_wrap` and `sideways` sc
 - `conflict_view`: opens the diffs of triad. If the conflict of a side opens as a merge (spec §7.5.4), it opens the merge window in place of the diff window. That window holds a `StandIn`, the diff that Show as diff puts in as the root view of the window. All other diffs open `diff_window`.
 - `form`: loads the inputs of each `WindowForm` and opens its window in an application that runs (`open_form`). It does not exit the process.
 - `run`: the process around a form: the platform start, the messages on stderr and the exit code.
+- `closing`: what the close button of each window does (`on_close`), the same close on the request of another application (`request_close`), and the end of a window that something removes without a question (`on_removed`).
 - `child_window`: a window that a window opens over itself and waits on, such as the merge window of Resolve over the diff. The `Finish` of the child runs on the parent, which then closes the child.
 - `dir_window`, `stack_window`, `history_window`, `absorb_window`, `split_window`, `converge_window`, `whole_window`, `image_window`: tool windows. `whole_window` keeps or drops a path that `edit` offers whole. `image_window` shows two versions of an image, from `diff LEFT RIGHT` or the directory and evolog windows. `ImagePair::decode` decodes each side to one frame before the window opens, off the UI thread. The directory window lists two directories, the changes of the working copy, or the edits of a jj change since an earlier version (`diff --since`).
 - `tree_window`: `edit` on three directories, and `stage`, `unstage` and `discard` of git (`git_start`). It holds a merge window for each file as a page (`window/page.rs`), and saves and closes for all of them. `file_list` is the list next to the panes.
@@ -534,6 +535,7 @@ The library for another GPUI application, the host. [embedding.md](embedding.md)
 
 - `Request` names a window and its inputs. It becomes an `invocation::Window` with the options of the config file.
 - `open` settles the form through `merge_cli::prepare`, as the command does. Then it calls `merge_app::open_form`. Both load off the UI thread.
+- `close` asks a window to close, through `merge_app::request_close`.
 - `End` gives the outcome, the reports and the problems to the callback of the host.
 - `init` calls `merge_app::init_embedded`, and fixes the language and the time offset.
 - `examples/host.rs` is a host with two buttons.

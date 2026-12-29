@@ -8,6 +8,7 @@ use merge_session::ending::{self, After, Closing, Next, Undone};
 use merge_session::jj_native::CommitEffect;
 use merge_session::session::{CannotSave, SaveJob};
 
+use crate::closing::problem_of;
 use crate::recovery::Journaled as _;
 use crate::strings::prompt;
 use crate::{ExitCode, Save, SaveAndExit, SaveCopyAs, ignore_closed_view, strings};
@@ -166,13 +167,16 @@ impl MergeWindow {
         };
         let path = path.to_owned();
         let before = self.copying.take();
+        let writing = self.finish.begin_write();
         self.copying = Some(cx.spawn_in(window, async move |this, cx| {
             if let Some(before) = before {
                 before.await;
             }
-            let written = cx.background_spawn(async move { pending.write(&path) }).await;
+            let written = cx
+                .background_spawn(async move { writing.run(|| pending.write(&path), problem_of) })
+                .await;
             ignore_closed_view(this.update_in(cx, |this, window, cx| {
-                this.copy_written(written, unresolved, window, cx);
+                written.show(|written| this.copy_written(written, unresolved, window, cx));
             }));
         }));
     }
@@ -237,14 +241,15 @@ impl MergeWindow {
             Err(CannotSave::Saving | CannotSave::Ended | CannotSave::ReadOnly) => return,
         };
         self.set_saving(true, cx);
+        let Some(previewing) = self.finish.read_repository(cx, move || {
+            let mut job = job;
+            let previewed = job.preview();
+            (job, previewed)
+        }) else {
+            return;
+        };
         self.save_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let (job, previewed) = cx
-                .background_spawn(async move {
-                    let mut job = job;
-                    let previewed = job.preview();
-                    (job, previewed)
-                })
-                .await;
+            let (job, previewed) = previewing.await;
             ignore_closed_view(this.update_in(cx, |this, window, cx| {
                 this.save_task = None;
                 let changed: Vec<CommitEffect> = match previewed {
@@ -358,21 +363,28 @@ impl MergeWindow {
             self.journal_after_save(window, cx);
             return;
         };
+        let writing = self.finish.begin_write();
         cx.spawn_in(window, async move |this, cx| {
-            let updated = cx.background_spawn(async move { commit.update_working_copy() }).await;
-            ignore_closed_view(this.update_in(cx, |this, window, cx| match updated {
-                Ok(freshness) => {
-                    tracing::info!(?freshness, "updated the working copy");
-                    this.session.end_update();
-                    this.lock_result(cx);
-                    this.step(ending::working_copy_updated(code, after), window, cx);
-                    this.journal_after_save(window, cx);
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "cannot update the working copy");
-                    let detail = crate::error_text::describe(&error);
-                    Self::offer_update(code, after, Some(detail), window, cx);
-                }
+            let updated = cx
+                .background_spawn(async move {
+                    writing.run(|| commit.update_working_copy(), problem_of)
+                })
+                .await;
+            ignore_closed_view(this.update_in(cx, |this, window, cx| {
+                updated.show(|updated| match updated {
+                    Ok(freshness) => {
+                        tracing::info!(?freshness, "updated the working copy");
+                        this.session.end_update();
+                        this.lock_result(cx);
+                        this.step(ending::working_copy_updated(code, after), window, cx);
+                        this.journal_after_save(window, cx);
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "cannot update the working copy");
+                        let detail = crate::error_text::describe(&error);
+                        Self::offer_update(code, after, Some(detail), window, cx);
+                    }
+                })
             }));
         })
         .detach();
@@ -435,19 +447,26 @@ impl MergeWindow {
         if let Some(watch) = &mut self.output_watch {
             watch.saving();
         }
+        let writing = self.finish.begin_write();
         self.save_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let saved = cx.background_spawn(async move { job.run() }).await;
+            let saved = cx
+                .background_spawn(async move {
+                    writing.run(|| job.run(), |saved| problem_of(saved.outcome()))
+                })
+                .await;
             ignore_closed_view(this.update_in(cx, |this, window, cx| {
-                this.save_task = None;
-                let next = this.session.saved(saved);
-                this.journal_returned(cx);
-                this.lock_result(cx);
-                // The session goes on: OUTPUT may hold the save's write now.
-                if !matches!(next, Next::Finish { .. }) {
-                    this.stamp_output(window, cx);
-                }
-                this.step(next, window, cx);
-                this.journal_after_save(window, cx);
+                saved.show(|saved| {
+                    this.save_task = None;
+                    let next = this.session.saved(saved);
+                    this.journal_returned(cx);
+                    this.lock_result(cx);
+                    // The session goes on: OUTPUT may hold the save's write now.
+                    if !matches!(next, Next::Finish { .. }) {
+                        this.stamp_output(window, cx);
+                    }
+                    this.step(next, window, cx);
+                    this.journal_after_save(window, cx);
+                })
             }));
         }));
     }
@@ -475,6 +494,7 @@ impl MergeWindow {
         cx: &mut Context<Self>,
     ) {
         tracing::error!(detail, "cannot save");
+        self.finish.problem_shown(&detail);
         let answers = undone.answers();
         let labels: Vec<PromptButton> =
             answers.iter().map(|&answer| prompt::button(failed_label(answer))).collect();
@@ -484,6 +504,7 @@ impl MergeWindow {
         let finish = self.finish.clone();
         cx.spawn(async move |this, cx| {
             let answer = answer.await.ok().and_then(|answer| answers.get(answer).copied());
+            let untold = finish.problem_answered(&detail);
             let next = ending::failure_answered(answer, undone, after);
             // Quit, or an alert that closed with its window, ends the session; so does a
             // window gone before the answer could reach it.
@@ -495,7 +516,9 @@ impl MergeWindow {
                     .is_ok_and(|updated| updated.is_ok());
             if !handled {
                 cx.update(|cx| {
-                    finish.problem(&detail);
+                    if untold {
+                        finish.problem(&detail);
+                    }
                     finish.call(ExitCode::Error, cx);
                 });
             }

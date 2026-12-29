@@ -5,8 +5,8 @@
 //! the close button leaves OUTPUT alone and ends it with 2.
 
 use gpui_kit::{
-    App, AppContext as _, ClickEvent, Context, ElementId, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Render, SharedString, Window, px,
+    App, ClickEvent, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, Render, SharedString, Window, px,
 };
 use merge_config::settings::{Colours, Theme};
 use merge_core::merge3::{LEFT, RIGHT};
@@ -14,6 +14,7 @@ use merge_session::edit::Target;
 use merge_session::io::WriteError;
 use merge_view::status::Role;
 
+use crate::closing::problem_of;
 use crate::decorations::Fit;
 use crate::pick_list::{self, State};
 use crate::tool_window::{self, Note};
@@ -66,11 +67,14 @@ pub fn start(start: WholeStart, finish: Finish, cx: &mut App) -> Opening<WholeWi
     let WholeStart { title, target, theme, colours } = start;
     let title = strings::visible(&strings::shown_path(&title).into_owned().into());
     tool_window::open(
-        theme,
-        colours,
-        gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
-        Some(title.clone()),
+        tool_window::Look {
+            theme,
+            colours,
+            size: gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
+            title: Some(title.clone()),
+        },
         |this: &mut WholeWindow, _, cx| this.close_requested(cx),
+        &finish.clone(),
         cx,
         move |focus, _| {
             let mut selection = pick_list::Selection::new(focus);
@@ -102,8 +106,12 @@ impl WholeWindow {
         self.saving = true;
         let target = self.target.clone();
         let side = if self.selection.is_selected(LEFT) { LEFT } else { RIGHT };
-        let saved = cx.background_spawn(async move { target.write_whole(side) });
-        tool_window::receive(saved, Self::saved, cx);
+        let finish = self.close.finish();
+        let Some(saved) = finish.write_repository(cx, move || target.write_whole(side), problem_of)
+        else {
+            return;
+        };
+        tool_window::receive_written(saved, finish, Self::saved, cx);
         cx.notify();
     }
 

@@ -4,7 +4,7 @@
 //! one window, and the merge window's end is the diff's end.
 
 use camino::Utf8Path;
-use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity, Render, SharedString, Task, Window};
+use gpui_kit::{AnyWindowHandle, App, Entity, Render, SharedString, Task, Window};
 use merge_core::document::MergeDocument;
 use merge_core::text::Text;
 use merge_session::resolve::ConflictPair;
@@ -87,7 +87,9 @@ pub fn open(
     let titles = [&left, &right].map(|side| SharedString::from(side.origin.name().into_owned()));
     // A clone of `Text` shares its bytes.
     let resolved = right.text.clone();
-    let loading = cx.background_spawn(async move { plan.load(titles, resolved) });
+    let Some(loading) = finish.read_repository(cx, move || plan.load(titles, resolved)) else {
+        return Task::ready(Err(OpenError::ParentClosed));
+    };
     cx.spawn(async move |cx| match loading.await {
         Ok((doc, merge)) => {
             let stands_for = Some(Box::new(StandIn::new(left, right, settings)));

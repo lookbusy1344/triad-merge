@@ -21,8 +21,8 @@ use std::rc::Rc;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity, FocusHandle,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div,
+    AnyElement, App, ClickEvent, Context, ElementId, Entity, FocusHandle, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Window, div,
 };
 use merge_session::jj_native::{
     AbsorbHunk, AbsorbRequest, Absorbed, Destination, Goes, HunkChoice, LineTo, Placement, Rewrite,
@@ -33,6 +33,7 @@ use merge_session::resolve::ResolveError;
 use merge_session::route_json::ReviewEvent;
 use vcs::{ChangeInfo, IdKind};
 
+use crate::closing::problem_of;
 use crate::diff_window::DiffWindow;
 use crate::file_list::RouteMenu;
 use crate::new_commits::{self, NewCommits};
@@ -447,7 +448,7 @@ impl AbsorbWindow {
         let (cwd, paths, into, from, discovery) =
             (cwd.clone(), paths.clone(), into.clone(), from.clone(), discovery.clone());
         let placement = self.host.placement;
-        let ran = cx.background_spawn(async move {
+        let run = move || {
             let request = AbsorbRequest {
                 into: into.as_deref(),
                 from: from.as_deref(),
@@ -460,8 +461,17 @@ impl AbsorbWindow {
                 ..AbsorbRequest::default()
             };
             merge_session::jj_native::absorb(&cwd, &paths, &request, &discovery)
-        });
-        tool_window::receive(ran, move |this, ran, cx| this.ran(ran, apply, cx), cx);
+        };
+        let problems = move |ran: &_| if apply { problem_of(ran) } else { Vec::new() };
+        let Some(ran) = self.host.finish().write_repository(cx, run, problems) else {
+            return;
+        };
+        tool_window::receive_written(
+            ran,
+            self.host.finish(),
+            move |this, ran, cx| this.ran(ran, apply, cx),
+            cx,
+        );
         cx.notify();
     }
 

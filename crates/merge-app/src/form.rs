@@ -100,6 +100,7 @@ fn window<V: 'static>(
 /// Open the window of `form` in the application `cx`, which runs already. The inputs load off
 /// the UI thread. The task gives the window, or none when the form has nothing to show or
 /// opens a window for each file in turn. Keep or detach the task: a drop stops the open.
+/// To close a window that is open at the drop, use [`Finish::close_unless_claimed`].
 ///
 /// `watching` tells whether the windows watch their files on disk.
 /// `finish` gets the code of the form's end, once, after its window closes. `report` gets the
@@ -124,11 +125,8 @@ pub fn open_form(
             Ok(None)
         }
         Loaded::Window(open) => {
-            let (finish, window) = finish.closing();
-            let outlet = Outlet { finish, report: Rc::new(report) };
-            let opened = cx.update(|cx| open(outlet, cx)).await?;
-            window.set(opened);
-            Ok(opened)
+            let outlet = Outlet { finish: finish.closing(), report: Rc::new(report) };
+            Ok(cx.update(|cx| open(outlet, cx)).await?)
         }
     })
 }

@@ -706,13 +706,38 @@ pub enum OpenError {
     Panes(#[from] PaneError),
     #[error("cannot open the window: {0}")]
     Window(#[from] anyhow::Error),
+    /// The window that asked for this one closed first.
+    #[error("the window that opens this one is closed")]
+    ParentClosed,
 }
 
 /// A window the platform is opening: it gives the window and its view once open.
 pub type Opening<V> = Task<Result<(AnyWindowHandle, Entity<V>), OpenError>>;
 
-/// Open a window through gpui-kit, which builds its view once the platform opens it.
+/// Open a window whose end goes to `finish`, which owns the window from its creation.
 pub(crate) fn open_window<V: Render>(
+    options: WindowOptions,
+    finish: &Finish,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+) -> Opening<V> {
+    if finish.is_over() {
+        return Task::ready(Err(OpenError::ParentClosed));
+    }
+    let (finish, opening) = (finish.clone(), finish.begin_open());
+    let task = open_unowned_window(options, cx, move |window, cx| {
+        finish.own(window.window_handle(), cx);
+        build(window, cx)
+    });
+    cx.spawn(async move |_| {
+        let opened = task.await;
+        drop(opening);
+        opened
+    })
+}
+
+/// Open a window that has no end, through gpui-kit.
+pub(crate) fn open_unowned_window<V: Render>(
     options: WindowOptions,
     cx: &mut App,
     build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
@@ -979,7 +1004,7 @@ pub fn open(
     };
     let options =
         WindowOptions { window_bounds: Some(window_bounds), ..crate::menu_bar::window_options() };
-    open_window(options, cx, move |window, cx| {
+    open_window(options, &finish.clone(), cx, move |window, cx| {
         let view = cx.new(|cx| MergeWindow::new(doc, panes, rows, &settings, finish, window, cx));
         show(&view, window, cx);
         view.update(cx, |this, cx| {
@@ -1003,7 +1028,7 @@ pub(crate) fn show(view: &Entity<MergeWindow>, window: &mut Window, cx: &mut App
     result.update(cx, |state, cx| state.focus(window, cx));
     // Closing the window is Cancel, which decides whether and how the session ends.
     let this = view.downgrade();
-    window.on_window_should_close(cx, move |window, cx| {
+    crate::closing::on_close(window, cx, move |window, cx| {
         ignore_closed_view(this.update(cx, |this, cx| this.cancel(window, cx)));
         false
     });

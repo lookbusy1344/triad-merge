@@ -35,6 +35,7 @@ use merge_session::resolve::ResolveError;
 use merge_session::{converge_json, converge_report};
 use vcs::{CommitId, IdKind, VcsError};
 
+use crate::closing::problem_of;
 use crate::decorations::Fit;
 use crate::menu_button::{Item as MenuItem, RightClickMenu, Run};
 use crate::pick_list::{self, Activate, Framed, Part, State};
@@ -290,11 +291,14 @@ pub fn start(
     cx: &mut App,
 ) -> Opening<ConvergeWindow> {
     let opening = tool_window::open(
-        start.settings.theme,
-        start.settings.colours,
-        gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
-        Some(strings::converge_title()),
+        tool_window::Look {
+            theme: start.settings.theme,
+            colours: start.settings.colours,
+            size: gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
+            title: Some(strings::converge_title()),
+        },
         ConvergeWindow::close_requested,
+        &finish.clone(),
         cx,
         move |focus, cx| ConvergeWindow {
             start,
@@ -712,9 +716,11 @@ impl ConvergeWindow {
         self.job = Some(Job::List);
         let ConvergeStart { cwd, revsets, discovery, .. } = &self.start;
         let (cwd, revsets, discovery) = (cwd.clone(), revsets.clone(), discovery.clone());
-        let listed = cx.background_spawn(async move {
+        let Some(listed) = self.close.finish().read_repository(cx, move || {
             merge_session::jj_native::divergences(&cwd, &revsets, &discovery)
-        });
+        }) else {
+            return;
+        };
         tool_window::receive(listed, Self::listed, cx);
         cx.notify();
     }
@@ -909,9 +915,11 @@ impl ConvergeWindow {
         let (cwd, revsets, discovery) = (cwd.clone(), revsets.clone(), discovery.clone());
         let run = self.run;
         self.preview = Some(Preview::Running);
-        let previewed = cx.background_spawn(async move {
+        let Some(previewed) = self.close.finish().read_repository(cx, move || {
             (run, converge_plans(&cwd, &revsets, &plans, ConvergeMode::DryRun, &discovery))
-        });
+        }) else {
+            return;
+        };
         tool_window::receive(previewed, Self::previewed, cx);
     }
 
@@ -1348,14 +1356,18 @@ impl ConvergeWindow {
         let (cwd, revsets, discovery) = (cwd.clone(), revsets.clone(), discovery.clone());
         self.job = Some(Job::Write);
         self.note = None;
-        let written = cx.background_spawn(async move {
-            converge_plans(&cwd, &revsets, &plans, ConvergeMode::WriteAt(&operation), &discovery)
-        });
+        let write = move || {
+            let mode = ConvergeMode::WriteAt(&operation);
+            converge_plans(&cwd, &revsets, &plans, mode, &discovery)
+        };
+        let Some(written) = self.close.finish().write_repository(cx, write, problem_of) else {
+            return;
+        };
         cx.spawn_in(window, async move |this, cx| {
             let outcome = written.await;
-            ignore_closed_view(
-                this.update_in(cx, |this, window, cx| this.wrote(outcome, window, cx)),
-            );
+            ignore_closed_view(this.update_in(cx, |this, window, cx| {
+                outcome.show(|outcome| this.wrote(outcome, window, cx));
+            }));
         })
         .detach();
         cx.notify();

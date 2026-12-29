@@ -119,11 +119,14 @@ pub fn start(start: DirStart, finish: Finish, cx: &mut App) -> Opening<DirWindow
     let title = start.title.as_deref().filter(|title| !title.is_empty());
     let title = title.map_or_else(strings::dirs_title, |title| escaped(title).into_owned().into());
     let opening = tool_window::open(
-        start.settings.theme,
-        start.settings.colours,
-        gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
-        Some(title.clone()),
+        tool_window::Look {
+            theme: start.settings.theme,
+            colours: start.settings.colours,
+            size: gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
+            title: Some(title.clone()),
+        },
         |this: &mut DirWindow, _, cx| this.close_requested(cx),
+        &finish.clone(),
         cx,
         move |focus, _| DirWindow {
             start,
@@ -498,7 +501,11 @@ impl DirWindow {
         self.listing = ListJob::Running;
         let (source, cwd) = (self.source_owned(), self.start.cwd.clone());
         let discovery = self.start.discovery.clone();
-        let listed = cx.background_spawn(async move { list(&source, &cwd, &discovery) });
+        let Some(listed) =
+            self.close.finish().read_repository(cx, move || list(&source, &cwd, &discovery))
+        else {
+            return;
+        };
         tool_window::receive(listed, Self::arrived_list, cx);
         cx.notify();
     }
@@ -601,8 +608,8 @@ impl DirWindow {
         let (diff, base) = (self.start.diff.clone(), self.start.settings.clone());
         self.loading = true;
         let finish = self.close.child_finish(cx.weak_entity(), |this, _, cx| this.compared(cx));
-        let opening = open_loaded(loaded, diff, base, self.start.watch, finish, cx);
-        tool_window::receive(opening, Self::opened, cx);
+        let opening = open_loaded(loaded, diff, base, self.start.watch, finish.clone(), cx);
+        tool_window::receive_child(opening, finish, Self::opened, cx);
         cx.notify();
     }
 

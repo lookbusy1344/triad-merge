@@ -298,6 +298,39 @@ fn a_saved_window_takes_no_second_save_while_the_next_file_loads(cx: &mut TestAp
     assert_eq!(exits.borrow().as_slice(), []);
 }
 
+fn remove(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    act(cx, window, |window, _| window.remove_window());
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_removed_window_ends_the_run_with_2(cx: &mut TestAppContext) {
+    let fixture = stopped(&["a.txt", "b.txt"]);
+    let exits = start(cx, &fixture);
+    let (first, _) = the_window(cx);
+    remove(cx, first);
+    assert_eq!(windows(cx), []);
+    assert_eq!(exits.borrow().as_slice(), [ExitCode::Cancelled]);
+}
+
+#[gpui_kit::test]
+fn a_saved_window_removed_while_the_next_file_loads_ends_the_run(cx: &mut TestAppContext) {
+    let fixture = stopped(&["a.txt", "b.txt"]);
+    let exits = start(cx, &fixture);
+    let (first, _) = the_window(cx);
+    // Remove the window when its file is on disk, before the next file loads.
+    press(cx, first, "secondary-alt-down");
+    press(cx, first, "secondary-1");
+    act(cx, first, |window, cx| window.press("secondary-q", cx));
+    let saved = fixture.root().join("a.txt");
+    while std::fs::read(&saved).ok().as_deref() != Some(b"left\n") {
+        assert!(cx.executor().tick(), "the save runs");
+    }
+    remove(cx, first);
+    assert_eq!(windows(cx), [], "the next file opens no window");
+    assert_eq!(exits.borrow().as_slice(), [ExitCode::Cancelled]);
+}
+
 #[gpui_kit::test]
 fn a_save_closes_its_merge_window_and_leaves_the_about_window_open(cx: &mut TestAppContext) {
     let fixture = stopped(&["a.txt", "b.txt"]);

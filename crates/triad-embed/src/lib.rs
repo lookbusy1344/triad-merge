@@ -100,7 +100,8 @@ pub enum Outcome {
     Done,
     /// The user finished, and conflicts stay.
     Conflicts,
-    /// The user closed a merge window without a save.
+    /// The user closed a merge window without a save, or the host removed a window of the
+    /// request.
     Cancelled,
     /// A step failed, such as a save. [`End::problems`] tells why.
     Failed,
@@ -148,9 +149,18 @@ pub enum OpenError {
 
 /// Open the window of `request`. Files and repositories load off the UI thread. The task
 /// gives the window, or none when the request has nothing to show or opens a window for each
-/// file in turn. Keep or detach the task: a drop stops the open.
+/// file in turn. Keep or detach the task. A drop before the task is done stops the open, closes
+/// the window if it is open already, and `on_end` does not run.
 ///
-/// `on_end` runs one time, after the last window of the request closes.
+/// `on_end` runs one time, after the last window of the request closes and its last write is
+/// done. A request owns the
+/// window that it opens, the windows that open from it, and for [`Request::resolve`] the window
+/// of each file. The About window belongs to no request: all windows share one, and it can stay
+/// open after the end.
+///
+/// [`close`] asks a window to close. A host can also remove the window that the task gives
+/// (`Window::remove_window`), which asks nothing. A save that runs continues. The windows that opened from it then close,
+/// and the request ends with [`Outcome::Cancelled`].
 ///
 /// # Errors
 ///
@@ -187,9 +197,26 @@ pub fn open(
         };
         let (finish, reports) = finish(on_end);
         let report = move |text: &str| reports.borrow_mut().push(text.to_owned());
-        let opening = cx.update(|cx| merge_app::open_form(form, watching, finish, report, cx));
-        Ok(opening.await?)
+        let (claim, opening) = cx.update(|cx| {
+            let claim = finish.close_unless_claimed(cx);
+            (claim, merge_app::open_form(form, watching, finish, report, cx))
+        });
+        let opened = opening.await?;
+        // The channel has room for the one message, and its receiver waits for it.
+        let _ = claim.try_send(());
+        Ok(opened)
     })
+}
+
+/// Ask `window`, a window of triad, to close, as its close button does. The window asks about
+/// unsaved work, and it stays open while the user keeps the work or a window that it opened
+/// is open. The end of the request goes to the `on_end` of [`open`].
+///
+/// False, and nothing occurs, for a window that triad did not open from a request, for a
+/// closed window, and in an update of `window` itself. Thus a host can call it for each window
+/// of the application.
+pub fn close(window: AnyWindowHandle, cx: &mut App) -> bool {
+    merge_app::request_close(window, cx)
 }
 
 /// The texts that the windows of one request give, until its end takes them. The callbacks

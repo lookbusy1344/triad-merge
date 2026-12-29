@@ -30,8 +30,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, IntoElement,
-    ParentElement as _, Render, SharedString, Window,
+    AnyElement, App, ClickEvent, Context, Entity, FocusHandle, IntoElement, ParentElement as _,
+    Render, SharedString, Window,
 };
 use merge_session::jj_native::{
     AbsorbRequest, Absorbed, HunkChoice, LineTo, Placement, Split, SplitChange, SplitRequest,
@@ -43,6 +43,7 @@ use merge_session::route_json::ReviewEvent;
 use vcs::{ChangeInfo, IdKind, RepoKind};
 
 use crate::absorb_window::{self, AbsorbStart, AbsorbWindow, Handed};
+use crate::closing::problem_of;
 use crate::diff_window::DiffWindow;
 use crate::file_list::RouteMenu;
 use crate::new_commits::{self, NewCommits};
@@ -258,7 +259,7 @@ impl SplitWindow {
         let (cwd, rev, paths, discovery) =
             (cwd.clone(), rev.clone(), paths.clone(), discovery.clone());
         let placement = self.host.placement;
-        let listing = cx.background_spawn(async move {
+        let Some(listing) = self.host.finish().read_repository(cx, move || {
             let request = AbsorbRequest {
                 from: rev.as_deref(),
                 choices: &choices,
@@ -269,7 +270,9 @@ impl SplitWindow {
                 ..AbsorbRequest::default()
             };
             merge_session::jj_native::absorb(&cwd, &paths, &request, &discovery)
-        });
+        }) else {
+            return;
+        };
         cx.spawn_in(window, async move |this, cx| {
             let listing = listing.await;
             crate::ignore_closed_view(
@@ -373,7 +376,7 @@ impl SplitWindow {
         let (cwd, rev, paths, discovery) =
             (cwd.clone(), rev.clone(), paths.clone(), discovery.clone());
         let placement = self.host.placement;
-        let ran = cx.background_spawn(async move {
+        let run = move || {
             let request = SplitRequest {
                 rev: rev.as_deref(),
                 paths: &[],
@@ -385,8 +388,17 @@ impl SplitWindow {
                 listed_at: listed_at.as_deref(),
             };
             merge_session::jj_native::split(&cwd, &paths, &request, &discovery)
-        });
-        tool_window::receive(ran, move |this, ran, cx| this.ran(ran, apply, cx), cx);
+        };
+        let problems = move |ran: &_| if apply { problem_of(ran) } else { Vec::new() };
+        let Some(ran) = self.host.finish().write_repository(cx, run, problems) else {
+            return;
+        };
+        tool_window::receive_written(
+            ran,
+            self.host.finish(),
+            move |this, ran, cx| this.ran(ran, apply, cx),
+            cx,
+        );
         cx.notify();
     }
 

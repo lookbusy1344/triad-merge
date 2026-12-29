@@ -8,14 +8,14 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use gpui_kit::{AnyWindowHandle, App, AppContext as _};
+use gpui_kit::{AnyWindowHandle, App};
 use merge_core::document::{MergeDocument, MergeOptions};
 use merge_session::repository::{Discovery, Handoff, RunRepository};
 use merge_session::resolve::Snapshot;
 use merge_session::resolve::{Destination, Opened};
 
 use crate::window::{OpenError, OriginLookup, WindowSettings};
-use crate::{ExitCode, Finish, strings, tool_window};
+use crate::{ExitCode, Finish, closing, strings, tool_window};
 
 /// The run's state between windows.
 pub struct Queue {
@@ -28,6 +28,8 @@ pub struct Queue {
     /// until the next file's window opens: GPUI quits a Linux or Windows application at the
     /// close of its last window.
     window: Option<AnyWindowHandle>,
+    /// The run ended, so no other file opens.
+    ended: bool,
 }
 
 /// Why a file in the queue did not open.
@@ -60,6 +62,7 @@ impl Queue {
             finish,
             unresolved: false,
             window: None,
+            ended: false,
         }
     }
 
@@ -206,7 +209,9 @@ fn saved(queue: &Rc<RefCell<Queue>>, code: ExitCode, cx: &mut App) {
 /// run when none is left.
 fn advance(queue: &Rc<RefCell<Queue>>, cx: &mut App) {
     let finder = queue.borrow().finder.clone();
-    let found = cx.background_spawn(async move { finder.find() });
+    let Some(found) = queue.borrow().finish.read_repository(cx, move || finder.find()) else {
+        return;
+    };
     let queue = Rc::clone(queue);
     cx.spawn(async move |cx| {
         let found = found.await;
@@ -217,6 +222,9 @@ fn advance(queue: &Rc<RefCell<Queue>>, cx: &mut App) {
 
 /// Report the files refused on the way, then open the one found, or end the run.
 fn arrived(queue: &Rc<RefCell<Queue>>, found: Found, cx: &mut App) {
+    if queue.borrow().ended {
+        return;
+    }
     let outer = queue.borrow().finish.clone();
     let report = move |error: &QueueError| outer.problem(&error.to_string());
     for (file, error) in &found.refused {
@@ -246,7 +254,15 @@ fn arrived(queue: &Rc<RefCell<Queue>>, found: Found, cx: &mut App) {
     cx.spawn(async move |cx| {
         let opened = opening.await;
         cx.update(|cx| match opened {
+            Ok((window, _)) if queue.borrow().ended => tool_window::remove(window, cx),
             Ok((window, _)) => {
+                let watched = Rc::clone(&queue);
+                closing::on_removed(window, cx, move |cx| {
+                    let removed = watched.borrow().window == Some(window);
+                    if removed {
+                        end(&watched, ExitCode::Cancelled, cx);
+                    }
+                });
                 let finished = queue.borrow_mut().window.replace(window);
                 if let Some(finished) = finished {
                     tool_window::remove(finished, cx);
@@ -261,9 +277,12 @@ fn arrived(queue: &Rc<RefCell<Queue>>, found: Found, cx: &mut App) {
     .detach();
 }
 
-/// Close the last window and end the run with `code`. The callback runs with the queue
+/// Close the last window and end the run with `code`, one time. The callback runs with the queue
 /// unborrowed, so it may use it.
 fn end(queue: &Rc<RefCell<Queue>>, code: ExitCode, cx: &mut App) {
+    if std::mem::replace(&mut queue.borrow_mut().ended, true) {
+        return;
+    }
     let finished = queue.borrow_mut().window.take();
     if let Some(window) = finished {
         tool_window::remove(window, cx);

@@ -225,10 +225,9 @@ fn opened<V: 'static>(
     open: impl FnOnce(Finish, &mut App) -> Opening<V>,
     cx: &mut App,
 ) -> Task<Result<(), LoadError>> {
-    let (finish, window) = finish.closing();
-    let opening = open(finish, cx);
+    let opening = open(finish.closing(), cx);
     cx.spawn(async move |_| {
-        window.set(Some(opening.await?.0));
+        opening.await?;
         Ok(())
     })
 }
@@ -255,11 +254,11 @@ pub fn open(
         ))),
         ..crate::menu_bar::plain_options()
     };
-    crate::window::open_window(options, cx, move |window, cx| {
+    crate::window::open_window(options, &finish.clone(), cx, move |window, cx| {
         window.set_window_title(&strings::open_title(Mode::default()));
         // Closing the dialog cancels: nothing is written.
         let cancelled = finish.clone();
-        window.on_window_should_close(cx, move |_, cx| {
+        crate::closing::on_close(window, cx, move |_, cx| {
             cancelled.call(ExitCode::Cancelled, cx);
             true
         });
@@ -394,7 +393,10 @@ impl OpenDialog {
     ) {
         self.loading = None;
         match opened {
-            Ok(()) => window.remove_window(),
+            Ok(()) => {
+                self.finish.leave_window();
+                window.remove_window();
+            }
             Err(error) => self.error = Some(crate::error_text::describe(&error).into()),
         }
         cx.notify();

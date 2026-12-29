@@ -675,7 +675,8 @@ impl Namer {
                 let detail = source.to_string();
                 self.say("err-cannot-open-window", &[("detail", Arg::Text(&detail))])
             }
-            OpenError::Panes(_) => error.to_string(),
+            // Neither reaches a window: a pane count marks a bug, and a closed parent shows nothing.
+            OpenError::Panes(_) | OpenError::ParentClosed => error.to_string(),
         }
     }
 

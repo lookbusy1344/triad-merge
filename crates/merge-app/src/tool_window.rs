@@ -4,6 +4,7 @@
 //! window's lists, and an optional footer. Escape in a list, Cancel (⌘W) and Save & Exit (⌘Q)
 //! close the window as its close button does: a tool window has nothing to save.
 
+use crate::closing::Written;
 use crate::decorations::{self, Fit};
 use crate::pick_list;
 use crate::window::{OpenError, Opening};
@@ -34,14 +35,20 @@ const STATUS_PADDING: Pixels = px(4.);
 /// padding of a small button in Zed (`docs/STYLE.md`).
 const NOTE_INSET: Pixels = px(4.);
 
+/// What a tool window looks like when it opens.
+pub(crate) struct Look {
+    pub theme: merge_config::settings::Theme,
+    pub colours: merge_config::settings::Colours,
+    pub size: Size<Pixels>,
+    pub title: Option<SharedString>,
+}
+
 /// Open a tool window of `size` that holds the `theme` setting and `colours`' ID chips. `close` says whether its close
 /// button may close it.
 pub(crate) fn open<V: Render>(
-    theme: merge_config::settings::Theme,
-    colours: merge_config::settings::Colours,
-    size: Size<Pixels>,
-    title: Option<SharedString>,
+    Look { theme, colours, size, title }: Look,
     close: fn(&mut V, &mut Window, &mut Context<V>) -> bool,
+    finish: &Finish,
     cx: &mut App,
     build: impl FnOnce(FocusHandle, &mut Context<V>) -> V + 'static,
 ) -> Opening<V> {
@@ -50,7 +57,7 @@ pub(crate) fn open<V: Render>(
         window_bounds: Some(WindowBounds::Windowed(gpui_kit::Bounds::centered(None, size, cx))),
         ..menu_bar::window_options()
     };
-    crate::window::open_window(options, cx, move |window, cx| {
+    crate::window::open_window(options, finish, cx, move |window, cx| {
         if let Some(title) = title {
             window.set_window_title(&title);
         }
@@ -58,7 +65,7 @@ pub(crate) fn open<V: Render>(
         focus.focus(window, cx);
         let view = cx.new(|cx| build(focus, cx));
         let weak = view.downgrade();
-        window.on_window_should_close(cx, move |window, cx| {
+        crate::closing::on_close(window, cx, move |window, cx| {
             weak.update(cx, |view, cx| close(view, window, cx)).unwrap_or(true)
         });
         view
@@ -76,6 +83,10 @@ impl Close {
         Self { finish, requested: false }
     }
 
+    pub(crate) const fn finish(&self) -> &Finish {
+        &self.finish
+    }
+
     /// The [`Finish`] of a child window of `view`: run `ended` on `view` once the child
     /// releases its window borrow. The problems of the child go to the opener of the tool.
     pub(crate) fn child_finish<V: 'static>(
@@ -83,7 +94,7 @@ impl Close {
         view: WeakEntity<V>,
         ended: impl Fn(&mut V, ExitCode, &mut Context<V>) + Clone + 'static,
     ) -> Finish {
-        self.finish.for_child(move |code, cx| {
+        self.finish.for_kept_child(move |code, cx| {
             let (view, ended) = (view.clone(), ended.clone());
             cx.defer(move |cx| {
                 ignore_closed_view(view.update(cx, |view, cx| ended(view, code, cx)));
@@ -166,6 +177,59 @@ pub(crate) fn receive<V: 'static, T: 'static>(
         ignore_closed_view(this.update(cx, |this, cx| receive(this, result, cx)));
     })
     .detach();
+}
+
+/// [`receive`] for a job that writes. When the window of `finish` is gone, the problems of the
+/// job go to its opener.
+pub(crate) fn receive_written<V: 'static, T: 'static>(
+    task: Task<Written<T>>,
+    finish: &Finish,
+    receive: impl FnOnce(&mut V, T, &mut Context<V>) + 'static,
+    cx: &mut Context<V>,
+) {
+    let finish = finish.clone();
+    cx.spawn(async move |this, cx| {
+        let written = task.await;
+        if finish.is_over() {
+            return;
+        }
+        ignore_closed_view(this.update(cx, |this, cx| {
+            written.show(|result| receive(this, result, cx));
+        }));
+    })
+    .detach();
+}
+
+/// [`receive`] for a window that `V` opens over itself, whose end is `finish`. The window
+/// closes when the view goes, also when another view takes the place of `V` in its window.
+pub(crate) fn receive_child<V: 'static, C: 'static>(
+    opening: Task<Result<(AnyWindowHandle, C), OpenError>>,
+    finish: Finish,
+    receive: impl FnOnce(&mut V, Result<(AnyWindowHandle, C), OpenError>, &mut Context<V>) + 'static,
+    cx: &mut Context<V>,
+) {
+    cx.spawn(async move |this, cx| {
+        let opened = opening.await;
+        let child = opened.as_ref().ok().map(|(child, _)| *child);
+        let received = this.update(cx, |this, cx| {
+            if let Some(child) = child {
+                close_with_view(child, cx);
+            }
+            receive(this, opened, cx);
+        });
+        cx.update(|cx| {
+            if let (Err(_), Some(child)) = (received, child) {
+                remove(child, cx);
+            }
+            finish.received(cx);
+        });
+    })
+    .detach();
+}
+
+/// Close `child` when the view of `cx` goes, unless it has closed already.
+pub(crate) fn close_with_view<V: 'static>(child: AnyWindowHandle, cx: &Context<V>) {
+    cx.on_release(move |_, cx| remove(child, cx)).detach();
 }
 
 /// What the title bar of a tool window shows: the title and the muted `summary` at the left,

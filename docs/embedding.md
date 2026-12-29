@@ -54,9 +54,9 @@ let opening = triad_embed::open(split, |end, cx| reload_graph(end, cx), cx);
 | `Request::split` | The split of a commit |
 | `Request::absorb` | The move of changes into the ancestors of a jj commit |
 
-- `open` gives a task. Keep the task or detach it. If the host drops the task, the open stops.
+- `open` gives a task. Keep the task or detach it. If the host drops the task before it is done, the open stops, a window that is open already closes, and the callback does not run.
 - The task gives an `OpenError` if no window opens. The callback then does not run.
-- The callback runs one time, after the last window of the request closes. `End` holds the outcome, the reports and the problems.
+- The callback runs one time, after the last window of the request closes and the last write is done. `End` holds the outcome, the reports and the problems.
 - Files and repositories load off the UI thread.
 
 ### Show a diff that changes no file
@@ -68,6 +68,24 @@ let diff = Request::diff_file(repository, "src/main.rs", None).read_only();
 ```
 
 No pane then takes an edit. A conflict in the working copy shows its markers, and the window does not offer to resolve it. For the other requests, `open` gives `OpenError::NotReadOnly`, because their windows write.
+
+`read_only()` applies to the files. In a jj repository, `Request::changes` records the working copy in `@` before it lists the files, as each jj command does. This can write an operation to the repository, also with `read_only()`. `Request::diff` and `Request::diff_file` do not record the working copy when they open.
+
+## Close a window
+
+`triad_embed::close(window, cx)` does what the close button of the window does. A window with unsaved work asks the user first, and can stay open. The callback of the request gives the end. The function gives false for a window that is not from triad, so a host can call it for each window in `cx.windows()`. Do this for `Request::resolve`, which gives no window, because it opens one for each file.
+
+A host can also remove a window with `Window::remove_window`. This asks nothing, and unsaved work stays only in the recovery journal. A save that runs continues, and the callback waits for it. If it fails, `End::problems` holds the reason. The windows that opened from the removed window close too. If it is the window that the task gives, the callback then runs with `Outcome::Cancelled`. If a save failed and its alert was open, `End::problems` holds the reason. If it is a window that opened from another one, the other window stays open and the request continues.
+
+A request owns these windows:
+
+- the window that the task gives
+- the windows that open from it, such as the diff of a file in a list
+- for `Request::resolve`, the window of each file
+
+The About window belongs to no request. All the windows of triad share one, and it can stay open after the callback.
+
+On Linux and Windows, GPUI quits the application when its last window closes. A host that continues without a window sets `QuitMode::Explicit`. A resolve run keeps a window open between two files, so it does not cause this quit.
 
 ## Read the repository again
 

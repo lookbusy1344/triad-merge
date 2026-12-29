@@ -199,11 +199,14 @@ pub struct HistoryWindow {
 pub fn start(start: HistoryStart, finish: Finish, cx: &mut App) -> Opening<HistoryWindow> {
     let title = SharedString::from(strings::history_title(&start.path.to_string_lossy()));
     let opening = tool_window::open(
-        start.settings.theme,
-        start.settings.colours,
-        gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
-        Some(title.clone()),
+        tool_window::Look {
+            theme: start.settings.theme,
+            colours: start.settings.colours,
+            size: gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
+            title: Some(title.clone()),
+        },
         |this: &mut HistoryWindow, _, cx| this.close_requested(cx),
+        &finish.clone(),
         cx,
         move |focus, _| HistoryWindow {
             start,
@@ -254,9 +257,11 @@ impl HistoryWindow {
         self.listing = true;
         let HistoryStart { cwd, path, limit, discovery, .. } = &self.start;
         let (cwd, path, limit, discovery) = (cwd.clone(), path.clone(), *limit, discovery.clone());
-        let listed = cx.background_spawn(async move {
+        let Some(listed) = self.close.finish().read_repository(cx, move || {
             merge_session::jj_native::file_history(&cwd, &path, limit, &discovery)
-        });
+        }) else {
+            return;
+        };
         tool_window::receive(listed, Self::listed, cx);
         cx.notify();
     }
@@ -327,8 +332,8 @@ impl HistoryWindow {
         };
         self.loading = true;
         let finish = self.close.child_finish(cx.weak_entity(), |this, _, cx| this.compared(cx));
-        let opening = conflict_view::open(left, right, settings, finish, cx);
-        tool_window::receive(opening, Self::opened, cx);
+        let opening = conflict_view::open(left, right, settings, finish.clone(), cx);
+        tool_window::receive_child(opening, finish, Self::opened, cx);
         cx.notify();
     }
 

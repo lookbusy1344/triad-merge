@@ -64,6 +64,7 @@ use vcs::{Annotation, IdKind, LineOrigin, RepoKind, RevSpec, VcsError};
 
 use crate::blink::{self, EdgeBar, Flash, SearchSteps};
 use crate::editor_sync::{self, Caret};
+use crate::error_text::describe;
 use crate::file_watch::Watch;
 use crate::lookalike_frames::{self, EditorFrames};
 use crate::move_pill::{MOVE_PILL_INSET, move_pill};
@@ -728,7 +729,7 @@ pub fn open(
         window_bounds: Some(crate::window_bounds(settings.window_size, cx)),
         ..crate::menu_bar::window_options()
     };
-    crate::window::open_window(options, cx, move |window, cx| {
+    crate::window::open_window(options, &finish.clone(), cx, move |window, cx| {
         let view = build(left, right, &settings, finish, window, cx);
         show(&view, window, cx);
         view
@@ -775,7 +776,7 @@ pub(crate) fn show(view: &Entity<DiffWindow>, window: &mut Window, cx: &mut App)
         view_ref.unified.as_ref().map_or(&view_ref.panes[0].editor, UnifiedPane::editor).clone();
     editor.update(cx, |state, cx| state.focus(window, cx));
     let this = view.downgrade();
-    window.on_window_should_close(cx, move |window, cx| {
+    crate::closing::on_close(window, cx, move |window, cx| {
         ignore_closed_view(this.update(cx, |this, cx| this.close(window, cx)));
         false
     });
@@ -2146,13 +2147,21 @@ impl DiffWindow {
             self.session.request_exit();
         }
         let before = self.saving.take();
+        let writing = self.finish.begin_write();
         self.saving = Some(cx.spawn_in(window, async move |this, cx| {
             if let Some(before) = before {
                 before.await;
             }
-            let saved = cx.background_spawn(async move { job.run() }).await;
+            let saved = cx
+                .background_spawn(async move {
+                    writing.run(
+                        || job.run(),
+                        |saved| saved.errors().map(|error| describe(error)).collect(),
+                    )
+                })
+                .await;
             ignore_closed_view(this.update_in(cx, |this, window, cx| {
-                this.saved(saved, window, cx);
+                saved.show(|saved| this.saved(saved, window, cx));
             }));
         }));
     }
@@ -2195,9 +2204,12 @@ impl DiffWindow {
                 &[prompt::ok_button()],
                 cx,
             );
+            let finish = self.finish.clone();
+            finish.problem_shown(&detail);
             cx.spawn(async move |_, _| {
                 // The alert's one button only closes it.
                 let _ = answer.await;
+                finish.problem_answered(&detail);
             })
             .detach();
         }

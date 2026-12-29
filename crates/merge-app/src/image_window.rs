@@ -235,11 +235,9 @@ pub fn start(start: ImageStart, finish: Finish, cx: &mut App) -> Opening<ImageWi
         room: Rc::default(),
     });
     tool_window::open(
-        theme,
-        colours,
-        window_size,
-        Some(title.clone()),
+        tool_window::Look { theme, colours, size: window_size, title: Some(title.clone()) },
         |this: &mut ImageWindow, _, cx| this.close_requested(cx),
+        &finish.clone(),
         cx,
         move |focus, cx| {
             cx.on_release(ImageWindow::release_images).detach();

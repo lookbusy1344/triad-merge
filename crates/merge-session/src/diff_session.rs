@@ -71,6 +71,13 @@ pub struct DiffSaved {
     saved: diff_tool::Saved,
 }
 
+impl DiffSaved {
+    /// Why each write that failed did.
+    pub fn errors(&self) -> impl Iterator<Item = &SessionError> {
+        self.saved.written.iter().filter_map(|written| written.as_ref().err())
+    }
+}
+
 /// What a landed save tells the window.
 #[derive(Debug)]
 pub struct SaveReport {

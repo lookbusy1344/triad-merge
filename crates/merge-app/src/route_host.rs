@@ -20,6 +20,7 @@ use merge_session::resolve::ResolveError;
 use merge_session::route_json::{ReviewEvent, review_line};
 use vcs::ChangeInfo;
 
+use crate::closing::problem_of;
 use crate::decorations::Fit;
 use crate::diff_window::DiffWindow;
 use crate::new_commits::{self, Chosen, NewCommits, RowState};
@@ -445,13 +446,17 @@ pub(crate) fn open<V: Render>(
     cx: &mut App,
 ) -> Opening<V> {
     let band_opacity = settings.colours.band_opacity;
+    let finish = exit.finish().clone();
     let parts = HostParts { commits, report, exit, write };
     let opening = tool_window::open(
-        settings.theme,
-        settings.colours,
-        gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
-        Some(title),
+        tool_window::Look {
+            theme: settings.theme,
+            colours: settings.colours,
+            size: gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
+            title: Some(title),
+        },
         close,
+        &finish,
         cx,
         move |changes_focus, cx| build(Host::new(parts, changes_focus, band_opacity, cx)),
     );
@@ -478,7 +483,7 @@ pub(crate) fn take_window<V: Render>(
     window.set_window_title(&title);
     crate::conflict_view::swap(&view, window, cx);
     let weak = view.downgrade();
-    window.on_window_should_close(cx, move |window, cx| {
+    crate::closing::on_close(window, cx, move |window, cx| {
         weak.update(cx, |view, cx| close(view, window, cx)).unwrap_or(true)
     });
     focus.focus(window, cx);
@@ -535,6 +540,10 @@ impl Host {
             .into_iter()
             .map(|(change, text)| (change, merge_core::unusual::escaped_owned(text).into()))
             .collect();
+    }
+
+    pub(crate) const fn finish(&self) -> &Finish {
+        self.close.finish()
     }
 
     /// Drop the notes: a new listing numbers its changes again.
@@ -849,13 +858,15 @@ fn undo<T: RouteHost>(this: &mut T, (cwd, discovery): (PathBuf, Discovery), cx: 
         return;
     };
     host.busy = true;
-    let undone = cx.background_spawn(async move {
-        match write {
-            Undoable::Absorb => merge_session::jj_native::undo_absorb(&cwd, &operation, &discovery),
-            Undoable::Split => merge_session::jj_native::undo_split(&cwd, &operation, &discovery),
-        }
-    });
-    tool_window::receive(undone, undone_in, cx);
+    let finish = host.finish().clone();
+    let undo = move || match write {
+        Undoable::Absorb => merge_session::jj_native::undo_absorb(&cwd, &operation, &discovery),
+        Undoable::Split => merge_session::jj_native::undo_split(&cwd, &operation, &discovery),
+    };
+    let Some(undone) = finish.write_repository(cx, undo, problem_of) else {
+        return;
+    };
+    tool_window::receive_written(undone, &finish, undone_in, cx);
     cx.notify();
 }
 

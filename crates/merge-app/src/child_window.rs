@@ -47,7 +47,7 @@ pub(crate) fn finish_back<V: 'static>(
     back: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
 ) -> Finish {
     let (this, here, back) = (cx.weak_entity(), window.window_handle(), Rc::new(back));
-    parent.for_child(move |_, cx| {
+    parent.for_kept_child(move |_, cx| {
         let (this, back) = (this.clone(), Rc::clone(&back));
         // The finishing window is still borrowed; come back once that ends.
         cx.defer(move |cx| {

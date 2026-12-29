@@ -241,6 +241,26 @@ fn a_merge_from_the_resolve_button_that_fails_tells_the_opener_of_the_list_why(
 }
 
 #[gpui_kit::test]
+fn the_resolve_button_opens_a_merge_again_after_a_removal_of_the_first(cx: &mut TestAppContext) {
+    let fixture = stopped();
+    fixture.write("a.txt", b"<<<<<<< ours\nleft\n");
+    let started = open(cx, fixture.root().as_std_path(), None);
+    let (diff, _) = only_window::<DiffWindow>(cx);
+    fixture.write("a.txt", MARKERS);
+    for _ in 0..2 {
+        click(cx, diff, RESOLVE_ID);
+        let (merge, _) = only_window::<MergeWindow>(cx);
+        merge.update(cx, |_, window, _| window.remove_window()).expect("the merge is open");
+        cx.run_until_parked();
+        assert_eq!(windows::<MergeWindow>(cx).len(), 0);
+    }
+    press(cx, diff, "secondary-w");
+    assert_eq!(windows::<DiffWindow>(cx).len(), 0);
+    press(cx, started.window, "escape");
+    assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+}
+
+#[gpui_kit::test]
 fn a_file_without_markers_opens_in_the_diff_window(cx: &mut TestAppContext) {
     let fixture = vcs_git::testing::Fixture::new();
     fixture.commit("one", &[("a.txt", BASE)]);

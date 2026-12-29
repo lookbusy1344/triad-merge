@@ -8,6 +8,7 @@ mod blink;
 mod button;
 mod child_window;
 mod choice;
+mod closing;
 pub mod conflict_view;
 mod contrast;
 pub mod converge_window;
@@ -77,16 +78,15 @@ pub mod window;
 mod wrap;
 
 use gpui_kit::base::input::TabSize;
-use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
 use gpui_kit::{
-    AnyWindowHandle, App, Bounds, Global, Menu, MenuItem, Pixels, SharedString, Size, WindowBounds,
-    actions, px,
+    App, Bounds, Global, Menu, MenuItem, Pixels, SharedString, Size, WindowBounds, actions, px,
 };
 
 pub use assets::AppAssets;
+pub use closing::request_close;
 pub use form::{FormError, open_form};
 pub use id_chip::{CopyIds, chip_id};
 use merge_config::keybind::{KeyAction, KeyBindings};
@@ -267,7 +267,7 @@ actions!(triad, [CopyInput, SelectAllInput]);
 #[derive(Clone)]
 pub struct Finish {
     end: Rc<FinishFn>,
-    problem: Option<Rc<ProblemFn>>,
+    life: Rc<closing::Life>,
 }
 
 type FinishFn = dyn Fn(ExitCode, &mut App);
@@ -275,57 +275,24 @@ type ProblemFn = dyn Fn(&str);
 
 impl Finish {
     pub fn new(finish: impl Fn(ExitCode, &mut App) + 'static) -> Self {
-        Self { end: Rc::new(finish), problem: None }
+        Self { end: Rc::new(finish), life: Rc::default() }
     }
 
     /// Give `problem` the text of each problem that the end code cannot tell, such as why a
     /// save failed. Without it, the text goes to the log.
     #[must_use]
     pub fn with_problems(self, problem: impl Fn(&str) + 'static) -> Self {
-        Self { problem: Some(Rc::new(problem)), ..self }
-    }
-
-    /// The end of a window that this one's window opens: `ended` takes its code, and its
-    /// problems go where this one's go.
-    pub(crate) fn for_child(&self, ended: impl Fn(ExitCode, &mut App) + 'static) -> Self {
-        Self { end: Rc::new(ended), problem: self.problem.clone() }
+        Self { life: closing::Life::with_problems(Rc::new(problem)), ..self }
     }
 
     /// Tell the opener of the window about a problem.
     pub(crate) fn problem(&self, text: &str) {
-        if let Some(problem) = &self.problem {
-            problem(text);
-        } else {
-            tracing::error!("{text}");
-        }
-    }
-
-    /// This end for a window that must close first. The caller puts the window in the cell
-    /// when it is open.
-    pub(crate) fn closing(self) -> (Self, Rc<Cell<Option<AnyWindowHandle>>>) {
-        let window = Rc::new(Cell::new(None));
-        let (open, problem, end) = (Rc::clone(&window), self.problem, self.end);
-        let end = Rc::new(move |code, cx: &mut App| {
-            let (window, end): (Option<AnyWindowHandle>, _) = (open.take(), Rc::clone(&end));
-            // The finishing window is still borrowed; close it once that ends.
-            cx.defer(move |cx| {
-                if let Some(window) = window {
-                    tool_window::remove(window, cx);
-                }
-                end(code, cx);
-            });
-        });
-        (Self { end, problem }, window)
+        self.life.problem(text);
     }
 
     /// The end of a view that is a part of another window, which ends in its place.
     pub(crate) fn of_part() -> Self {
         Self::new(|code, _| tracing::error!(?code, "a part of a window asked to finish"))
-    }
-
-    /// End the window with `code`.
-    pub(crate) fn call(&self, code: ExitCode, cx: &mut App) {
-        (self.end)(code, cx);
     }
 }
 
