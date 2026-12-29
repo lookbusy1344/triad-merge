@@ -77,7 +77,6 @@ expect 'jj bookmark set main -r @- && jj git push --bookmark main' "$PASS" 1
 expect 'cd /somewhere && jj git push' "$PASS" 1
 expect 'jj --ignore-working-copy git push' "$PASS" 1
 expect 'jj -R /somewhere git push' "$PASS" 1
-expect 'jj pmain' "$PASS" 1
 expect 'git push origin main' "$PASS" 1
 expect 'git -C /somewhere push' "$PASS" 1
 expect 'git -C /tmp/a@b:c push' "$PASS" 1

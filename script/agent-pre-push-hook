@@ -7,7 +7,7 @@
 # On success it prints JSON: systemMessage for the user, additionalContext for
 # the agent. script/pre-push itself skips an empty stack.
 #
-# A command pushes when one of its simple commands is a push: jj git push, jj pmain or
+# A command pushes when one of its simple commands is a push: jj git push or
 # git push, after any variable assignments and wrappers such as time or gtimeout, or
 # inside sh -c, without a help or dry-run flag. Quoted text, heredoc bodies and comments never count. When git's own
 # pre-push hook is script/pre-push, git runs the check on git push, so this hook leaves
@@ -41,7 +41,6 @@ TIMEOUTS = {"timeout", "gtimeout"}
 SHELLS = {"sh", "bash", "zsh"}
 JJ_VALUE_OPTIONS = {"-R", "--repository", "--at-op", "--at-operation", "--color", "--config", "--config-file"}
 GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
-JJ_PUSH_ALIASES = {"pmain"}
 # Flags with which a push command prints help or reports what it would push.
 JJ_NO_PUSH = {"-h", "--help", "--dry-run"}
 GIT_NO_PUSH = {"-h", "--help", "-n", "--dry-run"}
@@ -107,7 +106,7 @@ def push_kinds(command):
         return find(args[args.index("-c") + 1])
     if head == "jj" and JJ_NO_PUSH.isdisjoint(args):
         names = list(positionals(args, JJ_VALUE_OPTIONS))
-        if names[:2] == ["git", "push"] or names[:1] and names[0] in JJ_PUSH_ALIASES:
+        if names[:2] == ["git", "push"]:
             return ["jj"]
     if (
         head == "git"
