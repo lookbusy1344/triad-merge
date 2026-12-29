@@ -726,7 +726,7 @@ The command line takes six settings, as `--KEY VALUE` or `--KEY=VALUE`: `--merge
   - the open dialog's Merge and Diff tabs are tabs in a tab list, named for their mode, selected while they show;
   - a line number that picks its line is a toggle button named for the line and its pane's title ("Line 3 of Right"), on while the line is picked;
   - a pick target is a toggle button named for its pane's title and region ("Left in region 2 of 3"), on while its source is in the pick and off otherwise; in an unresolved conflict the name ends ", unresolved" ("Left in region 2 of 3, unresolved"), since macOS reads a mixed toggle as on; on a change kept in part it ends ", in part" (§6.1);
-  - the merge window's input lines are a table of rows and cells, each cell named for its pane, line number and text, or "no line";
+  - the merge window's input lines are a table of rows and cells, each cell named for its pane, line number and text, or "no line". The name of a line of more than 16 KiB holds only the text that the pane draws;
   - the result and the diff panes are multi-line text fields named "Result", "Left: PATH" and "Right: PATH";
   - the status bars and the conflict badge have the status role and their text as label;
   - the temporary-copy banner and the open dialog's error are alerts.

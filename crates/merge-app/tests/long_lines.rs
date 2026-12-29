@@ -84,6 +84,20 @@ fn a_scrolled_long_line_names_only_the_part_it_shows(cx: &mut TestAppContext) {
     assert!(name.chars().count() < MOST_NAMED, "{} characters", name.chars().count());
 }
 
+/// Spec §6.5: a cell's name holds its text. The pane draws only a part of this line.
+#[gpui_kit::test]
+fn a_long_line_of_up_to_16_kib_names_all_its_text(cx: &mut TestAppContext) {
+    const KIB: usize = 1024;
+    for (length, whole) in [(16 * KIB, true), (16 * KIB + 1, false)] {
+        // The line feed counts too.
+        let line = format!("start{}end", "x".repeat(length - "start".len() - "end".len() - 1));
+        let (window, _) = scrolled(cx, &line, 0.);
+        let name = label(cx, window, cell_id(PANE, ROW));
+        assert!(name.contains(": startx"), "{length}");
+        assert_eq!(name.ends_with("xend"), whole, "{length}");
+    }
+}
+
 #[gpui_kit::test]
 fn an_unscrolled_long_line_names_its_start(cx: &mut TestAppContext) {
     let (window, _) = scrolled(cx, &numbered("w"), 0.);

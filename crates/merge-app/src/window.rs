@@ -262,6 +262,9 @@ pub const SOFT_WRAP_MAX_LINES: usize = 10_000;
 /// The opacity of the marks on characters that differ, in the top panes and the diff panes.
 pub(crate) const INTRALINE_ALPHA: f32 = 0.35;
 
+/// The longest line, its ending included, whose cell has all of its text in its name. Each
+/// frame copies the names.
+const NAMED_LINE_BYTES: usize = 16 * 1024;
 /// The key contexts of the bindings in [`crate::init`].
 pub(crate) const WINDOW_CONTEXT: &str = "TriadMergeWindow";
 pub(crate) const RESULT_CONTEXT: &str = "TriadMergeResult";
@@ -3091,7 +3094,7 @@ impl MergeWindow {
                         let label = strings::cell_label(
                             title,
                             cell.map(|(n, text, part)| {
-                                (n, text[part.bytes.clone()].trim_end_matches(['\n', '\r']))
+                                (n, named_text(text, part).trim_end_matches(['\n', '\r']))
                             }),
                             deleted,
                         );
@@ -3729,6 +3732,12 @@ fn segment_text(
 /// The lookalike characters of the line `text` that `marking` marks, in bytes of the line.
 fn line_lookalikes(marking: Option<Marking>, text: &str) -> impl Iterator<Item = Range<usize>> {
     marking.into_iter().flat_map(move |marking| marking.line(text))
+}
+
+/// The text of a line that its cell's name holds: all of it, or of a very long line the `part`
+/// that the pane draws.
+fn named_text<'a>(text: &'a str, part: &Part) -> &'a str {
+    if text.len() <= NAMED_LINE_BYTES { text } else { &text[part.bytes.clone()] }
 }
 
 /// The lookalike characters that `marking` marks in `part` of the line `text`, in bytes of the
