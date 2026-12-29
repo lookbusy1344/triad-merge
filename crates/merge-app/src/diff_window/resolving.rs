@@ -70,7 +70,7 @@ impl Resolver {
     /// repository.
     pub(crate) fn load(self) -> Result<(MergeDocument, WindowSettings), LoadError> {
         let Self { file, discovery, settings } = self;
-        let cwd = crate::run::working_dir(settings.cwd.as_deref());
+        let cwd = crate::form::working_dir(settings.cwd.as_deref());
         let mut repo = discovery.of_file(&file);
         let options = settings.rules.options(&mut repo, &cwd, &file)?;
         let opened =

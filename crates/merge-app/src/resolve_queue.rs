@@ -17,14 +17,11 @@ use merge_session::resolve::{Destination, Opened};
 use crate::window::{OpenError, OriginLookup, WindowSettings};
 use crate::{ExitCode, Finish, strings};
 
-/// How the run ends: the process exits, or a test records the code.
-type ExitFn = dyn Fn(ExitCode, &mut App);
-
 /// The run's state between windows.
 pub struct Queue {
     finder: Finder,
     settings: WindowSettings,
-    exit: Rc<ExitFn>,
+    finish: Finish,
     /// Whether a file was saved with conflict markers.
     unresolved: bool,
     /// The merge window of the file open now; a save closes it, and no other window.
@@ -46,18 +43,19 @@ pub enum QueueError {
 
 impl Queue {
     /// A queue of the conflicted files of the repository at `cwd`, found through
-    /// `discovery`, opened with `options` and `settings`, ending with `exit`.
+    /// `discovery`, opened with `options` and `settings`, ending with `finish`.
+    #[must_use]
     pub fn new(
         cwd: PathBuf,
         discovery: Discovery,
         options: MergeOptions,
         settings: WindowSettings,
-        exit: impl Fn(ExitCode, &mut App) + 'static,
+        finish: Finish,
     ) -> Self {
         Self {
             finder: Finder { cwd, discovery, options, opened: Vec::new() },
             settings,
-            exit: Rc::new(exit),
+            finish,
             unresolved: false,
             window: None,
         }
@@ -221,7 +219,8 @@ fn advance(queue: &Rc<RefCell<Queue>>, cx: &mut App) {
 
 /// Report the files refused on the way, then open the one found, or end the run.
 fn arrived(queue: &Rc<RefCell<Queue>>, found: Found, cx: &mut App) {
-    let report = |error: &QueueError| eprintln!("{}: {error}", crate::strings::PROGRAM);
+    let outer = queue.borrow().finish.clone();
+    let report = move |error: &QueueError| outer.problem(&error.to_string());
     for (file, error) in &found.refused {
         report(error);
         let mut state = queue.borrow_mut();
@@ -261,8 +260,8 @@ fn arrived(queue: &Rc<RefCell<Queue>>, found: Found, cx: &mut App) {
 
 /// End the run with `code`. The callback runs with the queue unborrowed, so it may use it.
 fn end(queue: &Rc<RefCell<Queue>>, code: ExitCode, cx: &mut App) {
-    let exit = Rc::clone(&queue.borrow().exit);
-    exit(code, cx);
+    let finish = queue.borrow().finish.clone();
+    finish.call(code, cx);
 }
 
 #[cfg(test)]
@@ -283,11 +282,11 @@ mod tests {
             Discovery::default(),
             MergeOptions::default(),
             WindowSettings::default(),
-            move |code, _: &mut App| {
+            Finish::new(move |code, _| {
                 let queue = slot.borrow().upgrade().expect("the test holds the queue");
                 queue.borrow_mut().unresolved = true;
                 record.borrow_mut().push(code);
-            },
+            }),
         )));
         *this.borrow_mut() = Rc::downgrade(&queue);
 

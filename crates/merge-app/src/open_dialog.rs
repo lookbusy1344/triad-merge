@@ -26,7 +26,7 @@ use crate::decorations::{self, Fit};
 use crate::diff_window::{self, DiffFile, DiffLookup, Origin};
 use crate::load_error::LoadError;
 use crate::window::{Opening, WindowSettings};
-use crate::{ExitCode, Finish, alert, ignore_closed_view, run, strings, toolbar};
+use crate::{ExitCode, Finish, alert, form, ignore_closed_view, strings, toolbar};
 
 const ROOT_ID: &str = "open-dialog";
 const WINDOW_WIDTH: Pixels = px(440.);
@@ -173,13 +173,13 @@ impl Load {
                 let doc =
                     merge_session::load(&files, options, Labels::none(), language, settings.limit)?;
                 let settings = WindowSettings {
-                    repo: run::repo_kind(settings.cwd.as_deref(), &output),
+                    repo: form::repo_kind(settings.cwd.as_deref(), &output),
                     destination: Some(merge_session::resolve::Destination::file_at(output)),
                     file_names: FileNames::three_way(&files.base, &files.left, &files.right),
                     ..settings
                 };
                 Ok(Box::new(move |finish, cx| {
-                    opened(crate::window::open(doc, settings, finish, cx), cx)
+                    opened(finish, |finish, cx| crate::window::open(doc, settings, finish, cx), cx)
                 }))
             }
             Self::Diff { left, right, settings, discovery, watch } => {
@@ -189,7 +189,7 @@ impl Load {
                 let origins = DiffLookup::Tool {
                     paths: [left.clone(), right.clone()],
                     title: None,
-                    cwd: run::working_dir(cwd),
+                    cwd: form::working_dir(cwd),
                     repo: Handoff::new(repo),
                 };
                 let read = |path: PathBuf| {
@@ -204,19 +204,33 @@ impl Load {
                 let diff_options = settings.diff_options.clone();
                 let settings = diff_window::DiffSettings {
                     watch,
-                    ..run::diff_settings(None, diff_options, settings, Some(origins), kind)
+                    ..form::diff_settings(None, diff_options, settings, Some(origins), kind)
                 };
                 Ok(Box::new(move |finish, cx| {
-                    opened(diff_window::open(left, right, settings, finish, cx), cx)
+                    opened(
+                        finish,
+                        |finish, cx| diff_window::open(left, right, settings, finish, cx),
+                        cx,
+                    )
                 }))
             }
         }
     }
 }
 
-/// The window `opening` gives, once open, as a load's result.
-fn opened<V: 'static>(opening: Opening<V>, cx: &mut App) -> Task<Result<(), LoadError>> {
-    cx.spawn(async move |_| opening.await.map(drop).map_err(LoadError::from))
+/// The window that `open` opens, as a load's result. The dialog is gone when that window
+/// ends, so the window closes at its end before `finish` runs.
+fn opened<V: 'static>(
+    finish: Finish,
+    open: impl FnOnce(Finish, &mut App) -> Opening<V>,
+    cx: &mut App,
+) -> Task<Result<(), LoadError>> {
+    let (finish, window) = finish.closing();
+    let opening = open(finish, cx);
+    cx.spawn(async move |_| {
+        window.set(Some(opening.await?.0));
+        Ok(())
+    })
 }
 
 /// Open the dialog. The merge window it starts gets `settings`, with the output slot's path;

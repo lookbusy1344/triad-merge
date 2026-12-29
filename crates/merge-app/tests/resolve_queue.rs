@@ -12,7 +12,7 @@ use std::rc::Rc;
 use common::act;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AnyWindowHandle, App, Entity, TestAppContext};
+use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use merge_app::{ExitCode, MergeWindow, WindowSettings};
 use merge_core::document::MergeOptions;
 use merge_session::repository::Discovery;
@@ -70,6 +70,15 @@ fn start_at(cx: &mut TestAppContext, root: &Path) -> Rc<RefCell<Vec<ExitCode>>> 
 /// As [`start_at`], letting nothing run after the start: work in the background has not
 /// landed.
 fn start_unparked(cx: &mut TestAppContext, root: &Path) -> Rc<RefCell<Vec<ExitCode>>> {
+    start_telling(cx, root, |_| {})
+}
+
+/// As [`start_unparked`], with the problems of the queue told to `problem`.
+fn start_telling(
+    cx: &mut TestAppContext,
+    root: &Path,
+    problem: impl Fn(&str) + 'static,
+) -> Rc<RefCell<Vec<ExitCode>>> {
     let exits = Rc::new(RefCell::new(Vec::new()));
     let record = Rc::clone(&exits);
     let root = root.to_owned();
@@ -81,7 +90,8 @@ fn start_unparked(cx: &mut TestAppContext, root: &Path) -> Rc<RefCell<Vec<ExitCo
                 Discovery::new(ConfigEnv::default()),
                 MergeOptions::default(),
                 WindowSettings::default(),
-                move |code, _: &mut App| record.borrow_mut().push(code),
+                merge_app::Finish::new(move |code, _| record.borrow_mut().push(code))
+                    .with_problems(problem),
             ),
             cx,
         );
@@ -432,6 +442,20 @@ fn every_file_refused_ends_the_run_with_1_and_no_window(cx: &mut TestAppContext)
     let exits = start(cx, &fixture);
     assert_eq!(windows(cx), []);
     assert_eq!(exits.borrow().as_slice(), [ExitCode::Conflicts]);
+}
+
+#[gpui_kit::test]
+fn a_refused_file_is_told_to_the_opener(cx: &mut TestAppContext) {
+    let fixture = stopped_with(&[], &["a.txt"]);
+    let told = Rc::new(RefCell::new(Vec::new()));
+    let tell = Rc::clone(&told);
+    start_telling(cx, fixture.root().as_std_path(), move |problem| {
+        tell.borrow_mut().push(problem.to_owned());
+    });
+    cx.run_until_parked();
+    let told = told.borrow();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("a.txt"), "{told:?}");
 }
 
 #[gpui_kit::test]

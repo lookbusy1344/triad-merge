@@ -35,6 +35,7 @@ mod measure;
 mod menu_bar;
 mod moves;
 mod open_dialog;
+mod open_form;
 mod origins;
 mod output_change;
 mod placeholders;

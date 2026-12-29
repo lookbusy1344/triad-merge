@@ -22,6 +22,7 @@ mod error_text;
 pub mod evolog_window;
 pub mod file_list;
 mod file_watch;
+mod form;
 mod go_to_line;
 pub mod history_window;
 mod i18n;
@@ -76,13 +77,16 @@ pub mod window;
 mod wrap;
 
 use gpui_kit::base::input::TabSize;
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
 use gpui_kit::{
-    App, Bounds, Menu, MenuItem, Pixels, SharedString, Size, WindowBounds, actions, px,
+    AnyWindowHandle, App, Bounds, Menu, MenuItem, Pixels, SharedString, Size, WindowBounds,
+    actions, px,
 };
 
+pub use form::{FormError, open_form};
 pub use id_chip::{CopyIds, chip_id};
 use merge_config::keybind::{KeyAction, KeyBindings};
 pub use merge_session::ExitCode;
@@ -256,13 +260,51 @@ actions!(triad, [CopyInput, SelectAllInput]);
 /// own, so windows open at one time end apart. The owner closes the window: [`run`] exits the
 /// process, a parent window removes its child, and tests record the code.
 #[derive(Clone)]
-pub struct Finish(Rc<FinishFn>);
+pub struct Finish {
+    end: Rc<FinishFn>,
+    problem: Option<Rc<ProblemFn>>,
+}
 
 type FinishFn = dyn Fn(ExitCode, &mut App);
+type ProblemFn = dyn Fn(&str);
 
 impl Finish {
     pub fn new(finish: impl Fn(ExitCode, &mut App) + 'static) -> Self {
-        Self(Rc::new(finish))
+        Self { end: Rc::new(finish), problem: None }
+    }
+
+    /// Give `problem` the text of each problem that the end code cannot tell, such as why a
+    /// save failed. Without it, the text goes to the log.
+    #[must_use]
+    pub fn with_problems(self, problem: impl Fn(&str) + 'static) -> Self {
+        Self { problem: Some(Rc::new(problem)), ..self }
+    }
+
+    /// Tell the opener of the window about a problem.
+    pub(crate) fn problem(&self, text: &str) {
+        if let Some(problem) = &self.problem {
+            problem(text);
+        } else {
+            tracing::error!("{text}");
+        }
+    }
+
+    /// This end for a window that must close first. The caller puts the window in the cell
+    /// when it is open.
+    pub(crate) fn closing(self) -> (Self, Rc<Cell<Option<AnyWindowHandle>>>) {
+        let window = Rc::new(Cell::new(None));
+        let (open, problem, end) = (Rc::clone(&window), self.problem, self.end);
+        let end = Rc::new(move |code, cx: &mut App| {
+            let (window, end): (Option<AnyWindowHandle>, _) = (open.take(), Rc::clone(&end));
+            // The finishing window is still borrowed; close it once that ends.
+            cx.defer(move |cx| {
+                if let Some(window) = window {
+                    tool_window::remove(window, cx);
+                }
+                end(code, cx);
+            });
+        });
+        (Self { end, problem }, window)
     }
 
     /// The end of a view that is a part of another window, which ends in its place.
@@ -272,7 +314,7 @@ impl Finish {
 
     /// End the window with `code`.
     pub(crate) fn call(&self, code: ExitCode, cx: &mut App) {
-        (self.0)(code, cx);
+        (self.end)(code, cx);
     }
 }
 

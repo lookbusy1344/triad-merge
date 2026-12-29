@@ -707,7 +707,7 @@ impl RouteView {
             watch: false,
             chrome: Chrome::Embedded,
             layout: merge_config::settings::DiffLayout::SideBySide,
-            ..crate::run::diff_settings(title, options, directed(base), None, Some(RepoKind::Jj))
+            ..crate::form::diff_settings(title, options, directed(base), None, Some(RepoKind::Jj))
         };
         let diff = diff_window::build(left, right, &settings, Finish::of_part(), window, cx);
         let clicks = cx.subscribe(&diff, move |this, _, clicked: &MarkClicked, cx| {

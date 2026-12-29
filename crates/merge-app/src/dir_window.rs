@@ -24,10 +24,10 @@ use merge_session::repository::{Discovery, Handoff};
 use crate::conflict_view::{self, Opened};
 use crate::decorations::Fit;
 use crate::diff_window::{ConflictMerge, DiffFile, DiffLookup, DiffSettings, MergeSource, Origin};
+use crate::form::ToolDiff;
 use crate::image_window::{self, DecodedPair, ImagePair, ImageSide};
 use crate::load_error::LoadError;
 use crate::pick_list::{self, State};
-use crate::run::ToolDiff;
 use crate::tool_window::{self, Note};
 use crate::window::{OpenError, Opening, WindowSettings};
 use crate::{ExitCode, Finish, ignore_closed_view, strings};
@@ -367,7 +367,7 @@ pub(crate) fn open_diff(
         watch,
         temporary,
         merge: merge.map(|source| Box::new(ConflictMerge::new(source, base.clone()))),
-        ..crate::run::diff_settings(title, diff, base, origins, kind)
+        ..crate::form::diff_settings(title, diff, base, origins, kind)
     };
     conflict_view::open(left, right, settings, finish, cx)
 }
@@ -409,7 +409,7 @@ fn load_changed(
             (left, DiffFile::revision(empty, strings::no_file(&shown)))
         }
         Change::Added | Change::Modified | Change::Renamed { .. } | Change::Copied { .. } => {
-            crate::run::native_sides(loaded, repo.discovery().limit())?
+            crate::form::native_sides(loaded, repo.discovery().limit())?
         }
     };
     let kind = repo.kind();
@@ -449,7 +449,7 @@ fn load_file(
     }
     let repo = discovery.of_diff_tool(Some(&cwd), &paths[1]);
     let pair = ToolPair { paths, absent, readonly };
-    Ok(LoadedFile::Text(Box::new(crate::run::tool_diff(
+    Ok(LoadedFile::Text(Box::new(crate::form::tool_diff(
         pair,
         [None, None],
         Some(shown),

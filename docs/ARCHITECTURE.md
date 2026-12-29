@@ -59,7 +59,7 @@ The design has three boundaries:
 3. A `Batch` runs to completion in `merge-cli` over `merge-session`, and returns `Outcome::Exit(code)`.
 4. `merge-cli` first settles a `Window` form. It finds the repository of the form (`RunRepository`) and chooses the semantics. For `resolve`, it also chooses the target. It returns `Outcome::Window(WindowForm)`. A bad input exits with 3 here, before a window shows.
 5. `triad-merge` gives the `WindowForm` to `merge_app::run`. On Windows, the console binary starts `triad-merge-gui` with the same arguments and forwards its exit code (`DESIGN.md` §A4.13).
-6. `merge_app::run` loads the inputs through `merge-session` and opens the window. It returns the `ExitCode` that the window finishes with.
+6. `merge_app::run` loads the inputs through `merge-session` (`form::load`), starts GPUI and opens the window. The process exits with the `ExitCode` that the window finishes with. A GPUI application that runs already calls `merge_app::open_form` in its place. It loads the same form off the UI thread, and gives the window, or a typed `FormError`.
 
 The exit codes are those of spec §6.2. They are in `merge_session::ExitCode`: 0 resolved, 1 conflicts left, 2 cancelled, 3 error.
 
@@ -482,6 +482,8 @@ The top panes are rows, not editors. `pane_scroll`, `row_wrap` and `sideways` sc
   - the conflict-marker banners, and Resolve, which opens a merge window over the diff as a `child_window::Child`
   - the `MergeSource` and `ConflictMerge` types, which tell where the stored conflicts of a diff come from. The history and evolog windows, `diff PATH`, `diff --since` and the `diff` list give them through `DiffSettings::merge`.
 - `conflict_view`: opens the diffs of triad. If the conflict of a side opens as a merge (spec §7.5.4), it opens the merge window in place of the diff window. That window holds a `StandIn`, the diff that Show as diff puts in as the root view of the window. All other diffs open `diff_window`.
+- `form`: loads the inputs of each `WindowForm` and opens its window in an application that runs (`open_form`). It does not exit the process.
+- `run`: the process around a form: the platform start, the messages on stderr and the exit code.
 - `child_window`: a window that a window opens over itself and waits on, such as the merge window of Resolve over the diff. The `Finish` of the child runs on the parent, which then closes the child.
 - `dir_window`, `stack_window`, `history_window`, `absorb_window`, `split_window`, `converge_window`, `whole_window`, `image_window`: tool windows. `whole_window` keeps or drops a path that `edit` offers whole. `image_window` shows two versions of an image, from `diff LEFT RIGHT` or the directory and evolog windows. `ImagePair::decode` decodes each side to one frame before the window opens, off the UI thread. The directory window lists two directories, the changes of the working copy, or the edits of a jj change since an earlier version (`diff --since`).
 - `tree_window`: `edit` on three directories, and `stage`, `unstage` and `discard` of git (`git_start`). It holds a merge window for each file as a page (`window/page.rs`), and saves and closes for all of them. `file_list` is the list next to the panes.

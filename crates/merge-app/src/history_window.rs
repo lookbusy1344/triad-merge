@@ -166,7 +166,7 @@ fn load(
             let (mut native, commit) =
                 merge_session::native::load_at_operation(&mut repo, &path, &version.operation)?;
             let merge = MergeSource::beside_right(path.clone(), native.conflict.take(), discovery);
-            let (left, right) = crate::run::native_sides(native, repo.discovery().limit())?;
+            let (left, right) = crate::form::native_sides(native, repo.discovery().limit())?;
             let rev = Some(RevSpec::Commit(commit));
             let origins = DiffLookup::Native { path, rev, repo: Handoff::new(repo) };
             Ok(Loaded { left, right, title: None, origins: Some(origins), merge })
@@ -327,7 +327,7 @@ impl HistoryWindow {
         let settings = DiffSettings {
             watch: self.start.watch,
             merge: merge.map(|source| Box::new(ConflictMerge::new(source, base.clone()))),
-            ..crate::run::diff_settings(title, options, base, origins, Some(RepoKind::Jj))
+            ..crate::form::diff_settings(title, options, base, origins, Some(RepoKind::Jj))
         };
         self.loading = true;
         let finish = tool_window::finish_to(cx.weak_entity(), |this, _, cx| this.compared(cx));

@@ -626,6 +626,12 @@ pub enum Watching {
     On,
 }
 
+impl Watching {
+    pub(crate) fn is_on(self) -> bool {
+        self == Self::On
+    }
+}
+
 /// Whether a merge window changes the merge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Editing {

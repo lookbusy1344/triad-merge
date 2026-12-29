@@ -495,7 +495,7 @@ impl MergeWindow {
                     .is_ok_and(|updated| updated.is_ok());
             if !handled {
                 cx.update(|cx| {
-                    eprintln!("{}: {detail}", strings::PROGRAM);
+                    finish.problem(&detail);
                     finish.call(ExitCode::Error, cx);
                 });
             }
@@ -506,7 +506,7 @@ impl MergeWindow {
     /// Report an error on stderr and in an alert, then finish with 3.
     pub(super) fn fail(&self, detail: &str, window: &mut Window, cx: &mut Context<Self>) {
         tracing::error!(detail, "cannot save");
-        eprintln!("{}: {detail}", strings::PROGRAM);
+        self.finish.problem(detail);
         let answer = window.prompt(
             PromptLevel::Critical,
             &prompt::cannot_write(),
