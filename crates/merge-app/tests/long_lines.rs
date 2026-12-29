@@ -156,6 +156,26 @@ fn a_line_off_the_columns_draws_whole_once_it_scrolls(cx: &mut TestAppContext) {
     assert_eq!(press(cx, &open, 10., 1), InputSelection::caret(LEFT, 35_010));
 }
 
+/// A combining mark does not make a pane draw the whole of a long line.
+#[gpui_kit::test]
+fn an_unscrolled_line_with_combining_marks_draws_a_part(cx: &mut TestAppContext) {
+    let (window, _) = scrolled(cx, &numbered("ที่"), 0.);
+    let name = label(cx, window, cell_id(PANE, ROW));
+    assert!(name.contains("ที่00000 ที่00001") && !name.contains("ที่09999"));
+}
+
+/// Marks that all draw on one character do not make a pane draw the whole of a long line.
+#[gpui_kit::test]
+fn an_unscrolled_line_with_a_long_run_of_marks_draws_a_part(cx: &mut TestAppContext) {
+    let marks = "\u{0301}".repeat(100_000);
+    for lead in ["x", ""] {
+        let (window, _) = scrolled(cx, &format!("{lead}{marks}end"), 0.);
+        let name = label(cx, window, cell_id(PANE, ROW));
+        assert!(name.contains('\u{0301}') && !name.ends_with("end"), "{lead}");
+        assert!(name.chars().count() < MOST_NAMED, "{} characters", name.chars().count());
+    }
+}
+
 #[gpui_kit::test]
 fn an_unscrolled_right_to_left_line_draws_whole(cx: &mut TestAppContext) {
     let (window, _) = scrolled(cx, &numbered("ש"), 0.);

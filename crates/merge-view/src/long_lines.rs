@@ -5,6 +5,7 @@
 
 use std::ops::Range;
 
+use merge_core::unusual::{self, Unusual};
 use unicode_bidi::{BidiClass, bidi_class};
 
 use crate::highlight::CellSpans;
@@ -19,6 +20,11 @@ const CHECKPOINT_BYTES: usize = 1024;
 const MAX_OTHERS: usize = 128;
 /// The bytes of the longest UTF-8 character.
 const MAX_CHAR_BYTES: usize = 4;
+/// The most bytes for each column of a part whose characters draw on each other. The cluster
+/// of a real script takes fewer: a Thai consonant with two marks takes 9 bytes.
+const MAX_COLUMN_BYTES: usize = 64;
+/// The quarters of a column.
+const QUARTERS: usize = 4;
 
 /// The start of a character and the column where it draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,15 +127,27 @@ impl Part {
     }
 
     /// The first bytes of `text`, enough to fill `columns` columns: the part of an unscrolled
-    /// line whose columns are not known.
+    /// line whose columns are not known. Its end is a multiple of [`CHECKPOINT_BYTES`], moved
+    /// to the start of a character. A read of the line stops near the end of the part. A long
+    /// run of marks ends the part at [`MAX_COLUMN_BYTES`] for each column.
     #[must_use]
     pub fn first(text: &str, columns: usize) -> Self {
-        let end = columns
-            .saturating_mul(MAX_CHAR_BYTES)
-            .checked_next_multiple_of(CHECKPOINT_BYTES)
-            .unwrap_or(usize::MAX);
-        let end =
-            if end >= tabs::body(text).len() { text.len() } else { text.floor_char_boundary(end) };
+        let body = tabs::body(text);
+        let needed = columns.saturating_mul(QUARTERS);
+        let most = columns.saturating_mul(MAX_COLUMN_BYTES);
+        let mut filled = 0_usize;
+        let reached = body.char_indices().find_map(|(byte, c)| {
+            filled += least_quarters(c);
+            let end = byte + c.len_utf8();
+            (filled >= needed || end >= most).then_some(end.min(most))
+        });
+        // Four bytes for each column at the least, so the part does not depend on the text
+        // when each character fills a column.
+        let end = reached
+            .map(|reached| reached.max(columns.saturating_mul(MAX_CHAR_BYTES)))
+            .and_then(|end| end.checked_next_multiple_of(CHECKPOINT_BYTES))
+            .filter(|&end| end < body.len())
+            .map_or(text.len(), |end| text.floor_char_boundary(end));
         Self { bytes: 0..end, column: 0 }
     }
 
@@ -139,12 +157,15 @@ impl Part {
     /// point, so a control moves no text.
     #[must_use]
     pub fn stands_alone(&self, text: &str) -> bool {
-        let start = &text[self.bytes.clone()];
-        let runs_left_to_right = || {
-            !start.chars().any(runs_right_to_left)
-                && (start.chars().any(|c| bidi_class(c) == BidiClass::L) || text.is_ascii())
+        let (start, rest) = text.split_at(self.bytes.end);
+        // The rest of the line can be long, so a read of it comes only after a start that has
+        // no strong character. A check for ASCII is faster than the search.
+        let line_runs_left_to_right = || {
+            first_strong(start)
+                .or_else(|| if rest.is_ascii() { None } else { first_strong(rest) })
+                .is_none_or(|first| first == BidiClass::L)
         };
-        self.bytes.end == text.len() || runs_left_to_right()
+        rest.is_empty() || (!start.chars().any(runs_right_to_left) && line_runs_left_to_right())
     }
 
     /// The piece of `range`, in bytes of the line, that lies in this part, in bytes of the part.
@@ -168,6 +189,13 @@ impl Part {
     }
 }
 
+/// The class of the first strong character of `text`, which sets the direction of a line.
+fn first_strong(text: &str) -> Option<BidiClass> {
+    text.chars()
+        .map(bidi_class)
+        .find(|class| matches!(class, BidiClass::L | BidiClass::R | BidiClass::AL))
+}
+
 /// Whether monospace fonts can draw `c` one column wide: Latin, Greek, Cyrillic, punctuation,
 /// currency, arrows and box drawing. Combining marks, wide scripts, emoji and scripts that
 /// join or run right to left cannot.
@@ -183,6 +211,43 @@ fn can_fill_a_column(c: char) -> bool {
         | '\u{20A0}'..='\u{20C0}'
         | '\u{2190}'..='\u{21FF}'
         | '\u{2500}'..='\u{259F}')
+}
+
+/// The quarters of a column that `c` fills at the least. A mark draws on the character before
+/// it. A letter of a script that no monospace font has can be narrow, or join its neighbour.
+fn least_quarters(c: char) -> usize {
+    let fills = c.is_ascii()
+        || can_fill_a_column(c)
+        || is_wide(c)
+        || unusual::classify(c) == Some(Unusual::Invisible);
+    if fills {
+        return QUARTERS;
+    }
+    let on_the_one_before = bidi_class(c) == BidiClass::NSM || joins_the_character_before(c);
+    usize::from(!on_the_one_before)
+}
+
+/// Whether `c` is a Hangul vowel or final consonant, or an emoji skin tone.
+fn joins_the_character_before(c: char) -> bool {
+    matches!(c, '\u{1160}'..='\u{11FF}' | '\u{D7B0}'..='\u{D7FF}' | '\u{1F3FB}'..='\u{1F3FF}')
+}
+
+/// Whether `c` draws wider than one column on its own: East Asian punctuation, kana,
+/// ideographs, whole Hangul syllables, full-width forms and emoji. Kana voice marks, Hangul
+/// letters that join and emoji skin tones draw on the character before them.
+fn is_wide(c: char) -> bool {
+    matches!(c,
+        '\u{3000}'..='\u{3029}'
+        | '\u{3041}'..='\u{3096}'
+        | '\u{309B}'..='\u{30FF}'
+        | '\u{3400}'..='\u{4DBF}'
+        | '\u{4E00}'..='\u{9FFF}'
+        | '\u{AC00}'..='\u{D7A3}'
+        | '\u{F900}'..='\u{FAFF}'
+        | '\u{FF01}'..='\u{FF60}'
+        | '\u{1F300}'..='\u{1F3FA}'
+        | '\u{1F400}'..='\u{1FAFF}'
+        | '\u{20000}'..='\u{3FFFD}')
 }
 
 /// Whether `c` is right-to-left or moves the text around it: a letter of a right-to-left
@@ -288,11 +353,55 @@ mod tests {
             // No ASCII character runs right to left.
             ("1, 2 ", "3, 4", true),
             ("1, 2 ", LATIN, true),
+            // The first strong character decides, in the start or in the rest.
+            ("1\u{0345} ", "abc שלום", true),
+            ("1\u{0345} ", "2, שלום abc", false),
+            ("1\u{0345} ", "2, 3", true),
         ] {
             let text = format!("{start}{rest}");
             let part = Part { bytes: 0..start.len(), column: 0 };
             assert_eq!(part.stands_alone(&text), alone, "{text}");
             assert!(Part::whole(&text).stands_alone(&text), "{text}");
+        }
+    }
+
+    /// 256 columns are 1024 quarters of a column.
+    #[test]
+    fn the_first_part_of_marks_and_narrow_letters_is_longer() {
+        for (cluster, end) in [
+            // 1024 consonants at a quarter each, with two marks each: 9 bytes for a cluster.
+            ("ที่", 9 * 1024),
+            // `e` fills a column, and its accent none: 256 clusters of 3 bytes, within 1024.
+            ("e\u{0301}", 1024),
+            // A decomposed 한: 1024 initials at a quarter each, 9 bytes for a syllable.
+            ("\u{1112}\u{1161}\u{11AB}", 9 * 1024),
+            // `x` with 9 accents: 256 clusters of 19 bytes are 4864 bytes.
+            ("x\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}", 5 * 1024),
+            ("漢", 1024),
+        ] {
+            let text = cluster.repeat(20_000);
+            let part = Part::first(&text, 256);
+            assert_eq!(part.bytes.end, text.floor_char_boundary(end), "{cluster}");
+        }
+        // Marks alone fill nothing.
+        let marks = "\u{0301}".repeat(2000);
+        assert_eq!(Part::first(&marks, 256), Part::whole(&marks));
+    }
+
+    /// 256 columns take at most 64 bytes each: 16 384 bytes.
+    #[test]
+    fn a_long_run_of_marks_does_not_make_the_first_part_the_whole_line() {
+        const MOST: usize = 16 * 1024;
+        let marks = "\u{0301}".repeat(1_000_000);
+        for (text, end) in [
+            (marks.clone(), MOST),
+            // The mark at 16 383 crosses the limit.
+            (format!("x{marks}"), MOST - 1),
+            (format!("x{marks}\r\n"), MOST - 1),
+        ] {
+            let part = Part::first(&text, 256);
+            assert_eq!(part, Part { bytes: 0..end, column: 0 });
+            assert!(part.stands_alone(&text));
         }
     }
 
