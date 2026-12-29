@@ -11,6 +11,8 @@ mod absorb;
 mod absorb_edges;
 #[path = "jj/converge.rs"]
 mod converge;
+#[path = "jj/describe.rs"]
+mod describe;
 #[path = "jj/divergence.rs"]
 mod divergence;
 #[path = "jj/evolog.rs"]

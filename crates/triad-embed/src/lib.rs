@@ -33,6 +33,9 @@ use merge_app::window::Watching;
 /// Open a file, such as the settings file, in the default text editor.
 pub use merge_app::{EditorError, open_in_editor};
 use merge_app::{ExitCode, Finish, FormError};
+/// The text buttons of the triad windows: one that finishes or writes, and one for all other
+/// actions.
+pub use merge_app::{default_action as default_button, outlined as button};
 use merge_cli::{CliError, Settled};
 pub use merge_config::settings::UiLanguage;
 use merge_config::settings::{self, Loaded, Problem, Settings, SettingsError};

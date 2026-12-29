@@ -5,6 +5,7 @@
 mod absorb;
 pub mod config;
 mod converge;
+mod describe;
 mod evolog;
 mod history;
 mod interdiff;
@@ -27,13 +28,14 @@ pub use converge::{
     InheritedConflict, MergedFile, NumberedLabel, Outside, OutsideReason, ProposalRequest,
     Solution,
 };
+pub use describe::{DescribeError, Described};
 pub use evolog::{ChangeVersion, Evolog, ResolvedPair, VersionOperation};
 pub use history::{FileVersion, PreviousVersion, VersionState};
 pub use interdiff::{Interdiff, InterdiffSide, Markers, OldSide};
 pub use native::{
     CommitEffect, DEFAULT_ALIASES, Freshness, Origin, Rewrite, StackCommit, StackPath,
 };
-pub use undo::{Undoable, Undone};
+pub use undo::{UndoError, Undoable, Undone};
 pub use vcs::split::{
     ChangeKind, LineSide, LineTo, Placement, Split, SplitChange, SplitError, SplitRequest,
     SplitState,

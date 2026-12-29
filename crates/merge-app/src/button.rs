@@ -24,18 +24,16 @@ const EDGE_SHARE: f32 = 0.85;
 /// A text button: gpui-kit's default variant at extra small gives the 12 px label, the 4 px
 /// side padding and the grey hover with an `input` edge; the height and the faint resting edge
 /// are Zed's.
-pub(crate) fn outlined(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    cx: &App,
-) -> Button {
+#[must_use]
+pub fn outlined(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Button {
     sized(id).border_color(faint_edge(cx)).label(label)
 }
 
 /// The button that finishes a dialog or writes from a tool window, which Enter takes in a
 /// prompt: the outlined button on a light grey fill, `muted` at rest, `secondary` under the
 /// pointer and `secondary_active` while pressed. The label keeps the text colour.
-pub(crate) fn default_action(
+#[must_use]
+pub fn default_action(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     cx: &App,

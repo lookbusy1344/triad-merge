@@ -89,6 +89,10 @@ let panes = triad_embed::diff_view(diff, window, cx);
 - The focus stays in the host. The panes take it when the user clicks in them.
 - The panes use the settings of triad for the font, the colours and the unchanged regions.
 
+## Use the buttons of triad
+
+`triad_embed::button` makes the text button of the triad windows, and `triad_embed::default_button` the one that finishes or writes. A window has at most one default button.
+
 ## Close a window
 
 `triad_embed::close(window, cx)` does what the close button of the window does. A window with unsaved work asks the user first, and can stay open. The callback of the request gives the end. The function gives false for a window that is not from triad, so a host can call it for each window in `cx.windows()`. Do this for `Request::resolve`, which gives no window, because it opens one for each file.

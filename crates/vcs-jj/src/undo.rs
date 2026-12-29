@@ -1,4 +1,4 @@
-//! The undo of an absorb or a split, as `jj undo` writes it (spec §7.5.3, §7.5.6,
+//! The undo of an absorb, a split or a last operation, as `jj undo` writes it (spec §7.5.3, §7.5.6,
 //! `DESIGN.md` §I4).
 
 use jj_lib::object_id::ObjectId as _;
@@ -48,6 +48,11 @@ impl Undoable {
     }
 }
 
+/// The undo of an operation that is no longer the last one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the repository changed since that operation, which is not undone; see jj op log")]
+pub struct UndoError;
+
 /// What an undo did beside restoring the repository.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Undone {
@@ -88,8 +93,35 @@ impl JjRepository {
     /// operation is not that write; and the errors of a write
     /// ([`JjRepository::write_conflict`]).
     pub fn undo(&mut self, write: Undoable, applied_at: &str) -> Result<Undone, VcsError> {
+        self.restore_to(|this| this.written_from(write, applied_at))
+    }
+
+    /// Undo the operation with the full ID `written`, as [`JjRepository::undo`] does. It must
+    /// be the last operation of the repository.
+    ///
+    /// # Errors
+    ///
+    /// [`VcsError::Backend`] holding [`UndoError`] when a different operation is the last one,
+    /// and the errors of a write ([`JjRepository::write_conflict`]).
+    pub fn undo_operation(&mut self, written: &str) -> Result<Undone, VcsError> {
+        self.restore_to(|this| {
+            let last = this.repo.operation();
+            let parents = last.parents().block_on().map_err(backend("reading an operation"))?;
+            match <[Operation; 1]>::try_from(parents) {
+                Ok([parent]) if last.id().hex() == written => Ok(parent),
+                _ => Err(backend("undoing an operation")(UndoError)),
+            }
+        })
+    }
+
+    /// Restore the repository to the operation that `parent` gives, and check out its
+    /// working-copy commit.
+    fn restore_to(
+        &mut self,
+        parent: impl FnOnce(&Self) -> Result<Operation, VcsError>,
+    ) -> Result<Undone, VcsError> {
         let (rewrite, ()) = self.rewrite_with(&Revsets::default(), false, |this, repo| {
-            let parent = this.written_from(write, applied_at)?;
+            let parent = parent(this)?;
             let restored = this.original(parent)?;
             let view = restored.view().block_on().map_err(backend("reading an operation"))?;
             repo.set_view(restored_view(view.store_view(), this.repo.view().store_view()));
