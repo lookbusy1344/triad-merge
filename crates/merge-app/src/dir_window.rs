@@ -454,7 +454,9 @@ fn load_file(
     Ok(LoadedFile::Text(Box::new(crate::form::tool_diff(
         pair,
         [None, None],
-        Some(shown),
+        // The line origins look for this path, so it keeps its `/`. The window shows it with
+        // the separator of the platform.
+        Some(file.display_path()),
         repo,
         cwd,
     )?)))

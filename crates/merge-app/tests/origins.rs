@@ -11,6 +11,7 @@ use gpui_kit::{
 use merge_app::diff_window::{
     DIFF_DEBOUNCE, DiffFile, DiffLookup, DiffSettings, DiffWindow, Origin as DiffOrigin, pane_id,
 };
+use merge_app::dir_window::{self, DirStart, Source as DirSource};
 use merge_app::origin_column::{
     OriginCell, RevisionChip, Visibility, label_chip_id, label_line_id,
 };
@@ -23,11 +24,12 @@ use std::ops::Range;
 use vcs::IdKind;
 
 use gpui_kit::component::input::EditorState;
+use merge_core::diff::DiffOptions;
 use merge_core::diff2::Side;
 use merge_core::document::MergeDocument;
 use merge_core::merge3::Source;
 use merge_core::testing::text;
-use merge_session::repository::{Handoff, RunRepository};
+use merge_session::repository::{Discovery, Handoff, RunRepository};
 
 const PATH: &str = "a.txt";
 const BASE: &str = "a\nb\nc\n";
@@ -481,6 +483,39 @@ fn a_difftool_run_finds_its_origins_by_the_copies_bytes(cx: &mut TestAppContext)
     settle(cx);
     assert_eq!(summaries(cx, &d.view, Side::Left), owned(&[Some("one"), Some("one"), Some("two")]));
     assert_eq!(summaries(cx, &d.view, Side::Right), owned(&[Some("one"), None, Some("two")]));
+}
+
+/// `git difftool -d` with copies on both sides: only the path in the list names the file. On
+/// Windows, the window shows this path with `\\`, and the repository has it with `/`.
+#[gpui_kit::test]
+fn a_file_below_a_folder_in_a_list_of_copies_has_its_origins(cx: &mut TestAppContext) {
+    const NESTED: &str = "src/a.rs";
+    let fixture = vcs_git::testing::Fixture::new();
+    fixture.commit("one", &[(NESTED, ONE.as_bytes())]);
+    fixture.commit("two", &[(NESTED, TWO.as_bytes())]);
+    let copies = tempfile::tempdir().expect("a temporary directory");
+    let [left, right] = [("left", ONE), ("right", TWO)].map(|(side, held)| {
+        let folder = copies.path().join(side).join("src");
+        std::fs::create_dir_all(&folder).expect("the folder is made");
+        std::fs::write(folder.join("a.rs"), held).expect("written");
+        copies.path().join(side)
+    });
+    let start = DirStart {
+        cwd: fixture.root().as_std_path().to_owned(),
+        source: DirSource::Dirs { left, right, readonly: [false; 2] },
+        discovery: Discovery::default(),
+        title: None,
+        diff: DiffOptions::default(),
+        listed: None,
+        settings: WindowSettings::default(),
+        watch: false,
+    };
+    let started = common::start_tool(cx, start, dir_window::start);
+    act(cx, started.window, |window, cx| window.click(dir_window::file_id(0), cx));
+    cx.run_until_parked();
+    let (_, view) = &common::only_window::<DiffWindow>(cx);
+    settle(cx);
+    assert_eq!(summaries(cx, view, Side::Right), owned(&[Some("one"), Some("one"), Some("two")]));
 }
 
 #[gpui_kit::test]
