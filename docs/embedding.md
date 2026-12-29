@@ -1,6 +1,6 @@
 # Open triad windows in another GPUI application
 
-The crate `triad-embed` opens the windows of triad in the process of another application, the host. Each window is a window of its own. The crate gives no view to put into a window of the host.
+The crate `triad-embed` opens the windows of triad in the process of another application, the host. Each window is a window of its own. The crate also gives the panes of a diff as a view, which a host puts into a window of its own.
 
 The API can change in each release before 1.0.
 
@@ -70,6 +70,22 @@ let diff = Request::diff_file(repository, "src/main.rs", None).read_only();
 No pane then takes an edit. A conflict in the working copy shows its markers, and the window does not offer to resolve it. For the other requests, `open` gives `OpenError::NotReadOnly`, because their windows write.
 
 `read_only()` applies to the files. In a jj repository, `Request::changes` records the working copy in `@` before it lists the files, as each jj command does. This can write an operation to the repository, also with `read_only()`. `Request::diff` and `Request::diff_file` do not record the working copy when they open.
+
+## Put a diff into a panel
+
+`diff_view` gives the panes of one file at two revisions, side by side and read-only. They have no toolbar and no status bar.
+
+```rust
+let diff = FileDiff { path, titles: [parent, commit], bytes: [before, after] };
+let panes = triad_embed::diff_view(diff, window, cx);
+```
+
+- The host reads the bytes. `None` is a side where the revision does not have the file.
+- The path names the language of the syntax colours.
+- The task gives an `AnyView` for this window. Build a new one for each file, and drop the old one.
+- The task gives `DiffError::Decode` for a binary file.
+- The focus stays in the host. The panes take it when the user clicks in them.
+- The panes use the settings of triad for the font, the colours and the unchanged regions.
 
 ## Close a window
 

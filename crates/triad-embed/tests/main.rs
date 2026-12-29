@@ -2,4 +2,5 @@
 
 #![expect(clippy::expect_used, reason = "test support")]
 
+mod diff;
 mod open;

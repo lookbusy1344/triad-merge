@@ -538,4 +538,5 @@ The library for another GPUI application, the host. [embedding.md](embedding.md)
 - `close` asks a window to close, through `merge_app::request_close`.
 - `End` gives the outcome, the reports and the problems to the callback of the host.
 - `init` calls `merge_app::init_embedded`, and fixes the language and the time offset.
+- `diff_view` decodes the two texts, and `merge_app::diff_view` builds the panes for a panel of the host.
 - `examples/host.rs` is a host with two buttons.

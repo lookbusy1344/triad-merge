@@ -87,7 +87,7 @@ use gpui_kit::{
 
 pub use assets::AppAssets;
 pub use closing::request_close;
-pub use form::{FormError, open_form};
+pub use form::{FormError, RevisionDiff, diff_view, open_form};
 pub use id_chip::{CopyIds, chip_id};
 use merge_config::keybind::{KeyAction, KeyBindings};
 pub use merge_session::ExitCode;

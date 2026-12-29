@@ -6,11 +6,12 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use crate::image_window::{ImagePair, ImageSide};
-use gpui_kit::{AnyWindowHandle, App, AppContext as _, Task, px};
-use merge_config::settings::Settings as Stored;
+use gpui_kit::{AnyView, AnyWindowHandle, App, AppContext as _, Task, px};
+use merge_config::settings::{DiffLayout, Settings as Stored};
 use merge_content::ByteLimit;
 use merge_core::diff::DiffOptions;
 use merge_core::document::{MergeDocument, MergeOptions, OutputEnding};
+use merge_core::text::Text;
 use merge_session::MergeRules;
 use merge_session::diff_tool::{self, Access, Tool, ToolPair, ToolSide};
 use merge_session::edit::Target;
@@ -868,6 +869,49 @@ fn origin_lookup(
 /// which finds no repository, so the lookup falls back to the files' own directories.
 pub(crate) fn working_dir(cwd: Option<&Path>) -> PathBuf {
     cwd.map_or_default(Path::to_path_buf)
+}
+
+/// One file at two revisions, for a host that shows the difference in a view of its own.
+#[derive(Debug, Clone)]
+pub struct RevisionDiff {
+    /// The path of the file, which names its language.
+    pub path: String,
+    /// The headings of the two sides, left then right.
+    pub titles: [String; 2],
+    /// The text of each side; none where the revision does not have the file.
+    pub texts: [Option<Text>; 2],
+}
+
+/// The panes of `diff` side by side, without the menus, toolbar and status bar of a window.
+/// Both sides are read-only. The focus stays where it is in the window.
+pub fn diff_view(
+    diff: RevisionDiff,
+    settings: &Stored,
+    window: &mut gpui_kit::Window,
+    cx: &mut App,
+) -> AnyView {
+    let RevisionDiff { path, titles, texts } = diff;
+    let side = |title: String, text| match text {
+        Some(text) => DiffFile::revision(text, title),
+        None => DiffFile::revision(Text::from_utf8(String::new()), strings::no_file(&title)),
+    };
+    let ([left_title, right_title], [left, right]) = (titles, texts);
+    let (left, right) = (side(left_title, left), side(right_title, right));
+    let base = window_settings(settings);
+    let settings = DiffSettings {
+        watch: false,
+        chrome: Chrome::Embedded,
+        layout: DiffLayout::SideBySide,
+        ..diff_settings(Some(path), base.diff_options.clone(), base, None, Some(RepoKind::Jj))
+    };
+    let focused = window.focused(cx);
+    let view = crate::diff_window::build(left, right, &settings, Finish::of_part(), window, cx);
+    // The view takes the focus to put the caret on its first difference.
+    match focused {
+        Some(focused) => focused.focus(window, cx),
+        None => window.blur(cx),
+    }
+    view.into()
 }
 
 /// The window settings the settings file gives, with the platform's journal directory.

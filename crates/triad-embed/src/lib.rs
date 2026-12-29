@@ -15,17 +15,19 @@
 //!
 //! `docs/embedding.md` tells how a host prepares its build.
 
+mod diff;
 mod request;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+/// The icons of the windows. A host with its own asset source gives it these for each path that
+/// it does not know.
+pub use diff::{DiffError, FileDiff, diff_view};
 /// The `gpui-kit` that the windows use. The host must use the same version.
 pub use gpui_kit;
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, Global, Task};
-/// The icons of the windows. A host with its own asset source gives it these for each path that
-/// it does not know.
 pub use merge_app::AppAssets as Assets;
 use merge_app::window::Watching;
 use merge_app::{ExitCode, Finish, FormError};
