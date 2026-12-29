@@ -15,7 +15,7 @@ use merge_session::resolve::Snapshot;
 use merge_session::resolve::{Destination, Opened};
 
 use crate::window::{OpenError, OriginLookup, WindowSettings};
-use crate::{ExitCode, Finish, strings};
+use crate::{ExitCode, Finish, strings, tool_window};
 
 /// The run's state between windows.
 pub struct Queue {
@@ -24,7 +24,9 @@ pub struct Queue {
     finish: Finish,
     /// Whether a file was saved with conflict markers.
     unresolved: bool,
-    /// The merge window of the file open now; a save closes it, and no other window.
+    /// The merge window of the last file. After its save it stays open and takes no command
+    /// until the next file's window opens: GPUI quits a Linux or Windows application at the
+    /// close of its last window.
     window: Option<AnyWindowHandle>,
 }
 
@@ -189,13 +191,8 @@ pub fn window_settings(
     (opened.doc, settings)
 }
 
-/// A window finished with `code`: close it, then open the next file or end the run.
+/// A window finished with `code`: open the next file or end the run, which closes the window.
 fn saved(queue: &Rc<RefCell<Queue>>, code: ExitCode, cx: &mut App) {
-    let finished = queue.borrow_mut().window.take();
-    if let Some(window) = finished {
-        // A window already closing has nothing left to close.
-        let _ = window.update(cx, |_, window, _| window.remove_window());
-    }
     match code {
         ExitCode::Cancelled | ExitCode::Error => return end(queue, code, cx),
         ExitCode::Conflicts => queue.borrow_mut().unresolved = true,
@@ -248,7 +245,12 @@ fn arrived(queue: &Rc<RefCell<Queue>>, found: Found, cx: &mut App) {
     cx.spawn(async move |cx| {
         let opened = opening.await;
         cx.update(|cx| match opened {
-            Ok((window, _)) => queue.borrow_mut().window = Some(window),
+            Ok((window, _)) => {
+                let finished = queue.borrow_mut().window.replace(window);
+                if let Some(finished) = finished {
+                    tool_window::remove(finished, cx);
+                }
+            }
             Err(error) => {
                 report(&QueueError::from(error));
                 end(&queue, ExitCode::Error, cx);
@@ -258,8 +260,13 @@ fn arrived(queue: &Rc<RefCell<Queue>>, found: Found, cx: &mut App) {
     .detach();
 }
 
-/// End the run with `code`. The callback runs with the queue unborrowed, so it may use it.
+/// Close the last window and end the run with `code`. The callback runs with the queue
+/// unborrowed, so it may use it.
 fn end(queue: &Rc<RefCell<Queue>>, code: ExitCode, cx: &mut App) {
+    let finished = queue.borrow_mut().window.take();
+    if let Some(window) = finished {
+        tool_window::remove(window, cx);
+    }
     let finish = queue.borrow().finish.clone();
     finish.call(code, cx);
 }

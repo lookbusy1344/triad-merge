@@ -260,6 +260,44 @@ fn the_queue_lists_and_loads_off_the_ui_thread(cx: &mut TestAppContext) {
     assert_eq!(exits.borrow().as_slice(), []);
 }
 
+/// GPUI quits a Linux or Windows application at the close of its last window.
+#[gpui_kit::test]
+fn a_window_stays_open_until_the_run_ends(cx: &mut TestAppContext) {
+    let fixture = stopped(&["a.txt", "b.txt"]);
+    let exits = start(cx, &fixture);
+    let left_open = Rc::new(RefCell::new(Vec::new()));
+    let record = Rc::clone(&left_open);
+    let _closes = cx.update(|cx| {
+        cx.on_window_closed(move |cx, _| record.borrow_mut().push(cx.windows().len()))
+    });
+    let (first, _) = the_window(cx);
+    save_resolved(cx, first);
+    assert_eq!(left_open.borrow().as_slice(), [1], "the next window opens before the close");
+    let (second, _) = the_window(cx);
+    save_resolved(cx, second);
+    assert_eq!(left_open.borrow().as_slice(), [1, 0]);
+    assert_eq!(exits.borrow().as_slice(), [ExitCode::Resolved]);
+}
+
+#[gpui_kit::test]
+fn a_saved_window_takes_no_second_save_while_the_next_file_loads(cx: &mut TestAppContext) {
+    let fixture = stopped(&["a.txt", "b.txt"]);
+    let root = canonical(fixture.root().as_std_path());
+    let exits = start(cx, &fixture);
+    let (first, _) = the_window(cx);
+    act(cx, first, |window, cx| {
+        window.press("secondary-alt-down", cx);
+        window.press("secondary-1", cx);
+        window.press("secondary-q", cx);
+        window.press("secondary-q", cx);
+        window.press("secondary-w", cx);
+    });
+    cx.run_until_parked();
+    let (_, file) = the_window(cx);
+    assert_eq!(file, root.join("b.txt"));
+    assert_eq!(exits.borrow().as_slice(), []);
+}
+
 #[gpui_kit::test]
 fn a_save_closes_its_merge_window_and_leaves_the_about_window_open(cx: &mut TestAppContext) {
     let fixture = stopped(&["a.txt", "b.txt"]);
